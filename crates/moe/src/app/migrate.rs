@@ -157,11 +157,14 @@ impl Moe {
         let expired = self.i18n.t("migrate-permission-expired");
         let handoff = {
             let Some(s) = self.session_mut(sid) else { return };
-            let was_active = was_running || !s.queue.is_empty() || !s.queued.is_empty();
+            let buffered = !s.queue.is_empty();
             reset_agent_for_migration(s, &expired);
             s.preamble = instructions;
             s.inject_memory = true;
-            let h = build_handoff(&s.t, &from_label, &to_label, git_summary.as_deref(), card_ctx.as_ref(), was_active);
+            let mut h = build_handoff(&s.t, &from_label, &to_label, git_summary.as_deref(), card_ctx.as_ref(), was_running && !buffered);
+            if buffered {
+                h.push_str("\n\nMoe will send the buffered prompts and attachments in later turns. Wait for them before acting on their requests.");
+            }
             s.agent = target_agent;
             s.profile_id = target_profile;
             s.models = target_models;
