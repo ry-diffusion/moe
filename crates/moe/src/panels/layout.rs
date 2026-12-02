@@ -18,6 +18,7 @@ pub fn pane_icon(p: Pane) -> &'static str {
         Pane::Terminal => ph!("terminal-window"),
         Pane::Side => ph!("chat-circle"),
         Pane::Tasks => ph!("list-checks"),
+        Pane::Design => ph!("pencil-simple"),
         Pane::Artifact => ph!("file-text"),
         Pane::Plugin => ph!("lightning"),
         Pane::Chat | Pane::Picker => ph!("columns"),
@@ -31,6 +32,7 @@ pub fn pane_key(p: Pane) -> &'static str {
         Pane::Terminal => "panel-terminal",
         Pane::Side => "panel-side",
         Pane::Tasks => "panel-tasks",
+        Pane::Design => "panel-design",
         Pane::Artifact => "panel-artifact",
         Pane::Plugin => "panel-plugin",
         Pane::Chat | Pane::Picker => "panel-pick",
@@ -43,6 +45,7 @@ pub fn pane_shortcut(p: Pane) -> &'static str {
         Pane::Browser => "⇧⌘B",
         Pane::Terminal => "⌘J",
         Pane::Side => "⌘;",
+        Pane::Design => "⇧⌘E",
         _ => "",
     }
 }
@@ -356,6 +359,7 @@ impl Moe {
             Pane::Side => self.side_panel(sid, &p, cx),
             Pane::Changes => self.changes_panel(sid, &p, cx),
             Pane::Tasks => self.tasks_panel(sid, &p, cx),
+            Pane::Design => self.design_panel(sid, &p, cx),
             Pane::Artifact => self.artifact_panel(sid, &p, cx).unwrap_or_else(|| div().into_any_element()),
             Pane::Plugin => self.plugin_view_panel(sid, &plugin_views, &p, cx),
             Pane::Chat => div().into_any_element(),

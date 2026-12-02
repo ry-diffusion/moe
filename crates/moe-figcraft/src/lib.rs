@@ -1,0 +1,17 @@
+#![allow(clippy::doc_markdown)] // "FigCraft" is a product name, not code
+//! FigCraft behind Moe's Design tab (ADR 0026): a client of the running app's control socket
+//! (newline-delimited JSON on 127.0.0.1, token from the app's own file) and, with no app, of
+//! `figcraft-cli` headless. Plain std: no GPUI, so its tests run without a window.
+
+mod client;
+mod discover;
+mod platform;
+mod proto;
+mod source;
+
+pub use client::Client;
+pub use discover::{Found, Token, control_dir, discover, start_app};
+pub use proto::{Error, parse_reply, request_line};
+pub use source::{Comment, DocInfo, Frame, Outline, Page, Source, cache_key, find_figcraft_file};
+
+pub type Result<T, E = Error> = std::result::Result<T, E>;

@@ -19,13 +19,14 @@ pub enum Pane {
     Terminal,
     Side,
     Tasks,
+    Design,
     Artifact,
     Plugin,
 }
 
 impl Pane {
     /// Panes the user can open, in Claude's menu order.
-    pub const MENU: [Pane; 5] = [Pane::Changes, Pane::Browser, Pane::Terminal, Pane::Side, Pane::Tasks];
+    pub const MENU: [Pane; 6] = [Pane::Changes, Pane::Browser, Pane::Terminal, Pane::Side, Pane::Tasks, Pane::Design];
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]

@@ -36,7 +36,7 @@ pub use plugins::*;
 pub use projects::*;
 pub use sessions::*;
 
-actions!(moe, [NewSession, Stop, ToggleSidebar, ToggleInspector, ToggleLang, OpenFolder, AttachImage, CopyLast, OpenSettings, Quit, Hide, HideOthers, ShowAll, FocusComposer, GoBack, GoForward, RenameSession, ForkSession, ArchiveSession, DeleteSession, Minimize, Zoom, OpenLogs, OpenPluginsDir, OpenBoard, RestartMoe, ShowTerminal, ShowBrowser, ShowSide, ShowChanges, ToggleSideArea, AskUp, AskDown, AskEnter, AskSubmit, ClearSelection, FindInChat, FindNext, FindPrev, CloseFind]);
+actions!(moe, [NewSession, Stop, ToggleSidebar, ToggleInspector, ToggleLang, OpenFolder, AttachImage, CopyLast, OpenSettings, Quit, Hide, HideOthers, ShowAll, FocusComposer, GoBack, GoForward, RenameSession, ForkSession, ArchiveSession, DeleteSession, Minimize, Zoom, OpenLogs, OpenPluginsDir, OpenBoard, RestartMoe, ShowTerminal, ShowBrowser, ShowSide, ShowChanges, ShowDesign, ToggleSideArea, AskUp, AskDown, AskEnter, AskSubmit, ClearSelection, FindInChat, FindNext, FindPrev, CloseFind]);
 
 /// Picks option N (0-based) of the question card on screen; N = option count is "Other".
 #[derive(Clone, gpui::Action, PartialEq, Eq)]
@@ -197,6 +197,7 @@ pub struct Moe {
     pub chat_find_matches: Vec<usize>,
     pub chat_find_idx: usize,
     pub feat_blast_radius: bool,
+    pub start_figcraft: bool,
 }
 
 /// What a sessions-MCP call wants from the UI thread.
@@ -350,8 +351,16 @@ impl Moe {
             chat_find_matches: vec![],
             chat_find_idx: 0,
             feat_blast_radius: s.feat_blast_radius.unwrap_or(true),
+            start_figcraft: s.start_figcraft.unwrap_or(false),
         };
         me.add_project(me.cwd.clone(), cx);
+        if me.start_figcraft {
+            // Hidden FigCraft for the Design tab; a no-op when it isn't installed or already runs.
+            let roots = me.projects.clone();
+            std::thread::spawn(move || {
+                moe_figcraft::start_app(&roots);
+            });
+        }
         // Sessions from earlier launches, newest first; they reconnect (and resume) on the next message.
         let mut n = me.next_id;
         let saved = crate::store::load_all(|| {
