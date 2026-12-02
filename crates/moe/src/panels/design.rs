@@ -396,7 +396,7 @@ impl Moe {
             }
         });
         let focus = cx.focus_handle();
-        focus.focus(window, cx);
+        let focus_after = focus.clone();
         self.panels.design.lb = Some(Lightbox {
             frame, key: lkey.clone(), hover: None, picked: None, facts: None, comment_mode: false, pin: None, error: None, zoom: 1., pan: (0., 0.), size: (w, h), frame_w: f.width, frame_h: f.height, open_comment: None, show_resolved: false, reply, focus, input, bounds: Rc::default(), _subs: [_sub, _sub2],
         });
@@ -637,6 +637,9 @@ impl Moe {
                 )
                 .into_any_element()
         });
+        // After open_dialog: it focuses the dialog's own handle, which would leave the zoom keys
+        // off the focus path. Deferred so the lightbox is in the tree when focus lands on it.
+        window.defer(cx, move |window, cx| focus_after.focus(window, cx));
         true
     }
 
