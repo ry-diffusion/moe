@@ -585,6 +585,7 @@ set-permissions-remove = Remove
 perm-session-always = Allowed for this session
 
 m-migrate = Migrate to…
+m-make-orch = Make orchestrator
 m-migrate-orch = Orchestrator only
 m-migrate-workers = Active workers
 m-migrate-all = All project sessions

@@ -100,7 +100,8 @@ impl Moe {
             .on_drop(cx.listener(move |this, d: &DragSession, _, cx| this.move_session(d.id, id, cx)))
             .context_menu({
                 let entity = cx.entity();
-                let tr = [self.i18n.t("m-rename"), self.i18n.t("m-fork"), self.i18n.t("m-share"), self.i18n.t(if s.archived { "m-unarchive" } else { "m-archive" }), self.i18n.t("m-delete"), self.i18n.t("m-migrate")];
+                let tr = [self.i18n.t("m-rename"), self.i18n.t("m-fork"), self.i18n.t("m-share"), self.i18n.t(if s.archived { "m-unarchive" } else { "m-archive" }), self.i18n.t("m-delete"), self.i18n.t("m-migrate"), self.i18n.t("m-make-orch")];
+                let can_promote = s.role == "chat" && !crate::orchestra::is_worker_worktree(&s.cwd);
                 let default_lbl = self.i18n.t("set-account-default");
                 let mut migrate_opts: Vec<(AgentKind, Option<String>, String, Vec<crate::session::ModelOpt>)> = vec![];
                 for a in AgentKind::ALL {
@@ -158,6 +159,7 @@ impl Moe {
                         .item(PopupMenuItem::new(tr[1].clone()).on_click(act(|m, _, cx| m.fork(cx))))
                         .item(PopupMenuItem::new(tr[2].clone()).on_click(act(|m, _, cx| m.share(cx))))
                         .item(PopupMenuItem::submenu(tr[5].clone(), msub))
+                        .when(can_promote, |m| { let e = entity.clone(); m.item(PopupMenuItem::new(tr[6].clone()).on_click(move |_, _, cx| e.update(cx, |me, cx| me.promote_to_orchestrator(id, cx)))) })
                         .separator()
                         .item(PopupMenuItem::new(tr[3].clone()).on_click(act(|m, _, cx| m.archive(cx))))
                         .item(PopupMenuItem::new(tr[4].clone()).on_click(act(|m, _, cx| m.delete_current(cx))))

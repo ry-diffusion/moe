@@ -74,6 +74,30 @@ impl Moe {
         id
     }
 
+    /// Makes a chat session its project's orchestrator, keeping its conversation. A previous
+    /// coordinator of the project is stopped and archived; the instructions ride on the next message.
+    pub fn promote_to_orchestrator(&mut self, id: u64, cx: &mut Context<Self>) {
+        let Some(project) = self.sessions.iter().find(|s| s.id == id && s.role == "chat").map(|s| s.cwd.clone()) else { return };
+        if is_worker_worktree(&project) {
+            tracing::warn!(project = %project.display(), "no orchestrator for a worker's worktree");
+            return;
+        }
+        if self.coordinator(&project).is_some() {
+            self.stop_orchestrator(&project, cx);
+        }
+        let instructions = coordinator_prompt(&project, &cards_json(&Self::board_cards(&project), &self.sessions));
+        let title = self.i18n.t("orchestrator");
+        let Some(s) = self.session_mut(id) else { return };
+        s.role = "coordinator".into();
+        s.title = title;
+        s.level = moe_core::Level::Off;
+        s.t.items.push(Item::User { text: instructions.clone(), images: vec![], at: moe_db::now() as u64, system: Some("orchestrator".into()) });
+        s.preamble = Some(instructions);
+        self.save(id);
+        tracing::info!(id, project = %project.display(), "session promoted to orchestrator");
+        self.board_changed(cx);
+    }
+
     /// Switches the orchestrator off: its session is stopped and archived; workers already
     /// running keep their cards until they finish.
     pub fn stop_orchestrator(&mut self, project: &Path, cx: &mut Context<Self>) {
