@@ -1,6 +1,6 @@
 # The Design tab is native and talks to FigCraft through its MCP; FigCraft is not embedded
 
-Status: accepted
+Status: superseded by [ADR 0026](0026-the-design-tab-keeps-a-direct-connection-to-figcraft-s-contr.md)
 Date: 2026-12-02
 Card: #103
 
