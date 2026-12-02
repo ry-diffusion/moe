@@ -42,7 +42,7 @@ impl Doc {
             .iter()
             .filter_map(|p| d.node(*p))
             .flat_map(|p| p.children.iter().copied())
-            .filter(|c| d.node(*c).is_some_and(figcraft_doc::Node::is_frame_like))
+            .filter(|c| d.node(*c).is_some_and(|n| n.kind.is_frame_like()))
             .filter_map(|c| d.world_bounds(c).map(|b| (c.0 as i64, b.width(), b.height())))
             .collect()
     }

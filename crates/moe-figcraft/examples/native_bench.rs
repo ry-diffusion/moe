@@ -1,8 +1,9 @@
 //! Spike benchmark (card #162), not part of any gate:
 //!   FIGCRAFT_BENCH_DOC=/tmp/copy.figcraft cargo run -p moe-figcraft --features native --example native_bench
 //! Loads the file in-process, times the 5 largest frames at scale 1, 2 and 4, and, when a FigCraft
-//! app with --control has the same file open, compares each render with the app's `ui.render`
-//! (read-only). PNGs of both go to a temp dir: never commit them.
+//! app with --control has the same file open in its front tab, compares each render with the app's
+//! `ui.render` (read-only). PNGs of both go to a temp dir: never commit them.
+#![allow(unsafe_code)] // one proc_pid_rusage call for phys_footprint
 use std::path::{Path, PathBuf};
 use std::time::Instant;
 
@@ -81,13 +82,26 @@ fn main() {
     frames.sort_by(|a, b| (b.1 * b.2).total_cmp(&(a.1 * a.2)));
     frames.truncate(5);
 
-    // The app that has the same file open, if any (read-only calls only).
-    let app = control_dir().and_then(|d| discover(&d).into_iter().next()).map(Client::new);
-    let app_doc = app.as_ref().and_then(|c| {
-        let v = c.call("engine.execute", &json!({"command": "doc.list", "params": {}}), std::time::Duration::from_secs(10)).ok()?;
-        v.as_array()?.iter().find(|d| d["path"].as_str().is_some_and(|p| Path::new(p).file_name() == path.file_name())).map(|d| d["id"].clone())
+    // Only document.inspect and ui.render are issued. Inspect the front document of each app,
+    // matching the copied input by its basename without logging the document name or path.
+    let apps = control_dir().map_or_else(Vec::new, |d| discover(&d));
+    let app_count = apps.len();
+    let app_doc = apps.into_iter().find_map(|found| {
+        let c = Client::new(found);
+        let inspect = c.call("document.inspect", &json!({"depth": 0}), std::time::Duration::from_secs(10)).ok()?;
+        let same_path = inspect["path"].as_str().and_then(|p| Path::new(p).file_name()) == path.file_name();
+        let stem = path.file_stem().and_then(|s| s.to_str());
+        let same_name = stem.is_some_and(|s| inspect["name"].as_str() == Some(s));
+        (same_path || same_name).then(|| (c, inspect["id"].clone()))
     });
-    println!("app fidelity: {}", if app_doc.is_some() { "same file open in FigCraft" } else { "skipped (no FigCraft --control with this file open)" });
+    let fidelity = if app_doc.is_some() {
+        "same file open in FigCraft"
+    } else if app_count == 0 {
+        "skipped (no --control app discovered)"
+    } else {
+        "skipped (no matching front document)"
+    };
+    println!("app fidelity: {fidelity}");
 
     println!("| frame (w×h) | scale | px | native ms | app ms | mean abs diff | % px > 8 |\n|---|---|---|---|---|---|---|");
     for (id, w, h) in &frames {
@@ -101,13 +115,19 @@ fn main() {
             };
             write_png(&out.join(format!("native-{id}-x{scale}.png")), img.width, img.height, &img.data);
             let mut cmp = (String::from("-"), String::from("-"), String::from("-"));
-            if let (Some(c), Some(d)) = (&app, &app_doc) {
-                let t = Instant::now();
-                let r = c.call("ui.render", &json!({"document": d, "ids": [id], "scale": scale}), std::time::Duration::from_secs(60));
+            let t = Instant::now();
+            let bytes = match &app_doc {
+                _ if std::env::var_os("FIGCRAFT_BENCH_NOREF").is_some() => None, // clean native timings, no reference render
+                Some((c, d)) => c
+                    .call("ui.render", &json!({"document": d, "ids": [id], "scale": scale}), std::time::Duration::from_secs(60))
+                    .ok()
+                    .and_then(|v| v["data"].as_str().and_then(|s| base64::engine::general_purpose::STANDARD.decode(s).ok())),
+                _ => None,
+            };
+            {
                 let ams = t.elapsed().as_secs_f64() * 1e3;
-                let bytes = r.ok().and_then(|v| v["data"].as_str().and_then(|s| base64::engine::general_purpose::STANDARD.decode(s).ok()));
                 if let Some(bytes) = bytes {
-                    let _ = std::fs::write(out.join(format!("app-{id}-x{scale}.png")), &bytes);
+                    let _ = std::fs::write(out.join(format!("ref-{id}-x{scale}.png")), &bytes);
                     let dd = decode(&bytes).and_then(|a| diff(&img, &a));
                     cmp = (format!("{ams:.0}"), dd.map_or("size differs".into(), |x| format!("{:.2}", x.0)), dd.map_or("-".into(), |x| format!("{:.2}", x.1)));
                 }
