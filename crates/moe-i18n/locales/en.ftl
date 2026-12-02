@@ -705,3 +705,5 @@ panel-open-popup = Open as popup
 panel-open-tile = Open as tile
 panel-to-dock = Move to dock
 panel-dock-back = Dock back
+design-chip-loading = Loading the design…
+design-chip-unavailable = Details unavailable, preview only

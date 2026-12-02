@@ -428,7 +428,12 @@ impl Moe {
             .min_w_0()
             .gap(z(8.))
             .items_end()
-            .when(!images.is_empty(), |d| d.child(h_flex().gap(z(6.)).flex_wrap().justify_end().children(images.iter().map(|im| self.thumb(im, 200., p)))))
+            .when(!images.is_empty(), |d| {
+                d.child(h_flex().gap(z(6.)).flex_wrap().justify_end().children(images.iter().map(|im| match &im.design {
+                    Some(m) => self.design_chip(m, Some(im), false, None, p),
+                    None => self.thumb(im, 200., p),
+                })))
+            })
             .when(!text.is_empty(), |d| {
                 d.child(div().max_w_full().min_w_0().px(z(14.)).py(z(10.)).rounded(z(11.))
                     .border_1().border_color(p.acc.opacity(0.20)).bg(p.sel).text_size(z(14.5)).line_height(z(21.))
@@ -439,7 +444,7 @@ impl Moe {
     /// The one image thumbnail: hover shows a larger preview, click opens an in-app dialog
     /// with Open (system viewer) and Download (save as).
     /// An image the decoder has no texture for falls back to the "[Image]" text.
-    pub(super) fn thumb(&self, image: &Img, max: f32, p: &Pal) -> AnyElement {
+    pub(crate) fn thumb(&self, image: &Img, max: f32, p: &Pal) -> AnyElement {
         let Some(t) = self.texture_cached(image) else {
             return div().text_color(p.muted).child(self.i18n.ta("queue-images", &[("n", 1u64.into())])).into_any_element();
         };

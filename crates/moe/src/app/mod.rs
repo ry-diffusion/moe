@@ -68,6 +68,8 @@ pub struct Moe {
     next_id: u64,
     pub composer: Entity<TextareaState>,
     pub attachments: Vec<Img>,
+    /// Design frames/layers dragged into the composer (`design_ref.rs`).
+    pub design_refs: crate::design_ref::Refs,
     pub agent: AgentKind,
     pub cwd: PathBuf,
     pub level: Level,
@@ -270,6 +272,7 @@ impl Moe {
             next_id: 1,
             composer,
             attachments: vec![],
+            design_refs: crate::design_ref::Refs::default(),
             agent: s.agent.as_deref().and_then(AgentKind::from_code).unwrap_or(AgentKind::Claude),
             cwd,
             level: s.level.as_deref().and_then(|l| Level::ALL.into_iter().find(|x| x.code() == l)).unwrap_or_default(),

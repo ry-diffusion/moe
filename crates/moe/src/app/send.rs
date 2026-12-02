@@ -114,7 +114,7 @@ impl Moe {
 
     pub(super) fn submit_message(&mut self, window: &mut Window, defer: bool, cx: &mut Context<Self>) {
         let text = self.composer.read(cx).value().trim().to_string();
-        if text.is_empty() && self.attachments.is_empty() {
+        if text.is_empty() && self.attachments.is_empty() && self.design_refs.list.is_empty() {
             return;
         }
         self.composer.update(cx, |s, cx| s.set_value("", window, cx));
@@ -149,11 +149,11 @@ impl Moe {
         if let Some(id) = self.current
             && self.is_busy(id)
         {
-            let images = std::mem::take(&mut self.attachments);
+            let images = self.take_attachments();
             self.queue_message(id, text, images, defer, cx);
             return;
         }
-        let images = std::mem::take(&mut self.attachments);
+        let images = self.take_attachments();
         let sid = match self.current {
             Some(id) => id,
             None => self.create_session(self.agent, self.cwd.clone(), None, cx),
@@ -245,12 +245,13 @@ impl Moe {
         }
         s.rounds = 0;
         let mut blocks: Vec<Value> = images.iter().map(Img::to_block).collect();
+        let text_sent = images.iter().filter_map(|i| i.design.as_deref()).fold(text.clone(), |t, d| format!("{t}\n\n{}", d.prompt_block()));
         // A fork's first message carries the conversation it came from.
         let forked = std::mem::take(&mut s.fork_context);
         let sent = if forked { format!("{}
 
 ---
-{text}", fork_preamble(s)) } else { text.clone() };
+{text_sent}", fork_preamble(s)) } else { text_sent };
         // Memory goes into a chat's first message, and into the first one after a fork, rewind or migration.
         let fresh = s.t.items.is_empty() | forked | std::mem::take(&mut s.inject_memory);
         let mem = (s.role == "chat" && fresh).then(|| crate::memory::context_block(&s.cwd)).flatten();
