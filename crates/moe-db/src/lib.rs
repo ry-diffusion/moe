@@ -365,6 +365,12 @@ impl Db {
         Ok(())
     }
 
+    /// A consistent copy of the whole database in a new file (`VACUUM INTO`); fails if `path` exists.
+    pub fn backup_to(&self, path: &Path) -> Result<()> {
+        self.conn.execute("VACUUM INTO ?1", [path.to_string_lossy()])?;
+        Ok(())
+    }
+
     /// Every session's item slices, in order, by session key.
     pub fn all_chunks(&self) -> Result<std::collections::HashMap<String, Vec<String>>> {
         let mut out: std::collections::HashMap<String, Vec<String>> = std::collections::HashMap::new();

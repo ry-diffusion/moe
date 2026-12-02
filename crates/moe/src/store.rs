@@ -88,6 +88,8 @@ static WRITER: LazyLock<Mutex<std::sync::mpsc::Sender<Job>>> = LazyLock::new(|| 
         let mut own = Db::open_default().map_err(|e| tracing::warn!(error = %e, "writer connection unavailable; using the shared one")).ok();
         // Hash of each item slice as last written, per session: only changed slices are written.
         let mut written = Written::new();
+        // Whether the slice format may be used this run: decided at the first save, after the backup.
+        let mut chunked: Option<bool> = None;
         while let Ok(first) = rx.recv() {
             let mut batch = vec![first];
             batch.extend(rx.try_iter());
@@ -99,9 +101,13 @@ static WRITER: LazyLock<Mutex<std::sync::mpsc::Sender<Job>>> = LazyLock::new(|| 
                 match job {
                     Job::Save(mut row, mut t) => {
                         let started = std::time::Instant::now();
+                        let chunked = *chunked.get_or_insert_with(|| match own.as_ref() {
+                            Some(db) => backup_once(db),
+                            None => with("backup before slices", |db| Ok(backup_once(db))).unwrap_or(false),
+                        });
                         let r = match own.as_mut() {
-                            Some(db) => write_save(db, &mut written, &mut row, &mut t).map_err(|e| tracing::warn!(key = %row.key, error = %e, "saving session failed")).ok(),
-                            None => with("save session", |db| write_save(db, &mut written, &mut row, &mut t)),
+                            Some(db) => write_save(db, &mut written, chunked, &mut row, &mut t).map_err(|e| tracing::warn!(key = %row.key, error = %e, "saving session failed")).ok(),
+                            None => with("save session", |db| write_save(db, &mut written, chunked, &mut row, &mut t)),
                         };
                         if let Some(bytes) = r {
                             tracing::info!(key = %row.key, bytes, ms = started.elapsed().as_millis() as u64, "session saved");
@@ -141,13 +147,53 @@ static WRITER: LazyLock<Mutex<std::sync::mpsc::Sender<Job>>> = LazyLock::new(|| 
 
 /// Items per stored slice: a save rewrites the slices that changed (usually the last one).
 const CHUNK: usize = 50;
+
+/// Copies moe.db once, before the first session goes into slices (older builds cannot read
+/// them). False when the copy failed: then nothing is migrated and saves stay inline.
+fn backup_once(db: &Db) -> bool {
+    if db.setting("chunks_backup").ok().flatten().is_some() {
+        return true;
+    }
+    let dir = data_dir().join("backups");
+    let path = dir.join(format!("moe-pre-chunks-{}.db", secs(SystemTime::now())));
+    let done = std::fs::create_dir_all(&dir).map_err(|e| e.to_string()).and_then(|()| db.backup_to(&path).map_err(|e| e.to_string()));
+    match done.and_then(|()| db.set_setting("chunks_backup", &path.display().to_string()).map_err(|e| e.to_string())) {
+        Ok(()) => {
+            tracing::info!(path = %path.display(), "database copied before the first save in slices");
+            true
+        }
+        Err(e) => {
+            tracing::warn!(error = %e, "database backup failed; sessions keep being saved inline, not in slices");
+            false
+        }
+    }
+}
+
+/// A session's items: when both the row (an older build saved it inline after slices existed)
+/// and the slices have items, the longer list wins, a tie going to the row (it is the newer write).
+fn merge_items(inline: Vec<moe_core::Item>, slices: &[String]) -> serde_json::Result<Vec<moe_core::Item>> {
+    let mut from_slices: Vec<moe_core::Item> = vec![];
+    for c in slices {
+        from_slices.extend(serde_json::from_str::<Vec<moe_core::Item>>(c)?);
+    }
+    Ok(if from_slices.len() > inline.len() { from_slices } else { inline })
+}
 type Written = std::collections::HashMap<String, Vec<u64>>;
 
 /// Serializes the transcript (images by hash) and writes the row, its image blobs and only the
 /// item slices that differ from the last write (card #202: the whole conversation, up to 9 MB,
 /// was rewritten on every turn end).
-fn write_save(db: &mut Db, written: &mut Written, row: &mut SessionRow, t: &mut Transcript) -> moe_db::Result<usize> {
+fn write_save(db: &mut Db, written: &mut Written, chunked: bool, row: &mut SessionRow, t: &mut Transcript) -> moe_db::Result<usize> {
     use std::hash::{Hash, Hasher};
+    if !chunked {
+        // No backup, no new format: the whole transcript in the row, as before slices existed.
+        row.transcript = serde_json::to_string(&*t).unwrap_or_else(|_| "{}".into());
+        let imgs = t.images();
+        let blobs: Vec<(&str, &str, &[u8])> = imgs.iter().map(|i| (i.sha256(), i.mime.as_str(), &*i.bytes)).collect();
+        db.save_session_with_blobs(row, &blobs)?;
+        written.remove(&row.key);
+        return Ok(row.transcript.len());
+    }
     let bodies: Vec<String> = t.items.chunks(CHUNK).map(|c| serde_json::to_string(c).unwrap_or_else(|_| "[]".into())).collect();
     let hashes: Vec<u64> = bodies
         .iter()
@@ -317,9 +363,7 @@ pub fn load_all(mut next_id: impl FnMut() -> u64) -> Vec<Session> {
         s.last_activity = UNIX_EPOCH + std::time::Duration::from_secs(r.last_activity.max(0) as u64);
         let slices = chunks.remove(&s.key).unwrap_or_default();
         let parsed = serde_json::from_str::<Transcript>(&r.transcript).and_then(|mut t| {
-            for c in &slices {
-                t.items.extend(serde_json::from_str::<Vec<moe_core::Item>>(c)?);
-            }
+            t.items = merge_items(std::mem::take(&mut t.items), &slices)?;
             Ok(t)
         });
         match parsed {
@@ -433,9 +477,7 @@ mod tests {
     fn load(db: &Db, key: &str) -> Transcript {
         let row = db.sessions().unwrap().into_iter().find(|r| r.key == key).unwrap();
         let mut t: Transcript = serde_json::from_str(&row.transcript).unwrap();
-        for c in &db.all_chunks().unwrap().remove(key).unwrap_or_default() {
-            t.items.extend(serde_json::from_str::<Vec<moe_core::Item>>(c).unwrap());
-        }
+        t.items = merge_items(std::mem::take(&mut t.items), &db.all_chunks().unwrap().remove(key).unwrap_or_default()).unwrap();
         let blobs = db.get_blobs(&t.unresolved_hashes()).unwrap();
         t.resolve_images(|h| blobs.get(h).cloned());
         t
@@ -451,7 +493,7 @@ mod tests {
         let img = moe_core::Img::new("image/png", vec![7; 1000]);
         for k in ["a", "b"] {
             let (mut row, mut t) = with_images(k, vec![img.clone()]);
-            write_save(&mut db, &mut Written::new(), &mut row, &mut t).unwrap();
+            write_save(&mut db, &mut Written::new(), true, &mut row, &mut t).unwrap();
         }
         assert_eq!(imgs_of(&mut load(&db, "a")), vec![img.clone()]);
         assert_eq!(imgs_of(&mut load(&db, "b")), vec![img]);
@@ -465,7 +507,7 @@ mod tests {
     fn gc_removes_only_unreferenced_blobs() {
         let (mut db, p) = temp_db("gc");
         let (mut row, mut t) = with_images("a", vec![moe_core::Img::new("image/png", vec![1; 50])]);
-        write_save(&mut db, &mut Written::new(), &mut row, &mut t).unwrap();
+        write_save(&mut db, &mut Written::new(), true, &mut row, &mut t).unwrap();
         db.put_blob("orphan", "image/png", &[9]).unwrap();
         assert_eq!(db.gc_blobs().unwrap(), 1);
         assert!(db.get_blob("orphan").unwrap().is_none());
@@ -479,7 +521,7 @@ mod tests {
     fn a_missing_blob_loads_as_a_placeholder() {
         let (mut db, p) = temp_db("missing");
         let (mut row, mut t) = with_images("a", vec![moe_core::Img::new("image/png", vec![1; 50])]);
-        write_save(&mut db, &mut Written::new(), &mut row, &mut t).unwrap();
+        write_save(&mut db, &mut Written::new(), true, &mut row, &mut t).unwrap();
         // Drop the blob while the row stays: delete the session, collect, put the row back alone.
         db.delete_session("a").unwrap();
         db.gc_blobs().unwrap();
@@ -496,7 +538,7 @@ mod tests {
         let (mut db, p) = temp_db("size");
         let imgs: Vec<_> = (0..39u8).map(|n| moe_core::Img::new("image/png", vec![n; 1_000_000])).collect();
         let (mut row, mut t) = with_images("a", imgs.clone());
-        write_save(&mut db, &mut Written::new(), &mut row, &mut t).unwrap();
+        write_save(&mut db, &mut Written::new(), true, &mut row, &mut t).unwrap();
         let before: usize = imgs.iter().map(|i| 4 * i.bytes.len().div_ceil(3)).sum();
         eprintln!("row size: before ~{before} bytes (base64), after {} bytes", row.transcript.len());
         assert!(row.transcript.len() < 10_000 && before > 50_000_000);
@@ -520,15 +562,15 @@ mod tests {
             t.push_user(format!("message {i} {}", "x".repeat(1000)), vec![]);
         }
         let mut w = Written::new();
-        let first = write_save(&mut db, &mut w, &mut row, &mut t).unwrap();
+        let first = write_save(&mut db, &mut w, true, &mut row, &mut t).unwrap();
         t.push_user("one more".into(), vec![]);
-        let second = write_save(&mut db, &mut w, &mut row, &mut t).unwrap();
-        let third = write_save(&mut db, &mut w, &mut row, &mut t).unwrap();
+        let second = write_save(&mut db, &mut w, true, &mut row, &mut t).unwrap();
+        let third = write_save(&mut db, &mut w, true, &mut row, &mut t).unwrap();
         eprintln!("bytes written: first {first}, one new item {second}, nothing new {third}");
         assert!(first > 100_000 && second < first / 2 && third < 2_000, "{first} {second} {third}");
         assert_eq!(load(&db, "a").items.len(), t.items.len());
         t.items.truncate(10);
-        write_save(&mut db, &mut w, &mut row, &mut t).unwrap();
+        write_save(&mut db, &mut w, true, &mut row, &mut t).unwrap();
         assert_eq!(load(&db, "a").items.len(), 10, "slices past the end are dropped");
         let _ = std::fs::remove_file(p);
     }
@@ -540,6 +582,58 @@ mod tests {
         row.transcript = serde_json::to_string(&t).unwrap();
         db.save_session(&row).unwrap();
         assert_eq!(load(&db, "a").items.len(), 1);
+        let _ = std::fs::remove_file(p);
+    }
+
+    fn user(text: &str) -> moe_core::Item {
+        moe_core::Item::User { text: text.into(), images: vec![], at: 0, system: None }
+    }
+
+    /// An older build saves the row inline after slices exist: the longer source wins, in both directions.
+    #[test]
+    fn the_source_with_more_items_wins_when_a_row_has_inline_items_and_slices() {
+        let slices = vec![serde_json::to_string(&[user("a"), user("b"), user("c")]).unwrap()];
+        // The old build added items inline: they are newer, the slices are stale.
+        let inline = vec![user("a"), user("b"), user("c"), user("old build")];
+        assert_eq!(merge_items(inline, &slices).unwrap().len(), 4);
+        // Only the slices have more (or the row has none, as the new build writes it).
+        assert_eq!(merge_items(vec![user("a")], &slices).unwrap().len(), 3);
+        assert_eq!(merge_items(vec![], &slices).unwrap().len(), 3);
+        // A tie goes to the row.
+        let tie = merge_items(vec![user("x"), user("y"), user("z")], &slices).unwrap();
+        assert!(matches!(&tie[0], moe_core::Item::User { text, .. } if text == "x"));
+        assert!(merge_items(vec![], &["not json".into()]).is_err());
+    }
+
+    #[test]
+    fn deleting_a_session_drops_its_slices_and_blobs_and_archiving_keeps_them() {
+        let (mut db, p) = temp_db("delete");
+        let (mut row, mut t) = with_images("a", vec![moe_core::Img::new("image/png", vec![3; 80])]);
+        let mut w = Written::new();
+        write_save(&mut db, &mut w, true, &mut row, &mut t).unwrap();
+        row.archived = true;
+        write_save(&mut db, &mut w, true, &mut row, &mut t).unwrap();
+        assert_eq!(load(&db, "a").items.len(), 1, "archiving keeps the slices");
+        assert_eq!(db.gc_blobs().unwrap(), 0, "the blob is referenced from a slice");
+        db.delete_session("a").unwrap();
+        assert!(db.all_chunks().unwrap().is_empty());
+        assert_eq!(db.gc_blobs().unwrap(), 1);
+        let _ = std::fs::remove_file(p);
+    }
+
+    #[test]
+    fn without_a_backup_saves_stay_inline_and_the_backup_is_made_once() {
+        let (mut db, p) = temp_db("inline-mode");
+        let (mut row, mut t) = with_images("a", vec![]);
+        write_save(&mut db, &mut Written::new(), false, &mut row, &mut t).unwrap();
+        assert!(db.all_chunks().unwrap().is_empty());
+        assert_eq!(serde_json::from_str::<Transcript>(&row.transcript).unwrap().items.len(), 1);
+        let copy = std::env::temp_dir().join(format!("moe-store-copy-{}.db", std::process::id()));
+        let _ = std::fs::remove_file(&copy);
+        db.backup_to(&copy).unwrap();
+        assert_eq!(Db::open(&copy).unwrap().sessions().unwrap().len(), 1);
+        assert!(db.backup_to(&copy).is_err(), "an existing file is never overwritten");
+        let _ = std::fs::remove_file(copy);
         let _ = std::fs::remove_file(p);
     }
 }
