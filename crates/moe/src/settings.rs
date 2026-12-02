@@ -38,6 +38,8 @@ pub struct Settings {
     pub limit_mode: Option<String>,
     /// Archive finished workers/reviewers by themselves and bring them back when needed (on unless turned off).
     pub auto_archive: Option<bool>,
+    /// "system" (default), "light" or "dark".
+    pub appearance: Option<String>,
 }
 
 pub fn data_dir() -> PathBuf {
@@ -89,6 +91,7 @@ impl Settings {
             start_figcraft: v["start_figcraft"].as_bool(),
             design_thumb_h: v["design_thumb_h"].as_f64().map(|x| x as f32),
             limit_mode: s("limit_mode"),
+            appearance: s("appearance"),
             auto_archive: v["auto_archive"].as_bool(),
         }
     }
@@ -97,7 +100,7 @@ impl Settings {
         let v = json!({
             "lang": self.lang, "agent": self.agent, "cwd": self.cwd, "level": self.level, "projects": self.projects, "plugins": self.plugins, "plugin_approved": self.plugin_approved,
             "thinking": self.thinking, "thinking_display": self.thinking_display, "perm_mode": self.perm_mode, "inspector": self.inspector, "sidebar": self.sidebar, "notifications": self.notifications, "names": self.names, "icons": self.icons,
-            "feat_blast_radius": self.feat_blast_radius, "start_figcraft": self.start_figcraft, "design_thumb_h": self.design_thumb_h, "limit_mode": self.limit_mode, "auto_archive": self.auto_archive,
+            "feat_blast_radius": self.feat_blast_radius, "start_figcraft": self.start_figcraft, "design_thumb_h": self.design_thumb_h, "limit_mode": self.limit_mode, "appearance": self.appearance, "auto_archive": self.auto_archive,
         });
         crate::store::with("save settings", |db| db.set_setting("app", &v.to_string()));
     }

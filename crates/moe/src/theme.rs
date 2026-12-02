@@ -88,9 +88,14 @@ impl Pal {
     }
 }
 
-/// Follows the macOS appearance; Atkinson Hyperlegible Next for text, the best installed mono for code.
+/// Follows the Appearance setting (system, light or dark); Atkinson Hyperlegible Next for text,
+/// the best installed mono for code.
 pub fn apply_theme(window: Option<&mut Window>, cx: &mut App) {
-    Theme::sync_system_appearance(window, cx);
+    match crate::settings::Settings::load().appearance.as_deref() {
+        Some("light") => Theme::change(gpui_component::ThemeMode::Light, window, cx),
+        Some("dark") => Theme::change(gpui_component::ThemeMode::Dark, window, cx),
+        _ => Theme::sync_system_appearance(window, cx),
+    }
     let p = Pal::of(cx);
     let fonts = cx.text_system().all_font_names();
     let mono = ["Atkinson Hyperlegible Mono", "JetBrains Mono", "SF Mono", "Menlo"].into_iter().find(|m| fonts.iter().any(|f| f == m));

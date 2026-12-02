@@ -30,6 +30,7 @@ impl Moe {
             design_thumb_h: self.design_thumb_h,
             limit_mode: Some(self.limit_mode.code().into()),
             auto_archive: Some(self.auto_archive),
+            appearance: Some(self.appearance.clone()),
         }
         .save();
     }
