@@ -26,6 +26,7 @@ impl Moe {
             names: self.project_names.clone(),
             icons: self.custom_icons.clone(),
             feat_blast_radius: Some(self.feat_blast_radius),
+            start_figcraft: Some(self.start_figcraft),
         }
         .save();
     }
