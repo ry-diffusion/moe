@@ -2,7 +2,7 @@
 //! Items are only appended (plans and tools update in place), so an item's index
 //! is a stable identity for UI animations.
 
-use std::sync::Arc;
+use std::sync::{Arc, OnceLock};
 
 use base64::Engine as _;
 use serde::{Deserialize, Serialize};
@@ -99,6 +99,36 @@ impl Transcript {
     /// A given version of an artifact (latest when `version` is None).
     pub fn artifact(&self, id: &str, version: Option<u32>) -> Option<&crate::Artifact> {
         self.artifacts.iter().rev().find(|a| a.id == id && version.is_none_or(|v| a.version == v))
+    }
+
+    fn images_mut(&mut self) -> impl Iterator<Item = &mut Img> {
+        self.items.iter_mut().flat_map(|i| match i {
+            Item::User { images, .. } | Item::Agent { images, .. } => images.iter_mut(),
+            Item::Tool(t) => t.images.iter_mut(),
+            _ => [].iter_mut(),
+        })
+    }
+
+    /// Every image with bytes, for the store to keep by hash.
+    pub fn images(&mut self) -> Vec<&Img> {
+        self.images_mut().map(|i| &*i).filter(|i| !i.bytes.is_empty()).collect()
+    }
+
+    /// Hashes of images read from a saved transcript that still need their bytes.
+    pub fn unresolved_hashes(&mut self) -> Vec<String> {
+        self.images_mut().filter(|i| i.is_stub()).map(|i| i.sha256().to_string()).collect()
+    }
+
+    /// Fills stub images from `find(hash) -> bytes`; a missing one becomes the "unavailable" image.
+    pub fn resolve_images(&mut self, mut find: impl FnMut(&str) -> Option<Vec<u8>>) {
+        for img in self.images_mut().filter(|i| i.is_stub()) {
+            if let Some(b) = find(img.sha256()) {
+                img.bytes = b.into();
+            } else {
+                tracing::warn!(sha256 = img.sha256(), "image blob missing; showing a placeholder");
+                *img = Img::unavailable();
+            }
+        }
     }
 
     pub fn push_user(&mut self, text: String, images: Vec<Img>) {

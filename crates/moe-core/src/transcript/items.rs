@@ -2,29 +2,67 @@ use super::*;
 
 /// An image in the chat, from the user or the agent. `bytes` is shared so clones are cheap
 /// and the UI can cache its decoded texture by pointer.
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug)]
 pub struct Img {
     pub mime: String,
     pub bytes: Arc<[u8]>,
+    /// SHA-256 (hex) of `bytes`, computed once; preset on a stub read from a saved transcript.
+    hash: Arc<OnceLock<String>>,
 }
 
-/// Saved as `{mime, data: base64}` so session files stay JSON.
+impl PartialEq for Img {
+    fn eq(&self, o: &Self) -> bool {
+        self.mime == o.mime && self.bytes == o.bytes
+    }
+}
+
+/// A 1x1 grey PNG shown when a saved image's bytes are gone.
+const UNAVAILABLE_PNG: &str = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNkYPhfDwAChwGA60e6kgAAAABJRU5ErkJggg==";
+
+/// Saved as `{mime, sha256}`: the bytes live once in the database's `blobs` table (the store
+/// writes them). The older `{mime, data: base64}` is still read.
 impl Serialize for Img {
     fn serialize<S: serde::Serializer>(&self, s: S) -> Result<S::Ok, S::Error> {
-        json!({"mime": self.mime, "data": base64::engine::general_purpose::STANDARD.encode(&self.bytes)}).serialize(s)
+        json!({"mime": self.mime, "sha256": self.sha256()}).serialize(s)
     }
 }
 
 impl<'de> Deserialize<'de> for Img {
     fn deserialize<D: serde::Deserializer<'de>>(d: D) -> Result<Self, D::Error> {
         let v = Value::deserialize(d)?;
-        Img::from_b64(v["mime"].as_str().unwrap_or("image/png"), v["data"].as_str().unwrap_or("")).ok_or_else(|| serde::de::Error::custom("bad image data"))
+        let mime = v["mime"].as_str().unwrap_or("image/png");
+        if let (Some(h), None) = (v["sha256"].as_str(), v.get("data")) {
+            return Ok(Img::stub(mime, h));
+        }
+        Img::from_b64(mime, v["data"].as_str().unwrap_or("")).ok_or_else(|| serde::de::Error::custom("bad image data"))
     }
 }
 
 impl Img {
     pub fn new(mime: impl Into<String>, bytes: Vec<u8>) -> Self {
-        Img { mime: mime.into(), bytes: bytes.into() }
+        Img { mime: mime.into(), bytes: bytes.into(), hash: Arc::default() }
+    }
+
+    /// An image known only by hash, until `Transcript::resolve_images` fills its bytes.
+    fn stub(mime: &str, hash: &str) -> Self {
+        Img { mime: mime.into(), bytes: Arc::from([]), hash: Arc::new(OnceLock::from(hash.to_string())) }
+    }
+
+    /// Hex SHA-256 of the bytes, hashed on first use.
+    pub fn sha256(&self) -> &str {
+        use sha2::{Digest as _, Sha256};
+        self.hash.get_or_init(|| Sha256::digest(&self.bytes).iter().fold(String::new(), |s, b| s + &format!("{b:02x}")))
+    }
+
+    /// Read from a saved transcript by hash and not resolved yet.
+    pub fn is_stub(&self) -> bool {
+        self.bytes.is_empty() && self.hash.get().is_some()
+    }
+
+    /// The stand-in for an image whose blob is missing.
+    pub fn unavailable() -> Self {
+        let bytes = base64::engine::general_purpose::STANDARD.decode(UNAVAILABLE_PNG).unwrap_or_default();
+        Img::new("image/png", bytes)
     }
 
     pub fn from_b64(mime: &str, data: &str) -> Option<Self> {
