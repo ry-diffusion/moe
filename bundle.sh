@@ -6,8 +6,9 @@ cd "$(dirname "$0")"
 # Debug while Moe is under development; PROFILE=release for an optimized build.
 PROFILE="${PROFILE:-debug}"
 if [ "$PROFILE" = release ]; then cargo build --release -p moe; else cargo build -p moe; fi
-# Built-in plugins (TypeScript → wasm); rebuilt only when missing.
-[ -f assets/plugins/backboard.wasm ] || ./scripts/build-plugins.sh
+# Built-in plugins (TypeScript → wasm); rebuilt when missing or when a source is newer than the build.
+W=assets/plugins/backboard.wasm
+{ [ -f "$W" ] && [ -z "$(find plugins/*/src plugins/*/plugin.json plugins/*/locales -newer "$W" 2>/dev/null | head -1)" ]; } || ./scripts/build-plugins.sh
 
 APP="dist/Moe.app"
 rm -rf "$APP"
