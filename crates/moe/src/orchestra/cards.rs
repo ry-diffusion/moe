@@ -206,7 +206,7 @@ impl Moe {
 
     /// On launch: a worker that never got its first turn (no holder, no ACP session, no agent output) gets its brief again.
     pub(crate) fn resume_unbriefed_workers(&mut self, cx: &mut Context<Self>) {
-        let todo: Vec<(u64, i64)> = self.sessions.iter().filter(|s| s.role == "worker" && s.acp_id.is_none() && s.queued.is_empty() && first_turn_never_started(&s.t.items) && !moe_acp::hold::alive(&s.key)).filter_map(|s| Some((s.id, s.card_id?))).collect();
+        let todo: Vec<(u64, i64)> = self.sessions.iter().filter(|s| s.role == "worker" && s.acp_id.is_none() && s.queued.is_empty() && needs_brief(s.archived, &s.t.items) && !moe_acp::hold::alive(&s.key)).filter_map(|s| Some((s.id, s.card_id?))).collect();
         for (sid, id) in todo {
             let Some(card) = store::with("card", |db| db.card(id)) else { continue };
             if card.lane == "done" || card.session_key.as_deref() != self.sessions.iter().find(|s| s.id == sid).map(|s| s.key.as_str()) {
@@ -455,6 +455,11 @@ impl Moe {
     }
 }
 
+/// An archived worker was put away on purpose: it is never revived.
+fn needs_brief(archived: bool, items: &[moe_core::Item]) -> bool {
+    !archived && first_turn_never_started(items)
+}
+
 /// Nothing but what Moe itself sent: the agent never answered, so the first turn never started.
 fn first_turn_never_started(items: &[moe_core::Item]) -> bool {
     items.iter().all(|i| matches!(i, moe_core::Item::User { .. }))
@@ -471,6 +476,8 @@ mod tests {
         assert!(first_turn_never_started(&[]), "empty transcript");
         assert!(first_turn_never_started(std::slice::from_ref(&brief)), "brief only");
         assert!(!first_turn_never_started(&[brief, Item::Agent { text: "on it".into(), images: vec![] }]), "agent output");
+        assert!(needs_brief(false, &[]));
+        assert!(!needs_brief(true, &[]), "archived");
     }
 
     #[test]
