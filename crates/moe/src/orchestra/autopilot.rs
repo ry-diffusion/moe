@@ -131,7 +131,7 @@ pub fn disk_ok(free: u64) -> bool {
 }
 
 /// Free bytes under `dir` (`df -Pk`); None when it cannot be read, which never blocks work.
-fn free_bytes(dir: &Path) -> Option<u64> {
+pub(super) fn free_bytes(dir: &Path) -> Option<u64> {
     let out = std::process::Command::new("df").arg("-Pk").arg(dir).output().ok()?;
     let text = String::from_utf8_lossy(&out.stdout);
     text.lines().nth(1)?.split_whitespace().nth(3)?.parse::<u64>().ok().map(|k| k * 1024)
@@ -307,7 +307,7 @@ impl Moe {
     /// The batch toast, bundle.sh and the guarded restart (Moe's own project only).
     fn autopilot_restart(&mut self, cx: &mut Context<Self>) {
         // Other projects: one batch toast once nothing else is waiting to merge.
-        if self.integrating.is_none() && self.autopilot.landed.iter().any(|l| !l.2) && !store::with("cards", |db| db.cards(None)).unwrap_or_default().iter().any(|c| c.lane == "ready") {
+        if self.integrating.is_none() && self.autopilot.landed.iter().any(|l| !l.2) && !self.integration_pending(None) {
             let (rest, mine): (Vec<_>, Vec<_>) = std::mem::take(&mut self.autopilot.landed).into_iter().partition(|l| l.2);
             self.autopilot.landed = rest;
             self.landed_toast(&mine);
@@ -316,7 +316,7 @@ impl Moe {
             return;
         }
         let Some(project) = self.moe_project() else { return };
-        let quiet_board = self.integrating.is_none() && !Self::board_cards(&project).iter().any(|c| c.lane == "ready");
+        let quiet_board = self.integrating.is_none() && !self.integration_pending(Some(&project));
         if self.autopilot.built.is_none() && !self.autopilot.bundling && quiet_board {
             self.autopilot.bundling = true;
             let n = self.autopilot.landed.len();
@@ -410,10 +410,23 @@ impl Moe {
             return;
         }
         tracing::info!("autopilot: restarting to apply the new build");
-        self.autopilot.landed.clear();
-        self.autopilot.built = None;
+        // Only what the build contained is applied; later landings stay for the next build.
+        let n = self.autopilot.built.take().unwrap_or_default();
+        drain_built(&mut self.autopilot.landed, n);
         self.save_all();
         cx.defer(crate::restart);
+    }
+
+    /// A ready card Autopilot will integrate (its project is on, the card unblocked, the checkout clean on the base branch):
+    /// the only kind worth waiting for before a build or a batch toast.
+    fn integration_pending(&self, only: Option<&Path>) -> bool {
+        let mut projects: Vec<String> = store::with("cards", |db| db.cards(None)).unwrap_or_default().into_iter().map(|c| c.project).collect();
+        projects.sort();
+        projects.dedup();
+        projects.into_iter().map(PathBuf::from).filter(|p| only.is_none_or(|o| o == p.as_path()) && p.is_dir() && self.autopilot_on(p)).any(|p| {
+            let clean = checkout_blocker(&git(&p, &["symbolic-ref", "--short", "HEAD"]).unwrap_or_default(), base_branch(&p).as_deref(), git(&p, &["status", "--porcelain"]).map_or(true, |s| !s.is_empty())).is_none();
+            clean && ready_waiting(&Self::board_cards(&p), |id| store::with("blockers", |db| db.open_blockers(id)).is_none_or(|b| !b.is_empty()))
+        })
     }
 
     /// The Moe project among the projects Autopilot works on, if any.
@@ -458,6 +471,16 @@ fn age_from_key(key: &str) -> Option<Duration> {
 
 fn decisions(card: i64) -> Vec<String> {
     store::with("events", |db| db.events(card)).unwrap_or_default().into_iter().filter(|e| e.kind == "decision").map(|e| e.text).collect()
+}
+
+/// A ready card Autopilot can integrate: it has a branch and nothing blocks it.
+fn ready_waiting(cards: &[Card], blocked: impl Fn(i64) -> bool) -> bool {
+    cards.iter().any(|c| c.lane == "ready" && c.branch.is_some() && !blocked(c.id))
+}
+
+/// Removes the first `n` landed entries (those the restarted build contains).
+fn drain_built<T>(landed: &mut Vec<T>, n: usize) {
+    landed.drain(..n.min(landed.len()));
 }
 
 /// A build made for `n` landed cards is current only if no card landed since it started.
@@ -588,6 +611,24 @@ mod tests {
         assert_eq!(failed, [7].into(), "8 left the inbox");
         let held = Candidate { held: failed.contains(&7), ..cand(7, true, 1) };
         assert_eq!(next_card(&[held, cand(9, false, 2)]), Some(9));
+    }
+
+    #[test]
+    fn only_integratable_ready_cards_hold_things_back() {
+        let card = |id, lane: &str, branch: Option<&str>| Card { id, lane: lane.into(), branch: branch.map(Into::into), ..Card::default() };
+        let cards = [card(1, "ready", Some("b")), card(2, "ready", None), card(3, "building", Some("b"))];
+        assert!(ready_waiting(&cards, |_| false));
+        assert!(!ready_waiting(&cards, |id| id == 1), "blocked by an open dependency");
+        assert!(!ready_waiting(&cards[1..], |_| false), "no branch, nothing to merge");
+    }
+
+    #[test]
+    fn a_restart_applies_only_what_the_build_contained() {
+        let mut landed = vec![1, 2, 3];
+        drain_built(&mut landed, 2);
+        assert_eq!(landed, vec![3], "the card that landed during the announce waits for the next build");
+        drain_built(&mut landed, 9);
+        assert_eq!(landed, Vec::<i32>::new());
     }
 
     #[test]

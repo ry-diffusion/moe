@@ -319,6 +319,10 @@ impl Moe {
                 let brief = a["brief"].as_str().or(a["prompt"].as_str()).ok_or("brief is required")?.to_string();
                 // Kept so Autopilot can re-spawn the card with its last brief.
                 store::with("brief", |db| db.log(id, "brief", &brief));
+                if let Some(free) = super::autopilot::free_bytes(&project).filter(|f| !super::autopilot::disk_ok(*f)) {
+                    tracing::warn!(free, card = id, "spawn_worker refused: low disk");
+                    return Err(format!("low disk: {} GB free, workers need at least 3 GB. Free some space first; Autopilot resumes by itself.", free >> 30));
+                }
                 let key = project_key(&project);
                 let wip = store::with("wip", |db| db.wip(&key)).unwrap_or(0);
                 let limit = wip_limit(&project);
