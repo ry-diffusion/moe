@@ -262,14 +262,7 @@ impl Moe {
             && let Some(s) = self.sessions.iter().find(|s| s.id == sid && s.agent == AgentKind::Codex)
         {
             let profile = s.profile_id.clone();
-            let blocked = limits.blocking_reset(crate::limits::now_secs()).is_some();
-            if profile.is_none() {
-                self.codex_limits = Some(limits.clone());
-            }
-            self.profile_limits.insert((AgentKind::Codex, profile.clone()), limits);
-            if blocked {
-                self.quota_hit(AgentKind::Codex, profile.as_deref(), cx);
-            }
+            self.profile_limits.entry((AgentKind::Codex, profile)).or_default().apply_live_codex(limits);
         }
         // Persistent permission rules answer before the mode or the user does.
         let rule_ctx = matches!(ev, Event::Permission { .. }).then(|| (self.perm_rules.clone(), self.project_of(sid).map(|p| p.display().to_string()).unwrap_or_default(), I18n::new(self.i18n.lang)));
@@ -392,7 +385,8 @@ impl Moe {
             return;
         }
         // Codex puts a plan-limit error on its terminal result so holder replay handles it too.
-        let r = r.map_err(|error| error.to_string()).and_then(|result| match result["_meta"]["moe"]["quotaError"].as_str() {
+        let quota_reported_at = r.as_ref().ok().and_then(|result| result["_meta"]["moe"]["quotaError"]["reportedAt"].as_i64()).filter(|t| *t > 0);
+        let r = r.map_err(|error| error.to_string()).and_then(|result| match result["_meta"]["moe"]["quotaError"]["message"].as_str() {
             Some(error) => Err(error.to_string()),
             None => Ok(result),
         });
@@ -431,7 +425,7 @@ impl Moe {
             Err(msg) => {
                 tracing::error!(sid, error = %msg, "prompt failed");
                 s.t.items.push(Item::Error { text: msg.clone() });
-                self.turn_failed(sid, &msg, cx);
+                self.turn_failed(sid, &msg, quota_reported_at, cx);
                 self.save(sid);
                 cx.notify();
                 return;
@@ -446,7 +440,7 @@ impl Moe {
         let stop = s.t.end_turn(&resp, secs);
         let cwd = s.cwd.clone();
         if let Some(text) = limit_text {
-            self.turn_failed(sid, &text, cx);
+            self.turn_failed(sid, &text, None, cx);
         } else if !self.sleeps.is_empty() {
             self.save_cuts();
         }
