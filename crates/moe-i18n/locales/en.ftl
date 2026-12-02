@@ -705,3 +705,12 @@ panel-open-popup = Open as popup
 panel-open-tile = Open as tile
 panel-to-dock = Move to dock
 panel-dock-back = Dock back
+
+sleep-badge = Sleeping until { $at }
+sleep-composer = Sleeping until { $at }. Message will be sent at { $at }.
+sleep-wake-now = Wake now
+set-limit-title = When the plan limit is hit
+set-limit-mode = On a usage limit
+set-limit-sleep = Sleep and resume
+set-limit-migrate = Offer to migrate
+set-limit-hint = Sleep and resume pauses every session of that account and continues them when the quota resets. Offer to migrate shows a toast to move them to another account or engine.

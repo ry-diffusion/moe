@@ -86,6 +86,8 @@ impl Moe {
             })
             .child(div().flex_1().min_w_0().truncate().child(title.clone()))
             .when_some(badge, gpui::ParentElement::child)
+            .when_some(self.sleeping_until(id), |d, until| d.child(h_flex().flex_none().gap(z(3.)).items_center().text_size(z(11.)).text_color(p.amber)
+                .child(icon(ph!("clock"), 11., p.amber)).child(Self::sleep_clock(until))))
             .when(s.has_activity(), |d| d.child(div().flex_none().text_right().text_size(z(11.)).text_color(p.subtle).child(ago(s.last_activity))))
             .child(indicator)
             .when_some(leading_card_id(s).and_then(|cid| self.card_popover_for(cid)), |d, pop| {
