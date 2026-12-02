@@ -491,6 +491,21 @@ impl Moe {
     }
 
     pub fn create_session(&mut self, agent: AgentKind, cwd: PathBuf, parent: Option<u64>, cx: &mut Context<Self>) -> u64 {
+        let id = self.create_background_session(agent, cwd, parent, cx);
+        if parent.is_none() {
+            let (model, effort) = (self.new_model.take(), self.new_effort.take());
+            if let Some(s) = self.session_mut(id) {
+                s.model = model;
+                s.effort = effort;
+            }
+            self.current = Some(id);
+        }
+        id
+    }
+
+    /// A session Moe starts on its own (worker, reviewer): it neither takes the screen nor the
+    /// model the user is picking in the composer.
+    pub fn create_background_session(&mut self, agent: AgentKind, cwd: PathBuf, parent: Option<u64>, cx: &mut Context<Self>) -> u64 {
         let id = self.next_id;
         self.next_id += 1;
         // The user's worktrees are listed under their project, not as projects of their own
@@ -504,15 +519,8 @@ impl Moe {
         s.branch_name = git_branch(&s.cwd);
         // Workers and reviewers too: an agent Moe starts works in the mode the user chose.
         s.perm_mode.clone_from(&self.new_perm_mode);
-        if parent.is_none() {
-            s.model = self.new_model.take();
-            s.effort = self.new_effort.take();
-        }
         tracing::info!(id, agent = agent.code(), cwd = %s.cwd.display(), ?parent, "session created");
         self.sessions.insert(0, s);
-        if parent.is_none() {
-            self.current = Some(id);
-        }
         cx.notify();
         id
     }
