@@ -198,6 +198,11 @@ impl Moe {
     }
 
     fn res_remove_worktree(&mut self, wt: Wt, window: &mut Window, cx: &mut Context<Self>) {
+        // The button is disabled for open cards; this keeps the rule true for any other caller.
+        if !wt.done {
+            tracing::warn!(card = wt.card, "refusing to remove the worktree of a card that is not done");
+            return;
+        }
         tracing::info!(card = wt.card, dir = %wt.dir.display(), "removing a done card's worktree from the Task Manager");
         let w = wt.clone();
         let task = cx.background_executor().spawn(async move { crate::orchestra::remove_worktree(&w.project, &w.dir, &w.branch, w.card) });
