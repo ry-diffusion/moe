@@ -855,6 +855,8 @@ impl Moe {
         // The FigCraft frames this card implements, and whether the review checked them (ADR 0028).
         let frames = crate::store::with("card frames", |db| db.card_frames(id)).unwrap_or_default();
         let checked = c.lane != "inbox" && crate::design_link::design_checked(&crate::store::with("card events", |db| db.events(id)).unwrap_or_default());
+        let changed = self.design_changed.get(&id).cloned();
+        let (changed_l, compare_l) = (i.t("card-design-changed"), i.t("card-design-compare"));
         let chips = (!frames.is_empty()).then(|| {
             h_flex()
                 .w_full()
@@ -872,6 +874,26 @@ impl Moe {
                         .child(crate::view::icon(ph!("bookmark-simple"), 11., p.subtle))
                         .child(div().min_w_0().truncate().text_size(z(11.)).text_color(p.muted).child(f.name.clone()))
                 }))
+                .when_some(changed, |d, (doc, frame)| {
+                    d.child(
+                        h_flex()
+                            .id(eid("design-changed", id))
+                            .px(z(6.))
+                            .py(z(2.))
+                            .gap(z(4.))
+                            .items_center()
+                            .rounded_full()
+                            .bg(p.amber.opacity(0.16))
+                            .cursor_pointer()
+                            .child(crate::view::icon(ph!("warning-circle"), 11., p.amber))
+                            .child(div().text_size(z(10.5)).text_color(p.amber).child(changed_l.clone()))
+                            .child(div().text_size(z(10.5)).text_color(p.amber).font_weight(FontWeight::MEDIUM).child(compare_l.clone()))
+                            .on_click(cx.listener(move |this, _, window, cx| {
+                                cx.stop_propagation();
+                                this.compare_design(doc.clone(), frame, window, cx);
+                            })),
+                    )
+                })
                 .when(checked, |d| {
                     d.child(
                         h_flex()
@@ -973,6 +995,7 @@ impl Moe {
         let lanes_tr: Vec<(&'static str, String)> = LANES.iter().map(|l| (*l, i.t(&format!("lane-{l}")))).collect();
         let move_to = i.t("card-move");
         let link_design = i.t("card-link-design");
+        let seen_l = self.design_changed.contains_key(&id).then(|| i.t("card-design-seen"));
         let entity = cx.entity();
         v_flex()
             .id(eid("card", id))
@@ -1034,10 +1057,15 @@ impl Moe {
                         });
                     }));
                 }
-                menu.separator().item(PopupMenuItem::new(link_design.clone()).on_click({
+                menu = menu.separator().item(PopupMenuItem::new(link_design.clone()).on_click({
                     let e = entity.clone();
                     move |_, _, cx| e.update(cx, |m, cx| m.pick_design_frame(id, cx))
-                }))
+                }));
+                if let Some(l) = seen_l.clone() {
+                    let e = entity.clone();
+                    menu = menu.item(PopupMenuItem::new(l).on_click(move |_, _, cx| e.update(cx, |m, cx| m.design_seen(id, cx))));
+                }
+                menu
             })
     }
 
