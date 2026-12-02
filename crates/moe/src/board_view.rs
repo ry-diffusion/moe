@@ -45,7 +45,10 @@ pub(crate) fn reviewer_menu(mut menu: PopupMenu, entity: &gpui::Entity<Moe>, pro
         for md in models {
             let (e, p, id) = (entity.clone(), proj.to_path_buf(), md.id.clone());
             let on = eff.1.as_deref() == Some(md.id.as_str());
+            let agent = eff.0;
             menu = menu.item(PopupMenuItem::new(md.name).checked(on).on_click(move |_, _, cx| {
+                // Pin the engine too: a model id is meaningless on another engine if the orchestrator moves.
+                crate::orchestra::set_project_pick(&p, "reviewer_agent", Some(agent.code()));
                 crate::orchestra::set_project_pick(&p, "reviewer_model", Some(&id));
                 e.update(cx, Moe::board_changed);
             }));
