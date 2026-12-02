@@ -268,6 +268,33 @@ mod tests {
     }
 
     #[test]
+    fn remove_worktree_deletes_a_clean_checkout_and_refuses_a_dirty_one() {
+        let root = std::env::temp_dir().join(format!("moe-rm-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        let repo = root.join("repo");
+        std::fs::create_dir_all(&repo).unwrap();
+        let sh = |args: &[&str]| git(&repo, &[&["-c", "user.name=t", "-c", "user.email=t@t", "-c", "commit.gpgsign=false"], args].concat()).unwrap();
+        sh(&["init", "-q", "-b", "main"]);
+        std::fs::write(repo.join("f"), "x").unwrap();
+        sh(&["add", "."]);
+        sh(&["commit", "-qm", "init"]);
+        let (clean, dirty) = (root.join("clean"), root.join("dirty"));
+        for (dir, br) in [(&clean, "moe/card-1"), (&dirty, "moe/card-2")] {
+            sh(&["worktree", "add", "-q", "-b", br, &dir.display().to_string()]);
+        }
+        std::fs::write(dirty.join("f"), "edited").unwrap();
+
+        assert!(remove_worktree(&repo, &clean, "moe/card-1", 1).is_ok());
+        assert!(!clean.exists());
+        assert!(!sh(&["worktree", "list"]).contains("clean"));
+
+        assert!(remove_worktree(&repo, &dirty, "moe/card-2", 2).is_err());
+        assert_eq!(std::fs::read_to_string(dirty.join("f")).unwrap(), "edited");
+        assert!(sh(&["worktree", "list"]).contains("dirty"));
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
     fn worktrees_live_outside_the_repo_per_card() {
         let a = worktree_dir(Path::new("/x/moe"), 3);
         assert!(a.ends_with("card-3"));
