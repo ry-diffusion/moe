@@ -173,8 +173,6 @@ impl Moe {
         }
     }
 
-    /// The worktree could not be made: the worker never started, so its lease and session go
-    /// and the card returns to the inbox with the reason.
     /// Sets the card's worktree up in the background, then sends the worker its brief. Also run on launch
     /// for a worker whose first turn never started (Moe restarted seconds after the spawn).
     pub(crate) fn start_worker_brief(&mut self, sid: u64, id: i64, proj: PathBuf, base: String, epoch: i64, brief: String, cx: &mut Context<Self>) {
@@ -206,20 +204,28 @@ impl Moe {
         .detach();
     }
 
-    /// On launch: a worker whose brief never went out (empty transcript) gets it again.
+    /// On launch: a worker that never got its first turn (no holder, no ACP session, no agent output) gets its brief again.
     pub(crate) fn resume_unbriefed_workers(&mut self, cx: &mut Context<Self>) {
-        let todo: Vec<(u64, i64)> = self.sessions.iter().filter(|s| s.role == "worker" && s.t.items.is_empty() && s.queued.is_empty()).filter_map(|s| Some((s.id, s.card_id?))).collect();
+        let todo: Vec<(u64, i64)> = self.sessions.iter().filter(|s| s.role == "worker" && s.acp_id.is_none() && s.queued.is_empty() && first_turn_never_started(&s.t.items) && !moe_acp::hold::alive(&s.key)).filter_map(|s| Some((s.id, s.card_id?))).collect();
         for (sid, id) in todo {
             let Some(card) = store::with("card", |db| db.card(id)) else { continue };
             if card.lane == "done" || card.session_key.as_deref() != self.sessions.iter().find(|s| s.id == sid).map(|s| s.key.as_str()) {
                 continue;
             }
             let (Some(base), Some(brief)) = (base_branch(std::path::Path::new(&card.project)), super::autopilot::last_brief(id)) else { continue };
+            // The unsent brief is already in the transcript; sending it again must not show it twice.
+            if let Some(s) = self.session_mut(sid)
+                && matches!(s.t.items.last(), Some(moe_core::Item::User { system: Some(k), .. }) if k == "worker")
+            {
+                s.t.items.pop();
+            }
             tracing::info!(sid, card = id, "resuming a worker whose brief never went out");
             self.start_worker_brief(sid, id, PathBuf::from(&card.project), base, card.lease_epoch, brief, cx);
         }
     }
 
+    /// The worktree could not be made: the worker never started, so its lease and session go
+    /// and the card returns to the inbox with the reason.
     fn worker_not_started(&mut self, sid: u64, card: i64, err: &str, cx: &mut Context<Self>) {
         tracing::error!(sid, card, error = %err, "worker worktree failed; spawn undone");
         // Autopilot must not retry this card in a loop; the orchestrator hears it through the move below.
@@ -449,9 +455,23 @@ impl Moe {
     }
 }
 
+/// Nothing but what Moe itself sent: the agent never answered, so the first turn never started.
+fn first_turn_never_started(items: &[moe_core::Item]) -> bool {
+    items.iter().all(|i| matches!(i, moe_core::Item::User { .. }))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_first_turn_that_never_started_is_resumed() {
+        use moe_core::Item;
+        let brief = Item::User { text: "brief".into(), images: vec![], at: 0, system: Some("worker".into()) };
+        assert!(first_turn_never_started(&[]), "empty transcript");
+        assert!(first_turn_never_started(std::slice::from_ref(&brief)), "brief only");
+        assert!(!first_turn_never_started(&[brief, Item::Agent { text: "on it".into(), images: vec![] }]), "agent output");
+    }
 
     #[test]
     fn roles_limit_the_tools() {
