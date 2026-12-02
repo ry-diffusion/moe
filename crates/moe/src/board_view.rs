@@ -84,6 +84,37 @@ pub(crate) fn lane_accent(lane: &str, p: &Pal) -> Hsla {
     }
 }
 
+/// The Consequences section of a card: who is affected, the five axes with their reasons, mitigations.
+/// Every row wraps inside the lane (min_w_0).
+fn consequences_section(r: &moe_core::consequences::Report, i: &moe_i18n::I18n, p: &Pal) -> gpui::Div {
+    let line = |label: String, text: String, color: Hsla| {
+        div().w_full().min_w_0().text_size(z(11.5)).line_height(z(16.)).text_color(p.muted).child(div().child(format!("{label} {text}")).text_color(color))
+    };
+    let head = |key: &str| div().w_full().min_w_0().pt(z(2.)).text_size(z(10.5)).font_weight(FontWeight::SEMIBOLD).text_color(p.subtle).child(i.t(key));
+    let mut d = v_flex().w_full().min_w_0().gap(z(3.)).p(z(8.)).rounded(z(8.)).bg(p.fill).child(head("consequences-title"));
+    if r.irreversible {
+        d = d.child(div().w_full().min_w_0().text_size(z(11.5)).font_weight(FontWeight::MEDIUM).text_color(p.red).child(i.t("consequences-irreversible")));
+    }
+    if !r.affected.is_empty() {
+        d = d.child(head("consequences-affected"));
+        for a in &r.affected {
+            d = d.child(line(format!("{}:", a.who), a.how.clone(), p.muted));
+        }
+    }
+    d = d.child(head("consequences-friction"));
+    for (name, a) in moe_core::consequences::AXES.iter().zip(&r.axes) {
+        let color = if a.score >= 4 { p.red } else if a.score >= 2 { p.amber } else { p.muted };
+        d = d.child(line(format!("{} {}/5", i.t(&format!("consequences-axis-{name}")), a.score), a.reason.clone(), color));
+    }
+    if !r.mitigations.is_empty() {
+        d = d.child(head("consequences-mitigations"));
+        for m in &r.mitigations {
+            d = d.child(line("•".into(), m.clone(), p.muted));
+        }
+    }
+    d
+}
+
 fn board_project_badge(dir: &Path, icon_file: Option<PathBuf>, p: &Pal) -> AnyElement {
     if let Some(f) = icon_file {
         return img(f).size(z(26.)).rounded(z(7.)).flex_none().into_any_element();
@@ -387,6 +418,32 @@ impl Moe {
             }))
             .child(crate::view::icon(ph!("lightning"), 13., if auto_on { p.acc } else { p.subtle }))
             .child(i.t(if auto_on { "autopilot-on" } else { "autopilot-off" }));
+        let gate_on = crate::orchestra::gate_enabled();
+        let gate_tip = i.t("consequences-gate-tip");
+        let gate_toggle = h_flex()
+            .id("board-consequences-gate")
+            .flex_none()
+            .h(z(30.))
+            .px(z(10.))
+            .gap(z(6.))
+            .items_center()
+            .rounded(z(8.))
+            .cursor_pointer()
+            .bg(if gate_on { p.acc.opacity(0.14) } else { p.chrome })
+            .border_1()
+            .border_color(if gate_on { p.acc.opacity(0.45) } else { p.line })
+            .text_size(z(12.5))
+            .font_weight(FontWeight::MEDIUM)
+            .text_color(if gate_on { p.acc } else { p.muted })
+            .hover(move |st| st.bg(p.hover))
+            .tooltip(move |window, cx| gpui_component::tooltip::Tooltip::new(gate_tip.clone()).build(window, cx))
+            .on_click(cx.listener(move |this, _, _, cx| {
+                crate::orchestra::set_gate_enabled(!gate_on);
+                this.autopilot_soon(cx);
+                cx.notify();
+            }))
+            .child(crate::view::icon(ph!("warning-circle"), 13., if gate_on { p.acc } else { p.subtle }))
+            .child(i.t(if gate_on { "consequences-gate-on" } else { "consequences-gate-off" }));
         let since = self.autopilot.seen_before.get(&crate::orchestra::project_key(project)).copied().unwrap_or(i64::MAX);
         let hap = crate::orchestra::happening(&cards, |c| self.card_last_line(c), since);
         let hap_strip = (!hap.running.is_empty() || !hap.waiting.is_empty() || !hap.landed.is_empty()).then(|| {
@@ -457,6 +514,7 @@ impl Moe {
                     ),
             )
             .child(div().flex_1())
+            .child(gate_toggle)
             .child(autopilot_toggle)
             .child(
                 h_flex()
@@ -835,6 +893,40 @@ impl Moe {
                     .child(i.ta("card-waits-for", &[("deps", refs.into())])),
             );
         }
+        let report = crate::orchestra::shown_report(c).map(|(_, r)| r);
+        let open = self.consequences.open.contains(&id);
+        if let Some(r) = &report {
+            let color = match r.badge() {
+                moe_core::consequences::Badge::Low => p.green,
+                moe_core::consequences::Badge::Medium => p.amber,
+                moe_core::consequences::Badge::High => p.red,
+            };
+            top_meta = top_meta.child(
+                div()
+                    .id(eid("consequences", id))
+                    .px(z(6.))
+                    .py(z(1.))
+                    .rounded_full()
+                    .cursor_pointer()
+                    .bg(color.opacity(if p.dark { 0.16 } else { 0.12 }))
+                    .text_size(z(10.5))
+                    .font_weight(FontWeight::MEDIUM)
+                    .text_color(color)
+                    .tooltip({
+                        let tip = i.t("consequences-tip");
+                        move |window, cx| gpui_component::tooltip::Tooltip::new(tip.clone()).build(window, cx)
+                    })
+                    .on_mouse_down(gpui::MouseButton::Left, |_, _, cx| cx.stop_propagation())
+                    .on_click(cx.listener(move |this, _, _, cx| {
+                        if !this.consequences.open.remove(&id) {
+                            this.consequences.open.insert(id);
+                        }
+                        cx.stop_propagation();
+                        cx.notify();
+                    }))
+                    .child(i.t(&format!("consequences-{}", r.badge().code()))),
+            );
+        }
         top_meta = top_meta.child(div().flex_1());
         if c.attempts > 1 {
             top_meta = top_meta.child(
@@ -1014,6 +1106,7 @@ impl Moe {
                         .child(n),
                 )
             })
+            .when_some(report.filter(|_| open).map(|r| consequences_section(&r, i, &p)), gpui::ParentElement::child)
             .when_some(chips, gpui::ParentElement::child)
             .when_some(branch_pill, gpui::ParentElement::child)
             .when_some(worker_footer, gpui::ParentElement::child)
