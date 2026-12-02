@@ -323,11 +323,16 @@ impl Moe {
         s.last_activity = std::time::SystemTime::now();
         let meta = if s.choice_dirty { json!({"model": s.model, "effort": s.effort, "permission_mode": s.perm_mode}) } else { json!({}) };
         s.choice_dirty = false;
+        let generation = s.connection_generation;
         let rx = client.prompt(&acp, blocks, meta);
         tracing::info!(sid, "prompt sent");
         cx.spawn(async move |this, cx| {
             let r = moe_acp::flat(rx.await);
-            this.update(cx, |this, cx| this.turn_done(sid, r, cx)).ok();
+            this.update(cx, |this, cx| {
+                if this.is_current_connection(sid, generation) {
+                    this.turn_done(sid, r, cx);
+                }
+            }).ok();
         })
         .detach();
         self.worker_resumed(sid, cx);

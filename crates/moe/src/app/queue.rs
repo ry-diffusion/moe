@@ -34,11 +34,12 @@ impl Moe {
             blocks.push(json!({"type": "text", "text": message.text}));
         }
         blocks.extend(message.images.iter().map(Img::to_block));
+        let generation = s.connection_generation;
         let rx = client.steer(&acp, &blocks, mid, now);
         cx.spawn(async move |this, cx| {
             let reply = moe_acp::flat(rx.await);
             this.update(cx, |this, cx| {
-                let Some(s) = this.session_mut(sid) else { return };
+                let Some(s) = this.session_mut(sid).filter(|s| s.connection_generation == generation) else { return };
                 match reply {
                     Ok(v) if v["pending"] == true => return,
                     Ok(_) => s.accept_steer(mid),
@@ -64,11 +65,12 @@ impl Moe {
         if s.queued[idx].steering {
             let (Some(c), Some(acp)) = (&s.client, &s.acp_id) else { return };
             s.queued[idx].changing = true;
+            let generation = s.connection_generation;
             let rx = c.change_steer(acp, mid, action == QueueAction::SendNow);
             cx.spawn_in(window, async move |this, cx| {
                 let r = moe_acp::flat(rx.await);
                 this.update_in(cx, |this, window, cx| {
-                    let Some(s) = this.session_mut(sid) else { return };
+                    let Some(s) = this.session_mut(sid).filter(|s| s.connection_generation == generation) else { return };
                     let Some(idx) = s.queued.iter().position(|m| m.id == mid) else { return };
                     s.queued[idx].changing = false;
                     match r {
