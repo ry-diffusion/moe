@@ -313,7 +313,7 @@ impl Moe {
                 .detach();
                 Ok("Moe restarts in a moment; you keep running and it reattaches.".into())
             }
-            "board_list" | "board_add" | "board_link_design" | "board_move" | "board_decide" | "spawn_worker" | "integrate" | "set_base_branch" | "adr" => self.board_tool(&req.tool, a, from, cx),
+            "board_list" | "board_add" | "board_link_design" | "board_design_reply" | "board_move" | "board_decide" | "spawn_worker" | "integrate" | "set_base_branch" | "adr" => self.board_tool(&req.tool, a, from, cx),
             "run_in_terminal" | "read_terminal" | "open_terminal_tab" | "list_terminal_tabs" | "stop_terminal_tab" => self.terminal_tool(&req.tool, a, from, cx),
             other => Err(format!("unknown tool {other}")),
         }

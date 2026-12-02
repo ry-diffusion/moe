@@ -296,11 +296,11 @@ impl Moe {
                     urgent: c.urgent,
                     created_at: c.created_at,
                     blocked: store::with("blockers", |db| db.open_blockers(c.id)).is_none_or(|b| !b.is_empty()),
-                    held: self.autopilot.spawn_failed.contains(&c.id) || held_by_consequences(&decisions(c.id)),
+                    held: self.autopilot.spawn_failed.contains(&c.id) || held_by_consequences(&decisions(c.id)) || crate::design_link::awaiting_start(&decisions(c.id)),
                 })
                 .collect();
             // A card held by its consequences note waits for the orchestrator; it is told once.
-            let held: Vec<i64> = cands.iter().filter(|c| c.held && !c.blocked && !self.autopilot.spawn_failed.contains(&c.id)).map(|c| c.id).collect();
+            let held: Vec<i64> = cands.iter().filter(|c| c.held && !c.blocked && !self.autopilot.spawn_failed.contains(&c.id) && !crate::design_link::awaiting_start(&decisions(c.id))).map(|c| c.id).collect();
             for id in held {
                 if self.autopilot.held_told.insert(id) {
                     tracing::info!(card = id, "autopilot: held by its consequences note");

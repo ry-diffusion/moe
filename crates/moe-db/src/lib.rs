@@ -286,7 +286,22 @@ impl Db {
         // Idempotent migration for existing moe.db files created before `heal_attempts`.
         let _ = conn.execute("ALTER TABLE cards ADD COLUMN heal_attempts INTEGER NOT NULL DEFAULT 0", []);
         tracing::debug!(path = %path.display(), "db open");
-        Ok(Db { conn })
+        let db = Db { conn };
+        db.migrate_frame_fingerprints()?;
+        Ok(db)
+    }
+
+    /// Once: links made before per-frame fingerprints hold the document hash in `revision`. Zero
+    /// means "unknown", so the next design sync adopts a fingerprint as the baseline instead of
+    /// reporting every such card as changed.
+    fn migrate_frame_fingerprints(&self) -> Result<()> {
+        const DONE: &str = "migrated:card_frames_fingerprint";
+        if self.setting(DONE)?.is_none() {
+            let n = self.conn.execute("UPDATE card_frames SET revision = 0", [])?;
+            self.set_setting(DONE, "1")?;
+            tracing::info!(links = n, "card frame revisions reset to adopt per-frame fingerprints");
+        }
+        Ok(())
     }
 
     pub fn open_default() -> Result<Self> {
@@ -757,6 +772,20 @@ mod tests {
         assert_eq!(db.card_frames(a).unwrap().len(), 2);
         assert_eq!(db.card_frames(b).unwrap().len(), 1);
         assert!(db.link_frame(&f(999, 1, 0)).is_err());
+    }
+
+    #[test]
+    fn old_document_hash_revisions_reset_once() {
+        let db = Db::memory().unwrap();
+        let a = card(&db, "a", false);
+        let f = |frame, revision| CardFrame { card_id: a, doc: "/d.figcraft".into(), frame, name: "F".into(), page: "P".into(), revision, linked_at: 0 };
+        db.link_frame(&f(1, 1_796_219_420_705_383_498)).unwrap();
+        db.migrate_frame_fingerprints().unwrap();
+        assert_eq!(db.card_frames(a).unwrap()[0].revision, 0);
+        // A fingerprint stored afterwards survives a later open.
+        db.link_frame(&f(1, 42)).unwrap();
+        db.migrate_frame_fingerprints().unwrap();
+        assert_eq!(db.card_frames(a).unwrap()[0].revision, 42);
     }
 
     #[test]
