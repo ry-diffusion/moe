@@ -63,7 +63,7 @@ impl Moe {
         }
         // Sent back from validating (review or gates) with a note: the worker that owns the
         // branch fixes it.
-        if before.lane == "validating" && card.lane == "building"
+        if matches!(before.lane.as_str(), "validating" | "ready") && card.lane == "building"
             && let Some(n) = note
             && let Some(wid) = card.session_key.as_ref().and_then(|k| self.sessions.iter().find(|s| &s.key == k && s.role == "worker" && !s.running)).map(|s| s.id)
         {
