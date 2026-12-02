@@ -628,6 +628,8 @@ changes-pr-opened = Opened PR/MR in browser.
 
 set-blast-radius = Blast Radius (heuristic scan)
 set-blast-radius-hint = Show a Blast Radius button in Changes that runs a heuristic text scan for files referencing the changed symbols (an approximate reference scan, not a call graph) and flags risky edits (migrations, auth, new dependencies, or weakened tests).
+set-auto-archive = Auto-archive finished agents
+set-auto-archive-hint = Workers and reviewers whose card is done (or whose role ended) are archived on their own, and come back when the card needs them again or a message arrives. Agents you unarchive by hand stay unarchived.
 br-btn = Blast Radius
 br-title = Blast Radius (heuristic scan)
 br-risk-low = Low risk

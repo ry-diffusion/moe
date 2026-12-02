@@ -22,7 +22,7 @@ mod cards;
 mod coordinator;
 mod gates;
 mod integrate;
-mod leases;
+pub(crate) mod leases;
 mod prompts;
 mod worktree;
 

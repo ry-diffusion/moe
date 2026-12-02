@@ -308,6 +308,7 @@ impl Render for SettingsWindow {
         let (td_get, td_set) = (self.main.clone(), self.main.clone());
         let (nt_get, nt_set) = (self.main.clone(), self.main.clone());
         let (br_get, br_set) = (self.main.clone(), self.main.clone());
+        let (aa_get, aa_set) = (self.main.clone(), self.main.clone());
         let (fc_get, fc_set) = (self.main.clone(), self.main.clone());
         let (ap_get, ap_set) = (self.main.clone(), self.main.clone());
         let general = SettingPage::new(i.t("set-general")).icon(Icon::empty().path(ph!("gear-six"))).group(
@@ -424,6 +425,22 @@ impl Render for SettingsWindow {
                         ),
                     )
                     .description(i.t("set-blast-radius-hint")),
+                )
+                .item(
+                    SettingItem::new(
+                        i.t("set-auto-archive"),
+                        SettingField::switch(
+                            move |cx| aa_get.read(cx).auto_archive,
+                            move |v, cx| {
+                                aa_set.update(cx, |m, cx| {
+                                    m.auto_archive = v;
+                                    m.save_settings();
+                                    cx.notify();
+                                });
+                            },
+                        ),
+                    )
+                    .description(i.t("set-auto-archive-hint")),
                 )
                 .item(
                     SettingItem::new(
