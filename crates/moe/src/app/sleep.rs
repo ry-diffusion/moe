@@ -53,19 +53,30 @@ impl Moe {
     pub(super) fn turn_failed(&mut self, sid: u64, msg: &str, cx: &mut Context<Self>) {
         let Some(s) = self.sessions.iter().find(|s| s.id == sid) else { return };
         let (agent, profile) = (s.agent, s.profile_id.clone());
-        if moe_core::migrate::is_rate_limit_error(msg) {
+        if moe_core::migrate::is_rate_limit_error(msg) || sleep::is_plan_limit(msg) {
             if self.limit_mode == LimitMode::Migrate {
                 self.suggest_quota_migration_from(agent, profile.as_deref(), cx);
                 return;
             }
             let now = now_secs();
-            let until = sleep::choose_until(self.exact_reset(agent, profile.as_deref(), now), sleep::parse_reset(msg, now, None), now);
-            self.sleep_agent(agent, profile.as_deref(), until, cx);
+            if let Some(until) = sleep::sleep_until(msg, self.exact_reset(agent, profile.as_deref(), now), now) {
+                self.sleep_agent(agent, profile.as_deref(), until, cx);
+            }
         }
         if self.sleeps.until(&sleep::key(agent.code(), profile.as_deref())).is_some()
             && let Some(s) = self.session_mut(sid)
         {
             s.sleep_cut = true;
+        }
+    }
+
+    /// The limits poll or a rejected `rate_limit_event` saw `(agent, profile)` blocked: sleep until
+    /// the window's exact reset, or (migrate mode) raise the toast.
+    pub(super) fn quota_hit(&mut self, agent: moe_acp::AgentKind, profile: Option<&str>, cx: &mut Context<Self>) {
+        if self.limit_mode == LimitMode::Migrate {
+            self.suggest_quota_migration_from(agent, profile, cx);
+        } else if let Some(until) = self.exact_reset(agent, profile, now_secs()) {
+            self.sleep_agent(agent, profile, until, cx);
         }
     }
 
