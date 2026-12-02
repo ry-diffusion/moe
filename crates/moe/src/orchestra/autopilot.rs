@@ -299,11 +299,11 @@ impl Moe {
                     urgent: c.urgent,
                     created_at: c.created_at,
                     blocked: store::with("blockers", |db| db.open_blockers(c.id)).is_none_or(|b| !b.is_empty()),
-                    held: self.autopilot.spawn_failed.contains(&c.id) || held_by_consequences(&decisions(c.id)) || report_pending(c),
+                    held: self.autopilot.spawn_failed.contains(&c.id) || held_by_consequences(&decisions(c.id)) || report_pending(c) || crate::design_link::awaiting_start(&decisions(c.id)),
                 })
                 .collect();
-            // A card without its report or with a high consequences decision waits for the orchestrator.
-            let held: Vec<i64> = cands.iter().filter(|c| c.held && !c.blocked && !self.autopilot.spawn_failed.contains(&c.id)).map(|c| c.id).collect();
+            // A card without its report or with a high consequences decision waits for the orchestrator; it is told once.
+            let held: Vec<i64> = cands.iter().filter(|c| c.held && !c.blocked && !self.autopilot.spawn_failed.contains(&c.id) && !crate::design_link::awaiting_start(&decisions(c.id))).map(|c| c.id).collect();
             for id in held {
                 if self.autopilot.held_told.insert(id) {
                     tracing::info!(card = id, "autopilot: held by its consequences note");
@@ -547,7 +547,7 @@ pub fn checkout_blocker(current: &str, base: Option<&str>, dirty: bool) -> Optio
 }
 
 /// The brief of the card's last spawn (kept by `spawn_worker`).
-fn last_brief(card: i64) -> Option<String> {
+pub(super) fn last_brief(card: i64) -> Option<String> {
     store::with("events", |db| db.events(card)).unwrap_or_default().into_iter().rev().find(|e| e.kind == "brief").map(|e| e.text)
 }
 

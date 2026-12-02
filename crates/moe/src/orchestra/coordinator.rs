@@ -156,17 +156,10 @@ impl Moe {
         let Some(s) = self.sessions.iter().find(|s| s.id == sid) else { return };
         match s.role.as_str() {
             "coordinator" => self.flush_coordinator(sid, cx),
-            // A reviewer is done once its card left validating: stop and archive it.
+            // A reviewer is done once its card left validating: stop it, and archive it (Settings).
             "reviewer" => {
-                let card_lane = s.card_id.and_then(|c| store::with("card", |db| db.card(c))).map(|c| c.lane);
-                let stop = super::leases::should_stop_finished_agent("reviewer", card_lane.as_deref(), s.running, s.connecting, s.t.tasks_running(), s.t.awake.is_some(), !s.queued.is_empty());
-                if stop && let Some(s) = self.session_mut(sid) {
-                    crate::app::stop_agent(s);
-                    s.client = None;
-                    s.acp_id = None;
-                    s.archived = true;
-                    self.save(sid);
-                }
+                let card = s.card_id;
+                self.stop_finished_agents(card, cx);
             }
             "worker" => {
                 let (key, tokens, last) = (s.key.clone(), s.t.usage.tokens, s.t.last_agent_text().unwrap_or_default());

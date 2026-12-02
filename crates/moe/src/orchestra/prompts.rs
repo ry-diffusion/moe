@@ -91,6 +91,7 @@ How to work:
 - Read docs/adr first. Accepted ADRs bind your change. If your work needs a decision that is not there, or would contradict one, stop: board_move to needs_you with the question as the note.
 - Impact before change: find every caller of what you change and fix them in the same change. Lock today's behaviour in a characterization test before refactoring. A change others depend on goes expand → migrate → contract.
 - Only this card. Never call spawn_worker or start_session.
+- To reach the orchestrator (a question, a blocker), call send_message with session_id \"orchestrator\"; never a numeric id.
 - Moe already mirrors this card to Backboard and keeps the task in sync. Do not call Backboard's add_task or update_task for it, whatever other instructions say about starting work there.
 - Commit your work on your branch with clear messages.
 - When it is done and your own checks pass, call board_move with card={id}, lane=\"validating\", epoch={epoch}, and a note saying what changed and what you verified. Moe then runs the project's gates and a clean-context reviewer reads your diff.
@@ -110,7 +111,7 @@ The card:
 
 Review the change on this branch: run `git diff {base}...HEAD` and `git log {base}..HEAD --oneline`, and read docs/adr. Do not edit files. Moe mirrors this card to Backboard itself: do not call Backboard's add_task or update_task for it.
 Check: does it do what the card asks, nothing more; does it respect the accepted ADRs; are callers of anything changed updated; is behaviour that changed covered by a test; anything risky (data loss, security, breaking an API consumer).
-Then call board_move with card={id}, epoch={epoch} and either lane=\"ready\" with a one-line verdict, or lane=\"building\" with the concrete problems (file:line, what is wrong, what would fix it) as the note. Keep the note short; only real problems.",
+Then call board_move with card={id}, epoch={epoch} and either lane=\"ready\" with a one-line verdict, or lane=\"building\" with the concrete problems (file:line, what is wrong, what would fix it) as the note. Keep the note short; only real problems. The orchestrator is session_id \"orchestrator\" in send_message.",
         id = card.id,
         title = card.title,
         spec = if card.spec.is_empty() { card.title.clone() } else { card.spec.clone() },

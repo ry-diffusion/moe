@@ -65,10 +65,12 @@ pub struct Moe {
     pub i18n: I18n,
     pub sessions: Vec<Session>,
     pub current: Option<u64>,
-    check_watches: Vec<crate::checks::Watch>,
+    pub(crate) check_watches: Vec<crate::checks::Watch>,
     next_id: u64,
     pub composer: Entity<TextareaState>,
     pub attachments: Vec<Img>,
+    /// Design frames/layers dragged into the composer (`design_ref.rs`).
+    pub design_refs: crate::design_ref::Refs,
     pub agent: AgentKind,
     pub cwd: PathBuf,
     pub level: Level,
@@ -151,6 +153,8 @@ pub struct Moe {
     /// The project whose kanban board fills the main area (orchestrator mode).
     pub board: Option<PathBuf>,
     pub board_version: u64,
+    /// Cards whose linked frame moved past its linked fingerprint: the frame to compare (doc, frame).
+    pub design_changed: std::collections::HashMap<i64, (String, i64)>,
     /// The "Link design" popup: the card being linked and what the design tool offered (ADR 0028).
     pub design_pick: Option<(i64, Result<Vec<crate::design_link::PickItem>, String>)>,
     pub board_lanes_scroll: gpui::ScrollHandle,
@@ -207,6 +211,8 @@ pub struct Moe {
     pub chat_find_idx: usize,
     pub feat_blast_radius: bool,
     pub start_figcraft: bool,
+    /// Finished workers/reviewers archive themselves and come back when needed.
+    pub auto_archive: bool,
     /// Design tab thumbnail height; None = the default.
     pub design_thumb_h: Option<f32>,
     /// Bumped on each thumbnail resize; the delayed save only runs for the latest.
@@ -214,6 +220,8 @@ pub struct Moe {
     /// Agents asleep on a plan limit and until when (card #151); persisted in the db.
     pub sleeps: moe_core::sleep::Sleeps,
     pub limit_mode: moe_core::sleep::LimitMode,
+    /// Appearance setting: "system", "light" or "dark".
+    pub appearance: String,
     /// Sleeping agents whose limits are being checked before they wake.
     pub sleep_probing: std::collections::BTreeSet<String>,
 }
@@ -286,6 +294,7 @@ impl Moe {
             next_id: 1,
             composer,
             attachments: vec![],
+            design_refs: crate::design_ref::Refs::default(),
             agent: s.agent.as_deref().and_then(AgentKind::from_code).unwrap_or(AgentKind::Claude),
             cwd,
             level: s.level.as_deref().and_then(|l| Level::ALL.into_iter().find(|x| x.code() == l)).unwrap_or_default(),
@@ -339,6 +348,7 @@ impl Moe {
             focus: cx.focus_handle(),
             _subs: subs,
             board: None,
+            design_changed: std::collections::HashMap::new(),
             design_pick: None,
             board_version: 0,
             board_lanes_scroll: gpui::ScrollHandle::new(),
@@ -374,13 +384,16 @@ impl Moe {
             chat_find_idx: 0,
             feat_blast_radius: s.feat_blast_radius.unwrap_or(true),
             start_figcraft: s.start_figcraft.unwrap_or(false),
+            auto_archive: s.auto_archive.unwrap_or(true),
             design_thumb_h: s.design_thumb_h,
             design_thumb_gen: 0,
             sleeps: crate::store::with("load sleeps", |db| db.setting("sleeps")).flatten().map(|t| moe_core::sleep::Sleeps::from_json(&t)).unwrap_or_default(),
             limit_mode: moe_core::sleep::LimitMode::from_code(s.limit_mode.as_deref()),
+            appearance: s.appearance.clone().unwrap_or_else(|| "system".into()),
             sleep_probing: std::collections::BTreeSet::default(),
         };
         me.add_project(me.cwd.clone(), cx);
+        me.start_design_watch(cx);
         if me.start_figcraft {
             // Hidden FigCraft for the Design tab; a no-op when it isn't installed or already runs.
             let roots = me.projects.clone();
@@ -402,6 +415,7 @@ impl Moe {
         for id in me.sessions.iter().map(|s| s.id).collect::<Vec<_>>() {
             me.reattach(id, cx);
         }
+        me.resume_unbriefed_workers(cx);
         let subs2 = cx.subscribe_in(&me.rename_input, window, |this, _, ev: &InputEvent, _, cx| match ev {
             InputEvent::PressEnter { .. } => this.finish_rename(cx),
             InputEvent::Blur => this.finish_rename(cx),
@@ -438,6 +452,8 @@ impl Moe {
             }
         })
         .detach();
+        // macOS switched light/dark while Moe is open: follow it (apply_theme keeps a forced mode).
+        me._subs.push(cx.observe_window_appearance(window, |_, window, cx| crate::theme::apply_theme(Some(window), cx)));
         // Side chat and browser address bar: Enter sends / loads.
         let (side_in, web_in) = (me.panels.side_input.clone(), me.panels.web_url.clone());
         me._subs.push(cx.subscribe_in(&side_in, window, |this, _, ev: &InputEvent, window, cx| {

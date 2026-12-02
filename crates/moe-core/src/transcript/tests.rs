@@ -410,6 +410,30 @@ fn diff_stats_count_lines_missing_from_the_other_side() {
     assert_eq!(Diff { path: "a".into(), old: None, new: "x\ny".into() }.stats(), (0, 2));
 }
 
+fn design() -> DesignMeta {
+    DesignMeta { doc: "/p/a.figcraft".into(), doc_name: "App".into(), frame: 7, frame_name: "Login".into(), layer: Some((9, "Button".into())), facts: "120×40; fill #fff".into(), context: "ctx".into() }
+}
+
+#[test]
+fn design_prompt_block_lists_the_facts() {
+    let b = design().prompt_block();
+    for want in ["document: App", "frame: Login (id 7)", "layer: Button (id 9)", "details: 120×40; fill #fff", "design_context: ctx"] {
+        assert!(b.contains(want), "{want} in {b}");
+    }
+    let bare = DesignMeta { facts: String::new(), context: String::new(), layer: None, ..design() }.prompt_block();
+    assert!(bare.contains("unavailable") && !bare.contains("layer:") && !bare.contains("design_context"));
+}
+
+#[test]
+fn design_image_round_trips_and_old_images_load() {
+    let mut im = Img::new("image/png", vec![1, 2, 3]);
+    im.design = Some(Arc::new(design()));
+    let back: Img = serde_json::from_str(&serde_json::to_string(&im).unwrap()).unwrap();
+    assert!(back.is_stub() && back.design == im.design);
+    let old: Img = serde_json::from_str(r#"{"mime":"image/png","data":"AQID"}"#).unwrap();
+    assert!(old.design.is_none() && *old.bytes == [1, 2, 3]);
+}
+
 #[test]
 fn img_serde_writes_a_hash_and_reads_both_formats() {
     let img = Img::new("image/png", vec![1, 2, 3]);
@@ -435,4 +459,77 @@ fn an_old_format_transcript_loads_and_resolving_fills_stubs() {
     back.resolve_images(|_| Some(vec![1, 2, 3]));
     assert_eq!(back.items, t2.items);
     assert_eq!(t.images().len(), 1);
+}
+
+#[test]
+fn plain_acp_mcp_tools_and_permissions_get_pretty_labels_and_metadata() {
+    let mut t = Transcript::default();
+    // Antigravity sends plain ACP tool_call + tool_call_update without _meta.moe.
+    t.apply(&up(json!({
+        "sessionUpdate": "tool_call",
+        "toolCallId": "c1",
+        "title": "Run mcp_moe_integrate",
+        "kind": "other",
+        "status": "in_progress",
+        "rawInput": {"card": 162, "toolSummary": "Integrate card #162"}
+    })));
+    t.apply(&up(json!({
+        "sessionUpdate": "tool_call_update",
+        "toolCallId": "c1",
+        "title": "Run mcp_moe_integrate",
+        "status": "completed",
+        "rawOutput": "integrating card #162"
+    })));
+    t.apply(&up(json!({
+        "sessionUpdate": "tool_call",
+        "toolCallId": "c2",
+        "title": "Run mcp_backboard_list_tasks",
+        "kind": "other",
+        "status": "completed",
+        "rawInput": {}
+    })));
+    // Shell command must NOT be misparsed as MCP even if its title starts with "Run mcp_...".
+    t.apply(&up(json!({
+        "sessionUpdate": "tool_call",
+        "toolCallId": "c3",
+        "title": "Run mcp_moe_restart_app",
+        "kind": "execute",
+        "status": "completed",
+        "rawInput": {"command": "echo mcp_moe_restart_app"}
+    })));
+    t.push_permission(
+        json!(1),
+        &json!({
+            "toolCall": {"title": "Run mcp_moe_restart_app", "rawInput": {}},
+            "options": [{"optionId": "allow", "name": "Allow", "kind": "allow_once"}]
+        }),
+    );
+
+    let Item::Tool(moe_call) = &t.items[0] else { panic!("expected moe tool") };
+    assert_eq!(moe_call.server.as_deref(), Some("moe"));
+    assert_eq!(moe_call.name.as_deref(), Some("integrate"));
+    assert_eq!(moe_call.title, "moe: integrate");
+    assert_eq!(moe_call.input.as_ref().and_then(|v| v["card"].as_i64()), Some(162));
+
+    let Item::Tool(bb_call) = &t.items[1] else { panic!("expected backboard tool") };
+    assert_eq!(bb_call.server.as_deref(), Some("backboard"));
+    assert_eq!(bb_call.name.as_deref(), Some("list_tasks"));
+    assert_eq!(bb_call.title, "backboard: list tasks");
+
+    let Item::Tool(sh_call) = &t.items[2] else { panic!("expected shell tool") };
+    assert_eq!(sh_call.server, None);
+    assert_eq!(sh_call.title, "Run mcp_moe_restart_app");
+
+    let Item::Permission(perm) = &t.items[3] else { panic!("expected permission") };
+    assert_eq!(perm.title, "moe: restart app");
+    assert_eq!(perm.tool.as_deref(), Some("mcp__moe__restart_app"));
+
+    // Saved history from older runs heals via normalize_mcp().
+    let mut legacy = Transcript::default();
+    legacy.items.push(Item::Tool(tool("other", "Run mcp_moe_restart_app", ToolStatus::Done)));
+    legacy.normalize_mcp();
+    let Item::Tool(healed) = &legacy.items[0] else { panic!("expected healed tool") };
+    assert_eq!(healed.server.as_deref(), Some("moe"));
+    assert_eq!(healed.name.as_deref(), Some("restart_app"));
+    assert_eq!(healed.title, "moe: restart app");
 }

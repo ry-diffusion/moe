@@ -6,8 +6,51 @@ use super::*;
 pub struct Img {
     pub mime: String,
     pub bytes: Arc<[u8]>,
+    /// Set when the image is the preview of a design element dragged from the Design tab: the
+    /// bubble shows a chip, and the prompt carries `DesignMeta::prompt_block`.
+    pub design: Option<Arc<DesignMeta>>,
     /// SHA-256 (hex) of `bytes`, computed once; preset on a stub read from a saved transcript.
     hash: Arc<OnceLock<String>>,
+}
+
+/// A `FigCraft` frame or layer attached to a message.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+pub struct DesignMeta {
+    pub doc: String,
+    pub doc_name: String,
+    pub frame: i64,
+    pub frame_name: String,
+    pub layer: Option<(i64, String)>,
+    /// One line of size, fills, text, font and radius; empty when `FigCraft` could not be read.
+    #[serde(default)]
+    pub facts: String,
+    /// `inspect.designContext` text, when available.
+    #[serde(default)]
+    pub context: String,
+}
+
+impl DesignMeta {
+    /// The element's own name: the layer when there is one, else the frame.
+    pub fn name(&self) -> &str {
+        self.layer.as_ref().map_or(&self.frame_name, |l| &l.1)
+    }
+
+    /// The structured block appended to the prompt (the bubble shows a chip instead).
+    pub fn prompt_block(&self) -> String {
+        let mut out = format!("[Design reference]\ndocument: {}\nframe: {} (id {})", self.doc_name, self.frame_name, self.frame);
+        if let Some((id, name)) = &self.layer {
+            out.push_str(&format!("\nlayer: {name} (id {id})"));
+        }
+        if self.facts.is_empty() {
+            out.push_str("\ndetails: unavailable (FigCraft was not reachable); the attached image is the preview");
+        } else {
+            out.push_str(&format!("\ndetails: {}", self.facts));
+        }
+        if !self.context.is_empty() {
+            out.push_str(&format!("\ndesign_context: {}", self.context));
+        }
+        out
+    }
 }
 
 impl PartialEq for Img {
@@ -23,7 +66,11 @@ const UNAVAILABLE_PNG: &str = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAAD
 /// writes them). The older `{mime, data: base64}` is still read.
 impl Serialize for Img {
     fn serialize<S: serde::Serializer>(&self, s: S) -> Result<S::Ok, S::Error> {
-        json!({"mime": self.mime, "sha256": self.sha256()}).serialize(s)
+        let mut v = json!({"mime": self.mime, "sha256": self.sha256()});
+        if let Some(d) = &self.design {
+            v["design"] = json!(d);
+        }
+        v.serialize(s)
     }
 }
 
@@ -31,21 +78,26 @@ impl<'de> Deserialize<'de> for Img {
     fn deserialize<D: serde::Deserializer<'de>>(d: D) -> Result<Self, D::Error> {
         let v = Value::deserialize(d)?;
         let mime = v["mime"].as_str().unwrap_or("image/png");
-        if let (Some(h), None) = (v["sha256"].as_str(), v.get("data")) {
-            return Ok(Img::stub(mime, h));
-        }
-        Img::from_b64(mime, v["data"].as_str().unwrap_or("")).ok_or_else(|| serde::de::Error::custom("bad image data"))
+        // Absent in old sessions.
+        let design = serde_json::from_value::<DesignMeta>(v["design"].clone()).ok().map(Arc::new);
+        let mut im = if let (Some(h), None) = (v["sha256"].as_str(), v.get("data")) {
+            Img::stub(mime, h)
+        } else {
+            Img::from_b64(mime, v["data"].as_str().unwrap_or("")).ok_or_else(|| serde::de::Error::custom("bad image data"))?
+        };
+        im.design = design;
+        Ok(im)
     }
 }
 
 impl Img {
     pub fn new(mime: impl Into<String>, bytes: Vec<u8>) -> Self {
-        Img { mime: mime.into(), bytes: bytes.into(), hash: Arc::default() }
+        Img { mime: mime.into(), bytes: bytes.into(), hash: Arc::default(), design: None }
     }
 
     /// An image known only by hash, until `Transcript::resolve_images` fills its bytes.
     fn stub(mime: &str, hash: &str) -> Self {
-        Img { mime: mime.into(), bytes: Arc::from([]), hash: Arc::new(OnceLock::from(hash.to_string())) }
+        Img { mime: mime.into(), bytes: Arc::from([]), hash: Arc::new(OnceLock::from(hash.to_string())), design: None }
     }
 
     /// Hex SHA-256 of the bytes, hashed on first use.

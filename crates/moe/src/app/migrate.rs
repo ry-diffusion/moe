@@ -5,11 +5,11 @@ use std::path::Path;
 use gpui::Context;
 use moe_acp::AgentKind;
 use moe_core::Item;
-use moe_core::migrate::{BatchScope, CardContext, SessionCandidate, build_handoff, select_batch};
+use moe_core::migrate::{BatchScope, CardContext, ContinuationContext, SessionCandidate, build_handoff, select_batch, should_continue_after_migration};
 use moe_plugins::wit_ui::{Button, Color, Notification, Progress};
 
 use super::Moe;
-use crate::{session::Session, store};
+use crate::{session::{PendingMessage, Session}, store};
 use crate::toast::APP;
 
 /// Formats an engine + optional profile + optional model id for dividers and handoff headers.
@@ -60,6 +60,7 @@ fn reset_agent_for_migration(s: &mut Session, expired: &str) {
     s.running = false;
     s.connecting = false;
     s.turn_started = None;
+    s.applying_model = false;
     s.last_seq = 0;
     s.idle_compacting = false;
     s.t.agent_exited();
@@ -95,14 +96,30 @@ impl Moe {
         cx: &mut Context<Self>,
     ) {
         let target_models = self.models_for(target_agent);
-        let Some((old_agent, old_profile, old_model, old_models, was_running, cwd, card_id, role)) = self
+        let Some((old_agent, old_profile, old_model, old_models, was_running, was_connecting, was_sleep_cut, last_failed, has_parent, cwd, card_id, role)) = self
             .sessions
             .iter()
             .find(|s| s.id == sid)
-            .map(|s| (s.agent, s.profile_id.clone(), s.model.clone(), s.models.clone(), s.running, s.cwd.clone(), s.card_id, s.role.clone()))
+            .map(|s| {
+                (
+                    s.agent,
+                    s.profile_id.clone(),
+                    s.model.clone(),
+                    s.models.clone(),
+                    s.running,
+                    s.connecting,
+                    s.sleep_cut,
+                    s.failed,
+                    s.parent.is_some(),
+                    s.cwd.clone(),
+                    s.card_id,
+                    s.role.clone(),
+                )
+            })
         else {
             return;
         };
+        let was_active = was_running || was_connecting;
 
         let same_engine = old_agent == target_agent;
         let same_profile = old_profile == target_profile;
@@ -122,27 +139,46 @@ impl Moe {
             crate::orchestra::set_project_pick(&cwd, "orch_model", target_model.as_deref());
         }
 
-        // Same engine AND same profile, and engine supports live model switch: just switch model.
+        // Same engine AND same profile, and engine supports live model switch: update model immediately.
         if same_engine && same_profile && matches!(old_agent, AgentKind::Claude | AgentKind::Codex) {
             if let Some(s) = self.session_mut(sid) {
+                let keep = s.display_title().to_string();
+                if !keep.is_empty() {
+                    s.title = keep;
+                }
+                s.t.title = None;
+                s.title_locked = true;
                 s.model = target_model;
+                s.choice_dirty = true;
                 s.t.items.push(Item::Migrated { from: from_label.clone(), to: to_label.clone() });
+                if was_running && s.queued.first().is_none_or(|m| m.system.as_deref() != Some("migrate")) {
+                    let msg = format!(
+                        "[moe] Model switched from {from_label} to {to_label} mid-turn. Resume immediately and continue seamlessly without redoing completed work."
+                    );
+                    s.queued.insert(0, PendingMessage::new(msg, vec![], Some("migrate")));
+                }
             }
-            tracing::info!(sid, %from_label, %to_label, "session switched model in place");
+            if was_running {
+                self.cancel_turn(sid, cx);
+            }
+            tracing::info!(sid, %from_label, %to_label, was_running, "session switched model in place");
             self.save(sid);
             self.board_changed(cx);
             cx.notify();
             return;
         }
 
-        // Cross-engine or cross-account profile: stop old process safely first so two agents
-        // never touch the same worktree concurrently, and clear resume id (scoped per config dir).
-        if was_running {
-            self.cancel_turn(sid, cx);
+        // Cross-engine or cross-account profile: cancel the outgoing turn and kill the old holder
+        // immediately so the replacement engine starts right away without concurrent writers.
+        if was_running
+            && let Some(s) = self.sessions.iter().find(|s| s.id == sid)
+            && let (Some(c), Some(a)) = (&s.client, &s.acp_id)
+        {
+            c.cancel(a);
         }
-        let card_ctx = card_id
-            .and_then(|cid| store::with("card", |db| db.card(cid)))
-            .map(|c| CardContext { id: c.id, title: c.title, spec: c.spec, note: c.note, branch: c.branch });
+        let card = card_id.and_then(|cid| store::with("card", |db| db.card(cid)));
+        let card_lane = card.as_ref().map(|c| c.lane.clone());
+        let card_ctx = card.map(|c| CardContext { id: c.id, title: c.title, spec: c.spec, note: c.note, branch: c.branch });
         let git_summary = git_state_summary(&cwd);
 
         let instructions = if role == "coordinator" {
@@ -159,10 +195,29 @@ impl Moe {
         let handoff = {
             let Some(s) = self.session_mut(sid) else { return };
             let buffered = !s.queue.is_empty();
+            let keep = s.display_title().to_string();
+            if !keep.is_empty() {
+                s.title = keep;
+            }
+            s.t.title = None;
+            s.title_locked = true;
+            s.sleep_cut = false;
             reset_agent_for_migration(s, &expired);
             s.preamble = instructions;
             s.inject_memory = true;
-            let mut h = build_handoff(&s.t, &from_label, &to_label, git_summary.as_deref(), card_ctx.as_ref(), was_running && !buffered);
+            let should_continue = should_continue_after_migration(
+                &s.t,
+                &ContinuationContext {
+                    role: &role,
+                    has_parent,
+                    card_lane: card_lane.as_deref(),
+                    was_running: was_active,
+                    sleep_cut: was_sleep_cut,
+                    last_failed,
+                    buffered,
+                },
+            );
+            let mut h = build_handoff(&s.t, &from_label, &to_label, git_summary.as_deref(), card_ctx.as_ref(), should_continue);
             if buffered {
                 h.push_str("\n\nMoe will send the buffered prompts and attachments in later turns. Wait for them before acting on their requests.");
             }
@@ -171,6 +226,7 @@ impl Moe {
             s.models = target_models;
             s.model = target_model;
             s.effort = None;
+            s.choice_dirty = false;
             // Clear the previous engine's context window stats until the new engine reports its own.
             s.t.context = None;
             s.t.usage.ctx_used = 0;
@@ -178,6 +234,9 @@ impl Moe {
             s.t.items.push(Item::Migrated { from: from_label.clone(), to: to_label.clone() });
             h
         };
+        if was_sleep_cut {
+            self.save_cuts();
+        }
         tracing::info!(sid, %from_label, %to_label, "session migrated with handoff");
         self.save(sid);
         self.send_system(sid, handoff, "migrate", cx);
@@ -190,21 +249,70 @@ impl Moe {
         let candidates: Vec<SessionCandidate> = self
             .sessions
             .iter()
-            .map(|s| SessionCandidate {
-                id: s.id,
-                project: self.project_of(s.id).unwrap_or_else(|| s.cwd.clone()).display().to_string(),
-                role: s.role.clone(),
-                agent: s.agent.code().to_string(),
-                model: s.model.clone(),
-                archived: s.archived,
-                running: s.running || s.connecting,
+            .map(|s| {
+                let card = s.card_id.and_then(|cid| store::with("card", |db| db.card(cid)));
+                let parent_coord = s
+                    .parent
+                    .and_then(|pid| self.sessions.iter().find(|p| p.id == pid && p.role == "coordinator"));
+                let project = card
+                    .as_ref()
+                    .map(|c| c.project.clone())
+                    .or_else(|| parent_coord.map(|p| p.cwd.display().to_string()))
+                    .unwrap_or_else(|| self.project_of(s.id).unwrap_or_else(|| s.cwd.clone()).display().to_string());
+                let card_lane = card.as_ref().map(|c| c.lane.as_str());
+                let is_worker_child = parent_coord.is_some();
+                let active_work = should_continue_after_migration(
+                    &s.t,
+                    &ContinuationContext {
+                        role: &s.role,
+                        has_parent: is_worker_child,
+                        card_lane,
+                        was_running: s.running || s.connecting,
+                        sleep_cut: s.sleep_cut,
+                        last_failed: s.failed,
+                        buffered: false,
+                    },
+                );
+                // A worker whose card is still open (validating, needs_you, ready…) can be handed back to building.
+                let active_work = active_work || moe_core::migrate::worker_card_open(&s.role, card_lane);
+                SessionCandidate {
+                    id: s.id,
+                    project,
+                    role: s.role.clone(),
+                    agent: s.agent.code().to_string(),
+                    model: s.model.clone(),
+                    archived: s.archived,
+                    running: s.running || s.connecting,
+                    is_worker_child,
+                    active_work,
+                }
             })
             .collect();
         let ids = select_batch(&candidates, &scope, target_agent.code(), target_model.as_deref());
         tracing::info!(count = ids.len(), ?scope, target = target_agent.code(), "batch migrating sessions");
+        // New workers (Autopilot) must follow the migration instead of the old engine.
+        if let BatchScope::ActiveWorkers { project } | BatchScope::ProjectSessions { project } = &scope {
+            Self::pick_workers(project, target_agent, target_model.as_deref());
+        }
         for id in ids {
             self.migrate_session(id, target_agent, target_model.clone(), cx);
         }
+    }
+
+    fn pick_workers(project: &str, agent: AgentKind, model: Option<&str>) {
+        let p = Path::new(project);
+        crate::orchestra::set_project_pick(p, "worker_agent", Some(agent.code()));
+        crate::orchestra::set_project_pick(p, "worker_model", model);
+    }
+
+    /// Preset: orchestrator on `(agent, orch_model)`, active workers (and future ones) on `(agent, worker_model)`.
+    pub fn migrate_preset(&mut self, project: String, agent: AgentKind, orch_model: Option<String>, worker_model: Option<String>, cx: &mut Context<Self>) {
+        // The batch only saves the orchestrator pick when it migrates one; an off or already-moved orchestrator must follow too.
+        let p = Path::new(&project);
+        crate::orchestra::set_project_pick(p, "orch_agent", Some(agent.code()));
+        crate::orchestra::set_project_pick(p, "orch_model", orch_model.as_deref());
+        self.migrate_batch(BatchScope::OrchestratorOnly { project: project.clone() }, agent, orch_model, cx);
+        self.migrate_batch(BatchScope::ActiveWorkers { project }, agent, worker_model, cx);
     }
 
     /// Suggests migrating non-archived sessions of `(from_agent, from_profile)` when a quota
