@@ -30,7 +30,7 @@ pub use cards::tool_allowed;
 use integrate::integrate_branch;
 
 pub use adr::*;
-pub use autopilot::{Autopilot, autopilot_enabled, happening, set_autopilot};
+pub use autopilot::{Autopilot, autopilot_enabled, set_autopilot};
 pub use gates::*;
 pub use prompts::*;
 pub use worktree::*;
