@@ -622,6 +622,8 @@ changes-pr-opened = PR/MR aberto no navegador.
 
 set-blast-radius = Blast Radius (varredura heurística)
 set-blast-radius-hint = Mostra um botão Blast Radius em Alterações que faz uma varredura heurística de texto por arquivos que referenciam os símbolos modificados (referências aproximadas, não um grafo de chamadas) e alerta sobre riscos (migrations, auth, dependências ou testes enfraquecidos).
+set-auto-archive = Arquivar agentes concluídos sozinho
+set-auto-archive-hint = Workers e revisores cujo card foi concluído (ou cujo papel terminou) são arquivados sozinhos e voltam quando o card precisa deles de novo ou chega uma mensagem. Agentes que você desarquivar na mão continuam desarquivados.
 br-btn = Blast Radius
 br-title = Blast Radius (varredura heurística)
 br-risk-low = Risco baixo

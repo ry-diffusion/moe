@@ -37,7 +37,78 @@ pub(crate) fn should_stop_finished_agent(
     }
 }
 
+/// Whether a stopped worker/reviewer is archived on its own: its role is over (worker: card in
+/// ready/done; reviewer: card out of validating), nothing is pending, and the user did not
+/// unarchive it by hand after an earlier automatic archive.
+pub(crate) fn should_auto_archive(enabled: bool, role: &str, card_lane: Option<&str>, archived: bool, user_kept: bool, busy: bool) -> bool {
+    if !enabled || archived || user_kept || busy {
+        return false;
+    }
+    match role {
+        "worker" => matches!(card_lane, Some("ready" | "done" | "archived")),
+        "reviewer" => card_lane.is_some_and(|l| l != "validating"),
+        _ => false,
+    }
+}
+
+/// Whether an automatically archived session comes back because its card needs it again
+/// (`needs_you`/`building` for the worker, `validating` for the reviewer).
+pub(crate) fn should_auto_unarchive(role: &str, card_lane: Option<&str>, auto_archived: bool) -> bool {
+    auto_archived
+        && match role {
+            "worker" => matches!(card_lane, Some("building" | "needs_you")),
+            "reviewer" => card_lane == Some("validating"),
+            _ => false,
+        }
+}
+
+/// Why a session is archived, kept in the settings table: `auto` (Moe archived it) or `kept`
+/// (the user unarchived it after that, so Moe leaves it alone).
+fn archive_flag(key: &str) -> Option<String> {
+    store::with("archive flag", |db| db.setting(&format!("autoarch:{key}"))).flatten()
+}
+
+fn set_archive_flag(key: &str, v: &str) {
+    store::with("archive flag", |db| db.set_setting(&format!("autoarch:{key}"), v));
+}
+
+/// A manual archive toggle: archiving clears the automatic state, unarchiving an automatic
+/// archive remembers the user's choice.
+pub(crate) fn note_manual_archive(key: &str, now_archived: bool) {
+    match (now_archived, archive_flag(key).as_deref()) {
+        (true, Some(f)) if !f.is_empty() => set_archive_flag(key, ""),
+        (false, Some("auto")) => set_archive_flag(key, "kept"),
+        _ => {}
+    }
+}
+
 impl Moe {
+    /// Brings an automatically archived session back (before a message reaches it).
+    pub fn auto_unarchive(&mut self, sid: u64, cx: &mut Context<Self>) {
+        let Some(s) = self.sessions.iter_mut().find(|s| s.id == sid && s.archived) else { return };
+        if archive_flag(&s.key).as_deref() != Some("auto") {
+            return;
+        }
+        tracing::info!(sid, key = %s.key, "auto-unarchived: it needs something again");
+        s.archived = false;
+        set_archive_flag(&s.key, "");
+        self.save(sid);
+        cx.notify();
+    }
+
+    /// The card of a worker/reviewer moved: its automatically archived sessions come back if it needs them.
+    pub fn auto_unarchive_for_card(&mut self, card_id: i64, lane: &str, cx: &mut Context<Self>) {
+        let ids: Vec<u64> = self
+            .sessions
+            .iter()
+            .filter(|s| s.card_id == Some(card_id) && s.archived && should_auto_unarchive(&s.role, Some(lane), archive_flag(&s.key).as_deref() == Some("auto")))
+            .map(|s| s.id)
+            .collect();
+        for id in ids {
+            self.auto_unarchive(id, cx);
+        }
+    }
+
     /// Every minute: renew leases of workers that are active, expire silent ones, and stop
     /// agents idle past `AGENT_TTL` (the next message reconnects and resumes them).
     pub fn leases_tick(&mut self, cx: &mut Context<Self>) {
@@ -120,23 +191,40 @@ impl Moe {
     /// lane (keeping the session, transcript and resume token intact so future messages resume it).
     pub fn stop_finished_agents(&mut self, card_id: Option<i64>, cx: &mut Context<Self>) {
         let mut stopped = false;
+        let (auto, current) = (self.auto_archive, self.current);
+        let mut archived = vec![];
         for s in &mut self.sessions {
-            if s.client.is_none() || !matches!(s.role.as_str(), "worker" | "reviewer") {
+            if !matches!(s.role.as_str(), "worker" | "reviewer") {
                 continue;
             }
             if card_id.is_some() && s.card_id != card_id {
                 continue;
             }
             let lane = s.card_id.and_then(|cid| store::with("card", |db| db.card(cid))).map(|c| c.lane);
-            if should_stop_finished_agent(&s.role, lane.as_deref(), s.running, s.connecting, s.t.tasks_running(), s.t.awake.is_some(), !s.queued.is_empty()) {
+            if s.client.is_some() && should_stop_finished_agent(&s.role, lane.as_deref(), s.running, s.connecting, s.t.tasks_running(), s.t.awake.is_some(), !s.queued.is_empty()) {
                 tracing::info!(sid = s.id, key = %s.key, role = %s.role, card = ?s.card_id, lane = ?lane, "stopping finished worker/reviewer agent process");
                 crate::app::stop_agent(s);
                 s.client = None;
                 s.acp_id = None;
                 stopped = true;
             }
+            if s.client.is_none() {
+                // Stopped (now or before): archive it if its role is over (never the one on screen).
+                let busy = s.running || s.connecting || s.t.tasks_running() || s.t.awake.is_some() || !s.queued.is_empty()
+                    || s.t.items.iter().any(|it| matches!(it, moe_core::Item::Permission(p) if p.answer.is_none()));
+                let kept = auto && !s.archived && archive_flag(&s.key).as_deref() == Some("kept");
+                if current != Some(s.id) && should_auto_archive(auto, &s.role, lane.as_deref(), s.archived, kept, busy) {
+                    tracing::info!(sid = s.id, role = %s.role, card = ?s.card_id, lane = ?lane, "auto-archiving finished worker/reviewer");
+                    s.archived = true;
+                    set_archive_flag(&s.key, "auto");
+                    archived.push(s.id);
+                }
+            }
         }
-        if stopped {
+        for id in &archived {
+            self.save(*id);
+        }
+        if stopped || !archived.is_empty() {
             cx.notify();
         }
     }
@@ -189,5 +277,41 @@ mod tests {
         // Coordinator and chat sessions are never stopped by this rule.
         assert!(!should_stop_finished_agent("coordinator", Some("done"), false, false, false, false, false));
         assert!(!should_stop_finished_agent("chat", None, false, false, false, false, false));
+    }
+
+    #[test]
+    fn auto_archive_rule() {
+        // enabled, role, lane, archived, user_kept, busy
+        assert!(should_auto_archive(true, "worker", Some("done"), false, false, false));
+        assert!(should_auto_archive(true, "worker", Some("ready"), false, false, false));
+        assert!(!should_auto_archive(true, "worker", Some("validating"), false, false, false));
+        assert!(!should_auto_archive(true, "worker", Some("building"), false, false, false));
+        assert!(!should_auto_archive(true, "worker", Some("needs_you"), false, false, false));
+        assert!(!should_auto_archive(true, "worker", None, false, false, false));
+        assert!(should_auto_archive(true, "reviewer", Some("ready"), false, false, false));
+        assert!(should_auto_archive(true, "reviewer", Some("building"), false, false, false));
+        assert!(!should_auto_archive(true, "reviewer", Some("validating"), false, false, false));
+        // Setting off, already archived, user's choice, or busy (running, queue, question, permission).
+        assert!(!should_auto_archive(false, "worker", Some("done"), false, false, false));
+        assert!(!should_auto_archive(true, "worker", Some("done"), true, false, false));
+        assert!(!should_auto_archive(true, "worker", Some("done"), false, true, false));
+        assert!(!should_auto_archive(true, "worker", Some("done"), false, false, true));
+        // Coordinator, side and chat sessions are never archived.
+        for role in ["coordinator", "side", "chat"] {
+            assert!(!should_auto_archive(true, role, Some("done"), false, false, false), "{role}");
+        }
+    }
+
+    #[test]
+    fn auto_unarchive_rule() {
+        assert!(should_auto_unarchive("worker", Some("building"), true));
+        assert!(should_auto_unarchive("worker", Some("needs_you"), true));
+        assert!(!should_auto_unarchive("worker", Some("done"), true));
+        assert!(!should_auto_unarchive("worker", Some("ready"), true));
+        assert!(should_auto_unarchive("reviewer", Some("validating"), true));
+        assert!(!should_auto_unarchive("reviewer", Some("building"), true));
+        // Archived by the user: never brought back automatically.
+        assert!(!should_auto_unarchive("worker", Some("building"), false));
+        assert!(!should_auto_unarchive("coordinator", Some("building"), true));
     }
 }

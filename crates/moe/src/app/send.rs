@@ -249,6 +249,7 @@ impl Moe {
 
     fn send_user_inner(&mut self, sid: u64, text: String, images: Vec<Img>, system: Option<&str>, cx: &mut Context<Self>) {
         let handoff = system == Some("migrate");
+        self.auto_unarchive(sid, cx);
         // Its agent sleeps on a plan limit: the message waits in the queue until it wakes.
         if self.sleeping_until(sid).is_some() {
             if let Some(s) = self.session_mut(sid) {

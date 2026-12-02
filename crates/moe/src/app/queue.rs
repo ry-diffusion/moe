@@ -33,6 +33,7 @@ impl Moe {
     }
 
     pub(super) fn steer(&mut self, sid: u64, mid: u64, now: bool, cx: &mut Context<Self>) {
+        self.auto_unarchive(sid, cx);
         let Some(s) = self.session_mut(sid) else { return };
         let (Some(client), Some(acp)) = (s.client.clone(), s.acp_id.clone()) else { return };
         let Some(message) = s.queued.iter_mut().find(|m| m.id == mid) else { return };
