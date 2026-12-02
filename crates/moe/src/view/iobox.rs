@@ -292,7 +292,7 @@ pub(crate) fn open_preview_dialog(
     copy_label: String,
     action: Option<(String, std::sync::Arc<dyn Fn(&mut Window, &mut App) + Send + Sync>)>,
 ) {
-    open_dialog(window, cx, title, 860., move |_, cx| {
+    open_dialog(window, cx, title, 860., move |_, _| {
         let t_copy = text.clone();
         let copy_lbl = copy_label.clone();
         let act = action.clone();
