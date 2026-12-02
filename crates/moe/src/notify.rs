@@ -21,6 +21,8 @@ pub struct Sess {
     pub pending: Vec<String>,
     /// The agent's last message.
     pub last: String,
+    /// A worker or reviewer of an Autopilot project: its turn ending is not news.
+    pub autopilot_worker: bool,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -97,7 +99,7 @@ pub fn step(st: &mut State, inp: &Input) -> (Vec<Note>, usize) {
         let was_running = st.running.contains(&s.id);
         if was_running && !s.running {
             st.unseen.insert(s.id);
-            if !on_screen(s.id) {
+            if !on_screen(s.id) && !s.autopilot_worker {
                 notes.push(Note { title: s.title.clone(), body: short(&s.last), target: Target::Session(s.id) });
             }
         }
@@ -139,6 +141,7 @@ impl Moe {
             .filter(|s| listed(s.archived, &s.role))
             .map(|s| Sess {
                 id: s.id,
+                autopilot_worker: matches!(s.role.as_str(), "worker" | "reviewer") && self.project_of(s.id).is_some_and(|p| crate::orchestra::autopilot_enabled(&p, self.coordinator(&p).is_some())),
                 title: s.title.clone(),
                 running: s.running,
                 pending: s
@@ -353,7 +356,7 @@ mod tests {
     use super::*;
 
     fn sess(id: u64, running: bool, pending: &[&str]) -> Sess {
-        Sess { id, title: format!("t{id}"), running, pending: pending.iter().map(ToString::to_string).collect(), last: "all done".into() }
+        Sess { id, title: format!("t{id}"), running, pending: pending.iter().map(ToString::to_string).collect(), last: "all done".into(), autopilot_worker: false }
     }
 
     fn input(focused: bool, current: Option<u64>, sessions: Vec<Sess>, needs_you: Vec<CardRow>) -> Input {
@@ -370,6 +373,15 @@ mod tests {
     fn first_tick_is_silent_but_counts() {
         let i = input(false, None, vec![sess(1, false, &["Run rm?"])], vec![CardRow { id: 7, title: "c".into(), session: None }]);
         assert_eq!(step(&mut State::default(), &i), (vec![], 2));
+    }
+
+    #[test]
+    fn an_autopilot_worker_ending_a_turn_is_silent_but_its_questions_are_not() {
+        let w = |running, pending: &[&str]| Sess { autopilot_worker: true, ..sess(1, running, pending) };
+        let mut st = primed(&input(false, None, vec![w(true, &[])], vec![]));
+        assert_eq!(step(&mut st, &input(false, None, vec![w(false, &[])], vec![])).0, vec![]);
+        let mut st = primed(&input(false, None, vec![w(true, &[])], vec![]));
+        assert_eq!(step(&mut st, &input(false, None, vec![w(true, &["Run rm?"])], vec![])).0.len(), 1);
     }
 
     #[test]
