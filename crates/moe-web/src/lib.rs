@@ -158,6 +158,22 @@ pub struct Web {
     url: Arc<Mutex<Option<String>>>,
     picked: Arc<Mutex<Vec<PickedElement>>>,
     pick_cancelled: Arc<AtomicBool>,
+    pick_active: Arc<AtomicBool>,
+}
+
+/// Handles one IPC message from the page. Pick messages are dropped unless pick mode is active:
+/// any page can call `window.ipc.postMessage`, so they are untrusted outside it.
+fn handle_ipc(body: &str, active: &AtomicBool, cancelled: &AtomicBool, picked: &Mutex<Vec<PickedElement>>) {
+    if !active.load(Ordering::Relaxed) {
+        return;
+    }
+    if body == PICK_CANCEL {
+        cancelled.store(true, Ordering::Relaxed);
+    } else if let Some(el) = parse_picked_payload(body)
+        && let Ok(mut g) = picked.lock()
+    {
+        g.push(el);
+    }
 }
 
 impl Web {
@@ -169,6 +185,8 @@ impl Web {
         let picked_tx = picked.clone();
         let pick_cancelled = Arc::new(AtomicBool::new(false));
         let cancel_tx = pick_cancelled.clone();
+        let pick_active = Arc::new(AtomicBool::new(false));
+        let active_rx = pick_active.clone();
         let url = normalize_url(url);
         tracing::debug!(%url, "opening embedded browser");
         let view = WebViewBuilder::new()
@@ -180,17 +198,10 @@ impl Web {
                 }
             })
             .with_ipc_handler(move |req| {
-                let body = req.body().as_str();
-                if body == PICK_CANCEL {
-                    cancel_tx.store(true, Ordering::Relaxed);
-                } else if let Some(el) = parse_picked_payload(body)
-                    && let Ok(mut g) = picked_tx.lock()
-                {
-                    g.push(el);
-                }
+                handle_ipc(req.body().as_str(), &active_rx, &cancel_tx, &picked_tx);
             })
             .build_as_child(parent)?;
-        Ok(Web { view, url: current, picked, pick_cancelled })
+        Ok(Web { view, url: current, picked, pick_cancelled, pick_active })
     }
 
     pub fn set_bounds(&self, bounds: Rect) {
@@ -231,11 +242,13 @@ impl Web {
     /// Injects the interactive element-picker overlay into the active page.
     pub fn start_pick(&self) {
         self.pick_cancelled.store(false, Ordering::Relaxed);
+        self.pick_active.store(true, Ordering::Relaxed);
         self.script(PICK_START_JS);
     }
 
     /// Removes the element-picker overlay from the active page.
     pub fn stop_pick(&self) {
+        self.pick_active.store(false, Ordering::Relaxed);
         self.script(PICK_STOP_JS);
     }
 
@@ -318,5 +331,21 @@ mod tests {
         assert!(md.contains("[Selected Element: `<button>` (`btn.primary`)]"), "{md}");
         assert!(md.contains("Text: Save changes"), "{md}");
         assert!(md.contains("```html\n<button class=\"primary\">Save changes</button>\n```"), "{md}");
+    }
+
+    #[test]
+    fn ipc_pick_messages_are_dropped_unless_pick_mode_is_active() {
+        use std::sync::atomic::{AtomicBool, Ordering};
+        use std::sync::Mutex;
+        let (active, cancelled, picked) = (AtomicBool::new(false), AtomicBool::new(false), Mutex::new(Vec::new()));
+        let payload = "moe-pick:v1\x1ebtn\x1ebutton\x1etext\x1e<button>";
+        super::handle_ipc(payload, &active, &cancelled, &picked);
+        super::handle_ipc(super::PICK_CANCEL, &active, &cancelled, &picked);
+        assert!(picked.lock().unwrap().is_empty() && !cancelled.load(Ordering::Relaxed));
+        active.store(true, Ordering::Relaxed);
+        super::handle_ipc(payload, &active, &cancelled, &picked);
+        super::handle_ipc(super::PICK_CANCEL, &active, &cancelled, &picked);
+        assert_eq!(picked.lock().unwrap().len(), 1);
+        assert!(cancelled.load(Ordering::Relaxed));
     }
 }
