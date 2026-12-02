@@ -68,6 +68,8 @@ pub struct Session {
     pub idle_compacted_at: Option<std::time::SystemTime>,
     /// True while a background idle `/compact` turn is running (hides TurnEnd/user-bubble noise).
     pub idle_compacting: bool,
+    /// The turn was cut by a plan limit (card #151): it gets "continue" when its agent wakes.
+    pub sleep_cut: bool,
     /// Optional agent account profile id (ADR 0018); `None` = default CLI directory.
     pub profile_id: Option<String>,
 }
@@ -308,6 +310,7 @@ impl Session {
             preamble: None,
             idle_compacted_at: None,
             idle_compacting: false,
+            sleep_cut: false,
             queued: vec![],
             queue_collapsed: false,
             profile_id: None,
