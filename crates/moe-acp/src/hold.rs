@@ -21,6 +21,8 @@ use crate::{AcpError, AgentKind, Result, start_child, tail_collector};
 const JOURNAL_CAP: usize = 64 << 20;
 /// How long a holder whose agent exited waits for a Moe to collect the exit notice.
 const GRACE: Duration = Duration::from_secs(600);
+/// After the agent exits, how long its stdout gets to reach EOF before the exit is delivered anyway.
+const STDOUT_DRAIN: Duration = Duration::from_secs(2);
 /// An agent nobody is attached to and that said nothing for this long is stopped
 /// (`MOE_HOLD_IDLE_TTL`, seconds, overrides it).
 const IDLE_TTL: Duration = Duration::from_secs(2 * 60 * 60);
@@ -230,25 +232,49 @@ fn serve_at(sock: &Path, cwd: &Path, program: &str, args: &[String], grace: Dura
     tracing::info!(sock = %sock.display(), "holder listening");
 
     let state = Arc::new(Mutex::new(State { journal: Journal::new(JOURNAL_CAP), client: None, generation: 0, exit: None, delivered: false, last_activity: Instant::now() }));
+    let (eof_tx, eof_rx) = std::sync::mpsc::channel::<()>();
     {
-        let (state, child, group, listener, sock) = (state.clone(), child.clone(), group.clone(), listener.clone(), sock.to_path_buf());
+        let state = state.clone();
         std::thread::spawn(move || {
             for line in BufReader::new(stdout).lines() {
                 let Ok(line) = line else { break };
                 let mut st = state.lock().unwrap();
+                if st.exit.is_some() {
+                    break;
+                }
                 st.last_activity = Instant::now();
                 let seq = st.journal.push(line.clone());
                 st.send(&frame(seq, &line));
             }
+            let _ = eof_tx.send(());
+        });
+    }
+    {
+        let (state, child, group, listener, sock) = (state.clone(), child.clone(), group.clone(), listener.clone(), sock.to_path_buf());
+        std::thread::spawn(move || {
+            // Watch the process, not stdout's EOF: anything else holding the pipe (a background child
+            // the agent left, or a spawn elsewhere that inherited the fd) would hide the exit forever.
             let status = loop {
-                if let Some(s) = child.lock().unwrap().try_wait().ok().flatten() {
-                    break Some(s);
+                {
+                    let mut child = child.lock().unwrap();
+                    match child.try_wait() {
+                        Ok(None) => {}
+                        Ok(Some(status)) => {
+                            // Stop the remaining group promptly, before waiting for buffered output.
+                            group.kill_descendants_after_exit(child.id());
+                            break Some(status);
+                        }
+                        Err(error) => {
+                            tracing::warn!(%error, "could not observe agent process");
+                            break None;
+                        }
+                    }
                 }
                 std::thread::sleep(Duration::from_millis(50));
             };
-            // The agent led its own group: what it left behind (claude, MCP servers) goes with it.
-            let pid = child.lock().unwrap().id();
-            group.kill_descendants_after_exit(pid);
+            if eof_rx.recv_timeout(STDOUT_DRAIN).is_err() {
+                tracing::warn!("agent exited but its stdout is still held open by another process");
+            }
             let tail = tail.lock().unwrap().trim().to_string();
             tracing::info!(?status, "agent exited");
             let mut st = state.lock().unwrap();
@@ -852,6 +878,30 @@ $null = [Console]::In.ReadLine()"#,
         c2.terminate();
         assert!(matches!(next(&mut rx2), Event::Exited(_)));
         server.join().unwrap();
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// Something still holding the agent's stdout (a background child it left, or a spawn elsewhere in
+    /// the process that inherited the pipe) must not hide the exit, and what the agent left is stopped.
+    #[cfg(unix)]
+    #[test]
+    fn exit_is_seen_while_a_leftover_holds_stdout() {
+        let dir = std::env::temp_dir().join(format!("moe-hold-leftover-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let sock = dir.join("h.sock");
+        let server = {
+            let (sock, dir) = (sock.clone(), dir.clone());
+            let (prog, args) = shell_inline(
+                r#"sleep 15 & echo '{"jsonrpc":"2.0","method":"session/update","params":{"n":1}}'; exit 0"#,
+            );
+            std::thread::spawn(move || serve_at(&sock, &dir, prog, &args, Duration::from_secs(600)).unwrap())
+        };
+        wait_alive(&sock, &server);
+        let (_c, mut rx) = Client::attach(&sock, 0).unwrap();
+        assert!(matches!(next(&mut rx), Event::Update(v) if v["n"] == 1), "the last update must arrive before exit");
+        assert!(matches!(next(&mut rx), Event::Exited(_)), "the exit was hidden by the open stdout");
+        join_within(server, "holder");
         let _ = std::fs::remove_dir_all(&dir);
     }
 
