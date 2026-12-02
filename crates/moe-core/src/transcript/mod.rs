@@ -131,6 +131,25 @@ impl Transcript {
         }
     }
 
+    /// Normalizes plain-ACP MCP tool/permission titles (e.g. Antigravity's `"Run mcp_<server>_<tool>"`)
+    /// so saved history renders with pretty MCP labels and Moe cards.
+    pub fn normalize_mcp(&mut self) {
+        for item in &mut self.items {
+            match item {
+                Item::Tool(t) => tools::normalize_mcp_tool(t, None),
+                Item::Permission(p) if p.command.is_none() => {
+                    if let Some((server, name)) = tools::parse_mcp_title(&p.title) {
+                        p.title = tools::format_mcp_label(&server, &name);
+                        if p.tool.is_none() {
+                            p.tool = Some(format!("mcp__{server}__{name}"));
+                        }
+                    }
+                }
+                _ => {}
+            }
+        }
+    }
+
     pub fn push_user(&mut self, text: String, images: Vec<Img>) {
         let at = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_secs());
         self.items.push(Item::User { text, images, at, system: None });
