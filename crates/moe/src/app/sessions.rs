@@ -344,6 +344,10 @@ impl Moe {
         if !self.open.remove(&(sid, idx)) {
             self.open.insert((sid, idx));
         }
+        // The chat list caches row heights: an expanded row drawn at its old height overlaps the next ones.
+        if self.current == Some(sid) {
+            self.list.remeasure();
+        }
         cx.notify();
     }
 
