@@ -12,6 +12,10 @@ impl AssetSource for Assets {
             "phosphor/arrow-clockwise.svg" => Some(include_bytes!("../../../assets/icons/phosphor/arrow-clockwise.svg")),
             "phosphor/arrow-down.svg" => Some(include_bytes!("../../../assets/icons/phosphor/arrow-down.svg")),
             "phosphor/arrows-out.svg" => Some(include_bytes!("../../../assets/icons/phosphor/arrows-out.svg")),
+            "phosphor/arrow-square-out.svg" => Some(include_bytes!("../../../assets/icons/phosphor/arrow-square-out.svg")),
+            "phosphor/arrows-left-right.svg" => Some(include_bytes!("../../../assets/icons/phosphor/arrows-left-right.svg")),
+            "phosphor/download-simple.svg" => Some(include_bytes!("../../../assets/icons/phosphor/download-simple.svg")),
+            "phosphor/floppy-disk.svg" => Some(include_bytes!("../../../assets/icons/phosphor/floppy-disk.svg")),
             "phosphor/arrow-up.svg" => Some(include_bytes!("../../../assets/icons/phosphor/arrow-up.svg")),
             "phosphor/bookmark-simple.svg" => Some(include_bytes!("../../../assets/icons/phosphor/bookmark-simple.svg")),
             "phosphor/caret-down.svg" => Some(include_bytes!("../../../assets/icons/phosphor/caret-down.svg")),
@@ -89,11 +93,32 @@ macro_rules! ph {
 mod tests {
     use super::*;
 
+    fn rs_files(dir: &std::path::Path, out: &mut Vec<std::path::PathBuf>) {
+        for e in std::fs::read_dir(dir).unwrap().flatten() {
+            let p = e.path();
+            if p.is_dir() { rs_files(&p, out) } else if p.extension().is_some_and(|x| x == "rs") { out.push(p) }
+        }
+    }
+
+    /// Every icon named through the ph macro in the sources must exist on disk and be served by `Assets`.
     #[test]
-    fn bundled_replacement_icons_exist() {
-        for path in [ph!("check"), ph!("arrows-out"), ph!("arrow-down"), ph!("arrow-clockwise")] {
-            let loaded = Assets.load(path).expect("asset lookup");
-            assert!(loaded.is_some(), "missing bundled icon asset: {path}");
+    fn every_used_phosphor_icon_is_bundled() {
+        let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR"));
+        let mut files = Vec::new();
+        rs_files(&root.join("src"), &mut files);
+        let mut used = std::collections::BTreeSet::new();
+        for f in files {
+            let src = std::fs::read_to_string(&f).unwrap();
+            for part in src.split("ph!(\"").skip(1) {
+                if let Some(name) = part.split('"').next() { used.insert(name.to_string()); }
+            }
+        }
+        assert!(used.len() > 10, "scan found too few icons: {used:?}");
+        for name in used {
+            let file = root.join("../../assets/icons/phosphor").join(format!("{name}.svg"));
+            assert!(file.exists(), "missing icon file: {}", file.display());
+            let path = format!("phosphor/{name}.svg");
+            assert!(Assets.load(&path).unwrap().is_some(), "Assets does not serve {path}");
         }
     }
 }
