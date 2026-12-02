@@ -143,6 +143,20 @@ impl LimitMode {
     }
 }
 
+/// A real plan limit ("You've hit your 5-hour limit · resets 1pm"), not a transient 429/529.
+pub fn is_plan_limit(text: &str) -> bool {
+    let t = text.to_ascii_lowercase();
+    t.contains("hit your") && t.contains("limit") || t.contains("usage limit") || t.contains("limit reached")
+}
+
+/// Whether `text` (an error or an `error` update) puts the agent to sleep, and until when:
+/// only a plan limit does (its text, a reset time in it, or a blocking window from the limits
+/// API); "overloaded" or a bare 429 never does.
+pub fn sleep_until(text: &str, exact: Option<i64>, now: i64) -> Option<i64> {
+    let parsed = parse_reset(text, now, None);
+    (is_plan_limit(text) || parsed.is_some() || exact.is_some()).then(|| choose_until(exact, parsed, now))
+}
+
 /// The sleep key: an agent kind (`claude`) or one of its accounts (`claude:work`).
 pub fn key(agent: &str, profile: Option<&str>) -> String {
     profile.map_or_else(|| agent.to_string(), |p| format!("{agent}:{p}"))
@@ -364,6 +378,22 @@ mod tests {
         assert_eq!(s.until("claude"), None);
         assert_eq!(key("claude", None), "claude");
         assert_eq!(key("claude", Some("w")), "claude:w");
+    }
+
+    #[test]
+    fn only_plan_limits_sleep() {
+        let now = ts(NOW);
+        let hit = "Usage limit reached · You've hit your 5-hour limit · resets 1pm (America/Sao_Paulo)";
+        assert_eq!(sleep_until(hit, None, now), Some(ts("2026-12-02T16:00:00Z")));
+        assert_eq!(sleep_until("You've hit your limit", None, now), Some(now + FALLBACK_SLEEP));
+        assert_eq!(sleep_until("usage limit", Some(now + 99), now), Some(now + 99));
+        // the exact reset wins over the text
+        assert_eq!(sleep_until(hit, Some(now + 5), now), Some(now + 5));
+        // transient errors do not, unless the limits API says a window is blocked
+        assert_eq!(sleep_until("API Error: 529 overloaded_error", None, now), None);
+        assert_eq!(sleep_until("429 Too Many Requests", None, now), None);
+        assert_eq!(sleep_until("rate limit", None, now), None);
+        assert!(!is_plan_limit("overloaded") && is_plan_limit("You've hit your 5-hour limit"));
     }
 
     #[test]
