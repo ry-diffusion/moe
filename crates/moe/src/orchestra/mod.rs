@@ -26,7 +26,7 @@ pub(crate) mod leases;
 mod prompts;
 mod worktree;
 
-pub use cards::tool_allowed;
+pub use cards::{reviewer_pick, tool_allowed};
 use integrate::integrate_branch;
 
 pub use adr::*;
