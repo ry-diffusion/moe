@@ -125,10 +125,14 @@ impl Moe {
         let project = PathBuf::from(&card.project);
         let base = base_branch(&project).unwrap_or_else(|| "HEAD~1".into());
         let parent = self.coordinator(&project);
-        let agent = parent.and_then(|c| self.sessions.iter().find(|s| s.id == c)).map_or(self.agent, |s| s.agent);
+        let orch = parent.and_then(|c| self.sessions.iter().find(|s| s.id == c)).map_or(self.agent, |s| s.agent);
+        let (agent, model) = reviewer_pick(project_pick(&project, "reviewer_agent").as_deref(), project_pick(&project, "reviewer_model"), orch);
         let sid = self.create_session(agent, dir, parent, cx);
         if let Some(s) = self.session_mut(sid) {
             s.role = "reviewer".into();
+            if model.is_some() {
+                s.model = model;
+            }
             s.level = moe_core::Level::Off;
             s.card_id = Some(card.id);
             s.title = format!("#{} {}", card.id, card.title);
@@ -469,8 +473,29 @@ fn first_turn_never_started(items: &[moe_core::Item]) -> bool {
     items.iter().all(|i| matches!(i, moe_core::Item::User { .. }))
 }
 
+/// Engine and model for a card's reviewer: the project's `reviewer_*` picks, else the orchestrator's engine
+/// with Sonnet on Claude (reviews cost more than workers otherwise).
+pub fn reviewer_pick(agent_code: Option<&str>, model: Option<String>, orch: AgentKind) -> (AgentKind, Option<String>) {
+    let agent = agent_code.and_then(AgentKind::from_code).unwrap_or(orch);
+    let model = model.or_else(|| (agent == AgentKind::Claude).then(|| "sonnet".to_string()));
+    (agent, model)
+}
+
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn reviewer_pick_defaults_and_overrides() {
+        use super::*;
+        // Claude orchestrator, nothing picked: same engine, Sonnet.
+        assert_eq!(reviewer_pick(None, None, AgentKind::Claude), (AgentKind::Claude, Some("sonnet".into())));
+        // Another engine has no cheap default: its own default model.
+        assert_eq!(reviewer_pick(None, None, AgentKind::Codex), (AgentKind::Codex, None));
+        assert_eq!(reviewer_pick(None, Some("opus".into()), AgentKind::Claude), (AgentKind::Claude, Some("opus".into())));
+        assert_eq!(reviewer_pick(Some("codex"), Some("gpt".into()), AgentKind::Claude), (AgentKind::Codex, Some("gpt".into())));
+        assert_eq!(reviewer_pick(Some("claude"), None, AgentKind::Codex), (AgentKind::Claude, Some("sonnet".into())));
+        assert_eq!(reviewer_pick(Some("nope"), None, AgentKind::Claude).0, AgentKind::Claude);
+    }
+
     use super::*;
 
     #[test]
