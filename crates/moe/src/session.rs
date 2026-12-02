@@ -25,6 +25,8 @@ pub struct Session {
     pub connecting: bool,
     pub running: bool,
     pub turn_started: Option<Instant>,
+    /// The next prompt is waiting for the Antigravity model selection to be acknowledged.
+    pub applying_model: bool,
     /// Orchestrator follow-ups sent since the user's last own message.
     pub rounds: u32,
     pub level: Level,
@@ -76,6 +78,8 @@ pub struct Session {
     pub sleep_cut: bool,
     /// Optional agent account profile id (ADR 0018); `None` = default CLI directory.
     pub profile_id: Option<String>,
+    /// True once renamed by the user or migrated, so engine `session_info_update` auto-titles cannot overwrite `title`.
+    pub title_locked: bool,
 }
 
 #[derive(Clone, Default)]
@@ -321,6 +325,7 @@ impl Session {
             connecting: false,
             running: false,
             turn_started: None,
+            applying_model: false,
             rounds: 0,
             level,
             queue: VecDeque::new(),
@@ -349,6 +354,7 @@ impl Session {
             queued: vec![],
             queue_collapsed: false,
             profile_id: None,
+            title_locked: false,
         }
     }
 
@@ -410,7 +416,21 @@ pub fn idle_compact_schedule(cache_ttl_secs: Option<u64>, last_activity: std::ti
 
 impl Session {
 
+    /// True when Moe owns this session's title and engine auto-titles (`session_info_update`)
+    /// must not override it (coordinators, workers, reviewers, side sessions, child tasks,
+    /// user-renamed sessions, and migrated sessions).
+    pub fn keeps_own_title(&self) -> bool {
+        self.title_locked
+            || self.role != "chat"
+            || self.card_id.is_some()
+            || self.parent.is_some()
+            || self.t.items.iter().any(|it| matches!(it, moe_core::Item::Migrated { .. }))
+    }
+
     pub fn display_title(&self) -> &str {
+        if self.keeps_own_title() && !self.title.is_empty() {
+            return &self.title;
+        }
         self.t.title.as_deref().filter(|s| !s.is_empty()).unwrap_or(&self.title)
     }
 
@@ -531,5 +551,45 @@ mod tests {
         assert!(!allow_orch_choice_for_worker_model(AgentKind::Claude, Some(AgentKind::Codex)));
         assert!(!allow_orch_choice_for_worker_model(AgentKind::Claude, Some(AgentKind::Agy)));
         assert!(!allow_orch_choice_for_worker_model(AgentKind::Claude, None));
+    }
+
+    #[test]
+    fn engine_auto_title_does_not_overwrite_protected_sessions() {
+        let mut coord = Session::new(1, AgentKind::Agy, PathBuf::from("/p"), Level::Off);
+        coord.role = "coordinator".into();
+        coord.title = "Orquestrador".into();
+        coord.t.title = Some("Ready. Acknowledging migration to Antigravity...".into());
+        assert_eq!(coord.display_title(), "Orquestrador");
+
+        let mut worker = Session::new(2, AgentKind::Agy, PathBuf::from("/p"), Level::Off);
+        worker.role = "worker".into();
+        worker.card_id = Some(162);
+        worker.title = "#162 Spike: FigCraft".into();
+        worker.t.title = Some("FigCraft Native Rendering Spike".into());
+        assert_eq!(worker.display_title(), "#162 Spike: FigCraft");
+
+        let mut child = Session::new(3, AgentKind::Agy, PathBuf::from("/p"), Level::Off);
+        child.parent = Some(1);
+        child.title = "Knot embed".into();
+        child.t.title = Some("Session Migration And Context Absorption".into());
+        assert_eq!(child.display_title(), "Knot embed");
+
+        let mut migrated = Session::new(4, AgentKind::Agy, PathBuf::from("/p"), Level::Off);
+        migrated.title = "Debug login".into();
+        migrated.t.items.push(moe_core::Item::Migrated { from: "Codex".into(), to: "Antigravity".into() });
+        migrated.t.title = Some("Ready. Acknowledging migration".into());
+        assert_eq!(migrated.display_title(), "Debug login");
+
+        let mut renamed = Session::new(5, AgentKind::Agy, PathBuf::from("/p"), Level::Off);
+        renamed.title = "Custom name".into();
+        renamed.title_locked = true;
+        renamed.t.title = Some("Agent generated title".into());
+        assert_eq!(renamed.display_title(), "Custom name");
+
+        // Fresh normal chat session still accepts engine-generated summary titles.
+        let mut chat = Session::new(6, AgentKind::Agy, PathBuf::from("/p"), Level::Off);
+        chat.title = "oi, investiga esse bug aqui pra mim".into();
+        chat.t.title = Some("Investigate Login Bug".into());
+        assert_eq!(chat.display_title(), "Investigate Login Bug");
     }
 }

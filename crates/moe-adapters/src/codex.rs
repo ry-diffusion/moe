@@ -197,7 +197,11 @@ impl Backend for Codex {
                     // No turn began, so no turn/completed will come: end the prompt with the error.
                     tracing::error!(error = %e, "turn/start failed");
                     if let Some(d) = done.lock().unwrap().take() {
-                        d(Err(e));
+                        if codex_quota_message(&e) {
+                            d(Ok(json!({"stopReason": "end_turn", "_meta": {"moe": {"quotaError": quota_metadata(e, None)}}})));
+                        } else {
+                            d(Err(e));
+                        }
                     }
                 }
             }),
@@ -444,16 +448,28 @@ fn step_status(s: &str) -> &'static str {
     }
 }
 
+fn codex_quota_message(msg: &str) -> bool {
+    let msg = msg.to_ascii_lowercase();
+    msg.contains("hit your usage limit") || msg.contains("usage limit reached") || msg.starts_with("codex usage limit:")
+}
+
 fn codex_quota_error(error: &Value) -> Option<String> {
     let msg = error["message"].as_str().unwrap_or_default();
-    if msg.to_ascii_lowercase().contains("usage limit") {
+    let info = error["codexErrorInfo"].as_str().or_else(|| error["data"]["codexErrorInfo"].as_str());
+    if codex_quota_message(msg) && info.is_none_or(|kind| kind == "usageLimitExceeded") {
         return Some(msg.to_string());
     }
-    let info = error.get("codexErrorInfo").or_else(|| error["data"].get("codexErrorInfo"));
-    if info.is_some_and(|value| value == "usageLimitExceeded") {
+    if info == Some("usageLimitExceeded") {
         return Some(if msg.is_empty() { "Codex usage limit reached".into() } else { format!("Codex usage limit: {msg}") });
     }
     None
+}
+
+fn quota_metadata(message: String, reported_at: Option<i64>) -> Value {
+    let reported_at = reported_at.unwrap_or_else(|| {
+        std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_secs() as i64)
+    });
+    json!({"message": message, "reportedAt": reported_at})
 }
 
 impl Translate {
@@ -586,7 +602,7 @@ impl Translate {
                 self.streamed.clear();
                 let mut result = json!({"stopReason": stop, "usage": {"inputTokens": i, "outputTokens": o, "totalTokens": i + o}});
                 if let Some(quota) = quota {
-                    result["_meta"]["moe"]["quotaError"] = json!(quota);
+                    result["_meta"]["moe"]["quotaError"] = quota_metadata(quota, t["completedAt"].as_i64());
                 }
                 me.finish(Ok(result));
             }
@@ -859,6 +875,18 @@ mod tests {
     }
 
     #[test]
+    fn a_codex_quota_rejection_at_turn_start_is_replayable() {
+        let me = codex_sink();
+        let rx = prompt_err(&me);
+        let id = *me.waiting.lock().unwrap().keys().next().unwrap();
+        translate().on(&me, &json!({"id": id, "error": {"message": "Plan exhausted", "data": {"codexErrorInfo": "usageLimitExceeded"}}}));
+        let result = rx.recv_timeout(Duration::from_secs(2)).unwrap().unwrap();
+        assert_eq!(result["_meta"]["moe"]["quotaError"]["message"], "Codex usage limit: Plan exhausted");
+        assert!(result["_meta"]["moe"]["quotaError"]["reportedAt"].as_i64().is_some_and(|stamp| stamp > 0));
+        assert_eq!(result["stopReason"], "end_turn");
+    }
+
+    #[test]
     fn a_codex_quota_notification_is_reported_on_the_failed_turn() {
         let me = codex_sink();
         let rx = prompt_err(&me);
@@ -867,9 +895,9 @@ mod tests {
         let error = json!({"codexErrorInfo": "usageLimitExceeded", "message": message});
         tr.on(&me, &json!({"method": "error", "params": {"error": error, "willRetry": false}}));
         assert!(rx.try_recv().is_err(), "wait for the terminal turn before reporting the error");
-        tr.on(&me, &json!({"method": "turn/completed", "params": {"turn": {"status": "failed", "error": null}}}));
+        tr.on(&me, &json!({"method": "turn/completed", "params": {"turn": {"status": "failed", "error": null, "completedAt": 1_796_240_000}}}));
         let result = rx.recv_timeout(Duration::from_secs(2)).unwrap().unwrap();
-        assert_eq!(result["_meta"]["moe"]["quotaError"], message);
+        assert_eq!(result["_meta"]["moe"]["quotaError"], json!({"message": message, "reportedAt": 1_796_240_000}));
         assert_eq!(result["stopReason"], "end_turn");
         assert!(tr.quota_error.is_none());
 

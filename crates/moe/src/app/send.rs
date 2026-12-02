@@ -1,6 +1,7 @@
 use std::path::PathBuf;
 use std::time::{Duration, Instant};
 
+use futures::future::Either;
 use gpui::{ClipboardEntry, ClipboardItem, Context, Window};
 use moe_acp::AgentKind;
 use moe_core::orchestrator::Decision;
@@ -112,9 +113,15 @@ impl Moe {
         }
     }
 
-    pub(super) fn submit_message(&mut self, window: &mut Window, defer: bool, cx: &mut Context<Self>) {
+    pub(crate) fn submit_message(&mut self, window: &mut Window, defer: bool, cx: &mut Context<Self>) {
         let text = self.composer.read(cx).value().trim().to_string();
-        if text.is_empty() && self.attachments.is_empty() {
+        if text.is_empty() && self.attachments.is_empty() && self.design_refs.list.is_empty() {
+            return;
+        }
+        let is_cmd = text == "/clear" || text == "/remember" || text.starts_with("/remember ") || text == "/map";
+        if !is_cmd && self.design_refs.has_pending_no_preview() {
+            self.design_refs.defer_send(window.window_handle(), self.current, defer);
+            cx.notify();
             return;
         }
         self.composer.update(cx, |s, cx| s.set_value("", window, cx));
@@ -146,14 +153,16 @@ impl Moe {
         // Moe's own commands above never reach the agent, even while a turn runs.
         // Busy: like Claude Desktop, the message joins the running turn (steer, ADR 0012); agy
         // can't steer, so it queues and goes out when the turn ends.
+        let images = self.take_attachments();
+        if text.is_empty() && images.is_empty() {
+            return;
+        }
         if let Some(id) = self.current
             && self.is_busy(id)
         {
-            let images = std::mem::take(&mut self.attachments);
             self.queue_message(id, text, images, defer, cx);
             return;
         }
-        let images = std::mem::take(&mut self.attachments);
         let sid = match self.current {
             Some(id) => id,
             None => self.create_session(self.agent, self.cwd.clone(), None, cx),
@@ -240,6 +249,7 @@ impl Moe {
 
     fn send_user_inner(&mut self, sid: u64, text: String, images: Vec<Img>, system: Option<&str>, cx: &mut Context<Self>) {
         let handoff = system == Some("migrate");
+        self.auto_unarchive(sid, cx);
         // Its agent sleeps on a plan limit: the message waits in the queue until it wakes.
         if self.sleeping_until(sid).is_some() {
             if let Some(s) = self.session_mut(sid) {
@@ -259,12 +269,13 @@ impl Moe {
         }
         s.rounds = 0;
         let mut blocks: Vec<Value> = images.iter().map(Img::to_block).collect();
+        let text_sent = crate::design_ref::prompt_text_with_designs(&text, &images);
         // A fork's first message carries the conversation it came from.
         let forked = std::mem::take(&mut s.fork_context);
         let sent = if forked { format!("{}
 
 ---
-{text}", fork_preamble(s)) } else { text.clone() };
+{text_sent}", fork_preamble(s)) } else { text_sent };
         // Memory goes into a chat's first message, and into the first one after a fork, rewind or migration.
         let fresh = s.t.items.is_empty() | forked | std::mem::take(&mut s.inject_memory);
         let mem = (s.role == "chat" && fresh).then(|| crate::memory::context_block(&s.cwd)).flatten();
@@ -323,11 +334,43 @@ impl Moe {
         s.turn_started = Some(Instant::now());
         s.last_activity = std::time::SystemTime::now();
         let meta = if s.choice_dirty { json!({"model": s.model, "effort": s.effort, "permission_mode": s.perm_mode}) } else { json!({}) };
+        let configure_model = s.model.clone().filter(|_| s.agent == AgentKind::Agy && s.choice_dirty).map(|model| {
+            let (client, acp) = (client.clone(), acp.clone());
+            async move { client.set_model_config(&acp, &model).await }
+        });
+        s.applying_model = configure_model.is_some();
         s.choice_dirty = false;
         let generation = s.connection.generation();
-        let rx = client.prompt(&acp, blocks, meta);
-        tracing::info!(sid, "prompt sent");
+        let started = s.turn_started;
+        let send = move || {
+            tracing::info!(sid, "prompt sent");
+            client.prompt(&acp, blocks, meta)
+        };
+        let pending = match configure_model {
+            Some(configure) => Either::Left((configure, send)),
+            None => Either::Right(send()),
+        };
         cx.spawn(async move |this, cx| {
+            let rx = match pending {
+                Either::Right(rx) => rx,
+                Either::Left((configure, send)) => {
+                    let result = configure.await;
+                    let rx = this.update(cx, |this, cx| {
+                        let s = this.session_mut(sid).filter(|s| s.connection.is_current(generation) && s.running && s.turn_started == started)?;
+                        if !std::mem::take(&mut s.applying_model) {
+                            this.turn_done(sid, Ok(json!({"stopReason": "cancelled"})), cx);
+                        } else if let Err(e) = result {
+                            s.choice_dirty = true;
+                            this.turn_done(sid, Err(e), cx);
+                        } else {
+                            return Some(send());
+                        }
+                        None
+                    });
+                    let Ok(Some(rx)) = rx else { return };
+                    rx
+                }
+            };
             let r = moe_acp::flat(rx.await);
             this.update(cx, |this, cx| {
                 if this.is_current_connection(sid, generation) {
@@ -359,7 +402,9 @@ impl Moe {
     pub fn cancel_turn(&mut self, sid: u64, cx: &mut Context<Self>) {
         let Some(s) = self.session_mut(sid) else { return };
         tracing::info!(sid, "cancel requested");
-        if let (Some(c), Some(a)) = (&s.client, &s.acp_id) {
+        if std::mem::take(&mut s.applying_model) {
+            s.choice_dirty = true;
+        } else if let (Some(c), Some(a)) = (&s.client, &s.acp_id) {
             c.cancel(a);
         }
         let started = s.turn_started;

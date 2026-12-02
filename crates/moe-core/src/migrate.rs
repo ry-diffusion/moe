@@ -3,6 +3,7 @@
 
 use std::collections::BTreeSet;
 
+use crate::orchestrator::{Decision, StopWhy};
 use crate::{Item, StepStatus, Transcript};
 
 /// Extra card context for migrating a worker or reviewer session.
@@ -25,6 +26,10 @@ pub struct SessionCandidate {
     pub model: Option<String>,
     pub archived: bool,
     pub running: bool,
+    /// True when this session was spawned as a child of the project's orchestrator (e.g. `start_session`).
+    pub is_worker_child: bool,
+    /// True when the session still has unfinished work (active card, quota-cut turn, interrupted child task).
+    pub active_work: bool,
 }
 
 /// Which sessions a batch migration targets.
@@ -56,7 +61,11 @@ pub fn select_batch(
         .filter(|s| match scope {
             BatchScope::Single(id) => s.id == *id,
             BatchScope::OrchestratorOnly { project } => s.role == "coordinator" && s.project == *project,
-            BatchScope::ActiveWorkers { project } => s.role == "worker" && s.project == *project && s.running,
+            BatchScope::ActiveWorkers { project } => {
+                s.project == *project
+                    && (matches!(s.role.as_str(), "worker" | "reviewer") || s.is_worker_child)
+                    && (s.running || s.active_work)
+            }
             BatchScope::ProjectSessions { project } => s.project == *project && s.role != "side",
             BatchScope::EngineSessions { from_agent } => s.agent == *from_agent && s.role != "side",
         })
@@ -79,6 +88,75 @@ pub fn is_rate_limit_error(err: &str) -> bool {
 /// Max recent user/agent turns included in the compacted handoff.
 const RECENT_MESSAGES: usize = 8;
 
+/// Inputs that determine whether a migrated session should resume work immediately
+/// or absorb context while idle.
+#[derive(Clone, Debug, Default)]
+pub struct ContinuationContext<'a> {
+    pub role: &'a str,
+    pub has_parent: bool,
+    pub card_lane: Option<&'a str>,
+    pub was_running: bool,
+    pub sleep_cut: bool,
+    pub last_failed: bool,
+    pub buffered: bool,
+}
+
+/// A worker whose card is not done can still be handed back to building (e.g. after review), so it counts as active.
+pub fn worker_card_open(role: &str, lane: Option<&str>) -> bool {
+    role == "worker" && lane.is_some_and(|l| l != "done")
+}
+
+/// Decides whether the replacement engine should immediately resume work after migration.
+///
+/// Sessions with buffered user prompts wait for Moe to deliver those prompts next. Active turns,
+/// quota-cut turns, workers/reviewers whose card is still in progress, and interrupted/unfinished
+/// child workers resume immediately; genuinely idle chats and coordinators absorb context and wait.
+pub fn should_continue_after_migration(transcript: &Transcript, ctx: &ContinuationContext<'_>) -> bool {
+    if ctx.buffered {
+        return false;
+    }
+    if ctx.was_running || ctx.sleep_cut {
+        return true;
+    }
+    if ctx.role == "worker" && ctx.card_lane == Some("building") {
+        return true;
+    }
+    if ctx.role == "reviewer" && ctx.card_lane == Some("validating") {
+        return true;
+    }
+
+    let start_idx = transcript
+        .items
+        .iter()
+        .rposition(|it| matches!(it, Item::Compact { done: true, .. } | Item::Migrated { .. }))
+        .map_or(0, |i| i + 1);
+    let recent = &transcript.items[start_idx..];
+
+    let tail_error = recent.iter().rev().find_map(|it| match it {
+        Item::Error { text } => Some(text.as_str()),
+        Item::TurnEnd { .. } | Item::Plan(_) | Item::Compact { .. } => None,
+        _ => Some(""),
+    });
+    let last_is_error = tail_error.is_some_and(|t| !t.is_empty());
+    let last_is_quota_error = tail_error.is_some_and(|t| !t.is_empty() && is_rate_limit_error(t));
+    let last_was_cancelled = recent.iter().rev().find_map(|it| match it {
+        Item::Orchestrator { decision: Decision::Stop { reason: StopWhy::Cancelled }, .. } => Some(true),
+        Item::TurnEnd { .. } | Item::Error { .. } | Item::Plan(_) => None,
+        _ => Some(false),
+    }) == Some(true);
+    let has_incomplete_plan = recent.iter().rev().find_map(|it| match it {
+        Item::Plan(steps) if !steps.is_empty() => {
+            Some(steps.iter().any(|st| matches!(st.status, StepStatus::Running | StepStatus::Pending)))
+        }
+        _ => None,
+    }) == Some(true);
+
+    if matches!(ctx.role, "worker" | "reviewer") || ctx.has_parent {
+        return ctx.last_failed || last_is_error || last_was_cancelled || has_incomplete_plan;
+    }
+    ctx.role == "chat" && ctx.last_failed && last_is_quota_error
+}
+
 /// Builds a compact, structured handoff prompt for the new engine after migrating a session.
 ///
 /// Only considers items after the latest compaction/migration boundary (and at most the most
@@ -96,7 +174,7 @@ pub fn build_handoff(
     let mut out = String::new();
     if was_active {
         out.push_str(&format!(
-            "[moe] Session migrated from {from_label} to {to_label}. Continue seamlessly from the compacted state below without redoing completed work.\n"
+            "[moe] Session migrated from {from_label} to {to_label} while work was in progress. Resume immediately and continue seamlessly from the compacted state below without redoing completed work — do NOT wait for confirmation.\n"
         ));
     } else {
         out.push_str(&format!(
@@ -249,7 +327,7 @@ mod tests {
         };
         let active = build_handoff(&t, "Claude Code · Opus", "Codex · GPT-6.2-Sol", Some("M src/theme.rs"), Some(&card), true);
         assert!(!active.contains("GitLab plugin"), "pre-compaction history must not leak");
-        assert!(active.contains("Continue seamlessly"));
+        assert!(active.contains("Resume immediately"));
         assert!(active.contains("Card #76: Dark mode"));
         assert!(active.contains("[x] Add theme state"));
         assert!(active.contains("[~] Wire settings button"));
@@ -262,8 +340,52 @@ mod tests {
     }
 
     #[test]
+    fn continuation_resumes_active_workers_and_keeps_idle_chats_paused() {
+        let mut t = Transcript::default();
+        t.items.push(Item::User { text: "Do the spike".into(), images: vec![], at: 1, system: None });
+        t.items.push(Item::Error { text: "You've hit your usage limit. Try again at 9:11 PM.".into() });
+
+        // Worker with card in building resumes even when not currently running (e.g. after quota error).
+        assert!(should_continue_after_migration(
+            &t,
+            &ContinuationContext { role: "worker", card_lane: Some("building"), ..Default::default() }
+        ));
+        // Reviewer with card in validating resumes.
+        assert!(should_continue_after_migration(
+            &Transcript::default(),
+            &ContinuationContext { role: "reviewer", card_lane: Some("validating"), ..Default::default() }
+        ));
+        // Buffered prompts always take precedence so the handoff waits for them.
+        assert!(!should_continue_after_migration(
+            &t,
+            &ContinuationContext { role: "worker", card_lane: Some("building"), was_running: true, buffered: true, ..Default::default() }
+        ));
+        // Child worker started by orchestrator (has_parent) resumes when stopped mid-turn or with incomplete plan.
+        let mut child_t = Transcript::default();
+        child_t.items.push(Item::Plan(vec![Step { content: "Finish MR".into(), status: StepStatus::Running }]));
+        child_t.items.push(Item::Orchestrator { decision: Decision::Stop { reason: StopWhy::Cancelled }, sent: false });
+        assert!(should_continue_after_migration(
+            &child_t,
+            &ContinuationContext { role: "chat", has_parent: true, ..Default::default() }
+        ));
+        // Normal idle chat or idle coordinator stays paused so old tasks are never restarted.
+        let mut done_t = Transcript::default();
+        done_t.items.push(Item::User { text: "Old question".into(), images: vec![], at: 1, system: None });
+        done_t.items.push(Item::Agent { text: "Done.".into(), images: vec![] });
+        assert!(!should_continue_after_migration(&done_t, &ContinuationContext { role: "chat", ..Default::default() }));
+        assert!(!should_continue_after_migration(&done_t, &ContinuationContext { role: "coordinator", ..Default::default() }));
+        // Finished worker with card in done stays paused.
+        assert!(!should_continue_after_migration(
+            &done_t,
+            &ContinuationContext { role: "worker", card_lane: Some("done"), ..Default::default() }
+        ));
+        // Any running session resumes immediately.
+        assert!(should_continue_after_migration(&done_t, &ContinuationContext { role: "coordinator", was_running: true, ..Default::default() }));
+    }
+
+    #[test]
     fn batch_selection_filters_scope_archived_and_already_on_target() {
-        let s = |id, proj: &str, role: &str, agent: &str, model: Option<&str>, archived, running| SessionCandidate {
+        let s = |id, proj: &str, role: &str, agent: &str, model: Option<&str>, archived, running, is_worker_child, active_work| SessionCandidate {
             id,
             project: proj.into(),
             role: role.into(),
@@ -271,22 +393,53 @@ mod tests {
             model: model.map(str::to_string),
             archived,
             running,
+            is_worker_child,
+            active_work,
         };
         let all = vec![
-            s(1, "/p", "coordinator", "claude", Some("opus"), false, false),
-            s(2, "/p", "worker", "claude", Some("opus"), false, true),
-            s(3, "/p", "worker", "claude", Some("opus"), false, false),
-            s(4, "/p", "worker", "codex", Some("gpt-6.2-sol"), false, true),
-            s(5, "/p", "worker", "claude", Some("opus"), true, false),
-            s(6, "/q", "worker", "claude", Some("opus"), false, true),
-            s(7, "/p", "side", "claude", Some("opus"), false, false),
+            s(1, "/p", "coordinator", "claude", Some("opus"), false, false, false, false),
+            s(2, "/p", "worker", "claude", Some("opus"), false, true, true, true),
+            s(3, "/p", "worker", "claude", Some("opus"), false, false, true, false),
+            s(4, "/p", "worker", "codex", Some("gpt-6.2-sol"), false, true, true, true),
+            s(5, "/p", "worker", "claude", Some("opus"), true, false, true, true),
+            s(6, "/q", "worker", "claude", Some("opus"), false, true, true, true),
+            s(7, "/p", "side", "claude", Some("opus"), false, false, false, false),
+            // Quota-paused worker with active card (not running, active_work = true).
+            s(8, "/p", "worker", "claude", Some("opus"), false, false, true, true),
+            // Active reviewer in validating.
+            s(9, "/p", "reviewer", "claude", Some("opus"), false, false, true, true),
+            // Orchestrator child session started with start_session.
+            s(10, "/p", "chat", "claude", Some("opus"), false, false, true, true),
         ];
 
         assert_eq!(select_batch(&all, &BatchScope::Single(2), "codex", None), vec![2]);
         assert_eq!(select_batch(&all, &BatchScope::OrchestratorOnly { project: "/p".into() }, "codex", None), vec![1]);
-        assert_eq!(select_batch(&all, &BatchScope::ActiveWorkers { project: "/p".into() }, "codex", Some("gpt-6.2-sol")), vec![2]);
-        assert_eq!(select_batch(&all, &BatchScope::ProjectSessions { project: "/p".into() }, "codex", Some("gpt-6.2-sol")), vec![1, 2, 3]);
-        assert_eq!(select_batch(&all, &BatchScope::EngineSessions { from_agent: "claude".into() }, "codex", None), vec![1, 2, 3, 6]);
-        assert_eq!(select_batch(&all, &BatchScope::ProjectSessions { project: "/p".into() }, "claude", Some("sonnet")), vec![1, 2, 3, 4]);
+        assert_eq!(select_batch(&all, &BatchScope::ActiveWorkers { project: "/p".into() }, "codex", Some("gpt-6.2-sol")), vec![2, 8, 9, 10]);
+        assert_eq!(select_batch(&all, &BatchScope::ProjectSessions { project: "/p".into() }, "codex", Some("gpt-6.2-sol")), vec![1, 2, 3, 8, 9, 10]);
+        assert_eq!(select_batch(&all, &BatchScope::EngineSessions { from_agent: "claude".into() }, "codex", None), vec![1, 2, 3, 6, 8, 9, 10]);
+        assert_eq!(select_batch(&all, &BatchScope::ProjectSessions { project: "/p".into() }, "claude", Some("sonnet")), vec![1, 2, 3, 4, 8, 9, 10]);
+    }
+
+    #[test]
+    fn workers_on_open_cards_are_active_workers() {
+        let lanes = ["building", "validating", "needs_you", "ready", "done"];
+        let all: Vec<_> = lanes
+            .iter()
+            .enumerate()
+            .map(|(i, lane)| SessionCandidate {
+                id: i as u64,
+                project: "/p".into(),
+                role: "worker".into(),
+                agent: "codex".into(),
+                model: None,
+                archived: false,
+                running: false,
+                is_worker_child: true,
+                active_work: worker_card_open("worker", Some(lane)),
+            })
+            .collect();
+        let got = select_batch(&all, &BatchScope::ActiveWorkers { project: "/p".into() }, "claude", None);
+        assert_eq!(got, vec![0, 1, 2, 3]);
+        assert!(!worker_card_open("worker", None) && !worker_card_open("chat", Some("validating")));
     }
 }

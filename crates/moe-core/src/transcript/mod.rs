@@ -126,7 +126,26 @@ impl Transcript {
                 img.bytes = b.into();
             } else {
                 tracing::warn!(sha256 = img.sha256(), "image blob missing; showing a placeholder");
-                *img = Img::unavailable();
+                img.bytes = Img::unavailable().bytes;
+            }
+        }
+    }
+
+    /// Normalizes plain-ACP MCP tool/permission titles (e.g. Antigravity's `"Run mcp_<server>_<tool>"`)
+    /// so saved history renders with pretty MCP labels and Moe cards.
+    pub fn normalize_mcp(&mut self) {
+        for item in &mut self.items {
+            match item {
+                Item::Tool(t) => tools::normalize_mcp_tool(t, None),
+                Item::Permission(p) if p.command.is_none() => {
+                    if let Some((server, name)) = tools::parse_mcp_title(&p.title) {
+                        p.title = tools::format_mcp_label(&server, &name);
+                        if p.tool.is_none() {
+                            p.tool = Some(format!("mcp__{server}__{name}"));
+                        }
+                    }
+                }
+                _ => {}
             }
         }
     }

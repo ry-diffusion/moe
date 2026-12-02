@@ -110,6 +110,7 @@ impl Moe {
             tracing::info!(id, title = %v, "session renamed");
             s.title = v;
             s.t.title = None;
+            s.title_locked = true;
         }
         self.save(id);
         cx.notify();
@@ -155,7 +156,7 @@ impl Moe {
     /// Puts user message `idx` back in the composer to edit and resend.
     pub fn edit_message(&mut self, sid: u64, idx: usize, window: &mut Window, cx: &mut Context<Self>) {
         let Some(Item::User { text, images, .. }) = self.sessions.iter().find(|s| s.id == sid).and_then(|s| s.t.items.get(idx)).cloned() else { return };
-        self.attachments = images;
+        self.restore_attachments(images, true);
         self.composer.update(cx, |st, cx| {
             fill_composer(st, text, window, cx);
         });
@@ -271,7 +272,7 @@ impl Moe {
         }
         self.list_key = None;
         self.save(sid);
-        self.attachments = images;
+        self.restore_attachments(images, true);
         self.composer.update(cx, |st, cx| {
             fill_composer(st, text, window, cx);
         });
@@ -304,6 +305,7 @@ impl Moe {
         let Some(id) = self.current else { return };
         if let Some(s) = self.session_mut(id) {
             s.archived = !s.archived;
+            crate::orchestra::leases::note_manual_archive(&s.key, s.archived);
             // An archived session needs no running agent; unarchiving resumes it on demand.
             if s.archived {
                 stop_agent(s);
@@ -402,6 +404,7 @@ impl Moe {
         for id in &ids {
             if let Some(s) = self.session_mut(*id) {
                 s.archived = !s.archived;
+                crate::orchestra::leases::note_manual_archive(&s.key, s.archived);
                 if s.archived {
                     stop_agent(s);
                     s.client = None;

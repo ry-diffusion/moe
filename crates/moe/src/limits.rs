@@ -27,6 +27,7 @@ pub struct PlanLimits {
     pub extra_used: Option<f64>,
     pub extra_limit: Option<f64>,
     pub extra_currency: Option<String>,
+    pub live_codex: bool,
 }
 
 impl PlanLimits {
@@ -42,14 +43,28 @@ impl PlanLimits {
         hot(self.five_hour.as_ref()) || hot(self.seven_day.as_ref())
     }
 
-    /// The latest reset of the blocked windows. A weekly window merely near its cap does not count.
+    /// When a rejected Claude window lifts, or its 5h window reaches the safety threshold.
     pub fn blocking_reset(&self, now: i64) -> Option<i64> {
         let wins = [&self.five_hour, &self.seven_day, &self.seven_day_opus, &self.seven_day_sonnet];
         let future = |w: &&LimitWindow| w.resets_at.filter(|t| *t > now);
         let rejected = wins.iter().copied().flatten().filter(|w| w.status.as_deref() == Some("rejected")).filter_map(|w| future(&w)).max();
-        let short = self.five_hour.as_ref().filter(|w| w.utilization >= 0.99).and_then(|w| future(&w));
-        let week = self.seven_day.as_ref().filter(|w| w.utilization >= 1.0).and_then(|w| future(&w));
-        [rejected, short, week].into_iter().flatten().max()
+        rejected.or_else(|| self.five_hour.as_ref().filter(|w| w.utilization >= 0.99).and_then(|w| future(&w)))
+    }
+
+    /// Structured Codex snapshots describe the actual, rounded account window percentages.
+    pub fn codex_blocking_reset(&self, now: i64) -> Option<i64> {
+        [&self.five_hour, &self.seven_day].into_iter().flatten()
+            .filter(|w| w.utilization >= 1.0)
+            .filter_map(|w| w.resets_at.filter(|t| *t > now))
+            .max()
+    }
+
+    /// App-server quota notifications are sparse. Missing windows retain their latest value.
+    pub fn apply_live_codex(&mut self, update: Self) {
+        self.five_hour = update.five_hour.or(self.five_hour.take());
+        self.seven_day = update.seven_day.or(self.seven_day.take());
+        self.subscription = update.subscription.or(self.subscription.take());
+        self.live_codex = true;
     }
 
     /// Merges a live `rate_limit_info` object from Claude Code's `rate_limit_event`.
@@ -152,6 +167,7 @@ pub fn parse_oauth_usage(body: &str, subscription: Option<String>) -> Option<Pla
         extra_used: extra.and_then(|e| e["used_credits"].as_f64()),
         extra_limit: extra.and_then(|e| e["monthly_limit"].as_f64()),
         extra_currency: extra.and_then(|e| e["currency"].as_str().map(str::to_string)),
+        ..PlanLimits::default()
     };
     (!limits.is_empty()).then_some(limits)
 }
@@ -380,6 +396,50 @@ pub fn fetch_codex_limits_in(config_dir: Option<&std::path::Path>) -> Option<Pla
     None
 }
 
+/// Parses `agy usage --json` output into [`PlanLimits`] (5h + weekly windows).
+/// Prefers the `"Gemini Models"` group, falling back to the first group with buckets.
+pub fn parse_agy_usage(body: &str) -> Option<PlanLimits> {
+    let v: Value = serde_json::from_str(body.trim()).ok()?;
+    let groups = v["command"]["data"]["groups"].as_array()?;
+    let group = groups
+        .iter()
+        .find(|g| g["name"].as_str().is_some_and(|n| n.eq_ignore_ascii_case("Gemini Models")))
+        .or_else(|| groups.iter().find(|g| g["buckets"].as_array().is_some_and(|b| !b.is_empty())))?;
+    let buckets = group["buckets"].as_array()?;
+    let mut lim = PlanLimits::default();
+    for b in buckets {
+        let Some(rem) = b["remaining_fraction"].as_f64() else { continue };
+        let utilization = (1.0 - rem).clamp(0.0, 1.0) as f32;
+        let resets_at = parse_timestamp(&b["reset_time"]).filter(|&ts| ts > 0);
+        let status = (utilization >= 1.0).then(|| "rejected".to_string());
+        let win = LimitWindow { utilization, resets_at, status };
+        match b["window"].as_str() {
+            Some("5h") => lim.five_hour = Some(win),
+            Some("weekly") => lim.seven_day = Some(win),
+            _ => {}
+        }
+    }
+    (!lim.is_empty()).then_some(lim)
+}
+
+/// Fetches Antigravity account quota via `agy usage --json` off the UI thread.
+pub fn fetch_agy_limits() -> Option<PlanLimits> {
+    let bin = moe_acp::which("agy")?;
+    let mut cmd = Command::new(bin);
+    cmd.args(["usage", "--json"])
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::null());
+    crate::platform::configure_background_command(&mut cmd);
+    let out = cmd.output().ok()?;
+    if !out.status.success() {
+        tracing::debug!(code = ?out.status.code(), "agy usage fetch failed");
+        return None;
+    }
+    let body = String::from_utf8(out.stdout).ok()?;
+    parse_agy_usage(&body)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -431,10 +491,16 @@ mod tests {
             "primary": {"usedPercent": 100, "resetsAt": 500},
             "secondary": {"usedPercent": 100, "resetsAt": 800}
         });
-        let limits = parse_codex_rate_limits(&snapshot).unwrap();
-        assert_eq!(limits.blocking_reset(100), Some(800));
-        assert_eq!(limits.blocking_reset(550), Some(800));
-        assert_eq!(limits.blocking_reset(800), None);
+        let mut limits = parse_codex_rate_limits(&snapshot).unwrap();
+        assert_eq!(limits.codex_blocking_reset(100), Some(800));
+        assert_eq!(limits.codex_blocking_reset(550), Some(800));
+        assert_eq!(limits.codex_blocking_reset(800), None);
+        let sparse = parse_codex_rate_limits(&json!({"primary": {"usedPercent": 99, "resetsAt": 900}})).unwrap();
+        assert_eq!(sparse.codex_blocking_reset(100), None);
+        limits.apply_live_codex(sparse);
+        assert!(limits.live_codex);
+        assert_eq!(limits.five_hour.unwrap().resets_at, Some(900));
+        assert_eq!(limits.seven_day.unwrap().resets_at, Some(800));
         snapshot["limitId"] = json!("model-specific");
         assert!(parse_codex_rate_limits(&snapshot).is_none());
     }
@@ -460,5 +526,42 @@ mod tests {
         let custom = claude_keychain_service(Some(std::path::Path::new("/tmp/claude-work")));
         assert!(custom.starts_with("Claude Code-credentials-"));
         assert_eq!(custom.len(), "Claude Code-credentials-".len() + 8);
+    }
+
+    #[test]
+    fn parses_agy_usage_json() {
+        let body = r#"{
+            "status": "SUCCESS",
+            "command": {
+                "name": "usage",
+                "data": {
+                    "groups": [
+                        {
+                            "name": "Gemini Models",
+                            "buckets": [
+                                {"id": "gemini-weekly", "window": "weekly", "remaining_fraction": 0.93, "reset_time": "2026-12-09T00:44:44Z"},
+                                {"id": "gemini-5h", "window": "5h", "remaining_fraction": 0.80, "reset_time": "2026-12-03T00:33:08Z"}
+                            ]
+                        },
+                        {
+                            "name": "Claude and GPT models",
+                            "buckets": [
+                                {"id": "3p-weekly", "window": "weekly", "remaining_fraction": 1.0, "reset_time": "1970-01-01T00:00:00Z"}
+                            ]
+                        }
+                    ]
+                }
+            }
+        }"#;
+        let lim = parse_agy_usage(body).unwrap();
+        assert!((lim.five_hour.as_ref().unwrap().utilization - 0.20).abs() < 1e-4);
+        assert!((lim.seven_day.as_ref().unwrap().utilization - 0.07).abs() < 1e-4);
+        assert!(lim.five_hour.as_ref().unwrap().resets_at.is_some());
+        assert!(lim.seven_day.as_ref().unwrap().resets_at.is_some());
+
+        // Epoch zero reset_time (unused bucket) becomes None.
+        let epoch_zero = r#"{"command":{"data":{"groups":[{"name":"Gemini Models","buckets":[{"window":"5h","remaining_fraction":1.0,"reset_time":"1970-01-01T00:00:00Z"}]}]}}}"#;
+        let lim0 = parse_agy_usage(epoch_zero).unwrap();
+        assert_eq!(lim0.five_hour.as_ref().unwrap().resets_at, None);
     }
 }
