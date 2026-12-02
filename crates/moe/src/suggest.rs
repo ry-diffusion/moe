@@ -35,8 +35,7 @@ impl Moe {
         }
         if let Some(s) = sug {
             self.composer.update(cx, |c, cx| {
-                c.set_value(s, window, cx);
-                c.focus(window, cx);
+                crate::app::fill_composer(c, s, window, cx);
             });
             cx.stop_propagation();
             cx.notify();

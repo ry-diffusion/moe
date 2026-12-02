@@ -36,6 +36,14 @@ pub fn transcript_markdown(s: &Session) -> String {
     out
 }
 
+/// Fills the composer and leaves the caret after the text (multi-line `set_value` puts it at 0).
+pub fn fill_composer(st: &mut TextareaState, text: String, window: &mut Window, cx: &mut Context<TextareaState>) {
+    let end = text.len();
+    st.set_value(text, window, cx);
+    st.set_selected_range(end..end, cx);
+    st.focus(window, cx);
+}
+
 pub fn stop_agent(s: &Session) {
     match &s.client {
         Some(c) => c.terminate(),
@@ -145,8 +153,7 @@ impl Moe {
         let Some(Item::User { text, images, .. }) = self.sessions.iter().find(|s| s.id == sid).and_then(|s| s.t.items.get(idx)).cloned() else { return };
         self.attachments = images;
         self.composer.update(cx, |st, cx| {
-            st.set_value(text, window, cx);
-            st.focus(window, cx);
+            fill_composer(st, text, window, cx);
         });
         cx.notify();
     }
@@ -262,8 +269,7 @@ impl Moe {
         self.save(sid);
         self.attachments = images;
         self.composer.update(cx, |st, cx| {
-            st.set_value(text, window, cx);
-            st.focus(window, cx);
+            fill_composer(st, text, window, cx);
         });
         cx.notify();
     }
