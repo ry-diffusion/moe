@@ -5,6 +5,7 @@
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use sha2::{Digest, Sha256};
+use std::fmt::Write as _;
 
 pub const AXES: [&str; 5] = ["breaking", "ux", "coordination", "review", "rollback"];
 /// A max axis at or above this (or an irreversible impact) stops the card before it starts.
@@ -84,7 +85,7 @@ impl Report {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Gate {
     Proceed,
-    /// Stop in needs_you with this question.
+    /// Stop in `needs_you` with this question.
     Ask(String),
 }
 
@@ -115,7 +116,11 @@ fn rev(kind: &str, parts: &[&str]) -> String {
         h.update([0]);
         h.update(p);
     }
-    h.finalize().iter().take(8).map(|b| format!("{b:02x}")).collect()
+    let mut out = String::with_capacity(16);
+    for byte in h.finalize().iter().take(8) {
+        write!(&mut out, "{byte:02x}").expect("writing to a String cannot fail");
+    }
+    out
 }
 
 /// What the model sees besides the card.

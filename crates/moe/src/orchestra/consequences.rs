@@ -49,7 +49,7 @@ pub fn set_gate_enabled(on: bool) {
 }
 
 /// FSD hook (ADR 0029, card #152): the council decides a gated card here instead of the user.
-/// `Some(true)` starts it, `Some(false)` keeps it out; `None` asks the user (needs_you).
+/// `Some(true)` starts it, `Some(false)` keeps it out; `None` asks the user (`needs_you`).
 pub fn council_decides(_project: &Path, _card: &Card, _question: &str) -> Option<bool> {
     None
 }
@@ -274,8 +274,8 @@ impl Moe {
         gate_enabled() && spec_report(c).is_none()
     }
 
-    /// The gate in front of a worker (spawn_worker, and so Autopilot). `Ok(None)`: start. `Ok(Some(msg))`:
-    /// the card was sent to needs_you. `Err`: the report is not ready, retry.
+    /// The gate in front of a worker (`spawn_worker`, and so Autopilot). `Ok(None)`: start. `Ok(Some(msg))`:
+    /// the card was sent to `needs_you`. `Err`: the report is not ready, retry.
     pub(super) fn consequences_gate(&mut self, card: &Card, acknowledged: bool, cx: &mut Context<Self>) -> Result<Option<String>, String> {
         if !gate_enabled() {
             return Ok(None);
@@ -298,11 +298,8 @@ impl Moe {
         let Gate::Ask(question) = cq::gate(&report, true, acked) else { return Ok(None) };
         // ADR 0029 reserves irreversible/outward-facing work for the user. The future council
         // hook may decide only reversible high-friction work.
-        if !report.irreversible {
-            match council_decides(Path::new(&card.project), card, &question) {
-                Some(true) => return Ok(None),
-                Some(false) | None => {}
-            }
+        if !report.irreversible && council_decides(Path::new(&card.project), card, &question) == Some(true) {
+            return Ok(None);
         }
         tracing::info!(card = card.id, max = report.max_axis(), irreversible = report.irreversible, "consequences gate: card goes to needs_you");
         self.move_card(card.id, "needs_you", None, Some(&question), cx)?;

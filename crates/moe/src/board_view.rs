@@ -85,7 +85,7 @@ pub(crate) fn lane_accent(lane: &str, p: &Pal) -> Hsla {
 }
 
 /// The Consequences section of a card: who is affected, the five axes with their reasons, mitigations.
-/// Every row wraps inside the lane (min_w_0).
+/// Every row wraps inside the lane (`min_w_0`).
 fn consequences_section(r: &moe_core::consequences::Report, i: &moe_i18n::I18n, p: &Pal) -> gpui::Div {
     let line = |label: String, text: String, color: Hsla| {
         div().w_full().min_w_0().text_size(z(11.5)).line_height(z(16.)).text_color(p.muted).child(div().child(format!("{label} {text}")).text_color(color))
