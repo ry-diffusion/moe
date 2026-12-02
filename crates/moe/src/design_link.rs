@@ -1,0 +1,175 @@
+#![allow(clippy::doc_markdown)] // "FigCraft" is a product name, not code
+//! Card ↔ FigCraft frame links (ADR 0028). FigCraft is read off the UI thread by the callers:
+//! everything here blocks.
+
+use std::path::Path;
+
+use moe_db::CardFrame;
+use serde_json::Value;
+
+use crate::store;
+
+/// A design ref as the board tools take it: `{doc, frame}`.
+#[derive(Clone, Debug, PartialEq)]
+pub struct DesignRef {
+    pub doc: String,
+    pub frame: i64,
+}
+
+/// The refs in a tool's `design` argument; entries without a doc or a numeric frame are errors.
+pub fn parse_refs(v: &Value) -> Result<Vec<DesignRef>, String> {
+    let Some(arr) = v.as_array() else { return Ok(vec![]) };
+    arr.iter()
+        .map(|r| {
+            let doc = r["doc"].as_str().filter(|d| !d.is_empty()).ok_or("each design ref needs a doc")?;
+            let frame = r["frame"].as_i64().or_else(|| r["frame"].as_str().and_then(|s| s.trim().parse().ok())).ok_or("each design ref needs a numeric frame id")?;
+            Ok(DesignRef { doc: doc.into(), frame })
+        })
+        .collect()
+}
+
+/// Links `frame` of `doc` to `card`, filling name, page and revision from FigCraft. When FigCraft
+/// is unreachable or doesn't have the frame, the link is kept with a placeholder name and
+/// revision 0 (unknown: no change alerts) so the ref is not lost. Blocking.
+pub fn link_frame_to_card(card: i64, doc: &str, frame: i64) -> Result<CardFrame, String> {
+    let project = store::with("card", |db| db.card(card)).map(|c| c.project).ok_or("no such card")?;
+    let found = moe_figcraft::Source::detect(Path::new(&project)).and_then(|s| s.locate_frame(doc, frame)).inspect_err(|e| tracing::warn!(card, doc, frame, error = %e, "could not read the frame from FigCraft; linking without its details")).ok().flatten();
+    let (page, name, revision) = found.unwrap_or_else(|| (String::new(), format!("#{frame}"), 0));
+    let f = CardFrame { card_id: card, doc: doc.into(), frame, name, page, revision, linked_at: 0 };
+    store::with("link frame", |db| db.link_frame(&f)).ok_or("could not link the frame")?;
+    Ok(f)
+}
+
+/// Per frame, so one huge frame cannot swamp the brief.
+const BRIEF_CAP: usize = 6000;
+/// The whole fetch; FigCraft slower than this is treated as unreachable.
+const BRIEF_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(25);
+
+fn clip(s: &str, n: usize) -> String {
+    if s.len() <= n {
+        return s.into();
+    }
+    let end = (0..=n).rev().find(|&i| s.is_char_boundary(i)).unwrap_or(0);
+    format!("{}… (cut, {} more bytes; run design_context yourself for the rest)", &s[..end], s.len() - end)
+}
+
+/// The "Design" section of a worker's brief: per linked frame its design context and code-connect
+/// mappings. A single line when FigCraft is unreachable. Blocking up to [`BRIEF_TIMEOUT`]; never fails.
+pub fn design_section(project: &Path, frames: &[CardFrame]) -> String {
+    if frames.is_empty() {
+        return String::new();
+    }
+    let (tx, rx) = std::sync::mpsc::channel();
+    let (project, owned) = (project.to_path_buf(), frames.to_vec());
+    std::thread::spawn(move || {
+        let r = moe_figcraft::Source::detect(&project).and_then(|s| owned.iter().map(|f| s.design_brief(&f.doc, f.frame).map(|b| (f.clone(), b))).collect::<Result<Vec<_>, _>>());
+        let _ = tx.send(r);
+    });
+    match rx.recv_timeout(BRIEF_TIMEOUT) {
+        Ok(Ok(parts)) => format_section(&parts),
+        Ok(Err(e)) => {
+            tracing::warn!(error = %e, "design brief unavailable");
+            unreachable_line()
+        }
+        Err(_) => {
+            tracing::warn!("design brief timed out");
+            unreachable_line()
+        }
+    }
+}
+
+fn unreachable_line() -> String {
+    "\n\nDesign: this card has linked FigCraft frames, but FigCraft was unreachable when the brief was written. Continue from the brief; use the figcraft MCP (design_context, component_mappings) if it is up.".into()
+}
+
+fn format_section(parts: &[(CardFrame, (String, String))]) -> String {
+    let mut out = String::from("\n\nDesign (linked FigCraft frames; build to match them, the reviewer compares the result against each):");
+    for (f, (ctx, map)) in parts {
+        out += &format!("\n\n### {} (document {}, frame {})\nDesign context:\n{}\nCode-connect mappings:\n{}", f.name, f.doc, f.frame, clip(ctx, BRIEF_CAP), clip(map, BRIEF_CAP / 2));
+    }
+    out
+}
+
+/// The reviewer's extra instructions for a card with linked frames; empty without any.
+pub fn review_instructions(frames: &[CardFrame]) -> String {
+    if frames.is_empty() {
+        return String::new();
+    }
+    let list = frames.iter().map(|f| format!("{} (document {}, frame {})", f.name, f.doc, f.frame)).collect::<Vec<_>>().join("; ");
+    format!(
+        "\n\nDesign gate: this card implements FigCraft frames: {list}. For each, run compare_design (figcraft MCP) on the frame against the running UI or a screenshot of it, and report the differences. When the review passes and every frame matches, also call board_decide with text starting \"{MATCH}\" and the frames checked. If a frame does not match, say so in your note and send the card back; do not write that line."
+    )
+}
+
+/// The decision-log line a reviewer writes when every linked frame matched.
+pub const MATCH: &str = "Design match:";
+
+/// Whether a reviewer logged a design match for the card.
+pub fn design_checked(events: &[moe_db::CardEvent]) -> bool {
+    events.iter().any(|e| e.kind == "decision" && e.text.starts_with(MATCH))
+}
+
+/// One frame the "Link design" popup offers.
+#[derive(Clone, Debug, PartialEq)]
+pub struct PickItem {
+    pub doc: String,
+    pub page: String,
+    pub frame: i64,
+    pub name: String,
+}
+
+fn pick_items(doc: &str, o: &moe_figcraft::Outline) -> Vec<PickItem> {
+    o.pages.iter().flat_map(|p| p.frames.iter().map(|f| PickItem { doc: doc.into(), page: p.name.clone(), frame: f.id, name: f.name.clone() })).collect()
+}
+
+/// The frames of the document in front in FigCraft (or the headless file). Blocking.
+pub fn open_doc_frames(project: &Path) -> Result<Vec<PickItem>, String> {
+    let fail = |e: moe_figcraft::Error| {
+        tracing::warn!(error = %e, "could not list FigCraft frames");
+        e.to_string()
+    };
+    let source = moe_figcraft::Source::detect(project).map_err(fail)?;
+    let docs = source.docs().map_err(fail)?;
+    let doc = docs.iter().find(|d| d.active).or(docs.first()).ok_or("no document is open in FigCraft")?;
+    // A path survives a restart of FigCraft; the tab id does not.
+    let key = doc.path.as_ref().map_or_else(|| doc.id.clone(), |p| p.to_string_lossy().into_owned());
+    let items = pick_items(&key, &source.outline(&doc.id).map_err(fail)?);
+    if items.is_empty() { Err("the open document has no frames".into()) } else { Ok(items) }
+}
+
+#[cfg(test)]
+mod tests {
+    use moe_figcraft::{Frame, Outline, Page};
+
+    #[test]
+    fn pick_items_flatten_pages_in_order() {
+        let f = |id, n: &str| Frame { id, name: n.into(), width: 1., height: 1. };
+        let o = Outline { pages: vec![Page { id: 1, name: "A".into(), frames: vec![f(1, "x"), f(2, "y")] }, Page { id: 2, name: "B".into(), frames: vec![f(3, "z")] }], current_page: None, revision: 1 };
+        let got: Vec<_> = super::pick_items("/d", &o).into_iter().map(|i| (i.page, i.frame, i.name)).collect();
+        assert_eq!(got, [("A".into(), 1, "x".into()), ("A".into(), 2, "y".into()), ("B".into(), 3, "z".into())]);
+    }
+
+    use super::*;
+    use serde_json::json;
+
+    #[test]
+    fn refs_take_numeric_or_string_frames_and_reject_bad_ones() {
+        let r = parse_refs(&json!([{"doc": "/a.figcraft", "frame": 3}, {"doc": "/b.figcraft", "frame": " 7 "}])).unwrap();
+        assert_eq!(r, [DesignRef { doc: "/a.figcraft".into(), frame: 3 }, DesignRef { doc: "/b.figcraft".into(), frame: 7 }]);
+        assert_eq!(parse_refs(&json!(null)).unwrap(), []);
+        assert!(parse_refs(&json!([{"frame": 3}])).is_err());
+    }
+
+    #[test]
+    fn brief_sections_clip_and_the_gate_reads_the_log() {
+        assert_eq!(design_section(Path::new("/x"), &[]), "");
+        assert!(clip(&"é".repeat(100), 51).len() < 200 && clip("ab", 5) == "ab");
+        let f = CardFrame { name: "Home".into(), doc: "/d.figcraft".into(), frame: 3, ..Default::default() };
+        let s = format_section(&[(f.clone(), ("{ctx}".into(), "{map}".into()))]);
+        assert!(s.contains("### Home") && s.contains("{ctx}") && s.contains("{map}"));
+        assert!(review_instructions(&[f]).contains("compare_design") && review_instructions(&[]).is_empty());
+        let ev = |t: &str| moe_db::CardEvent { id: 0, card_id: 1, at: 0, kind: "decision".into(), text: t.into() };
+        assert!(design_checked(&[ev("Design match: Home")]) && !design_checked(&[ev("other")]));
+        assert!(parse_refs(&json!([{"doc": "/a", "frame": "x"}])).is_err());
+    }
+}

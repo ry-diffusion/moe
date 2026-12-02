@@ -67,6 +67,7 @@ pub fn card(name: &str, input: &Value, output: &str, state: State, look: &Lookup
     let text = |k: &str| input[k].as_str().map(str::trim).filter(|s| !s.is_empty());
     let icon = match name {
         "board_add" => ph("plus"),
+        "board_link_design" => ph("bookmark-simple"),
         "board_move" | "board_list" => ph("columns"),
         "board_decide" => ph("bookmark-simple"),
         "spawn_worker" | "set_base_branch" => ph("git-branch"),
@@ -107,7 +108,7 @@ pub fn card(name: &str, input: &Value, output: &str, state: State, look: &Lookup
     // The card the call is about: input first, then the result ("card #40 added").
     let card_id = match name {
         "board_add" => hash_num(output),
-        "board_move" | "board_decide" | "spawn_worker" | "integrate" | "adr" => input["card"].as_i64(),
+        "board_move" | "board_decide" | "board_link_design" | "spawn_worker" | "integrate" | "adr" => input["card"].as_i64(),
         "send_message" | "stop_session" | "get_session" => session.as_ref().and_then(|s| s.1),
         _ => None,
     };
