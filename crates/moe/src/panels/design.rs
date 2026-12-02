@@ -1377,7 +1377,6 @@ mod tests {
             docs: vec![DocInfo { id: "doc-2".into(), name: "Mobile".into(), path: None, active: false }],
             doc: Some("doc-1".into()),
             ticking: true,
-            events_on: true,
             busy: true,
             last: Some(Instant::now()),
             loading: HashSet::from([cache_key("doc-1", 1, 1, 1.0)]),
@@ -1394,7 +1393,6 @@ mod tests {
         assert_eq!(state.doc.as_deref(), Some("doc-2"));
         assert_eq!(state.pending_ref, Some(target));
         assert!(!state.ticking);
-        assert!(!state.events_on);
         assert!(!state.busy);
         assert!(state.last.is_none());
         assert_eq!(state.loading.len(), 0);
