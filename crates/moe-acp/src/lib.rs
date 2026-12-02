@@ -36,6 +36,8 @@ pub enum AcpError {
     Rpc { code: i64, message: String },
     #[error("unexpected reply: {0}")]
     Protocol(&'static str),
+    #[error("could not select model {model}: {reason}")]
+    ModelChoice { model: String, reason: String },
     #[error("agent holder: {0}")]
     Hold(String),
     #[error("holder socket: {0}")]
@@ -294,6 +296,18 @@ impl Client {
         Ok((id, s))
     }
 
+    /// Plain ACP agents do not read Moe's model metadata. Ask for the model before prompting.
+    pub async fn set_model_config(&self, session_id: &str, model: &str) -> Result<()> {
+        let failure = |reason| AcpError::ModelChoice { model: model.to_owned(), reason };
+        let result = flat(self.request("session/set_config_option", json!({"sessionId": session_id, "configId": "model", "value": model})).await)
+            .map_err(|e| failure(e.to_string()))?;
+        if model_config_matches(&result, model) {
+            Ok(())
+        } else {
+            Err(failure("the agent did not confirm the requested model".into()))
+        }
+    }
+
     /// `session/prompt`; resolves when the turn ends with `{stopReason, usage?}`.
     pub fn prompt(&self, session_id: &str, blocks: Vec<Value>, meta: Value) -> Reply {
         self.request("session/prompt", json!({"sessionId": session_id, "prompt": blocks, "_meta": {"moe": meta}}))
@@ -317,6 +331,14 @@ impl Client {
 /// Flattens a cancelled oneshot into the same error type.
 pub fn flat(r: std::result::Result<Result<Value>, oneshot::Canceled>) -> Result<Value> {
     r.map_err(|_| AcpError::Exited)?
+}
+
+fn model_config_matches(result: &Value, requested: &str) -> bool {
+    let Some(options) = result["configOptions"].as_array() else { return false };
+    let current = |id| options.iter().find(|option| option["id"] == id).and_then(|option| option["currentValue"].as_str());
+    let Some(model) = current("model") else { return false };
+    // Antigravity's model list includes effort in the ID, but the reply reports it separately.
+    model == requested || current("thought_level").is_some_and(|effort| requested.strip_prefix(model).and_then(|suffix| suffix.strip_prefix('-')) == Some(effort))
 }
 
 /// Reads agent lines until the stream ends, dispatching each. `framed` lines come from a
@@ -482,6 +504,33 @@ mod tests {
     fn errors_keep_their_data() {
         assert_eq!(error_text(&json!({"code": -32000, "message": "Authentication required"})), "Authentication required");
         assert_eq!(error_text(&json!({"message": "bad", "data": "why"})), "bad: why");
+    }
+
+    #[test]
+    fn antigravity_model_choice_requires_confirmation_of_model_and_effort() {
+        let client = Client::new(Box::new(std::io::sink()), None, None, 1, 0);
+        let (tx, _) = mpsc::unbounded();
+        futures::executor::block_on(async {
+            let confirmed = json!({"configOptions": [
+                {"id": "model", "currentValue": "claude-sonnet-5-5"},
+                {"id": "thought_level", "currentValue": "medium"}
+            ]});
+            for (id, requested) in [
+                (1, "claude-sonnet-5-5-medium"),
+                (2, "claude-sonnet-5-5-high"),
+                (3, "gemini-4-neon-medium"),
+            ] {
+                let mut choice = std::pin::pin!(client.set_model_config("session", requested));
+                assert!(futures::poll!(&mut choice).is_pending());
+                assert!(dispatch(&Arc::downgrade(&client), &tx, json!({"id": id, "result": confirmed})));
+                let result = choice.await;
+                if id == 1 {
+                    assert!(result.is_ok());
+                } else {
+                    assert!(matches!(result, Err(AcpError::ModelChoice { model, .. }) if model == requested));
+                }
+            }
+        });
     }
 
     /// A fake agent: answers initialize, session/new and one prompt,

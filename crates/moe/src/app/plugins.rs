@@ -122,7 +122,7 @@ impl Moe {
         self.limits_fetched = Some(Instant::now());
         let profiles = self.agent_profiles.clone();
         cx.spawn(async move |this, cx| {
-            let (fetched_claude, fetched_codex, extra_limits, idle_on) = cx
+            let (fetched_claude, fetched_codex, fetched_agy, extra_limits, idle_on) = cx
                 .background_executor()
                 .spawn(async move {
                     let mut extra: Vec<((AgentKind, Option<String>), crate::limits::PlanLimits)> = vec![];
@@ -140,6 +140,7 @@ impl Moe {
                     (
                         crate::limits::fetch_claude_limits(),
                         crate::limits::fetch_codex_limits(),
+                        crate::limits::fetch_agy_limits(),
                         extra,
                         crate::session::idle_compaction_enabled(),
                     )
@@ -150,9 +151,19 @@ impl Moe {
                 let mut changed = this.idle_compaction_enabled != idle_on;
                 this.idle_compaction_enabled = idle_on;
                 let mut hit_profiles: Vec<(AgentKind, Option<String>)> = vec![];
-                if let Some(lim) = fetched_codex {
+                if let Some(lim) = fetched_codex
+                    && !this.limits_for(AgentKind::Codex, None).is_some_and(|l| l.live_codex)
+                {
                     this.profile_limits.insert((AgentKind::Codex, None), lim.clone());
                     this.codex_limits = Some(lim);
+                    changed = true;
+                }
+                if let Some(lim) = fetched_agy {
+                    let hit_5h = lim.five_hour.as_ref().is_some_and(|w| w.utilization >= 0.99 || w.status.as_deref() == Some("rejected"));
+                    this.profile_limits.insert((AgentKind::Agy, None), lim);
+                    if hit_5h {
+                        hit_profiles.push((AgentKind::Agy, None));
+                    }
                     changed = true;
                 }
                 if let Some(lim) = fetched_claude {
@@ -165,7 +176,11 @@ impl Moe {
                     changed = true;
                 }
                 for ((kind, pid), lim) in extra_limits {
-                    let hit_5h = lim.five_hour.as_ref().is_some_and(|w| w.utilization >= 0.99 || w.status.as_deref() == Some("rejected"));
+                    if kind == AgentKind::Codex && this.limits_for(kind, pid.as_deref()).is_some_and(|l| l.live_codex) {
+                        continue;
+                    }
+                    let hit_5h = kind == AgentKind::Claude
+                        && lim.five_hour.as_ref().is_some_and(|w| w.utilization >= 0.99 || w.status.as_deref() == Some("rejected"));
                     this.profile_limits.insert((kind, pid.clone()), lim);
                     if hit_5h {
                         hit_profiles.push((kind, pid));
