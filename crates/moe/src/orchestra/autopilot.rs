@@ -152,6 +152,8 @@ pub struct Autopilot {
     last_skip: std::collections::HashMap<String, String>,
     disk_low: bool,
     briefless_told: HashSet<i64>,
+    /// Cards whose worker could not start (worktree failed): not retried until they leave the inbox.
+    pub(super) spawn_failed: HashSet<i64>,
     /// Cards that landed (id, title, in the Moe project) since the last batch toast.
     landed: Vec<(i64, String, bool)>,
     bundling: bool,
@@ -269,6 +271,7 @@ impl Moe {
                 break;
             }
             let fresh = Self::board_cards(project);
+            forget_moved(&mut self.autopilot.spawn_failed, fresh.iter().filter(|c| c.lane == "inbox").map(|c| c.id));
             let cands: Vec<Candidate> = fresh
                 .iter()
                 .filter(|c| c.lane == "inbox" && c.session_key.is_none())
@@ -277,7 +280,7 @@ impl Moe {
                     urgent: c.urgent,
                     created_at: c.created_at,
                     blocked: store::with("blockers", |db| db.open_blockers(c.id)).is_none_or(|b| !b.is_empty()),
-                    held: held_by_consequences(&decisions(c.id)),
+                    held: self.autopilot.spawn_failed.contains(&c.id) || held_by_consequences(&decisions(c.id)),
                 })
                 .collect();
             // A card without a brief waits for the orchestrator; it is told once.
@@ -355,6 +358,12 @@ impl Moe {
         match r {
             Ok(()) => {
                 tracing::info!(n, "autopilot: bundle.sh succeeded");
+                if !build_covers(self.autopilot.landed.len(), n) {
+                    // A card landed while it ran: it is not in this build; build again.
+                    tracing::info!(n, landed = self.autopilot.landed.len(), "autopilot: more cards landed during the build; rebuilding");
+                    cx.notify();
+                    return;
+                }
                 self.autopilot.built = Some(n);
                 let landed = self.autopilot.landed.clone();
                 self.landed_toast(&landed);
@@ -449,6 +458,18 @@ fn age_from_key(key: &str) -> Option<Duration> {
 
 fn decisions(card: i64) -> Vec<String> {
     store::with("events", |db| db.events(card)).unwrap_or_default().into_iter().filter(|e| e.kind == "decision").map(|e| e.text).collect()
+}
+
+/// A build made for `n` landed cards is current only if no card landed since it started.
+fn build_covers(landed_now: usize, n: usize) -> bool {
+    landed_now == n
+}
+
+/// Failed-spawn cards stay blocked only while they sit in the inbox: once someone moves one
+/// out (orchestrator, user), the entry goes and a later return to the inbox is a fresh chance.
+fn forget_moved(failed: &mut HashSet<i64>, inbox: impl Iterator<Item = i64>) {
+    let inbox: HashSet<i64> = inbox.collect();
+    failed.retain(|id| inbox.contains(id));
 }
 
 /// What to brief the worker with: the last spawn's brief, else the card's own spec.
@@ -558,6 +579,21 @@ mod tests {
         assert_eq!(checkout_blocker("main", None, false), None, "no base set: the integrate tool decides");
         assert!(checkout_blocker("feature", Some("develop"), false).is_some());
         assert!(checkout_blocker("develop", Some("develop"), true).is_some());
+    }
+
+    #[test]
+    fn a_failed_spawn_is_not_retried_until_the_card_leaves_the_inbox() {
+        let mut failed: HashSet<i64> = [7, 8].into();
+        forget_moved(&mut failed, [7, 9].into_iter());
+        assert_eq!(failed, [7].into(), "8 left the inbox");
+        let held = Candidate { held: failed.contains(&7), ..cand(7, true, 1) };
+        assert_eq!(next_card(&[held, cand(9, false, 2)]), Some(9));
+    }
+
+    #[test]
+    fn a_build_is_stale_when_a_card_landed_during_it() {
+        assert!(build_covers(2, 2));
+        assert!(!build_covers(3, 2));
     }
 
     #[test]

@@ -177,6 +177,8 @@ impl Moe {
     /// and the card returns to the inbox with the reason.
     fn worker_not_started(&mut self, sid: u64, card: i64, err: &str, cx: &mut Context<Self>) {
         tracing::error!(sid, card, error = %err, "worker worktree failed; spawn undone");
+        // Autopilot must not retry this card in a loop; the orchestrator hears it through the move below.
+        self.autopilot.spawn_failed.insert(card);
         if let Some(s) = self.sessions.iter().find(|s| s.id == sid) {
             store::delete(&s.key);
         }
