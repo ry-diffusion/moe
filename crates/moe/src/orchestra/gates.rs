@@ -49,7 +49,7 @@ pub(super) fn sccache() -> Option<PathBuf> {
 /// Default maximum consecutive auto-heal attempts when gates fail.
 pub const DEFAULT_MAX_HEAL_ATTEMPTS: u32 = 3;
 
-/// Maximum consecutive auto-heal attempts allowed for `dir` (`.moe/worktree.toml`, clamped `0..=10`).
+/// Maximum consecutive auto-heal attempts allowed for `dir`, a project root (`.moe/worktree.toml`, clamped `0..=10`).
 pub fn max_heal_attempts(dir: &Path) -> u32 {
     worktree_scripts(dir).and_then(|s| s.max_heal_attempts).unwrap_or(DEFAULT_MAX_HEAL_ATTEMPTS).min(10)
 }
