@@ -402,6 +402,7 @@ impl Moe {
         for id in me.sessions.iter().map(|s| s.id).collect::<Vec<_>>() {
             me.reattach(id, cx);
         }
+        me.resume_unbriefed_workers(cx);
         let subs2 = cx.subscribe_in(&me.rename_input, window, |this, _, ev: &InputEvent, _, cx| match ev {
             InputEvent::PressEnter { .. } => this.finish_rename(cx),
             InputEvent::Blur => this.finish_rename(cx),
