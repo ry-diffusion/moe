@@ -101,6 +101,11 @@ pub struct ContinuationContext<'a> {
     pub buffered: bool,
 }
 
+/// A worker whose card is not done can still be handed back to building (e.g. after review), so it counts as active.
+pub fn worker_card_open(role: &str, lane: Option<&str>) -> bool {
+    role == "worker" && lane.is_some_and(|l| l != "done")
+}
+
 /// Decides whether the replacement engine should immediately resume work after migration.
 ///
 /// Sessions with buffered user prompts wait for Moe to deliver those prompts next. Active turns,
@@ -413,5 +418,28 @@ mod tests {
         assert_eq!(select_batch(&all, &BatchScope::ProjectSessions { project: "/p".into() }, "codex", Some("gpt-6.2-sol")), vec![1, 2, 3, 8, 9, 10]);
         assert_eq!(select_batch(&all, &BatchScope::EngineSessions { from_agent: "claude".into() }, "codex", None), vec![1, 2, 3, 6, 8, 9, 10]);
         assert_eq!(select_batch(&all, &BatchScope::ProjectSessions { project: "/p".into() }, "claude", Some("sonnet")), vec![1, 2, 3, 4, 8, 9, 10]);
+    }
+
+    #[test]
+    fn workers_on_open_cards_are_active_workers() {
+        let lanes = ["building", "validating", "needs_you", "ready", "done"];
+        let all: Vec<_> = lanes
+            .iter()
+            .enumerate()
+            .map(|(i, lane)| SessionCandidate {
+                id: i as u64,
+                project: "/p".into(),
+                role: "worker".into(),
+                agent: "codex".into(),
+                model: None,
+                archived: false,
+                running: false,
+                is_worker_child: true,
+                active_work: worker_card_open("worker", Some(lane)),
+            })
+            .collect();
+        let got = select_batch(&all, &BatchScope::ActiveWorkers { project: "/p".into() }, "claude", None);
+        assert_eq!(got, vec![0, 1, 2, 3]);
+        assert!(!worker_card_open("worker", None) && !worker_card_open("chat", Some("validating")));
     }
 }
