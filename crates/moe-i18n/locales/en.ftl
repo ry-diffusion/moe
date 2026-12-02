@@ -725,3 +725,7 @@ set-limit-mode = On a usage limit
 set-limit-sleep = Sleep and resume
 set-limit-migrate = Offer to migrate
 set-limit-hint = Sleep and resume pauses every session of that account and continues them when the quota resets. Offer to migrate shows a toast to move them to another account or engine.
+loop-blocked = [moe] You sent the same message to { $to } 3 times and it was not delivered; its last reply was: { $reply } Change approach, or ask the user.
+loop-needs-you = { $from } keeps sending the same message to { $to }. Sent: { $sent } Reply: { $reply }
+limit-asks = { $title } stopped at its round limit and asks: { $question }
+needs-you-toast = Needs you
