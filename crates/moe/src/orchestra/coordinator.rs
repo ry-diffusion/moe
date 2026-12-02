@@ -118,6 +118,9 @@ impl Moe {
     /// Tells the project's coordinator something; queued while it works, urgent first.
     pub fn notify_coordinator(&mut self, project: &Path, text: String, urgent: bool, cx: &mut Context<Self>) {
         let Some(cid) = self.coordinator(project) else { return };
+        if self.guard_repeat(None, cid, &text, cx).is_some() {
+            return;
+        }
         let q = self.coord_queue.entry(cid).or_default();
         if urgent {
             q.insert(0, format!("URGENT: {text}"));
