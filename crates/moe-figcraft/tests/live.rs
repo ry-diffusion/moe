@@ -1,4 +1,4 @@
-//! Read-only check against a running FigCraft: `cargo test -p moe-figcraft -- --ignored --nocapture`.
+//! Read-only check against a running `FigCraft`: `cargo test -p moe-figcraft -- --ignored --nocapture`.
 
 use moe_figcraft::Source;
 
