@@ -315,6 +315,8 @@ impl Moe {
                 }
                 let id = card_arg()?;
                 let brief = a["brief"].as_str().or(a["prompt"].as_str()).ok_or("brief is required")?.to_string();
+                // Kept so Autopilot can re-spawn the card with its last brief.
+                store::with("brief", |db| db.log(id, "brief", &brief));
                 let key = project_key(&project);
                 let wip = store::with("wip", |db| db.wip(&key)).unwrap_or(0);
                 let limit = wip_limit(&project);
@@ -407,7 +409,8 @@ impl Moe {
                 cx.spawn(async move |this, cx| {
                     let p = project2.clone();
                     let b = branch.clone();
-                    let r = cx.background_executor().spawn(async move { integrate_branch(&p, &b) }).await;
+                    let wt = card.worktree.clone().map(PathBuf::from);
+                    let r = cx.background_executor().spawn(async move { integrate_branch(&p, &b, wt.as_deref()) }).await;
                     this.update(cx, |this, cx| this.integrated(id, &project2, r, cx)).ok();
                 })
                 .detach();

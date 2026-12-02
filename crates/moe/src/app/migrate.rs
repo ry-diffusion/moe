@@ -277,7 +277,9 @@ impl Moe {
     /// Handles clicks on buttons inside Moe's own app toasts (`plugin == APP`).
     pub(crate) fn app_toast_action(&mut self, toast_id: &str, action: &str, cx: &mut Context<Self>) {
         self.toasts.dismiss(APP, toast_id);
-        if let Some(rest) = action.strip_prefix("migrate-profile:") {
+        if action == "autopilot-postpone" {
+            self.autopilot_postpone(cx);
+        } else if let Some(rest) = action.strip_prefix("migrate-profile:") {
             let parts: Vec<&str> = rest.split(':').collect();
             if parts.len() == 3
                 && let Some(agent) = AgentKind::from_code(parts[0])

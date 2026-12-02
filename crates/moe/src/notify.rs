@@ -162,6 +162,13 @@ impl Moe {
     }
 }
 
+/// A macOS notification right now (Autopilot's batch, disk and build news); elsewhere only logged.
+pub fn post(n: &Note) {
+    tracing::info!(title = %n.title, body = %n.body, "notifying the user");
+    #[cfg(target_os = "macos")]
+    native::send(n);
+}
+
 #[cfg(target_os = "macos")]
 pub use native::install;
 
@@ -232,7 +239,7 @@ mod native {
         Some(delegate)
     }
 
-    fn send(n: &Note) {
+    pub(super) fn send(n: &Note) {
         let c = UNMutableNotificationContent::new();
         c.setTitle(&NSString::from_str(&n.title));
         c.setBody(&NSString::from_str(&n.body));
