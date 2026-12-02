@@ -57,6 +57,9 @@ pub struct Outline {
 pub struct Comment {
     pub text: String,
     pub resolved: bool,
+    /// Page coordinates of the pin, when FigCraft reports them.
+    pub pos: Option<(f64, f64)>,
+    pub replies: Vec<String>,
 }
 
 pub enum Source {
@@ -221,7 +224,13 @@ fn parse_outline(v: &Value) -> Result<Outline, Error> {
 }
 
 fn parse_comments(v: &Value) -> Vec<Comment> {
-    v["comments"].as_array().into_iter().flatten().map(|c| Comment { text: c["text"].as_str().unwrap_or("").to_string(), resolved: c["resolved"].as_bool().unwrap_or(false) }).collect()
+    v["comments"].as_array().into_iter().flatten().map(|c| Comment {
+            text: c["text"].as_str().unwrap_or("").to_string(),
+            resolved: c["resolved"].as_bool().unwrap_or(false),
+            pos: c["x"].as_f64().zip(c["y"].as_f64()),
+            replies: c["replies"].as_array().into_iter().flatten().filter_map(|r| r["text"].as_str().map(str::to_string)).collect(),
+        })
+        .collect()
 }
 
 fn find_cli() -> Option<PathBuf> {
@@ -287,7 +296,10 @@ mod tests {
         assert_ne!(o.revision, parse_outline(&v2).unwrap().revision);
         assert_eq!(parse_outline(&v).unwrap().revision, o.revision);
         assert!(parse_outline(&json!({})).is_err());
-        assert_eq!(parse_comments(&json!({"comments": [{"text": "hi", "resolved": true}]})), [Comment { text: "hi".into(), resolved: true }]);
+        assert_eq!(
+            parse_comments(&json!({"comments": [{"text": "hi", "resolved": true, "x": 1.0, "y": 2.0, "replies": [{"text": "ok"}]}, {"text": "a"}]})),
+            [Comment { text: "hi".into(), resolved: true, pos: Some((1., 2.)), replies: vec!["ok".into()] }, Comment { text: "a".into(), resolved: false, pos: None, replies: vec![] }]
+        );
     }
 
     #[test]
