@@ -16,6 +16,8 @@ pub struct Session {
     pub t: Transcript,
     /// The saved transcript could not be read: `store::save` must never overwrite the real row with an empty one.
     pub transcript_unreadable: bool,
+    /// Identifies callbacks from the active ACP connection attempt. Never persisted.
+    pub connection_generation: u64,
     pub client: Option<Arc<Client>>,
     pub acp_id: Option<String>,
     pub connecting: bool,
@@ -281,6 +283,7 @@ impl Session {
             title: String::new(),
             t: Transcript::default(),
             transcript_unreadable: false,
+            connection_generation: 0,
             client: None,
             acp_id: None,
             connecting: false,
