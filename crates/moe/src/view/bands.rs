@@ -263,7 +263,7 @@ impl Moe {
                     return Some(ui_paragraph(&texts, p));
                 }
                 let gap = z(props["gap"].as_f64().unwrap_or(0.) as f32 * 6.);
-                let d = if row { h_flex().gap(gap) } else { v_flex().gap(gap) };
+                let d = if row { h_flex().flex_wrap().gap(gap) } else { v_flex().gap(gap) };
                 d.when(props["flexGrow"].as_f64().unwrap_or(0.) > 0., gpui::Styled::flex_1)
                     .when(props["alignItems"] == "center", gpui::Styled::items_center)
                     .children(kids(self, n, cx))
@@ -272,7 +272,9 @@ impl Moe {
             "Text" => {
                 // Shape styled runs together so even truncate-end stays one continuous line.
                 let truncate = props["wrap"] == "truncate-end";
-                return Some(div().min_w_0().w_full().when(truncate, gpui::Styled::truncate).child(ui_paragraph(&[node], p)).into_any_element());
+                // Only truncate-end texts may shrink; the rest keep whole words (a row of stats squeezed
+                // to the band's width broke them letter by letter) and the row wraps instead.
+                return Some(div().when(truncate, |d| d.min_w_0().w_full().truncate()).when(!truncate, |d| d.flex_none().max_w_full()).child(ui_paragraph(&[node], p)).into_any_element());
             }
             "Button" if props["role"] == "dismiss" => {
                 *n += 1;
