@@ -157,7 +157,7 @@ impl Moe {
         let expired = self.i18n.t("migrate-permission-expired");
         let handoff = {
             let Some(s) = self.session_mut(sid) else { return };
-            let was_active = was_running || !s.queued.is_empty();
+            let was_active = was_running || !s.queue.is_empty() || !s.queued.is_empty();
             reset_agent_for_migration(s, &expired);
             s.preamble = instructions;
             s.inject_memory = true;
@@ -394,6 +394,25 @@ mod tests {
         assert_eq!(retired.with_holder(old_start, || *holder.lock().unwrap() = Some(AgentKind::Claude)), None);
         assert_eq!(retired.with_holder(old_stop, || *holder.lock().unwrap() = None), None);
         assert_eq!(*holder.lock().unwrap(), Some(AgentKind::Codex));
+    }
+
+    #[test]
+    fn handoff_precedes_a_buffered_prompt_and_its_attachments() {
+        use serde_json::json;
+
+        let mut s = Session::new(4, AgentKind::Claude, std::env::temp_dir(), moe_core::Level::Off);
+        let original = vec![
+            json!({"type": "text", "text": "Describe this"}),
+            json!({"type": "image", "mimeType": "image/png", "data": "example"}),
+        ];
+        let handoff = vec![json!({"type": "text", "text": "Migration handoff"})];
+        s.buffer_prompt(original.clone(), false);
+        reset_agent_for_migration(&mut s, "Expired on migration");
+        s.buffer_prompt(handoff.clone(), true);
+
+        assert_eq!(s.queue.pop_front(), Some(handoff));
+        assert_eq!(s.queue.pop_front(), Some(original));
+        assert!(s.queue.is_empty());
     }
 
     #[test]

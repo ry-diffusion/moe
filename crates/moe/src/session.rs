@@ -1,5 +1,6 @@
 //! One chat with one agent: its transcript plus the live connection state.
 
+use std::collections::VecDeque;
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -28,7 +29,7 @@ pub struct Session {
     pub rounds: u32,
     pub level: Level,
     /// Prompts typed before the agent finished connecting.
-    pub queue: Vec<Vec<Value>>,
+    pub queue: VecDeque<Vec<Value>>,
     /// Session that spawned this one through the sessions MCP.
     pub parent: Option<u64>,
     /// Git branch at creation (sidebar groups by it), and whether cwd is the repo's main checkout.
@@ -322,7 +323,7 @@ impl Session {
             turn_started: None,
             rounds: 0,
             level,
-            queue: vec![],
+            queue: VecDeque::new(),
             parent: None,
             branch_name: None,
             models: default_models(agent),
@@ -348,6 +349,14 @@ impl Session {
             queued: vec![],
             queue_collapsed: false,
             profile_id: None,
+        }
+    }
+
+    pub fn buffer_prompt(&mut self, blocks: Vec<Value>, first: bool) {
+        if first {
+            self.queue.push_front(blocks);
+        } else {
+            self.queue.push_back(blocks);
         }
     }
 

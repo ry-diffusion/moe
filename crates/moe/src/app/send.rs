@@ -235,14 +235,20 @@ impl Moe {
     /// A message from the user (or another session): resets the orchestrator's round count
     /// and captures a hidden git checkpoint of the working tree in the background (ADR 0020).
     pub fn send_user(&mut self, sid: u64, text: String, images: Vec<Img>, cx: &mut Context<Self>) {
-        self.send_user_inner(sid, text, images, true, cx);
+        self.send_user_inner(sid, text, images, None, cx);
     }
 
-    fn send_user_inner(&mut self, sid: u64, text: String, images: Vec<Img>, capture_ckpt: bool, cx: &mut Context<Self>) {
+    fn send_user_inner(&mut self, sid: u64, text: String, images: Vec<Img>, system: Option<&str>, cx: &mut Context<Self>) {
+        let handoff = system == Some("migrate");
         // Its agent sleeps on a plan limit: the message waits in the queue until it wakes.
         if self.sleeping_until(sid).is_some() {
             if let Some(s) = self.session_mut(sid) {
-                s.queued.push(PendingMessage::new(text, images, None));
+                let message = PendingMessage::new(text, images, system);
+                if handoff {
+                    s.queued.insert(0, message);
+                } else {
+                    s.queued.push(message);
+                }
             }
             cx.notify();
             return;
@@ -274,7 +280,12 @@ impl Moe {
         let msg_idx = s.t.items.len();
         let (ckpt_dir, ckpt_key) = (s.cwd.clone(), s.key.clone());
         s.t.push_user(text, images);
-        if capture_ckpt {
+        if let Some(kind) = system
+            && let Some(Item::User { system, .. }) = s.t.items.last_mut()
+        {
+            *system = Some(kind.to_string());
+        }
+        if system.is_none() {
             let ref_name = crate::checkpoint::ref_name(&ckpt_key, msg_idx);
             cx.background_executor()
                 .spawn(async move {
@@ -284,33 +295,23 @@ impl Moe {
                 })
                 .detach();
         }
-        self.send_blocks(sid, blocks, cx);
+        self.send_blocks_next(sid, blocks, handoff, cx);
     }
 
     /// A message Moe writes to an agent (instructions, briefs, [moe] notes): sent like a
     /// user message, shown as a compact row of kind `kind`.
     pub fn send_system(&mut self, sid: u64, text: String, kind: &str, cx: &mut Context<Self>) {
-        if self.sleeping_until(sid).is_some() {
-            if let Some(s) = self.session_mut(sid) {
-                s.queued.push(PendingMessage::new(text, vec![], Some(kind)));
-            }
-            cx.notify();
-            return;
-        }
-        let Some(s) = self.session_mut(sid) else { return };
-        let n = s.t.items.len();
-        self.send_user_inner(sid, text, vec![], false, cx);
-        if let Some(s) = self.session_mut(sid)
-            && let Some(Item::User { system, .. }) = s.t.items.get_mut(n)
-        {
-            *system = Some(kind.to_string());
-        }
+        self.send_user_inner(sid, text, vec![], Some(kind), cx);
     }
 
     pub(super) fn send_blocks(&mut self, sid: u64, blocks: Vec<Value>, cx: &mut Context<Self>) {
+        self.send_blocks_next(sid, blocks, false, cx);
+    }
+
+    pub(super) fn send_blocks_next(&mut self, sid: u64, blocks: Vec<Value>, first: bool, cx: &mut Context<Self>) {
         let Some(s) = self.session_mut(sid) else { return };
         let (Some(client), Some(acp)) = (s.client.clone(), s.acp_id.clone()) else {
-            s.queue.push(blocks);
+            s.buffer_prompt(blocks, first);
             if !s.connecting {
                 self.connect(sid, cx);
             }
