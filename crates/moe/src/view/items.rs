@@ -240,10 +240,20 @@ impl Moe {
                 .child(div().flex_1().h(z(1.)).bg(p.line))
                 .into_any_element(),
             Item::Chapter { title } => h_flex()
+                .w_full()
                 .gap(z(10.))
                 .py(z(4.))
                 .child(div().flex_1().h(z(1.)).bg(p.line))
-                .child(div().text_size(z(12.)).font_weight(FontWeight::SEMIBOLD).text_color(p.subtle).child(title.clone()))
+                .child(
+                    div()
+                        .min_w_0()
+                        .whitespace_normal()
+                        .text_center()
+                        .text_size(z(12.))
+                        .font_weight(FontWeight::SEMIBOLD)
+                        .text_color(p.subtle)
+                        .child(title.clone()),
+                )
                 .child(div().flex_1().h(z(1.)).bg(p.line))
                 .into_any_element(),
             Item::Error { text } => self.error_card(s, idx, text, &p, cx),
