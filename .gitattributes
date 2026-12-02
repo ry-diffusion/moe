@@ -1,0 +1,2 @@
+# Locale files only ever gain lines at the end: keep both sides when two branches add keys.
+*.ftl merge=union
