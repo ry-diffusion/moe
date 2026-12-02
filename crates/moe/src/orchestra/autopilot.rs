@@ -100,6 +100,10 @@ pub struct Quiet {
     pub popup_open: bool,
     /// The youngest running worker or reviewer.
     pub youngest_agent: Option<Duration>,
+    /// An integrate (merge and gates) is running.
+    pub integrating: bool,
+    /// A card sits in validating: its gates or reviewer are running.
+    pub validating: bool,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -108,6 +112,8 @@ pub enum NotYet {
     TypedText,
     Popup,
     FreshAgent,
+    Integrating,
+    Validating,
 }
 
 pub fn restart_guard(q: &Quiet) -> Result<(), NotYet> {
@@ -117,6 +123,10 @@ pub fn restart_guard(q: &Quiet) -> Result<(), NotYet> {
         Err(NotYet::TypedText)
     } else if q.popup_open {
         Err(NotYet::Popup)
+    } else if q.integrating {
+        Err(NotYet::Integrating)
+    } else if q.validating {
+        Err(NotYet::Validating)
     } else if q.youngest_agent.is_some_and(|a| a < AGENT_GRACE) {
         Err(NotYet::FreshAgent)
     } else {
@@ -451,6 +461,8 @@ impl Moe {
             typed_text: typed,
             popup_open: self.slash_open || self.chat_find_open || self.design_pick.is_some(),
             youngest_agent: youngest,
+            integrating: self.integrating.is_some(),
+            validating: store::with("cards", |db| db.cards(None)).unwrap_or_default().iter().any(|c| c.lane == "validating"),
         }
     }
 
@@ -571,13 +583,25 @@ mod tests {
 
     #[test]
     fn the_restart_waits_for_a_quiet_moment() {
-        let quiet = Quiet { idle: Duration::from_secs(121), typed_text: false, popup_open: false, youngest_agent: Some(Duration::from_secs(300)) };
+        let quiet = Quiet { idle: Duration::from_secs(121), typed_text: false, popup_open: false, youngest_agent: Some(Duration::from_secs(300)), integrating: false, validating: false };
         assert_eq!(restart_guard(&quiet), Ok(()));
         assert_eq!(restart_guard(&Quiet { youngest_agent: None, ..quiet }), Ok(()));
         assert_eq!(restart_guard(&Quiet { idle: Duration::from_secs(119), ..quiet }), Err(NotYet::Active));
         assert_eq!(restart_guard(&Quiet { typed_text: true, ..quiet }), Err(NotYet::TypedText));
         assert_eq!(restart_guard(&Quiet { popup_open: true, ..quiet }), Err(NotYet::Popup));
         assert_eq!(restart_guard(&Quiet { youngest_agent: Some(Duration::from_secs(60)), ..quiet }), Err(NotYet::FreshAgent));
+        assert_eq!(restart_guard(&Quiet { integrating: true, ..quiet }), Err(NotYet::Integrating), "an integrate's gates must not be killed");
+        assert_eq!(restart_guard(&Quiet { validating: true, ..quiet }), Err(NotYet::Validating), "a card's gates or reviewer are running");
+    }
+
+    #[test]
+    fn the_strip_counts_running_waiting_and_landed_cards() {
+        let card = |id, lane: &str, at| Card { id, lane: lane.into(), updated_at: at, session_key: Some("k".into()), ..Card::default() };
+        let cards = [card(1, "building", 0), card(2, "needs_you", 0), card(3, "done", 50), card(4, "done", 10), card(5, "inbox", 0), card(6, "needs_you", 0)];
+        let h = happening(&cards, |c| format!("line {}", c.id), 20);
+        assert_eq!(h.running.iter().map(|(c, l)| (c.id, l.as_str())).collect::<Vec<_>>(), vec![(1, "line 1")], "needs_you is waiting, not running");
+        assert_eq!(h.waiting.iter().map(|c| c.id).collect::<Vec<_>>(), vec![2, 6]);
+        assert_eq!(h.landed.iter().map(|c| c.id).collect::<Vec<_>>(), vec![3], "done after `since` only");
     }
 
     #[test]
