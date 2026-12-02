@@ -113,8 +113,22 @@ fn board_project_badge(dir: &Path, icon_file: Option<PathBuf>, p: &Pal) -> AnyEl
 }
 
 impl Moe {
+    /// One line of what a running card's worker last said.
+    fn card_last_line(&self, c: &Card) -> String {
+        let s = c.session_key.as_ref().and_then(|k| self.sessions.iter().find(|s| &s.key == k));
+        let raw = s.and_then(|s| s.t.last_agent_text()).unwrap_or_default();
+        clean_status_line(raw).0.chars().take(90).collect()
+    }
+
     pub fn open_board(&mut self, project: PathBuf, cx: &mut Context<Self>) {
         tracing::info!(project = %project.display(), "board opened");
+        // "Landed since you last opened the board": remember the previous open, stamp this one.
+        let key = format!("board_seen:{}", crate::orchestra::project_key(&project));
+        if !self.autopilot.seen_before.contains_key(&crate::orchestra::project_key(&project)) || self.board.as_ref() != Some(&project) {
+            let prev = crate::store::with("board seen", |db| db.setting(&key)).flatten().and_then(|v| v.parse().ok()).unwrap_or(moe_db::now());
+            self.autopilot.seen_before.insert(crate::orchestra::project_key(&project), prev);
+            crate::store::with("board seen", |db| db.set_setting(&key, &moe_db::now().to_string()));
+        }
         self.board = Some(project);
         self.current = None;
         cx.notify();
@@ -345,6 +359,62 @@ impl Moe {
                 }
             });
 
+        // ---- Autopilot toggle and "what's happening" strip --------------------------------
+        let auto_on = crate::orchestra::autopilot_enabled(project, coord.is_some());
+        let auto_tip = i.t("autopilot-tip");
+        let proj_for_auto = project.to_path_buf();
+        let autopilot_toggle = h_flex()
+            .id("board-autopilot")
+            .flex_none()
+            .h(z(30.))
+            .px(z(10.))
+            .gap(z(6.))
+            .items_center()
+            .rounded(z(8.))
+            .cursor_pointer()
+            .bg(if auto_on { p.acc.opacity(0.14) } else { p.chrome })
+            .border_1()
+            .border_color(if auto_on { p.acc.opacity(0.45) } else { p.line })
+            .text_size(z(12.5))
+            .font_weight(FontWeight::MEDIUM)
+            .text_color(if auto_on { p.acc } else { p.muted })
+            .hover(move |st| st.bg(p.hover))
+            .tooltip(move |window, cx| gpui_component::tooltip::Tooltip::new(auto_tip.clone()).build(window, cx))
+            .on_click(cx.listener(move |this, _, _, cx| {
+                crate::orchestra::set_autopilot(&proj_for_auto, !auto_on);
+                this.autopilot_soon(cx);
+                cx.notify();
+            }))
+            .child(crate::view::icon(ph!("lightning"), 13., if auto_on { p.acc } else { p.subtle }))
+            .child(i.t(if auto_on { "autopilot-on" } else { "autopilot-off" }));
+        let since = self.autopilot.seen_before.get(&crate::orchestra::project_key(project)).copied().unwrap_or(i64::MAX);
+        let hap = crate::orchestra::happening(&cards, |c| self.card_last_line(c), since);
+        let hap_strip = (!hap.running.is_empty() || !hap.waiting.is_empty() || !hap.landed.is_empty()).then(|| {
+            let part = |label: String, color: Hsla, items: Vec<String>| {
+                v_flex()
+                    .flex_1()
+                    .min_w_0()
+                    .gap(z(2.))
+                    .child(div().text_size(z(11.)).font_weight(FontWeight::SEMIBOLD).text_color(color).child(label))
+                    .children(items.into_iter().take(3).map(|t| div().truncate().text_size(z(12.)).text_color(p.muted).child(t)))
+            };
+            let run = hap.running.iter().map(|(c, l)| if l.is_empty() { format!("#{} {}", c.id, c.title) } else { format!("#{} {} · {l}", c.id, c.title) }).collect();
+            let wait = hap.waiting.iter().map(|c| format!("#{} {}", c.id, c.title)).collect();
+            let land = hap.landed.iter().map(|c| format!("#{} {}", c.id, c.title)).collect();
+            h_flex()
+                .w_full()
+                .gap(z(16.))
+                .px(z(12.))
+                .py(z(8.))
+                .rounded(z(10.))
+                .bg(p.chrome)
+                .border_1()
+                .border_color(p.line)
+                .child(part(i.ta("happening-running", &[("n", (hap.running.len() as i64).into())]), p.acc, run))
+                .child(part(i.ta("happening-waiting", &[("n", (hap.waiting.len() as i64).into())]), p.amber, wait))
+                .child(part(i.ta("happening-landed", &[("n", (hap.landed.len() as i64).into())]), p.green, land))
+        });
+
         // ---- Header ---------------------------------------------------------------------
         let wip_label = i.ta("board-wip", &[("n", wip.into()), ("max", wip_max.into()), ("waiting", waiting.into())]);
         let header = h_flex()
@@ -387,6 +457,7 @@ impl Moe {
                     ),
             )
             .child(div().flex_1())
+            .child(autopilot_toggle)
             .child(
                 h_flex()
                     .flex_none()
@@ -712,6 +783,7 @@ impl Moe {
             .gap(z(12.))
             .child(header)
             .child(status)
+            .when_some(hap_strip, gpui::ParentElement::child)
             .when_some(empty_banner, gpui::ParentElement::child)
             .child(lanes)
             .when_some(pick, gpui::ParentElement::child)

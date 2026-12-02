@@ -102,6 +102,7 @@ impl Moe {
             }
             self.board_changed(cx);
         }
+        self.autopilot_tick(cx);
     }
 
     /// The one rule for a worker that is archived, ended or removed: a card it left in

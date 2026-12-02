@@ -705,3 +705,20 @@ panel-open-popup = Abrir como popup
 panel-open-tile = Abrir como bloco
 panel-to-dock = Mover para o dock
 panel-dock-back = Devolver ao dock
+
+# Autopilot (card #149)
+autopilot-on = Autopilot
+autopilot-off = Autopilot desligado
+autopilot-tip = Autopilot: o Moe integra cards prontos, inicia o próximo card da caixa de entrada quando um worker fica livre e, no projeto do próprio Moe, recompila e reinicia o app num momento calmo. Só chama você quando algo precisa de você. Cards com muito atrito nunca são iniciados por ele.
+happening-running = Rodando ({ $n })
+happening-waiting = Esperando ({ $n })
+happening-landed = Entrou desde a última vez que você olhou ({ $n })
+autopilot-disk-low = Autopilot pausado: pouco disco
+autopilot-disk-low-body = Só { $gb } GB livres; nenhum worker novo começa até haver 3 GB.
+autopilot-landed = { $n ->
+    [one] 1 mudança entrou
+   *[other] { $n } mudanças entraram
+}
+autopilot-restart-toast = Reiniciando para aplicar { $n } mudanças
+autopilot-postpone = Adiar 15 min
+autopilot-build-failed = Autopilot: o build falhou, o Moe não foi reiniciado
