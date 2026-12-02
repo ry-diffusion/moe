@@ -126,7 +126,7 @@ impl Transcript {
                 img.bytes = b.into();
             } else {
                 tracing::warn!(sha256 = img.sha256(), "image blob missing; showing a placeholder");
-                *img = Img::unavailable();
+                img.bytes = Img::unavailable().bytes;
             }
         }
     }

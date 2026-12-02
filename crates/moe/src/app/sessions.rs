@@ -156,7 +156,7 @@ impl Moe {
     /// Puts user message `idx` back in the composer to edit and resend.
     pub fn edit_message(&mut self, sid: u64, idx: usize, window: &mut Window, cx: &mut Context<Self>) {
         let Some(Item::User { text, images, .. }) = self.sessions.iter().find(|s| s.id == sid).and_then(|s| s.t.items.get(idx)).cloned() else { return };
-        self.attachments = images;
+        self.restore_attachments(images, true);
         self.composer.update(cx, |st, cx| {
             fill_composer(st, text, window, cx);
         });
@@ -272,7 +272,7 @@ impl Moe {
         }
         self.list_key = None;
         self.save(sid);
-        self.attachments = images;
+        self.restore_attachments(images, true);
         self.composer.update(cx, |st, cx| {
             fill_composer(st, text, window, cx);
         });

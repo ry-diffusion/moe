@@ -9,6 +9,7 @@ mod accounts;
 mod app;
 mod assets;
 mod design_link;
+mod design_ref;
 mod board_view;
 mod limits;
 mod memory;
