@@ -119,10 +119,11 @@ pub struct SettingsWindow {
     role_picks: RolePicks,
     last_fp: Option<SettingsFingerprint>,
     _sub: Subscription,
+    _sub_focus: Subscription,
 }
 
 impl SettingsWindow {
-    pub fn new(main: Entity<Moe>, main_window: AnyWindowHandle, cx: &mut Context<Self>) -> Self {
+    pub fn new(main: Entity<Moe>, main_window: AnyWindowHandle, window: &mut Window, cx: &mut Context<Self>) -> Self {
         // NOTE: `Moe::open_settings` holds an exclusive mutable lease on `Entity<Moe>`, so never
         // call `main.read(cx)` synchronously inside `new`.
         let _sub = cx.observe(&main, |this, main, cx| {
@@ -141,6 +142,14 @@ impl SettingsWindow {
                     this.spawn_probe(profs, cx);
                 }
                 cx.notify();
+            }
+        });
+        // ADR 0018: `claude auth login`/`codex login` run in an external terminal, so re-probe the
+        // accounts whenever the window comes back to the foreground.
+        let _sub_focus = cx.observe_window_activation(window, |this, window, cx| {
+            if window.is_window_active() {
+                let profs = this.main.read(cx).agent_profiles.clone();
+                this.spawn_probe(profs, cx);
             }
         });
         // Run initial CLI/account/SQLite probes off the UI thread on the next tick so the
@@ -169,6 +178,7 @@ impl SettingsWindow {
             role_picks: RolePicks::default(),
             last_fp: None,
             _sub,
+            _sub_focus,
         }
     }
 
@@ -557,7 +567,7 @@ impl Render for SettingsWindow {
         let (ag_get, ag_set) = (self.main.clone(), self.main.clone());
         let (oa_set, om_set, wa_set, wm_set) = (self.main.clone(), self.main.clone(), self.main.clone(), self.main.clone());
         let this_entity = cx.entity();
-        let picks = self.role_picks.clone();
+        let picks = &self.role_picks;
         let eff_orch_agent = picks
             .orch_agent
             .as_deref()
@@ -591,10 +601,10 @@ impl Render for SettingsWindow {
             .and_then(|wa| first_by_agent.get(&wa).cloned())
             .unwrap_or_default();
 
-        let (oa_e_get, oa_e_set) = (this_entity.clone(), this_entity.clone());
-        let (om_e_get, om_e_set) = (this_entity.clone(), this_entity.clone());
-        let (wa_e_get, wa_e_set) = (this_entity.clone(), this_entity.clone());
-        let (wm_e_get, wm_e_set) = (this_entity.clone(), this_entity);
+        // Getters read this snapshot, never the entity: they may run while it is leased for render.
+        let picks = &self.role_picks;
+        let (oa_get, om_get, wa_get, wm_get) = (picks.orch_agent.clone(), picks.orch_model.clone(), picks.worker_agent.clone(), picks.worker_model.clone());
+        let (oa_e_set, om_e_set, wa_e_set, wm_e_set) = (this_entity.clone(), this_entity.clone(), this_entity.clone(), this_entity);
         let mut roles_group = SettingGroup::new()
             .title(i.t("set-role-engines"))
             .description(i.t("set-role-engines-hint"))
@@ -617,7 +627,7 @@ impl Render for SettingsWindow {
                 i.t("orch-agent"),
                 SettingField::dropdown(
                     role_opts,
-                    move |cx| SharedString::from(oa_e_get.read(cx).role_picks.orch_agent.clone().unwrap_or_default()),
+                    move |_| SharedString::from(oa_get.clone().unwrap_or_default()),
                     move |v, cx| {
                         let picked = (!v.is_empty()).then(|| v.to_string());
                         crate::orchestra::set_global_pick("orch_agent", picked.as_deref());
@@ -635,7 +645,7 @@ impl Render for SettingsWindow {
                 format!("{} · {}", i.t("orch-agent"), i.t("pick-model")),
                 SettingField::dropdown(
                     orch_model_opts,
-                    move |cx| SharedString::from(om_e_get.read(cx).role_picks.orch_model.clone().unwrap_or_default()),
+                    move |_| SharedString::from(om_get.clone().unwrap_or_default()),
                     move |v, cx| {
                         let picked = (!v.is_empty()).then(|| v.to_string());
                         crate::orchestra::set_global_pick("orch_model", picked.as_deref());
@@ -651,7 +661,7 @@ impl Render for SettingsWindow {
                 i.t("orch-workers"),
                 SettingField::dropdown(
                     worker_role_opts,
-                    move |cx| SharedString::from(wa_e_get.read(cx).role_picks.worker_agent.clone().unwrap_or_default()),
+                    move |_| SharedString::from(wa_get.clone().unwrap_or_default()),
                     move |v, cx| {
                         let picked = (!v.is_empty()).then(|| v.to_string());
                         let def_m = picked
@@ -675,8 +685,8 @@ impl Render for SettingsWindow {
                 format!("{} · {}", i.t("orch-workers"), i.t("pick-model")),
                 SettingField::dropdown(
                     worker_model_opts,
-                    move |cx| {
-                        let cur = wm_e_get.read(cx).role_picks.worker_model.clone().unwrap_or_default();
+                    move |_| {
+                        let cur = wm_get.clone().unwrap_or_default();
                         SharedString::from(if cur.is_empty() && !worker_same_agent { fallback_worker_model.clone() } else { cur })
                     },
                     move |v, cx| {
@@ -755,14 +765,10 @@ impl Render for SettingsWindow {
             agents = agents.item(if desc.is_empty() { item } else { item.description(desc) });
 
             for prof in extra_profiles.iter().filter(|pr| pr.agent_kind() == Some(a)) {
-                let prof_acc = if !probe_loaded {
-                    "…".to_string()
+                let prof_acc = if probe_loaded {
+                    probe.profile_accounts.get(&prof.id).and_then(Clone::clone).unwrap_or_else(|| no_acc_t.clone())
                 } else {
-                    probe
-                        .profile_accounts
-                        .get(&prof.id)
-                        .and_then(|o| o.clone())
-                        .unwrap_or_else(|| no_acc_t.clone())
+                    "…".to_string()
                 };
                 let prof_login = prof.clone();
                 let prof_id = prof.id.clone();
