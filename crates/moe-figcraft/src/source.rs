@@ -198,27 +198,25 @@ impl Source {
         main.call("engine.execute", &json!({"document": doc_param(doc), "command": "select.set", "params": {"ids": [id]}}), QUICK).map(drop)
     }
 
-    /// A comment pinned at a page point of `frame`, signed as an agent.
-    pub fn add_comment(&self, doc: &str, page: i64, frame: i64, x: f64, y: f64, text: &str) -> Result<(), Error> {
+    /// A comment pinned at a page point of `frame`. `agent` None: written as the user (FigCraft's
+    /// Preferences name); Some(name): signed "<name> (agent)".
+    pub fn add_comment(&self, doc: &str, page: i64, frame: i64, x: f64, y: f64, text: &str, agent: Option<&str>) -> Result<(), Error> {
+        self.comment_cmd(doc, agent, "comment.add", json!({"x": x, "y": y, "text": text, "page": page, "anchor": frame}))
+    }
+
+    /// A reply to thread `id` (see `add_comment` for `agent`).
+    pub fn reply_comment(&self, doc: &str, id: i64, text: &str, agent: Option<&str>) -> Result<(), Error> {
+        self.comment_cmd(doc, agent, "comment.reply", json!({"id": id, "text": text}))
+    }
+
+    /// Resolves (or reopens) thread `id` (see `add_comment` for `agent`).
+    pub fn resolve_comment(&self, doc: &str, id: i64, resolved: bool, agent: Option<&str>) -> Result<(), Error> {
+        self.comment_cmd(doc, agent, "comment.resolve", json!({"id": id, "resolved": resolved}))
+    }
+
+    fn comment_cmd(&self, doc: &str, agent: Option<&str>, command: &str, params: Value) -> Result<(), Error> {
         let Source::App { main, .. } = self else { return Err(Error::Cli("comments need the FigCraft app".into())) };
-        let p = json!({"document": doc_param(doc), "agent": "Moe", "command": "comment.add", "params": {"x": x, "y": y, "text": text, "page": page, "anchor": frame}});
-        main.call("engine.execute", &p, QUICK).map(drop)
-    }
-
-    /// A reply to thread `id`, signed as an agent.
-    pub fn reply_comment(&self, doc: &str, id: i64, text: &str) -> Result<(), Error> {
-        self.comment_cmd(doc, "comment.reply", json!({"id": id, "text": text}))
-    }
-
-    /// Resolves (or reopens) thread `id`.
-    pub fn resolve_comment(&self, doc: &str, id: i64, resolved: bool) -> Result<(), Error> {
-        self.comment_cmd(doc, "comment.resolve", json!({"id": id, "resolved": resolved}))
-    }
-
-    fn comment_cmd(&self, doc: &str, command: &str, params: Value) -> Result<(), Error> {
-        let Source::App { main, .. } = self else { return Err(Error::Cli("comments need the FigCraft app".into())) };
-        // `agent` (control-protocol.md): the comment is signed "Moe (agent)".
-        main.call("engine.execute", &json!({"document": doc_param(doc), "agent": "Moe", "command": command, "params": params}), QUICK).map(drop)
+        main.call("engine.execute", &comment_request(doc, agent, command, params), QUICK).map(drop)
     }
 
     /// Opens the prototype preview in the app (app only).
@@ -270,6 +268,16 @@ fn parse_outline(v: &Value) -> Result<Outline, Error> {
     v["dirty"].to_string().hash(&mut h);
     pages.iter().flat_map(|p| &p.frames).for_each(|f| (f.id, &f.name, f.width.to_bits(), f.height.to_bits()).hash(&mut h));
     Ok(Outline { current_page: v["currentPage"].as_i64(), pages, revision: h.finish() })
+}
+
+/// The `engine.execute` request of a comment command. `agent` (control-protocol.md) runs it for an
+/// AI agent of that name; without it the command acts as the user.
+fn comment_request(doc: &str, agent: Option<&str>, command: &str, params: Value) -> Value {
+    let mut p = json!({"document": doc_param(doc), "command": command, "params": params});
+    if let Some(a) = agent {
+        p["agent"] = json!(a);
+    }
+    p
 }
 
 fn parse_comments(v: &Value) -> Vec<Comment> {
@@ -341,6 +349,13 @@ mod tests {
         assert_ne!(k, cache_key("1", 6, 9, 0.25));
         assert_ne!(k, cache_key("1", 5, 10, 0.25));
         assert_ne!(k, cache_key("1", 5, 9, 1.0));
+    }
+
+    #[test]
+    fn user_comments_carry_no_agent_key() {
+        let user = comment_request("d", None, "comment.reply", json!({"id": 1, "text": "x"}));
+        assert!(user.get("agent").is_none());
+        assert_eq!(comment_request("d", Some("Moe"), "comment.reply", json!({}))["agent"], "Moe");
     }
 
     #[test]

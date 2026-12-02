@@ -609,7 +609,7 @@ impl Moe {
         }
     }
 
-    /// Replies to the open thread as "Moe", then reloads the comments.
+    /// Replies to the open thread as the user, then reloads the comments.
     fn lb_reply(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let Some(id) = self.panels.design.lb.as_ref().and_then(|l| l.open_comment) else { return };
         let Some(lb) = self.panels.design.lb.as_ref() else { return };
@@ -618,11 +618,11 @@ impl Moe {
             return;
         }
         lb.reply.update(cx, |s, cx| s.set_value("", window, cx));
-        self.lb_comment_op(move |src, doc| src.reply_comment(doc, id, &text), cx);
+        self.lb_comment_op(move |src, doc| src.reply_comment(doc, id, &text, None), cx);
     }
 
     fn lb_resolve(&mut self, id: i64, resolved: bool, cx: &mut Context<Self>) {
-        self.lb_comment_op(move |src, doc| src.resolve_comment(doc, id, resolved), cx);
+        self.lb_comment_op(move |src, doc| src.resolve_comment(doc, id, resolved, None), cx);
     }
 
     /// Runs a comment command off the UI thread, then re-reads the comments (errors show in the lightbox).
@@ -797,7 +797,7 @@ impl Moe {
         .detach();
     }
 
-    /// Creates the pending comment as the agent "Moe", then reloads the tab's comment list.
+    /// Creates the pending comment as the user, then reloads the tab's comment list.
     fn lb_submit(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let d = &mut self.panels.design;
         let (Some(lb), Some(source), Some(page)) = (d.lb.as_mut(), d.source.clone(), d.page) else { return };
@@ -808,7 +808,7 @@ impl Moe {
         let frame = lb.frame;
         cx.notify();
         let _ = source;
-        self.lb_comment_op(move |src, doc| src.add_comment(doc, page, frame, x, y, &text), cx);
+        self.lb_comment_op(move |src, doc| src.add_comment(doc, page, frame, x, y, &text, None), cx);
     }
 
     /// Fetches the frame's layer boxes once per (doc, frame, revision), off the UI thread.
