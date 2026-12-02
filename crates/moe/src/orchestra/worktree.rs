@@ -192,6 +192,15 @@ pub fn archive_worktree(project: &Path, dir: &Path, branch: &str, card: i64) {
     }
 }
 
+/// Runs the archive script and removes the worktree (git refuses when it has local changes).
+/// Blocking, off the UI thread; shared by integration and the Task Manager.
+pub fn remove_worktree(project: &Path, dir: &Path, branch: &str, card: i64) -> Result<(), String> {
+    archive_worktree(project, dir, branch, card);
+    let r = git(project, &["worktree", "remove", &dir.display().to_string()]).map(|_| ());
+    tracing::info!(card, dir = %dir.display(), ok = r.is_ok(), "worktree removed");
+    r
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

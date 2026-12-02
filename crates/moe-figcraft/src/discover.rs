@@ -66,6 +66,13 @@ fn discover_with(dir: &Path, alive: impl Fn(u32) -> bool) -> Vec<Found> {
     out
 }
 
+/// Pids in `dir`'s `PORT.pid` files, for resource accounting. May be stale: the caller checks
+/// them against the process table.
+pub fn control_pids(dir: &Path) -> Vec<u32> {
+    let files = std::fs::read_dir(dir).into_iter().flatten().flatten().filter(|e| e.file_name().to_string_lossy().ends_with(".pid"));
+    files.filter_map(|e| std::fs::read_to_string(e.path()).ok()?.trim().parse().ok()).collect()
+}
+
 static LAUNCHED: AtomicBool = AtomicBool::new(false);
 
 /// Starts FigCraft hidden, once per Moe run, when it is installed, no live app is in the
