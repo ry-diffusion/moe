@@ -580,7 +580,7 @@ impl Moe {
 
         // ---- Full-height Kanban lanes (min_w 224px so titles never truncate) ------------
         let lanes_scroll = self.board_lanes_scroll.clone();
-        let mut lanes = h_flex().id("lanes").items_stretch().gap(z(10.)).w_full().flex_1().min_h_0().overflow_x_scroll().track_scroll(&lanes_scroll);
+        let mut lanes = h_flex().id("lanes").items_stretch().gap(z(10.)).w_full().flex_1().min_h_0().overflow_x_scroll().restrict_scroll_to_axis().track_scroll(&lanes_scroll);
         for lane in LANES {
             let in_lane: Vec<&Card> = cards.iter().filter(|c| c.lane == lane).collect();
             let count = in_lane.len();
