@@ -316,6 +316,7 @@ pub fn load_all(mut next_id: impl FnMut() -> u64) -> Vec<Session> {
                 }
             }
         }
+        s.t.normalize_mcp();
         out.push((s, r.parent));
     }
     // Images are saved by hash: fetch every blob in one query.

@@ -147,6 +147,77 @@ pub fn one_line(s: &str) -> String {
     }
 }
 
+/// Parses an unformatted MCP tool title (`"Run mcp_<server>_<tool>"`, `"mcp_<server>_<tool>"`,
+/// or `"mcp__<server>__<tool>"`, e.g. from Antigravity's plain ACP) into `(server, tool)`.
+pub fn parse_mcp_title(title: &str) -> Option<(String, String)> {
+    let raw = title.trim();
+    let token = raw.strip_prefix("Run ").unwrap_or(raw).trim();
+    if token.is_empty() || !token.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_' || b == b'-') {
+        return None;
+    }
+    if let Some(rest) = token.strip_prefix("mcp__") {
+        let (server, tool) = rest.rsplit_once("__")?;
+        return (!server.is_empty() && !tool.is_empty()).then(|| (server.to_string(), tool.to_string()));
+    }
+    if let Some(rest) = token.strip_prefix("mcp_")
+        && !rest.starts_with('_')
+    {
+        // shortcut: a server name with "_" splits wrong (mcp_claude_ai_x → claude / ai_x); match against known servers if that shows up.
+        let (server, tool) = rest.split_once('_')?;
+        return (!server.is_empty() && !tool.is_empty()).then(|| (server.to_string(), tool.to_string()));
+    }
+    None
+}
+
+/// Formats an MCP `(server, tool)` as `"server: human tool"` (matching Claude Desktop / adapters).
+pub fn format_mcp_label(server: &str, tool: &str) -> String {
+    let prefix = server.split('_').filter(|w| !w.is_empty()).collect::<Vec<_>>().join(" ");
+    let seps = ['_', '.', '-', ':', ' '];
+    let t = if tool.chars().any(char::is_lowercase) { tool.to_string() } else { tool.to_lowercase() };
+    let t = if t.contains(seps) {
+        t
+    } else {
+        let mut out = String::new();
+        let mut prev_low = false;
+        for c in t.chars() {
+            if c.is_uppercase() && prev_low {
+                out.push(' ');
+            }
+            prev_low = c.is_lowercase() || c.is_ascii_digit();
+            out.push(c);
+        }
+        out
+    };
+    let words: Vec<String> = t
+        .split(seps)
+        .filter(|w| !w.is_empty())
+        .map(|w| if w.chars().skip(1).any(char::is_uppercase) { w.to_string() } else { w.to_lowercase() })
+        .collect();
+    let name = if words.is_empty() { tool.to_string() } else { words.join(" ") };
+    format!("{prefix}: {name}")
+}
+
+/// Fills missing MCP metadata and pretty-formats `"Run mcp_<server>_<tool>"` titles from plain ACP agents.
+pub(super) fn normalize_mcp_tool(t: &mut Tool, raw_input: Option<&Value>) {
+    if t.command.is_some() {
+        return;
+    }
+    if let Some((server, tool)) = parse_mcp_title(&t.title) {
+        if t.server.is_none() {
+            t.server = Some(server.replace('_', " "));
+        }
+        if t.name.is_none() {
+            t.name = Some(tool.clone());
+        }
+        t.title = format_mcp_label(&server, &tool);
+        if t.input.is_none()
+            && let Some(raw) = raw_input.filter(|v| v.is_object())
+        {
+            t.input = Some(raw.clone());
+        }
+    }
+}
+
 pub(super) fn fill_tool(t: &mut Tool, u: &Value) {
     if let Some(s) = u["_meta"]["moe"]["server"].as_str() {
         t.server = Some(s.to_string());
@@ -155,6 +226,7 @@ pub(super) fn fill_tool(t: &mut Tool, u: &Value) {
         t.name = Some(n.to_string());
         t.input = u["rawInput"].as_object().map(|_| u["rawInput"].clone());
     }
+    normalize_mcp_tool(t, Some(&u["rawInput"]));
     let sub = &u["_meta"]["moe"]["subagent"];
     if let (Some(latest), Some(n)) = (sub["latest"].as_str(), sub["count"].as_u64()) {
         t.activity = Some((latest.to_string(), n as u32));
