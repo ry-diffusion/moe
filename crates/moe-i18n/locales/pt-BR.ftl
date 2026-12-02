@@ -633,3 +633,6 @@ br-flag-schema = Schema / migration
 br-flag-auth = Auth / segurança
 br-flag-env = Env / config
 br-flag-tests = Testes enfraquecidos
+web-pick = Selecionar elemento para o composer
+web-pick-stop = Cancelar seletor de elemento
+web-picked = Elemento adicionado ao composer
