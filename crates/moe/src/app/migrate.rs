@@ -9,7 +9,7 @@ use moe_core::migrate::{BatchScope, CardContext, SessionCandidate, build_handoff
 use moe_plugins::wit_ui::{Button, Color, Notification, Progress};
 
 use super::Moe;
-use crate::store;
+use crate::{session::Session, store};
 use crate::toast::APP;
 
 /// Formats an engine + optional profile + optional model id for dividers and handoff headers.
@@ -49,6 +49,33 @@ fn role_instructions(role: &str, transcript: &moe_core::Transcript) -> Option<St
         Item::User { text, system: Some(k), .. } if k == kind => Some(text.clone()),
         _ => None,
     })
+}
+
+/// Retire the outgoing connection before its queued callbacks can reach the new agent.
+fn reset_agent_for_migration(s: &mut Session, expired: &str) {
+    s.connection.advance();
+    crate::app::stop_agent(s);
+    s.client = None;
+    s.acp_id = None;
+    s.running = false;
+    s.connecting = false;
+    s.turn_started = None;
+    s.last_seq = 0;
+    s.idle_compacting = false;
+    s.t.agent_exited();
+    s.t.above_prompt = None;
+    for item in &mut s.t.items {
+        if let Item::Permission(p) = item
+            && p.answer.is_none()
+        {
+            p.answer = Some(expired.to_string());
+        }
+    }
+    s.t.resume = None;
+    for message in &mut s.queued {
+        message.steering = false;
+        message.changing = false;
+    }
 }
 
 impl Moe {
@@ -125,18 +152,20 @@ impl Moe {
             self.sessions.iter().find(|s| s.id == sid).and_then(|s| role_instructions(&role, &s.t))
         };
 
+        if self.ask_autofocus == Some(sid) {
+            self.ask_autofocus = None;
+        }
+        let expired = self.i18n.t("migrate-permission-expired");
         let handoff = {
             let Some(s) = self.session_mut(sid) else { return };
-            let was_active = was_running || !s.queued.is_empty();
-            crate::app::stop_agent(s);
-            s.client = None;
-            s.acp_id = None;
-            s.running = false;
-            s.connecting = false;
-            s.t.resume = None;
+            let buffered = !s.queue.is_empty();
+            reset_agent_for_migration(s, &expired);
             s.preamble = instructions;
             s.inject_memory = true;
-            let h = build_handoff(&s.t, &from_label, &to_label, git_summary.as_deref(), card_ctx.as_ref(), was_active);
+            let mut h = build_handoff(&s.t, &from_label, &to_label, git_summary.as_deref(), card_ctx.as_ref(), was_running && !buffered);
+            if buffered {
+                h.push_str("\n\nMoe will send the buffered prompts and attachments in later turns. Wait for them before acting on their requests.");
+            }
             s.agent = target_agent;
             s.profile_id = target_profile;
             s.models = target_models;
@@ -314,6 +343,83 @@ impl Moe {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn migration_retires_old_callbacks_before_starting_the_handoff() {
+        use crate::app::connect::is_current_connection;
+        use crate::session::PendingMessage;
+
+        let mut s = Session::new(4, AgentKind::Claude, std::env::temp_dir(), moe_core::Level::Off);
+        s.running = true;
+        s.turn_started = Some(std::time::Instant::now());
+        s.last_seq = 11_355;
+        s.t.resume = Some("claude-thread".into());
+        s.t.above_prompt = Some(serde_json::json!({"type": "Text", "props": {"text": "Ponytail stats"}}));
+        s.t.push_user("Original message".into(), vec![]);
+        s.t.push_permission(serde_json::json!(1), &serde_json::json!({"toolCall": {"title": "Old permission"}}));
+        s.t.push_permission(serde_json::json!(2), &serde_json::json!({"toolCall": {"title": "Answered permission"}}));
+        if let Item::Permission(permission) = &mut s.t.items[2] {
+            permission.answer = Some("Allow once".into());
+        }
+        let mut pending = PendingMessage::new("Queued message".into(), vec![], None);
+        pending.steering = true;
+        s.queued.push(pending);
+        let sid = s.id;
+        let old = s.connection.advance();
+        assert!(is_current_connection(std::slice::from_ref(&s), sid, old));
+
+        reset_agent_for_migration(&mut s, "Expired on migration");
+        assert!(!is_current_connection(std::slice::from_ref(&s), sid, old));
+        assert_eq!(s.last_seq, 0);
+        assert!(s.t.above_prompt.is_none());
+        assert!(s.t.resume.is_none() && s.turn_started.is_none());
+        assert_eq!(s.t.items.len(), 3);
+        assert!(matches!(&s.t.items[1], Item::Permission(p) if p.answer.as_deref() == Some("Expired on migration")));
+        assert!(matches!(&s.t.items[2], Item::Permission(p) if p.answer.as_deref() == Some("Allow once")));
+        assert_eq!(s.queued.len(), 1);
+        assert!(!s.queued[0].steering);
+
+        s.agent = AgentKind::Codex;
+        s.connecting = true;
+        let new = s.connection.advance();
+        let sessions = [s];
+        assert!(!is_current_connection(&sessions, sid, old));
+        assert!(is_current_connection(&sessions, sid, new));
+    }
+
+    #[test]
+    fn retired_lifecycle_operations_cannot_touch_replacement_holder() {
+        let s = Session::new(4, AgentKind::Claude, std::env::temp_dir(), moe_core::Level::Off);
+        let old_start = s.connection.advance();
+        let retired = s.connection.clone();
+        let old_stop = s.connection.advance();
+        let replacement = s.connection.advance();
+        let holder = std::sync::Mutex::new(None);
+
+        s.connection.with_holder(replacement, || *holder.lock().unwrap() = Some(AgentKind::Codex)).unwrap();
+        assert_eq!(retired.with_holder(old_start, || *holder.lock().unwrap() = Some(AgentKind::Claude)), None);
+        assert_eq!(retired.with_holder(old_stop, || *holder.lock().unwrap() = None), None);
+        assert_eq!(*holder.lock().unwrap(), Some(AgentKind::Codex));
+    }
+
+    #[test]
+    fn handoff_precedes_a_buffered_prompt_and_its_attachments() {
+        use serde_json::json;
+
+        let mut s = Session::new(4, AgentKind::Claude, std::env::temp_dir(), moe_core::Level::Off);
+        let original = vec![
+            json!({"type": "text", "text": "Describe this"}),
+            json!({"type": "image", "mimeType": "image/png", "data": "example"}),
+        ];
+        let handoff = vec![json!({"type": "text", "text": "Migration handoff"})];
+        s.buffer_prompt(original.clone(), false);
+        reset_agent_for_migration(&mut s, "Expired on migration");
+        s.buffer_prompt(handoff.clone(), true);
+
+        assert_eq!(s.queue.pop_front(), Some(handoff));
+        assert_eq!(s.queue.pop_front(), Some(original));
+        assert!(s.queue.is_empty());
+    }
 
     #[test]
     fn migration_restores_role_instructions_separately_from_recent_chat() {
