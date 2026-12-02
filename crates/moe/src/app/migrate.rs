@@ -273,6 +273,8 @@ impl Moe {
                         buffered: false,
                     },
                 );
+                // A worker whose card is still open (validating, needs_you, ready…) can be handed back to building.
+                let active_work = active_work || moe_core::migrate::worker_card_open(&s.role, card_lane);
                 SessionCandidate {
                     id: s.id,
                     project,
@@ -288,9 +290,25 @@ impl Moe {
             .collect();
         let ids = select_batch(&candidates, &scope, target_agent.code(), target_model.as_deref());
         tracing::info!(count = ids.len(), ?scope, target = target_agent.code(), "batch migrating sessions");
+        // New workers (Autopilot) must follow the migration instead of the old engine.
+        if let BatchScope::ActiveWorkers { project } | BatchScope::ProjectSessions { project } = &scope {
+            Self::pick_workers(project, target_agent, target_model.as_deref());
+        }
         for id in ids {
             self.migrate_session(id, target_agent, target_model.clone(), cx);
         }
+    }
+
+    fn pick_workers(project: &str, agent: AgentKind, model: Option<&str>) {
+        let p = Path::new(project);
+        crate::orchestra::set_project_pick(p, "worker_agent", Some(agent.code()));
+        crate::orchestra::set_project_pick(p, "worker_model", model);
+    }
+
+    /// Preset: orchestrator on `(agent, orch_model)`, active workers (and future ones) on `(agent, worker_model)`.
+    pub fn migrate_preset(&mut self, project: String, agent: AgentKind, orch_model: Option<String>, worker_model: Option<String>, cx: &mut Context<Self>) {
+        self.migrate_batch(BatchScope::OrchestratorOnly { project: project.clone() }, agent, orch_model, cx);
+        self.migrate_batch(BatchScope::ActiveWorkers { project }, agent, worker_model, cx);
     }
 
     /// Suggests migrating non-archived sessions of `(from_agent, from_profile)` when a quota
