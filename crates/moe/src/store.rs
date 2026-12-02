@@ -642,7 +642,7 @@ mod tests {
     /// saves a 9 MB conversation 20 times (one new item each, a turn end); the main thread
     /// meanwhile writes a card-like row through the other connection and records its worst wait.
     #[test]
-    #[ignore]
+    #[ignore = "measurement (about 15 s per mode), run by hand"]
     fn measure_writer_vs_main_thread() {
         use std::time::{Duration, Instant};
         let chunked = std::env::var("MOE_MEASURE").is_ok_and(|m| m == "slices");
