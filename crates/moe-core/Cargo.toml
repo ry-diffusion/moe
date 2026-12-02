@@ -8,8 +8,11 @@ license.workspace = true
 [dependencies]
 tracing.workspace = true
 base64.workspace = true
+sha2.workspace = true
 serde.workspace = true
 serde_json.workspace = true
+# Already in the lockfile through GPUI; parses the reset time and its timezone.
+jiff = "1"
 
 [lints]
 workspace = true

@@ -716,3 +716,12 @@ design-comment-resolve = Resolver
 design-comment-reopen = Reabrir
 design-comment-show-resolved = Resolvidos
 design-zoom-fit-label = Ajustar
+
+sleep-badge = Dormindo até { $at }
+sleep-composer = Dormindo até { $at }. A mensagem será enviada às { $at }.
+sleep-wake-now = Acordar agora
+set-limit-title = Quando o limite do plano é atingido
+set-limit-mode = Ao atingir o limite de uso
+set-limit-sleep = Dormir e retomar
+set-limit-migrate = Oferecer migração
+set-limit-hint = Dormir e retomar pausa todas as sessões da conta e as continua quando a cota reinicia. Oferecer migração mostra um aviso para movê-las para outra conta ou engine.

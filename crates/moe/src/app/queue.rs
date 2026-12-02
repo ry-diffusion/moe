@@ -10,6 +10,9 @@ use super::*;
 impl Moe {
     /// Sends the session's oldest local message once the agent is idle.
     pub fn send_queued(&mut self, sid: u64, cx: &mut Context<Self>) {
+        if self.sleeping_until(sid).is_some() {
+            return;
+        }
         let Some(s) = self.session_mut(sid) else { return };
         if s.running || s.connecting || s.queued.iter().any(|m| m.steering) || s.queued.is_empty() {
             return;

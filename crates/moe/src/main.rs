@@ -119,6 +119,7 @@ pub fn save_sessions(cx: &mut App) {
     if let Some(m) = cx.try_global::<tray::CurrentMoe>().and_then(|g| g.0.upgrade()) {
         m.read(cx).save_all();
     }
+    store::flush();
 }
 
 /// Relaunches Moe (after it rebuilt itself): a detached launcher reopens the app once
