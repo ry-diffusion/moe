@@ -14,6 +14,7 @@ use serde_json::{Value, json};
 
 use crate::client::Client;
 use crate::discover::{control_dir, discover};
+use crate::layers::{Layer, facts, parse_layers};
 use crate::proto::Error;
 
 const QUICK: Duration = Duration::from_secs(10);
@@ -143,6 +144,33 @@ impl Source {
         let Source::App { main, .. } = self else { return Ok(vec![]) };
         let v = main.call("engine.execute", &json!({"document": doc_param(doc), "command": "comment.list", "params": {}}), QUICK)?;
         Ok(parse_comments(&v))
+    }
+
+    /// The frame's layer boxes (app only), for the lightbox's hit-test.
+    pub fn layers(&self, doc: &str, frame: i64) -> Result<Vec<Layer>, Error> {
+        let Source::App { main, .. } = self else { return Err(Error::Cli("layer picking needs the FigCraft app".into())) };
+        let p = json!({"document": doc_param(doc), "id": frame, "depth": 12, "fields": ["name", "type", "visible", "absoluteBounds"]});
+        Ok(parse_layers(&main.call("node.get", &p, RENDER)?))
+    }
+
+    /// Key style facts of one layer, as one line.
+    pub fn layer_facts(&self, doc: &str, id: i64) -> Result<String, Error> {
+        let Source::App { main, .. } = self else { return Ok(String::new()) };
+        let fields = ["width", "height", "fills", "characters", "fontFamily", "fontSize", "fontWeight", "cornerRadius"];
+        Ok(facts(&main.call("node.get", &json!({"document": doc_param(doc), "id": id, "depth": 0, "fields": fields}), QUICK)?))
+    }
+
+    /// Selects a layer in the app (select.set).
+    pub fn select(&self, doc: &str, id: i64) -> Result<(), Error> {
+        let Source::App { main, .. } = self else { return Ok(()) };
+        main.call("engine.execute", &json!({"document": doc_param(doc), "command": "select.set", "params": {"ids": [id]}}), QUICK).map(drop)
+    }
+
+    /// A comment pinned at a page point of `frame`, signed as an agent.
+    pub fn add_comment(&self, doc: &str, page: i64, frame: i64, x: f64, y: f64, text: &str) -> Result<(), Error> {
+        let Source::App { main, .. } = self else { return Err(Error::Cli("comments need the FigCraft app".into())) };
+        let p = json!({"document": doc_param(doc), "agent": "Moe", "command": "comment.add", "params": {"x": x, "y": y, "text": text, "page": page, "anchor": frame}});
+        main.call("engine.execute", &p, QUICK).map(drop)
     }
 
     /// Opens the prototype preview in the app (app only).
