@@ -705,3 +705,12 @@ panel-open-popup = Abrir como popup
 panel-open-tile = Abrir como bloco
 panel-to-dock = Mover para o dock
 panel-dock-back = Devolver ao dock
+
+sleep-badge = Dormindo até { $at }
+sleep-composer = Dormindo até { $at }. A mensagem será enviada às { $at }.
+sleep-wake-now = Acordar agora
+set-limit-title = Quando o limite do plano é atingido
+set-limit-mode = Ao atingir o limite de uso
+set-limit-sleep = Dormir e retomar
+set-limit-migrate = Oferecer migração
+set-limit-hint = Dormir e retomar pausa todas as sessões da conta e as continua quando a cota reinicia. Oferecer migração mostra um aviso para movê-las para outra conta ou engine.

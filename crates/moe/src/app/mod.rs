@@ -29,6 +29,7 @@ mod queue;
 mod send;
 mod sessions;
 mod settings;
+mod sleep;
 
 use send::auto_answer;
 
@@ -200,6 +201,11 @@ pub struct Moe {
     pub chat_find_idx: usize,
     pub feat_blast_radius: bool,
     pub start_figcraft: bool,
+    /// Agents asleep on a plan limit and until when (card #151); persisted in the db.
+    pub sleeps: moe_core::sleep::Sleeps,
+    pub limit_mode: moe_core::sleep::LimitMode,
+    /// Sleeping agents whose limits are being checked before they wake.
+    pub sleep_probing: std::collections::BTreeSet<String>,
 }
 
 /// What a sessions-MCP call wants from the UI thread.
@@ -355,6 +361,9 @@ impl Moe {
             chat_find_idx: 0,
             feat_blast_radius: s.feat_blast_radius.unwrap_or(true),
             start_figcraft: s.start_figcraft.unwrap_or(false),
+            sleeps: crate::store::with("load sleeps", |db| db.setting("sleeps")).flatten().map(|t| moe_core::sleep::Sleeps::from_json(&t)).unwrap_or_default(),
+            limit_mode: moe_core::sleep::LimitMode::from_code(s.limit_mode.as_deref()),
+            sleep_probing: std::collections::BTreeSet::default(),
         };
         me.add_project(me.cwd.clone(), cx);
         if me.start_figcraft {
@@ -373,6 +382,7 @@ impl Moe {
         me.next_id = n;
         // Already in the user's drag order, newest first among the rest.
         me.sessions = saved;
+        me.restore_cuts();
         // Agents that kept running under their holders while Moe was closed.
         for id in me.sessions.iter().map(|s| s.id).collect::<Vec<_>>() {
             me.reattach(id, cx);
