@@ -14,11 +14,14 @@ pub const WAKE_GRACE: i64 = 60;
 pub const FALLBACK_SLEEP: i64 = 30 * 60;
 
 fn zone(name: Option<&str>) -> TimeZone {
-    name.and_then(|n| TimeZone::get(n).ok()).unwrap_or_else(TimeZone::system)
+    name.and_then(|n| TimeZone::get(n).ok())
+        .unwrap_or_else(TimeZone::system)
 }
 
 fn month(word: &str) -> Option<i8> {
-    const M: [&str; 12] = ["jan", "feb", "mar", "apr", "may", "jun", "jul", "aug", "sep", "oct", "nov", "dec"];
+    const M: [&str; 12] = [
+        "jan", "feb", "mar", "apr", "may", "jun", "jul", "aug", "sep", "oct", "nov", "dec",
+    ];
     let w = word.get(..3)?.to_ascii_lowercase();
     M.iter().position(|m| *m == w).map(|i| i as i8 + 1)
 }
@@ -60,24 +63,33 @@ pub fn parse_reset(text: &str, now: i64, local: Option<&str>) -> Option<i64> {
         Some((w, t)) => (w.trim(), t.split(')').next().map(str::trim)),
         None => (rest, None),
     };
-    let tz = tz.and_then(|n| TimeZone::get(n).ok()).unwrap_or_else(|| zone(local));
+    let tz = tz
+        .and_then(|n| TimeZone::get(n).ok())
+        .unwrap_or_else(|| zone(local));
     let (day, time) = match when.split_once(',') {
         Some((d, t)) => (Some(d.trim()), t),
         None => (None, when),
     };
     let (h, m) = clock_time(time.trim_end_matches(['.', ' ']))?;
-    let now_z = Timestamp::from_second(now).ok()?.to_zoned_datetime(tz.clone());
+    let now_z = Timestamp::from_second(now)
+        .ok()?
+        .to_zoned_datetime(tz.clone());
     let at = |d: Date| d.at(h, m, 0, 0).to_zoned_datetime(tz.clone()).ok();
-    let target: ZonedDateTime = match day {
-        Some(d) => {
-            let (mo, dd) = d.split_once(' ')?;
-            let (mo, dd): (i8, i8) = (month(mo)?, dd.trim().parse().ok()?);
-            let this_year = at(date(now_z.year(), mo, dd))?;
-            if this_year.timestamp().as_second() >= now { this_year } else { at(date(now_z.year() + 1, mo, dd))? }
+    let target: ZonedDateTime = if let Some(d) = day {
+        let (mo, dd) = d.split_once(' ')?;
+        let (mo, dd): (i8, i8) = (month(mo)?, dd.trim().parse().ok()?);
+        let this_year = at(date(now_z.year(), mo, dd))?;
+        if this_year.timestamp().as_second() >= now {
+            this_year
+        } else {
+            at(date(now_z.year() + 1, mo, dd))?
         }
-        None => {
-            let today = at(now_z.date())?;
-            if today.timestamp().as_second() > now { today } else { at(now_z.date().tomorrow().ok()?)? }
+    } else {
+        let today = at(now_z.date())?;
+        if today.timestamp().as_second() > now {
+            today
+        } else {
+            at(now_z.date().tomorrow().ok()?)?
         }
     };
     Some(target.timestamp().as_second())
@@ -85,12 +97,23 @@ pub fn parse_reset(text: &str, now: i64, local: Option<&str>) -> Option<i64> {
 
 /// "13:00" in `local` for the badge, the composer hint and the coordinator note.
 pub fn clock(until: i64, local: Option<&str>) -> String {
-    Timestamp::from_second(until).map_or_else(|_| "?".into(), |t| t.to_zoned_datetime(zone(local)).strftime("%H:%M").to_string())
+    Timestamp::from_second(until).map_or_else(
+        |_| "?".into(),
+        |t| {
+            t.to_zoned_datetime(zone(local))
+                .strftime("%H:%M")
+                .to_string()
+        },
+    )
 }
 
 /// The exact reset from the limits API wins over the text; the text over a blind guess.
 pub fn choose_until(exact: Option<i64>, parsed: Option<i64>, now: i64) -> i64 {
-    [exact, parsed].into_iter().flatten().find(|t| *t > now).unwrap_or(now + FALLBACK_SLEEP)
+    [exact, parsed]
+        .into_iter()
+        .flatten()
+        .find(|t| *t > now)
+        .unwrap_or(now + FALLBACK_SLEEP)
 }
 
 /// What Moe does when an agent hits its plan limit (Settings › Agents).
@@ -105,7 +128,11 @@ pub enum LimitMode {
 
 impl LimitMode {
     pub fn from_code(code: Option<&str>) -> Self {
-        if code == Some("migrate") { Self::Migrate } else { Self::Sleep }
+        if code == Some("migrate") {
+            Self::Migrate
+        } else {
+            Self::Sleep
+        }
     }
 
     pub fn code(self) -> &'static str {
@@ -149,7 +176,11 @@ impl Sleeps {
 
     /// Keys whose reset (plus the grace) has passed, oldest first.
     pub fn due(&self, now: i64) -> Vec<String> {
-        let mut due: Vec<_> = self.0.iter().filter(|(_, u)| **u + WAKE_GRACE <= now).collect();
+        let mut due: Vec<_> = self
+            .0
+            .iter()
+            .filter(|(_, u)| **u + WAKE_GRACE <= now)
+            .collect();
         due.sort_by_key(|(_, u)| **u);
         due.into_iter().map(|(k, _)| k.clone()).collect()
     }
@@ -192,7 +223,20 @@ pub fn wake_plan(sessions: &[Sleeper], key: &str) -> Vec<(u64, Wake)> {
     };
     let mut hit: Vec<&Sleeper> = sessions.iter().filter(|s| s.key == key).collect();
     hit.sort_by_key(|s| (rank(s.role), s.id));
-    hit.into_iter().map(|s| (s.id, if s.queued > 0 { Wake::Queued } else if s.cut { Wake::Continue } else { Wake::Idle })).collect()
+    hit.into_iter()
+        .map(|s| {
+            (
+                s.id,
+                if s.queued > 0 {
+                    Wake::Queued
+                } else if s.cut {
+                    Wake::Continue
+                } else {
+                    Wake::Idle
+                },
+            )
+        })
+        .collect()
 }
 
 #[cfg(test)]
@@ -208,47 +252,87 @@ mod tests {
 
     #[test]
     fn hour_with_timezone() {
-        let got = parse_reset("Usage limit reached · You've hit your 5-hour limit · resets 1pm (America/Sao_Paulo)", ts(NOW), Some("UTC"));
+        let got = parse_reset(
+            "Usage limit reached · You've hit your 5-hour limit · resets 1pm (America/Sao_Paulo)",
+            ts(NOW),
+            Some("UTC"),
+        );
         assert_eq!(got, Some(ts("2026-12-02T16:00:00Z")));
     }
 
     #[test]
     fn hour_without_timezone_uses_local() {
-        assert_eq!(parse_reset("resets 9pm", ts(NOW), Some("America/Sao_Paulo")), Some(ts("2026-12-03T00:00:00Z")));
-        assert_eq!(parse_reset("resets 9pm", ts(NOW), Some("UTC")), Some(ts("2026-12-02T21:00:00Z")));
+        assert_eq!(
+            parse_reset("resets 9pm", ts(NOW), Some("America/Sao_Paulo")),
+            Some(ts("2026-12-03T00:00:00Z"))
+        );
+        assert_eq!(
+            parse_reset("resets 9pm", ts(NOW), Some("UTC")),
+            Some(ts("2026-12-02T21:00:00Z"))
+        );
     }
 
     #[test]
     fn minutes_and_other_zone() {
         // 1:30pm London (UTC+0 in December) already passed at 15:00 UTC → tomorrow.
-        assert_eq!(parse_reset("resets 1:30pm (Europe/London)", ts(NOW), Some("UTC")), Some(ts("2026-12-03T13:30:00Z")));
-        assert_eq!(parse_reset("resets 4:30pm (Europe/London)", ts(NOW), Some("UTC")), Some(ts("2026-12-02T16:30:00Z")));
+        assert_eq!(
+            parse_reset("resets 1:30pm (Europe/London)", ts(NOW), Some("UTC")),
+            Some(ts("2026-12-03T13:30:00Z"))
+        );
+        assert_eq!(
+            parse_reset("resets 4:30pm (Europe/London)", ts(NOW), Some("UTC")),
+            Some(ts("2026-12-02T16:30:00Z"))
+        );
     }
 
     #[test]
     fn rolls_over_to_the_next_day() {
         // 11am São Paulo already passed at 12:00 → tomorrow.
-        assert_eq!(parse_reset("resets 11am (America/Sao_Paulo)", ts(NOW), None), Some(ts("2026-12-03T14:00:00Z")));
+        assert_eq!(
+            parse_reset("resets 11am (America/Sao_Paulo)", ts(NOW), None),
+            Some(ts("2026-12-03T14:00:00Z"))
+        );
         // exactly now counts as passed
-        assert_eq!(parse_reset("resets 12pm (America/Sao_Paulo)", ts(NOW), None), Some(ts("2026-12-03T15:00:00Z")));
-        assert_eq!(parse_reset("resets 12am (UTC)", ts(NOW), None), Some(ts("2026-12-03T00:00:00Z")));
+        assert_eq!(
+            parse_reset("resets 12pm (America/Sao_Paulo)", ts(NOW), None),
+            Some(ts("2026-12-03T15:00:00Z"))
+        );
+        assert_eq!(
+            parse_reset("resets 12am (UTC)", ts(NOW), None),
+            Some(ts("2026-12-03T00:00:00Z"))
+        );
     }
 
     #[test]
     fn explicit_date_and_year_rollover() {
-        assert_eq!(parse_reset("resets Dec 3, 9am (Europe/London)", ts(NOW), None), Some(ts("2026-12-03T09:00:00Z")));
-        assert_eq!(parse_reset("resets Jan 5, 9am (UTC)", ts(NOW), None), Some(ts("2027-01-05T09:00:00Z")));
-        assert_eq!(parse_reset("resets Dec 2, 9am (UTC)", ts(NOW), None), Some(ts("2027-12-02T09:00:00Z")));
+        assert_eq!(
+            parse_reset("resets Dec 3, 9am (Europe/London)", ts(NOW), None),
+            Some(ts("2026-12-03T09:00:00Z"))
+        );
+        assert_eq!(
+            parse_reset("resets Jan 5, 9am (UTC)", ts(NOW), None),
+            Some(ts("2027-01-05T09:00:00Z"))
+        );
+        assert_eq!(
+            parse_reset("resets Dec 2, 9am (UTC)", ts(NOW), None),
+            Some(ts("2027-12-02T09:00:00Z"))
+        );
     }
 
     #[test]
     fn twenty_four_hour_and_garbage() {
-        assert_eq!(parse_reset("resets 13:00 (UTC)", ts(NOW), None), Some(ts("2026-12-03T13:00:00Z")));
+        assert_eq!(
+            parse_reset("resets 13:00 (UTC)", ts(NOW), None),
+            Some(ts("2026-12-03T13:00:00Z"))
+        );
         assert_eq!(parse_reset("no reset here", ts(NOW), None), None);
         assert_eq!(parse_reset("resets soon", ts(NOW), None), None);
         assert_eq!(parse_reset("resets 13pm", ts(NOW), None), None);
         // unknown zone falls back to local
-        assert_eq!(parse_reset("resets 9pm (Mars/Base)", ts(NOW), Some("UTC")), Some(ts("2026-12-02T21:00:00Z")));
+        assert_eq!(
+            parse_reset("resets 9pm (Mars/Base)", ts(NOW), Some("UTC")),
+            Some(ts("2026-12-02T21:00:00Z"))
+        );
     }
 
     #[test]
@@ -261,7 +345,10 @@ mod tests {
 
     #[test]
     fn clock_formats_in_zone() {
-        assert_eq!(clock(ts("2026-12-02T16:00:00Z"), Some("America/Sao_Paulo")), "13:00");
+        assert_eq!(
+            clock(ts("2026-12-02T16:00:00Z"), Some("America/Sao_Paulo")),
+            "13:00"
+        );
     }
 
     #[test]
@@ -284,7 +371,10 @@ mod tests {
         assert_eq!(LimitMode::default(), LimitMode::Sleep);
         assert_eq!(LimitMode::from_code(None), LimitMode::Sleep);
         assert_eq!(LimitMode::from_code(Some("migrate")), LimitMode::Migrate);
-        assert_eq!(LimitMode::from_code(Some(LimitMode::Migrate.code())), LimitMode::Migrate);
+        assert_eq!(
+            LimitMode::from_code(Some(LimitMode::Migrate.code())),
+            LimitMode::Migrate
+        );
         assert_eq!(LimitMode::from_code(Some("junk")), LimitMode::Sleep);
     }
 
@@ -297,9 +387,29 @@ mod tests {
 
     #[test]
     fn wake_plan_orders_roles_and_picks_actions() {
-        let s = |id, key: &str, role, queued, cut| Sleeper { id, key: key.into(), role, queued, cut };
-        let all = [s(5, "claude", "worker", 0, true), s(2, "claude", "coordinator", 2, false), s(9, "codex", "worker", 1, true), s(3, "claude", "worker", 0, false), s(4, "claude", "reviewer", 1, true)];
-        assert_eq!(wake_plan(&all, "claude"), vec![(2, Wake::Queued), (4, Wake::Queued), (3, Wake::Idle), (5, Wake::Continue)]);
-        assert!(wake_plan(&all, "agy").is_empty());
+        let s = |id, key: &str, role, queued, cut| Sleeper {
+            id,
+            key: key.into(),
+            role,
+            queued,
+            cut,
+        };
+        let all = [
+            s(5, "claude", "worker", 0, true),
+            s(2, "claude", "coordinator", 2, false),
+            s(9, "codex", "worker", 1, true),
+            s(3, "claude", "worker", 0, false),
+            s(4, "claude", "reviewer", 1, true),
+        ];
+        assert_eq!(
+            wake_plan(&all, "claude"),
+            vec![
+                (2, Wake::Queued),
+                (4, Wake::Queued),
+                (3, Wake::Idle),
+                (5, Wake::Continue)
+            ]
+        );
+        assert_eq!(wake_plan(&all, "agy").len(), 0);
     }
 }

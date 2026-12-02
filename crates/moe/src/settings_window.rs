@@ -845,7 +845,25 @@ impl Render for SettingsWindow {
                 );
             }
         }
-        let agents_page = SettingPage::new(i.t("set-agents")).icon(Icon::empty().path(ph!("terminal-window"))).groups([roles_group, agents]);
+        let (lm_get, lm_set) = (self.main.clone(), self.main.clone());
+        let limit_group = SettingGroup::new().title(i.t("set-limit-title")).item(
+            SettingItem::new(
+                i.t("set-limit-mode"),
+                SettingField::dropdown(
+                    vec![("sleep".into(), i.t("set-limit-sleep").into()), ("migrate".into(), i.t("set-limit-migrate").into())],
+                    move |cx| SharedString::from(lm_get.read(cx).limit_mode.code()),
+                    move |v, cx| {
+                        lm_set.update(cx, |m, cx| {
+                            m.limit_mode = moe_core::sleep::LimitMode::from_code(Some(&v));
+                            m.save_settings();
+                            cx.notify();
+                        });
+                    },
+                ),
+            )
+            .description(i.t("set-limit-hint")),
+        );
+        let agents_page = SettingPage::new(i.t("set-agents")).icon(Icon::empty().path(ph!("terminal-window"))).groups([roles_group, limit_group, agents]);
 
         let sidebar_style = gpui::StyleRefinement::default()
             .bg(p.chrome)
