@@ -93,6 +93,16 @@ fn cell(w: f32, text: String, color: Hsla) -> gpui::Div {
     div().w(z(w)).flex_none().text_right().text_color(color).child(text)
 }
 
+/// Indent steps shown before the depth hint takes over.
+const INDENT_LEVELS: usize = 4;
+const INDENT_STEP: f32 = 12.;
+
+/// A process row's indent in px (capped, so the name column never runs out of room) and, below
+/// the cap, the depth to show as a "↳ n" hint instead.
+fn indent_of(depth: usize) -> (f32, Option<usize>) {
+    (INDENT_STEP * depth.min(INDENT_LEVELS) as f32, (depth > INDENT_LEVELS).then_some(depth))
+}
+
 fn cpu_text(c: f32) -> String {
     format!("{c:.0}%")
 }
@@ -284,16 +294,31 @@ impl Moe {
                         });
                     }))
                 });
+                let (step, hint) = indent_of(*depth);
+                let cmd = if pr.cmd.is_empty() { pr.name.clone() } else { pr.cmd.clone() };
+                let mono = cx.theme().mono_font_family.clone();
                 out = out.child(
                     h_flex()
                         .h(z(26.))
                         .w_full()
-                        .pl(z(8. + indent + 20. + 14. * *depth as f32))
+                        .pl(z(8. + indent + 20. + step))
                         .pr(z(8.))
                         .gap(z(6.))
                         .text_size(z(12.))
                         .text_color(p.subtle)
-                        .child(div().flex_1().min_w_0().truncate().child(format!("{} · {}", pr.name, pr.pid)))
+                        .child(
+                            h_flex()
+                                .id(SharedString::from(format!("res-name-{}", pr.pid)))
+                                .flex_1()
+                                .min_w_0()
+                                .overflow_hidden()
+                                .gap(z(6.))
+                                .tooltip(move |window, cx| gpui_component::tooltip::Tooltip::new(cmd.clone()).build(window, cx))
+                                .when_some(hint, |d, n| d.child(div().flex_none().child(format!("↳ {n}"))))
+                                .child(div().flex_shrink(1.).min_w_0().truncate().child(pr.name.clone()))
+                                // The pid is the first thing to go when the row is short.
+                                .child(div().flex_shrink(100.).min_w_0().overflow_hidden().whitespace_nowrap().font_family(mono).text_size(z(11.)).text_color(p.subtle.opacity(0.7)).child(pr.pid.to_string())),
+                        )
                         .child(cell(W_CPU, cpu_text(pr.cpu), p.subtle))
                         .child(cell(W_MEM, resources::fmt_bytes(pr.mem), p.subtle))
                         .child(div().w(z(W_DISK)).flex_none())
@@ -480,5 +505,19 @@ impl Moe {
             );
         }
         div().id("resources").size_full().overflow_y_scroll().child(body).into_any_element()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::indent_of;
+
+    #[test]
+    fn indent_is_capped_and_deep_rows_get_a_depth_hint() {
+        assert_eq!(indent_of(0), (0., None));
+        assert_eq!(indent_of(3), (36., None));
+        assert_eq!(indent_of(4), (48., None));
+        assert_eq!(indent_of(5), (48., Some(5)));
+        assert_eq!(indent_of(40), (48., Some(40)));
     }
 }
