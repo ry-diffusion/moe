@@ -113,9 +113,15 @@ impl Moe {
         }
     }
 
-    pub(super) fn submit_message(&mut self, window: &mut Window, defer: bool, cx: &mut Context<Self>) {
+    pub(crate) fn submit_message(&mut self, window: &mut Window, defer: bool, cx: &mut Context<Self>) {
         let text = self.composer.read(cx).value().trim().to_string();
-        if text.is_empty() && self.attachments.is_empty() {
+        if text.is_empty() && self.attachments.is_empty() && self.design_refs.list.is_empty() {
+            return;
+        }
+        let is_cmd = text == "/clear" || text == "/remember" || text.starts_with("/remember ") || text == "/map";
+        if !is_cmd && self.design_refs.has_pending_no_preview() {
+            self.design_refs.defer_send(window.window_handle(), self.current, defer);
+            cx.notify();
             return;
         }
         self.composer.update(cx, |s, cx| s.set_value("", window, cx));
@@ -147,14 +153,16 @@ impl Moe {
         // Moe's own commands above never reach the agent, even while a turn runs.
         // Busy: like Claude Desktop, the message joins the running turn (steer, ADR 0012); agy
         // can't steer, so it queues and goes out when the turn ends.
+        let images = self.take_attachments();
+        if text.is_empty() && images.is_empty() {
+            return;
+        }
         if let Some(id) = self.current
             && self.is_busy(id)
         {
-            let images = std::mem::take(&mut self.attachments);
             self.queue_message(id, text, images, defer, cx);
             return;
         }
-        let images = std::mem::take(&mut self.attachments);
         let sid = match self.current {
             Some(id) => id,
             None => self.create_session(self.agent, self.cwd.clone(), None, cx),
@@ -260,12 +268,13 @@ impl Moe {
         }
         s.rounds = 0;
         let mut blocks: Vec<Value> = images.iter().map(Img::to_block).collect();
+        let text_sent = crate::design_ref::prompt_text_with_designs(&text, &images);
         // A fork's first message carries the conversation it came from.
         let forked = std::mem::take(&mut s.fork_context);
         let sent = if forked { format!("{}
 
 ---
-{text}", fork_preamble(s)) } else { text.clone() };
+{text_sent}", fork_preamble(s)) } else { text_sent };
         // Memory goes into a chat's first message, and into the first one after a fork, rewind or migration.
         let fresh = s.t.items.is_empty() | forked | std::mem::take(&mut s.inject_memory);
         let mem = (s.role == "chat" && fresh).then(|| crate::memory::context_block(&s.cwd)).flatten();

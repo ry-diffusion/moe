@@ -410,6 +410,30 @@ fn diff_stats_count_lines_missing_from_the_other_side() {
     assert_eq!(Diff { path: "a".into(), old: None, new: "x\ny".into() }.stats(), (0, 2));
 }
 
+fn design() -> DesignMeta {
+    DesignMeta { doc: "/p/a.figcraft".into(), doc_name: "App".into(), frame: 7, frame_name: "Login".into(), layer: Some((9, "Button".into())), facts: "120×40; fill #fff".into(), context: "ctx".into() }
+}
+
+#[test]
+fn design_prompt_block_lists_the_facts() {
+    let b = design().prompt_block();
+    for want in ["document: App", "frame: Login (id 7)", "layer: Button (id 9)", "details: 120×40; fill #fff", "design_context: ctx"] {
+        assert!(b.contains(want), "{want} in {b}");
+    }
+    let bare = DesignMeta { facts: String::new(), context: String::new(), layer: None, ..design() }.prompt_block();
+    assert!(bare.contains("unavailable") && !bare.contains("layer:") && !bare.contains("design_context"));
+}
+
+#[test]
+fn design_image_round_trips_and_old_images_load() {
+    let mut im = Img::new("image/png", vec![1, 2, 3]);
+    im.design = Some(Arc::new(design()));
+    let back: Img = serde_json::from_str(&serde_json::to_string(&im).unwrap()).unwrap();
+    assert!(back.is_stub() && back.design == im.design);
+    let old: Img = serde_json::from_str(r#"{"mime":"image/png","data":"AQID"}"#).unwrap();
+    assert!(old.design.is_none() && *old.bytes == [1, 2, 3]);
+}
+
 #[test]
 fn img_serde_writes_a_hash_and_reads_both_formats() {
     let img = Img::new("image/png", vec![1, 2, 3]);

@@ -155,7 +155,7 @@ impl Moe {
         let i = &self.i18n;
         let p = *p;
         let running = self.cur().is_some_and(|s| s.running);
-        let empty = self.composer.read(cx).value().trim().is_empty() && self.attachments.is_empty();
+        let empty = self.composer.read(cx).value().trim().is_empty() && self.attachments.is_empty() && self.design_refs.list.is_empty();
         let send_tip = i.t(if running { "queue-send" } else { "u-send" });
         let stop_tip = i.t("m-stop");
         let stop = div()
@@ -221,6 +221,8 @@ impl Moe {
                     .with_animation(eid("att", n as u64), Animation::new(Duration::from_millis(240)).with_easing(ease_out_quint()), gpui::Styled::opacity),
             );
         }
+        let atts = atts.children(self.design_chips(&p, cx));
+        let has_atts = !self.attachments.is_empty() || !self.design_refs.list.is_empty();
         let typed = self.composer.read(cx).value().to_string();
         // "/" lists the agent's commands and skills (slash.rs); Up/Down/Enter/Tab/Esc are caught below.
         let mark = crate::slash::popup(&typed).map_or('/', |(m, _)| m);
@@ -313,7 +315,7 @@ impl Moe {
                             cx.stop_propagation();
                         }
                     }))
-                    .when(!self.attachments.is_empty(), |d| d.child(atts.px(z(12.)).pt(z(10.)).pb(z(4.))))
+                    .when(has_atts, |d| d.child(atts.px(z(12.)).pt(z(10.)).pb(z(4.))))
                     .child(
                         h_flex()
                             .w_full()
