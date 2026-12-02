@@ -63,6 +63,7 @@ fn reset_agent_for_migration(s: &mut Session, expired: &str) {
     s.last_seq = 0;
     s.idle_compacting = false;
     s.t.agent_exited();
+    s.t.above_prompt = None;
     for item in &mut s.t.items {
         if let Item::Permission(p) = item
             && p.answer.is_none()
@@ -353,6 +354,7 @@ mod tests {
         s.turn_started = Some(std::time::Instant::now());
         s.last_seq = 11_355;
         s.t.resume = Some("claude-thread".into());
+        s.t.above_prompt = Some(serde_json::json!({"type": "Text", "props": {"text": "Ponytail stats"}}));
         s.t.push_user("Original message".into(), vec![]);
         s.t.push_permission(serde_json::json!(1), &serde_json::json!({"toolCall": {"title": "Old permission"}}));
         s.t.push_permission(serde_json::json!(2), &serde_json::json!({"toolCall": {"title": "Answered permission"}}));
@@ -369,6 +371,7 @@ mod tests {
         reset_agent_for_migration(&mut s, "Expired on migration");
         assert!(!is_current_connection(std::slice::from_ref(&s), sid, old));
         assert_eq!(s.last_seq, 0);
+        assert!(s.t.above_prompt.is_none());
         assert!(s.t.resume.is_none() && s.turn_started.is_none());
         assert_eq!(s.t.items.len(), 3);
         assert!(matches!(&s.t.items[1], Item::Permission(p) if p.answer.as_deref() == Some("Expired on migration")));
