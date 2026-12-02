@@ -8,6 +8,7 @@ pub mod migrate;
 pub mod orchestrator;
 pub mod permrules;
 pub mod repomap;
+pub mod sleep;
 pub mod transcript;
 pub mod version;
 

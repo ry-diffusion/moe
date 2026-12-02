@@ -1,0 +1,273 @@
+//! Session sleeping (card #151): when an agent hits its plan limit every session of that
+//! agent sleeps until the quota resets. Pure logic: the reset parser, the per-agent sleep
+//! state, and the wake plan. The app wires it to sessions, leases and the UI.
+
+use std::collections::BTreeMap;
+
+use jiff::civil::{Date, date};
+use jiff::tz::TimeZone;
+use jiff::{Timestamp, ZonedDateTime};
+
+/// Seconds after the reset before sessions wake (the quota rarely resets to the second).
+pub const WAKE_GRACE: i64 = 60;
+/// Used when neither the limits API nor the error text says when the quota resets.
+pub const FALLBACK_SLEEP: i64 = 30 * 60;
+
+fn zone(name: Option<&str>) -> TimeZone {
+    name.and_then(|n| TimeZone::get(n).ok()).unwrap_or_else(TimeZone::system)
+}
+
+fn month(word: &str) -> Option<i8> {
+    const M: [&str; 12] = ["jan", "feb", "mar", "apr", "may", "jun", "jul", "aug", "sep", "oct", "nov", "dec"];
+    let w = word.get(..3)?.to_ascii_lowercase();
+    M.iter().position(|m| *m == w).map(|i| i as i8 + 1)
+}
+
+/// `1pm`, `1:30pm`, `9 PM`, `13:00` → (hour, minute).
+fn clock_time(s: &str) -> Option<(i8, i8)> {
+    let s = s.trim().to_ascii_lowercase();
+    let (body, pm) = match (s.strip_suffix("pm"), s.strip_suffix("am")) {
+        (Some(b), _) => (b.trim(), Some(true)),
+        (_, Some(b)) => (b.trim(), Some(false)),
+        _ => (s.as_str(), None),
+    };
+    let (h, m) = body.split_once(':').unwrap_or((body, "0"));
+    let (mut h, m): (i8, i8) = (h.trim().parse().ok()?, m.trim().parse().ok()?);
+    if !(0..60).contains(&m) {
+        return None;
+    }
+    match pm {
+        Some(pm) => {
+            if !(1..=12).contains(&h) {
+                return None;
+            }
+            h = h % 12 + if pm { 12 } else { 0 };
+        }
+        None if !(0..24).contains(&h) => return None,
+        None => {}
+    }
+    Some((h, m))
+}
+
+/// Reads the reset moment (unix seconds) out of Claude's limit text, e.g.
+/// `You've hit your 5-hour limit · resets 1pm (America/Sao_Paulo)`, `resets 9pm`,
+/// `resets Dec 3, 9am (Europe/London)`. A time without a date is the next such time after
+/// `now`; a missing or unknown timezone means `local` (a zone name; `None` = the system's).
+pub fn parse_reset(text: &str, now: i64, local: Option<&str>) -> Option<i64> {
+    let lower = text.to_ascii_lowercase();
+    let rest = text[lower.find("resets")? + "resets".len()..].trim();
+    let (when, tz) = match rest.split_once('(') {
+        Some((w, t)) => (w.trim(), t.split(')').next().map(str::trim)),
+        None => (rest, None),
+    };
+    let tz = tz.and_then(|n| TimeZone::get(n).ok()).unwrap_or_else(|| zone(local));
+    let (day, time) = match when.split_once(',') {
+        Some((d, t)) => (Some(d.trim()), t),
+        None => (None, when),
+    };
+    let (h, m) = clock_time(time.trim_end_matches(['.', ' ']))?;
+    let now_z = Timestamp::from_second(now).ok()?.to_zoned_datetime(tz.clone());
+    let at = |d: Date| d.at(h, m, 0, 0).to_zoned_datetime(tz.clone()).ok();
+    let target: ZonedDateTime = match day {
+        Some(d) => {
+            let (mo, dd) = d.split_once(' ')?;
+            let (mo, dd): (i8, i8) = (month(mo)?, dd.trim().parse().ok()?);
+            let this_year = at(date(now_z.year(), mo, dd))?;
+            if this_year.timestamp().as_second() >= now { this_year } else { at(date(now_z.year() + 1, mo, dd))? }
+        }
+        None => {
+            let today = at(now_z.date())?;
+            if today.timestamp().as_second() > now { today } else { at(now_z.date().tomorrow().ok()?)? }
+        }
+    };
+    Some(target.timestamp().as_second())
+}
+
+/// "13:00" in `local` for the badge, the composer hint and the coordinator note.
+pub fn clock(until: i64, local: Option<&str>) -> String {
+    Timestamp::from_second(until).map_or_else(|_| "?".into(), |t| t.to_zoned_datetime(zone(local)).strftime("%H:%M").to_string())
+}
+
+/// The exact reset from the limits API wins over the text; the text over a blind guess.
+pub fn choose_until(exact: Option<i64>, parsed: Option<i64>, now: i64) -> i64 {
+    [exact, parsed].into_iter().flatten().find(|t| *t > now).unwrap_or(now + FALLBACK_SLEEP)
+}
+
+/// The sleep key: an agent kind (`claude`) or one of its accounts (`claude:work`).
+pub fn key(agent: &str, profile: Option<&str>) -> String {
+    profile.map_or_else(|| agent.to_string(), |p| format!("{agent}:{p}"))
+}
+
+/// Which agents sleep and until when (unix seconds). Persisted as JSON in the db.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Sleeps(BTreeMap<String, i64>);
+
+impl Sleeps {
+    pub fn from_json(text: &str) -> Self {
+        Self(serde_json::from_str(text).unwrap_or_default())
+    }
+
+    pub fn to_json(&self) -> String {
+        serde_json::to_string(&self.0).unwrap_or_default()
+    }
+
+    /// Marks `key` asleep until `until`. True when it was not asleep before (first report).
+    pub fn put(&mut self, key: &str, until: i64) -> bool {
+        self.0.insert(key.to_string(), until).is_none()
+    }
+
+    pub fn until(&self, key: &str) -> Option<i64> {
+        self.0.get(key).copied()
+    }
+
+    pub fn clear(&mut self, key: &str) -> bool {
+        self.0.remove(key).is_some()
+    }
+
+    /// Keys whose reset (plus the grace) has passed, oldest first.
+    pub fn due(&self, now: i64) -> Vec<String> {
+        let mut due: Vec<_> = self.0.iter().filter(|(_, u)| **u + WAKE_GRACE <= now).collect();
+        due.sort_by_key(|(_, u)| **u);
+        due.into_iter().map(|(k, _)| k.clone()).collect()
+    }
+}
+
+/// A worker or reviewer keeps renewing its lease while it runs or while its agent sleeps.
+pub fn renews_lease(running: bool, connecting: bool, sleeping: bool) -> bool {
+    running || connecting || sleeping
+}
+
+/// What a session does when its agent wakes.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Wake {
+    /// Send its queued messages, in order.
+    Queued,
+    /// Its turn was cut by the limit: tell it to continue.
+    Continue,
+    /// Nothing to resume: it just leaves the sleeping state.
+    Idle,
+}
+
+#[derive(Clone, Debug)]
+pub struct Sleeper<'a> {
+    pub id: u64,
+    pub key: String,
+    pub role: &'a str,
+    pub queued: usize,
+    /// The turn errored out on the limit (or was still running when the agent went to sleep).
+    pub cut: bool,
+}
+
+/// Sessions of `key`, in wake order (coordinators first so they hear the workers resume,
+/// then reviewers, then workers; by id within a role), with what each one does.
+pub fn wake_plan(sessions: &[Sleeper], key: &str) -> Vec<(u64, Wake)> {
+    let rank = |r: &str| match r {
+        "coordinator" => 0,
+        "reviewer" => 1,
+        "worker" => 2,
+        _ => 3,
+    };
+    let mut hit: Vec<&Sleeper> = sessions.iter().filter(|s| s.key == key).collect();
+    hit.sort_by_key(|s| (rank(s.role), s.id));
+    hit.into_iter().map(|s| (s.id, if s.queued > 0 { Wake::Queued } else if s.cut { Wake::Continue } else { Wake::Idle })).collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn ts(s: &str) -> i64 {
+        s.parse::<Timestamp>().unwrap().as_second()
+    }
+
+    // 2026-12-02 15:00 UTC = 12:00 in São Paulo (UTC-3).
+    const NOW: &str = "2026-12-02T15:00:00Z";
+
+    #[test]
+    fn hour_with_timezone() {
+        let got = parse_reset("Usage limit reached · You've hit your 5-hour limit · resets 1pm (America/Sao_Paulo)", ts(NOW), Some("UTC"));
+        assert_eq!(got, Some(ts("2026-12-02T16:00:00Z")));
+    }
+
+    #[test]
+    fn hour_without_timezone_uses_local() {
+        assert_eq!(parse_reset("resets 9pm", ts(NOW), Some("America/Sao_Paulo")), Some(ts("2026-12-03T00:00:00Z")));
+        assert_eq!(parse_reset("resets 9pm", ts(NOW), Some("UTC")), Some(ts("2026-12-02T21:00:00Z")));
+    }
+
+    #[test]
+    fn minutes_and_other_zone() {
+        // 1:30pm London (UTC+0 in December) already passed at 15:00 UTC → tomorrow.
+        assert_eq!(parse_reset("resets 1:30pm (Europe/London)", ts(NOW), Some("UTC")), Some(ts("2026-12-03T13:30:00Z")));
+        assert_eq!(parse_reset("resets 4:30pm (Europe/London)", ts(NOW), Some("UTC")), Some(ts("2026-12-02T16:30:00Z")));
+    }
+
+    #[test]
+    fn rolls_over_to_the_next_day() {
+        // 11am São Paulo already passed at 12:00 → tomorrow.
+        assert_eq!(parse_reset("resets 11am (America/Sao_Paulo)", ts(NOW), None), Some(ts("2026-12-03T14:00:00Z")));
+        // exactly now counts as passed
+        assert_eq!(parse_reset("resets 12pm (America/Sao_Paulo)", ts(NOW), None), Some(ts("2026-12-03T15:00:00Z")));
+        assert_eq!(parse_reset("resets 12am (UTC)", ts(NOW), None), Some(ts("2026-12-03T00:00:00Z")));
+    }
+
+    #[test]
+    fn explicit_date_and_year_rollover() {
+        assert_eq!(parse_reset("resets Dec 3, 9am (Europe/London)", ts(NOW), None), Some(ts("2026-12-03T09:00:00Z")));
+        assert_eq!(parse_reset("resets Jan 5, 9am (UTC)", ts(NOW), None), Some(ts("2027-01-05T09:00:00Z")));
+        assert_eq!(parse_reset("resets Dec 2, 9am (UTC)", ts(NOW), None), Some(ts("2027-12-02T09:00:00Z")));
+    }
+
+    #[test]
+    fn twenty_four_hour_and_garbage() {
+        assert_eq!(parse_reset("resets 13:00 (UTC)", ts(NOW), None), Some(ts("2026-12-03T13:00:00Z")));
+        assert_eq!(parse_reset("no reset here", ts(NOW), None), None);
+        assert_eq!(parse_reset("resets soon", ts(NOW), None), None);
+        assert_eq!(parse_reset("resets 13pm", ts(NOW), None), None);
+        // unknown zone falls back to local
+        assert_eq!(parse_reset("resets 9pm (Mars/Base)", ts(NOW), Some("UTC")), Some(ts("2026-12-02T21:00:00Z")));
+    }
+
+    #[test]
+    fn exact_beats_text_beats_guess() {
+        assert_eq!(choose_until(Some(500), Some(400), 100), 500);
+        assert_eq!(choose_until(None, Some(400), 100), 400);
+        assert_eq!(choose_until(Some(50), Some(400), 100), 400);
+        assert_eq!(choose_until(None, None, 100), 100 + FALLBACK_SLEEP);
+    }
+
+    #[test]
+    fn clock_formats_in_zone() {
+        assert_eq!(clock(ts("2026-12-02T16:00:00Z"), Some("America/Sao_Paulo")), "13:00");
+    }
+
+    #[test]
+    fn sleeps_persist_and_wake_after_grace() {
+        let mut s = Sleeps::default();
+        assert!(s.put("claude", 2000));
+        assert!(!s.put("claude", 2000));
+        assert!(s.put("codex:work", 1500));
+        assert_eq!(Sleeps::from_json(&s.to_json()), s);
+        assert_eq!(s.due(2000 + WAKE_GRACE - 1).len(), 1);
+        assert_eq!(s.due(2000 + WAKE_GRACE), vec!["codex:work", "claude"]);
+        assert!(s.clear("claude") && !s.clear("claude"));
+        assert_eq!(s.until("claude"), None);
+        assert_eq!(key("claude", None), "claude");
+        assert_eq!(key("claude", Some("w")), "claude:w");
+    }
+
+    #[test]
+    fn sleeping_workers_keep_their_lease() {
+        assert!(renews_lease(false, false, true));
+        assert!(renews_lease(true, false, false));
+        assert!(!renews_lease(false, false, false));
+    }
+
+    #[test]
+    fn wake_plan_orders_roles_and_picks_actions() {
+        let s = |id, key: &str, role, queued, cut| Sleeper { id, key: key.into(), role, queued, cut };
+        let all = [s(5, "claude", "worker", 0, true), s(2, "claude", "coordinator", 2, false), s(9, "codex", "worker", 1, true), s(3, "claude", "worker", 0, false), s(4, "claude", "reviewer", 1, true)];
+        assert_eq!(wake_plan(&all, "claude"), vec![(2, Wake::Queued), (4, Wake::Queued), (3, Wake::Idle), (5, Wake::Continue)]);
+        assert!(wake_plan(&all, "agy").is_empty());
+    }
+}
