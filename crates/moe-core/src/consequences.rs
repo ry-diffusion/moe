@@ -140,8 +140,8 @@ pub fn build_prompt(i: &Input) -> String {
     };
     format!(
         "You assess the consequences of {stage} on a software project. Answer with ONE JSON object and nothing else:
-{{\"affected\":[{{\"who\":\"...\",\"how\":\"...\"}}],
- \"friction\":{{\"breaking\":{{\"score\":0,\"reason\":\"...\"}},\"ux\":{{...}},\"coordination\":{{...}},\"review\":{{...}},\"rollback\":{{...}}}},
+{{\"affected\":[{{\"who\":\"users\",\"how\":\"...\"}}],
+ \"friction\":{{\"breaking\":{{\"score\":0,\"reason\":\"...\"}},\"ux\":{{\"score\":0,\"reason\":\"...\"}},\"coordination\":{{\"score\":0,\"reason\":\"...\"}},\"review\":{{\"score\":0,\"reason\":\"...\"}},\"rollback\":{{\"score\":0,\"reason\":\"...\"}}}},
  \"mitigations\":[\"...\"],\"irreversible\":false}}
 Scores are integers 0 (none) to 5 (severe); every reason is one short line.
 affected: users, features and screens, dependent projects, running cards that overlap, existing user data/settings/transcripts, people who must act.
@@ -175,16 +175,26 @@ fn report(v: &Value) -> Option<Report> {
     for (slot, name) in axes.iter_mut().zip(AXES) {
         let a = f.get(name)?;
         let n = a.get("score").and_then(|s| s.as_f64().or_else(|| s.as_str().and_then(|t| t.trim().parse().ok())))?;
+        if !n.is_finite() {
+            return None;
+        }
         slot.score = n.round().clamp(0., 5.) as u8;
-        slot.reason = a.get("reason").and_then(Value::as_str).unwrap_or_default().trim().to_string();
+        slot.reason = a.get("reason")?.as_str()?.split_whitespace().collect::<Vec<_>>().join(" ");
+        if slot.reason.is_empty() {
+            return None;
+        }
     }
-    let strings = |k: &str| v.get(k).and_then(Value::as_array).map(|a| a.iter().filter_map(|x| x.as_str().map(|s| s.trim().to_string())).filter(|s| !s.is_empty()).collect()).unwrap_or_default();
-    let affected = v
-        .get("affected")
-        .and_then(Value::as_array)
-        .map(|a| a.iter().filter_map(|x| Some(Affected { who: x.get("who")?.as_str()?.trim().into(), how: x.get("how").and_then(Value::as_str).unwrap_or_default().trim().into() })).filter(|a| !a.who.is_empty()).collect())
-        .unwrap_or_default();
-    Some(Report { affected, axes, mitigations: strings("mitigations"), irreversible: v.get("irreversible").and_then(Value::as_bool).unwrap_or(false) })
+    let affected = v.get("affected")?.as_array()?.iter().map(|x| {
+        let who = x.get("who")?.as_str()?.trim();
+        let how = x.get("how")?.as_str()?.trim();
+        (!who.is_empty() && !how.is_empty()).then(|| Affected { who: who.into(), how: how.into() })
+    }).collect::<Option<Vec<_>>>()?;
+    let mitigations = v.get("mitigations")?.as_array()?.iter().map(|x| {
+        let s = x.as_str()?.trim();
+        (!s.is_empty()).then(|| s.to_string())
+    }).collect::<Option<Vec<_>>>()?;
+    let irreversible = v.get("irreversible")?.as_bool()?;
+    Some(Report { affected, axes, mitigations, irreversible })
 }
 
 /// Every balanced `{…}` in the text that parses as a JSON object.
@@ -244,6 +254,12 @@ mod tests {
     }
 
     #[test]
+    fn normalizes_axis_reasons_to_one_line() {
+        let t = GOOD.replace("\"reason\":\"a\"", "\"reason\":\"a\\n  short reason\"");
+        assert_eq!(parse(&t).unwrap().axes[0].reason, "a short reason");
+    }
+
+    #[test]
     fn clamps_scores_and_accepts_string_numbers() {
         let t = GOOD.replace("\"score\":3", "\"score\":9").replace("\"score\":0", "\"score\":-4").replace("\"score\":2", "\"score\":\"4\"");
         let r = parse(&t).unwrap();
@@ -252,7 +268,19 @@ mod tests {
 
     #[test]
     fn garbage_is_rejected() {
-        for t in ["", "no json here", "{", "[1,2]", "{\"friction\":{}}", "{\"friction\":{\"breaking\":{\"score\":\"high\"}}}", &GOOD.replace("\"rollback\":{\"score\":1,\"reason\":\"e\"}", "\"x\":1")] {
+        for t in [
+            "",
+            "no json here",
+            "{",
+            "[1,2]",
+            "{\"friction\":{}}",
+            "{\"friction\":{\"breaking\":{\"score\":\"high\"}}}",
+            &GOOD.replace("\"score\":1,\"reason\":\"e\"", "\"score\":\"NaN\",\"reason\":\"e\""),
+            &GOOD.replace("\"rollback\":{\"score\":1,\"reason\":\"e\"}", "\"x\":1"),
+            &GOOD.replace("\"reason\":\"e\"", "\"reason\":\" \""),
+            &GOOD.replace("\"how\":\"new screen\"", "\"who\":\"users\""),
+            &GOOD.replace(",\"irreversible\":false", ""),
+        ] {
             assert_eq!(parse(t), None, "{t}");
         }
     }
@@ -281,6 +309,7 @@ mod tests {
         assert_ne!(spec_rev("a", "b"), spec_rev("a", "c"));
         assert_ne!(spec_rev("ab", ""), spec_rev("a", "b"), "parts are separated");
         assert_ne!(spec_rev("x", ""), diff_rev("x"));
+        assert_ne!(diff_rev("x"), diff_rev("y"));
     }
 
     #[test]
@@ -288,6 +317,9 @@ mod tests {
         let i = Input { title: "T".into(), spec: "S".into(), board: vec!["#2 other".into()], adrs: vec!["ADR 1".into()], diff: Some("+x".into()), blast: Some("risk".into()) };
         let p = build_prompt(&i);
         assert!(["Card: T", "#2 other", "ADR 1", "Diff:\n+x", "risk"].iter().all(|s| p.contains(s)));
+        for name in AXES {
+            assert!(p.contains(&format!("\"{name}\":{{\"score\":0,\"reason\":\"...\"}}")));
+        }
         assert!(!build_prompt(&Input::default()).contains("Diff:"));
         assert!(parse(GOOD).unwrap().brief_block().contains("- flag it"));
         assert_eq!(Report::default().brief_block(), "");

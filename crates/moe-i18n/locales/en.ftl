@@ -737,7 +737,7 @@ design-zoom-fit-label = Fit
 # Autopilot (card #149)
 autopilot-on = Autopilot
 autopilot-off = Autopilot off
-autopilot-tip = Autopilot: Moe integrates ready cards, starts the next inbox card when a worker slot frees and, for Moe's own project, rebuilds and restarts the app at a quiet moment. It only calls you when something needs you. Cards with high friction are never started by it.
+autopilot-tip = Autopilot: Moe integrates ready cards, starts the next inbox card when a worker slot frees and, for Moe's own project, rebuilds and restarts the app at a quiet moment. It only calls you when something needs you. Cards with high friction or irreversible impact wait for you before a worker starts.
 happening-running = Running ({ $n })
 happening-waiting = Waiting ({ $n })
 happening-landed = Landed since you last looked ({ $n })

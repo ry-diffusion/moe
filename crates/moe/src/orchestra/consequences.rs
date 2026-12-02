@@ -28,8 +28,10 @@ const DIFF_CHARS: usize = 30_000;
 #[derive(Default)]
 pub struct Consequences {
     inflight: HashSet<(i64, &'static str)>,
-    /// Revisions whose model call failed: not retried until the next app start.
+    /// Revisions whose model call failed: held until a user retry or app restart.
     failed: HashSet<(i64, String)>,
+    /// Diff reports computed for the card's current ready cycle; reset before a new integrate pass.
+    diff_ready: HashSet<i64>,
     /// Cards whose report is expanded on the board.
     pub open: HashSet<i64>,
 }
@@ -63,11 +65,15 @@ fn spec_report(c: &Card) -> Option<Report> {
     load(c.id, "spec").filter(|(rev, _)| *rev == cq::spec_rev(&c.title, &c.spec)).map(|(_, r)| r)
 }
 
+fn diff_report(c: &Card) -> Option<Report> {
+    load(c.id, "diff").map(|(_, r)| r)
+}
+
 /// What the board and the orchestrator see: the pre-integrate report once the card has a branch
 /// to look at, else the one for the current spec.
 pub fn shown_report(c: &Card) -> Option<(&'static str, Report)> {
     if matches!(c.lane.as_str(), "validating" | "ready" | "done")
-        && let Some((_, r)) = load(c.id, "diff")
+        && let Some(r) = diff_report(c)
     {
         return Some(("diff", r));
     }
@@ -86,7 +92,7 @@ pub fn report_json(c: &Card) -> Option<serde_json::Value> {
 fn run_model(prompt: &str) -> Result<String, String> {
     let bin = moe_acp::which("claude").ok_or("the claude CLI was not found")?;
     let mut child = Command::new(bin)
-        .args(["-p", "--model", MODEL, "--output-format", "text", "--no-session-persistence", "--tools", "", "--strict-mcp-config", "--disable-slash-commands"])
+        .args(["-p", "--model", MODEL, "--effort", "low", "--output-format", "text", "--no-session-persistence", "--tools", "", "--strict-mcp-config", "--disable-slash-commands"])
         .current_dir(std::env::temp_dir())
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
@@ -127,7 +133,13 @@ struct Job {
 /// Files a card branch touches against the base (few, for the overlap check).
 fn touched(project: &Path, base: Option<&str>, branch: &str) -> Vec<String> {
     let Some(base) = base else { return vec![] };
-    git(project, &["diff", "--name-only", &format!("{base}...{branch}")]).map(|o| o.lines().take(12).map(String::from).collect()).unwrap_or_default()
+    let Some(files) = git(project, &["diff", "--name-only", &format!("{base}...{branch}")]).ok() else { return vec![] };
+    let all: Vec<String> = files.lines().map(String::from).collect();
+    let mut shown: Vec<String> = all.iter().take(40).cloned().collect();
+    if all.len() > shown.len() {
+        shown.push(format!("… {} more", all.len() - shown.len()));
+    }
+    shown
 }
 
 /// Runs off the UI thread. Returns the revision it answered for and whether it failed.
@@ -140,7 +152,8 @@ fn compute(j: &Job) -> (String, Result<(), String>) {
         .filter(|o| o.id != j.card.id && matches!(o.lane.as_str(), "building" | "validating" | "needs_you" | "ready"))
         .map(|o| {
             let files = o.branch.as_deref().map(|b| touched(&j.project, j.base.as_deref(), b)).unwrap_or_default();
-            format!("#{} {}{}", o.id, o.title, if files.is_empty() { String::new() } else { format!(" touches {}", files.join(", ")) })
+            let branch = o.branch.as_deref().unwrap_or("no branch");
+            format!("#{} {} ({branch}){}", o.id, o.title, if files.is_empty() { String::new() } else { format!(" touches {}", files.join(", ")) })
         })
         .collect();
     let rev = if j.kind == "diff" {
@@ -194,6 +207,9 @@ impl Moe {
         if kind == "spec" && (spec_report(card).is_some() || self.consequences.failed.contains(&(card.id, spec_rev.clone()))) {
             return;
         }
+        if kind == "diff" && self.consequences.failed.contains(&(card.id, String::new())) {
+            return;
+        }
         self.consequences.inflight.insert((card.id, kind));
         let job = Job { kind, project: project.clone(), card: card.clone(), others: Self::board_cards(&project), base: base_branch(&project) };
         let id = card.id;
@@ -203,9 +219,17 @@ impl Moe {
             let _ = this.update(cx, |this, cx| {
                 this.consequences.inflight.remove(&(id, kind));
                 match r {
-                    Ok(()) => tracing::info!(card = id, kind, "consequences: report stored"),
+                    Ok(()) => {
+                        if kind == "diff" {
+                            this.consequences.diff_ready.insert(id);
+                        }
+                        tracing::info!(card = id, kind, "consequences: report stored");
+                    }
                     Err(e) => {
-                        tracing::warn!(card = id, kind, error = %e, "consequences: no report; the card is not gated by it");
+                        if kind == "diff" {
+                            this.consequences.diff_ready.remove(&id);
+                        }
+                        tracing::warn!(card = id, kind, error = %e, "consequences: report unavailable; the card remains gated");
                         this.consequences.failed.insert((id, if kind == "spec" { rev } else { String::new() }));
                     }
                 }
@@ -216,21 +240,38 @@ impl Moe {
     }
 
     /// Spec pass for every inbox card that has no report for its current spec.
-    pub(super) fn ensure_consequences(&mut self, cx: &mut Context<Self>) {
-        let todo: Vec<Card> = store::with("cards", |db| db.cards(None)).unwrap_or_default().into_iter().filter(|c| c.lane == "inbox" && !super::is_worker_worktree(Path::new(&c.project))).collect();
+    pub(crate) fn ensure_consequences(&mut self, cx: &mut Context<Self>) {
+        let todo: Vec<Card> = store::with("cards", |db| db.cards(None)).unwrap_or_default().into_iter().filter(|c| matches!(c.lane.as_str(), "inbox" | "ready") && !super::is_worker_worktree(Path::new(&c.project))).collect();
         for c in todo {
-            self.compute_consequences(&c, "spec", cx);
+            if c.lane == "inbox" {
+                self.compute_consequences(&c, "spec", cx);
+            } else if c.branch.is_some() && !self.consequences.diff_ready.contains(&c.id) {
+                self.consequences_before_integrate(&c, cx);
+            }
         }
     }
 
     /// Pre-integrate pass, when a card reaches ready.
     pub(super) fn consequences_before_integrate(&mut self, card: &Card, cx: &mut Context<Self>) {
+        self.consequences.diff_ready.remove(&card.id);
         self.compute_consequences(card, "diff", cx);
+    }
+
+    /// A failed diff pass is retried only when someone explicitly asks to integrate again.
+    pub(super) fn retry_consequences_before_integrate(&mut self, card: &Card, cx: &mut Context<Self>) {
+        self.consequences.diff_ready.remove(&card.id);
+        self.consequences.failed.remove(&(card.id, String::new()));
+        self.compute_consequences(card, "diff", cx);
+    }
+
+    /// Autopilot and the integrate tool wait for the off-thread pre-integrate pass.
+    pub(super) fn consequences_diff_ready(&self, card: &Card) -> bool {
+        self.consequences.diff_ready.contains(&card.id) && diff_report(card).is_some()
     }
 
     /// Whether Autopilot must wait: the gate is on and the report is still on its way.
     pub(super) fn consequences_pending(&self, c: &Card) -> bool {
-        gate_enabled() && spec_report(c).is_none() && !self.consequences.failed.contains(&(c.id, cq::spec_rev(&c.title, &c.spec)))
+        gate_enabled() && spec_report(c).is_none()
     }
 
     /// The gate in front of a worker (spawn_worker, and so Autopilot). `Ok(None)`: start. `Ok(Some(msg))`:
@@ -241,21 +282,27 @@ impl Moe {
         }
         let rev = cq::spec_rev(&card.title, &card.spec);
         let mark = format!("consequences acknowledged {rev}");
-        if acknowledged {
-            store::with("ack", |db| db.log(card.id, "decision", &mark));
-        }
-        let acked = acknowledged || store::with("events", |db| db.events(card.id)).unwrap_or_default().iter().any(|e| e.kind == "decision" && e.text == mark);
+        let stored_ack = store::with("events", |db| db.events(card.id)).unwrap_or_default().iter().any(|e| e.kind == "decision" && e.text == mark);
         let Some(report) = spec_report(card) else {
-            if self.consequences.failed.contains(&(card.id, rev)) {
-                return Ok(None);
+            if self.consequences.failed.remove(&(card.id, rev.clone())) {
+                self.compute_consequences(card, "spec", cx);
+                return Err(format!("card #{} has no consequences report yet; a previous analysis failed and Moe is retrying it. Try again once the report appears.", card.id));
             }
             self.compute_consequences(card, "spec", cx);
             return Err(format!("card #{} has no consequences report yet; Moe is computing it (a cheap model, about a minute). Try again then.", card.id));
         };
+        if acknowledged && !stored_ack && (report.irreversible || report.max_axis() >= cq::GATE_AT) {
+            store::with("ack", |db| db.log(card.id, "decision", &mark));
+        }
+        let acked = acknowledged || stored_ack;
         let Gate::Ask(question) = cq::gate(&report, true, acked) else { return Ok(None) };
-        match council_decides(Path::new(&card.project), card, &question) {
-            Some(true) => return Ok(None),
-            Some(false) | None => {}
+        // ADR 0029 reserves irreversible/outward-facing work for the user. The future council
+        // hook may decide only reversible high-friction work.
+        if !report.irreversible {
+            match council_decides(Path::new(&card.project), card, &question) {
+                Some(true) => return Ok(None),
+                Some(false) | None => {}
+            }
         }
         tracing::info!(card = card.id, max = report.max_axis(), irreversible = report.irreversible, "consequences gate: card goes to needs_you");
         self.move_card(card.id, "needs_you", None, Some(&question), cx)?;
