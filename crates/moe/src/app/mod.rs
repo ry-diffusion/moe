@@ -202,6 +202,8 @@ pub struct Moe {
     pub start_figcraft: bool,
     /// Design tab thumbnail height; None = the default.
     pub design_thumb_h: Option<f32>,
+    /// Bumped on each thumbnail resize; the delayed save only runs for the latest.
+    pub design_thumb_gen: u64,
 }
 
 /// What a sessions-MCP call wants from the UI thread.
@@ -358,6 +360,7 @@ impl Moe {
             feat_blast_radius: s.feat_blast_radius.unwrap_or(true),
             start_figcraft: s.start_figcraft.unwrap_or(false),
             design_thumb_h: s.design_thumb_h,
+            design_thumb_gen: 0,
         };
         me.add_project(me.cwd.clone(), cx);
         if me.start_figcraft {
