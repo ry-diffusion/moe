@@ -42,6 +42,16 @@ struct Lightbox {
     /// Page coordinates of the pending comment.
     pin: Option<(f64, f64)>,
     error: Option<String>,
+    /// 1.0 fits the window; the image is panned by `pan` (logical px, <= 0) when zoomed.
+    zoom: f32,
+    pan: (f32, f32),
+    /// Fitted size in logical px and the frame's width in page units (for the render scale).
+    size: (f32, f32),
+    frame_w: f64,
+    /// The comment whose popover is open.
+    open_comment: Option<usize>,
+    /// A layer to pick as soon as the boxes arrive (from `open_design_lightbox`).
+    want_layer: Option<i64>,
     input: gpui::Entity<InputState>,
     /// Where the image is drawn (measured while painting), to map the mouse onto the frame.
     bounds: Rc<Cell<Bounds<Pixels>>>,
@@ -71,19 +81,34 @@ pub(super) struct State {
     layers: HashMap<LayerKey, Arc<Vec<Layer>>>,
     layers_loading: HashSet<LayerKey>,
     lb: Option<Lightbox>,
+    /// Height of a grid thumbnail (logical px); the grid's size control changes it.
+    thumb_h: Option<f32>,
 }
 
-/// Height of a strip thumbnail; its width follows the frame.
 const THUMB_H: f32 = 96.;
+const THUMB_RANGE: (f32, f32) = (48., 240.);
+const ZOOM_MAX: f32 = 8.;
 
-fn thumb_scale(w: f64, h: f64) -> f32 {
+/// Render scale of a thumbnail `thumb_h` tall: about 1.6 device px per logical px.
+fn thumb_scale(w: f64, h: f64, thumb_h: f32) -> f32 {
     let side = w.max(h);
-    if side <= 0. { 0.2 } else { (150. / side).clamp(0.02, 1.) as f32 }
+    if side <= 0. { 0.2 } else { (f64::from(thumb_h) * 1.6 / side).clamp(0.02, 2.) as f32 }
+}
+
+/// The lightbox render: the fit scale times the zoom rounded up (so it re-renders in steps, not
+/// on every wheel tick), never past 4x.
+fn lb_scale(w: f64, zoom: f32) -> f32 {
+    (large_scale(w) * zoom.ceil().max(1.)).min(4.)
 }
 
 /// Fit to width: about 1400 px wide, never magnified past 2x.
 fn large_scale(w: f64) -> f32 {
     if w <= 0. { 1. } else { (1400. / w).clamp(0.05, 2.) as f32 }
+}
+
+/// Keeps a zoomed image covering its `size` viewport.
+fn clamp_pan(pan: (f32, f32), (w, h): (f32, f32), zoom: f32) -> (f32, f32) {
+    (pan.0.clamp(-(w * zoom - w), 0.), pan.1.clamp(-(h * zoom - h), 0.))
 }
 
 impl Moe {
@@ -144,6 +169,8 @@ impl Moe {
         };
         bar = bar
             .child(div().flex_1())
+            .child(action("dz-thumb-smaller", ph!("arrow-down"), i.t("design-thumb-smaller")).on_click(cx.listener(|this, _, _, cx| this.design_thumb_step(0.8, cx))))
+            .child(action("dz-thumb-bigger", ph!("arrow-up"), i.t("design-thumb-bigger")).on_click(cx.listener(|this, _, _, cx| this.design_thumb_step(1.25, cx))))
             .child(action("dz-refresh", ph!("arrow-clockwise"), i.t("design-refresh")).on_click(cx.listener(|this, _, _, cx| {
                 let d = &mut this.panels.design;
                 d.images.clear();
@@ -166,14 +193,15 @@ impl Moe {
 
         let frames = outline.zip(d.page).and_then(|(o, pg)| o.pages.iter().find(|x| x.id == pg)).map(|x| x.frames.clone()).unwrap_or_default();
         let (doc, rev) = (d.doc.clone().unwrap_or_default(), outline.map_or(0, |o| o.revision));
+        let th = d.thumb_h.unwrap_or(THUMB_H);
         let mut strip = h_flex().flex_wrap().gap(z(10.)).p(z(8.)).items_start();
         for f in frames.iter().take(MAX_THUMBS) {
-            let key = cache_key(&doc, f.id, rev, thumb_scale(f.width, f.height));
+            let key = cache_key(&doc, f.id, rev, thumb_scale(f.width, f.height, th));
             let on = d.frame == Some(f.id);
             let fid = f.id;
             // Fixed height, width from the frame's proportions: the border hugs the image.
             let ratio = if f.height > 0. && f.width > 0. { (f.width / f.height) as f32 } else { 16. / 9. };
-            let tw = (THUMB_H * ratio).clamp(THUMB_H * 0.5, THUMB_H * 3.);
+            let tw = (THUMB_H * ratio).clamp(th * 0.5, th * 3.);
             let thumb = match d.images.get(&key) {
                 Some(im) => img(im.clone()).size_full().object_fit(ObjectFit::Cover).into_any_element(),
                 None => div().text_size(z(11.)).text_color(p.subtle).child(i.t("design-loading")).into_any_element(),
@@ -188,7 +216,7 @@ impl Moe {
                     .child(
                         div()
                             .w(z(tw))
-                            .h(z(THUMB_H))
+                            .h(z(th))
                             .flex()
                             .items_center()
                             .justify_center()
@@ -200,14 +228,10 @@ impl Moe {
                             .child(thumb),
                     )
                     .child(div().w_full().truncate().text_size(z(11.)).text_color(if on { p.text } else { p.muted }).child(f.name.clone()))
-                    .on_click({
-                        let (name, big_key) = (f.name.clone(), cache_key(&doc, f.id, rev, large_scale(f.width)));
-                        cx.listener(move |this, _, window, cx| {
-                            this.panels.design.frame = Some(fid);
-                            this.design_lightbox(name.clone(), big_key.clone(), ratio, window, cx);
-                            cx.notify();
-                        })
-                    }),
+                    .on_click(cx.listener(move |this, _, window, cx| {
+                        this.design_lightbox(fid, None, window, cx);
+                        cx.notify();
+                    })),
             );
         }
         let comments = {
@@ -241,13 +265,30 @@ impl Moe {
             .into_any_element()
     }
 
-    /// A screen in a lightbox over the window: the whole frame at its own proportions. Hovering
-    /// outlines the layer under the pointer, a click picks it (and selects it in `FigCraft`),
-    /// comment mode pins a comment. The large render and the layer boxes load while it is open.
-    fn design_lightbox(&mut self, name: String, key: Key, ratio: f32, window: &mut Window, cx: &mut Context<Self>) {
-        let d = &self.panels.design;
-        let Some(frame) = d.frame else { return };
-        let lkey: LayerKey = (d.doc.clone().unwrap_or_default(), frame, d.outline.as_ref().map_or(0, |o| o.revision));
+    /// Opens the lightbox on `frame` of `doc` (and picks `layer` once its boxes load). The API for
+    /// other panes (chat drops, card links); false when the Design tab has not loaded that doc/frame.
+    pub(crate) fn open_design_lightbox(&mut self, doc: &str, frame: i64, layer: Option<i64>, window: &mut Window, cx: &mut Context<Self>) -> bool {
+        self.panels.design.doc.as_deref() == Some(doc) && self.design_lightbox(frame, layer, window, cx)
+    }
+
+    /// Grows or shrinks the grid thumbnails by `factor`, within `THUMB_RANGE`.
+    fn design_thumb_step(&mut self, factor: f32, cx: &mut Context<Self>) {
+        let d = &mut self.panels.design;
+        d.thumb_h = Some((d.thumb_h.unwrap_or(THUMB_H) * factor).clamp(THUMB_RANGE.0, THUMB_RANGE.1));
+        cx.notify();
+    }
+
+    /// A screen in a lightbox over the window: the whole frame at its own proportions, zoomable
+    /// (wheel with ⌘/Ctrl, the buttons) and pannable (wheel). Hovering outlines the layer under the
+    /// pointer, a click picks it (and selects it in `FigCraft`), comment mode pins a comment, and
+    /// the frame's comments show as pins that open a popover. The render and layer boxes load while it is open.
+    fn design_lightbox(&mut self, frame: i64, layer: Option<i64>, window: &mut Window, cx: &mut Context<Self>) -> bool {
+        let d = &mut self.panels.design;
+        let Some((page, f)) = d.outline.as_ref().and_then(|o| o.pages.iter().find_map(|p| p.frames.iter().find(|f| f.id == frame).map(|f| (p.id, f.clone())))) else { return false };
+        let (doc, rev) = (d.doc.clone().unwrap_or_default(), d.outline.as_ref().map_or(0, |o| o.revision));
+        (d.page, d.frame) = (Some(page), Some(frame));
+        let lkey: LayerKey = (doc.clone(), frame, rev);
+        let ratio = if f.height > 0. && f.width > 0. { (f.width / f.height) as f32 } else { 16. / 9. };
         let ph = self.i18n.t("design-comment-ph");
         let input = cx.new(|cx| InputState::new(window, cx).placeholder(ph));
         let _sub = cx.subscribe_in(&input, window, |this, _, ev: &InputEvent, window, cx| {
@@ -255,54 +296,63 @@ impl Moe {
                 this.lb_submit(window, cx);
             }
         });
-        self.panels.design.lb = Some(Lightbox { frame, key: lkey.clone(), hover: None, picked: None, facts: None, comment_mode: false, pin: None, error: None, input, bounds: Rc::default(), _sub });
-        self.design_load_layers(lkey.clone(), cx);
 
         let vp = window.viewport_size();
         let zoom = f32::from(z(1.));
         let (max_w, max_h) = (f32::from(vp.width) / zoom * 0.86, f32::from(vp.height) / zoom * 0.72);
         // Fit the frame inside the window, keeping its proportions; the border hugs it.
         let (w, h) = if max_w / ratio <= max_h { (max_w, max_w / ratio) } else { (max_h * ratio, max_h) };
+        self.panels.design.lb = Some(Lightbox {
+            frame, key: lkey.clone(), hover: None, picked: None, facts: None, comment_mode: false, pin: None, error: None, zoom: 1., pan: (0., 0.), size: (w, h), frame_w: f.width, open_comment: None, want_layer: layer, input, bounds: Rc::default(), _sub,
+        });
+        self.design_load_layers(lkey.clone(), cx);
+        self.lb_apply_want();
+
+        let base = cache_key(&doc, frame, rev, large_scale(f.width));
         let entity = cx.entity();
         let i = &self.i18n;
         let (loading, open_l, send_l, cmt_l, add_l, hint_l) = (i.t("design-loading"), i.t("design-open"), i.t("design-send"), i.t("design-comment-mode"), i.t("design-comment-add"), i.t("design-comment-hint"));
-        crate::view::open_dialog(window, cx, name, w + 48., move |_, cx| {
+        let (zin_l, zout_l, zfit_l, resolved_l) = (i.t("design-zoom-in"), i.t("design-zoom-out"), i.t("design-zoom-fit"), i.t("design-comment-resolved"));
+        crate::view::open_dialog(window, cx, f.name.clone(), w + 48., move |_, cx| {
             let p = Pal::of(cx);
             let me = entity.read(cx);
             let d = &me.panels.design;
-            let pic = d.images.get(&key).cloned();
+            let Some(lb) = d.lb.as_ref().filter(|l| l.frame == frame) else { return div().into_any_element() };
+            let (zoom, pan) = (lb.zoom, lb.pan);
+            let (zw, zh) = (w * zoom, h * zoom);
+            let pic = d.images.get(&cache_key(&doc, frame, rev, lb_scale(lb.frame_w, zoom))).or_else(|| d.images.get(&base)).cloned();
             let has_path = d.doc.as_ref().and_then(|id| d.docs.iter().find(|x| &x.id == id)).is_some_and(|x| x.path.is_some());
             let layers = d.layers.get(&lkey).cloned().unwrap_or_default();
             let root = layers.first().filter(|l| l.id == frame).cloned();
-            let lb = d.lb.as_ref();
-            let (hover, picked, comment_mode, pin, error) = lb.map_or((None, None, false, None, None), |l| (l.hover, l.picked.clone(), l.comment_mode, l.pin, l.error.clone()));
-            let (input, bounds) = lb.map(|l| (l.input.clone(), l.bounds.clone())).unzip();
-            let can_pick = root.is_some() && input.is_some();
-            let (e_open, e_send, e_move, e_down, e_cmt, e_add) = (entity.clone(), entity.clone(), entity.clone(), entity.clone(), entity.clone(), entity.clone());
+            let (hover, picked, comment_mode, pin, error, open_comment) = (lb.hover, lb.picked.clone(), lb.comment_mode, lb.pin, lb.error.clone(), lb.open_comment);
+            let (input, bounds) = (lb.input.clone(), lb.bounds.clone());
+            let can_pick = root.is_some();
+            let (e_open, e_send, e_move, e_down, e_cmt, e_add, e_wheel, e_zin, e_zout, e_zfit) =
+                (entity.clone(), entity.clone(), entity.clone(), entity.clone(), entity.clone(), entity.clone(), entity.clone(), entity.clone(), entity.clone(), entity.clone());
             // A box (fractions of the frame) as an absolute-positioned outline over the image.
             let boxed = |l: &Layer, color: gpui::Hsla| {
                 let (fx, fy, fw, fh) = fractions(root.as_ref().expect("only with a root"), l);
-                div().absolute().left(z(fx as f32 * w)).top(z(fy as f32 * h)).w(z(fw as f32 * w)).h(z(fh as f32 * h)).border_1().border_color(color)
+                div().absolute().left(z(fx as f32 * zw)).top(z(fy as f32 * zh)).w(z(fw as f32 * zw)).h(z(fh as f32 * zh)).border_1().border_color(color)
+            };
+            // Fraction of the frame a page point falls at.
+            let at = |r: &Layer, (x, y): (f64, f64)| {
+                let (fx, fy, _, _) = fractions(r, &Layer { x, y, w: 0., h: 0., ..r.clone() });
+                (fx as f32, fy as f32)
             };
             let mut shot = div()
-                .relative()
-                .w(z(w))
-                .h(z(h))
+                .absolute()
+                .left(z(pan.0))
+                .top(z(pan.1))
+                .w(z(zw))
+                .h(z(zh))
                 .flex()
                 .items_center()
                 .justify_center()
-                .rounded(z(8.))
-                .overflow_hidden()
-                .border_1()
-                .border_color(p.line)
-                .bg(p.fill)
                 .child(match pic {
                     Some(im) => img(im).size_full().object_fit(ObjectFit::Fill).into_any_element(),
                     None => div().text_size(z(12.)).text_color(p.subtle).child(loading.clone()).into_any_element(),
-                });
-            if let Some(b) = bounds {
-                shot = shot.child(gpui::canvas(move |bb, _, _| b.set(bb), |_, (), _, _| {}).absolute().size_full());
-            }
+                })
+                .child(gpui::canvas(move |bb, _, _| bounds.set(bb), |_, (), _, _| {}).absolute().size_full());
             if can_pick {
                 shot = shot
                     .on_mouse_move(move |ev, _, cx| {
@@ -318,9 +368,72 @@ impl Moe {
             if let Some(l) = hover.and_then(|i| layers.get(i)).filter(|_| root.is_some()) {
                 shot = shot.child(boxed(l, p.acc).child(div().absolute().top_0().left_0().px(z(4.)).bg(p.acc).text_size(z(10.)).text_color(gpui::white()).child(l.name.clone())));
             }
-            if let (Some((px, py)), Some(r)) = (pin, root.as_ref()) {
-                let (fx, fy, _, _) = fractions(r, &Layer { x: px, y: py, w: 0., h: 0., ..r.clone() });
-                shot = shot.child(div().absolute().left(z(fx as f32 * w - 6.)).top(z(fy as f32 * h - 6.)).size(z(12.)).rounded_full().bg(p.acc).border_2().border_color(gpui::white()));
+            if let (Some(pt), Some(r)) = (pin, root.as_ref()) {
+                let (fx, fy) = at(r, pt);
+                shot = shot.child(div().absolute().left(z(fx * zw - 6.)).top(z(fy * zh - 6.)).size(z(12.)).rounded_full().bg(p.acc).border_2().border_color(gpui::white()));
+            }
+            let mut view = div().relative().w(z(w)).h(z(h)).rounded(z(8.)).overflow_hidden().border_1().border_color(p.line).bg(p.fill).child(shot).on_scroll_wheel(move |ev, _, cx| {
+                e_wheel.update(cx, |m, cx| m.lb_wheel(ev, cx));
+            });
+            // The frame's comments as numbered pins, outside `shot` so they keep their size when zoomed.
+            for (n, c) in d.comments.iter().enumerate() {
+                let (Some(pt), Some(r)) = (c.pos, root.as_ref()) else { continue };
+                let (fx, fy) = at(r, pt);
+                if !(0. ..=1.).contains(&fx) || !(0. ..=1.).contains(&fy) {
+                    continue;
+                }
+                let (px_, py_) = (pan.0 + fx * zw, pan.1 + fy * zh);
+                let e_pin = entity.clone();
+                view = view.child(
+                    div()
+                        .id(("dz-pin", n))
+                        .absolute()
+                        .left(z(px_ - 9.))
+                        .top(z(py_ - 9.))
+                        .size(z(18.))
+                        .flex()
+                        .items_center()
+                        .justify_center()
+                        .rounded_full()
+                        .cursor_pointer()
+                        .bg(if c.resolved { p.subtle } else { p.acc })
+                        .border_1()
+                        .border_color(gpui::white())
+                        .text_size(z(10.))
+                        .text_color(gpui::white())
+                        .child((n + 1).to_string())
+                        .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+                        .on_click(move |_, _, cx| {
+                            e_pin.update(cx, |m, cx| m.lb_toggle_popover(n, cx));
+                        }),
+                );
+                if open_comment == Some(n) {
+                    let left = if fx > 0.55 { px_ - 250. } else { px_ + 14. };
+                    let mut card = v_flex()
+                        .id(("dz-pop", n))
+                        .absolute()
+                        .left(z(left.max(4.)))
+                        .top(z((py_ - 9.).clamp(4., (h - 90.).max(4.))))
+                        .w(z(236.))
+                        .max_h(z((h - 8.).max(60.)))
+                        .overflow_y_scroll()
+                        .gap(z(4.))
+                        .p(z(8.))
+                        .rounded(z(8.))
+                        .border_1()
+                        .border_color(p.line)
+                        .bg(p.content)
+                        .text_size(z(12.))
+                        .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+                        .child(div().text_color(p.text).child(c.text.clone()));
+                    for r in &c.replies {
+                        card = card.child(div().pl(z(8.)).border_l_1().border_color(p.line).text_color(p.muted).child(r.clone()));
+                    }
+                    if c.resolved {
+                        card = card.child(div().text_size(z(11.)).text_color(p.subtle).child(resolved_l.clone()));
+                    }
+                    view = view.child(card);
+                }
             }
             let status = match (&error, &picked, comment_mode) {
                 (Some(e), _, _) => div().truncate().text_size(z(12.)).text_color(p.amber).child(e.clone()),
@@ -328,10 +441,11 @@ impl Moe {
                 (None, Some(l), false) => div().truncate().text_size(z(12.)).text_color(p.muted).child(l.name.clone()),
                 _ => div(),
             };
+            let zbtn = |id: &'static str, label: String, tip: String| gpui_component::button::Button::new(id).ghost().small().label(label).tooltip(tip);
             v_flex()
                 .gap(z(12.))
-                .child(shot)
-                .when_some(input.filter(|_| pin.is_some()), |c, input| {
+                .child(view)
+                .when(pin.is_some(), |c| {
                     c.child(
                         h_flex().w_full().gap(z(8.)).child(div().flex_1().child(Input::new(&input).small())).child(gpui_component::button::Button::new("dz-lb-add").primary().small().label(add_l.clone()).on_click(move |_, window, cx| {
                             e_add.update(cx, |m, cx| m.lb_submit(window, cx));
@@ -343,6 +457,15 @@ impl Moe {
                         .w_full()
                         .gap(z(8.))
                         .child(status.flex_1().min_w_0())
+                        .child(zbtn("dz-lb-zout", "−".into(), zout_l.clone()).on_click(move |_, _, cx| {
+                            e_zout.update(cx, |m, cx| m.lb_zoom_by(1. / 1.5, None, cx));
+                        }))
+                        .child(zbtn("dz-lb-zfit", format!("{:.0}%", zoom * 100.), zfit_l.clone()).on_click(move |_, _, cx| {
+                            e_zfit.update(cx, |m, cx| m.lb_zoom_by(0., None, cx));
+                        }))
+                        .child(zbtn("dz-lb-zin", "+".into(), zin_l.clone()).on_click(move |_, _, cx| {
+                            e_zin.update(cx, |m, cx| m.lb_zoom_by(1.5, None, cx));
+                        }))
                         .when(can_pick, |r| {
                             let b = gpui_component::button::Button::new("dz-lb-comment").small().icon(gpui_component::Icon::empty().path(ph!("chat-circle"))).label(cmt_l.clone());
                             r.child(if comment_mode { b.primary() } else { b.outline() }.on_click(move |_, _, cx| {
@@ -370,6 +493,55 @@ impl Moe {
                 )
                 .into_any_element()
         });
+        true
+    }
+
+    /// Picks the layer a caller asked for, once the boxes of the open lightbox are cached.
+    fn lb_apply_want(&mut self) {
+        let Some(layers) = self.lb_layers() else { return };
+        if let Some(lb) = self.panels.design.lb.as_mut()
+            && let Some(id) = lb.want_layer.take()
+        {
+            lb.picked = layers.iter().find(|l| l.id == id).cloned();
+        }
+    }
+
+    fn lb_toggle_popover(&mut self, n: usize, cx: &mut Context<Self>) {
+        if let Some(lb) = self.panels.design.lb.as_mut() {
+            lb.open_comment = if lb.open_comment == Some(n) { None } else { Some(n) };
+            cx.notify();
+        }
+    }
+
+    /// Zooms by `factor` (0 = back to fit) keeping the point under `at` (the view's centre when
+    /// None) where it is; the pan stays inside the image.
+    fn lb_zoom_by(&mut self, factor: f32, at: Option<Point<Pixels>>, cx: &mut Context<Self>) {
+        let Some(lb) = self.panels.design.lb.as_mut() else { return };
+        let ((w, h), old) = (lb.size, lb.zoom);
+        let new = if factor == 0. { 1. } else { (old * factor).clamp(1., ZOOM_MAX) };
+        let (zw, zh) = (w * old, h * old);
+        let (fx, fy) = match at {
+            Some(pos) => {
+                let b = lb.bounds.get();
+                (f32::from(pos.x - b.origin.x) / f32::from(b.size.width).max(1.), f32::from(pos.y - b.origin.y) / f32::from(b.size.height).max(1.))
+            }
+            None => ((w / 2. - lb.pan.0) / zw, (h / 2. - lb.pan.1) / zh),
+        };
+        lb.zoom = new;
+        lb.pan = clamp_pan((lb.pan.0 + fx * (zw - w * new), lb.pan.1 + fy * (zh - h * new)), lb.size, new);
+        cx.notify();
+    }
+
+    /// ⌘/Ctrl + wheel zooms under the pointer, the plain wheel pans.
+    fn lb_wheel(&mut self, ev: &gpui::ScrollWheelEvent, cx: &mut Context<Self>) {
+        let delta = ev.delta.pixel_delta(gpui::px(16.));
+        if ev.modifiers.secondary() || ev.modifiers.control {
+            self.lb_zoom_by((f32::from(delta.y) / 120.).exp(), Some(ev.position), cx);
+        } else if let Some(lb) = self.panels.design.lb.as_mut() {
+            let k = f32::from(z(1.));
+            lb.pan = clamp_pan((lb.pan.0 + f32::from(delta.x) / k, lb.pan.1 + f32::from(delta.y) / k), lb.size, lb.zoom);
+            cx.notify();
+        }
     }
 
     /// The cached boxes of the open lightbox's frame, when its root is there.
@@ -414,7 +586,7 @@ impl Moe {
         let (Some((x, y)), Some(layers)) = (self.lb_point(pos), self.lb_layers()) else { return };
         let d = &mut self.panels.design;
         let Some(lb) = d.lb.as_mut() else { return };
-        lb.error = None;
+        (lb.error, lb.open_comment) = (None, None);
         if lb.comment_mode {
             lb.pin = Some((x, y));
             lb.input.update(cx, |s, cx| s.focus(window, cx));
@@ -513,6 +685,7 @@ impl Moe {
                 match res {
                     Ok(l) => {
                         d.layers.insert(key, Arc::new(l));
+                        this.lb_apply_want();
                     }
                     Err(e) => tracing::warn!(error = %e, "design layers failed"),
                 }
@@ -662,10 +835,13 @@ impl Moe {
         let d = &mut self.panels.design;
         let (Some(source), Some(outline), Some(doc)) = (d.source.clone(), d.outline.as_ref(), d.doc.clone()) else { return };
         let Some(page) = outline.pages.iter().find(|p| Some(p.id) == d.page) else { return };
+        let th = d.thumb_h.unwrap_or(THUMB_H);
         let big = page.frames.iter().find(|f| d.frame == Some(f.id)).map(|f| (f.id, large_scale(f.width)));
-        let thumbs = page.frames.iter().take(MAX_THUMBS).map(|f| (f.id, thumb_scale(f.width, f.height)));
+        // The open lightbox's frame at the zoomed scale too, so zooming in sharpens the picture.
+        let zoomed = d.lb.as_ref().map(|l| (l.frame, lb_scale(l.frame_w, l.zoom)));
+        let thumbs = page.frames.iter().take(MAX_THUMBS).map(|f| (f.id, thumb_scale(f.width, f.height, th)));
         let mut want = Vec::new();
-        for (id, scale) in big.into_iter().chain(thumbs) {
+        for (id, scale) in big.into_iter().chain(zoomed).chain(thumbs) {
             let key = cache_key(&doc, id, outline.revision, scale);
             if !d.images.contains_key(&key) && !d.loading.contains(&key) && !d.failed.contains(&key) {
                 want.push((key, id, scale));
