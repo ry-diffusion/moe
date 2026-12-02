@@ -17,6 +17,7 @@ mod notify;
 mod orchestra;
 mod panels;
 mod platform;
+mod resources;
 mod tiles;
 mod toast;
 mod tray;
@@ -43,7 +44,7 @@ use gpui_component::{Root, TitleBar, input};
 use moe_i18n::I18n;
 use tracing_subscriber::prelude::*;
 
-use app::{OpenSettings, RestartMoe, Hide, HideOthers, ShowAll, Quit, NewSession, OpenFolder, AttachImage, Stop, CopyLast, GoBack, GoForward, OpenBoard, ToggleSidebar, ToggleInspector, ShowChanges, ShowDesign, ShowTerminal, ShowBrowser, ShowSide, FocusComposer, ToggleLang, Minimize, Zoom, OpenLogs, OpenPluginsDir, Moe, ClearSelection, AskPick, AskUp, AskDown, AskEnter, AskSubmit};
+use app::{OpenSettings, RestartMoe, Hide, HideOthers, ShowAll, Quit, NewSession, OpenFolder, AttachImage, Stop, CopyLast, GoBack, GoForward, OpenBoard, ToggleSidebar, ToggleInspector, ShowChanges, ShowDesign, ShowResources, ShowTerminal, ShowBrowser, ShowSide, FocusComposer, ToggleLang, Minimize, Zoom, OpenLogs, OpenPluginsDir, Moe, ClearSelection, AskPick, AskUp, AskDown, AskEnter, AskSubmit};
 
 fn init_tracing(to_stderr: bool) {
     let filter = tracing_subscriber::EnvFilter::try_from_env("MOE_LOG").unwrap_or_else(|_| "info,gpui=warn,gpui_component=warn".into());
@@ -102,6 +103,7 @@ pub fn menus(i: &I18n) -> Vec<Menu> {
             MenuItem::action(i.t("panel-browser"), ShowBrowser),
             MenuItem::action(i.t("panel-side"), ShowSide),
             MenuItem::action(i.t("panel-design"), ShowDesign),
+            MenuItem::action(i.t("panel-resources"), ShowResources),
             MenuItem::action(i.t("m-focus"), FocusComposer),
             MenuItem::separator(),
             MenuItem::action(i.t("m-lang"), ToggleLang),

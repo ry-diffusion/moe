@@ -26,6 +26,7 @@ mod diff;
 mod layout;
 mod plugin;
 mod side;
+mod taskmgr;
 mod tasks;
 mod terminal;
 
@@ -87,6 +88,8 @@ pub struct Panels {
     tasks_tick: bool,
     /// Design: the `FigCraft` document on screen and its cached frame images.
     design: design::State,
+    /// Task Manager: samples, expanded rows, sort, cached disk sizes.
+    res: taskmgr::State,
 }
 
 impl Panels {
@@ -129,6 +132,7 @@ impl Panels {
             agents_open: HashSet::new(),
             tasks_tick: false,
             design: design::State::default(),
+            res: taskmgr::State::default(),
         }
     }
 }

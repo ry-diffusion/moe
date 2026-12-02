@@ -10,7 +10,7 @@ mod proto;
 mod source;
 
 pub use client::Client;
-pub use discover::{Found, Token, control_dir, discover, start_app};
+pub use discover::{Found, Token, control_dir, discover, control_pids, start_app};
 pub use proto::{Error, parse_reply, request_line};
 pub use source::{Comment, DocInfo, Frame, Outline, Page, Source, cache_key, find_figcraft_file};
 
