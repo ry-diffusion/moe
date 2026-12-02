@@ -194,7 +194,7 @@ impl Moe {
                             (moe_acp::AgentKind::Claude, Some(d)) => crate::limits::fetch_claude_limits_in(Some(&d)),
                             (moe_acp::AgentKind::Codex, None) => crate::limits::fetch_codex_limits(),
                             (moe_acp::AgentKind::Codex, Some(d)) => crate::limits::fetch_codex_limits_in(Some(&d)),
-                            (moe_acp::AgentKind::Agy, _) => None,
+                            (moe_acp::AgentKind::Agy, _) => crate::limits::fetch_agy_limits(),
                         }
                     })
                     .await;

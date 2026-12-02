@@ -396,6 +396,50 @@ pub fn fetch_codex_limits_in(config_dir: Option<&std::path::Path>) -> Option<Pla
     None
 }
 
+/// Parses `agy usage --json` output into [`PlanLimits`] (5h + weekly windows).
+/// Prefers the `"Gemini Models"` group, falling back to the first group with buckets.
+pub fn parse_agy_usage(body: &str) -> Option<PlanLimits> {
+    let v: Value = serde_json::from_str(body.trim()).ok()?;
+    let groups = v["command"]["data"]["groups"].as_array()?;
+    let group = groups
+        .iter()
+        .find(|g| g["name"].as_str().is_some_and(|n| n.eq_ignore_ascii_case("Gemini Models")))
+        .or_else(|| groups.iter().find(|g| g["buckets"].as_array().is_some_and(|b| !b.is_empty())))?;
+    let buckets = group["buckets"].as_array()?;
+    let mut lim = PlanLimits::default();
+    for b in buckets {
+        let Some(rem) = b["remaining_fraction"].as_f64() else { continue };
+        let utilization = (1.0 - rem).clamp(0.0, 1.0) as f32;
+        let resets_at = parse_timestamp(&b["reset_time"]).filter(|&ts| ts > 0);
+        let status = (utilization >= 1.0).then(|| "rejected".to_string());
+        let win = LimitWindow { utilization, resets_at, status };
+        match b["window"].as_str() {
+            Some("5h") => lim.five_hour = Some(win),
+            Some("weekly") => lim.seven_day = Some(win),
+            _ => {}
+        }
+    }
+    (!lim.is_empty()).then_some(lim)
+}
+
+/// Fetches Antigravity account quota via `agy usage --json` off the UI thread.
+pub fn fetch_agy_limits() -> Option<PlanLimits> {
+    let bin = moe_acp::which("agy")?;
+    let mut cmd = Command::new(bin);
+    cmd.args(["usage", "--json"])
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::null());
+    crate::platform::configure_background_command(&mut cmd);
+    let out = cmd.output().ok()?;
+    if !out.status.success() {
+        tracing::debug!(code = ?out.status.code(), "agy usage fetch failed");
+        return None;
+    }
+    let body = String::from_utf8(out.stdout).ok()?;
+    parse_agy_usage(&body)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -482,5 +526,42 @@ mod tests {
         let custom = claude_keychain_service(Some(std::path::Path::new("/tmp/claude-work")));
         assert!(custom.starts_with("Claude Code-credentials-"));
         assert_eq!(custom.len(), "Claude Code-credentials-".len() + 8);
+    }
+
+    #[test]
+    fn parses_agy_usage_json() {
+        let body = r#"{
+            "status": "SUCCESS",
+            "command": {
+                "name": "usage",
+                "data": {
+                    "groups": [
+                        {
+                            "name": "Gemini Models",
+                            "buckets": [
+                                {"id": "gemini-weekly", "window": "weekly", "remaining_fraction": 0.93, "reset_time": "2026-12-09T00:44:44Z"},
+                                {"id": "gemini-5h", "window": "5h", "remaining_fraction": 0.80, "reset_time": "2026-12-03T00:33:08Z"}
+                            ]
+                        },
+                        {
+                            "name": "Claude and GPT models",
+                            "buckets": [
+                                {"id": "3p-weekly", "window": "weekly", "remaining_fraction": 1.0, "reset_time": "1970-01-01T00:00:00Z"}
+                            ]
+                        }
+                    ]
+                }
+            }
+        }"#;
+        let lim = parse_agy_usage(body).unwrap();
+        assert!((lim.five_hour.as_ref().unwrap().utilization - 0.20).abs() < 1e-4);
+        assert!((lim.seven_day.as_ref().unwrap().utilization - 0.07).abs() < 1e-4);
+        assert!(lim.five_hour.as_ref().unwrap().resets_at.is_some());
+        assert!(lim.seven_day.as_ref().unwrap().resets_at.is_some());
+
+        // Epoch zero reset_time (unused bucket) becomes None.
+        let epoch_zero = r#"{"command":{"data":{"groups":[{"name":"Gemini Models","buckets":[{"window":"5h","remaining_fraction":1.0,"reset_time":"1970-01-01T00:00:00Z"}]}]}}}"#;
+        let lim0 = parse_agy_usage(epoch_zero).unwrap();
+        assert_eq!(lim0.five_hour.as_ref().unwrap().resets_at, None);
     }
 }
