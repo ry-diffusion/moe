@@ -192,6 +192,15 @@ pub fn archive_worktree(project: &Path, dir: &Path, branch: &str, card: i64) {
     }
 }
 
+/// Runs the archive script and removes the worktree (git refuses when it has local changes).
+/// Blocking, off the UI thread; shared by integration and the Task Manager.
+pub fn remove_worktree(project: &Path, dir: &Path, branch: &str, card: i64) -> Result<(), String> {
+    archive_worktree(project, dir, branch, card);
+    let r = git(project, &["worktree", "remove", &dir.display().to_string()]).map(|_| ());
+    tracing::info!(card, dir = %dir.display(), ok = r.is_ok(), "worktree removed");
+    r
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -256,6 +265,33 @@ mod tests {
         assert!(setup_worktree(Path::new("/x"), &d, "b", 1, true).unwrap().contains("timed out"));
         assert!(t.elapsed().as_secs() < 3, "the grandchild sleep must die with the script");
         let _ = std::fs::remove_dir_all(&d);
+    }
+
+    #[test]
+    fn remove_worktree_deletes_a_clean_checkout_and_refuses_a_dirty_one() {
+        let root = std::env::temp_dir().join(format!("moe-rm-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        let repo = root.join("repo");
+        std::fs::create_dir_all(&repo).unwrap();
+        let sh = |args: &[&str]| git(&repo, &[&["-c", "user.name=t", "-c", "user.email=t@t", "-c", "commit.gpgsign=false"], args].concat()).unwrap();
+        sh(&["init", "-q", "-b", "main"]);
+        std::fs::write(repo.join("f"), "x").unwrap();
+        sh(&["add", "."]);
+        sh(&["commit", "-qm", "init"]);
+        let (clean, dirty) = (root.join("clean"), root.join("dirty"));
+        for (dir, br) in [(&clean, "moe/card-1"), (&dirty, "moe/card-2")] {
+            sh(&["worktree", "add", "-q", "-b", br, &dir.display().to_string()]);
+        }
+        std::fs::write(dirty.join("f"), "edited").unwrap();
+
+        assert!(remove_worktree(&repo, &clean, "moe/card-1", 1).is_ok());
+        assert!(!clean.exists());
+        assert!(!sh(&["worktree", "list"]).contains("clean"));
+
+        assert!(remove_worktree(&repo, &dirty, "moe/card-2", 2).is_err());
+        assert_eq!(std::fs::read_to_string(dirty.join("f")).unwrap(), "edited");
+        assert!(sh(&["worktree", "list"]).contains("dirty"));
+        let _ = std::fs::remove_dir_all(&root);
     }
 
     #[test]
