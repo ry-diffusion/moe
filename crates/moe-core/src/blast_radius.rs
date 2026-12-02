@@ -243,10 +243,10 @@ fn collect_source_files(root: &Path, cur: &Path, limit: usize, out: &mut Vec<(St
 }
 
 /// Finds external repository files that reference changed symbols or module stems.
-pub fn find_callers(
+pub fn find_callers<S1: std::hash::BuildHasher, S2: std::hash::BuildHasher>(
     repo_dir: &Path,
-    changed_set: &HashSet<String>,
-    symbols_by_file: &HashMap<String, Vec<String>>,
+    changed_set: &HashSet<String, S1>,
+    symbols_by_file: &HashMap<String, Vec<String>, S2>,
     max_files: usize,
 ) -> HashMap<String, Vec<String>> {
     let mut source_files = Vec::new();
