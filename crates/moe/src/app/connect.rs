@@ -291,6 +291,9 @@ impl Moe {
                     s.accept_steer(mid);
                 } else {
                     s.t.apply(&params);
+                    if s.keeps_own_title() && !s.title.is_empty() {
+                        s.t.title = None;
+                    }
                 }
             }
             // A prompt sent before a restart finished while Moe was away.
