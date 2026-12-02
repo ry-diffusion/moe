@@ -150,7 +150,9 @@ impl Moe {
                 let mut changed = this.idle_compaction_enabled != idle_on;
                 this.idle_compaction_enabled = idle_on;
                 let mut hit_profiles: Vec<(AgentKind, Option<String>)> = vec![];
-                if let Some(lim) = fetched_codex {
+                if let Some(lim) = fetched_codex
+                    && !this.limits_for(AgentKind::Codex, None).is_some_and(|l| l.live_codex)
+                {
                     this.profile_limits.insert((AgentKind::Codex, None), lim.clone());
                     this.codex_limits = Some(lim);
                     changed = true;
@@ -165,7 +167,11 @@ impl Moe {
                     changed = true;
                 }
                 for ((kind, pid), lim) in extra_limits {
-                    let hit_5h = lim.five_hour.as_ref().is_some_and(|w| w.utilization >= 0.99 || w.status.as_deref() == Some("rejected"));
+                    if kind == AgentKind::Codex && this.limits_for(kind, pid.as_deref()).is_some_and(|l| l.live_codex) {
+                        continue;
+                    }
+                    let hit_5h = kind == AgentKind::Claude
+                        && lim.five_hour.as_ref().is_some_and(|w| w.utilization >= 0.99 || w.status.as_deref() == Some("rejected"));
                     this.profile_limits.insert((kind, pid.clone()), lim);
                     if hit_5h {
                         hit_profiles.push((kind, pid));

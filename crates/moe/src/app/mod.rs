@@ -170,8 +170,12 @@ pub struct Moe {
     limits_in_flight: bool,
     /// [moe] notes waiting for a busy coordinator, per coordinator session.
     pub coord_queue: HashMap<u64, Vec<String>>,
+    /// Repeated identical messages between two sessions (card #160).
+    pub loop_guard: moe_core::loopguard::LoopGuard,
     /// A card is being merged (merges are serial).
     pub integrating: Option<i64>,
+    /// Autopilot's state (orchestra/autopilot.rs).
+    pub autopilot: crate::orchestra::Autopilot,
     /// The composer starts with "/": the command list is showing.
     pub slash_open: bool,
     /// The highlighted row of that list.
@@ -345,7 +349,9 @@ impl Moe {
             limits_fetched: None,
             limits_in_flight: false,
             coord_queue: HashMap::new(),
+            loop_guard: moe_core::loopguard::LoopGuard::default(),
             integrating: None,
+            autopilot: crate::orchestra::Autopilot::default(),
             slash_open: false,
             slash_sel: 0,
             mention_cache: HashMap::new(),
@@ -453,6 +459,8 @@ impl Moe {
             InputEvent::PressEnter { shift, .. } => this.step_chat_find(!shift, cx),
             _ => {}
         }));
+        // Autopilot waits for a quiet window: note every keystroke.
+        me._subs.push(cx.observe_keystrokes(|this, _, _, _| this.autopilot.last_input = Some(std::time::Instant::now())));
         // Orchestrator rails: renew active workers' leases, expire silent ones.
         cx.spawn(async move |this, cx| {
             loop {

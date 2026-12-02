@@ -27,6 +27,7 @@ pub struct PlanLimits {
     pub extra_used: Option<f64>,
     pub extra_limit: Option<f64>,
     pub extra_currency: Option<String>,
+    pub live_codex: bool,
 }
 
 impl PlanLimits {
@@ -42,13 +43,28 @@ impl PlanLimits {
         hot(self.five_hour.as_ref()) || hot(self.seven_day.as_ref())
     }
 
-    /// When the window that blocks the account lifts: a `rejected` window (any), else the 5h
-    /// window at its cap. A weekly Opus/Sonnet window merely near its cap does not count.
+    /// When a rejected Claude window lifts, or its 5h window reaches the safety threshold.
     pub fn blocking_reset(&self, now: i64) -> Option<i64> {
         let wins = [&self.five_hour, &self.seven_day, &self.seven_day_opus, &self.seven_day_sonnet];
         let future = |w: &&LimitWindow| w.resets_at.filter(|t| *t > now);
         let rejected = wins.iter().copied().flatten().filter(|w| w.status.as_deref() == Some("rejected")).filter_map(|w| future(&w)).max();
         rejected.or_else(|| self.five_hour.as_ref().filter(|w| w.utilization >= 0.99).and_then(|w| future(&w)))
+    }
+
+    /// Structured Codex snapshots describe the actual, rounded account window percentages.
+    pub fn codex_blocking_reset(&self, now: i64) -> Option<i64> {
+        [&self.five_hour, &self.seven_day].into_iter().flatten()
+            .filter(|w| w.utilization >= 1.0)
+            .filter_map(|w| w.resets_at.filter(|t| *t > now))
+            .max()
+    }
+
+    /// App-server quota notifications are sparse. Missing windows retain their latest value.
+    pub fn apply_live_codex(&mut self, update: Self) {
+        self.five_hour = update.five_hour.or(self.five_hour.take());
+        self.seven_day = update.seven_day.or(self.seven_day.take());
+        self.subscription = update.subscription.or(self.subscription.take());
+        self.live_codex = true;
     }
 
     /// Merges a live `rate_limit_info` object from Claude Code's `rate_limit_event`.
@@ -151,6 +167,7 @@ pub fn parse_oauth_usage(body: &str, subscription: Option<String>) -> Option<Pla
         extra_used: extra.and_then(|e| e["used_credits"].as_f64()),
         extra_limit: extra.and_then(|e| e["monthly_limit"].as_f64()),
         extra_currency: extra.and_then(|e| e["currency"].as_str().map(str::to_string)),
+        ..PlanLimits::default()
     };
     (!limits.is_empty()).then_some(limits)
 }
@@ -314,18 +331,21 @@ pub fn fetch_claude_limits_in(config_dir: Option<&std::path::Path>) -> Option<Pl
     parse_oauth_usage(&body, sub)
 }
 
-/// Parses a Codex `rate_limits` object (`primary` = 5h window, `secondary` = 7d window).
+/// Parses the Codex account snapshot from the app server or its session log.
 pub fn parse_codex_rate_limits(v: &Value) -> Option<PlanLimits> {
+    if v["limitId"].as_str().or_else(|| v["limit_id"].as_str()).is_some_and(|id| id != "codex") {
+        return None;
+    }
     let parse_win = |w: &Value| -> Option<LimitWindow> {
-        let pct = w["used_percent"].as_f64()? as f32;
+        let pct = w["usedPercent"].as_f64().or_else(|| w["used_percent"].as_f64())? as f32;
         Some(LimitWindow {
             utilization: (pct / 100.0).clamp(0.0, 1.0),
-            resets_at: w["resets_at"].as_i64(),
+            resets_at: w["resetsAt"].as_i64().or_else(|| w["resets_at"].as_i64()),
             status: None,
         })
     };
     let lim = PlanLimits {
-        subscription: v["plan_type"].as_str().map(str::to_string),
+        subscription: v["planType"].as_str().or_else(|| v["plan_type"].as_str()).map(str::to_string),
         five_hour: v.get("primary").and_then(parse_win),
         seven_day: v.get("secondary").and_then(parse_win),
         ..PlanLimits::default()
@@ -417,6 +437,28 @@ mod tests {
         assert_eq!(format_reset_in(1000 + 45 * 60, 1000).as_deref(), Some("45m"));
         assert_eq!(format_reset_in(1000 + 2 * 3600 + 15 * 60, 1000).as_deref(), Some("2h 15m"));
         assert_eq!(format_reset_in(1000 + 3 * 86_400 + 4 * 3600, 1000).as_deref(), Some("3d 4h"));
+    }
+
+    #[test]
+    fn codex_account_updates_use_the_weekly_reset_and_ignore_model_buckets() {
+        let mut snapshot = json!({
+            "limitId": "codex",
+            "planType": "plus",
+            "primary": {"usedPercent": 100, "resetsAt": 500},
+            "secondary": {"usedPercent": 100, "resetsAt": 800}
+        });
+        let mut limits = parse_codex_rate_limits(&snapshot).unwrap();
+        assert_eq!(limits.codex_blocking_reset(100), Some(800));
+        assert_eq!(limits.codex_blocking_reset(550), Some(800));
+        assert_eq!(limits.codex_blocking_reset(800), None);
+        let sparse = parse_codex_rate_limits(&json!({"primary": {"usedPercent": 99, "resetsAt": 900}})).unwrap();
+        assert_eq!(sparse.codex_blocking_reset(100), None);
+        limits.apply_live_codex(sparse);
+        assert!(limits.live_codex);
+        assert_eq!(limits.five_hour.unwrap().resets_at, Some(900));
+        assert_eq!(limits.seven_day.unwrap().resets_at, Some(800));
+        snapshot["limitId"] = json!("model-specific");
+        assert!(parse_codex_rate_limits(&snapshot).is_none());
     }
 
     #[test]
