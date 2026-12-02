@@ -94,7 +94,7 @@ impl Moe {
             return;
         }
         let main = cx.entity();
-        let view = cx.new(|cx| crate::settings_window::SettingsWindow::new(main, window.window_handle(), cx));
+        let view = cx.new(|cx| crate::settings_window::SettingsWindow::new(main, window.window_handle(), window, cx));
         tracing::info!("settings opened");
         let bg = crate::theme::Pal::of(cx).content;
         // Solid + full-bleed (p_0 + overflow_hidden, no top title bar) so the Settings sidebar runs
