@@ -388,7 +388,14 @@ impl Moe {
                             let limit = prefs.wip_max;
                             let tr = (i.t("orch-wip"), i.t("orch-open"), i.t(if coord.is_some() { "orch-stop" } else { "orch-start" }), i.t("m-board"), i.t("orch-base"));
                             let tr2 = (i.t("orch-agent"), i.t("orch-workers"), i.t("orch-workers-auto"), i.t("orch-agent-next"));
-                            let tr_mig = (i.t("m-migrate"), i.t("m-migrate-orch"), i.t("m-migrate-workers"), i.t("m-migrate-all"));
+                            let tr_mig = (i.t("m-migrate"), i.t("m-migrate-orch"), i.t("m-migrate-workers"), i.t("m-migrate-all"), i.t("m-migrate-preset-claude"), i.t("m-migrate-preset-codex"));
+                            // (engine, orchestrator model, worker model): Claude uses Opus/Sonnet, Codex its first model.
+                            let pick = |a: AgentKind, k: &str| self.models_for(a).into_iter().find(|m| m.id.contains(k)).map(|m| m.id);
+                            let first = |a: AgentKind| self.models_for(a).into_iter().next().map(|m| m.id);
+                            let presets = vec![
+                                (AgentKind::Claude, pick(AgentKind::Claude, "opus"), pick(AgentKind::Claude, "sonnet")),
+                                (AgentKind::Codex, first(AgentKind::Codex), first(AgentKind::Codex)),
+                            ];
                             let mig_models: Vec<(AgentKind, Vec<crate::session::ModelOpt>)> = AgentKind::ALL.into_iter().map(|a| (a, self.models_for(a))).collect();
                             let orch_agent = prefs.orch_agent.as_deref().and_then(AgentKind::from_code).unwrap_or(self.agent);
                             let orch_model = prefs.orch_model.clone();
@@ -506,7 +513,16 @@ impl Moe {
                                 let mig_workers = build_batch_sub(moe_core::migrate::BatchScope::ActiveWorkers { project: proj_key.clone() }, window, cx);
                                 let mig_all = build_batch_sub(moe_core::migrate::BatchScope::ProjectSessions { project: proj_key }, window, cx);
                                 let (mo_l, mw_l, ma_l) = (tr_mig.1.clone(), tr_mig.2.clone(), tr_mig.3.clone());
-                                let mig_sub = PopupMenu::build(window, cx, move |m, _, _| {
+                                let (pc_l, px_l) = (tr_mig.4.clone(), tr_mig.5.clone());
+                                let (ep, pp) = (entity.clone(), proj.display().to_string());
+                                let presets = presets.clone();
+                                let mig_sub = PopupMenu::build(window, cx, move |mut m, _, _| {
+                                    for (agent, om, wm) in &presets {
+                                        let (e, p, a, om, wm) = (ep.clone(), pp.clone(), *agent, om.clone(), wm.clone());
+                                        let l = if *agent == AgentKind::Claude { pc_l.clone() } else { px_l.clone() };
+                                        m = m.item(PopupMenuItem::new(l).on_click(move |_, _, cx| e.update(cx, |me, cx| me.migrate_preset(p.clone(), a, om.clone(), wm.clone(), cx))));
+                                    }
+                                    m = m.separator();
                                     m.item(PopupMenuItem::submenu(mo_l.clone(), mig_orch.clone()))
                                         .item(PopupMenuItem::submenu(mw_l.clone(), mig_workers.clone()))
                                         .item(PopupMenuItem::submenu(ma_l.clone(), mig_all.clone()))

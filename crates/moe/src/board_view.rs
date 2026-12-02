@@ -1001,6 +1001,8 @@ impl Moe {
             .id(eid("card", id))
             .w_full()
             .min_w_0()
+            // The lane scrolls; a card must keep its height instead of shrinking under the clip.
+            .flex_none()
             .gap(z(6.))
             .p(z(11.))
             .rounded(z(10.))

@@ -41,7 +41,8 @@ impl Moe {
             Some(e) => format!("{model_name}  {}", i.t(&format!("effort-{e}"))),
             None => model_name,
         };
-        let (agents_t, model_t, effort_t) = (i.t("pick-agent"), i.t("pick-model"), i.t("pick-effort"));
+        let (agents_t, model_t, effort_t, migrate_t) = (i.t("pick-agent"), i.t("pick-model"), i.t("pick-effort"), i.t("m-migrate"));
+        let sid = self.cur().map(|s| s.id);
         let effort_names: std::collections::HashMap<String, String> = ["low", "medium", "high", "xhigh", "max", "minimal", "none"].iter().map(|e| ((*e).to_string(), i.t(&format!("effort-{e}")))).collect();
         Button::new("model-picker").ghost().small().child(
             h_flex()
@@ -51,8 +52,13 @@ impl Moe {
                 .child(div().text_color(p.text).child(label)),
         ).dropdown_menu(move |menu, _, _| {
             let mut menu = menu.min_w(z(220.));
-            if locked {
-                menu = menu.label(agent.name()).separator();
+            if let (true, Some(sid)) = (locked, sid) {
+                menu = menu.label(agent.name()).label(migrate_t.clone());
+                for a in moe_acp::AgentKind::ALL.into_iter().filter(|a| *a != agent) {
+                    let e = entity.clone();
+                    menu = menu.item(PopupMenuItem::new(a.name()).on_click(move |_, _, cx| e.update(cx, |m, cx| m.migrate_session(sid, a, None, cx))));
+                }
+                menu = menu.separator();
             } else {
                 menu = menu.label(agents_t.clone());
                 for a in moe_acp::AgentKind::ALL {
@@ -155,7 +161,7 @@ impl Moe {
         let i = &self.i18n;
         let p = *p;
         let running = self.cur().is_some_and(|s| s.running);
-        let empty = self.composer.read(cx).value().trim().is_empty() && self.attachments.is_empty();
+        let empty = self.composer.read(cx).value().trim().is_empty() && self.attachments.is_empty() && self.design_refs.list.is_empty();
         let send_tip = i.t(if running { "queue-send" } else { "u-send" });
         let stop_tip = i.t("m-stop");
         let stop = div()
@@ -221,6 +227,8 @@ impl Moe {
                     .with_animation(eid("att", n as u64), Animation::new(Duration::from_millis(240)).with_easing(ease_out_quint()), gpui::Styled::opacity),
             );
         }
+        let atts = atts.children(self.design_chips(&p, cx));
+        let has_atts = !self.attachments.is_empty() || !self.design_refs.list.is_empty();
         let typed = self.composer.read(cx).value().to_string();
         // "/" lists the agent's commands and skills (slash.rs); Up/Down/Enter/Tab/Esc are caught below.
         let mark = crate::slash::popup(&typed).map_or('/', |(m, _)| m);
@@ -313,7 +321,7 @@ impl Moe {
                             cx.stop_propagation();
                         }
                     }))
-                    .when(!self.attachments.is_empty(), |d| d.child(atts.px(z(12.)).pt(z(10.)).pb(z(4.))))
+                    .when(has_atts, |d| d.child(atts.px(z(12.)).pt(z(10.)).pb(z(4.))))
                     .child(
                         h_flex()
                             .w_full()
