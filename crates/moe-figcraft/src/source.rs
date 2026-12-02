@@ -219,6 +219,11 @@ pub fn find_figcraft_file(root: &Path) -> Option<PathBuf> {
     walk(root, 2)
 }
 
+/// The app wants an open file's id as a number (or its path as a string).
+fn doc_param(doc: &str) -> Value {
+    doc.parse::<i64>().map_or_else(|_| json!(doc), |n| json!(n))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -265,9 +270,4 @@ mod tests {
         assert_eq!(find_figcraft_file(&d), Some(d.join("design/a.figcraft")));
         std::fs::remove_dir_all(&d).unwrap();
     }
-}
-
-/// The app wants an open file's id as a number (or its path as a string).
-fn doc_param(doc: &str) -> Value {
-    doc.parse::<i64>().map_or_else(|_| json!(doc), |n| json!(n))
 }
