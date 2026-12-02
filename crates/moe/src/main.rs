@@ -27,6 +27,7 @@ mod checkpoint;
 mod checks;
 mod search;
 mod session;
+mod slow;
 mod slash;
 mod suggest;
 mod settings;
