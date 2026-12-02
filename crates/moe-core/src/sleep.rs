@@ -93,6 +93,29 @@ pub fn choose_until(exact: Option<i64>, parsed: Option<i64>, now: i64) -> i64 {
     [exact, parsed].into_iter().flatten().find(|t| *t > now).unwrap_or(now + FALLBACK_SLEEP)
 }
 
+/// What Moe does when an agent hits its plan limit (Settings › Agents).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum LimitMode {
+    /// Pause every session of that agent and resume when the quota resets.
+    #[default]
+    Sleep,
+    /// Offer to migrate the sessions to another account or engine (ADR 0017).
+    Migrate,
+}
+
+impl LimitMode {
+    pub fn from_code(code: Option<&str>) -> Self {
+        if code == Some("migrate") { Self::Migrate } else { Self::Sleep }
+    }
+
+    pub fn code(self) -> &'static str {
+        match self {
+            Self::Sleep => "sleep",
+            Self::Migrate => "migrate",
+        }
+    }
+}
+
 /// The sleep key: an agent kind (`claude`) or one of its accounts (`claude:work`).
 pub fn key(agent: &str, profile: Option<&str>) -> String {
     profile.map_or_else(|| agent.to_string(), |p| format!("{agent}:{p}"))
@@ -254,6 +277,15 @@ mod tests {
         assert_eq!(s.until("claude"), None);
         assert_eq!(key("claude", None), "claude");
         assert_eq!(key("claude", Some("w")), "claude:w");
+    }
+
+    #[test]
+    fn limit_mode_defaults_to_sleep() {
+        assert_eq!(LimitMode::default(), LimitMode::Sleep);
+        assert_eq!(LimitMode::from_code(None), LimitMode::Sleep);
+        assert_eq!(LimitMode::from_code(Some("migrate")), LimitMode::Migrate);
+        assert_eq!(LimitMode::from_code(Some(LimitMode::Migrate.code())), LimitMode::Migrate);
+        assert_eq!(LimitMode::from_code(Some("junk")), LimitMode::Sleep);
     }
 
     #[test]
