@@ -29,11 +29,7 @@ impl Moe {
         let (Some(client), Some(acp)) = (s.client.clone(), s.acp_id.clone()) else { return };
         let Some(message) = s.queued.iter_mut().find(|m| m.id == mid) else { return };
         message.steering = true;
-        let mut blocks = Vec::new();
-        if !message.text.is_empty() {
-            blocks.push(json!({"type": "text", "text": message.text}));
-        }
-        blocks.extend(message.images.iter().map(Img::to_block));
+        let blocks = steer_blocks(&message.text, &message.images);
         let rx = client.steer(&acp, &blocks, mid, now);
         cx.spawn(async move |this, cx| {
             let reply = moe_acp::flat(rx.await);
@@ -118,7 +114,15 @@ impl Moe {
     fn restore_message(&mut self, message: PendingMessage, window: &mut Window, cx: &mut Context<Self>) {
         let draft = self.composer.read(cx).value().to_string();
         let text = [message.text, draft].into_iter().filter(|t| !t.is_empty()).collect::<Vec<_>>().join("\n\n");
-        self.attachments.splice(..0, message.images);
+        let mut plain = Vec::new();
+        for im in message.images {
+            if im.design.is_some() {
+                self.design_refs.restore_img(im);
+            } else {
+                plain.push(im);
+            }
+        }
+        self.attachments.splice(..0, plain);
         self.composer.update(cx, |s, cx| {
             crate::app::fill_composer(s, text, window, cx);
         });
@@ -128,5 +132,79 @@ impl Moe {
         self.follow = true;
         self.list.set_follow_mode(gpui::FollowMode::Tail);
         cx.notify();
+    }
+}
+
+/// Content blocks for `_moe/steer`: appends each design reference's `prompt_block` to the text,
+/// matching `send_user_inner`, followed by the image blocks.
+fn steer_blocks(text: &str, images: &[Img]) -> Vec<serde_json::Value> {
+    let mut blocks = Vec::new();
+    let sent = crate::design_ref::prompt_text_with_designs(text, images);
+    if !sent.is_empty() {
+        blocks.push(json!({"type": "text", "text": sent}));
+    }
+    blocks.extend(images.iter().map(Img::to_block));
+    blocks
+}
+
+#[cfg(test)]
+mod tests {
+    use std::sync::Arc;
+
+    use moe_core::{DesignMeta, Img};
+
+    use super::steer_blocks;
+
+    fn design_img() -> Img {
+        let mut im = Img::new("image/png", vec![0x89, b'P', b'N', b'G']);
+        im.design = Some(Arc::new(DesignMeta {
+            doc: "doc-1".into(),
+            doc_name: "Checkout.figcraft".into(),
+            frame: 10,
+            frame_name: "Hero".into(),
+            layer: Some((42, "Buy button".into())),
+            facts: "160×44 fill #0066ff radius 8".into(),
+            context: "{\"role\":\"cta\"}".into(),
+        }));
+        im
+    }
+
+    #[test]
+    fn steer_blocks_appends_design_prompt_block_with_text() {
+        let blocks = steer_blocks("Make this pill-shaped", &[design_img()]);
+        assert_eq!(blocks.len(), 2);
+        assert_eq!(blocks[0]["type"], "text");
+        let sent = blocks[0]["text"].as_str().expect("text block");
+        assert!(sent.starts_with("Make this pill-shaped\n\n[Design reference]\n"));
+        assert!(sent.contains("document: Checkout.figcraft"));
+        assert!(sent.contains("frame: Hero (id 10)"));
+        assert!(sent.contains("layer: Buy button (id 42)"));
+        assert!(sent.contains("details: 160×44 fill #0066ff radius 8"));
+        assert!(sent.contains("design_context: {\"role\":\"cta\"}"));
+        assert_eq!(blocks[1]["type"], "image");
+        assert_eq!(blocks[1]["mimeType"], "image/png");
+    }
+
+    #[test]
+    fn steer_blocks_emits_design_prompt_block_without_user_text() {
+        let blocks = steer_blocks("", &[design_img()]);
+        assert_eq!(blocks.len(), 2);
+        let sent = blocks[0]["text"].as_str().expect("text block");
+        assert!(sent.starts_with("[Design reference]\n"));
+        assert!(sent.contains("document: Checkout.figcraft"));
+        assert!(sent.contains("layer: Buy button (id 42)"));
+        assert_eq!(blocks[1]["type"], "image");
+    }
+
+    #[test]
+    fn steer_blocks_keeps_plain_messages_unchanged() {
+        let blocks = steer_blocks("Hello", &[Img::new("image/png", vec![1, 2, 3])]);
+        assert_eq!(blocks.len(), 2);
+        assert_eq!(blocks[0], serde_json::json!({"type": "text", "text": "Hello"}));
+        assert_eq!(blocks[1]["type"], "image");
+
+        let only_img = steer_blocks("", &[Img::new("image/png", vec![1, 2, 3])]);
+        assert_eq!(only_img.len(), 1);
+        assert_eq!(only_img[0]["type"], "image");
     }
 }

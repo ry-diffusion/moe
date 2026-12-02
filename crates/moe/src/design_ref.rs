@@ -3,13 +3,13 @@
 //! `DesignMeta::prompt_block` goes into the prompt (moe-core). `FigCraft` is read off the UI thread
 //! and cached; without it the dragged thumbnail is used and the details say they are unavailable.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, VecDeque};
 use std::hash::{Hash, Hasher};
 use std::path::Path;
 use std::sync::Arc;
 
 use gpui::prelude::FluentBuilder as _;
-use gpui::{AnyElement, Context, ElementId, InteractiveElement, IntoElement, ObjectFit, ParentElement, Render, StatefulInteractiveElement, Styled, StyledImage, Window, div, img, px};
+use gpui::{AnyElement, AnyWindowHandle, Context, ElementId, InteractiveElement, IntoElement, ObjectFit, ParentElement, Render, StatefulInteractiveElement, Styled, StyledImage, Window, div, img, px};
 use gpui_component::{h_flex, v_flex};
 use moe_core::{DesignMeta, Img};
 use moe_figcraft::Source;
@@ -25,8 +25,26 @@ pub struct DesignDrag {
     pub meta: DesignMeta,
     /// Document revision when dragged: the cache key of the fetched details.
     pub revision: u64,
+    /// Element dimensions in page units `(width, height)`, used to cap the render scale.
+    pub size: (f64, f64),
     /// The thumbnail already on screen: the preview when `FigCraft` can't be reached.
     pub preview: Option<Arc<gpui::Image>>,
+}
+
+/// Appends every attached design reference's structured `prompt_block` to the user text.
+pub(crate) fn prompt_text_with_designs(text: &str, images: &[Img]) -> String {
+    images.iter().filter_map(|i| i.design.as_deref()).fold(text.to_string(), |t, d| {
+        if t.is_empty() {
+            d.prompt_block()
+        } else {
+            format!("{t}\n\n{}", d.prompt_block())
+        }
+    })
+}
+
+/// Render scale for a dragged design element: 1× by default, never past `MAX_RENDER_SIDE`.
+pub(crate) fn render_scale(w: f64, h: f64) -> f32 {
+    crate::panels::render_cap(w, h).min(1.)
 }
 
 impl DesignDrag {
@@ -75,11 +93,73 @@ pub struct DesignRef {
 
 type CacheKey = (String, i64, u64);
 
+const MAX_CACHE_ENTRIES: usize = 32;
+const MAX_CACHE_BYTES: usize = 32 << 20;
+
+struct FetchCache {
+    map: HashMap<CacheKey, Arc<Fetched>>,
+    order: VecDeque<CacheKey>,
+    bytes: usize,
+    max_entries: usize,
+    max_bytes: usize,
+}
+
+impl Default for FetchCache {
+    fn default() -> Self {
+        Self::new(MAX_CACHE_ENTRIES, MAX_CACHE_BYTES)
+    }
+}
+
+impl FetchCache {
+    fn new(max_entries: usize, max_bytes: usize) -> Self {
+        Self { map: HashMap::new(), order: VecDeque::new(), bytes: 0, max_entries, max_bytes }
+    }
+
+    fn get(&mut self, key: &CacheKey) -> Option<Arc<Fetched>> {
+        let hit = self.map.get(key).cloned()?;
+        if let Some(pos) = self.order.iter().position(|k| k == key)
+            && let Some(k) = self.order.remove(pos)
+        {
+            self.order.push_back(k);
+        }
+        Some(hit)
+    }
+
+    fn insert(&mut self, key: CacheKey, value: Arc<Fetched>) {
+        if let Some(old) = self.map.remove(&key) {
+            self.bytes = self.bytes.saturating_sub(old.bytes());
+            if let Some(pos) = self.order.iter().position(|k| k == &key) {
+                self.order.remove(pos);
+            }
+        }
+        let size = value.bytes();
+        if self.max_entries == 0 || size > self.max_bytes {
+            return;
+        }
+        while self.map.len() >= self.max_entries || self.bytes + size > self.max_bytes {
+            let Some(oldest) = self.order.pop_front() else { break };
+            if let Some(evicted) = self.map.remove(&oldest) {
+                self.bytes = self.bytes.saturating_sub(evicted.bytes());
+            }
+        }
+        self.bytes += size;
+        self.order.push_back(key.clone());
+        self.map.insert(key, value);
+    }
+}
+
+struct PendingSend {
+    wh: AnyWindowHandle,
+    sid: Option<u64>,
+    defer: bool,
+}
+
 #[derive(Default)]
 pub struct Refs {
     pub list: Vec<DesignRef>,
     seq: u64,
-    cache: HashMap<CacheKey, Arc<Fetched>>,
+    cache: FetchCache,
+    pending_send: Option<PendingSend>,
 }
 
 #[derive(Default)]
@@ -87,6 +167,12 @@ struct Fetched {
     png: Option<Vec<u8>>,
     facts: String,
     context: String,
+}
+
+impl Fetched {
+    fn bytes(&self) -> usize {
+        self.png.as_ref().map_or(0, Vec::len) + self.facts.len() + self.context.len()
+    }
 }
 
 /// `inspect.designContext` of a whole frame can be huge; the agent can ask `FigCraft` for more.
@@ -99,7 +185,7 @@ fn cap(s: String) -> String {
     }
 }
 
-fn fetch(root: &Path, doc: &str, node: i64) -> Fetched {
+fn fetch(root: &Path, doc: &str, node: i64, scale: f32) -> Fetched {
     let src = match Source::detect(root) {
         Ok(s) => s,
         Err(e) => {
@@ -107,7 +193,7 @@ fn fetch(root: &Path, doc: &str, node: i64) -> Fetched {
             return Fetched::default();
         }
     };
-    let png = src.render(doc, node, 1.0).inspect_err(|e| tracing::warn!(doc, node, error = %e, "design ref: render failed")).ok();
+    let png = src.render(doc, node, scale).inspect_err(|e| tracing::warn!(doc, node, scale, error = %e, "design ref: render failed")).ok();
     let facts = src.layer_facts(doc, node).inspect_err(|e| tracing::warn!(doc, node, error = %e, "design ref: facts failed")).unwrap_or_default();
     let context = src.design_brief(doc, node).inspect_err(|e| tracing::debug!(doc, node, error = %e, "design ref: no design context")).map(|(c, _)| cap(c)).unwrap_or_default();
     Fetched { png, facts, context }
@@ -124,56 +210,126 @@ impl DesignRef {
     }
 }
 
-impl Moe {
-    /// A design element was dropped on the composer or the chat.
-    pub fn add_design_ref(&mut self, d: &DesignDrag, cx: &mut Context<Self>) {
-        let refs = &mut self.design_refs;
-        if refs.list.iter().any(|r| same_target(&r.meta, &d.meta)) {
-            return;
+impl Refs {
+    /// Adds a dropped design element; returns `Some((id, cache_key))` when a background fetch is needed.
+    fn enqueue(&mut self, d: &DesignDrag) -> Option<(u64, CacheKey)> {
+        if self.list.iter().any(|r| same_target(&r.meta, &d.meta)) {
+            return None;
         }
-        refs.seq += 1;
-        let id = refs.seq;
-        let node = d.node_id();
-        let key = (d.meta.doc.clone(), node, d.revision);
+        self.seq += 1;
+        let id = self.seq;
+        let key = (d.meta.doc.clone(), d.node_id(), d.revision);
         let mut r = DesignRef { id, meta: d.meta.clone(), img: d.preview.as_ref().map(|i| Img::new("image/png", i.bytes.clone())), loading: true };
-        if let Some(f) = refs.cache.get(&key) {
-            r.apply(f);
-            refs.list.push(r);
-            cx.notify();
-            return;
+        if let Some(f) = self.cache.get(&key) {
+            r.apply(&f);
+            self.list.push(r);
+            return None;
         }
-        refs.list.push(r);
-        let root = self.current.and_then(|s| self.project_of(s)).unwrap_or_else(|| self.cwd.clone());
-        let doc = d.meta.doc.clone();
-        cx.spawn(async move |this, cx| {
-            let f = Arc::new(cx.background_executor().spawn(async move { fetch(&root, &doc, node) }).await);
-            let _ = this.update(cx, |this, cx| {
-                // A failed read isn't cached: dragging it again retries.
-                if f.png.is_some() || !f.facts.is_empty() {
-                    this.design_refs.cache.insert(key, f.clone());
-                }
-                if let Some(r) = this.design_refs.list.iter_mut().find(|r| r.id == id) {
-                    r.apply(&f);
-                }
-                cx.notify();
-            });
-        })
-        .detach();
-        cx.notify();
+        self.list.push(r);
+        Some((id, key))
     }
 
-    /// The composer's attachments for sending: pictures plus the design chips, as images that
-    /// carry their `DesignMeta`. A chip with no image at all (nothing cached, `FigCraft` down) is dropped.
-    pub fn take_attachments(&mut self) -> Vec<Img> {
-        let mut out = std::mem::take(&mut self.attachments);
-        for r in self.design_refs.list.drain(..) {
-            if let Some(mut im) = r.img {
+    fn finish_fetch(&mut self, id: u64, key: CacheKey, f: Arc<Fetched>) {
+        // A failed read isn't cached: dragging it again retries.
+        if f.png.is_some() || !f.facts.is_empty() {
+            self.cache.insert(key, f.clone());
+        }
+        if let Some(r) = self.list.iter_mut().find(|r| r.id == id) {
+            r.apply(&f);
+        }
+    }
+
+    /// True while any chip has no preview yet and is still waiting for its `FigCraft` fetch.
+    pub fn has_pending_no_preview(&self) -> bool {
+        self.list.iter().any(|r| r.loading && r.img.is_none())
+    }
+
+    /// Remembers a submit requested while a no-preview fetch is still in flight.
+    pub fn defer_send(&mut self, wh: AnyWindowHandle, sid: Option<u64>, defer: bool) {
+        self.pending_send = Some(PendingSend { wh, sid, defer });
+    }
+
+    fn take_ready_pending_send(&mut self) -> Option<PendingSend> {
+        if self.has_pending_no_preview() { None } else { self.pending_send.take() }
+    }
+
+    pub fn remove(&mut self, id: u64) {
+        self.list.retain(|r| r.id != id);
+        self.pending_send = None;
+    }
+
+    /// Restores a design attachment taken back from the queue into the composer chip strip.
+    pub fn restore_img(&mut self, mut im: Img) {
+        let Some(meta) = im.design.take() else { return };
+        if self.list.iter().any(|r| same_target(&r.meta, &meta)) {
+            return;
+        }
+        self.seq += 1;
+        self.list.push(DesignRef { id: self.seq, meta: (*meta).clone(), img: Some(im), loading: false });
+    }
+
+    /// Takes ready design chips as `Img`s carrying their `DesignMeta`.
+    /// A chip whose fetch is still pending without a preview is retained instead of dropped;
+    /// a finished chip with no image at all (`FigCraft` unreachable, nothing cached) is dropped.
+    pub fn take_ready(&mut self) -> Vec<Img> {
+        let mut out = Vec::new();
+        let mut kept = Vec::new();
+        for r in self.list.drain(..) {
+            if r.loading && r.img.is_none() {
+                kept.push(r);
+            } else if let Some(mut im) = r.img {
                 im.design = Some(Arc::new(r.meta));
                 out.push(im);
             } else {
                 tracing::warn!(name = r.meta.name(), "design ref dropped: no preview");
             }
         }
+        self.list = kept;
+        out
+    }
+}
+
+impl Moe {
+    /// A design element was dropped on the composer or the chat.
+    pub fn add_design_ref(&mut self, d: &DesignDrag, cx: &mut Context<Self>) {
+        let Some((id, key)) = self.design_refs.enqueue(d) else {
+            cx.notify();
+            return;
+        };
+        let node = d.node_id();
+        let scale = render_scale(d.size.0, d.size.1);
+        let root = self.current.and_then(|s| self.project_of(s)).unwrap_or_else(|| self.cwd.clone());
+        let doc = d.meta.doc.clone();
+        cx.spawn(async move |this, cx| {
+            let f = Arc::new(cx.background_executor().spawn(async move { fetch(&root, &doc, node, scale) }).await);
+            let pending = this
+                .update(cx, |this, cx| {
+                    this.design_refs.finish_fetch(id, key, f);
+                    cx.notify();
+                    this.design_refs.take_ready_pending_send()
+                })
+                .ok()
+                .flatten();
+            if let Some(pending) = pending {
+                let _ = pending.wh.update(cx, |_, window, cx| {
+                    let _ = this.update(cx, |this, cx| {
+                        if this.current == pending.sid {
+                            this.submit_message(window, pending.defer, cx);
+                        }
+                    });
+                });
+            }
+        })
+        .detach();
+        cx.notify();
+    }
+
+    /// The composer's attachments for sending: pictures plus the ready design chips, as images that
+    /// carry their `DesignMeta`. Pending no-preview chips stay in `design_refs`; finished chips
+    /// with no image at all (nothing cached, `FigCraft` down) are dropped.
+    pub fn take_attachments(&mut self) -> Vec<Img> {
+        let mut out = std::mem::take(&mut self.attachments);
+        out.extend(self.design_refs.take_ready());
         out
     }
 
@@ -199,7 +355,7 @@ impl Moe {
                     })
                     .child(icon(ph!("x"), 12., p.subtle))
                     .on_click(cx.listener(move |this, _, _, cx| {
-                        this.design_refs.list.retain(|r| r.id != id);
+                        this.design_refs.remove(id);
                         cx.notify();
                     }));
                 self.design_chip(&r.meta, r.img.as_ref(), r.loading, Some(rm.into_any_element()), p, cx)
@@ -292,9 +448,138 @@ mod tests {
 
     #[test]
     fn drag_targets_the_picked_layer_or_its_frame() {
-        let mut drag = DesignDrag { meta: meta("doc", 10, None), revision: 4, preview: None };
+        let mut drag = DesignDrag { meta: meta("doc", 10, None), revision: 4, size: (400., 800.), preview: None };
         assert_eq!(drag.node_id(), 10);
         drag.meta.layer = Some((20, "button".into()));
         assert_eq!(drag.node_id(), 20);
+    }
+
+    #[test]
+    fn take_ready_retains_pending_no_preview_ref_until_fetch_completes() {
+        let mut refs = Refs::default();
+        let drag = DesignDrag { meta: meta("doc", 10, None), revision: 4, size: (400., 800.), preview: None };
+        let (id, key) = refs.enqueue(&drag).expect("uncached ref starts fetch");
+        assert!(refs.has_pending_no_preview());
+
+        // Sending while the fetch is still in flight must NOT drop the no-preview ref.
+        assert_eq!(refs.take_ready().len(), 0);
+        assert_eq!(refs.list.len(), 1);
+        assert!(refs.has_pending_no_preview());
+
+        // Once the fetch finishes, the retained ref receives its PNG + metadata and can be taken.
+        refs.finish_fetch(
+            id,
+            key,
+            Arc::new(Fetched {
+                png: Some(vec![0x89, b'P', b'N', b'G']),
+                facts: "400×800 fill #fff".into(),
+                context: "{\"frame\":\"Checkout\"}".into(),
+            }),
+        );
+        assert!(!refs.has_pending_no_preview());
+
+        let taken = refs.take_ready();
+        assert_eq!(taken.len(), 1);
+        assert!(refs.list.is_empty());
+        let d = taken[0].design.as_deref().expect("design metadata attached");
+        assert_eq!(d.facts, "400×800 fill #fff");
+        assert_eq!(d.context, "{\"frame\":\"Checkout\"}");
+        assert_eq!(&*taken[0].bytes, &[0x89, b'P', b'N', b'G']);
+    }
+
+    #[test]
+    fn take_ready_drops_no_preview_ref_only_after_failed_fetch() {
+        let mut refs = Refs::default();
+        let drag = DesignDrag { meta: meta("doc", 10, None), revision: 4, size: (400., 800.), preview: None };
+        let (id, key) = refs.enqueue(&drag).expect("uncached ref starts fetch");
+
+        // Failed fetch completes with no PNG and no facts.
+        refs.finish_fetch(id, key, Arc::new(Fetched::default()));
+        assert!(!refs.has_pending_no_preview());
+        assert_eq!(refs.take_ready().len(), 0);
+        assert!(refs.list.is_empty());
+
+        // A failed fetch is not cached: dragging again triggers a fresh fetch.
+        assert!(refs.enqueue(&drag).is_some());
+    }
+
+    #[test]
+    fn take_ready_takes_ready_refs_while_retaining_pending_no_preview_ref() {
+        let mut refs = Refs::default();
+        let ready = DesignDrag {
+            meta: meta("doc", 1, None),
+            revision: 1,
+            size: (200., 100.),
+            preview: Some(Arc::new(gpui::Image::from_bytes(gpui::ImageFormat::Png, vec![1, 2, 3]))),
+        };
+        let pending = DesignDrag { meta: meta("doc", 2, None), revision: 1, size: (200., 100.), preview: None };
+        refs.enqueue(&ready);
+        refs.enqueue(&pending);
+
+        let taken = refs.take_ready();
+        assert_eq!(taken.len(), 1);
+        assert_eq!(taken[0].design.as_deref().map(|d| d.frame), Some(1));
+        assert_eq!(refs.list.len(), 1);
+        assert_eq!(refs.list[0].meta.frame, 2);
+        assert!(refs.has_pending_no_preview());
+    }
+
+    #[test]
+    fn render_scale_applies_render_cap_to_tall_elements() {
+        assert_eq!(render_scale(1440., 900.), 1.0);
+        assert_eq!(render_scale(0., 0.), 1.0);
+        for (w, h) in [(1440., 16000.), (390., 40000.), (20000., 1000.)] {
+            let sc = render_scale(w, h);
+            assert!(sc < 1.0, "{w}x{h} should be scaled down, got {sc}");
+            assert!(f64::from(sc) * w.max(h) <= crate::panels::MAX_RENDER_SIDE + 1., "{w}x{h} -> {sc}");
+        }
+    }
+
+    #[test]
+    fn fetch_cache_bounds_entries_bytes_and_evicts_lru() {
+        let fetched = |n: usize| Arc::new(Fetched { png: Some(vec![0u8; n]), facts: String::new(), context: String::new() });
+        let mut cache = FetchCache::new(2, 100);
+        let k1 = ("doc".into(), 1, 1);
+        let k2 = ("doc".into(), 2, 1);
+        let k3 = ("doc".into(), 3, 1);
+
+        cache.insert(k1.clone(), fetched(40));
+        cache.insert(k2.clone(), fetched(40));
+        // Touch k1 so k2 becomes least-recently-used.
+        assert!(cache.get(&k1).is_some());
+
+        // Inserting k3 hits the entry cap (2) and evicts k2, keeping k1 and k3.
+        cache.insert(k3.clone(), fetched(40));
+        assert!(cache.get(&k1).is_some());
+        assert!(cache.get(&k2).is_none());
+        assert!(cache.get(&k3).is_some());
+        assert_eq!(cache.bytes, 80);
+
+        // Byte cap (100): inserting a 70-byte entry evicts the LRU entry (k1) so total stays <= 100.
+        let k4 = ("doc".into(), 4, 1);
+        cache.insert(k4.clone(), fetched(70));
+        assert!(cache.get(&k1).is_none());
+        assert!(cache.get(&k3).is_none()); // 40 + 70 > 100 so k3 also evicted
+        assert!(cache.get(&k4).is_some());
+        assert_eq!(cache.bytes, 70);
+
+        // An entry larger than max_bytes is skipped without wiping existing entries.
+        let huge = ("doc".into(), 5, 1);
+        cache.insert(huge.clone(), fetched(101));
+        assert!(cache.get(&huge).is_none());
+        assert!(cache.get(&k4).is_some());
+        assert_eq!(cache.bytes, 70);
+    }
+
+    #[test]
+    fn restore_img_rebuilds_chip_and_deduplicates() {
+        let mut refs = Refs::default();
+        let mut im = Img::new("image/png", vec![9, 8, 7]);
+        im.design = Some(Arc::new(meta("doc", 10, Some((20, "CTA")))));
+        refs.restore_img(im.clone());
+        refs.restore_img(im);
+        assert_eq!(refs.list.len(), 1);
+        assert!(!refs.list[0].loading);
+        assert_eq!(refs.list[0].meta.layer, Some((20, "CTA".into())));
     }
 }
