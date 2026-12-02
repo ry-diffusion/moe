@@ -26,7 +26,7 @@ A migrated session keeps its `Session` identity (`id`, `key`, `cwd`, `branch_nam
 Migrating back to the original model or engine once quota recovers uses the exact same flow in reverse (in-place switch on the same engine, or a fresh handoff across engines). No separate undo state is needed.
 
 ### 4. Scopes & triggers
-- **Scopes** (`moe_core::migrate::BatchScope`): a single session, the project's orchestrator only (which also updates the project's `orch_agent`/`orch_model`), active workers of a project (workers whose card is not done, including validating and needs_you; `ActiveWorkers` and `ProjectSessions` batches also save the project's `worker_agent`/`worker_model`), or all non-archived sessions of a project/engine.
+- **Scopes** (`moe_core::migrate::BatchScope`): a single session, the project's orchestrator only (which also updates the project's `orch_agent`/`orch_model`), active workers of a project, or all non-archived sessions of a project/engine.
 - **Manual triggers**: "Migrate to…" submenu in the session context menu and the orchestrator context menu (single, orchestrator only, active workers, or all project sessions).
 - **Automatic suggestion**: when `limits.rs` observes a saturated quota (5h utilization ≥ 99%) or an adapter returns a rate-limit error in `turn_done`, Moe raises an app toast (`Moe::notify`) offering a one-click batch migration of affected sessions to an available alternate engine (e.g., Codex).
 
