@@ -265,8 +265,9 @@ mod tests {
     fn sampling_the_real_table_finds_this_process() {
         let mut sys = System::new();
         let es = sample(&mut sys, &Targets { me: std::process::id(), ..Targets::default() });
-        let (_, mem, pids) = of(&es, &Owner::Moe);
-        assert!(mem > 0 && pids[0] == std::process::id());
+        // Under a session holder (as in a worker) it belongs to that session, otherwise to Moe.
+        let me = std::process::id();
+        assert!(es.iter().any(|e| e.mem > 0 && e.procs.iter().any(|(_, p)| p.pid == me)));
     }
 
     #[test]
