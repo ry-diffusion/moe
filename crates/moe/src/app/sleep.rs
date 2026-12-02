@@ -34,17 +34,25 @@ impl Moe {
         store::with("save sleeps", |db| db.set_setting("sleeps", &self.sleeps.to_json()));
     }
 
-    /// The exact reset of the window that is blocking `(agent, profile)`, from the limits API,
+    /// The reset of the window that is blocking `(agent, profile)`, from the limits API,
     /// the live `rate_limit_event` or Codex's snapshot.
     fn exact_reset(&self, agent: moe_acp::AgentKind, profile: Option<&str>, now: i64) -> Option<i64> {
-        let l = self.limits_for(agent, profile)?;
-        [&l.five_hour, &l.seven_day, &l.seven_day_opus, &l.seven_day_sonnet]
-            .into_iter()
-            .flatten()
-            .filter(|w| w.status.as_deref() == Some("rejected") || w.utilization >= 0.99)
-            .filter_map(|w| w.resets_at)
-            .filter(|t| *t > now)
-            .max()
+        self.limits_for(agent, profile)?.blocking_reset(now)
+    }
+
+    /// Which sessions were cut by the limit is saved with the sleep, so a restart still
+    /// continues them on wake (ADR 0002).
+    pub(super) fn save_cuts(&self) {
+        let keys: Vec<&str> = self.sessions.iter().filter(|s| s.sleep_cut).map(|s| s.key.as_str()).collect();
+        store::with("save sleep cuts", |db| db.set_setting("sleep_cut", &serde_json::json!(keys).to_string()));
+    }
+
+    /// Marks the sessions a previous run left cut (called once after the sessions load).
+    pub(super) fn restore_cuts(&mut self) {
+        let keys: Vec<String> = store::with("load sleep cuts", |db| db.setting("sleep_cut")).flatten().and_then(|t| serde_json::from_str(&t).ok()).unwrap_or_default();
+        for s in self.sessions.iter_mut().filter(|s| keys.contains(&s.key)) {
+            s.sleep_cut = true;
+        }
     }
 
     /// A turn failed with `msg`: a plan limit puts the agent to sleep (or raises the migrate
@@ -67,6 +75,7 @@ impl Moe {
             && let Some(s) = self.session_mut(sid)
         {
             s.sleep_cut = true;
+            self.save_cuts();
         }
     }
 
@@ -97,6 +106,7 @@ impl Moe {
                 projects.insert(PathBuf::from(c.project));
             }
         }
+        self.save_cuts();
         tracing::info!(agent = agent.code(), ?profile, until, sessions = n, first, "agent asleep on its plan limit");
         self.toasts.dismiss(crate::toast::APP, &format!("quota-{}", agent.code()));
         if first {
@@ -127,6 +137,7 @@ impl Moe {
             if let Some(s) = self.session_mut(sid) {
                 s.sleep_cut = false;
             }
+            self.save_cuts();
             match action {
                 Wake::Queued => self.send_queued(sid, cx),
                 Wake::Continue => self.send_user(sid, "continue".into(), vec![], cx),
@@ -143,10 +154,53 @@ impl Moe {
         }
     }
 
-    /// Every minute (leases tick): wakes the agents whose reset has passed.
+    /// Every minute (leases tick): for agents whose reset has passed, checks the limits first.
+    /// A window that is still blocked pushes the sleep back; otherwise (or when the check
+    /// fails) the agent wakes.
     pub fn wake_due(&mut self, cx: &mut Context<Self>) {
         for key in self.sleeps.due(now_secs()) {
-            self.wake_agent(&key, cx);
+            if !self.sleep_probing.insert(key.clone()) {
+                continue;
+            }
+            let (code, pid) = key.split_once(':').map_or((key.as_str(), None), |(c, p)| (c, Some(p.to_string())));
+            let Some(agent) = moe_acp::AgentKind::from_code(code) else {
+                self.sleep_probing.remove(&key);
+                self.wake_agent(&key, cx);
+                continue;
+            };
+            let dir = pid.as_deref().and_then(|p| self.agent_profiles.iter().find(|x| x.id == p)).map(|p| p.config_dir.clone());
+            let own = (agent, pid.clone());
+            cx.spawn(async move |this, cx| {
+                let lim = cx
+                    .background_executor()
+                    .spawn(async move {
+                        match (agent, dir) {
+                            (moe_acp::AgentKind::Claude, None) => crate::limits::fetch_claude_limits(),
+                            (moe_acp::AgentKind::Claude, Some(d)) => crate::limits::fetch_claude_limits_in(Some(&d)),
+                            (moe_acp::AgentKind::Codex, None) => crate::limits::fetch_codex_limits(),
+                            (moe_acp::AgentKind::Codex, Some(d)) => crate::limits::fetch_codex_limits_in(Some(&d)),
+                            (moe_acp::AgentKind::Agy, _) => None,
+                        }
+                    })
+                    .await;
+                let _ = this.update(cx, |this, cx| {
+                    this.sleep_probing.remove(&key);
+                    let still = lim.as_ref().and_then(|l| l.blocking_reset(now_secs()));
+                    if let Some(l) = lim {
+                        this.profile_limits.insert(own, l);
+                    }
+                    match still {
+                        Some(until) => {
+                            tracing::info!(key, until, "quota still blocked at wake time; sleeping again");
+                            this.sleeps.put(&key, until);
+                            this.save_sleeps();
+                            cx.notify();
+                        }
+                        None => this.wake_agent(&key, cx),
+                    }
+                });
+            })
+            .detach();
         }
     }
 }
