@@ -174,6 +174,19 @@ pub struct NewCard {
     pub budget_tokens: Option<i64>,
 }
 
+/// A design frame a card implements (ADR 0028). `doc` is the .figcraft path.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+pub struct CardFrame {
+    pub card_id: i64,
+    pub doc: String,
+    pub frame: i64,
+    pub name: String,
+    pub page: String,
+    /// Document revision seen when linked (`Outline::revision`).
+    pub revision: u64,
+    pub linked_at: i64,
+}
+
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct CardEvent {
     pub id: i64,
@@ -211,6 +224,11 @@ CREATE TABLE IF NOT EXISTS card_deps(
   PRIMARY KEY (card_id, depends_on)
 );
 CREATE INDEX IF NOT EXISTS card_deps_dep ON card_deps(depends_on);
+CREATE TABLE IF NOT EXISTS card_frames(
+  card_id INTEGER NOT NULL, doc TEXT NOT NULL, frame INTEGER NOT NULL, name TEXT NOT NULL DEFAULT '',
+  page TEXT NOT NULL DEFAULT '', revision INTEGER NOT NULL DEFAULT 0, linked_at INTEGER NOT NULL,
+  PRIMARY KEY (card_id, doc, frame)
+);
 CREATE TABLE IF NOT EXISTS bench_runs(
   id INTEGER PRIMARY KEY AUTOINCREMENT, suite_run TEXT NOT NULL, at INTEGER NOT NULL, task TEXT NOT NULL, agent TEXT NOT NULL,
   passed INTEGER NOT NULL, secs REAL NOT NULL, tokens INTEGER NOT NULL, cost REAL, turns INTEGER NOT NULL,
@@ -524,6 +542,33 @@ impl Db {
         Ok(i64::try_from(self.cards(Some(project))?.iter().filter(|c| c.in_wip()).count()).unwrap_or(i64::MAX))
     }
 
+    // ---- design links (ADR 0028) ----------------------------------------------
+
+    /// Links (or re-links, refreshing name/page/revision) a frame to a card.
+    pub fn link_frame(&self, f: &CardFrame) -> Result<()> {
+        self.card(f.card_id)?;
+        // SQLite integers are i64: the revision hash is stored bit-for-bit.
+        self.conn.execute(
+            "INSERT INTO card_frames(card_id, doc, frame, name, page, revision, linked_at) VALUES (?1,?2,?3,?4,?5,?6,?7)
+             ON CONFLICT(card_id, doc, frame) DO UPDATE SET name = ?4, page = ?5, revision = ?6, linked_at = ?7",
+            rusqlite::params![f.card_id, f.doc, f.frame, f.name, f.page, f.revision as i64, now()],
+        )?;
+        Ok(())
+    }
+
+    /// Returns whether a link was removed.
+    pub fn unlink_frame(&self, card_id: i64, doc: &str, frame: i64) -> Result<bool> {
+        Ok(self.conn.execute("DELETE FROM card_frames WHERE card_id = ?1 AND doc = ?2 AND frame = ?3", rusqlite::params![card_id, doc, frame])? > 0)
+    }
+
+    pub fn card_frames(&self, card_id: i64) -> Result<Vec<CardFrame>> {
+        let mut st = self.conn.prepare("SELECT card_id, doc, frame, name, page, revision, linked_at FROM card_frames WHERE card_id = ?1 ORDER BY linked_at, frame")?;
+        let rows = st.query_map([card_id], |r| {
+            Ok(CardFrame { card_id: r.get(0)?, doc: r.get(1)?, frame: r.get(2)?, name: r.get(3)?, page: r.get(4)?, revision: r.get::<_, i64>(5)? as u64, linked_at: r.get(6)? })
+        })?;
+        Ok(rows.collect::<rusqlite::Result<_>>()?)
+    }
+
     // ---- card dependencies (ADR 0019) ----------------------------------------
 
     /// Direct dependencies of `card_id`, sorted ascending.
@@ -643,6 +688,26 @@ mod tests {
 
     fn card(db: &Db, title: &str, urgent: bool) -> i64 {
         db.add_card(&NewCard { project: "p".into(), title: title.into(), urgent, ..Default::default() }).unwrap()
+    }
+
+    #[test]
+    fn frames_link_relink_unlink_and_list_per_card() {
+        let db = Db::memory().unwrap();
+        let (a, b) = (card(&db, "a", false), card(&db, "b", false));
+        let f = |card_id, frame, rev| CardFrame { card_id, doc: "/d/x.figcraft".into(), frame, name: format!("F{frame}"), page: "P".into(), revision: rev, linked_at: 0 };
+        db.link_frame(&f(a, 4, u64::MAX)).unwrap();
+        db.link_frame(&f(a, 5, 1)).unwrap();
+        db.link_frame(&f(b, 4, 2)).unwrap();
+        // Re-linking refreshes instead of duplicating; a u64 hash survives the i64 column.
+        db.link_frame(&f(a, 4, 9)).unwrap();
+        let got = db.card_frames(a).unwrap();
+        assert_eq!(got.iter().map(|x| (x.frame, x.revision)).collect::<Vec<_>>(), [(4, 9), (5, 1)]);
+        db.link_frame(&f(a, 6, u64::MAX)).unwrap();
+        assert_eq!(db.card_frames(a).unwrap()[2].revision, u64::MAX);
+        assert!(db.unlink_frame(a, "/d/x.figcraft", 4).unwrap() && !db.unlink_frame(a, "/d/x.figcraft", 4).unwrap());
+        assert_eq!(db.card_frames(a).unwrap().len(), 2);
+        assert_eq!(db.card_frames(b).unwrap().len(), 1);
+        assert!(db.link_frame(&f(999, 1, 0)).is_err());
     }
 
     #[test]

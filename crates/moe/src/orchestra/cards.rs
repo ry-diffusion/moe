@@ -13,7 +13,7 @@ use super::{short, run_gates, base_branch, reviewer_prompt, project_key, git, wi
 /// matter only for `board_move`. Coordinators, chats and outside callers (empty role) may do all.
 pub fn tool_allowed(role: &str, tool: &str, from_lane: Option<&str>, to_lane: Option<&str>) -> Result<(), String> {
     let r = match role {
-        "worker" | "reviewer" if matches!(tool, "spawn_worker" | "integrate" | "set_base_branch" | "board_add" | "start_session" | "spawn_task" | "restart_app") => Err(format!("a {role} cannot call {tool}; ask the orchestrator with a note on your card")),
+        "worker" | "reviewer" if matches!(tool, "spawn_worker" | "integrate" | "set_base_branch" | "board_add" | "board_link_design" | "start_session" | "spawn_task" | "restart_app") => Err(format!("a {role} cannot call {tool}; ask the orchestrator with a note on your card")),
         "worker" if tool == "board_move" && !matches!(to_lane, Some("building" | "validating" | "needs_you")) => Err("a worker moves its card only to building, validating or needs_you".into()),
         "reviewer" if tool == "board_move" && !(from_lane == Some("validating") && matches!(to_lane, Some("ready" | "building"))) => Err("a reviewer moves a card only out of validating, to ready or building".into()),
         _ => Ok(()),
@@ -131,7 +131,9 @@ impl Moe {
         }
         self.save(sid);
         tracing::info!(card = card.id, sid, "clean-context reviewer started");
-        self.send_system(sid, reviewer_prompt(card, &base, card.lease_epoch), "worker", cx);
+        let frames = store::with("card frames", |db| db.card_frames(card.id)).unwrap_or_default();
+        let prompt = reviewer_prompt(card, &base, card.lease_epoch) + &crate::design_link::review_instructions(&frames);
+        self.send_system(sid, prompt, "worker", cx);
         self.board_changed(cx);
     }
 
@@ -184,6 +186,26 @@ impl Moe {
         cx.notify();
     }
 
+    /// Links design refs to a card off the UI thread (the design file is read), then refreshes the board.
+    pub fn link_designs(&mut self, card: i64, refs: Vec<crate::design_link::DesignRef>, cx: &mut Context<Self>) {
+        if refs.is_empty() {
+            return;
+        }
+        cx.spawn(async move |this, cx| {
+            cx.background_executor()
+                .spawn(async move {
+                    for r in refs {
+                        if let Err(e) = crate::design_link::link_frame_to_card(card, &r.doc, r.frame) {
+                            tracing::warn!(card, doc = %r.doc, frame = r.frame, error = %e, "design link failed");
+                        }
+                    }
+                })
+                .await;
+            this.update(cx, super::super::app::Moe::board_changed).ok();
+        })
+        .detach();
+    }
+
     /// The sessions MCP's kanban tools.
     pub fn board_tool(&mut self, tool: &str, a: &Value, from: Option<u64>, cx: &mut Context<Self>) -> Result<String, String> {
         let caller = from.and_then(|f| self.sessions.iter().find(|s| s.id == f));
@@ -217,8 +239,21 @@ impl Moe {
                         }
                     }
                 }
+                let refs = crate::design_link::parse_refs(&a["design"]).map_err(|e| format!("card #{id} added, but {e}"))?;
+                self.link_designs(id, refs, cx);
                 self.board_changed(cx);
                 Ok(format!("card #{id} added to the inbox"))
+            }
+            "board_link_design" => {
+                let id = card_arg()?;
+                let refs = crate::design_link::parse_refs(&a["design"])?;
+                if refs.is_empty() {
+                    return Err("design needs at least one {doc, frame}".into());
+                }
+                store::with("card", |db| db.card(id)).ok_or("no such card")?;
+                let n = refs.len();
+                self.link_designs(id, refs, cx);
+                Ok(format!("linking {n} frame(s) to card #{id}; FigCraft is read in the background"))
             }
             "board_move" => {
                 let id = card_arg()?;
@@ -327,13 +362,18 @@ impl Moe {
                 let prompt = worker_prompt(&card, &dir, &branch, epoch, &brief);
                 // The brief goes out once the warm target is in place, so no cargo runs mid-clone.
                 let (proj, wdir, br, base) = (project.clone(), dir.clone(), branch.clone(), base);
+                // FigCraft is read alongside the worktree setup, with its own timeout: it never delays or blocks the spawn.
+                let frames = store::with("card frames", |db| db.card_frames(id)).unwrap_or_default();
+                let design_project = project.clone();
                 cx.spawn(async move |this, cx| {
+                    let design = cx.background_executor().spawn(async move { crate::design_link::design_section(&design_project, &frames) });
                     let r = cx.background_executor().spawn(async move { ensure_worktree(&proj, id, &base).map(|(_, _, created)| (created, setup_worktree(&proj, &wdir, &br, id, created))) }).await;
                     match r {
                         Ok((_, failed)) => {
                             if let Some(e) = failed {
                                 store::with("setup note", |db| db.log(id, "note", &e));
                             }
+                            let prompt = prompt + &design.await;
                             let _ = this.update(cx, |this, cx| this.send_system(sid, prompt, "worker", cx));
                         }
                         Err(e) => {
@@ -385,7 +425,7 @@ mod tests {
     #[test]
     fn roles_limit_the_tools() {
         for role in ["worker", "reviewer"] {
-            for t in ["spawn_worker", "integrate", "set_base_branch", "board_add", "start_session", "spawn_task", "restart_app"] {
+            for t in ["spawn_worker", "integrate", "set_base_branch", "board_add", "board_link_design", "start_session", "spawn_task", "restart_app"] {
                 assert!(tool_allowed(role, t, None, None).is_err(), "{role} {t}");
                 assert!(tool_allowed("coordinator", t, None, None).is_ok());
             }
