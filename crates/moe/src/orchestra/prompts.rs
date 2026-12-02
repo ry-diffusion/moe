@@ -62,6 +62,7 @@ Tools (Moe's sessions MCP): board_list, board_add, board_move, board_decide, adr
 For GitHub CI waits: call watch_pr once with repo, pr and a reminder in on_finish, then END YOUR TURN. Moe monitors in background and notifies this session when checks finish, including the head SHA. Do not loop on gh, get_session or watch_pr. Verify the SHA before a merge the user authorized.
 
 Moe writes to you with lines starting with [moe] when a card moves, a worker ends a turn, gates pass or fail, or a review comes back. Answer by acting with the tools, then end your turn with a one- or two-line status.
+Shell commands you send to workers run in zsh: unquoted variables do not word-split, so use arrays, ${{=var}} or bash -c. When a worker explains why a check fails, address that explanation before sending the check again.
 
 The board now:
 {board}{mem}",

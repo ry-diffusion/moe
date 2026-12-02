@@ -464,3 +464,69 @@ impl Moe {
         self.send_blocks(sid, vec![json!({"type": "text", "text": prompt})], cx);
     }
 }
+
+impl Moe {
+    /// Loop guard for messages from `from` (None: Moe itself) to `to`. When it blocks the
+    /// message, returns the note for the sender; the fourth identical send also reaches the user.
+    pub(crate) fn guard_repeat(&mut self, from: Option<u64>, to: u64, msg: &str, cx: &mut Context<Self>) -> Option<String> {
+        use moe_core::loopguard::Verdict;
+        let key = from.and_then(|f| self.sessions.iter().find(|s| s.id == f)).map_or_else(|| "moe".to_string(), |s| s.key.clone());
+        let verdict = self.loop_guard.check(&key, to, msg);
+        if verdict == Verdict::Deliver {
+            return None;
+        }
+        let r = self.sessions.iter().find(|s| s.id == to);
+        let (title, card) = r.map_or_else(|| (to.to_string(), None), |r| (r.display_title().to_string(), r.card_id));
+        let reply = r.and_then(|r| r.t.last_agent_text()).map(|t| short_text(t, 300)).unwrap_or_default();
+        tracing::warn!(from = %key, to, ?verdict, "repeated identical message not delivered");
+        if verdict == Verdict::Escalate {
+            let sent = short_text(msg, 300);
+            let text = self.i18n.ta("loop-needs-you", &[("from", key.clone().into()), ("to", title.clone().into()), ("sent", sent.into()), ("reply", reply.clone().into())]);
+            self.needs_user(card.or_else(|| from.and_then(|f| self.sessions.iter().find(|s| s.id == f)).and_then(|s| s.card_id)), text, cx);
+        }
+        Some(self.i18n.ta("loop-blocked", &[("to", title.into()), ("reply", reply.into())]))
+    }
+
+    /// Asks the user: moves the card to `needs_you` with `text` as the note, or raises a toast without one.
+    pub(super) fn needs_user(&mut self, card: Option<i64>, text: String, cx: &mut Context<Self>) {
+        if let Some(c) = card
+            && self.move_card(c, "needs_you", None, Some(&text), cx).is_ok()
+        {
+            return;
+        }
+        let title = self.i18n.t("needs-you-toast");
+        self.notify_simple("needs-you", title, Some(text), moe_plugins::wit_ui::Color::Amber, cx);
+    }
+
+    /// Auto-continue stopped at its round limit: when the agent's last message waits for an
+    /// answer, the parent orchestrator (or the card, or a toast) gets the question.
+    pub(super) fn round_limit_question(&mut self, sid: u64, cx: &mut Context<Self>) {
+        let Some(s) = self.sessions.iter().find(|s| s.id == sid) else { return };
+        let Some(q) = s.t.last_agent_text().and_then(moe_core::loopguard::question) else { return };
+        let (title, parent, card) = (s.display_title().to_string(), s.parent, s.card_id);
+        let q = short_text(&q, 600);
+        tracing::info!(sid, "round limit stopped a session with a pending question");
+        let text = self.i18n.ta("limit-asks", &[("title", title.into()), ("question", q.into())]);
+        match parent.filter(|p| self.sessions.iter().any(|s| s.id == *p)) {
+            // A busy parent reads it when its turn ends (send_queued), instead of a second concurrent prompt.
+            Some(p) => {
+                let text = format!("[moe] {text}");
+                if self.sessions.iter().any(|s| s.id == p && (s.running || s.connecting || !s.queued.is_empty())) {
+                    if let Some(s) = self.session_mut(p) {
+                        s.queued.push(PendingMessage::new(text, vec![], Some("note")));
+                    }
+                    cx.notify();
+                } else {
+                    self.send_system(p, text, "note", cx);
+                }
+            }
+            None if card.is_some() => self.needs_user(card, text, cx),
+            None => {}
+        }
+    }
+}
+
+fn short_text(s: &str, n: usize) -> String {
+    let t: String = s.trim().chars().take(n).collect();
+    if t.len() < s.trim().len() { format!("{t}…") } else { t }
+}
