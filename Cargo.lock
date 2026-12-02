@@ -4572,6 +4572,7 @@ dependencies = [
  "gpui-kit-assets",
  "gpui-pre",
  "gpui-pre-platform",
+ "imagesize 0.14.0",
  "moe-acp",
  "moe-adapters",
  "moe-bench",
