@@ -28,6 +28,7 @@ mod composer;
 mod inspector;
 mod iobox;
 pub(crate) use iobox::open_dialog;
+pub(crate) use iobox::open_preview_dialog;
 mod items;
 mod markdown;
 mod popovers;
