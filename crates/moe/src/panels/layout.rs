@@ -45,7 +45,7 @@ pub fn pane_shortcut(p: Pane) -> &'static str {
         Pane::Browser => "⇧⌘B",
         Pane::Terminal => "⌘J",
         Pane::Side => "⌘;",
-        Pane::Design => "⇧⌘G",
+        Pane::Design => "⇧⌘E",
         _ => "",
     }
 }

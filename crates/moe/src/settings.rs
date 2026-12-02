@@ -24,7 +24,7 @@ pub struct Settings {
     pub perm_mode: Option<String>,
     pub inspector: Option<bool>,
     pub sidebar: Option<bool>,
-    /// macOS notifications and the Dock badge (on unless turned off).
+    /// macOS notifications and the Dock badge (off unless turned on).
     pub notifications: Option<bool>,
     /// Display names and icons the user gave projects, by folder.
     pub names: BTreeMap<String, String>,

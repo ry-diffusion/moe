@@ -351,7 +351,7 @@ impl Moe {
             chat_find_matches: vec![],
             chat_find_idx: 0,
             feat_blast_radius: s.feat_blast_radius.unwrap_or(true),
-            start_figcraft: s.start_figcraft.unwrap_or(true),
+            start_figcraft: s.start_figcraft.unwrap_or(false),
         };
         me.add_project(me.cwd.clone(), cx);
         if me.start_figcraft {

@@ -6,6 +6,7 @@ use std::hash::{Hash, Hasher};
 use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::sync::Arc;
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::Duration;
 
 use base64::Engine as _;
@@ -127,7 +128,9 @@ impl Source {
                 base64::engine::general_purpose::STANDARD.decode(data).map_err(|e| Error::Protocol(e.to_string()))
             }
             Source::Headless { cli, file } => {
-                let tmp = std::env::temp_dir().join(format!("moe-figcraft-{}-{node}.png", std::process::id()));
+                // Unique per call: a frame's thumbnail and large render run at the same time.
+                static N: AtomicU64 = AtomicU64::new(0);
+                let tmp = std::env::temp_dir().join(format!("moe-figcraft-{}-{}.png", std::process::id(), N.fetch_add(1, Ordering::Relaxed)));
                 let r = run(Command::new(cli).args(["export", "--node", &node.to_string(), "--scale", &scale.to_string(), "-o"]).arg(&tmp).arg(file));
                 let png = r.and_then(|_| std::fs::read(&tmp).map_err(Error::Io));
                 let _ = std::fs::remove_file(&tmp);
