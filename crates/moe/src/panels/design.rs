@@ -10,13 +10,16 @@ use std::time::{Duration, Instant};
 use gpui::{AnyElement, Context, FontWeight, IntoElement, ObjectFit, SharedString, Window, div, img};
 use gpui_component::{WindowExt as _, h_flex, v_flex};
 use gpui::{MouseButton, Point};
+use gpui_component::menu::{ContextMenuExt as _, PopupMenuItem};
 use gpui_component::input::{Input, InputEvent};
 use moe_figcraft::{Comment, DocInfo, Error, Layer, Outline, Source, ZOOM_MAX_REAL, cache_key, clamp_pan, clamp_zoom, fractions, hit, to_page, to_view, zoom_at};
 
 use crate::app::Moe;
+use crate::design_ref::DesignDrag;
 use crate::ph;
 use crate::theme::{Pal, z};
 use crate::tiles::Pane;
+use moe_core::DesignMeta;
 use super::*;
 
 const POLL: Duration = Duration::from_secs(5);
@@ -36,6 +39,8 @@ struct Lightbox {
     key: LayerKey,
     hover: Option<usize>,
     picked: Option<Layer>,
+    /// A layer to pick once the frame's boxes load (opened from a chip).
+    want: Option<i64>,
     /// Style facts of the picked layer; arrive after the click.
     facts: Option<String>,
     comment_mode: bool,
@@ -87,6 +92,8 @@ pub(super) struct State {
     layers_loading: HashSet<LayerKey>,
     /// Frames whose layer boxes could not be read (their comment pins cannot be placed).
     layers_failed: HashSet<LayerKey>,
+    /// A chat chip whose document needs to load before its lightbox can open.
+    pending_ref: Option<DesignMeta>,
     lb: Option<Lightbox>,
 }
 
@@ -131,6 +138,16 @@ fn large_scale(w: f64, h: f64) -> f32 {
     fit.min(render_cap(w, h))
 }
 
+/// What dragging a frame (or one of its layers) from the Design tab carries; None if stale.
+fn drag_payload(d: &State, frame: i64, layer: Option<&Layer>, preview: Option<Arc<gpui::Image>>) -> Option<DesignDrag> {
+    let o = d.outline.as_ref()?;
+    let doc = d.doc.clone()?;
+    let f = o.pages.iter().flat_map(|p| p.frames.iter()).find(|f| f.id == frame)?;
+    let doc_name = d.docs.iter().find(|x| x.id == doc).map_or_else(String::new, |x| x.name.clone());
+    let meta = DesignMeta { doc, doc_name, frame, frame_name: f.name.clone(), layer: layer.map(|l| (l.id, l.name.clone())), ..Default::default() };
+    Some(DesignDrag { meta, revision: o.revision, preview })
+}
+
 /// "3 min ago" for `FigCraft`'s `created` (seconds since 1970; milliseconds are told apart by size).
 fn ago_secs(created: i64) -> String {
     if created <= 0 {
@@ -163,7 +180,7 @@ fn pop_card(p: &Pal, id: (&'static str, usize), at: (f32, f32), left: bool, size
 }
 
 impl Moe {
-    pub(super) fn design_panel(&mut self, sid: u64, p: &Pal, cx: &mut Context<Self>) -> AnyElement {
+    pub(super) fn design_panel(&mut self, sid: u64, p: &Pal, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
         let p = *p;
         let root = self.project_of(sid).unwrap_or_else(|| self.cwd.clone());
         let scope = (sid, root.clone());
@@ -174,6 +191,7 @@ impl Moe {
         if !self.panels.design.busy && self.panels.design.last.is_none_or(|t| t.elapsed() >= POLL) {
             self.design_refresh(sid, root, cx);
         }
+        self.design_open_pending_ref(window, cx);
         self.design_load_images(cx);
         let i = &self.i18n;
         let th_ = self.design_thumb_h.unwrap_or(THUMB_H);
@@ -246,6 +264,7 @@ impl Moe {
         let frames = outline.zip(d.page).and_then(|(o, pg)| o.pages.iter().find(|x| x.id == pg)).map(|x| x.frames.clone()).unwrap_or_default();
         let (doc, rev) = (d.doc.clone().unwrap_or_default(), outline.map_or(0, |o| o.revision));
         let th = th_;
+        let link_l = i.t("design-link-card");
         let mut strip = h_flex().flex_wrap().gap(z(10.)).p(z(8.)).items_start();
         for f in frames.iter().take(MAX_THUMBS) {
             let key = cache_key(&doc, f.id, rev, thumb_scale(f.width, f.height, th));
@@ -255,7 +274,9 @@ impl Moe {
             let ratio = if f.height > 0. && f.width > 0. { (f.width / f.height) as f32 } else { 16. / 9. };
             let tw = (th * ratio).clamp(th * 0.5, th * 3.);
             let open_n = d.comments.iter().filter(|c| c.frame == Some(f.id) && !c.resolved).count();
-            let thumb = match d.images.get(&key).or_else(|| any_scale(&d.images, &doc, f.id, rev)) {
+            let thumb_im = d.images.get(&key).or_else(|| any_scale(&d.images, &doc, f.id, rev)).cloned();
+            let drag = drag_payload(d, fid, None, thumb_im.clone());
+            let thumb = match &thumb_im {
                 Some(im) => img(im.clone()).size_full().object_fit(ObjectFit::Cover).into_any_element(),
                 None => div().text_size(z(11.)).text_color(p.subtle).child(i.t("design-loading")).into_any_element(),
             };
@@ -266,6 +287,26 @@ impl Moe {
                     .flex_none()
                     .gap(z(4.))
                     .cursor_pointer()
+                    .on_click(cx.listener(move |this, _, window, cx| {
+                        this.design_lightbox(fid, window, cx);
+                        cx.notify();
+                    }))
+                    .when_some(drag, |t, dr| t.on_drag(dr, |dr, _, _, cx| cx.new(|_| dr.clone())))
+                    .context_menu({
+                        let (e, doc, link_l) = (cx.entity(), doc.clone(), link_l.clone());
+                        move |menu, _, cx| {
+                            let project = e.read(cx).current.and_then(|s| e.read(cx).project_of(s)).map(|p| p.to_string_lossy().into_owned());
+                            let cards = project.and_then(|p| crate::store::with("cards", |db| db.cards(Some(&p)))).unwrap_or_default();
+                            let mut menu = menu.label(link_l.clone());
+                            for c in cards.into_iter().filter(|c| c.lane != "done" && c.lane != "archived").take(20) {
+                                let (e, doc, id) = (e.clone(), doc.clone(), c.id);
+                                menu = menu.item(PopupMenuItem::new(format!("#{} {}", c.id, c.title)).on_click(move |_, _, cx| {
+                                    e.update(cx, |m, cx| m.link_designs(id, vec![crate::design_link::DesignRef { doc: doc.clone(), frame: fid }], cx));
+                                }));
+                            }
+                            menu
+                        }
+                    })
                     .child(
                         div()
                             .w(z(tw))
@@ -285,11 +326,7 @@ impl Moe {
                                 )
                             }),
                     )
-                    .child(div().w_full().truncate().text_size(z(11.)).text_color(if on { p.text } else { p.muted }).child(f.name.clone()))
-                    .on_click(cx.listener(move |this, _, window, cx| {
-                        this.design_lightbox(fid, window, cx);
-                        cx.notify();
-                    })),
+                    .child(div().w_full().truncate().text_size(z(11.)).text_color(if on { p.text } else { p.muted }).child(f.name.clone())),
             );
         }
         // Open threads that have no pin to show: no frame or position, or a frame whose boxes failed to load.
@@ -398,7 +435,7 @@ impl Moe {
         let focus = cx.focus_handle();
         let focus_after = focus.clone();
         self.panels.design.lb = Some(Lightbox {
-            frame, key: lkey.clone(), hover: None, picked: None, facts: None, comment_mode: false, pin: None, error: None, zoom: 1., pan: (0., 0.), size: (w, h), frame_w: f.width, frame_h: f.height, open_comment: None, show_resolved: false, reply, focus, input, bounds: Rc::default(), _subs: [_sub, _sub2],
+            frame, key: lkey.clone(), hover: None, picked: None, want: None, facts: None, comment_mode: false, pin: None, error: None, zoom: 1., pan: (0., 0.), size: (w, h), frame_w: f.width, frame_h: f.height, open_comment: None, show_resolved: false, reply, focus, input, bounds: Rc::default(), _subs: [_sub, _sub2],
         });
         self.design_load_layers(lkey.clone(), cx);
 
@@ -574,10 +611,14 @@ impl Moe {
                 view = view.child(pop);
             }
             let status = match (&error, &picked, comment_mode) {
-                (Some(e), _, _) => div().truncate().text_size(z(12.)).text_color(p.amber).child(e.clone()),
-                (None, _, true) => div().truncate().text_size(z(12.)).text_color(p.subtle).child(hint_l.clone()),
-                (None, Some(l), false) => div().truncate().text_size(z(12.)).text_color(p.muted).child(l.name.clone()),
-                _ => div(),
+                (Some(e), _, _) => div().truncate().text_size(z(12.)).text_color(p.amber).child(e.clone()).into_any_element(),
+                (None, _, true) => div().truncate().text_size(z(12.)).text_color(p.subtle).child(hint_l.clone()).into_any_element(),
+                (None, Some(l), false) => {
+                    let preview = d.doc.as_deref().and_then(|doc| any_scale(&d.images, doc, frame, d.outline.as_ref()?.revision)).cloned();
+                    let drag = drag_payload(d, frame, Some(l), preview);
+                    div().id("dz-lb-layer").truncate().text_size(z(12.)).text_color(p.muted).child(l.name.clone()).when_some(drag, |t, dr| t.cursor_grab().on_drag(dr, |dr, _, _, cx| cx.new(|_| dr.clone()))).into_any_element()
+                }
+                _ => div().into_any_element(),
             };
             let zicon = |id: &'static str, ic: &'static str, tip: String| gpui_component::button::Button::new(id).ghost().small().icon(gpui_component::Icon::empty().path(ic)).tooltip(tip);
             let zlabel = |id: &'static str, label: String, tip: String| gpui_component::button::Button::new(id).ghost().small().label(label).tooltip(tip);
@@ -594,7 +635,7 @@ impl Moe {
                     h_flex()
                         .w_full()
                         .gap(z(8.))
-                        .child(status.flex_1().min_w_0())
+                        .child(div().flex_1().min_w_0().child(status))
                         .child(zicon("dz-lb-zout", ph!("magnifying-glass-minus"), zout_l.clone()).on_click(move |_, _, cx| {
                             e_zout.update(cx, |m, cx| m.lb_zoom_by(1. / 1.5, None, cx));
                         }))
@@ -879,6 +920,12 @@ impl Moe {
                 d.layers_loading.remove(&key);
                 match res {
                     Ok(l) => {
+                        let picked = d.lb.as_mut().filter(|lb| lb.key == key).and_then(|lb| lb.want.take()).and_then(|id| l.iter().find(|layer| layer.id == id).cloned());
+                        if let Some(picked) = picked
+                            && let Some(lb) = d.lb.as_mut().filter(|lb| lb.key == key)
+                        {
+                            lb.picked = Some(picked);
+                        }
                         d.layers.insert(key, Arc::new(l));
                     }
                     Err(e) => {
@@ -1099,6 +1146,89 @@ impl Moe {
         .detach();
     }
 
+    /// Open the Design pane on a chat reference, loading its document first when needed.
+    pub fn design_open_ref(&mut self, m: &DesignMeta, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(sid) = self.current else { return };
+        let root = self.project_of(sid).unwrap_or_else(|| self.cwd.clone());
+        let scope = (sid, root);
+        if self.panels.design.scope.as_ref() != Some(&scope) {
+            let epoch = self.panels.design.epoch.wrapping_add(1);
+            self.panels.design = State { scope: Some(scope), epoch, doc: Some(m.doc.clone()), pending_ref: Some(m.clone()), ..State::default() };
+        }
+
+        let pane_flex = self.pane_flex;
+        let layout = self.layout_mut(sid);
+        let changed = if layout.visible(Pane::Design) {
+            false
+        } else if layout.has(Pane::Design) {
+            layout.focus_tab(Pane::Design);
+            true
+        } else {
+            layout.toggle(Pane::Design, pane_flex);
+            true
+        };
+        if changed {
+            self.save_layout(sid, true);
+        }
+
+        let d = &self.panels.design;
+        if !d.docs.is_empty() && !d.docs.iter().any(|doc| doc.id == m.doc) {
+            tracing::info!(doc = %m.doc, frame = m.frame, "design chip: document is not available in the open FigCraft source");
+            return;
+        }
+        let ready = d.doc.as_deref() == Some(&m.doc)
+            && d.outline.as_ref().is_some_and(|o| o.pages.iter().any(|p| p.frames.iter().any(|f| f.id == m.frame)));
+        if ready {
+            self.panels.design.pending_ref = None;
+            if self.design_open_ref_now(m, window, cx) {
+                return;
+            }
+        }
+
+        let d = &mut self.panels.design;
+        d.epoch = d.epoch.wrapping_add(1);
+        d.events_on = false;
+        d.busy = false;
+        d.last = None;
+        d.doc = Some(m.doc.clone());
+        d.pending_ref = Some(m.clone());
+        d.lb = None;
+        cx.notify();
+    }
+
+    fn design_open_pending_ref(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(m) = self.panels.design.pending_ref.clone() else { return };
+        if self.panels.design.busy {
+            return;
+        }
+        let ready = self.panels.design.doc.as_deref() == Some(&m.doc)
+            && self.panels.design.outline.as_ref().is_some_and(|o| o.pages.iter().any(|p| p.frames.iter().any(|f| f.id == m.frame)));
+        if ready {
+            self.panels.design.pending_ref = None;
+            if !self.design_open_ref_now(&m, window, cx) {
+                tracing::info!(doc = %m.doc, frame = m.frame, "design chip: frame is no longer available");
+            }
+        } else if self.panels.design.last.is_some() {
+            self.panels.design.pending_ref = None;
+            tracing::info!(doc = %m.doc, frame = m.frame, "design chip: frame is not available in FigCraft");
+        }
+    }
+
+    fn design_open_ref_now(&mut self, m: &DesignMeta, window: &mut Window, cx: &mut Context<Self>) -> bool {
+        if self.panels.design.doc.as_deref() != Some(&m.doc) || !self.design_lightbox(m.frame, window, cx) {
+            return false;
+        }
+        if let Some(id) = m.layer.as_ref().map(|l| l.0) {
+            let d = &mut self.panels.design;
+            let cached = d.lb.as_ref().and_then(|lb| d.layers.get(&lb.key)).and_then(|ls| ls.iter().find(|x| x.id == id).cloned());
+            if let Some(lb) = d.lb.as_mut() {
+                (lb.picked, lb.want) = if cached.is_some() { (cached, None) } else { (None, Some(id)) };
+            }
+        }
+        cx.notify();
+        true
+    }
+
     /// Puts a short reference in the composer: the picked layer (with its style facts) when the
     /// lightbox has one, else the selected frame.
     fn design_send(&mut self, layer: Option<(Layer, String)>, window: &mut Window, cx: &mut Context<Self>) {
@@ -1152,5 +1282,29 @@ mod tests {
         m.insert(cache_key("d", 2, 5, 0.9), "other frame");
         assert_eq!(any_scale(&m, "d", 1, 5), Some(&"big"));
         assert_eq!(any_scale(&m, "d", 3, 5), None);
+    }
+
+    #[test]
+    fn drag_payload_captures_frame_and_picked_layer_identity() {
+        let state = State {
+            doc: Some("doc-1".into()),
+            docs: vec![DocInfo { id: "doc-1".into(), name: "Prototype".into(), path: None, active: true }],
+            outline: Some(Outline {
+                pages: vec![moe_figcraft::Page { id: 4, name: "Page".into(), frames: vec![moe_figcraft::Frame { id: 9, name: "Checkout".into(), width: 400., height: 800. }] }],
+                current_page: Some(4),
+                revision: 12,
+            }),
+            ..State::default()
+        };
+        let layer = Layer { id: 15, name: "Pay button".into(), kind: "button".into(), x: 0., y: 0., w: 10., h: 10. };
+
+        let frame_drag = drag_payload(&state, 9, None, None).expect("frame in outline");
+        assert_eq!((frame_drag.meta.doc.as_str(), frame_drag.meta.doc_name.as_str(), frame_drag.meta.frame, frame_drag.meta.frame_name.as_str()), ("doc-1", "Prototype", 9, "Checkout"));
+        assert_eq!(frame_drag.revision, 12);
+        assert_eq!(frame_drag.meta.layer, None);
+
+        let layer_drag = drag_payload(&state, 9, Some(&layer), None).expect("layer in frame");
+        assert_eq!(layer_drag.meta.layer, Some((15, "Pay button".into())));
+        assert!(drag_payload(&state, 99, None, None).is_none());
     }
 }
