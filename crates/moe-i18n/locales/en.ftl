@@ -717,6 +717,22 @@ design-comment-reopen = Reopen
 design-comment-show-resolved = Resolved
 design-zoom-fit-label = Fit
 
+# Autopilot (card #149)
+autopilot-on = Autopilot
+autopilot-off = Autopilot off
+autopilot-tip = Autopilot: Moe integrates ready cards, starts the next inbox card when a worker slot frees and, for Moe's own project, rebuilds and restarts the app at a quiet moment. It only calls you when something needs you. Cards with high friction are never started by it.
+happening-running = Running ({ $n })
+happening-waiting = Waiting ({ $n })
+happening-landed = Landed since you last looked ({ $n })
+autopilot-disk-low = Autopilot paused: low disk
+autopilot-disk-low-body = Only { $gb } GB free; no new workers start until there are 3 GB.
+autopilot-landed = { $n ->
+    [one] 1 change landed
+   *[other] { $n } changes landed
+}
+autopilot-restart-toast = Restarting to apply { $n } changes
+autopilot-postpone = Postpone 15 min
+autopilot-build-failed = Autopilot: the build failed, Moe was not restarted
 sleep-badge = Sleeping until { $at }
 sleep-composer = Sleeping until { $at }. Message will be sent at { $at }.
 sleep-wake-now = Wake now

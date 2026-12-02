@@ -17,6 +17,7 @@ use crate::app::Moe;
 use crate::store;
 
 mod adr;
+mod autopilot;
 mod cards;
 mod coordinator;
 mod gates;
@@ -29,6 +30,7 @@ pub use cards::tool_allowed;
 use integrate::integrate_branch;
 
 pub use adr::*;
+pub use autopilot::{Autopilot, autopilot_enabled, happening, set_autopilot};
 pub use gates::*;
 pub use prompts::*;
 pub use worktree::*;
