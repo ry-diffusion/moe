@@ -387,6 +387,8 @@ impl Moe {
         let cwd = s.cwd.clone();
         if let Some(text) = limit_text {
             self.turn_failed(sid, &text, cx);
+        } else if !self.sleeps.is_empty() {
+            self.save_cuts();
         }
         self.save(sid);
         self.refresh_git(cwd, cx);

@@ -107,9 +107,10 @@ pub fn clock(until: i64, local: Option<&str>) -> String {
     )
 }
 
-/// The exact reset from the limits API wins over the text; the text over a blind guess.
+/// The reset the error text names wins (it is the window that just failed); then the limits
+/// API's blocking window; then a blind guess.
 pub fn choose_until(exact: Option<i64>, parsed: Option<i64>, now: i64) -> i64 {
-    [exact, parsed]
+    [parsed, exact]
         .into_iter()
         .flatten()
         .find(|t| *t > now)
@@ -182,6 +183,10 @@ impl Sleeps {
 
     pub fn until(&self, key: &str) -> Option<i64> {
         self.0.get(key).copied()
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.0.is_empty()
     }
 
     pub fn clear(&mut self, key: &str) -> bool {
@@ -350,10 +355,12 @@ mod tests {
     }
 
     #[test]
-    fn exact_beats_text_beats_guess() {
-        assert_eq!(choose_until(Some(500), Some(400), 100), 500);
+    fn text_beats_exact_beats_guess() {
+        assert_eq!(choose_until(Some(500), Some(400), 100), 400);
+        assert_eq!(choose_until(Some(500), None, 100), 500);
         assert_eq!(choose_until(None, Some(400), 100), 400);
         assert_eq!(choose_until(Some(50), Some(400), 100), 400);
+        assert_eq!(choose_until(Some(500), Some(50), 100), 500);
         assert_eq!(choose_until(None, None, 100), 100 + FALLBACK_SLEEP);
     }
 
@@ -376,6 +383,9 @@ mod tests {
         assert_eq!(s.due(2000 + WAKE_GRACE), vec!["codex:work", "claude"]);
         assert!(s.clear("claude") && !s.clear("claude"));
         assert_eq!(s.until("claude"), None);
+        // a probe that finds the window still blocked pushes the sleep back
+        s.put("codex:work", 9000);
+        assert_eq!(s.due(1500 + WAKE_GRACE).len(), 0);
         assert_eq!(key("claude", None), "claude");
         assert_eq!(key("claude", Some("w")), "claude:w");
     }
@@ -387,8 +397,8 @@ mod tests {
         assert_eq!(sleep_until(hit, None, now), Some(ts("2026-12-02T16:00:00Z")));
         assert_eq!(sleep_until("You've hit your limit", None, now), Some(now + FALLBACK_SLEEP));
         assert_eq!(sleep_until("usage limit", Some(now + 99), now), Some(now + 99));
-        // the exact reset wins over the text
-        assert_eq!(sleep_until(hit, Some(now + 5), now), Some(now + 5));
+        // the reset in the text wins over the limits API's
+        assert_eq!(sleep_until(hit, Some(now + 5), now), Some(ts("2026-12-02T16:00:00Z")));
         // transient errors do not, unless the limits API says a window is blocked
         assert_eq!(sleep_until("API Error: 529 overloaded_error", None, now), None);
         assert_eq!(sleep_until("429 Too Many Requests", None, now), None);
