@@ -52,8 +52,126 @@ pub fn save(s: &Session, parent_key: Option<&str>) {
         tracing::warn!(key = %s.key, "transcript was unreadable at load; not saving this session so the stored row is kept");
         return;
     };
-    if with("save session", |db| db.save_session(&row)).is_some() {
-        tracing::debug!(key = %s.key, "session saved");
+    // Serializing a long transcript (images as base64) takes ~1 s: the writer thread does it.
+    send(Job::Save(Box::new(row), Box::new(s.t.clone())));
+}
+
+/// Saves and deletes, in order, on the writer thread with its own connection, so the UI never
+/// waits on a big transcript. Consecutive saves of a session collapse into the last one.
+enum Job {
+    Save(Box<SessionRow>, Box<Transcript>),
+    Delete(String),
+    /// Drops image blobs no session references; queued after the saves sent before it.
+    Gc,
+    Flush(std::sync::mpsc::Sender<()>),
+}
+
+impl Job {
+    fn key(&self) -> Option<&str> {
+        match self {
+            Job::Save(r, _) => Some(&r.key),
+            Job::Delete(k) => Some(k),
+            Job::Gc | Job::Flush(_) => None,
+        }
+    }
+}
+
+static WRITER: LazyLock<Mutex<std::sync::mpsc::Sender<Job>>> = LazyLock::new(|| {
+    let (tx, rx) = std::sync::mpsc::channel::<Job>();
+    let spawned = std::thread::Builder::new().name("moe-store-writer".into()).spawn(move || {
+        let mut own = Db::open_default().map_err(|e| tracing::warn!(error = %e, "writer connection unavailable; using the shared one")).ok();
+        while let Ok(first) = rx.recv() {
+            let batch: Vec<Job> = std::iter::once(first).chain(rx.try_iter()).collect();
+            let keep = superseded(&batch);
+            for (job, skip) in batch.into_iter().zip(keep) {
+                if skip {
+                    continue;
+                }
+                match job {
+                    Job::Save(mut row, mut t) => {
+                        let r = match own.as_mut() {
+                            Some(db) => write_save(db, &mut row, &mut t).map_err(|e| tracing::warn!(key = %row.key, error = %e, "saving session failed")).ok(),
+                            None => with("save session", |db| write_save(db, &mut row, &mut t)),
+                        };
+                        if r.is_some() {
+                            tracing::debug!(key = %row.key, "session saved");
+                        }
+                    }
+                    Job::Delete(key) => match own.as_mut() {
+                        Some(db) => {
+                            if let Err(e) = db.delete_session(&key) {
+                                tracing::warn!(key, error = %e, "deleting session failed");
+                            }
+                        }
+                        None => {
+                            with("delete session", |db| db.delete_session(&key));
+                        }
+                    },
+                    Job::Gc => {
+                        let r = match own.as_ref() {
+                            Some(db) => db.gc_blobs().map_err(|e| tracing::warn!(error = %e, "blob gc failed")).ok(),
+                            None => with("blob gc", |db| db.gc_blobs()),
+                        };
+                        if let Some(n) = r {
+                            tracing::info!(removed = n, "unreferenced image blobs deleted");
+                        }
+                    }
+                    Job::Flush(done) => {
+                        let _ = done.send(());
+                    }
+                }
+            }
+        }
+    });
+    if let Err(e) = spawned {
+        tracing::error!(error = %e, "store writer thread failed to start");
+    }
+    Mutex::new(tx)
+});
+
+/// Serializes the transcript (images by hash) and writes the row with its image blobs.
+fn write_save(db: &mut Db, row: &mut SessionRow, t: &mut Transcript) -> moe_db::Result<()> {
+    row.transcript = serde_json::to_string(&*t).unwrap_or_else(|_| "{}".into());
+    let imgs = t.images();
+    let blobs: Vec<(&str, &str, &[u8])> = imgs.iter().map(|i| (i.sha256(), i.mime.as_str(), &*i.bytes)).collect();
+    db.save_session_with_blobs(row, &blobs)
+}
+
+fn send(job: Job) {
+    let tx = WRITER.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+    if tx.send(job).is_err() {
+        tracing::error!("store writer is gone; change not saved");
+    }
+}
+
+/// Which jobs of a batch to skip: a save or delete followed by another job for the same session
+/// before the next flush (the later one decides the final row).
+fn superseded(batch: &[Job]) -> Vec<bool> {
+    (0..batch.len())
+        .map(|i| {
+            let Some(k) = batch[i].key() else { return false };
+            batch[i + 1..].iter().take_while(|j| !matches!(j, Job::Flush(_))).any(|j| j.key() == Some(k))
+        })
+        .collect()
+}
+
+/// Queues one blob GC a few minutes after launch (at most once per run), behind any pending saves.
+fn schedule_gc() {
+    static ONCE: std::sync::Once = std::sync::Once::new();
+    ONCE.call_once(|| {
+        let _ = std::thread::Builder::new().name("moe-blob-gc".into()).spawn(|| {
+            std::thread::sleep(std::time::Duration::from_secs(180));
+            send(Job::Gc);
+        });
+    });
+}
+
+/// Blocks until every save and delete sent so far is on disk (before quitting).
+pub fn flush() {
+    let (tx, rx) = std::sync::mpsc::channel();
+    send(Job::Flush(tx));
+    if rx.recv_timeout(std::time::Duration::from_secs(30)).is_err() {
+        tracing::error!("store writer did not finish within 30 s; some sessions may not be saved");
     }
 }
 
@@ -82,12 +200,12 @@ fn row_of(s: &Session, parent_key: Option<&str>) -> Option<SessionRow> {
         // Saved together with the transcript: a reattach replays exactly what came after.
         last_seq: s.last_seq as i64,
         profile_id: s.profile_id.clone(),
-        transcript: serde_json::to_string(&s.t).unwrap_or_else(|_| "{}".into()),
+        transcript: String::new(),
     })
 }
 
 pub fn delete(key: &str) {
-    with("delete session", |db| db.delete_session(key));
+    send(Job::Delete(key.to_string()));
 }
 
 /// The sidebar order, first to last.
@@ -142,6 +260,7 @@ fn import_json() {
 /// Saved sessions in sidebar order, with ids from `next_id` on. Parents are linked by key.
 pub fn load_all(mut next_id: impl FnMut() -> u64) -> Vec<Session> {
     import_json();
+    schedule_gc();
     let rows = with("load sessions", |db| db.sessions()).unwrap_or_default();
     let mut out: Vec<(Session, Option<String>)> = vec![];
     for r in rows {
@@ -199,6 +318,16 @@ pub fn load_all(mut next_id: impl FnMut() -> u64) -> Vec<Session> {
         }
         out.push((s, r.parent));
     }
+    // Images are saved by hash: fetch every blob in one query.
+    let hashes: Vec<String> = out.iter_mut().flat_map(|(s, _)| s.t.unresolved_hashes()).collect();
+    if !hashes.is_empty() {
+        // If the query fails the images stay unresolved (hash kept), so a save never drops them.
+        if let Some(blobs) = with("load image blobs", |db| db.get_blobs(&hashes)) {
+            for (s, _) in &mut out {
+                s.t.resolve_images(|h| blobs.get(h).cloned());
+            }
+        }
+    }
     let keys: Vec<(String, u64)> = out.iter().map(|(s, _)| (s.key.clone(), s.id)).collect();
     tracing::info!(count = out.len(), "sessions loaded");
     out.into_iter()
@@ -241,8 +370,98 @@ mod tests {
         assert_eq!(std::fs::read_to_string(&path).unwrap(), raw);
         let mut s = Session::new(1, AgentKind::Claude, PathBuf::from("/tmp"), Level::default());
         s.t.items.push(moe_core::Item::User { text: "new turn".into(), images: vec![], at: 0, system: None });
-        let row = row_of(&s, None).expect("backed-up session saves new turns");
-        assert!(row.transcript.contains("new turn"));
+        assert!(row_of(&s, None).is_some(), "backed-up session saves new turns");
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    fn temp_db(name: &str) -> (Db, PathBuf) {
+        let p = std::env::temp_dir().join(format!("moe-store-{name}-{}.db", std::process::id()));
+        for x in ["", "-wal", "-shm"] {
+            let _ = std::fs::remove_file(format!("{}{x}", p.display()));
+        }
+        (Db::open(&p).unwrap(), p)
+    }
+
+    fn with_images(key: &str, imgs: Vec<moe_core::Img>) -> (SessionRow, Transcript) {
+        let mut t = Transcript::default();
+        t.push_user("hi".into(), imgs);
+        (SessionRow { key: key.into(), agent: "claude".into(), cwd: "/x".into(), perm_mode: "default".into(), role: "chat".into(), ..Default::default() }, t)
+    }
+
+    fn load(db: &Db, key: &str) -> Transcript {
+        let row = db.sessions().unwrap().into_iter().find(|r| r.key == key).unwrap();
+        let mut t: Transcript = serde_json::from_str(&row.transcript).unwrap();
+        let blobs = db.get_blobs(&t.unresolved_hashes()).unwrap();
+        t.resolve_images(|h| blobs.get(h).cloned());
+        t
+    }
+
+    fn imgs_of(t: &mut Transcript) -> Vec<moe_core::Img> {
+        t.images().into_iter().cloned().collect()
+    }
+
+    #[test]
+    fn save_then_load_resolves_blobs_and_shares_them_between_sessions() {
+        let (mut db, p) = temp_db("share");
+        let img = moe_core::Img::new("image/png", vec![7; 1000]);
+        for k in ["a", "b"] {
+            let (mut row, mut t) = with_images(k, vec![img.clone()]);
+            write_save(&mut db, &mut row, &mut t).unwrap();
+        }
+        assert_eq!(imgs_of(&mut load(&db, "a")), vec![img.clone()]);
+        assert_eq!(imgs_of(&mut load(&db, "b")), vec![img]);
+        let n: i64 = db.sessions().unwrap().len() as i64;
+        assert_eq!(n, 2);
+        assert_eq!(db.gc_blobs().unwrap(), 0, "both sessions reference the one blob");
+        let _ = std::fs::remove_file(p);
+    }
+
+    #[test]
+    fn gc_removes_only_unreferenced_blobs() {
+        let (mut db, p) = temp_db("gc");
+        let (mut row, mut t) = with_images("a", vec![moe_core::Img::new("image/png", vec![1; 50])]);
+        write_save(&mut db, &mut row, &mut t).unwrap();
+        db.put_blob("orphan", "image/png", &[9]).unwrap();
+        assert_eq!(db.gc_blobs().unwrap(), 1);
+        assert!(db.get_blob("orphan").unwrap().is_none());
+        assert_eq!(imgs_of(&mut load(&db, "a")).len(), 1);
+        db.delete_session("a").unwrap();
+        assert_eq!(db.gc_blobs().unwrap(), 1);
+        let _ = std::fs::remove_file(p);
+    }
+
+    #[test]
+    fn a_missing_blob_loads_as_a_placeholder() {
+        let (mut db, p) = temp_db("missing");
+        let (mut row, mut t) = with_images("a", vec![moe_core::Img::new("image/png", vec![1; 50])]);
+        write_save(&mut db, &mut row, &mut t).unwrap();
+        // Drop the blob while the row stays: delete the session, collect, put the row back alone.
+        db.delete_session("a").unwrap();
+        db.gc_blobs().unwrap();
+        db.save_session(&row).unwrap();
+        let got = imgs_of(&mut load(&db, "a"));
+        assert_eq!(got, vec![moe_core::Img::unavailable()]);
+        let _ = std::fs::remove_file(p);
+    }
+
+    /// Card #157: 39 images of ~1 MB. Before: base64 inside the row on every save.
+    #[test]
+    fn the_saved_row_no_longer_carries_image_bytes() {
+        let (mut db, p) = temp_db("size");
+        let imgs: Vec<_> = (0..39u8).map(|n| moe_core::Img::new("image/png", vec![n; 1_000_000])).collect();
+        let (mut row, mut t) = with_images("a", imgs.clone());
+        write_save(&mut db, &mut row, &mut t).unwrap();
+        let before: usize = imgs.iter().map(|i| 4 * i.bytes.len().div_ceil(3)).sum();
+        eprintln!("row size: before ~{before} bytes (base64), after {} bytes", row.transcript.len());
+        assert!(row.transcript.len() < 10_000 && before > 50_000_000);
+        let _ = std::fs::remove_file(p);
+    }
+
+    #[test]
+    fn a_later_job_for_the_same_session_supersedes_earlier_ones_until_a_flush() {
+        let save = |k: &str| Job::Save(Box::new(SessionRow { key: k.into(), ..SessionRow::default() }), Box::default());
+        let (tx, _rx) = std::sync::mpsc::channel();
+        let batch = vec![save("a"), save("b"), Job::Delete("a".into()), save("a"), Job::Flush(tx), save("a")];
+        assert_eq!(superseded(&batch), [true, false, true, false, false, false]);
     }
 }

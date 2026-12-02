@@ -28,6 +28,7 @@ impl Moe {
             feat_blast_radius: Some(self.feat_blast_radius),
             start_figcraft: Some(self.start_figcraft),
             design_thumb_h: self.design_thumb_h,
+            limit_mode: Some(self.limit_mode.code().into()),
         }
         .save();
     }

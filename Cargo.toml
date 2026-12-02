@@ -16,6 +16,7 @@ license = "AGPL-3.0-only"
 [workspace.dependencies]
 anyhow = "1"
 base64 = "0.22"
+sha2 = "0.10"
 color-eyre = "0.6"
 thiserror = "2"
 tracing = "0.1"

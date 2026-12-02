@@ -173,7 +173,7 @@ impl Moe {
                     changed = true;
                 }
                 for (kind, pid) in hit_profiles {
-                    this.suggest_quota_migration_from(kind, pid.as_deref(), cx);
+                    this.quota_hit(kind, pid.as_deref(), cx);
                 }
                 if changed {
                     cx.notify();
