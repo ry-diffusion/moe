@@ -58,6 +58,10 @@ impl Moe {
         let before = store::with("card", |db| db.card(id)).ok_or("no such card")?;
         let card = store::with("move card", |db| db.move_card(id, lane, epoch, note)).ok_or("move refused (stale lease epoch or bad lane)")?;
         let project = PathBuf::from(&card.project);
+        // Before anything is sent: an archived worker/reviewer that is needed again comes back first.
+        if before.lane != card.lane {
+            self.auto_unarchive_for_card(id, &card.lane, cx);
+        }
         if lane == "validating" && before.lane != "validating" {
             self.run_card_gates(card.clone(), cx);
         }
