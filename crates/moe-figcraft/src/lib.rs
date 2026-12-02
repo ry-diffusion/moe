@@ -6,6 +6,8 @@
 mod client;
 mod discover;
 mod layers;
+#[cfg(feature = "native")]
+pub mod native;
 mod platform;
 mod proto;
 mod source;
