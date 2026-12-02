@@ -6,25 +6,75 @@ use super::*;
 pub struct Img {
     pub mime: String,
     pub bytes: Arc<[u8]>,
+    /// Set when the image is the preview of a design element dragged from the Design tab: the
+    /// bubble shows a chip, and the prompt carries `DesignMeta::prompt_block`.
+    pub design: Option<Arc<DesignMeta>>,
+}
+
+/// A `FigCraft` frame or layer attached to a message.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+pub struct DesignMeta {
+    pub doc: String,
+    pub doc_name: String,
+    pub frame: i64,
+    pub frame_name: String,
+    pub layer: Option<(i64, String)>,
+    /// One line of size, fills, text, font and radius; empty when `FigCraft` could not be read.
+    #[serde(default)]
+    pub facts: String,
+    /// `inspect.designContext` text, when available.
+    #[serde(default)]
+    pub context: String,
+}
+
+impl DesignMeta {
+    /// The element's own name: the layer when there is one, else the frame.
+    pub fn name(&self) -> &str {
+        self.layer.as_ref().map_or(&self.frame_name, |l| &l.1)
+    }
+
+    /// The structured block appended to the prompt (the bubble shows a chip instead).
+    pub fn prompt_block(&self) -> String {
+        let mut out = format!("[Design reference]\ndocument: {}\nframe: {} (id {})", self.doc_name, self.frame_name, self.frame);
+        if let Some((id, name)) = &self.layer {
+            out.push_str(&format!("\nlayer: {name} (id {id})"));
+        }
+        if self.facts.is_empty() {
+            out.push_str("\ndetails: unavailable (FigCraft was not reachable); the attached image is the preview");
+        } else {
+            out.push_str(&format!("\ndetails: {}", self.facts));
+        }
+        if !self.context.is_empty() {
+            out.push_str(&format!("\ndesign_context: {}", self.context));
+        }
+        out
+    }
 }
 
 /// Saved as `{mime, data: base64}` so session files stay JSON.
 impl Serialize for Img {
     fn serialize<S: serde::Serializer>(&self, s: S) -> Result<S::Ok, S::Error> {
-        json!({"mime": self.mime, "data": base64::engine::general_purpose::STANDARD.encode(&self.bytes)}).serialize(s)
+        let mut v = json!({"mime": self.mime, "data": base64::engine::general_purpose::STANDARD.encode(&self.bytes)});
+        if let Some(d) = &self.design {
+            v["design"] = json!(d);
+        }
+        v.serialize(s)
     }
 }
 
 impl<'de> Deserialize<'de> for Img {
     fn deserialize<D: serde::Deserializer<'de>>(d: D) -> Result<Self, D::Error> {
         let v = Value::deserialize(d)?;
-        Img::from_b64(v["mime"].as_str().unwrap_or("image/png"), v["data"].as_str().unwrap_or("")).ok_or_else(|| serde::de::Error::custom("bad image data"))
+        let mut im = Img::from_b64(v["mime"].as_str().unwrap_or("image/png"), v["data"].as_str().unwrap_or("")).ok_or_else(|| serde::de::Error::custom("bad image data"))?;
+        // Absent in old sessions.
+        im.design = serde_json::from_value::<DesignMeta>(v["design"].clone()).ok().map(Arc::new);
+        Ok(im)
     }
 }
 
 impl Img {
     pub fn new(mime: impl Into<String>, bytes: Vec<u8>) -> Self {
-        Img { mime: mime.into(), bytes: bytes.into() }
+        Img { mime: mime.into(), bytes: bytes.into(), design: None }
     }
 
     pub fn from_b64(mime: &str, data: &str) -> Option<Self> {
