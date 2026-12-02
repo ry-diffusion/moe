@@ -364,7 +364,7 @@ mod tests {
         let v = json!({"items": [{"id": 4, "name": "Home", "page": "Screens", "status": "readyForDev", "changed": true}, {"id": 5, "page": 2}, {"name": "no id"}]});
         let got = parse_ready(&v);
         assert_eq!(got, [ReadyFrame { id: 4, name: "Home".into(), page: "Screens".into(), changed: true }, ReadyFrame { id: 5, name: String::new(), page: "2".into(), changed: false }]);
-        assert!(parse_ready(&json!(null)).is_empty());
+        assert_eq!(parse_ready(&json!(null)), []);
     }
 
     #[test]

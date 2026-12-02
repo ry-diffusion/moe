@@ -349,7 +349,7 @@ mod tests {
         assert_eq!(notes.len(), 2, "{notes:?}");
         assert!(notes[0].starts_with("[figcraft /d.figcraft#9.0]") && notes[1].starts_with("[figcraft /d.figcraft#9.2]"));
         let seen: Vec<_> = notes.iter().map(|t| CardEvent { id: 0, card_id: 1, at: 0, kind: "note".into(), text: t.clone() }).collect();
-        assert!(comment_notes(&[&f], &cs, &seen).is_empty());
+        assert_eq!(comment_notes(&[&f], &cs, &seen).len(), 0);
         let more = [thread(9, 3, "Ana", &[("Moe worker #1 (agent)", "done"), ("Ana", "thanks"), ("Bo", "also this")])];
         assert_eq!(comment_notes(&[&f], &more, &seen).len(), 1);
     }
