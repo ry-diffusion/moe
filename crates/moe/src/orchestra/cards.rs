@@ -418,6 +418,10 @@ impl Moe {
                     return Err("another card is being integrated; merges are serial. Try again when it is done.".into());
                 }
                 let branch = card.branch.clone().ok_or("this card has no branch to merge")?;
+                if !self.consequences_diff_ready(&card) {
+                    self.retry_consequences_before_integrate(&card, cx);
+                    return Err(format!("card #{id} is waiting for its pre-integrate consequences report; Moe is computing it in the background. Try integrate again when it appears on the card."));
+                }
                 self.integrating = Some(id);
                 let project2 = project.clone();
                 cx.spawn(async move |this, cx| {

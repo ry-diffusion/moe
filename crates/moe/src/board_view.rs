@@ -162,6 +162,7 @@ impl Moe {
         }
         self.board = Some(project);
         self.current = None;
+        self.ensure_consequences(cx);
         cx.notify();
     }
 

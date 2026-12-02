@@ -737,7 +737,7 @@ design-zoom-fit-label = Ajustar
 # Autopilot (card #149)
 autopilot-on = Autopilot
 autopilot-off = Autopilot desligado
-autopilot-tip = Autopilot: o Moe integra cards prontos, inicia o próximo card da caixa de entrada quando um worker fica livre e, no projeto do próprio Moe, recompila e reinicia o app num momento calmo. Só chama você quando algo precisa de você. Cards com muito atrito nunca são iniciados por ele.
+autopilot-tip = Autopilot: o Moe integra cards prontos, inicia o próximo card da caixa de entrada quando um worker fica livre e, no projeto do próprio Moe, recompila e reinicia o app num momento calmo. Só chama você quando algo precisa de você. Cards com muito atrito ou impacto irreversível esperam por você antes de um worker começar.
 happening-running = Rodando ({ $n })
 happening-waiting = Esperando ({ $n })
 happening-landed = Entrou desde a última vez que você olhou ({ $n })
