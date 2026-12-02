@@ -15,7 +15,7 @@ use serde_json::json;
 
 use crate::app::Moe;
 use crate::store;
-use super::{base_branch, project_key, short, wip_limit};
+use super::{base_branch, git, project_key, short, wip_limit};
 
 /// No worker is started below this much free disk.
 pub const MIN_FREE_BYTES: u64 = 3 << 30;
@@ -225,8 +225,12 @@ impl Moe {
 
     fn autopilot_project(&mut self, project: &Path, cx: &mut Context<Self>) {
         let cards = Self::board_cards(project);
-        // a. integrate one ready card at a time
-        if self.integrating.is_none()
+        // a. integrate one ready card at a time, only into a clean checkout on the base branch:
+        // a refused integrate would otherwise send the ready card back to building.
+        let blocker = checkout_blocker(&git(project, &["symbolic-ref", "--short", "HEAD"]).unwrap_or_default(), base_branch(project).as_deref(), git(project, &["status", "--porcelain"]).map_or(true, |s| !s.is_empty()));
+        if let Some(why) = blocker.filter(|_| cards.iter().any(|c| c.lane == "ready")) {
+            self.skip(project, why);
+        } else if self.integrating.is_none()
             && let Some(c) = cards.iter().find(|c| c.lane == "ready" && c.branch.is_some() && store::with("blockers", |db| db.open_blockers(c.id)).is_some_and(|b| b.is_empty()))
         {
             match self.board_tool("integrate", &json!({"project": project, "card": c.id}), None, cx) {
@@ -252,11 +256,13 @@ impl Moe {
                 let body = self.i18n.ta("autopilot-disk-low-body", &[("gb", ((free >> 30) as i64).into())]);
                 let title = self.i18n.t("autopilot-disk-low");
                 self.notify_user(&title, &body, 0);
+                self.notify("autopilot-disk-low", Notification { title, body: Some(body), color: Color::Amber, progress: Progress::None, sticky: true, buttons: vec![] });
             }
             return self.skip(project, "low disk");
         }
         if std::mem::take(&mut self.autopilot.disk_low) {
             tracing::info!("autopilot: disk space is back; resuming");
+            self.toasts.dismiss(crate::toast::APP, "autopilot-disk-low");
         }
         for _ in 0..limit {
             if wip() >= limit {
@@ -278,7 +284,7 @@ impl Moe {
             let mut cands = cands;
             let id = loop {
                 let Some(id) = next_card(&cands) else { return };
-                if last_brief(id).is_some() {
+                if brief_of(&cards, id).is_some() {
                     break id;
                 }
                 if self.autopilot.briefless_told.insert(id) {
@@ -287,7 +293,7 @@ impl Moe {
                 }
                 cands.retain(|c| c.id != id);
             };
-            let brief = last_brief(id).unwrap_or_default();
+            let brief = brief_of(&cards, id).unwrap_or_default();
             match self.board_tool("spawn_worker", &json!({"project": project, "card": id, "brief": brief}), None, cx) {
                 Ok(_) => tracing::info!(card = id, "autopilot: worker spawned from the stored brief"),
                 Err(e) => return self.skip(project, &format!("spawn #{id}: {}", short(&e, 160))),
@@ -445,6 +451,22 @@ fn decisions(card: i64) -> Vec<String> {
     store::with("events", |db| db.events(card)).unwrap_or_default().into_iter().filter(|e| e.kind == "decision").map(|e| e.text).collect()
 }
 
+/// What to brief the worker with: the last spawn's brief, else the card's own spec.
+fn brief_of(cards: &[Card], id: i64) -> Option<String> {
+    last_brief(id).or_else(|| cards.iter().find(|c| c.id == id).map(|c| c.spec.trim().to_string()).filter(|s| !s.is_empty()))
+}
+
+/// Why Autopilot must not integrate right now (the integrate would be refused and demote the card).
+pub fn checkout_blocker(current: &str, base: Option<&str>, dirty: bool) -> Option<&'static str> {
+    if base.is_some_and(|b| b != current) {
+        Some("checkout is not on the base branch")
+    } else if dirty {
+        Some("checkout has uncommitted changes")
+    } else {
+        None
+    }
+}
+
 /// The brief of the card's last spawn (kept by `spawn_worker`).
 fn last_brief(card: i64) -> Option<String> {
     store::with("events", |db| db.events(card)).unwrap_or_default().into_iter().rev().find(|e| e.kind == "brief").map(|e| e.text)
@@ -528,6 +550,14 @@ mod tests {
         let fresh = crate::store::new_key();
         assert!(age_from_key(&fresh).unwrap() < Duration::from_secs(5));
         assert_eq!(age_from_key("not hex"), None);
+    }
+
+    #[test]
+    fn integrate_waits_for_a_clean_checkout_on_the_base_branch() {
+        assert_eq!(checkout_blocker("develop", Some("develop"), false), None);
+        assert_eq!(checkout_blocker("main", None, false), None, "no base set: the integrate tool decides");
+        assert!(checkout_blocker("feature", Some("develop"), false).is_some());
+        assert!(checkout_blocker("develop", Some("develop"), true).is_some());
     }
 
     #[test]

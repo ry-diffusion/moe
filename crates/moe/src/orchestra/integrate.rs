@@ -45,7 +45,14 @@ pub(crate) fn conflict_action(merged_cleanly: bool, unmerged: &[(String, bool)])
 
 /// Merges `base` into the card branch checked out in `wt`; Err names the files left in conflict.
 fn update_branch(wt: &Path, base: &str) -> Result<(), String> {
-    let merged = git(wt, &["merge", "--no-edit", base]).is_ok();
+    let r = git(wt, &["merge", "--no-edit", base]);
+    let merged = r.is_ok();
+    // Failing without a merge in progress is not a conflict (local or untracked files in the way): never commit then.
+    if let Err(e) = &r
+        && git(wt, &["rev-parse", "-q", "--verify", "MERGE_HEAD"]).is_err()
+    {
+        return Err(format!("could not merge {base} into the card branch: {e}"));
+    }
     let files = if merged { String::new() } else { git(wt, &["diff", "--name-only", "--diff-filter=U"]).unwrap_or_default() };
     let unmerged: Vec<(String, bool)> = files.lines().map(|f| (f.to_string(), git(wt, &["check-attr", "merge", "--", f]).is_ok_and(|o| o.ends_with(": union")))).collect();
     match conflict_action(merged, &unmerged) {
@@ -176,6 +183,23 @@ mod tests {
         sh(&d, &["commit", "-qm", "feat c"]);
         update_branch(&d, "main").unwrap();
         assert_eq!(std::fs::read_to_string(d.join("a")).unwrap(), "main side");
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
+    #[test]
+    fn a_merge_blocked_by_untracked_files_commits_nothing() {
+        let d = repo("untracked");
+        sh(&d, &["checkout", "-q", "main"]);
+        std::fs::write(d.join("n"), "from main").unwrap();
+        sh(&d, &["add", "."]);
+        sh(&d, &["commit", "-qm", "main n"]);
+        sh(&d, &["checkout", "-q", "feat"]);
+        std::fs::write(d.join("n"), "stray").unwrap();
+        let head = sh(&d, &["rev-parse", "HEAD"]);
+        let e = update_branch(&d, "main").unwrap_err();
+        assert!(e.contains("could not merge"), "{e}");
+        assert_eq!(sh(&d, &["rev-parse", "HEAD"]), head, "no commit");
+        assert_eq!(std::fs::read_to_string(d.join("n")).unwrap(), "stray");
         let _ = std::fs::remove_dir_all(&d);
     }
 
