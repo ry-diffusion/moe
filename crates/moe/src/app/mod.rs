@@ -214,6 +214,8 @@ pub struct Moe {
     /// Agents asleep on a plan limit and until when (card #151); persisted in the db.
     pub sleeps: moe_core::sleep::Sleeps,
     pub limit_mode: moe_core::sleep::LimitMode,
+    /// Appearance setting: "system", "light" or "dark".
+    pub appearance: String,
     /// Sleeping agents whose limits are being checked before they wake.
     pub sleep_probing: std::collections::BTreeSet<String>,
 }
@@ -378,6 +380,7 @@ impl Moe {
             design_thumb_gen: 0,
             sleeps: crate::store::with("load sleeps", |db| db.setting("sleeps")).flatten().map(|t| moe_core::sleep::Sleeps::from_json(&t)).unwrap_or_default(),
             limit_mode: moe_core::sleep::LimitMode::from_code(s.limit_mode.as_deref()),
+            appearance: s.appearance.clone().unwrap_or_else(|| "system".into()),
             sleep_probing: std::collections::BTreeSet::default(),
         };
         me.add_project(me.cwd.clone(), cx);
@@ -439,6 +442,8 @@ impl Moe {
             }
         })
         .detach();
+        // macOS switched light/dark while Moe is open: follow it (apply_theme keeps a forced mode).
+        me._subs.push(cx.observe_window_appearance(window, |_, window, cx| crate::theme::apply_theme(Some(window), cx)));
         // Side chat and browser address bar: Enter sends / loads.
         let (side_in, web_in) = (me.panels.side_input.clone(), me.panels.web_url.clone());
         me._subs.push(cx.subscribe_in(&side_in, window, |this, _, ev: &InputEvent, window, cx| {
