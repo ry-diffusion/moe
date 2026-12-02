@@ -122,7 +122,7 @@ impl Moe {
         self.limits_fetched = Some(Instant::now());
         let profiles = self.agent_profiles.clone();
         cx.spawn(async move |this, cx| {
-            let (fetched_claude, fetched_codex, extra_limits, idle_on) = cx
+            let (fetched_claude, fetched_codex, fetched_agy, extra_limits, idle_on) = cx
                 .background_executor()
                 .spawn(async move {
                     let mut extra: Vec<((AgentKind, Option<String>), crate::limits::PlanLimits)> = vec![];
@@ -140,6 +140,7 @@ impl Moe {
                     (
                         crate::limits::fetch_claude_limits(),
                         crate::limits::fetch_codex_limits(),
+                        crate::limits::fetch_agy_limits(),
                         extra,
                         crate::session::idle_compaction_enabled(),
                     )
@@ -155,6 +156,14 @@ impl Moe {
                 {
                     this.profile_limits.insert((AgentKind::Codex, None), lim.clone());
                     this.codex_limits = Some(lim);
+                    changed = true;
+                }
+                if let Some(lim) = fetched_agy {
+                    let hit_5h = lim.five_hour.as_ref().is_some_and(|w| w.utilization >= 0.99 || w.status.as_deref() == Some("rejected"));
+                    this.profile_limits.insert((AgentKind::Agy, None), lim);
+                    if hit_5h {
+                        hit_profiles.push((AgentKind::Agy, None));
+                    }
                     changed = true;
                 }
                 if let Some(lim) = fetched_claude {
