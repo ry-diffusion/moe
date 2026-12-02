@@ -9,11 +9,13 @@ mod layers;
 mod platform;
 mod proto;
 mod source;
+mod zoom;
 
 pub use client::Client;
 pub use discover::{Found, Token, control_dir, control_pids, discover, start_app};
 pub use layers::{Layer, facts, fractions, hit, parse_layers, to_page};
 pub use proto::{Error, parse_reply, request_line};
-pub use source::{Comment, DocInfo, Frame, Outline, Page, Source, cache_key, find_figcraft_file};
+pub use zoom::{ZOOM_MAX_REAL, clamp_pan, clamp_zoom, to_view, zoom_at};
+pub use source::{Comment, Reply, DocInfo, Frame, Outline, Page, Source, cache_key, find_figcraft_file};
 
 pub type Result<T, E = Error> = std::result::Result<T, E>;

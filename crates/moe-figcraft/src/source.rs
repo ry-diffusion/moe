@@ -55,11 +55,24 @@ pub struct Outline {
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct Comment {
+    pub id: i64,
     pub text: String,
+    pub author: String,
+    /// Seconds since 1970 (FigCraft's `created`), 0 when absent.
+    pub created: i64,
     pub resolved: bool,
+    /// The top-level frame it sits in.
+    pub frame: Option<i64>,
     /// Page coordinates of the pin, when FigCraft reports them.
     pub pos: Option<(f64, f64)>,
-    pub replies: Vec<String>,
+    pub replies: Vec<Reply>,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct Reply {
+    pub author: String,
+    pub text: String,
+    pub created: i64,
 }
 
 pub enum Source {
@@ -192,6 +205,22 @@ impl Source {
         main.call("engine.execute", &p, QUICK).map(drop)
     }
 
+    /// A reply to thread `id`, signed as an agent.
+    pub fn reply_comment(&self, doc: &str, id: i64, text: &str) -> Result<(), Error> {
+        self.comment_cmd(doc, "comment.reply", json!({"id": id, "text": text}))
+    }
+
+    /// Resolves (or reopens) thread `id`.
+    pub fn resolve_comment(&self, doc: &str, id: i64, resolved: bool) -> Result<(), Error> {
+        self.comment_cmd(doc, "comment.resolve", json!({"id": id, "resolved": resolved}))
+    }
+
+    fn comment_cmd(&self, doc: &str, command: &str, params: Value) -> Result<(), Error> {
+        let Source::App { main, .. } = self else { return Err(Error::Cli("comments need the FigCraft app".into())) };
+        // `agent` (control-protocol.md): the comment is signed "Moe (agent)".
+        main.call("engine.execute", &json!({"document": doc_param(doc), "agent": "Moe", "command": command, "params": params}), QUICK).map(drop)
+    }
+
     /// Opens the prototype preview in the app (app only).
     pub fn preview(&self, doc: &str) -> Result<(), Error> {
         let Source::App { main, .. } = self else { return Err(Error::Cli("the prototype preview needs the FigCraft app".into())) };
@@ -244,11 +273,21 @@ fn parse_outline(v: &Value) -> Result<Outline, Error> {
 }
 
 fn parse_comments(v: &Value) -> Vec<Comment> {
-    v["comments"].as_array().into_iter().flatten().map(|c| Comment {
+    let created = |m: &Value| m["created"].as_f64().unwrap_or(0.) as i64;
+    let author = |m: &Value| m["author"].as_str().unwrap_or("").to_string();
+    v["comments"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .map(|c| Comment {
+            id: c["id"].as_i64().unwrap_or(-1),
             text: c["text"].as_str().unwrap_or("").to_string(),
+            author: author(c),
+            created: created(c),
             resolved: c["resolved"].as_bool().unwrap_or(false),
+            frame: c["frame"].as_i64(),
             pos: c["x"].as_f64().zip(c["y"].as_f64()),
-            replies: c["replies"].as_array().into_iter().flatten().filter_map(|r| r["text"].as_str().map(str::to_string)).collect(),
+            replies: c["replies"].as_array().into_iter().flatten().map(|r| Reply { author: author(r), text: r["text"].as_str().unwrap_or("").to_string(), created: created(r) }).collect(),
         })
         .collect()
 }
@@ -316,10 +355,9 @@ mod tests {
         assert_ne!(o.revision, parse_outline(&v2).unwrap().revision);
         assert_eq!(parse_outline(&v).unwrap().revision, o.revision);
         assert!(parse_outline(&json!({})).is_err());
-        assert_eq!(
-            parse_comments(&json!({"comments": [{"text": "hi", "resolved": true, "x": 1.0, "y": 2.0, "replies": [{"text": "ok"}]}, {"text": "a"}]})),
-            [Comment { text: "hi".into(), resolved: true, pos: Some((1., 2.)), replies: vec!["ok".into()] }, Comment { text: "a".into(), resolved: false, pos: None, replies: vec![] }]
-        );
+        let cs = parse_comments(&json!({"comments": [{"id": 3, "text": "hi", "author": "Ana", "created": 5, "resolved": true, "frame": 7, "x": 1.0, "y": 2.0, "replies": [{"text": "ok", "author": "Bo", "created": 6}]}, {"text": "a"}]}));
+        assert_eq!((cs[0].id, cs[0].frame, cs[0].pos, cs[0].replies.len(), cs[0].replies[0].author.as_str()), (3, Some(7), Some((1., 2.)), 1, "Bo"));
+        assert_eq!((cs[1].id, cs[1].frame, cs[1].pos, cs[1].resolved), (-1, None, None, false));
     }
 
     #[test]

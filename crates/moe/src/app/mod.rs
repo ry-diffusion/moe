@@ -200,6 +200,8 @@ pub struct Moe {
     pub chat_find_idx: usize,
     pub feat_blast_radius: bool,
     pub start_figcraft: bool,
+    /// Design tab thumbnail height; None = the default.
+    pub design_thumb_h: Option<f32>,
 }
 
 /// What a sessions-MCP call wants from the UI thread.
@@ -355,6 +357,7 @@ impl Moe {
             chat_find_idx: 0,
             feat_blast_radius: s.feat_blast_radius.unwrap_or(true),
             start_figcraft: s.start_figcraft.unwrap_or(false),
+            design_thumb_h: s.design_thumb_h,
         };
         me.add_project(me.cwd.clone(), cx);
         if me.start_figcraft {
