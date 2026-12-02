@@ -700,8 +700,10 @@ impl Moe {
             );
         }
 
+        let pick = self.design_pick_view(&p, cx);
         v_flex()
             .size_full()
+            .relative()
             .min_w_0()
             .min_h_0()
             .pt(z(16.))
@@ -712,6 +714,7 @@ impl Moe {
             .child(status)
             .when_some(empty_banner, gpui::ParentElement::child)
             .child(lanes)
+            .when_some(pick, gpui::ParentElement::child)
             .into_any_element()
     }
 
@@ -773,6 +776,41 @@ impl Moe {
         if c.external_id.is_some() {
             top_meta = top_meta.child(crate::view::icon(ph!("bookmark-simple"), 12., p.subtle));
         }
+
+        // The FigCraft frames this card implements, and whether the review checked them (ADR 0028).
+        let frames = crate::store::with("card frames", |db| db.card_frames(id)).unwrap_or_default();
+        let checked = c.lane != "inbox" && crate::design_link::design_checked(&crate::store::with("card events", |db| db.events(id)).unwrap_or_default());
+        let chips = (!frames.is_empty()).then(|| {
+            h_flex()
+                .w_full()
+                .flex_wrap()
+                .gap(z(4.))
+                .children(frames.iter().map(|f| {
+                    h_flex()
+                        .max_w_full()
+                        .px(z(6.))
+                        .py(z(2.))
+                        .gap(z(4.))
+                        .items_center()
+                        .rounded(z(5.))
+                        .bg(p.fill)
+                        .child(crate::view::icon(ph!("bookmark-simple"), 11., p.subtle))
+                        .child(div().min_w_0().truncate().text_size(z(11.)).text_color(p.muted).child(f.name.clone()))
+                }))
+                .when(checked, |d| {
+                    d.child(
+                        h_flex()
+                            .px(z(6.))
+                            .py(z(2.))
+                            .gap(z(4.))
+                            .items_center()
+                            .rounded_full()
+                            .bg(p.green.opacity(0.14))
+                            .child(crate::view::icon(ph!("check-circle"), 11., p.green))
+                            .child(div().text_size(z(10.5)).text_color(p.green).child(i.t("card-design-checked"))),
+                    )
+                })
+        });
 
         // Optional branch pill when the card has a worktree branch.
         let branch_pill = c.branch.as_deref().filter(|b| !b.is_empty()).map(|branch| {
@@ -855,6 +893,7 @@ impl Moe {
 
         let lanes_tr: Vec<(&'static str, String)> = LANES.iter().map(|l| (*l, i.t(&format!("lane-{l}")))).collect();
         let move_to = i.t("card-move");
+        let link_design = i.t("card-link-design");
         let entity = cx.entity();
         v_flex()
             .id(eid("card", id))
@@ -891,6 +930,7 @@ impl Moe {
                         .child(n),
                 )
             })
+            .when_some(chips, gpui::ParentElement::child)
             .when_some(branch_pill, gpui::ParentElement::child)
             .when_some(worker_footer, gpui::ParentElement::child)
             .on_drag(DragCard { id, title }, |d, _, _, cx| cx.new(|_| d.clone()))
@@ -910,8 +950,95 @@ impl Moe {
                         });
                     }));
                 }
-                menu
+                menu.separator().item(PopupMenuItem::new(link_design.clone()).on_click({
+                    let e = entity.clone();
+                    move |_, _, cx| e.update(cx, |m, cx| m.pick_design_frame(id, cx))
+                }))
             })
+    }
+
+    /// Opens the "Link design" popup: lists the frames of the open design document off the UI thread.
+    pub fn pick_design_frame(&mut self, card: i64, cx: &mut Context<Self>) {
+        let Some(project) = crate::store::with("card", |db| db.card(card)).map(|c| PathBuf::from(c.project)) else { return };
+        self.design_pick = Some((card, Ok(vec![])));
+        cx.notify();
+        cx.spawn(async move |this, cx| {
+            let items = cx.background_executor().spawn(async move { crate::design_link::open_doc_frames(&project) }).await;
+            this.update(cx, |m, cx| {
+                if m.design_pick.as_ref().is_some_and(|(c, _)| *c == card) {
+                    m.design_pick = Some((card, items));
+                    cx.notify();
+                }
+            })
+            .ok();
+        })
+        .detach();
+    }
+
+    /// The popup itself, over the board; None when closed.
+    fn design_pick_view(&self, p: &Pal, cx: &mut Context<Self>) -> Option<AnyElement> {
+        let p = *p;
+        let i = &self.i18n;
+        let (card, items) = self.design_pick.as_ref()?;
+        let card = *card;
+        let body = match items {
+            Err(e) => div().p(z(10.)).text_size(z(12.)).text_color(p.red).child(e.clone()).into_any_element(),
+            Ok(v) if v.is_empty() => div().p(z(10.)).text_size(z(12.)).text_color(p.subtle).child(i.t("card-link-design-loading")).into_any_element(),
+            Ok(v) => v_flex()
+                .id("design-pick-list")
+                .max_h(z(320.))
+                .overflow_y_scroll()
+                .children(v.iter().enumerate().map(|(n, it)| {
+                    let it = it.clone();
+                    h_flex()
+                        .id(eid("design-pick", n as i64))
+                        .w_full()
+                        .px(z(10.))
+                        .py(z(5.))
+                        .gap(z(8.))
+                        .cursor_pointer()
+                        .hover(move |s| s.bg(p.fill))
+                        .child(div().flex_1().min_w_0().truncate().text_size(z(12.5)).text_color(p.text).child(it.name.clone()))
+                        .child(div().flex_none().text_size(z(11.)).text_color(p.subtle).child(it.page.clone()))
+                        .on_click(cx.listener(move |this, _, _, cx| {
+                            this.design_pick = None;
+                            this.link_designs(card, vec![crate::design_link::DesignRef { doc: it.doc.clone(), frame: it.frame }], cx);
+                            cx.notify();
+                        }))
+                }))
+                .into_any_element(),
+        };
+        Some(
+            v_flex()
+                .absolute()
+                .top(z(60.))
+                .right(z(24.))
+                .w(z(340.))
+                .rounded(z(10.))
+                .bg(p.card)
+                .border_1()
+                .border_color(p.border)
+                .shadow_lg()
+                .occlude()
+                .child(
+                    h_flex()
+                        .w_full()
+                        .px(z(10.))
+                        .py(z(7.))
+                        .items_center()
+                        .border_b_1()
+                        .border_color(p.line)
+                        .child(div().flex_1().text_size(z(12.5)).font_weight(FontWeight::MEDIUM).text_color(p.text).child(i.ta("card-link-design-title", &[("id", card.into())])))
+                        .child(
+                            div().id("design-pick-close").cursor_pointer().child(crate::view::icon(ph!("x"), 13., p.subtle)).on_click(cx.listener(|this, _, _, cx| {
+                                this.design_pick = None;
+                                cx.notify();
+                            })),
+                        ),
+                )
+                .child(body)
+                .into_any_element(),
+        )
     }
 }
 
