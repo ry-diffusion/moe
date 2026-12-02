@@ -52,8 +52,9 @@ fn role_instructions(role: &str, transcript: &moe_core::Transcript) -> Option<St
 }
 
 /// Retire the outgoing connection before its queued callbacks can reach the new agent.
-fn reset_agent_for_migration(s: &mut Session) {
-    s.connection_generation += 1;
+fn reset_agent_for_migration(s: &mut Session, expired: &str) {
+    s.connection.advance();
+    crate::app::stop_agent(s);
     s.client = None;
     s.acp_id = None;
     s.running = false;
@@ -62,6 +63,13 @@ fn reset_agent_for_migration(s: &mut Session) {
     s.last_seq = 0;
     s.idle_compacting = false;
     s.t.agent_exited();
+    for item in &mut s.t.items {
+        if let Item::Permission(p) = item
+            && p.answer.is_none()
+        {
+            p.answer = Some(expired.to_string());
+        }
+    }
     s.t.resume = None;
     for message in &mut s.queued {
         message.steering = false;
@@ -143,11 +151,14 @@ impl Moe {
             self.sessions.iter().find(|s| s.id == sid).and_then(|s| role_instructions(&role, &s.t))
         };
 
+        if self.ask_autofocus == Some(sid) {
+            self.ask_autofocus = None;
+        }
+        let expired = self.i18n.t("migrate-permission-expired");
         let handoff = {
             let Some(s) = self.session_mut(sid) else { return };
             let was_active = was_running || !s.queued.is_empty();
-            crate::app::stop_agent(s);
-            reset_agent_for_migration(s);
+            reset_agent_for_migration(s, &expired);
             s.preamble = instructions;
             s.inject_memory = true;
             let h = build_handoff(&s.t, &from_label, &to_label, git_summary.as_deref(), card_ctx.as_ref(), was_active);
@@ -335,34 +346,54 @@ mod tests {
         use crate::session::PendingMessage;
 
         let mut s = Session::new(4, AgentKind::Claude, std::env::temp_dir(), moe_core::Level::Off);
-        s.connection_generation = 1;
         s.running = true;
         s.turn_started = Some(std::time::Instant::now());
         s.last_seq = 11_355;
         s.t.resume = Some("claude-thread".into());
         s.t.push_user("Original message".into(), vec![]);
+        s.t.push_permission(serde_json::json!(1), &serde_json::json!({"toolCall": {"title": "Old permission"}}));
+        s.t.push_permission(serde_json::json!(2), &serde_json::json!({"toolCall": {"title": "Answered permission"}}));
+        if let Item::Permission(permission) = &mut s.t.items[2] {
+            permission.answer = Some("Allow once".into());
+        }
         let mut pending = PendingMessage::new("Queued message".into(), vec![], None);
         pending.steering = true;
         s.queued.push(pending);
         let sid = s.id;
-        let old = s.connection_generation;
+        let old = s.connection.advance();
         assert!(is_current_connection(std::slice::from_ref(&s), sid, old));
 
-        reset_agent_for_migration(&mut s);
+        reset_agent_for_migration(&mut s, "Expired on migration");
         assert!(!is_current_connection(std::slice::from_ref(&s), sid, old));
         assert_eq!(s.last_seq, 0);
         assert!(s.t.resume.is_none() && s.turn_started.is_none());
-        assert_eq!(s.t.items.len(), 1);
+        assert_eq!(s.t.items.len(), 3);
+        assert!(matches!(&s.t.items[1], Item::Permission(p) if p.answer.as_deref() == Some("Expired on migration")));
+        assert!(matches!(&s.t.items[2], Item::Permission(p) if p.answer.as_deref() == Some("Allow once")));
         assert_eq!(s.queued.len(), 1);
         assert!(!s.queued[0].steering);
 
         s.agent = AgentKind::Codex;
-        s.connection_generation += 1;
         s.connecting = true;
-        let new = s.connection_generation;
+        let new = s.connection.advance();
         let sessions = [s];
         assert!(!is_current_connection(&sessions, sid, old));
         assert!(is_current_connection(&sessions, sid, new));
+    }
+
+    #[test]
+    fn retired_lifecycle_operations_cannot_touch_replacement_holder() {
+        let s = Session::new(4, AgentKind::Claude, std::env::temp_dir(), moe_core::Level::Off);
+        let old_start = s.connection.advance();
+        let retired = s.connection.clone();
+        let old_stop = s.connection.advance();
+        let replacement = s.connection.advance();
+        let holder = std::sync::Mutex::new(None);
+
+        s.connection.with_holder(replacement, || *holder.lock().unwrap() = Some(AgentKind::Codex)).unwrap();
+        assert_eq!(retired.with_holder(old_start, || *holder.lock().unwrap() = Some(AgentKind::Claude)), None);
+        assert_eq!(retired.with_holder(old_stop, || *holder.lock().unwrap() = None), None);
+        assert_eq!(*holder.lock().unwrap(), Some(AgentKind::Codex));
     }
 
     #[test]

@@ -323,7 +323,7 @@ impl Moe {
         s.last_activity = std::time::SystemTime::now();
         let meta = if s.choice_dirty { json!({"model": s.model, "effort": s.effort, "permission_mode": s.perm_mode}) } else { json!({}) };
         s.choice_dirty = false;
-        let generation = s.connection_generation;
+        let generation = s.connection.generation();
         let rx = client.prompt(&acp, blocks, meta);
         tracing::info!(sid, "prompt sent");
         cx.spawn(async move |this, cx| {

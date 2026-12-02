@@ -1,7 +1,8 @@
 //! One chat with one agent: its transcript plus the live connection state.
 
 use std::path::PathBuf;
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::Instant;
 
 use moe_acp::{AgentKind, Client};
@@ -16,8 +17,8 @@ pub struct Session {
     pub t: Transcript,
     /// The saved transcript could not be read: `store::save` must never overwrite the real row with an empty one.
     pub transcript_unreadable: bool,
-    /// Identifies callbacks from the active ACP connection attempt. Never persisted.
-    pub connection_generation: u64,
+    /// Coordinates the live ACP connection. Never persisted.
+    pub connection: AgentConnection,
     pub client: Option<Arc<Client>>,
     pub acp_id: Option<String>,
     pub connecting: bool,
@@ -74,6 +75,36 @@ pub struct Session {
     pub sleep_cut: bool,
     /// Optional agent account profile id (ADR 0018); `None` = default CLI directory.
     pub profile_id: Option<String>,
+}
+
+#[derive(Clone, Default)]
+pub struct AgentConnection(Arc<AgentConnectionState>);
+
+#[derive(Default)]
+struct AgentConnectionState {
+    generation: AtomicU64,
+    holder: Mutex<()>,
+}
+
+impl AgentConnection {
+    pub fn advance(&self) -> u64 {
+        self.0.generation.fetch_add(1, Ordering::Relaxed) + 1
+    }
+
+    pub fn generation(&self) -> u64 {
+        self.0.generation.load(Ordering::Relaxed)
+    }
+
+    pub fn is_current(&self, generation: u64) -> bool {
+        self.generation() == generation
+    }
+
+    /// Only background operations may take this lock. A superseded caller must
+    /// leave the socket alone even if the lifecycle operation was already queued.
+    pub fn with_holder<T>(&self, generation: u64, f: impl FnOnce() -> T) -> Option<T> {
+        let _holder = self.0.holder.lock().unwrap();
+        self.is_current(generation).then(f)
+    }
 }
 
 /// Default minimum context tokens before idle compaction arms (matches Claude Code `lss = 200_000`).
@@ -283,7 +314,7 @@ impl Session {
             title: String::new(),
             t: Transcript::default(),
             transcript_unreadable: false,
-            connection_generation: 0,
+            connection: AgentConnection::default(),
             client: None,
             acp_id: None,
             connecting: false,
