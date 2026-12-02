@@ -4577,6 +4577,7 @@ dependencies = [
  "moe-bench",
  "moe-core",
  "moe-db",
+ "moe-figcraft",
  "moe-i18n",
  "moe-mcp",
  "moe-plugins",
@@ -4651,6 +4652,17 @@ dependencies = [
  "dirs 6.0.0",
  "rusqlite",
  "serde",
+ "thiserror 2.0.21",
+ "tracing",
+]
+
+[[package]]
+name = "moe-figcraft"
+version = "2026.11.1"
+dependencies = [
+ "base64 0.22.1",
+ "dirs 6.0.0",
+ "serde_json",
  "thiserror 2.0.21",
  "tracing",
 ]

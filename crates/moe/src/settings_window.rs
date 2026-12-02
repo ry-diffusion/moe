@@ -308,6 +308,7 @@ impl Render for SettingsWindow {
         let (td_get, td_set) = (self.main.clone(), self.main.clone());
         let (nt_get, nt_set) = (self.main.clone(), self.main.clone());
         let (br_get, br_set) = (self.main.clone(), self.main.clone());
+        let (fc_get, fc_set) = (self.main.clone(), self.main.clone());
         let general = SettingPage::new(i.t("set-general")).icon(Icon::empty().path(ph!("gear-six"))).group(
             SettingGroup::new()
                 .item(SettingItem::new(
@@ -404,6 +405,22 @@ impl Render for SettingsWindow {
                         ),
                     )
                     .description(i.t("set-blast-radius-hint")),
+                )
+                .item(
+                    SettingItem::new(
+                        i.t("set-figcraft"),
+                        SettingField::switch(
+                            move |cx| fc_get.read(cx).start_figcraft,
+                            move |v, cx| {
+                                fc_set.update(cx, |m, cx| {
+                                    m.start_figcraft = v;
+                                    m.save_settings();
+                                    cx.notify();
+                                });
+                            },
+                        ),
+                    )
+                    .description(i.t("set-figcraft-hint")),
                 )
                 .item(SettingItem::new(
                     i.t("set-about"),

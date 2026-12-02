@@ -31,6 +31,7 @@ moe-db.workspace = true
 moe-bench.workspace = true
 moe-term.workspace = true
 moe-web.workspace = true
+moe-figcraft.workspace = true
 
 [target.'cfg(target_os = "macos")'.dependencies]
 objc2 = "0.6"

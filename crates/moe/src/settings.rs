@@ -30,6 +30,8 @@ pub struct Settings {
     pub names: BTreeMap<String, String>,
     pub icons: BTreeMap<String, String>,
     pub feat_blast_radius: Option<bool>,
+    /// Start `FigCraft` hidden with Moe for the Design tab (on unless turned off).
+    pub start_figcraft: Option<bool>,
 }
 
 pub fn data_dir() -> PathBuf {
@@ -78,6 +80,7 @@ impl Settings {
             names: map("names"),
             icons: map("icons"),
             feat_blast_radius: v["feat_blast_radius"].as_bool(),
+            start_figcraft: v["start_figcraft"].as_bool(),
         }
     }
 
@@ -85,7 +88,7 @@ impl Settings {
         let v = json!({
             "lang": self.lang, "agent": self.agent, "cwd": self.cwd, "level": self.level, "projects": self.projects, "plugins": self.plugins, "plugin_approved": self.plugin_approved,
             "thinking": self.thinking, "thinking_display": self.thinking_display, "perm_mode": self.perm_mode, "inspector": self.inspector, "sidebar": self.sidebar, "notifications": self.notifications, "names": self.names, "icons": self.icons,
-            "feat_blast_radius": self.feat_blast_radius,
+            "feat_blast_radius": self.feat_blast_radius, "start_figcraft": self.start_figcraft,
         });
         crate::store::with("save settings", |db| db.set_setting("app", &v.to_string()));
     }

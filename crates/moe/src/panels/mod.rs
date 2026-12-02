@@ -21,6 +21,7 @@ use crate::tiles::Pane;
 
 mod browser;
 mod changes;
+mod design;
 mod diff;
 mod layout;
 mod plugin;
@@ -84,6 +85,8 @@ pub struct Panels {
     pub agents_open: HashSet<u64>,
     /// A 1 s redraw is pending for the live elapsed times.
     tasks_tick: bool,
+    /// Design: the `FigCraft` document on screen and its cached frame images.
+    design: design::State,
 }
 
 impl Panels {
@@ -125,6 +128,7 @@ impl Panels {
             sub_detail_open: HashSet::new(),
             agents_open: HashSet::new(),
             tasks_tick: false,
+            design: design::State::default(),
         }
     }
 }
