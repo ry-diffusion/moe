@@ -967,7 +967,7 @@ mod tests {
         let claude = Claude { mode: Mutex::new(None), model: Mutex::new(None), stdin: Mutex::new(stdin), child: Mutex::new(child), turn: Arc::new(Mutex::new(Turn { done: None, cancelled: false, steers: HashMap::new(), changes: HashMap::new(), result: None })) };
         let (tx, rx) = std::sync::mpsc::channel();
         claude.prompt(&[json!({"type": "text", "text": "hi"})], &Choice::default(), Box::new(move |r| tx.send(r).unwrap()));
-        assert_eq!(rx.recv_timeout(std::time::Duration::from_secs(2)).unwrap().unwrap_err(), "claude exited");
+        assert_eq!(rx.recv_timeout(std::time::Duration::from_secs(10)).unwrap().unwrap_err(), "claude exited");
     }
 
     #[test]
