@@ -129,7 +129,7 @@ impl Moe {
             .sessions
             .iter()
             .filter(|s| !s.archived)
-            .map(|s| Sleeper { id: s.id, key: key_of(s), role: s.role.as_str(), queued: s.queued.len(), cut: s.sleep_cut })
+            .map(|s| Sleeper { id: s.id, key: key_of(s), role: s.role.as_str(), queued: s.queued.len() + s.queue.len(), cut: s.sleep_cut })
             .collect();
         let plan = sleep::wake_plan(&roster, key);
         tracing::info!(key, sessions = plan.len(), "agent awake; its sessions resume");
