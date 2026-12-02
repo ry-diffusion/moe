@@ -3,12 +3,11 @@
 //!
 //! The model call is a one-shot `claude -p --model haiku` child process on a background thread
 //! (no session, no tools, no MCP): it needs no window, no transcript and cannot touch the UI
-//! thread. Failures are logged and never block work: a card with no report starts as before.
+//! thread. A failed report leaves a gated card waiting for analysis.
 
-use std::collections::HashSet;
-use std::io::Write;
+use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
-use std::process::{Command, Stdio};
+use std::process::Command;
 use std::time::Duration;
 
 use gpui::Context;
@@ -30,8 +29,6 @@ pub struct Consequences {
     inflight: HashSet<(i64, &'static str)>,
     /// Revisions whose model call failed: held until a user retry or app restart.
     failed: HashSet<(i64, String)>,
-    /// Diff reports computed for the card's current ready cycle; reset before a new integrate pass.
-    diff_ready: HashSet<i64>,
     /// Cards whose report is expanded on the board.
     pub open: HashSet<i64>,
 }
@@ -48,12 +45,6 @@ pub fn set_gate_enabled(on: bool) {
     store::with("consequences gate", |db| db.set_setting("consequences_gate", if on { "1" } else { "0" }));
 }
 
-/// FSD hook (ADR 0029, card #152): the council decides a gated card here instead of the user.
-/// `Some(true)` starts it, `Some(false)` keeps it out; `None` asks the user (`needs_you`).
-pub fn council_decides(_project: &Path, _card: &Card, _question: &str) -> Option<bool> {
-    None
-}
-
 // ---- cache -------------------------------------------------------------------------------
 
 fn load(card: i64, kind: &str) -> Option<(String, Report)> {
@@ -61,8 +52,12 @@ fn load(card: i64, kind: &str) -> Option<(String, Report)> {
     Some((rev, serde_json::from_str(&json).ok()?))
 }
 
-fn spec_report(c: &Card) -> Option<Report> {
-    load(c.id, "spec").filter(|(rev, _)| *rev == cq::spec_rev(&c.title, &c.spec)).map(|(_, r)| r)
+fn spec_report(c: &Card, context: &ReportContext) -> Option<Report> {
+    load(c.id, "spec").filter(|(rev, _)| *rev == context.spec_key(c)).map(|(_, r)| r)
+}
+
+pub(super) fn report_pending(c: &Card, context: &ReportContext) -> bool {
+    spec_report(c, context).is_none()
 }
 
 fn diff_report(c: &Card) -> Option<Report> {
@@ -77,7 +72,9 @@ pub fn shown_report(c: &Card) -> Option<(&'static str, Report)> {
     {
         return Some(("diff", r));
     }
-    spec_report(c).map(|r| ("spec", r))
+    // Display the latest report for the spec. Execution checks the full live context.
+    let spec = cq::spec_rev(&c.title, &c.spec);
+    load(c.id, "spec").filter(|(rev, _)| rev.split_once(':').is_some_and(|(key, _)| key == spec)).map(|(_, r)| ("spec", r))
 }
 
 pub fn report_json(c: &Card) -> Option<serde_json::Value> {
@@ -91,43 +88,100 @@ pub fn report_json(c: &Card) -> Option<serde_json::Value> {
 
 fn run_model(prompt: &str) -> Result<String, String> {
     let bin = moe_acp::which("claude").ok_or("the claude CLI was not found")?;
-    let mut child = Command::new(bin)
+    let mut command = Command::new(bin);
+    command
         .args(["-p", "--model", MODEL, "--effort", "low", "--output-format", "text", "--no-session-persistence", "--tools", "", "--strict-mcp-config", "--disable-slash-commands"])
-        .current_dir(std::env::temp_dir())
-        .stdin(Stdio::piped())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::piped())
-        .spawn()
-        .map_err(|e| format!("claude: {e}"))?;
-    let pid = child.id();
-    let mut stdin = child.stdin.take().ok_or("no stdin")?;
-    let text = prompt.to_string();
-    std::thread::spawn(move || {
-        let _ = stdin.write_all(text.as_bytes());
-    });
-    let (tx, rx) = std::sync::mpsc::channel();
-    std::thread::spawn(move || {
-        let _ = tx.send(child.wait_with_output());
-    });
-    match rx.recv_timeout(TIMEOUT) {
-        Ok(Ok(o)) if o.status.success() => Ok(String::from_utf8_lossy(&o.stdout).into_owned()),
-        Ok(Ok(o)) => Err(short(&String::from_utf8_lossy(&o.stderr), 300)),
-        Ok(Err(e)) => Err(e.to_string()),
-        Err(_) => {
-            let _ = Command::new("kill").arg(pid.to_string()).status();
-            Err(format!("timed out after {} s", TIMEOUT.as_secs()))
-        }
+        .current_dir(std::env::temp_dir());
+    let (status, stdout, stderr) = crate::platform::run_in_process_group_with_input(command, "claude", TIMEOUT, Some(prompt.to_owned()))?;
+    if status.success() {
+        Ok(stdout)
+    } else {
+        Err(short(&stderr, 300))
     }
 }
 
 // ---- computing ---------------------------------------------------------------------------
 
+#[derive(Clone)]
+pub(super) struct ReportContext {
+    base: Option<String>,
+    adrs: Vec<String>,
+    adr_rev: String,
+    work: Vec<OtherWork>,
+}
+
+#[derive(Clone)]
+struct OtherWork {
+    id: i64,
+    description: String,
+    head: Option<String>,
+}
+
+impl ReportContext {
+    pub(super) fn capture(project: &Path, cards: &[Card]) -> Self {
+        let refs = git(project, &["for-each-ref", "--format=%(refname) %(objectname)", "refs/heads"]).unwrap_or_default();
+        let refs: HashMap<_, _> = refs.lines().filter_map(|line| line.strip_prefix("refs/heads/")?.split_once(' ')).collect();
+        let base = base_branch(project).and_then(|branch| refs.get(branch.as_str()).map(ToString::to_string));
+        let (adrs, adr_inputs): (Vec<_>, Vec<_>) = list_adrs(project).into_iter().filter_map(|(n, title, status, path)| {
+            let text = std::fs::read_to_string(path).ok()?;
+            let decision = text.split_once("\n## Decision").map_or("", |(_, rest)| rest.split("\n## ").next().unwrap_or_default().trim());
+            Some((format!("ADR {n:04} {title} ({status})\n{}", short(decision, 700)), text))
+        }).unzip();
+        let adr_rev = cq::context_rev("", &[], &adr_inputs);
+        let mut work: Vec<_> = cards.iter()
+            .filter(|c| matches!(c.lane.as_str(), "building" | "validating" | "needs_you" | "ready"))
+            .map(|c| {
+                let branch = c.branch.as_deref().unwrap_or("no branch");
+                let head = refs.get(branch).map(ToString::to_string);
+                OtherWork { id: c.id, description: format!("#{} {} ({}, {branch})", c.id, c.title, c.lane), head }
+            })
+            .collect();
+        work.sort_unstable_by_key(|c| c.id);
+        Self { base, adrs, adr_rev, work }
+    }
+
+    fn spec_key(&self, card: &Card) -> String {
+        let work: Vec<_> = self.work.iter().filter(|c| c.id != card.id)
+            .map(|c| format!("{} {}", c.description, c.head.as_deref().unwrap_or_default())).collect();
+        let spec = cq::spec_rev(&card.title, &card.spec);
+        let context = cq::context_rev(self.base.as_deref().unwrap_or_default(), &work, std::slice::from_ref(&self.adr_rev));
+        format!("{spec}:{context}")
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(super) struct DiffRevision {
+    pub base: String,
+    pub head: String,
+}
+
+impl DiffRevision {
+    pub(super) fn resolve(project: &Path, branch: &str) -> Option<Self> {
+        Self::for_branches(project, &base_branch(project)?, branch)
+    }
+
+    pub(super) fn for_branches(project: &Path, base: &str, branch: &str) -> Option<Self> {
+        let resolve = |name: &str| git(project, &["rev-parse", "--verify", &format!("refs/heads/{name}^{{commit}}")]).ok();
+        Some(Self { base: resolve(base)?, head: resolve(branch)? })
+    }
+
+    fn key(&self) -> String {
+        cq::diff_rev(&format!("{}:{}", self.base, self.head))
+    }
+}
+
+pub(super) fn ready_diff_revision(card: &Card) -> Option<DiffRevision> {
+    let rev = DiffRevision::resolve(Path::new(&card.project), card.branch.as_deref()?)?;
+    load(card.id, "diff").filter(|(key, _)| *key == rev.key()).map(|_| rev)
+}
+
 struct Job {
     kind: &'static str,
     project: PathBuf,
     card: Card,
-    others: Vec<Card>,
-    base: Option<String>,
+    context: ReportContext,
+    diff: Option<DiffRevision>,
+    rev: String,
 }
 
 /// Files a card branch touches against the base (few, for the overlap check).
@@ -142,32 +196,20 @@ fn touched(project: &Path, base: Option<&str>, branch: &str) -> Vec<String> {
     shown
 }
 
-/// Runs off the UI thread. Returns the revision it answered for and whether it failed.
-fn compute(j: &Job) -> (String, Result<(), String>) {
+/// Check out no files while analyzing: the diff and overlap inputs use captured commit IDs.
+fn compute(j: &Job) -> Result<(), String> {
     let mut input = cq::Input { title: j.card.title.clone(), spec: short(&j.card.spec, 4000), ..Default::default() };
-    input.adrs = list_adrs(&j.project).into_iter().map(|(n, t, _, _)| format!("ADR {n:04} {t}")).collect();
-    input.board = j
-        .others
-        .iter()
-        .filter(|o| o.id != j.card.id && matches!(o.lane.as_str(), "building" | "validating" | "needs_you" | "ready"))
-        .map(|o| {
-            let files = o.branch.as_deref().map(|b| touched(&j.project, j.base.as_deref(), b)).unwrap_or_default();
-            let branch = o.branch.as_deref().unwrap_or("no branch");
-            format!("#{} {} ({branch}){}", o.id, o.title, if files.is_empty() { String::new() } else { format!(" touches {}", files.join(", ")) })
-        })
-        .collect();
-    let rev = if j.kind == "diff" {
+    input.adrs.clone_from(&j.context.adrs);
+    input.board = j.context.work.iter().filter(|c| c.id != j.card.id).map(|c| {
+        let files = c.head.as_deref().map(|head| touched(&j.project, j.context.base.as_deref(), head)).unwrap_or_default();
+        if files.is_empty() { c.description.clone() } else { format!("{} touches {}", c.description, files.join(", ")) }
+    }).collect();
+    if let Some(rev) = &j.diff {
         let dir = j.card.worktree.as_deref().map_or_else(|| j.project.clone(), PathBuf::from);
-        let (Some(base), Some(branch)) = (j.base.as_deref(), j.card.branch.as_deref()) else { return (String::new(), Err("no base or branch to diff".into())) };
-        let range = format!("{base}...{branch}");
-        let diff = match git(&dir, &["diff", &range]) {
-            Ok(d) if !d.is_empty() => d,
-            Ok(_) => return (String::new(), Err("empty diff".into())),
-            Err(e) => return (String::new(), Err(e)),
-        };
-        let rev = cq::diff_rev(&diff);
-        if load(j.card.id, "diff").is_some_and(|(r, _)| r == rev) {
-            return (rev, Ok(()));
+        let range = format!("{}...{}", rev.base, rev.head);
+        let diff = git(&dir, &["diff", &range])?;
+        if diff.is_empty() {
+            return Err("empty diff".into());
         }
         let files: Vec<(String, u64, u64)> = git(&dir, &["diff", "--numstat", &range])
             .unwrap_or_default()
@@ -180,57 +222,42 @@ fn compute(j: &Job) -> (String, Result<(), String>) {
             .collect();
         input.blast = Some(moe_core::blast_radius::analyze_blast_radius(&dir, &files, &diff).audit_prompt());
         input.diff = Some(short(&diff, DIFF_CHARS));
-        rev
-    } else {
-        cq::spec_rev(&j.card.title, &j.card.spec)
-    };
+    }
     let r = run_model(&cq::build_prompt(&input)).and_then(|t| cq::parse(&t).ok_or_else(|| format!("not a consequences report: {}", short(&t, 200))));
-    let r = r.and_then(|rep| {
+    r.and_then(|rep| {
         let json = serde_json::to_string(&rep).map_err(|e| e.to_string())?;
-        store::with("consequences", |db| db.set_consequences(j.card.id, j.kind, &rev, &json)).ok_or("could not store the report")?;
+        store::with("consequences", |db| db.set_consequences(j.card.id, j.kind, &j.rev, &json)).ok_or("could not store the report")?;
         if j.kind == "diff" && rep.badge() == cq::Badge::High {
             store::with("consequences note", |db| db.log(j.card.id, "note", &format!("Consequences before integrate: {}", rep.summary())));
         }
         Ok(())
-    });
-    (rev, r)
+    })
 }
 
 impl Moe {
     /// Starts the model call for a card unless its report is cached, running or failed.
-    fn compute_consequences(&mut self, card: &Card, kind: &'static str, cx: &mut Context<Self>) {
-        let project = PathBuf::from(&card.project);
-        let spec_rev = cq::spec_rev(&card.title, &card.spec);
-        if self.consequences.inflight.contains(&(card.id, kind)) || self.consequences.inflight.len() >= MAX_INFLIGHT {
-            return;
-        }
-        if kind == "spec" && (spec_report(card).is_some() || self.consequences.failed.contains(&(card.id, spec_rev.clone()))) {
-            return;
-        }
-        if kind == "diff" && self.consequences.failed.contains(&(card.id, String::new())) {
-            return;
-        }
-        self.consequences.inflight.insert((card.id, kind));
-        let job = Job { kind, project: project.clone(), card: card.clone(), others: Self::board_cards(&project), base: base_branch(&project) };
+    fn compute_consequences(&mut self, card: &Card, context: &ReportContext, diff: Option<DiffRevision>, cx: &mut Context<Self>) {
+        let kind = if diff.is_some() { "diff" } else { "spec" };
         let id = card.id;
+        if self.consequences.inflight.contains(&(id, kind)) || self.consequences.inflight.len() >= MAX_INFLIGHT {
+            return;
+        }
+        let rev = diff.as_ref().map_or_else(|| context.spec_key(card), DiffRevision::key);
+        if load(id, kind).is_some_and(|(cached, _)| cached == rev) || self.consequences.failed.contains(&(id, rev.clone())) {
+            return;
+        }
+        self.consequences.inflight.insert((id, kind));
+        let job = Job { kind, project: PathBuf::from(&card.project), card: card.clone(), context: context.clone(), diff, rev: rev.clone() };
         tracing::info!(card = id, kind, "consequences: computing");
         cx.spawn(async move |this, cx| {
-            let (rev, r) = cx.background_executor().spawn(async move { compute(&job) }).await;
+            let r = cx.background_executor().spawn(async move { compute(&job) }).await;
             let _ = this.update(cx, |this, cx| {
                 this.consequences.inflight.remove(&(id, kind));
                 match r {
-                    Ok(()) => {
-                        if kind == "diff" {
-                            this.consequences.diff_ready.insert(id);
-                        }
-                        tracing::info!(card = id, kind, "consequences: report stored");
-                    }
+                    Ok(()) => tracing::info!(card = id, kind, "consequences: report stored"),
                     Err(e) => {
-                        if kind == "diff" {
-                            this.consequences.diff_ready.remove(&id);
-                        }
                         tracing::warn!(card = id, kind, error = %e, "consequences: report unavailable; the card remains gated");
-                        this.consequences.failed.insert((id, if kind == "spec" { rev } else { String::new() }));
+                        this.consequences.failed.insert((id, rev));
                     }
                 }
                 this.board_changed(cx);
@@ -239,39 +266,37 @@ impl Moe {
         .detach();
     }
 
-    /// Spec pass for every inbox card that has no report for its current spec.
     pub(crate) fn ensure_consequences(&mut self, cx: &mut Context<Self>) {
-        let todo: Vec<Card> = store::with("cards", |db| db.cards(None)).unwrap_or_default().into_iter().filter(|c| matches!(c.lane.as_str(), "inbox" | "ready") && !super::is_worker_worktree(Path::new(&c.project))).collect();
-        for c in todo {
-            if c.lane == "inbox" {
-                self.compute_consequences(&c, "spec", cx);
-            } else if c.branch.is_some() && !self.consequences.diff_ready.contains(&c.id) {
-                self.consequences_before_integrate(&c, cx);
+        let all = store::with("cards", |db| db.cards(None)).unwrap_or_default();
+        let mut contexts = HashMap::new();
+        for card in all.iter().filter(|c| matches!(c.lane.as_str(), "inbox" | "ready")) {
+            let project = Path::new(&card.project);
+            if super::is_worker_worktree(project) || self.consequences.inflight.len() >= MAX_INFLIGHT {
+                continue;
             }
+            let diff = if card.lane == "ready" {
+                let Some(diff) = card.branch.as_deref().and_then(|branch| DiffRevision::resolve(project, branch)) else { continue };
+                Some(diff)
+            } else {
+                None
+            };
+            let context = contexts.entry(project).or_insert_with(|| {
+                let cards: Vec<_> = all.iter().filter(|c| c.project == card.project).cloned().collect();
+                ReportContext::capture(project, &cards)
+            });
+            self.compute_consequences(card, context, diff, cx);
         }
     }
 
-    /// Pre-integrate pass, when a card reaches ready.
-    pub(super) fn consequences_before_integrate(&mut self, card: &Card, cx: &mut Context<Self>) {
-        self.consequences.diff_ready.remove(&card.id);
-        self.compute_consequences(card, "diff", cx);
-    }
-
-    /// A failed diff pass is retried only when someone explicitly asks to integrate again.
-    pub(super) fn retry_consequences_before_integrate(&mut self, card: &Card, cx: &mut Context<Self>) {
-        self.consequences.diff_ready.remove(&card.id);
-        self.consequences.failed.remove(&(card.id, String::new()));
-        self.compute_consequences(card, "diff", cx);
-    }
-
-    /// Autopilot and the integrate tool wait for the off-thread pre-integrate pass.
-    pub(super) fn consequences_diff_ready(&self, card: &Card) -> bool {
-        self.consequences.diff_ready.contains(&card.id) && diff_report(card).is_some()
-    }
-
-    /// Whether Autopilot must wait: the gate is on and the report is still on its way.
-    pub(super) fn consequences_pending(&self, c: &Card) -> bool {
-        gate_enabled() && spec_report(c).is_none()
+    /// Pre-integrate pass, when a card reaches ready or a report needs recomputing.
+    pub(super) fn consequences_before_integrate(&mut self, card: &Card, retry: bool, cx: &mut Context<Self>) {
+        let project = Path::new(&card.project);
+        let Some(diff) = card.branch.as_deref().and_then(|branch| DiffRevision::resolve(project, branch)) else { return };
+        if retry {
+            self.consequences.failed.remove(&(card.id, diff.key()));
+        }
+        let context = ReportContext::capture(project, &Self::board_cards(project));
+        self.compute_consequences(card, &context, Some(diff), cx);
     }
 
     /// The gate in front of a worker (`spawn_worker`, and so Autopilot). `Ok(None)`: start. `Ok(Some(msg))`:
@@ -280,15 +305,17 @@ impl Moe {
         if !gate_enabled() {
             return Ok(None);
         }
-        let rev = cq::spec_rev(&card.title, &card.spec);
+        let project = Path::new(&card.project);
+        let context = ReportContext::capture(project, &Self::board_cards(project));
+        let rev = context.spec_key(card);
         let mark = format!("consequences acknowledged {rev}");
         let stored_ack = store::with("events", |db| db.events(card.id)).unwrap_or_default().iter().any(|e| e.kind == "decision" && e.text == mark);
-        let Some(report) = spec_report(card) else {
+        let Some(report) = spec_report(card, &context) else {
             if self.consequences.failed.remove(&(card.id, rev.clone())) {
-                self.compute_consequences(card, "spec", cx);
+                self.compute_consequences(card, &context, None, cx);
                 return Err(format!("card #{} has no consequences report yet; a previous analysis failed and Moe is retrying it. Try again once the report appears.", card.id));
             }
-            self.compute_consequences(card, "spec", cx);
+            self.compute_consequences(card, &context, None, cx);
             return Err(format!("card #{} has no consequences report yet; Moe is computing it (a cheap model, about a minute). Try again then.", card.id));
         };
         if acknowledged && !stored_ack && (report.irreversible || report.max_axis() >= cq::GATE_AT) {
@@ -296,11 +323,7 @@ impl Moe {
         }
         let acked = acknowledged || stored_ack;
         let Gate::Ask(question) = cq::gate(&report, true, acked) else { return Ok(None) };
-        // ADR 0029 reserves irreversible/outward-facing work for the user. The future council
-        // hook may decide only reversible high-friction work.
-        if !report.irreversible && council_decides(Path::new(&card.project), card, &question) == Some(true) {
-            return Ok(None);
-        }
+        // FSD (#152) will route eligible questions to its council. Until then, ask the user.
         tracing::info!(card = card.id, max = report.max_axis(), irreversible = report.irreversible, "consequences gate: card goes to needs_you");
         self.move_card(card.id, "needs_you", None, Some(&question), cx)?;
         Ok(Some(format!("card #{} was not started: its consequences are high (max friction {}/5{}), so it waits in needs_you for the user. If the user says to go ahead, call spawn_worker again with acknowledged=true.", card.id, report.max_axis(), if report.irreversible { ", irreversible" } else { "" })))

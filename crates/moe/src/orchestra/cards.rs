@@ -70,7 +70,7 @@ impl Moe {
             self.send_system(wid, format!("[moe] Your card came back from validation. Fix this, then move it to validating again (epoch {}):\n{}", card.lease_epoch, short(n, 3000)), "note", cx);
         }
         if card.lane == "ready" && before.lane != "ready" {
-            self.consequences_before_integrate(&card, cx);
+            self.consequences_before_integrate(&card, false, cx);
         }
         if before.lane != card.lane {
             self.stop_finished_agents(Some(id), cx);
@@ -418,17 +418,17 @@ impl Moe {
                     return Err("another card is being integrated; merges are serial. Try again when it is done.".into());
                 }
                 let branch = card.branch.clone().ok_or("this card has no branch to merge")?;
-                if !self.consequences_diff_ready(&card) {
-                    self.retry_consequences_before_integrate(&card, cx);
+                let Some(revision) = super::consequences::ready_diff_revision(&card) else {
+                    self.consequences_before_integrate(&card, true, cx);
                     return Err(format!("card #{id} is waiting for its pre-integrate consequences report; Moe is computing it in the background. Try integrate again when it appears on the card."));
-                }
+                };
                 self.integrating = Some(id);
                 let project2 = project.clone();
                 cx.spawn(async move |this, cx| {
                     let p = project2.clone();
                     let b = branch.clone();
                     let wt = card.worktree.clone().map(PathBuf::from);
-                    let r = cx.background_executor().spawn(async move { integrate_branch(&p, &b, wt.as_deref()) }).await;
+                    let r = cx.background_executor().spawn(async move { integrate_branch(&p, &b, wt.as_deref(), &revision) }).await;
                     this.update(cx, |this, cx| this.integrated(id, &project2, r, cx)).ok();
                 })
                 .detach();
