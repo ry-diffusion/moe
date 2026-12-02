@@ -204,6 +204,25 @@ fn should_propose(item: &ReadyFrame, linked_lanes: &[String], proposed_at_rev: b
     !proposed_at_rev && !linked_lanes.iter().any(|l| !closed(l)) && (linked_lanes.is_empty() || item.changed)
 }
 
+/// A hash of the open cards' (card, doc, frame) links: it moves when a frame is linked or unlinked.
+fn links_signature(cards: &[(Card, Vec<CardFrame>)]) -> u64 {
+    use std::hash::{Hash, Hasher};
+    let mut h = std::collections::hash_map::DefaultHasher::new();
+    cards.iter().filter(|(c, _)| !closed(&c.lane)).for_each(|(c, fs)| fs.iter().for_each(|f| (c.id, &f.doc, f.frame).hash(&mut h)));
+    h.finish()
+}
+
+static LAST_LINKS: std::sync::Mutex<Option<u64>> = std::sync::Mutex::new(None);
+
+/// Records `sig`; true when it differs from the last pass's.
+fn links_changed(sig: u64) -> bool {
+    last_changed(&mut LAST_LINKS.lock().unwrap_or_else(std::sync::PoisonError::into_inner), sig)
+}
+
+fn last_changed(last: &mut Option<u64>, sig: u64) -> bool {
+    last.replace(sig) != Some(sig)
+}
+
 /// What one pass over FigCraft found, for the UI thread to apply.
 #[derive(Default)]
 pub struct Synced {
@@ -223,6 +242,8 @@ pub struct Synced {
 pub fn sync(source: &Source, projects: &[PathBuf], read_comments: bool, panel_doc: Option<&str>) -> Result<Synced, moe_figcraft::Error> {
     let docs = source.docs()?;
     let cards: Vec<(Card, Vec<CardFrame>)> = store::with("cards with frames", |db| db.cards(None)?.into_iter().map(|c| db.card_frames(c.id).map(|f| (c, f))).collect::<Result<_, _>>()).unwrap_or_default();
+    // A frame linked since the last pass (tool, popup or proposal) has threads no event announced.
+    let read_comments = read_comments || links_changed(links_signature(&cards));
     let mut out = Synced::default();
     for d in &docs {
         let path = d.path.as_ref().map(|p| p.to_string_lossy().into_owned());
@@ -422,6 +443,21 @@ mod tests {
         assert!(!should_propose(&item(false), &lanes(&["done"]), false), "finished card, no design change");
         assert!(should_propose(&item(true), &lanes(&["done", "wontdo"]), false));
         assert!(awaiting_start(&[format!("{PROPOSED} a person starts it")]) && !awaiting_start(&["Design match: Home".into()]));
+    }
+
+    #[test]
+    fn linking_a_frame_triggers_a_comment_read() {
+        let card = |lane: &str| Card { id: 1, lane: lane.into(), ..Default::default() };
+        let one = vec![(card("building"), vec![frame("/d", 3, 7)])];
+        let two = vec![(card("building"), vec![frame("/d", 3, 7), frame("/d", 4, 7)])];
+        let closed_card = vec![(card("done"), vec![frame("/d", 3, 7)])];
+        assert_ne!(links_signature(&one), links_signature(&two));
+        assert_eq!(links_signature(&one), links_signature(&[(card("ready"), vec![frame("/d", 3, 99)])]), "a revision change is not a link change");
+        assert_eq!(links_signature(&closed_card), links_signature(&[]));
+        let mut last = None;
+        assert!(last_changed(&mut last, links_signature(&one)), "first pass");
+        assert!(!last_changed(&mut last, links_signature(&one)));
+        assert!(last_changed(&mut last, links_signature(&two)), "a new link");
     }
 
     #[test]
