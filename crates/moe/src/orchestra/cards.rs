@@ -63,7 +63,7 @@ impl Moe {
         }
         // Sent back from validating (review or gates) with a note: the worker that owns the
         // branch fixes it.
-        if before.lane == "validating" && card.lane == "building"
+        if matches!(before.lane.as_str(), "validating" | "ready") && card.lane == "building"
             && let Some(n) = note
             && let Some(wid) = card.session_key.as_ref().and_then(|k| self.sessions.iter().find(|s| &s.key == k && s.role == "worker" && !s.running)).map(|s| s.id)
         {
@@ -177,6 +177,8 @@ impl Moe {
     /// and the card returns to the inbox with the reason.
     fn worker_not_started(&mut self, sid: u64, card: i64, err: &str, cx: &mut Context<Self>) {
         tracing::error!(sid, card, error = %err, "worker worktree failed; spawn undone");
+        // Autopilot must not retry this card in a loop; the orchestrator hears it through the move below.
+        self.autopilot.spawn_failed.insert(card);
         if let Some(s) = self.sessions.iter().find(|s| s.id == sid) {
             store::delete(&s.key);
         }
@@ -315,6 +317,12 @@ impl Moe {
                 }
                 let id = card_arg()?;
                 let brief = a["brief"].as_str().or(a["prompt"].as_str()).ok_or("brief is required")?.to_string();
+                // Kept so Autopilot can re-spawn the card with its last brief.
+                store::with("brief", |db| db.log(id, "brief", &brief));
+                if let Some(free) = super::autopilot::free_bytes(&project).filter(|f| !super::autopilot::disk_ok(*f)) {
+                    tracing::warn!(free, card = id, "spawn_worker refused: low disk");
+                    return Err(format!("low disk: {} GB free, workers need at least 3 GB. Free some space first; Autopilot resumes by itself.", free >> 30));
+                }
                 let key = project_key(&project);
                 let wip = store::with("wip", |db| db.wip(&key)).unwrap_or(0);
                 let limit = wip_limit(&project);
@@ -407,7 +415,8 @@ impl Moe {
                 cx.spawn(async move |this, cx| {
                     let p = project2.clone();
                     let b = branch.clone();
-                    let r = cx.background_executor().spawn(async move { integrate_branch(&p, &b) }).await;
+                    let wt = card.worktree.clone().map(PathBuf::from);
+                    let r = cx.background_executor().spawn(async move { integrate_branch(&p, &b, wt.as_deref()) }).await;
                     this.update(cx, |this, cx| this.integrated(id, &project2, r, cx)).ok();
                 })
                 .detach();

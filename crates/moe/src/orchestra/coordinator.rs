@@ -146,6 +146,7 @@ impl Moe {
     pub fn board_changed(&mut self, cx: &mut Context<Self>) {
         self.board_version += 1;
         self.refresh_cards_cache();
+        self.autopilot_soon(cx);
         cx.notify();
     }
 
@@ -173,7 +174,9 @@ impl Moe {
                     store::with("heartbeat", |db| db.heartbeat(c.id, c.lease_epoch, LEASE));
                     store::with("spent", |db| db.add_spent(c.id, tokens as i64 - c.spent_tokens));
                 }
-                self.notify_coordinator(&PathBuf::from(&c.project), format!("worker of card #{} \"{}\" ended a turn (card in {}): {}", c.id, c.title, c.lane, short(last, 500)), false, cx);
+                if !s.sleep_cut || self.sleeping_until(sid).is_none() {
+                    self.notify_coordinator(&PathBuf::from(&c.project), format!("worker of card #{} \"{}\" ended a turn (card in {}): {}", c.id, c.title, c.lane, short(last, 500)), false, cx);
+                }
                 self.stop_finished_agents(Some(c.id), cx);
                 self.board_changed(cx);
             }

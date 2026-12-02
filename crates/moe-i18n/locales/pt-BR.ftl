@@ -590,6 +590,7 @@ m-migrate-orch = Só o orquestrador
 m-migrate-workers = Workers ativos
 m-migrate-all = Todas as sessões do projeto
 migrated-divider = Migrado de { $from } pra { $to }
+migrate-permission-expired = Expirada na migração
 migrate-quota-title = Cota do { $agent } acabou
 migrate-quota-body = Migrar { $n ->
     [one] 1 sessão
@@ -717,6 +718,22 @@ design-comment-reopen = Reabrir
 design-comment-show-resolved = Resolvidos
 design-zoom-fit-label = Ajustar
 
+# Autopilot (card #149)
+autopilot-on = Autopilot
+autopilot-off = Autopilot desligado
+autopilot-tip = Autopilot: o Moe integra cards prontos, inicia o próximo card da caixa de entrada quando um worker fica livre e, no projeto do próprio Moe, recompila e reinicia o app num momento calmo. Só chama você quando algo precisa de você. Cards com muito atrito nunca são iniciados por ele.
+happening-running = Rodando ({ $n })
+happening-waiting = Esperando ({ $n })
+happening-landed = Entrou desde a última vez que você olhou ({ $n })
+autopilot-disk-low = Autopilot pausado: pouco disco
+autopilot-disk-low-body = Só { $gb } GB livres; nenhum worker novo começa até haver 3 GB.
+autopilot-landed = { $n ->
+    [one] 1 mudança entrou
+   *[other] { $n } mudanças entraram
+}
+autopilot-restart-toast = Reiniciando para aplicar { $n } mudanças
+autopilot-postpone = Adiar 15 min
+autopilot-build-failed = Autopilot: o build falhou, o Moe não foi reiniciado
 sleep-badge = Dormindo até { $at }
 sleep-composer = Dormindo até { $at }. A mensagem será enviada às { $at }.
 sleep-wake-now = Acordar agora
@@ -725,3 +742,7 @@ set-limit-mode = Ao atingir o limite de uso
 set-limit-sleep = Dormir e retomar
 set-limit-migrate = Oferecer migração
 set-limit-hint = Dormir e retomar pausa todas as sessões da conta e as continua quando a cota reinicia. Oferecer migração mostra um aviso para movê-las para outra conta ou engine.
+loop-blocked = [moe] Você enviou a mesma mensagem para { $to } 3 vezes e ela não foi entregue; a última resposta dele foi: { $reply } Mude de abordagem ou pergunte ao usuário.
+loop-needs-you = { $from } continua enviando a mesma mensagem para { $to }. Enviado: { $sent } Resposta: { $reply }
+limit-asks = { $title } parou no limite de rodadas e pergunta: { $question }
+needs-you-toast = Precisa de você

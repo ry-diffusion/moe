@@ -590,6 +590,7 @@ m-migrate-orch = Orchestrator only
 m-migrate-workers = Active workers
 m-migrate-all = All project sessions
 migrated-divider = Migrated from { $from } to { $to }
+migrate-permission-expired = Expired on migration
 migrate-quota-title = { $agent } quota reached
 migrate-quota-body = Move { $n ->
     [one] 1 session
@@ -717,6 +718,22 @@ design-comment-reopen = Reopen
 design-comment-show-resolved = Resolved
 design-zoom-fit-label = Fit
 
+# Autopilot (card #149)
+autopilot-on = Autopilot
+autopilot-off = Autopilot off
+autopilot-tip = Autopilot: Moe integrates ready cards, starts the next inbox card when a worker slot frees and, for Moe's own project, rebuilds and restarts the app at a quiet moment. It only calls you when something needs you. Cards with high friction are never started by it.
+happening-running = Running ({ $n })
+happening-waiting = Waiting ({ $n })
+happening-landed = Landed since you last looked ({ $n })
+autopilot-disk-low = Autopilot paused: low disk
+autopilot-disk-low-body = Only { $gb } GB free; no new workers start until there are 3 GB.
+autopilot-landed = { $n ->
+    [one] 1 change landed
+   *[other] { $n } changes landed
+}
+autopilot-restart-toast = Restarting to apply { $n } changes
+autopilot-postpone = Postpone 15 min
+autopilot-build-failed = Autopilot: the build failed, Moe was not restarted
 sleep-badge = Sleeping until { $at }
 sleep-composer = Sleeping until { $at }. Message will be sent at { $at }.
 sleep-wake-now = Wake now
@@ -725,3 +742,7 @@ set-limit-mode = On a usage limit
 set-limit-sleep = Sleep and resume
 set-limit-migrate = Offer to migrate
 set-limit-hint = Sleep and resume pauses every session of that account and continues them when the quota resets. Offer to migrate shows a toast to move them to another account or engine.
+loop-blocked = [moe] You sent the same message to { $to } 3 times and it was not delivered; its last reply was: { $reply } Change approach, or ask the user.
+loop-needs-you = { $from } keeps sending the same message to { $to }. Sent: { $sent } Reply: { $reply }
+limit-asks = { $title } stopped at its round limit and asks: { $question }
+needs-you-toast = Needs you

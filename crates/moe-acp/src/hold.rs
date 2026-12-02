@@ -21,6 +21,8 @@ use crate::{AcpError, AgentKind, Result, start_child, tail_collector};
 const JOURNAL_CAP: usize = 64 << 20;
 /// How long a holder whose agent exited waits for a Moe to collect the exit notice.
 const GRACE: Duration = Duration::from_secs(600);
+/// After the agent exits, how long its stdout gets to reach EOF before the exit is delivered anyway.
+const STDOUT_DRAIN: Duration = Duration::from_secs(2);
 /// An agent nobody is attached to and that said nothing for this long is stopped
 /// (`MOE_HOLD_IDLE_TTL`, seconds, overrides it).
 const IDLE_TTL: Duration = Duration::from_secs(2 * 60 * 60);
@@ -230,25 +232,49 @@ fn serve_at(sock: &Path, cwd: &Path, program: &str, args: &[String], grace: Dura
     tracing::info!(sock = %sock.display(), "holder listening");
 
     let state = Arc::new(Mutex::new(State { journal: Journal::new(JOURNAL_CAP), client: None, generation: 0, exit: None, delivered: false, last_activity: Instant::now() }));
+    let (eof_tx, eof_rx) = std::sync::mpsc::channel::<()>();
     {
-        let (state, child, group, listener, sock) = (state.clone(), child.clone(), group.clone(), listener.clone(), sock.to_path_buf());
+        let state = state.clone();
         std::thread::spawn(move || {
             for line in BufReader::new(stdout).lines() {
                 let Ok(line) = line else { break };
                 let mut st = state.lock().unwrap();
+                if st.exit.is_some() {
+                    break;
+                }
                 st.last_activity = Instant::now();
                 let seq = st.journal.push(line.clone());
                 st.send(&frame(seq, &line));
             }
+            let _ = eof_tx.send(());
+        });
+    }
+    {
+        let (state, child, group, listener, sock) = (state.clone(), child.clone(), group.clone(), listener.clone(), sock.to_path_buf());
+        std::thread::spawn(move || {
+            // Watch the process, not stdout's EOF: anything else holding the pipe (a background child
+            // the agent left, or a spawn elsewhere that inherited the fd) would hide the exit forever.
             let status = loop {
-                if let Some(s) = child.lock().unwrap().try_wait().ok().flatten() {
-                    break Some(s);
+                {
+                    let mut child = child.lock().unwrap();
+                    match child.try_wait() {
+                        Ok(None) => {}
+                        Ok(Some(status)) => {
+                            // Stop the remaining group promptly, before waiting for buffered output.
+                            group.kill_descendants_after_exit(child.id());
+                            break Some(status);
+                        }
+                        Err(error) => {
+                            tracing::warn!(%error, "could not observe agent process");
+                            break None;
+                        }
+                    }
                 }
                 std::thread::sleep(Duration::from_millis(50));
             };
-            // The agent led its own group: what it left behind (claude, MCP servers) goes with it.
-            let pid = child.lock().unwrap().id();
-            group.kill_descendants_after_exit(pid);
+            if eof_rx.recv_timeout(STDOUT_DRAIN).is_err() {
+                tracing::warn!("agent exited but its stdout is still held open by another process");
+            }
             let tail = tail.lock().unwrap().trim().to_string();
             tracing::info!(?status, "agent exited");
             let mut st = state.lock().unwrap();
@@ -397,6 +423,25 @@ mod tests {
         assert_eq!(j.since(0).map(|(s, _)| *s).collect::<Vec<_>>(), [2, 3], "oldest dropped past the cap");
         assert_eq!(j.since(2).map(|(_, l)| l.as_str()).collect::<Vec<_>>(), ["cccc"]);
         assert_eq!(j.since(3).count(), 0);
+    }
+
+    /// Bounded: a holder thread that panicked (e.g. bind failed) must fail the test, not hang the gates.
+    fn wait_alive(sock: &Path, holder: &std::thread::JoinHandle<()>) {
+        let end = Instant::now() + Duration::from_secs(15);
+        while !alive_at(sock) {
+            assert!(!holder.is_finished(), "holder exited before listening");
+            assert!(Instant::now() < end, "holder never listened");
+            std::thread::sleep(Duration::from_millis(10));
+        }
+    }
+
+    fn join_within(holder: std::thread::JoinHandle<()>, what: &str) {
+        let end = Instant::now() + Duration::from_secs(15);
+        while !holder.is_finished() {
+            assert!(Instant::now() < end, "{what} never finished");
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        holder.join().unwrap();
     }
 
     fn next(rx: &mut UnboundedReceiver<Event>) -> Event {
@@ -549,8 +594,13 @@ $null = [Console]::In.ReadLine()
             while c.try_wait().unwrap().is_none() {
                 std::thread::sleep(Duration::from_millis(10));
             }
-            kill_agent(&Mutex::new(c), &group);
             let alive = || std::process::Command::new("pgrep").args(["-f", &format!("sleep {secs}")]).output().unwrap().status.success();
+            // The shell can exit before its background job has exec'd `sleep`: wait for it, or a busy machine fails the test.
+            let end = Instant::now() + Duration::from_secs(10);
+            while !alive() && Instant::now() < end {
+                std::thread::sleep(Duration::from_millis(20));
+            }
+            kill_agent(&Mutex::new(c), &group);
             let survived = alive();
             let _ = std::process::Command::new("pkill").args(["-f", &format!("sleep {secs}")]).status();
             assert!(survived, "the group of an exited agent was signalled");
@@ -831,6 +881,79 @@ $null = [Console]::In.ReadLine()"#,
         let _ = std::fs::remove_dir_all(&dir);
     }
 
+    /// Something still holding the agent's stdout (a background child it left, or a spawn elsewhere in
+    /// the process that inherited the pipe) must not hide the exit, and what the agent left is stopped.
+    #[cfg(unix)]
+    #[test]
+    fn exit_is_seen_while_a_leftover_holds_stdout() {
+        let dir = std::env::temp_dir().join(format!("moe-hold-leftover-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let sock = dir.join("h.sock");
+        let server = {
+            let (sock, dir) = (sock.clone(), dir.clone());
+            let (prog, args) = shell_inline(
+                r#"sleep 15 & echo '{"jsonrpc":"2.0","method":"session/update","params":{"n":1}}'; exit 0"#,
+            );
+            std::thread::spawn(move || serve_at(&sock, &dir, prog, &args, Duration::from_secs(600)).unwrap())
+        };
+        wait_alive(&sock, &server);
+        let (_c, mut rx) = Client::attach(&sock, 0).unwrap();
+        assert!(matches!(next(&mut rx), Event::Update(v) if v["n"] == 1), "the last update must arrive before exit");
+        assert!(matches!(next(&mut rx), Event::Exited(_)), "the exit was hidden by the open stdout");
+        join_within(server, "holder");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    #[ignore = "subprocess fixture for exit_is_delivered_with_stdout_open_outside_the_agent_group"]
+    // This process must exit first. The test releases the reparented writer.
+    #[allow(clippy::zombie_processes)]
+    fn agent_with_external_stdout_writer() {
+        use std::os::unix::process::CommandExt;
+
+        let _writer = std::process::Command::new("sh")
+            .args(["-c", r#"i=0
+while [ ! -e release ] && [ "$i" -lt 300 ]; do
+    sleep 0.05
+    i=$((i + 1))
+done
+touch writer-ended"#])
+            .process_group(0)
+            .spawn()
+            .unwrap();
+        println!(r#"{{"jsonrpc":"2.0","method":"session/update","params":{{"n":1}}}}"#);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn exit_is_delivered_with_stdout_open_outside_the_agent_group() {
+        let dir = std::env::temp_dir().join(format!("moe-hold-external-writer-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let sock = dir.join("h.sock");
+        let server = {
+            let (sock, dir) = (sock.clone(), dir.clone());
+            let exe = std::env::current_exe().unwrap();
+            let args = ["--exact", "hold::tests::agent_with_external_stdout_writer", "--ignored", "--nocapture"].map(str::to_string);
+            std::thread::spawn(move || serve_at(&sock, &dir, exe.to_str().unwrap(), &args, Duration::from_secs(600)).unwrap())
+        };
+        wait_alive(&sock, &server);
+        let (_client, mut rx) = Client::attach(&sock, 0).unwrap();
+        assert!(matches!(next(&mut rx), Event::Update(v) if v["n"] == 1));
+        assert!(matches!(next(&mut rx), Event::Exited(_)));
+        assert!(!dir.join("writer-ended").exists(), "the exit arrived while stdout was still open");
+        std::fs::write(dir.join("release"), "").unwrap();
+        join_within(server, "holder");
+        let end = Instant::now() + Duration::from_secs(10);
+        while !dir.join("writer-ended").exists() {
+            assert!(Instant::now() < end, "the external writer did not shut down");
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
     /// A holder whose agent exited while no Moe was attached lingers GRACE on its socket;
     /// `kill_at` clears it immediately so a fresh holder can bind the same path, and the
     /// old holder's shutdown must not unlink the new holder's socket.
@@ -846,9 +969,7 @@ $null = [Console]::In.ReadLine()"#,
             let (prog, args) = shell_inline("exit 0");
             std::thread::spawn(move || serve_at(&sock, &dir, prog, &args, Duration::from_secs(600)).unwrap())
         };
-        while !alive_at(&sock) {
-            std::thread::sleep(Duration::from_millis(10));
-        }
+        wait_alive(&sock, &old);
         std::thread::sleep(Duration::from_millis(120));
         assert!(alive_at(&sock), "dead holder should still be lingering in GRACE");
 
@@ -864,17 +985,15 @@ $null = [Console]::In.ReadLine()"#,
             let (prog, args) = shell_inline(r#"[Console]::Out.WriteLine('{"jsonrpc":"2.0","method":"session/update","params":{"n":7}}'); $null = [Console]::In.ReadLine()"#);
             std::thread::spawn(move || serve_at(&sock, &dir, prog, &args, Duration::from_secs(600)).unwrap())
         };
-        while !alive_at(&sock) {
-            std::thread::sleep(Duration::from_millis(10));
-        }
-        old.join().unwrap();
+        wait_alive(&sock, &fresh);
+        join_within(old, "old holder");
         // Old holder finishing must not have unlinked the fresh holder's socket.
         assert!(alive_at(&sock), "old holder unlinked the new holder's socket");
 
         let (c, mut rx) = Client::attach(&sock, 0).unwrap();
         assert!(matches!(next(&mut rx), Event::Update(v) if v["n"] == 7));
         c.terminate();
-        fresh.join().unwrap();
+        join_within(fresh, "fresh holder");
         let _ = std::fs::remove_dir_all(&dir);
     }
 }
