@@ -60,6 +60,7 @@ fn reset_agent_for_migration(s: &mut Session, expired: &str) {
     s.running = false;
     s.connecting = false;
     s.turn_started = None;
+    s.applying_model = false;
     s.last_seq = 0;
     s.idle_compacting = false;
     s.t.agent_exited();

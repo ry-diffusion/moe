@@ -162,6 +162,7 @@ impl Moe {
                             return false;
                         };
                         s.client = Some(c);
+                        s.choice_dirty |= s.agent == AgentKind::Agy;
                         cx.notify();
                         true
                     });
@@ -203,6 +204,9 @@ impl Moe {
                 let agent = s.agent;
                 if !models.is_empty() {
                     s.models.clone_from(&models);
+                }
+                if agent == AgentKind::Agy {
+                    s.choice_dirty = s.model.is_some() && s.model != current;
                 }
                 if s.model.is_none() {
                     s.model = current;
@@ -389,6 +393,7 @@ impl Moe {
         }
         // Codex puts a plan-limit error on its terminal result so holder replay handles it too.
         let quota_reported_at = r.as_ref().ok().and_then(|result| result["_meta"]["moe"]["quotaError"]["reportedAt"].as_i64()).filter(|t| *t > 0);
+        let send_queued = !matches!(r, Err(moe_acp::AcpError::ModelChoice { .. }));
         let r = r.map_err(|error| error.to_string()).and_then(|result| match result["_meta"]["moe"]["quotaError"]["message"].as_str() {
             Some(error) => Err(error.to_string()),
             None => Ok(result),
@@ -398,12 +403,15 @@ impl Moe {
         let me = cx.entity();
         // The user's queued message first, then coordinator notes (they wait for an idle session).
         let me2 = me.clone();
-        cx.defer(move |cx| me2.update(cx, |this, cx| this.send_queued(sid, cx)));
+        if send_queued {
+            cx.defer(move |cx| me2.update(cx, |this, cx| this.send_queued(sid, cx)));
+        }
         if !was_idle_compact {
             cx.defer(move |cx| me.update(cx, |this, cx| this.orchestra_turn_end(sid, cx)));
         }
         let Some(s) = self.session_mut(sid) else { return };
         s.running = false;
+        s.applying_model = false;
         s.idle_compacting = false;
         if s.agent == AgentKind::Claude && r.as_ref().is_ok_and(|v| v["stopReason"] == "cancelled") {
             s.queued.retain(|m| !m.steering);

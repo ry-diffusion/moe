@@ -83,6 +83,10 @@ impl Moe {
             s.model = model;
             s.effort = keep;
             s.choice_dirty = true;
+            if s.agent == AgentKind::Agy {
+                let sid = s.id;
+                self.save(sid);
+            }
         } else {
             self.new_model = model;
             self.new_effort = effort;

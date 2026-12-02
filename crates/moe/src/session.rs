@@ -25,6 +25,8 @@ pub struct Session {
     pub connecting: bool,
     pub running: bool,
     pub turn_started: Option<Instant>,
+    /// The next prompt is waiting for the Antigravity model selection to be acknowledged.
+    pub applying_model: bool,
     /// Orchestrator follow-ups sent since the user's last own message.
     pub rounds: u32,
     pub level: Level,
@@ -323,6 +325,7 @@ impl Session {
             connecting: false,
             running: false,
             turn_started: None,
+            applying_model: false,
             rounds: 0,
             level,
             queue: VecDeque::new(),
