@@ -110,6 +110,7 @@ impl Moe {
             tracing::info!(id, title = %v, "session renamed");
             s.title = v;
             s.t.title = None;
+            s.title_locked = true;
         }
         self.save(id);
         cx.notify();
