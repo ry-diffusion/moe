@@ -900,7 +900,10 @@ impl Moe {
 
         // Live worker footer: agent icon, state, plan progress bar, and sanitized last line.
         let worker_footer = worker.map(|w| {
-            let state = if w.connecting {
+            let asleep = self.sleeping_until(w.id);
+            let state = if let Some(until) = asleep {
+                i.ta("sleep-badge", &[("at", Self::sleep_clock(until).into())])
+            } else if w.connecting {
                 i.t("worker-starting")
             } else if w.running {
                 let mins = w.turn_started.map_or(0, |t| t.elapsed().as_secs() / 60);
@@ -929,6 +932,7 @@ impl Moe {
                         .text_color(if active { p.text } else { p.subtle })
                         .child(img(format!("agents/{}.svg", w.agent.code())).size(z(13.)).flex_none())
                         .when(active, |d| d.child(div().flex_none().size(z(6.)).rounded_full().bg(p.acc)))
+                        .when(asleep.is_some(), |d| d.child(crate::view::icon(ph!("clock"), 12., p.amber)))
                         .child(div().flex_1().min_w_0().truncate().child(state))
                         .when_some(plan.filter(|(_, n)| *n > 0), |d, (done, n)| {
                             let ratio = (done as f32 / n as f32).clamp(0., 1.);

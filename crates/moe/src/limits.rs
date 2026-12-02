@@ -42,6 +42,15 @@ impl PlanLimits {
         hot(self.five_hour.as_ref()) || hot(self.seven_day.as_ref())
     }
 
+    /// When the window that blocks the account lifts: a `rejected` window (any), else the 5h
+    /// window at its cap. A weekly Opus/Sonnet window merely near its cap does not count.
+    pub fn blocking_reset(&self, now: i64) -> Option<i64> {
+        let wins = [&self.five_hour, &self.seven_day, &self.seven_day_opus, &self.seven_day_sonnet];
+        let future = |w: &&LimitWindow| w.resets_at.filter(|t| *t > now);
+        let rejected = wins.iter().copied().flatten().filter(|w| w.status.as_deref() == Some("rejected")).filter_map(|w| future(&w)).max();
+        rejected.or_else(|| self.five_hour.as_ref().filter(|w| w.utilization >= 0.99).and_then(|w| future(&w)))
+    }
+
     /// Merges a live `rate_limit_info` object from Claude Code's `rate_limit_event`.
     pub fn apply_event(&mut self, info: &Value) {
         let Some(kind) = info["rateLimitType"].as_str().or_else(|| info["rate_limit_type"].as_str()) else { return };
@@ -371,6 +380,18 @@ pub fn fetch_codex_limits_in(config_dir: Option<&std::path::Path>) -> Option<Pla
 mod tests {
     use super::*;
     use serde_json::json;
+
+    #[test]
+    fn blocking_reset_ignores_a_weekly_model_window_near_its_cap() {
+        let w = |utilization, resets_at, status: Option<&str>| Some(LimitWindow { utilization, resets_at: Some(resets_at), status: status.map(str::to_string) });
+        let hot_opus = PlanLimits { five_hour: w(1.0, 500, None), seven_day_opus: w(0.995, 900_000, None), seven_day: w(0.5, 800_000, None), ..Default::default() };
+        assert_eq!(hot_opus.blocking_reset(100), Some(500));
+        let rejected = PlanLimits { five_hour: w(0.5, 500, None), seven_day: w(1.0, 800_000, Some("rejected")), ..Default::default() };
+        assert_eq!(rejected.blocking_reset(100), Some(800_000));
+        let calm = PlanLimits { five_hour: w(0.5, 500, None), seven_day_opus: w(0.995, 900_000, None), ..Default::default() };
+        assert_eq!(calm.blocking_reset(100), None);
+        assert_eq!(hot_opus.blocking_reset(600), None);
+    }
 
     #[test]
     fn parses_oauth_usage_and_live_events() {
