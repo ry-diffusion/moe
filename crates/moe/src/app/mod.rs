@@ -151,9 +151,9 @@ pub struct Moe {
     /// The project whose kanban board fills the main area (orchestrator mode).
     pub board: Option<PathBuf>,
     pub board_version: u64,
-    /// The "Link design" popup: the card being linked and what the design tool offered (ADR 0028).
-    /// Cards whose linked frame moved past its linked revision: the frame to compare (doc, frame).
+    /// Cards whose linked frame moved past its linked fingerprint: the frame to compare (doc, frame).
     pub design_changed: std::collections::HashMap<i64, (String, i64)>,
+    /// The "Link design" popup: the card being linked and what the design tool offered (ADR 0028).
     pub design_pick: Option<(i64, Result<Vec<crate::design_link::PickItem>, String>)>,
     pub board_lanes_scroll: gpui::ScrollHandle,
     /// Cached board cards by id (refreshed on startup and board changes) for `#<id>` hover previews.

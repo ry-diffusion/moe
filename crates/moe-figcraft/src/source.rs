@@ -196,12 +196,12 @@ impl Source {
         Ok(parse_ready(&v))
     }
 
-    /// A fingerprint of one frame's own design (its layers' names, boxes, fills, text and corners),
+    /// A fingerprint of one frame's own design (its layers' names, boxes relative to their parent, fills, text and corners),
     /// stable across saves, restarts and edits elsewhere in the document. App only; Never 0; an error
     /// when the frame is not in the document.
     pub fn frame_fingerprint(&self, doc: &str, frame: i64) -> Result<u64, Error> {
         let Source::App { main, .. } = self else { return Err(Error::Cli("frame fingerprints need the FigCraft app".into())) };
-        let fields = ["name", "type", "visible", "absoluteBounds", "width", "height", "fills", "characters", "fontFamily", "fontSize", "fontWeight", "cornerRadius"];
+        let fields = ["name", "type", "visible", "x", "y", "width", "height", "fills", "characters", "fontFamily", "fontSize", "fontWeight", "cornerRadius"];
         let v = main.call("node.get", &json!({"document": doc_param(doc), "id": frame, "depth": 12, "fields": fields}), RENDER)?;
         Ok(fnv1a(v.to_string().as_bytes()).max(1))
     }
