@@ -247,14 +247,16 @@ impl Moe {
         s.rounds = 0;
         let mut blocks: Vec<Value> = images.iter().map(Img::to_block).collect();
         // A fork's first message carries the conversation it came from.
-        let sent = if std::mem::take(&mut s.fork_context) { format!("{}
+        let forked = std::mem::take(&mut s.fork_context);
+        let sent = if forked { format!("{}
 
 ---
 {text}", fork_preamble(s)) } else { text.clone() };
-        let mem = (s.role == "chat" && s.t.items.is_empty()).then(|| crate::memory::context_block(&s.cwd)).flatten();
+        // Memory goes into a chat's first message, and into the first one after a fork, rewind or migration.
+        let fresh = s.t.items.is_empty() | forked | std::mem::take(&mut s.inject_memory);
+        let mem = (s.role == "chat" && fresh).then(|| crate::memory::context_block(&s.cwd)).flatten();
         let sent = match (s.preamble.take(), mem) {
-            (Some(pre), Some(m)) => format!("{m}\n\n---\n\n{pre}\n\n---\n\n{sent}"),
-            (Some(pre), None) => format!("{pre}\n\n---\n\n{sent}"),
+            (Some(pre), _) => format!("{pre}\n\n---\n\n{sent}"),
             (None, Some(m)) => format!("{m}\n\n---\n\n{sent}"),
             (None, None) => sent,
         };
