@@ -21,6 +21,28 @@ fn may_stop(caller: u64, role: &str, target: u64, target_parent: Option<u64>) ->
     }
 }
 
+/// Resolves a `session_id`: a key, or the aliases "orchestrator" (the caller's project coordinator)
+/// and "parent" (the caller's parent). `live` is (numeric id, key, title) per session; an alias
+/// resolves only when exactly one session fits. A numeric id is never acted on (it is renumbered
+/// at every launch), but the error names the key when the number is a live session.
+fn resolve_target(v: &str, live: &[(u64, &str, &str)], orchestrators: &[u64], parent: Option<u64>) -> Result<u64, String> {
+    if let Some((id, ..)) = live.iter().find(|(_, k, _)| *k == v) {
+        return Ok(*id);
+    }
+    match v {
+        "orchestrator" => match orchestrators {
+            [id] => Ok(*id),
+            [] => Err("no orchestrator: this project has none running (it is off or archived); address a session by its session_id from list_sessions".into()),
+            _ => Err("\"orchestrator\" is ambiguous: this project has several orchestrators; use a session_id from list_sessions".into()),
+        },
+        "parent" => parent.filter(|p| live.iter().any(|(id, ..)| id == p)).ok_or_else(|| "no parent: this session was not started by another live session; use a session_id from list_sessions".into()),
+        _ => Err(match v.parse::<u64>().ok().and_then(|n| live.iter().find(|(id, ..)| *id == n)) {
+            Some((_, k, t)) => format!("numeric ids change when Moe restarts, so {v} is refused: use {k} ({t})"),
+            None => format!("no session {v}: use a session_id from list_sessions, or \"orchestrator\" / \"parent\" (numeric ids change when Moe restarts)"),
+        }),
+    }
+}
+
 /// How `send_message` delivers to a session.
 #[derive(Debug, PartialEq, Clone, Copy)]
 enum Delivery {
@@ -115,10 +137,18 @@ impl Moe {
         let a = &req.args;
         // A session is named by its key (stable) or, from older agents, its numeric id.
         let resolve = |v: &str| self.sessions.iter().find(|s| s.key == v).map(|s| s.id).or_else(|| v.parse().ok());
-        // Targets by key only: a numeric id from before a restart would silently name another session.
+        // Targets by key or alias only: a numeric id from before a restart would silently name another session.
         let target = |key: &str| -> Result<u64, String> {
             let v = a[key].as_str().ok_or_else(|| format!("{key} is required"))?;
-            self.sessions.iter().find(|s| s.key == v).map(|s| s.id).ok_or_else(|| format!("no session {v}: use a session_id from list_sessions (numeric ids change when Moe restarts)"))
+            let caller = req.from.as_deref().and_then(resolve);
+            let me = caller.and_then(|c| self.sessions.iter().find(|s| s.id == c));
+            let orchestrators: Vec<u64> = caller
+                .and_then(|c| self.project_of(c))
+                .map(|p| self.sessions.iter().filter(|s| s.role == "coordinator" && s.cwd == p && !s.archived).map(|s| s.id).collect())
+                .unwrap_or_default();
+            let live: Vec<(u64, &str, String)> = self.sessions.iter().map(|s| (s.id, s.key.as_str(), s.display_title().to_string())).collect();
+            let live: Vec<(u64, &str, &str)> = live.iter().map(|(i, k, t)| (*i, *k, t.as_str())).collect();
+            resolve_target(v, &live, &orchestrators, me.and_then(|m| m.parent))
         };
         let from = req.from.as_deref().and_then(resolve);
         {
@@ -292,6 +322,21 @@ impl Moe {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn target_resolution() {
+        use super::resolve_target as r;
+        let live = [(4, "aaaa", "Orquestrador · moe"), (7, "bbbb", "worker")];
+        assert_eq!(r("bbbb", &live, &[], None), Ok(7));
+        assert_eq!(r("orchestrator", &live, &[4], None), Ok(4));
+        assert!(r("orchestrator", &live, &[], None).unwrap_err().contains("no orchestrator"));
+        assert!(r("orchestrator", &live, &[4, 7], None).unwrap_err().contains("ambiguous"));
+        assert_eq!(r("parent", &live, &[], Some(4)), Ok(4));
+        assert!(r("parent", &live, &[], None).unwrap_err().contains("no parent"));
+        assert!(r("parent", &live, &[], Some(99)).is_err(), "a parent that is gone");
+        assert_eq!(r("4", &live, &[], None).unwrap_err(), "numeric ids change when Moe restarts, so 4 is refused: use aaaa (Orquestrador · moe)");
+        assert!(r("9", &live, &[], None).unwrap_err().starts_with("no session 9"));
+    }
+
     use super::*;
 
     #[test]
