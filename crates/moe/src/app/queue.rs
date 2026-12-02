@@ -114,15 +114,7 @@ impl Moe {
     fn restore_message(&mut self, message: PendingMessage, window: &mut Window, cx: &mut Context<Self>) {
         let draft = self.composer.read(cx).value().to_string();
         let text = [message.text, draft].into_iter().filter(|t| !t.is_empty()).collect::<Vec<_>>().join("\n\n");
-        let mut plain = Vec::new();
-        for im in message.images {
-            if im.design.is_some() {
-                self.design_refs.restore_img(im);
-            } else {
-                plain.push(im);
-            }
-        }
-        self.attachments.splice(..0, plain);
+        self.restore_attachments(message.images, false);
         self.composer.update(cx, |s, cx| {
             crate::app::fill_composer(s, text, window, cx);
         });

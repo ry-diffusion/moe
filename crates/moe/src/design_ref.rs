@@ -258,7 +258,12 @@ impl Refs {
         self.pending_send = None;
     }
 
-    /// Restores a design attachment taken back from the queue into the composer chip strip.
+    pub fn clear(&mut self) {
+        self.list.clear();
+        self.pending_send = None;
+    }
+
+    /// Restores a design attachment taken back from the queue or transcript into the composer chip strip.
     pub fn restore_img(&mut self, mut im: Img) {
         let Some(meta) = im.design.take() else { return };
         if self.list.iter().any(|r| same_target(&r.meta, &meta)) {
@@ -287,6 +292,25 @@ impl Refs {
         self.list = kept;
         out
     }
+}
+
+/// Splits message `images` into plain `attachments` and `design_refs` chips.
+/// When `replace` is true (edit/rewind), prior composer attachments and design chips are cleared
+/// first; when false (taking back a queued message), plain images are prepended ahead of the draft.
+pub(crate) fn restore_composer_images(attachments: &mut Vec<Img>, design_refs: &mut Refs, images: Vec<Img>, replace: bool) {
+    if replace {
+        attachments.clear();
+        design_refs.clear();
+    }
+    let mut plain = Vec::new();
+    for im in images {
+        if im.design.is_some() {
+            design_refs.restore_img(im);
+        } else {
+            plain.push(im);
+        }
+    }
+    attachments.splice(..0, plain);
 }
 
 impl Moe {
@@ -331,6 +355,11 @@ impl Moe {
         let mut out = std::mem::take(&mut self.attachments);
         out.extend(self.design_refs.take_ready());
         out
+    }
+
+    /// Restores message `images` into the composer, routing design images into `design_refs`.
+    pub(crate) fn restore_attachments(&mut self, images: Vec<Img>, replace: bool) {
+        restore_composer_images(&mut self.attachments, &mut self.design_refs, images, replace);
     }
 
     /// The chips waiting in the composer, with × to remove.
@@ -581,5 +610,40 @@ mod tests {
         assert_eq!(refs.list.len(), 1);
         assert!(!refs.list[0].loading);
         assert_eq!(refs.list[0].meta.layer, Some((20, "CTA".into())));
+    }
+
+    #[test]
+    fn restore_composer_images_splits_designs_and_clears_stale_on_replace() {
+        let mut attachments = vec![Img::new("image/png", vec![1])];
+        let mut refs = Refs::default();
+        let mut stale = Img::new("image/png", vec![2]);
+        stale.design = Some(Arc::new(meta("doc", 99, None)));
+        refs.restore_img(stale);
+
+        let plain = Img::new("image/png", vec![3]);
+        let mut design = Img::new("image/png", vec![4]);
+        design.design = Some(Arc::new(meta("doc", 10, Some((20, "CTA")))));
+
+        // Edit/rewind (`replace = true`) clears stale attachments and stale design chips.
+        restore_composer_images(&mut attachments, &mut refs, vec![plain.clone(), design.clone()], true);
+        assert_eq!(attachments.len(), 1);
+        assert_eq!(&*attachments[0].bytes, &[3]);
+        assert!(attachments[0].design.is_none());
+        assert_eq!(refs.list.len(), 1);
+        assert_eq!(refs.list[0].meta.frame, 10);
+        assert_eq!(refs.list[0].meta.layer, Some((20, "CTA".into())));
+        assert_eq!(refs.list[0].img.as_ref().map(|i| &*i.bytes), Some(&[4][..]));
+
+        // Queue take-back (`replace = false`) prepends plain images and preserves existing draft chips.
+        let earlier_plain = Img::new("image/png", vec![5]);
+        let mut other_design = Img::new("image/png", vec![6]);
+        other_design.design = Some(Arc::new(meta("doc", 11, None)));
+        restore_composer_images(&mut attachments, &mut refs, vec![earlier_plain, design, other_design], false);
+        assert_eq!(attachments.len(), 2);
+        assert_eq!(&*attachments[0].bytes, &[5]);
+        assert_eq!(&*attachments[1].bytes, &[3]);
+        assert_eq!(refs.list.len(), 2);
+        assert_eq!(refs.list[0].meta.frame, 10);
+        assert_eq!(refs.list[1].meta.frame, 11);
     }
 }

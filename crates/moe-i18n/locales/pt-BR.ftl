@@ -747,4 +747,3 @@ loop-blocked = [moe] Você enviou a mesma mensagem para { $to } 3 vezes e ela n�
 loop-needs-you = { $from } continua enviando a mesma mensagem para { $to }. Enviado: { $sent } Resposta: { $reply }
 limit-asks = { $title } parou no limite de rodadas e pergunta: { $question }
 needs-you-toast = Precisa de você
-design-link-card = Ligar a um card…
