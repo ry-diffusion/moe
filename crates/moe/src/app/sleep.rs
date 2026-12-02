@@ -37,7 +37,8 @@ impl Moe {
     /// The reset of the window that is blocking `(agent, profile)`, from the limits API,
     /// the live `rate_limit_event` or Codex's snapshot.
     fn exact_reset(&self, agent: moe_acp::AgentKind, profile: Option<&str>, now: i64) -> Option<i64> {
-        self.limits_for(agent, profile)?.blocking_reset(now)
+        let limits = self.limits_for(agent, profile)?;
+        if agent == moe_acp::AgentKind::Codex { limits.codex_blocking_reset(now) } else { limits.blocking_reset(now) }
     }
 
     /// Which sessions were cut by the limit is saved with the sleep, so a restart still
@@ -58,18 +59,25 @@ impl Moe {
     /// A turn failed with `msg`: a plan limit puts the agent to sleep (or raises the migrate
     /// toast, per the setting); any other failure of a sleeping agent's session marks the turn
     /// as cut so it continues on wake.
-    pub(super) fn turn_failed(&mut self, sid: u64, msg: &str, cx: &mut Context<Self>) {
+    pub(super) fn turn_failed(&mut self, sid: u64, msg: &str, reported_at: Option<i64>, cx: &mut Context<Self>) {
         let Some(s) = self.sessions.iter().find(|s| s.id == sid) else { return };
         let (agent, profile) = (s.agent, s.profile_id.clone());
-        if moe_core::migrate::is_rate_limit_error(msg) || sleep::is_plan_limit(msg) {
+        let codex = agent == moe_acp::AgentKind::Codex;
+        let quota_failure = if codex {
+            reported_at.is_some() || sleep::is_codex_plan_limit(msg)
+        } else {
+            sleep::is_plan_limit(msg) || moe_core::migrate::is_rate_limit_error(msg)
+        };
+        if quota_failure {
             if self.limit_mode == LimitMode::Migrate {
                 self.suggest_quota_migration_from(agent, profile.as_deref(), cx);
                 return;
             }
             let now = now_secs();
             let exact = self.exact_reset(agent, profile.as_deref(), now);
-            let until = if agent == moe_acp::AgentKind::Codex && sleep::is_plan_limit(msg) {
-                exact.or_else(|| sleep::sleep_until(msg, None, now))
+            let until = if codex {
+                let known = exact.or_else(|| self.sleeps.until(&sleep::key(agent.code(), profile.as_deref())));
+                Some(sleep::codex_sleep_until(msg, known, reported_at.unwrap_or(now).min(now), None))
             } else {
                 sleep::sleep_until(msg, exact, now)
             };
@@ -195,7 +203,10 @@ impl Moe {
                     if this.sleeps.until(&key) != Some(expected_reset) {
                         return;
                     }
-                    let still = lim.as_ref().and_then(|l| l.blocking_reset(now_secs()));
+                    let now = now_secs();
+                    let still = lim.as_ref().and_then(|l| {
+                        if agent == moe_acp::AgentKind::Codex { l.codex_blocking_reset(now) } else { l.blocking_reset(now) }
+                    });
                     if let Some(l) = lim {
                         this.profile_limits.insert(own, l);
                     }
