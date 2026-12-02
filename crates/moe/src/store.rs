@@ -636,4 +636,50 @@ mod tests {
         let _ = std::fs::remove_file(copy);
         let _ = std::fs::remove_file(p);
     }
+
+    /// Card #202 measurement, not a regression test: `MOE_MEASURE=inline|slices cargo test -p moe
+    /// measure_writer_vs_main_thread -- --ignored --nocapture` under `/usr/bin/time -l`. A writer thread
+    /// saves a 9 MB conversation 20 times (one new item each, a turn end); the main thread
+    /// meanwhile writes a card-like row through the other connection and records its worst wait.
+    #[test]
+    #[ignore]
+    fn measure_writer_vs_main_thread() {
+        use std::time::{Duration, Instant};
+        let chunked = std::env::var("MOE_MEASURE").is_ok_and(|m| m == "slices");
+        let (mut db, p) = temp_db("measure");
+        let main_db = Db::open(&p).unwrap();
+        let mut t = Transcript::default();
+        for i in 0..3000 {
+            t.push_user(format!("{i} {}", "x".repeat(3000)), vec![]);
+        }
+        let (mut row, _) = with_images("a", vec![]);
+        let done = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+        let flag = done.clone();
+        let mut w = Written::new();
+        write_save(&mut db, &mut w, chunked, &mut row, &mut t).unwrap(); // the first save of a run writes everything; measure the steady state
+        let writer = std::thread::spawn(move || {
+            let started = Instant::now();
+            let mut bytes = 0;
+            for i in 0..20 {
+                t.push_user(format!("turn {i}"), vec![]);
+                bytes += write_save(&mut db, &mut w, chunked, &mut row, &mut t).unwrap();
+            }
+            flag.store(true, std::sync::atomic::Ordering::SeqCst);
+            (started.elapsed(), bytes)
+        });
+        let mut worst = Duration::ZERO;
+        let mut n = 0;
+        while !done.load(std::sync::atomic::Ordering::SeqCst) {
+            let at = Instant::now();
+            main_db.set_setting("probe", &n.to_string()).unwrap();
+            worst = worst.max(at.elapsed());
+            n += 1;
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        let (took, bytes) = writer.join().unwrap();
+        eprintln!("MEASURE mode={} 20 saves: {} ms, {} bytes sent to the db, main-thread write worst wait {} ms over {n} writes", if chunked { "slices" } else { "inline" }, took.as_millis(), bytes, worst.as_millis());
+        for x in ["", "-wal", "-shm"] {
+            let _ = std::fs::remove_file(format!("{}{x}", p.display()));
+        }
+    }
 }
