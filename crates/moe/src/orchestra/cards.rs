@@ -69,6 +69,9 @@ impl Moe {
         {
             self.send_system(wid, format!("[moe] Your card came back from validation. Fix this, then move it to validating again (epoch {}):\n{}", card.lease_epoch, short(n, 3000)), "note", cx);
         }
+        if card.lane == "ready" && before.lane != "ready" {
+            self.consequences_before_integrate(&card, cx);
+        }
         if before.lane != card.lane {
             self.stop_finished_agents(Some(id), cx);
             let mut text = format!("card #{id} \"{}\" moved {} → {}", card.title, before.lane, card.lane);
@@ -338,13 +341,17 @@ impl Moe {
                 if holds_session(card.session_key.as_deref(), self.sessions.iter().map(|s| (s.key.as_str(), s.archived))) {
                     return Err(format!("card #{id} already has a worker session; call stop_session(end) on it first, then spawn again"));
                 }
+                let caller_agent = caller.map(|c| c.agent);
+                if let Some(held) = self.consequences_gate(&card, a["acknowledged"].as_bool().unwrap_or(false), cx)? {
+                    return Ok(held);
+                }
                 let base = base_branch(&project).ok_or("no base branch yet: ask the user which branch the work starts from and merges into (suggest develop or main), then call set_base_branch")?;
                 // Paths are known up front; the git work (worktree add) runs in the background below.
                 let (dir, branch) = (worktree_dir(&project, id), format!("moe/card-{id}"));
                 // The user's pick for workers (project override, else global) wins over the orchestrator's.
                 let proj_worker = project_pick(&project, "worker_agent").and_then(|c| AgentKind::from_code(&c));
                 let picked = proj_worker.or_else(|| global_pick("worker_agent").and_then(|c| AgentKind::from_code(&c)));
-                let agent = picked.or_else(|| a["agent"].as_str().and_then(AgentKind::from_code)).or(caller.map(|c| c.agent)).unwrap_or(self.agent);
+                let agent = picked.or_else(|| a["agent"].as_str().and_then(AgentKind::from_code)).or(caller_agent).unwrap_or(self.agent);
                 let raw_model = if proj_worker.is_some() {
                     project_pick(&project, "worker_model")
                 } else {
@@ -367,7 +374,8 @@ impl Moe {
                 }
                 self.save(sid);
                 let card = store::with("card", |db| db.card(id)).unwrap_or(card);
-                let prompt = worker_prompt(&card, &dir, &branch, epoch, &brief);
+                let mitigations = super::shown_report(&card).map(|(_, r)| r.brief_block()).unwrap_or_default();
+                let prompt = worker_prompt(&card, &dir, &branch, epoch, &format!("{brief}{mitigations}"));
                 // The brief goes out once the warm target is in place, so no cargo runs mid-clone.
                 let (proj, wdir, br, base) = (project.clone(), dir.clone(), branch.clone(), base);
                 // FigCraft is read alongside the worktree setup, with its own timeout: it never delays or blocks the spawn.

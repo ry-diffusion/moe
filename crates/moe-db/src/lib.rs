@@ -231,6 +231,10 @@ CREATE TABLE IF NOT EXISTS card_frames(
   page TEXT NOT NULL DEFAULT '', revision INTEGER NOT NULL DEFAULT 0, linked_at INTEGER NOT NULL,
   PRIMARY KEY (card_id, doc, frame)
 );
+CREATE TABLE IF NOT EXISTS consequences(
+  card_id INTEGER NOT NULL, kind TEXT NOT NULL, rev TEXT NOT NULL, report TEXT NOT NULL, at INTEGER NOT NULL,
+  PRIMARY KEY (card_id, kind)
+);
 CREATE TABLE IF NOT EXISTS bench_runs(
   id INTEGER PRIMARY KEY AUTOINCREMENT, suite_run TEXT NOT NULL, at INTEGER NOT NULL, task TEXT NOT NULL, agent TEXT NOT NULL,
   passed INTEGER NOT NULL, secs REAL NOT NULL, tokens INTEGER NOT NULL, cost REAL, turns INTEGER NOT NULL,
@@ -575,6 +579,16 @@ impl Db {
     }
 
     /// Appends to the card's history; `kind` "decision" is the decision log.
+    /// The cached consequences report of a card (`kind`: spec | diff) and the revision it was made for.
+    pub fn consequences(&self, card_id: i64, kind: &str) -> Result<Option<(String, String)>> {
+        Ok(self.conn.query_row("SELECT rev, report FROM consequences WHERE card_id = ?1 AND kind = ?2", params![card_id, kind], |r| Ok((r.get(0)?, r.get(1)?))).optional()?)
+    }
+
+    pub fn set_consequences(&self, card_id: i64, kind: &str, rev: &str, report: &str) -> Result<()> {
+        self.conn.execute("INSERT OR REPLACE INTO consequences(card_id, kind, rev, report, at) VALUES(?1, ?2, ?3, ?4, ?5)", params![card_id, kind, rev, report, now()])?;
+        Ok(())
+    }
+
     pub fn log(&self, card_id: i64, kind: &str, text: &str) -> Result<()> {
         self.conn.execute("INSERT INTO card_events(card_id, at, kind, text) VALUES(?1, ?2, ?3, ?4)", params![card_id, now(), kind, text])?;
         Ok(())
@@ -737,6 +751,18 @@ mod tests {
 
     fn card(db: &Db, title: &str, urgent: bool) -> i64 {
         db.add_card(&NewCard { project: "p".into(), title: title.into(), urgent, ..Default::default() }).unwrap()
+    }
+
+    #[test]
+    fn consequences_are_cached_per_card_and_kind_and_replaced_on_a_new_rev() {
+        let db = Db::memory().unwrap();
+        assert_eq!(db.consequences(1, "spec").unwrap(), None);
+        db.set_consequences(1, "spec", "r1", "{}").unwrap();
+        db.set_consequences(1, "diff", "d1", "{\"a\":1}").unwrap();
+        db.set_consequences(1, "spec", "r2", "{\"b\":2}").unwrap();
+        assert_eq!(db.consequences(1, "spec").unwrap(), Some(("r2".into(), "{\"b\":2}".into())));
+        assert_eq!(db.consequences(1, "diff").unwrap().unwrap().0, "d1");
+        assert_eq!(db.consequences(2, "spec").unwrap(), None);
     }
 
     #[test]

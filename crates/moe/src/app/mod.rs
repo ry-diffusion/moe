@@ -176,6 +176,8 @@ pub struct Moe {
     pub integrating: Option<i64>,
     /// Autopilot's state (orchestra/autopilot.rs).
     pub autopilot: crate::orchestra::Autopilot,
+    /// Consequences reports in flight and which are expanded (orchestra/consequences.rs).
+    pub consequences: crate::orchestra::Consequences,
     /// The composer starts with "/": the command list is showing.
     pub slash_open: bool,
     /// The highlighted row of that list.
@@ -352,6 +354,7 @@ impl Moe {
             loop_guard: moe_core::loopguard::LoopGuard::default(),
             integrating: None,
             autopilot: crate::orchestra::Autopilot::default(),
+            consequences: crate::orchestra::Consequences::default(),
             slash_open: false,
             slash_sel: 0,
             mention_cache: HashMap::new(),

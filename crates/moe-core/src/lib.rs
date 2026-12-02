@@ -3,6 +3,7 @@
 
 pub mod artifact;
 pub mod blast_radius;
+pub mod consequences;
 pub mod icon;
 pub mod loopguard;
 pub mod migrate;
