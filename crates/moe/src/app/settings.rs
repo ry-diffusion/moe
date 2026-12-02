@@ -25,6 +25,7 @@ impl Moe {
             notifications: Some(self.notifications),
             names: self.project_names.clone(),
             icons: self.custom_icons.clone(),
+            feat_blast_radius: Some(self.feat_blast_radius),
         }
         .save();
     }
@@ -94,7 +95,7 @@ impl Moe {
             return;
         }
         let main = cx.entity();
-        let view = cx.new(|cx| crate::settings_window::SettingsWindow::new(main, window.window_handle(), cx));
+        let view = cx.new(|cx| crate::settings_window::SettingsWindow::new(main, window.window_handle(), window, cx));
         tracing::info!("settings opened");
         let bg = crate::theme::Pal::of(cx).content;
         // Solid + full-bleed (p_0 + overflow_hidden, no top title bar) so the Settings sidebar runs

@@ -118,21 +118,39 @@ impl Moe {
             return;
         }
         self.composer.update(cx, |s, cx| s.set_value("", window, cx));
-        // Busy: like Claude Desktop, the message joins the running turn (steer, ADR 0012); agy
-        // can't steer, so it queues and goes out when the turn ends.
-        if text != "/clear"
-            && let Some(id) = self.current
-            && self.is_busy(id)
-        {
-            let images = std::mem::take(&mut self.attachments);
-            self.queue_message(id, text, images, defer, cx);
-            return;
-        }
-        // Moe's own command: a fresh conversation (the agent is stopped; nothing is sent).
+        // Moe's own commands (not sent to the agent).
         if text == "/clear" {
             if let Some(id) = self.current {
                 self.clear_session(id, cx);
             }
+            return;
+        }
+        if text == "/remember" || text.starts_with("/remember ") {
+            let dir = self.mention_dir();
+            let rule = text.strip_prefix("/remember").unwrap_or_default().trim();
+            if rule.is_empty() {
+                self.notify_simple("remember", self.i18n.t("mem-usage"), None, moe_plugins::wit_ui::Color::Amber, cx);
+            } else {
+                match crate::memory::append_rule(&dir, rule) {
+                    Ok(true) => self.notify_simple("remember", self.i18n.t("mem-saved"), Some(rule.to_string()), moe_plugins::wit_ui::Color::Green, cx),
+                    Ok(false) => self.notify_simple("remember", self.i18n.t("mem-exists"), Some(rule.to_string()), moe_plugins::wit_ui::Color::Muted, cx),
+                    Err(e) => self.notify_simple("remember", e.to_string(), None, moe_plugins::wit_ui::Color::Red, cx),
+                }
+            }
+            return;
+        }
+        if text == "/map" {
+            self.open_symbol_map(window, cx);
+            return;
+        }
+        // Moe's own commands above never reach the agent, even while a turn runs.
+        // Busy: like Claude Desktop, the message joins the running turn (steer, ADR 0012); agy
+        // can't steer, so it queues and goes out when the turn ends.
+        if let Some(id) = self.current
+            && self.is_busy(id)
+        {
+            let images = std::mem::take(&mut self.attachments);
+            self.queue_message(id, text, images, defer, cx);
             return;
         }
         let images = std::mem::take(&mut self.attachments);
@@ -142,6 +160,77 @@ impl Moe {
         };
         self.jump_to_latest(cx);
         self.send_user(sid, text, images, cx);
+    }
+
+    pub(crate) fn notify_simple(&mut self, id: &str, title: String, body: Option<String>, color: moe_plugins::wit_ui::Color, cx: &mut Context<Self>) {
+        self.notify(
+            id,
+            moe_plugins::wit_ui::Notification {
+                title,
+                body,
+                color,
+                progress: moe_plugins::wit_ui::Progress::None,
+                sticky: false,
+                buttons: vec![],
+            },
+        );
+        cx.notify();
+    }
+
+    /// Generates and displays the lightweight symbol map of the active folder.
+    pub fn open_symbol_map(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let dir = self.mention_dir();
+        let wh = window.window_handle();
+        let entity = cx.entity();
+        let (title, copy_lbl, insert_lbl, empty_msg) = (
+            self.i18n.t("map-title"),
+            self.i18n.t("set-copy-cmd"),
+            self.i18n.t("map-insert"),
+            self.i18n.t("map-empty"),
+        );
+        cx.spawn(async move |this, cx| {
+            let map = cx
+                .background_executor()
+                .spawn(async move {
+                    let files = crate::mention::list(&dir);
+                    moe_core::repomap::build_map(&dir, &files, 8_000)
+                })
+                .await;
+            if map.is_empty() {
+                let _ = this.update(cx, |this, cx| {
+                    this.notify_simple("map-empty", empty_msg, None, moe_plugins::wit_ui::Color::Muted, cx);
+                });
+                return;
+            }
+            let _ = wh.update(cx, |_, window, cx| {
+                let inserted = format!("[Symbol Map]\n{map}");
+                let e = entity.clone();
+                crate::view::open_preview_dialog(
+                    window,
+                    cx,
+                    title,
+                    map,
+                    "",
+                    copy_lbl,
+                    Some((
+                        insert_lbl,
+                        std::sync::Arc::new(move |window, cx| {
+                            let val = inserted.clone();
+                            e.update(cx, |this, cx| {
+                                this.composer.update(cx, |st, cx| {
+                                    let cur = st.value().to_string();
+                                    let next = if cur.trim().is_empty() { val.clone() } else { format!("{cur}\n\n{val}") };
+                                    st.set_value(next, window, cx);
+                                    st.focus(window, cx);
+                                });
+                                cx.notify();
+                            });
+                        }),
+                    )),
+                );
+            });
+        })
+        .detach();
     }
 
     /// A message from the user (or another session): resets the orchestrator's round count
@@ -158,13 +247,18 @@ impl Moe {
         s.rounds = 0;
         let mut blocks: Vec<Value> = images.iter().map(Img::to_block).collect();
         // A fork's first message carries the conversation it came from.
-        let sent = if std::mem::take(&mut s.fork_context) { format!("{}
+        let forked = std::mem::take(&mut s.fork_context);
+        let sent = if forked { format!("{}
 
 ---
 {text}", fork_preamble(s)) } else { text.clone() };
-        let sent = match s.preamble.take() {
-            Some(pre) => format!("{pre}\n\n---\n\n{sent}"),
-            None => sent,
+        // Memory goes into a chat's first message, and into the first one after a fork, rewind or migration.
+        let fresh = s.t.items.is_empty() | forked | std::mem::take(&mut s.inject_memory);
+        let mem = (s.role == "chat" && fresh).then(|| crate::memory::context_block(&s.cwd)).flatten();
+        let sent = match (s.preamble.take(), mem) {
+            (Some(pre), _) => format!("{pre}\n\n---\n\n{sent}"),
+            (None, Some(m)) => format!("{m}\n\n---\n\n{sent}"),
+            (None, None) => sent,
         };
         if !sent.is_empty() {
             blocks.insert(0, json!({"type": "text", "text": sent}));
