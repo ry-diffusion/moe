@@ -139,7 +139,7 @@ impl Moe {
         let p = *p;
         match n {
             Node::Tile { pane: Pane::Chat, .. } => chat.take().unwrap_or_else(|| div().into_any_element()),
-            Node::Tile { pane, .. } => self.pane_tile(sid, *pane, &p, window, cx),
+            Node::Tile { pane, .. } => self.pane_tile(sid, *pane, &p, None, window, cx),
             Node::Stack { id, dir, children, .. } => {
                 // Side dock stack: tabbed by default, with a one-click toggle to split side-by-side (#37).
                 let is_side_dock = *dir == Dir::Column && children.len() > 1 && children.iter().all(|c| !matches!(c, Node::Tile { pane: Pane::Chat, .. }));
@@ -253,32 +253,39 @@ impl Moe {
         let active = layout.active_side_pane().unwrap_or(Pane::Picker);
         let plugin_views = self.plugin_views_snapshot();
         let split_tip = self.i18n.t("panel-dock-split");
-        let mut bar = h_flex()
-            .id("side-dock-tabs")
-            .h(z(34.))
-            .flex_none()
-            .px(z(6.))
-            .gap(z(4.))
-            .items_center()
-            .bg(p.chrome)
-            .border_b_1()
-            .border_color(p.line)
-            .overflow_hidden();
-
-        for (idx, pane) in panes.iter().copied().enumerate() {
-            let is_on = pane == active;
-            let (ic, label) = if pane == Pane::Plugin {
-                match self.active_plugin_view(sid, &plugin_views) {
-                    Some((_, v)) => (plugin_icon_path(v.icon.as_deref()), v.title.clone()),
-                    None => (pane_icon(pane), self.i18n.t(pane_key(pane))),
+        let busy_plugins = self.plugins.busy_plugins();
+        let active_view = self.active_plugin_view(sid, &plugin_views).map(|(k, _)| k.clone());
+        // One tab per pane; the plugin pane gets one tab per plugin view, so there's a single bar.
+        let mut tabs: Vec<(String, &'static str, String, bool, Option<(String, String)>, bool, Option<moe_plugins::wit_ui::Color>, Pane)> = vec![];
+        for pane in panes.iter().copied() {
+            if pane == Pane::Plugin && !plugin_views.is_empty() {
+                for ((pl, id), v) in &plugin_views {
+                    let on = pane == active && active_view.as_ref().is_some_and(|k| k.0 == *pl && k.1 == *id);
+                    tabs.push((format!("{pl}-{id}"), plugin_icon_path(v.icon.as_deref()), v.title.clone(), on, Some((pl.clone(), id.clone())), busy_plugins.contains(pl), v.badge.as_ref().map(|b| b.color), pane));
                 }
             } else {
-                (pane_icon(pane), self.i18n.t(pane_key(pane)))
-            };
-            bar = bar.child(
+                tabs.push((format!("{pane:?}"), pane_icon(pane), self.i18n.t(pane_key(pane)), pane == active, None, false, None, pane));
+            }
+        }
+        let bar = h_flex()
+            .id("side-dock-tabs")
+            .flex_1()
+            .min_w_0()
+            .gap(z(4.))
+            .items_center()
+            .overflow_hidden()
+            .children(tabs.into_iter().map(|(key, ic, label, is_on, view, busy, badge, pane)| {
+                let color = if is_on { p.text } else { p.muted };
+                let leading: AnyElement = if busy {
+                    crate::spinner::ispinner(SharedString::from(format!("dock-tab-sp-{key}")), crate::view::IC_SM, color).into_any_element()
+                } else {
+                    crate::view::icon(ic, crate::view::IC_SM, color).into_any_element()
+                };
+                let open = view.clone();
                 h_flex()
-                    .id(SharedString::from(format!("dock-tab-{idx}-{pane:?}")))
+                    .id(SharedString::from(format!("dock-tab-{key}")))
                     .h(z(24.))
+                    .flex_none()
                     .px(z(8.))
                     .gap(z(5.))
                     .items_center()
@@ -287,11 +294,12 @@ impl Moe {
                     .text_size(z(12.))
                     .when(is_on, |d| d.bg(p.fill).text_color(p.text).font_weight(FontWeight::MEDIUM))
                     .when(!is_on, |d| d.text_color(p.muted).hover(move |st| st.bg(p.hover).text_color(p.text)))
-                    .child(crate::view::icon(ic, crate::view::IC_SM, if is_on { p.text } else { p.muted }))
+                    .child(leading)
                     .child(div().max_w(z(120.)).truncate().child(label))
+                    .when_some(badge, |d, c| d.child(div().size(z(5.5)).flex_none().rounded_full().bg(crate::view::color_of(&p, c))))
                     .child(
                         div()
-                            .id(SharedString::from(format!("dock-tab-x-{idx}-{pane:?}")))
+                            .id(SharedString::from(format!("dock-tab-x-{key}")))
                             .p(z(2.))
                             .rounded(z(4.))
                             .hover(move |st| st.bg(p.hover))
@@ -304,38 +312,32 @@ impl Moe {
                             })),
                     )
                     .on_click(cx.listener(move |this, _, _, cx| {
+                        if let Some((pl, id)) = open.clone() {
+                            this.layout_mut(sid).plugin_view = Some((pl, id));
+                        }
                         this.layout_mut(sid).focus_tab(pane);
                         this.save_layout(sid, true);
                         cx.notify();
-                    })),
-            );
-        }
-
-        bar = bar.child(div().flex_1()).child(
-            gpui_component::button::Button::new("dock-to-split")
-                .ghost()
-                .xsmall()
-                .icon(gpui_component::Icon::empty().path(ph!("columns")))
-                .tooltip(split_tip)
-                .on_click(cx.listener(move |this, _, _, cx| {
-                    this.layout_mut(sid).toggle_side_split();
-                    this.save_layout(sid, true);
-                    cx.notify();
-                })),
-        );
-
-        let body = self.pane_tile(sid, active, &p, window, cx);
-        v_flex()
-            .size_full()
-            .min_w_0()
-            .min_h_0()
-            .child(bar)
-            .child(div().flex_1().min_h_0().w_full().child(body))
-            .into_any_element()
+                    }))
+            }))
+            .into_any_element();
+        let split = gpui_component::button::Button::new("dock-to-split")
+            .ghost()
+            .small()
+            .icon(gpui_component::Icon::empty().path(ph!("columns")))
+            .tooltip(split_tip)
+            .on_click(cx.listener(move |this, _, _, cx| {
+                this.layout_mut(sid).toggle_side_split();
+                this.save_layout(sid, true);
+                cx.notify();
+            }))
+            .into_any_element();
+        self.pane_tile(sid, active, &p, Some((bar, split)), window, cx)
     }
 
-    /// A pane in its tile: a header (what it is, close) over its content.
-    fn pane_tile(&mut self, sid: u64, pane: Pane, p: &Pal, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
+    /// A pane in its tile: a header (what it is, close) over its content. In the tabbed dock the
+    /// header carries the dock's tabs and split toggle instead of its own title.
+    fn pane_tile(&mut self, sid: u64, pane: Pane, p: &Pal, dock: Option<(AnyElement, AnyElement)>, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
         let p = *p;
         let plugin_views = self.plugin_views_snapshot();
         let active_pv = (pane == Pane::Plugin).then(|| self.active_plugin_view(sid, &plugin_views).cloned()).flatten();
@@ -375,7 +377,10 @@ impl Moe {
             })
             .collect();
         let busy_plugins = self.plugins.busy_plugins();
-        let header_left: AnyElement = if pane == Pane::Plugin && !plugin_views.is_empty() {
+        let (dock_tabs, dock_split) = dock.unzip();
+        let header_left: AnyElement = if let Some(tabs) = dock_tabs {
+            tabs
+        } else if pane == Pane::Plugin && !plugin_views.is_empty() {
             let active_key = active_pv.as_ref().map(|(k, _)| k);
             if plugin_views.len() > 1 {
                 h_flex()
@@ -507,6 +512,7 @@ impl Moe {
                     .text_color(p.muted)
                     .child(header_left)
                     .children(header_actions)
+                    .children(dock_split)
                     // Claude's "+": every pane + plugin views as checkbox items.
                     .child(
                         gpui_component::button::Button::new(SharedString::from(format!("pane-add-{pane:?}")))
