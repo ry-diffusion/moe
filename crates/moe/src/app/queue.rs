@@ -14,7 +14,15 @@ impl Moe {
             return;
         }
         let Some(s) = self.session_mut(sid) else { return };
-        if s.running || s.connecting || s.queued.iter().any(|m| m.steering) || s.queued.is_empty() {
+        if s.running || s.connecting || s.queued.iter().any(|m| m.steering) {
+            return;
+        }
+        let handoff = s.queued.first().is_some_and(|m| m.system.as_deref() == Some("migrate"));
+        if !handoff && let Some(blocks) = s.queue.pop_front() {
+            self.send_blocks_next(sid, blocks, true, cx);
+            return;
+        }
+        if s.queued.is_empty() {
             return;
         }
         let message = s.queued.remove(0);

@@ -222,10 +222,7 @@ impl Moe {
                 self.plugins.emit(ev);
                 // The acp id is the resume token: without a save a crash before the first turn ends loses it.
                 self.save(sid);
-                let Some(s) = self.session_mut(sid) else { return };
-                for blocks in std::mem::take(&mut s.queue) {
-                    self.send_blocks(sid, blocks, cx);
-                }
+                self.send_queued(sid, cx);
             }
             Err(e) => {
                 tracing::error!(sid, error = %e, "could not open session");
@@ -444,7 +441,7 @@ impl Moe {
         }
         let decision = orchestrator::decide(&s.t, &stop, s.level, s.rounds);
         // A message the user queued takes the next turn instead of an automatic continue.
-        let auto = matches!(decision, Decision::Continue(_)) && s.level.max_rounds() > s.rounds && s.queued.is_empty();
+        let auto = matches!(decision, Decision::Continue(_)) && s.level.max_rounds() > s.rounds && s.queue.is_empty() && s.queued.is_empty();
         let prompt = match &decision {
             Decision::Continue(n) if auto => Some(n.prompt()),
             _ => None,
