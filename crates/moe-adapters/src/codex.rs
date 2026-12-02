@@ -91,7 +91,7 @@ impl Codex {
         let weak = Arc::downgrade(&me);
         let weak_end = Arc::downgrade(&me);
         let (acp_for_resume, sid_for_resume) = (acp.clone(), sid.clone());
-        let mut tr = Translate { acp, sid, outputs: HashMap::new(), streamed: HashSet::new() };
+        let mut tr = Translate { acp, sid, outputs: HashMap::new(), streamed: HashSet::new(), quota_error: None };
         crate::read_lines(
             stdout,
             move |v| {
@@ -275,6 +275,7 @@ struct Translate {
     outputs: HashMap<String, String>,
     /// Agent messages that arrived as deltas (their completed item must not repeat the text).
     streamed: HashSet<String>,
+    quota_error: Option<String>,
 }
 
 /// Asks for the skills (the "/" list) and sends them as the agent's commands; again on `skills/changed`.
@@ -443,6 +444,18 @@ fn step_status(s: &str) -> &'static str {
     }
 }
 
+fn codex_quota_error(error: &Value) -> Option<String> {
+    let msg = error["message"].as_str().unwrap_or_default();
+    if msg.to_ascii_lowercase().contains("usage limit") {
+        return Some(msg.to_string());
+    }
+    let info = error.get("codexErrorInfo").or_else(|| error["data"].get("codexErrorInfo"));
+    if info.is_some_and(|value| value == "usageLimitExceeded") {
+        return Some(if msg.is_empty() { "Codex usage limit reached".into() } else { format!("Codex usage limit: {msg}") });
+    }
+    None
+}
+
 impl Translate {
     fn up(&self, u: Value) {
         self.acp.update(&self.sid, u);
@@ -454,7 +467,7 @@ impl Translate {
             (None, Some(id)) => {
                 if let Some(r) = id.as_u64().and_then(|i| me.waiting.lock().unwrap().remove(&i)) {
                     r(match v.get("error") {
-                        Some(e) => Err(e["message"].as_str().unwrap_or("error").to_string()),
+                        Some(e) => Err(codex_quota_error(e).unwrap_or_else(|| e["message"].as_str().unwrap_or("error").to_string())),
                         None => Ok(v["result"].clone()),
                     });
                 }
@@ -513,6 +526,7 @@ impl Translate {
         match method {
             "skills/changed" => ask_skills(me, self.acp.clone(), self.sid.clone(), true),
             "turn/started" => {
+                self.quota_error = None;
                 let turn = p["turn"]["id"].as_str().map(str::to_string);
                 me.turn.lock().unwrap().clone_from(&turn);
                 // Stop pressed before this turn id existed: cancel() had nothing to interrupt.
@@ -548,6 +562,9 @@ impl Translate {
                 *me.last_usage.lock().unwrap() = (i, o);
                 self.up(json!({"sessionUpdate": "usage_update", "used": i + o, "size": u["modelContextWindow"].as_u64().unwrap_or(0)}));
             }
+            "account/rateLimits/updated" => {
+                self.up(json!({"sessionUpdate": "session_info_update", "_meta": {"moe": {"codexRateLimits": p["rateLimits"]}}}));
+            }
             "thread/name/updated" => {
                 if let Some(n) = p["name"].as_str().or(p["threadName"].as_str()) {
                     self.up(json!({"sessionUpdate": "session_info_update", "title": n}));
@@ -558,18 +575,30 @@ impl Translate {
                 let status = t["status"].as_str().unwrap_or("completed");
                 let cancelled = *me.cancelled.lock().unwrap();
                 let stop = if cancelled || status == "interrupted" { "cancelled" } else { "end_turn" };
-                if status == "failed" {
+                let notified_quota = self.quota_error.take();
+                let quota = if status == "failed" && !cancelled { codex_quota_error(&t["error"]).or(notified_quota) } else { None };
+                if status == "failed" && quota.is_none() {
                     let msg = t["error"]["message"].as_str().unwrap_or("turn failed");
                     self.up(json!({"sessionUpdate": "agent_message_chunk", "content": {"type": "text", "text": format!("\n\n**Error:** {msg}")}}));
                 }
                 let (i, o) = *me.last_usage.lock().unwrap();
                 tracing::info!(status, stop, "codex turn completed");
                 self.streamed.clear();
-                me.finish(Ok(json!({"stopReason": stop, "usage": {"inputTokens": i, "outputTokens": o, "totalTokens": i + o}})));
+                let mut result = json!({"stopReason": stop, "usage": {"inputTokens": i, "outputTokens": o, "totalTokens": i + o}});
+                if let Some(quota) = quota {
+                    result["_meta"]["moe"]["quotaError"] = json!(quota);
+                }
+                me.finish(Ok(result));
             }
             "error" => {
                 let msg = p["error"]["message"].as_str().or(p["message"].as_str()).unwrap_or("error");
                 tracing::warn!(%msg, "codex error notification");
+                if let Some(error) = codex_quota_error(p.get("error").unwrap_or(p)) {
+                    if p["willRetry"] != true {
+                        self.quota_error = Some(error);
+                    }
+                    return;
+                }
                 self.up(json!({"sessionUpdate": "agent_message_chunk", "content": {"type": "text", "text": format!("\n\n**Codex:** {msg}\n")}}));
             }
             other => tracing::trace!(method = other, "codex notification ignored"),
@@ -802,7 +831,7 @@ mod tests {
     }
 
     fn translate() -> Translate {
-        Translate { acp: Acp::new(), sid: "s".into(), outputs: HashMap::new(), streamed: HashSet::new() }
+        Translate { acp: Acp::new(), sid: "s".into(), outputs: HashMap::new(), streamed: HashSet::new(), quota_error: None }
     }
 
     fn prompt_err(me: &Codex) -> std::sync::mpsc::Receiver<std::result::Result<Value, String>> {
@@ -827,6 +856,26 @@ mod tests {
         let id = *me.waiting.lock().unwrap().keys().next().unwrap();
         translate().on(&me, &json!({"id": id, "error": {"message": "model gone"}}));
         assert_eq!(rx.recv_timeout(Duration::from_secs(2)).unwrap().unwrap_err(), "model gone");
+    }
+
+    #[test]
+    fn a_codex_quota_notification_is_reported_on_the_failed_turn() {
+        let me = codex_sink();
+        let rx = prompt_err(&me);
+        let mut tr = translate();
+        let message = "You’ve hit your usage limit. Try again at 7:08 PM.";
+        let error = json!({"codexErrorInfo": "usageLimitExceeded", "message": message});
+        tr.on(&me, &json!({"method": "error", "params": {"error": error, "willRetry": false}}));
+        assert!(rx.try_recv().is_err(), "wait for the terminal turn before reporting the error");
+        tr.on(&me, &json!({"method": "turn/completed", "params": {"turn": {"status": "failed", "error": null}}}));
+        let result = rx.recv_timeout(Duration::from_secs(2)).unwrap().unwrap();
+        assert_eq!(result["_meta"]["moe"]["quotaError"], message);
+        assert_eq!(result["stopReason"], "end_turn");
+        assert!(tr.quota_error.is_none());
+
+        assert_eq!(codex_quota_error(&error).as_deref(), Some(message));
+        assert!(codex_quota_error(&json!({"message": "API is overloaded", "codexErrorInfo": "rateLimitExceeded"})).is_none());
+        assert_eq!(codex_quota_error(&json!({"codexErrorInfo": "usageLimitExceeded", "message": "Plan exhausted"})).as_deref(), Some("Codex usage limit: Plan exhausted"));
     }
 
     #[test]
