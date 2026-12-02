@@ -29,6 +29,7 @@ mod queue;
 mod send;
 mod sessions;
 mod settings;
+mod sleep;
 
 use send::auto_answer;
 
@@ -171,8 +172,12 @@ pub struct Moe {
     limits_in_flight: bool,
     /// [moe] notes waiting for a busy coordinator, per coordinator session.
     pub coord_queue: HashMap<u64, Vec<String>>,
+    /// Repeated identical messages between two sessions (card #160).
+    pub loop_guard: moe_core::loopguard::LoopGuard,
     /// A card is being merged (merges are serial).
     pub integrating: Option<i64>,
+    /// Autopilot's state (orchestra/autopilot.rs).
+    pub autopilot: crate::orchestra::Autopilot,
     /// The composer starts with "/": the command list is showing.
     pub slash_open: bool,
     /// The highlighted row of that list.
@@ -202,6 +207,15 @@ pub struct Moe {
     pub chat_find_idx: usize,
     pub feat_blast_radius: bool,
     pub start_figcraft: bool,
+    /// Design tab thumbnail height; None = the default.
+    pub design_thumb_h: Option<f32>,
+    /// Bumped on each thumbnail resize; the delayed save only runs for the latest.
+    pub design_thumb_gen: u64,
+    /// Agents asleep on a plan limit and until when (card #151); persisted in the db.
+    pub sleeps: moe_core::sleep::Sleeps,
+    pub limit_mode: moe_core::sleep::LimitMode,
+    /// Sleeping agents whose limits are being checked before they wake.
+    pub sleep_probing: std::collections::BTreeSet<String>,
 }
 
 /// What a sessions-MCP call wants from the UI thread.
@@ -338,7 +352,9 @@ impl Moe {
             limits_fetched: None,
             limits_in_flight: false,
             coord_queue: HashMap::new(),
+            loop_guard: moe_core::loopguard::LoopGuard::default(),
             integrating: None,
+            autopilot: crate::orchestra::Autopilot::default(),
             slash_open: false,
             slash_sel: 0,
             mention_cache: HashMap::new(),
@@ -358,6 +374,11 @@ impl Moe {
             chat_find_idx: 0,
             feat_blast_radius: s.feat_blast_radius.unwrap_or(true),
             start_figcraft: s.start_figcraft.unwrap_or(false),
+            design_thumb_h: s.design_thumb_h,
+            design_thumb_gen: 0,
+            sleeps: crate::store::with("load sleeps", |db| db.setting("sleeps")).flatten().map(|t| moe_core::sleep::Sleeps::from_json(&t)).unwrap_or_default(),
+            limit_mode: moe_core::sleep::LimitMode::from_code(s.limit_mode.as_deref()),
+            sleep_probing: std::collections::BTreeSet::default(),
         };
         me.add_project(me.cwd.clone(), cx);
         if me.start_figcraft {
@@ -376,6 +397,7 @@ impl Moe {
         me.next_id = n;
         // Already in the user's drag order, newest first among the rest.
         me.sessions = saved;
+        me.restore_cuts();
         // Agents that kept running under their holders while Moe was closed.
         for id in me.sessions.iter().map(|s| s.id).collect::<Vec<_>>() {
             me.reattach(id, cx);
@@ -440,6 +462,8 @@ impl Moe {
             InputEvent::PressEnter { shift, .. } => this.step_chat_find(!shift, cx),
             _ => {}
         }));
+        // Autopilot waits for a quiet window: note every keystroke.
+        me._subs.push(cx.observe_keystrokes(|this, _, _, _| this.autopilot.last_input = Some(std::time::Instant::now())));
         // Orchestrator rails: renew active workers' leases, expire silent ones.
         cx.spawn(async move |this, cx| {
             loop {

@@ -144,6 +144,9 @@ impl Moe {
                 // agy speaks plain ACP: no _moe/steer, so "next" waits for the turn's end.
                 let how = delivery(s.running, priority, s.agent != AgentKind::Agy)?;
                 let sender = from.and_then(|f| self.sessions.iter().find(|s| s.id == f)).map_or_else(|| "another session".to_string(), |f| format!("session {} ({})", f.id, f.display_title()));
+                if let Some(note) = self.guard_repeat(from, id, msg, cx) {
+                    return Ok(note);
+                }
                 let text = format!("[moe] Message from {sender}:\n{msg}");
                 tracing::info!(sid = id, priority, ?how, "send_message");
                 match how {

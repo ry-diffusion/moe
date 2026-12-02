@@ -212,6 +212,9 @@ impl Moe {
             if s_agent == AgentKind::Claude && s_profile.is_none() {
                 self.claude_limits.get_or_insert_default().apply_event(&val);
             }
+            if val["status"] == "rejected" {
+                self.quota_hit(s_agent, s_profile.as_deref(), cx);
+            }
         }
         // Persistent permission rules answer before the mode or the user does.
         let rule_ctx = matches!(ev, Event::Permission { .. }).then(|| (self.perm_rules.clone(), self.project_of(sid).map(|p| p.display().to_string()).unwrap_or_default(), I18n::new(self.i18n.lang)));
@@ -367,18 +370,26 @@ impl Moe {
             Ok(v) => v,
             Err(e) => {
                 let msg = e.to_string();
-                let (agent, profile_id) = (s.agent, s.profile_id.clone());
                 tracing::error!(sid, error = %msg, "prompt failed");
                 s.t.items.push(Item::Error { text: msg.clone() });
-                if moe_core::migrate::is_rate_limit_error(&msg) {
-                    self.suggest_quota_migration_from(agent, profile_id.as_deref(), cx);
-                }
+                self.turn_failed(sid, &msg, cx);
                 cx.notify();
                 return;
             }
         };
+        // Claude reports "You've hit your 5-hour limit" as an error update on a turn that still ends Ok.
+        let limit_text = match s.t.items.last() {
+            Some(Item::Error { text }) if moe_core::sleep::is_plan_limit(text) => Some(text.clone()),
+            _ => None,
+        };
+        s.sleep_cut = false;
         let stop = s.t.end_turn(&resp, secs);
         let cwd = s.cwd.clone();
+        if let Some(text) = limit_text {
+            self.turn_failed(sid, &text, cx);
+        } else if !self.sleeps.is_empty() {
+            self.save_cuts();
+        }
         self.save(sid);
         self.refresh_git(cwd, cx);
         let Some(s) = self.session_mut(sid) else { return };
@@ -400,9 +411,14 @@ impl Moe {
         self.plugins.emit(ev);
         let Some(s) = self.session_mut(sid) else { return };
         // "Done" adds nothing the agent's own last message doesn't already say.
+        let at_limit = matches!(decision, Decision::Stop { reason: orchestrator::StopWhy::RoundLimit });
         if decision != Decision::Done {
             s.t.items.push(Item::Orchestrator { decision, sent: prompt.is_some() });
         }
+        if at_limit {
+            self.round_limit_question(sid, cx);
+        }
+        let Some(s) = self.session_mut(sid) else { return };
         if let Some(p) = prompt {
             s.rounds += 1;
             self.send_blocks(sid, vec![json!({"type": "text", "text": p})], cx);

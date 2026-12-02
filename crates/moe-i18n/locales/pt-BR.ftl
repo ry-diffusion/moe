@@ -653,7 +653,6 @@ design-open = Abrir no FigCraft
 design-preview = Pré-visualizar protótipo
 design-send = Enviar ao agente
 design-comments = Comentários
-design-no-comments = Sem comentários
 design-loading = Carregando…
 design-empty-page = Esta página não tem camadas no topo.
 design-no-figcraft = O FigCraft não está aberto e este projeto não tem arquivo .figcraft. Instale o FigCraft (github.com/storytold/figcraft) e ative "Iniciar o FigCraft com o Moe" nos Ajustes.
@@ -707,3 +706,44 @@ panel-to-dock = Mover para o dock
 panel-dock-back = Devolver ao dock
 design-chip-loading = Carregando o design…
 design-chip-unavailable = Detalhes indisponíveis, só a prévia
+design-thumb-smaller = Miniaturas menores
+design-thumb-bigger = Miniaturas maiores
+design-zoom-in = Aumentar zoom
+design-zoom-out = Diminuir zoom
+design-zoom-fit = Ajustar à janela (clique para zerar)
+design-zoom-100 = Tamanho real (100%)
+design-comment-reply = Responder
+design-comment-reply-ph = Responder…
+design-comment-resolve = Resolver
+design-comment-reopen = Reabrir
+design-comment-show-resolved = Resolvidos
+design-zoom-fit-label = Ajustar
+
+# Autopilot (card #149)
+autopilot-on = Autopilot
+autopilot-off = Autopilot desligado
+autopilot-tip = Autopilot: o Moe integra cards prontos, inicia o próximo card da caixa de entrada quando um worker fica livre e, no projeto do próprio Moe, recompila e reinicia o app num momento calmo. Só chama você quando algo precisa de você. Cards com muito atrito nunca são iniciados por ele.
+happening-running = Rodando ({ $n })
+happening-waiting = Esperando ({ $n })
+happening-landed = Entrou desde a última vez que você olhou ({ $n })
+autopilot-disk-low = Autopilot pausado: pouco disco
+autopilot-disk-low-body = Só { $gb } GB livres; nenhum worker novo começa até haver 3 GB.
+autopilot-landed = { $n ->
+    [one] 1 mudança entrou
+   *[other] { $n } mudanças entraram
+}
+autopilot-restart-toast = Reiniciando para aplicar { $n } mudanças
+autopilot-postpone = Adiar 15 min
+autopilot-build-failed = Autopilot: o build falhou, o Moe não foi reiniciado
+sleep-badge = Dormindo até { $at }
+sleep-composer = Dormindo até { $at }. A mensagem será enviada às { $at }.
+sleep-wake-now = Acordar agora
+set-limit-title = Quando o limite do plano é atingido
+set-limit-mode = Ao atingir o limite de uso
+set-limit-sleep = Dormir e retomar
+set-limit-migrate = Oferecer migração
+set-limit-hint = Dormir e retomar pausa todas as sessões da conta e as continua quando a cota reinicia. Oferecer migração mostra um aviso para movê-las para outra conta ou engine.
+loop-blocked = [moe] Você enviou a mesma mensagem para { $to } 3 vezes e ela não foi entregue; a última resposta dele foi: { $reply } Mude de abordagem ou pergunte ao usuário.
+loop-needs-you = { $from } continua enviando a mesma mensagem para { $to }. Enviado: { $sent } Resposta: { $reply }
+limit-asks = { $title } parou no limite de rodadas e pergunta: { $question }
+needs-you-toast = Precisa de você

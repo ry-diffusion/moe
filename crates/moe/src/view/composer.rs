@@ -84,6 +84,19 @@ impl Moe {
         })
     }
 
+    /// "Sleeping until 13:00 · Message will be sent at 13:00" with a Wake now button (card #151).
+    fn sleep_band(&self, p: &Pal, cx: &mut Context<Self>) -> Option<AnyElement> {
+        let sid = self.cur()?.id;
+        let at = Self::sleep_clock(self.sleeping_until(sid)?);
+        let i = &self.i18n;
+        Some(h_flex().w_full().items_center().gap(z(8.)).px(z(12.)).py(z(6.)).text_size(z(12.5)).text_color(p.muted)
+            .child(icon(ph!("clock"), 13., p.amber))
+            .child(div().flex_1().min_w_0().truncate().child(i.ta("sleep-composer", &[("at", at.into())])))
+            .child(Button::new("wake-now").ghost().xsmall().label(i.t("sleep-wake-now"))
+                .on_click(cx.listener(move |this, _, _, cx| this.wake_now(sid, cx))))
+            .into_any_element())
+    }
+
     fn queue_band(&self, p: &Pal, cx: &mut Context<Self>) -> Option<AnyElement> {
         let s = self.cur()?;
         let sid = s.id;
@@ -266,6 +279,7 @@ impl Moe {
             .pt(z(6.))
             .pb(z(10.))
             .when_some(slash_list, gpui::ParentElement::child)
+            .children(self.sleep_band(&p, cx))
             .children(self.queue_band(&p, cx))
             .child(
                 v_flex()

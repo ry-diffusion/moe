@@ -55,8 +55,24 @@ pub struct Outline {
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct Comment {
+    pub id: i64,
     pub text: String,
+    pub author: String,
+    /// Seconds since 1970 (FigCraft's `created`), 0 when absent.
+    pub created: i64,
     pub resolved: bool,
+    /// The top-level frame it sits in.
+    pub frame: Option<i64>,
+    /// Page coordinates of the pin, when FigCraft reports them.
+    pub pos: Option<(f64, f64)>,
+    pub replies: Vec<Reply>,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct Reply {
+    pub author: String,
+    pub text: String,
+    pub created: i64,
 }
 
 pub enum Source {
@@ -182,11 +198,25 @@ impl Source {
         main.call("engine.execute", &json!({"document": doc_param(doc), "command": "select.set", "params": {"ids": [id]}}), QUICK).map(drop)
     }
 
-    /// A comment pinned at a page point of `frame`, signed as an agent.
-    pub fn add_comment(&self, doc: &str, page: i64, frame: i64, x: f64, y: f64, text: &str) -> Result<(), Error> {
+    /// A comment pinned at a page point of `frame`. `agent` None: written as the user (FigCraft's
+    /// Preferences name); Some(name): signed "<name> (agent)".
+    pub fn add_comment(&self, doc: &str, page: i64, frame: i64, x: f64, y: f64, text: &str, agent: Option<&str>) -> Result<(), Error> {
+        self.comment_cmd(doc, agent, "comment.add", json!({"x": x, "y": y, "text": text, "page": page, "anchor": frame}))
+    }
+
+    /// A reply to thread `id` (see `add_comment` for `agent`).
+    pub fn reply_comment(&self, doc: &str, id: i64, text: &str, agent: Option<&str>) -> Result<(), Error> {
+        self.comment_cmd(doc, agent, "comment.reply", json!({"id": id, "text": text}))
+    }
+
+    /// Resolves (or reopens) thread `id` (see `add_comment` for `agent`).
+    pub fn resolve_comment(&self, doc: &str, id: i64, resolved: bool, agent: Option<&str>) -> Result<(), Error> {
+        self.comment_cmd(doc, agent, "comment.resolve", json!({"id": id, "resolved": resolved}))
+    }
+
+    fn comment_cmd(&self, doc: &str, agent: Option<&str>, command: &str, params: Value) -> Result<(), Error> {
         let Source::App { main, .. } = self else { return Err(Error::Cli("comments need the FigCraft app".into())) };
-        let p = json!({"document": doc_param(doc), "agent": "Moe", "command": "comment.add", "params": {"x": x, "y": y, "text": text, "page": page, "anchor": frame}});
-        main.call("engine.execute", &p, QUICK).map(drop)
+        main.call("engine.execute", &comment_request(doc, agent, command, params), QUICK).map(drop)
     }
 
     /// Opens the prototype preview in the app (app only).
@@ -240,8 +270,34 @@ fn parse_outline(v: &Value) -> Result<Outline, Error> {
     Ok(Outline { current_page: v["currentPage"].as_i64(), pages, revision: h.finish() })
 }
 
+/// The `engine.execute` request of a comment command. `agent` (control-protocol.md) runs it for an
+/// AI agent of that name; without it the command acts as the user.
+fn comment_request(doc: &str, agent: Option<&str>, command: &str, params: Value) -> Value {
+    let mut p = json!({"document": doc_param(doc), "command": command, "params": params});
+    if let Some(a) = agent {
+        p["agent"] = json!(a);
+    }
+    p
+}
+
 fn parse_comments(v: &Value) -> Vec<Comment> {
-    v["comments"].as_array().into_iter().flatten().map(|c| Comment { text: c["text"].as_str().unwrap_or("").to_string(), resolved: c["resolved"].as_bool().unwrap_or(false) }).collect()
+    let created = |m: &Value| m["created"].as_f64().unwrap_or(0.) as i64;
+    let author = |m: &Value| m["author"].as_str().unwrap_or("").to_string();
+    v["comments"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .map(|c| Comment {
+            id: c["id"].as_i64().unwrap_or(-1),
+            text: c["text"].as_str().unwrap_or("").to_string(),
+            author: author(c),
+            created: created(c),
+            resolved: c["resolved"].as_bool().unwrap_or(false),
+            frame: c["frame"].as_i64(),
+            pos: c["x"].as_f64().zip(c["y"].as_f64()),
+            replies: c["replies"].as_array().into_iter().flatten().map(|r| Reply { author: author(r), text: r["text"].as_str().unwrap_or("").to_string(), created: created(r) }).collect(),
+        })
+        .collect()
 }
 
 fn find_cli() -> Option<PathBuf> {
@@ -296,6 +352,13 @@ mod tests {
     }
 
     #[test]
+    fn user_comments_carry_no_agent_key() {
+        let user = comment_request("d", None, "comment.reply", json!({"id": 1, "text": "x"}));
+        assert!(user.get("agent").is_none());
+        assert_eq!(comment_request("d", Some("Moe"), "comment.reply", json!({}))["agent"], "Moe");
+    }
+
+    #[test]
     fn outline_and_comments_parse_and_revision_follows_the_document() {
         let v = json!({"currentPage": 2, "dirty": false, "history": {"undo": ["a"], "redo": 0},
             "pages": [{"id": 1, "name": "P", "children": [{"id": 4, "name": "F", "width": 10.0, "height": 20.0}]}, {"id": 2, "name": "Q", "childCount": 3}]});
@@ -307,7 +370,9 @@ mod tests {
         assert_ne!(o.revision, parse_outline(&v2).unwrap().revision);
         assert_eq!(parse_outline(&v).unwrap().revision, o.revision);
         assert!(parse_outline(&json!({})).is_err());
-        assert_eq!(parse_comments(&json!({"comments": [{"text": "hi", "resolved": true}]})), [Comment { text: "hi".into(), resolved: true }]);
+        let cs = parse_comments(&json!({"comments": [{"id": 3, "text": "hi", "author": "Ana", "created": 5, "resolved": true, "frame": 7, "x": 1.0, "y": 2.0, "replies": [{"text": "ok", "author": "Bo", "created": 6}]}, {"text": "a"}]}));
+        assert_eq!((cs[0].id, cs[0].frame, cs[0].pos, cs[0].replies.len(), cs[0].replies[0].author.as_str()), (3, Some(7), Some((1., 2.)), 1, "Bo"));
+        assert_eq!((cs[1].id, cs[1].frame, cs[1].pos, cs[1].resolved), (-1, None, None, false));
     }
 
     #[test]
