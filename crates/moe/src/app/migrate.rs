@@ -274,7 +274,7 @@ impl Moe {
                     },
                 );
                 // A worker whose card is still open (validating, needs_you, ready…) can be handed back to building.
-                let active_work = active_work || (s.role == "worker" && card_lane.is_some_and(|l| l != "done"));
+                let active_work = active_work || moe_core::migrate::worker_card_open(&s.role, card_lane);
                 SessionCandidate {
                     id: s.id,
                     project,
