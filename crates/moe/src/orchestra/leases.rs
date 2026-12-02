@@ -51,13 +51,12 @@ pub(crate) fn should_auto_archive(enabled: bool, role: &str, card_lane: Option<&
     }
 }
 
-/// Whether an automatically archived session comes back because its card needs it again
-/// (`needs_you`/`building` for the worker, `validating` for the reviewer).
+/// Whether an automatically archived worker comes back because its card needs it again
+/// (`needs_you`/`building`). Reviewers are one per round, so they only return on a message.
 pub(crate) fn should_auto_unarchive(role: &str, card_lane: Option<&str>, auto_archived: bool) -> bool {
     auto_archived
         && match role {
             "worker" => matches!(card_lane, Some("building" | "needs_you")),
-            "reviewer" => card_lane == Some("validating"),
             _ => false,
         }
 }
@@ -192,6 +191,8 @@ impl Moe {
     pub fn stop_finished_agents(&mut self, card_id: Option<i64>, cx: &mut Context<Self>) {
         let mut stopped = false;
         let (auto, current) = (self.auto_archive, self.current);
+        // A pending GitHub check watch will resume its session: not finished yet.
+        let watching: Vec<String> = self.check_watches.iter().map(|w| w.session.clone()).collect();
         let mut archived = vec![];
         for s in &mut self.sessions {
             if !matches!(s.role.as_str(), "worker" | "reviewer") {
@@ -210,7 +211,7 @@ impl Moe {
             }
             if s.client.is_none() {
                 // Stopped (now or before): archive it if its role is over (never the one on screen).
-                let busy = s.running || s.connecting || s.t.tasks_running() || s.t.awake.is_some() || !s.queued.is_empty()
+                let busy = watching.contains(&s.key) || s.running || s.connecting || s.t.tasks_running() || s.t.awake.is_some() || !s.queued.is_empty()
                     || s.t.items.iter().any(|it| matches!(it, moe_core::Item::Permission(p) if p.answer.is_none()));
                 let kept = auto && !s.archived && archive_flag(&s.key).as_deref() == Some("kept");
                 if current != Some(s.id) && should_auto_archive(auto, &s.role, lane.as_deref(), s.archived, kept, busy) {
@@ -308,8 +309,7 @@ mod tests {
         assert!(should_auto_unarchive("worker", Some("needs_you"), true));
         assert!(!should_auto_unarchive("worker", Some("done"), true));
         assert!(!should_auto_unarchive("worker", Some("ready"), true));
-        assert!(should_auto_unarchive("reviewer", Some("validating"), true));
-        assert!(!should_auto_unarchive("reviewer", Some("building"), true));
+        assert!(!should_auto_unarchive("reviewer", Some("validating"), true), "a new reviewer is spawned per round");
         // Archived by the user: never brought back automatically.
         assert!(!should_auto_unarchive("worker", Some("building"), false));
         assert!(!should_auto_unarchive("coordinator", Some("building"), true));

@@ -65,7 +65,7 @@ pub struct Moe {
     pub i18n: I18n,
     pub sessions: Vec<Session>,
     pub current: Option<u64>,
-    check_watches: Vec<crate::checks::Watch>,
+    pub(crate) check_watches: Vec<crate::checks::Watch>,
     next_id: u64,
     pub composer: Entity<TextareaState>,
     pub attachments: Vec<Img>,
