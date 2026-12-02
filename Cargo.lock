@@ -5446,6 +5446,7 @@ dependencies = [
  "figcraft-format",
  "figcraft-geom",
  "figcraft-render",
+ "figcraft-text",
  "libc",
  "png 0.18.1",
  "serde_json",
