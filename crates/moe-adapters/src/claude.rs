@@ -884,10 +884,22 @@ fn plugin_message(v: &Value) -> Option<Vec<Value>> {
     }
     let c = &v["message"]["content"];
     let text = c.as_str().map_or_else(|| c.as_array().into_iter().flatten().filter_map(|b| b["text"].as_str()).collect::<Vec<_>>().join("\n"), str::to_string);
+    let name = v["origin"]["name"].as_str().unwrap_or("plugin");
     Some(vec![
-        json!({"sessionUpdate": "user_message_chunk", "content": {"type": "text", "text": text}}),
+        json!({"sessionUpdate": "user_message_chunk", "content": {"type": "text", "text": plugin_text(&text)}, "_meta": {"moe": {"plugin": name}}}),
         json!({"sessionUpdate": "session_info_update", "_meta": {"moe": {"awake": true, "at": now_ms()}}}),
     ])
+}
+
+/// The plugin's own words: without Claude Code's "The X plugin sent a message:" lead and its
+/// "This is how Claude Code surfaces…" footer, which are for the model, not the user.
+fn plugin_text(text: &str) -> String {
+    let body = text.split_once("\n\nThis is how Claude Code surfaces").map_or(text, |(b, _)| b);
+    let body = match body.split_once(" plugin sent a message:") {
+        Some((lead, rest)) if lead.starts_with("The ") && !lead.contains('\n') => rest,
+        _ => body,
+    };
+    body.trim().to_string()
 }
 
 #[cfg(test)]
@@ -1011,6 +1023,9 @@ mod tests {
         let v = json!({"type": "user", "origin": {"kind": "plugin", "name": "cc-plugin-you-should-know"}, "message": {"role": "user", "content": "The plugin sent a message: Heads up"}});
         let ups = plugin_message(&v).unwrap();
         assert_eq!((ups[0]["sessionUpdate"].as_str(), ups[0]["content"]["text"].as_str()), (Some("user_message_chunk"), Some("The plugin sent a message: Heads up")));
+        assert_eq!(ups[0]["_meta"]["moe"]["plugin"], "cc-plugin-you-should-know");
+        let raw = "The cc-plugin-you-should-kn… plugin sent a message: Here is a note:\n\n> Heads up\n\nThis is how Claude Code surfaces a prompt a plugin submits between turns — it starts this turn in the user's place. Address the message above.";
+        assert_eq!(plugin_text(raw), "Here is a note:\n\n> Heads up");
         assert_eq!(ups[1]["_meta"]["moe"]["awake"], true);
         let blocks = json!({"origin": {"kind": "plugin"}, "message": {"content": [{"type": "text", "text": "a"}, {"type": "text", "text": "b"}]}});
         assert_eq!(plugin_message(&blocks).unwrap()[0]["content"]["text"], "a\nb");

@@ -42,6 +42,7 @@ impl Moe {
                 let label = match kind.as_str() {
                     "orchestrator" => i.t("sys-orchestrator"),
                     "worker" => i.t("sys-worker"),
+                    k if k.starts_with("plugin:") => format!("{} · {}", &k[7..], text.lines().find(|l| !l.trim().is_empty()).unwrap_or_default().trim_start_matches(['>', ' '])),
                     _ => text.lines().next().unwrap_or_default().trim_start_matches("[moe] ").to_string(),
                 };
                 let more = kind != "note" || text.lines().count() > 1;
@@ -86,7 +87,7 @@ impl Moe {
                             .text_size(z(14.))
                             .text_color(p.subtle)
                             .when(more, |d| d.cursor_pointer().hover(move |st| st.text_color(p.muted)).on_click(cx.listener(move |this, _, _, cx| this.toggle_open(sid, idx, cx))))
-                            .child(icon(if kind == "note" { ph!("lightning") } else { ph!("tree-structure") }, 14., p.subtle))
+                            .child(icon(if kind == "note" { ph!("lightning") } else if kind.starts_with("plugin:") { ph!("chat-circle") } else { ph!("tree-structure") }, 14., p.subtle))
                             .child(div().min_w_0().truncate().child(label))
                             .when(more, |d| d.child(icon(if open { ph!("caret-down") } else { ph!("caret-right") }, 13., p.subtle))),
                     )
