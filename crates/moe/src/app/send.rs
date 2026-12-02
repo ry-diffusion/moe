@@ -239,6 +239,14 @@ impl Moe {
     }
 
     fn send_user_inner(&mut self, sid: u64, text: String, images: Vec<Img>, capture_ckpt: bool, cx: &mut Context<Self>) {
+        // Its agent sleeps on a plan limit: the message waits in the queue until it wakes.
+        if self.sleeping_until(sid).is_some() {
+            if let Some(s) = self.session_mut(sid) {
+                s.queued.push(PendingMessage::new(text, images, None));
+            }
+            cx.notify();
+            return;
+        }
         let Some(s) = self.session_mut(sid) else { return };
         if s.title.is_empty() {
             s.title = text.lines().next().unwrap_or_default().chars().take(70).collect();
@@ -282,6 +290,13 @@ impl Moe {
     /// A message Moe writes to an agent (instructions, briefs, [moe] notes): sent like a
     /// user message, shown as a compact row of kind `kind`.
     pub fn send_system(&mut self, sid: u64, text: String, kind: &str, cx: &mut Context<Self>) {
+        if self.sleeping_until(sid).is_some() {
+            if let Some(s) = self.session_mut(sid) {
+                s.queued.push(PendingMessage::new(text, vec![], Some(kind)));
+            }
+            cx.notify();
+            return;
+        }
         let Some(s) = self.session_mut(sid) else { return };
         let n = s.t.items.len();
         self.send_user_inner(sid, text, vec![], false, cx);

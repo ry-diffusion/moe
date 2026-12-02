@@ -367,16 +367,14 @@ impl Moe {
             Ok(v) => v,
             Err(e) => {
                 let msg = e.to_string();
-                let (agent, profile_id) = (s.agent, s.profile_id.clone());
                 tracing::error!(sid, error = %msg, "prompt failed");
                 s.t.items.push(Item::Error { text: msg.clone() });
-                if moe_core::migrate::is_rate_limit_error(&msg) {
-                    self.suggest_quota_migration_from(agent, profile_id.as_deref(), cx);
-                }
+                self.turn_failed(sid, &msg, cx);
                 cx.notify();
                 return;
             }
         };
+        s.sleep_cut = false;
         let stop = s.t.end_turn(&resp, secs);
         let cwd = s.cwd.clone();
         self.save(sid);
