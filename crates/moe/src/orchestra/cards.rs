@@ -55,6 +55,7 @@ pub(crate) fn decide_gate_failure(attempt: i64, limit: u32, spent: i64, budget: 
 impl Moe {
     /// Moves a card from the UI or a tool, then reacts (gates, notes, plugins).
     pub fn move_card(&mut self, id: i64, lane: &str, epoch: Option<i64>, note: Option<&str>, cx: &mut Context<Self>) -> Result<Card, String> {
+        let _g = crate::slow::guard("move_card");
         let before = store::with("card", |db| db.card(id)).ok_or("no such card")?;
         let card = store::with("move card", |db| db.move_card(id, lane, epoch, note)).ok_or("move refused (stale lease epoch or bad lane)")?;
         let project = PathBuf::from(&card.project);

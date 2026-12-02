@@ -84,6 +84,7 @@ impl Moe {
     }
 
     pub fn save(&self, sid: u64) {
+        let _g = crate::slow::guard("save");
         if let Some(s) = self.sessions.iter().find(|s| s.id == sid) {
             let parent = s.parent.and_then(|p| self.sessions.iter().find(|x| x.id == p)).map(|p| p.key.clone());
             crate::store::save(s, parent.as_deref());
