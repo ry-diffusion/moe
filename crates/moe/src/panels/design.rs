@@ -48,6 +48,7 @@ struct Lightbox {
     /// Fitted size in logical px and the frame's width in page units (for the render scale).
     size: (f32, f32),
     frame_w: f64,
+    frame_h: f64,
     /// The comment whose popover is open.
     open_comment: Option<i64>,
     /// Resolved threads show as pins too when on.
@@ -108,15 +109,26 @@ fn any_scale<'a, V>(images: &'a HashMap<Key, V>, doc: &str, id: i64, rev: u64) -
     images.iter().filter(|(k, _)| k.0 == doc && k.1 == id && k.2 == rev).max_by_key(|(k, _)| k.3).map(|(_, v)| v)
 }
 
-/// The lightbox render: the fit scale times the zoom rounded up (so it re-renders in steps, not
-/// on every wheel tick), never past 4x.
-fn lb_scale(w: f64, zoom: f32) -> f32 {
-    (large_scale(w) * zoom.ceil().max(1.)).min(4.)
+/// The longest side of a render, in px: keeps a tall page under the GPU texture limit (16384) and
+/// a PNG of a few hundred MB at most.
+const MAX_RENDER_SIDE: f64 = 8192.;
+
+/// The most a frame of `w`×`h` is rendered at.
+fn render_cap(w: f64, h: f64) -> f32 {
+    let side = w.max(h);
+    if side <= 0. { 4. } else { (MAX_RENDER_SIDE / side).min(4.) as f32 }
 }
 
-/// Fit to width: about 1400 px wide, never magnified past 2x.
-fn large_scale(w: f64) -> f32 {
-    if w <= 0. { 1. } else { (1400. / w).clamp(0.05, 2.) as f32 }
+/// The lightbox render: the fit scale times the zoom rounded up (so it re-renders in steps, not
+/// on every wheel tick), never past 4x or `MAX_RENDER_SIDE`.
+fn lb_scale(w: f64, h: f64, zoom: f32) -> f32 {
+    (large_scale(w, h) * zoom.ceil().max(1.)).min(render_cap(w, h))
+}
+
+/// Fit to width: about 1400 px wide, never magnified past 2x, and within `MAX_RENDER_SIDE`.
+fn large_scale(w: f64, h: f64) -> f32 {
+    let fit = if w <= 0. { 1. } else { (1400. / w).clamp(0.05, 2.) as f32 };
+    fit.min(render_cap(w, h))
 }
 
 /// "3 min ago" for `FigCraft`'s `created` (seconds since 1970; milliseconds are told apart by size).
@@ -386,14 +398,15 @@ impl Moe {
         let focus = cx.focus_handle();
         focus.focus(window, cx);
         self.panels.design.lb = Some(Lightbox {
-            frame, key: lkey.clone(), hover: None, picked: None, facts: None, comment_mode: false, pin: None, error: None, zoom: 1., pan: (0., 0.), size: (w, h), frame_w: f.width, open_comment: None, show_resolved: false, reply, focus, input, bounds: Rc::default(), _subs: [_sub, _sub2],
+            frame, key: lkey.clone(), hover: None, picked: None, facts: None, comment_mode: false, pin: None, error: None, zoom: 1., pan: (0., 0.), size: (w, h), frame_w: f.width, frame_h: f.height, open_comment: None, show_resolved: false, reply, focus, input, bounds: Rc::default(), _subs: [_sub, _sub2],
         });
         self.design_load_layers(lkey.clone(), cx);
 
-        let base = cache_key(&doc, frame, rev, large_scale(f.width));
+        let base = cache_key(&doc, frame, rev, large_scale(f.width, f.height));
         let entity = cx.entity();
         let i = &self.i18n;
         let (loading, open_l, send_l, cmt_l, add_l, hint_l) = (i.t("design-loading"), i.t("design-open"), i.t("design-send"), i.t("design-comment-mode"), i.t("design-comment-add"), i.t("design-comment-hint"));
+        let fit_l = i.t("design-zoom-fit-label");
         let (zin_l, zout_l, zfit_l, z100_l) = (i.t("design-zoom-in"), i.t("design-zoom-out"), i.t("design-zoom-fit"), i.t("design-zoom-100"));
         let (reply_l, resolve_l, reopen_l, showres_l) = (i.t("design-comment-reply"), i.t("design-comment-resolve"), i.t("design-comment-reopen"), i.t("design-comment-show-resolved"));
         crate::view::open_dialog(window, cx, f.name.clone(), w + 48., move |_, cx| {
@@ -403,7 +416,7 @@ impl Moe {
             let Some(lb) = d.lb.as_ref().filter(|l| l.frame == frame) else { return div().into_any_element() };
             let (zoom, pan, lb_w) = (lb.zoom, lb.pan, lb.frame_w);
             let (zw, zh) = (w * zoom, h * zoom);
-            let pic = d.images.get(&cache_key(&doc, frame, rev, lb_scale(lb.frame_w, zoom))).or_else(|| d.images.get(&base)).cloned();
+            let pic = d.images.get(&cache_key(&doc, frame, rev, lb_scale(lb.frame_w, lb.frame_h, zoom))).or_else(|| d.images.get(&base)).cloned();
             let has_path = d.doc.as_ref().and_then(|id| d.docs.iter().find(|x| &x.id == id)).is_some_and(|x| x.path.is_some());
             let layers = d.layers.get(&lkey).cloned().unwrap_or_default();
             let root = layers.first().filter(|l| l.id == frame).cloned();
@@ -585,7 +598,7 @@ impl Moe {
                         .child(zicon("dz-lb-zout", ph!("magnifying-glass-minus"), zout_l.clone()).on_click(move |_, _, cx| {
                             e_zout.update(cx, |m, cx| m.lb_zoom_by(1. / 1.5, None, cx));
                         }))
-                        .child(zlabel("dz-lb-zfit", if fit { "Fit".into() } else { pct.clone() }, zfit_l.clone()).on_click(move |_, _, cx| {
+                        .child(zlabel("dz-lb-zfit", if fit { fit_l.clone() } else { pct.clone() }, zfit_l.clone()).on_click(move |_, _, cx| {
                             e_zfit.update(cx, |m, cx| m.lb_zoom_by(0., None, cx));
                         }))
                         .child(zicon("dz-lb-zin", ph!("magnifying-glass-plus"), zin_l.clone()).on_click(move |_, _, cx| {
@@ -834,14 +847,13 @@ impl Moe {
     /// Creates the pending comment as the user, then reloads the tab's comment list.
     fn lb_submit(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let d = &mut self.panels.design;
-        let (Some(lb), Some(source), Some(page)) = (d.lb.as_mut(), d.source.clone(), d.page) else { return };
+        let (Some(lb), Some(page)) = (d.lb.as_mut(), d.page) else { return };
         let text = lb.input.read(cx).value().trim().to_string();
         let Some((x, y)) = lb.pin.filter(|_| !text.is_empty()) else { return };
         lb.pin = None;
         lb.input.update(cx, |s, cx| s.set_value("", window, cx));
         let frame = lb.frame;
         cx.notify();
-        let _ = source;
         self.lb_comment_op(move |src, doc| src.add_comment(doc, page, frame, x, y, &text, None), cx);
     }
 
@@ -1018,15 +1030,15 @@ impl Moe {
         let (Some(source), Some(outline), Some(doc)) = (d.source.clone(), d.outline.as_ref(), d.doc.clone()) else { return };
         let Some(page) = outline.pages.iter().find(|p| Some(p.id) == d.page) else { return };
         let th = self.design_thumb_h.unwrap_or(THUMB_H);
-        let big = page.frames.iter().find(|f| d.frame == Some(f.id)).map(|f| (f.id, large_scale(f.width)));
+        let big = page.frames.iter().find(|f| d.frame == Some(f.id)).map(|f| (f.id, large_scale(f.width, f.height)));
         // The open lightbox's frame at the zoomed scale too, so zooming in sharpens the picture.
-        let zoomed = d.lb.as_ref().map(|l| (l.frame, lb_scale(l.frame_w, l.zoom)));
+        let zoomed = d.lb.as_ref().map(|l| (l.frame, lb_scale(l.frame_w, l.frame_h, l.zoom)));
         let thumbs = page.frames.iter().take(MAX_THUMBS).map(|f| (f.id, thumb_scale(f.width, f.height, th)));
         let wanted: Vec<(i64, f32)> = big.into_iter().chain(zoomed).chain(thumbs).collect();
         // Drop renders nobody wants any more, but only for frames whose thumbnail is loaded: until
         // then an old scale is what the grid draws.
         let keep: HashSet<Key> = wanted.iter().map(|&(id, sc)| cache_key(&doc, id, outline.revision, sc)).collect();
-        let ready: HashSet<i64> = page.frames.iter().take(MAX_THUMBS).filter(|f| keep.contains(&cache_key(&doc, f.id, outline.revision, thumb_scale(f.width, f.height, th)))).filter(|f| d.images.contains_key(&cache_key(&doc, f.id, outline.revision, thumb_scale(f.width, f.height, th)))).map(|f| f.id).collect();
+        let ready: HashSet<i64> = page.frames.iter().take(MAX_THUMBS).filter(|f| d.images.contains_key(&cache_key(&doc, f.id, outline.revision, thumb_scale(f.width, f.height, th)))).map(|f| f.id).collect();
         d.images.retain(|k, _| keep.contains(k) || !ready.contains(&k.1));
         let mut want = Vec::new();
         for (id, scale) in wanted {
@@ -1114,6 +1126,18 @@ mod tests {
         let a = thumb_scale(1000., 800., 97.);
         assert_eq!(a, thumb_scale(1000., 800., 128.));
         assert!(thumb_scale(1000., 800., 129.) > a);
+    }
+
+    #[test]
+    fn a_tall_frame_never_renders_past_the_side_cap() {
+        for (w, h, zoom) in [(1440., 10000., 1.), (1440., 10000., 8.), (390., 40000., 3.), (100., 100., 8.)] {
+            for sc in [lb_scale(w, h, zoom), large_scale(w, h)] {
+                assert!(f64::from(sc) * w.max(h) <= MAX_RENDER_SIDE + 1., "{w}x{h} z{zoom} -> {sc}");
+            }
+        }
+        // A normal frame keeps today's behaviour.
+        assert_eq!(large_scale(1400., 900.), 1.);
+        assert_eq!(lb_scale(1400., 900., 2.), 2.);
     }
 
     #[test]
