@@ -905,6 +905,55 @@ $null = [Console]::In.ReadLine()"#,
         let _ = std::fs::remove_dir_all(&dir);
     }
 
+    #[cfg(unix)]
+    #[test]
+    #[ignore = "subprocess fixture for exit_is_delivered_with_stdout_open_outside_the_agent_group"]
+    // This process must exit first. The test releases the reparented writer.
+    #[allow(clippy::zombie_processes)]
+    fn agent_with_external_stdout_writer() {
+        use std::os::unix::process::CommandExt;
+
+        let _writer = std::process::Command::new("sh")
+            .args(["-c", r#"i=0
+while [ ! -e release ] && [ "$i" -lt 300 ]; do
+    sleep 0.05
+    i=$((i + 1))
+done
+touch writer-ended"#])
+            .process_group(0)
+            .spawn()
+            .unwrap();
+        println!(r#"{{"jsonrpc":"2.0","method":"session/update","params":{{"n":1}}}}"#);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn exit_is_delivered_with_stdout_open_outside_the_agent_group() {
+        let dir = std::env::temp_dir().join(format!("moe-hold-external-writer-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let sock = dir.join("h.sock");
+        let server = {
+            let (sock, dir) = (sock.clone(), dir.clone());
+            let exe = std::env::current_exe().unwrap();
+            let args = ["--exact", "hold::tests::agent_with_external_stdout_writer", "--ignored", "--nocapture"].map(str::to_string);
+            std::thread::spawn(move || serve_at(&sock, &dir, exe.to_str().unwrap(), &args, Duration::from_secs(600)).unwrap())
+        };
+        wait_alive(&sock, &server);
+        let (_client, mut rx) = Client::attach(&sock, 0).unwrap();
+        assert!(matches!(next(&mut rx), Event::Update(v) if v["n"] == 1));
+        assert!(matches!(next(&mut rx), Event::Exited(_)));
+        assert!(!dir.join("writer-ended").exists(), "the exit arrived while stdout was still open");
+        std::fs::write(dir.join("release"), "").unwrap();
+        join_within(server, "holder");
+        let end = Instant::now() + Duration::from_secs(10);
+        while !dir.join("writer-ended").exists() {
+            assert!(Instant::now() < end, "the external writer did not shut down");
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
     /// A holder whose agent exited while no Moe was attached lingers GRACE on its socket;
     /// `kill_at` clears it immediately so a fresh holder can bind the same path, and the
     /// old holder's shutdown must not unlink the new holder's socket.
