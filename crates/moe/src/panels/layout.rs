@@ -3,12 +3,13 @@ use std::rc::Rc;
 use std::time::{Duration, Instant};
 
 use gpui::{AnyElement, Bounds, Context, CursorStyle, FontWeight, IntoElement, MouseButton, Pixels, Point, SharedString, Window, div, px};
+use gpui_component::menu::{ContextMenuExt as _, PopupMenu, PopupMenuItem};
 use gpui_component::{h_flex, v_flex};
 
 use crate::app::Moe;
 use crate::ph;
 use crate::theme::{Pal, z};
-use crate::tiles::{Dir, Layout, Node, Pane};
+use crate::tiles::{Dir, Frame, Layout, Node, Pane, Placement};
 use super::*;
 
 pub fn pane_icon(p: Pane) -> &'static str {
@@ -96,6 +97,9 @@ impl Moe {
         if opened && pane == Pane::Terminal {
             window.focus(&self.panels.term_focus, cx);
         }
+        if opened && pane == Pane::Resources && self.layout_mut(sid).is_popup(pane) {
+            window.focus(&self.panels.popup_focus, cx);
+        }
         if opened && pane == Pane::Side {
             self.panels.side_input.update(cx, |s, cx| s.focus(window, cx));
         }
@@ -134,10 +138,220 @@ impl Moe {
         if !layout.visible(Pane::Browser) {
             self.hide_browser();
         }
-        if !layout.side_open() {
-            return chat;
+        let inner = if layout.side_open() { self.node(sid, &layout.root, &layout, &mut Some(chat), p, window, cx) } else { chat };
+        if layout.popups.is_empty() {
+            return inner;
         }
-        self.node(sid, &layout.root, &layout, &mut Some(chat), p, window, cx)
+        // Popups float over the content area (below the title bar); their frames are clamped to it.
+        let area = self.panels.popup_area.clone();
+        let measured = area.clone();
+        let size = area.get().size;
+        let size = if size.width > px(0.) { size } else { window.viewport_size() };
+        let win = (f32::from(size.width), f32::from(size.height));
+        let top = layout.popups.len().saturating_sub(1);
+        let mut el = div().relative().size_full().min_w_0().min_h_0().child(inner)
+            .child(gpui::canvas(move |b, _, _| measured.set(b), |_, (), _, _| {}).absolute().inset_0());
+        for (i, popup) in layout.popups.iter().enumerate() {
+            el = el.child(self.popup_view(sid, popup.pane, popup.frame.clamped(win), i == top, p, window, cx));
+        }
+        if self.panels.popup_drag.is_some() {
+            // Window-level listeners keep the drag alive when the pointer outruns the popup.
+            let me = cx.entity();
+            el = el.child(gpui::canvas(|_, _, _| {}, move |_, (), window, _| {
+                let on_move = me.clone();
+                window.on_mouse_event(move |event: &gpui::MouseMoveEvent, phase, _, cx| {
+                    if phase.bubble() {
+                        on_move.update(cx, |this, cx| this.popup_dragged(event.position, false, cx));
+                    }
+                });
+                let on_up = me.clone();
+                window.on_mouse_event(move |event: &gpui::MouseUpEvent, phase, _, cx| {
+                    if phase.bubble() {
+                        on_up.update(cx, |this, cx| this.popup_dragged(event.position, true, cx));
+                    }
+                });
+            }).absolute().size_0());
+        }
+        el.into_any_element()
+    }
+
+    /// Moves a pane between dock, tile and popup. The pane's state lives outside the layout, so nothing is rebuilt.
+    pub fn place_pane(&mut self, sid: u64, pane: Pane, to: Placement, view: Option<(String, String)>, window: &mut Window, cx: &mut Context<Self>) {
+        let flex = self.pane_flex;
+        let layout = self.layout_mut(sid);
+        if let Some(v) = view {
+            layout.plugin_view = Some(v);
+        }
+        match to {
+            Placement::Popup => layout.pop_out(pane),
+            Placement::Tile => layout.make_tile(pane, flex),
+            Placement::Dock => layout.send_to_dock(pane, flex),
+            Placement::Closed => layout.close_pane(pane),
+        }
+        tracing::info!(?pane, ?to, "pane placement changed");
+        *self.panels.opened.entry(pane).or_default() += 1;
+        if to == Placement::Popup && !matches!(pane, Pane::Terminal | Pane::Browser) {
+            window.focus(&self.panels.popup_focus, cx);
+        }
+        self.save_layout(sid, true);
+        cx.notify();
+    }
+
+    /// Pointer movement of a popup drag (`done` = released): moves or resizes it inside the content area.
+    fn popup_dragged(&mut self, at: Point<Pixels>, done: bool, cx: &mut Context<Self>) {
+        let Some(d) = self.panels.popup_drag else { return };
+        let area = self.panels.popup_area.get().size;
+        let win = (f32::from(area.width), f32::from(area.height));
+        let (dx, dy) = (f32::from(at.x - d.start.x), f32::from(at.y - d.start.y));
+        let (x, y, w, h) = d.from;
+        let frame = if d.resize { Frame { pos: Some((x, y)), size: (w + dx, h + dy) } } else { Frame { pos: Some((x + dx, y + dy)), size: (w, h) } };
+        let (x, y, w, h) = frame.clamped(win);
+        self.layout_mut(d.session).set_popup_frame(d.pane, Frame { pos: Some((x, y)), size: (w, h) });
+        if done {
+            self.panels.popup_drag = None;
+            tracing::debug!(pane = ?d.pane, x, y, w, h, "popup frame set");
+        }
+        self.save_layout(d.session, done);
+        cx.notify();
+    }
+
+    /// A floating pane: its own header (drag to move, dock back, close) over the pane body, with a resize corner.
+    #[allow(clippy::too_many_arguments)]
+    fn popup_view(&mut self, sid: u64, pane: Pane, (x, y, w, h): (f32, f32, f32, f32), top: bool, p: &Pal, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
+        let p = *p;
+        let plugin_views = self.plugin_views_snapshot();
+        let (icon, title) = self.pane_heading(sid, pane, &plugin_views);
+        let body = self.pane_body(sid, pane, &plugin_views, &p, window, cx);
+        let esc = !matches!(pane, Pane::Terminal | Pane::Browser);
+        let close = cx.listener(move |this, _, window, cx| this.place_pane(sid, pane, Placement::Closed, None, window, cx));
+        let dock_back = cx.listener(move |this, _, window, cx| this.place_pane(sid, pane, Placement::Dock, None, window, cx));
+        let menu_entity = cx.entity();
+        let tr = self.placement_labels();
+        let head_grab = Self::popup_grab(sid, pane, false, (x, y, w, h), cx);
+        let corner_grab = Self::popup_grab(sid, pane, true, (x, y, w, h), cx);
+        v_flex()
+            .id(SharedString::from(format!("popup-{pane:?}")))
+            .absolute()
+            .left(px(x))
+            .top(px(y))
+            .w(px(w))
+            .h(px(h))
+            .bg(p.card)
+            .rounded(z(10.))
+            .border_1()
+            .border_color(p.border)
+            .shadow_lg()
+            .overflow_hidden()
+            .occlude()
+            .when(top && esc, |d| d.track_focus(&self.panels.popup_focus).on_key_down(cx.listener(move |this, event: &gpui::KeyDownEvent, window, cx| {
+                if event.keystroke.key == "escape" {
+                    this.place_pane(sid, pane, Placement::Closed, None, window, cx);
+                    cx.stop_propagation();
+                }
+            })))
+            .on_mouse_down(MouseButton::Left, cx.listener(move |this, _, _, cx| {
+                this.layout_mut(sid).raise_popup(pane);
+                cx.notify();
+            }))
+            .child(
+                h_flex()
+                    .id(SharedString::from(format!("popup-head-{pane:?}")))
+                    .h(z(34.))
+                    .flex_none()
+                    .px(z(10.))
+                    .gap(z(7.))
+                    .items_center()
+                    .bg(p.chrome)
+                    .border_b_1()
+                    .border_color(p.line)
+                    .text_size(z(13.))
+                    .font_weight(FontWeight::MEDIUM)
+                    .text_color(p.text)
+                    .cursor(CursorStyle::OpenHand)
+                    .on_mouse_down(MouseButton::Left, head_grab)
+                    .child(crate::view::icon(icon, crate::view::IC_MD, p.muted))
+                    .child(div().flex_1().min_w_0().truncate().child(title))
+                    .child(
+                        gpui_component::button::Button::new(SharedString::from(format!("popup-place-{pane:?}")))
+                            .ghost()
+                            .small()
+                            .icon(gpui_component::Icon::empty().path(ph!("arrow-square-out")))
+                            .tooltip(self.i18n.t("panel-place"))
+                            .dropdown_menu(move |menu, _, _| placement_menu(menu, &menu_entity, sid, pane, Placement::Popup, None, &tr)),
+                    )
+                    .child(
+                        gpui_component::button::Button::new(SharedString::from(format!("popup-dock-{pane:?}")))
+                            .ghost()
+                            .small()
+                            .icon(gpui_component::Icon::empty().path(ph!("sidebar-simple")))
+                            .tooltip(self.i18n.t("panel-dock-back"))
+                            .on_click(dock_back),
+                    )
+                    .child(
+                        gpui_component::button::Button::new(SharedString::from(format!("popup-x-{pane:?}")))
+                            .ghost()
+                            .small()
+                            .icon(gpui_component::Icon::empty().path(ph!("x")))
+                            .tooltip(self.i18n.t("panel-close"))
+                            .on_click(close),
+                    ),
+            )
+            .child(div().flex_1().min_h_0().child(body))
+            .child(
+                div()
+                    .id(SharedString::from(format!("popup-resize-{pane:?}")))
+                    .absolute()
+                    .right_0()
+                    .bottom_0()
+                    .size(z(16.))
+                    .cursor(CursorStyle::ResizeUpLeftDownRight)
+                    .on_mouse_down(MouseButton::Left, corner_grab),
+            )
+            .into_any_element()
+    }
+
+    /// Mouse-down on a popup's header (move) or corner (resize): starts the drag and raises the popup.
+    fn popup_grab(sid: u64, pane: Pane, resize: bool, shown: (f32, f32, f32, f32), cx: &mut Context<Self>) -> impl Fn(&gpui::MouseDownEvent, &mut Window, &mut gpui::App) + 'static {
+        cx.listener(move |this, event: &gpui::MouseDownEvent, window, cx| {
+            this.layout_mut(sid).raise_popup(pane);
+            let area = this.panels.popup_area.get().size;
+            let win = (f32::from(area.width), f32::from(area.height));
+            let from = this.layout_of(sid).and_then(|l| l.popups.iter().find(|q| q.pane == pane)).map_or(shown, |q| q.frame.clamped(win));
+            this.panels.popup_drag = Some(PopupDrag { session: sid, pane, resize, start: event.position, from });
+            if !matches!(pane, Pane::Terminal | Pane::Browser) {
+                window.focus(&this.panels.popup_focus, cx);
+            }
+            cx.stop_propagation();
+            cx.notify();
+        })
+    }
+
+    fn placement_labels(&self) -> [String; 3] {
+        [self.i18n.t("panel-open-popup"), self.i18n.t("panel-open-tile"), self.i18n.t("panel-to-dock")]
+    }
+
+    /// The icon and title a pane shows in its header (a plugin pane shows its active view's).
+    fn pane_heading(&self, sid: u64, pane: Pane, plugin_views: &[((String, String), moe_plugins::wit_ui::View)]) -> (&'static str, String) {
+        match (pane == Pane::Plugin).then(|| self.active_plugin_view(sid, plugin_views)).flatten() {
+            Some((_, v)) => (plugin_icon_path(v.icon.as_deref()), v.title.clone()),
+            None => (pane_icon(pane), self.i18n.t(pane_key(pane))),
+        }
+    }
+
+    fn pane_body(&mut self, sid: u64, pane: Pane, plugin_views: &[((String, String), moe_plugins::wit_ui::View)], p: &Pal, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
+        match pane {
+            Pane::Picker => self.picker(sid, plugin_views, p, cx),
+            Pane::Terminal => self.terminal_panel(sid, p, window, cx),
+            Pane::Browser => self.browser_panel(p, window, cx),
+            Pane::Side => self.side_panel(sid, p, cx),
+            Pane::Changes => self.changes_panel(sid, p, cx),
+            Pane::Tasks => self.tasks_panel(sid, p, cx),
+            Pane::Design => self.design_panel(sid, p, cx),
+            Pane::Resources => self.resources_panel(p, cx),
+            Pane::Artifact => self.artifact_panel(sid, p, cx).unwrap_or_else(|| div().into_any_element()),
+            Pane::Plugin => self.plugin_view_panel(sid, plugin_views, p, cx),
+            Pane::Chat => div().into_any_element(),
+        }
     }
 
     fn node(&mut self, sid: u64, n: &Node, layout: &Layout, chat: &mut Option<AnyElement>, p: &Pal, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
@@ -172,8 +386,9 @@ impl Moe {
                             .flex()
                             .items_center()
                             .justify_center()
-                            .when(row, |d| d.w(px(SPLITTER_HIT)).cursor(CursorStyle::ResizeLeftRight)
-                                .child(div().w(px(1.)).h_full().bg(p.line)))
+                            // A row splitter is one hairline; its grab area overlaps the neighbours (no gap, no margin).
+                            .when(row, |d| d.w(px(SPLITTER_HIT - 1.)).mx(px(-(SPLITTER_HIT - 2.) / 2.)).cursor(CursorStyle::ResizeLeftRight)
+                                .child(div().w(px(SPLITTER_LINE)).h_full().bg(p.line)))
                             .when(!row, |d| d.h(px(SPLITTER_HIT)).cursor(CursorStyle::ResizeUpDown))
                             .hover(move |d| d.bg(p.acc.opacity(0.24)))
                             .on_mouse_down(MouseButton::Left, cx.listener(move |this, event: &gpui::MouseDownEvent, _, cx| {
@@ -196,7 +411,7 @@ impl Moe {
                         this.panels.split_drag = None;
                     }
                     let size = frame.get().size;
-                    let usable = (if row { size.width } else { size.height }) - px(SPLITTER_HIT) * handles as f32;
+                    let usable = (if row { size.width } else { size.height }) - px(if row { SPLITTER_LINE } else { SPLITTER_HIT }) * handles as f32;
                     if usable <= px(0.) {
                         return;
                     }
@@ -272,6 +487,7 @@ impl Moe {
                 tabs.push((format!("{pane:?}"), pane_icon(pane), self.i18n.t(pane_key(pane)), pane == active, None, false, None, pane));
             }
         }
+        let (tab_entity, tab_tr) = (cx.entity(), self.placement_labels());
         let bar = h_flex()
             .id("side-dock-tabs")
             .flex_1()
@@ -287,6 +503,7 @@ impl Moe {
                     crate::view::icon(ic, crate::view::IC_SM, color).into_any_element()
                 };
                 let open = view.clone();
+                let (menu_entity, menu_tr, menu_view) = (tab_entity.clone(), tab_tr.clone(), view.clone());
                 h_flex()
                     .id(SharedString::from(format!("dock-tab-{key}")))
                     .h(z(24.))
@@ -324,6 +541,7 @@ impl Moe {
                         this.save_layout(sid, true);
                         cx.notify();
                     }))
+                    .context_menu(move |menu, _, _| placement_menu(menu, &menu_entity, sid, pane, Placement::Dock, menu_view.clone(), &menu_tr))
             }))
             .into_any_element();
         let split = gpui_component::button::Button::new("dock-to-split")
@@ -354,19 +572,7 @@ impl Moe {
             Some((_, v)) => plugin_icon_path(v.icon.as_deref()),
             None => pane_icon(pane),
         };
-        let body = match pane {
-            Pane::Picker => self.picker(sid, &plugin_views, &p, cx),
-            Pane::Terminal => self.terminal_panel(sid, &p, window, cx),
-            Pane::Browser => self.browser_panel(&p, window, cx),
-            Pane::Side => self.side_panel(sid, &p, cx),
-            Pane::Changes => self.changes_panel(sid, &p, cx),
-            Pane::Tasks => self.tasks_panel(sid, &p, cx),
-            Pane::Design => self.design_panel(sid, &p, cx),
-            Pane::Resources => self.resources_panel(&p, cx),
-            Pane::Artifact => self.artifact_panel(sid, &p, cx).unwrap_or_else(|| div().into_any_element()),
-            Pane::Plugin => self.plugin_view_panel(sid, &plugin_views, &p, cx),
-            Pane::Chat => div().into_any_element(),
-        };
+        let body = self.pane_body(sid, pane, &plugin_views, &p, window, cx);
         let menu_entity = cx.entity();
         let items: Vec<(Pane, String, bool)> = self.pane_choices(sid).into_iter()
             .map(|q| (q, self.i18n.t(pane_key(q)), self.layout_of(sid).is_some_and(|l| l.shows(q))))
@@ -384,6 +590,8 @@ impl Moe {
             })
             .collect();
         let busy_plugins = self.plugins.busy_plugins();
+        let (place_entity, place_tr) = (cx.entity(), self.placement_labels());
+        let place_now = self.layout_of(sid).map_or(Placement::Dock, |l| l.placement(pane));
         let (dock_tabs, dock_split) = dock.unzip();
         let header_left: AnyElement = if let Some(tabs) = dock_tabs {
             tabs
@@ -501,9 +709,6 @@ impl Moe {
             .size_full()
             .min_w_0()
             .bg(p.card)
-            .rounded(z(8.))
-            .border_1()
-            .border_color(p.border)
             .overflow_hidden()
             .child(
                 h_flex()
@@ -520,6 +725,14 @@ impl Moe {
                     .child(header_left)
                     .children(header_actions)
                     .children(dock_split)
+                    .child(
+                        gpui_component::button::Button::new(SharedString::from(format!("pane-place-{pane:?}")))
+                            .ghost()
+                            .small()
+                            .icon(gpui_component::Icon::empty().path(ph!("arrow-square-out")))
+                            .tooltip(self.i18n.t("panel-place"))
+                            .dropdown_menu(move |menu, _, _| placement_menu(menu, &place_entity, sid, pane, place_now, None, &place_tr)),
+                    )
                     // Claude's "+": every pane + plugin views as checkbox items.
                     .child(
                         gpui_component::button::Button::new(SharedString::from(format!("pane-add-{pane:?}")))
@@ -560,7 +773,7 @@ impl Moe {
                 gpui::Animation::new(Duration::from_millis(300)).with_easing(ease_out_quart),
                 |el, t| el.opacity(t).relative().left(px((1. - t) * 24.)),
             );
-        div().size_full().min_w_0().min_h_0().p(z(4.)).child(card).into_any_element()
+        card.into_any_element()
     }
 
     fn pane_choices(&self, sid: u64) -> Vec<Pane> {
@@ -634,4 +847,16 @@ impl Moe {
             .child(div().min_h_full().flex().items_center().justify_center().child(list))
             .into_any_element()
     }
+}
+
+/// "Open as popup / tile, move to dock": the entries that apply to where `pane` is now.
+fn placement_menu(mut menu: PopupMenu, e: &gpui::Entity<Moe>, sid: u64, pane: Pane, now: Placement, view: Option<(String, String)>, tr: &[String; 3]) -> PopupMenu {
+    for (to, label) in [(Placement::Popup, &tr[0]), (Placement::Tile, &tr[1]), (Placement::Dock, &tr[2])] {
+        if to == now {
+            continue;
+        }
+        let (e, view) = (e.clone(), view.clone());
+        menu = menu.item(PopupMenuItem::new(label.clone()).on_click(move |_, window, cx| e.update(cx, |m, cx| m.place_pane(sid, pane, to, view.clone(), window, cx))));
+    }
+    menu
 }
