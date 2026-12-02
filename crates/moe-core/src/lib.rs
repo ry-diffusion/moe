@@ -2,10 +2,12 @@
 //! orchestrator that reads a finished turn and decides what happens next.
 
 pub mod artifact;
+pub mod blast_radius;
 pub mod icon;
 pub mod migrate;
 pub mod orchestrator;
 pub mod permrules;
+pub mod repomap;
 pub mod transcript;
 pub mod version;
 

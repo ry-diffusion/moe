@@ -47,6 +47,8 @@ pub struct Session {
     pub replaying: bool,
     /// Forked: the first message carries the earlier conversation.
     pub fork_context: bool,
+    /// Set by a migration: the next message carries `.moe/memory.md` although the chat has history.
+    pub inject_memory: bool,
     /// default, acceptEdits, plan, auto or bypassPermissions.
     pub perm_mode: String,
     /// chat, coordinator (a project's orchestrator) or worker (holds a kanban card).
@@ -297,6 +299,7 @@ impl Session {
             archived: false,
             replaying: false,
             fork_context: false,
+            inject_memory: false,
             perm_mode: "default".into(),
             role: "chat".into(),
             card_id: None,

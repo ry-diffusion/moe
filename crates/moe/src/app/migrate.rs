@@ -135,6 +135,7 @@ impl Moe {
             s.connecting = false;
             s.t.resume = None;
             s.preamble = instructions;
+            s.inject_memory = true;
             let h = build_handoff(&s.t, &from_label, &to_label, git_summary.as_deref(), card_ctx.as_ref(), was_active);
             s.agent = target_agent;
             s.profile_id = target_profile;
