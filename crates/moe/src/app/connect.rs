@@ -13,6 +13,31 @@ use serde_json::{Value, json};
 use crate::session::parse_models;
 use super::*;
 
+pub(super) fn is_current_connection(sessions: &[Session], sid: u64, generation: u64) -> bool {
+    sessions.iter().any(|s| s.id == sid && s.connection_generation == generation)
+}
+
+async fn consume_agent_events(
+    this: gpui::WeakEntity<Moe>,
+    sid: u64,
+    generation: u64,
+    cx: &mut gpui::AsyncApp,
+    mut rx: mpsc::UnboundedReceiver<Event>,
+) {
+    while let Some(ev) = rx.next().await {
+        let current = this.update(cx, |this, cx| {
+            if !this.is_current_connection(sid, generation) {
+                return false;
+            }
+            this.on_event(sid, ev, cx);
+            true
+        });
+        if !matches!(current, Ok(true)) {
+            break;
+        }
+    }
+}
+
 impl Moe {
     // ---- agent side ---------------------------------------------------------
 
@@ -30,6 +55,8 @@ impl Moe {
         let thinking = self.thinking_display.clone();
         let Some(s) = self.session_mut(sid) else { return };
         s.connecting = true;
+        s.connection_generation += 1;
+        let generation = s.connection_generation;
         let (agent, cwd, profile_id) = (s.agent, s.cwd.clone(), s.profile_id.clone());
         let extra_env = self.profile_env(agent, profile_id.as_deref());
         let worktree = self.sessions.iter().find(|s| s.id == sid)
@@ -42,7 +69,7 @@ impl Moe {
         // Antigravity resumes with session/load and replays its history: drop the replay.
         s.replaying = s.agent == AgentKind::Agy && s.t.resume.is_some();
         let key = s.key.clone();
-        let (tx, mut rx) = mpsc::unbounded::<Event>();
+        let (tx, rx) = mpsc::unbounded::<Event>();
         let loaded = tx.clone();
         cx.spawn(async move |this, cx| {
             // The agent runs under its own detached `moe hold`, so it outlives this app
@@ -84,14 +111,17 @@ impl Moe {
                     Ok::<_, moe_acp::AcpError>((c, id, result))
                 })
                 .await;
-            if this.update(cx, |this, cx| this.connected(sid, opened, cx)).is_err() {
+            let current = this.update(cx, |this, cx| {
+                if !this.is_current_connection(sid, generation) {
+                    return false;
+                }
+                this.connected(sid, opened, cx);
+                true
+            });
+            if !matches!(current, Ok(true)) {
                 return;
             }
-            while let Some(ev) = rx.next().await {
-                if this.update(cx, |this, cx| this.on_event(sid, ev, cx)).is_err() {
-                    break;
-                }
-            }
+            consume_agent_events(this, sid, generation, cx, rx).await;
         })
         .detach();
         cx.notify();
@@ -104,6 +134,8 @@ impl Moe {
         if s.client.is_some() || s.acp_id.is_none() || !moe_acp::hold::alive(&s.key) {
             return;
         }
+        s.connection_generation += 1;
+        let generation = s.connection_generation;
         let (sock, from) = (moe_acp::hold::sock_path(&s.key), s.last_seq);
         tracing::info!(sid, key = %s.key, from, "reattaching to held agent");
         // A prompt unanswered when saved: its end comes in the replay. Output saved after a turn
@@ -114,15 +146,17 @@ impl Moe {
         }
         cx.spawn(async move |this, cx| {
             let attached = cx.background_executor().spawn(async move { Client::attach(&sock, from) }).await;
-            let mut rx = match attached {
+            let rx = match attached {
                 Ok((c, rx)) => {
-                    let ok = this.update(cx, |this, cx| {
-                        if let Some(s) = this.session_mut(sid) {
-                            s.client = Some(c);
-                        }
+                    let current = this.update(cx, |this, cx| {
+                        let Some(s) = this.session_mut(sid).filter(|s| s.connection_generation == generation) else {
+                            return false;
+                        };
+                        s.client = Some(c);
                         cx.notify();
+                        true
                     });
-                    if ok.is_err() {
+                    if !matches!(current, Ok(true)) {
                         return;
                     }
                     rx
@@ -130,23 +164,23 @@ impl Moe {
                 Err(e) => {
                     tracing::warn!(sid, error = %e, "reattach failed");
                     this.update(cx, |this, cx| {
-                        if let Some(s) = this.session_mut(sid) {
+                        if let Some(s) = this.session_mut(sid).filter(|s| s.connection_generation == generation) {
                             s.running = false;
                             s.acp_id = None;
+                            cx.notify();
                         }
-                        cx.notify();
                     })
                     .ok();
                     return;
                 }
             };
-            while let Some(ev) = rx.next().await {
-                if this.update(cx, |this, cx| this.on_event(sid, ev, cx)).is_err() {
-                    break;
-                }
-            }
+            consume_agent_events(this, sid, generation, cx, rx).await;
         })
         .detach();
+    }
+
+    pub(super) fn is_current_connection(&self, sid: u64, generation: u64) -> bool {
+        is_current_connection(&self.sessions, sid, generation)
     }
 
     fn connected(&mut self, sid: u64, opened: Result<(Arc<Client>, String, Value), moe_acp::AcpError>, cx: &mut Context<Self>) {

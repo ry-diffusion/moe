@@ -9,7 +9,7 @@ use moe_core::migrate::{BatchScope, CardContext, SessionCandidate, build_handoff
 use moe_plugins::wit_ui::{Button, Color, Notification, Progress};
 
 use super::Moe;
-use crate::store;
+use crate::{session::Session, store};
 use crate::toast::APP;
 
 /// Formats an engine + optional profile + optional model id for dividers and handoff headers.
@@ -49,6 +49,24 @@ fn role_instructions(role: &str, transcript: &moe_core::Transcript) -> Option<St
         Item::User { text, system: Some(k), .. } if k == kind => Some(text.clone()),
         _ => None,
     })
+}
+
+/// Retire the outgoing connection before its queued callbacks can reach the new agent.
+fn reset_agent_for_migration(s: &mut Session) {
+    s.connection_generation += 1;
+    s.client = None;
+    s.acp_id = None;
+    s.running = false;
+    s.connecting = false;
+    s.turn_started = None;
+    s.last_seq = 0;
+    s.idle_compacting = false;
+    s.t.agent_exited();
+    s.t.resume = None;
+    for message in &mut s.queued {
+        message.steering = false;
+        message.changing = false;
+    }
 }
 
 impl Moe {
@@ -129,11 +147,7 @@ impl Moe {
             let Some(s) = self.session_mut(sid) else { return };
             let was_active = was_running || !s.queued.is_empty();
             crate::app::stop_agent(s);
-            s.client = None;
-            s.acp_id = None;
-            s.running = false;
-            s.connecting = false;
-            s.t.resume = None;
+            reset_agent_for_migration(s);
             s.preamble = instructions;
             s.inject_memory = true;
             let h = build_handoff(&s.t, &from_label, &to_label, git_summary.as_deref(), card_ctx.as_ref(), was_active);
@@ -314,6 +328,42 @@ impl Moe {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn migration_retires_old_callbacks_before_starting_the_handoff() {
+        use crate::app::connect::is_current_connection;
+        use crate::session::PendingMessage;
+
+        let mut s = Session::new(4, AgentKind::Claude, std::env::temp_dir(), moe_core::Level::Off);
+        s.connection_generation = 1;
+        s.running = true;
+        s.turn_started = Some(std::time::Instant::now());
+        s.last_seq = 11_355;
+        s.t.resume = Some("claude-thread".into());
+        s.t.push_user("Original message".into(), vec![]);
+        let mut pending = PendingMessage::new("Queued message".into(), vec![], None);
+        pending.steering = true;
+        s.queued.push(pending);
+        let sid = s.id;
+        let old = s.connection_generation;
+        assert!(is_current_connection(std::slice::from_ref(&s), sid, old));
+
+        reset_agent_for_migration(&mut s);
+        assert!(!is_current_connection(std::slice::from_ref(&s), sid, old));
+        assert_eq!(s.last_seq, 0);
+        assert!(s.t.resume.is_none() && s.turn_started.is_none());
+        assert_eq!(s.t.items.len(), 1);
+        assert_eq!(s.queued.len(), 1);
+        assert!(!s.queued[0].steering);
+
+        s.agent = AgentKind::Codex;
+        s.connection_generation += 1;
+        s.connecting = true;
+        let new = s.connection_generation;
+        let sessions = [s];
+        assert!(!is_current_connection(&sessions, sid, old));
+        assert!(is_current_connection(&sessions, sid, new));
+    }
 
     #[test]
     fn migration_restores_role_instructions_separately_from_recent_chat() {
