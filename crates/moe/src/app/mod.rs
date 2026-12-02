@@ -201,6 +201,10 @@ pub struct Moe {
     pub chat_find_idx: usize,
     pub feat_blast_radius: bool,
     pub start_figcraft: bool,
+    /// Design tab thumbnail height; None = the default.
+    pub design_thumb_h: Option<f32>,
+    /// Bumped on each thumbnail resize; the delayed save only runs for the latest.
+    pub design_thumb_gen: u64,
     /// Agents asleep on a plan limit and until when (card #151); persisted in the db.
     pub sleeps: moe_core::sleep::Sleeps,
     pub limit_mode: moe_core::sleep::LimitMode,
@@ -361,6 +365,8 @@ impl Moe {
             chat_find_idx: 0,
             feat_blast_radius: s.feat_blast_radius.unwrap_or(true),
             start_figcraft: s.start_figcraft.unwrap_or(false),
+            design_thumb_h: s.design_thumb_h,
+            design_thumb_gen: 0,
             sleeps: crate::store::with("load sleeps", |db| db.setting("sleeps")).flatten().map(|t| moe_core::sleep::Sleeps::from_json(&t)).unwrap_or_default(),
             limit_mode: moe_core::sleep::LimitMode::from_code(s.limit_mode.as_deref()),
             sleep_probing: std::collections::BTreeSet::default(),
