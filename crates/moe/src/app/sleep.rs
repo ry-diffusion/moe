@@ -204,10 +204,11 @@ impl Moe {
                         return;
                     }
                     let now = now_secs();
-                    let still = lim.as_ref().and_then(|l| {
+                    let live = this.profile_limits.get(&own).filter(|l| l.live_codex);
+                    let still = live.or(lim.as_ref()).and_then(|l| {
                         if agent == moe_acp::AgentKind::Codex { l.codex_blocking_reset(now) } else { l.blocking_reset(now) }
                     });
-                    if let Some(l) = lim {
+                    if live.is_none() && let Some(l) = lim {
                         this.profile_limits.insert(own, l);
                     }
                     match still {
