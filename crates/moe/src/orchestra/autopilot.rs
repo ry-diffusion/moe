@@ -296,7 +296,7 @@ impl Moe {
                     urgent: c.urgent,
                     created_at: c.created_at,
                     blocked: store::with("blockers", |db| db.open_blockers(c.id)).is_none_or(|b| !b.is_empty()),
-                    held: self.autopilot.spawn_failed.contains(&c.id) || held_by_consequences(&decisions(c.id)),
+                    held: self.autopilot.spawn_failed.contains(&c.id) || held_by_consequences(&decisions(c.id)) || self.consequences_pending(c),
                 })
                 .collect();
             // A card held by its consequences note waits for the orchestrator; it is told once.
