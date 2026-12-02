@@ -203,7 +203,7 @@ impl Source {
         let Source::App { main, .. } = self else { return Err(Error::Cli("frame fingerprints need the FigCraft app".into())) };
         let fields = ["name", "type", "visible", "x", "y", "width", "height", "fills", "characters", "fontFamily", "fontSize", "fontWeight", "cornerRadius"];
         let v = main.call("node.get", &json!({"document": doc_param(doc), "id": frame, "depth": 12, "fields": fields}), RENDER)?;
-        Ok(fnv1a(v.to_string().as_bytes()).max(1))
+        Ok(fingerprint_of(&v))
     }
 
     /// The frame's layer boxes (app only), for the lightbox's hit-test.
@@ -262,6 +262,17 @@ impl Source {
         let changed = v["reset"].as_bool() == Some(true) || v["events"].as_array().is_some_and(|e| !e.is_empty());
         Ok((cursor, changed))
     }
+}
+
+/// The fingerprint of a `node.get` tree: the root's own x/y (its place on the page) are left out,
+/// so dragging the frame does not change it; children keep their parent-relative x/y. Never 0.
+fn fingerprint_of(root: &Value) -> u64 {
+    let mut v = root.clone();
+    if let Some(o) = v.as_object_mut() {
+        o.remove("x");
+        o.remove("y");
+    }
+    fnv1a(v.to_string().as_bytes()).max(1)
 }
 
 /// FNV-1a: fixed by definition, so a fingerprint kept in the database survives Rust upgrades.
@@ -380,6 +391,14 @@ mod tests {
         let got = parse_ready(&v);
         assert_eq!(got, [ReadyFrame { id: 4, name: "Home".into(), page: "Screens".into(), changed: true }, ReadyFrame { id: 5, name: String::new(), page: "2".into(), changed: false }]);
         assert_eq!(parse_ready(&json!(null)), []);
+    }
+
+    #[test]
+    fn moving_the_root_keeps_the_fingerprint_and_moving_a_child_changes_it() {
+        let tree = |rx: i64, cx: i64| json!({"id": 1, "name": "Home", "x": rx, "y": rx, "width": 10, "children": [{"id": 2, "name": "Btn", "x": cx, "y": 4, "width": 3}]});
+        assert_eq!(fingerprint_of(&tree(100, 5)), fingerprint_of(&tree(900, 5)));
+        assert_ne!(fingerprint_of(&tree(100, 5)), fingerprint_of(&tree(100, 6)));
+        assert_ne!(fingerprint_of(&tree(0, 0)), 0);
     }
 
     #[test]
