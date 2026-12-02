@@ -120,6 +120,8 @@ pub struct Term {
     term: Arc<FairMutex<AlacTerm<Listener>>>,
     notifier: Notifier,
     listener: Listener,
+    /// The shell's pid (Unix only: the `ConPTY` backend doesn't expose it), for resource accounting.
+    pid: Option<u32>,
 }
 
 #[cfg(windows)]
@@ -169,6 +171,10 @@ impl Term {
         };
         tracing::debug!(?cwd, rows, cols, "spawning terminal");
         let pty = tty::new(&opts, window_size(rows, cols), 0)?;
+        #[cfg(unix)]
+        let pid = Some(pty.child().id());
+        #[cfg(not(unix))]
+        let pid = None;
         let term = Arc::new(FairMutex::new(AlacTerm::new(
             Config::default(),
             &Size { rows, cols },
@@ -177,7 +183,11 @@ impl Term {
         let event_loop = EventLoop::new(term.clone(), listener.clone(), pty, false, false)?;
         let notifier = Notifier(event_loop.channel());
         event_loop.spawn();
-        Ok(Term { term, notifier, listener })
+        Ok(Term { term, notifier, listener, pid })
+    }
+
+    pub fn pid(&self) -> Option<u32> {
+        self.pid
     }
 
     pub fn write(&self, bytes: &[u8]) {

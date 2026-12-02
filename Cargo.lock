@@ -4590,6 +4590,7 @@ dependencies = [
  "objc2-user-notifications",
  "serde",
  "serde_json",
+ "sysinfo",
  "toml 0.8.23",
  "tracing",
  "tracing-error",

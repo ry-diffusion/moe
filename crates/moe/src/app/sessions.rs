@@ -280,6 +280,22 @@ impl Moe {
         cx.write_to_clipboard(ClipboardItem::new_string(transcript_markdown(s)));
     }
 
+    /// Stops a session's agent and its process tree without archiving it: the next message
+    /// resumes it. The Task Manager's "Stop session".
+    pub fn stop_session_agent(&mut self, sid: u64, cx: &mut Context<Self>) {
+        tracing::info!(sid, "session stopped from the Task Manager");
+        if let Some(s) = self.session_mut(sid) {
+            stop_agent(s);
+            s.client = None;
+            s.acp_id = None;
+            s.running = false;
+            s.connecting = false;
+            s.turn_started = None;
+        }
+        self.save(sid);
+        cx.notify();
+    }
+
     pub fn archive(&mut self, cx: &mut Context<Self>) {
         let Some(id) = self.current else { return };
         if let Some(s) = self.session_mut(id) {

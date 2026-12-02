@@ -20,13 +20,15 @@ pub enum Pane {
     Side,
     Tasks,
     Design,
+    /// Task Manager: CPU, RAM and disk per session.
+    Resources,
     Artifact,
     Plugin,
 }
 
 impl Pane {
     /// Panes the user can open, in Claude's menu order.
-    pub const MENU: [Pane; 6] = [Pane::Changes, Pane::Browser, Pane::Terminal, Pane::Side, Pane::Tasks, Pane::Design];
+    pub const MENU: [Pane; 7] = [Pane::Changes, Pane::Browser, Pane::Terminal, Pane::Side, Pane::Tasks, Pane::Design, Pane::Resources];
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]

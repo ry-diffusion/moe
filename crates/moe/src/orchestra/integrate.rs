@@ -4,7 +4,7 @@ use gpui::Context;
 
 use crate::app::Moe;
 use crate::store;
-use super::{base_branch, git, run_gates, short, archive_worktree};
+use super::{base_branch, git, run_gates, short, remove_worktree};
 
 /// Merges `branch` into the project's checked-out branch and runs the gates on the
 /// result. Refuses on a dirty checkout; undoes the merge when it conflicts, or when the gates
@@ -58,8 +58,7 @@ impl Moe {
                     if let Some(w) = c.worktree {
                         let (p, br) = (project.to_path_buf(), c.branch.clone().unwrap_or_default());
                         cx.background_executor().spawn(async move {
-                            archive_worktree(&p, Path::new(&w), &br, id);
-                            let _ = git(&p, &["worktree", "remove", &w]);
+                            let _ = remove_worktree(&p, Path::new(&w), &br, id);
                         }).detach();
                     }
                 }
