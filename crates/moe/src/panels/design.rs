@@ -292,10 +292,12 @@ impl Moe {
                     let d = &mut this.panels.design;
                     let live = d.epoch == epoch && this.design_visible(sid);
                     let d = &mut this.panels.design;
-                    if !live && d.epoch == epoch {
+                    let next = live.then(|| d.source.clone().zip(d.doc.clone())).flatten();
+                    // Leaving for any reason (tab hidden, FigCraft gone) lets the next render restart the loop.
+                    if next.is_none() && d.epoch == epoch {
                         d.events_on = false;
                     }
-                    live.then(|| d.source.clone().zip(d.doc.clone())).flatten()
+                    next
                 }) else {
                     return;
                 };

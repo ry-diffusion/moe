@@ -24,13 +24,13 @@ pub struct Settings {
     pub perm_mode: Option<String>,
     pub inspector: Option<bool>,
     pub sidebar: Option<bool>,
-    /// macOS notifications and the Dock badge (off unless turned on).
+    /// macOS notifications and the Dock badge (on unless turned off).
     pub notifications: Option<bool>,
     /// Display names and icons the user gave projects, by folder.
     pub names: BTreeMap<String, String>,
     pub icons: BTreeMap<String, String>,
     pub feat_blast_radius: Option<bool>,
-    /// Start `FigCraft` hidden with Moe for the Design tab (on unless turned off).
+    /// Start `FigCraft` hidden with Moe for the Design tab (off unless turned on).
     pub start_figcraft: Option<bool>,
 }
 
