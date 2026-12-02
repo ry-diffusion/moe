@@ -92,7 +92,7 @@ fn serve_conn(conn: UnixStream, on: &(dyn Fn(Request, Reply) + Send + Sync)) -> 
 
 /// Tool definitions (MCP `tools/list`).
 pub fn tools() -> Value {
-    let id = json!({"type": "string", "description": "Moe session id: the session_id from list_sessions (a stable key), or \"self\""});
+    let id = json!({"type": "string", "description": "Moe session id: the session_id from list_sessions (a stable key), \"self\", \"orchestrator\" (your project's orchestrator) or \"parent\" (the session that started you). An alias works only when exactly one session fits; a numeric id is refused"});
     json!([
         {"name": "list_sessions", "description": "List Moe's sessions: id, title, agent, folder, status (running/idle/connecting/closed), parent, plan and last message. Read-only.",
          "inputSchema": {"type": "object", "properties": {}}},
