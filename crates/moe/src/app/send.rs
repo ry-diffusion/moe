@@ -220,8 +220,7 @@ impl Moe {
                                 this.composer.update(cx, |st, cx| {
                                     let cur = st.value().to_string();
                                     let next = if cur.trim().is_empty() { val.clone() } else { format!("{cur}\n\n{val}") };
-                                    st.set_value(next, window, cx);
-                                    st.focus(window, cx);
+                                    crate::app::fill_composer(st, next, window, cx);
                                 });
                                 cx.notify();
                             });

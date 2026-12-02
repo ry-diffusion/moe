@@ -116,8 +116,7 @@ impl Moe {
         let value = complete(&text, mark, &c.name);
         self.slash_open = false;
         self.composer.update(cx, |s, cx| {
-            s.set_value(value, window, cx);
-            s.focus(window, cx);
+            crate::app::fill_composer(s, value, window, cx);
         });
         cx.notify();
     }

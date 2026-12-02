@@ -117,8 +117,7 @@ impl Moe {
         let text = [message.text, draft].into_iter().filter(|t| !t.is_empty()).collect::<Vec<_>>().join("\n\n");
         self.attachments.splice(..0, message.images);
         self.composer.update(cx, |s, cx| {
-            s.set_value(text, window, cx);
-            s.focus(window, cx);
+            crate::app::fill_composer(s, text, window, cx);
         });
     }
 
