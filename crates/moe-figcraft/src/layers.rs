@@ -105,7 +105,7 @@ mod tests {
         let t = n(1, 0., 100., 400., 300., true, vec![n(2, 10., 110., 100., 100., true, vec![n(3, 20., 120., 10., 10., true, vec![])]), n(4, 0., 100., 50., 50., false, vec![n(5, 0., 100., 5., 5., true, vec![])])]);
         let ids: Vec<i64> = parse_layers(&t).iter().map(|l| l.id).collect();
         assert_eq!(ids, [1, 2, 3]);
-        assert!(parse_layers(&json!({"id": 9, "name": "x"})).is_empty());
+        assert_eq!(parse_layers(&json!({"id": 9, "name": "x"})), []);
     }
 
     #[test]
