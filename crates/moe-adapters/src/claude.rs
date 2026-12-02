@@ -237,9 +237,12 @@ impl Backend for Claude {
             t.done = Some(done);
             t.cancelled = false;
         }
-        if let Err(e) = try_write_line(&self.stdin, &json!({"type": "user", "message": {"role": "user", "content": content(blocks)}})) {
-            // A dead claude never answers: without this the prompt waits forever.
-            tracing::warn!(error = %e, "prompt write to claude failed");
+        let written = try_write_line(&self.stdin, &json!({"type": "user", "message": {"role": "user", "content": content(blocks)}}));
+        // A dead claude never answers, and the write only fails with EPIPE when nobody else holds
+        // the pipe's read end (a parallel spawn can inherit it), so ask the child too (ADR 0032).
+        let exited = matches!(self.child.lock().unwrap().try_wait(), Ok(Some(_)));
+        if written.is_err() || exited {
+            tracing::warn!(error = ?written.err(), exited, "prompt to claude failed: process is gone");
             self.turn.lock().unwrap().ended();
         }
     }
