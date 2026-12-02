@@ -307,6 +307,10 @@ impl Moe {
 
     /// Preset: orchestrator on `(agent, orch_model)`, active workers (and future ones) on `(agent, worker_model)`.
     pub fn migrate_preset(&mut self, project: String, agent: AgentKind, orch_model: Option<String>, worker_model: Option<String>, cx: &mut Context<Self>) {
+        // The batch only saves the orchestrator pick when it migrates one; an off or already-moved orchestrator must follow too.
+        let p = Path::new(&project);
+        crate::orchestra::set_project_pick(p, "orch_agent", Some(agent.code()));
+        crate::orchestra::set_project_pick(p, "orch_model", orch_model.as_deref());
         self.migrate_batch(BatchScope::OrchestratorOnly { project: project.clone() }, agent, orch_model, cx);
         self.migrate_batch(BatchScope::ActiveWorkers { project }, agent, worker_model, cx);
     }
