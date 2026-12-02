@@ -309,6 +309,7 @@ impl Render for SettingsWindow {
         let (nt_get, nt_set) = (self.main.clone(), self.main.clone());
         let (br_get, br_set) = (self.main.clone(), self.main.clone());
         let (fc_get, fc_set) = (self.main.clone(), self.main.clone());
+        let (ap_get, ap_set) = (self.main.clone(), self.main.clone());
         let general = SettingPage::new(i.t("set-general")).icon(Icon::empty().path(ph!("gear-six"))).group(
             SettingGroup::new()
                 .item(SettingItem::new(
@@ -322,6 +323,24 @@ impl Render for SettingsWindow {
                             // Deferred: the dialog lives in that window, which is busy dispatching this click.
                             cx.defer(move |cx| {
                                 let _ = main_window.update(cx, |_, window, cx| main.update(cx, |m, cx| m.set_lang(lang, window, cx)));
+                            });
+                        },
+                    ),
+                ))
+                .item(SettingItem::new(
+                    i.t("set-appearance"),
+                    SettingField::dropdown(
+                        vec![("system".into(), i.t("set-appearance-system").into()), ("light".into(), i.t("set-appearance-light").into()), ("dark".into(), i.t("set-appearance-dark").into())],
+                        move |cx| SharedString::from(ap_get.read(cx).appearance.clone()),
+                        move |v, cx| {
+                            ap_set.update(cx, |m, cx| {
+                                m.appearance = v.to_string();
+                                m.save_settings();
+                                cx.notify();
+                            });
+                            // Deferred like the language: re-theme once this click is dispatched.
+                            cx.defer(move |cx| {
+                                let _ = main_window.update(cx, |_, window, cx| crate::theme::apply_theme(Some(window), cx));
                             });
                         },
                     ),
