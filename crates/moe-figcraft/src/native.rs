@@ -27,6 +27,7 @@ pub struct Rgba {
 }
 
 pub fn open(path: &Path) -> Result<Doc, NativeError> {
+    figcraft_text::scan_system_fonts();
     let (doc, issues) = figcraft_format::load_file(path).map_err(|e| NativeError::Load(e.to_string()))?;
     if !issues.is_empty() {
         tracing::warn!(count = issues.len(), "figcraft file loaded with issues");
@@ -61,4 +62,30 @@ pub fn hit_test(doc: &Doc, frame: i64, x: f64, y: f64) -> Option<i64> {
     let root = NodeId(u64::try_from(frame).ok()?);
     let opts = figcraft_doc::geometry::HitOpts { deep: true, ..Default::default() };
     figcraft_doc::geometry::hit_in_opts(&doc.0, root, Point::new(x, y), 0.0, None, opts, None).map(|n| n.0 as i64)
+}
+
+#[cfg(test)]
+mod tests {
+    use figcraft_doc::{Document, NodeKind};
+
+    use super::{Doc, hit_test, render_frame};
+
+    #[test]
+    fn renders_frame_and_hit_tests_deepest_child() {
+        let mut raw = Document::new("test");
+        let page = raw.first_page().expect("page");
+        let frame = raw.create(page, NodeKind::Frame, "Frame", 10.0, 20.0, 100.0, 80.0).expect("frame");
+        let child = raw.create(frame, NodeKind::Rectangle, "Box", 15.0, 10.0, 30.0, 20.0).expect("child");
+        let doc = Doc(raw);
+
+        assert_eq!(doc.frames(), vec![(frame.0 as i64, 100.0, 80.0)]);
+        let img = render_frame(&doc, frame.0 as i64, 2.0).expect("render");
+        assert_eq!((img.width, img.height), (200, 160));
+        assert_eq!(img.data.len(), 200 * 160 * 4);
+
+        // Inside child (page coords: x in 25..55, y in 30..50) hits child; outside child hits frame; outside frame misses.
+        assert_eq!(hit_test(&doc, frame.0 as i64, 35.0, 40.0), Some(child.0 as i64));
+        assert_eq!(hit_test(&doc, frame.0 as i64, 90.0, 80.0), Some(frame.0 as i64));
+        assert_eq!(hit_test(&doc, frame.0 as i64, 0.0, 0.0), None);
+    }
 }

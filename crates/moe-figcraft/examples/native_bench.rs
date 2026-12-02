@@ -1,9 +1,10 @@
+#![allow(clippy::doc_markdown)] // "FigCraft" is a product name, not code
+#![allow(unsafe_code)] // one proc_pid_rusage call for phys_footprint
 //! Spike benchmark (card #162), not part of any gate:
-//!   FIGCRAFT_BENCH_DOC=/tmp/copy.figcraft cargo run -p moe-figcraft --features native --example native_bench
+//!   `FIGCRAFT_BENCH_DOC=/tmp/copy.figcraft cargo run -p moe-figcraft --features native --example native_bench`
 //! Loads the file in-process, times the 5 largest frames at scale 1, 2 and 4, and, when a FigCraft
 //! app with --control has the same file open in its front tab, compares each render with the app's
 //! `ui.render` (read-only). PNGs of both go to a temp dir: never commit them.
-#![allow(unsafe_code)] // one proc_pid_rusage call for phys_footprint
 use std::path::{Path, PathBuf};
 use std::time::Instant;
 
@@ -12,12 +13,12 @@ use moe_figcraft::native::{self, Rgba};
 use moe_figcraft::{Client, control_dir, discover};
 use serde_json::json;
 
-/// macOS phys_footprint (what Activity Monitor calls Memory), else RSS from `ps`. Returns MB.
+/// macOS `phys_footprint` (what Activity Monitor calls Memory), else RSS from `ps`. Returns MB.
 fn ram() -> (f64, &'static str) {
     #[cfg(target_os = "macos")]
     {
         let mut ri: libc::rusage_info_v2 = unsafe { std::mem::zeroed() };
-        let r = unsafe { libc::proc_pid_rusage(std::process::id() as i32, libc::RUSAGE_INFO_V2, (&mut ri as *mut libc::rusage_info_v2).cast()) };
+        let r = unsafe { libc::proc_pid_rusage(std::process::id() as i32, libc::RUSAGE_INFO_V2, (&raw mut ri).cast()) };
         if r == 0 {
             return (ri.ri_phys_footprint as f64 / 1048576., "phys_footprint");
         }
@@ -137,4 +138,15 @@ fn main() {
     }
     let (r2, _) = ram();
     println!("after rendering {r2:.0} MB (+{:.0} over after-load)", r2 - r1);
+
+    println!("\nhit-test (frame center, deepest layer):");
+    for (id, w, h) in &frames {
+        if let Some(b) = u64::try_from(*id).ok().and_then(|u| doc.0.world_bounds(figcraft_doc::NodeId(u))) {
+            let (cx, cy) = (b.x0 + b.width() * 0.5, b.y0 + b.height() * 0.5);
+            let t = Instant::now();
+            let hit = native::hit_test(&doc, *id, cx, cy);
+            let us = t.elapsed().as_secs_f64() * 1e6;
+            println!("  #{id} ({w:.0}×{h:.0}) -> {hit:?} in {us:.0} µs");
+        }
+    }
 }
