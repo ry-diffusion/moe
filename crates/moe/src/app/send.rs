@@ -118,16 +118,6 @@ impl Moe {
             return;
         }
         self.composer.update(cx, |s, cx| s.set_value("", window, cx));
-        // Busy: like Claude Desktop, the message joins the running turn (steer, ADR 0012); agy
-        // can't steer, so it queues and goes out when the turn ends.
-        if text != "/clear"
-            && let Some(id) = self.current
-            && self.is_busy(id)
-        {
-            let images = std::mem::take(&mut self.attachments);
-            self.queue_message(id, text, images, defer, cx);
-            return;
-        }
         // Moe's own commands (not sent to the agent).
         if text == "/clear" {
             if let Some(id) = self.current {
@@ -151,6 +141,16 @@ impl Moe {
         }
         if text == "/map" {
             self.open_symbol_map(window, cx);
+            return;
+        }
+        // Moe's own commands above never reach the agent, even while a turn runs.
+        // Busy: like Claude Desktop, the message joins the running turn (steer, ADR 0012); agy
+        // can't steer, so it queues and goes out when the turn ends.
+        if let Some(id) = self.current
+            && self.is_busy(id)
+        {
+            let images = std::mem::take(&mut self.attachments);
+            self.queue_message(id, text, images, defer, cx);
             return;
         }
         let images = std::mem::take(&mut self.attachments);
@@ -251,9 +251,10 @@ impl Moe {
 
 ---
 {text}", fork_preamble(s)) } else { text.clone() };
-        let mem = (s.role == "chat" && s.t.items.is_empty() && s.preamble.is_none()).then(|| crate::memory::context_block(&s.cwd)).flatten();
+        let mem = (s.role == "chat" && s.t.items.is_empty()).then(|| crate::memory::context_block(&s.cwd)).flatten();
         let sent = match (s.preamble.take(), mem) {
-            (Some(pre), _) => format!("{pre}\n\n---\n\n{sent}"),
+            (Some(pre), Some(m)) => format!("{m}\n\n---\n\n{pre}\n\n---\n\n{sent}"),
+            (Some(pre), None) => format!("{pre}\n\n---\n\n{sent}"),
             (None, Some(m)) => format!("{m}\n\n---\n\n{sent}"),
             (None, None) => sent,
         };
