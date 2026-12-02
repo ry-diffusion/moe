@@ -47,9 +47,13 @@ pub fn fill_composer(st: &mut TextareaState, text: String, window: &mut Window, 
 pub fn stop_agent(s: &Session) {
     match &s.client {
         Some(c) => c.terminate(),
-        None if moe_acp::hold::alive(&s.key) => {
+        None if s.connecting || s.acp_id.is_some() || moe_acp::hold::alive(&s.key) => {
             let key = s.key.clone();
-            std::thread::spawn(move || moe_acp::hold::kill(&key));
+            let connection = s.connection.clone();
+            let generation = connection.generation();
+            std::thread::spawn(move || {
+                connection.with_holder(generation, || moe_acp::hold::kill(&key));
+            });
         }
         None => {}
     }

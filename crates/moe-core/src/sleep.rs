@@ -4,7 +4,7 @@
 
 use std::collections::BTreeMap;
 
-use jiff::civil::{Date, date};
+use jiff::civil::Date;
 use jiff::tz::TimeZone;
 use jiff::{Timestamp, ZonedDateTime};
 
@@ -52,13 +52,15 @@ fn clock_time(s: &str) -> Option<(i8, i8)> {
     Some((h, m))
 }
 
-/// Reads the reset moment (unix seconds) out of Claude's limit text, e.g.
+/// Reads the reset moment (unix seconds) out of a plan-limit message, e.g.
 /// `You've hit your 5-hour limit · resets 1pm (America/Sao_Paulo)`, `resets 9pm`,
 /// `resets Dec 3, 9am (Europe/London)`. A time without a date is the next such time after
 /// `now`; a missing or unknown timezone means `local` (a zone name; `None` = the system's).
 pub fn parse_reset(text: &str, now: i64, local: Option<&str>) -> Option<i64> {
     let lower = text.to_ascii_lowercase();
-    let rest = text[lower.find("resets")? + "resets".len()..].trim();
+    let codex_hint = is_plan_limit(text) && lower.contains("try again at ");
+    let marker = if codex_hint { "try again at " } else { "resets" };
+    let rest = text[lower.find(marker)? + marker.len()..].trim();
     let (when, tz) = match rest.split_once('(') {
         Some((w, t)) => (w.trim(), t.split(')').next().map(str::trim)),
         None => (rest, None),
@@ -78,16 +80,20 @@ pub fn parse_reset(text: &str, now: i64, local: Option<&str>) -> Option<i64> {
     let target: ZonedDateTime = if let Some(d) = day {
         let (mo, dd) = d.split_once(' ')?;
         let (mo, dd): (i8, i8) = (month(mo)?, dd.trim().parse().ok()?);
-        let this_year = at(date(now_z.year(), mo, dd))?;
+        let this_year = at(Date::new(now_z.year(), mo, dd).ok()?)?;
         if this_year.timestamp().as_second() >= now {
             this_year
         } else {
-            at(date(now_z.year() + 1, mo, dd))?
+            at(Date::new(now_z.year() + 1, mo, dd).ok()?)?
         }
     } else {
         let today = at(now_z.date())?;
-        if today.timestamp().as_second() > now {
+        let today_secs = today.timestamp().as_second();
+        if today_secs > now {
             today
+        } else if codex_hint && now - today_secs < WAKE_GRACE {
+            // Codex prints only minutes. At the named minute, retry after the grace period.
+            return Some(now + 1);
         } else {
             at(now_z.date().tomorrow().ok()?)?
         }
@@ -352,6 +358,17 @@ mod tests {
             parse_reset("resets 9pm (Mars/Base)", ts(NOW), Some("UTC")),
             Some(ts("2026-12-02T21:00:00Z"))
         );
+    }
+
+    #[test]
+    fn parses_codex_local_time_and_the_reset_minute() {
+        let msg = "You’ve hit your usage limit. Upgrade to Pro or try again at 7:08 PM.";
+        assert_eq!(parse_reset(msg, ts(NOW), Some("America/Sao_Paulo")), Some(ts("2026-12-02T22:08:00Z")));
+        let reset_minute = ts("2026-12-02T22:08:48Z");
+        assert_eq!(parse_reset(msg, reset_minute, Some("America/Sao_Paulo")), Some(reset_minute + 1));
+        assert_eq!(parse_reset(msg, ts("2026-12-03T01:00:00Z"), Some("America/Sao_Paulo")), Some(ts("2026-12-03T22:08:00Z")));
+        assert_eq!(parse_reset("Too many requests, try again at 7:08 PM.", ts(NOW), Some("UTC")), None);
+        assert_eq!(parse_reset("Usage limit: try again at Feb 30, 7:08 PM.", ts(NOW), Some("UTC")), None);
     }
 
     #[test]

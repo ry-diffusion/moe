@@ -67,7 +67,13 @@ impl Moe {
                 return;
             }
             let now = now_secs();
-            if let Some(until) = sleep::sleep_until(msg, self.exact_reset(agent, profile.as_deref(), now), now) {
+            let exact = self.exact_reset(agent, profile.as_deref(), now);
+            let until = if agent == moe_acp::AgentKind::Codex && sleep::is_plan_limit(msg) {
+                exact.or_else(|| sleep::sleep_until(msg, None, now))
+            } else {
+                sleep::sleep_until(msg, exact, now)
+            };
+            if let Some(until) = until {
                 self.sleep_agent(agent, profile.as_deref(), until, cx);
             }
         }
@@ -129,7 +135,7 @@ impl Moe {
             .sessions
             .iter()
             .filter(|s| !s.archived)
-            .map(|s| Sleeper { id: s.id, key: key_of(s), role: s.role.as_str(), queued: s.queued.len(), cut: s.sleep_cut })
+            .map(|s| Sleeper { id: s.id, key: key_of(s), role: s.role.as_str(), queued: s.queued.len() + s.queue.len(), cut: s.sleep_cut && !s.running && !s.connecting })
             .collect();
         let plan = sleep::wake_plan(&roster, key);
         tracing::info!(key, sessions = plan.len(), "agent awake; its sessions resume");
@@ -159,6 +165,7 @@ impl Moe {
     /// fails) the agent wakes.
     pub fn wake_due(&mut self, cx: &mut Context<Self>) {
         for key in self.sleeps.due(now_secs()) {
+            let Some(expected_reset) = self.sleeps.until(&key) else { continue };
             if !self.sleep_probing.insert(key.clone()) {
                 continue;
             }
@@ -185,6 +192,9 @@ impl Moe {
                     .await;
                 let _ = this.update(cx, |this, cx| {
                     this.sleep_probing.remove(&key);
+                    if this.sleeps.until(&key) != Some(expected_reset) {
+                        return;
+                    }
                     let still = lim.as_ref().and_then(|l| l.blocking_reset(now_secs()));
                     if let Some(l) = lim {
                         this.profile_limits.insert(own, l);
