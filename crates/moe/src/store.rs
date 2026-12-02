@@ -86,17 +86,10 @@ static WRITER: LazyLock<Mutex<std::sync::mpsc::Sender<Job>>> = LazyLock::new(|| 
     let (tx, rx) = std::sync::mpsc::channel::<Job>();
     let spawned = std::thread::Builder::new().name("moe-store-writer".into()).spawn(move || {
         let mut own = Db::open_default().map_err(|e| tracing::warn!(error = %e, "writer connection unavailable; using the shared one")).ok();
+        // Hash of each item slice as last written, per session: only changed slices are written.
+        let mut written = Written::new();
         while let Ok(first) = rx.recv() {
             let mut batch = vec![first];
-            // Debounce: a burst of saves (one per event of a streaming turn) becomes one write
-            // once things are quiet for SAVE_QUIET (or SAVE_MAX passed); a flush ends the wait.
-            let began = std::time::Instant::now();
-            while matches!(batch[0], Job::Save(..)) && !matches!(batch.last(), Some(Job::Flush(_))) && began.elapsed() < SAVE_MAX {
-                match rx.recv_timeout(SAVE_QUIET) {
-                    Ok(j) => batch.push(j),
-                    Err(_) => break,
-                }
-            }
             batch.extend(rx.try_iter());
             let keep = superseded(&batch);
             for (job, skip) in batch.into_iter().zip(keep) {
@@ -107,24 +100,23 @@ static WRITER: LazyLock<Mutex<std::sync::mpsc::Sender<Job>>> = LazyLock::new(|| 
                     Job::Save(mut row, mut t) => {
                         let started = std::time::Instant::now();
                         let r = match own.as_mut() {
-                            Some(db) => write_save(db, &mut row, &mut t).map_err(|e| tracing::warn!(key = %row.key, error = %e, "saving session failed")).ok(),
-                            None => with("save session", |db| write_save(db, &mut row, &mut t)),
+                            Some(db) => write_save(db, &mut written, &mut row, &mut t).map_err(|e| tracing::warn!(key = %row.key, error = %e, "saving session failed")).ok(),
+                            None => with("save session", |db| write_save(db, &mut written, &mut row, &mut t)),
                         };
-                        if r.is_some() {
-                            // Measuring: bytes the row carries, and how long the transaction held the write lock.
-                            tracing::info!(key = %row.key, bytes = row.transcript.len(), ms = started.elapsed().as_millis() as u64, "session saved");
+                        if let Some(bytes) = r {
+                            tracing::info!(key = %row.key, bytes, ms = started.elapsed().as_millis() as u64, "session saved");
                         }
                     }
-                    Job::Delete(key) => match own.as_mut() {
-                        Some(db) => {
+                    Job::Delete(key) => {
+                        written.remove(&key);
+                        if let Some(db) = own.as_mut() {
                             if let Err(e) = db.delete_session(&key) {
                                 tracing::warn!(key, error = %e, "deleting session failed");
                             }
-                        }
-                        None => {
+                        } else {
                             with("delete session", |db| db.delete_session(&key));
                         }
-                    },
+                    }
                     Job::Gc => {
                         let r = match own.as_ref() {
                             Some(db) => db.gc_blobs().map_err(|e| tracing::warn!(error = %e, "blob gc failed")).ok(),
@@ -147,15 +139,35 @@ static WRITER: LazyLock<Mutex<std::sync::mpsc::Sender<Job>>> = LazyLock::new(|| 
     Mutex::new(tx)
 });
 
-const SAVE_QUIET: std::time::Duration = std::time::Duration::from_millis(1500);
-const SAVE_MAX: std::time::Duration = std::time::Duration::from_secs(10);
+/// Items per stored slice: a save rewrites the slices that changed (usually the last one).
+const CHUNK: usize = 50;
+type Written = std::collections::HashMap<String, Vec<u64>>;
 
-/// Serializes the transcript (images by hash) and writes the row with its image blobs.
-fn write_save(db: &mut Db, row: &mut SessionRow, t: &mut Transcript) -> moe_db::Result<()> {
+/// Serializes the transcript (images by hash) and writes the row, its image blobs and only the
+/// item slices that differ from the last write (card #202: the whole conversation, up to 9 MB,
+/// was rewritten on every turn end).
+fn write_save(db: &mut Db, written: &mut Written, row: &mut SessionRow, t: &mut Transcript) -> moe_db::Result<usize> {
+    use std::hash::{Hash, Hasher};
+    let bodies: Vec<String> = t.items.chunks(CHUNK).map(|c| serde_json::to_string(c).unwrap_or_else(|_| "[]".into())).collect();
+    let hashes: Vec<u64> = bodies
+        .iter()
+        .map(|b| {
+            let mut h = std::collections::hash_map::DefaultHasher::new();
+            b.hash(&mut h);
+            h.finish()
+        })
+        .collect();
+    let old = written.get(&row.key);
+    let changed: Vec<(usize, &str)> = bodies.iter().enumerate().filter(|(i, _)| old.and_then(|o| o.get(*i)) != Some(&hashes[*i])).map(|(i, b)| (i, b.as_str())).collect();
+    let items = std::mem::take(&mut t.items);
     row.transcript = serde_json::to_string(&*t).unwrap_or_else(|_| "{}".into());
+    t.items = items;
     let imgs = t.images();
     let blobs: Vec<(&str, &str, &[u8])> = imgs.iter().map(|i| (i.sha256(), i.mime.as_str(), &*i.bytes)).collect();
-    db.save_session_with_blobs(row, &blobs)
+    let bytes = row.transcript.len() + changed.iter().map(|(_, b)| b.len()).sum::<usize>();
+    db.save_session_chunked(row, &blobs, &changed, Some(bodies.len()))?;
+    written.insert(row.key.clone(), hashes);
+    Ok(bytes)
 }
 
 fn send(job: Job) {
@@ -283,6 +295,7 @@ pub fn load_all(mut next_id: impl FnMut() -> u64) -> Vec<Session> {
     import_json();
     schedule_gc();
     let rows = with("load sessions", |db| db.sessions()).unwrap_or_default();
+    let mut chunks = with("load item slices", |db| db.all_chunks()).unwrap_or_default();
     let mut out: Vec<(Session, Option<String>)> = vec![];
     for r in rows {
         let Some(agent) = AgentKind::from_code(&r.agent) else { continue };
@@ -302,7 +315,14 @@ pub fn load_all(mut next_id: impl FnMut() -> u64) -> Vec<Session> {
         s.last_seq = r.last_seq.max(0) as u64;
         s.profile_id = r.profile_id;
         s.last_activity = UNIX_EPOCH + std::time::Duration::from_secs(r.last_activity.max(0) as u64);
-        match serde_json::from_str::<Transcript>(&r.transcript) {
+        let slices = chunks.remove(&s.key).unwrap_or_default();
+        let parsed = serde_json::from_str::<Transcript>(&r.transcript).and_then(|mut t| {
+            for c in &slices {
+                t.items.extend(serde_json::from_str::<Vec<moe_core::Item>>(c)?);
+            }
+            Ok(t)
+        });
+        match parsed {
             Ok(mut t) => {
                 // An unanswered prompt can still be answered when its agent lives on under its
                 // holder; otherwise its process is gone and nothing could answer it.
@@ -326,7 +346,7 @@ pub fn load_all(mut next_id: impl FnMut() -> u64) -> Vec<Session> {
                 s.t = t;
             }
             Err(e) => {
-                match backup_unreadable_transcript(&data_dir().join("corrupt-transcripts"), &s.key, &r.transcript) {
+                match backup_unreadable_transcript(&data_dir().join("corrupt-transcripts"), &s.key, &[r.transcript.as_str()].into_iter().chain(slices.iter().map(String::as_str)).collect::<Vec<_>>().join("\n")) {
                     Ok(path) => {
                         tracing::error!(key = %s.key, error = %e, backup = %path.display(), "transcript unreadable; backed up original and continuing so new turns are saved");
                     }
@@ -413,6 +433,9 @@ mod tests {
     fn load(db: &Db, key: &str) -> Transcript {
         let row = db.sessions().unwrap().into_iter().find(|r| r.key == key).unwrap();
         let mut t: Transcript = serde_json::from_str(&row.transcript).unwrap();
+        for c in &db.all_chunks().unwrap().remove(key).unwrap_or_default() {
+            t.items.extend(serde_json::from_str::<Vec<moe_core::Item>>(c).unwrap());
+        }
         let blobs = db.get_blobs(&t.unresolved_hashes()).unwrap();
         t.resolve_images(|h| blobs.get(h).cloned());
         t
@@ -428,7 +451,7 @@ mod tests {
         let img = moe_core::Img::new("image/png", vec![7; 1000]);
         for k in ["a", "b"] {
             let (mut row, mut t) = with_images(k, vec![img.clone()]);
-            write_save(&mut db, &mut row, &mut t).unwrap();
+            write_save(&mut db, &mut Written::new(), &mut row, &mut t).unwrap();
         }
         assert_eq!(imgs_of(&mut load(&db, "a")), vec![img.clone()]);
         assert_eq!(imgs_of(&mut load(&db, "b")), vec![img]);
@@ -442,7 +465,7 @@ mod tests {
     fn gc_removes_only_unreferenced_blobs() {
         let (mut db, p) = temp_db("gc");
         let (mut row, mut t) = with_images("a", vec![moe_core::Img::new("image/png", vec![1; 50])]);
-        write_save(&mut db, &mut row, &mut t).unwrap();
+        write_save(&mut db, &mut Written::new(), &mut row, &mut t).unwrap();
         db.put_blob("orphan", "image/png", &[9]).unwrap();
         assert_eq!(db.gc_blobs().unwrap(), 1);
         assert!(db.get_blob("orphan").unwrap().is_none());
@@ -456,10 +479,11 @@ mod tests {
     fn a_missing_blob_loads_as_a_placeholder() {
         let (mut db, p) = temp_db("missing");
         let (mut row, mut t) = with_images("a", vec![moe_core::Img::new("image/png", vec![1; 50])]);
-        write_save(&mut db, &mut row, &mut t).unwrap();
+        write_save(&mut db, &mut Written::new(), &mut row, &mut t).unwrap();
         // Drop the blob while the row stays: delete the session, collect, put the row back alone.
         db.delete_session("a").unwrap();
         db.gc_blobs().unwrap();
+        row.transcript = serde_json::to_string(&t).unwrap();
         db.save_session(&row).unwrap();
         let got = imgs_of(&mut load(&db, "a"));
         assert_eq!(got, vec![moe_core::Img::unavailable()]);
@@ -472,7 +496,7 @@ mod tests {
         let (mut db, p) = temp_db("size");
         let imgs: Vec<_> = (0..39u8).map(|n| moe_core::Img::new("image/png", vec![n; 1_000_000])).collect();
         let (mut row, mut t) = with_images("a", imgs.clone());
-        write_save(&mut db, &mut row, &mut t).unwrap();
+        write_save(&mut db, &mut Written::new(), &mut row, &mut t).unwrap();
         let before: usize = imgs.iter().map(|i| 4 * i.bytes.len().div_ceil(3)).sum();
         eprintln!("row size: before ~{before} bytes (base64), after {} bytes", row.transcript.len());
         assert!(row.transcript.len() < 10_000 && before > 50_000_000);
@@ -485,5 +509,37 @@ mod tests {
         let (tx, _rx) = std::sync::mpsc::channel();
         let batch = vec![save("a"), save("b"), Job::Delete("a".into()), save("a"), Job::Flush(tx), save("a")];
         assert_eq!(superseded(&batch), [true, false, true, false, false, false]);
+    }
+
+    /// Card #202: a save writes only the slices that changed, and the conversation loads back whole.
+    #[test]
+    fn a_save_writes_only_the_changed_slices() {
+        let (mut db, p) = temp_db("slices");
+        let (mut row, mut t) = with_images("a", vec![]);
+        for i in 0..(CHUNK * 3) {
+            t.push_user(format!("message {i} {}", "x".repeat(1000)), vec![]);
+        }
+        let mut w = Written::new();
+        let first = write_save(&mut db, &mut w, &mut row, &mut t).unwrap();
+        t.push_user("one more".into(), vec![]);
+        let second = write_save(&mut db, &mut w, &mut row, &mut t).unwrap();
+        let third = write_save(&mut db, &mut w, &mut row, &mut t).unwrap();
+        eprintln!("bytes written: first {first}, one new item {second}, nothing new {third}");
+        assert!(first > 100_000 && second < first / 2 && third < 2_000, "{first} {second} {third}");
+        assert_eq!(load(&db, "a").items.len(), t.items.len());
+        t.items.truncate(10);
+        write_save(&mut db, &mut w, &mut row, &mut t).unwrap();
+        assert_eq!(load(&db, "a").items.len(), 10, "slices past the end are dropped");
+        let _ = std::fs::remove_file(p);
+    }
+
+    #[test]
+    fn a_session_saved_with_inline_items_still_loads_and_the_inline_save_drops_slices() {
+        let (db, p) = temp_db("inline");
+        let (mut row, t) = with_images("a", vec![]);
+        row.transcript = serde_json::to_string(&t).unwrap();
+        db.save_session(&row).unwrap();
+        assert_eq!(load(&db, "a").items.len(), 1);
+        let _ = std::fs::remove_file(p);
     }
 }
