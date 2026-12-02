@@ -590,6 +590,7 @@ m-migrate-orch = Orchestrator only
 m-migrate-workers = Active workers
 m-migrate-all = All project sessions
 migrated-divider = Migrated from { $from } to { $to }
+migrate-permission-expired = Expired on migration
 migrate-quota-title = { $agent } quota reached
 migrate-quota-body = Move { $n ->
     [one] 1 session

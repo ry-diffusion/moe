@@ -1,6 +1,7 @@
 use std::path::PathBuf;
 use std::time::{Duration, Instant};
 
+use futures::future::Either;
 use gpui::{ClipboardEntry, ClipboardItem, Context, Window};
 use moe_acp::AgentKind;
 use moe_core::orchestrator::Decision;
@@ -243,14 +244,20 @@ impl Moe {
     /// A message from the user (or another session): resets the orchestrator's round count
     /// and captures a hidden git checkpoint of the working tree in the background (ADR 0020).
     pub fn send_user(&mut self, sid: u64, text: String, images: Vec<Img>, cx: &mut Context<Self>) {
-        self.send_user_inner(sid, text, images, true, cx);
+        self.send_user_inner(sid, text, images, None, cx);
     }
 
-    fn send_user_inner(&mut self, sid: u64, text: String, images: Vec<Img>, capture_ckpt: bool, cx: &mut Context<Self>) {
+    fn send_user_inner(&mut self, sid: u64, text: String, images: Vec<Img>, system: Option<&str>, cx: &mut Context<Self>) {
+        let handoff = system == Some("migrate");
         // Its agent sleeps on a plan limit: the message waits in the queue until it wakes.
         if self.sleeping_until(sid).is_some() {
             if let Some(s) = self.session_mut(sid) {
-                s.queued.push(PendingMessage::new(text, images, None));
+                let message = PendingMessage::new(text, images, system);
+                if handoff {
+                    s.queued.insert(0, message);
+                } else {
+                    s.queued.push(message);
+                }
             }
             cx.notify();
             return;
@@ -283,7 +290,12 @@ impl Moe {
         let msg_idx = s.t.items.len();
         let (ckpt_dir, ckpt_key) = (s.cwd.clone(), s.key.clone());
         s.t.push_user(text, images);
-        if capture_ckpt {
+        if let Some(kind) = system
+            && let Some(Item::User { system, .. }) = s.t.items.last_mut()
+        {
+            *system = Some(kind.to_string());
+        }
+        if system.is_none() {
             let ref_name = crate::checkpoint::ref_name(&ckpt_key, msg_idx);
             cx.background_executor()
                 .spawn(async move {
@@ -293,33 +305,23 @@ impl Moe {
                 })
                 .detach();
         }
-        self.send_blocks(sid, blocks, cx);
+        self.send_blocks_next(sid, blocks, handoff, cx);
     }
 
     /// A message Moe writes to an agent (instructions, briefs, [moe] notes): sent like a
     /// user message, shown as a compact row of kind `kind`.
     pub fn send_system(&mut self, sid: u64, text: String, kind: &str, cx: &mut Context<Self>) {
-        if self.sleeping_until(sid).is_some() {
-            if let Some(s) = self.session_mut(sid) {
-                s.queued.push(PendingMessage::new(text, vec![], Some(kind)));
-            }
-            cx.notify();
-            return;
-        }
-        let Some(s) = self.session_mut(sid) else { return };
-        let n = s.t.items.len();
-        self.send_user_inner(sid, text, vec![], false, cx);
-        if let Some(s) = self.session_mut(sid)
-            && let Some(Item::User { system, .. }) = s.t.items.get_mut(n)
-        {
-            *system = Some(kind.to_string());
-        }
+        self.send_user_inner(sid, text, vec![], Some(kind), cx);
     }
 
     pub(super) fn send_blocks(&mut self, sid: u64, blocks: Vec<Value>, cx: &mut Context<Self>) {
+        self.send_blocks_next(sid, blocks, false, cx);
+    }
+
+    pub(super) fn send_blocks_next(&mut self, sid: u64, blocks: Vec<Value>, first: bool, cx: &mut Context<Self>) {
         let Some(s) = self.session_mut(sid) else { return };
         let (Some(client), Some(acp)) = (s.client.clone(), s.acp_id.clone()) else {
-            s.queue.push(blocks);
+            s.buffer_prompt(blocks, first);
             if !s.connecting {
                 self.connect(sid, cx);
             }
@@ -331,12 +333,49 @@ impl Moe {
         s.turn_started = Some(Instant::now());
         s.last_activity = std::time::SystemTime::now();
         let meta = if s.choice_dirty { json!({"model": s.model, "effort": s.effort, "permission_mode": s.perm_mode}) } else { json!({}) };
+        let configure_model = s.model.clone().filter(|_| s.agent == AgentKind::Agy && s.choice_dirty).map(|model| {
+            let (client, acp) = (client.clone(), acp.clone());
+            async move { client.set_model_config(&acp, &model).await }
+        });
+        s.applying_model = configure_model.is_some();
         s.choice_dirty = false;
-        let rx = client.prompt(&acp, blocks, meta);
-        tracing::info!(sid, "prompt sent");
+        let generation = s.connection.generation();
+        let started = s.turn_started;
+        let send = move || {
+            tracing::info!(sid, "prompt sent");
+            client.prompt(&acp, blocks, meta)
+        };
+        let pending = match configure_model {
+            Some(configure) => Either::Left((configure, send)),
+            None => Either::Right(send()),
+        };
         cx.spawn(async move |this, cx| {
+            let rx = match pending {
+                Either::Right(rx) => rx,
+                Either::Left((configure, send)) => {
+                    let result = configure.await;
+                    let rx = this.update(cx, |this, cx| {
+                        let s = this.session_mut(sid).filter(|s| s.connection.is_current(generation) && s.running && s.turn_started == started)?;
+                        if !std::mem::take(&mut s.applying_model) {
+                            this.turn_done(sid, Ok(json!({"stopReason": "cancelled"})), cx);
+                        } else if let Err(e) = result {
+                            s.choice_dirty = true;
+                            this.turn_done(sid, Err(e), cx);
+                        } else {
+                            return Some(send());
+                        }
+                        None
+                    });
+                    let Ok(Some(rx)) = rx else { return };
+                    rx
+                }
+            };
             let r = moe_acp::flat(rx.await);
-            this.update(cx, |this, cx| this.turn_done(sid, r, cx)).ok();
+            this.update(cx, |this, cx| {
+                if this.is_current_connection(sid, generation) {
+                    this.turn_done(sid, r, cx);
+                }
+            }).ok();
         })
         .detach();
         self.worker_resumed(sid, cx);
@@ -362,7 +401,9 @@ impl Moe {
     pub fn cancel_turn(&mut self, sid: u64, cx: &mut Context<Self>) {
         let Some(s) = self.session_mut(sid) else { return };
         tracing::info!(sid, "cancel requested");
-        if let (Some(c), Some(a)) = (&s.client, &s.acp_id) {
+        if std::mem::take(&mut s.applying_model) {
+            s.choice_dirty = true;
+        } else if let (Some(c), Some(a)) = (&s.client, &s.acp_id) {
             c.cancel(a);
         }
         let started = s.turn_started;

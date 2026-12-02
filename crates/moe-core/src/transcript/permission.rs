@@ -246,11 +246,22 @@ impl Transcript {
                     .collect()
             })
             .unwrap_or_default();
-        let tool = tc["_meta"]["moe"]["tool"].as_str();
+        let raw_title = tc["title"].as_str().unwrap_or_default();
+        let command = command_of(&tc["rawInput"]);
+        let parsed_mcp = command.is_none().then(|| super::tools::parse_mcp_title(raw_title)).flatten();
+        let title = match &parsed_mcp {
+            Some((server, name)) => super::tools::format_mcp_label(server, name),
+            None => raw_title.to_string(),
+        };
+        let tool_owned = tc["_meta"]["moe"]["tool"]
+            .as_str()
+            .map(str::to_string)
+            .or_else(|| parsed_mcp.map(|(server, name)| format!("mcp__{server}__{name}")));
+        let tool = tool_owned.as_deref();
         self.items.push(Item::Permission(Permission {
             rpc_id,
-            title: tc["title"].as_str().unwrap_or_default().to_string(),
-            command: command_of(&tc["rawInput"]),
+            title,
+            command,
             tool: tool.map(str::to_string),
             target: tool.and_then(|t| crate::permrules::main_argument(t, &tc["rawInput"])),
             session_always: tc["_meta"]["moe"]["sessionAlways"].as_bool().unwrap_or(false),

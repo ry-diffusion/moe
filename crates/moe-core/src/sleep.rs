@@ -4,7 +4,7 @@
 
 use std::collections::BTreeMap;
 
-use jiff::civil::{Date, date};
+use jiff::civil::Date;
 use jiff::tz::TimeZone;
 use jiff::{Timestamp, ZonedDateTime};
 
@@ -52,13 +52,15 @@ fn clock_time(s: &str) -> Option<(i8, i8)> {
     Some((h, m))
 }
 
-/// Reads the reset moment (unix seconds) out of Claude's limit text, e.g.
+/// Reads the reset moment (unix seconds) out of a plan-limit message, e.g.
 /// `You've hit your 5-hour limit · resets 1pm (America/Sao_Paulo)`, `resets 9pm`,
 /// `resets Dec 3, 9am (Europe/London)`. A time without a date is the next such time after
 /// `now`; a missing or unknown timezone means `local` (a zone name; `None` = the system's).
 pub fn parse_reset(text: &str, now: i64, local: Option<&str>) -> Option<i64> {
     let lower = text.to_ascii_lowercase();
-    let rest = text[lower.find("resets")? + "resets".len()..].trim();
+    let codex_hint = is_codex_plan_limit(text) && lower.contains("try again at ");
+    let marker = if codex_hint { "try again at " } else { "resets" };
+    let rest = text[lower.find(marker)? + marker.len()..].trim();
     let (when, tz) = match rest.split_once('(') {
         Some((w, t)) => (w.trim(), t.split(')').next().map(str::trim)),
         None => (rest, None),
@@ -78,16 +80,20 @@ pub fn parse_reset(text: &str, now: i64, local: Option<&str>) -> Option<i64> {
     let target: ZonedDateTime = if let Some(d) = day {
         let (mo, dd) = d.split_once(' ')?;
         let (mo, dd): (i8, i8) = (month(mo)?, dd.trim().parse().ok()?);
-        let this_year = at(date(now_z.year(), mo, dd))?;
+        let this_year = at(Date::new(now_z.year(), mo, dd).ok()?)?;
         if this_year.timestamp().as_second() >= now {
             this_year
         } else {
-            at(date(now_z.year() + 1, mo, dd))?
+            at(Date::new(now_z.year() + 1, mo, dd).ok()?)?
         }
     } else {
         let today = at(now_z.date())?;
-        if today.timestamp().as_second() > now {
+        let today_secs = today.timestamp().as_second();
+        if today_secs > now {
             today
+        } else if codex_hint && now - today_secs < 2 * WAKE_GRACE {
+            // The first minute covers clock rounding, the second covers reset propagation.
+            return Some(now + 1);
         } else {
             at(now_z.date().tomorrow().ok()?)?
         }
@@ -150,12 +156,23 @@ pub fn is_plan_limit(text: &str) -> bool {
     t.contains("hit your") && t.contains("limit") || t.contains("usage limit") || t.contains("limit reached")
 }
 
+/// A Codex plan denial, including the normalized text sent by Moe's adapter.
+pub fn is_codex_plan_limit(text: &str) -> bool {
+    let text = text.to_ascii_lowercase();
+    text.contains("hit your usage limit") || text.contains("usage limit reached") || text.starts_with("codex usage limit:")
+}
+
 /// Whether `text` (an error or an `error` update) puts the agent to sleep, and until when:
 /// only a plan limit does (its text, a reset time in it, or a blocking window from the limits
 /// API); "overloaded" or a bare 429 never does.
 pub fn sleep_until(text: &str, exact: Option<i64>, now: i64) -> Option<i64> {
     let parsed = parse_reset(text, now, None);
     (is_plan_limit(text) || parsed.is_some() || exact.is_some()).then(|| choose_until(exact, parsed, now))
+}
+
+/// Codex sends a local clock with no date. Resolve it against the failure time even on replay.
+pub fn codex_sleep_until(text: &str, exact: Option<i64>, reported_at: i64, local: Option<&str>) -> i64 {
+    exact.or_else(|| parse_reset(text, reported_at, local)).unwrap_or(reported_at + FALLBACK_SLEEP)
 }
 
 /// The sleep key: an agent kind (`claude`) or one of its accounts (`claude:work`).
@@ -352,6 +369,33 @@ mod tests {
             parse_reset("resets 9pm (Mars/Base)", ts(NOW), Some("UTC")),
             Some(ts("2026-12-02T21:00:00Z"))
         );
+    }
+
+    #[test]
+    fn parses_codex_local_time_and_the_reset_minute() {
+        let msg = "You’ve hit your usage limit. Upgrade to Pro or try again at 7:08 PM.";
+        assert_eq!(parse_reset(msg, ts(NOW), Some("America/Sao_Paulo")), Some(ts("2026-12-02T22:08:00Z")));
+        let reset_minute = ts("2026-12-02T22:08:48Z");
+        assert_eq!(parse_reset(msg, reset_minute, Some("America/Sao_Paulo")), Some(reset_minute + 1));
+        let delayed = ts("2026-12-02T22:09:10Z");
+        assert_eq!(parse_reset(msg, delayed, Some("America/Sao_Paulo")), Some(delayed + 1));
+        assert!(!is_codex_plan_limit("Context limit reached"));
+        assert_eq!(parse_reset(msg, ts("2026-12-03T01:00:00Z"), Some("America/Sao_Paulo")), Some(ts("2026-12-03T22:08:00Z")));
+        assert_eq!(parse_reset("Too many requests, try again at 7:08 PM.", ts(NOW), Some("UTC")), None);
+        assert_eq!(parse_reset("Codex usage limit: try again at Feb 30, 7:08 PM.", ts(NOW), Some("UTC")), None);
+    }
+
+    #[test]
+    fn a_replayed_codex_error_uses_the_original_reset() {
+        let reported = ts("2026-12-02T19:08:53Z");
+        let reset = ts("2026-12-02T22:08:00Z");
+        let msg = "You’ve hit your usage limit. Try again at 7:08 PM.";
+        let mut sleeps = Sleeps::default();
+        sleeps.put("codex:work", codex_sleep_until(msg, None, reported, Some("America/Sao_Paulo")));
+        assert_eq!(sleeps.until("codex:work"), Some(reset));
+        assert_eq!(sleeps.due(ts("2026-12-02T22:10:00Z")), vec!["codex:work"]);
+        assert_eq!(codex_sleep_until(msg, Some(reset + 57), reported, Some("America/Sao_Paulo")), reset + 57);
+        assert_eq!(codex_sleep_until("Usage limit reached", None, reported, None), reported + FALLBACK_SLEEP);
     }
 
     #[test]
