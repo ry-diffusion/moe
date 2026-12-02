@@ -140,6 +140,7 @@ impl Moe {
                 let id = target("session_id")?;
                 let msg = a["message"].as_str().ok_or("message is required")?;
                 let priority = a["priority"].as_str().unwrap_or("next");
+                self.auto_unarchive(id, cx);
                 let s = self.sessions.iter().find(|s| s.id == id).ok_or("no such session")?;
                 // agy speaks plain ACP: no _moe/steer, so "next" waits for the turn's end.
                 let how = delivery(s.running, priority, s.agent != AgentKind::Agy)?;

@@ -74,6 +74,9 @@ impl Moe {
     fn deliver_check_results(&mut self, cx: &mut Context<Self>) {
         let mut remove = vec![];
         for w in self.check_watches.clone() {
+            if let Some(sid) = self.sessions.iter().find(|s| s.key == w.session).map(|s| s.id) {
+                self.auto_unarchive(sid, cx);
+            }
             let Some(s) = self.sessions.iter().find(|s| s.key == w.session && !s.archived) else {
                 remove.push(w.id);
                 continue;

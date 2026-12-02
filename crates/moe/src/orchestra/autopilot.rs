@@ -538,7 +538,7 @@ pub fn checkout_blocker(current: &str, base: Option<&str>, dirty: bool) -> Optio
 }
 
 /// The brief of the card's last spawn (kept by `spawn_worker`).
-fn last_brief(card: i64) -> Option<String> {
+pub(super) fn last_brief(card: i64) -> Option<String> {
     store::with("events", |db| db.events(card)).unwrap_or_default().into_iter().rev().find(|e| e.kind == "brief").map(|e| e.text)
 }
 
