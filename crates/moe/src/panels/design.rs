@@ -8,7 +8,7 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use gpui::{AnyElement, Context, FontWeight, IntoElement, ObjectFit, SharedString, Window, div, img};
-use gpui_component::{h_flex, v_flex};
+use gpui_component::{WindowExt as _, h_flex, v_flex};
 use moe_figcraft::{Comment, DocInfo, Error, Outline, Source, cache_key};
 
 use crate::app::Moe;
@@ -49,7 +49,7 @@ pub(super) struct State {
 }
 
 /// Height of a strip thumbnail; its width follows the frame.
-const THUMB_H: f32 = 72.;
+const THUMB_H: f32 = 96.;
 
 fn thumb_scale(w: f64, h: f64) -> f32 {
     let side = w.max(h);
@@ -141,7 +141,7 @@ impl Moe {
 
         let frames = outline.zip(d.page).and_then(|(o, pg)| o.pages.iter().find(|x| x.id == pg)).map(|x| x.frames.clone()).unwrap_or_default();
         let (doc, rev) = (d.doc.clone().unwrap_or_default(), outline.map_or(0, |o| o.revision));
-        let mut strip = h_flex().gap(z(8.)).px(z(8.)).py(z(6.)).items_start();
+        let mut strip = h_flex().flex_wrap().gap(z(10.)).p(z(8.)).items_start();
         for f in frames.iter().take(MAX_THUMBS) {
             let key = cache_key(&doc, f.id, rev, thumb_scale(f.width, f.height));
             let on = d.frame == Some(f.id);
@@ -175,22 +175,16 @@ impl Moe {
                             .child(thumb),
                     )
                     .child(div().w_full().truncate().text_size(z(11.)).text_color(if on { p.text } else { p.muted }).child(f.name.clone()))
-                    .on_click(cx.listener(move |this, _, _, cx| {
-                        this.panels.design.frame = Some(fid);
-                        cx.notify();
-                    })),
+                    .on_click({
+                        let (name, big_key) = (f.name.clone(), cache_key(&doc, f.id, rev, large_scale(f.width)));
+                        cx.listener(move |this, _, window, cx| {
+                            this.panels.design.frame = Some(fid);
+                            this.design_lightbox(name.clone(), big_key.clone(), ratio, window, cx);
+                            cx.notify();
+                        })
+                    }),
             );
         }
-        let big = frames.iter().find(|f| d.frame == Some(f.id)).map(|f| {
-            let key = cache_key(&doc, f.id, rev, large_scale(f.width));
-            match d.images.get(&key) {
-                Some(im) => {
-                    let ratio = if f.height > 0. { (f.width / f.height) as f32 } else { 1. };
-                    div().w_full().rounded(z(6.)).overflow_hidden().border_1().border_color(p.line).child(img(im.clone()).w_full().aspect_ratio(ratio).object_fit(ObjectFit::Cover)).into_any_element()
-                }
-                None => div().p(z(12.)).text_size(z(12.)).text_color(p.subtle).child(i.t("design-loading")).into_any_element(),
-            }
-        });
         let comments = {
             let open = d.comments.iter().filter(|c| !c.resolved).count();
             let mut col = v_flex().gap(z(2.)).px(z(10.)).py(z(6.)).border_t_1().border_color(p.line).child(
@@ -209,18 +203,77 @@ impl Moe {
             .child(bar)
             .when_some(d.error.clone(), |c, e| c.child(div().px(z(10.)).py(z(6.)).text_size(z(12.)).text_color(p.amber).child(e)))
             .child(
-                // Everything under the bar scrolls together; the strip scrolls sideways on its own.
+                // The screens as a grid that scrolls; a click opens one in the lightbox.
                 v_flex()
                     .id("dz-body")
                     .flex_1()
                     .min_h_0()
                     .overflow_y_scroll()
-                    .when(!frames.is_empty(), |c| c.child(div().id("dz-strip").flex_none().overflow_x_scroll().child(strip)))
+                    .when(!frames.is_empty(), |c| c.child(strip))
                     .when(outline.is_some() && frames.is_empty(), |c| c.child(div().p(z(12.)).text_size(z(12.)).text_color(p.subtle).child(i.t("design-empty-page"))))
-                    .child(div().flex_none().px(z(8.)).pb(z(8.)).children(big))
                     .when(is_app, |c| c.child(comments)),
             )
             .into_any_element()
+    }
+
+    /// A screen in a lightbox over the window: the whole frame at its own proportions, with
+    /// Open in `FigCraft` and Send to agent. The large render loads while it is open.
+    fn design_lightbox(&mut self, name: String, key: Key, ratio: f32, window: &mut Window, cx: &mut Context<Self>) {
+        let vp = window.viewport_size();
+        let zoom = f32::from(z(1.));
+        let (max_w, max_h) = (f32::from(vp.width) / zoom * 0.86, f32::from(vp.height) / zoom * 0.72);
+        // Fit the frame inside the window, keeping its proportions; the border hugs it.
+        let (w, h) = if max_w / ratio <= max_h { (max_w, max_w / ratio) } else { (max_h * ratio, max_h) };
+        let entity = cx.entity();
+        let (loading, open_l, send_l) = (self.i18n.t("design-loading"), self.i18n.t("design-open"), self.i18n.t("design-send"));
+        crate::view::open_dialog(window, cx, name, w + 48., move |_, cx| {
+            let p = Pal::of(cx);
+            let me = entity.read(cx);
+            let pic = me.panels.design.images.get(&key).cloned();
+            let has_path = me.panels.design.doc.as_ref().and_then(|id| me.panels.design.docs.iter().find(|x| &x.id == id)).is_some_and(|x| x.path.is_some());
+            let (e_open, e_send) = (entity.clone(), entity.clone());
+            v_flex()
+                .gap(z(12.))
+                .child(
+                    div()
+                        .w(z(w))
+                        .h(z(h))
+                        .flex()
+                        .items_center()
+                        .justify_center()
+                        .rounded(z(8.))
+                        .overflow_hidden()
+                        .border_1()
+                        .border_color(p.line)
+                        .bg(p.fill)
+                        .child(match pic {
+                            Some(im) => img(im).size_full().object_fit(ObjectFit::Fill).into_any_element(),
+                            None => div().text_size(z(12.)).text_color(p.subtle).child(loading.clone()).into_any_element(),
+                        }),
+                )
+                .child(
+                    h_flex()
+                        .w_full()
+                        .justify_end()
+                        .gap(z(8.))
+                        .when(has_path, |r| {
+                            r.child(gpui_component::button::Button::new("dz-lb-open").outline().small().icon(gpui_component::Icon::empty().path(ph!("arrow-square-out"))).label(open_l.clone()).on_click(move |_, _, cx| {
+                                let me = e_open.read(cx);
+                                let d = &me.panels.design;
+                                if let Some(path) = d.doc.as_ref().and_then(|id| d.docs.iter().find(|x| &x.id == id)).and_then(|x| x.path.clone())
+                                    && let Err(e) = crate::platform::open_path(path.as_os_str())
+                                {
+                                    tracing::warn!(error = %e, "could not open the design file");
+                                }
+                            }))
+                        })
+                        .child(gpui_component::button::Button::new("dz-lb-send").primary().small().icon(gpui_component::Icon::empty().path(ph!("paper-plane-tilt"))).label(send_l.clone()).on_click(move |_, window, cx| {
+                            e_send.update(cx, |m, cx| m.design_send(window, cx));
+                            window.close_dialog(cx);
+                        })),
+                )
+                .into_any_element()
+        });
     }
 
     fn design_visible(&self, sid: u64) -> bool {
