@@ -75,6 +75,17 @@ pub struct Reply {
     pub created: i64,
 }
 
+/// A frame marked ready for dev in FigCraft (`inspect.readyForDev`).
+#[derive(Clone, Debug, PartialEq)]
+pub struct ReadyFrame {
+    pub id: i64,
+    pub name: String,
+    /// The page, as FigCraft names it (a name or an id).
+    pub page: String,
+    /// Changed since it was marked ready.
+    pub changed: bool,
+}
+
 pub enum Source {
     App { main: Client, events: Arc<Client> },
     Headless { cli: PathBuf, file: PathBuf },
@@ -178,6 +189,13 @@ impl Source {
         Ok(parse_comments(&v))
     }
 
+    /// Frames and sections of `doc` marked ready for dev. Empty without the app.
+    pub fn ready_for_dev(&self, doc: &str) -> Result<Vec<ReadyFrame>, Error> {
+        let Source::App { main, .. } = self else { return Ok(vec![]) };
+        let v = main.call("engine.execute", &json!({"document": doc_param(doc), "command": "inspect.readyForDev", "params": {"status": "readyForDev"}}), QUICK)?;
+        Ok(parse_ready(&v))
+    }
+
     /// The frame's layer boxes (app only), for the lightbox's hit-test.
     pub fn layers(&self, doc: &str, frame: i64) -> Result<Vec<Layer>, Error> {
         let Source::App { main, .. } = self else { return Err(Error::Cli("layer picking needs the FigCraft app".into())) };
@@ -234,6 +252,12 @@ impl Source {
         let changed = v["reset"].as_bool() == Some(true) || v["events"].as_array().is_some_and(|e| !e.is_empty());
         Ok((cursor, changed))
     }
+}
+
+fn parse_ready(v: &Value) -> Vec<ReadyFrame> {
+    let page = |p: &Value| p.as_str().map(str::to_string).or_else(|| p.as_i64().map(|n| n.to_string())).unwrap_or_default();
+    let items = v["items"].as_array().into_iter().flatten();
+    items.filter_map(|i| Some(ReadyFrame { id: i["id"].as_i64()?, name: i["name"].as_str().unwrap_or("").to_string(), page: page(&i["page"]), changed: i["changed"].as_bool().unwrap_or(false) })).collect()
 }
 
 fn locate(o: &Outline, frame: i64) -> Option<(String, String, u64)> {
@@ -334,6 +358,14 @@ fn doc_param(doc: &str) -> Value {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn ready_items_parse_leniently() {
+        let v = json!({"items": [{"id": 4, "name": "Home", "page": "Screens", "status": "readyForDev", "changed": true}, {"id": 5, "page": 2}, {"name": "no id"}]});
+        let got = parse_ready(&v);
+        assert_eq!(got, [ReadyFrame { id: 4, name: "Home".into(), page: "Screens".into(), changed: true }, ReadyFrame { id: 5, name: String::new(), page: "2".into(), changed: false }]);
+        assert!(parse_ready(&json!(null)).is_empty());
+    }
 
     #[test]
     fn document_param_is_a_number_for_ids_and_a_string_for_paths() {

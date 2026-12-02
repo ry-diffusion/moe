@@ -152,6 +152,8 @@ pub struct Moe {
     pub board: Option<PathBuf>,
     pub board_version: u64,
     /// The "Link design" popup: the card being linked and what the design tool offered (ADR 0028).
+    /// Cards whose linked frame moved past its linked revision: the frame to compare (doc, frame).
+    pub design_changed: std::collections::HashMap<i64, (String, i64)>,
     pub design_pick: Option<(i64, Result<Vec<crate::design_link::PickItem>, String>)>,
     pub board_lanes_scroll: gpui::ScrollHandle,
     /// Cached board cards by id (refreshed on startup and board changes) for `#<id>` hover previews.
@@ -337,6 +339,7 @@ impl Moe {
             focus: cx.focus_handle(),
             _subs: subs,
             board: None,
+            design_changed: std::collections::HashMap::new(),
             design_pick: None,
             board_version: 0,
             board_lanes_scroll: gpui::ScrollHandle::new(),
@@ -378,6 +381,7 @@ impl Moe {
             sleep_probing: std::collections::BTreeSet::default(),
         };
         me.add_project(me.cwd.clone(), cx);
+        me.start_design_watch(cx);
         if me.start_figcraft {
             // Hidden FigCraft for the Design tab; a no-op when it isn't installed or already runs.
             let roots = me.projects.clone();

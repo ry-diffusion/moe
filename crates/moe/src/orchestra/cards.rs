@@ -208,6 +208,13 @@ impl Moe {
         .detach();
     }
 
+    /// The change is handled: re-links the card's frames at today's revision, which clears "design changed".
+    pub fn design_seen(&mut self, card: i64, cx: &mut Context<Self>) {
+        let frames = store::with("card frames", |db| db.card_frames(card)).unwrap_or_default();
+        self.design_changed.remove(&card);
+        self.link_designs(card, frames.into_iter().map(|f| crate::design_link::DesignRef { doc: f.doc, frame: f.frame }).collect(), cx);
+    }
+
     /// The sessions MCP's kanban tools.
     pub fn board_tool(&mut self, tool: &str, a: &Value, from: Option<u64>, cx: &mut Context<Self>) -> Result<String, String> {
         let caller = from.and_then(|f| self.sessions.iter().find(|s| s.id == f));
@@ -256,6 +263,26 @@ impl Moe {
                 let n = refs.len();
                 self.link_designs(id, refs, cx);
                 Ok(format!("linking {n} frame(s) to card #{id}; FigCraft is read in the background"))
+            }
+            "board_design_reply" => {
+                let id = card_arg()?;
+                if matches!(caller_role.as_str(), "worker" | "reviewer") && caller_card != Some(id) {
+                    return Err(format!("you work on card #{}; you can only reply on that card's designs", caller_card.unwrap_or_default()));
+                }
+                let thread = a["thread"].as_i64().ok_or("thread (the comment thread id) is required")?;
+                let text = a["text"].as_str().map(str::trim).filter(|t| !t.is_empty()).ok_or("text is required")?.to_string();
+                store::with("card", |db| db.card(id)).ok_or("no such card")?;
+                let agent = if caller_role.is_empty() || caller_role == "coordinator" { "Moe orchestrator".to_string() } else { format!("Moe {caller_role} #{id}") };
+                cx.spawn(async move |this, cx| {
+                    let r = cx.background_executor().spawn(async move { crate::design_link::reply_as_agent(id, thread, &text, &agent) }).await;
+                    if let Err(e) = &r {
+                        tracing::warn!(card = id, thread, error = %e, "design reply failed");
+                        store::with("design reply note", |db| db.log(id, "note", &format!("could not reply to FigCraft thread {thread}: {e}")));
+                    }
+                    this.update(cx, super::super::app::Moe::board_changed).ok();
+                })
+                .detach();
+                Ok(format!("replying to FigCraft thread {thread} as the agent; a failure shows up as a note on card #{id}"))
             }
             "board_move" => {
                 let id = card_arg()?;

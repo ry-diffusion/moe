@@ -2,9 +2,11 @@
 //! Card ↔ FigCraft frame links (ADR 0028). FigCraft is read off the UI thread by the callers:
 //! everything here blocks.
 
-use std::path::Path;
+use std::collections::HashMap;
+use std::path::{Path, PathBuf};
 
-use moe_db::CardFrame;
+use moe_db::{Card, CardEvent, CardFrame, NewCard};
+use moe_figcraft::{Comment, Outline, ReadyFrame, Source};
 use serde_json::Value;
 
 use crate::store;
@@ -109,6 +111,185 @@ pub fn design_checked(events: &[moe_db::CardEvent]) -> bool {
     events.iter().any(|e| e.kind == "decision" && e.text.starts_with(MATCH))
 }
 
+// ---- design trust layer, part 2 (ADR 0028): comments, ready for dev, design changed ----
+
+/// A card out of play: no comment notes, no alerts, and its frames may be proposed again.
+fn closed(lane: &str) -> bool {
+    matches!(lane, "done" | "wontdo")
+}
+
+/// Lanes where a design change matters: the work is under way or built.
+fn building_or_later(lane: &str) -> bool {
+    matches!(lane, "building" | "validating" | "ready")
+}
+
+/// First words of the decision a proposed card carries: Autopilot never starts it by itself.
+pub const PROPOSED: &str = "Proposed from FigCraft (ready for dev):";
+
+/// Whether the decision log says the card is a FigCraft proposal still waiting for a person.
+pub fn awaiting_start(decisions: &[String]) -> bool {
+    decisions.iter().any(|d| d.starts_with(PROPOSED))
+}
+
+/// FigCraft signs an agent's comment "<name> (agent)".
+fn by_agent(author: &str) -> bool {
+    author.ends_with("(agent)")
+}
+
+fn thread_tag(doc: &str, thread: i64, n: usize) -> String {
+    format!("[figcraft {doc}#{thread}.{n}]")
+}
+
+/// Notes for the unseen messages of the open threads on `frames` (one card's frames in one
+/// document): the thread's first message and each reply, once, by thread id and position, so
+/// agent replies (signed "(agent)") and a rescan never repeat a note.
+pub fn comment_notes(frames: &[&CardFrame], comments: &[Comment], events: &[CardEvent]) -> Vec<String> {
+    let mut out = vec![];
+    for f in frames {
+        for c in comments.iter().filter(|c| c.frame == Some(f.frame) && !c.resolved) {
+            let msgs = std::iter::once((&c.author, &c.text)).chain(c.replies.iter().map(|r| (&r.author, &r.text)));
+            for (n, (author, text)) in msgs.enumerate() {
+                let tag = thread_tag(&f.doc, c.id, n);
+                if !by_agent(author) && !events.iter().any(|e| e.kind == "note" && e.text.starts_with(&tag)) {
+                    out.push(format!("{tag} FigCraft comment by {author} on \"{}\": {}", f.name, clip(text, 1500)));
+                }
+            }
+        }
+    }
+    out
+}
+
+/// Whether the frame's document moved past the revision it was linked at (0: unknown, never).
+fn moved_past(f: &CardFrame, outline: &Outline) -> bool {
+    f.revision != 0 && outline.revision != f.revision && outline.pages.iter().any(|p| p.frames.iter().any(|x| x.id == f.frame))
+}
+
+fn changed_tag(f: &CardFrame) -> String {
+    format!("[figcraft-changed {}#{} since {}]", f.doc, f.frame, f.revision)
+}
+
+/// Whether a ready-for-dev frame proposes a card: not proposed at this revision before, no open
+/// card already on it, and, once a card existed, only after FigCraft says it changed since it was marked.
+fn should_propose(item: &ReadyFrame, linked_lanes: &[String], proposed_at_rev: bool) -> bool {
+    !proposed_at_rev && !linked_lanes.iter().any(|l| !closed(l)) && (linked_lanes.is_empty() || item.changed)
+}
+
+/// What one pass over FigCraft found, for the UI thread to apply.
+#[derive(Default)]
+pub struct Synced {
+    /// (project, text) for the orchestrator.
+    pub notes: Vec<(String, String)>,
+    /// Cards whose linked frame changed, with the frame to compare: (doc, frame).
+    pub changed: HashMap<i64, (String, i64)>,
+    /// The Design tab's document comments, re-read because events arrived.
+    pub panel: Option<Vec<Comment>>,
+    /// The board changed (notes, proposals).
+    pub touched: bool,
+}
+
+/// One pass over the open documents (blocking): comment threads on linked frames become notes,
+/// frames moved past their linked revision raise "design changed", frames marked ready for dev
+/// propose inbox cards. `read_comments`: events arrived (or first pass). Never starts a worker.
+pub fn sync(source: &Source, projects: &[PathBuf], read_comments: bool, panel_doc: Option<&str>) -> Result<Synced, moe_figcraft::Error> {
+    let docs = source.docs()?;
+    let cards: Vec<(Card, Vec<CardFrame>)> = store::with("cards with frames", |db| db.cards(None)?.into_iter().map(|c| db.card_frames(c.id).map(|f| (c, f))).collect::<Result<_, _>>()).unwrap_or_default();
+    let mut out = Synced::default();
+    for d in &docs {
+        let path = d.path.as_ref().map(|p| p.to_string_lossy().into_owned());
+        let on_doc = |f: &CardFrame| f.doc == d.id || path.as_deref() == Some(&f.doc);
+        let linked: Vec<&(Card, Vec<CardFrame>)> = cards.iter().filter(|(c, fs)| !closed(&c.lane) && fs.iter().any(on_doc)).collect();
+        let outline = match source.outline(&d.id) {
+            Ok(o) => o,
+            Err(e) => {
+                tracing::debug!(doc = %d.id, error = %e, "design sync: outline unreadable");
+                continue;
+            }
+        };
+        let comments = if read_comments && (!linked.is_empty() || panel_doc == Some(d.id.as_str())) { source.comments(&d.id).inspect_err(|e| tracing::debug!(doc = %d.id, error = %e, "design sync: comments unreadable")).ok() } else { None };
+        if panel_doc == Some(d.id.as_str()) {
+            out.panel.clone_from(&comments);
+        }
+        for (card, frames) in linked {
+            let mine: Vec<&CardFrame> = frames.iter().filter(|f| on_doc(f)).collect();
+            let events = store::with("card events", |db| db.events(card.id)).unwrap_or_default();
+            for text in comments.iter().flat_map(|c| comment_notes(&mine, c, &events)) {
+                out.touched |= store::with("comment note", |db| db.log(card.id, "note", &text)).is_some();
+            }
+            if !building_or_later(&card.lane) {
+                continue;
+            }
+            for f in mine.iter().filter(|f| moved_past(f, &outline)) {
+                out.changed.entry(card.id).or_insert_with(|| (f.doc.clone(), f.frame));
+                let tag = changed_tag(f);
+                if !events.iter().any(|e| e.text.starts_with(&tag)) && store::with("design changed note", |db| db.log(card.id, "note", &format!("{tag} Design changed: \"{}\" moved past the revision linked to this card.", f.name))).is_some() {
+                    out.touched = true;
+                    out.notes.push((card.project.clone(), format!("Design changed on card #{} \"{}\" ({}): frame \"{}\" moved past the revision linked to it. Use Compare on the card; re-link the frame once the change is handled.", card.id, card.title, card.lane, f.name)));
+                }
+            }
+        }
+        if let Some(path) = path {
+            propose_ready(source, &cards, &d.id, &path, &outline, projects, &mut out);
+        }
+    }
+    Ok(out)
+}
+
+/// The longest project root that holds `doc`.
+fn project_of_doc<'a>(doc: &str, projects: &'a [PathBuf]) -> Option<&'a PathBuf> {
+    projects.iter().filter(|p| Path::new(doc).starts_with(p)).max_by_key(|p| p.as_os_str().len())
+}
+
+fn propose_ready(source: &Source, cards: &[(Card, Vec<CardFrame>)], doc_id: &str, path: &str, outline: &Outline, projects: &[PathBuf], out: &mut Synced) {
+    let Some(project) = project_of_doc(path, projects) else { return };
+    let items = match source.ready_for_dev(doc_id) {
+        Ok(i) => i,
+        Err(e) => return tracing::debug!(doc = doc_id, error = %e, "design sync: ready-for-dev unreadable"),
+    };
+    for item in items {
+        let key = format!("design-proposed:{path}#{}@{}", item.id, outline.revision);
+        let seen = store::with("proposed?", |db| db.setting(&key)).flatten().is_some();
+        let lanes: Vec<String> = cards.iter().filter(|(_, fs)| fs.iter().any(|f| f.doc == path && f.frame == item.id)).map(|(c, _)| c.lane.clone()).collect();
+        if !should_propose(&item, &lanes, seen) {
+            continue;
+        }
+        let new = NewCard {
+            project: project.to_string_lossy().into_owned(),
+            title: format!("Build the \"{}\" design", item.name),
+            spec: format!("FigCraft frame \"{}\" (document {path}, frame {}) was marked ready for dev. Build it to match the design; its design context comes with the brief.", item.name, item.id),
+            ..Default::default()
+        };
+        let link = CardFrame { card_id: 0, doc: path.into(), frame: item.id, name: item.name.clone(), page: item.page.clone(), revision: outline.revision, linked_at: 0 };
+        let made = store::with("propose card", |db| {
+            let id = db.add_card(&new)?;
+            db.log(id, "decision", &format!("{PROPOSED} a person starts it; Autopilot does not."))?;
+            db.link_frame(&CardFrame { card_id: id, ..link })?;
+            db.set_setting(&key, "1")?;
+            Ok(id)
+        });
+        if let Some(id) = made {
+            tracing::info!(card = id, frame = item.id, doc = path, "ready-for-dev frame proposed as a card");
+            out.touched = true;
+            out.notes.push((new.project, format!("FigCraft frame \"{}\" is ready for dev: proposed card #{id} in the inbox. It is held: start it yourself (spawn_worker) when the user wants it.", item.name)));
+        }
+    }
+}
+
+/// Replies to comment thread `thread` as the agent `agent` (FigCraft signs it "(agent)"), on a
+/// frame linked to `card`. Blocking.
+pub fn reply_as_agent(card: i64, thread: i64, text: &str, agent: &str) -> Result<(), String> {
+    let (project, frames) = store::with("card frames", |db| Ok((db.card(card)?.project, db.card_frames(card)?))).ok_or("no such card")?;
+    let source = Source::detect(Path::new(&project)).map_err(|e| e.to_string())?;
+    let mut docs: Vec<&str> = frames.iter().map(|f| f.doc.as_str()).collect();
+    docs.dedup();
+    for doc in docs {
+        let found = source.comments(doc).map_err(|e| e.to_string())?.into_iter().any(|c| c.id == thread && frames.iter().any(|f| f.doc == doc && Some(f.frame) == c.frame));
+        if found {
+            return source.reply_comment(doc, thread, text, Some(agent)).map_err(|e| e.to_string());
+        }
+    }
+    Err(format!("no comment thread {thread} on a frame linked to card #{card}"))
+}
+
 /// One frame the "Link design" popup offers.
 #[derive(Clone, Debug, PartialEq)]
 pub struct PickItem {
@@ -151,6 +332,56 @@ mod tests {
 
     use super::*;
     use serde_json::json;
+
+    fn frame(doc: &str, frame: i64, revision: u64) -> CardFrame {
+        CardFrame { card_id: 1, doc: doc.into(), frame, name: "Home".into(), revision, ..Default::default() }
+    }
+
+    fn thread(id: i64, frame: i64, author: &str, replies: &[(&str, &str)]) -> Comment {
+        Comment { id, text: "make it bigger".into(), author: author.into(), created: 0, resolved: false, frame: Some(frame), pos: None, replies: replies.iter().map(|(a, t)| moe_figcraft::Reply { author: (*a).into(), text: (*t).into(), created: 0 }).collect() }
+    }
+
+    #[test]
+    fn threads_become_notes_once_and_agent_replies_stay_out() {
+        let f = frame("/d.figcraft", 3, 7);
+        let cs = [thread(9, 3, "Ana", &[("Moe worker #1 (agent)", "done"), ("Ana", "thanks")]), thread(10, 4, "Ana", &[]), Comment { resolved: true, ..thread(11, 3, "Ana", &[]) }];
+        let notes = comment_notes(&[&f], &cs, &[]);
+        assert_eq!(notes.len(), 2, "{notes:?}");
+        assert!(notes[0].starts_with("[figcraft /d.figcraft#9.0]") && notes[1].starts_with("[figcraft /d.figcraft#9.2]"));
+        let seen: Vec<_> = notes.iter().map(|t| CardEvent { id: 0, card_id: 1, at: 0, kind: "note".into(), text: t.clone() }).collect();
+        assert!(comment_notes(&[&f], &cs, &seen).is_empty());
+        let more = [thread(9, 3, "Ana", &[("Moe worker #1 (agent)", "done"), ("Ana", "thanks"), ("Bo", "also this")])];
+        assert_eq!(comment_notes(&[&f], &more, &seen).len(), 1);
+    }
+
+    #[test]
+    fn a_change_needs_a_known_revision_and_a_frame_still_there() {
+        let o = |rev| Outline { pages: vec![Page { id: 1, name: "A".into(), frames: vec![Frame { id: 3, name: "Home".into(), width: 1., height: 1. }] }], current_page: None, revision: rev };
+        assert!(moved_past(&frame("/d", 3, 7), &o(8)));
+        assert!(!moved_past(&frame("/d", 3, 8), &o(8)));
+        assert!(!moved_past(&frame("/d", 3, 0), &o(8)), "unknown revision never alerts");
+        assert!(!moved_past(&frame("/d", 4, 7), &o(8)), "frame gone");
+    }
+
+    #[test]
+    fn ready_for_dev_proposes_once_and_never_on_an_open_card() {
+        let item = |changed| ReadyFrame { id: 3, name: "Home".into(), page: "A".into(), changed };
+        let lanes = |l: &[&str]| l.iter().map(|s| (*s).to_string()).collect::<Vec<_>>();
+        assert!(should_propose(&item(false), &[], false));
+        assert!(!should_propose(&item(false), &[], true), "same revision twice");
+        assert!(!should_propose(&item(true), &lanes(&["inbox"]), false), "an open card already covers it");
+        assert!(!should_propose(&item(false), &lanes(&["done"]), false), "finished card, no design change");
+        assert!(should_propose(&item(true), &lanes(&["done", "wontdo"]), false));
+        assert!(awaiting_start(&[format!("{PROPOSED} a person starts it")]) && !awaiting_start(&["Design match: Home".into()]));
+    }
+
+    #[test]
+    fn a_doc_belongs_to_the_longest_project_root() {
+        let ps = [PathBuf::from("/g/moe"), PathBuf::from("/g/moe/sub")];
+        assert_eq!(project_of_doc("/g/moe/sub/d.figcraft", &ps), Some(&ps[1]));
+        assert_eq!(project_of_doc("/g/moe/d.figcraft", &ps), Some(&ps[0]));
+        assert_eq!(project_of_doc("/other/d.figcraft", &ps), None);
+    }
 
     #[test]
     fn refs_take_numeric_or_string_frames_and_reject_bad_ones() {
