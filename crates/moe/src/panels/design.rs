@@ -109,7 +109,7 @@ fn large_scale(w: f64) -> f32 {
     if w <= 0. { 1. } else { (1400. / w).clamp(0.05, 2.) as f32 }
 }
 
-/// "3 min ago" for FigCraft's `created` (seconds since 1970; milliseconds are told apart by size).
+/// "3 min ago" for `FigCraft`'s `created` (seconds since 1970; milliseconds are told apart by size).
 fn ago_secs(created: i64) -> String {
     if created <= 0 {
         return String::new();
@@ -552,7 +552,7 @@ impl Moe {
                             e_z100.update(cx, |m, cx| m.lb_zoom_reset(true, cx));
                         }))
                         .child({ let b = gpui_component::button::Button::new("dz-lb-showres").small().label(showres_l.clone()); if show_resolved { b.outline() } else { b.ghost() } }.on_click(move |_, _, cx| {
-                            e_res.update(cx, |m, cx| m.lb_show_resolved(cx));
+                            e_res.update(cx, Moe::lb_show_resolved);
                         }))
                         .when(can_pick, |r| {
                             let b = gpui_component::button::Button::new("dz-lb-comment").small().icon(gpui_component::Icon::empty().path(ph!("chat-circle"))).label(cmt_l.clone());
