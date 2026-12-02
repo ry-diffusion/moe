@@ -1035,12 +1035,9 @@ impl Moe {
         for (project, text) in s.notes {
             self.notify_coordinator(std::path::Path::new(&project), text, false, cx);
         }
-        let alert_changed = s.changed != self.design_changed;
         self.design_changed = s.changed;
         if s.touched {
             self.board_changed(cx);
-        } else if alert_changed {
-            cx.notify();
         }
         cx.notify();
     }
