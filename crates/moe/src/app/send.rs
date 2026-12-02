@@ -508,7 +508,18 @@ impl Moe {
         tracing::info!(sid, "round limit stopped a session with a pending question");
         let text = self.i18n.ta("limit-asks", &[("title", title.into()), ("question", q.into())]);
         match parent.filter(|p| self.sessions.iter().any(|s| s.id == *p)) {
-            Some(p) => self.send_system(p, format!("[moe] {text}"), "note", cx),
+            // A busy parent reads it when its turn ends (send_queued), instead of a second concurrent prompt.
+            Some(p) => {
+                let text = format!("[moe] {text}");
+                if self.sessions.iter().any(|s| s.id == p && (s.running || s.connecting || !s.queued.is_empty())) {
+                    if let Some(s) = self.session_mut(p) {
+                        s.queued.push(PendingMessage::new(text, vec![], Some("note")));
+                    }
+                    cx.notify();
+                } else {
+                    self.send_system(p, text, "note", cx);
+                }
+            }
             None if card.is_some() => self.needs_user(card, text, cx),
             None => {}
         }
