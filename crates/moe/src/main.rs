@@ -43,7 +43,7 @@ use gpui_component::{Root, TitleBar, input};
 use moe_i18n::I18n;
 use tracing_subscriber::prelude::*;
 
-use app::{OpenSettings, RestartMoe, Hide, HideOthers, ShowAll, Quit, NewSession, OpenFolder, AttachImage, Stop, CopyLast, GoBack, GoForward, OpenBoard, ToggleSidebar, ToggleInspector, ShowChanges, ShowTerminal, ShowBrowser, ShowSide, FocusComposer, ToggleLang, Minimize, Zoom, OpenLogs, OpenPluginsDir, Moe, ClearSelection, AskPick, AskUp, AskDown, AskEnter, AskSubmit};
+use app::{OpenSettings, RestartMoe, Hide, HideOthers, ShowAll, Quit, NewSession, OpenFolder, AttachImage, Stop, CopyLast, GoBack, GoForward, OpenBoard, ToggleSidebar, ToggleInspector, ShowChanges, ShowDesign, ShowTerminal, ShowBrowser, ShowSide, FocusComposer, ToggleLang, Minimize, Zoom, OpenLogs, OpenPluginsDir, Moe, ClearSelection, AskPick, AskUp, AskDown, AskEnter, AskSubmit};
 
 fn init_tracing(to_stderr: bool) {
     let filter = tracing_subscriber::EnvFilter::try_from_env("MOE_LOG").unwrap_or_else(|_| "info,gpui=warn,gpui_component=warn".into());
@@ -101,6 +101,7 @@ pub fn menus(i: &I18n) -> Vec<Menu> {
             MenuItem::action(i.t("panel-terminal"), ShowTerminal),
             MenuItem::action(i.t("panel-browser"), ShowBrowser),
             MenuItem::action(i.t("panel-side"), ShowSide),
+            MenuItem::action(i.t("panel-design"), ShowDesign),
             MenuItem::action(i.t("m-focus"), FocusComposer),
             MenuItem::separator(),
             MenuItem::action(i.t("m-lang"), ToggleLang),
@@ -253,6 +254,7 @@ fn main() -> Result<()> {
             KeyBinding::new("shift-cmd-b", ShowBrowser, None),
             KeyBinding::new("cmd-;", ShowSide, None),
             KeyBinding::new("shift-cmd-d", ShowChanges, None),
+            KeyBinding::new("shift-cmd-e", ShowDesign, None),
             KeyBinding::new("cmd-m", Minimize, None),
             KeyBinding::new("cmd-]", GoForward, None),
             KeyBinding::new("cmd-q", Quit, None),
@@ -279,6 +281,7 @@ fn main() -> Result<()> {
             KeyBinding::new("ctrl-shift-b", ShowBrowser, None),
             KeyBinding::new("ctrl-;", ShowSide, None),
             KeyBinding::new("ctrl-shift-d", ShowChanges, None),
+            KeyBinding::new("ctrl-shift-e", ShowDesign, None),
             KeyBinding::new("ctrl-m", Minimize, None),
             KeyBinding::new("ctrl-]", GoForward, None),
             KeyBinding::new("ctrl-q", Quit, None),

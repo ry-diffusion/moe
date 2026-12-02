@@ -1,0 +1,276 @@
+//! What the Design tab reads: the running app (control socket) or, without one, a `.figcraft`
+//! file through `figcraft-cli`. Every call blocks: run them off the UI thread.
+
+use std::collections::hash_map::DefaultHasher;
+use std::hash::{Hash, Hasher};
+use std::path::{Path, PathBuf};
+use std::process::Command;
+use std::sync::Arc;
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::time::Duration;
+
+use base64::Engine as _;
+use serde_json::{Value, json};
+
+use crate::client::Client;
+use crate::discover::{control_dir, discover};
+use crate::proto::Error;
+
+const QUICK: Duration = Duration::from_secs(10);
+const RENDER: Duration = Duration::from_secs(40);
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct Frame {
+    pub id: i64,
+    pub name: String,
+    pub width: f64,
+    pub height: f64,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct Page {
+    pub id: i64,
+    pub name: String,
+    pub frames: Vec<Frame>,
+}
+
+/// A document the source can read: the app's open file (`id`) or the headless file.
+#[derive(Clone, Debug, PartialEq)]
+pub struct DocInfo {
+    pub id: String,
+    pub name: String,
+    pub path: Option<PathBuf>,
+    /// The tab in front in the app.
+    pub active: bool,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct Outline {
+    pub pages: Vec<Page>,
+    pub current_page: Option<i64>,
+    /// Changes when the document does (best effort: FigCraft has no revision number).
+    pub revision: u64,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct Comment {
+    pub text: String,
+    pub resolved: bool,
+}
+
+pub enum Source {
+    App { main: Client, events: Arc<Client> },
+    Headless { cli: PathBuf, file: PathBuf },
+}
+
+/// Thumbnail/frame image cache key: a frame is re-rendered only when its document, node,
+/// revision or scale (in 1/100) changes.
+pub fn cache_key(doc: &str, node: i64, revision: u64, scale: f32) -> (String, i64, u64, u32) {
+    (doc.to_string(), node, revision, (scale * 100.).round() as u32)
+}
+
+impl Source {
+    /// The running app if there is one, else `figcraft-cli` on a .figcraft file under `project`.
+    pub fn detect(project: &Path) -> Result<Source, Error> {
+        if let Some(found) = control_dir().map(|d| discover(&d)).and_then(|f| f.into_iter().next()) {
+            return Ok(Source::App { events: Arc::new(Client::new(found.clone())), main: Client::new(found) });
+        }
+        let file = find_figcraft_file(project).ok_or(Error::NoFigcraft)?;
+        Ok(Source::Headless { cli: find_cli().ok_or(Error::NoCli)?, file })
+    }
+
+    pub fn label(&self) -> String {
+        match self {
+            Source::App { main, .. } => format!("FigCraft :{}", main.port()),
+            Source::Headless { .. } => "figcraft-cli".into(),
+        }
+    }
+
+    pub fn is_app(&self) -> bool {
+        matches!(self, Source::App { .. })
+    }
+
+    pub fn docs(&self) -> Result<Vec<DocInfo>, Error> {
+        match self {
+            Source::App { main, .. } => {
+                let v = main.call("engine.execute", &json!({"command": "doc.list", "params": {}}), QUICK)?;
+                Ok(v.as_array().into_iter().flatten().filter_map(parse_doc).collect())
+            }
+            Source::Headless { file, .. } => {
+                let name = file.file_stem().map_or_else(String::new, |s| s.to_string_lossy().into_owned());
+                Ok(vec![DocInfo { id: file.to_string_lossy().into_owned(), name, path: Some(file.clone()), active: true }])
+            }
+        }
+    }
+
+    pub fn outline(&self, doc: &str) -> Result<Outline, Error> {
+        match self {
+            Source::App { main, .. } => {
+                let p = json!({"document": doc_param(doc), "depth": 1, "allPages": true, "fields": ["name", "type", "width", "height"]});
+                parse_outline(&main.call("document.inspect", &p, QUICK)?)
+            }
+            Source::Headless { cli, file } => {
+                let out = run(Command::new(cli).args(["info", "--json"]).arg(file))?;
+                let v: Value = serde_json::from_slice(&out).map_err(|e| Error::Cli(e.to_string()))?;
+                let pages = v["pages"].as_array().into_iter().flatten().map(|p| parse_page(p, "frames")).collect();
+                let mtime = std::fs::metadata(file).and_then(|m| m.modified()).ok().and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok());
+                Ok(Outline { pages, current_page: None, revision: mtime.map_or(0, |d| d.as_nanos() as u64) })
+            }
+        }
+    }
+
+    /// PNG bytes of one top-level layer.
+    pub fn render(&self, doc: &str, node: i64, scale: f32) -> Result<Vec<u8>, Error> {
+        match self {
+            Source::App { main, .. } => {
+                let v = main.call("ui.render", &json!({"document": doc_param(doc), "ids": [node], "scale": scale}), RENDER)?;
+                let data = v["data"].as_str().ok_or_else(|| Error::Protocol("ui.render without data".into()))?;
+                base64::engine::general_purpose::STANDARD.decode(data).map_err(|e| Error::Protocol(e.to_string()))
+            }
+            Source::Headless { cli, file } => {
+                // Unique per call: a frame's thumbnail and large render run at the same time.
+                static N: AtomicU64 = AtomicU64::new(0);
+                let tmp = std::env::temp_dir().join(format!("moe-figcraft-{}-{}.png", std::process::id(), N.fetch_add(1, Ordering::Relaxed)));
+                let r = run(Command::new(cli).args(["export", "--node", &node.to_string(), "--scale", &scale.to_string(), "-o"]).arg(&tmp).arg(file));
+                let png = r.and_then(|_| std::fs::read(&tmp).map_err(Error::Io));
+                let _ = std::fs::remove_file(&tmp);
+                png
+            }
+        }
+    }
+
+    pub fn comments(&self, doc: &str) -> Result<Vec<Comment>, Error> {
+        let Source::App { main, .. } = self else { return Ok(vec![]) };
+        let v = main.call("engine.execute", &json!({"document": doc_param(doc), "command": "comment.list", "params": {}}), QUICK)?;
+        Ok(parse_comments(&v))
+    }
+
+    /// Opens the prototype preview in the app (app only).
+    pub fn preview(&self, doc: &str) -> Result<(), Error> {
+        let Source::App { main, .. } = self else { return Err(Error::Cli("the prototype preview needs the FigCraft app".into())) };
+        main.call("engine.execute", &json!({"document": doc_param(doc), "command": "proto.preview", "params": {}}), QUICK).map(drop)
+    }
+
+    /// Blocks up to ~20 s for comment events; the new cursor and whether anything happened.
+    /// Own connection: the app answers the poll only when it finishes.
+    pub fn wait_events(&self, after: Option<u64>) -> Result<(u64, bool), Error> {
+        let Source::App { events, .. } = self else { return Err(Error::Cli("no events without the app".into())) };
+        let v = events.call("events.poll", &json!({"after": after, "timeoutMs": 20000}), Duration::from_secs(30))?;
+        let cursor = v["cursor"].as_u64().unwrap_or(0);
+        let changed = v["reset"].as_bool() == Some(true) || v["events"].as_array().is_some_and(|e| !e.is_empty());
+        Ok((cursor, changed))
+    }
+}
+
+fn run(cmd: &mut Command) -> Result<Vec<u8>, Error> {
+    let o = cmd.output().map_err(Error::Io)?;
+    if o.status.success() { Ok(o.stdout) } else { Err(Error::Cli(String::from_utf8_lossy(&o.stderr).lines().last().unwrap_or("failed").to_string())) }
+}
+
+fn parse_doc(v: &Value) -> Option<DocInfo> {
+    Some(DocInfo { id: v["id"].as_i64()?.to_string(), name: v["name"].as_str()?.to_string(), path: v["path"].as_str().map(PathBuf::from), active: v["active"].as_bool().unwrap_or(false) })
+}
+
+fn parse_page(p: &Value, children: &str) -> Page {
+    let frames = p[children]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(|c| Some(Frame { id: c["id"].as_i64()?, name: c["name"].as_str().unwrap_or("").to_string(), width: c["width"].as_f64().unwrap_or(0.), height: c["height"].as_f64().unwrap_or(0.) }))
+        .collect();
+    Page { id: p["id"].as_i64().unwrap_or(0), name: p["name"].as_str().unwrap_or("").to_string(), frames }
+}
+
+fn parse_outline(v: &Value) -> Result<Outline, Error> {
+    let pages = v["pages"].as_array().ok_or_else(|| Error::Protocol("document.inspect without pages".into()))?;
+    let pages: Vec<Page> = pages.iter().map(|p| parse_page(p, "children")).collect();
+    let mut h = DefaultHasher::new();
+    // History labels cap at 20, so a long session can repeat; frame sizes and names add what they miss.
+    v["history"].to_string().hash(&mut h);
+    v["dirty"].to_string().hash(&mut h);
+    pages.iter().flat_map(|p| &p.frames).for_each(|f| (f.id, &f.name, f.width.to_bits(), f.height.to_bits()).hash(&mut h));
+    Ok(Outline { current_page: v["currentPage"].as_i64(), pages, revision: h.finish() })
+}
+
+fn parse_comments(v: &Value) -> Vec<Comment> {
+    v["comments"].as_array().into_iter().flatten().map(|c| Comment { text: c["text"].as_str().unwrap_or("").to_string(), resolved: c["resolved"].as_bool().unwrap_or(false) }).collect()
+}
+
+fn find_cli() -> Option<PathBuf> {
+    let name = if cfg!(windows) { "figcraft-cli.exe" } else { "figcraft-cli" };
+    let on_path = std::env::var_os("PATH").into_iter().flat_map(|p| std::env::split_paths(&p).collect::<Vec<_>>());
+    on_path.chain(dirs::home_dir().map(|h| h.join(".local").join("bin"))).map(|d| d.join(name)).find(|p| p.is_file())
+}
+
+/// The first .figcraft file in the project root or up to two folders down (design/, docs/design/…).
+pub fn find_figcraft_file(root: &Path) -> Option<PathBuf> {
+    fn walk(dir: &Path, depth: u8) -> Option<PathBuf> {
+        let mut subs = vec![];
+        for e in std::fs::read_dir(dir).ok()?.flatten() {
+            let p = e.path();
+            if p.extension().is_some_and(|x| x == "figcraft") && p.is_file() {
+                return Some(p);
+            }
+            let skip = e.file_name().to_str().is_none_or(|n| n.starts_with('.') || n == "node_modules" || n == "target");
+            if depth > 0 && !skip && p.is_dir() {
+                subs.push(p);
+            }
+        }
+        subs.sort();
+        subs.into_iter().find_map(|d| walk(&d, depth - 1))
+    }
+    walk(root, 2)
+}
+
+/// The app wants an open file's id as a number (or its path as a string).
+fn doc_param(doc: &str) -> Value {
+    doc.parse::<i64>().map_or_else(|_| json!(doc), |n| json!(n))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn document_param_is_a_number_for_ids_and_a_string_for_paths() {
+        assert_eq!(doc_param("12"), json!(12));
+        assert_eq!(doc_param("/a/b.figcraft"), json!("/a/b.figcraft"));
+    }
+
+    #[test]
+    fn cache_key_changes_with_revision_node_and_scale_only() {
+        let k = cache_key("1", 5, 9, 0.25);
+        assert_eq!(k, cache_key("1", 5, 9, 0.25));
+        assert_ne!(k, cache_key("2", 5, 9, 0.25));
+        assert_ne!(k, cache_key("1", 6, 9, 0.25));
+        assert_ne!(k, cache_key("1", 5, 10, 0.25));
+        assert_ne!(k, cache_key("1", 5, 9, 1.0));
+    }
+
+    #[test]
+    fn outline_and_comments_parse_and_revision_follows_the_document() {
+        let v = json!({"currentPage": 2, "dirty": false, "history": {"undo": ["a"], "redo": 0},
+            "pages": [{"id": 1, "name": "P", "children": [{"id": 4, "name": "F", "width": 10.0, "height": 20.0}]}, {"id": 2, "name": "Q", "childCount": 3}]});
+        let o = parse_outline(&v).unwrap();
+        assert_eq!(o.pages[0].frames, [Frame { id: 4, name: "F".into(), width: 10., height: 20. }]);
+        assert!(o.pages[1].frames.is_empty() && o.current_page == Some(2));
+        let mut v2 = v.clone();
+        v2["history"]["undo"] = json!(["a", "b"]);
+        assert_ne!(o.revision, parse_outline(&v2).unwrap().revision);
+        assert_eq!(parse_outline(&v).unwrap().revision, o.revision);
+        assert!(parse_outline(&json!({})).is_err());
+        assert_eq!(parse_comments(&json!({"comments": [{"text": "hi", "resolved": true}]})), [Comment { text: "hi".into(), resolved: true }]);
+    }
+
+    #[test]
+    fn finds_a_figcraft_file_two_levels_down_skipping_junk() {
+        let d = std::env::temp_dir().join(format!("moe-fc-find-{}", std::process::id()));
+        std::fs::create_dir_all(d.join("node_modules/x")).unwrap();
+        std::fs::create_dir_all(d.join("design")).unwrap();
+        std::fs::write(d.join("node_modules/x/bad.figcraft"), "").unwrap();
+        assert_eq!(find_figcraft_file(&d), None);
+        std::fs::write(d.join("design/a.figcraft"), "").unwrap();
+        assert_eq!(find_figcraft_file(&d), Some(d.join("design/a.figcraft")));
+        std::fs::remove_dir_all(&d).unwrap();
+    }
+}
