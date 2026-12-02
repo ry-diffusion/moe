@@ -148,8 +148,8 @@ impl Moe {
             self.spawn_reviewer(&card, cx);
             return;
         }
-        let dir = card.worktree.clone().map_or_else(|| PathBuf::from(&card.project), PathBuf::from);
-        let limit = max_heal_attempts(&dir);
+        // The limit comes from the project root, never the worktree: the worker can edit its own copy.
+        let limit = max_heal_attempts(&PathBuf::from(&card.project));
         let attempt = store::with("heal bump", |db| db.bump_heal_attempts(id)).unwrap_or(card.heal_attempts + 1);
         let excerpt = extract_gate_failure(out, 2_000);
         match decide_gate_failure(attempt, limit, card.spent_tokens, card.budget_tokens) {
