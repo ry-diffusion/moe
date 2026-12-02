@@ -12,6 +12,7 @@ use gpui_component::{h_flex, v_flex};
 use moe_figcraft::{Comment, DocInfo, Error, Outline, Source, cache_key};
 
 use crate::app::Moe;
+use crate::ph;
 use crate::theme::{Pal, z};
 use crate::tiles::Pane;
 use super::*;
@@ -46,6 +47,9 @@ pub(super) struct State {
     ticking: bool,
     events_on: bool,
 }
+
+/// Height of a strip thumbnail; its width follows the frame.
+const THUMB_H: f32 = 72.;
 
 fn thumb_scale(w: f64, h: f64) -> f32 {
     let side = w.max(h);
@@ -110,10 +114,12 @@ impl Moe {
             })));
         }
         let is_app = d.source.as_ref().is_some_and(|s| s.is_app());
-        let action = |id: &'static str, label: String| chip(id.into(), label, false).text_color(p.muted);
+        let action = |id: &'static str, ic: &'static str, tip: String| {
+            gpui_component::button::Button::new(id).ghost().small().icon(gpui_component::Icon::empty().path(ic)).tooltip(tip)
+        };
         bar = bar
             .child(div().flex_1())
-            .child(action("dz-refresh", i.t("design-refresh")).on_click(cx.listener(|this, _, _, cx| {
+            .child(action("dz-refresh", ph!("arrow-clockwise"), i.t("design-refresh")).on_click(cx.listener(|this, _, _, cx| {
                 let d = &mut this.panels.design;
                 d.images.clear();
                 d.failed.clear();
@@ -121,7 +127,7 @@ impl Moe {
                 cx.notify();
             })))
             .when(d.doc.as_ref().and_then(|id| d.docs.iter().find(|x| &x.id == id)).is_some_and(|x| x.path.is_some()), |b| {
-                b.child(action("dz-open", i.t("design-open")).on_click(cx.listener(|this, _, _, _| {
+                b.child(action("dz-open", ph!("arrow-square-out"), i.t("design-open")).on_click(cx.listener(|this, _, _, _| {
                     let d = &this.panels.design;
                     if let Some(path) = d.doc.as_ref().and_then(|id| d.docs.iter().find(|x| &x.id == id)).and_then(|x| x.path.clone())
                         && let Err(e) = crate::platform::open_path(path.as_os_str())
@@ -130,8 +136,8 @@ impl Moe {
                     }
                 })))
             })
-            .when(is_app, |b| b.child(action("dz-preview", i.t("design-preview")).on_click(cx.listener(|this, _, _, cx| this.design_preview(cx)))))
-            .when(d.frame.is_some(), |b| b.child(action("dz-send", i.t("design-send")).on_click(cx.listener(|this, _, window, cx| this.design_send(window, cx)))));
+            .when(is_app, |b| b.child(action("dz-preview", ph!("play"), i.t("design-preview")).on_click(cx.listener(|this, _, _, cx| this.design_preview(cx)))))
+            .when(d.frame.is_some(), |b| b.child(action("dz-send", ph!("paper-plane-tilt"), i.t("design-send")).on_click(cx.listener(|this, _, window, cx| this.design_send(window, cx)))));
 
         let frames = outline.zip(d.page).and_then(|(o, pg)| o.pages.iter().find(|x| x.id == pg)).map(|x| x.frames.clone()).unwrap_or_default();
         let (doc, rev) = (d.doc.clone().unwrap_or_default(), outline.map_or(0, |o| o.revision));
@@ -140,23 +146,35 @@ impl Moe {
             let key = cache_key(&doc, f.id, rev, thumb_scale(f.width, f.height));
             let on = d.frame == Some(f.id);
             let fid = f.id;
+            // Fixed height, width from the frame's proportions: the border hugs the image.
+            let ratio = if f.height > 0. && f.width > 0. { (f.width / f.height) as f32 } else { 16. / 9. };
+            let tw = (THUMB_H * ratio).clamp(THUMB_H * 0.5, THUMB_H * 3.);
             let thumb = match d.images.get(&key) {
-                Some(im) => img(im.clone()).w_full().object_fit(ObjectFit::Contain).into_any_element(),
+                Some(im) => img(im.clone()).size_full().object_fit(ObjectFit::Cover).into_any_element(),
                 None => div().text_size(z(11.)).text_color(p.subtle).child(i.t("design-loading")).into_any_element(),
             };
             strip = strip.child(
                 v_flex()
                     .id(SharedString::from(format!("dz-th-{fid}")))
-                    .w(z(130.))
+                    .w(z(tw))
                     .flex_none()
-                    .gap(z(3.))
-                    .p(z(4.))
-                    .rounded(z(8.))
-                    .border_1()
-                    .border_color(if on { p.acc } else { p.line })
+                    .gap(z(4.))
                     .cursor_pointer()
-                    .child(div().w_full().h(z(84.)).flex().items_center().justify_center().overflow_hidden().child(thumb))
-                    .child(div().w_full().truncate().text_size(z(11.)).text_color(p.muted).child(f.name.clone()))
+                    .child(
+                        div()
+                            .w(z(tw))
+                            .h(z(THUMB_H))
+                            .flex()
+                            .items_center()
+                            .justify_center()
+                            .rounded(z(6.))
+                            .overflow_hidden()
+                            .border_1()
+                            .border_color(if on { p.acc } else { p.line })
+                            .when(on, gpui::Styled::border_2)
+                            .child(thumb),
+                    )
+                    .child(div().w_full().truncate().text_size(z(11.)).text_color(if on { p.text } else { p.muted }).child(f.name.clone()))
                     .on_click(cx.listener(move |this, _, _, cx| {
                         this.panels.design.frame = Some(fid);
                         cx.notify();
@@ -168,7 +186,7 @@ impl Moe {
             match d.images.get(&key) {
                 Some(im) => {
                     let ratio = if f.height > 0. { (f.width / f.height) as f32 } else { 1. };
-                    img(im.clone()).w_full().aspect_ratio(ratio).object_fit(ObjectFit::Contain).into_any_element()
+                    div().w_full().rounded(z(6.)).overflow_hidden().border_1().border_color(p.line).child(img(im.clone()).w_full().aspect_ratio(ratio).object_fit(ObjectFit::Cover)).into_any_element()
                 }
                 None => div().p(z(12.)).text_size(z(12.)).text_color(p.subtle).child(i.t("design-loading")).into_any_element(),
             }
@@ -190,10 +208,18 @@ impl Moe {
             .size_full()
             .child(bar)
             .when_some(d.error.clone(), |c, e| c.child(div().px(z(10.)).py(z(6.)).text_size(z(12.)).text_color(p.amber).child(e)))
-            .when(!frames.is_empty(), |c| c.child(div().id("dz-strip").flex_none().overflow_x_scroll().child(strip)))
-            .when(outline.is_some() && frames.is_empty(), |c| c.child(div().p(z(12.)).text_size(z(12.)).text_color(p.subtle).child(i.t("design-empty-page"))))
-            .child(div().id("dz-big").flex_1().min_h_0().overflow_y_scroll().px(z(8.)).children(big))
-            .when(is_app, |c| c.child(comments))
+            .child(
+                // Everything under the bar scrolls together; the strip scrolls sideways on its own.
+                v_flex()
+                    .id("dz-body")
+                    .flex_1()
+                    .min_h_0()
+                    .overflow_y_scroll()
+                    .when(!frames.is_empty(), |c| c.child(div().id("dz-strip").flex_none().overflow_x_scroll().child(strip)))
+                    .when(outline.is_some() && frames.is_empty(), |c| c.child(div().p(z(12.)).text_size(z(12.)).text_color(p.subtle).child(i.t("design-empty-page"))))
+                    .child(div().flex_none().px(z(8.)).pb(z(8.)).children(big))
+                    .when(is_app, |c| c.child(comments)),
+            )
             .into_any_element()
     }
 
