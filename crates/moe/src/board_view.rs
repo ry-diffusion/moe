@@ -727,8 +727,11 @@ impl Moe {
         let (id, title) = (c.id, c.title.clone());
 
         // Top metadata row: #id, urgent pill, attempt badge, external tracker icon.
+        // Wraps: the chips (waits for, attempt) must never push the card wider than its lane.
         let mut top_meta = h_flex()
             .w_full()
+            .min_w_0()
+            .flex_wrap()
             .items_center()
             .gap(z(6.))
             .child(div().font_family(mono.clone()).text_size(z(11.)).text_color(p.subtle).child(format!("#{id}")));
@@ -911,9 +914,12 @@ impl Moe {
             .border_color(if c.urgent { p.red.opacity(0.45) } else { p.border })
             .cursor_pointer()
             .hover(move |st| st.border_color(p.acc.opacity(0.65)).bg(p.card))
+            .overflow_hidden()
             .child(top_meta)
             .child(
                 div()
+                    .w_full()
+                    .min_w_0()
                     .text_size(z(13.5))
                     .font_weight(FontWeight::MEDIUM)
                     .line_height(z(18.5))
@@ -924,6 +930,8 @@ impl Moe {
             .when_some(c.note.clone().filter(|n| !n.is_empty()), |d, n| {
                 d.child(
                     div()
+                        .w_full()
+                        .min_w_0()
                         .pl(z(8.))
                         .border_l_2()
                         .border_color(lane_color.opacity(0.55))
