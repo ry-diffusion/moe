@@ -736,7 +736,11 @@ impl Moe {
             let report = cx
                 .background_executor()
                 .spawn(async move {
-                    let diff = git_out(&cwd, &["diff", "HEAD"]);
+                    let mut diff = git_out(&cwd, &["diff", "HEAD"]);
+                    // `git diff HEAD` skips untracked files: add them as all-added diffs.
+                    for f in git_out(&cwd, &["ls-files", "--others", "--exclude-standard"]).lines() {
+                        diff.push_str(&git_out(&cwd, &["diff", "--no-index", "--", "/dev/null", f]));
+                    }
                     moe_core::blast_radius::analyze_blast_radius(&cwd, &files, &diff)
                 })
                 .await;
