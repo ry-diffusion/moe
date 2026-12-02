@@ -21,6 +21,8 @@ pub struct Sess {
     pub pending: Vec<String>,
     /// The agent's last message.
     pub last: String,
+    /// A worker or reviewer of an Autopilot project, or its orchestrator answering a [moe] note: its turn ending is not news.
+    pub autopilot_worker: bool,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -97,7 +99,7 @@ pub fn step(st: &mut State, inp: &Input) -> (Vec<Note>, usize) {
         let was_running = st.running.contains(&s.id);
         if was_running && !s.running {
             st.unseen.insert(s.id);
-            if !on_screen(s.id) {
+            if !on_screen(s.id) && !s.autopilot_worker {
                 notes.push(Note { title: s.title.clone(), body: short(&s.last), target: Target::Session(s.id) });
             }
         }
@@ -130,6 +132,12 @@ fn listed(archived: bool, role: &str) -> bool {
     !archived && role != "side"
 }
 
+/// Whose turn end Autopilot makes routine: workers and reviewers, and the orchestrator when the
+/// turn began with a [moe] note (its integrates and spawns), not with something the user typed.
+fn silent_turn(role: &str, turn_started_by: Option<&str>) -> bool {
+    matches!(role, "worker" | "reviewer") || (role == "coordinator" && turn_started_by == Some("note"))
+}
+
 impl Moe {
     pub fn notify_input(&self, focused: bool) -> Input {
         let cards = crate::store::with("cards", |db| db.cards(None)).unwrap_or_default();
@@ -139,6 +147,8 @@ impl Moe {
             .filter(|s| listed(s.archived, &s.role))
             .map(|s| Sess {
                 id: s.id,
+                autopilot_worker: silent_turn(&s.role, s.t.items.iter().rev().find_map(|it| if let Item::User { system, .. } = it { Some(system.as_deref()) } else { None }).flatten())
+                    && self.project_of(s.id).is_some_and(|p| crate::orchestra::autopilot_enabled(&p, self.coordinator(&p).is_some())),
                 title: s.title.clone(),
                 running: s.running,
                 pending: s
@@ -160,6 +170,13 @@ impl Moe {
             .collect();
         Input { enabled: self.notifications, focused, current: self.current.filter(|_| self.board.is_none()), sessions, needs_you }
     }
+}
+
+/// A macOS notification right now (Autopilot's batch, disk and build news); elsewhere only logged.
+pub fn post(n: &Note) {
+    tracing::info!(title = %n.title, body = %n.body, "notifying the user");
+    #[cfg(target_os = "macos")]
+    native::send(n);
 }
 
 #[cfg(target_os = "macos")]
@@ -232,7 +249,7 @@ mod native {
         Some(delegate)
     }
 
-    fn send(n: &Note) {
+    pub(super) fn send(n: &Note) {
         let c = UNMutableNotificationContent::new();
         c.setTitle(&NSString::from_str(&n.title));
         c.setBody(&NSString::from_str(&n.body));
@@ -346,7 +363,7 @@ mod tests {
     use super::*;
 
     fn sess(id: u64, running: bool, pending: &[&str]) -> Sess {
-        Sess { id, title: format!("t{id}"), running, pending: pending.iter().map(ToString::to_string).collect(), last: "all done".into() }
+        Sess { id, title: format!("t{id}"), running, pending: pending.iter().map(ToString::to_string).collect(), last: "all done".into(), autopilot_worker: false }
     }
 
     fn input(focused: bool, current: Option<u64>, sessions: Vec<Sess>, needs_you: Vec<CardRow>) -> Input {
@@ -363,6 +380,24 @@ mod tests {
     fn first_tick_is_silent_but_counts() {
         let i = input(false, None, vec![sess(1, false, &["Run rm?"])], vec![CardRow { id: 7, title: "c".into(), session: None }]);
         assert_eq!(step(&mut State::default(), &i), (vec![], 2));
+    }
+
+    #[test]
+    fn an_autopilot_worker_ending_a_turn_is_silent_but_its_questions_are_not() {
+        let w = |running, pending: &[&str]| Sess { autopilot_worker: true, ..sess(1, running, pending) };
+        let mut st = primed(&input(false, None, vec![w(true, &[])], vec![]));
+        assert_eq!(step(&mut st, &input(false, None, vec![w(false, &[])], vec![])).0, vec![]);
+        let mut st = primed(&input(false, None, vec![w(true, &[])], vec![]));
+        assert_eq!(step(&mut st, &input(false, None, vec![w(true, &["Run rm?"])], vec![])).0.len(), 1);
+    }
+
+    #[test]
+    fn the_orchestrator_is_silent_only_for_turns_a_moe_note_started() {
+        assert!(silent_turn("coordinator", Some("note")));
+        assert!(!silent_turn("coordinator", None), "the user typed it");
+        assert!(!silent_turn("coordinator", Some("orchestrator")));
+        assert!(silent_turn("worker", None) && silent_turn("reviewer", None));
+        assert!(!silent_turn("chat", Some("note")));
     }
 
     #[test]

@@ -238,7 +238,8 @@ fn transcripts_survive_a_save() {
     t.push_user("oi".into(), vec![Img::new("image/png", vec![9, 8, 7])]);
     t.apply(&up(json!({"sessionUpdate": "tool_call", "toolCallId": "1", "title": "x", "kind": "edit", "status": "completed", "content": [{"type": "diff", "path": "a", "oldText": "1", "newText": "2"}]})));
     t.items.push(Item::Orchestrator { decision: crate::Decision::Continue(crate::Next::Verify), sent: true });
-    let back: Transcript = serde_json::from_str(&serde_json::to_string(&t).unwrap()).unwrap();
+    let mut back: Transcript = serde_json::from_str(&serde_json::to_string(&t).unwrap()).unwrap();
+    back.resolve_images(|_| Some(vec![9, 8, 7])); // images come back from the store's blobs
     assert_eq!(back.items, t.items);
 }
 
@@ -428,7 +429,34 @@ fn design_image_round_trips_and_old_images_load() {
     let mut im = Img::new("image/png", vec![1, 2, 3]);
     im.design = Some(Arc::new(design()));
     let back: Img = serde_json::from_str(&serde_json::to_string(&im).unwrap()).unwrap();
-    assert_eq!(back, im);
+    assert!(back.is_stub() && back.design == im.design);
     let old: Img = serde_json::from_str(r#"{"mime":"image/png","data":"AQID"}"#).unwrap();
     assert!(old.design.is_none() && *old.bytes == [1, 2, 3]);
+}
+
+#[test]
+fn img_serde_writes_a_hash_and_reads_both_formats() {
+    let img = Img::new("image/png", vec![1, 2, 3]);
+    let v = serde_json::to_value(&img).unwrap();
+    assert_eq!(v["sha256"], img.sha256());
+    assert!(v.get("data").is_none());
+    let stub: Img = serde_json::from_value(v).unwrap();
+    assert!(stub.is_stub() && stub.sha256() == img.sha256());
+    let old: Img = serde_json::from_value(json!({"mime": "image/png", "data": "AQID"})).unwrap();
+    assert_eq!(old, img);
+    assert!(!old.is_stub());
+}
+
+#[test]
+fn an_old_format_transcript_loads_and_resolving_fills_stubs() {
+    let old = r#"{"items":[{"User":{"text":"hi","images":[{"mime":"image/png","data":"AQID"}]}}],"usage":{"cost":null,"tokens":0,"ctx_used":0,"ctx_size":0,"turns":0,"agent_secs":0},"title":null,"commands":[]}"#;
+    let mut t: Transcript = serde_json::from_str(old).unwrap();
+    assert_eq!(t.unresolved_hashes().len(), 0);
+    let mut t2 = Transcript::default();
+    t2.push_user("x".into(), vec![Img::new("image/png", vec![1, 2, 3])]);
+    let mut back: Transcript = serde_json::from_str(&serde_json::to_string(&t2).unwrap()).unwrap();
+    assert_eq!(back.unresolved_hashes().len(), 1);
+    back.resolve_images(|_| Some(vec![1, 2, 3]));
+    assert_eq!(back.items, t2.items);
+    assert_eq!(t.images().len(), 1);
 }

@@ -9,8 +9,62 @@ use super::{base_branch, git, run_gates, short, remove_worktree};
 /// Merges `branch` into the project's checked-out branch and runs the gates on the
 /// result. Refuses on a dirty checkout; undoes the merge when it conflicts, or when the gates
 /// fail and nothing else has touched the checkout since.
-pub(super) fn integrate_branch(project: &Path, branch: &str) -> Result<String, String> {
-    integrate_with(project, branch, base_branch(project), run_gates)
+pub(super) fn integrate_branch(project: &Path, branch: &str, worktree: Option<&Path>) -> Result<String, String> {
+    let base = base_branch(project);
+    let r = integrate_with(project, branch, base.clone(), run_gates);
+    // One retry after bringing the base into the card branch (trivial conflicts resolve there).
+    match (&r, worktree, base) {
+        (Err(e), Some(wt), Some(base)) if e.starts_with("merge conflict") && wt.is_dir() => match update_branch(wt, &base) {
+            Ok(()) => {
+                tracing::info!(branch, base, "merge conflict resolved by merging the base into the card branch; retrying the integrate once");
+                integrate_with(project, branch, Some(base), run_gates)
+            }
+            Err(e2) => {
+                tracing::info!(branch, error = %e2, "merge conflict is not trivial; the card goes back to building");
+                Err(e2)
+            }
+        },
+        _ => r,
+    }
+}
+
+/// What to do with a conflicted merge of the base into a card branch.
+#[derive(Debug, PartialEq, Eq)]
+pub(crate) enum ConflictAction {
+    /// Nothing is left that a person must resolve: commit and retry the integrate.
+    Retry,
+    /// These files conflict for real: back to building with the list.
+    SendBack(Vec<String>),
+}
+
+/// `unmerged` is (file, has `merge=union` in .gitattributes). Union files never need a person.
+pub(crate) fn conflict_action(merged_cleanly: bool, unmerged: &[(String, bool)]) -> ConflictAction {
+    let real: Vec<String> = unmerged.iter().filter(|(_, union)| !union).map(|(f, _)| f.clone()).collect();
+    if merged_cleanly || real.is_empty() { ConflictAction::Retry } else { ConflictAction::SendBack(real) }
+}
+
+/// Merges `base` into the card branch checked out in `wt`; Err names the files left in conflict.
+fn update_branch(wt: &Path, base: &str) -> Result<(), String> {
+    let r = git(wt, &["merge", "--no-edit", base]);
+    let merged = r.is_ok();
+    // Failing without a merge in progress is not a conflict (local or untracked files in the way): never commit then.
+    if let Err(e) = &r
+        && git(wt, &["rev-parse", "-q", "--verify", "MERGE_HEAD"]).is_err()
+    {
+        return Err(format!("could not merge {base} into the card branch: {e}"));
+    }
+    let files = if merged { String::new() } else { git(wt, &["diff", "--name-only", "--diff-filter=U"]).unwrap_or_default() };
+    let unmerged: Vec<(String, bool)> = files.lines().map(|f| (f.to_string(), git(wt, &["check-attr", "merge", "--", f]).is_ok_and(|o| o.ends_with(": union")))).collect();
+    match conflict_action(merged, &unmerged) {
+        ConflictAction::Retry if merged => Ok(()),
+        ConflictAction::Retry => git(wt, &["add", "-A"]).and_then(|_| git(wt, &["commit", "--no-edit"])).map(|_| ()).inspect_err(|_| {
+            let _ = git(wt, &["merge", "--abort"]);
+        }),
+        ConflictAction::SendBack(real) => {
+            let _ = git(wt, &["merge", "--abort"]);
+            Err(format!("merge conflict with {base} in: {}", real.join(", ")))
+        }
+    }
 }
 
 fn integrate_with(project: &Path, branch: &str, base: Option<String>, gates: impl FnOnce(&Path) -> (bool, String)) -> Result<String, String> {
@@ -52,6 +106,7 @@ impl Moe {
         match r {
             Ok(out) => {
                 store::with("gate log", |db| db.log(id, "gate", &format!("integrated: {}", short(&out, 1500))));
+                self.autopilot_landed(id, project);
                 let _ = self.move_card(id, "done", None, Some("merged and gates pass on the whole"), cx);
                 if let Some(c) = store::with("card", |db| db.card(id)) {
                     store::with("release", |db| db.release(id));
@@ -98,6 +153,54 @@ mod tests {
         sh(&d, &["commit", "-qm", "b"]);
         sh(&d, &["checkout", "-q", "main"]);
         d
+    }
+
+    #[test]
+    fn conflict_retry_decision() {
+        let f = |n: &str, u: bool| (n.to_string(), u);
+        assert_eq!(conflict_action(true, &[]), ConflictAction::Retry);
+        assert_eq!(conflict_action(false, &[f("a.ftl", true)]), ConflictAction::Retry, "union only");
+        assert_eq!(conflict_action(false, &[f("a.ftl", true), f("b.rs", false)]), ConflictAction::SendBack(vec!["b.rs".into()]));
+        assert_eq!(conflict_action(false, &[]), ConflictAction::Retry, "git resolved it on its own");
+    }
+
+    #[test]
+    fn updating_a_branch_names_real_conflicts_and_merges_the_rest() {
+        let d = repo("update");
+        // main and feat both change `a`: a real conflict.
+        std::fs::write(d.join("a"), "main side").unwrap();
+        sh(&d, &["commit", "-qam", "main a"]);
+        sh(&d, &["checkout", "-q", "feat"]);
+        std::fs::write(d.join("a"), "feat side").unwrap();
+        sh(&d, &["commit", "-qam", "feat a"]);
+        let e = update_branch(&d, "main").unwrap_err();
+        assert!(e.contains("in: a"), "{e}");
+        assert!(git(&d, &["status", "--porcelain"]).unwrap().is_empty(), "merge aborted");
+        // A non-overlapping change merges cleanly.
+        sh(&d, &["reset", "-q", "--hard", "HEAD~1"]);
+        std::fs::write(d.join("c"), "c").unwrap();
+        sh(&d, &["add", "."]);
+        sh(&d, &["commit", "-qm", "feat c"]);
+        update_branch(&d, "main").unwrap();
+        assert_eq!(std::fs::read_to_string(d.join("a")).unwrap(), "main side");
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
+    #[test]
+    fn a_merge_blocked_by_untracked_files_commits_nothing() {
+        let d = repo("untracked");
+        sh(&d, &["checkout", "-q", "main"]);
+        std::fs::write(d.join("n"), "from main").unwrap();
+        sh(&d, &["add", "."]);
+        sh(&d, &["commit", "-qm", "main n"]);
+        sh(&d, &["checkout", "-q", "feat"]);
+        std::fs::write(d.join("n"), "stray").unwrap();
+        let head = sh(&d, &["rev-parse", "HEAD"]);
+        let e = update_branch(&d, "main").unwrap_err();
+        assert!(e.contains("could not merge"), "{e}");
+        assert_eq!(sh(&d, &["rev-parse", "HEAD"]), head, "no commit");
+        assert_eq!(std::fs::read_to_string(d.join("n")).unwrap(), "stray");
+        let _ = std::fs::remove_dir_all(&d);
     }
 
     #[test]

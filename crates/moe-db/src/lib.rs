@@ -205,6 +205,8 @@ CREATE TABLE IF NOT EXISTS sessions(
   last_activity INTEGER NOT NULL DEFAULT 0, ord INTEGER NOT NULL DEFAULT 0,
   role TEXT NOT NULL DEFAULT 'chat', card_id INTEGER, worktree TEXT, acp_id TEXT,
   last_seq INTEGER NOT NULL DEFAULT 0, profile_id TEXT, transcript TEXT NOT NULL DEFAULT '{}');
+CREATE TABLE IF NOT EXISTS blobs(
+  hash TEXT PRIMARY KEY, mime TEXT NOT NULL, bytes BLOB NOT NULL, created_at INTEGER NOT NULL);
 CREATE TABLE IF NOT EXISTS settings(k TEXT PRIMARY KEY, v TEXT NOT NULL);
 CREATE TABLE IF NOT EXISTS cards(
   id INTEGER PRIMARY KEY AUTOINCREMENT, project TEXT NOT NULL, title TEXT NOT NULL,
@@ -312,7 +314,11 @@ impl Db {
     // ---- sessions -------------------------------------------------------------
 
     pub fn save_session(&self, s: &SessionRow) -> Result<()> {
-        self.conn.execute(
+        Self::insert_session(&self.conn, s)
+    }
+
+    fn insert_session(conn: &Connection, s: &SessionRow) -> Result<()> {
+        conn.execute(
             "INSERT INTO sessions(key, agent, cwd, title, level, model, effort, branch, parent, archived, perm_mode, last_activity, role, card_id, worktree, acp_id, last_seq, profile_id, transcript)
              VALUES(?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18, ?19)
              ON CONFLICT(key) DO UPDATE SET agent = excluded.agent, cwd = excluded.cwd, title = excluded.title, level = excluded.level,
@@ -325,6 +331,49 @@ impl Db {
             ],
         )?;
         Ok(())
+    }
+
+    /// Saves the session row and its image blobs (`hash, mime, bytes`) in one transaction, so
+    /// a crash never leaves a transcript pointing at a blob that was not written.
+    pub fn save_session_with_blobs(&mut self, s: &SessionRow, blobs: &[(&str, &str, &[u8])]) -> Result<()> {
+        let tx = self.conn.transaction()?;
+        {
+            let mut st = tx.prepare_cached("INSERT OR IGNORE INTO blobs(hash, mime, bytes, created_at) VALUES(?1, ?2, ?3, ?4)")?;
+            for (h, m, b) in blobs {
+                st.execute(params![h, m, b, now()])?;
+            }
+        }
+        Self::insert_session(&tx, s)?;
+        tx.commit()?;
+        Ok(())
+    }
+
+    pub fn put_blob(&self, hash: &str, mime: &str, bytes: &[u8]) -> Result<()> {
+        self.conn.execute("INSERT OR IGNORE INTO blobs(hash, mime, bytes, created_at) VALUES(?1, ?2, ?3, ?4)", params![hash, mime, bytes, now()])?;
+        Ok(())
+    }
+
+    pub fn get_blob(&self, hash: &str) -> Result<Option<Vec<u8>>> {
+        Ok(self.conn.query_row("SELECT bytes FROM blobs WHERE hash = ?1", [hash], |r| r.get(0)).optional()?)
+    }
+
+    /// The bytes of each of `hashes` that exists, in one pass.
+    pub fn get_blobs(&self, hashes: &[String]) -> Result<std::collections::HashMap<String, Vec<u8>>> {
+        let mut out = std::collections::HashMap::new();
+        for chunk in hashes.chunks(500) {
+            let marks = vec!["?"; chunk.len()].join(",");
+            let mut st = self.conn.prepare(&format!("SELECT hash, bytes FROM blobs WHERE hash IN ({marks})"))?;
+            for row in st.query_map(rusqlite::params_from_iter(chunk), |r| Ok((r.get::<_, String>(0)?, r.get::<_, Vec<u8>>(1)?)))? {
+                let (h, b) = row?;
+                out.insert(h, b);
+            }
+        }
+        Ok(out)
+    }
+
+    /// Deletes blobs no session's transcript mentions; returns how many.
+    pub fn gc_blobs(&self) -> Result<usize> {
+        Ok(self.conn.execute("DELETE FROM blobs WHERE NOT EXISTS (SELECT 1 FROM sessions WHERE instr(sessions.transcript, blobs.hash) > 0)", [])?)
     }
 
     pub fn delete_session(&self, key: &str) -> Result<()> {

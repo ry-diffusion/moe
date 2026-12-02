@@ -182,6 +182,10 @@ impl Moe {
     /// limit is hit. Prefers another signed-in profile of the same engine with available quota
     /// before falling back to an alternate installed engine (ADR 0018).
     pub fn suggest_quota_migration_from(&mut self, from_agent: AgentKind, from_profile: Option<&str>, cx: &mut Context<Self>) {
+        // In "Sleep and resume" mode a limit puts the agent to sleep instead of raising this toast.
+        if self.limit_mode != moe_core::sleep::LimitMode::Migrate {
+            return;
+        }
         let count = self
             .sessions
             .iter()
@@ -277,7 +281,9 @@ impl Moe {
     /// Handles clicks on buttons inside Moe's own app toasts (`plugin == APP`).
     pub(crate) fn app_toast_action(&mut self, toast_id: &str, action: &str, cx: &mut Context<Self>) {
         self.toasts.dismiss(APP, toast_id);
-        if let Some(rest) = action.strip_prefix("migrate-profile:") {
+        if action == "autopilot-postpone" {
+            self.autopilot_postpone(cx);
+        } else if let Some(rest) = action.strip_prefix("migrate-profile:") {
             let parts: Vec<&str> = rest.split(':').collect();
             if parts.len() == 3
                 && let Some(agent) = AgentKind::from_code(parts[0])

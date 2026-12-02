@@ -146,6 +146,7 @@ impl Moe {
     pub fn board_changed(&mut self, cx: &mut Context<Self>) {
         self.board_version += 1;
         self.refresh_cards_cache();
+        self.autopilot_soon(cx);
         cx.notify();
     }
 

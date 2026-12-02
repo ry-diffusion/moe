@@ -81,7 +81,10 @@ impl Moe {
         if any_scheduled {
             cx.notify();
         }
-        for s in self.sessions.iter().filter(|s| matches!(s.role.as_str(), "worker" | "reviewer") && (s.running || s.connecting)) {
+        self.wake_due(cx);
+        // A sleeping agent's workers keep their lease: silence while the quota is out is not abandonment.
+        let asleep = |s: &crate::session::Session| self.sleeps.until(&moe_core::sleep::key(s.agent.code(), s.profile_id.as_deref())).is_some();
+        for s in self.sessions.iter().filter(|s| matches!(s.role.as_str(), "worker" | "reviewer") && moe_core::sleep::renews_lease(s.running, s.connecting, asleep(s))) {
             if let Some(c) = s.card_id.and_then(|c| store::with("card", |db| db.card(c)))
                 && keeps_lease(&s.role, &c.lane, c.session_key.as_deref(), &s.key)
             {
@@ -102,6 +105,7 @@ impl Moe {
             }
             self.board_changed(cx);
         }
+        self.autopilot_tick(cx);
     }
 
     /// The one rule for a worker that is archived, ended or removed: a card it left in

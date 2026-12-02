@@ -399,6 +399,25 @@ mod tests {
         assert_eq!(j.since(3).count(), 0);
     }
 
+    /// Bounded: a holder thread that panicked (e.g. bind failed) must fail the test, not hang the gates.
+    fn wait_alive(sock: &Path, holder: &std::thread::JoinHandle<()>) {
+        let end = Instant::now() + Duration::from_secs(15);
+        while !alive_at(sock) {
+            assert!(!holder.is_finished(), "holder exited before listening");
+            assert!(Instant::now() < end, "holder never listened");
+            std::thread::sleep(Duration::from_millis(10));
+        }
+    }
+
+    fn join_within(holder: std::thread::JoinHandle<()>, what: &str) {
+        let end = Instant::now() + Duration::from_secs(15);
+        while !holder.is_finished() {
+            assert!(Instant::now() < end, "{what} never finished");
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        holder.join().unwrap();
+    }
+
     fn next(rx: &mut UnboundedReceiver<Event>) -> Event {
         let end = Instant::now() + Duration::from_secs(10);
         while Instant::now() < end {
@@ -549,8 +568,13 @@ $null = [Console]::In.ReadLine()
             while c.try_wait().unwrap().is_none() {
                 std::thread::sleep(Duration::from_millis(10));
             }
-            kill_agent(&Mutex::new(c), &group);
             let alive = || std::process::Command::new("pgrep").args(["-f", &format!("sleep {secs}")]).output().unwrap().status.success();
+            // The shell can exit before its background job has exec'd `sleep`: wait for it, or a busy machine fails the test.
+            let end = Instant::now() + Duration::from_secs(10);
+            while !alive() && Instant::now() < end {
+                std::thread::sleep(Duration::from_millis(20));
+            }
+            kill_agent(&Mutex::new(c), &group);
             let survived = alive();
             let _ = std::process::Command::new("pkill").args(["-f", &format!("sleep {secs}")]).status();
             assert!(survived, "the group of an exited agent was signalled");
@@ -846,9 +870,7 @@ $null = [Console]::In.ReadLine()"#,
             let (prog, args) = shell_inline("exit 0");
             std::thread::spawn(move || serve_at(&sock, &dir, prog, &args, Duration::from_secs(600)).unwrap())
         };
-        while !alive_at(&sock) {
-            std::thread::sleep(Duration::from_millis(10));
-        }
+        wait_alive(&sock, &old);
         std::thread::sleep(Duration::from_millis(120));
         assert!(alive_at(&sock), "dead holder should still be lingering in GRACE");
 
@@ -864,17 +886,15 @@ $null = [Console]::In.ReadLine()"#,
             let (prog, args) = shell_inline(r#"[Console]::Out.WriteLine('{"jsonrpc":"2.0","method":"session/update","params":{"n":7}}'); $null = [Console]::In.ReadLine()"#);
             std::thread::spawn(move || serve_at(&sock, &dir, prog, &args, Duration::from_secs(600)).unwrap())
         };
-        while !alive_at(&sock) {
-            std::thread::sleep(Duration::from_millis(10));
-        }
-        old.join().unwrap();
+        wait_alive(&sock, &fresh);
+        join_within(old, "old holder");
         // Old holder finishing must not have unlinked the fresh holder's socket.
         assert!(alive_at(&sock), "old holder unlinked the new holder's socket");
 
         let (c, mut rx) = Client::attach(&sock, 0).unwrap();
         assert!(matches!(next(&mut rx), Event::Update(v) if v["n"] == 7));
         c.terminate();
-        fresh.join().unwrap();
+        join_within(fresh, "fresh holder");
         let _ = std::fs::remove_dir_all(&dir);
     }
 }
