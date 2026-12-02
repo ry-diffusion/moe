@@ -104,6 +104,11 @@ pub fn spec_rev(title: &str, spec: &str) -> String {
     rev("spec", &[title, spec])
 }
 
+/// Additional inputs to a spec report, captured at a single board/repository revision.
+pub fn context_rev(base: &str, board: &[String], adrs: &[String]) -> String {
+    rev("context", &[base, &rev("board", &board.iter().map(String::as_str).collect::<Vec<_>>()), &rev("adrs", &adrs.iter().map(String::as_str).collect::<Vec<_>>())])
+}
+
 /// Cache key of the pre-integrate pass: changes with the diff.
 pub fn diff_rev(diff: &str) -> String {
     rev("diff", &[diff])
@@ -315,6 +320,16 @@ mod tests {
         assert_ne!(spec_rev("ab", ""), spec_rev("a", "b"), "parts are separated");
         assert_ne!(spec_rev("x", ""), diff_rev("x"));
         assert_ne!(diff_rev("x"), diff_rev("y"));
+    }
+
+    #[test]
+    fn context_revisions_change_with_other_work_and_adr_text() {
+        let board = vec!["#2 building feature at old-tip".into()];
+        let adrs = vec!["ADR 1 keep it off by default".into()];
+        let before = context_rev("base", &board, &adrs);
+        assert_ne!(before, context_rev("base", &["#2 ready feature at new-tip".into()], &adrs));
+        assert_ne!(before, context_rev("base", &board, &["ADR 1 superseded".into()]));
+        assert_ne!(before, context_rev("new-base", &board, &adrs));
     }
 
     #[test]
