@@ -4,11 +4,12 @@
 //! and cached; without it the dragged thumbnail is used and the details say they are unavailable.
 
 use std::collections::HashMap;
+use std::hash::{Hash, Hasher};
 use std::path::Path;
 use std::sync::Arc;
 
 use gpui::prelude::FluentBuilder as _;
-use gpui::{AnyElement, Context, ElementId, InteractiveElement, IntoElement, ParentElement, Render, StatefulInteractiveElement, Styled, Window, div, img, px};
+use gpui::{AnyElement, Context, ElementId, InteractiveElement, IntoElement, ObjectFit, ParentElement, Render, StatefulInteractiveElement, Styled, StyledImage, Window, div, img, px};
 use gpui_component::{h_flex, v_flex};
 use moe_core::{DesignMeta, Img};
 use moe_figcraft::Source;
@@ -26,6 +27,24 @@ pub struct DesignDrag {
     pub revision: u64,
     /// The thumbnail already on screen: the preview when `FigCraft` can't be reached.
     pub preview: Option<Arc<gpui::Image>>,
+}
+
+impl DesignDrag {
+    fn node_id(&self) -> i64 {
+        self.meta.layer.as_ref().map_or(self.meta.frame, |l| l.0)
+    }
+}
+
+fn same_target(a: &DesignMeta, b: &DesignMeta) -> bool {
+    a.doc == b.doc && a.frame == b.frame && a.layer.as_ref().map(|l| l.0) == b.layer.as_ref().map(|l| l.0)
+}
+
+fn element_id(meta: &DesignMeta) -> u64 {
+    let mut h = std::collections::hash_map::DefaultHasher::new();
+    meta.doc.hash(&mut h);
+    meta.frame.hash(&mut h);
+    meta.layer.as_ref().map(|l| l.0).hash(&mut h);
+    h.finish()
 }
 
 impl Render for DesignDrag {
@@ -109,12 +128,12 @@ impl Moe {
     /// A design element was dropped on the composer or the chat.
     pub fn add_design_ref(&mut self, d: &DesignDrag, cx: &mut Context<Self>) {
         let refs = &mut self.design_refs;
-        if refs.list.iter().any(|r| r.meta.doc == d.meta.doc && r.meta.frame == d.meta.frame && r.meta.layer == d.meta.layer) {
+        if refs.list.iter().any(|r| same_target(&r.meta, &d.meta)) {
             return;
         }
         refs.seq += 1;
         let id = refs.seq;
-        let node = d.meta.layer.as_ref().map_or(d.meta.frame, |l| l.0);
+        let node = d.node_id();
         let key = (d.meta.doc.clone(), node, d.revision);
         let mut r = DesignRef { id, meta: d.meta.clone(), img: d.preview.as_ref().map(|i| Img::new("image/png", i.bytes.clone())), loading: true };
         if let Some(f) = refs.cache.get(&key) {
@@ -183,14 +202,14 @@ impl Moe {
                         this.design_refs.list.retain(|r| r.id != id);
                         cx.notify();
                     }));
-                self.design_chip(&r.meta, r.img.as_ref(), r.loading, Some(rm.into_any_element()), p)
+                self.design_chip(&r.meta, r.img.as_ref(), r.loading, Some(rm.into_any_element()), p, cx)
             })
             .collect()
     }
 
     /// One chip: preview (click to enlarge), name, frame › layer, and a note while loading or
     /// when `FigCraft`'s details are unavailable.
-    pub(crate) fn design_chip(&self, meta: &DesignMeta, im: Option<&Img>, loading: bool, trailing: Option<AnyElement>, p: &Pal) -> AnyElement {
+    pub(crate) fn design_chip(&self, meta: &DesignMeta, im: Option<&Img>, loading: bool, trailing: Option<AnyElement>, p: &Pal, cx: &mut Context<Self>) -> AnyElement {
         let path = match &meta.layer {
             Some((_, l)) => format!("{} › {l}", meta.frame_name),
             None => meta.frame_name.clone(),
@@ -211,12 +230,29 @@ impl Moe {
             .border_1()
             .border_color(p.border)
             .bg(p.hover.opacity(0.4))
-            .child(match im {
-                Some(im) => self.thumb(im, 56., p),
-                None => div().size(z(56.)).rounded(z(8.)).bg(p.hover).into_any_element(),
+            .child({
+                let m = meta.clone();
+                let preview = im.and_then(|im| self.texture_cached(im));
+                div()
+                    .id(ElementId::NamedInteger("dchip-preview".into(), element_id(meta)))
+                    .size(z(56.))
+                    .flex_none()
+                    .rounded(z(8.))
+                    .overflow_hidden()
+                    .cursor_pointer()
+                    .bg(p.hover)
+                    .when_some(preview, |d, texture| d.child(img(texture).size_full().object_fit(ObjectFit::Contain)))
+                    .on_click(cx.listener(move |this, _, window, cx| this.design_open_ref(&m, window, cx)))
+                    .into_any_element()
             })
             .child(
                 v_flex()
+                    .id(ElementId::NamedInteger("dchip-open".into(), element_id(meta)))
+                    .cursor_pointer()
+                    .on_click(cx.listener({
+                        let m = meta.clone();
+                        move |this, _, window, cx| this.design_open_ref(&m, window, cx)
+                    }))
                     .min_w_0()
                     .gap(z(1.))
                     .child(div().text_size(z(13.)).text_color(p.text).truncate().child(meta.name().to_string()))
@@ -225,5 +261,40 @@ impl Moe {
             )
             .children(trailing)
             .into_any_element()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn meta(doc: &str, frame: i64, layer: Option<(i64, &str)>) -> DesignMeta {
+        DesignMeta {
+            doc: doc.into(),
+            frame,
+            frame_name: "frame".into(),
+            layer: layer.map(|(id, name)| (id, name.into())),
+            ..Default::default()
+        }
+    }
+
+    #[test]
+    fn duplicate_drops_match_the_same_design_element() {
+        let frame = meta("doc", 10, None);
+        let layer = meta("doc", 10, Some((20, "button")));
+        assert!(same_target(&frame, &meta("doc", 10, None)));
+        assert!(same_target(&layer, &meta("doc", 10, Some((20, "renamed")))));
+        assert!(!same_target(&frame, &layer));
+        assert!(!same_target(&layer, &meta("doc", 10, Some((21, "button")))));
+        assert!(!same_target(&frame, &meta("other", 10, None)));
+        assert!(!same_target(&frame, &meta("doc", 11, None)));
+    }
+
+    #[test]
+    fn drag_targets_the_picked_layer_or_its_frame() {
+        let mut drag = DesignDrag { meta: meta("doc", 10, None), revision: 4, preview: None };
+        assert_eq!(drag.node_id(), 10);
+        drag.meta.layer = Some((20, "button".into()));
+        assert_eq!(drag.node_id(), 20);
     }
 }
