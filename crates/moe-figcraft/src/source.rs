@@ -196,6 +196,16 @@ impl Source {
         Ok(parse_ready(&v))
     }
 
+    /// A fingerprint of one frame's own design (its layers' names, boxes, fills, text and corners),
+    /// stable across saves, restarts and edits elsewhere in the document. App only; Never 0; an error
+    /// when the frame is not in the document.
+    pub fn frame_fingerprint(&self, doc: &str, frame: i64) -> Result<u64, Error> {
+        let Source::App { main, .. } = self else { return Err(Error::Cli("frame fingerprints need the FigCraft app".into())) };
+        let fields = ["name", "type", "visible", "absoluteBounds", "width", "height", "fills", "characters", "fontFamily", "fontSize", "fontWeight", "cornerRadius"];
+        let v = main.call("node.get", &json!({"document": doc_param(doc), "id": frame, "depth": 12, "fields": fields}), RENDER)?;
+        Ok(fnv1a(v.to_string().as_bytes()).max(1))
+    }
+
     /// The frame's layer boxes (app only), for the lightbox's hit-test.
     pub fn layers(&self, doc: &str, frame: i64) -> Result<Vec<Layer>, Error> {
         let Source::App { main, .. } = self else { return Err(Error::Cli("layer picking needs the FigCraft app".into())) };
@@ -252,6 +262,11 @@ impl Source {
         let changed = v["reset"].as_bool() == Some(true) || v["events"].as_array().is_some_and(|e| !e.is_empty());
         Ok((cursor, changed))
     }
+}
+
+/// FNV-1a: fixed by definition, so a fingerprint kept in the database survives Rust upgrades.
+fn fnv1a(b: &[u8]) -> u64 {
+    b.iter().fold(0xcbf2_9ce4_8422_2325, |h, &x| (h ^ u64::from(x)).wrapping_mul(0x0100_0000_01b3))
 }
 
 fn parse_ready(v: &Value) -> Vec<ReadyFrame> {
@@ -365,6 +380,12 @@ mod tests {
         let got = parse_ready(&v);
         assert_eq!(got, [ReadyFrame { id: 4, name: "Home".into(), page: "Screens".into(), changed: true }, ReadyFrame { id: 5, name: String::new(), page: "2".into(), changed: false }]);
         assert_eq!(parse_ready(&json!(null)), []);
+    }
+
+    #[test]
+    fn fnv_is_the_standard_one() {
+        assert_eq!(fnv1a(b""), 0xcbf2_9ce4_8422_2325);
+        assert_eq!(fnv1a(b"a"), 0xaf63_dc4c_8601_ec8c);
     }
 
     #[test]

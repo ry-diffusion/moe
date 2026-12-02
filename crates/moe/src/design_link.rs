@@ -32,11 +32,14 @@ pub fn parse_refs(v: &Value) -> Result<Vec<DesignRef>, String> {
 
 /// Links `frame` of `doc` to `card`, filling name, page and revision from FigCraft. When FigCraft
 /// is unreachable or doesn't have the frame, the link is kept with a placeholder name and
-/// revision 0 (unknown: no change alerts) so the ref is not lost. Blocking.
+/// fingerprint 0 (unknown: no change alerts until the next sync adopts one) so the ref is not lost. Blocking.
 pub fn link_frame_to_card(card: i64, doc: &str, frame: i64) -> Result<CardFrame, String> {
     let project = store::with("card", |db| db.card(card)).map(|c| c.project).ok_or("no such card")?;
-    let found = moe_figcraft::Source::detect(Path::new(&project)).and_then(|s| s.locate_frame(doc, frame)).inspect_err(|e| tracing::warn!(card, doc, frame, error = %e, "could not read the frame from FigCraft; linking without its details")).ok().flatten();
-    let (page, name, revision) = found.unwrap_or_else(|| (String::new(), format!("#{frame}"), 0));
+    let source = Source::detect(Path::new(&project));
+    let found = source.as_ref().map_err(ToString::to_string).and_then(|s| s.locate_frame(doc, frame).map_err(|e| e.to_string())).inspect_err(|e| tracing::warn!(card, doc, frame, error = %e, "could not read the frame from FigCraft; linking without its details")).ok().flatten();
+    let (page, name, _) = found.clone().unwrap_or_else(|| (String::new(), format!("#{frame}"), 0));
+    // The frame's own fingerprint; 0 (unknown, adopted at the next sync) with only the headless CLI.
+    let revision = found.and(source.ok()).and_then(|s| s.frame_fingerprint(doc, frame).ok()).unwrap_or(0);
     let f = CardFrame { card_id: card, doc: doc.into(), frame, name, page, revision, linked_at: 0 };
     store::with("link frame", |db| db.link_frame(&f)).ok_or("could not link the frame")?;
     Ok(f)
@@ -136,8 +139,9 @@ fn by_agent(author: &str) -> bool {
     author.ends_with("(agent)")
 }
 
-fn thread_tag(doc: &str, thread: i64, n: usize) -> String {
-    format!("[figcraft {doc}#{thread}.{n}]")
+/// Keyed by the message's creation time (stable when a reply is deleted), its position when FigCraft sent none.
+fn thread_tag(doc: &str, thread: i64, created: i64, n: usize) -> String {
+    format!("[figcraft {doc}#{thread}.{}]", if created != 0 { created } else { n as i64 })
 }
 
 /// Notes for the unseen messages of the open threads on `frames` (one card's frames in one
@@ -147,9 +151,9 @@ pub fn comment_notes(frames: &[&CardFrame], comments: &[Comment], events: &[Card
     let mut out = vec![];
     for f in frames {
         for c in comments.iter().filter(|c| c.frame == Some(f.frame) && !c.resolved) {
-            let msgs = std::iter::once((&c.author, &c.text)).chain(c.replies.iter().map(|r| (&r.author, &r.text)));
-            for (n, (author, text)) in msgs.enumerate() {
-                let tag = thread_tag(&f.doc, c.id, n);
+            let msgs = std::iter::once((&c.author, &c.text, c.created)).chain(c.replies.iter().map(|r| (&r.author, &r.text, r.created)));
+            for (n, (author, text, created)) in msgs.enumerate() {
+                let tag = thread_tag(&f.doc, c.id, created, n);
                 if !by_agent(author) && !events.iter().any(|e| e.kind == "note" && e.text.starts_with(&tag)) {
                     out.push(format!("{tag} FigCraft comment by {author} on \"{}\": {}", f.name, clip(text, 1500)));
                 }
@@ -159,9 +163,35 @@ pub fn comment_notes(frames: &[&CardFrame], comments: &[Comment], events: &[Card
     out
 }
 
-/// Whether the frame's document moved past the revision it was linked at (0: unknown, never).
-fn moved_past(f: &CardFrame, outline: &Outline) -> bool {
-    f.revision != 0 && outline.revision != f.revision && outline.pages.iter().any(|p| p.frames.iter().any(|x| x.id == f.frame))
+/// Whether the frame's own design moved past the fingerprint it was linked at (0: unknown, never).
+fn moved_past(f: &CardFrame, now: Option<u64>) -> bool {
+    f.revision != 0 && now.is_some_and(|n| n != f.revision)
+}
+
+/// Fingerprints per open document, recomputed only when the document's hash moves (a save, a
+/// restart or an edit elsewhere moves it too, but then the frame's fingerprint comes out the same).
+static FINGERPRINTS: std::sync::Mutex<Option<HashMap<String, (u64, HashMap<i64, u64>)>>> = std::sync::Mutex::new(None);
+
+fn fingerprint(source: &Source, doc: &str, outline: &Outline, frame: i64) -> Option<u64> {
+    if !outline.pages.iter().any(|p| p.frames.iter().any(|x| x.id == frame)) {
+        return None;
+    }
+    let mut g = FINGERPRINTS.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+    let entry = g.get_or_insert_default().entry(doc.to_string()).or_default();
+    if entry.0 != outline.revision {
+        *entry = (outline.revision, HashMap::new());
+    }
+    if let Some(&fp) = entry.1.get(&frame) {
+        return Some(fp);
+    }
+    drop(g);
+    let fp = source.frame_fingerprint(doc, frame).inspect_err(|e| tracing::debug!(doc, frame, error = %e, "design sync: fingerprint unreadable")).ok()?;
+    let mut g = FINGERPRINTS.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+    let entry = g.get_or_insert_default().entry(doc.to_string()).or_default();
+    if entry.0 == outline.revision {
+        entry.1.insert(frame, fp);
+    }
+    Some(fp)
 }
 
 fn changed_tag(f: &CardFrame) -> String {
@@ -218,7 +248,16 @@ pub fn sync(source: &Source, projects: &[PathBuf], read_comments: bool, panel_do
             if !building_or_later(&card.lane) {
                 continue;
             }
-            for f in mine.iter().filter(|f| moved_past(f, &outline)) {
+            for f in &mine {
+                let now = fingerprint(source, &d.id, &outline, f.frame);
+                if f.revision == 0 && let Some(n) = now {
+                    // Linked without a fingerprint (headless CLI): today's design is the baseline.
+                    store::with("adopt fingerprint", |db| db.link_frame(&CardFrame { revision: n, ..(*f).clone() }));
+                    continue;
+                }
+                if !moved_past(f, now) {
+                    continue;
+                }
                 out.changed.entry(card.id).or_insert_with(|| (f.doc.clone(), f.frame));
                 let tag = changed_tag(f);
                 if !events.iter().any(|e| e.text.starts_with(&tag)) && store::with("design changed note", |db| db.log(card.id, "note", &format!("{tag} Design changed: \"{}\" moved past the revision linked to this card.", f.name))).is_some() {
@@ -246,7 +285,8 @@ fn propose_ready(source: &Source, cards: &[(Card, Vec<CardFrame>)], doc_id: &str
         Err(e) => return tracing::debug!(doc = doc_id, error = %e, "design sync: ready-for-dev unreadable"),
     };
     for item in items {
-        let key = format!("design-proposed:{path}#{}@{}", item.id, outline.revision);
+        let Some(fp) = fingerprint(source, doc_id, outline, item.id) else { continue };
+        let key = format!("design-proposed:{path}#{}@{fp}", item.id);
         let seen = store::with("proposed?", |db| db.setting(&key)).flatten().is_some();
         let lanes: Vec<String> = cards.iter().filter(|(_, fs)| fs.iter().any(|f| f.doc == path && f.frame == item.id)).map(|(c, _)| c.lane.clone()).collect();
         if !should_propose(&item, &lanes, seen) {
@@ -258,7 +298,7 @@ fn propose_ready(source: &Source, cards: &[(Card, Vec<CardFrame>)], doc_id: &str
             spec: format!("FigCraft frame \"{}\" (document {path}, frame {}) was marked ready for dev. Build it to match the design; its design context comes with the brief.", item.name, item.id),
             ..Default::default()
         };
-        let link = CardFrame { card_id: 0, doc: path.into(), frame: item.id, name: item.name.clone(), page: item.page.clone(), revision: outline.revision, linked_at: 0 };
+        let link = CardFrame { card_id: 0, doc: path.into(), frame: item.id, name: item.name.clone(), page: item.page.clone(), revision: fp, linked_at: 0 };
         let made = store::with("propose card", |db| {
             let id = db.add_card(&new)?;
             db.log(id, "decision", &format!("{PROPOSED} a person starts it; Autopilot does not."))?;
@@ -355,12 +395,21 @@ mod tests {
     }
 
     #[test]
-    fn a_change_needs_a_known_revision_and_a_frame_still_there() {
-        let o = |rev| Outline { pages: vec![Page { id: 1, name: "A".into(), frames: vec![Frame { id: 3, name: "Home".into(), width: 1., height: 1. }] }], current_page: None, revision: rev };
-        assert!(moved_past(&frame("/d", 3, 7), &o(8)));
-        assert!(!moved_past(&frame("/d", 3, 8), &o(8)));
-        assert!(!moved_past(&frame("/d", 3, 0), &o(8)), "unknown revision never alerts");
-        assert!(!moved_past(&frame("/d", 4, 7), &o(8)), "frame gone");
+    fn a_change_needs_a_known_fingerprint_and_a_frame_still_there() {
+        assert!(moved_past(&frame("/d", 3, 7), Some(8)));
+        assert!(!moved_past(&frame("/d", 3, 8), Some(8)));
+        assert!(!moved_past(&frame("/d", 3, 0), Some(8)), "unknown fingerprint never alerts");
+        assert!(!moved_past(&frame("/d", 3, 7), None), "frame gone or unreadable");
+    }
+
+    #[test]
+    fn a_deleted_reply_does_not_hide_the_next_one() {
+        let f = frame("/d.figcraft", 3, 7);
+        let with = |replies: &[(i64, &str)]| Comment { replies: replies.iter().map(|(t, a)| moe_figcraft::Reply { author: (*a).into(), text: "x".into(), created: *t }).collect(), created: 100, ..thread(9, 3, "Ana", &[]) };
+        let seen: Vec<_> = comment_notes(&[&f], &[with(&[(200, "Bo"), (300, "Cy")])], &[]).into_iter().map(|t| CardEvent { id: 0, card_id: 1, at: 0, kind: "note".into(), text: t }).collect();
+        let after = comment_notes(&[&f], &[with(&[(300, "Cy"), (400, "Di")])], &seen);
+        assert_eq!(after.len(), 1);
+        assert!(after[0].starts_with("[figcraft /d.figcraft#9.400]"));
     }
 
     #[test]
