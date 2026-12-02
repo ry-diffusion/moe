@@ -363,7 +363,7 @@ impl Moe {
             start_figcraft: s.start_figcraft.unwrap_or(false),
             sleeps: crate::store::with("load sleeps", |db| db.setting("sleeps")).flatten().map(|t| moe_core::sleep::Sleeps::from_json(&t)).unwrap_or_default(),
             limit_mode: moe_core::sleep::LimitMode::from_code(s.limit_mode.as_deref()),
-            sleep_probing: Default::default(),
+            sleep_probing: std::collections::BTreeSet::default(),
         };
         me.add_project(me.cwd.clone(), cx);
         if me.start_figcraft {
