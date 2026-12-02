@@ -118,10 +118,10 @@ fn any_scale<'a, V>(images: &'a HashMap<Key, V>, doc: &str, id: i64, rev: u64) -
 
 /// The longest side of a render, in px: keeps a tall page under the GPU texture limit (16384) and
 /// a PNG of a few hundred MB at most.
-const MAX_RENDER_SIDE: f64 = 8192.;
+pub(crate) const MAX_RENDER_SIDE: f64 = 8192.;
 
 /// The most a frame of `w`×`h` is rendered at.
-fn render_cap(w: f64, h: f64) -> f32 {
+pub(crate) fn render_cap(w: f64, h: f64) -> f32 {
     let side = w.max(h);
     if side <= 0. { 4. } else { (MAX_RENDER_SIDE / side).min(4.) as f32 }
 }
@@ -145,7 +145,8 @@ fn drag_payload(d: &State, frame: i64, layer: Option<&Layer>, preview: Option<Ar
     let f = o.pages.iter().flat_map(|p| p.frames.iter()).find(|f| f.id == frame)?;
     let doc_name = d.docs.iter().find(|x| x.id == doc).map_or_else(String::new, |x| x.name.clone());
     let meta = DesignMeta { doc, doc_name, frame, frame_name: f.name.clone(), layer: layer.map(|l| (l.id, l.name.clone())), ..Default::default() };
-    Some(DesignDrag { meta, revision: o.revision, preview })
+    let size = layer.map_or((f.width, f.height), |l| (l.w, l.h));
+    Some(DesignDrag { meta, revision: o.revision, size, preview })
 }
 
 /// "3 min ago" for `FigCraft`'s `created` (seconds since 1970; milliseconds are told apart by size).
@@ -1301,10 +1302,12 @@ mod tests {
         let frame_drag = drag_payload(&state, 9, None, None).expect("frame in outline");
         assert_eq!((frame_drag.meta.doc.as_str(), frame_drag.meta.doc_name.as_str(), frame_drag.meta.frame, frame_drag.meta.frame_name.as_str()), ("doc-1", "Prototype", 9, "Checkout"));
         assert_eq!(frame_drag.revision, 12);
+        assert_eq!(frame_drag.size, (400., 800.));
         assert_eq!(frame_drag.meta.layer, None);
 
         let layer_drag = drag_payload(&state, 9, Some(&layer), None).expect("layer in frame");
         assert_eq!(layer_drag.meta.layer, Some((15, "Pay button".into())));
+        assert_eq!(layer_drag.size, (10., 10.));
         assert!(drag_payload(&state, 99, None, None).is_none());
     }
 }
