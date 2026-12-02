@@ -14,7 +14,7 @@ use crate::session::parse_models;
 use super::*;
 
 pub(super) fn is_current_connection(sessions: &[Session], sid: u64, generation: u64) -> bool {
-    sessions.iter().any(|s| s.id == sid && s.connection_generation == generation)
+    sessions.iter().any(|s| s.id == sid && s.connection.is_current(generation))
 }
 
 async fn consume_agent_events(
@@ -55,8 +55,8 @@ impl Moe {
         let thinking = self.thinking_display.clone();
         let Some(s) = self.session_mut(sid) else { return };
         s.connecting = true;
-        s.connection_generation += 1;
-        let generation = s.connection_generation;
+        let generation = s.connection.advance();
+        let connection = s.connection.clone();
         let (agent, cwd, profile_id) = (s.agent, s.cwd.clone(), s.profile_id.clone());
         let extra_env = self.profile_env(agent, profile_id.as_deref());
         let worktree = self.sessions.iter().find(|s| s.id == sid)
@@ -78,11 +78,17 @@ impl Moe {
             let c2 = cwd.clone();
             let env_hold = extra_env.clone();
             let held = cx.background_executor().spawn(async move {
-                if let Some((project, card)) = worktree {
-                    crate::orchestra::restore_session_worktree(&project, card, &c2).map_err(moe_acp::AcpError::Hold)?;
-                }
-                moe_acp::hold::spawn_with_env(&k, agent, &c2, &env_hold).and_then(|sock| Client::attach(&sock, 0))
+                connection.with_holder(generation, || {
+                    if let Some((project, card)) = worktree {
+                        crate::orchestra::restore_session_worktree(&project, card, &c2).map_err(moe_acp::AcpError::Hold)?;
+                    }
+                    moe_acp::hold::spawn_with_env(&k, agent, &c2, &env_hold).and_then(|sock| Client::attach(&sock, 0))
+                })
             }).await;
+            let Some(held) = held else { return };
+            if !matches!(this.update(cx, |this, _| this.is_current_connection(sid, generation)), Ok(true)) {
+                return;
+            }
             let client = match held {
                 Ok((c, mut events)) => {
                     let fwd = tx.clone();
@@ -134,8 +140,8 @@ impl Moe {
         if s.client.is_some() || s.acp_id.is_none() || !moe_acp::hold::alive(&s.key) {
             return;
         }
-        s.connection_generation += 1;
-        let generation = s.connection_generation;
+        let generation = s.connection.advance();
+        let connection = s.connection.clone();
         let (sock, from) = (moe_acp::hold::sock_path(&s.key), s.last_seq);
         tracing::info!(sid, key = %s.key, from, "reattaching to held agent");
         // A prompt unanswered when saved: its end comes in the replay. Output saved after a turn
@@ -145,11 +151,14 @@ impl Moe {
             s.turn_started = Some(Instant::now());
         }
         cx.spawn(async move |this, cx| {
-            let attached = cx.background_executor().spawn(async move { Client::attach(&sock, from) }).await;
+            let attached = cx.background_executor().spawn(async move {
+                connection.with_holder(generation, || Client::attach(&sock, from))
+            }).await;
+            let Some(attached) = attached else { return };
             let rx = match attached {
                 Ok((c, rx)) => {
                     let current = this.update(cx, |this, cx| {
-                        let Some(s) = this.session_mut(sid).filter(|s| s.connection_generation == generation) else {
+                        let Some(s) = this.session_mut(sid).filter(|s| s.connection.is_current(generation)) else {
                             return false;
                         };
                         s.client = Some(c);
@@ -164,7 +173,7 @@ impl Moe {
                 Err(e) => {
                     tracing::warn!(sid, error = %e, "reattach failed");
                     this.update(cx, |this, cx| {
-                        if let Some(s) = this.session_mut(sid).filter(|s| s.connection_generation == generation) {
+                        if let Some(s) = this.session_mut(sid).filter(|s| s.connection.is_current(generation)) {
                             s.running = false;
                             s.acp_id = None;
                             cx.notify();
@@ -213,10 +222,7 @@ impl Moe {
                 self.plugins.emit(ev);
                 // The acp id is the resume token: without a save a crash before the first turn ends loses it.
                 self.save(sid);
-                let Some(s) = self.session_mut(sid) else { return };
-                for blocks in std::mem::take(&mut s.queue) {
-                    self.send_blocks(sid, blocks, cx);
-                }
+                self.send_queued(sid, cx);
             }
             Err(e) => {
                 tracing::error!(sid, error = %e, "could not open session");
@@ -435,7 +441,7 @@ impl Moe {
         }
         let decision = orchestrator::decide(&s.t, &stop, s.level, s.rounds);
         // A message the user queued takes the next turn instead of an automatic continue.
-        let auto = matches!(decision, Decision::Continue(_)) && s.level.max_rounds() > s.rounds && s.queued.is_empty();
+        let auto = matches!(decision, Decision::Continue(_)) && s.level.max_rounds() > s.rounds && s.queue.is_empty() && s.queued.is_empty();
         let prompt = match &decision {
             Decision::Continue(n) if auto => Some(n.prompt()),
             _ => None,

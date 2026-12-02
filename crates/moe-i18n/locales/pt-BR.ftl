@@ -590,6 +590,7 @@ m-migrate-orch = Só o orquestrador
 m-migrate-workers = Workers ativos
 m-migrate-all = Todas as sessões do projeto
 migrated-divider = Migrado de { $from } pra { $to }
+migrate-permission-expired = Expirada na migração
 migrate-quota-title = Cota do { $agent } acabou
 migrate-quota-body = Migrar { $n ->
     [one] 1 sessão
