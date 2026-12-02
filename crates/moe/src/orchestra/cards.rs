@@ -134,7 +134,7 @@ impl Moe {
         let base = base_branch(&project).unwrap_or_else(|| "HEAD~1".into());
         let parent = self.coordinator(&project);
         let agent = parent.and_then(|c| self.sessions.iter().find(|s| s.id == c)).map_or(self.agent, |s| s.agent);
-        let sid = self.create_session(agent, dir, parent, cx);
+        let sid = self.create_background_session(agent, dir, parent, cx);
         if let Some(s) = self.session_mut(sid) {
             s.role = "reviewer".into();
             s.level = moe_core::Level::Off;
@@ -439,7 +439,7 @@ impl Moe {
                     effective_pick(&project, "worker_model")
                 };
                 let model = raw_model.filter(|_| picked.is_some_and(|p| p == agent));
-                let sid = self.create_session(agent, dir.clone(), from, cx);
+                let sid = self.create_background_session(agent, dir.clone(), from, cx);
                 let skey = self.session_mut(sid).map(|s| s.key.clone()).unwrap_or_default();
                 let epoch = store::with("lease", |db| db.lease(id, &skey, Some(&branch), Some(&dir.display().to_string()), LEASE)).ok_or("could not lease the card")?;
                 if let Some(s) = self.session_mut(sid) {
