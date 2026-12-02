@@ -34,7 +34,9 @@ pub use plugin::*;
 pub(crate) use tasks::*;
 pub use terminal::*;
 
+/// Column splitters keep a generous grab area; row splitters are one hairline that overlaps its neighbours.
 pub(crate) const SPLITTER_HIT: f32 = 10.;
+pub(crate) const SPLITTER_LINE: f32 = 1.;
 
 /// State the panes keep across renders.
 pub struct Panels {
@@ -46,6 +48,10 @@ pub struct Panels {
     /// Pane → how many times it was opened (keys its entrance animation).
     pub opened: HashMap<Pane, u64>,
     split_drag: Option<SplitDrag>,
+    popup_drag: Option<PopupDrag>,
+    /// The content area popups float in (measured while drawing) and the focus Esc listens on.
+    popup_area: Rc<Cell<Bounds<Pixels>>>,
+    popup_focus: FocusHandle,
     pub term_focus: FocusHandle,
     pub term_bounds: Rc<Cell<Bounds<Pixels>>>,
     pub ticking: bool,
@@ -100,6 +106,9 @@ impl Panels {
             next_tab: 1,
             opened: HashMap::new(),
             split_drag: None,
+            popup_drag: None,
+            popup_area: Rc::new(Cell::new(Bounds::default())),
+            popup_focus: cx.focus_handle(),
             term_focus: cx.focus_handle(),
             term_bounds: Rc::new(Cell::new(Bounds::default())),
             ticking: false,
@@ -145,6 +154,16 @@ struct SplitDrag {
     index: usize,
     start: Pixels,
     fraction: f32,
+}
+
+/// A popup being moved or resized: the pointer where it was pressed and the frame it had then.
+#[derive(Clone, Copy)]
+struct PopupDrag {
+    session: u64,
+    pane: Pane,
+    resize: bool,
+    start: gpui::Point<Pixels>,
+    from: (f32, f32, f32, f32),
 }
 
 /// flex-grow with a weight (GPUI only has `flex_grow()` = 1).

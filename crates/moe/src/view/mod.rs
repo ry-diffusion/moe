@@ -200,7 +200,7 @@ impl Render for Moe {
             if layout.side_open()
                 && let Some(flex) = layout.side_flex()
             {
-                chat_width = (chat_width - gpui::px(crate::panels::SPLITTER_HIT)) / (1. + flex);
+                chat_width = (chat_width - gpui::px(crate::panels::SPLITTER_LINE)) / (1. + flex);
             }
         }
         let gutter = z(if chat_width <= z(560.) { 16. } else { GUTTER });
