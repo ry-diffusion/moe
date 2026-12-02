@@ -52,8 +52,97 @@ pub fn save(s: &Session, parent_key: Option<&str>) {
         tracing::warn!(key = %s.key, "transcript was unreadable at load; not saving this session so the stored row is kept");
         return;
     };
-    if with("save session", |db| db.save_session(&row)).is_some() {
-        tracing::debug!(key = %s.key, "session saved");
+    // Serializing a long transcript (images as base64) takes ~1 s: the writer thread does it.
+    send(Job::Save(Box::new(row), Box::new(s.t.clone())));
+}
+
+/// Saves and deletes, in order, on the writer thread with its own connection, so the UI never
+/// waits on a big transcript. Consecutive saves of a session collapse into the last one.
+enum Job {
+    Save(Box<SessionRow>, Box<Transcript>),
+    Delete(String),
+    Flush(std::sync::mpsc::Sender<()>),
+}
+
+impl Job {
+    fn key(&self) -> Option<&str> {
+        match self {
+            Job::Save(r, _) => Some(&r.key),
+            Job::Delete(k) => Some(k),
+            Job::Flush(_) => None,
+        }
+    }
+}
+
+static WRITER: LazyLock<Mutex<std::sync::mpsc::Sender<Job>>> = LazyLock::new(|| {
+    let (tx, rx) = std::sync::mpsc::channel::<Job>();
+    let spawned = std::thread::Builder::new().name("moe-store-writer".into()).spawn(move || {
+        let mut own = Db::open_default().map_err(|e| tracing::warn!(error = %e, "writer connection unavailable; using the shared one")).ok();
+        while let Ok(first) = rx.recv() {
+            let batch: Vec<Job> = std::iter::once(first).chain(rx.try_iter()).collect();
+            let keep = superseded(&batch);
+            for (job, skip) in batch.into_iter().zip(keep) {
+                if skip {
+                    continue;
+                }
+                match job {
+                    Job::Save(mut row, t) => {
+                        row.transcript = serde_json::to_string(&*t).unwrap_or_else(|_| "{}".into());
+                        let r = match own.as_mut() {
+                            Some(db) => db.save_session(&row).map_err(|e| tracing::warn!(key = %row.key, error = %e, "saving session failed")).ok(),
+                            None => with("save session", |db| db.save_session(&row)),
+                        };
+                        if r.is_some() {
+                            tracing::debug!(key = %row.key, "session saved");
+                        }
+                    }
+                    Job::Delete(key) => match own.as_mut() {
+                        Some(db) => {
+                            if let Err(e) = db.delete_session(&key) {
+                                tracing::warn!(key, error = %e, "deleting session failed");
+                            }
+                        }
+                        None => {
+                            with("delete session", |db| db.delete_session(&key));
+                        }
+                    },
+                    Job::Flush(done) => {
+                        let _ = done.send(());
+                    }
+                }
+            }
+        }
+    });
+    if let Err(e) = spawned {
+        tracing::error!(error = %e, "store writer thread failed to start");
+    }
+    Mutex::new(tx)
+});
+
+fn send(job: Job) {
+    let tx = WRITER.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+    if tx.send(job).is_err() {
+        tracing::error!("store writer is gone; change not saved");
+    }
+}
+
+/// Which jobs of a batch to skip: a save or delete followed by another job for the same session
+/// before the next flush (the later one decides the final row).
+fn superseded(batch: &[Job]) -> Vec<bool> {
+    (0..batch.len())
+        .map(|i| {
+            let Some(k) = batch[i].key() else { return false };
+            batch[i + 1..].iter().take_while(|j| !matches!(j, Job::Flush(_))).any(|j| j.key() == Some(k))
+        })
+        .collect()
+}
+
+/// Blocks until every save and delete sent so far is on disk (before quitting).
+pub fn flush() {
+    let (tx, rx) = std::sync::mpsc::channel();
+    send(Job::Flush(tx));
+    if rx.recv_timeout(std::time::Duration::from_secs(30)).is_err() {
+        tracing::error!("store writer did not finish within 30 s; some sessions may not be saved");
     }
 }
 
@@ -82,12 +171,12 @@ fn row_of(s: &Session, parent_key: Option<&str>) -> Option<SessionRow> {
         // Saved together with the transcript: a reattach replays exactly what came after.
         last_seq: s.last_seq as i64,
         profile_id: s.profile_id.clone(),
-        transcript: serde_json::to_string(&s.t).unwrap_or_else(|_| "{}".into()),
+        transcript: String::new(),
     })
 }
 
 pub fn delete(key: &str) {
-    with("delete session", |db| db.delete_session(key));
+    send(Job::Delete(key.to_string()));
 }
 
 /// The sidebar order, first to last.
@@ -241,8 +330,15 @@ mod tests {
         assert_eq!(std::fs::read_to_string(&path).unwrap(), raw);
         let mut s = Session::new(1, AgentKind::Claude, PathBuf::from("/tmp"), Level::default());
         s.t.items.push(moe_core::Item::User { text: "new turn".into(), images: vec![], at: 0, system: None });
-        let row = row_of(&s, None).expect("backed-up session saves new turns");
-        assert!(row.transcript.contains("new turn"));
+        assert!(row_of(&s, None).is_some(), "backed-up session saves new turns");
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_later_job_for_the_same_session_supersedes_earlier_ones_until_a_flush() {
+        let save = |k: &str| Job::Save(Box::new(SessionRow { key: k.into(), ..SessionRow::default() }), Box::default());
+        let (tx, _rx) = std::sync::mpsc::channel();
+        let batch = vec![save("a"), save("b"), Job::Delete("a".into()), save("a"), Job::Flush(tx), save("a")];
+        assert_eq!(superseded(&batch), [true, false, true, false, false, false]);
     }
 }
