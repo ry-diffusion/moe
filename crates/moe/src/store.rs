@@ -26,9 +26,15 @@ static DB: LazyLock<Mutex<Option<Db>>> = LazyLock::new(|| {
 
 /// Runs `f` on the app's connection; logs and returns None on failure.
 pub fn with<T>(what: &str, f: impl FnOnce(&mut Db) -> moe_db::Result<T>) -> Option<T> {
+    let started = std::time::Instant::now();
     let mut g = DB.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
     let db = g.as_mut()?;
-    match f(db) {
+    let r = f(db);
+    // A write waits on the writer thread's transaction (SQLite allows one writer): name it when it shows.
+    if started.elapsed() > std::time::Duration::from_millis(100) {
+        tracing::warn!(what, ms = started.elapsed().as_millis() as u64, "slow database operation (lock or busy wait)");
+    }
+    match r {
         Ok(v) => Some(v),
         Err(e) => {
             tracing::warn!(what, error = %e, "database operation failed");
@@ -81,7 +87,17 @@ static WRITER: LazyLock<Mutex<std::sync::mpsc::Sender<Job>>> = LazyLock::new(|| 
     let spawned = std::thread::Builder::new().name("moe-store-writer".into()).spawn(move || {
         let mut own = Db::open_default().map_err(|e| tracing::warn!(error = %e, "writer connection unavailable; using the shared one")).ok();
         while let Ok(first) = rx.recv() {
-            let batch: Vec<Job> = std::iter::once(first).chain(rx.try_iter()).collect();
+            let mut batch = vec![first];
+            // Debounce: a burst of saves (one per event of a streaming turn) becomes one write
+            // once things are quiet for SAVE_QUIET (or SAVE_MAX passed); a flush ends the wait.
+            let began = std::time::Instant::now();
+            while matches!(batch[0], Job::Save(..)) && !matches!(batch.last(), Some(Job::Flush(_))) && began.elapsed() < SAVE_MAX {
+                match rx.recv_timeout(SAVE_QUIET) {
+                    Ok(j) => batch.push(j),
+                    Err(_) => break,
+                }
+            }
+            batch.extend(rx.try_iter());
             let keep = superseded(&batch);
             for (job, skip) in batch.into_iter().zip(keep) {
                 if skip {
@@ -89,12 +105,14 @@ static WRITER: LazyLock<Mutex<std::sync::mpsc::Sender<Job>>> = LazyLock::new(|| 
                 }
                 match job {
                     Job::Save(mut row, mut t) => {
+                        let started = std::time::Instant::now();
                         let r = match own.as_mut() {
                             Some(db) => write_save(db, &mut row, &mut t).map_err(|e| tracing::warn!(key = %row.key, error = %e, "saving session failed")).ok(),
                             None => with("save session", |db| write_save(db, &mut row, &mut t)),
                         };
                         if r.is_some() {
-                            tracing::debug!(key = %row.key, "session saved");
+                            // Measuring: bytes the row carries, and how long the transaction held the write lock.
+                            tracing::info!(key = %row.key, bytes = row.transcript.len(), ms = started.elapsed().as_millis() as u64, "session saved");
                         }
                     }
                     Job::Delete(key) => match own.as_mut() {
@@ -128,6 +146,9 @@ static WRITER: LazyLock<Mutex<std::sync::mpsc::Sender<Job>>> = LazyLock::new(|| 
     }
     Mutex::new(tx)
 });
+
+const SAVE_QUIET: std::time::Duration = std::time::Duration::from_millis(1500);
+const SAVE_MAX: std::time::Duration = std::time::Duration::from_secs(10);
 
 /// Serializes the transcript (images by hash) and writes the row with its image blobs.
 fn write_save(db: &mut Db, row: &mut SessionRow, t: &mut Transcript) -> moe_db::Result<()> {
