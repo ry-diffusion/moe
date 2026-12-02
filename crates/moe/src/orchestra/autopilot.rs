@@ -56,9 +56,13 @@ pub fn set_autopilot(project: &Path, on: bool) {
 
 // ---- picking the next card -----------------------------------------------------------
 
+/// Words that name a friction axis in a consequences note.
+const AXES: [&str; 11] = ["friction", "breaking", "migration", "ux", "disruption", "coordination", "review", "test", "effort", "rollback", "difficulty"];
+
 /// Whether a card's decision log (its consequences note) keeps it from starting by itself:
-/// a friction of 4 or 5 on any axis, or a note that says `needs_you`. Deliberately cautious: a
-/// stray 4 or 5 in the note holds the card for the orchestrator, which costs one look.
+/// a score of 4 or 5 on an axis, or a note that says `needs_you`. A score is a 4 or 5 right after
+/// an axis word ("friction 4", "rollback: 5") or written "4/5" / "5/5"; the "/5" of "1/5" and
+/// counts like "touches 4 files" are not scores.
 pub fn held_by_consequences(decisions: &[String]) -> bool {
     decisions.iter().filter(|d| d.to_lowercase().contains("consequence")).any(|d| {
         let mut t = d.to_lowercase();
@@ -68,8 +72,9 @@ pub fn held_by_consequences(decisions: &[String]) -> bool {
         for scale in ["0–5", "0-5", "0 to 5", "0..5", "0—5"] {
             t = t.replace(scale, " ");
         }
-        let b: Vec<char> = t.chars().collect();
-        b.iter().enumerate().any(|(i, c)| matches!(c, '4' | '5') && !(i > 0 && b[i - 1].is_ascii_digit()) && !b.get(i + 1).is_some_and(char::is_ascii_digit))
+        let t = t.replace("/ 5", "/5");
+        let tokens: Vec<&str> = t.split(|c: char| !c.is_alphanumeric() && c != '/').filter(|w| !w.is_empty()).collect();
+        tokens.iter().enumerate().any(|(i, w)| matches!(*w, "4/5" | "5/5") || (matches!(*w, "4" | "5") && i > 0 && AXES.contains(&tokens[i - 1])))
     })
 }
 
@@ -162,6 +167,7 @@ pub struct Autopilot {
     last_skip: std::collections::HashMap<String, String>,
     disk_low: bool,
     briefless_told: HashSet<i64>,
+    held_told: HashSet<i64>,
     /// Cards whose worker could not start (worktree failed): not retried until they leave the inbox.
     pub(super) spawn_failed: HashSet<i64>,
     /// Cards that landed (id, title, in the Moe project) since the last batch toast.
@@ -293,6 +299,14 @@ impl Moe {
                     held: self.autopilot.spawn_failed.contains(&c.id) || held_by_consequences(&decisions(c.id)),
                 })
                 .collect();
+            // A card held by its consequences note waits for the orchestrator; it is told once.
+            let held: Vec<i64> = cands.iter().filter(|c| c.held && !c.blocked && !self.autopilot.spawn_failed.contains(&c.id)).map(|c| c.id).collect();
+            for id in held {
+                if self.autopilot.held_told.insert(id) {
+                    tracing::info!(card = id, "autopilot: held by its consequences note");
+                    self.notify_coordinator(project, format!("Autopilot: card #{id} is held: its consequences note scores an axis 4 or 5 (or says needs_you). Autopilot will not start it; ask the user, then spawn it yourself."), false, cx);
+                }
+            }
             // A card without a brief waits for the orchestrator; it is told once.
             let mut cands = cands;
             let id = loop {
@@ -577,6 +591,11 @@ mod tests {
         assert!(!h("Consequences: friction 0–5 scale. breaking 1, UX 2, coordination 0, review 2, rollback 1"));
         assert!(!h("Consequences: all axes 0 to 5: 1, 2, 0, 3, 1"));
         assert!(!h("friction 5 in an ordinary note"), "only the consequences note counts");
+        assert!(!h("Consequences: breaking 1/5, UX 2/5, coordination 0/5, review 3/5, rollback 1/5"), "the /5 is the scale");
+        assert!(!h("Consequences: touches 4 files, 5 screens, friction 1"), "a count is not a score");
+        assert!(h("Consequences: breaking 1/5, rollback 5/5"));
+        assert!(h("Consequences: UX disruption: 4 because the layout moves"));
+        assert!(h("Consequences: rollback difficulty = 5"));
         assert!(!h("Consequences: 14 files, friction 1"), "4 inside a number is not a score");
         assert!(!held_by_consequences(&[]));
     }
