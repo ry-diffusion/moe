@@ -23,6 +23,8 @@ pub struct Proc {
     /// Resident bytes (shared pages are counted per process, so sums run high).
     pub mem: u64,
     pub name: String,
+    /// The full command line (for the Task Manager's tooltip); empty when the OS hides it.
+    pub cmd: String,
     /// The session key when this is `moe hold --key K ...`.
     pub holder: Option<String>,
 }
@@ -148,6 +150,7 @@ pub fn sample(sys: &mut System, t: &Targets) -> Vec<Entry> {
                 cpu: p.cpu_usage(),
                 mem: p.memory(),
                 name: p.name().to_string_lossy().into_owned(),
+                cmd: cmd.join(" "),
                 holder: holder_key(&cmd).map(str::to_string),
             }
         })
@@ -199,7 +202,7 @@ mod tests {
     use super::*;
 
     fn p(pid: u32, ppid: u32, cpu: f32, mem: u64, name: &str) -> Proc {
-        Proc { pid, ppid, cpu, mem, name: name.into(), holder: None }
+        Proc { pid, ppid, cpu, mem, name: name.into(), cmd: String::new(), holder: None }
     }
     fn hold(pid: u32, ppid: u32, key: &str) -> Proc {
         Proc { holder: Some(key.into()), ..p(pid, ppid, 1., 10, "moe") }
