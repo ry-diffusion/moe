@@ -59,6 +59,48 @@ impl Node {
     }
 }
 
+/// Where a pane lives: a tab of the side dock, its own tile beside the dock, a floating popup, or nowhere.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Placement {
+    Dock,
+    Tile,
+    Popup,
+    Closed,
+}
+
+/// A popup's frame in the content area, in pixels; `pos` is `None` until moved (centred).
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+pub struct Frame {
+    pub pos: Option<(f32, f32)>,
+    pub size: (f32, f32),
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+pub struct Popup {
+    pub pane: Pane,
+    pub frame: Frame,
+}
+
+/// The smallest a popup can be resized to.
+pub const POPUP_MIN: (f32, f32) = (320., 220.);
+
+impl Frame {
+    /// The Task Manager is wide; the rest are about a dock's size.
+    pub fn default_for(pane: Pane) -> Frame {
+        Frame { pos: None, size: if pane == Pane::Resources { (720., 520.) } else { (560., 420.) } }
+    }
+
+    /// The frame as (x, y, w, h) inside a window of `win`: the size within `POPUP_MIN..=win`, the
+    /// position kept fully inside (so a shrunk window never strands a popup), centred when unset.
+    pub fn clamped(self, win: (f32, f32)) -> (f32, f32, f32, f32) {
+        let win = (win.0.max(0.), win.1.max(0.));
+        let w = self.size.0.max(POPUP_MIN.0).min(win.0);
+        let h = self.size.1.max(POPUP_MIN.1).min(win.1);
+        let (x, y) = self.pos.map_or(((win.0 - w) / 2., (win.1 - h) / 2.), |(x, y)| (x.clamp(0., win.0 - w), y.clamp(0., win.1 - h)));
+        (x, y, w, h)
+    }
+}
+
 /// The smallest share a tile can be dragged down to.
 pub const MIN_FLEX: f32 = 0.15;
 
@@ -82,6 +124,12 @@ pub struct Layout {
     /// False = tabbed side dock (default); true = split side-by-side panes.
     #[serde(default)]
     pub side_split: bool,
+    /// Panes popped out of the dock into their own tile (a one-pane column beside the dock).
+    #[serde(default)]
+    tiled: Vec<Pane>,
+    /// Floating popups, back to front.
+    #[serde(default)]
+    pub popups: Vec<Popup>,
 }
 
 impl Default for Layout {
@@ -96,7 +144,17 @@ impl Default for Layout {
             plugin_view: None,
             active_tab: None,
             side_split: false,
+            tiled: vec![],
+            popups: vec![],
         }
+    }
+}
+
+/// A column that holds the dock's tabs (as opposed to a popped-out tile's own column).
+fn is_dock(n: &Node, tiled: &[Pane]) -> bool {
+    match n {
+        Node::Stack { dir: Dir::Column, children, .. } => !matches!(children.as_slice(), [Node::Tile { pane, .. }] if tiled.contains(pane)),
+        _ => false,
     }
 }
 
@@ -118,7 +176,7 @@ impl Layout {
     }
 
     pub fn side_panes(&self) -> Vec<Pane> {
-        self.panes().into_iter().filter(|p| *p != Pane::Chat).collect()
+        self.panes().into_iter().filter(|p| *p != Pane::Chat && !self.tiled.contains(p)).collect()
     }
 
     pub fn active_side_pane(&self) -> Option<Pane> {
@@ -134,6 +192,7 @@ impl Layout {
     }
 
     pub fn close_pane(&mut self, p: Pane) {
+        self.close_popup(p);
         if self.has(p) {
             self.remove(p);
             if self.active_tab == Some(p) {
@@ -148,10 +207,13 @@ impl Layout {
 
     /// True when `p` is currently visible on screen (respecting tabbed mode).
     pub fn visible(&self, p: Pane) -> bool {
+        if self.is_popup(p) {
+            return true;
+        }
         if !self.shows(p) {
             return false;
         }
-        if p == Pane::Chat || self.side_split {
+        if p == Pane::Chat || self.side_split || self.is_tiled(p) {
             return true;
         }
         self.active_side_pane() == Some(p)
@@ -159,13 +221,21 @@ impl Layout {
 
     /// Shows a hidden pane, opens a closed pane, focuses an inactive tab, or closes an active pane.
     pub fn toggle(&mut self, p: Pane, last_flex: f32) -> bool {
+        if self.close_popup(p) {
+            return false;
+        }
+        // The Task Manager opens as a popup unless the user docked it.
+        if p == Pane::Resources && !self.has(p) {
+            self.pop_out(p);
+            return true;
+        }
         let was_hidden = std::mem::take(&mut self.hidden);
         if self.has(p) {
             if was_hidden {
                 self.active_tab = Some(p);
                 return true;
             }
-            if !self.side_split && self.side_panes().len() > 1 && self.active_side_pane() != Some(p) {
+            if !self.side_split && !self.is_tiled(p) && self.side_panes().len() > 1 && self.active_side_pane() != Some(p) {
                 self.active_tab = Some(p);
                 return true;
             }
@@ -181,9 +251,16 @@ impl Layout {
             return true;
         }
 
-        let Node::Stack { children, .. } = &mut self.root else { return false };
+        self.insert_dock(p, last_flex);
+        true
+    }
+
+    /// Adds `p` as a tab of the dock column, creating the column beside the chat when there is none.
+    fn insert_dock(&mut self, p: Pane, last_flex: f32) {
+        let Node::Stack { children, .. } = &mut self.root else { return };
         let slot = self.last_slots.get(&p).copied();
-        if let Some(Node::Stack { children: col, .. }) = children.iter_mut().find(|c| matches!(c, Node::Stack { dir: Dir::Column, .. })) {
+        let tiled = &self.tiled;
+        if let Some(Node::Stack { children: col, .. }) = children.iter_mut().find(|c| is_dock(c, tiled)) {
             let (index, flex) = slot.unwrap_or((col.len(), 1.));
             col.insert(index.min(col.len()), Node::Tile { pane: p, flex });
         } else {
@@ -194,7 +271,99 @@ impl Layout {
             children.push(Node::Stack { id, dir: Dir::Column, flex, children: vec![Node::Tile { pane: p, flex: slot.map_or(1., |(_, f)| f) }] });
         }
         self.active_tab = Some(p);
-        true
+    }
+
+    pub fn is_popup(&self, p: Pane) -> bool {
+        self.popups.iter().any(|x| x.pane == p)
+    }
+
+    pub fn is_tiled(&self, p: Pane) -> bool {
+        self.tiled.contains(&p)
+    }
+
+    pub fn placement(&self, p: Pane) -> Placement {
+        if self.is_popup(p) {
+            Placement::Popup
+        } else if self.is_tiled(p) && self.has(p) {
+            Placement::Tile
+        } else if self.has(p) {
+            Placement::Dock
+        } else {
+            Placement::Closed
+        }
+    }
+
+    /// Drops a popup; true when there was one.
+    pub fn close_popup(&mut self, p: Pane) -> bool {
+        let n = self.popups.len();
+        self.popups.retain(|x| x.pane != p);
+        self.popups.len() != n
+    }
+
+    /// Takes `p` out of the tree or the popups, wherever it is.
+    fn detach(&mut self, p: Pane) {
+        self.close_popup(p);
+        if self.has(p) {
+            self.remove(p);
+            if self.active_tab == Some(p) {
+                self.active_tab = self.side_panes().first().copied();
+            }
+        }
+    }
+
+    /// Floats `p` over the window (or raises it when already floating). The pane itself is moved, not rebuilt.
+    pub fn pop_out(&mut self, p: Pane) {
+        if matches!(p, Pane::Chat | Pane::Picker) {
+            return;
+        }
+        let frame = self.popups.iter().find(|x| x.pane == p).map_or_else(|| Frame::default_for(p), |x| x.frame);
+        self.detach(p);
+        self.popups.push(Popup { pane: p, frame });
+        tracing::info!(pane = ?p, "pane placed as a popup");
+    }
+
+    /// Moves `p` out of the tab bar (or a popup) into its own tile beside the dock.
+    pub fn make_tile(&mut self, p: Pane, last_flex: f32) {
+        if matches!(p, Pane::Chat | Pane::Picker) || self.placement(p) == Placement::Tile {
+            return;
+        }
+        self.detach(p);
+        self.hidden = false;
+        let id = self.next_id;
+        self.next_id += 1;
+        let Node::Stack { children, .. } = &mut self.root else { return };
+        let chat = children.iter().find(|c| matches!(c, Node::Tile { pane: Pane::Chat, .. })).map_or(1., Node::flex);
+        children.push(Node::Stack { id, dir: Dir::Column, flex: self.last_side.unwrap_or(last_flex).max(MIN_FLEX) * chat, children: vec![Node::Tile { pane: p, flex: 1. }] });
+        self.tiled.push(p);
+        tracing::info!(pane = ?p, "pane placed as a tile");
+    }
+
+    /// Brings a popup or tile back as a tab of the dock.
+    pub fn send_to_dock(&mut self, p: Pane, last_flex: f32) {
+        if matches!(p, Pane::Chat | Pane::Picker) || self.placement(p) == Placement::Dock {
+            return;
+        }
+        self.detach(p);
+        self.hidden = false;
+        self.insert_dock(p, last_flex);
+        tracing::info!(pane = ?p, "pane moved to the dock");
+    }
+
+    /// Stores a popup's frame after a drag or resize.
+    pub fn set_popup_frame(&mut self, p: Pane, frame: Frame) {
+        if let Some(x) = self.popups.iter_mut().find(|x| x.pane == p) {
+            x.frame = frame;
+        }
+    }
+
+    /// Brings a popup to the front.
+    pub fn raise_popup(&mut self, p: Pane) {
+        if let Some(i) = self.popups.iter().position(|x| x.pane == p)
+            && i + 1 != self.popups.len()
+        {
+            let x = self.popups.remove(i);
+            self.popups.push(x);
+        }
     }
 
     /// The toolbar hides the dock while retaining its panes, or displays the picker.
@@ -213,7 +382,7 @@ impl Layout {
     }
 
     pub fn shows(&self, p: Pane) -> bool {
-        !self.hidden && self.has(p)
+        (!self.hidden && self.has(p)) || self.is_popup(p)
     }
 
     fn replace(&mut self, from: Pane, to: Pane) {
@@ -244,7 +413,11 @@ impl Layout {
             slot
         }
         self.last_side = self.side_flex().or(self.last_side);
-        if let Some(slot) = walk(&mut self.root, p) {
+        let was_tiled = self.is_tiled(p);
+        self.tiled.retain(|x| *x != p);
+        if let Some(slot) = walk(&mut self.root, p)
+            && !was_tiled
+        {
             self.last_slots.insert(p, slot);
         }
     }
@@ -253,7 +426,7 @@ impl Layout {
     pub fn side_flex(&self) -> Option<f32> {
         let Node::Stack { children, .. } = &self.root else { return None };
         let chat = children.iter().find(|c| matches!(c, Node::Tile { pane: Pane::Chat, .. }))?.flex();
-        let side = children.iter().find(|c| matches!(c, Node::Stack { dir: Dir::Column, .. }))?.flex();
+        let side = children.iter().find(|c| is_dock(c, &self.tiled))?.flex();
         (chat > 0.).then(|| side / chat)
     }
 
@@ -395,5 +568,114 @@ mod tests {
         l.toggle(Pane::Side, 0.5);
         let back: Layout = serde_json::from_str(&serde_json::to_string(&l).unwrap()).unwrap();
         assert_eq!(back, l);
+    }
+
+    fn dock_of_two() -> Layout {
+        let mut l = Layout::default();
+        l.toggle(Pane::Changes, 0.6);
+        l.toggle(Pane::Tasks, 0.6);
+        l
+    }
+
+    #[test]
+    fn a_pane_moves_between_dock_popup_and_tile() {
+        let mut l = dock_of_two();
+        assert_eq!(l.placement(Pane::Tasks), Placement::Dock);
+
+        l.pop_out(Pane::Tasks);
+        assert_eq!(l.placement(Pane::Tasks), Placement::Popup);
+        assert!(!l.has(Pane::Tasks) && l.visible(Pane::Tasks) && l.shows(Pane::Tasks));
+        assert_eq!(l.side_panes(), [Pane::Changes], "the tab left the bar");
+        assert_eq!(l.active_side_pane(), Some(Pane::Changes));
+
+        l.make_tile(Pane::Tasks, 0.6);
+        assert_eq!(l.placement(Pane::Tasks), Placement::Tile);
+        assert_eq!(l.popups.len(), 0);
+        assert_eq!(l.side_panes(), [Pane::Changes], "a tile is not a tab");
+        assert!(l.visible(Pane::Tasks));
+        assert!(l.side_flex().is_some());
+
+        l.send_to_dock(Pane::Tasks, 0.6);
+        assert_eq!(l.placement(Pane::Tasks), Placement::Dock);
+        assert_eq!(l.side_panes(), [Pane::Changes, Pane::Tasks]);
+        assert_eq!(l.active_side_pane(), Some(Pane::Tasks));
+        let Node::Stack { children, .. } = &l.root else { panic!() };
+        assert_eq!(children.len(), 2, "the tile's column is gone");
+
+        l.make_tile(Pane::Changes, 0.6);
+        l.pop_out(Pane::Changes);
+        l.send_to_dock(Pane::Changes, 0.6);
+        assert_eq!(l.placement(Pane::Changes), Placement::Dock);
+    }
+
+    #[test]
+    fn the_last_dock_pane_can_leave_and_a_tile_toggles_closed() {
+        let mut l = Layout::default();
+        l.toggle(Pane::Terminal, 0.6);
+        l.make_tile(Pane::Terminal, 0.6);
+        assert!(l.side_open());
+        assert!(l.visible(Pane::Terminal));
+        assert!(!l.toggle(Pane::Terminal, 0.6), "toggling a visible tile closes it");
+        assert_eq!(l.panes(), [Pane::Chat]);
+        // A tile that was closed returns to the dock, not to a tile column.
+        l.toggle(Pane::Terminal, 0.6);
+        assert_eq!(l.placement(Pane::Terminal), Placement::Dock);
+
+        l.pop_out(Pane::Terminal);
+        assert!(!l.side_open(), "the dock is empty while its only pane floats");
+        assert!(!l.toggle(Pane::Terminal, 0.6), "toggling a popup closes it");
+        assert_eq!(l.placement(Pane::Terminal), Placement::Closed);
+    }
+
+    #[test]
+    fn the_task_manager_opens_as_a_popup_unless_docked() {
+        let mut l = Layout::default();
+        assert!(l.toggle(Pane::Resources, 0.6));
+        assert_eq!(l.placement(Pane::Resources), Placement::Popup);
+        assert_eq!(l.popups[0].frame.size, (720., 520.));
+        assert!(!l.side_open());
+        l.send_to_dock(Pane::Resources, 0.6);
+        assert_eq!(l.placement(Pane::Resources), Placement::Dock);
+        assert!(!l.toggle(Pane::Resources, 0.6), "docked: the toggle closes it as before");
+        assert_eq!(l.placement(Pane::Resources), Placement::Closed);
+    }
+
+    #[test]
+    fn popups_keep_their_frame_stack_and_round_trip() {
+        let mut l = dock_of_two();
+        l.pop_out(Pane::Tasks);
+        l.pop_out(Pane::Changes);
+        l.set_popup_frame(Pane::Tasks, Frame { pos: Some((10., 20.)), size: (400., 300.) });
+        l.raise_popup(Pane::Tasks);
+        assert_eq!(l.popups.iter().map(|x| x.pane).collect::<Vec<_>>(), [Pane::Changes, Pane::Tasks]);
+        l.make_tile(Pane::Changes, 0.6);
+        let back: Layout = serde_json::from_str(&serde_json::to_string(&l).unwrap()).unwrap();
+        assert_eq!(back, l);
+        assert_eq!(back.placement(Pane::Changes), Placement::Tile);
+        assert_eq!(back.popups[0].frame.pos, Some((10., 20.)));
+        // Popping out again keeps the frame the popup had.
+        let mut l = back;
+        l.pop_out(Pane::Tasks);
+        assert_eq!(l.popups[0].frame.size, (400., 300.));
+    }
+
+    #[test]
+    fn old_layouts_have_no_popups_or_tiles() {
+        let l: Layout = serde_json::from_str(r#"{"root":{"kind":"stack","id":1,"dir":"row","flex":1,"children":[{"kind":"tile","pane":"chat","flex":1}]},"next_id":2}"#).unwrap();
+        assert!(l.popups.is_empty() && !l.is_tiled(Pane::Tasks));
+    }
+
+    #[test]
+    fn popup_frames_are_clamped_inside_the_window() {
+        let win = (1000., 700.);
+        let centred = Frame::default_for(Pane::Resources).clamped(win);
+        assert_eq!(centred, (140., 90., 720., 520.));
+        let f = |pos, size| Frame { pos, size }.clamped(win);
+        assert_eq!(f(Some((-50., -9.)), (400., 300.)), (0., 0., 400., 300.));
+        assert_eq!(f(Some((900., 650.)), (400., 300.)), (600., 400., 400., 300.));
+        assert_eq!(f(Some((5., 5.)), (10., 10.)), (5., 5., POPUP_MIN.0, POPUP_MIN.1), "never below the minimum");
+        assert_eq!(f(None, (5000., 5000.)), (0., 0., 1000., 700.), "never larger than the window");
+        // A window smaller than the minimum still yields a frame inside it.
+        assert_eq!(Frame::default_for(Pane::Tasks).clamped((200., 100.)), (0., 0., 200., 100.));
     }
 }
