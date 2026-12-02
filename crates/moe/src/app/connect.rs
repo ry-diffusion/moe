@@ -256,6 +256,21 @@ impl Moe {
                 self.quota_hit(s_agent, s_profile.as_deref(), cx);
             }
         }
+        if let Event::Update(params) = &ev
+            && params["update"]["sessionUpdate"] == "session_info_update"
+            && let Some(limits) = crate::limits::parse_codex_rate_limits(&params["update"]["_meta"]["moe"]["codexRateLimits"])
+            && let Some(s) = self.sessions.iter().find(|s| s.id == sid && s.agent == AgentKind::Codex)
+        {
+            let profile = s.profile_id.clone();
+            let blocked = limits.blocking_reset(crate::limits::now_secs()).is_some();
+            if profile.is_none() {
+                self.codex_limits = Some(limits.clone());
+            }
+            self.profile_limits.insert((AgentKind::Codex, profile.clone()), limits);
+            if blocked {
+                self.quota_hit(AgentKind::Codex, profile.as_deref(), cx);
+            }
+        }
         // Persistent permission rules answer before the mode or the user does.
         let rule_ctx = matches!(ev, Event::Permission { .. }).then(|| (self.perm_rules.clone(), self.project_of(sid).map(|p| p.display().to_string()).unwrap_or_default(), I18n::new(self.i18n.lang)));
         let is_current = self.current == Some(sid);
@@ -376,6 +391,11 @@ impl Moe {
             tracing::debug!(sid, "late end of a turn already closed");
             return;
         }
+        // Codex puts a plan-limit error on its terminal result so holder replay handles it too.
+        let r = r.map_err(|error| error.to_string()).and_then(|result| match result["_meta"]["moe"]["quotaError"].as_str() {
+            Some(error) => Err(error.to_string()),
+            None => Ok(result),
+        });
         let was_idle_compact = self.sessions.iter().any(|s| s.id == sid && s.idle_compacting);
         // Coordinator/worker bookkeeping once this turn is fully recorded.
         let me = cx.entity();
@@ -408,11 +428,11 @@ impl Moe {
         }
         let resp = match r {
             Ok(v) => v,
-            Err(e) => {
-                let msg = e.to_string();
+            Err(msg) => {
                 tracing::error!(sid, error = %msg, "prompt failed");
                 s.t.items.push(Item::Error { text: msg.clone() });
                 self.turn_failed(sid, &msg, cx);
+                self.save(sid);
                 cx.notify();
                 return;
             }
