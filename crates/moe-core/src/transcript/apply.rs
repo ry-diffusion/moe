@@ -68,7 +68,10 @@ impl Transcript {
             "user_message_chunk" => {
                 let text = block_text(&u["content"]).unwrap_or_default();
                 let img = block_image(&u["content"]);
-                if let Some(Item::User { text: t, images, .. }) = self.items.last_mut() {
+                if let Some(name) = u["_meta"]["moe"]["plugin"].as_str() {
+                    // A plugin speaking between turns: its own compact row, never merged into the user's bubble.
+                    self.items.push(Item::User { text, images: img.into_iter().collect(), at: 0, system: Some(format!("plugin:{name}")) });
+                } else if let Some(Item::User { text: t, images, system: None, .. }) = self.items.last_mut() {
                     t.push_str(&text);
                     images.extend(img);
                 } else {
