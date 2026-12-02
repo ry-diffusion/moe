@@ -4642,6 +4642,7 @@ name = "moe-core"
 version = "2026.11.1"
 dependencies = [
  "base64 0.22.1",
+ "jiff",
  "serde",
  "serde_json",
  "tracing",
