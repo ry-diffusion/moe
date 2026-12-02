@@ -123,6 +123,22 @@ impl Source {
         }
     }
 
+    /// The page name, frame name and revision of `frame` in `doc`, or None when it is not there.
+    pub fn locate_frame(&self, doc: &str, frame: i64) -> Result<Option<(String, String, u64)>, Error> {
+        Ok(locate(&self.outline(doc)?, frame))
+    }
+
+    /// `inspect.designContext` (everything needed to build the frame) and `codeConnect.list` (the
+    /// code components its instances map to), as compact JSON text. App only.
+    pub fn design_brief(&self, doc: &str, frame: i64) -> Result<(String, String), Error> {
+        let Source::App { main, .. } = self else { return Err(Error::Cli("design context needs the FigCraft app".into())) };
+        let run = |command: &str, params: Value| main.call("engine.execute", &json!({"document": doc_param(doc), "command": command, "params": params}), RENDER);
+        let ctx = run("inspect.designContext", json!({"id": frame, "scope": "selection"}))?;
+        // A file with nothing connected is normal: a failed mapping read must not lose the context.
+        let map = run("codeConnect.list", json!({"ids": [frame]})).inspect_err(|e| tracing::warn!(error = %e, "code connect read failed")).unwrap_or(Value::Null);
+        Ok((ctx.to_string(), map.to_string()))
+    }
+
     /// PNG bytes of one top-level layer.
     pub fn render(&self, doc: &str, node: i64, scale: f32) -> Result<Vec<u8>, Error> {
         match self {
@@ -191,6 +207,10 @@ impl Source {
         let changed = v["reset"].as_bool() == Some(true) || v["events"].as_array().is_some_and(|e| !e.is_empty());
         Ok((cursor, changed))
     }
+}
+
+fn locate(o: &Outline, frame: i64) -> Option<(String, String, u64)> {
+    o.pages.iter().find_map(|p| p.frames.iter().find(|f| f.id == frame).map(|f| (p.name.clone(), f.name.clone(), o.revision)))
 }
 
 fn run(cmd: &mut Command) -> Result<Vec<u8>, Error> {
@@ -300,6 +320,14 @@ mod tests {
             parse_comments(&json!({"comments": [{"text": "hi", "resolved": true, "x": 1.0, "y": 2.0, "replies": [{"text": "ok"}]}, {"text": "a"}]})),
             [Comment { text: "hi".into(), resolved: true, pos: Some((1., 2.)), replies: vec!["ok".into()] }, Comment { text: "a".into(), resolved: false, pos: None, replies: vec![] }]
         );
+    }
+
+    #[test]
+    fn locate_finds_the_frame_with_its_page_and_revision() {
+        let f = |id| Frame { id, name: format!("F{id}"), width: 1., height: 1. };
+        let o = Outline { pages: vec![Page { id: 1, name: "A".into(), frames: vec![f(1)] }, Page { id: 2, name: "B".into(), frames: vec![f(7)] }], current_page: None, revision: 42 };
+        assert_eq!(locate(&o, 7), Some(("B".into(), "F7".into(), 42)));
+        assert_eq!(locate(&o, 9), None);
     }
 
     #[test]
