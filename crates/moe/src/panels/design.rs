@@ -10,7 +10,6 @@ use std::time::{Duration, Instant};
 use gpui::{AnyElement, Context, FontWeight, IntoElement, ObjectFit, SharedString, Window, div, img};
 use gpui_component::{WindowExt as _, h_flex, v_flex};
 use gpui::{MouseButton, Point};
-use gpui_component::menu::{ContextMenuExt as _, PopupMenuItem};
 use gpui_component::input::{Input, InputEvent};
 use moe_figcraft::{Comment, DocInfo, Error, Layer, Outline, Source, ZOOM_MAX_REAL, cache_key, clamp_pan, clamp_zoom, fractions, hit, to_page, to_view, zoom_at};
 
@@ -265,7 +264,6 @@ impl Moe {
         let frames = outline.zip(d.page).and_then(|(o, pg)| o.pages.iter().find(|x| x.id == pg)).map(|x| x.frames.clone()).unwrap_or_default();
         let (doc, rev) = (d.doc.clone().unwrap_or_default(), outline.map_or(0, |o| o.revision));
         let th = th_;
-        let link_l = i.t("design-link-card");
         let mut strip = h_flex().flex_wrap().gap(z(10.)).p(z(8.)).items_start();
         for f in frames.iter().take(MAX_THUMBS) {
             let key = cache_key(&doc, f.id, rev, thumb_scale(f.width, f.height, th));
@@ -293,21 +291,6 @@ impl Moe {
                         cx.notify();
                     }))
                     .when_some(drag, |t, dr| t.on_drag(dr, |dr, _, _, cx| cx.new(|_| dr.clone())))
-                    .context_menu({
-                        let (e, doc, link_l) = (cx.entity(), doc.clone(), link_l.clone());
-                        move |menu, _, cx| {
-                            let project = e.read(cx).current.and_then(|s| e.read(cx).project_of(s)).map(|p| p.to_string_lossy().into_owned());
-                            let cards = project.and_then(|p| crate::store::with("cards", |db| db.cards(Some(&p)))).unwrap_or_default();
-                            let mut menu = menu.label(link_l.clone());
-                            for c in cards.into_iter().filter(|c| c.lane != "done" && c.lane != "archived").take(20) {
-                                let (e, doc, id) = (e.clone(), doc.clone(), c.id);
-                                menu = menu.item(PopupMenuItem::new(format!("#{} {}", c.id, c.title)).on_click(move |_, _, cx| {
-                                    e.update(cx, |m, cx| m.link_designs(id, vec![crate::design_link::DesignRef { doc: doc.clone(), frame: fid }], cx));
-                                }));
-                            }
-                            menu
-                        }
-                    })
                     .child(
                         div()
                             .w(z(tw))
@@ -617,7 +600,19 @@ impl Moe {
                 (None, Some(l), false) => {
                     let preview = d.doc.as_deref().and_then(|doc| any_scale(&d.images, doc, frame, d.outline.as_ref()?.revision)).cloned();
                     let drag = drag_payload(d, frame, Some(l), preview);
-                    div().id("dz-lb-layer").truncate().text_size(z(12.)).text_color(p.muted).child(l.name.clone()).when_some(drag, |t, dr| t.cursor_grab().on_drag(dr, |dr, _, _, cx| cx.new(|_| dr.clone()))).into_any_element()
+                    div()
+                        .id("dz-lb-layer")
+                        .truncate()
+                        .text_size(z(12.))
+                        .text_color(p.muted)
+                        .child(l.name.clone())
+                        .when_some(drag, |t, dr| {
+                            t.cursor_grab().on_drag(dr, |dr, _, window, cx| {
+                                window.close_dialog(cx);
+                                cx.new(|_| dr.clone())
+                            })
+                        })
+                        .into_any_element()
                 }
                 _ => div().into_any_element(),
             };
@@ -1175,6 +1170,9 @@ impl Moe {
         let d = &self.panels.design;
         if !d.docs.is_empty() && !d.docs.iter().any(|doc| doc.id == m.doc) {
             tracing::info!(doc = %m.doc, frame = m.frame, "design chip: document is not available in the open FigCraft source");
+            if changed {
+                cx.notify();
+            }
             return;
         }
         let ready = d.doc.as_deref() == Some(&m.doc)
@@ -1186,14 +1184,7 @@ impl Moe {
             }
         }
 
-        let d = &mut self.panels.design;
-        d.epoch = d.epoch.wrapping_add(1);
-        d.events_on = false;
-        d.busy = false;
-        d.last = None;
-        d.doc = Some(m.doc.clone());
-        d.pending_ref = Some(m.clone());
-        d.lb = None;
+        reset_for_ref(&mut self.panels.design, m);
         cx.notify();
     }
 
@@ -1249,6 +1240,20 @@ impl Moe {
             s.focus(window, cx);
         });
     }
+}
+
+/// Resets `Design` state for loading another document/ref while preserving scope, source, and
+/// known docs, clearing `ticking`, `loading`, and `layers_loading` so the poll loop and renders restart.
+fn reset_for_ref(d: &mut State, m: &DesignMeta) {
+    *d = State {
+        scope: d.scope.take(),
+        epoch: d.epoch.wrapping_add(1),
+        source: d.source.take(),
+        docs: std::mem::take(&mut d.docs),
+        doc: Some(m.doc.clone()),
+        pending_ref: Some(m.clone()),
+        ..State::default()
+    };
 }
 
 #[cfg(test)]
@@ -1309,5 +1314,37 @@ mod tests {
         assert_eq!(layer_drag.meta.layer, Some((15, "Pay button".into())));
         assert_eq!(layer_drag.size, (10., 10.));
         assert!(drag_payload(&state, 99, None, None).is_none());
+    }
+
+    #[test]
+    fn reset_for_ref_clears_ticking_and_in_flight_slots() {
+        let mut state = State {
+            scope: Some((1, PathBuf::from("/tmp/repo"))),
+            epoch: 3,
+            docs: vec![DocInfo { id: "doc-2".into(), name: "Mobile".into(), path: None, active: false }],
+            doc: Some("doc-1".into()),
+            ticking: true,
+            events_on: true,
+            busy: true,
+            last: Some(Instant::now()),
+            loading: HashSet::from([cache_key("doc-1", 1, 1, 1.0)]),
+            layers_loading: HashSet::from([("doc-1".into(), 1, 1)]),
+            ..State::default()
+        };
+        let target = DesignMeta { doc: "doc-2".into(), frame: 7, frame_name: "Home".into(), ..Default::default() };
+
+        reset_for_ref(&mut state, &target);
+
+        assert_eq!(state.epoch, 4);
+        assert_eq!(state.scope, Some((1, PathBuf::from("/tmp/repo"))));
+        assert_eq!(state.docs.len(), 1);
+        assert_eq!(state.doc.as_deref(), Some("doc-2"));
+        assert_eq!(state.pending_ref, Some(target));
+        assert!(!state.ticking);
+        assert!(!state.events_on);
+        assert!(!state.busy);
+        assert!(state.last.is_none());
+        assert_eq!(state.loading.len(), 0);
+        assert_eq!(state.layers_loading.len(), 0);
     }
 }
