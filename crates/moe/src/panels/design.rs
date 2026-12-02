@@ -56,8 +56,6 @@ struct Lightbox {
     reply: gpui::Entity<InputState>,
     /// Takes the ⌘+ / ⌘- / ⌘0 keys.
     focus: gpui::FocusHandle,
-    /// A layer to pick as soon as the boxes arrive (from `open_design_lightbox`).
-    want_layer: Option<i64>,
     input: gpui::Entity<InputState>,
     /// Where the image is drawn (measured while painting), to map the mouse onto the frame.
     bounds: Rc<Cell<Bounds<Pixels>>>,
@@ -86,16 +84,28 @@ pub(super) struct State {
     events_on: bool,
     layers: HashMap<LayerKey, Arc<Vec<Layer>>>,
     layers_loading: HashSet<LayerKey>,
+    /// Frames whose layer boxes could not be read (their comment pins cannot be placed).
+    layers_failed: HashSet<LayerKey>,
     lb: Option<Lightbox>,
 }
 
 const THUMB_H: f32 = 96.;
 const THUMB_RANGE: (f32, f32) = (64., 320.);
 
-/// Render scale of a thumbnail `thumb_h` tall: about 1.6 device px per logical px.
+/// Thumbnails render in steps of this many logical px of height, so resizing re-renders once per
+/// step instead of on every wheel tick.
+const THUMB_STEP: f32 = 32.;
+
+/// Render scale of a thumbnail `thumb_h` tall (rounded up to a step): about 1.6 device px per logical px.
 fn thumb_scale(w: f64, h: f64, thumb_h: f32) -> f32 {
     let side = w.max(h);
-    if side <= 0. { 0.2 } else { (f64::from(thumb_h) * 1.6 / side).clamp(0.02, 2.) as f32 }
+    let th = (thumb_h / THUMB_STEP).ceil() * THUMB_STEP;
+    if side <= 0. { 0.2 } else { (f64::from(th) * 1.6 / side).clamp(0.02, 2.) as f32 }
+}
+
+/// The best cached render of a frame at any scale (the sharpest), to draw while the wanted one loads.
+fn any_scale<'a, V>(images: &'a HashMap<Key, V>, doc: &str, id: i64, rev: u64) -> Option<&'a V> {
+    images.iter().filter(|(k, _)| k.0 == doc && k.1 == id && k.2 == rev).max_by_key(|(k, _)| k.3).map(|(_, v)| v)
 }
 
 /// The lightbox render: the fit scale times the zoom rounded up (so it re-renders in steps, not
@@ -233,7 +243,7 @@ impl Moe {
             let ratio = if f.height > 0. && f.width > 0. { (f.width / f.height) as f32 } else { 16. / 9. };
             let tw = (th * ratio).clamp(th * 0.5, th * 3.);
             let open_n = d.comments.iter().filter(|c| c.frame == Some(f.id) && !c.resolved).count();
-            let thumb = match d.images.get(&key) {
+            let thumb = match d.images.get(&key).or_else(|| any_scale(&d.images, &doc, f.id, rev)) {
                 Some(im) => img(im.clone()).size_full().object_fit(ObjectFit::Cover).into_any_element(),
                 None => div().text_size(z(11.)).text_color(p.subtle).child(i.t("design-loading")).into_any_element(),
             };
@@ -265,11 +275,18 @@ impl Moe {
                     )
                     .child(div().w_full().truncate().text_size(z(11.)).text_color(if on { p.text } else { p.muted }).child(f.name.clone()))
                     .on_click(cx.listener(move |this, _, window, cx| {
-                        this.design_lightbox(fid, None, window, cx);
+                        this.design_lightbox(fid, window, cx);
                         cx.notify();
                     })),
             );
         }
+        // Open threads that have no pin to show: no frame or position, or a frame whose boxes failed to load.
+        let unpinned: Vec<(Option<i64>, String)> = d
+            .comments
+            .iter()
+            .filter(|c| !c.resolved && (c.frame.is_none() || c.pos.is_none() || c.frame.is_some_and(|f| d.layers_failed.contains(&(doc.clone(), f, rev)))))
+            .map(|c| (c.frame, format!("{}: {}", c.author, moe_core::one_line(&c.text))))
+            .collect();
         v_flex()
             .size_full()
             .child(bar)
@@ -289,22 +306,49 @@ impl Moe {
                         }
                     }))
                     .when(!frames.is_empty(), |c| c.child(strip))
+                    .when(!unpinned.is_empty(), |c| {
+                        let mut col = v_flex().gap(z(2.)).px(z(10.)).py(z(6.)).border_t_1().border_color(p.line).child(
+                            div().text_size(z(12.)).font_weight(FontWeight::MEDIUM).text_color(p.muted).child(format!("{} ({})", i.t("design-comments"), unpinned.len())),
+                        );
+                        for (n, (frame, text)) in unpinned.iter().take(8).enumerate() {
+                            let frame = *frame;
+                            col = col.child(
+                                div()
+                                    .id(("dz-unpinned", n))
+                                    .truncate()
+                                    .text_size(z(12.))
+                                    .text_color(p.text)
+                                    .when(frame.is_some(), gpui::Styled::cursor_pointer)
+                                    .child(text.clone())
+                                    .on_click(cx.listener(move |this, _, window, cx| {
+                                        if let Some(f) = frame {
+                                            this.design_lightbox(f, window, cx);
+                                        }
+                                    })),
+                            );
+                        }
+                        c.child(col)
+                    })
                     .when(outline.is_some() && frames.is_empty(), |c| c.child(div().p(z(12.)).text_size(z(12.)).text_color(p.subtle).child(i.t("design-empty-page")))),
             )
             .into_any_element()
     }
 
-    /// Opens the lightbox on `frame` of `doc` (and picks `layer` once its boxes load). The API for
-    /// other panes (chat drops, card links); false when the Design tab has not loaded that doc/frame.
-    #[allow(dead_code)] // called by cards #144 / #145
-    pub(crate) fn open_design_lightbox(&mut self, doc: &str, frame: i64, layer: Option<i64>, window: &mut Window, cx: &mut Context<Self>) -> bool {
-        self.panels.design.doc.as_deref() == Some(doc) && self.design_lightbox(frame, layer, window, cx)
-    }
-
     /// Grows or shrinks the grid thumbnails by `factor`, within `THUMB_RANGE`.
     fn design_thumb_step(&mut self, factor: f32, cx: &mut Context<Self>) {
         self.design_thumb_h = Some((self.design_thumb_h.unwrap_or(THUMB_H) * factor).clamp(THUMB_RANGE.0, THUMB_RANGE.1));
-        self.save_settings();
+        // Saved once the scrolling stops, not on every tick.
+        self.design_thumb_gen = self.design_thumb_gen.wrapping_add(1);
+        let gen_ = self.design_thumb_gen;
+        cx.spawn(async move |this, cx| {
+            cx.background_executor().timer(Duration::from_millis(500)).await;
+            let _ = this.update(cx, |this, _| {
+                if this.design_thumb_gen == gen_ {
+                    this.save_settings();
+                }
+            });
+        })
+        .detach();
         cx.notify();
     }
 
@@ -312,7 +356,7 @@ impl Moe {
     /// (wheel with ⌘/Ctrl, the buttons) and pannable (wheel). Hovering outlines the layer under the
     /// pointer, a click picks it (and selects it in `FigCraft`), comment mode pins a comment, and
     /// the frame's comments show as pins that open a popover. The render and layer boxes load while it is open.
-    fn design_lightbox(&mut self, frame: i64, layer: Option<i64>, window: &mut Window, cx: &mut Context<Self>) -> bool {
+    fn design_lightbox(&mut self, frame: i64, window: &mut Window, cx: &mut Context<Self>) -> bool {
         let d = &mut self.panels.design;
         let Some((page, f)) = d.outline.as_ref().and_then(|o| o.pages.iter().find_map(|p| p.frames.iter().find(|f| f.id == frame).map(|f| (p.id, f.clone())))) else { return false };
         let (doc, rev) = (d.doc.clone().unwrap_or_default(), d.outline.as_ref().map_or(0, |o| o.revision));
@@ -342,10 +386,9 @@ impl Moe {
         let focus = cx.focus_handle();
         focus.focus(window, cx);
         self.panels.design.lb = Some(Lightbox {
-            frame, key: lkey.clone(), hover: None, picked: None, facts: None, comment_mode: false, pin: None, error: None, zoom: 1., pan: (0., 0.), size: (w, h), frame_w: f.width, open_comment: None, show_resolved: false, reply, focus, want_layer: layer, input, bounds: Rc::default(), _subs: [_sub, _sub2],
+            frame, key: lkey.clone(), hover: None, picked: None, facts: None, comment_mode: false, pin: None, error: None, zoom: 1., pan: (0., 0.), size: (w, h), frame_w: f.width, open_comment: None, show_resolved: false, reply, focus, input, bounds: Rc::default(), _subs: [_sub, _sub2],
         });
         self.design_load_layers(lkey.clone(), cx);
-        self.lb_apply_want();
 
         let base = cache_key(&doc, frame, rev, large_scale(f.width));
         let entity = cx.entity();
@@ -584,16 +627,6 @@ impl Moe {
         true
     }
 
-    /// Picks the layer a caller asked for, once the boxes of the open lightbox are cached.
-    fn lb_apply_want(&mut self) {
-        let Some(layers) = self.lb_layers() else { return };
-        if let Some(lb) = self.panels.design.lb.as_mut()
-            && let Some(id) = lb.want_layer.take()
-        {
-            lb.picked = layers.iter().find(|l| l.id == id).cloned();
-        }
-    }
-
     fn lb_toggle_popover(&mut self, id: i64, cx: &mut Context<Self>) {
         if let Some(lb) = self.panels.design.lb.as_mut() {
             lb.open_comment = if lb.open_comment == Some(id) { None } else { Some(id) };
@@ -670,7 +703,8 @@ impl Moe {
         let at = match at {
             Some(pos) => {
                 let b = lb.bounds.get();
-                (f32::from(pos.x - b.origin.x) + lb.pan.0, f32::from(pos.y - b.origin.y) + lb.pan.1)
+                let k = f32::from(z(1.));
+                (f32::from(pos.x - b.origin.x) / k + lb.pan.0, f32::from(pos.y - b.origin.y) / k + lb.pan.1)
             }
             None => (size.0 / 2., size.1 / 2.),
         };
@@ -831,9 +865,11 @@ impl Moe {
                 match res {
                     Ok(l) => {
                         d.layers.insert(key, Arc::new(l));
-                        this.lb_apply_want();
                     }
-                    Err(e) => tracing::warn!(error = %e, "design layers failed"),
+                    Err(e) => {
+                        tracing::warn!(error = %e, "design layers failed");
+                        d.layers_failed.insert(key);
+                    }
                 }
                 cx.notify();
             });
@@ -986,8 +1022,14 @@ impl Moe {
         // The open lightbox's frame at the zoomed scale too, so zooming in sharpens the picture.
         let zoomed = d.lb.as_ref().map(|l| (l.frame, lb_scale(l.frame_w, l.zoom)));
         let thumbs = page.frames.iter().take(MAX_THUMBS).map(|f| (f.id, thumb_scale(f.width, f.height, th)));
+        let wanted: Vec<(i64, f32)> = big.into_iter().chain(zoomed).chain(thumbs).collect();
+        // Drop renders nobody wants any more, but only for frames whose thumbnail is loaded: until
+        // then an old scale is what the grid draws.
+        let keep: HashSet<Key> = wanted.iter().map(|&(id, sc)| cache_key(&doc, id, outline.revision, sc)).collect();
+        let ready: HashSet<i64> = page.frames.iter().take(MAX_THUMBS).filter(|f| keep.contains(&cache_key(&doc, f.id, outline.revision, thumb_scale(f.width, f.height, th)))).filter(|f| d.images.contains_key(&cache_key(&doc, f.id, outline.revision, thumb_scale(f.width, f.height, th)))).map(|f| f.id).collect();
+        d.images.retain(|k, _| keep.contains(k) || !ready.contains(&k.1));
         let mut want = Vec::new();
-        for (id, scale) in big.into_iter().chain(zoomed).chain(thumbs) {
+        for (id, scale) in wanted {
             let key = cache_key(&doc, id, outline.revision, scale);
             if !d.images.contains_key(&key) && !d.loading.contains(&key) && !d.failed.contains(&key) {
                 want.push((key, id, scale));
@@ -1060,5 +1102,28 @@ impl Moe {
             s.set_value(if cur.trim().is_empty() { line } else { format!("{}\n{line}", cur.trim_end()) }, window, cx);
             s.focus(window, cx);
         });
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn thumb_scale_moves_in_steps_not_per_pixel() {
+        let a = thumb_scale(1000., 800., 97.);
+        assert_eq!(a, thumb_scale(1000., 800., 128.));
+        assert!(thumb_scale(1000., 800., 129.) > a);
+    }
+
+    #[test]
+    fn any_scale_draws_the_sharpest_cached_render() {
+        let mut m: HashMap<Key, &str> = HashMap::new();
+        m.insert(cache_key("d", 1, 5, 0.1), "small");
+        m.insert(cache_key("d", 1, 5, 0.4), "big");
+        m.insert(cache_key("d", 1, 6, 0.9), "other revision");
+        m.insert(cache_key("d", 2, 5, 0.9), "other frame");
+        assert_eq!(any_scale(&m, "d", 1, 5), Some(&"big"));
+        assert_eq!(any_scale(&m, "d", 3, 5), None);
     }
 }
