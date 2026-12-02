@@ -170,6 +170,8 @@ pub struct Moe {
     limits_in_flight: bool,
     /// [moe] notes waiting for a busy coordinator, per coordinator session.
     pub coord_queue: HashMap<u64, Vec<String>>,
+    /// Repeated identical messages between two sessions (card #160).
+    pub loop_guard: moe_core::loopguard::LoopGuard,
     /// A card is being merged (merges are serial).
     pub integrating: Option<i64>,
     /// Autopilot's state (orchestra/autopilot.rs).
@@ -347,6 +349,7 @@ impl Moe {
             limits_fetched: None,
             limits_in_flight: false,
             coord_queue: HashMap::new(),
+            loop_guard: moe_core::loopguard::LoopGuard::default(),
             integrating: None,
             autopilot: crate::orchestra::Autopilot::default(),
             slash_open: false,

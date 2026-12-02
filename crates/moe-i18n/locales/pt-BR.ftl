@@ -741,3 +741,7 @@ set-limit-mode = Ao atingir o limite de uso
 set-limit-sleep = Dormir e retomar
 set-limit-migrate = Oferecer migração
 set-limit-hint = Dormir e retomar pausa todas as sessões da conta e as continua quando a cota reinicia. Oferecer migração mostra um aviso para movê-las para outra conta ou engine.
+loop-blocked = [moe] Você enviou a mesma mensagem para { $to } 3 vezes e ela não foi entregue; a última resposta dele foi: { $reply } Mude de abordagem ou pergunte ao usuário.
+loop-needs-you = { $from } continua enviando a mesma mensagem para { $to }. Enviado: { $sent } Resposta: { $reply }
+limit-asks = { $title } parou no limite de rodadas e pergunta: { $question }
+needs-you-toast = Precisa de você

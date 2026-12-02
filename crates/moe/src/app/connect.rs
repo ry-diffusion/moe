@@ -411,9 +411,14 @@ impl Moe {
         self.plugins.emit(ev);
         let Some(s) = self.session_mut(sid) else { return };
         // "Done" adds nothing the agent's own last message doesn't already say.
+        let at_limit = matches!(decision, Decision::Stop { reason: orchestrator::StopWhy::RoundLimit });
         if decision != Decision::Done {
             s.t.items.push(Item::Orchestrator { decision, sent: prompt.is_some() });
         }
+        if at_limit {
+            self.round_limit_question(sid, cx);
+        }
+        let Some(s) = self.session_mut(sid) else { return };
         if let Some(p) = prompt {
             s.rounds += 1;
             self.send_blocks(sid, vec![json!({"type": "text", "text": p})], cx);
