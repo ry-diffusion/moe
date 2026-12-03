@@ -194,7 +194,11 @@ pub fn clean_target(dir: &Path) -> bool {
     if !is_worker_worktree(dir) || !dir.join("Cargo.toml").exists() || !target.is_dir() {
         return false;
     }
-    let r = std::fs::remove_dir_all(&target);
+    // Rename first (atomic, outside the checkout so git never sees it): a quick return to building must not
+    // find a half-deleted target/ and skip the warm-up.
+    let nanos = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_nanos());
+    let trash = dir.parent().unwrap_or(dir).join(format!(".trash-{}-{nanos}", dir.file_name().map_or_else(String::new, |n| n.to_string_lossy().into_owned())));
+    let r = std::fs::rename(&target, &trash).and_then(|()| std::fs::remove_dir_all(&trash));
     tracing::info!(dir = %dir.display(), ok = r.is_ok(), "worker target cleaned");
     r.is_ok()
 }
@@ -264,6 +268,11 @@ mod tests {
         std::fs::remove_file(d.join("setup.marker")).unwrap();
         assert_eq!(setup_worktree(Path::new("/nonexistent"), &d, "moe/card-7", 7, false), None);
         assert!(!d.join("setup.marker").exists(), "a reused worktree does not run setup again");
+        std::fs::write(d.join("Cargo.toml"), "").unwrap();
+        assert_eq!(setup_worktree(Path::new("/nonexistent"), &d, "moe/card-7", 7, false), None);
+        assert!(d.join("setup.marker").exists(), "a reused cargo worktree without target/ is warmed again");
+        std::fs::remove_file(d.join("setup.marker")).unwrap();
+        std::fs::remove_file(d.join("Cargo.toml")).unwrap();
         archive_worktree(Path::new("/nonexistent"), &d, "moe/card-7", 7);
         assert!(d.join("archive.marker").exists());
         #[cfg(unix)]

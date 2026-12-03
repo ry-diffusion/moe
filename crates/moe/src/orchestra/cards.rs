@@ -80,10 +80,25 @@ impl Moe {
             && let Some(n) = note
             && let Some(wid) = card.session_key.as_ref().and_then(|k| self.sessions.iter().find(|s| &s.key == k && s.role == "worker" && !s.running)).map(|s| s.id)
         {
-            self.send_system(wid, format!("[moe] Your card came back from validation. Fix this, then move it to validating again (epoch {}):\n{}", card.lease_epoch, short(n, 3000)), "note", cx);
+            let msg = format!("[moe] Your card came back from validation. Fix this, then move it to validating again (epoch {}):\n{}", card.lease_epoch, short(n, 3000));
+            // The target was cleaned when the card left validating (ADR 0036): warm it again before the worker builds.
+            match card.worktree.clone().map(PathBuf::from).zip(card.branch.clone()) {
+                Some((wt, br)) => {
+                    let proj = project.clone();
+                    cx.spawn(async move |this, cx| {
+                        let note = cx.background_executor().spawn(async move { setup_worktree(&proj, &wt, &br, id, false) }).await;
+                        if let Some(e) = note {
+                            store::with("setup note", |db| db.log(id, "note", &e));
+                        }
+                        let _ = this.update(cx, |this, cx| this.send_system(wid, msg, "note", cx));
+                    })
+                    .detach();
+                }
+                None => self.send_system(wid, msg, "note", cx),
+            }
         }
         // A card that left building/validating needs no target: free it (ADR 0036). A card sent back to
-        // building warms it again on its next spawn.
+        // building is warmed again by setup_worktree (here or on its spawn).
         if matches!(before.lane.as_str(), "building" | "validating") && matches!(card.lane.as_str(), "ready" | "done" | "inbox")
             && let Some(w) = card.worktree.clone().map(PathBuf::from)
         {
