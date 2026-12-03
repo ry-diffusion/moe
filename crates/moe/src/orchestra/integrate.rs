@@ -4,7 +4,7 @@ use gpui::Context;
 
 use crate::app::Moe;
 use crate::store;
-use super::{base_branch, git, run_gates, short, remove_worktree};
+use super::{base_branch, git, run_gates, short, remove_worktree, NO_SPACE};
 
 /// Merges `branch` into the project's checked-out branch and runs the gates on the
 /// result. Refuses on a dirty checkout; undoes the merge when it conflicts, or when the gates
@@ -120,6 +120,12 @@ impl Moe {
             }
             Err(e) => {
                 store::with("gate log", |db| db.log(id, "gate", &format!("integration failed: {}", short(&e, 1500))));
+                // A full disk is not a code error: the merge was undone, the card stays ready and Autopilot retries once there is room.
+                if e.contains(NO_SPACE) {
+                    tracing::warn!(card = id, "integrate stopped: {}", short(&e, 200));
+                    cx.notify();
+                    return;
+                }
                 let _ = self.move_card(id, "building", None, Some(&format!("integration failed: {}", short(&e, 800))), cx);
             }
         }

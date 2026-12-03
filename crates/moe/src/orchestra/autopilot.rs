@@ -17,8 +17,11 @@ use crate::app::Moe;
 use crate::store;
 use super::{base_branch, git, project_key, short, wip_limit};
 
-/// No worker is started below this much free disk.
-pub const MIN_FREE_BYTES: u64 = 3 << 30;
+/// What a worker's own build writes on top of the cloned target (measured, ADR 0036).
+pub const WORKER_COST_BYTES: u64 = WORKER_COST_GB << 30;
+const WORKER_COST_GB: u64 = 4;
+/// Margin kept on top of the worker cost.
+const FREE_MARGIN_BYTES: u64 = 2 << 30;
 /// The window must have had no keystroke for this long before a restart.
 pub const IDLE_BEFORE_RESTART: Duration = Duration::from_secs(120);
 /// A worker or reviewer younger than this blocks a restart.
@@ -141,8 +144,14 @@ pub fn restart_guard(q: &Quiet) -> Result<(), NotYet> {
 
 // ---- disk and the Moe project ---------------------------------------------------------
 
-pub fn disk_ok(free: u64) -> bool {
-    free >= MIN_FREE_BYTES
+/// Free bytes the project needs before a worker starts or a card integrates: `min_free_gb` of
+/// its `.moe/worktree.toml`, else the worker cost plus a margin (ADR 0036).
+pub fn min_free_bytes(project: &Path) -> u64 {
+    super::worktree_scripts(project).and_then(|s| s.min_free_gb).map_or(WORKER_COST_BYTES + FREE_MARGIN_BYTES, |g| g << 30)
+}
+
+pub fn disk_ok(free: u64, min: u64) -> bool {
+    free >= min
 }
 
 /// Free bytes under `dir` (`df -Pk`); None when it cannot be read, which never blocks work.
@@ -243,9 +252,13 @@ impl Moe {
         let cards = Self::board_cards(project);
         // a. integrate one ready card at a time, only into a clean checkout on the base branch:
         // a refused integrate would otherwise send the ready card back to building.
+        let low_disk = free_bytes(&moe_db::data_dir()).is_some_and(|f| !disk_ok(f, min_free_bytes(project)));
         let blocker = checkout_blocker(&git(project, &["symbolic-ref", "--short", "HEAD"]).unwrap_or_default(), base_branch(project).as_deref(), git(project, &["status", "--porcelain"]).map_or(true, |s| !s.is_empty()));
         if let Some(why) = blocker.filter(|_| cards.iter().any(|c| c.lane == "ready")) {
             self.skip(project, why);
+        } else if low_disk && cards.iter().any(|c| c.lane == "ready") {
+            // The gates would run out of space halfway: wait for room instead.
+            self.skip(project, "low disk: integrate waits");
         } else if self.integrating.is_none()
             && let Some(c) = cards.iter().find(|c| c.lane == "ready" && c.branch.is_some() && store::with("blockers", |db| db.open_blockers(c.id)).is_some_and(|b| b.is_empty()))
         {
@@ -265,11 +278,12 @@ impl Moe {
             return self.skip(project, "no base branch set");
         }
         // d. disk
-        if let Some(free) = free_bytes(project).filter(|f| !disk_ok(*f)) {
+        let min = min_free_bytes(project);
+        if let Some(free) = free_bytes(&moe_db::data_dir()).filter(|f| !disk_ok(*f, min)) {
             if !self.autopilot.disk_low {
                 self.autopilot.disk_low = true;
                 tracing::warn!(free, "autopilot: low disk; not starting workers");
-                let body = self.i18n.ta("autopilot-disk-low-body", &[("gb", ((free >> 30) as i64).into())]);
+                let body = self.i18n.ta("autopilot-disk-low-body", &[("gb", ((free >> 30) as i64).into()), ("need", ((min >> 30) as i64).into())]);
                 let title = self.i18n.t("autopilot-disk-low");
                 self.notify_user(&title, &body, 0);
                 self.notify("autopilot-disk-low", Notification { title, body: Some(body), color: Color::Amber, progress: Progress::None, sticky: true, buttons: vec![] });
@@ -653,9 +667,17 @@ mod tests {
     }
 
     #[test]
-    fn low_disk_is_under_three_gb() {
-        assert!(!disk_ok(MIN_FREE_BYTES - 1));
-        assert!(disk_ok(MIN_FREE_BYTES));
+    fn low_disk_is_under_the_configured_minimum() {
+        let min = FREE_MARGIN_BYTES + WORKER_COST_BYTES;
+        assert!(!disk_ok(min - 1, min));
+        assert!(disk_ok(min, min));
+        let d = std::env::temp_dir().join(format!("moe-minfree-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&d);
+        std::fs::create_dir_all(d.join(".moe")).unwrap();
+        assert_eq!(min_free_bytes(&d), min, "default: the worker cost plus 2 GB");
+        std::fs::write(d.join(".moe/worktree.toml"), "min_free_gb = 9\n").unwrap();
+        assert_eq!(min_free_bytes(&d), 9 << 30);
+        let _ = std::fs::remove_dir_all(&d);
     }
 
     #[test]

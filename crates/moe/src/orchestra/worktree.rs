@@ -133,6 +133,8 @@ pub struct WorktreeScripts {
     pub gates_timeout: Option<u64>,
     /// Maximum consecutive auto-heal rounds on failed gates before escalating to `needs_you` (default 3, max 10).
     pub max_heal_attempts: Option<u32>,
+    /// Free GB below which Autopilot starts no worker and integrates nothing (default: a cold worker build plus 2 GB; ADR 0036).
+    pub min_free_gb: Option<u64>,
 }
 
 /// The scripts of the worktree `dir`; None when there is no file, or when it does not parse (logged).
@@ -176,11 +178,25 @@ pub fn setup_worktree(project: &Path, dir: &Path, branch: &str, card: i64, creat
     let Some(WorktreeScripts { setup: Some(script), timeout, .. }) = worktree_scripts(dir) else {
         return None;
     };
-    if !created {
+    // A reused cargo worktree whose target was cleaned (ADR 0036) is warmed again; the default script is idempotent.
+    let target_cleaned = dir.join("Cargo.toml").exists() && !dir.join("target").exists();
+    if !created && !target_cleaned {
         tracing::info!(card, "worktree reused: setup script not run again");
         return None;
     }
     run_script("setup", &script, timeout, project, dir, branch, card).err().inspect(|e| tracing::warn!(card, error = %e, "worktree setup failed; the worker starts anyway"))
+}
+
+/// Deletes a worker worktree's cargo `target/` once the card leaves building/validating (ADR 0036).
+/// Only inside Moe's worker worktrees root, never a project checkout. Blocking; returns whether it was removed.
+pub fn clean_target(dir: &Path) -> bool {
+    let target = dir.join("target");
+    if !is_worker_worktree(dir) || !dir.join("Cargo.toml").exists() || !target.is_dir() {
+        return false;
+    }
+    let r = std::fs::remove_dir_all(&target);
+    tracing::info!(dir = %dir.display(), ok = r.is_ok(), "worker target cleaned");
+    r.is_ok()
 }
 
 /// Runs the project's archive script, if any, before the worktree is removed. Blocking.
