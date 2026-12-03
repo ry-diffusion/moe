@@ -440,7 +440,9 @@ impl Moe {
                     effective_pick(&project, "worker_model")
                 };
                 let model = raw_model.filter(|_| picked.is_some_and(|p| p == agent));
-                let sid = self.create_background_session(agent, dir.clone(), from, cx);
+                // Autopilot spawns with no caller; the worker still nests under the orchestrator in the sidebar.
+                let parent = from.or_else(|| self.coordinator(&project));
+                let sid = self.create_background_session(agent, dir.clone(), parent, cx);
                 let skey = self.session_mut(sid).map(|s| s.key.clone()).unwrap_or_default();
                 let epoch = store::with("lease", |db| db.lease(id, &skey, Some(&branch), Some(&dir.display().to_string()), LEASE)).ok_or("could not lease the card")?;
                 if let Some(s) = self.session_mut(sid) {
