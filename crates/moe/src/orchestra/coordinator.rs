@@ -117,6 +117,7 @@ impl Moe {
 
     /// Tells the project's coordinator something; queued while it works, urgent first.
     pub fn notify_coordinator(&mut self, project: &Path, text: String, urgent: bool, cx: &mut Context<Self>) {
+        let _g = crate::slow::guard("notify_coordinator");
         let Some(cid) = self.coordinator(project) else { return };
         let q = self.coord_queue.entry(cid).or_default();
         if urgent {
@@ -144,9 +145,16 @@ impl Moe {
 
     /// After any card change: refresh cache, repaint and let plugins (Backboard) sync.
     pub fn board_changed(&mut self, cx: &mut Context<Self>) {
+        let _g = crate::slow::guard("board_changed");
         self.board_version += 1;
-        self.refresh_cards_cache();
-        self.autopilot_soon(cx);
+        {
+            let _g = crate::slow::guard("refresh_cards_cache");
+            self.refresh_cards_cache();
+        }
+        {
+            let _g = crate::slow::guard("autopilot_soon");
+            self.autopilot_soon(cx);
+        }
         cx.notify();
     }
 

@@ -21,6 +21,7 @@ use crate::tiles::Pane;
 use moe_core::DesignMeta;
 use super::*;
 
+const WATCH_IDLE: Duration = Duration::from_secs(30);
 const POLL: Duration = Duration::from_secs(5);
 /// Renders in flight at once: `FigCraft` draws on its UI thread, so more only queue up there.
 const IN_FLIGHT: usize = 3;
@@ -86,7 +87,6 @@ pub(super) struct State {
     loading: HashSet<Key>,
     failed: HashSet<Key>,
     ticking: bool,
-    events_on: bool,
     layers: HashMap<LayerKey, Arc<Vec<Layer>>>,
     layers_loading: HashSet<LayerKey>,
     /// Frames whose layer boxes could not be read (their comment pins cannot be placed).
@@ -189,7 +189,7 @@ impl Moe {
             self.panels.design = State { scope: Some(scope), epoch, ..State::default() };
         }
         if !self.panels.design.busy && self.panels.design.last.is_none_or(|t| t.elapsed() >= POLL) {
-            self.design_refresh(sid, root, cx);
+            self.design_refresh(root, cx);
         }
         self.design_open_pending_ref(window, cx);
         self.design_load_images(cx);
@@ -940,7 +940,7 @@ impl Moe {
     }
 
     /// Reads docs, outline and comments in the background (finding or reconnecting to `FigCraft` first).
-    fn design_refresh(&mut self, sid: u64, root: PathBuf, cx: &mut Context<Self>) {
+    fn design_refresh(&mut self, root: PathBuf, cx: &mut Context<Self>) {
         let d = &mut self.panels.design;
         d.busy = true;
         let (epoch, source, want) = (d.epoch, d.source.clone(), d.doc.clone());
@@ -963,14 +963,14 @@ impl Moe {
                 if this.panels.design.epoch != epoch {
                     return;
                 }
-                this.design_refreshed(sid, res, cx);
+                this.design_refreshed(res, cx);
                 cx.notify();
             });
         })
         .detach();
     }
 
-    fn design_refreshed(&mut self, sid: u64, res: Result<(Arc<Source>, Vec<DocInfo>, String, Outline, Vec<Comment>), Error>, cx: &mut Context<Self>) {
+    fn design_refreshed(&mut self, res: Result<(Arc<Source>, Vec<DocInfo>, String, Outline, Vec<Comment>), Error>, cx: &mut Context<Self>) {
         let i = &self.i18n;
         let d = &mut self.panels.design;
         d.busy = false;
@@ -1000,10 +1000,6 @@ impl Moe {
                 d.comments = comments;
             }
         }
-        if !d.events_on && d.source.as_ref().is_some_and(|s| s.is_app()) {
-            d.events_on = true;
-            self.design_events(sid, cx);
-        }
         // The slow poll: one wake-up per interval; render only refreshes while the tab shows.
         if !self.panels.design.ticking {
             self.panels.design.ticking = true;
@@ -1021,53 +1017,110 @@ impl Moe {
         }
     }
 
-    /// Comment events on their own connection (the app holds the poll up to 20 s); ends when the tab hides.
-    fn design_events(&mut self, sid: u64, cx: &mut Context<Self>) {
-        let epoch = self.panels.design.epoch;
+    /// The one `FigCraft` events loop (comment events on their own connection: the app holds the poll
+    /// up to 20 s), running for the whole app, not just while the Design tab shows. Each wake-up
+    /// runs [`crate::design_link::sync`] (comment notes, "design changed", ready-for-dev proposals)
+    /// and hands the Design tab its document's comments, so the tab and the cards share one cursor.
+    pub fn start_design_watch(&mut self, cx: &mut Context<Self>) {
         cx.spawn(async move |this, cx| {
             let mut after = None;
+            let mut source: Option<Arc<Source>> = None;
             loop {
-                let Ok(Some((source, doc))) = this.update(cx, |this, _| {
-                    let d = &mut this.panels.design;
-                    let live = d.epoch == epoch && this.design_visible(sid);
-                    let d = &mut this.panels.design;
-                    let next = live.then(|| d.source.clone().zip(d.doc.clone())).flatten();
-                    // Leaving for any reason (tab hidden, FigCraft gone) lets the next render restart the loop.
-                    if next.is_none() && d.epoch == epoch {
-                        d.events_on = false;
-                    }
-                    next
-                }) else {
-                    return;
+                let started = Instant::now();
+                if source.is_none() {
+                    let found = cx.background_executor().spawn(async { Source::detect(std::path::Path::new("")).ok().filter(Source::is_app).map(Arc::new) }).await;
+                    source = found;
+                    after = None;
+                }
+                let Some(src) = source.clone() else {
+                    cx.background_executor().timer(WATCH_IDLE).await;
+                    continue;
                 };
+                let Ok((projects, panel_doc)) = this.update(cx, |this, _| (this.projects.clone(), this.panels.design.doc.clone())) else { return };
+                let first = after.is_none();
                 let res = cx
                     .background_executor()
                     .spawn(async move {
-                        let (cursor, changed) = source.wait_events(after)?;
-                        let comments = if changed { Some(source.comments(&doc)?) } else { None };
-                        Ok::<_, Error>((cursor, comments))
+                        let (cursor, events) = src.wait_events(after)?;
+                        let synced = crate::design_link::sync(&src, &projects, events || first, panel_doc.as_deref())?;
+                        Ok::<_, Error>((cursor, panel_doc, synced))
                     })
                     .await;
                 match res {
-                    Ok((cursor, comments)) => {
+                    Ok((cursor, panel_doc, synced)) => {
                         after = Some(cursor);
-                        if let Some(c) = comments {
-                            let _ = this.update(cx, |this, cx| {
-                                if this.panels.design.epoch == epoch {
-                                    this.panels.design.comments = c;
-                                    cx.notify();
-                                }
-                            });
+                        let applied = this.update(cx, |this, cx| this.design_synced(panel_doc, synced, cx));
+                        if applied.is_err() {
+                            return;
                         }
                     }
                     Err(e) => {
                         tracing::debug!(error = %e, "design events failed");
-                        cx.background_executor().timer(POLL).await;
+                        source = None;
+                        cx.background_executor().timer(WATCH_IDLE).await;
                     }
+                }
+                // A poll that answers at once must not spin.
+                if started.elapsed() < Duration::from_secs(1) {
+                    cx.background_executor().timer(Duration::from_secs(1)).await;
                 }
             }
         })
         .detach();
+    }
+
+    fn design_synced(&mut self, panel_doc: Option<String>, s: crate::design_link::Synced, cx: &mut Context<Self>) {
+        if let Some(c) = s.panel
+            && self.panels.design.doc == panel_doc
+        {
+            self.panels.design.comments = c;
+        }
+        for (project, text) in s.notes {
+            self.notify_coordinator(std::path::Path::new(&project), text, false, cx);
+        }
+        self.design_changed = s.changed;
+        if s.touched {
+            self.board_changed(cx);
+        }
+        cx.notify();
+    }
+
+    /// Opens the lightbox on a card's linked frame: shows the Design tab, switches to the frame's
+    /// document and waits for it to load (a few seconds at most).
+    pub fn compare_design(&mut self, doc: String, frame: i64, window: &mut Window, cx: &mut Context<Self>) {
+        if let Some(sid) = self.current
+            && !self.design_visible(sid)
+        {
+            self.toggle_pane(Pane::Design, window, cx);
+        }
+        cx.spawn_in(window, async move |this, cx| {
+            for _ in 0..50 {
+                cx.background_executor().timer(Duration::from_millis(200)).await;
+                match this.update_in(cx, |this, window, cx| this.design_open_frame(&doc, frame, window, cx)) {
+                    Ok(false) => {}
+                    _ => return,
+                }
+            }
+            tracing::warn!(doc, frame, "compare: the design document did not load");
+        })
+        .detach();
+    }
+
+    /// One step of [`Self::compare_design`]; true when it is over (opened, or the frame is gone).
+    fn design_open_frame(&mut self, doc: &str, frame: i64, window: &mut Window, cx: &mut Context<Self>) -> bool {
+        let d = &mut self.panels.design;
+        let Some(id) = d.docs.iter().find(|x| x.id == doc || x.path.as_ref().is_some_and(|p| p.to_string_lossy() == doc)).map(|x| x.id.clone()) else { return false };
+        if d.doc.as_ref() != Some(&id) {
+            *d = State { scope: d.scope.take(), epoch: d.epoch + 1, source: d.source.take(), docs: std::mem::take(&mut d.docs), doc: Some(id), ..State::default() };
+            cx.notify();
+            return false;
+        }
+        if d.outline.is_none() {
+            return false;
+        }
+        let shown = self.design_lightbox(frame, window, cx);
+        cx.notify();
+        shown || self.panels.design.outline.is_some()
     }
 
     /// Starts the renders the view needs and the cache lacks: the large frame first, then thumbnails.
@@ -1324,7 +1377,6 @@ mod tests {
             docs: vec![DocInfo { id: "doc-2".into(), name: "Mobile".into(), path: None, active: false }],
             doc: Some("doc-1".into()),
             ticking: true,
-            events_on: true,
             busy: true,
             last: Some(Instant::now()),
             loading: HashSet::from([cache_key("doc-1", 1, 1, 1.0)]),
@@ -1341,7 +1393,6 @@ mod tests {
         assert_eq!(state.doc.as_deref(), Some("doc-2"));
         assert_eq!(state.pending_ref, Some(target));
         assert!(!state.ticking);
-        assert!(!state.events_on);
         assert!(!state.busy);
         assert!(state.last.is_none());
         assert_eq!(state.loading.len(), 0);

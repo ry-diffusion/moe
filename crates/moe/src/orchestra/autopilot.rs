@@ -177,8 +177,6 @@ pub struct Autopilot {
     built: Option<usize>,
     restart_at: Option<Instant>,
     postponed_until: Option<Instant>,
-    /// When each project's board was last opened (secs) before this open, for "landed since".
-    pub seen_before: std::collections::HashMap<String, i64>,
     pub last_input: Option<Instant>,
 }
 
@@ -296,11 +294,11 @@ impl Moe {
                     urgent: c.urgent,
                     created_at: c.created_at,
                     blocked: store::with("blockers", |db| db.open_blockers(c.id)).is_none_or(|b| !b.is_empty()),
-                    held: self.autopilot.spawn_failed.contains(&c.id) || held_by_consequences(&decisions(c.id)),
+                    held: self.autopilot.spawn_failed.contains(&c.id) || held_by_consequences(&decisions(c.id)) || crate::design_link::awaiting_start(&decisions(c.id)),
                 })
                 .collect();
             // A card held by its consequences note waits for the orchestrator; it is told once.
-            let held: Vec<i64> = cands.iter().filter(|c| c.held && !c.blocked && !self.autopilot.spawn_failed.contains(&c.id)).map(|c| c.id).collect();
+            let held: Vec<i64> = cands.iter().filter(|c| c.held && !c.blocked && !self.autopilot.spawn_failed.contains(&c.id) && !crate::design_link::awaiting_start(&decisions(c.id))).map(|c| c.id).collect();
             for id in held {
                 if self.autopilot.held_told.insert(id) {
                     tracing::info!(card = id, "autopilot: held by its consequences note");
@@ -542,22 +540,6 @@ pub(super) fn last_brief(card: i64) -> Option<String> {
     store::with("events", |db| db.events(card)).unwrap_or_default().into_iter().rev().find(|e| e.kind == "brief").map(|e| e.text)
 }
 
-/// What the board header strip shows for a project: running cards with their last line,
-/// the ones waiting, and what landed since the board was last opened.
-pub struct Happening {
-    pub running: Vec<(Card, String)>,
-    pub waiting: Vec<Card>,
-    pub landed: Vec<Card>,
-}
-
-pub fn happening(cards: &[Card], last_line: impl Fn(&Card) -> String, since: i64) -> Happening {
-    Happening {
-        running: cards.iter().filter(|c| c.in_wip() && c.lane != "needs_you").map(|c| (c.clone(), last_line(c))).collect(),
-        waiting: cards.iter().filter(|c| c.lane == "needs_you").cloned().collect(),
-        landed: cards.iter().filter(|c| c.lane == "done" && c.updated_at > since).cloned().collect(),
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -611,16 +593,6 @@ mod tests {
         assert_eq!(restart_guard(&Quiet { youngest_agent: Some(Duration::from_secs(60)), ..quiet }), Err(NotYet::FreshAgent));
         assert_eq!(restart_guard(&Quiet { integrating: true, ..quiet }), Err(NotYet::Integrating), "an integrate's gates must not be killed");
         assert_eq!(restart_guard(&Quiet { validating: true, ..quiet }), Err(NotYet::Validating), "a card's gates or reviewer are running");
-    }
-
-    #[test]
-    fn the_strip_counts_running_waiting_and_landed_cards() {
-        let card = |id, lane: &str, at| Card { id, lane: lane.into(), updated_at: at, session_key: Some("k".into()), ..Card::default() };
-        let cards = [card(1, "building", 0), card(2, "needs_you", 0), card(3, "done", 50), card(4, "done", 10), card(5, "inbox", 0), card(6, "needs_you", 0)];
-        let h = happening(&cards, |c| format!("line {}", c.id), 20);
-        assert_eq!(h.running.iter().map(|(c, l)| (c.id, l.as_str())).collect::<Vec<_>>(), vec![(1, "line 1")], "needs_you is waiting, not running");
-        assert_eq!(h.waiting.iter().map(|c| c.id).collect::<Vec<_>>(), vec![2, 6]);
-        assert_eq!(h.landed.iter().map(|c| c.id).collect::<Vec<_>>(), vec![3], "done after `since` only");
     }
 
     #[test]
