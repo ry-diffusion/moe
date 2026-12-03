@@ -408,6 +408,10 @@ impl Moe {
                                 .into_iter()
                                 .filter_map(|a| self.models_for(a).into_iter().next().map(|m| (a, m.id)))
                                 .collect();
+                            let (rev_agent, rev_model) = crate::orchestra::reviewer_pick(prefs.reviewer_agent.as_deref(), prefs.reviewer_model.clone(), orch_agent);
+                            let rev_cur = prefs.reviewer_agent.as_deref().and_then(AgentKind::from_code);
+                            let rev_models = self.models_for(rev_agent);
+                            let (rev_t, rev_auto) = (i.t("orch-reviewers"), i.t("orch-reviewers-auto"));
                             let base = prefs.base.clone();
                             let running = coord.is_some();
                             move |menu, window, cx| {
@@ -490,6 +494,10 @@ impl Moe {
                                     }
                                     m.max_h(z(420.)).scrollable(true)
                                 });
+                                let rsub = {
+                                    let (e, p, models, rm, auto) = (entity.clone(), proj.clone(), rev_models.clone(), rev_model.clone(), rev_auto.clone());
+                                    PopupMenu::build(window, cx, move |m, _, _| crate::board_view::reviewer_menu(m.max_h(z(420.)).scrollable(true), &e, &p, rev_cur, (rev_agent, rm.clone()), models.clone(), auto.clone()))
+                                };
                                 let build_batch_sub = |scope: moe_core::migrate::BatchScope, window: &mut Window, cx: &mut gpui::App| {
                                     let (em, mopts) = (entity.clone(), mig_models.clone());
                                     PopupMenu::build(window, cx, move |mut m, _, _| {
@@ -536,6 +544,7 @@ impl Moe {
                                     .item(PopupMenuItem::submenu(tr_mig.0.clone(), mig_sub))
                                     .item(PopupMenuItem::submenu(tr2.0.clone(), asub))
                                     .item(PopupMenuItem::submenu(tr2.1.clone(), wsub))
+                                    .item(PopupMenuItem::submenu(rev_t.clone(), rsub))
                                     .item(PopupMenuItem::submenu(tr.0.clone(), sub))
                                     .item(PopupMenuItem::submenu(tr.4.clone(), bsub))
                                     .separator()
