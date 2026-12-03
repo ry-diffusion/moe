@@ -7,7 +7,7 @@ use serde_json::{Value, json};
 
 use crate::app::Moe;
 use crate::store;
-use super::{short, run_gates, base_branch, reviewer_prompt, project_key, git, wip_limit, list_adrs, cards_json, write_adr, commit_adr, adr_on_base, set_base_branch, ensure_worktree, project_pick, global_pick, effective_pick, LEASE, worker_prompt, setup_worktree, worktree_dir, integrate_branch, max_heal_attempts, extract_gate_failure};
+use super::{short, run_gates, base_branch, reviewer_prompt, project_key, git, wip_limit, list_adrs, write_adr, commit_adr, adr_on_base, set_base_branch, ensure_worktree, project_pick, global_pick, effective_pick, LEASE, worker_prompt, setup_worktree, worktree_dir, integrate_branch, max_heal_attempts, extract_gate_failure};
 
 /// The role rules of the sessions MCP: what a session of `role` may call. `from_lane`/`to_lane`
 /// matter only for `board_move`. Coordinators, chats and outside callers (empty role) may do all.
@@ -22,6 +22,14 @@ pub fn tool_allowed(role: &str, tool: &str, from_lane: Option<&str>, to_lane: Op
         tracing::warn!(role, tool, ?from_lane, ?to_lane, "sessions MCP call refused: {e}");
     }
     r
+}
+
+/// A worker or reviewer acts only on the card it works on; the orchestrator and outside callers on any.
+fn own_card_only(role: &str, caller_card: Option<i64>, card: i64) -> Result<(), String> {
+    if matches!(role, "worker" | "reviewer") && caller_card != Some(card) {
+        return Err(format!("you work on card #{}; you can only reply on that card's designs", caller_card.unwrap_or_default()));
+    }
+    Ok(())
 }
 
 /// Whether the card's `session_key` still names a live (non-archived) session: a second worker
@@ -55,6 +63,7 @@ pub(crate) fn decide_gate_failure(attempt: i64, limit: u32, spent: i64, budget: 
 impl Moe {
     /// Moves a card from the UI or a tool, then reacts (gates, notes, plugins).
     pub fn move_card(&mut self, id: i64, lane: &str, epoch: Option<i64>, note: Option<&str>, cx: &mut Context<Self>) -> Result<Card, String> {
+        let _g = crate::slow::guard("move_card");
         let before = store::with("card", |db| db.card(id)).ok_or("no such card")?;
         let card = store::with("move card", |db| db.move_card(id, lane, epoch, note)).ok_or("move refused (stale lease epoch or bad lane)")?;
         let project = PathBuf::from(&card.project);
@@ -127,7 +136,7 @@ impl Moe {
         let parent = self.coordinator(&project);
         let orch = parent.and_then(|c| self.sessions.iter().find(|s| s.id == c)).map_or(self.agent, |s| s.agent);
         let (agent, model) = reviewer_pick(project_pick(&project, "reviewer_agent").as_deref(), project_pick(&project, "reviewer_model"), orch);
-        let sid = self.create_session(agent, dir, parent, cx);
+        let sid = self.create_background_session(agent, dir, parent, cx);
         if let Some(s) = self.session_mut(sid) {
             s.role = "reviewer".into();
             if model.is_some() {
@@ -267,6 +276,13 @@ impl Moe {
         .detach();
     }
 
+    /// The change is handled: re-links the card's frames at today's revision, which clears "design changed".
+    pub fn design_seen(&mut self, card: i64, cx: &mut Context<Self>) {
+        let frames = store::with("card frames", |db| db.card_frames(card)).unwrap_or_default();
+        self.design_changed.remove(&card);
+        self.link_designs(card, frames.into_iter().map(|f| crate::design_link::DesignRef { doc: f.doc, frame: f.frame }).collect(), cx);
+    }
+
     /// The sessions MCP's kanban tools.
     pub fn board_tool(&mut self, tool: &str, a: &Value, from: Option<u64>, cx: &mut Context<Self>) -> Result<String, String> {
         let caller = from.and_then(|f| self.sessions.iter().find(|s| s.id == f));
@@ -278,7 +294,7 @@ impl Moe {
             "board_list" => {
                 let cards = Self::board_cards(&project);
                 let wip = store::with("wip", |db| db.wip(&project_key(&project))).unwrap_or(0);
-                Ok(serde_json::to_string_pretty(&json!({"project": project, "base_branch": base_branch(&project), "checked_out": git(&project, &["symbolic-ref", "--short", "HEAD"]).ok(), "wip": wip, "wip_limit": wip_limit(&project), "adrs": list_adrs(&project).iter().map(|(n, t, s, f)| json!({"n": n, "title": t, "status": s, "file": f})).collect::<Vec<_>>(), "cards": cards_json(&cards, &self.sessions)})).unwrap_or_default())
+                Ok(serde_json::to_string_pretty(&json!({"project": project, "base_branch": base_branch(&project), "checked_out": git(&project, &["symbolic-ref", "--short", "HEAD"]).ok(), "wip": wip, "wip_limit": wip_limit(&project), "adrs": list_adrs(&project).iter().map(|(n, t, s, f)| json!({"n": n, "title": t, "status": s, "file": f})).collect::<Vec<_>>(), "cards": super::cards_view(&cards, &self.sessions, &super::BoardQuery::from_args(a))})).unwrap_or_default())
             }
             "board_add" => {
                 let title = a["title"].as_str().ok_or("title is required")?;
@@ -315,6 +331,24 @@ impl Moe {
                 let n = refs.len();
                 self.link_designs(id, refs, cx);
                 Ok(format!("linking {n} frame(s) to card #{id}; FigCraft is read in the background"))
+            }
+            "board_design_reply" => {
+                let id = card_arg()?;
+                own_card_only(&caller_role, caller_card, id)?;
+                let thread = a["thread"].as_i64().ok_or("thread (the comment thread id) is required")?;
+                let text = a["text"].as_str().map(str::trim).filter(|t| !t.is_empty()).ok_or("text is required")?.to_string();
+                store::with("card", |db| db.card(id)).ok_or("no such card")?;
+                let agent = if caller_role.is_empty() || caller_role == "coordinator" { "Moe orchestrator".to_string() } else { format!("Moe {caller_role} #{id}") };
+                cx.spawn(async move |this, cx| {
+                    let r = cx.background_executor().spawn(async move { crate::design_link::reply_as_agent(id, thread, &text, &agent) }).await;
+                    if let Err(e) = &r {
+                        tracing::warn!(card = id, thread, error = %e, "design reply failed");
+                        store::with("design reply note", |db| db.log(id, "note", &format!("could not reply to FigCraft thread {thread}: {e}")));
+                    }
+                    this.update(cx, super::super::app::Moe::board_changed).ok();
+                })
+                .detach();
+                Ok(format!("replying to FigCraft thread {thread} as the agent; a failure shows up as a note on card #{id}"))
             }
             "board_move" => {
                 let id = card_arg()?;
@@ -410,7 +444,7 @@ impl Moe {
                     effective_pick(&project, "worker_model")
                 };
                 let model = raw_model.filter(|_| picked.is_some_and(|p| p == agent));
-                let sid = self.create_session(agent, dir.clone(), from, cx);
+                let sid = self.create_background_session(agent, dir.clone(), from, cx);
                 let skey = self.session_mut(sid).map(|s| s.key.clone()).unwrap_or_default();
                 let epoch = store::with("lease", |db| db.lease(id, &skey, Some(&branch), Some(&dir.display().to_string()), LEASE)).ok_or("could not lease the card")?;
                 if let Some(s) = self.session_mut(sid) {
@@ -530,6 +564,17 @@ mod tests {
         assert!(tool_allowed("reviewer", "board_move", Some("building"), Some("ready")).is_err());
         assert!(tool_allowed("reviewer", "board_move", Some("validating"), Some("done")).is_err());
         assert!(tool_allowed("coordinator", "board_move", Some("ready"), Some("done")).is_ok());
+    }
+
+    #[test]
+    fn design_replies_stay_on_the_callers_own_card() {
+        for role in ["worker", "reviewer"] {
+            assert!(own_card_only(role, Some(5), 5).is_ok());
+            assert!(own_card_only(role, Some(5), 6).is_err());
+            assert!(own_card_only(role, None, 6).is_err());
+        }
+        assert!(own_card_only("coordinator", None, 6).is_ok());
+        assert!(own_card_only("", None, 6).is_ok());
     }
 
     #[test]

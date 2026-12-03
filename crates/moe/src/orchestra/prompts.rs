@@ -5,10 +5,70 @@ use serde_json::{Value, json};
 
 use super::{short, wip_limit, base_branch, list_adrs, sccache, worktree_scripts};
 
-pub fn cards_json(cards: &[Card], sessions: &[crate::session::Session]) -> Value {
-    json!(cards
+/// Which cards `board_list` and the orchestrator prompt show, and how much of each.
+#[derive(Clone, Debug, Default)]
+pub struct BoardQuery {
+    /// Every card, lean (spec and note cut).
+    pub all: bool,
+    /// One card with spec, note and decision log in full.
+    pub card: Option<i64>,
+    /// Only these lanes, lean (done included when asked for).
+    pub lanes: Option<Vec<String>>,
+}
+
+impl BoardQuery {
+    pub fn from_args(a: &Value) -> Self {
+        let card = a["card"].as_i64().or_else(|| a["card"].as_str().and_then(|s| s.trim_start_matches('#').parse().ok()));
+        let lanes = a["lanes"].as_array().map(|l| l.iter().filter_map(|x| x.as_str().map(String::from)).collect());
+        Self { all: a["all"].as_bool().unwrap_or(false), card, lanes }
+    }
+}
+
+#[derive(Debug, PartialEq)]
+pub enum Shown {
+    Full,
+    Lean,
+    /// A done card of the last 24 h: id and title only.
+    Stub,
+}
+
+const LEAN_CUT: usize = 300;
+const RECENT_SECS: i64 = 24 * 3600;
+
+/// Pure: which cards to show and in what shape (`now` in seconds).
+pub fn select_cards<'a>(cards: &'a [Card], q: &BoardQuery, now: i64) -> Vec<(&'a Card, Shown)> {
+    cards
         .iter()
-        .map(|c| {
+        .filter_map(|c| {
+            let shown = if let Some(id) = q.card {
+                (c.id == id).then_some(Shown::Full)?
+            } else if let Some(l) = &q.lanes {
+                l.contains(&c.lane).then_some(Shown::Lean)?
+            } else if q.all || c.lane != "done" {
+                Shown::Lean
+            } else if now - c.updated_at <= RECENT_SECS {
+                Shown::Stub
+            } else {
+                return None;
+            };
+            Some((c, shown))
+        })
+        .collect()
+}
+
+/// The orchestrator prompt's board: the lean default view.
+pub fn cards_json(cards: &[Card], sessions: &[crate::session::Session]) -> Value {
+    cards_view(cards, sessions, &BoardQuery::default())
+}
+
+pub fn cards_view(cards: &[Card], sessions: &[crate::session::Session], q: &BoardQuery) -> Value {
+    json!(select_cards(cards, q, moe_db::now())
+        .into_iter()
+        .map(|(c, shown)| {
+            if shown == Shown::Stub {
+                return json!({"card": c.id, "title": c.title, "lane": c.lane});
+            }
+            let full = shown == Shown::Full;
             let worker = c.session_key.as_ref().and_then(|k| sessions.iter().find(|s| &s.key == k));
             let deps = crate::store::with("card deps", |db| db.card_deps(c.id)).unwrap_or_default();
             let blockers: Vec<i64> = crate::store::with("open blockers", |db| db.open_blockers(c.id))
@@ -16,13 +76,19 @@ pub fn cards_json(cards: &[Card], sessions: &[crate::session::Session]) -> Value
                 .into_iter()
                 .map(|(id, _)| id)
                 .collect();
-            json!({
-                "card": c.id, "title": c.title, "lane": c.lane, "urgent": c.urgent, "spec": short(&c.spec, 400),
+            let cut = |s: &str| if full { s.to_string() } else { short(s, LEAN_CUT) };
+            let mut v = json!({
+                "card": c.id, "title": c.title, "lane": c.lane, "urgent": c.urgent, "spec": cut(&c.spec),
                 "worker": worker.map(|w| json!({"session_id": w.key, "status": w.status(), "agent": w.agent.code()})),
                 "branch": c.branch, "attempts": c.attempts, "spent_tokens": c.spent_tokens, "budget_tokens": c.budget_tokens,
                 "depends_on": deps, "blocked_by": blockers,
-                "note": c.note, "external_id": c.external_id,
-            })
+                "note": c.note.as_deref().map(cut), "external_id": c.external_id,
+            });
+            if full {
+                let log = crate::store::with("card events", |db| db.events(c.id)).unwrap_or_default();
+                v["log"] = json!(log.iter().map(|e| json!({"at": e.at, "kind": e.kind, "text": e.text})).collect::<Vec<_>>());
+            }
+            v
         })
         .collect::<Vec<_>>())
 }
@@ -64,7 +130,7 @@ For GitHub CI waits: call watch_pr once with repo, pr and a reminder in on_finis
 Moe writes to you with lines starting with [moe] when a card moves, a worker ends a turn, gates pass or fail, or a review comes back. Answer by acting with the tools, then end your turn with a one- or two-line status.
 Shell commands you send to workers run in zsh: unquoted variables do not word-split, so use arrays, ${{=var}} or bash -c. When a worker explains why a check fails, address that explanation before sending the check again.
 
-The board now:
+The board now (open cards with spec and note cut to ~300 characters; done cards of the last 24 h as id and title only; older done cards are left out). board_list takes optional parameters: card=N for one card with spec, note and decision log in full, lanes=[...] for only those lanes, all=true for every card. Ask for a full card before relying on a cut spec or note.
 {board}{mem}",
         path = project.display(),
         autopilot = autopilot,
@@ -91,6 +157,7 @@ How to work:
 - Read docs/adr first. Accepted ADRs bind your change. If your work needs a decision that is not there, or would contradict one, stop: board_move to needs_you with the question as the note.
 - Impact before change: find every caller of what you change and fix them in the same change. Lock today's behaviour in a characterization test before refactoring. A change others depend on goes expand → migrate → contract.
 - Only this card. Never call spawn_worker or start_session.
+- To reach the orchestrator (a question, a blocker), call send_message with session_id \"orchestrator\"; never a numeric id.
 - Moe already mirrors this card to Backboard and keeps the task in sync. Do not call Backboard's add_task or update_task for it, whatever other instructions say about starting work there.
 - Commit your work on your branch with clear messages.
 - When it is done and your own checks pass, call board_move with card={id}, lane=\"validating\", epoch={epoch}, and a note saying what changed and what you verified. Moe then runs the project's gates and a clean-context reviewer reads your diff.
@@ -110,7 +177,7 @@ The card:
 
 Review the change on this branch: run `git diff {base}...HEAD` and `git log {base}..HEAD --oneline`, and read docs/adr. Do not edit files. Moe mirrors this card to Backboard itself: do not call Backboard's add_task or update_task for it.
 Check: does it do what the card asks, nothing more; does it respect the accepted ADRs; are callers of anything changed updated; is behaviour that changed covered by a test; anything risky (data loss, security, breaking an API consumer).
-Then call board_move with card={id}, epoch={epoch} and either lane=\"ready\" with a one-line verdict, or lane=\"building\" with the concrete problems (file:line, what is wrong, what would fix it) as the note. Keep the note short; only real problems.",
+Then call board_move with card={id}, epoch={epoch} and either lane=\"ready\" with a one-line verdict, or lane=\"building\" with the concrete problems (file:line, what is wrong, what would fix it) as the note. Keep the note short; only real problems. The orchestrator is session_id \"orchestrator\" in send_message.",
         id = card.id,
         title = card.title,
         spec = if card.spec.is_empty() { card.title.clone() } else { card.spec.clone() },
@@ -131,5 +198,33 @@ mod tests {
         std::fs::write(d.join(".moe/worktree.toml"), "run = 'npm run dev'").unwrap();
         assert!(worker_prompt(&card, &d, "b", 1, "x").contains("run command (dev server etc.): `npm run dev`"));
         let _ = std::fs::remove_dir_all(&d);
+    }
+
+    fn card(id: i64, lane: &str, updated_at: i64) -> Card {
+        Card { id, lane: lane.into(), updated_at, ..Card::default() }
+    }
+
+    #[test]
+    fn default_view_hides_old_done_and_stubs_recent_done() {
+        let cards = [card(1, "inbox", 0), card(2, "done", 1000), card(3, "done", 1000 - RECENT_SECS - 1)];
+        let got = select_cards(&cards, &BoardQuery::default(), 1000);
+        assert_eq!(got.iter().map(|(c, s)| (c.id, s)).collect::<Vec<_>>(), vec![(1, &Shown::Lean), (2, &Shown::Stub)]);
+    }
+
+    #[test]
+    fn all_lanes_and_card_filters() {
+        let cards = [card(1, "inbox", 0), card(2, "done", 0), card(3, "building", 0)];
+        assert_eq!(select_cards(&cards, &BoardQuery { all: true, ..Default::default() }, 1000).len(), 3);
+        let q = BoardQuery { lanes: Some(vec!["done".into(), "building".into()]), ..Default::default() };
+        assert_eq!(select_cards(&cards, &q, 1000).iter().map(|(c, _)| c.id).collect::<Vec<_>>(), vec![2, 3]);
+        let q = BoardQuery { card: Some(2), ..Default::default() };
+        assert_eq!(select_cards(&cards, &q, 1000).iter().map(|(c, s)| (c.id, s)).collect::<Vec<_>>(), vec![(2, &Shown::Full)]);
+        assert_eq!(BoardQuery::from_args(&json!({"card": "#7", "lanes": ["inbox"], "all": true})).card, Some(7));
+    }
+
+    #[test]
+    fn lean_cut_marks_truncation() {
+        assert_eq!(short(&"x".repeat(400), LEAN_CUT).chars().count(), LEAN_CUT + 1);
+        assert!(short(&"x".repeat(400), LEAN_CUT).ends_with('…'));
     }
 }

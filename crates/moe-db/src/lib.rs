@@ -205,6 +205,9 @@ CREATE TABLE IF NOT EXISTS sessions(
   last_activity INTEGER NOT NULL DEFAULT 0, ord INTEGER NOT NULL DEFAULT 0,
   role TEXT NOT NULL DEFAULT 'chat', card_id INTEGER, worktree TEXT, acp_id TEXT,
   last_seq INTEGER NOT NULL DEFAULT 0, profile_id TEXT, transcript TEXT NOT NULL DEFAULT '{}');
+-- A session's items, in slices of CHUNK items (JSON arrays): a save rewrites only the slices that changed.
+CREATE TABLE IF NOT EXISTS session_chunks(
+  key TEXT NOT NULL, idx INTEGER NOT NULL, body TEXT NOT NULL, PRIMARY KEY(key, idx));
 CREATE TABLE IF NOT EXISTS blobs(
   hash TEXT PRIMARY KEY, mime TEXT NOT NULL, bytes BLOB NOT NULL, created_at INTEGER NOT NULL);
 CREATE TABLE IF NOT EXISTS settings(k TEXT PRIMARY KEY, v TEXT NOT NULL);
@@ -286,7 +289,22 @@ impl Db {
         // Idempotent migration for existing moe.db files created before `heal_attempts`.
         let _ = conn.execute("ALTER TABLE cards ADD COLUMN heal_attempts INTEGER NOT NULL DEFAULT 0", []);
         tracing::debug!(path = %path.display(), "db open");
-        Ok(Db { conn })
+        let db = Db { conn };
+        db.migrate_frame_fingerprints()?;
+        Ok(db)
+    }
+
+    /// Once: links made before per-frame fingerprints hold the document hash in `revision`. Zero
+    /// means "unknown", so the next design sync adopts a fingerprint as the baseline instead of
+    /// reporting every such card as changed.
+    fn migrate_frame_fingerprints(&self) -> Result<()> {
+        const DONE: &str = "migrated:card_frames_fingerprint";
+        if self.setting(DONE)?.is_none() {
+            let n = self.conn.execute("UPDATE card_frames SET revision = 0", [])?;
+            self.set_setting(DONE, "1")?;
+            tracing::info!(links = n, "card frame revisions reset to adopt per-frame fingerprints");
+        }
+        Ok(())
     }
 
     pub fn open_default() -> Result<Self> {
@@ -313,7 +331,9 @@ impl Db {
 
     // ---- sessions -------------------------------------------------------------
 
+    /// Stores `s` with its items inline in `transcript`; any chunked items of the key are dropped.
     pub fn save_session(&self, s: &SessionRow) -> Result<()> {
+        self.conn.execute("DELETE FROM session_chunks WHERE key = ?1", [&s.key])?;
         Self::insert_session(&self.conn, s)
     }
 
@@ -336,16 +356,45 @@ impl Db {
     /// Saves the session row and its image blobs (`hash, mime, bytes`) in one transaction, so
     /// a crash never leaves a transcript pointing at a blob that was not written.
     pub fn save_session_with_blobs(&mut self, s: &SessionRow, blobs: &[(&str, &str, &[u8])]) -> Result<()> {
+        self.save_session_chunked(s, blobs, &[], None)
+    }
+
+    /// Like `save_session_with_blobs`, but the items live in `session_chunks`: writes the
+    /// `changed` slices `(idx, json)` and drops the slices past `total` (the new slice count).
+    /// `total: None` means the items are inline in `s.transcript`: every slice is dropped.
+    pub fn save_session_chunked(&mut self, s: &SessionRow, blobs: &[(&str, &str, &[u8])], changed: &[(usize, &str)], total: Option<usize>) -> Result<()> {
         let tx = self.conn.transaction()?;
         {
             let mut st = tx.prepare_cached("INSERT OR IGNORE INTO blobs(hash, mime, bytes, created_at) VALUES(?1, ?2, ?3, ?4)")?;
             for (h, m, b) in blobs {
                 st.execute(params![h, m, b, now()])?;
             }
+            let mut up = tx.prepare_cached("INSERT INTO session_chunks(key, idx, body) VALUES(?1, ?2, ?3) ON CONFLICT(key, idx) DO UPDATE SET body = excluded.body")?;
+            for (i, body) in changed {
+                up.execute(params![s.key, *i as i64, body])?;
+            }
         }
+        tx.execute("DELETE FROM session_chunks WHERE key = ?1 AND idx >= ?2", params![s.key, total.unwrap_or(0) as i64])?;
         Self::insert_session(&tx, s)?;
         tx.commit()?;
         Ok(())
+    }
+
+    /// A consistent copy of the whole database in a new file (`VACUUM INTO`); fails if `path` exists.
+    pub fn backup_to(&self, path: &Path) -> Result<()> {
+        self.conn.execute("VACUUM INTO ?1", [path.to_string_lossy()])?;
+        Ok(())
+    }
+
+    /// Every session's item slices, in order, by session key.
+    pub fn all_chunks(&self) -> Result<std::collections::HashMap<String, Vec<String>>> {
+        let mut out: std::collections::HashMap<String, Vec<String>> = std::collections::HashMap::new();
+        let mut st = self.conn.prepare("SELECT key, body FROM session_chunks ORDER BY key, idx")?;
+        for row in st.query_map([], |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?)))? {
+            let (k, b) = row?;
+            out.entry(k).or_default().push(b);
+        }
+        Ok(out)
     }
 
     pub fn put_blob(&self, hash: &str, mime: &str, bytes: &[u8]) -> Result<()> {
@@ -373,10 +422,12 @@ impl Db {
 
     /// Deletes blobs no session's transcript mentions; returns how many.
     pub fn gc_blobs(&self) -> Result<usize> {
-        Ok(self.conn.execute("DELETE FROM blobs WHERE NOT EXISTS (SELECT 1 FROM sessions WHERE instr(sessions.transcript, blobs.hash) > 0)", [])?)
+        Ok(self.conn.execute("DELETE FROM blobs WHERE NOT EXISTS (SELECT 1 FROM sessions WHERE instr(sessions.transcript, blobs.hash) > 0)
+               AND NOT EXISTS (SELECT 1 FROM session_chunks WHERE instr(session_chunks.body, blobs.hash) > 0)", [])?)
     }
 
     pub fn delete_session(&self, key: &str) -> Result<()> {
+        self.conn.execute("DELETE FROM session_chunks WHERE key = ?1", [key])?;
         self.conn.execute("DELETE FROM sessions WHERE key = ?1", [key])?;
         Ok(())
     }
@@ -757,6 +808,20 @@ mod tests {
         assert_eq!(db.card_frames(a).unwrap().len(), 2);
         assert_eq!(db.card_frames(b).unwrap().len(), 1);
         assert!(db.link_frame(&f(999, 1, 0)).is_err());
+    }
+
+    #[test]
+    fn old_document_hash_revisions_reset_once() {
+        let db = Db::memory().unwrap();
+        let a = card(&db, "a", false);
+        let f = |frame, revision| CardFrame { card_id: a, doc: "/d.figcraft".into(), frame, name: "F".into(), page: "P".into(), revision, linked_at: 0 };
+        db.link_frame(&f(1, 1_796_219_420_705_383_498)).unwrap();
+        db.migrate_frame_fingerprints().unwrap();
+        assert_eq!(db.card_frames(a).unwrap()[0].revision, 0);
+        // A fingerprint stored afterwards survives a later open.
+        db.link_frame(&f(1, 42)).unwrap();
+        db.migrate_frame_fingerprints().unwrap();
+        assert_eq!(db.card_frames(a).unwrap()[0].revision, 42);
     }
 
     #[test]
