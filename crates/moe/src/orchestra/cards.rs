@@ -7,7 +7,7 @@ use serde_json::{Value, json};
 
 use crate::app::Moe;
 use crate::store;
-use super::{short, run_gates, base_branch, reviewer_prompt, project_key, git, wip_limit, list_adrs, cards_json, write_adr, commit_adr, adr_on_base, set_base_branch, ensure_worktree, project_pick, global_pick, effective_pick, LEASE, worker_prompt, setup_worktree, worktree_dir, integrate_branch, max_heal_attempts, extract_gate_failure};
+use super::{short, run_gates, base_branch, reviewer_prompt, project_key, git, wip_limit, list_adrs, cards_json, write_adr, commit_adr, adr_on_base, set_base_branch, ensure_worktree, project_pick, global_pick, effective_pick, LEASE, worker_prompt, setup_worktree, clean_target, worktree_dir, NO_SPACE, integrate_branch, max_heal_attempts, extract_gate_failure};
 
 /// The role rules of the sessions MCP: what a session of `role` may call. `from_lane`/`to_lane`
 /// matter only for `board_move`. Coordinators, chats and outside callers (empty role) may do all.
@@ -81,6 +81,13 @@ impl Moe {
             && let Some(wid) = card.session_key.as_ref().and_then(|k| self.sessions.iter().find(|s| &s.key == k && s.role == "worker" && !s.running)).map(|s| s.id)
         {
             self.send_system(wid, format!("[moe] Your card came back from validation. Fix this, then move it to validating again (epoch {}):\n{}", card.lease_epoch, short(n, 3000)), "note", cx);
+        }
+        // A card that left building/validating needs no target: free it (ADR 0036). A card sent back to
+        // building warms it again on its next spawn.
+        if matches!(before.lane.as_str(), "building" | "validating") && matches!(card.lane.as_str(), "ready" | "done" | "inbox")
+            && let Some(w) = card.worktree.clone().map(PathBuf::from)
+        {
+            cx.background_executor().spawn(async move { clean_target(&w) }).detach();
         }
         if before.lane != card.lane {
             self.stop_finished_agents(Some(id), cx);
@@ -161,6 +168,12 @@ impl Moe {
             store::with("heal reset", |db| db.reset_heal_attempts(id));
             store::with("gate log", |db| db.log(id, "gate", "gates passed; clean-context review started"));
             self.spawn_reviewer(&card, cx);
+            return;
+        }
+        // A full disk is not the code's fault: no heal round, no attempt counted; a person frees space and re-moves it.
+        if out.starts_with(NO_SPACE) {
+            tracing::warn!(card = id, "gates stopped: {out}");
+            let _ = self.move_card(id, "needs_you", None, Some(&format!("{out}. Free some disk and move the card back to validating; the code was not judged.")), cx);
             return;
         }
         // The limit comes from the project root, never the worktree: the worker can edit its own copy.
@@ -408,9 +421,10 @@ impl Moe {
                 let brief = a["brief"].as_str().or(a["prompt"].as_str()).ok_or("brief is required")?.to_string();
                 // Kept so Autopilot can re-spawn the card with its last brief.
                 store::with("brief", |db| db.log(id, "brief", &brief));
-                if let Some(free) = super::autopilot::free_bytes(&project).filter(|f| !super::autopilot::disk_ok(*f)) {
+                let min = super::autopilot::min_free_bytes(&project);
+                if let Some(free) = super::autopilot::free_bytes(&moe_db::data_dir()).filter(|f| !super::autopilot::disk_ok(*f, min)) {
                     tracing::warn!(free, card = id, "spawn_worker refused: low disk");
-                    return Err(format!("low disk: {} GB free, workers need at least 3 GB. Free some space first; Autopilot resumes by itself.", free >> 30));
+                    return Err(format!("low disk: {} GB free, workers need at least {} GB. Free some space first; Autopilot resumes by itself.", free >> 30, min >> 30));
                 }
                 let key = project_key(&project);
                 let wip = store::with("wip", |db| db.wip(&key)).unwrap_or(0);
