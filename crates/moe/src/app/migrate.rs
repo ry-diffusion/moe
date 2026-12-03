@@ -312,6 +312,9 @@ impl Moe {
         crate::orchestra::set_project_pick(p, "orch_agent", Some(agent.code()));
         crate::orchestra::set_project_pick(p, "orch_model", orch_model.as_deref());
         self.migrate_batch(BatchScope::OrchestratorOnly { project: project.clone() }, agent, orch_model, cx);
+        // Reviewers follow the same engine and model as workers.
+        crate::orchestra::set_project_pick(p, "reviewer_agent", Some(agent.code()));
+        crate::orchestra::set_project_pick(p, "reviewer_model", worker_model.as_deref());
         self.migrate_batch(BatchScope::ActiveWorkers { project }, agent, worker_model, cx);
     }
 
