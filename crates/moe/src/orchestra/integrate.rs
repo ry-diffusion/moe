@@ -120,8 +120,8 @@ impl Moe {
             }
             Err(e) => {
                 store::with("gate log", |db| db.log(id, "gate", &format!("integration failed: {}", short(&e, 1500))));
-                // A full disk is not a code error: the merge was undone, the card stays ready and Autopilot retries once there is room.
-                if e.contains(NO_SPACE) {
+                // A full disk is not a code error: only when the merge was undone (a left-in merge goes the normal way), the card stays ready and Autopilot retries once there is room.
+                if e.starts_with("gates failed after the merge (merge undone)") && e.contains(NO_SPACE) {
                     tracing::warn!(card = id, "integrate stopped: {}", short(&e, 200));
                     let note = format!("{NO_SPACE}: integrate of card #{id} stopped (merge undone, card stays ready); free disk and integrate again. {}", short(e.lines().find(|l| l.starts_with(NO_SPACE)).unwrap_or(&e), 300));
                     store::with("no space note", |db| db.log(id, "note", &note));
