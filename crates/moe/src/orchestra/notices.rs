@@ -42,6 +42,11 @@ pub fn digest(items: &[Routine]) -> String {
     format!("Since the last notice: {}", out.iter().map(|r| r.line.as_str()).collect::<Vec<_>>().join(", "))
 }
 
+/// Batching off (`None`): the untouched original text goes out at once (`Err`).
+pub fn route(delay: Option<Duration>, full: String) -> Result<Duration, String> {
+    delay.ok_or(full)
+}
+
 fn batch_setting(project: &Path) -> Option<String> {
     store::with("notice batch", |db| db.setting(&format!("notice_batch:{}", project_key(project)))).flatten()
 }
@@ -95,6 +100,16 @@ mod tests {
         let r = |k: &str, l: &str| Routine { key: k.into(), line: l.into() };
         let d = digest(&[r("#145", "#145 → validating"), r("#202", "#202 → validating"), r("#145", "#145 → done")]);
         assert_eq!(d, "Since the last notice: #145 → done, #202 → validating");
+    }
+
+    #[test]
+    fn batching_off_sends_the_original_text() {
+        let full = "card #1 \"t\" moved building → validating".to_string();
+        let sent = route(delay_from(Some("0"), None), full.clone()).unwrap_err();
+        assert_eq!(sent, full);
+        let m = crate::moe_cards::moved(&format!("[moe] {sent}")).expect("card-move chip still parses");
+        assert_eq!((m.id, m.title.as_str(), m.from.as_str(), m.to.as_str()), (1, "t", "building", "validating"));
+        assert!(route(delay_from(None, None), "x".into()).is_ok());
     }
 
     #[test]

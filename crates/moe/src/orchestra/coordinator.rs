@@ -136,11 +136,11 @@ impl Moe {
 
     /// Holds a routine event for the digest instead of waking the coordinator. Goes out with the
     /// next waking notice, or alone after the project's delay. Batching off: wakes at once.
-    pub fn note_routine(&mut self, project: &Path, key: String, line: String, cx: &mut Context<Self>) {
+    pub fn note_routine(&mut self, project: &Path, key: String, line: String, full: String, cx: &mut Context<Self>) {
         let Some(cid) = self.coordinator(project) else { return };
-        let Some(delay) = notices::batch_delay(project) else {
-            self.notify_coordinator(project, line, false, cx);
-            return;
+        let delay = match notices::route(notices::batch_delay(project), full) {
+            Ok(d) => d,
+            Err(full) => return self.notify_coordinator(project, full, false, cx),
         };
         let (_, items) = self.coord_later.entry(cid).or_insert_with(|| (Instant::now(), vec![]));
         let first = items.is_empty();
@@ -214,7 +214,8 @@ impl Moe {
                     store::with("spent", |db| db.add_spent(c.id, tokens as i64 - c.spent_tokens));
                 }
                 if !s.sleep_cut || self.sleeping_until(sid).is_none() {
-                    self.note_routine(&PathBuf::from(&c.project), format!("turn #{}", c.id), format!("#{} worker ended a turn in {}: {}", c.id, c.lane, short(last, 200)), cx);
+                    let full = format!("worker of card #{} \"{}\" ended a turn (card in {}): {}", c.id, c.title, c.lane, short(last, 500));
+                    self.note_routine(&PathBuf::from(&c.project), format!("turn #{}", c.id), format!("#{} worker ended a turn in {}: {}", c.id, c.lane, short(last, 200)), full, cx);
                 }
                 self.stop_finished_agents(Some(c.id), cx);
                 self.board_changed(cx);
