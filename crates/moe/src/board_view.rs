@@ -6,7 +6,7 @@ use std::path::{Path, PathBuf};
 use gpui::{AnyElement, Context, FontWeight, Hsla, IntoElement, Render, SharedString, Window, div, img, prelude::*, px};
 use gpui_component::ActiveTheme as _;
 use gpui_component::button::{Button, ButtonVariants as _};
-use gpui_component::menu::{ContextMenuExt as _, DropdownMenu as _, PopupMenuItem};
+use gpui_component::menu::{ContextMenuExt as _, DropdownMenu as _, PopupMenu, PopupMenuItem};
 use gpui_component::{Sizable as _, h_flex, v_flex};
 use moe_acp::AgentKind;
 use moe_core::Item;
@@ -15,6 +15,47 @@ use moe_db::{Card, LANES};
 use crate::app::Moe;
 use crate::ph;
 use crate::theme::{Pal, z};
+
+/// "Reviewers" label: the engine and model a card's reviewer opens with.
+pub(crate) fn reviewer_label(a: AgentKind, m: Option<&str>, models: &[crate::session::ModelOpt], t: &str) -> String {
+    match m.and_then(|id| models.iter().find(|x| x.id == id)) {
+        Some(n) => format!("{t}: {} · {}", a.name(), n.name),
+        None => format!("{t}: {}", a.name()),
+    }
+}
+
+/// Menu items to pick a project's reviewer engine and model (shared by the board header and the sidebar).
+pub(crate) fn reviewer_menu(mut menu: PopupMenu, entity: &gpui::Entity<Moe>, proj: &Path, cur_agent: Option<AgentKind>, eff: (AgentKind, Option<String>), models: Vec<crate::session::ModelOpt>, auto: String) -> PopupMenu {
+    let (e0, p0) = (entity.clone(), proj.to_path_buf());
+    menu = menu.item(PopupMenuItem::new(auto).checked(cur_agent.is_none()).on_click(move |_, _, cx| {
+        crate::orchestra::set_project_pick(&p0, "reviewer_agent", None);
+        crate::orchestra::set_project_pick(&p0, "reviewer_model", None);
+        e0.update(cx, Moe::board_changed);
+    }));
+    for a in AgentKind::ALL {
+        let (e, p) = (entity.clone(), proj.to_path_buf());
+        menu = menu.item(PopupMenuItem::new(a.name()).checked(cur_agent == Some(a)).on_click(move |_, _, cx| {
+            crate::orchestra::set_project_pick(&p, "reviewer_agent", Some(a.code()));
+            crate::orchestra::set_project_pick(&p, "reviewer_model", None);
+            e.update(cx, Moe::board_changed);
+        }));
+    }
+    if !models.is_empty() {
+        menu = menu.separator();
+        for md in models {
+            let (e, p, id) = (entity.clone(), proj.to_path_buf(), md.id.clone());
+            let on = eff.1.as_deref() == Some(md.id.as_str());
+            let agent = eff.0;
+            menu = menu.item(PopupMenuItem::new(md.name).checked(on).on_click(move |_, _, cx| {
+                // Pin the engine too: a model id is meaningless on another engine if the orchestrator moves.
+                crate::orchestra::set_project_pick(&p, "reviewer_agent", Some(agent.code()));
+                crate::orchestra::set_project_pick(&p, "reviewer_model", Some(&id));
+                e.update(cx, Moe::board_changed);
+            }));
+        }
+    }
+    menu
+}
 
 /// A card being dragged to another lane, and its drag preview.
 #[derive(Clone)]
@@ -189,6 +230,9 @@ impl Moe {
             (Some(a), None) => format!("{}: {}", i.t("orch-workers"), a.name()),
             (None, _) => format!("{}: {}", i.t("orch-workers"), i.t("orch-workers-auto")),
         };
+        let (rev_agent, rev_model) = crate::orchestra::reviewer_pick(prefs.reviewer_agent.as_deref(), prefs.reviewer_model.clone(), orch_agent);
+        let rev_models = self.models_for(rev_agent);
+        let reviewer_label_s = reviewer_label(rev_agent, rev_model.as_deref(), &rev_models, &i.t("orch-reviewers"));
         let first_model_by_agent: std::collections::HashMap<AgentKind, String> = AgentKind::ALL
             .into_iter()
             .filter_map(|a| self.models_for(a).into_iter().next().map(|m| (a, m.id)))
@@ -270,6 +314,22 @@ impl Moe {
                     }
                     menu.max_h(z(420.)).scrollable(true)
                 }
+            });
+
+        let reviewers_picker = Button::new("board-reviewer-engine")
+            .ghost()
+            .small()
+            .child(
+                h_flex()
+                    .gap(z(5.))
+                    .items_center()
+                    .child(img(format!("agents/{}.svg", rev_agent.code())).size(z(13.)).flex_none())
+                    .child(div().text_size(z(12.)).text_color(p.muted).child(reviewer_label_s))
+                    .child(crate::view::icon(ph!("caret-down"), 11., p.subtle)),
+            )
+            .dropdown_menu({
+                let (e, proj, cur, auto, title) = (entity.clone(), project.to_path_buf(), prefs.reviewer_agent.as_deref().and_then(AgentKind::from_code), i.t("orch-reviewers-auto"), i.t("orch-reviewers"));
+                move |menu, _, _| reviewer_menu(menu.min_w(z(230.)).label(title.clone()), &e, &proj, cur, (rev_agent, rev_model.clone()), rev_models.clone(), auto.clone())
             });
 
         let proj_w = project.to_path_buf();
@@ -429,7 +489,9 @@ impl Moe {
                     .border_color(p.line)
                     .child(orch_picker)
                     .child(div().w(px(1.)).h(z(16.)).bg(p.line))
-                    .child(workers_picker),
+                    .child(workers_picker)
+                    .child(div().w(px(1.)).h(z(16.)).bg(p.line))
+                    .child(reviewers_picker),
             )
             .child(
                 h_flex()

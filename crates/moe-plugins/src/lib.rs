@@ -1237,7 +1237,8 @@ mod tests {
         }
         let on = BTreeMap::from([("stats-band".to_string(), true), ("backboard".to_string(), false)]);
         let host = Host::start(dir, Path::new("/nonexistent"), &on, &BTreeMap::new(), "en");
-        assert!(host.wait_ready(Duration::from_secs(60)));
+        // Safety net only: loading is wasmtime compile, which crawls on a loaded machine. A real load failure shows in `error` below.
+        assert!(host.wait_ready(Duration::from_secs(600)));
         let plugins = host.plugins();
         let sb = plugins.iter().find(|p| p.name == "stats-band").expect("bundled");
         assert!(sb.error.is_none(), "{:?}", sb.error);
@@ -1246,7 +1247,8 @@ mod tests {
         let session = wit::Session { id: 1, title: "t".into(), project: "p".into(), cwd: "/".into(), agent: "claude".into(), branch: None, acp_id: None, usage, last_message: Some("hi".into()) };
         host.emit(wit::Event::Focus(session));
         let mut drew_en = false;
-        for _ in 0..200 {
+        let deadline = Instant::now() + Duration::from_secs(120);
+        while Instant::now() < deadline {
             if let Some(b) = host.shared.lock().unwrap().bands.get(&("stats-band".into(), "stats".into())) {
                 assert_eq!(b.metrics[0].label, "cost");
                 assert_eq!(b.metrics[1].sub.as_deref(), Some("2 turns"));
@@ -1258,7 +1260,8 @@ mod tests {
         assert!(drew_en, "the plugin never drew its band");
         // Live language switch via FTL (`lang-changed` event).
         host.set_lang("pt-BR");
-        for _ in 0..200 {
+        let deadline = Instant::now() + Duration::from_secs(120);
+        while Instant::now() < deadline {
             if let Some(b) = host.shared.lock().unwrap().bands.get(&("stats-band".into(), "stats".into()))
                 && b.metrics[0].label == "custo"
             {

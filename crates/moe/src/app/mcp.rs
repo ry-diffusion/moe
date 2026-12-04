@@ -13,8 +13,9 @@ use super::*;
 /// (added, removed, files) of uncommitted work, untracked files counted as added lines.
 /// Ends a session's agent for good (it would otherwise outlive Moe under its holder).
 /// `stop_session`'s rule: a session may stop itself or one it started; a worker only itself.
-fn may_stop(caller: u64, role: &str, target: u64, target_parent: Option<u64>) -> Result<(), String> {
-    if caller == target || (role != "worker" && target_parent == Some(caller)) {
+/// A coordinator also stops the workers of its own project (Autopilot starts those, not it).
+fn may_stop(caller: u64, role: &str, target: u64, target_parent: Option<u64>, same_project_worker: bool) -> Result<(), String> {
+    if caller == target || (role != "worker" && target_parent == Some(caller)) || (role == "coordinator" && same_project_worker) {
         Ok(())
     } else {
         Err(format!("session {caller} may only stop itself{}", if role == "worker" { "" } else { " or sessions it started" }))
@@ -230,7 +231,8 @@ impl Moe {
                 let reason = a["reason"].as_str().unwrap_or("stopped by its orchestrator");
                 let s = self.sessions.iter().find(|s| s.id == id).ok_or("no such session")?;
                 if let Some(f) = from.and_then(|f| self.sessions.iter().find(|s| s.id == f)) {
-                    may_stop(f.id, &f.role, id, s.parent)?;
+                    let mine = s.role == "worker" && s.card_id.is_some() && self.project_of(id) == self.project_of(f.id);
+                    may_stop(f.id, &f.role, id, s.parent, mine)?;
                 }
                 let (running, card) = (s.running, s.card_id.filter(|_| s.role == "worker"));
                 tracing::info!(sid = id, end, reason, from = ?from, "stop_session");
@@ -260,7 +262,7 @@ impl Moe {
                 let id = target("session_id")?;
                 let s = self.sessions.iter().find(|s| s.id == id).ok_or("no such session")?;
                 if let Some(f) = from.and_then(|f| self.sessions.iter().find(|s| s.id == f)) {
-                    may_stop(f.id, &f.role, id, s.parent)?;
+                    may_stop(f.id, &f.role, id, s.parent, false)?;
                 }
                 if let (Some(c), Some(acp)) = (&s.client, &s.acp_id) {
                     c.cancel(acp);
@@ -341,11 +343,13 @@ mod tests {
 
     #[test]
     fn stop_session_only_reaches_yourself_or_sessions_you_started() {
-        assert!(may_stop(1, "coordinator", 1, None).is_ok(), "itself");
-        assert!(may_stop(1, "coordinator", 5, Some(1)).is_ok(), "its worker");
-        assert!(may_stop(1, "coordinator", 5, Some(2)).is_err(), "another project's worker");
-        assert!(may_stop(5, "worker", 5, Some(1)).is_ok(), "a worker itself");
-        assert!(may_stop(5, "worker", 6, Some(5)).is_err(), "a worker never stops others");
+        assert!(may_stop(1, "coordinator", 1, None, false).is_ok(), "itself");
+        assert!(may_stop(1, "coordinator", 5, Some(1), false).is_ok(), "its worker");
+        assert!(may_stop(1, "coordinator", 5, Some(2), false).is_err(), "another project's worker");
+        assert!(may_stop(5, "worker", 5, Some(1), false).is_ok(), "a worker itself");
+        assert!(may_stop(5, "worker", 6, Some(5), false).is_err(), "a worker never stops others");
+        assert!(may_stop(1, "coordinator", 5, None, true).is_ok(), "a worker of its project that Autopilot started");
+        assert!(may_stop(5, "worker", 6, None, true).is_err(), "never a worker caller");
     }
 
     #[test]

@@ -142,6 +142,8 @@ pub struct BoardPrefs {
     pub orch_model: Option<String>,
     pub worker_agent: Option<String>,
     pub worker_model: Option<String>,
+    pub reviewer_agent: Option<String>,
+    pub reviewer_model: Option<String>,
     pub base: Option<String>,
 }
 
@@ -163,6 +165,8 @@ impl Moe {
             orch_model: model("orch_agent", "orch_model"),
             worker_agent: effective_pick(project, "worker_agent"),
             worker_model: model("worker_agent", "worker_model"),
+            reviewer_agent: project_pick(project, "reviewer_agent"),
+            reviewer_model: project_pick(project, "reviewer_model"),
             base: base_branch(project),
         };
         self.board_prefs.borrow_mut().insert(project.to_path_buf(), (self.board_version, Instant::now(), p.clone()));
