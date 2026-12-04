@@ -52,6 +52,11 @@ pub(super) fn rule_answer(s: &mut Session, idx: usize, rules: &[PermRule], proje
     answer_verdict(s, idx, verdict, note)
 }
 
+/// The council's answer to a tool-permission prompt: allow once or reject once.
+pub(crate) fn answer_permission_by_council(s: &mut Session, idx: usize, allow: bool, note: String) {
+    answer_verdict(s, idx, if allow { Verdict::Allow } else { Verdict::Deny }, || note);
+}
+
 impl Moe {
     /// "Always in this project" / "Never": stores the rule made from the request and answers it.
     pub fn answer_with_rule(&mut self, sid: u64, idx: usize, verdict: Verdict, cx: &mut Context<Self>) {

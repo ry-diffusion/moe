@@ -782,3 +782,12 @@ loop-blocked = [moe] You sent the same message to { $to } 3 times and it was not
 loop-needs-you = { $from } keeps sending the same message to { $to }. Sent: { $sent } Reply: { $reply }
 limit-asks = { $title } stopped at its round limit and asks: { $question }
 needs-you-toast = Needs you
+
+council-allowed = Council allowed this once: { $choice }
+council-rejected = Council rejected this: { $choice }
+fsd-on = FSD
+fsd-off = FSD off
+fsd-tip = Full Self Developing: a council of three agents (product, engineering, risk) answers the questions that wait for you, using a daily token budget. Irreversible or outward-facing actions always stay with you. Needs Autopilot. Click to turn on or off.
+council-decisions = Council decisions
+council-overturn = Overturn
+council-empty = No decisions yet

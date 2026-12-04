@@ -544,6 +544,9 @@ impl Moe {
         if let Some(c) = card
             && self.move_card(c, "needs_you", None, Some(&text), cx).is_ok()
         {
+            if let Some(card) = crate::store::with("card", |db| db.card(c)) {
+                self.council_consider(&card, crate::orchestra::Subject::Escalation, text, cx);
+            }
             return;
         }
         let title = self.i18n.t("needs-you-toast");

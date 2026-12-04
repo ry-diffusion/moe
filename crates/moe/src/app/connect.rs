@@ -278,6 +278,7 @@ impl Moe {
         }
         // Persistent permission rules answer before the mode or the user does.
         let rule_ctx = matches!(ev, Event::Permission { .. }).then(|| (self.perm_rules.clone(), self.project_of(sid).map(|p| p.display().to_string()).unwrap_or_default(), I18n::new(self.i18n.lang)));
+        let is_permission = matches!(ev, Event::Permission { .. });
         let is_current = self.current == Some(sid);
         let is_stream_chunk = matches!(
             &ev,
@@ -360,6 +361,12 @@ impl Moe {
                     message.changing = false;
                 }
             }
+        }
+        // FSD: a prompt still open after the rules and the mode went to the council (#152).
+        if is_permission
+            && let Some(idx) = self.sessions.iter().find(|s| s.id == sid).and_then(|s| s.t.items.len().checked_sub(1))
+        {
+            self.council_permission(sid, idx, cx);
         }
         // Work the agent does on its own (a background task woke it) counts as activity.
         if let Some(s) = self.session_mut(sid)
