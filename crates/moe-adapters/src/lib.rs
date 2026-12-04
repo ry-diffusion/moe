@@ -65,6 +65,10 @@ pub struct Choice {
     pub resume: Option<String>,
     /// Claude permission mode: default, acceptEdits, plan, bypassPermissions.
     pub permission_mode: Option<String>,
+    /// Lean agent (ADR 0036): Claude opens with only Moe's MCPs, no skills, commands or plugins.
+    pub lean: bool,
+    /// MCP server names (from the user's Claude config) a lean agent keeps.
+    pub keep_mcp: Vec<String>,
 }
 
 impl Choice {
@@ -72,7 +76,7 @@ impl Choice {
     pub fn from_meta(params: &Value) -> Self {
         let m = &params["_meta"]["moe"];
         let s = |k: &str| m[k].as_str().filter(|s| !s.is_empty() && *s != "default").map(str::to_string);
-        Choice { model: s("model"), effort: s("effort"), thinking: s("thinking"), resume: s("resume"), permission_mode: s("permission_mode") }
+        Choice { model: s("model"), effort: s("effort"), thinking: s("thinking"), resume: s("resume"), permission_mode: s("permission_mode"), lean: m["lean"].as_bool().unwrap_or(false), keep_mcp: m["keep_mcp"].as_array().map(|a| a.iter().filter_map(|v| v.as_str().map(str::to_string)).collect()).unwrap_or_default() }
     }
 }
 
@@ -339,6 +343,13 @@ pub(crate) fn read_lines(r: impl std::io::Read + Send + 'static, mut f: impl FnM
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn lean_choice_reads_meta_and_defaults_off() {
+        let c = Choice::from_meta(&json!({"_meta": {"moe": {"lean": true, "keep_mcp": ["figcraft"]}}}));
+        assert!(c.lean && c.keep_mcp == ["figcraft"]);
+        assert!(!Choice::from_meta(&json!({})).lean);
+    }
+
     use super::*;
 
     #[test]

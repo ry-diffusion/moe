@@ -441,6 +441,7 @@ orch-agent-next = Applies the next time the orchestrator starts
 orch-restart = Restart orchestrator now
 orch-workers = Workers
 orch-workers-auto = Same as orchestrator
+orch-lean = Lean agents (Moe's MCPs only)
 orch-reviewers = Reviewers
 orch-reviewers-auto = Same engine, Sonnet on Claude
 role-worker = Worker

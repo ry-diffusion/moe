@@ -63,6 +63,17 @@ pub fn project_pick(project: &Path, what: &str) -> Option<String> {
     store::with("project pick", |db| db.setting(&format!("{what}:{}", project_key(project)))).flatten().filter(|v| !v.is_empty())
 }
 
+/// "Agentes enxutos" (ADR 0036): workers and reviewers open with only Moe's MCPs. On unless the project turned it off.
+pub fn lean_agents(project: &Path) -> bool {
+    project_pick(project, "lean").is_none_or(|v| v != "0")
+}
+
+/// MCP servers (names in the user's Claude config) a lean agent keeps: one per line in the project's committed `.moe/lean-keep`.
+pub fn lean_keep(project: &Path) -> Vec<String> {
+    let text = std::fs::read_to_string(project.join(".moe/lean-keep")).unwrap_or_default();
+    text.lines().map(str::trim).filter(|n| !n.is_empty() && !n.starts_with('#')).map(str::to_string).collect()
+}
+
 /// Sets (or, with None, clears back to the default) a per-project orchestrator choice.
 pub fn set_project_pick(project: &Path, what: &str, value: Option<&str>) {
     tracing::info!(project = %project.display(), what, ?value, "orchestrator choice set");

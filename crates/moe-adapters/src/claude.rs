@@ -2,7 +2,7 @@
 
 use std::collections::{HashMap, HashSet};
 use std::io::Write;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::process::{Child, ChildStdin, Command, Stdio};
 use std::sync::{Arc, Mutex};
 
@@ -146,6 +146,10 @@ impl Claude {
                 (name.clone(), json!({"command": cmd, "args": args, "env": env}))
             })
             .collect();
+        let mut servers = servers;
+        if choice.lean {
+            keep_user_mcp(&mut servers, &choice.keep_mcp);
+        }
         let mut cmd = Command::new(&bin);
         cmd.args([
             "-p",
@@ -167,6 +171,10 @@ impl Claude {
         ]);
         if !servers.is_empty() {
             cmd.args(["--mcp-config", &json!({"mcpServers": servers}).to_string()]);
+        }
+        if choice.lean {
+            // Lean agent (ADR 0036): only the MCPs above, no skills/commands, and no user-level settings (plugins, hooks).
+            cmd.args(["--strict-mcp-config", "--disable-slash-commands", "--setting-sources", "project,local"]);
         }
         if let Some(m) = &choice.model {
             cmd.args(["--model", m]);
@@ -387,6 +395,22 @@ pub(crate) fn tool_kind(name: &str) -> &'static str {
         "Grep" | "Glob" | "LS" => "search",
         "WebFetch" | "WebSearch" => "fetch",
         _ => "other",
+    }
+}
+
+/// Adds the user's own MCP servers named in `keep` (from `$CLAUDE_CONFIG_DIR/.claude.json`, else `~/.claude.json`) to `servers`.
+fn keep_user_mcp(servers: &mut serde_json::Map<String, Value>, keep: &[String]) {
+    if keep.is_empty() {
+        return;
+    }
+    let file = std::env::var_os("CLAUDE_CONFIG_DIR").map_or_else(|| moe_acp::home_dir(), PathBuf::from).join(".claude.json");
+    let cfg: Value = std::fs::read_to_string(file).ok().and_then(|t| serde_json::from_str(&t).ok()).unwrap_or_default();
+    for name in keep {
+        if let Some(def) = cfg["mcpServers"].get(name) {
+            servers.entry(name.clone()).or_insert_with(|| def.clone());
+        } else {
+            tracing::warn!(server = %name, "lean agent: kept MCP not found in the user's claude config");
+        }
     }
 }
 
