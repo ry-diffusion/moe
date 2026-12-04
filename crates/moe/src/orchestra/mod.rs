@@ -151,7 +151,7 @@ mod lean_tests {
     #[test]
     fn lean_keep_skips_comments_and_blank_lines() {
         assert_eq!(parse_lean_keep("# why\nfigcraft\n\n  repo-db  \n#off\n"), ["figcraft", "repo-db"]);
-        assert!(parse_lean_keep("").is_empty());
+        assert_eq!(parse_lean_keep(""), Vec::<String>::new());
     }
 
     #[test]
@@ -160,6 +160,6 @@ mod lean_tests {
         std::fs::create_dir_all(d.join(".moe")).unwrap();
         std::fs::write(d.join(".moe/lean-keep"), "figcraft\n").unwrap();
         assert_eq!(lean_keep(&d), ["figcraft"]);
-        assert!(lean_keep(&d.join("none")).is_empty());
+        assert_eq!(lean_keep(&d.join("none")), Vec::<String>::new());
     }
 }
