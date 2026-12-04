@@ -185,7 +185,7 @@ pub fn run_gates(dir: &Path) -> (bool, String) {
 }
 
 /// Lightweight Cargo env for disposable worker worktrees and gates: disables incremental
-/// caches (saves GBs per worktree and allows sccache hits), uses line-tables-only debuginfo,
+/// caches (saves GBs per worktree and allows sccache hits), drops debuginfo (ADR 0036),
 /// and caps sccache size when not overridden by the user.
 pub(super) fn cargo_worker_env(dir: &Path) -> Vec<(&'static str, String)> {
     if !dir.join("Cargo.toml").exists() {
@@ -193,7 +193,7 @@ pub(super) fn cargo_worker_env(dir: &Path) -> Vec<(&'static str, String)> {
     }
     let mut env = vec![
         ("CARGO_INCREMENTAL", "0".into()),
-        ("CARGO_PROFILE_DEV_DEBUG", "line-tables-only".into()),
+        ("CARGO_PROFILE_DEV_DEBUG", "0".into()),
     ];
     if let Some(s) = sccache() {
         env.push(("RUSTC_WRAPPER", s.display().to_string()));
@@ -202,6 +202,18 @@ pub(super) fn cargo_worker_env(dir: &Path) -> Vec<(&'static str, String)> {
         }
     }
     env
+}
+
+/// Start of the note a gate run leaves when the disk filled up: not a code failure (ADR 0036).
+pub const NO_SPACE: &str = "sem espaço em disco";
+
+/// Gate output that stopped for a full disk: not the code's fault (no heal round, no attempt counted).
+pub fn is_no_space(out: &str) -> bool {
+    out.starts_with(NO_SPACE)
+}
+
+fn ran_out_of_space(output: &str) -> bool {
+    output.contains("No space left on device") || output.contains("os error 28")
 }
 
 fn run_gates_within(dir: &Path, timeout: Duration) -> (bool, String) {
@@ -218,6 +230,10 @@ fn run_gates_within(dir: &Path, timeout: Duration) -> (bool, String) {
     let ok = r.as_ref().is_ok_and(|(s, ..)| s.success());
     tracing::info!(dir = %dir.display(), ok, secs = started.elapsed().as_secs(), "gates finished");
     match r {
+        Ok((_, out, _)) if !ok && ran_out_of_space(&out) => {
+            let free = super::autopilot::free_bytes(dir).map_or_else(|| "?".into(), |f| format!("{:.1}", f as f64 / (1u64 << 30) as f64));
+            (false, format!("{NO_SPACE}: {free} GB livres (gates: {cmd})"))
+        }
         Ok((_, out, _)) => {
             let summary = if ok { tail(&out) } else { extract_gate_failure(&out, 4_000) };
             (ok, format!("$ {cmd}\n{summary}"))
@@ -293,7 +309,20 @@ mod tests {
         std::fs::write(d.join("Cargo.toml"), "").unwrap();
         let env = cargo_worker_env(&d);
         assert!(env.iter().any(|(k, v)| *k == "CARGO_INCREMENTAL" && v == "0"));
-        assert!(env.iter().any(|(k, v)| *k == "CARGO_PROFILE_DEV_DEBUG" && v == "line-tables-only"));
+        assert!(env.iter().any(|(k, v)| *k == "CARGO_PROFILE_DEV_DEBUG" && v == "0"));
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
+    #[test]
+    fn a_full_disk_is_told_apart_from_a_code_failure() {
+        assert!(ran_out_of_space("error: failed to write: No space left on device (os error 28)"));
+        assert!(!ran_out_of_space("error[E0308]: mismatched types"));
+        let d = std::env::temp_dir().join(format!("moe-gates-enospc-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&d);
+        std::fs::create_dir_all(d.join(".moe")).unwrap();
+        std::fs::write(d.join(".moe/worktree.toml"), "gates = 'echo No space left on device; exit 1'").unwrap();
+        let (ok, out) = run_gates_within(&d, Duration::from_secs(10));
+        assert!(!ok && out.starts_with(NO_SPACE) && out.contains("GB livres"), "{out}");
         let _ = std::fs::remove_dir_all(&d);
     }
 

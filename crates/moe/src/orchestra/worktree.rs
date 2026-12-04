@@ -133,6 +133,8 @@ pub struct WorktreeScripts {
     pub gates_timeout: Option<u64>,
     /// Maximum consecutive auto-heal rounds on failed gates before escalating to `needs_you` (default 3, max 10).
     pub max_heal_attempts: Option<u32>,
+    /// Free GB below which Autopilot starts no worker and integrates nothing (default: a cold worker build plus 2 GB; ADR 0036).
+    pub min_free_gb: Option<u64>,
 }
 
 /// The scripts of the worktree `dir`; None when there is no file, or when it does not parse (logged).
@@ -176,11 +178,40 @@ pub fn setup_worktree(project: &Path, dir: &Path, branch: &str, card: i64, creat
     let Some(WorktreeScripts { setup: Some(script), timeout, .. }) = worktree_scripts(dir) else {
         return None;
     };
-    if !created {
+    // A worktree whose target clean_target removed (ADR 0036) is warmed again; any other reused one is left alone,
+    // because a setup script may not be idempotent.
+    let marker = cleaned_marker(dir);
+    let target_cleaned = marker.exists() && !dir.join("target").exists();
+    let _ = std::fs::remove_file(&marker);
+    if !created && !target_cleaned {
         tracing::info!(card, "worktree reused: setup script not run again");
         return None;
     }
     run_script("setup", &script, timeout, project, dir, branch, card).err().inspect(|e| tracing::warn!(card, error = %e, "worktree setup failed; the worker starts anyway"))
+}
+
+/// Left next to the worktree (outside the checkout, so git never sees it) by `clean_target`.
+fn cleaned_marker(dir: &Path) -> PathBuf {
+    dir.parent().unwrap_or(dir).join(format!(".cleaned-{}", dir.file_name().map_or_else(String::new, |n| n.to_string_lossy().into_owned())))
+}
+
+/// Deletes a worker worktree's cargo `target/` once the card leaves building/validating (ADR 0036).
+/// Only inside Moe's worker worktrees root, never a project checkout. Blocking; returns whether it was removed.
+pub fn clean_target(dir: &Path) -> bool {
+    let target = dir.join("target");
+    if !is_worker_worktree(dir) || !dir.join("Cargo.toml").exists() || !target.is_dir() {
+        return false;
+    }
+    // Rename first (atomic, outside the checkout so git never sees it): a quick return to building must not
+    // find a half-deleted target/ and skip the warm-up.
+    let nanos = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_nanos());
+    let trash = dir.parent().unwrap_or(dir).join(format!(".trash-{}-{nanos}", dir.file_name().map_or_else(String::new, |n| n.to_string_lossy().into_owned())));
+    let r = std::fs::rename(&target, &trash).and_then(|()| std::fs::remove_dir_all(&trash));
+    tracing::info!(dir = %dir.display(), ok = r.is_ok(), "worker target cleaned");
+    if r.is_ok() {
+        let _ = std::fs::write(cleaned_marker(dir), "");
+    }
+    r.is_ok()
 }
 
 /// Runs the project's archive script, if any, before the worktree is removed. Blocking.
@@ -211,6 +242,35 @@ mod tests {
         assert_eq!((s.setup.as_deref(), s.run, s.timeout, s.max_heal_attempts), (Some("cp -cRp \"$MOE_PROJECT/target\" ."), None, Some(5), Some(4)));
         assert_eq!(toml::from_str::<WorktreeScripts>("").unwrap(), WorktreeScripts::default());
         assert!(toml::from_str::<WorktreeScripts>("setpu = 'x'").is_err());
+    }
+
+    #[test]
+    fn clean_target_removes_only_a_worker_targets_and_marks_it() {
+        let root = moe_db::data_dir().join("worktrees").join(format!("moe-test-clean-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        let mk = |d: &Path, cargo: bool| {
+            std::fs::create_dir_all(d.join("target/debug")).unwrap();
+            std::fs::write(d.join("target/debug/x"), "x").unwrap();
+            if cargo {
+                std::fs::write(d.join("Cargo.toml"), "").unwrap();
+            }
+        };
+        let (w, no_cargo) = (root.join("card-1"), root.join("card-2"));
+        mk(&w, true);
+        mk(&no_cargo, false);
+        assert!(clean_target(&w));
+        assert!(!w.join("target").exists() && w.join("Cargo.toml").exists());
+        assert!(!std::fs::read_dir(&root).unwrap().any(|e| e.unwrap().file_name().to_string_lossy().starts_with(".trash-")), "no trash left");
+        assert!(cleaned_marker(&w).exists(), "marker so setup warms it again");
+        assert!(!clean_target(&w), "nothing left to clean");
+        assert!(!clean_target(&no_cargo) && no_cargo.join("target/debug/x").exists(), "no Cargo.toml: untouched");
+        let _ = std::fs::remove_dir_all(&root);
+        // outside the worktrees root (the project checkout, a temp dir): untouched
+        let out = std::env::temp_dir().join(format!("moe-clean-out-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&out);
+        mk(&out, true);
+        assert!(!clean_target(&out) && out.join("target/debug/x").exists());
+        let _ = std::fs::remove_dir_all(&out);
     }
 
     #[test]
@@ -248,6 +308,15 @@ mod tests {
         std::fs::remove_file(d.join("setup.marker")).unwrap();
         assert_eq!(setup_worktree(Path::new("/nonexistent"), &d, "moe/card-7", 7, false), None);
         assert!(!d.join("setup.marker").exists(), "a reused worktree does not run setup again");
+        std::fs::write(d.join("Cargo.toml"), "").unwrap();
+        assert_eq!(setup_worktree(Path::new("/nonexistent"), &d, "moe/card-7", 7, false), None);
+        assert!(!d.join("setup.marker").exists(), "no target/ alone is not enough: the script may not be idempotent");
+        std::fs::write(cleaned_marker(&d), "").unwrap();
+        assert_eq!(setup_worktree(Path::new("/nonexistent"), &d, "moe/card-7", 7, false), None);
+        assert!(d.join("setup.marker").exists(), "a worktree whose target clean_target removed is warmed again");
+        assert!(!cleaned_marker(&d).exists(), "once");
+        std::fs::remove_file(d.join("setup.marker")).unwrap();
+        std::fs::remove_file(d.join("Cargo.toml")).unwrap();
         archive_worktree(Path::new("/nonexistent"), &d, "moe/card-7", 7);
         assert!(d.join("archive.marker").exists());
         #[cfg(unix)]
