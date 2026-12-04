@@ -60,7 +60,7 @@ fn spec_key(c: &Card) -> String {
     cq::spec_rev(&c.title, &c.spec)
 }
 
-fn ack_mark(c: &Card) -> String {
+pub(super) fn ack_mark(c: &Card) -> String {
     format!("consequences acknowledged {}", spec_key(c))
 }
 
@@ -109,12 +109,17 @@ pub fn report_json(c: &Card) -> Option<serde_json::Value> {
 // ---- the model call ----------------------------------------------------------------------
 
 fn run_model(prompt: &str) -> Result<String, String> {
+    run_claude(MODEL, prompt, TIMEOUT)
+}
+
+/// A one-shot, tool-less `claude -p` call (also the FSD council's members, #152).
+pub(super) fn run_claude(model: &str, prompt: &str, timeout: Duration) -> Result<String, String> {
     let bin = moe_acp::which("claude").ok_or("the claude CLI was not found")?;
     let mut command = Command::new(bin);
     command
-        .args(["-p", "--model", MODEL, "--effort", "low", "--output-format", "text", "--no-session-persistence", "--tools", "", "--strict-mcp-config", "--disable-slash-commands"])
+        .args(["-p", "--model", model, "--effort", "low", "--output-format", "text", "--no-session-persistence", "--tools", "", "--strict-mcp-config", "--disable-slash-commands"])
         .current_dir(std::env::temp_dir());
-    let (status, stdout, stderr) = crate::platform::run_in_process_group_with_input(command, "claude", TIMEOUT, Some(prompt.to_owned()))?;
+    let (status, stdout, stderr) = crate::platform::run_in_process_group_with_input(command, "claude", timeout, Some(prompt.to_owned()))?;
     if status.success() {
         Ok(stdout)
     } else {
@@ -352,9 +357,12 @@ impl Moe {
         }
         let acked = acknowledged || stored_ack;
         let Gate::Ask(question) = cq::gate(&report, true, acked) else { return Ok(None) };
-        // FSD (#152) will route eligible questions to its council. Until then, ask the user.
+        // With FSD on, the council answers it unless the impact is irreversible (ADR 0029).
         tracing::info!(card = card.id, max = report.max_axis(), irreversible = report.irreversible, "consequences gate: card goes to needs_you");
         self.move_card(card.id, "needs_you", None, Some(&question), cx)?;
+        if !report.irreversible {
+            self.council_consider(card, super::council::Subject::Gate, question, cx);
+        }
         Ok(Some(format!("card #{} was not started: its consequences are high (max friction {}/5{}), so it waits in needs_you for the user. If the user says to go ahead, call spawn_worker again with acknowledged=true.", card.id, report.max_axis(), if report.irreversible { ", irreversible" } else { "" })))
     }
 }

@@ -472,6 +472,42 @@ impl Moe {
             }))
             .child(crate::view::icon(ph!("lightning"), 13., if auto_on { p.acc } else { p.subtle }))
             .child(i.t(if auto_on { "autopilot-on" } else { "autopilot-off" }));
+        // ---- FSD toggle and the council's decisions (ADR 0029) --------------------------
+        let fsd_on = crate::orchestra::fsd_enabled(project, coord.is_some());
+        let decisions = crate::store::with("council decisions", |db| db.council_decisions(&project.display().to_string())).unwrap_or_default();
+        let fsd_toggle = Button::new("board-fsd")
+            .ghost()
+            .small()
+            .tooltip(i.t("fsd-tip"))
+            .child(
+                h_flex()
+                    .gap(z(5.))
+                    .items_center()
+                    .child(crate::view::icon(ph!("git-fork"), 13., if fsd_on { p.acc } else { p.subtle }))
+                    .child(div().text_size(z(12.5)).font_weight(FontWeight::MEDIUM).text_color(if fsd_on { p.acc } else { p.muted }).child(i.t(if fsd_on { "fsd-on" } else { "fsd-off" }))),
+            )
+            .dropdown_menu({
+                let (e, proj, tr_on, tr_head, tr_none, tr_undo) = (entity.clone(), project.to_path_buf(), i.t(if fsd_on { "fsd-on" } else { "fsd-off" }), i.t("council-decisions"), i.t("council-empty"), i.t("council-overturn"));
+                move |menu, _, _| {
+                    let (e0, p0) = (e.clone(), proj.clone());
+                    let mut menu = menu.min_w(z(320.)).item(PopupMenuItem::new(tr_on.clone()).checked(fsd_on).on_click(move |_, _, cx| {
+                        crate::orchestra::set_fsd(&p0, !fsd_on);
+                        e0.update(cx, super::app::Moe::board_changed);
+                    }));
+                    menu = menu.separator().label(tr_head.clone());
+                    if decisions.is_empty() {
+                        menu = menu.label(tr_none.clone());
+                    }
+                    for d in decisions.iter().take(8) {
+                        let (e, id) = (e.clone(), d.id);
+                        let text = format!("#{} {}{}{}", d.card_id, if d.overturned { "↩ " } else { "" }, d.choice.chars().take(70).collect::<String>(), if d.overturned { String::new() } else { format!(" · {tr_undo}") });
+                        menu = menu.item(PopupMenuItem::new(text).disabled(d.overturned).on_click(move |_, _, cx| {
+                            e.update(cx, |this, cx| this.council_overturn(id, cx));
+                        }));
+                    }
+                    menu
+                }
+            });
         let gate_on = crate::orchestra::gate_enabled();
         let gate_tip = i.t("consequences-gate-tip");
         let gate_toggle = h_flex()
@@ -542,6 +578,7 @@ impl Moe {
             .child(div().flex_1())
             .child(gate_toggle)
             .child(autopilot_toggle)
+            .child(fsd_toggle)
             .child(
                 h_flex()
                     .flex_none()

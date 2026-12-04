@@ -22,7 +22,7 @@ mod checks;
 mod connect;
 mod mcp;
 mod migrate;
-mod perm;
+pub(crate) mod perm;
 mod plugins;
 mod projects;
 mod queue;
@@ -184,6 +184,7 @@ pub struct Moe {
     pub autopilot: crate::orchestra::Autopilot,
     /// Consequences reports in flight and which are expanded (orchestra/consequences.rs).
     pub consequences: crate::orchestra::Consequences,
+    pub council: crate::orchestra::Council,
     /// The composer starts with "/": the command list is showing.
     pub slash_open: bool,
     /// The highlighted row of that list.
@@ -368,6 +369,7 @@ impl Moe {
             integrating: None,
             autopilot: crate::orchestra::Autopilot::default(),
             consequences: crate::orchestra::Consequences::default(),
+            council: crate::orchestra::Council::default(),
             slash_open: false,
             slash_sel: 0,
             mention_cache: HashMap::new(),

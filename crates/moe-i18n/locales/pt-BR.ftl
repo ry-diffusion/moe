@@ -782,3 +782,12 @@ loop-blocked = [moe] Você enviou a mesma mensagem para { $to } 3 vezes e ela n�
 loop-needs-you = { $from } continua enviando a mesma mensagem para { $to }. Enviado: { $sent } Resposta: { $reply }
 limit-asks = { $title } parou no limite de rodadas e pergunta: { $question }
 needs-you-toast = Precisa de você
+
+council-allowed = O conselho permitiu desta vez: { $choice }
+council-rejected = O conselho recusou: { $choice }
+fsd-on = FSD
+fsd-off = FSD desligado
+fsd-tip = Full Self Developing: um conselho de três agentes (produto, engenharia, risco) responde às perguntas que esperariam por você, dentro de um orçamento diário de tokens. Ações irreversíveis ou que atingem o mundo externo ficam sempre com você. Precisa do Autopilot. Clique para ligar ou desligar.
+council-decisions = Decisões do conselho
+council-overturn = Reverter
+council-empty = Nenhuma decisão ainda
