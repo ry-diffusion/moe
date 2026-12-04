@@ -4,7 +4,7 @@ use gpui::Context;
 
 use crate::app::Moe;
 use crate::store;
-use super::{base_branch, git, run_gates, short, remove_worktree};
+use super::{base_branch, git, run_gates, short, remove_worktree, NO_SPACE};
 
 /// Merges `branch` into the project's checked-out branch and runs the gates on the
 /// result. Refuses on a dirty checkout; undoes the merge when it conflicts, or when the gates
@@ -100,11 +100,17 @@ fn integrate_with(project: &Path, branch: &str, base: Option<String>, gates: imp
     Ok(out)
 }
 
+/// An integrate that hit a full disk and whose merge was undone: the card stays ready.
+fn is_no_space_undone(e: &str) -> bool {
+    e.starts_with("gates failed after the merge (merge undone)") && e.contains(NO_SPACE)
+}
+
 impl Moe {
     pub(super) fn integrated(&mut self, id: i64, project: &Path, r: Result<String, String>, cx: &mut Context<Self>) {
         self.integrating = None;
         match r {
             Ok(out) => {
+                self.autopilot.nospace_free = None;
                 store::with("gate log", |db| db.log(id, "gate", &format!("integrated: {}", short(&out, 1500))));
                 self.autopilot_landed(id, project);
                 let _ = self.move_card(id, "done", None, Some("merged and gates pass on the whole"), cx);
@@ -120,6 +126,17 @@ impl Moe {
             }
             Err(e) => {
                 store::with("gate log", |db| db.log(id, "gate", &format!("integration failed: {}", short(&e, 1500))));
+                // A full disk is not a code error: only when the merge was undone (a left-in merge goes the normal way), the card stays ready and Autopilot retries once there is room.
+                if is_no_space_undone(&e) {
+                    // Retry only once free space has grown past what it was at the failure.
+                    self.autopilot.nospace_free = super::autopilot::free_bytes(project);
+                    tracing::warn!(card = id, "integrate stopped: {}", short(&e, 200));
+                    let note = format!("{NO_SPACE}: integrate of card #{id} stopped (merge undone, card stays ready); free disk and integrate again. {}", short(e.lines().find(|l| l.starts_with(NO_SPACE)).unwrap_or(&e), 300));
+                    store::with("no space note", |db| db.log(id, "note", &note));
+                    self.notify_coordinator(project, format!("[moe] {note}"), false, cx);
+                    cx.notify();
+                    return;
+                }
                 let _ = self.move_card(id, "building", None, Some(&format!("integration failed: {}", short(&e, 800))), cx);
             }
         }
@@ -129,6 +146,14 @@ impl Moe {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn enospc_stops_integrate_only_when_the_merge_was_undone() {
+        let full = format!("{NO_SPACE}: 1.0 GB livres (gates: x)");
+        assert!(super::is_no_space_undone(&format!("gates failed after the merge (merge undone):\n{full}")));
+        assert!(!super::is_no_space_undone(&format!("gates failed after the merge, but the checkout changed meanwhile so the merge abc was left in:\n{full}")));
+        assert!(!super::is_no_space_undone("gates failed after the merge (merge undone):\nerror[E0308]"));
+    }
+
     use super::*;
 
     fn sh(d: &Path, args: &[&str]) -> String {
