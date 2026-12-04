@@ -67,6 +67,8 @@ impl Moe {
         let before = store::with("card", |db| db.card(id)).ok_or("no such card")?;
         let card = store::with("move card", |db| db.move_card(id, lane, epoch, note)).ok_or("move refused (stale lease epoch or bad lane)")?;
         let project = PathBuf::from(&card.project);
+        // Read before the unarchive below: it reopens the worker a card sent back needs.
+        let worker_alive = before.session_key.as_ref().is_some_and(|k| self.sessions.iter().any(|s| &s.key == k && s.role == "worker" && !s.archived));
         // Before anything is sent: an archived worker/reviewer that is needed again comes back first.
         if before.lane != card.lane {
             self.auto_unarchive_for_card(id, &card.lane, cx);
@@ -104,7 +106,11 @@ impl Moe {
                     text.push_str(&format!(" (affects dependent cards: {})", affected.join(", ")));
                 }
             }
-            self.notify_coordinator(&project, text, card.urgent && card.lane == "inbox", cx);
+            let urgent_inbox = card.urgent && card.lane == "inbox";
+            match super::notices::move_wake(&before.lane, &card.lane, note.is_some(), worker_alive, urgent_inbox) {
+                super::notices::Wake::Now => self.notify_coordinator(&project, text, urgent_inbox, cx),
+                super::notices::Wake::Later => self.note_routine(&project, format!("#{id}"), format!("#{id} → {}", card.lane), cx),
+            }
             self.plugins_card_moved(&card, &before.lane);
         }
         self.board_changed(cx);
