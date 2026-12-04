@@ -189,6 +189,7 @@ impl Moe {
             let _g = crate::slow::guard("refresh_cards_cache");
             self.refresh_cards_cache();
         }
+        self.ensure_consequences(cx);
         {
             let _g = crate::slow::guard("autopilot_soon");
             self.autopilot_soon(cx);

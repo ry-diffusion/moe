@@ -12,3 +12,34 @@ pub mod windows_tray;
 pub use unix::*;
 #[cfg(windows)]
 pub use windows::*;
+
+fn feed_stdin(stdin: Option<std::process::ChildStdin>, input: Option<String>) {
+    use std::io::Write as _;
+
+    if let (Some(mut stdin), Some(input)) = (stdin, input) {
+        std::thread::spawn(move || {
+            let _ = stdin.write_all(input.as_bytes());
+        });
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn process_group_passes_input_and_closes_stdin() {
+        #[cfg(unix)]
+        let command = shell_command("cat", false);
+        #[cfg(windows)]
+        let command = {
+            let mut command = std::process::Command::new("powershell.exe");
+            command.args(["-NoProfile", "-NonInteractive", "-Command", "[Console]::Write([Console]::In.ReadToEnd())"]);
+            command
+        };
+        let input = "risk report prompt\nsecond line";
+        let (status, stdout, _) = run_in_process_group_with_input(command, "echo stdin", std::time::Duration::from_secs(10), Some(input.into())).unwrap();
+        assert!(status.success());
+        assert_eq!(stdout, input);
+    }
+}
