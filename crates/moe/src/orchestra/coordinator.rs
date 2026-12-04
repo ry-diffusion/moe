@@ -1,4 +1,5 @@
 use std::path::{Path, PathBuf};
+use std::time::{Duration, Instant};
 
 use gpui::Context;
 use moe_acp::AgentKind;
@@ -6,7 +7,7 @@ use moe_core::Item;
 
 use crate::app::Moe;
 use crate::store;
-use super::{is_worker_worktree, cards_json, effective_pick, project_pick, coordinator_prompt, LEASE, short};
+use super::{notices, is_worker_worktree, cards_json, effective_pick, project_pick, coordinator_prompt, LEASE, short};
 
 impl Moe {
     /// Switches the orchestrator on for a project (or opens its coordinator).
@@ -110,6 +111,7 @@ impl Moe {
             s.archived = true;
         }
         self.coord_queue.remove(&cid);
+        self.coord_later.remove(&cid);
         self.save(cid);
         tracing::info!(project = %project.display(), cid, "orchestrator stopped");
         self.board_changed(cx);
@@ -120,11 +122,47 @@ impl Moe {
         let _g = crate::slow::guard("notify_coordinator");
         let Some(cid) = self.coordinator(project) else { return };
         let q = self.coord_queue.entry(cid).or_default();
+        // A waking notice carries the routine ones held back so far.
+        if let Some((_, items)) = self.coord_later.remove(&cid) {
+            q.push(notices::digest(&items));
+        }
         if urgent {
             q.insert(0, format!("URGENT: {text}"));
         } else {
             q.push(text);
         }
+        self.flush_coordinator(cid, cx);
+    }
+
+    /// Holds a routine event for the digest instead of waking the coordinator. Goes out with the
+    /// next waking notice, or alone after the project's delay. Batching off: wakes at once.
+    pub fn note_routine(&mut self, project: &Path, key: String, line: String, full: String, cx: &mut Context<Self>) {
+        let Some(cid) = self.coordinator(project) else { return };
+        let delay = match notices::route(notices::batch_delay(project), full) {
+            Ok(d) => d,
+            Err(full) => return self.notify_coordinator(project, full, false, cx),
+        };
+        let (_, items) = self.coord_later.entry(cid).or_insert_with(|| (Instant::now(), vec![]));
+        let first = items.is_empty();
+        items.push(notices::Routine { key, line });
+        if first {
+            cx.spawn(async move |this, cx| {
+                cx.background_executor().timer(delay).await;
+                let _ = this.update(cx, |this, cx| this.flush_routine(cid, delay, cx));
+            })
+            .detach();
+        }
+    }
+
+    /// The digest delay ran out: send it alone. A digest sent meanwhile restarted the clock, so a stale timer does nothing.
+    fn flush_routine(&mut self, cid: u64, delay: Duration, cx: &mut Context<Self>) {
+        let Some((since, items)) = self.coord_later.get(&cid) else { return };
+        if since.elapsed() < delay {
+            return;
+        }
+        let d = notices::digest(items);
+        self.coord_later.remove(&cid);
+        self.coord_queue.entry(cid).or_default().push(d);
         self.flush_coordinator(cid, cx);
     }
 
@@ -176,7 +214,8 @@ impl Moe {
                     store::with("spent", |db| db.add_spent(c.id, tokens as i64 - c.spent_tokens));
                 }
                 if !s.sleep_cut || self.sleeping_until(sid).is_none() {
-                    self.notify_coordinator(&PathBuf::from(&c.project), format!("worker of card #{} \"{}\" ended a turn (card in {}): {}", c.id, c.title, c.lane, short(last, 500)), false, cx);
+                    let full = format!("worker of card #{} \"{}\" ended a turn (card in {}): {}", c.id, c.title, c.lane, short(last, 500));
+                    self.note_routine(&PathBuf::from(&c.project), format!("turn #{}", c.id), format!("#{} worker ended a turn in {}: {}", c.id, c.lane, short(last, 200)), full, cx);
                 }
                 self.stop_finished_agents(Some(c.id), cx);
                 self.board_changed(cx);
