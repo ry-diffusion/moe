@@ -458,6 +458,7 @@ orch-agent-next = Vale na próxima vez que o orquestrador ligar
 orch-restart = Reiniciar orquestrador agora
 orch-workers = Workers
 orch-workers-auto = Igual ao orquestrador
+orch-lean = Agentes enxutos (só os MCPs do Moe)
 orch-reviewers = Revisores
 orch-reviewers-auto = Mesmo engine, Sonnet no Claude
 role-worker = Worker
