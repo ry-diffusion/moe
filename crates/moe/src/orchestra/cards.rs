@@ -109,7 +109,7 @@ impl Moe {
             let urgent_inbox = card.urgent && card.lane == "inbox";
             match super::notices::move_wake(&before.lane, &card.lane, note.is_some(), worker_alive, urgent_inbox) {
                 super::notices::Wake::Now => self.notify_coordinator(&project, text, urgent_inbox, cx),
-                super::notices::Wake::Later => self.note_routine(&project, format!("#{id}"), format!("#{id} → {}", card.lane), cx),
+                super::notices::Wake::Later => self.note_routine(&project, format!("#{id}"), format!("#{id} → {}", card.lane), text, cx),
             }
             self.plugins_card_moved(&card, &before.lane);
         }
