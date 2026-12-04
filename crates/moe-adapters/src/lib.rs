@@ -65,7 +65,7 @@ pub struct Choice {
     pub resume: Option<String>,
     /// Claude permission mode: default, acceptEdits, plan, bypassPermissions.
     pub permission_mode: Option<String>,
-    /// Lean agent (ADR 0036): Claude opens with only Moe's MCPs, no skills, commands or plugins.
+    /// Lean agent (ADR 0037): Claude opens with only Moe's MCPs, no skills, commands or plugins.
     pub lean: bool,
     /// MCP server names (from the user's Claude config) a lean agent keeps.
     pub keep_mcp: Vec<String>,

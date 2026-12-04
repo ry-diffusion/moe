@@ -64,7 +64,7 @@ impl Moe {
             .and_then(|s| s.card_id)
             .and_then(|id| crate::store::with("session card", |db| db.card(id)))
             .map(|c| (std::path::PathBuf::from(c.project), c.id));
-        // Workers and reviewers of a card run lean unless the project opted out (ADR 0036); chat and coordinator keep the full config.
+        // Workers and reviewers of a card run lean unless the project opted out (ADR 0037); chat and coordinator keep the full config.
         let lean_project = self.sessions.iter().find(|s| s.id == sid)
             .filter(|s| agent == AgentKind::Claude && matches!(s.role.as_str(), "worker" | "reviewer"))
             .and_then(|s| s.card_id)

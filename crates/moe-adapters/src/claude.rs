@@ -173,7 +173,7 @@ impl Claude {
             cmd.args(["--mcp-config", &json!({"mcpServers": servers}).to_string()]);
         }
         if choice.lean {
-            // Lean agent (ADR 0036): only the MCPs above, no skills/commands, and no user-level settings (plugins, hooks).
+            // Lean agent (ADR 0037): only the MCPs above, no skills/commands, and no user-level settings (plugins, hooks).
             cmd.args(["--strict-mcp-config", "--disable-slash-commands", "--setting-sources", "project,local"]);
         }
         if let Some(m) = &choice.model {
