@@ -574,7 +574,7 @@ impl Db {
     /// old worker is fenced off. Returns their ids.
     pub fn expire_leases(&self, at: i64) -> Result<Vec<i64>> {
         let ids: Vec<i64> = {
-            let mut st = self.conn.prepare("SELECT id FROM cards WHERE lease_until IS NOT NULL AND lease_until < ?1 AND lane IN ('building', 'validating')")?;
+            let mut st = self.conn.prepare("SELECT id FROM cards WHERE lease_until IS NOT NULL AND lease_until < ?1 AND lane = 'building'")?;
             st.query_map([at], |r| r.get(0))?.collect::<rusqlite::Result<_>>()?
         };
         for id in &ids {
@@ -863,6 +863,12 @@ mod tests {
         assert_eq!(db.card(id).unwrap().lane, "inbox");
         assert!(!db.heartbeat(id, e1, Duration::from_secs(60)).unwrap());
         assert!(matches!(db.move_card(id, "ready", Some(e1), None), Err(DbError::Fenced { .. })));
+        // Validating belongs to Moe (gates, then the reviewer); a quiet worker there keeps the card.
+        let v = card(&db, "v", false);
+        let ev = db.lease(v, "w3", None, None, Duration::from_secs(60)).unwrap();
+        db.move_card(v, "validating", Some(ev), None).unwrap();
+        assert_eq!(db.expire_leases(now() + 3600).unwrap(), Vec::<i64>::new());
+        assert_eq!(db.card(v).unwrap().lane, "validating");
         let e2 = db.lease(id, "w2", None, None, Duration::from_secs(60)).unwrap();
         assert!(e2 > e1);
         assert_eq!(db.move_card(id, "validating", Some(e2), Some("tests pass")).unwrap().lane, "validating");
