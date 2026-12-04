@@ -282,7 +282,7 @@ mod tests {
     fn the_roster_mixes_agents_and_degrades_to_one() {
         assert_eq!(roster(true, true).iter().map(|m| m.engine).collect::<Vec<_>>(), [Engine::Claude, Engine::Codex, Engine::Claude]);
         assert_eq!(roster(true, false).len(), 3);
-        assert!(roster(false, false).is_empty());
+        assert_eq!(roster(false, false), vec![]);
     }
 
     #[test]

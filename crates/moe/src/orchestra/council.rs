@@ -3,7 +3,7 @@
 //! prompts, tally, budget) are in moe-core; here: the model calls, the budget, the triggers
 //! and what a decision does. Any failure leaves the question with the user, as before.
 //!
-//! Sources: a worker's or Moe's question that sent a card to needs_you, the consequences gate,
+//! Sources: a worker's or Moe's question that sent a card to `needs_you`, the consequences gate,
 //! and a worker's tool-permission prompt. A council never answers an `AskUserQuestion` form.
 
 use std::collections::HashSet;
@@ -129,14 +129,13 @@ fn deliberate(q: &Question, preset: Option<Framing>) -> Result<Outcome, String> 
     let roster = cn::roster(moe_acp::which("claude").is_some(), moe_acp::which("codex").is_some());
     let Some(first) = roster.first() else { return Err("no agent CLI (claude or codex) was found".into()) };
     let mut tokens = 0;
-    let framing = match preset {
-        Some(f) => f,
-        None => {
-            let prompt = cn::framing_prompt(q);
-            let text = run_member(first, &prompt)?;
-            tokens += cn::tokens(&prompt, &text);
-            cn::parse_framing(&text).ok_or_else(|| format!("could not frame the question: {}", short(&text, 160)))?
-        }
+    let framing = if let Some(f) = preset {
+        f
+    } else {
+        let prompt = cn::framing_prompt(q);
+        let text = run_member(first, &prompt)?;
+        tokens += cn::tokens(&prompt, &text);
+        cn::parse_framing(&text).ok_or_else(|| format!("could not frame the question: {}", short(&text, 160)))?
     };
     if framing.guarded {
         return Err("an option is irreversible or outward-facing: the user decides".into());
@@ -300,7 +299,7 @@ impl Moe {
         }
     }
 
-    /// Overturn: the decision is marked, the card (if any) goes back to needs_you for the user.
+    /// Overturn: the decision is marked, the card (if any) goes back to `needs_you` for the user.
     pub fn council_overturn(&mut self, id: i64, cx: &mut Context<Self>) {
         let Some((d, _)) = store::with("council decision", |db| db.council_decision(id)).flatten() else { return };
         if !store::with("overturn", |db| db.overturn_council_decision(id)).unwrap_or(false) {
