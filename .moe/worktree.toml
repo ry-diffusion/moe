@@ -2,3 +2,5 @@
 setup = "sh scripts/worktree-setup.sh"
 # Gates match CI.
 gates = "cargo build --workspace --quiet && cargo test --workspace --quiet && cargo clippy --workspace --all-targets --quiet -- -D warnings"
+# Autopilot starts no worker and integrates nothing below this much free disk (GB). Default: cold worker build (4) + 2.
+min_free_gb = 6
