@@ -1,0 +1,338 @@
+//! FSD council (ADR 0029, card #152): with FSD on for a project, open questions go to three
+//! members of mixed agents/models instead of waiting for the user. The pure parts (guardrails,
+//! prompts, tally, budget) are in moe-core; here: the model calls, the budget, the triggers
+//! and what a decision does. Any failure leaves the question with the user, as before.
+//!
+//! Sources: a worker's or Moe's question that sent a card to needs_you, the consequences gate,
+//! and a worker's tool-permission prompt. A council never answers an `AskUserQuestion` form.
+
+use std::collections::HashSet;
+use std::path::{Path, PathBuf};
+use std::process::Command;
+use std::time::Duration;
+
+use gpui::Context;
+use moe_core::council::{self as cn, Answer, Engine, Framing, Member, Opt, Question};
+use moe_db::Card;
+
+use crate::app::Moe;
+use crate::store;
+use super::{autopilot_enabled, list_adrs, project_key, short};
+
+const TIMEOUT: Duration = Duration::from_secs(150);
+/// One council: a framing call and two rounds of three members.
+const CALLS: i64 = 7;
+/// What one call is assumed to cost when budgeting, before the real size is known.
+const CALL_ESTIMATE: i64 = 3_000;
+/// A card that already had this many live council decisions waits for the user.
+const MAX_PER_CARD: usize = 3;
+
+#[derive(Default)]
+pub struct Council {
+    /// Questions already sent to a council (card, question): a worker repeating itself is not re-asked.
+    asked: HashSet<(i64, String)>,
+    inflight: usize,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Subject {
+    /// A free-text question for the card's worker.
+    Escalation,
+    /// The consequences gate: start the card anyway?
+    Gate,
+    /// A worker's tool-permission prompt.
+    Permission { sid: u64, idx: usize },
+}
+
+// ---- settings ----------------------------------------------------------------------------
+
+/// FSD is off by default and needs Autopilot.
+pub fn fsd_enabled(project: &Path, has_orchestrator: bool) -> bool {
+    store::with("fsd", |db| db.setting(&format!("fsd:{}", project_key(project)))).flatten().as_deref() == Some("1") && autopilot_enabled(project, has_orchestrator)
+}
+
+pub fn set_fsd(project: &Path, on: bool) {
+    tracing::info!(project = %project.display(), on, "fsd toggled");
+    store::with("fsd", |db| db.set_setting(&format!("fsd:{}", project_key(project)), if on { "1" } else { "0" }));
+}
+
+fn budget(project: &Path) -> i64 {
+    store::with("fsd budget", |db| db.setting(&format!("fsd_budget:{}", project_key(project)))).flatten().and_then(|v| v.parse().ok()).unwrap_or(cn::DEFAULT_BUDGET)
+}
+
+fn spent_key(project: &Path) -> String {
+    format!("fsd_spent:{}:{}", project_key(project), moe_db::now() / 86_400)
+}
+
+fn spent_today(project: &Path) -> i64 {
+    store::with("fsd spent", |db| db.setting(&spent_key(project))).flatten().and_then(|v| v.parse().ok()).unwrap_or(0)
+}
+
+fn add_spent(project: &Path, tokens: i64) {
+    store::with("fsd spent", |db| db.set_setting(&spent_key(project), &(spent_today(project) + tokens).to_string()));
+}
+
+// ---- the model calls ---------------------------------------------------------------------
+
+fn run_member(m: &Member, prompt: &str) -> Result<String, String> {
+    match m.engine {
+        Engine::Claude => super::consequences::run_claude(m.model, prompt, TIMEOUT),
+        Engine::Codex => {
+            let bin = moe_acp::which("codex").ok_or("the codex CLI was not found")?;
+            let out = std::env::temp_dir().join(format!("moe-council-{}-{}.txt", std::process::id(), m.role));
+            let mut command = Command::new(bin);
+            command.args(["exec", "--skip-git-repo-check", "--ephemeral", "-s", "read-only", "-C"]).arg(std::env::temp_dir()).arg("-o").arg(&out).arg("-").current_dir(std::env::temp_dir());
+            let (status, _, stderr) = crate::platform::run_in_process_group_with_input(command, "codex", TIMEOUT, Some(prompt.to_owned()))?;
+            let text = std::fs::read_to_string(&out);
+            let _ = std::fs::remove_file(&out);
+            if status.success() { text.map_err(|e| e.to_string()) } else { Err(short(&stderr, 300)) }
+        }
+    }
+}
+
+/// The result of a council: what was asked, who voted, what won.
+struct Outcome {
+    framing: Framing,
+    votes: Vec<(String, Answer)>,
+    verdict: cn::Verdict,
+    tokens: i64,
+}
+
+/// One round: every member answers in parallel; a member that fails or answers badly is out.
+fn round(roster: &[Member], q: &Question, f: &Framing, previous: &[(String, Answer)], tokens: &mut i64) -> Vec<(String, Answer)> {
+    let results: Vec<_> = std::thread::scope(|s| {
+        let handles: Vec<_> = roster
+            .iter()
+            .map(|m| {
+                let others: Vec<_> = previous.iter().filter(|(r, _)| r != m.role).cloned().collect();
+                let prompt = cn::member_prompt(m.role, q, f, &others);
+                s.spawn(move || {
+                    let r = run_member(m, &prompt);
+                    (m.role, cn::tokens(&prompt, r.as_deref().unwrap_or_default()), r.and_then(|t| cn::parse_answer(&t, f).ok_or_else(|| format!("not an answer: {}", short(&t, 160)))))
+                })
+            })
+            .collect();
+        handles.into_iter().filter_map(|h| h.join().ok()).collect()
+    });
+    let mut votes = vec![];
+    for (role, used, r) in results {
+        *tokens += used;
+        match r {
+            Ok(a) => votes.push((role.to_owned(), a)),
+            Err(e) => tracing::warn!(role, error = %e, "council: member out"),
+        }
+    }
+    votes
+}
+
+fn deliberate(q: &Question, preset: Option<Framing>) -> Result<Outcome, String> {
+    let roster = cn::roster(moe_acp::which("claude").is_some(), moe_acp::which("codex").is_some());
+    let Some(first) = roster.first() else { return Err("no agent CLI (claude or codex) was found".into()) };
+    let mut tokens = 0;
+    let framing = match preset {
+        Some(f) => f,
+        None => {
+            let prompt = cn::framing_prompt(q);
+            let text = run_member(first, &prompt)?;
+            tokens += cn::tokens(&prompt, &text);
+            cn::parse_framing(&text).ok_or_else(|| format!("could not frame the question: {}", short(&text, 160)))?
+        }
+    };
+    if framing.guarded {
+        return Err("an option is irreversible or outward-facing: the user decides".into());
+    }
+    let first_round = round(&roster, q, &framing, &[], &mut tokens);
+    let votes = if first_round.len() < 2 { first_round } else { round(&roster, q, &framing, &first_round, &mut tokens) };
+    // A member that fell out in the rebuttal round keeps its first answer.
+    let votes: Vec<_> = roster.iter().filter_map(|m| votes.iter().find(|(r, _)| r == m.role).cloned()).collect();
+    let verdict = cn::tally(&votes, &framing).ok_or("fewer than two members answered")?;
+    Ok(Outcome { framing, votes, verdict, tokens })
+}
+
+fn preset(subject: &Subject) -> Option<Framing> {
+    let opts = |no: &str, yes: &str| Framing { options: vec![Opt { letter: 'A', text: no.into(), conservative: true }, Opt { letter: 'B', text: yes.into(), conservative: false }], guarded: false };
+    match subject {
+        Subject::Escalation => None,
+        Subject::Gate => Some(opts("Do not start the card; keep it waiting for the user", "Start the card, applying the listed mitigations")),
+        Subject::Permission { .. } => Some(opts("Reject this tool call", "Allow this tool call once")),
+    }
+}
+
+// ---- triggers and effects ----------------------------------------------------------------
+
+struct Job {
+    subject: Subject,
+    project: PathBuf,
+    card: Option<Card>,
+    question: String,
+    adrs: Vec<String>,
+}
+
+impl Moe {
+    /// Sends a question that is waiting for the user to the council, when FSD is on and the
+    /// guardrails, the budget and the per-card limit allow. Otherwise nothing changes.
+    pub(crate) fn council_consider(&mut self, card: &Card, subject: Subject, question: String, cx: &mut Context<Self>) {
+        let project = PathBuf::from(&card.project);
+        self.council_start(&project, Some(card.clone()), subject, question, cx);
+    }
+
+    /// A tool-permission prompt of a worker in an FSD project.
+    pub(crate) fn council_permission(&mut self, sid: u64, idx: usize, cx: &mut Context<Self>) {
+        let Some(project) = self.project_of(sid) else { return };
+        let Some(s) = self.sessions.iter().find(|s| s.id == sid).filter(|s| s.role == "worker") else { return };
+        let Some(moe_core::Item::Permission(p)) = s.t.items.get(idx).filter(|it| matches!(it, moe_core::Item::Permission(p) if p.answer.is_none() && p.questions.is_empty())) else { return };
+        let question = format!("The worker asks to run the tool {} on: {}", p.tool.as_deref().unwrap_or(&p.title), p.command.as_deref().or(p.target.as_deref()).unwrap_or(&p.title));
+        let card = s.card_id.and_then(|id| store::with("card", |db| db.card(id)));
+        self.council_start(&project, card, Subject::Permission { sid, idx }, question, cx);
+    }
+
+    fn council_start(&mut self, project: &Path, card: Option<Card>, subject: Subject, question: String, cx: &mut Context<Self>) {
+        if super::is_worker_worktree(project) || !fsd_enabled(project, self.coordinator(project).is_some()) {
+            return;
+        }
+        let id = card.as_ref().map_or(0, |c| c.id);
+        let note = |text: &str| {
+            tracing::info!(card = id, why = text, "council: question stays with the user");
+            if let Some(c) = &card {
+                store::with("council note", |db| db.log(c.id, "note", &format!("Council not used: {text}")));
+            }
+        };
+        // The card's own text counts too: a spec about publishing is not the council's to approve.
+        if let Some(why) = cn::guardrail(&question).or_else(|| card.as_ref().and_then(|c| cn::guardrail(&format!("{} {}", c.title, c.spec))).filter(|_| subject != Subject::Gate)) {
+            return note(&format!("guardrail ({why})"));
+        }
+        let key = short(&question, 400);
+        if !self.council.asked.insert((id, key)) {
+            return;
+        }
+        let live = store::with("council", |db| db.council_decisions(&project.display().to_string())).unwrap_or_default().iter().filter(|d| d.card_id == id && !d.overturned).count();
+        if id != 0 && live >= MAX_PER_CARD {
+            return note("this card already had several council decisions");
+        }
+        if !cn::within_budget(spent_today(project), budget(project), CALLS * CALL_ESTIMATE) {
+            return note("the daily council budget is spent");
+        }
+        let adrs = list_adrs(project).into_iter().filter(|(_, _, status, _)| status == "accepted").map(|(n, title, _, _)| format!("ADR {n:04} {title}")).collect();
+        let job = Job { subject, project: project.to_path_buf(), card, question, adrs };
+        self.council.inflight += 1;
+        tracing::info!(card = id, subject = ?job.subject, "council: deliberating");
+        cx.spawn(async move |this, cx| {
+            let r = cx
+                .background_executor()
+                .spawn(async move {
+                    let (title, spec) = job.card.as_ref().map_or((String::new(), String::new()), |c| (c.title.clone(), short(&c.spec, 3000)));
+                    let q = Question { card_title: &title, card_spec: &spec, question: &job.question, adrs: &job.adrs };
+                    let r = deliberate(&q, preset(&job.subject));
+                    if let Ok(o) = &r {
+                        add_spent(&job.project, o.tokens);
+                    }
+                    (job, r)
+                })
+                .await;
+            let _ = this.update(cx, |this, cx| {
+                this.council.inflight -= 1;
+                this.council_done(r.0, r.1, cx);
+            });
+        })
+        .detach();
+    }
+
+    fn council_done(&mut self, job: Job, r: Result<Outcome, String>, cx: &mut Context<Self>) {
+        let id = job.card.as_ref().map_or(0, |c| c.id);
+        let project = job.project.display().to_string();
+        let o = match r {
+            Ok(o) => o,
+            Err(e) => {
+                tracing::warn!(card = id, error = %e, "council: no decision; the user decides");
+                if id != 0 {
+                    store::with("council note", |db| db.log(id, "note", &format!("Council could not decide: {}", short(&e, 300))));
+                }
+                return;
+            }
+        };
+        let adrs: Vec<String> = vec![];
+        let (title, spec) = job.card.as_ref().map_or((String::new(), String::new()), |c| (c.title.clone(), c.spec.clone()));
+        let q = Question { card_title: &title, card_spec: &spec, question: &job.question, adrs: &adrs };
+        let record = cn::record(&q, &o.framing, &o.votes, &o.verdict);
+        let choice = format!("{}) {}", o.verdict.choice, o.framing.text(o.verdict.choice));
+        tracing::info!(card = id, %choice, basis = o.verdict.basis, "council: decided");
+        store::with("council decision", |db| db.add_council_decision(id, &project, &job.question, &choice, &record));
+        if id != 0 {
+            // A note, not a decision: the decision log feeds the consequences hold.
+            store::with("council note", |db| db.log(id, "note", &record));
+        }
+        let yes = o.verdict.choice == 'B';
+        match &job.subject {
+            Subject::Permission { sid, idx } => {
+                let note = self.i18n.ta(if yes { "council-allowed" } else { "council-rejected" }, &[("choice", choice.into())]);
+                if let Some(s) = self.session_mut(*sid)
+                    && matches!(s.t.items.get(*idx), Some(moe_core::Item::Permission(p)) if p.answer.is_none())
+                {
+                    crate::app::perm::answer_permission_by_council(s, *idx, yes, note);
+                }
+            }
+            Subject::Gate => {
+                if let Some(c) = job.card.as_ref().filter(|_| yes) {
+                    store::with("ack", |db| db.log(c.id, "decision", &super::consequences::ack_mark(c)));
+                    // Back to the inbox: Autopilot starts it and the gate finds the acknowledgement.
+                    let _ = self.move_card(c.id, "inbox", None, Some("Decided by council: start despite the consequences"), cx);
+                }
+            }
+            Subject::Escalation => {
+                if let Some(c) = &job.card {
+                    self.council_resume(c, &record, cx);
+                }
+            }
+        }
+        self.board_changed(cx);
+    }
+
+    /// The worker that asked gets the answer and the card goes back to work; without a live
+    /// worker the card returns to the inbox with the answer in its notes.
+    fn council_resume(&mut self, card: &Card, record: &str, cx: &mut Context<Self>) {
+        let worker = card.session_key.as_ref().and_then(|k| self.sessions.iter().find(|s| &s.key == k && s.role == "worker" && !s.archived)).map(|s| s.id);
+        let lane = if worker.is_some() { "building" } else { "inbox" };
+        if self.move_card(card.id, lane, None, None, cx).is_err() {
+            return;
+        }
+        if let Some(wid) = worker {
+            self.send_system(wid, format!("[moe] The council answered your question (the user can overturn it). Continue with it:\n{}", short(record, 3000)), "note", cx);
+        }
+    }
+
+    /// Overturn: the decision is marked, the card (if any) goes back to needs_you for the user.
+    pub fn council_overturn(&mut self, id: i64, cx: &mut Context<Self>) {
+        let Some((d, _)) = store::with("council decision", |db| db.council_decision(id)).flatten() else { return };
+        if !store::with("overturn", |db| db.overturn_council_decision(id)).unwrap_or(false) {
+            return;
+        }
+        tracing::info!(decision = id, card = d.card_id, "council: decision overturned");
+        if d.card_id != 0 {
+            if let Some(c) = store::with("card", |db| db.card(d.card_id)) {
+                store::with("unack", |db| db.delete_events(c.id, "decision", &super::consequences::ack_mark(&c)));
+                self.council.asked.retain(|(card, _)| *card != c.id);
+                let note = format!("The user overturned the council's decision ({}). Question: {}", d.choice, short(&d.question, 400));
+                let _ = self.move_card(c.id, "needs_you", None, Some(&note), cx);
+                if let Some(wid) = c.session_key.as_ref().and_then(|k| self.sessions.iter().find(|s| &s.key == k && s.role == "worker" && !s.archived)).map(|s| s.id) {
+                    self.send_system(wid, format!("[moe] The user overturned the council's decision ({}). Stop and wait: the user will answer this question: {}", d.choice, short(&d.question, 600)), "note", cx);
+                }
+            }
+        }
+        cx.notify();
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_gate_and_permission_framings_make_the_conservative_option_a() {
+        for s in [Subject::Gate, Subject::Permission { sid: 1, idx: 0 }] {
+            let f = preset(&s).unwrap();
+            assert_eq!((f.conservative(), f.options.len(), f.guarded), ('A', 2, false));
+        }
+        assert!(preset(&Subject::Escalation).is_none(), "free text is framed by a model");
+    }
+
+}
