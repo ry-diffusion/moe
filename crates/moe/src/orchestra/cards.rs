@@ -14,6 +14,7 @@ use super::{short, run_gates, base_branch, reviewer_prompt, project_key, git, wi
 pub fn tool_allowed(role: &str, tool: &str, from_lane: Option<&str>, to_lane: Option<&str>) -> Result<(), String> {
     let r = match role {
         "worker" | "reviewer" if matches!(tool, "spawn_worker" | "integrate" | "set_base_branch" | "board_add" | "board_link_design" | "start_session" | "spawn_task" | "restart_app") => Err(format!("a {role} cannot call {tool}; ask the orchestrator with a note on your card")),
+        "worker" | "reviewer" if tool == "board_move" && from_lane == Some("done") => Err("this card was already integrated and is done; nothing to do, end your turn".into()),
         "worker" if tool == "board_move" && !matches!(to_lane, Some("building" | "validating" | "needs_you")) => Err("a worker moves its card only to building, validating or needs_you".into()),
         "reviewer" if tool == "board_move" && !(from_lane == Some("validating") && matches!(to_lane, Some("ready" | "building"))) => Err("a reviewer moves a card only out of validating, to ready or building".into()),
         _ => Ok(()),
@@ -584,6 +585,15 @@ mod tests {
         assert!(tool_allowed("reviewer", "board_move", Some("building"), Some("ready")).is_err());
         assert!(tool_allowed("reviewer", "board_move", Some("validating"), Some("done")).is_err());
         assert!(tool_allowed("coordinator", "board_move", Some("ready"), Some("done")).is_ok());
+        // A late reaction to an old failure must not reopen an integrated card (#206).
+        for role in ["worker", "reviewer"] {
+            for to in ["validating", "building", "needs_you", "ready"] {
+                assert!(tool_allowed(role, "board_move", Some("done"), Some(to)).unwrap_err().contains("already integrated"), "{role} {to}");
+            }
+        }
+        for who in ["coordinator", ""] {
+            assert!(tool_allowed(who, "board_move", Some("done"), Some("building")).is_ok(), "reopen by {who:?}");
+        }
     }
 
     #[test]
