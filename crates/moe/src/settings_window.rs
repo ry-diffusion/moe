@@ -899,7 +899,17 @@ impl Render for SettingsWindow {
             )
             .description(i.t("set-limit-hint")),
         );
-        let agents_page = SettingPage::new(i.t("set-agents")).icon(Icon::empty().path(ph!("terminal-window"))).groups([roles_group, limit_group, agents]);
+        // Per project: batch routine [moe] notices into a digest (on) or wake the orchestrator for each (off).
+        let mut notices_group = SettingGroup::new().title(i.t("set-notices")).description(i.t("set-notices-hint"));
+        for proj in projects.iter().filter(|p| !crate::orchestra::is_worker_worktree(p)) {
+            let name = proj.file_name().map_or_else(|| proj.display().to_string(), |n| n.to_string_lossy().into_owned());
+            let (get_p, set_p) = (proj.clone(), proj.clone());
+            notices_group = notices_group.item(SettingItem::new(
+                name,
+                SettingField::switch(move |_| crate::orchestra::notices::batching_enabled(&get_p), move |v, _| crate::orchestra::notices::set_batching(&set_p, v)),
+            ));
+        }
+        let agents_page = SettingPage::new(i.t("set-agents")).icon(Icon::empty().path(ph!("terminal-window"))).groups([roles_group, limit_group, notices_group, agents]);
 
         let sidebar_style = gpui::StyleRefinement::default()
             .bg(p.chrome)

@@ -630,6 +630,8 @@ changes-pr-opened = PR/MR aberto no navegador.
 
 set-blast-radius = Blast Radius (varredura heurística)
 set-blast-radius-hint = Mostra um botão Blast Radius em Alterações que faz uma varredura heurística de texto por arquivos que referenciam os símbolos modificados (referências aproximadas, não um grafo de chamadas) e alerta sobre riscos (migrations, auth, dependências ou testes enfraquecidos).
+set-notices = Avisos ao orquestrador
+set-notices-hint = Ligado: avisos de rotina (cards movidos, turnos de workers, merges) esperam e chegam num resumo único junto com o próximo aviso que exige ação, ou após um tempo (30 minutos por padrão). Desligado: cada aviso acorda o orquestrador na hora.
 set-auto-archive = Arquivar agentes concluídos sozinho
 set-auto-archive-hint = Workers e revisores cujo card foi concluído (ou cujo papel terminou) são arquivados sozinhos e voltam quando o card precisa deles de novo ou chega uma mensagem. Agentes que você desarquivar na mão continuam desarquivados.
 br-btn = Blast Radius
