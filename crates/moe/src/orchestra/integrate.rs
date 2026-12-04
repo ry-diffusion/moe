@@ -4,20 +4,22 @@ use gpui::Context;
 
 use crate::app::Moe;
 use crate::store;
+use super::consequences::DiffRevision;
 use super::{base_branch, git, run_gates, short, remove_worktree, NO_SPACE};
 
-/// Merges `branch` into the project's checked-out branch and runs the gates on the
-/// result. Refuses on a dirty checkout; undoes the merge when it conflicts, or when the gates
-/// fail and nothing else has touched the checkout since.
-pub(super) fn integrate_branch(project: &Path, branch: &str, worktree: Option<&Path>) -> Result<String, String> {
+const REFRESH_CONSEQUENCES: &str = "the base or card branch changed; recomputing the pre-integrate consequences report";
+
+/// Merges the assessed commit and runs the gates on the result. Refuses a dirty
+/// checkout or a changed revision.
+pub(super) fn integrate_branch(project: &Path, branch: &str, worktree: Option<&Path>, revision: &DiffRevision) -> Result<String, String> {
     let base = base_branch(project);
-    let r = integrate_with(project, branch, base.clone(), run_gates);
-    // One retry after bringing the base into the card branch (trivial conflicts resolve there).
+    let r = integrate_with(project, branch, base.clone(), Some(revision), run_gates);
+    // Resolve trivial conflicts as before, then assess the updated branch before retrying.
     match (&r, worktree, base) {
         (Err(e), Some(wt), Some(base)) if e.starts_with("merge conflict") && wt.is_dir() => match update_branch(wt, &base) {
             Ok(()) => {
-                tracing::info!(branch, base, "merge conflict resolved by merging the base into the card branch; retrying the integrate once");
-                integrate_with(project, branch, Some(base), run_gates)
+                tracing::info!(branch, base, "merge conflict resolved; refreshing the consequences report before retrying");
+                Err(REFRESH_CONSEQUENCES.into())
             }
             Err(e2) => {
                 tracing::info!(branch, error = %e2, "merge conflict is not trivial; the card goes back to building");
@@ -67,7 +69,7 @@ fn update_branch(wt: &Path, base: &str) -> Result<(), String> {
     }
 }
 
-fn integrate_with(project: &Path, branch: &str, base: Option<String>, gates: impl FnOnce(&Path) -> (bool, String)) -> Result<String, String> {
+fn integrate_with(project: &Path, branch: &str, base: Option<String>, revision: Option<&DiffRevision>, gates: impl FnOnce(&Path) -> (bool, String)) -> Result<String, String> {
     let current = git(project, &["symbolic-ref", "--short", "HEAD"]).unwrap_or_default();
     if let Some(base) = base
         && current != base
@@ -77,12 +79,21 @@ fn integrate_with(project: &Path, branch: &str, base: Option<String>, gates: imp
     if !git(project, &["status", "--porcelain"])?.is_empty() {
         return Err("the project checkout has uncommitted changes; commit or stash them first, Moe will not merge over them".into());
     }
+    let head = git(project, &["rev-parse", "HEAD"])?;
+    let target = if let Some(revision) = revision {
+        let current_tip = git(project, &["rev-parse", "--verify", &format!("refs/heads/{branch}^{{commit}}")]).ok();
+        if revision.base != head || current_tip.as_deref() != Some(revision.head.as_str()) {
+            return Err(REFRESH_CONSEQUENCES.into());
+        }
+        revision.head.as_str()
+    } else {
+        branch
+    };
     // A restart mid-integrate leaves the merge in without its gates having been checked.
-    if git(project, &["merge-base", "--is-ancestor", branch, "HEAD"]).is_ok() {
+    if git(project, &["merge-base", "--is-ancestor", target, "HEAD"]).is_ok() {
         return Err(format!("{branch} is already merged into {current}; gates not verified, check by hand"));
     }
-    let head = git(project, &["rev-parse", "HEAD"])?;
-    if let Err(e) = git(project, &["merge", "--no-ff", "--no-edit", branch]) {
+    if let Err(e) = git(project, &["merge", "--no-ff", "--no-edit", target]) {
         let _ = git(project, &["merge", "--abort"]);
         return Err(format!("merge conflict: {e}"));
     }
@@ -123,6 +134,12 @@ impl Moe {
                         }).detach();
                     }
                 }
+            }
+            Err(e) if e == REFRESH_CONSEQUENCES => {
+                if let Some(card) = store::with("card", |db| db.card(id)) {
+                    self.consequences_before_integrate(&card, false, cx);
+                }
+                store::with("gate log", |db| db.log(id, "gate", &e));
             }
             Err(e) => {
                 store::with("gate log", |db| db.log(id, "gate", &format!("integration failed: {}", short(&e, 1500))));
@@ -229,10 +246,35 @@ mod tests {
     }
 
     #[test]
+    fn assessed_diff_cannot_merge_against_a_new_base() {
+        let d = repo("assessed-base");
+        let revision = DiffRevision::for_branches(&d, "main", "feat").unwrap();
+        sh(&d, &["commit", "--allow-empty", "-qm", "new base"]);
+        let head = sh(&d, &["rev-parse", "HEAD"]);
+        let result = integrate_with(&d, "feat", Some("main".into()), Some(&revision), |_| panic!("stale assessment reached the gates"));
+        assert_eq!(result.unwrap_err(), REFRESH_CONSEQUENCES);
+        assert_eq!(sh(&d, &["rev-parse", "HEAD"]), head);
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
+    #[test]
+    fn assessed_diff_cannot_merge_a_new_card_tip() {
+        let d = repo("assessed-tip");
+        let revision = DiffRevision::for_branches(&d, "main", "feat").unwrap();
+        sh(&d, &["checkout", "-q", "feat"]);
+        sh(&d, &["commit", "--allow-empty", "-qm", "new tip"]);
+        sh(&d, &["checkout", "-q", "main"]);
+        let result = integrate_with(&d, "feat", Some("main".into()), Some(&revision), |_| panic!("stale assessment reached the gates"));
+        assert_eq!(result.unwrap_err(), REFRESH_CONSEQUENCES);
+        assert_eq!(sh(&d, &["rev-parse", "HEAD"]), revision.base);
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
+    #[test]
     fn failed_gates_undo_the_merge_when_nothing_else_happened() {
         let d = repo("undo");
         let before = sh(&d, &["rev-parse", "HEAD"]);
-        let e = integrate_with(&d, "feat", Some("main".into()), |_| (false, "red".into())).unwrap_err();
+        let e = integrate_with(&d, "feat", Some("main".into()), None, |_| (false, "red".into())).unwrap_err();
         assert!(e.contains("merge undone"), "{e}");
         assert_eq!(sh(&d, &["rev-parse", "HEAD"]), before);
         let _ = std::fs::remove_dir_all(&d);
@@ -241,7 +283,7 @@ mod tests {
     #[test]
     fn failed_gates_keep_a_commit_made_after_the_merge() {
         let d = repo("keep");
-        let e = integrate_with(&d, "feat", Some("main".into()), |p| {
+        let e = integrate_with(&d, "feat", Some("main".into()), None, |p| {
             std::fs::write(p.join("adr"), "adr").unwrap();
             sh(p, &["add", "."]);
             sh(p, &["commit", "-qm", "adr"]);
@@ -257,7 +299,7 @@ mod tests {
     #[test]
     fn failed_gates_never_overwrite_local_edits() {
         let d = repo("edits");
-        let e = integrate_with(&d, "feat", Some("main".into()), |p| {
+        let e = integrate_with(&d, "feat", Some("main".into()), None, |p| {
             std::fs::write(p.join("a"), "edited").unwrap();
             (false, "red".into())
         })
@@ -271,7 +313,7 @@ mod tests {
     fn an_already_merged_branch_is_refused() {
         let d = repo("merged");
         sh(&d, &["merge", "-q", "--no-ff", "--no-edit", "feat"]);
-        let e = integrate_with(&d, "feat", Some("main".into()), |_| panic!("gates must not run")).unwrap_err();
+        let e = integrate_with(&d, "feat", Some("main".into()), None, |_| panic!("gates must not run")).unwrap_err();
         assert!(e.contains("already merged"), "{e}");
         let _ = std::fs::remove_dir_all(&d);
     }

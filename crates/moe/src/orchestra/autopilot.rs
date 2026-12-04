@@ -242,6 +242,7 @@ impl Moe {
         if std::mem::replace(&mut self.autopilot.ticking, true) {
             return;
         }
+        self.ensure_consequences(cx);
         let mut projects: Vec<String> = store::with("cards", |db| db.cards(None)).unwrap_or_default().into_iter().map(|c| c.project).collect();
         projects.sort();
         projects.dedup();
@@ -271,7 +272,7 @@ impl Moe {
             // The gates would run out of space halfway: wait for room instead.
             self.skip(project, "low disk: integrate waits");
         } else if self.integrating.is_none()
-            && let Some(c) = cards.iter().find(|c| c.lane == "ready" && c.branch.is_some() && store::with("blockers", |db| db.open_blockers(c.id)).is_some_and(|b| b.is_empty()))
+            && let Some(c) = cards.iter().find(|c| c.lane == "ready" && c.branch.is_some() && super::consequences::ready_diff_revision(c, &self.consequences).is_some() && store::with("blockers", |db| db.open_blockers(c.id)).is_some_and(|b| b.is_empty()))
         {
             match self.board_tool("integrate", &json!({"project": project, "card": c.id}), None, cx) {
                 Ok(m) => tracing::info!(card = c.id, "autopilot: integrating: {m}"),
@@ -311,6 +312,8 @@ impl Moe {
             }
             let fresh = Self::board_cards(project);
             forget_moved(&mut self.autopilot.spawn_failed, fresh.iter().filter(|c| c.lane == "inbox").map(|c| c.id));
+            let pending_ids: std::collections::HashSet<i64> = fresh.iter().filter(|c| self.consequences.pending(c)).map(|c| c.id).collect();
+            let report_pending = |c: &moe_db::Card| pending_ids.contains(&c.id);
             let cands: Vec<Candidate> = fresh
                 .iter()
                 .filter(|c| c.lane == "inbox" && c.session_key.is_none())
@@ -319,15 +322,21 @@ impl Moe {
                     urgent: c.urgent,
                     created_at: c.created_at,
                     blocked: store::with("blockers", |db| db.open_blockers(c.id)).is_none_or(|b| !b.is_empty()),
-                    held: self.autopilot.spawn_failed.contains(&c.id) || held_by_consequences(&decisions(c.id)) || crate::design_link::awaiting_start(&decisions(c.id)),
+                    held: self.autopilot.spawn_failed.contains(&c.id) || held_by_consequences(&decisions(c.id)) || report_pending(c) || crate::design_link::awaiting_start(&decisions(c.id)),
                 })
                 .collect();
-            // A card held by its consequences note waits for the orchestrator; it is told once.
+            // A card without its report or with a high consequences decision waits for the orchestrator; it is told once.
             let held: Vec<i64> = cands.iter().filter(|c| c.held && !c.blocked && !self.autopilot.spawn_failed.contains(&c.id) && !crate::design_link::awaiting_start(&decisions(c.id))).map(|c| c.id).collect();
             for id in held {
                 if self.autopilot.held_told.insert(id) {
                     tracing::info!(card = id, "autopilot: held by its consequences note");
-                    self.notify_coordinator(project, format!("Autopilot: card #{id} is held: its consequences note scores an axis 4 or 5 (or says needs_you). Autopilot will not start it; ask the user, then spawn it yourself."), false, cx);
+                    let pending = fresh.iter().find(|c| c.id == id).is_some_and(report_pending);
+                    let why = if pending {
+                        "its report is not ready. Moe will not start it without a report; retry spawn_worker once it appears, or disable the consequences gate."
+                    } else {
+                        "its consequences decision is high or says needs_you. Check board_list and ask the user before retrying spawn_worker."
+                    };
+                    self.notify_coordinator(project, format!("Autopilot: card #{id} is held: {why}"), false, cx);
                 }
             }
             // A card without a brief waits for the orchestrator; it is told once.

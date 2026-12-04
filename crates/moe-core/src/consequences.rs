@@ -1,0 +1,347 @@
+//! Consequences report (ADR 0030, card #153): who a card affects and how much friction it
+//! creates, scored 0–5 on five axes. Pure: the prompt, the tolerant parser, the badge, the
+//! cache key and the gate decision. The model call and the storage live in the app and moe-db.
+
+use serde::{Deserialize, Serialize};
+use serde_json::Value;
+use sha2::{Digest, Sha256};
+use std::fmt::Write as _;
+
+pub const AXES: [&str; 5] = ["breaking", "ux", "coordination", "review", "rollback"];
+/// A max axis at or above this (or an irreversible impact) stops the card before it starts.
+pub const GATE_AT: u8 = 4;
+
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Affected {
+    pub who: String,
+    pub how: String,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Axis {
+    pub score: u8,
+    pub reason: String,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Report {
+    pub affected: Vec<Affected>,
+    /// In `AXES` order: breaking, ux, coordination, review, rollback.
+    pub axes: [Axis; 5],
+    pub mitigations: Vec<String>,
+    pub irreversible: bool,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Badge {
+    Low,
+    Medium,
+    High,
+}
+
+impl Badge {
+    pub fn code(self) -> &'static str {
+        match self {
+            Badge::Low => "low",
+            Badge::Medium => "medium",
+            Badge::High => "high",
+        }
+    }
+}
+
+impl Report {
+    pub fn max_axis(&self) -> u8 {
+        self.axes.iter().map(|a| a.score).max().unwrap_or(0)
+    }
+
+    /// Max axis ≤1 low, 2–3 medium, ≥4 high. Irreversible is always high.
+    pub fn badge(&self) -> Badge {
+        match self.max_axis() {
+            _ if self.irreversible => Badge::High,
+            0..=1 => Badge::Low,
+            2..=3 => Badge::Medium,
+            _ => Badge::High,
+        }
+    }
+
+    /// The question asked of the user (or the council) when the gate stops a card.
+    pub fn summary(&self) -> String {
+        let axes = AXES.iter().zip(&self.axes).map(|(n, a)| format!("{n} {}/5 ({})", a.score, a.reason)).collect::<Vec<_>>().join("; ");
+        let who = self.affected.iter().map(|a| format!("{}: {}", a.who, a.how)).collect::<Vec<_>>().join("; ");
+        let irr = if self.irreversible { " Irreversible." } else { "" };
+        format!("Consequences: {axes}.{irr} Affected: {who}. Mitigations: {}. Start this card anyway?", self.mitigations.join("; "))
+    }
+
+    /// The mitigations as a block for the worker brief; empty when there are none.
+    pub fn brief_block(&self) -> String {
+        if self.mitigations.is_empty() {
+            return String::new();
+        }
+        let list = self.mitigations.iter().map(|m| format!("- {m}")).collect::<Vec<_>>().join("\n");
+        format!("\n\nConsequences of this card (max friction {}/5{}); apply these mitigations:\n{list}", self.max_axis(), if self.irreversible { ", irreversible" } else { "" })
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Gate {
+    Proceed,
+    /// Stop in `needs_you` with this question.
+    Ask(String),
+}
+
+/// Whether a card may start. `acknowledged`: the user (or, later, FSD's council, ADR 0029)
+/// already answered for this revision.
+pub fn gate(report: &Report, enabled: bool, acknowledged: bool) -> Gate {
+    if !enabled || acknowledged || !(report.irreversible || report.max_axis() >= GATE_AT) {
+        Gate::Proceed
+    } else {
+        Gate::Ask(report.summary())
+    }
+}
+
+/// Cache key of the spec pass: changes with the title or the spec.
+pub fn spec_rev(title: &str, spec: &str) -> String {
+    rev("spec", &[title, spec])
+}
+
+/// Additional inputs to a spec report, captured at a single board/repository revision.
+pub fn context_rev(base: &str, board: &[String], adrs: &[String]) -> String {
+    rev("context", &[base, &rev("board", &board.iter().map(String::as_str).collect::<Vec<_>>()), &rev("adrs", &adrs.iter().map(String::as_str).collect::<Vec<_>>())])
+}
+
+/// Cache key of the pre-integrate pass: changes with the diff.
+pub fn diff_rev(diff: &str) -> String {
+    rev("diff", &[diff])
+}
+
+fn rev(kind: &str, parts: &[&str]) -> String {
+    let mut h = Sha256::new();
+    h.update(kind);
+    for p in parts {
+        h.update([0]);
+        h.update(p);
+    }
+    let mut out = String::with_capacity(16);
+    for byte in h.finalize().iter().take(8) {
+        write!(&mut out, "{byte:02x}").expect("writing to a String cannot fail");
+    }
+    out
+}
+
+/// What the model sees besides the card.
+#[derive(Clone, Debug, Default)]
+pub struct Input {
+    pub title: String,
+    pub spec: String,
+    /// Other running cards: "#id title (branch) touches a, b".
+    pub board: Vec<String>,
+    pub adrs: Vec<String>,
+    /// Pre-integrate pass: the unified diff (truncated by the caller) and the blast radius audit.
+    pub diff: Option<String>,
+    pub blast: Option<String>,
+}
+
+pub fn build_prompt(i: &Input) -> String {
+    let list = |v: &[String]| if v.is_empty() { "none".to_string() } else { v.iter().map(|s| format!("- {s}")).collect::<Vec<_>>().join("\n") };
+    let stage = if i.diff.is_some() { "the finished change (diff below)" } else { "a planned change (no code yet)" };
+    let code = match (&i.diff, &i.blast) {
+        (Some(d), b) => format!("\n\nDiff:\n{d}\n\nBlast radius facts:\n{}", b.as_deref().unwrap_or("none")),
+        _ => String::new(),
+    };
+    format!(
+        "You assess the consequences of {stage} on a software project. Answer with ONE JSON object and nothing else:
+{{\"affected\":[{{\"who\":\"users\",\"how\":\"...\"}}],
+ \"friction\":{{\"breaking\":{{\"score\":0,\"reason\":\"...\"}},\"ux\":{{\"score\":0,\"reason\":\"...\"}},\"coordination\":{{\"score\":0,\"reason\":\"...\"}},\"review\":{{\"score\":0,\"reason\":\"...\"}},\"rollback\":{{\"score\":0,\"reason\":\"...\"}}}},
+ \"mitigations\":[\"...\"],\"irreversible\":false}}
+Scores are integers 0 (none) to 5 (severe); every reason is one short line.
+affected: users, features and screens, dependent projects, running cards that overlap, existing user data/settings/transcripts, people who must act.
+breaking = breaking change or migration; ux = disruption to users; coordination = clashes with running cards or people; review = review/test effort; rollback = how hard it is to undo. irreversible = true only if it cannot be undone (data loss, published, sent).
+
+Card: {title}
+Spec:
+{spec}
+
+Running cards:
+{board}
+
+ADRs:
+{adrs}{code}",
+        title = i.title,
+        spec = if i.spec.is_empty() { "(none)" } else { &i.spec },
+        board = list(&i.board),
+        adrs = list(&i.adrs),
+    )
+}
+
+/// Finds the first JSON object in model text (fences and chatter around it are fine), clamps
+/// scores to 0–5 and rejects anything that is not a report: all five axes must be present.
+pub fn parse(text: &str) -> Option<Report> {
+    objects(text).iter().find_map(report)
+}
+
+fn report(v: &Value) -> Option<Report> {
+    let f = v.get("friction")?;
+    let mut axes: [Axis; 5] = Default::default();
+    for (slot, name) in axes.iter_mut().zip(AXES) {
+        let a = f.get(name)?;
+        let n = a.get("score").and_then(|s| s.as_f64().or_else(|| s.as_str().and_then(|t| t.trim().parse().ok())))?;
+        if !n.is_finite() {
+            return None;
+        }
+        slot.score = n.round().clamp(0., 5.) as u8;
+        slot.reason = a.get("reason")?.as_str()?.split_whitespace().collect::<Vec<_>>().join(" ");
+        if slot.reason.is_empty() {
+            return None;
+        }
+    }
+    let affected = v.get("affected")?.as_array()?.iter().map(|x| {
+        let who = x.get("who")?.as_str()?.trim();
+        let how = x.get("how")?.as_str()?.trim();
+        (!who.is_empty() && !how.is_empty()).then(|| Affected { who: who.into(), how: how.into() })
+    }).collect::<Option<Vec<_>>>()?;
+    let mitigations = v.get("mitigations")?.as_array()?.iter().map(|x| {
+        let s = x.as_str()?.trim();
+        (!s.is_empty()).then(|| s.to_string())
+    }).collect::<Option<Vec<_>>>()?;
+    let irreversible = v.get("irreversible")?.as_bool()?;
+    Some(Report { affected, axes, mitigations, irreversible })
+}
+
+/// Every balanced `{…}` in the text that parses as a JSON object.
+fn objects(text: &str) -> Vec<Value> {
+    let mut found = vec![];
+    let b = text.as_bytes();
+    let mut from = 0;
+    while let Some(s) = text[from..].find('{').map(|i| i + from) {
+        let (mut depth, mut in_str, mut esc) = (0, false, false);
+        for (k, &c) in b[s..].iter().enumerate() {
+            match (in_str, c) {
+                (true, _) if esc => esc = false,
+                (true, b'\\') => esc = true,
+                (true, b'"') => in_str = false,
+                (false, b'"') => in_str = true,
+                (false, b'{') => depth += 1,
+                (false, b'}') => {
+                    depth -= 1;
+                    if depth == 0 {
+                        if let Ok(v @ Value::Object(_)) = serde_json::from_str(&text[s..=s + k]) {
+                            found.push(v);
+                        }
+                        break;
+                    }
+                }
+                _ => {}
+            }
+        }
+        from = s + 1;
+    }
+    found
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const GOOD: &str = r#"{"affected":[{"who":"users","how":"new screen"}],"friction":{"breaking":{"score":1,"reason":"a"},"ux":{"score":2,"reason":"b"},"coordination":{"score":0,"reason":"c"},"review":{"score":3,"reason":"d"},"rollback":{"score":1,"reason":"e"}},"mitigations":["flag it"],"irreversible":false}"#;
+
+    fn with(scores: [u8; 5], irreversible: bool) -> Report {
+        let mut r = parse(GOOD).unwrap();
+        for (a, s) in r.axes.iter_mut().zip(scores) {
+            a.score = s;
+        }
+        r.irreversible = irreversible;
+        r
+    }
+
+    #[test]
+    fn parses_plain_fenced_and_chatty_json() {
+        let r = parse(GOOD).unwrap();
+        assert_eq!((r.axes[1].score, r.axes[1].reason.as_str()), (2, "b"));
+        assert_eq!(r.affected[0].who, "users");
+        assert_eq!(r.mitigations, ["flag it"]);
+        assert_eq!(parse(&format!("Sure!\n```json\n{GOOD}\n```\nHope it helps {{")), Some(r.clone()));
+        assert_eq!(parse(&format!("{{\"note\":\"x\"}} then {GOOD}")), Some(r));
+    }
+
+    #[test]
+    fn normalizes_axis_reasons_to_one_line() {
+        let t = GOOD.replace("\"reason\":\"a\"", "\"reason\":\"a\\n  short reason\"");
+        assert_eq!(parse(&t).unwrap().axes[0].reason, "a short reason");
+    }
+
+    #[test]
+    fn clamps_scores_and_accepts_string_numbers() {
+        let t = GOOD.replace("\"score\":3", "\"score\":9").replace("\"score\":0", "\"score\":-4").replace("\"score\":2", "\"score\":\"4\"");
+        let r = parse(&t).unwrap();
+        assert_eq!([r.axes[1].score, r.axes[2].score, r.axes[3].score], [4, 0, 5]);
+    }
+
+    #[test]
+    fn garbage_is_rejected() {
+        for t in [
+            "",
+            "no json here",
+            "{",
+            "[1,2]",
+            "{\"friction\":{}}",
+            "{\"friction\":{\"breaking\":{\"score\":\"high\"}}}",
+            &GOOD.replace("\"score\":1,\"reason\":\"e\"", "\"score\":\"NaN\",\"reason\":\"e\""),
+            &GOOD.replace("\"rollback\":{\"score\":1,\"reason\":\"e\"}", "\"x\":1"),
+            &GOOD.replace("\"reason\":\"e\"", "\"reason\":\" \""),
+            &GOOD.replace("\"how\":\"new screen\"", "\"who\":\"users\""),
+            &GOOD.replace(",\"irreversible\":false", ""),
+        ] {
+            assert_eq!(parse(t), None, "{t}");
+        }
+    }
+
+    #[test]
+    fn badge_follows_the_max_axis() {
+        for (s, b) in [([0; 5], Badge::Low), ([1, 0, 1, 0, 0], Badge::Low), ([0, 2, 0, 0, 0], Badge::Medium), ([3, 3, 0, 0, 0], Badge::Medium), ([0, 0, 0, 0, 4], Badge::High), ([5; 5], Badge::High)] {
+            assert_eq!(with(s, false).badge(), b, "{s:?}");
+        }
+        assert_eq!(with([0; 5], true).badge(), Badge::High, "irreversible");
+    }
+
+    #[test]
+    fn gate_stops_high_or_irreversible_unless_off_or_acknowledged() {
+        let high = with([0, 0, 4, 0, 0], false);
+        assert!(matches!(gate(&high, true, false), Gate::Ask(q) if q.contains("coordination 4/5")));
+        assert_eq!(gate(&high, false, false), Gate::Proceed, "setting off");
+        assert_eq!(gate(&high, true, true), Gate::Proceed, "answered");
+        assert!(matches!(gate(&with([0; 5], true), true, false), Gate::Ask(_)));
+        assert_eq!(gate(&with([3; 5], false), true, false), Gate::Proceed);
+    }
+
+    #[test]
+    fn revisions_track_content_and_kind() {
+        assert_eq!(spec_rev("a", "b"), spec_rev("a", "b"));
+        assert_ne!(spec_rev("a", "b"), spec_rev("a", "c"));
+        assert_ne!(spec_rev("ab", ""), spec_rev("a", "b"), "parts are separated");
+        assert_ne!(spec_rev("x", ""), diff_rev("x"));
+        assert_ne!(diff_rev("x"), diff_rev("y"));
+    }
+
+    #[test]
+    fn context_revisions_change_with_other_work_and_adr_text() {
+        let board = vec!["#2 building feature at old-tip".into()];
+        let adrs = vec!["ADR 1 keep it off by default".into()];
+        let before = context_rev("base", &board, &adrs);
+        assert_ne!(before, context_rev("base", &["#2 ready feature at new-tip".into()], &adrs));
+        assert_ne!(before, context_rev("base", &board, &["ADR 1 superseded".into()]));
+        assert_ne!(before, context_rev("new-base", &board, &adrs));
+    }
+
+    #[test]
+    fn prompt_and_brief_carry_their_inputs() {
+        let i = Input { title: "T".into(), spec: "S".into(), board: vec!["#2 other".into()], adrs: vec!["ADR 1".into()], diff: Some("+x".into()), blast: Some("risk".into()) };
+        let p = build_prompt(&i);
+        assert!(["Card: T", "#2 other", "ADR 1", "Diff:\n+x", "risk"].iter().all(|s| p.contains(s)));
+        for name in AXES {
+            assert!(p.contains(&format!("\"{name}\":{{\"score\":0,\"reason\":\"...\"}}")));
+        }
+        assert!(!build_prompt(&Input::default()).contains("Diff:"));
+        assert!(parse(GOOD).unwrap().brief_block().contains("- flag it"));
+        assert_eq!(Report::default().brief_block(), "");
+    }
+}

@@ -19,6 +19,7 @@ use crate::store;
 mod adr;
 mod autopilot;
 mod cards;
+mod consequences;
 mod coordinator;
 mod gates;
 mod integrate;
@@ -31,6 +32,7 @@ pub use cards::{reviewer_pick, tool_allowed};
 use integrate::integrate_branch;
 
 pub use adr::*;
+pub use consequences::{Consequences, gate_enabled, report_json, set_gate_enabled, shown_report};
 pub use autopilot::{Autopilot, autopilot_enabled, set_autopilot};
 pub use gates::*;
 pub use prompts::*;

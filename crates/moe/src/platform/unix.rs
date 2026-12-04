@@ -131,14 +131,19 @@ pub fn shell_command(script: &str, login: bool) -> Command {
     }
 }
 
-pub fn run_in_process_group(mut command: Command, label: &str, timeout: Duration) -> Result<(ExitStatus, String, String), String> {
+pub fn run_in_process_group(command: Command, label: &str, timeout: Duration) -> Result<(ExitStatus, String, String), String> {
+    run_in_process_group_with_input(command, label, timeout, None)
+}
+
+pub fn run_in_process_group_with_input(mut command: Command, label: &str, timeout: Duration, input: Option<String>) -> Result<(ExitStatus, String, String), String> {
     let mut child = command
         .process_group(0)
-        .stdin(Stdio::null())
+        .stdin(if input.is_some() { Stdio::piped() } else { Stdio::null() })
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
         .spawn()
         .map_err(|e| format!("{label} did not start: {e}"))?;
+    super::feed_stdin(child.stdin.take(), input);
     let drain = |r: Option<Box<dyn Read + Send>>| {
         std::thread::spawn(move || {
             r.map(|mut r| {
