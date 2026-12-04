@@ -82,6 +82,24 @@ impl Moe {
         {
             self.send_system(wid, format!("[moe] Your card came back from validation. Fix this, then move it to validating again (epoch {}):\n{}", card.lease_epoch, short(n, 3000)), "note", cx);
         }
+        // Sent back to the inbox: the old worker lost the lease; stop its agent (conversation kept).
+        if moe_db::ends_lease_on_move(&before.lane, &card.lane)
+            && let Some(k) = &before.session_key
+            && let Some(wid) = self.sessions.iter().find(|s| &s.key == k && s.role == "worker").map(|s| s.id)
+        {
+            tracing::info!(card = id, sid = wid, "card back to inbox: stopping the old worker's agent");
+            if self.sessions.iter().any(|s| s.id == wid && s.running) {
+                self.cancel_turn(wid, cx);
+            }
+            if let Some(s) = self.session_mut(wid) {
+                crate::app::stop_agent(s);
+                s.client = None;
+                s.acp_id = None;
+                s.running = false;
+                s.turn_started = None;
+            }
+            self.save(wid);
+        }
         if before.lane != card.lane {
             self.stop_finished_agents(Some(id), cx);
             let mut text = format!("card #{id} \"{}\" moved {} → {}", card.title, before.lane, card.lane);
