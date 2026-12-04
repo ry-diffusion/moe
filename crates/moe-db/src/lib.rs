@@ -154,6 +154,11 @@ pub struct Card {
     pub updated_at: i64,
 }
 
+/// A card sent back to the inbox (by the orchestrator or the user) loses its worker's lease.
+pub fn ends_lease_on_move(from: &str, to: &str) -> bool {
+    to == "inbox" && from != "inbox"
+}
+
 impl Card {
     /// Held by a worker (active lease) in `building`, `validating` or `needs_you`: the WIP
     /// the limit and the board count. A worker blocked on the user keeps its session.
@@ -528,6 +533,13 @@ impl Db {
             return Err(DbError::Fenced { card: id, given: e, current: card.lease_epoch });
         }
         self.conn.execute("UPDATE cards SET lane = ?2, note = COALESCE(?3, note), updated_at = ?4 WHERE id = ?1", params![id, lane, note, now()])?;
+        if ends_lease_on_move(&card.lane, lane) {
+            // Like an expired lease: no holder, and the epoch moves so the old worker is fenced off.
+            self.conn.execute("UPDATE cards SET session_key = NULL, lease_until = NULL, lease_epoch = lease_epoch + 1 WHERE id = ?1", [id])?;
+        } else if lane == "done" {
+            // Integrated: the worker's lease ends, so a late move with its epoch is fenced.
+            self.conn.execute("UPDATE cards SET lease_epoch = lease_epoch + 1, lease_until = NULL WHERE id = ?1", [id])?;
+        }
         self.log(id, "move", &match note {
             Some(n) => format!("{} → {lane}: {n}", card.lane),
             None => format!("{} → {lane}", card.lane),
@@ -570,7 +582,7 @@ impl Db {
     /// old worker is fenced off. Returns their ids.
     pub fn expire_leases(&self, at: i64) -> Result<Vec<i64>> {
         let ids: Vec<i64> = {
-            let mut st = self.conn.prepare("SELECT id FROM cards WHERE lease_until IS NOT NULL AND lease_until < ?1 AND lane IN ('building', 'validating')")?;
+            let mut st = self.conn.prepare("SELECT id FROM cards WHERE lease_until IS NOT NULL AND lease_until < ?1 AND lane = 'building'")?;
             st.query_map([at], |r| r.get(0))?.collect::<rusqlite::Result<_>>()?
         };
         for id in &ids {
@@ -859,10 +871,41 @@ mod tests {
         assert_eq!(db.card(id).unwrap().lane, "inbox");
         assert!(!db.heartbeat(id, e1, Duration::from_secs(60)).unwrap());
         assert!(matches!(db.move_card(id, "ready", Some(e1), None), Err(DbError::Fenced { .. })));
+        // Validating belongs to Moe (gates, then the reviewer); a quiet worker there keeps the card.
+        let v = card(&db, "v", false);
+        let ev = db.lease(v, "w3", None, None, Duration::from_secs(60)).unwrap();
+        db.move_card(v, "validating", Some(ev), None).unwrap();
+        assert_eq!(db.expire_leases(now() + 3600).unwrap(), Vec::<i64>::new());
+        assert_eq!(db.card(v).unwrap().lane, "validating");
         let e2 = db.lease(id, "w2", None, None, Duration::from_secs(60)).unwrap();
         assert!(e2 > e1);
         assert_eq!(db.move_card(id, "validating", Some(e2), Some("tests pass")).unwrap().lane, "validating");
         assert!(db.events(id).unwrap().iter().any(|e| e.kind == "lease"));
+    }
+
+    #[test]
+    fn moving_back_to_inbox_ends_the_lease() {
+        assert!(ends_lease_on_move("building", "inbox") && ends_lease_on_move("needs_you", "inbox"));
+        assert!(!ends_lease_on_move("inbox", "inbox") && !ends_lease_on_move("building", "validating"));
+        let db = Db::memory().unwrap();
+        let id = card(&db, "x", false);
+        let e1 = db.lease(id, "w1", None, None, Duration::from_secs(60)).unwrap();
+        let c = db.move_card(id, "inbox", None, Some("replan")).unwrap();
+        assert!(c.session_key.is_none() && c.lease_until.is_none() && c.lease_epoch > e1);
+        assert_eq!(db.wip("p").unwrap(), 0);
+        assert!(matches!(db.move_card(id, "validating", Some(e1), None), Err(DbError::Fenced { .. })));
+        assert!(!db.heartbeat(id, e1, Duration::from_secs(60)).unwrap());
+    }
+
+    #[test]
+    fn done_ends_the_lease() {
+        let db = Db::memory().unwrap();
+        let id = card(&db, "x", false);
+        let e = db.lease(id, "w1", None, None, Duration::from_secs(60)).unwrap();
+        db.move_card(id, "done", None, Some("merged")).unwrap();
+        assert!(!db.heartbeat(id, e, Duration::from_secs(60)).unwrap());
+        assert!(matches!(db.move_card(id, "validating", Some(e), None), Err(DbError::Fenced { .. })));
+        assert_eq!(db.card(id).unwrap().lane, "done");
     }
 
     #[test]
