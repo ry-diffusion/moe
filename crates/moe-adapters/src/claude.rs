@@ -2,7 +2,7 @@
 
 use std::collections::{HashMap, HashSet};
 use std::io::Write;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::process::{Child, ChildStdin, Command, Stdio};
 use std::sync::{Arc, Mutex};
 
@@ -146,6 +146,11 @@ impl Claude {
                 (name.clone(), json!({"command": cmd, "args": args, "env": env}))
             })
             .collect();
+        let mut servers = servers;
+        if choice.lean {
+            project_mcp(&mut servers, cwd);
+            keep_user_mcp(&mut servers, &choice.keep_mcp, &claude_json(std::env::var_os("CLAUDE_CONFIG_DIR")));
+        }
         let mut cmd = Command::new(&bin);
         cmd.args([
             "-p",
@@ -167,6 +172,10 @@ impl Claude {
         ]);
         if !servers.is_empty() {
             cmd.args(["--mcp-config", &json!({"mcpServers": servers}).to_string()]);
+        }
+        if choice.lean {
+            // Lean agent (ADR 0037): only the MCPs above, no skills/commands, and no user-level settings (plugins, hooks).
+            cmd.args(["--strict-mcp-config", "--disable-slash-commands", "--setting-sources", "project,local"]);
         }
         if let Some(m) = &choice.model {
             cmd.args(["--model", m]);
@@ -387,6 +396,39 @@ pub(crate) fn tool_kind(name: &str) -> &'static str {
         "Grep" | "Glob" | "LS" => "search",
         "WebFetch" | "WebSearch" => "fetch",
         _ => "other",
+    }
+}
+
+/// The user's `.claude.json`: in `$CLAUDE_CONFIG_DIR` (a profile, ADR 0018) when set, else the home directory.
+fn claude_json(config_dir: Option<std::ffi::OsString>) -> PathBuf {
+    config_dir.map_or_else(moe_acp::home_dir, PathBuf::from).join(".claude.json")
+}
+
+fn mcp_servers_in(file: &Path) -> Value {
+    std::fs::read_to_string(file).ok().and_then(|t| serde_json::from_str::<Value>(&t).ok()).map_or(Value::Null, |v| v["mcpServers"].clone())
+}
+
+/// `--strict-mcp-config` would also drop the project's own `.mcp.json`: put its servers back (Moe's own names win).
+fn project_mcp(servers: &mut serde_json::Map<String, Value>, cwd: &Path) {
+    if let Some(found) = mcp_servers_in(&cwd.join(".mcp.json")).as_object() {
+        for (name, def) in found {
+            servers.entry(name.clone()).or_insert_with(|| def.clone());
+        }
+    }
+}
+
+/// Adds the servers named in `keep` from the user's Claude config `file` to `servers`; names already there stay as they are.
+fn keep_user_mcp(servers: &mut serde_json::Map<String, Value>, keep: &[String], file: &Path) {
+    if keep.is_empty() {
+        return;
+    }
+    let cfg = mcp_servers_in(file);
+    for name in keep {
+        if let Some(def) = cfg.get(name) {
+            servers.entry(name.clone()).or_insert_with(|| def.clone());
+        } else {
+            tracing::warn!(server = %name, "lean agent: kept MCP not found in the user's claude config");
+        }
     }
 }
 
@@ -908,6 +950,44 @@ fn plugin_text(text: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn scratch(name: &str, file: &str, body: &str) -> PathBuf {
+        let d = std::env::temp_dir().join(format!("moe-lean-{name}-{}", std::process::id()));
+        std::fs::create_dir_all(&d).unwrap();
+        std::fs::write(d.join(file), body).unwrap();
+        d
+    }
+
+    #[test]
+    fn keep_user_mcp_copies_found_skips_missing_and_never_overwrites() {
+        let d = scratch("keep", ".claude.json", r#"{"mcpServers": {"figcraft": {"command": "fc"}, "backboard": {"command": "user-bb"}}}"#);
+        let mut servers = serde_json::Map::new();
+        servers.insert("backboard".into(), json!({"command": "moe-bb"}));
+        keep_user_mcp(&mut servers, &["figcraft".into(), "backboard".into(), "nope".into()], &d.join(".claude.json"));
+        assert_eq!(servers["figcraft"], json!({"command": "fc"}));
+        assert_eq!(servers["backboard"], json!({"command": "moe-bb"}));
+        assert!(!servers.contains_key("nope"));
+        // No file at all: nothing added, no panic.
+        keep_user_mcp(&mut servers, &["figcraft".into()], &d.join("missing.json"));
+    }
+
+    #[test]
+    fn claude_json_follows_the_profile_config_dir() {
+        assert_eq!(claude_json(Some("/p/claude-2".into())), PathBuf::from("/p/claude-2/.claude.json"));
+        assert_eq!(claude_json(None), moe_acp::home_dir().join(".claude.json"));
+    }
+
+    #[test]
+    fn project_mcp_json_survives_strict_config() {
+        let d = scratch("proj", ".mcp.json", r#"{"mcpServers": {"repo-db": {"command": "db"}, "moe": {"command": "project-moe"}}}"#);
+        let mut servers = serde_json::Map::new();
+        servers.insert("moe".into(), json!({"command": "real-moe"}));
+        project_mcp(&mut servers, &d);
+        assert_eq!(servers["repo-db"], json!({"command": "db"}));
+        assert_eq!(servers["moe"], json!({"command": "real-moe"}));
+        project_mcp(&mut servers, &d.join("none")); // no .mcp.json: unchanged
+        assert_eq!(servers.len(), 2);
+    }
 
     #[test]
     fn initialize_reply_becomes_available_commands() {

@@ -377,6 +377,7 @@ impl Moe {
                     .child(crate::view::icon(ph!("caret-down"), 11., p.subtle)),
             )
             .dropdown_menu({
+                let tr_lean = i.t("orch-lean");
                 let (e, proj, models, cur_m, tr_w, tr_au, tr_m, tr_d, tr_wl, first_by_agent) = (
                     entity.clone(),
                     proj_w,
@@ -425,6 +426,12 @@ impl Moe {
                             }));
                         }
                     }
+                    let lean = crate::orchestra::lean_agents(&proj);
+                    let (e_l, p_l) = (e.clone(), proj.clone());
+                    menu = menu.separator().item(PopupMenuItem::new(tr_lean.clone()).checked(lean).on_click(move |_, _, cx| {
+                        crate::orchestra::set_project_pick(&p_l, "lean", Some(if lean { "0" } else { "1" }));
+                        e_l.update(cx, super::app::Moe::board_changed);
+                    }));
                     menu = menu.separator().label(tr_wl.clone());
                     for n in 1..=6_i64 {
                         let (e, proj) = (e.clone(), proj.clone());
