@@ -528,6 +528,10 @@ impl Db {
             return Err(DbError::Fenced { card: id, given: e, current: card.lease_epoch });
         }
         self.conn.execute("UPDATE cards SET lane = ?2, note = COALESCE(?3, note), updated_at = ?4 WHERE id = ?1", params![id, lane, note, now()])?;
+        if lane == "done" {
+            // Integrated: the worker's lease ends, so a late move with its epoch is fenced.
+            self.conn.execute("UPDATE cards SET lease_epoch = lease_epoch + 1, lease_until = NULL WHERE id = ?1", [id])?;
+        }
         self.log(id, "move", &match note {
             Some(n) => format!("{} → {lane}: {n}", card.lane),
             None => format!("{} → {lane}", card.lane),
@@ -863,6 +867,17 @@ mod tests {
         assert!(e2 > e1);
         assert_eq!(db.move_card(id, "validating", Some(e2), Some("tests pass")).unwrap().lane, "validating");
         assert!(db.events(id).unwrap().iter().any(|e| e.kind == "lease"));
+    }
+
+    #[test]
+    fn done_ends_the_lease() {
+        let db = Db::memory().unwrap();
+        let id = card(&db, "x", false);
+        let e = db.lease(id, "w1", None, None, Duration::from_secs(60)).unwrap();
+        db.move_card(id, "done", None, Some("merged")).unwrap();
+        assert!(!db.heartbeat(id, e, Duration::from_secs(60)).unwrap());
+        assert!(matches!(db.move_card(id, "validating", Some(e), None), Err(DbError::Fenced { .. })));
+        assert_eq!(db.card(id).unwrap().lane, "done");
     }
 
     #[test]
