@@ -174,6 +174,8 @@ pub struct Moe {
     limits_in_flight: bool,
     /// [moe] notes waiting for a busy coordinator, per coordinator session.
     pub coord_queue: HashMap<u64, Vec<String>>,
+    /// Routine notes held back for a digest (when the first one arrived, the notes), per coordinator (card #214).
+    pub coord_later: HashMap<u64, (Instant, Vec<crate::orchestra::notices::Routine>)>,
     /// Repeated identical messages between two sessions (card #160).
     pub loop_guard: moe_core::loopguard::LoopGuard,
     /// A card is being merged (merges are serial).
@@ -361,6 +363,7 @@ impl Moe {
             limits_fetched: None,
             limits_in_flight: false,
             coord_queue: HashMap::new(),
+            coord_later: HashMap::new(),
             loop_guard: moe_core::loopguard::LoopGuard::default(),
             integrating: None,
             autopilot: crate::orchestra::Autopilot::default(),

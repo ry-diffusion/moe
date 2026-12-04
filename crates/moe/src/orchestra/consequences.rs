@@ -29,6 +29,8 @@ pub struct Consequences {
     inflight: HashSet<(i64, &'static str)>,
     /// Revisions whose model call failed: held until a user retry or app restart.
     failed: HashSet<(i64, String)>,
+    /// Cards already announced to the orchestrator as proceeding without a report.
+    told: HashSet<(i64, &'static str)>,
     /// Cards whose report is expanded on the board.
     pub open: HashSet<i64>,
 }
@@ -52,12 +54,34 @@ fn load(card: i64, kind: &str) -> Option<(String, Report)> {
     Some((rev, serde_json::from_str(&json).ok()?))
 }
 
-fn spec_report(c: &Card, context: &ReportContext) -> Option<Report> {
-    load(c.id, "spec").filter(|(rev, _)| *rev == context.spec_key(c)).map(|(_, r)| r)
+/// Cache key, gate and ack of a spec report: the card's text only. Context (base, branches, ADRs)
+/// feeds the prompt but not the key, or any unrelated commit would invalidate every report and ack.
+fn spec_key(c: &Card) -> String {
+    cq::spec_rev(&c.title, &c.spec)
 }
 
-pub(super) fn report_pending(c: &Card, context: &ReportContext) -> bool {
-    spec_report(c, context).is_none()
+fn ack_mark(c: &Card) -> String {
+    format!("consequences acknowledged {}", spec_key(c))
+}
+
+fn spec_report(c: &Card) -> Option<Report> {
+    load(c.id, "spec").filter(|(rev, _)| *rev == spec_key(c)).map(|(_, r)| r)
+}
+
+/// Work never waits forever on a report: with the gate off, no claude CLI, or a failed analysis it proceeds.
+fn proceeds_unreported(gate_on: bool, cli: bool, failed: bool) -> bool {
+    !gate_on || !cli || failed
+}
+
+impl Consequences {
+    fn unavailable(&self, id: i64, rev: &str) -> bool {
+        proceeds_unreported(gate_enabled(), moe_acp::which("claude").is_some(), self.failed.contains(&(id, rev.to_owned())))
+    }
+
+    /// A gated spawn waits only while a report can still arrive.
+    pub(super) fn pending(&self, c: &Card) -> bool {
+        spec_report(c).is_none() && !self.unavailable(c.id, &spec_key(c))
+    }
 }
 
 fn diff_report(c: &Card) -> Option<Report> {
@@ -72,9 +96,7 @@ pub fn shown_report(c: &Card) -> Option<(&'static str, Report)> {
     {
         return Some(("diff", r));
     }
-    // Display the latest report for the spec. Execution checks the full live context.
-    let spec = cq::spec_rev(&c.title, &c.spec);
-    load(c.id, "spec").filter(|(rev, _)| rev.split_once(':').is_some_and(|(key, _)| key == spec)).map(|(_, r)| ("spec", r))
+    spec_report(c).map(|r| ("spec", r))
 }
 
 pub fn report_json(c: &Card) -> Option<serde_json::Value> {
@@ -106,7 +128,6 @@ fn run_model(prompt: &str) -> Result<String, String> {
 pub(super) struct ReportContext {
     base: Option<String>,
     adrs: Vec<String>,
-    adr_rev: String,
     work: Vec<OtherWork>,
 }
 
@@ -122,12 +143,11 @@ impl ReportContext {
         let refs = git(project, &["for-each-ref", "--format=%(refname) %(objectname)", "refs/heads"]).unwrap_or_default();
         let refs: HashMap<_, _> = refs.lines().filter_map(|line| line.strip_prefix("refs/heads/")?.split_once(' ')).collect();
         let base = base_branch(project).and_then(|branch| refs.get(branch.as_str()).map(ToString::to_string));
-        let (adrs, adr_inputs): (Vec<_>, Vec<_>) = list_adrs(project).into_iter().filter_map(|(n, title, status, path)| {
+        let adrs: Vec<_> = list_adrs(project).into_iter().filter_map(|(n, title, status, path)| {
             let text = std::fs::read_to_string(path).ok()?;
             let decision = text.split_once("\n## Decision").map_or("", |(_, rest)| rest.split("\n## ").next().unwrap_or_default().trim());
-            Some((format!("ADR {n:04} {title} ({status})\n{}", short(decision, 700)), text))
-        }).unzip();
-        let adr_rev = cq::context_rev("", &[], &adr_inputs);
+            Some(format!("ADR {n:04} {title} ({status})\n{}", short(decision, 700)))
+        }).collect();
         let mut work: Vec<_> = cards.iter()
             .filter(|c| matches!(c.lane.as_str(), "building" | "validating" | "needs_you" | "ready"))
             .map(|c| {
@@ -137,15 +157,7 @@ impl ReportContext {
             })
             .collect();
         work.sort_unstable_by_key(|c| c.id);
-        Self { base, adrs, adr_rev, work }
-    }
-
-    fn spec_key(&self, card: &Card) -> String {
-        let work: Vec<_> = self.work.iter().filter(|c| c.id != card.id)
-            .map(|c| format!("{} {}", c.description, c.head.as_deref().unwrap_or_default())).collect();
-        let spec = cq::spec_rev(&card.title, &card.spec);
-        let context = cq::context_rev(self.base.as_deref().unwrap_or_default(), &work, std::slice::from_ref(&self.adr_rev));
-        format!("{spec}:{context}")
+        Self { base, adrs, work }
     }
 }
 
@@ -170,9 +182,11 @@ impl DiffRevision {
     }
 }
 
-pub(super) fn ready_diff_revision(card: &Card) -> Option<DiffRevision> {
+/// The revision to integrate: one with its report, or (gate off, no claude CLI, failed analysis) the bare head.
+pub(super) fn ready_diff_revision(card: &Card, state: &Consequences) -> Option<DiffRevision> {
     let rev = DiffRevision::resolve(Path::new(&card.project), card.branch.as_deref()?)?;
-    load(card.id, "diff").filter(|(key, _)| *key == rev.key()).map(|_| rev)
+    let reported = load(card.id, "diff").is_some_and(|(key, _)| key == rev.key());
+    (reported || state.unavailable(card.id, &rev.key())).then_some(rev)
 }
 
 struct Job {
@@ -242,8 +256,12 @@ impl Moe {
         if self.consequences.inflight.contains(&(id, kind)) || self.consequences.inflight.len() >= MAX_INFLIGHT {
             return;
         }
-        let rev = diff.as_ref().map_or_else(|| context.spec_key(card), DiffRevision::key);
+        let rev = diff.as_ref().map_or_else(|| spec_key(card), DiffRevision::key);
         if load(id, kind).is_some_and(|(cached, _)| cached == rev) || self.consequences.failed.contains(&(id, rev.clone())) {
+            return;
+        }
+        if !gate_enabled() || moe_acp::which("claude").is_none() {
+            self.proceed_unreported(card, kind, "the claude CLI was not found", cx);
             return;
         }
         self.consequences.inflight.insert((id, kind));
@@ -256,14 +274,26 @@ impl Moe {
                 match r {
                     Ok(()) => tracing::info!(card = id, kind, "consequences: report stored"),
                     Err(e) => {
-                        tracing::warn!(card = id, kind, error = %e, "consequences: report unavailable; the card remains gated");
+                        tracing::warn!(card = id, kind, error = %e, "consequences: report unavailable; work proceeds without it");
                         this.consequences.failed.insert((id, rev));
+                        if let Some(card) = store::with("card", |db| db.card(id)) {
+                            this.proceed_unreported(&card, kind, &e, cx);
+                        }
                     }
                 }
                 this.board_changed(cx);
             });
         })
         .detach();
+    }
+
+    /// Tell the orchestrator once that a card goes on without its report (never a permanent hold).
+    pub(super) fn proceed_unreported(&mut self, card: &Card, kind: &'static str, why: &str, cx: &mut Context<Self>) {
+        if !gate_enabled() || !self.consequences.told.insert((card.id, kind)) {
+            return;
+        }
+        tracing::warn!(card = card.id, kind, why, "consequences: no report; work proceeds without it");
+        self.notify_coordinator(Path::new(&card.project), format!("Consequences report unavailable for card #{} ({kind}: {}); it proceeds without one.", card.id, short(why, 160)), false, cx);
     }
 
     pub(crate) fn ensure_consequences(&mut self, cx: &mut Context<Self>) {
@@ -306,15 +336,14 @@ impl Moe {
             return Ok(None);
         }
         let project = Path::new(&card.project);
-        let context = ReportContext::capture(project, &Self::board_cards(project));
-        let rev = context.spec_key(card);
-        let mark = format!("consequences acknowledged {rev}");
+        let mark = ack_mark(card);
         let stored_ack = store::with("events", |db| db.events(card.id)).unwrap_or_default().iter().any(|e| e.kind == "decision" && e.text == mark);
-        let Some(report) = spec_report(card, &context) else {
-            if self.consequences.failed.remove(&(card.id, rev.clone())) {
-                self.compute_consequences(card, &context, None, cx);
-                return Err(format!("card #{} has no consequences report yet; a previous analysis failed and Moe is retrying it. Try again once the report appears.", card.id));
+        let Some(report) = spec_report(card) else {
+            if self.consequences.unavailable(card.id, &spec_key(card)) {
+                self.proceed_unreported(card, "spec", "analysis unavailable", cx);
+                return Ok(None);
             }
+            let context = ReportContext::capture(project, &Self::board_cards(project));
             self.compute_consequences(card, &context, None, cx);
             return Err(format!("card #{} has no consequences report yet; Moe is computing it (a cheap model, about a minute). Try again then.", card.id));
         };
@@ -327,5 +356,34 @@ impl Moe {
         tracing::info!(card = card.id, max = report.max_axis(), irreversible = report.irreversible, "consequences gate: card goes to needs_you");
         self.move_card(card.id, "needs_you", None, Some(&question), cx)?;
         Ok(Some(format!("card #{} was not started: its consequences are high (max friction {}/5{}), so it waits in needs_you for the user. If the user says to go ahead, call spawn_worker again with acknowledged=true.", card.id, report.max_axis(), if report.irreversible { ", irreversible" } else { "" })))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn card(title: &str, spec: &str) -> Card {
+        Card { title: title.into(), spec: spec.into(), ..Default::default() }
+    }
+
+    #[test]
+    fn key_and_ack_follow_the_spec_only() {
+        let c = card("t", "spec");
+        let mut moved = c.clone();
+        moved.branch = Some("moe/card-1".into());
+        moved.lane = "ready".into();
+        assert_eq!(spec_key(&c), spec_key(&moved));
+        assert_eq!(ack_mark(&c), ack_mark(&moved));
+        assert_ne!(ack_mark(&c), ack_mark(&card("t", "other spec")));
+        assert_eq!(spec_key(&c), cq::spec_rev("t", "spec"));
+    }
+
+    #[test]
+    fn work_never_waits_forever_for_a_report() {
+        assert!(proceeds_unreported(false, true, false), "gate off");
+        assert!(proceeds_unreported(true, false, false), "no claude CLI");
+        assert!(proceeds_unreported(true, true, true), "analysis failed");
+        assert!(!proceeds_unreported(true, true, false), "report can still arrive");
     }
 }
