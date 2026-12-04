@@ -343,14 +343,14 @@ pub(crate) fn read_lines(r: impl std::io::Read + Send + 'static, mut f: impl FnM
 
 #[cfg(test)]
 mod tests {
+    use super::*;
+
     #[test]
     fn lean_choice_reads_meta_and_defaults_off() {
         let c = Choice::from_meta(&json!({"_meta": {"moe": {"lean": true, "keep_mcp": ["figcraft"]}}}));
         assert!(c.lean && c.keep_mcp == ["figcraft"]);
         assert!(!Choice::from_meta(&json!({})).lean);
     }
-
-    use super::*;
 
     #[test]
     fn mcp_entries_flatten_env() {
