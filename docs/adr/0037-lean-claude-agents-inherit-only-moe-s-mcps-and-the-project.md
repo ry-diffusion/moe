@@ -14,11 +14,11 @@ Every worker and reviewer is a fresh Claude Code that loaded the user's whole gl
 
 A Claude **worker or reviewer** (card sessions) starts "lean" when the project's "Agentes enxutos" option is on (default on; per-project setting `lean:<project>`, board worker menu). The adapter then adds `--strict-mcp-config --disable-slash-commands --setting-sources project,local`.
 
-Inherits: the login (credentials are not a setting), CLAUDE.md files and AGENTS.md, the project memory and `.moe/memory.md` (ADR 0024), the project's `.claude/settings*.json`, the MCPs Moe passes (board, plugins), and the profile's `CLAUDE_CONFIG_DIR` (ADR 0018).
+Inherits: the login (credentials are not a setting), CLAUDE.md files and AGENTS.md, the project memory and `.moe/memory.md` (ADR 0024), the project's `.claude/settings*.json`, the MCP servers in the project's own `.mcp.json` (the adapter merges them back, since `--strict-mcp-config` would drop them; Moe's own names win), the MCPs Moe passes (board, plugins), and the profile's `CLAUDE_CONFIG_DIR` (ADR 0018).
 
 Does not inherit: user-level MCP servers, all skills and slash commands, user-level settings (plugins, hooks, permissions, env).
 
-Kept on purpose: MCP server names listed one per line in the project's committed `.moe/lean-keep` are copied from the user's Claude config (`.claude.json`) into the agent's MCP set (e.g. `figcraft`). Skills cannot be kept selectively: `--disable-slash-commands` is all or nothing.
+Kept on purpose: MCP server names listed one per line in the project's committed `.moe/lean-keep` are copied from the user's Claude config (`.claude.json`) into the agent's MCP set (e.g. `figcraft`). The file is read from the card's project path (the main checkout), not the worktree, so it applies once merged to the checkout. Skills cannot be kept selectively: `--disable-slash-commands` is all or nothing.
 
 Coordinator, chat, side sessions and Codex are unchanged.
 

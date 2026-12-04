@@ -65,12 +65,19 @@ pub fn project_pick(project: &Path, what: &str) -> Option<String> {
 
 /// "Agentes enxutos" (ADR 0037): workers and reviewers open with only Moe's MCPs. On unless the project turned it off.
 pub fn lean_agents(project: &Path) -> bool {
-    project_pick(project, "lean").is_none_or(|v| v != "0")
+    lean_on(project_pick(project, "lean").as_deref())
+}
+
+fn lean_on(setting: Option<&str>) -> bool {
+    setting != Some("0")
 }
 
 /// MCP servers (names in the user's Claude config) a lean agent keeps: one per line in the project's committed `.moe/lean-keep`.
 pub fn lean_keep(project: &Path) -> Vec<String> {
-    let text = std::fs::read_to_string(project.join(".moe/lean-keep")).unwrap_or_default();
+    parse_lean_keep(&std::fs::read_to_string(project.join(".moe/lean-keep")).unwrap_or_default())
+}
+
+fn parse_lean_keep(text: &str) -> Vec<String> {
     text.lines().map(str::trim).filter(|n| !n.is_empty() && !n.starts_with('#')).map(str::to_string).collect()
 }
 
@@ -127,5 +134,32 @@ impl Moe {
 
     pub fn board_cards(project: &Path) -> Vec<Card> {
         store::with("cards", |db| db.cards(Some(&project_key(project)))).unwrap_or_default()
+    }
+}
+
+#[cfg(test)]
+mod lean_tests {
+    use super::*;
+
+    #[test]
+    fn lean_is_on_unless_the_project_sets_zero() {
+        assert!(lean_on(None));
+        assert!(lean_on(Some("1")));
+        assert!(!lean_on(Some("0")));
+    }
+
+    #[test]
+    fn lean_keep_skips_comments_and_blank_lines() {
+        assert_eq!(parse_lean_keep("# why\nfigcraft\n\n  repo-db  \n#off\n"), ["figcraft", "repo-db"]);
+        assert!(parse_lean_keep("").is_empty());
+    }
+
+    #[test]
+    fn lean_keep_reads_the_project_file_and_tolerates_none() {
+        let d = std::env::temp_dir().join(format!("moe-lean-keep-{}", std::process::id()));
+        std::fs::create_dir_all(d.join(".moe")).unwrap();
+        std::fs::write(d.join(".moe/lean-keep"), "figcraft\n").unwrap();
+        assert_eq!(lean_keep(&d), ["figcraft"]);
+        assert!(lean_keep(&d.join("none")).is_empty());
     }
 }
