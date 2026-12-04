@@ -207,6 +207,11 @@ pub(super) fn cargo_worker_env(dir: &Path) -> Vec<(&'static str, String)> {
 /// Start of the note a gate run leaves when the disk filled up: not a code failure (ADR 0036).
 pub const NO_SPACE: &str = "sem espaço em disco";
 
+/// Gate output that stopped for a full disk: not the code's fault (no heal round, no attempt counted).
+pub fn is_no_space(out: &str) -> bool {
+    out.starts_with(NO_SPACE)
+}
+
 fn ran_out_of_space(output: &str) -> bool {
     output.contains("No space left on device") || output.contains("os error 28")
 }

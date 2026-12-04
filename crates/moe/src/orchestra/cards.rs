@@ -7,7 +7,7 @@ use serde_json::{Value, json};
 
 use crate::app::Moe;
 use crate::store;
-use super::{short, run_gates, base_branch, reviewer_prompt, project_key, git, wip_limit, list_adrs, cards_json, write_adr, commit_adr, adr_on_base, set_base_branch, ensure_worktree, project_pick, global_pick, effective_pick, LEASE, worker_prompt, setup_worktree, clean_target, worktree_dir, NO_SPACE, integrate_branch, max_heal_attempts, extract_gate_failure};
+use super::{short, run_gates, base_branch, reviewer_prompt, project_key, git, wip_limit, list_adrs, cards_json, write_adr, commit_adr, adr_on_base, set_base_branch, ensure_worktree, project_pick, global_pick, effective_pick, LEASE, worker_prompt, setup_worktree, clean_target, worktree_dir, is_no_space, integrate_branch, max_heal_attempts, extract_gate_failure};
 
 /// The role rules of the sessions MCP: what a session of `role` may call. `from_lane`/`to_lane`
 /// matter only for `board_move`. Coordinators, chats and outside callers (empty role) may do all.
@@ -99,7 +99,7 @@ impl Moe {
         }
         // A card that left building/validating needs no target: free it (ADR 0036). A card sent back to
         // building is warmed again by setup_worktree (here or on its spawn).
-        if matches!(before.lane.as_str(), "building" | "validating") && matches!(card.lane.as_str(), "ready" | "done" | "inbox")
+        if frees_target(&before.lane, &card.lane)
             && let Some(w) = card.worktree.clone().map(PathBuf::from)
         {
             cx.background_executor().spawn(async move { clean_target(&w) }).detach();
@@ -186,7 +186,7 @@ impl Moe {
             return;
         }
         // A full disk is not the code's fault: no heal round, no attempt counted; a person frees space and re-moves it.
-        if out.starts_with(NO_SPACE) {
+        if is_no_space(out) {
             tracing::warn!(card = id, "gates stopped: {out}");
             let _ = self.move_card(id, "needs_you", None, Some(&format!("{out}. Free some disk and move the card back to validating; the code was not judged.")), cx);
             return;
@@ -523,6 +523,11 @@ impl Moe {
 }
 
 /// An archived worker was put away on purpose: it is never revived.
+/// A card that left building/validating needs no target (ADR 0036).
+fn frees_target(before: &str, after: &str) -> bool {
+    matches!(before, "building" | "validating") && matches!(after, "ready" | "done" | "inbox")
+}
+
 fn needs_brief(archived: bool, items: &[moe_core::Item]) -> bool {
     !archived && first_turn_never_started(items)
 }
@@ -534,6 +539,16 @@ fn first_turn_never_started(items: &[moe_core::Item]) -> bool {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn target_is_freed_only_when_leaving_work_and_a_full_disk_is_not_a_gate_failure() {
+        for (b, a, want) in [("validating", "ready", true), ("building", "inbox", true), ("validating", "done", true), ("validating", "building", false), ("building", "validating", false), ("ready", "done", false), ("validating", "needs_you", false)] {
+            assert_eq!(super::frees_target(b, a), want, "{b} -> {a}");
+        }
+        // gates_done sends this output to needs_you before bump_heal_attempts, so no heal round is counted
+        assert!(super::is_no_space(&format!("{}: 1.0 GB livres (gates: x)", crate::orchestra::NO_SPACE)));
+        assert!(!super::is_no_space("error[E0308]: mismatched types"));
+    }
+
     use super::*;
 
     #[test]

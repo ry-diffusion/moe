@@ -154,6 +154,11 @@ pub fn disk_ok(free: u64, min: u64) -> bool {
     free >= min
 }
 
+/// Whether integrate waits: low disk, or no more room than when the gates last hit ENOSPC.
+fn integrate_waits(free: Option<u64>, min: u64, failed_at: Option<u64>) -> bool {
+    free.is_some_and(|f| !disk_ok(f, min) || failed_at.is_some_and(|x| f <= x))
+}
+
 /// Free bytes under `dir` (`df -Pk`); None when it cannot be read, which never blocks work.
 pub(super) fn free_bytes(dir: &Path) -> Option<u64> {
     let out = std::process::Command::new("df").arg("-Pk").arg(dir).output().ok()?;
@@ -175,6 +180,8 @@ pub struct Autopilot {
     /// Last reason a project was skipped, so the log says it once.
     last_skip: std::collections::HashMap<String, String>,
     disk_low: bool,
+    /// Free bytes at the last integrate that hit ENOSPC: it is retried only once free space has grown.
+    pub(super) nospace_free: Option<u64>,
     briefless_told: HashSet<i64>,
     held_told: HashSet<i64>,
     /// Cards whose worker could not start (worktree failed): not retried until they leave the inbox.
@@ -252,7 +259,11 @@ impl Moe {
         let cards = Self::board_cards(project);
         // a. integrate one ready card at a time, only into a clean checkout on the base branch:
         // a refused integrate would otherwise send the ready card back to building.
-        let low_disk = free_bytes(&moe_db::data_dir()).is_some_and(|f| !disk_ok(f, min_free_bytes(project)));
+        // The gates run in the project checkout: its volume counts, not Moe's data volume.
+        let low_disk = integrate_waits(free_bytes(project), min_free_bytes(project), self.autopilot.nospace_free);
+        if !low_disk {
+            self.autopilot.nospace_free = None;
+        }
         let blocker = checkout_blocker(&git(project, &["symbolic-ref", "--short", "HEAD"]).unwrap_or_default(), base_branch(project).as_deref(), git(project, &["status", "--porcelain"]).map_or(true, |s| !s.is_empty()));
         if let Some(why) = blocker.filter(|_| cards.iter().any(|c| c.lane == "ready")) {
             self.skip(project, why);
@@ -678,6 +689,16 @@ mod tests {
         std::fs::write(d.join(".moe/worktree.toml"), "min_free_gb = 9\n").unwrap();
         assert_eq!(min_free_bytes(&d), 9 << 30);
         let _ = std::fs::remove_dir_all(&d);
+    }
+
+    #[test]
+    fn integrate_waits_for_room_and_for_growth_after_enospc() {
+        let (min, gb) = (5 << 30, 1u64 << 30);
+        assert!(integrate_waits(Some(4 * gb), min, None), "below the minimum");
+        assert!(!integrate_waits(Some(6 * gb), min, None));
+        assert!(integrate_waits(Some(6 * gb), min, Some(6 * gb)), "above the minimum but ENOSPC at the same free space: no loop");
+        assert!(!integrate_waits(Some(7 * gb), min, Some(6 * gb)), "space grew: retry");
+        assert!(!integrate_waits(None, min, Some(6 * gb)), "unreadable free space never blocks");
     }
 
     #[test]
