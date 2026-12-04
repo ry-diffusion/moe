@@ -403,7 +403,7 @@ fn keep_user_mcp(servers: &mut serde_json::Map<String, Value>, keep: &[String]) 
     if keep.is_empty() {
         return;
     }
-    let file = std::env::var_os("CLAUDE_CONFIG_DIR").map_or_else(|| moe_acp::home_dir(), PathBuf::from).join(".claude.json");
+    let file = std::env::var_os("CLAUDE_CONFIG_DIR").map_or_else(moe_acp::home_dir, PathBuf::from).join(".claude.json");
     let cfg: Value = std::fs::read_to_string(file).ok().and_then(|t| serde_json::from_str(&t).ok()).unwrap_or_default();
     for name in keep {
         if let Some(def) = cfg["mcpServers"].get(name) {
