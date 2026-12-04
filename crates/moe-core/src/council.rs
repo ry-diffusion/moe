@@ -19,7 +19,8 @@ pub const ROLES: [&str; 3] = ["product", "engineering", "risk"];
 /// Questions the council never decides (ADR 0029): irreversible or outward-facing actions.
 /// Matched on lowercase text, English and Portuguese. Deliberately broad: a false hit only
 /// leaves the question with the user.
-const GUARDED: [(&str, &[&str]); 6] = [
+const GUARDED: [(&str, &[&str]); 7] = [
+    ("a command that publishes, writes remotely or deletes", &["git push", "git reset --hard", "git clean", "git branch -d", "git tag", "gh pr merge", "gh release", "gh api", "gh repo", "npm publish", "cargo publish", "pnpm publish", "yarn publish", "docker push", "curl -x", "curl --request", "curl -d", "curl --data", "curl -f", "curl --form", "curl -t", "wget --post", "ssh ", "scp ", "rsync ", "rm ", "rmdir", "unlink", "shred", "sudo ", "kubectl", "terraform apply", "mkfs", "dd if="]),
     ("publishing or pushing to main", &["push to main", "force push", "force-push", "publish", "release to", "deploy to prod", "to production", "em produção", "publicar", "lançar"]),
     ("deleting data or worktrees", &["delete", "drop table", "rm -rf", "wipe", "destroy", "apagar", "excluir", "deletar", "remove the worktree", "remover worktree"]),
     ("spending money", &["billing", "payment", "pay for", "purchase", "subscription", "spend money", "paid plan", "pagamento", "cobrança", "assinatura", "comprar"]),
@@ -32,6 +33,12 @@ const GUARDED: [(&str, &[&str]); 6] = [
 pub fn guardrail(text: &str) -> Option<&'static str> {
     let t = text.to_lowercase();
     GUARDED.iter().find(|(_, words)| words.iter().any(|w| t.contains(w))).map(|(why, _)| *why)
+}
+
+/// Tools whose permission prompt the council may answer: they only read, or edit files in the
+/// worktree. Everything else (Bash, network, MCP tools) stays with the user, default-deny.
+pub fn permission_eligible(tool: &str) -> bool {
+    matches!(tool, "Read" | "Glob" | "Grep" | "LS" | "Edit" | "MultiEdit" | "Write" | "NotebookEdit" | "TodoWrite")
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -240,6 +247,20 @@ mod tests {
             assert!(guardrail(t).is_some(), "{t}");
         }
         assert!(guardrail("Should the list be sorted by date or by name?").is_none());
+    }
+
+    #[test]
+    fn command_level_guardrails_catch_publishing_remote_writes_and_deletes() {
+        for t in ["The worker asks to run the tool Bash on: git push origin main", "gh pr merge 5 --squash", "gh release create v1", "git reset --hard HEAD~3", "npm publish", "curl -X POST https://x.test", "curl --data a=b https://x", "rm foo.txt", "ssh host ls", "wget --post-data=a https://x"] {
+            assert!(guardrail(t).is_some(), "{t}");
+        }
+        assert!(guardrail("The worker asks to run the tool Read on: src/main.rs").is_none());
+    }
+
+    #[test]
+    fn only_read_and_local_edit_tools_are_eligible_for_the_council() {
+        assert!(permission_eligible("Edit") && permission_eligible("Read"));
+        assert!(!permission_eligible("Bash") && !permission_eligible("WebFetch") && !permission_eligible("mcp__x__post"));
     }
 
     #[test]

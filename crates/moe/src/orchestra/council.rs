@@ -19,6 +19,7 @@ use crate::app::Moe;
 use crate::store;
 use super::{autopilot_enabled, list_adrs, project_key, short};
 
+const PERMISSION_QUESTION: &str = "The worker asks to run the tool ";
 const TIMEOUT: Duration = Duration::from_secs(150);
 /// One council: a framing call and two rounds of three members.
 const CALLS: i64 = 7;
@@ -42,6 +43,11 @@ pub enum Subject {
     Gate,
     /// A worker's tool-permission prompt.
     Permission { sid: u64, idx: usize },
+}
+
+/// Council decisions of a card that the user has not overturned.
+fn live_count(decisions: &[moe_db::CouncilDecision], card: i64) -> usize {
+    decisions.iter().filter(|d| d.card_id == card && !d.overturned).count()
 }
 
 // ---- settings ----------------------------------------------------------------------------
@@ -180,7 +186,11 @@ impl Moe {
         let Some(project) = self.project_of(sid) else { return };
         let Some(s) = self.sessions.iter().find(|s| s.id == sid).filter(|s| s.role == "worker") else { return };
         let Some(moe_core::Item::Permission(p)) = s.t.items.get(idx).filter(|it| matches!(it, moe_core::Item::Permission(p) if p.answer.is_none() && p.questions.is_empty())) else { return };
-        let question = format!("The worker asks to run the tool {} on: {}", p.tool.as_deref().unwrap_or(&p.title), p.command.as_deref().or(p.target.as_deref()).unwrap_or(&p.title));
+        // Default-deny: Bash, network and MCP tools can publish or delete; the user answers those.
+        if !p.tool.as_deref().is_some_and(cn::permission_eligible) {
+            return;
+        }
+        let question = format!("{PERMISSION_QUESTION} to run the tool {} on: {}", p.tool.as_deref().unwrap_or(&p.title), p.command.as_deref().or(p.target.as_deref()).unwrap_or(&p.title));
         let card = s.card_id.and_then(|id| store::with("card", |db| db.card(id)));
         self.council_start(&project, card, Subject::Permission { sid, idx }, question, cx);
     }
@@ -204,7 +214,7 @@ impl Moe {
         if !self.council.asked.insert((id, key)) {
             return;
         }
-        let live = store::with("council", |db| db.council_decisions(&project.display().to_string())).unwrap_or_default().iter().filter(|d| d.card_id == id && !d.overturned).count();
+        let live = live_count(&store::with("council", |db| db.council_decisions(&project.display().to_string())).unwrap_or_default(), id);
         if id != 0 && live >= MAX_PER_CARD {
             return note("this card already had several council decisions");
         }
@@ -310,7 +320,8 @@ impl Moe {
             if let Some(c) = store::with("card", |db| db.card(d.card_id)) {
                 store::with("unack", |db| db.delete_events(c.id, "decision", &super::consequences::ack_mark(&c)));
                 self.council.asked.retain(|(card, _)| *card != c.id);
-                let note = format!("The user overturned the council's decision ({}). Question: {}", d.choice, short(&d.question, 400));
+                let was_permission = d.question.starts_with(PERMISSION_QUESTION);
+                let note = format!("The user overturned the council's decision ({}). Question: {}{}", d.choice, short(&d.question, 400), if was_permission { ". The tool call was already allowed or rejected; overturning cannot undo it" } else { "" });
                 let _ = self.move_card(c.id, "needs_you", None, Some(&note), cx);
                 if let Some(wid) = c.session_key.as_ref().and_then(|k| self.sessions.iter().find(|s| &s.key == k && s.role == "worker" && !s.archived)).map(|s| s.id) {
                     self.send_system(wid, format!("[moe] The user overturned the council's decision ({}). Stop and wait: the user will answer this question: {}", d.choice, short(&d.question, 600)), "note", cx);
@@ -324,6 +335,17 @@ impl Moe {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn overturned_decisions_do_not_count_against_a_card() {
+        let db = moe_db::Db::memory().unwrap();
+        let a = db.add_council_decision(5, "p", "q1", "A) x", "r").unwrap();
+        db.add_council_decision(5, "p", "q2", "B) y", "r").unwrap();
+        db.add_council_decision(6, "p", "q3", "A) z", "r").unwrap();
+        assert_eq!(live_count(&db.council_decisions("p").unwrap(), 5), 2);
+        db.overturn_council_decision(a).unwrap();
+        assert_eq!(live_count(&db.council_decisions("p").unwrap(), 5), 1);
+    }
 
     #[test]
     fn the_gate_and_permission_framings_make_the_conservative_option_a() {
