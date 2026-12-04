@@ -1000,13 +1000,13 @@ mod tests {
         let db = Db::memory().unwrap();
         let id = db.add_council_decision(7, "p", "q?", "A) wait", "record").unwrap();
         assert_eq!(db.council_decisions("p").unwrap().len(), 1);
-        assert!(db.council_decisions("other").unwrap().is_empty());
+        assert_eq!(db.council_decisions("other").unwrap(), vec![]);
         assert!(db.overturn_council_decision(id).unwrap());
         assert!(!db.overturn_council_decision(id).unwrap(), "only once");
         assert!(db.council_decisions("p").unwrap()[0].overturned);
         db.log(7, "decision", "ack").unwrap();
         db.delete_events(7, "decision", "ack").unwrap();
-        assert!(db.events(7).unwrap().is_empty());
+        assert_eq!(db.events(7).unwrap(), vec![]);
     }
 
     #[test]
