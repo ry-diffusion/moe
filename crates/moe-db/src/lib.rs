@@ -154,6 +154,11 @@ pub struct Card {
     pub updated_at: i64,
 }
 
+/// A card sent back to the inbox (by the orchestrator or the user) loses its worker's lease.
+pub fn ends_lease_on_move(from: &str, to: &str) -> bool {
+    to == "inbox" && from != "inbox"
+}
+
 impl Card {
     /// Held by a worker (active lease) in `building`, `validating` or `needs_you`: the WIP
     /// the limit and the board count. A worker blocked on the user keeps its session.
@@ -205,6 +210,9 @@ CREATE TABLE IF NOT EXISTS sessions(
   last_activity INTEGER NOT NULL DEFAULT 0, ord INTEGER NOT NULL DEFAULT 0,
   role TEXT NOT NULL DEFAULT 'chat', card_id INTEGER, worktree TEXT, acp_id TEXT,
   last_seq INTEGER NOT NULL DEFAULT 0, profile_id TEXT, transcript TEXT NOT NULL DEFAULT '{}');
+-- A session's items, in slices of CHUNK items (JSON arrays): a save rewrites only the slices that changed.
+CREATE TABLE IF NOT EXISTS session_chunks(
+  key TEXT NOT NULL, idx INTEGER NOT NULL, body TEXT NOT NULL, PRIMARY KEY(key, idx));
 CREATE TABLE IF NOT EXISTS blobs(
   hash TEXT PRIMARY KEY, mime TEXT NOT NULL, bytes BLOB NOT NULL, created_at INTEGER NOT NULL);
 CREATE TABLE IF NOT EXISTS settings(k TEXT PRIMARY KEY, v TEXT NOT NULL);
@@ -332,7 +340,9 @@ impl Db {
 
     // ---- sessions -------------------------------------------------------------
 
+    /// Stores `s` with its items inline in `transcript`; any chunked items of the key are dropped.
     pub fn save_session(&self, s: &SessionRow) -> Result<()> {
+        self.conn.execute("DELETE FROM session_chunks WHERE key = ?1", [&s.key])?;
         Self::insert_session(&self.conn, s)
     }
 
@@ -355,16 +365,45 @@ impl Db {
     /// Saves the session row and its image blobs (`hash, mime, bytes`) in one transaction, so
     /// a crash never leaves a transcript pointing at a blob that was not written.
     pub fn save_session_with_blobs(&mut self, s: &SessionRow, blobs: &[(&str, &str, &[u8])]) -> Result<()> {
+        self.save_session_chunked(s, blobs, &[], None)
+    }
+
+    /// Like `save_session_with_blobs`, but the items live in `session_chunks`: writes the
+    /// `changed` slices `(idx, json)` and drops the slices past `total` (the new slice count).
+    /// `total: None` means the items are inline in `s.transcript`: every slice is dropped.
+    pub fn save_session_chunked(&mut self, s: &SessionRow, blobs: &[(&str, &str, &[u8])], changed: &[(usize, &str)], total: Option<usize>) -> Result<()> {
         let tx = self.conn.transaction()?;
         {
             let mut st = tx.prepare_cached("INSERT OR IGNORE INTO blobs(hash, mime, bytes, created_at) VALUES(?1, ?2, ?3, ?4)")?;
             for (h, m, b) in blobs {
                 st.execute(params![h, m, b, now()])?;
             }
+            let mut up = tx.prepare_cached("INSERT INTO session_chunks(key, idx, body) VALUES(?1, ?2, ?3) ON CONFLICT(key, idx) DO UPDATE SET body = excluded.body")?;
+            for (i, body) in changed {
+                up.execute(params![s.key, *i as i64, body])?;
+            }
         }
+        tx.execute("DELETE FROM session_chunks WHERE key = ?1 AND idx >= ?2", params![s.key, total.unwrap_or(0) as i64])?;
         Self::insert_session(&tx, s)?;
         tx.commit()?;
         Ok(())
+    }
+
+    /// A consistent copy of the whole database in a new file (`VACUUM INTO`); fails if `path` exists.
+    pub fn backup_to(&self, path: &Path) -> Result<()> {
+        self.conn.execute("VACUUM INTO ?1", [path.to_string_lossy()])?;
+        Ok(())
+    }
+
+    /// Every session's item slices, in order, by session key.
+    pub fn all_chunks(&self) -> Result<std::collections::HashMap<String, Vec<String>>> {
+        let mut out: std::collections::HashMap<String, Vec<String>> = std::collections::HashMap::new();
+        let mut st = self.conn.prepare("SELECT key, body FROM session_chunks ORDER BY key, idx")?;
+        for row in st.query_map([], |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?)))? {
+            let (k, b) = row?;
+            out.entry(k).or_default().push(b);
+        }
+        Ok(out)
     }
 
     pub fn put_blob(&self, hash: &str, mime: &str, bytes: &[u8]) -> Result<()> {
@@ -392,10 +431,12 @@ impl Db {
 
     /// Deletes blobs no session's transcript mentions; returns how many.
     pub fn gc_blobs(&self) -> Result<usize> {
-        Ok(self.conn.execute("DELETE FROM blobs WHERE NOT EXISTS (SELECT 1 FROM sessions WHERE instr(sessions.transcript, blobs.hash) > 0)", [])?)
+        Ok(self.conn.execute("DELETE FROM blobs WHERE NOT EXISTS (SELECT 1 FROM sessions WHERE instr(sessions.transcript, blobs.hash) > 0)
+               AND NOT EXISTS (SELECT 1 FROM session_chunks WHERE instr(session_chunks.body, blobs.hash) > 0)", [])?)
     }
 
     pub fn delete_session(&self, key: &str) -> Result<()> {
+        self.conn.execute("DELETE FROM session_chunks WHERE key = ?1", [key])?;
         self.conn.execute("DELETE FROM sessions WHERE key = ?1", [key])?;
         Ok(())
     }
@@ -496,6 +537,13 @@ impl Db {
             return Err(DbError::Fenced { card: id, given: e, current: card.lease_epoch });
         }
         self.conn.execute("UPDATE cards SET lane = ?2, note = COALESCE(?3, note), updated_at = ?4 WHERE id = ?1", params![id, lane, note, now()])?;
+        if ends_lease_on_move(&card.lane, lane) {
+            // Like an expired lease: no holder, and the epoch moves so the old worker is fenced off.
+            self.conn.execute("UPDATE cards SET session_key = NULL, lease_until = NULL, lease_epoch = lease_epoch + 1 WHERE id = ?1", [id])?;
+        } else if lane == "done" {
+            // Integrated: the worker's lease ends, so a late move with its epoch is fenced.
+            self.conn.execute("UPDATE cards SET lease_epoch = lease_epoch + 1, lease_until = NULL WHERE id = ?1", [id])?;
+        }
         self.log(id, "move", &match note {
             Some(n) => format!("{} → {lane}: {n}", card.lane),
             None => format!("{} → {lane}", card.lane),
@@ -538,7 +586,7 @@ impl Db {
     /// old worker is fenced off. Returns their ids.
     pub fn expire_leases(&self, at: i64) -> Result<Vec<i64>> {
         let ids: Vec<i64> = {
-            let mut st = self.conn.prepare("SELECT id FROM cards WHERE lease_until IS NOT NULL AND lease_until < ?1 AND lane IN ('building', 'validating')")?;
+            let mut st = self.conn.prepare("SELECT id FROM cards WHERE lease_until IS NOT NULL AND lease_until < ?1 AND lane = 'building'")?;
             st.query_map([at], |r| r.get(0))?.collect::<rusqlite::Result<_>>()?
         };
         for id in &ids {
@@ -593,7 +641,6 @@ impl Db {
         Ok(())
     }
 
-    /// Appends to the card's history; `kind` "decision" is the decision log.
     /// The cached consequences report of a card (`kind`: spec | diff) and the revision it was made for.
     pub fn consequences(&self, card_id: i64, kind: &str) -> Result<Option<(String, String)>> {
         Ok(self.conn.query_row("SELECT rev, report FROM consequences WHERE card_id = ?1 AND kind = ?2", params![card_id, kind], |r| Ok((r.get(0)?, r.get(1)?))).optional()?)
@@ -604,6 +651,7 @@ impl Db {
         Ok(())
     }
 
+    /// Appends to the card's history; `kind` "decision" is the decision log.
     pub fn log(&self, card_id: i64, kind: &str, text: &str) -> Result<()> {
         self.conn.execute("INSERT INTO card_events(card_id, at, kind, text) VALUES(?1, ?2, ?3, ?4)", params![card_id, now(), kind, text])?;
         Ok(())
@@ -849,10 +897,41 @@ mod tests {
         assert_eq!(db.card(id).unwrap().lane, "inbox");
         assert!(!db.heartbeat(id, e1, Duration::from_secs(60)).unwrap());
         assert!(matches!(db.move_card(id, "ready", Some(e1), None), Err(DbError::Fenced { .. })));
+        // Validating belongs to Moe (gates, then the reviewer); a quiet worker there keeps the card.
+        let v = card(&db, "v", false);
+        let ev = db.lease(v, "w3", None, None, Duration::from_secs(60)).unwrap();
+        db.move_card(v, "validating", Some(ev), None).unwrap();
+        assert_eq!(db.expire_leases(now() + 3600).unwrap(), Vec::<i64>::new());
+        assert_eq!(db.card(v).unwrap().lane, "validating");
         let e2 = db.lease(id, "w2", None, None, Duration::from_secs(60)).unwrap();
         assert!(e2 > e1);
         assert_eq!(db.move_card(id, "validating", Some(e2), Some("tests pass")).unwrap().lane, "validating");
         assert!(db.events(id).unwrap().iter().any(|e| e.kind == "lease"));
+    }
+
+    #[test]
+    fn moving_back_to_inbox_ends_the_lease() {
+        assert!(ends_lease_on_move("building", "inbox") && ends_lease_on_move("needs_you", "inbox"));
+        assert!(!ends_lease_on_move("inbox", "inbox") && !ends_lease_on_move("building", "validating"));
+        let db = Db::memory().unwrap();
+        let id = card(&db, "x", false);
+        let e1 = db.lease(id, "w1", None, None, Duration::from_secs(60)).unwrap();
+        let c = db.move_card(id, "inbox", None, Some("replan")).unwrap();
+        assert!(c.session_key.is_none() && c.lease_until.is_none() && c.lease_epoch > e1);
+        assert_eq!(db.wip("p").unwrap(), 0);
+        assert!(matches!(db.move_card(id, "validating", Some(e1), None), Err(DbError::Fenced { .. })));
+        assert!(!db.heartbeat(id, e1, Duration::from_secs(60)).unwrap());
+    }
+
+    #[test]
+    fn done_ends_the_lease() {
+        let db = Db::memory().unwrap();
+        let id = card(&db, "x", false);
+        let e = db.lease(id, "w1", None, None, Duration::from_secs(60)).unwrap();
+        db.move_card(id, "done", None, Some("merged")).unwrap();
+        assert!(!db.heartbeat(id, e, Duration::from_secs(60)).unwrap());
+        assert!(matches!(db.move_card(id, "validating", Some(e), None), Err(DbError::Fenced { .. })));
+        assert_eq!(db.card(id).unwrap().lane, "done");
     }
 
     #[test]

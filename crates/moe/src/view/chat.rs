@@ -185,7 +185,11 @@ impl Moe {
         let gutter_px = gutter;
         let p = *p;
         let s = &self.sessions[si];
-        let rows = std::rc::Rc::new(transcript_rows(&s.t.items)); // once per frame; the row builder below reuses it
+        let _g = crate::slow::guard("chat render");
+        let rows = std::rc::Rc::new({
+            let _g = crate::slow::guard("transcript_rows");
+            transcript_rows(&s.t.items)
+        }); // once per frame; the row builder below reuses it
         let count = rows.len() + 1; // + the footer (working indicator, queued messages)
         let key = (sid, self.thinking_expanded, self.view_mode);
         if self.list_key != Some(key) {
@@ -193,6 +197,7 @@ impl Moe {
             self.list.reset(count);
             self.list.set_follow_mode(gpui::FollowMode::Tail);
         } else if let Some((at, old, new)) = list_splice(self.list.item_count(), count) {
+            let _g = crate::slow::guard("list_splice");
             self.list.splice(at..old, new);
         }
         // Scrolling up drops the tail-follow (list does it); reaching the bottom again brings it back.

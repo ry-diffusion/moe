@@ -7,13 +7,14 @@ use serde_json::{Value, json};
 
 use crate::app::Moe;
 use crate::store;
-use super::{short, run_gates, base_branch, reviewer_prompt, project_key, git, wip_limit, list_adrs, cards_json, write_adr, commit_adr, adr_on_base, set_base_branch, ensure_worktree, project_pick, global_pick, effective_pick, LEASE, worker_prompt, setup_worktree, worktree_dir, integrate_branch, max_heal_attempts, extract_gate_failure};
+use super::{short, run_gates, base_branch, reviewer_prompt, project_key, git, wip_limit, list_adrs, write_adr, commit_adr, adr_on_base, set_base_branch, ensure_worktree, project_pick, global_pick, effective_pick, LEASE, worker_prompt, setup_worktree, worktree_dir, integrate_branch, max_heal_attempts, extract_gate_failure};
 
 /// The role rules of the sessions MCP: what a session of `role` may call. `from_lane`/`to_lane`
 /// matter only for `board_move`. Coordinators, chats and outside callers (empty role) may do all.
 pub fn tool_allowed(role: &str, tool: &str, from_lane: Option<&str>, to_lane: Option<&str>) -> Result<(), String> {
     let r = match role {
         "worker" | "reviewer" if matches!(tool, "spawn_worker" | "integrate" | "set_base_branch" | "board_add" | "board_link_design" | "start_session" | "spawn_task" | "restart_app") => Err(format!("a {role} cannot call {tool}; ask the orchestrator with a note on your card")),
+        "worker" | "reviewer" if tool == "board_move" && from_lane == Some("done") => Err("this card was already integrated and is done; nothing to do, end your turn".into()),
         "worker" if tool == "board_move" && !matches!(to_lane, Some("building" | "validating" | "needs_you")) => Err("a worker moves its card only to building, validating or needs_you".into()),
         "reviewer" if tool == "board_move" && !(from_lane == Some("validating") && matches!(to_lane, Some("ready" | "building"))) => Err("a reviewer moves a card only out of validating, to ready or building".into()),
         _ => Ok(()),
@@ -63,9 +64,12 @@ pub(crate) fn decide_gate_failure(attempt: i64, limit: u32, spent: i64, budget: 
 impl Moe {
     /// Moves a card from the UI or a tool, then reacts (gates, notes, plugins).
     pub fn move_card(&mut self, id: i64, lane: &str, epoch: Option<i64>, note: Option<&str>, cx: &mut Context<Self>) -> Result<Card, String> {
+        let _g = crate::slow::guard("move_card");
         let before = store::with("card", |db| db.card(id)).ok_or("no such card")?;
         let card = store::with("move card", |db| db.move_card(id, lane, epoch, note)).ok_or("move refused (stale lease epoch or bad lane)")?;
         let project = PathBuf::from(&card.project);
+        // Read before the unarchive below: it reopens the worker a card sent back needs.
+        let worker_alive = before.session_key.as_ref().is_some_and(|k| self.sessions.iter().any(|s| &s.key == k && s.role == "worker" && !s.archived));
         // Before anything is sent: an archived worker/reviewer that is needed again comes back first.
         if before.lane != card.lane {
             self.auto_unarchive_for_card(id, &card.lane, cx);
@@ -83,6 +87,24 @@ impl Moe {
         }
         if card.lane == "ready" && before.lane != "ready" {
             self.consequences_before_integrate(&card, false, cx);
+        }
+        // Sent back to the inbox: the old worker lost the lease; stop its agent (conversation kept).
+        if moe_db::ends_lease_on_move(&before.lane, &card.lane)
+            && let Some(k) = &before.session_key
+            && let Some(wid) = self.sessions.iter().find(|s| &s.key == k && s.role == "worker").map(|s| s.id)
+        {
+            tracing::info!(card = id, sid = wid, "card back to inbox: stopping the old worker's agent");
+            if self.sessions.iter().any(|s| s.id == wid && s.running) {
+                self.cancel_turn(wid, cx);
+            }
+            if let Some(s) = self.session_mut(wid) {
+                crate::app::stop_agent(s);
+                s.client = None;
+                s.acp_id = None;
+                s.running = false;
+                s.turn_started = None;
+            }
+            self.save(wid);
         }
         if before.lane != card.lane {
             self.stop_finished_agents(Some(id), cx);
@@ -106,7 +128,11 @@ impl Moe {
                     text.push_str(&format!(" (affects dependent cards: {})", affected.join(", ")));
                 }
             }
-            self.notify_coordinator(&project, text, card.urgent && card.lane == "inbox", cx);
+            let urgent_inbox = card.urgent && card.lane == "inbox";
+            match super::notices::move_wake(&before.lane, &card.lane, note.is_some(), worker_alive, urgent_inbox) {
+                super::notices::Wake::Now => self.notify_coordinator(&project, text, urgent_inbox, cx),
+                super::notices::Wake::Later => self.note_routine(&project, format!("#{id}"), format!("#{id} → {}", card.lane), text, cx),
+            }
             self.plugins_card_moved(&card, &before.lane);
         }
         self.board_changed(cx);
@@ -136,10 +162,14 @@ impl Moe {
         let project = PathBuf::from(&card.project);
         let base = base_branch(&project).unwrap_or_else(|| "HEAD~1".into());
         let parent = self.coordinator(&project);
-        let agent = parent.and_then(|c| self.sessions.iter().find(|s| s.id == c)).map_or(self.agent, |s| s.agent);
-        let sid = self.create_session(agent, dir, parent, cx);
+        let orch = parent.and_then(|c| self.sessions.iter().find(|s| s.id == c)).map_or(self.agent, |s| s.agent);
+        let (agent, model) = reviewer_pick(project_pick(&project, "reviewer_agent").as_deref(), project_pick(&project, "reviewer_model"), orch);
+        let sid = self.create_background_session(agent, dir, parent, cx);
         if let Some(s) = self.session_mut(sid) {
             s.role = "reviewer".into();
+            if model.is_some() {
+                s.model = model;
+            }
             s.level = moe_core::Level::Off;
             s.card_id = Some(card.id);
             s.title = format!("#{} {}", card.id, card.title);
@@ -294,7 +324,7 @@ impl Moe {
             "board_list" => {
                 let cards = Self::board_cards(&project);
                 let wip = store::with("wip", |db| db.wip(&project_key(&project))).unwrap_or(0);
-                Ok(serde_json::to_string_pretty(&json!({"project": project, "base_branch": base_branch(&project), "checked_out": git(&project, &["symbolic-ref", "--short", "HEAD"]).ok(), "wip": wip, "wip_limit": wip_limit(&project), "adrs": list_adrs(&project).iter().map(|(n, t, s, f)| json!({"n": n, "title": t, "status": s, "file": f})).collect::<Vec<_>>(), "cards": cards_json(&cards, &self.sessions)})).unwrap_or_default())
+                Ok(serde_json::to_string_pretty(&json!({"project": project, "base_branch": base_branch(&project), "checked_out": git(&project, &["symbolic-ref", "--short", "HEAD"]).ok(), "wip": wip, "wip_limit": wip_limit(&project), "adrs": list_adrs(&project).iter().map(|(n, t, s, f)| json!({"n": n, "title": t, "status": s, "file": f})).collect::<Vec<_>>(), "cards": super::cards_view(&cards, &self.sessions, &super::BoardQuery::from_args(a))})).unwrap_or_default())
             }
             "board_add" => {
                 let title = a["title"].as_str().ok_or("title is required")?;
@@ -448,7 +478,9 @@ impl Moe {
                     effective_pick(&project, "worker_model")
                 };
                 let model = raw_model.filter(|_| picked.is_some_and(|p| p == agent));
-                let sid = self.create_session(agent, dir.clone(), from, cx);
+                // Autopilot spawns with no caller; the worker still nests under the orchestrator in the sidebar.
+                let parent = from.or_else(|| self.coordinator(&project));
+                let sid = self.create_background_session(agent, dir.clone(), parent, cx);
                 let skey = self.session_mut(sid).map(|s| s.key.clone()).unwrap_or_default();
                 let epoch = store::with("lease", |db| db.lease(id, &skey, Some(&branch), Some(&dir.display().to_string()), LEASE)).ok_or("could not lease the card")?;
                 if let Some(s) = self.session_mut(sid) {
@@ -484,7 +516,7 @@ impl Moe {
                     return Err("another card is being integrated; merges are serial. Try again when it is done.".into());
                 }
                 let branch = card.branch.clone().ok_or("this card has no branch to merge")?;
-                let Some(revision) = super::consequences::ready_diff_revision(&card) else {
+                let Some(revision) = super::consequences::ready_diff_revision(&card, &self.consequences) else {
                     self.consequences_before_integrate(&card, true, cx);
                     return Err(format!("card #{id} is waiting for its pre-integrate consequences report; Moe is computing it in the background. Try integrate again when it appears on the card."));
                 };
@@ -515,8 +547,29 @@ fn first_turn_never_started(items: &[moe_core::Item]) -> bool {
     items.iter().all(|i| matches!(i, moe_core::Item::User { .. }))
 }
 
+/// Engine and model for a card's reviewer: the project's `reviewer_*` picks, else the orchestrator's engine
+/// with Sonnet on Claude (reviews cost more than workers otherwise).
+pub fn reviewer_pick(agent_code: Option<&str>, model: Option<String>, orch: AgentKind) -> (AgentKind, Option<String>) {
+    let agent = agent_code.and_then(AgentKind::from_code).unwrap_or(orch);
+    let model = model.or_else(|| (agent == AgentKind::Claude).then(|| "sonnet".to_string()));
+    (agent, model)
+}
+
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn reviewer_pick_defaults_and_overrides() {
+        use super::*;
+        // Claude orchestrator, nothing picked: same engine, Sonnet.
+        assert_eq!(reviewer_pick(None, None, AgentKind::Claude), (AgentKind::Claude, Some("sonnet".into())));
+        // Another engine has no cheap default: its own default model.
+        assert_eq!(reviewer_pick(None, None, AgentKind::Codex), (AgentKind::Codex, None));
+        assert_eq!(reviewer_pick(None, Some("opus".into()), AgentKind::Claude), (AgentKind::Claude, Some("opus".into())));
+        assert_eq!(reviewer_pick(Some("codex"), Some("gpt".into()), AgentKind::Claude), (AgentKind::Codex, Some("gpt".into())));
+        assert_eq!(reviewer_pick(Some("claude"), None, AgentKind::Codex), (AgentKind::Claude, Some("sonnet".into())));
+        assert_eq!(reviewer_pick(Some("nope"), None, AgentKind::Claude).0, AgentKind::Claude);
+    }
+
     use super::*;
 
     #[test]
@@ -551,6 +604,15 @@ mod tests {
         assert!(tool_allowed("reviewer", "board_move", Some("building"), Some("ready")).is_err());
         assert!(tool_allowed("reviewer", "board_move", Some("validating"), Some("done")).is_err());
         assert!(tool_allowed("coordinator", "board_move", Some("ready"), Some("done")).is_ok());
+        // A late reaction to an old failure must not reopen an integrated card (#206).
+        for role in ["worker", "reviewer"] {
+            for to in ["validating", "building", "needs_you", "ready"] {
+                assert!(tool_allowed(role, "board_move", Some("done"), Some(to)).unwrap_err().contains("already integrated"), "{role} {to}");
+            }
+        }
+        for who in ["coordinator", ""] {
+            assert!(tool_allowed(who, "board_move", Some("done"), Some("building")).is_ok(), "reopen by {who:?}");
+        }
     }
 
     #[test]

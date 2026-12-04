@@ -23,16 +23,17 @@ mod consequences;
 mod coordinator;
 mod gates;
 mod integrate;
+pub(crate) mod notices;
 pub(crate) mod leases;
 mod prompts;
 mod worktree;
 
-pub use cards::tool_allowed;
+pub use cards::{reviewer_pick, tool_allowed};
 use integrate::integrate_branch;
 
 pub use adr::*;
 pub use consequences::{Consequences, gate_enabled, report_json, set_gate_enabled, shown_report};
-pub use autopilot::{Autopilot, autopilot_enabled, happening, set_autopilot};
+pub use autopilot::{Autopilot, autopilot_enabled, set_autopilot};
 pub use gates::*;
 pub use prompts::*;
 pub use worktree::*;

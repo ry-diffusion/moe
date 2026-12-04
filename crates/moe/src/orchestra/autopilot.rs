@@ -177,8 +177,6 @@ pub struct Autopilot {
     built: Option<usize>,
     restart_at: Option<Instant>,
     postponed_until: Option<Instant>,
-    /// When each project's board was last opened (secs) before this open, for "landed since".
-    pub seen_before: std::collections::HashMap<String, i64>,
     pub last_input: Option<Instant>,
 }
 
@@ -250,7 +248,7 @@ impl Moe {
         if let Some(why) = blocker.filter(|_| cards.iter().any(|c| c.lane == "ready")) {
             self.skip(project, why);
         } else if self.integrating.is_none()
-            && let Some(c) = cards.iter().find(|c| c.lane == "ready" && c.branch.is_some() && super::consequences::ready_diff_revision(c).is_some() && store::with("blockers", |db| db.open_blockers(c.id)).is_some_and(|b| b.is_empty()))
+            && let Some(c) = cards.iter().find(|c| c.lane == "ready" && c.branch.is_some() && super::consequences::ready_diff_revision(c, &self.consequences).is_some() && store::with("blockers", |db| db.open_blockers(c.id)).is_some_and(|b| b.is_empty()))
         {
             match self.board_tool("integrate", &json!({"project": project, "card": c.id}), None, cx) {
                 Ok(m) => tracing::info!(card = c.id, "autopilot: integrating: {m}"),
@@ -289,8 +287,8 @@ impl Moe {
             }
             let fresh = Self::board_cards(project);
             forget_moved(&mut self.autopilot.spawn_failed, fresh.iter().filter(|c| c.lane == "inbox").map(|c| c.id));
-            let report_context = super::consequences::gate_enabled().then(|| super::consequences::ReportContext::capture(project, &fresh));
-            let report_pending = |c: &moe_db::Card| report_context.as_ref().is_some_and(|context| super::consequences::report_pending(c, context));
+            let pending_ids: std::collections::HashSet<i64> = fresh.iter().filter(|c| self.consequences.pending(c)).map(|c| c.id).collect();
+            let report_pending = |c: &moe_db::Card| pending_ids.contains(&c.id);
             let cands: Vec<Candidate> = fresh
                 .iter()
                 .filter(|c| c.lane == "inbox" && c.session_key.is_none())
@@ -551,22 +549,6 @@ pub(super) fn last_brief(card: i64) -> Option<String> {
     store::with("events", |db| db.events(card)).unwrap_or_default().into_iter().rev().find(|e| e.kind == "brief").map(|e| e.text)
 }
 
-/// What the board header strip shows for a project: running cards with their last line,
-/// the ones waiting, and what landed since the board was last opened.
-pub struct Happening {
-    pub running: Vec<(Card, String)>,
-    pub waiting: Vec<Card>,
-    pub landed: Vec<Card>,
-}
-
-pub fn happening(cards: &[Card], last_line: impl Fn(&Card) -> String, since: i64) -> Happening {
-    Happening {
-        running: cards.iter().filter(|c| c.in_wip() && c.lane != "needs_you").map(|c| (c.clone(), last_line(c))).collect(),
-        waiting: cards.iter().filter(|c| c.lane == "needs_you").cloned().collect(),
-        landed: cards.iter().filter(|c| c.lane == "done" && c.updated_at > since).cloned().collect(),
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -620,16 +602,6 @@ mod tests {
         assert_eq!(restart_guard(&Quiet { youngest_agent: Some(Duration::from_secs(60)), ..quiet }), Err(NotYet::FreshAgent));
         assert_eq!(restart_guard(&Quiet { integrating: true, ..quiet }), Err(NotYet::Integrating), "an integrate's gates must not be killed");
         assert_eq!(restart_guard(&Quiet { validating: true, ..quiet }), Err(NotYet::Validating), "a card's gates or reviewer are running");
-    }
-
-    #[test]
-    fn the_strip_counts_running_waiting_and_landed_cards() {
-        let card = |id, lane: &str, at| Card { id, lane: lane.into(), updated_at: at, session_key: Some("k".into()), ..Card::default() };
-        let cards = [card(1, "building", 0), card(2, "needs_you", 0), card(3, "done", 50), card(4, "done", 10), card(5, "inbox", 0), card(6, "needs_you", 0)];
-        let h = happening(&cards, |c| format!("line {}", c.id), 20);
-        assert_eq!(h.running.iter().map(|(c, l)| (c.id, l.as_str())).collect::<Vec<_>>(), vec![(1, "line 1")], "needs_you is waiting, not running");
-        assert_eq!(h.waiting.iter().map(|c| c.id).collect::<Vec<_>>(), vec![2, 6]);
-        assert_eq!(h.landed.iter().map(|c| c.id).collect::<Vec<_>>(), vec![3], "done after `since` only");
     }
 
     #[test]
