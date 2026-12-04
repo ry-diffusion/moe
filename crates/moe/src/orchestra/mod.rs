@@ -63,7 +63,7 @@ pub fn project_pick(project: &Path, what: &str) -> Option<String> {
     store::with("project pick", |db| db.setting(&format!("{what}:{}", project_key(project)))).flatten().filter(|v| !v.is_empty())
 }
 
-/// "Agentes enxutos" (ADR 0036): workers and reviewers open with only Moe's MCPs. On unless the project turned it off.
+/// "Agentes enxutos" (ADR 0037): workers and reviewers open with only Moe's MCPs. On unless the project turned it off.
 pub fn lean_agents(project: &Path) -> bool {
     project_pick(project, "lean").is_none_or(|v| v != "0")
 }
