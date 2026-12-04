@@ -20,6 +20,7 @@ mod adr;
 mod autopilot;
 mod cards;
 mod consequences;
+mod council;
 mod coordinator;
 mod gates;
 mod integrate;
@@ -33,6 +34,7 @@ use integrate::integrate_branch;
 
 pub use adr::*;
 pub use consequences::{Consequences, gate_enabled, report_json, set_gate_enabled, shown_report};
+pub use council::{Council, Subject, fsd_enabled, set_fsd};
 pub use autopilot::{Autopilot, autopilot_enabled, set_autopilot};
 pub use gates::*;
 pub use prompts::*;

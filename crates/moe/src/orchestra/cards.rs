@@ -427,6 +427,9 @@ impl Moe {
                     }
                 }
                 let c = self.move_card(id, lane, epoch, a["note"].as_str(), cx)?;
+                if c.lane == "needs_you" && caller_role == "worker" && let Some(q) = a["note"].as_str() {
+                    self.council_consider(&c, super::council::Subject::Escalation, q.to_owned(), cx);
+                }
                 Ok(format!("card #{} is now in {}{}", c.id, c.lane, if c.lane == "validating" { "; Moe is running the gates" } else { "" }))
             }
             "adr" => {

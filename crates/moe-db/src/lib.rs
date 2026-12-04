@@ -243,6 +243,10 @@ CREATE TABLE IF NOT EXISTS consequences(
   card_id INTEGER NOT NULL, kind TEXT NOT NULL, rev TEXT NOT NULL, report TEXT NOT NULL, at INTEGER NOT NULL,
   PRIMARY KEY (card_id, kind)
 );
+CREATE TABLE IF NOT EXISTS council_decisions(
+  id INTEGER PRIMARY KEY AUTOINCREMENT, card_id INTEGER NOT NULL, project TEXT NOT NULL, at INTEGER NOT NULL,
+  question TEXT NOT NULL, choice TEXT NOT NULL, record TEXT NOT NULL, overturned INTEGER NOT NULL DEFAULT 0);
+CREATE INDEX IF NOT EXISTS council_project ON council_decisions(project, at);
 CREATE TABLE IF NOT EXISTS bench_runs(
   id INTEGER PRIMARY KEY AUTOINCREMENT, suite_run TEXT NOT NULL, at INTEGER NOT NULL, task TEXT NOT NULL, agent TEXT NOT NULL,
   passed INTEGER NOT NULL, secs REAL NOT NULL, tokens INTEGER NOT NULL, cost REAL, turns INTEGER NOT NULL,
@@ -279,6 +283,18 @@ fn card_row(r: &rusqlite::Row<'_>) -> rusqlite::Result<Card> {
 
 fn check_lane(lane: &str) -> Result<()> {
     if LANES.contains(&lane) { Ok(()) } else { Err(DbError::BadLane { lane: lane.into() }) }
+}
+
+/// One decision of the FSD council (ADR 0029).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct CouncilDecision {
+    pub id: i64,
+    pub card_id: i64,
+    pub at: i64,
+    pub question: String,
+    pub choice: String,
+    pub record: String,
+    pub overturned: bool,
 }
 
 pub struct Db {
@@ -651,9 +667,35 @@ impl Db {
         Ok(())
     }
 
+    pub fn add_council_decision(&self, card_id: i64, project: &str, question: &str, choice: &str, record: &str) -> Result<i64> {
+        self.conn.execute("INSERT INTO council_decisions(card_id, project, at, question, choice, record) VALUES(?1, ?2, ?3, ?4, ?5, ?6)", params![card_id, project, now(), question, choice, record])?;
+        Ok(self.conn.last_insert_rowid())
+    }
+
+    /// Newest first.
+    pub fn council_decisions(&self, project: &str) -> Result<Vec<CouncilDecision>> {
+        let mut st = self.conn.prepare("SELECT id, card_id, at, question, choice, record, overturned FROM council_decisions WHERE project = ?1 ORDER BY id DESC LIMIT 200")?;
+        let rows = st.query_map([project], |r| Ok(CouncilDecision { id: r.get(0)?, card_id: r.get(1)?, at: r.get(2)?, question: r.get(3)?, choice: r.get(4)?, record: r.get(5)?, overturned: r.get(6)? }))?;
+        Ok(rows.collect::<rusqlite::Result<_>>()?)
+    }
+
+    pub fn council_decision(&self, id: i64) -> Result<Option<(CouncilDecision, String)>> {
+        Ok(self.conn.query_row("SELECT id, card_id, at, question, choice, record, overturned, project FROM council_decisions WHERE id = ?1", [id], |r| Ok((CouncilDecision { id: r.get(0)?, card_id: r.get(1)?, at: r.get(2)?, question: r.get(3)?, choice: r.get(4)?, record: r.get(5)?, overturned: r.get(6)? }, r.get(7)?))).optional()?)
+    }
+
+    /// True when the decision existed and was not overturned yet.
+    pub fn overturn_council_decision(&self, id: i64) -> Result<bool> {
+        Ok(self.conn.execute("UPDATE council_decisions SET overturned = 1 WHERE id = ?1 AND overturned = 0", [id])? > 0)
+    }
+
     /// Appends to the card's history; `kind` "decision" is the decision log.
     pub fn log(&self, card_id: i64, kind: &str, text: &str) -> Result<()> {
         self.conn.execute("INSERT INTO card_events(card_id, at, kind, text) VALUES(?1, ?2, ?3, ?4)", params![card_id, now(), kind, text])?;
+        Ok(())
+    }
+
+    pub fn delete_events(&self, card_id: i64, kind: &str, text: &str) -> Result<()> {
+        self.conn.execute("DELETE FROM card_events WHERE card_id = ?1 AND kind = ?2 AND text = ?3", params![card_id, kind, text])?;
         Ok(())
     }
 
@@ -951,6 +993,20 @@ mod tests {
         assert_eq!(db.wip("p").unwrap(), 1, "needs_you without a lease does not count");
         db.release(blocked).unwrap();
         assert_eq!(db.wip("p").unwrap(), 0);
+    }
+
+    #[test]
+    fn council_decisions_are_listed_and_overturned_once() {
+        let db = Db::memory().unwrap();
+        let id = db.add_council_decision(7, "p", "q?", "A) wait", "record").unwrap();
+        assert_eq!(db.council_decisions("p").unwrap().len(), 1);
+        assert!(db.council_decisions("other").unwrap().is_empty());
+        assert!(db.overturn_council_decision(id).unwrap());
+        assert!(!db.overturn_council_decision(id).unwrap(), "only once");
+        assert!(db.council_decisions("p").unwrap()[0].overturned);
+        db.log(7, "decision", "ack").unwrap();
+        db.delete_events(7, "decision", "ack").unwrap();
+        assert!(db.events(7).unwrap().is_empty());
     }
 
     #[test]
