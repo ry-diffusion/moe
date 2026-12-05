@@ -349,8 +349,6 @@ impl Moe {
             }
             Event::Exited(tail) => {
                 tracing::warn!(sid, "agent process exited");
-                retry_connect = retry_after_exit(s);
-                s.connect_retried |= retry_connect;
                 s.t.agent_exited();
                 if s.running || s.connecting || !tail.is_empty() && s.client.is_some() {
                     let last = tail.lines().rev().find(|l| !l.trim().is_empty()).unwrap_or_default().to_string();
@@ -365,6 +363,9 @@ impl Moe {
                     message.steering = false;
                     message.changing = false;
                 }
+                // Decided from the state after the reset: connecting is already false, and send_queued skips a connect in flight.
+                retry_connect = retry_after_exit(s);
+                s.connect_retried |= retry_connect;
             }
         }
         if retry_connect {
@@ -520,15 +521,18 @@ impl Moe {
 }
 
 /// The agent died while messages were still waiting for it (a `queue` prompt buffered
-/// for a reconnect, or `queued` notes) and nothing else is connecting: they would sit
-/// there until an unrelated send. One retry only, so a dying agent cannot loop; the
-/// waiting messages were never sent, so a retry cannot send them twice.
-pub(super) fn retry_connect_after_exit(connecting: bool, has_waiting: bool, already_retried: bool) -> bool {
-    !connecting && has_waiting && !already_retried
+/// for a reconnect, or `queued` notes): they would sit there until an unrelated send.
+/// One retry only, so a dying agent cannot loop; the waiting messages were never sent,
+/// so a retry cannot send them twice. No retry after a failed open: the error is already
+/// in the transcript and the next send reconnects (events keep flowing after that Err, so
+/// an Exited can follow it).
+pub(super) fn retry_connect_after_exit(has_waiting: bool, already_retried: bool, open_failed: bool) -> bool {
+    has_waiting && !already_retried && !open_failed
 }
 
+/// Call after the Exited reset (`connecting` is false by then, whatever it was before).
 fn retry_after_exit(s: &crate::session::Session) -> bool {
-    retry_connect_after_exit(s.connecting, !s.queue.is_empty() || !s.queued.is_empty(), s.connect_retried)
+    retry_connect_after_exit(!s.queue.is_empty() || !s.queued.is_empty(), s.connect_retried, s.failed)
 }
 
 #[cfg(test)]
@@ -536,29 +540,46 @@ mod tests {
     use super::{retry_after_exit, retry_connect_after_exit};
     use crate::session::Session;
 
+    fn session() -> Session {
+        Session::new(1, moe_acp::AgentKind::Claude, ".".into(), moe_core::Level::Off)
+    }
+
+    fn buffer(s: &mut Session) {
+        s.buffer_prompt(vec![serde_json::json!({"type": "text", "text": "hi"})], false);
+    }
+
     #[test]
     fn retries_once_when_the_agent_dies_with_a_message_waiting() {
-        assert!(retry_connect_after_exit(false, true, false));
-    }
-
-    #[test]
-    fn never_retries_twice_or_over_a_connect_in_flight() {
-        assert!(!retry_connect_after_exit(false, true, true));
+        assert!(retry_connect_after_exit(true, false, false));
         assert!(!retry_connect_after_exit(true, true, false));
-    }
-
-    #[test]
-    fn no_retry_with_nothing_waiting() {
         assert!(!retry_connect_after_exit(false, false, false));
     }
 
     #[test]
+    fn no_retry_on_top_of_a_failed_open() {
+        assert!(!retry_connect_after_exit(true, false, true));
+    }
+
+    #[test]
+    fn exit_while_connecting_with_a_buffered_prompt_retries() {
+        let mut s = session();
+        buffer(&mut s);
+        s.connecting = true;
+        // What the Exited arm does before deciding.
+        s.connecting = false;
+        assert!(retry_after_exit(&s));
+    }
+
+    #[test]
     fn session_state_decides_the_retry() {
-        let mut s = Session::new(1, moe_acp::AgentKind::Claude, ".".into(), moe_core::Level::Off);
+        let mut s = session();
         assert!(!retry_after_exit(&s));
-        s.buffer_prompt(vec![serde_json::json!({"type": "text", "text": "hi"})], false);
+        buffer(&mut s);
         assert!(retry_after_exit(&s));
         s.connect_retried = true;
+        assert!(!retry_after_exit(&s));
+        s.connect_retried = false;
+        s.failed = true;
         assert!(!retry_after_exit(&s));
     }
 }
