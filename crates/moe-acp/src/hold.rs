@@ -9,7 +9,6 @@
 use std::collections::VecDeque;
 use std::io::{BufRead, BufReader, Write};
 use std::path::{Path, PathBuf};
-use std::process::Stdio;
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
@@ -35,7 +34,7 @@ pub fn sock_path(key: &str) -> PathBuf {
     run_dir().join(format!("{key}.sock"))
 }
 
-fn alive_at(sock: &Path) -> bool {
+pub(crate) fn alive_at(sock: &Path) -> bool {
     UnixStream::connect(sock).is_ok()
 }
 
@@ -51,7 +50,7 @@ pub fn kill(key: &str) {
     kill_at(&sock_path(key));
 }
 
-fn kill_at(sock: &Path) {
+pub(crate) fn kill_at(sock: &Path) {
     let Ok((c, _rx)) = crate::Client::attach(sock, u64::MAX) else { return };
     c.terminate();
     let t = Instant::now();
@@ -92,19 +91,15 @@ pub fn spawn_with_env(key: &str, kind: AgentKind, cwd: &Path, extra_env: &[(Stri
     let (program, args) = kind.command();
     let logs = platform::logs_dir();
     std::fs::create_dir_all(&logs)?;
-    let log = std::fs::OpenOptions::new().create(true).append(true).open(logs.join(format!("hold-{key}.log")))?;
+    let log = logs.join(format!("hold-{key}.log"));
     let mut cmd = std::process::Command::new(std::env::current_exe()?);
     cmd.args(["hold", "--key", key, "--cwd"])
         .arg(cwd)
         .arg("--")
         .arg(program)
         .args(args)
-        .envs(extra_env.iter().map(|(k, v)| (k.as_str(), v.as_str())))
-        .stdin(Stdio::null())
-        .stdout(log.try_clone()?)
-        .stderr(log);
-    platform::configure_detached(&mut cmd);
-    let mut child = cmd.spawn()?;
+        .envs(extra_env.iter().map(|(k, v)| (k.as_str(), v.as_str())));
+    let mut child = platform::spawn_detached(cmd, &log)?;
     tracing::info!(key, pid = child.id(), "holder started");
     let deadline = Instant::now() + Duration::from_secs(10);
     loop {
