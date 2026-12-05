@@ -64,7 +64,7 @@ pub(crate) fn should_auto_unarchive(role: &str, card_lane: Option<&str>, auto_ar
 /// Why a session is archived, kept in the settings table: `auto` (Moe archived it) or `kept`
 /// (the user unarchived it after that, so Moe leaves it alone).
 fn archive_flag(key: &str) -> Option<String> {
-    store::with("archive flag", |db| db.setting(&format!("autoarch:{key}"))).flatten()
+    store::read("archive flag", |db| db.setting(&format!("autoarch:{key}"))).flatten()
 }
 
 fn set_archive_flag(key: &str, v: &str) {
@@ -155,7 +155,7 @@ impl Moe {
         // A sleeping agent's workers keep their lease: silence while the quota is out is not abandonment.
         let asleep = |s: &crate::session::Session| self.sleeps.until(&moe_core::sleep::key(s.agent.code(), s.profile_id.as_deref())).is_some();
         for s in self.sessions.iter().filter(|s| matches!(s.role.as_str(), "worker" | "reviewer") && moe_core::sleep::renews_lease(s.running, s.connecting, asleep(s))) {
-            if let Some(c) = s.card_id.and_then(|c| store::with("card", |db| db.card(c)))
+            if let Some(c) = s.card_id.and_then(|c| store::read("card", |db| db.card(c)))
                 && keeps_lease(&s.role, &c.lane, c.session_key.as_deref(), &s.key)
             {
                 store::with("heartbeat", |db| db.heartbeat(c.id, c.lease_epoch, LEASE));
@@ -170,7 +170,7 @@ impl Moe {
             for wid in workers {
                 self.stop_fenced_worker(wid, cx);
             }
-            if let Some(c) = store::with("card", |db| db.card(id)) {
+            if let Some(c) = store::read("card", |db| db.card(id)) {
                 self.notify_coordinator(&PathBuf::from(&c.project), format!("card #{id} \"{}\": its worker went silent and lost the lease; it is back in the inbox", c.title), c.urgent, cx);
             }
             self.board_changed(cx);
@@ -201,7 +201,7 @@ impl Moe {
             if card_id.is_some() && s.card_id != card_id {
                 continue;
             }
-            let lane = s.card_id.and_then(|cid| store::with("card", |db| db.card(cid))).map(|c| c.lane);
+            let lane = s.card_id.and_then(|cid| store::read("card", |db| db.card(cid))).map(|c| c.lane);
             if s.client.is_some() && should_stop_finished_agent(&s.role, lane.as_deref(), s.running, s.connecting, s.t.tasks_running(), s.t.awake.is_some(), !s.queued.is_empty()) {
                 tracing::info!(sid = s.id, key = %s.key, role = %s.role, card = ?s.card_id, lane = ?lane, "stopping finished worker/reviewer agent process");
                 crate::app::stop_agent(s);
@@ -234,7 +234,7 @@ impl Moe {
     /// `building` (and the coordinator hears it through `move_card`).
     pub fn worker_resumed(&mut self, sid: u64, cx: &mut Context<Self>) {
         let Some(s) = self.sessions.iter().find(|s| s.id == sid && s.role == "worker") else { return };
-        let Some(c) = s.card_id.and_then(|c| store::with("card", |db| db.card(c))) else { return };
+        let Some(c) = s.card_id.and_then(|c| store::read("card", |db| db.card(c))) else { return };
         if c.lane == "needs_you" && c.session_key.as_deref() == Some(s.key.as_str()) {
             tracing::info!(sid, card = c.id, "worker resumed; card back to building");
             store::with("heal reset", |db| db.reset_heal_attempts(c.id));

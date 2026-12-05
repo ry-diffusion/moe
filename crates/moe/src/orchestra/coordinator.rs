@@ -222,7 +222,7 @@ impl Moe {
             }
             "worker" => {
                 let (key, tokens, last) = (s.key.clone(), s.t.usage.tokens, s.t.last_agent_text().unwrap_or_default());
-                let Some(c) = s.card_id.and_then(|c| store::with("card", |db| db.card(c))) else { return };
+                let Some(c) = s.card_id.and_then(|c| store::read("card", |db| db.card(c))) else { return };
                 if c.session_key.as_deref() == Some(key.as_str()) {
                     store::with("heartbeat", |db| db.heartbeat(c.id, c.lease_epoch, LEASE));
                     store::with("spent", |db| db.add_spent(c.id, tokens as i64 - c.spent_tokens));

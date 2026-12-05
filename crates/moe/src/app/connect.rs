@@ -62,13 +62,13 @@ impl Moe {
         let worktree = self.sessions.iter().find(|s| s.id == sid)
             .filter(|s| matches!(s.role.as_str(), "worker" | "reviewer") && s.worktree.as_ref() == Some(&s.cwd))
             .and_then(|s| s.card_id)
-            .and_then(|id| crate::store::with("session card", |db| db.card(id)))
+            .and_then(|id| crate::store::read("session card", |db| db.card(id)))
             .map(|c| (std::path::PathBuf::from(c.project), c.id));
         // Workers and reviewers of a card run lean unless the project opted out (ADR 0037); chat and coordinator keep the full config.
         let lean_project = self.sessions.iter().find(|s| s.id == sid)
             .filter(|s| agent == AgentKind::Claude && matches!(s.role.as_str(), "worker" | "reviewer"))
             .and_then(|s| s.card_id)
-            .and_then(|id| crate::store::with("session card", |db| db.card(id)))
+            .and_then(|id| crate::store::read("session card", |db| db.card(id)))
             .map(|c| std::path::PathBuf::from(c.project))
             .filter(|p| crate::orchestra::lean_agents(p));
         let keep = lean_project.as_deref().map(crate::orchestra::lean_keep).unwrap_or_default();
