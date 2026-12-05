@@ -11,6 +11,17 @@ use jiff::{Timestamp, ZonedDateTime};
 /// Seconds after the reset before sessions wake (the quota rarely resets to the second).
 pub const WAKE_GRACE: i64 = 60;
 /// Used when neither the limits API nor the error text says when the quota resets.
+/// A sleep younger than this is never ended by a usage poll that shows free quota: the API can
+/// lag behind the rejection that started the sleep.
+pub const FREE_WAKE_GUARD: i64 = 5 * 60;
+
+/// Whether a usage poll that saw the quota free may end the sleep that began at `started`.
+/// `observed_free` must come from a successful poll with the window data present; a failed or
+/// partial poll is never free.
+pub fn free_wake(asleep: bool, started: i64, now: i64, observed_free: bool) -> bool {
+    asleep && observed_free && now - started >= FREE_WAKE_GUARD
+}
+
 pub const FALLBACK_SLEEP: i64 = 30 * 60;
 
 fn zone(name: Option<&str>) -> TimeZone {
@@ -281,6 +292,26 @@ mod tests {
 
     fn ts(s: &str) -> i64 {
         s.parse::<Timestamp>().unwrap().as_second()
+    }
+
+    #[test]
+    fn reblocked_after_automatic_wake_sleeps_again_and_keeps_queue() {
+        let mut sleeps = Sleeps::default();
+        assert!(sleeps.put("claude", 5_000));
+        assert!(sleeps.clear("claude"), "automatic wake clears the sleep");
+        assert!(sleeps.put("claude", 9_000), "a new block is a first sleep again");
+        assert_eq!(sleeps.until("claude"), Some(9_000));
+        let queued = [Sleeper { id: 1, key: "claude".into(), role: "worker", queued: 2, cut: false }];
+        assert_eq!(wake_plan(&queued, "claude"), vec![(1, Wake::Queued)], "queued messages survive to the next wake");
+    }
+
+    #[test]
+    fn free_wake_decision() {
+        let t = 1_000;
+        assert!(free_wake(true, t, t + FREE_WAKE_GUARD, true), "boundary wakes");
+        assert!(!free_wake(true, t, t + FREE_WAKE_GUARD - 1, true), "inside the guard stays");
+        assert!(!free_wake(true, t, t + FREE_WAKE_GUARD + 600, false), "still blocked or unknown stays");
+        assert!(!free_wake(false, t, t + FREE_WAKE_GUARD, true), "not asleep");
     }
 
     // 2026-12-02 15:00 UTC = 12:00 in São Paulo (UTC-3).
