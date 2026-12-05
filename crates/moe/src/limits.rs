@@ -51,6 +51,12 @@ impl PlanLimits {
         rejected.or_else(|| self.five_hour.as_ref().filter(|w| w.utilization >= 0.99).and_then(|w| future(&w)))
     }
 
+    /// True only when the snapshot carries the 5h window and nothing in it blocks. An empty or
+    /// partial snapshot (poll failure, missing field) never counts as free quota.
+    pub fn confirms_free(&self, codex: bool, now: i64) -> bool {
+        self.five_hour.is_some() && if codex { self.codex_blocking_reset(now).is_none() } else { self.blocking_reset(now).is_none() }
+    }
+
     /// Structured Codex snapshots describe the actual, rounded account window percentages.
     pub fn codex_blocking_reset(&self, now: i64) -> Option<i64> {
         [&self.five_hour, &self.seven_day].into_iter().flatten()
@@ -446,6 +452,20 @@ pub fn fetch_agy_limits() -> Option<PlanLimits> {
 mod tests {
     use super::*;
     use serde_json::json;
+
+    #[test]
+    fn confirms_free_needs_data() {
+        let w = |u: f32, status: Option<&str>| LimitWindow { utilization: u, resets_at: Some(500), status: status.map(String::from) };
+        let empty = PlanLimits::default();
+        assert!(!empty.confirms_free(false, 100));
+        assert!(!empty.confirms_free(true, 100));
+        let only_week = PlanLimits { seven_day: Some(w(0.1, None)), ..Default::default() };
+        assert!(!only_week.confirms_free(false, 100));
+        let free = PlanLimits { five_hour: Some(w(0.1, None)), ..Default::default() };
+        assert!(free.confirms_free(false, 100));
+        let rejected = PlanLimits { five_hour: Some(w(1.0, Some("rejected"))), ..Default::default() };
+        assert!(!rejected.confirms_free(false, 100));
+    }
 
     #[test]
     fn blocking_reset_ignores_a_weekly_model_window_near_its_cap() {

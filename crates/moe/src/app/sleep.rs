@@ -103,11 +103,30 @@ impl Moe {
         }
     }
 
+    /// A usage poll saw `(agent, profile)` with free quota: ends a sleep that outlived the guard.
+    pub(super) fn quota_free_seen(&mut self, agent: moe_acp::AgentKind, profile: Option<&str>, cx: &mut Context<Self>) {
+        let key = sleep::key(agent.code(), profile);
+        let now = now_secs();
+        let asleep = self.sleeps.until(&key).is_some();
+        // A sleep from a previous run has no start in memory: the guard counts from this first look.
+        let started = *self.sleep_started.entry(key.clone()).or_insert(now);
+        if !asleep {
+            self.sleep_started.remove(&key);
+            return;
+        }
+        if sleep::free_wake(asleep, started, now, true) {
+            let sessions: Vec<u64> = self.sessions.iter().filter(|s| !s.archived && key_of(s) == key).map(|s| s.id).collect();
+            tracing::info!(key, ?sessions, reason = "usage poll shows free quota", "automatic wake");
+            self.wake_agent(&key, cx);
+        }
+    }
+
     /// Puts every session of `(agent, profile)` to sleep until `until`. Nothing is stopped:
     /// the holders stay; running sessions are marked cut and sleep once their turn errors out.
     pub fn sleep_agent(&mut self, agent: moe_acp::AgentKind, profile: Option<&str>, until: i64, cx: &mut Context<Self>) {
         let key = sleep::key(agent.code(), profile);
         let first = self.sleeps.put(&key, until);
+        self.sleep_started.entry(key.clone()).or_insert_with(now_secs);
         self.save_sleeps();
         let mut projects = BTreeSet::new();
         let mut n = 0;
@@ -135,6 +154,7 @@ impl Moe {
     /// Wakes `key` now: sessions leave the sleeping state in wake order; those cut mid-turn get
     /// "continue", those with queued messages send them, in order.
     pub fn wake_agent(&mut self, key: &str, cx: &mut Context<Self>) {
+        self.sleep_started.remove(key);
         if !self.sleeps.clear(key) {
             return;
         }

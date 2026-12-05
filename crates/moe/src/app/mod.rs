@@ -229,6 +229,8 @@ pub struct Moe {
     pub appearance: String,
     /// Sleeping agents whose limits are being checked before they wake.
     pub sleep_probing: std::collections::BTreeSet<String>,
+    /// When each sleeping key was first seen asleep in this run (guard for the free-quota wake).
+    pub sleep_started: std::collections::BTreeMap<String, i64>,
 }
 
 /// What a sessions-MCP call wants from the UI thread.
@@ -399,6 +401,7 @@ impl Moe {
             limit_mode: moe_core::sleep::LimitMode::from_code(s.limit_mode.as_deref()),
             appearance: s.appearance.clone().unwrap_or_else(|| "system".into()),
             sleep_probing: std::collections::BTreeSet::default(),
+            sleep_started: std::collections::BTreeMap::default(),
         };
         me.add_project(me.cwd.clone(), cx);
         me.start_design_watch(cx);
