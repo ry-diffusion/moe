@@ -8,7 +8,7 @@
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::process::Command;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use gpui::Context;
 use moe_core::consequences::{self as cq, Gate, Report};
@@ -26,7 +26,12 @@ const DIFF_CHARS: usize = 30_000;
 
 #[derive(Default)]
 pub struct Consequences {
+    /// Model calls running (they hold a slot).
     inflight: HashSet<(i64, &'static str)>,
+    /// Cheap background checks running (no slot).
+    checking: HashSet<(i64, &'static str)>,
+    /// When each card's check last ran, to throttle git rechecks of ready cards.
+    checked: HashMap<(i64, &'static str), Instant>,
     /// Revisions whose model call failed: held until a user retry or app restart.
     failed: HashSet<(i64, String)>,
     /// Cards already announced to the orchestrator as proceeding without a report.
@@ -254,39 +259,66 @@ fn compute(j: &Job) -> Result<(), String> {
 }
 
 /// The pure "needs work?" decision: a report is computed only when none is cached for this
-/// revision, none failed for it, none is running and a slot is free. Nothing here touches git or fs.
-fn needs_work(cached_rev: Option<&str>, rev: &str, failed: bool, inflight: bool, slots_full: bool) -> bool {
-    cached_rev != Some(rev) && !failed && !inflight && !slots_full
+/// revision, none failed for it and none is running. Nothing here touches git or fs.
+fn needs_work(cached_rev: Option<&str>, rev: &str, failed: bool, running: bool) -> bool {
+    cached_rev != Some(rev) && !failed && !running
 }
 
-/// What the background task found; applied on the main thread with `this.update`.
-enum Outcome {
+/// A model call takes a slot only once it is known to be needed, so cards whose report is cached
+/// never starve the ones that need one.
+fn slot_free(computing: usize) -> bool {
+    computing < MAX_INFLIGHT
+}
+
+/// Ready cards are rechecked against git at most this often on board changes (their head can move
+/// without a card change); moving to ready and a user retry always check.
+const RECHECK: Duration = Duration::from_secs(60);
+
+/// Whether a card's check should start now: not already checking or computing, and for diff checks
+/// not checked too recently (unless forced).
+fn should_check(busy: bool, since_last_check: Option<Duration>, force: bool) -> bool {
+    !busy && (force || since_last_check.is_none_or(|d| d >= RECHECK))
+}
+
+/// What the cheap background check found.
+enum Check {
     /// Nothing to do (no branch, cached, failed before): no board change follows.
     Skip,
     /// Gate off or no claude CLI: the card proceeds unreported.
     Unavailable { kind: &'static str },
+    /// A report is needed; it still has to get a slot.
+    Compute { kind: &'static str, diff: Option<DiffRevision>, rev: String },
+}
+
+/// What the model call produced; applied on the main thread with `this.update`.
+enum Outcome {
     Stored { kind: &'static str, rev: String },
     Failed { kind: &'static str, rev: String, error: String },
 }
 
-/// Everything slow, off the main thread: resolve the diff revision, re-check the cache, capture the
-/// context, call the model.
-fn run_request(card: Card, want_diff: bool, failed: HashSet<String>, retry: bool) -> Outcome {
+/// Off the main thread: resolve the diff revision and re-check the cache. No slot is held.
+fn check_request(card: &Card, want_diff: bool, failed: &HashSet<String>, retry: bool) -> Check {
     let project = PathBuf::from(&card.project);
     let (kind, diff) = if want_diff {
-        let Some(diff) = card.branch.as_deref().and_then(|branch| DiffRevision::resolve(&project, branch)) else { return Outcome::Skip };
+        let Some(diff) = card.branch.as_deref().and_then(|branch| DiffRevision::resolve(&project, branch)) else { return Check::Skip };
         ("diff", Some(diff))
     } else {
         ("spec", None)
     };
-    let rev = diff.as_ref().map_or_else(|| spec_key(&card), DiffRevision::key);
+    let rev = diff.as_ref().map_or_else(|| spec_key(card), DiffRevision::key);
     let cached = load(card.id, kind).map(|(r, _)| r);
-    if !needs_work(cached.as_deref(), &rev, !retry && failed.contains(&rev), false, false) {
-        return Outcome::Skip;
+    if !needs_work(cached.as_deref(), &rev, !retry && failed.contains(&rev), false) {
+        return Check::Skip;
     }
     if !gate_enabled() || moe_acp::which("claude").is_none() {
-        return Outcome::Unavailable { kind };
+        return Check::Unavailable { kind };
     }
+    Check::Compute { kind, diff, rev }
+}
+
+/// Off the main thread, holding a slot: capture the context and call the model.
+fn run_compute(card: Card, kind: &'static str, diff: Option<DiffRevision>, rev: String) -> Outcome {
+    let project = PathBuf::from(&card.project);
     let context = ReportContext::capture(&project, &Moe::board_cards(&project));
     tracing::info!(card = card.id, kind, "consequences: computing");
     let job = Job { kind, project, card, context, diff, rev: rev.clone() };
@@ -298,45 +330,71 @@ fn run_request(card: Card, want_diff: bool, failed: HashSet<String>, retry: bool
 
 impl Moe {
     /// Starts the report for a card unless it is cached, running or failed. The main thread does only
-    /// the spec cache check (one DB read); git, fs and context capture run in the background task.
-    fn request_consequences(&mut self, card: &Card, want_diff: bool, retry: bool, cx: &mut Context<Self>) {
+    /// the spec cache check (one DB read); git, fs and context capture run in background tasks, and a
+    /// card takes a model slot only after the check decided it needs a report.
+    fn request_consequences(&mut self, card: &Card, want_diff: bool, retry: bool, force: bool, cx: &mut Context<Self>) {
         let kind = if want_diff { "diff" } else { "spec" };
         let id = card.id;
-        let inflight = self.consequences.inflight.contains(&(id, kind));
-        let slots_full = self.consequences.inflight.len() >= MAX_INFLIGHT;
-        if inflight || slots_full {
+        let key = (id, kind);
+        let busy = self.consequences.checking.contains(&key) || self.consequences.inflight.contains(&key);
+        let since = self.consequences.checked.get(&key).map(Instant::elapsed);
+        if !should_check(busy, if want_diff { since } else { None }, force || retry) {
             return;
         }
         if !want_diff {
             let rev = spec_key(card);
             let cached = load(id, kind).map(|(r, _)| r);
-            if !needs_work(cached.as_deref(), &rev, self.consequences.failed.contains(&(id, rev.clone())), inflight, slots_full) {
+            if !needs_work(cached.as_deref(), &rev, self.consequences.failed.contains(&(id, rev.clone())), false) {
                 return;
             }
         }
-        self.consequences.inflight.insert((id, kind));
+        self.consequences.checking.insert(key);
+        self.consequences.checked.insert(key, Instant::now());
         let failed: HashSet<String> = self.consequences.failed.iter().filter(|(c, _)| *c == id).map(|(_, r)| r.clone()).collect();
         let card = card.clone();
         let spec_at_start = spec_key(&card);
         cx.spawn(async move |this, cx| {
             let task_card = card.clone();
-            let outcome = cx.background_executor().spawn(async move { run_request(task_card, want_diff, failed, retry) }).await;
+            let check = cx.background_executor().spawn(async move { check_request(&task_card, want_diff, &failed, retry) }).await;
+            let _ = this.update(cx, |this, cx| {
+                this.consequences.checking.remove(&key);
+                let current = store::with("card", |db| db.card(id));
+                let stale = current.as_ref().is_none_or(|c| spec_key(c) != spec_at_start);
+                match check {
+                    Check::Skip => {}
+                    Check::Unavailable { kind } => {
+                        if !stale && let Some(card) = &current {
+                            this.proceed_unreported(card, kind, "the claude CLI was not found", cx);
+                        }
+                    }
+                    Check::Compute { kind, diff, rev } => {
+                        if stale || !slot_free(this.consequences.inflight.len()) {
+                            // No slot (or the spec moved): forget the check so the next board change retries.
+                            this.consequences.checked.remove(&(id, kind));
+                            return;
+                        }
+                        this.consequences.inflight.insert((id, kind));
+                        this.spawn_compute(card, kind, diff, rev, spec_at_start, cx);
+                    }
+                }
+            });
+        })
+        .detach();
+    }
+
+    fn spawn_compute(&mut self, card: Card, kind: &'static str, diff: Option<DiffRevision>, rev: String, spec_at_start: String, cx: &mut Context<Self>) {
+        let id = card.id;
+        cx.spawn(async move |this, cx| {
+            let outcome = cx.background_executor().spawn(async move { run_compute(card, kind, diff, rev) }).await;
             let _ = this.update(cx, |this, cx| {
                 this.consequences.inflight.remove(&(id, kind));
                 // Stale: the spec changed while the report was computed; the next board change recomputes.
                 let current = store::with("card", |db| db.card(id));
                 let stale = current.as_ref().is_none_or(|c| spec_key(c) != spec_at_start);
                 match outcome {
-                    Outcome::Skip => {}
-                    Outcome::Unavailable { kind } => {
-                        if !stale && let Some(card) = &current {
-                            this.proceed_unreported(card, kind, "the claude CLI was not found", cx);
-                        }
-                    }
                     Outcome::Stored { kind, rev } => {
                         this.consequences.failed.remove(&(id, rev));
                         tracing::info!(card = id, kind, "consequences: report stored");
-                        this.board_changed(cx);
                     }
                     Outcome::Failed { kind, rev, error } => {
                         tracing::warn!(card = id, kind, error = %error, "consequences: report unavailable; work proceeds without it");
@@ -346,9 +404,9 @@ impl Moe {
                                 this.proceed_unreported(card, kind, &error, cx);
                             }
                         }
-                        this.board_changed(cx);
                     }
                 }
+                this.board_changed(cx);
             });
         })
         .detach();
@@ -367,20 +425,18 @@ impl Moe {
     pub(crate) fn ensure_consequences(&mut self, cx: &mut Context<Self>) {
         let all = store::with("cards", |db| db.cards(None)).unwrap_or_default();
         for card in all.iter().filter(|c| matches!(c.lane.as_str(), "inbox" | "ready")) {
-            if self.consequences.inflight.len() >= MAX_INFLIGHT {
-                break;
-            }
             if super::is_worker_worktree(Path::new(&card.project)) {
                 continue;
             }
-            self.request_consequences(card, card.lane == "ready", false, cx);
+            self.request_consequences(card, card.lane == "ready", false, false, cx);
         }
     }
 
     /// Pre-integrate pass, when a card reaches ready or a report needs recomputing.
     pub(super) fn consequences_before_integrate(&mut self, card: &Card, retry: bool, cx: &mut Context<Self>) {
         if card.branch.is_some() {
-            self.request_consequences(card, true, retry, cx);
+            // Reaching ready always checks git: the head just moved.
+            self.request_consequences(card, true, retry, true, cx);
         }
     }
 
@@ -397,7 +453,7 @@ impl Moe {
                 self.proceed_unreported(card, "spec", "analysis unavailable", cx);
                 return Ok(None);
             }
-            self.request_consequences(card, false, false, cx);
+            self.request_consequences(card, false, false, false, cx);
             return Err(format!("card #{} has no consequences report yet; Moe is computing it (a cheap model, about a minute). Try again then.", card.id));
         };
         if acknowledged && !stored_ack && (report.irreversible || report.max_axis() >= cq::GATE_AT) {
@@ -437,12 +493,30 @@ mod tests {
 
     #[test]
     fn needs_work_only_without_a_cached_current_report() {
-        assert!(needs_work(None, "r1", false, false, false), "no report yet");
-        assert!(needs_work(Some("r0"), "r1", false, false, false), "spec changed");
-        assert!(!needs_work(Some("r1"), "r1", false, false, false), "no change: no work, no git");
-        assert!(!needs_work(None, "r1", true, false, false), "failed before");
-        assert!(!needs_work(None, "r1", false, true, false), "already running");
-        assert!(!needs_work(None, "r1", false, false, true), "no free slot");
+        assert!(needs_work(None, "r1", false, false), "no report yet");
+        assert!(needs_work(Some("r0"), "r1", false, false), "spec changed");
+        assert!(!needs_work(Some("r1"), "r1", false, false), "no change: no work, no git");
+        assert!(!needs_work(None, "r1", true, false), "failed before");
+        assert!(!needs_work(None, "r1", false, true), "already running");
+    }
+
+    #[test]
+    fn cached_cards_never_starve_the_ones_that_need_a_report() {
+        // Three ready cards, the first two cached: checks hold no slot, so the third still gets one.
+        let computing = 0;
+        let needs: Vec<bool> = [Some("r"), Some("r"), None].iter().map(|c| needs_work(*c, "r", false, false)).collect();
+        assert_eq!(needs, [false, false, true]);
+        assert!(slot_free(computing), "cached cards took no slot");
+        assert!(!slot_free(MAX_INFLIGHT), "but a full house still waits");
+    }
+
+    #[test]
+    fn ready_cards_are_not_rechecked_against_git_on_every_board_change() {
+        assert!(should_check(false, None, false), "never checked");
+        assert!(!should_check(false, Some(Duration::from_secs(1)), false), "just checked");
+        assert!(should_check(false, Some(RECHECK), false), "stale check");
+        assert!(should_check(false, Some(Duration::from_secs(1)), true), "forced on reaching ready");
+        assert!(!should_check(true, None, true), "never twice at once");
     }
 
     #[test]
