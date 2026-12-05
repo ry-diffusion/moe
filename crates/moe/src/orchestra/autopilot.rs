@@ -243,6 +243,7 @@ impl Moe {
             return;
         }
         self.ensure_consequences(cx);
+        super::tmp_sweep::sweep_if_due();
         let mut projects: Vec<String> = store::with("cards", |db| db.cards(None)).unwrap_or_default().into_iter().map(|c| c.project).collect();
         projects.sort();
         projects.dedup();
