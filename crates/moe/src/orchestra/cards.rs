@@ -77,6 +77,10 @@ impl Moe {
         if lane == "validating" && before.lane != "validating" {
             self.run_card_gates(card.clone(), cx);
         }
+        // The lease ran out while the card sat in validating/ready; back in building, its clock starts again.
+        if card.lane == "building" && before.lane != "building" && card.session_key.is_some() {
+            store::with("renew lease", |db| db.heartbeat(id, card.lease_epoch, LEASE));
+        }
         // Sent back from validating (review or gates) with a note: the worker that owns the
         // branch fixes it.
         if matches!(before.lane.as_str(), "validating" | "ready") && card.lane == "building"
