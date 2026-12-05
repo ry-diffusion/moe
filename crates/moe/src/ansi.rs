@@ -12,7 +12,16 @@ pub(crate) fn strip_ansi(s: &str) -> String {
     }
     let mut out = String::with_capacity(s.len());
     let mut it = s.chars().peekable();
-    while let Some(c) = it.next() {
+    // Set when an escape aborted a string sequence: that ESC starts the next sequence.
+    let mut pending_esc = false;
+    loop {
+        let c = if std::mem::take(&mut pending_esc) {
+            '\x1b'
+        } else if let Some(c) = it.next() {
+            c
+        } else {
+            break;
+        };
         if c != '\x1b' {
             out.push(c);
             continue;
@@ -39,10 +48,9 @@ pub(crate) fn strip_ansi(s: &str) -> String {
                             it.next();
                             break;
                         }
-                        // A new escape aborts the string; reprocess it.
-                        let rest: String = it.collect();
-                        out.push_str(&strip_ansi(&format!("\x1b{rest}")));
-                        return out;
+                        // A new escape aborts the string; reprocess it without recursing.
+                        pending_esc = true;
+                        break;
                     }
                 }
             }
@@ -87,6 +95,14 @@ mod tests {
         assert_eq!(strip_ansi("a\x1b\nb"), "a\nb");
         assert_eq!(strip_ansi("a\x1b(Bb\x1b7c"), "abc");
         assert_eq!(strip_ansi("a\x1bébc"), "aébc");
+    }
+
+    #[test]
+    fn repeated_aborting_escapes_do_not_recurse() {
+        let s = format!("a{}b", "\x1bP".repeat(100_000));
+        // The last DCS never terminates, so it swallows the trailing "b".
+        assert_eq!(strip_ansi(&s), "a");
+        assert_eq!(strip_ansi(&format!("{}\x1b[0mz", "\x1b]".repeat(100_000))), "z");
     }
 
     #[test]
