@@ -225,8 +225,31 @@ fn touched(project: &Path, base: Option<&str>, branch: &str) -> Vec<String> {
     shown
 }
 
+/// What an empty or non-empty `base...head` means for the pre-integrate report.
+#[derive(Debug, PartialEq, Eq)]
+enum DiffOutcome {
+    Report,
+    /// The branch is already in the base (integrated meanwhile): nothing to assess, and not a failure.
+    AlreadyMerged,
+    Empty,
+}
+
+fn diff_outcome(diff_empty: bool, head_in_base: bool) -> DiffOutcome {
+    match (diff_empty, head_in_base) {
+        (false, _) => DiffOutcome::Report,
+        (true, true) => DiffOutcome::AlreadyMerged,
+        (true, false) => DiffOutcome::Empty,
+    }
+}
+
+/// A card being integrated right now is assessed already: its base moves with the merge, so a new
+/// diff report would see an empty diff (#237).
+fn skip_diff_report(card: i64, integrating: Option<i64>) -> bool {
+    integrating == Some(card)
+}
+
 /// Check out no files while analyzing: the diff and overlap inputs use captured commit IDs.
-fn compute(j: &Job) -> Result<(), String> {
+fn compute(j: &Job) -> Result<Computed, String> {
     let mut input = cq::Input { title: j.card.title.clone(), spec: short(&j.card.spec, 4000), ..Default::default() };
     input.adrs.clone_from(&j.context.adrs);
     input.board = j.context.work.iter().filter(|c| c.id != j.card.id).map(|c| {
@@ -237,8 +260,14 @@ fn compute(j: &Job) -> Result<(), String> {
         let dir = j.card.worktree.as_deref().map_or_else(|| j.project.clone(), PathBuf::from);
         let range = format!("{}...{}", rev.base, rev.head);
         let diff = git(&dir, &["diff", &range])?;
-        if diff.is_empty() {
-            return Err("empty diff".into());
+        let contained = git(&j.project, &["merge-base", "--is-ancestor", &rev.head, &rev.base]).is_ok();
+        match diff_outcome(diff.is_empty(), contained) {
+            DiffOutcome::Report => {}
+            DiffOutcome::AlreadyMerged => {
+                tracing::info!(card = j.card.id, "consequences: branch already contained in the base; no diff report needed");
+                return Ok(Computed::AlreadyMerged);
+            }
+            DiffOutcome::Empty => return Err("empty diff".into()),
         }
         let files: Vec<(String, u64, u64)> = git(&dir, &["diff", "--numstat", &range])
             .unwrap_or_default()
@@ -259,7 +288,7 @@ fn compute(j: &Job) -> Result<(), String> {
         if j.kind == "diff" && rep.badge() == cq::Badge::High {
             store::with("consequences note", |db| db.log(j.card.id, "note", &format!("Consequences before integrate: {}", rep.summary())));
         }
-        Ok(())
+        Ok(Computed::Stored)
     })
 }
 
@@ -296,9 +325,10 @@ enum Check {
 }
 
 /// What the model call produced; applied on the main thread with `this.update`.
-enum Outcome {
-    Stored { kind: &'static str, rev: String },
-    Failed { kind: &'static str, rev: String, error: String },
+struct Outcome {
+    kind: &'static str,
+    rev: String,
+    result: Result<Computed, String>,
 }
 
 /// Off the main thread: resolve the diff revision and re-check the cache. No slot is held.
@@ -327,10 +357,20 @@ fn run_compute(card: Card, kind: &'static str, diff: Option<DiffRevision>, rev: 
     let context = ReportContext::capture(&project, &Moe::board_cards(&project));
     tracing::info!(card = card.id, kind, "consequences: computing");
     let job = Job { kind, project, card, context, diff, rev: rev.clone() };
-    match compute(&job) {
-        Ok(()) => Outcome::Stored { kind, rev },
-        Err(error) => Outcome::Failed { kind, rev, error },
-    }
+    Outcome { kind, rev, result: compute(&job) }
+}
+
+/// How a finished job ended: a report was cached, or the branch was already in the base (nothing cached).
+#[derive(Debug, PartialEq, Eq)]
+enum Computed {
+    Stored,
+    AlreadyMerged,
+}
+
+/// Whether the revision is marked settled so board changes stop respawning its job. Only the
+/// already-merged case does so silently (no notice); a failure is marked too, with its notice.
+fn settles_revision(r: &Result<Computed, String>) -> bool {
+    matches!(r, Ok(Computed::AlreadyMerged) | Err(_))
 }
 
 impl Moe {
@@ -340,6 +380,9 @@ impl Moe {
     fn request_consequences(&mut self, card: &Card, want_diff: bool, retry: bool, force: bool, cx: &mut Context<Self>) {
         let kind = if want_diff { "diff" } else { "spec" };
         let id = card.id;
+        if want_diff && skip_diff_report(id, self.integrating) {
+            return;
+        }
         let key = (id, kind);
         let busy = self.consequences.checking.contains(&key) || self.consequences.inflight.contains(&key);
         let since = self.consequences.checked.get(&key).map(Instant::elapsed);
@@ -402,18 +445,22 @@ impl Moe {
                 // Stale: the spec changed while the report was computed; the next board change recomputes.
                 let current = store::with("card", |db| db.card(id));
                 let stale = current.as_ref().is_none_or(|c| spec_key(c) != spec_at_start);
-                match outcome {
-                    Outcome::Stored { kind, rev } => {
+                let Outcome { kind, rev, result } = outcome;
+                if settles_revision(&result) && !(stale && result.is_err()) {
+                    this.consequences.failed.insert((id, rev.clone()));
+                }
+                match result {
+                    Ok(Computed::Stored) => {
                         this.consequences.failed.remove(&(id, rev));
                         tracing::info!(card = id, kind, "consequences: report stored");
                     }
-                    Outcome::Failed { kind, rev, error } => {
+                    Ok(Computed::AlreadyMerged) => {
+                        tracing::info!(card = id, kind, "consequences: already merged; settled without a report");
+                    }
+                    Err(error) => {
                         tracing::warn!(card = id, kind, error = %error, "consequences: report unavailable; work proceeds without it");
-                        if !stale {
-                            this.consequences.failed.insert((id, rev));
-                            if let Some(card) = &current {
-                                this.proceed_unreported(card, kind, &error, cx);
-                            }
+                        if !stale && let Some(card) = &current {
+                            this.proceed_unreported(card, kind, &error, cx);
                         }
                     }
                 }
@@ -528,6 +575,20 @@ mod tests {
         assert!(should_check(false, Some(RECHECK), false), "stale check");
         assert!(should_check(false, Some(Duration::from_secs(1)), true), "forced on reaching ready");
         assert!(!should_check(true, None, true), "never twice at once");
+    }
+
+    #[test]
+    fn diff_report_ordering_and_decisions() {
+        assert_eq!(diff_outcome(false, false), DiffOutcome::Report, "ready card, not merged");
+        assert_eq!(diff_outcome(false, true), DiffOutcome::Report);
+        assert_eq!(diff_outcome(true, true), DiffOutcome::AlreadyMerged, "merged into the base: silent");
+        assert_eq!(diff_outcome(true, false), DiffOutcome::Empty, "really empty");
+        assert!(settles_revision(&Ok(Computed::AlreadyMerged)), "stops the respawn loop");
+        assert!(settles_revision(&Err("x".into())));
+        assert!(!settles_revision(&Ok(Computed::Stored)));
+        assert!(skip_diff_report(5, Some(5)), "mid-integrate: base is moving");
+        assert!(!skip_diff_report(5, Some(6)));
+        assert!(!skip_diff_report(5, None));
     }
 
     #[test]

@@ -10,6 +10,17 @@ use jiff::{Timestamp, ZonedDateTime};
 
 /// Seconds after the reset before sessions wake (the quota rarely resets to the second).
 pub const WAKE_GRACE: i64 = 60;
+/// A sleep younger than this is never ended by a usage poll that shows free quota: the API can
+/// lag behind the rejection that started the sleep.
+pub const FREE_WAKE_GUARD: i64 = 5 * 60;
+
+/// Whether a usage poll that saw the quota free may end the sleep that began at `started`.
+/// `observed_free` must come from a successful poll with the window data present; a failed or
+/// partial poll is never free.
+pub fn free_wake(asleep: bool, started: i64, now: i64, observed_free: bool) -> bool {
+    asleep && observed_free && now - started >= FREE_WAKE_GUARD
+}
+
 /// Used when neither the limits API nor the error text says when the quota resets.
 pub const FALLBACK_SLEEP: i64 = 30 * 60;
 
@@ -198,6 +209,22 @@ impl Sleeps {
         self.0.insert(key.to_string(), until).is_none()
     }
 
+    /// Like [`Self::put`], but a reset within [`RESET_JITTER`] of the stored one is the same
+    /// reset (the APIs flap by a second between polls): nothing changes.
+    pub fn set(&mut self, key: &str, until: i64) -> SleepChange {
+        match self.0.get(key) {
+            Some(&old) if same_reset(old, until) => SleepChange::Same,
+            Some(_) => {
+                self.0.insert(key.to_string(), until);
+                SleepChange::Moved
+            }
+            None => {
+                self.0.insert(key.to_string(), until);
+                SleepChange::First
+            }
+        }
+    }
+
     pub fn until(&self, key: &str) -> Option<i64> {
         self.0.get(key).copied()
     }
@@ -238,6 +265,25 @@ pub enum Wake {
     Idle,
 }
 
+/// Resets closer than this many seconds are the same reset.
+pub const RESET_JITTER: i64 = 5;
+
+/// True when two reset times differ only by the jitter the limits APIs show between polls.
+pub fn same_reset(a: i64, b: i64) -> bool {
+    (a - b).abs() < RESET_JITTER
+}
+
+/// What [`Sleeps::set`] did.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum SleepChange {
+    /// The agent was not asleep.
+    First,
+    /// Asleep already, now until a different time.
+    Moved,
+    /// Same reset within the jitter: nothing was written.
+    Same,
+}
+
 #[derive(Clone, Debug)]
 pub struct Sleeper<'a> {
     pub id: u64,
@@ -246,6 +292,8 @@ pub struct Sleeper<'a> {
     pub queued: usize,
     /// The turn errored out on the limit (or was still running when the agent went to sleep).
     pub cut: bool,
+    /// Archived sessions are in the plan so their cut mark is cleared, but they resume nothing.
+    pub archived: bool,
 }
 
 /// Sessions of `key`, in wake order (coordinators first so they hear the workers resume,
@@ -263,7 +311,9 @@ pub fn wake_plan(sessions: &[Sleeper], key: &str) -> Vec<(u64, Wake)> {
         .map(|s| {
             (
                 s.id,
-                if s.queued > 0 {
+                if s.archived {
+                    Wake::Idle
+                } else if s.queued > 0 {
                     Wake::Queued
                 } else if s.cut {
                     Wake::Continue
@@ -281,6 +331,66 @@ mod tests {
 
     fn ts(s: &str) -> i64 {
         s.parse::<Timestamp>().unwrap().as_second()
+    }
+
+    #[test]
+    fn reblocked_after_automatic_wake_sleeps_again_and_keeps_queue() {
+        let mut sleeps = Sleeps::default();
+        assert!(sleeps.put("claude", 5_000));
+        assert!(sleeps.clear("claude"), "automatic wake clears the sleep");
+        assert!(sleeps.put("claude", 9_000), "a new block is a first sleep again");
+        assert_eq!(sleeps.until("claude"), Some(9_000));
+        let queued = [Sleeper { id: 1, key: "claude".into(), role: "worker", queued: 2, cut: false, archived: false }];
+        assert_eq!(wake_plan(&queued, "claude"), vec![(1, Wake::Queued)], "queued messages survive to the next wake");
+    }
+
+    #[test]
+    fn archived_cut_session_is_planned_but_resumes_nothing() {
+        let roster = [
+            Sleeper { id: 1, key: "claude".into(), role: "worker", queued: 0, cut: true, archived: true },
+            Sleeper { id: 2, key: "claude".into(), role: "worker", queued: 1, cut: true, archived: true },
+            Sleeper { id: 3, key: "claude".into(), role: "worker", queued: 0, cut: true, archived: false },
+            Sleeper { id: 4, key: "codex".into(), role: "worker", queued: 0, cut: true, archived: true },
+        ];
+        assert_eq!(wake_plan(&roster, "claude"), vec![(1, Wake::Idle), (2, Wake::Idle), (3, Wake::Continue)]);
+    }
+
+    /// An archived session cut before the wake: the wake plans it (so its cut mark is
+    /// cleared), and after unarchive + migrate it no longer gets a stray "continue".
+    #[test]
+    fn archived_cut_session_does_not_continue_after_unarchive_and_migrate() {
+        use crate::migrate::{ContinuationContext, should_continue_after_migration};
+        use crate::Transcript;
+        let roster = [Sleeper { id: 1, key: "claude".into(), role: "chat", queued: 0, cut: true, archived: true }];
+        let plan = wake_plan(&roster, "claude");
+        assert_eq!(plan, vec![(1, Wake::Idle)], "planned, so the cut mark is cleared");
+        let cut_after_wake = !plan.iter().any(|(id, _)| *id == 1); // the app clears sleep_cut for every planned id
+        let ctx = ContinuationContext { role: "chat", sleep_cut: cut_after_wake, ..Default::default() };
+        assert!(!should_continue_after_migration(&Transcript::default(), &ctx));
+        let stale = ContinuationContext { role: "chat", sleep_cut: true, ..Default::default() };
+        assert!(should_continue_after_migration(&Transcript::default(), &stale), "the old behaviour");
+    }
+
+    #[test]
+    fn reset_jitter_is_the_same_reset() {
+        assert!(same_reset(1_599, 1_600), "the 599/600 flap");
+        assert!(same_reset(1_600, 1_599));
+        assert!(!same_reset(1_600, 1_600 + RESET_JITTER));
+        let mut s = Sleeps::default();
+        assert_eq!(s.set("k", 1_600), SleepChange::First);
+        assert_eq!(s.set("k", 1_599), SleepChange::Same);
+        assert_eq!(s.until("k"), Some(1_600), "the stored reset does not move");
+        assert_eq!(s.set("k", 9_000), SleepChange::Moved);
+        assert_eq!(s.until("k"), Some(9_000));
+    }
+
+    #[test]
+    fn free_wake_decision() {
+        let t = 1_000;
+        assert!(free_wake(true, t, t + FREE_WAKE_GUARD, true), "boundary wakes");
+        assert!(!free_wake(true, t, t + FREE_WAKE_GUARD - 1, true), "inside the guard stays");
+        assert!(!free_wake(true, t, t + FREE_WAKE_GUARD + 600, false), "still blocked or unknown stays");
+        assert!(!free_wake(false, t, t + FREE_WAKE_GUARD, true), "not asleep");
     }
 
     // 2026-12-02 15:00 UTC = 12:00 in São Paulo (UTC-3).
@@ -477,6 +587,7 @@ mod tests {
             role,
             queued,
             cut,
+            archived: false,
         };
         let all = [
             s(5, "claude", "worker", 0, true),

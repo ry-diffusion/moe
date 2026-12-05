@@ -46,3 +46,15 @@ test("only new work is imported: no worker tasks, no titles of open cards", () =
   assert.ok(importable(task({ title: "Exportar relatório" }), "moe", cards, workers), "a done card does not block");
   assert.ok(isWorkerBranch("moe:moe/card-2") && !isWorkerBranch("moe:moe/card-x") && !isWorkerBranch(null));
 });
+
+test("importable works in the plugin engine, which has no String.prototype.normalize", () => {
+  const saved = String.prototype.normalize;
+  delete String.prototype.normalize;
+  try {
+    const cards = [{ title: "Corrigir login", lane: "building", externalId: null }];
+    assert.ok(!importable({ id: 9, title: "corrigir LOGIN", project: "Moe" }, "moe", cards, new Set()));
+    assert.ok(importable({ id: 9, title: "Nova tela", project: "Moe" }, "moe", cards, new Set()));
+  } finally {
+    String.prototype.normalize = saved;
+  }
+});

@@ -151,9 +151,14 @@ impl Moe {
                 let mut changed = this.idle_compaction_enabled != idle_on;
                 this.idle_compaction_enabled = idle_on;
                 let mut hit_profiles: Vec<(AgentKind, Option<String>)> = vec![];
+                let mut free_profiles: Vec<(AgentKind, Option<String>)> = vec![];
+                let now = super::sleep::now_secs();
                 if let Some(lim) = fetched_codex
                     && !this.limits_for(AgentKind::Codex, None).is_some_and(|l| l.live_codex)
                 {
+                    if lim.confirms_free(true, now) {
+                        free_profiles.push((AgentKind::Codex, None));
+                    }
                     this.profile_limits.insert((AgentKind::Codex, None), lim.clone());
                     this.codex_limits = Some(lim);
                     changed = true;
@@ -168,6 +173,9 @@ impl Moe {
                 }
                 if let Some(lim) = fetched_claude {
                     let hit_5h = lim.five_hour.as_ref().is_some_and(|w| w.utilization >= 0.99 || w.status.as_deref() == Some("rejected"));
+                    if lim.confirms_free(false, now) {
+                        free_profiles.push((AgentKind::Claude, None));
+                    }
                     this.profile_limits.insert((AgentKind::Claude, None), lim.clone());
                     this.claude_limits = Some(lim);
                     if hit_5h {
@@ -181,6 +189,9 @@ impl Moe {
                     }
                     let hit_5h = kind == AgentKind::Claude
                         && lim.five_hour.as_ref().is_some_and(|w| w.utilization >= 0.99 || w.status.as_deref() == Some("rejected"));
+                    if kind != AgentKind::Agy && lim.confirms_free(kind == AgentKind::Codex, now) {
+                        free_profiles.push((kind, pid.clone()));
+                    }
                     this.profile_limits.insert((kind, pid.clone()), lim);
                     if hit_5h {
                         hit_profiles.push((kind, pid));
@@ -189,6 +200,9 @@ impl Moe {
                 }
                 for (kind, pid) in hit_profiles {
                     this.quota_hit(kind, pid.as_deref(), cx);
+                }
+                for (kind, pid) in free_profiles {
+                    this.quota_free_seen(kind, pid.as_deref(), cx);
                 }
                 if changed {
                     cx.notify();

@@ -103,12 +103,34 @@ impl Moe {
         }
     }
 
+    /// A usage poll saw `(agent, profile)` with free quota: ends a sleep that outlived the guard.
+    pub(super) fn quota_free_seen(&mut self, agent: moe_acp::AgentKind, profile: Option<&str>, cx: &mut Context<Self>) {
+        let key = sleep::key(agent.code(), profile);
+        let now = now_secs();
+        let asleep = self.sleeps.until(&key).is_some();
+        // A sleep from a previous run has no start in memory: the guard counts from this first look.
+        let started = *self.sleep_started.entry(key.clone()).or_insert(now);
+        if !asleep {
+            self.sleep_started.remove(&key);
+            return;
+        }
+        if sleep::free_wake(asleep, started, now, true) {
+            let sessions: Vec<u64> = self.sessions.iter().filter(|s| !s.archived && key_of(s) == key).map(|s| s.id).collect();
+            tracing::info!(key, ?sessions, reason = "usage poll shows free quota", "automatic wake");
+            self.wake_agent(&key, cx);
+        }
+    }
+
     /// Puts every session of `(agent, profile)` to sleep until `until`. Nothing is stopped:
     /// the holders stay; running sessions are marked cut and sleep once their turn errors out.
     pub fn sleep_agent(&mut self, agent: moe_acp::AgentKind, profile: Option<&str>, until: i64, cx: &mut Context<Self>) {
         let key = sleep::key(agent.code(), profile);
-        let first = self.sleeps.put(&key, until);
-        self.save_sleeps();
+        let change = self.sleeps.set(&key, until);
+        let first = change == sleep::SleepChange::First;
+        self.sleep_started.entry(key.clone()).or_insert_with(now_secs);
+        if change != sleep::SleepChange::Same {
+            self.save_sleeps();
+        }
         let mut projects = BTreeSet::new();
         let mut n = 0;
         for s in self.sessions.iter_mut().filter(|s| !s.archived && s.role != "side" && s.agent == agent && s.profile_id.as_deref() == profile) {
@@ -135,6 +157,7 @@ impl Moe {
     /// Wakes `key` now: sessions leave the sleeping state in wake order; those cut mid-turn get
     /// "continue", those with queued messages send them, in order.
     pub fn wake_agent(&mut self, key: &str, cx: &mut Context<Self>) {
+        self.sleep_started.remove(key);
         if !self.sleeps.clear(key) {
             return;
         }
@@ -142,8 +165,7 @@ impl Moe {
         let roster: Vec<Sleeper> = self
             .sessions
             .iter()
-            .filter(|s| !s.archived)
-            .map(|s| Sleeper { id: s.id, key: key_of(s), role: s.role.as_str(), queued: s.queued.len() + s.queue.len(), cut: s.sleep_cut && !s.running && !s.connecting })
+            .map(|s| Sleeper { id: s.id, key: key_of(s), role: s.role.as_str(), queued: s.queued.len() + s.queue.len(), cut: s.sleep_cut && !s.running && !s.connecting, archived: s.archived })
             .collect();
         let plan = sleep::wake_plan(&roster, key);
         tracing::info!(key, sessions = plan.len(), "agent awake; its sessions resume");
@@ -151,13 +173,13 @@ impl Moe {
             if let Some(s) = self.session_mut(sid) {
                 s.sleep_cut = false;
             }
-            self.save_cuts();
             match action {
                 Wake::Queued => self.send_queued(sid, cx),
                 Wake::Continue => self.send_user(sid, "continue".into(), vec![], cx),
                 Wake::Idle => {}
             }
         }
+        self.save_cuts();
         cx.notify();
     }
 
@@ -214,8 +236,9 @@ impl Moe {
                     match still {
                         Some(until) => {
                             tracing::info!(key, until, "quota still blocked at wake time; sleeping again");
-                            this.sleeps.put(&key, until);
-                            this.save_sleeps();
+                            if this.sleeps.set(&key, until) != sleep::SleepChange::Same {
+                                this.save_sleeps();
+                            }
                             cx.notify();
                         }
                         None => this.wake_agent(&key, cx),
