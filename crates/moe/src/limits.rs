@@ -87,6 +87,7 @@ impl PlanLimits {
     }
 }
 
+/// Live `rate_limit_event` values: a fraction (0..=1), though a percent has been seen; guess by magnitude.
 fn norm_util(raw: f64) -> f32 {
     let f = if raw > 1.0 { raw / 100.0 } else { raw };
     (f as f32).clamp(0.0, 1.0)
@@ -96,7 +97,8 @@ fn parse_window(v: &Value) -> Option<LimitWindow> {
     if !v.is_object() {
         return None;
     }
-    let utilization = v["utilization"].as_f64().map(norm_util)?;
+    // The OAuth usage API reports PERCENT (1.0 means 1%), never a fraction.
+    let utilization = v["utilization"].as_f64().map(|p| (p as f32 / 100.0).clamp(0.0, 1.0))?;
     let resets_at = parse_timestamp(&v["resets_at"]).or_else(|| parse_timestamp(&v["resetsAt"]));
     let status = v["status"].as_str().map(str::to_string);
     Some(LimitWindow { utilization, resets_at, status })
@@ -455,6 +457,28 @@ mod tests {
         let calm = PlanLimits { five_hour: w(0.5, 500, None), seven_day_opus: w(0.995, 900_000, None), ..Default::default() };
         assert_eq!(calm.blocking_reset(100), None);
         assert_eq!(hot_opus.blocking_reset(600), None);
+    }
+
+    #[test]
+    fn oauth_usage_utilization_is_always_percent() {
+        for (raw, want) in [(1.0, 0.01), (0.5, 0.005), (100.0, 1.0), (42.5, 0.425)] {
+            let body = format!(r#"{{"five_hour": {{"utilization": {raw}, "resets_at": "2026-11-30T03:00:00Z"}}}}"#);
+            let lim = parse_oauth_usage(&body, None).unwrap();
+            assert!((lim.five_hour.unwrap().utilization - want).abs() < 1e-6, "raw {raw}");
+        }
+        let fresh = parse_oauth_usage(r#"{"five_hour": {"utilization": 1.0, "resets_at": 4102444800}}"#, None).unwrap();
+        assert_eq!(fresh.blocking_reset(0), None);
+    }
+
+    #[test]
+    fn event_utilization_keeps_the_fraction_guess() {
+        let mut lim = PlanLimits::default();
+        lim.apply_event(&json!({"rateLimitType": "five_hour", "utilization": 1.0, "resetsAt": 1_796_000_000}));
+        assert_eq!(lim.five_hour.as_ref().unwrap().utilization, 1.0);
+        lim.apply_event(&json!({"rateLimitType": "five_hour", "utilization": 0.5}));
+        assert_eq!(lim.five_hour.as_ref().unwrap().utilization, 0.5);
+        lim.apply_event(&json!({"rateLimitType": "five_hour", "utilization": 50.0}));
+        assert_eq!(lim.five_hour.as_ref().unwrap().utilization, 0.5);
     }
 
     #[test]
