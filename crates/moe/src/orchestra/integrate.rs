@@ -125,7 +125,7 @@ impl Moe {
                 store::with("gate log", |db| db.log(id, "gate", &format!("integrated: {}", short(&out, 1500))));
                 self.autopilot_landed(id, project);
                 let _ = self.move_card(id, "done", None, Some("merged and gates pass on the whole"), cx);
-                if let Some(c) = store::with("card", |db| db.card(id)) {
+                if let Some(c) = store::read("card", |db| db.card(id)) {
                     store::with("release", |db| db.release(id));
                     if let Some(w) = c.worktree {
                         let (p, br) = (project.to_path_buf(), c.branch.clone().unwrap_or_default());
@@ -136,7 +136,7 @@ impl Moe {
                 }
             }
             Err(e) if e == REFRESH_CONSEQUENCES => {
-                if let Some(card) = store::with("card", |db| db.card(id)) {
+                if let Some(card) = store::read("card", |db| db.card(id)) {
                     self.consequences_before_integrate(&card, false, cx);
                 }
                 store::with("gate log", |db| db.log(id, "gate", &e));

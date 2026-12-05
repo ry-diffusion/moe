@@ -47,7 +47,7 @@ pub struct Consequences {
 
 /// The gate is on by default.
 pub fn gate_enabled() -> bool {
-    store::with("consequences gate", |db| db.setting("consequences_gate")).flatten().as_deref() != Some("0")
+    store::read("consequences gate", |db| db.setting("consequences_gate")).flatten().as_deref() != Some("0")
 }
 
 pub fn set_gate_enabled(on: bool) {
@@ -58,7 +58,7 @@ pub fn set_gate_enabled(on: bool) {
 // ---- cache -------------------------------------------------------------------------------
 
 fn load(card: i64, kind: &str) -> Option<(String, Report)> {
-    let (rev, json) = store::with("consequences", |db| db.consequences(card, kind)).flatten()?;
+    let (rev, json) = store::read("consequences", |db| db.consequences(card, kind)).flatten()?;
     Some((rev, serde_json::from_str(&json).ok()?))
 }
 
@@ -412,7 +412,7 @@ impl Moe {
                         None => this.consequences.resolved.remove(&id),
                     };
                 }
-                let current = store::with("card", |db| db.card(id));
+                let current = store::read("card", |db| db.card(id));
                 let stale = current.as_ref().is_none_or(|c| spec_key(c) != spec_at_start);
                 match check {
                     Check::Skip => {}
@@ -443,7 +443,7 @@ impl Moe {
             let _ = this.update(cx, |this, cx| {
                 this.consequences.inflight.remove(&(id, kind));
                 // Stale: the spec changed while the report was computed; the next board change recomputes.
-                let current = store::with("card", |db| db.card(id));
+                let current = store::read("card", |db| db.card(id));
                 let stale = current.as_ref().is_none_or(|c| spec_key(c) != spec_at_start);
                 let Outcome { kind, rev, result } = outcome;
                 if settles_revision(&result) && !(stale && result.is_err()) {
@@ -481,7 +481,7 @@ impl Moe {
 
     /// Runs on every board change: no git, fs or report-context work here, only the cached spec check.
     pub(crate) fn ensure_consequences(&mut self, cx: &mut Context<Self>) {
-        let all = store::with("cards", |db| db.cards(None)).unwrap_or_default();
+        let all = store::read("cards", |db| db.cards(None)).unwrap_or_default();
         for card in all.iter().filter(|c| matches!(c.lane.as_str(), "inbox" | "ready")) {
             if super::is_worker_worktree(Path::new(&card.project)) {
                 continue;
@@ -505,7 +505,7 @@ impl Moe {
             return Ok(None);
         }
         let mark = ack_mark(card);
-        let stored_ack = store::with("events", |db| db.events(card.id)).unwrap_or_default().iter().any(|e| e.kind == "decision" && e.text == mark);
+        let stored_ack = store::read("events", |db| db.events(card.id)).unwrap_or_default().iter().any(|e| e.kind == "decision" && e.text == mark);
         let Some(report) = spec_report(card) else {
             if self.consequences.unavailable(card.id, &spec_key(card)) {
                 self.proceed_unreported(card, "spec", "analysis unavailable", cx);

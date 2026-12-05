@@ -248,7 +248,7 @@ pub enum QueueAction {
 }
 
 pub(super) fn load_cards_map() -> HashMap<i64, moe_db::Card> {
-    crate::store::with("cards cache", |db| db.cards(None))
+    crate::store::read("cards cache", |db| db.cards(None))
         .unwrap_or_default()
         .into_iter()
         .map(|c| (c.id, c))
@@ -381,7 +381,7 @@ impl Moe {
             mention_loading: std::collections::HashSet::new(),
             placeholder: String::new(),
             layouts: HashMap::new(),
-            pane_flex: crate::store::with("pane flex", |db| db.setting("pane_flex")).flatten().and_then(|v| v.parse().ok()).unwrap_or(0.8),
+            pane_flex: crate::store::read("pane flex", |db| db.setting("pane_flex")).flatten().and_then(|v| v.parse().ok()).unwrap_or(0.8),
             panels: crate::panels::Panels::new(window, cx, side_placeholder),
             project_icons: HashMap::new(),
             project_names: s.names.clone(),
@@ -397,7 +397,7 @@ impl Moe {
             auto_archive: s.auto_archive.unwrap_or(true),
             design_thumb_h: s.design_thumb_h,
             design_thumb_gen: 0,
-            sleeps: crate::store::with("load sleeps", |db| db.setting("sleeps")).flatten().map(|t| moe_core::sleep::Sleeps::from_json(&t)).unwrap_or_default(),
+            sleeps: crate::store::read("load sleeps", |db| db.setting("sleeps")).flatten().map(|t| moe_core::sleep::Sleeps::from_json(&t)).unwrap_or_default(),
             limit_mode: moe_core::sleep::LimitMode::from_code(s.limit_mode.as_deref()),
             appearance: s.appearance.clone().unwrap_or_else(|| "system".into()),
             sleep_probing: std::collections::BTreeSet::default(),
