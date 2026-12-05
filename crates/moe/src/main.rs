@@ -6,6 +6,7 @@
 //! - `moe acp claude|codex`: Moe's own ACP adapters for those CLIs.
 
 mod accounts;
+mod ansi;
 mod app;
 mod assets;
 mod design_link;
