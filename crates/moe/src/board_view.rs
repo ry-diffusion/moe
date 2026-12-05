@@ -491,8 +491,7 @@ impl Moe {
                 move |menu, _, _| {
                     let (e0, p0) = (e.clone(), proj.clone());
                     let mut menu = menu.min_w(z(320.)).item(PopupMenuItem::new(tr_on.clone()).checked(fsd_on).on_click(move |_, _, cx| {
-                        crate::orchestra::set_fsd(&p0, !fsd_on);
-                        e0.update(cx, super::app::Moe::board_changed);
+                        e0.update(cx, |m, cx| m.toggle_fsd(&p0, !fsd_on, cx));
                     }));
                     menu = menu.separator().label(tr_head.clone());
                     if decisions.is_empty() {
