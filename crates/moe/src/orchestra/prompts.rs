@@ -161,7 +161,8 @@ How to work:
 - Moe already mirrors this card to Backboard and keeps the task in sync. Do not call Backboard's add_task or update_task for it, whatever other instructions say about starting work there.
 - Commit your work on your branch with clear messages.
 - When it is done and your own checks pass, call board_move with card={id}, lane=\"validating\", epoch={epoch}, and a note saying what changed and what you verified. Moe then runs the project's gates and a clean-context reviewer reads your diff.
-- Your lease epoch is {epoch}; Moe refuses moves with an older one (you lost the card).{cargo}{run}{mem}",
+- Your lease epoch is {epoch}; Moe refuses moves with an older one (you lost the card).
+- Disk: build only inside this worktree (or a directory under it), never in /tmp. If you make a temporary copy or checkout outside it, delete it, with its target/, before you finish (ADR 0039).{cargo}{run}{mem}",
         id = card.id,
         title = card.title,
         dir = dir.display(),
@@ -175,7 +176,7 @@ pub(super) fn reviewer_prompt(card: &Card, base: &str, epoch: i64) -> String {
 The card:
 {spec}
 
-Review the change on this branch: run `git diff {base}...HEAD` and `git log {base}..HEAD --oneline`, and read docs/adr. Do not edit files. Moe mirrors this card to Backboard itself: do not call Backboard's add_task or update_task for it.
+Review the change on this branch: run `git diff {base}...HEAD` and `git log {base}..HEAD --oneline`, and read docs/adr. Do not edit files; build only inside this worktree, and delete any temporary checkout or target/ you create outside it (ADR 0039). Moe mirrors this card to Backboard itself: do not call Backboard's add_task or update_task for it.
 Check: does it do what the card asks, nothing more; does it respect the accepted ADRs; are callers of anything changed updated; is behaviour that changed covered by a test; anything risky (data loss, security, breaking an API consumer).
 Then call board_move with card={id}, epoch={epoch} and either lane=\"ready\" with a one-line verdict, or lane=\"building\" with the concrete problems (file:line, what is wrong, what would fix it) as the note. Keep the note short; only real problems. The orchestrator is session_id \"orchestrator\" in send_message.",
         id = card.id,
