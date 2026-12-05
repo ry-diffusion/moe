@@ -51,7 +51,7 @@ pub fn profiles_dir() -> PathBuf {
 }
 
 pub fn load_profiles() -> Vec<AgentProfile> {
-    crate::store::with("load agent profiles", |db| db.setting("agent_profiles"))
+    crate::store::read("load agent profiles", |db| db.setting("agent_profiles"))
         .flatten()
         .and_then(|s| serde_json::from_str::<Vec<AgentProfile>>(&s).ok())
         .unwrap_or_default()
