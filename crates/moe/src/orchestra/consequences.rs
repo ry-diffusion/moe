@@ -239,7 +239,7 @@ fn skip_diff_report(card: i64, integrating: Option<i64>) -> bool {
 }
 
 /// Check out no files while analyzing: the diff and overlap inputs use captured commit IDs.
-fn compute(j: &Job) -> Result<(), String> {
+fn compute(j: &Job) -> Result<Computed, String> {
     let mut input = cq::Input { title: j.card.title.clone(), spec: short(&j.card.spec, 4000), ..Default::default() };
     input.adrs.clone_from(&j.context.adrs);
     input.board = j.context.work.iter().filter(|c| c.id != j.card.id).map(|c| {
@@ -255,7 +255,7 @@ fn compute(j: &Job) -> Result<(), String> {
             DiffOutcome::Report => {}
             DiffOutcome::AlreadyMerged => {
                 tracing::info!(card = j.card.id, "consequences: branch already contained in the base; no diff report needed");
-                return Ok(());
+                return Ok(Computed::AlreadyMerged);
             }
             DiffOutcome::Empty => return Err("empty diff".into()),
         }
@@ -278,8 +278,21 @@ fn compute(j: &Job) -> Result<(), String> {
         if j.kind == "diff" && rep.badge() == cq::Badge::High {
             store::with("consequences note", |db| db.log(j.card.id, "note", &format!("Consequences before integrate: {}", rep.summary())));
         }
-        Ok(())
+        Ok(Computed::Stored)
     })
+}
+
+/// How a finished job ended: a report was cached, or the branch was already in the base (nothing cached).
+#[derive(Debug, PartialEq, Eq)]
+enum Computed {
+    Stored,
+    AlreadyMerged,
+}
+
+/// Whether the revision is marked settled so board changes stop respawning its job. Only the
+/// already-merged case does so silently (no notice); a failure is marked too, with its notice.
+fn settles_revision(r: &Result<Computed, String>) -> bool {
+    matches!(r, Ok(Computed::AlreadyMerged) | Err(_))
 }
 
 impl Moe {
@@ -308,11 +321,16 @@ impl Moe {
             let r = cx.background_executor().spawn(async move { compute(&job) }).await;
             let _ = this.update(cx, |this, cx| {
                 this.consequences.inflight.remove(&(id, kind));
+                if settles_revision(&r) {
+                    this.consequences.failed.insert((id, rev));
+                }
                 match r {
-                    Ok(()) => tracing::info!(card = id, kind, "consequences: report stored"),
+                    Ok(Computed::Stored) => tracing::info!(card = id, kind, "consequences: report stored"),
+                    Ok(Computed::AlreadyMerged) => {
+                        tracing::info!(card = id, kind, "consequences: already merged; settled without a report");
+                    }
                     Err(e) => {
                         tracing::warn!(card = id, kind, error = %e, "consequences: report unavailable; work proceeds without it");
-                        this.consequences.failed.insert((id, rev));
                         if let Some(card) = store::with("card", |db| db.card(id)) {
                             this.proceed_unreported(&card, kind, &e, cx);
                         }
@@ -425,6 +443,9 @@ mod tests {
         assert_eq!(diff_outcome(false, true), DiffOutcome::Report);
         assert_eq!(diff_outcome(true, true), DiffOutcome::AlreadyMerged, "merged into the base: silent");
         assert_eq!(diff_outcome(true, false), DiffOutcome::Empty, "really empty");
+        assert!(settles_revision(&Ok(Computed::AlreadyMerged)), "stops the respawn loop");
+        assert!(settles_revision(&Err("x".into())));
+        assert!(!settles_revision(&Ok(Computed::Stored)));
         assert!(skip_diff_report(5, Some(5)), "mid-integrate: base is moving");
         assert!(!skip_diff_report(5, Some(6)));
         assert!(!skip_diff_report(5, None));
