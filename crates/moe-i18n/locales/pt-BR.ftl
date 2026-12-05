@@ -760,7 +760,6 @@ autopilot-tip = Autopilot: o Moe integra cards prontos, inicia o próximo card d
 happening-running = Rodando ({ $n })
 happening-waiting = Esperando ({ $n })
 happening-landed = Entrou desde a última vez que você olhou ({ $n })
-autopilot-tip = Autopilot: o Moe integra cards prontos, inicia o próximo card da caixa de entrada quando um worker fica livre e, no projeto do próprio Moe, recompila e reinicia o app num momento calmo. Só chama você quando algo precisa de você. Cards com muito atrito nunca são iniciados por ele.
 autopilot-disk-low = Autopilot pausado: pouco disco
 autopilot-disk-low-body = Só { $gb } GB livres; nenhum worker começa e nada integra até haver { $need } GB.
 autopilot-landed = { $n ->

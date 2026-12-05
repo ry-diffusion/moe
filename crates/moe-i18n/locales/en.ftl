@@ -760,7 +760,6 @@ autopilot-tip = Autopilot: Moe integrates ready cards, starts the next inbox car
 happening-running = Running ({ $n })
 happening-waiting = Waiting ({ $n })
 happening-landed = Landed since you last looked ({ $n })
-autopilot-tip = Autopilot: Moe integrates ready cards, starts the next inbox card when a worker slot frees and, for Moe's own project, rebuilds and restarts the app at a quiet moment. It only calls you when something needs you. Cards with high friction are never started by it.
 autopilot-disk-low = Autopilot paused: low disk
 autopilot-disk-low-body = Only { $gb } GB free; no worker starts and nothing integrates until there are { $need } GB.
 autopilot-landed = { $n ->
