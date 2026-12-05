@@ -18,6 +18,7 @@ mod moe_cards;
 mod notify;
 mod orchestra;
 mod panels;
+mod pending;
 mod platform;
 mod resources;
 mod tiles;

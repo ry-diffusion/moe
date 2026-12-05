@@ -8,6 +8,57 @@ use crate::session::PendingMessage;
 use super::*;
 
 impl Moe {
+    /// Writes the queued messages and coordinator notices when they changed (ADR 0038). Call it
+    /// after the queues change, and after a delivery: a crash mid-delivery keeps the old rows.
+    pub fn persist_pending(&mut self) {
+        let key_of = |this: &Self, id: u64| this.sessions.iter().find(|s| s.id == id).map(|s| s.key.clone());
+        let mut snap = crate::pending::Snapshot::default();
+        for s in self.sessions.iter().filter(|s| !s.queued.is_empty()) {
+            snap.queued.insert(s.key.clone(), s.queued.iter().map(crate::pending::store_message).collect());
+        }
+        for s in self.sessions.iter().filter(|s| !s.queue.is_empty()) {
+            snap.prompts.insert(s.key.clone(), s.queue.iter().cloned().collect());
+        }
+        for (id, notes) in self.coord_queue.iter().filter(|(_, n)| !n.is_empty()) {
+            if let Some(k) = key_of(self, *id) {
+                snap.coord_queue.insert(k, notes.clone());
+            }
+        }
+        for (id, (_, items)) in self.coord_later.iter().filter(|(_, (_, i))| !i.is_empty()) {
+            if let Some(k) = key_of(self, *id) {
+                snap.coord_later.insert(k, crate::pending::store_routines(items));
+            }
+        }
+        let json = snap.to_json();
+        if json == self.pending_saved {
+            return;
+        }
+        crate::store::save_pending(&json, snap.is_empty());
+        self.pending_saved = json;
+    }
+
+    /// Puts back what a previous run left pending (once, after the sessions load). The digest
+    /// held for the timer is folded into the coordinator's queue once, so it is not sent twice.
+    /// Delivery is kicked off by `deliver_restored`.
+    pub(super) fn restore_pending(&mut self) {
+        let snap = crate::store::load_pending();
+        self.pending_saved = snap.to_json();
+        apply_pending(&snap, &mut self.sessions, &mut self.coord_queue);
+    }
+
+    /// Sends what `restore_pending` brought back to the sessions that are idle.
+    pub(super) fn deliver_restored(&mut self, cx: &mut Context<Self>) {
+        let coords: Vec<u64> = self.coord_queue.keys().copied().collect();
+        for cid in coords {
+            self.flush_coordinator(cid, cx);
+        }
+        let ids: Vec<u64> = self.sessions.iter().filter(|s| !s.queued.is_empty() || !s.queue.is_empty()).map(|s| s.id).collect();
+        for sid in ids {
+            self.send_queued(sid, cx);
+        }
+        self.persist_pending();
+    }
+
     /// Sends the session's oldest local message once the agent is idle.
     pub fn send_queued(&mut self, sid: u64, cx: &mut Context<Self>) {
         if self.sleeping_until(sid).is_some() {
@@ -20,6 +71,7 @@ impl Moe {
         let handoff = s.queued.first().is_some_and(|m| m.system.as_deref() == Some("migrate"));
         if !handoff && let Some(blocks) = s.queue.pop_front() {
             self.send_blocks_next(sid, blocks, true, cx);
+            self.persist_pending();
             return;
         }
         if s.queued.is_empty() {
@@ -30,6 +82,9 @@ impl Moe {
             Some(kind) => self.send_system(sid, message.text, &kind, cx),
             None => self.send_user(sid, message.text, message.images, cx),
         }
+        // Cleared only now: the message is in the transcript (or back in the queue).
+        self.save(sid);
+        self.persist_pending();
     }
 
     pub(super) fn steer(&mut self, sid: u64, mid: u64, now: bool, cx: &mut Context<Self>) {
@@ -119,6 +174,7 @@ impl Moe {
                 self.restore_message(message, window, cx);
             }
         }
+        self.persist_pending();
         cx.notify();
     }
 
@@ -209,5 +265,68 @@ mod tests {
         let only_img = steer_blocks("", &[Img::new("image/png", vec![1, 2, 3])]);
         assert_eq!(only_img.len(), 1);
         assert_eq!(only_img[0]["type"], "image");
+    }
+}
+
+/// Puts a stored snapshot back on the sessions. A digest becomes one note at the end of the
+/// coordinator's queue (no timer is re-armed, so it is not sent twice).
+fn apply_pending(snap: &crate::pending::Snapshot, sessions: &mut [crate::session::Session], coord_queue: &mut HashMap<u64, Vec<String>>) {
+    if snap.is_empty() {
+        return;
+    }
+    let id_of = |sessions: &[crate::session::Session], key: &str| sessions.iter().find(|s| s.key == key).map(|s| s.id);
+    for (key, msgs) in &snap.queued {
+        if let Some(s) = sessions.iter_mut().find(|s| &s.key == key) {
+            s.queued = msgs.iter().map(crate::pending::load_message).collect();
+        } else {
+            tracing::warn!(key, n = msgs.len(), "pending messages for a session that no longer exists; dropped");
+        }
+    }
+    for (key, blocks) in &snap.prompts {
+        if let Some(s) = sessions.iter_mut().find(|s| &s.key == key) {
+            s.queue = blocks.iter().cloned().collect();
+        }
+    }
+    for (key, notes) in &snap.coord_queue {
+        if let Some(id) = id_of(sessions, key) {
+            coord_queue.entry(id).or_default().extend(notes.iter().cloned());
+        } else {
+            tracing::warn!(key, "pending coordinator notices for a session that no longer exists; dropped");
+        }
+    }
+    for (key, items) in &snap.coord_later {
+        if let Some(id) = id_of(sessions, key) {
+            let digest = crate::orchestra::notices::digest(&crate::pending::load_routines(items));
+            coord_queue.entry(id).or_default().push(digest);
+        } else {
+            tracing::warn!(key, "pending digest for a session that no longer exists; dropped");
+        }
+    }
+    tracing::info!(queued = snap.queued.len(), notices = snap.coord_queue.len(), digests = snap.coord_later.len(), "pending queues restored");
+}
+
+#[cfg(test)]
+mod pending_tests {
+    use super::*;
+    use crate::pending::*;
+
+    #[test]
+    fn restore_keeps_queue_order_and_folds_the_digest_into_the_notices() {
+        let mut s = crate::session::Session::new(7, AgentKind::Claude, std::path::PathBuf::from("/tmp"), moe_core::Level::default());
+        s.key = "abc".into();
+        let mut sessions = vec![s];
+        let mut snap = Snapshot::default();
+        let msgs = [("one", None), ("two", Some("note")), ("three", None)].map(|(t, sys)| store_message(&crate::session::PendingMessage::new(t.into(), vec![], sys)));
+        snap.queued.insert("abc".into(), msgs.to_vec());
+        snap.coord_queue.insert("abc".into(), vec!["first".into()]);
+        snap.coord_later.insert("abc".into(), vec![StoredRoutine { key: "1".into(), line: "#1 → done".into() }]);
+        let mut cq = HashMap::new();
+        apply_pending(&Snapshot::from_json(&snap.to_json()), &mut sessions, &mut cq);
+        let q: Vec<_> = sessions[0].queued.iter().map(|m| (m.text.as_str(), m.system.as_deref())).collect();
+        assert_eq!(q, [("one", None), ("two", Some("note")), ("three", None)]);
+        let notes = &cq[&7];
+        assert_eq!(notes.len(), 2);
+        assert_eq!(notes[0], "first");
+        assert!(notes[1].contains("#1"));
     }
 }

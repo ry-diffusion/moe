@@ -176,6 +176,8 @@ pub struct Moe {
     pub coord_queue: HashMap<u64, Vec<String>>,
     /// Routine notes held back for a digest (when the first one arrived, the notes), per coordinator (card #214).
     pub coord_later: HashMap<u64, (Instant, Vec<crate::orchestra::notices::Routine>)>,
+    /// The last `pending_queues` text written (ADR 0038), to skip identical writes.
+    pub(crate) pending_saved: String,
     /// Repeated identical messages between two sessions (card #160).
     pub loop_guard: moe_core::loopguard::LoopGuard,
     /// A card is being merged (merges are serial).
@@ -365,6 +367,7 @@ impl Moe {
             limits_in_flight: false,
             coord_queue: HashMap::new(),
             coord_later: HashMap::new(),
+            pending_saved: String::new(),
             loop_guard: moe_core::loopguard::LoopGuard::default(),
             integrating: None,
             autopilot: crate::orchestra::Autopilot::default(),
@@ -416,11 +419,16 @@ impl Moe {
         // Already in the user's drag order, newest first among the rest.
         me.sessions = saved;
         me.restore_cuts();
+        me.restore_pending();
         // Agents that kept running under their holders while Moe was closed.
         for id in me.sessions.iter().map(|s| s.id).collect::<Vec<_>>() {
             me.reattach(id, cx);
         }
         me.resume_unbriefed_workers(cx);
+        cx.spawn(async move |this, cx| {
+            let _ = this.update(cx, Moe::deliver_restored);
+        })
+        .detach();
         let subs2 = cx.subscribe_in(&me.rename_input, window, |this, _, ev: &InputEvent, _, cx| match ev {
             InputEvent::PressEnter { .. } => this.finish_rename(cx),
             InputEvent::Blur => this.finish_rename(cx),
