@@ -39,7 +39,7 @@ pub struct Consequences {
 
 /// The gate is on by default.
 pub fn gate_enabled() -> bool {
-    store::with("consequences gate", |db| db.setting("consequences_gate")).flatten().as_deref() != Some("0")
+    store::read("consequences gate", |db| db.setting("consequences_gate")).flatten().as_deref() != Some("0")
 }
 
 pub fn set_gate_enabled(on: bool) {
@@ -50,7 +50,7 @@ pub fn set_gate_enabled(on: bool) {
 // ---- cache -------------------------------------------------------------------------------
 
 fn load(card: i64, kind: &str) -> Option<(String, Report)> {
-    let (rev, json) = store::with("consequences", |db| db.consequences(card, kind)).flatten()?;
+    let (rev, json) = store::read("consequences", |db| db.consequences(card, kind)).flatten()?;
     Some((rev, serde_json::from_str(&json).ok()?))
 }
 
@@ -331,7 +331,7 @@ impl Moe {
                     }
                     Err(e) => {
                         tracing::warn!(card = id, kind, error = %e, "consequences: report unavailable; work proceeds without it");
-                        if let Some(card) = store::with("card", |db| db.card(id)) {
+                        if let Some(card) = store::read("card", |db| db.card(id)) {
                             this.proceed_unreported(&card, kind, &e, cx);
                         }
                     }
@@ -352,7 +352,7 @@ impl Moe {
     }
 
     pub(crate) fn ensure_consequences(&mut self, cx: &mut Context<Self>) {
-        let all = store::with("cards", |db| db.cards(None)).unwrap_or_default();
+        let all = store::read("cards", |db| db.cards(None)).unwrap_or_default();
         let mut contexts = HashMap::new();
         for card in all.iter().filter(|c| matches!(c.lane.as_str(), "inbox" | "ready")) {
             let project = Path::new(&card.project);
@@ -392,7 +392,7 @@ impl Moe {
         }
         let project = Path::new(&card.project);
         let mark = ack_mark(card);
-        let stored_ack = store::with("events", |db| db.events(card.id)).unwrap_or_default().iter().any(|e| e.kind == "decision" && e.text == mark);
+        let stored_ack = store::read("events", |db| db.events(card.id)).unwrap_or_default().iter().any(|e| e.kind == "decision" && e.text == mark);
         let Some(report) = spec_report(card) else {
             if self.consequences.unavailable(card.id, &spec_key(card)) {
                 self.proceed_unreported(card, "spec", "analysis unavailable", cx);

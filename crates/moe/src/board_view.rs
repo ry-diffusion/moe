@@ -474,7 +474,7 @@ impl Moe {
             .child(i.t(if auto_on { "autopilot-on" } else { "autopilot-off" }));
         // ---- FSD toggle and the council's decisions (ADR 0029) --------------------------
         let fsd_on = crate::orchestra::fsd_enabled(project, coord.is_some());
-        let decisions = crate::store::with("council decisions", |db| db.council_decisions(&project.display().to_string())).unwrap_or_default();
+        let decisions = crate::store::read("council decisions", |db| db.council_decisions(&project.display().to_string())).unwrap_or_default();
         let fsd_toggle = Button::new("board-fsd")
             .ghost()
             .small()
@@ -944,7 +944,7 @@ impl Moe {
                     .child(i.t("card-urgent")),
             );
         }
-        let blockers = crate::store::with("open blockers", |db| db.open_blockers(id)).unwrap_or_default();
+        let blockers = crate::store::read("open blockers", |db| db.open_blockers(id)).unwrap_or_default();
         if !blockers.is_empty() && c.lane != "done" {
             let refs = blockers.iter().map(|(bid, _)| format!("#{bid}")).collect::<Vec<_>>().join(", ");
             top_meta = top_meta.child(
@@ -1011,8 +1011,8 @@ impl Moe {
         }
 
         // The FigCraft frames this card implements, and whether the review checked them (ADR 0028).
-        let frames = crate::store::with("card frames", |db| db.card_frames(id)).unwrap_or_default();
-        let checked = c.lane != "inbox" && crate::design_link::design_checked(&crate::store::with("card events", |db| db.events(id)).unwrap_or_default());
+        let frames = crate::store::read("card frames", |db| db.card_frames(id)).unwrap_or_default();
+        let checked = c.lane != "inbox" && crate::design_link::design_checked(&crate::store::read("card events", |db| db.events(id)).unwrap_or_default());
         let changed = self.design_changed.get(&id).cloned();
         let (changed_l, compare_l) = (i.t("card-design-changed"), i.t("card-design-compare"));
         let chips = (!frames.is_empty()).then(|| {
@@ -1232,7 +1232,7 @@ impl Moe {
 
     /// Opens the "Link design" popup: lists the frames of the open design document off the UI thread.
     pub fn pick_design_frame(&mut self, card: i64, cx: &mut Context<Self>) {
-        let Some(project) = crate::store::with("card", |db| db.card(card)).map(|c| PathBuf::from(c.project)) else { return };
+        let Some(project) = crate::store::read("card", |db| db.card(card)).map(|c| PathBuf::from(c.project)) else { return };
         self.design_pick = Some((card, Ok(vec![])));
         cx.notify();
         cx.spawn(async move |this, cx| {

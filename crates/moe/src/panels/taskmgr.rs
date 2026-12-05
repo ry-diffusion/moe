@@ -140,7 +140,7 @@ impl Moe {
             if wts.iter().any(|w| w.dir == dir) {
                 continue;
             }
-            if let Some(c) = crate::store::with("card", |db| db.card(card)) {
+            if let Some(c) = crate::store::read("card", |db| db.card(card)) {
                 wts.push(Wt { dir, card, project: PathBuf::from(&c.project), branch: c.branch.clone().unwrap_or_default(), done: c.lane == "done" });
             }
         }

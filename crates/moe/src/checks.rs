@@ -57,7 +57,7 @@ impl Watch {
 }
 
 pub fn load() -> Vec<Watch> {
-    crate::store::with("load check monitors", |db| db.setting(SETTING)).flatten().and_then(|s| serde_json::from_str(&s).ok()).unwrap_or_default()
+    crate::store::read("load check monitors", |db| db.setting(SETTING)).flatten().and_then(|s| serde_json::from_str(&s).ok()).unwrap_or_default()
 }
 
 pub fn save(watches: &[Watch]) -> Result<(), String> {

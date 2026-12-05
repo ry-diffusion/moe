@@ -14,7 +14,7 @@ use super::*;
 const KEY: &str = "perm_rules";
 
 pub fn load_rules() -> Vec<PermRule> {
-    let text = crate::store::with("load permission rules", |db| db.setting(KEY)).flatten();
+    let text = crate::store::read("load permission rules", |db| db.setting(KEY)).flatten();
     text.and_then(|t| serde_json::from_str(&t).map_err(|e| tracing::warn!(error = %e, "permission rules unreadable")).ok()).unwrap_or_default()
 }
 

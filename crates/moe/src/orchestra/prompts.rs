@@ -70,8 +70,8 @@ pub fn cards_view(cards: &[Card], sessions: &[crate::session::Session], q: &Boar
             }
             let full = shown == Shown::Full;
             let worker = c.session_key.as_ref().and_then(|k| sessions.iter().find(|s| &s.key == k));
-            let deps = crate::store::with("card deps", |db| db.card_deps(c.id)).unwrap_or_default();
-            let blockers: Vec<i64> = crate::store::with("open blockers", |db| db.open_blockers(c.id))
+            let deps = crate::store::read("card deps", |db| db.card_deps(c.id)).unwrap_or_default();
+            let blockers: Vec<i64> = crate::store::read("open blockers", |db| db.open_blockers(c.id))
                 .unwrap_or_default()
                 .into_iter()
                 .map(|(id, _)| id)
@@ -85,7 +85,7 @@ pub fn cards_view(cards: &[Card], sessions: &[crate::session::Session], q: &Boar
                 "note": c.note.as_deref().map(cut), "external_id": c.external_id, "consequences": super::report_json(c),
             });
             if full {
-                let log = crate::store::with("card events", |db| db.events(c.id)).unwrap_or_default();
+                let log = crate::store::read("card events", |db| db.events(c.id)).unwrap_or_default();
                 v["log"] = json!(log.iter().map(|e| json!({"at": e.at, "kind": e.kind, "text": e.text})).collect::<Vec<_>>());
             }
             v

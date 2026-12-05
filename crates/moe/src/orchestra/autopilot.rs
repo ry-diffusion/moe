@@ -40,7 +40,7 @@ pub fn autopilot_default(has_orchestrator: bool) -> bool {
 }
 
 pub fn autopilot_enabled(project: &Path, has_orchestrator: bool) -> bool {
-    let v = store::with("autopilot", |db| db.setting(&format!("autopilot:{}", project_key(project)))).flatten();
+    let v = store::read("autopilot", |db| db.setting(&format!("autopilot:{}", project_key(project)))).flatten();
     setting_value(v.as_deref(), has_orchestrator)
 }
 
@@ -203,7 +203,7 @@ impl Moe {
         if !self.autopilot_on(project) {
             return;
         }
-        let title = store::with("card", |db| db.card(id)).map(|c| c.title).unwrap_or_default();
+        let title = store::read("card", |db| db.card(id)).map(|c| c.title).unwrap_or_default();
         self.autopilot.landed.push((id, title, is_moe_project(project)));
         // A new landing makes a finished build stale (unless its restart is already announced).
         if self.autopilot.restart_at.is_none() {
@@ -244,7 +244,7 @@ impl Moe {
         }
         self.ensure_consequences(cx);
         super::tmp_sweep::sweep_if_due();
-        let mut projects: Vec<String> = store::with("cards", |db| db.cards(None)).unwrap_or_default().into_iter().map(|c| c.project).collect();
+        let mut projects: Vec<String> = store::read("cards", |db| db.cards(None)).unwrap_or_default().into_iter().map(|c| c.project).collect();
         projects.sort();
         projects.dedup();
         for p in projects {
@@ -273,7 +273,7 @@ impl Moe {
             // The gates would run out of space halfway: wait for room instead.
             self.skip(project, "low disk: integrate waits");
         } else if self.integrating.is_none()
-            && let Some(c) = cards.iter().find(|c| c.lane == "ready" && c.branch.is_some() && super::consequences::ready_diff_revision(c, &self.consequences).is_some() && store::with("blockers", |db| db.open_blockers(c.id)).is_some_and(|b| b.is_empty()))
+            && let Some(c) = cards.iter().find(|c| c.lane == "ready" && c.branch.is_some() && super::consequences::ready_diff_revision(c, &self.consequences).is_some() && store::read("blockers", |db| db.open_blockers(c.id)).is_some_and(|b| b.is_empty()))
         {
             match self.board_tool("integrate", &json!({"project": project, "card": c.id}), None, cx) {
                 Ok(m) => tracing::info!(card = c.id, "autopilot: integrating: {m}"),
@@ -283,7 +283,7 @@ impl Moe {
         // c. spawn into free slots
         let key = project_key(project);
         let limit = wip_limit(project);
-        let wip = || store::with("wip", |db| db.wip(&key)).unwrap_or(0);
+        let wip = || store::read("wip", |db| db.wip(&key)).unwrap_or(0);
         if wip() >= limit || !cards.iter().any(|c| c.lane == "inbox") {
             return;
         }
@@ -322,7 +322,7 @@ impl Moe {
                     id: c.id,
                     urgent: c.urgent,
                     created_at: c.created_at,
-                    blocked: store::with("blockers", |db| db.open_blockers(c.id)).is_none_or(|b| !b.is_empty()),
+                    blocked: store::read("blockers", |db| db.open_blockers(c.id)).is_none_or(|b| !b.is_empty()),
                     held: self.autopilot.spawn_failed.contains(&c.id) || held_by_consequences(&decisions(c.id)) || report_pending(c) || crate::design_link::awaiting_start(&decisions(c.id)),
                 })
                 .collect();
@@ -477,18 +477,18 @@ impl Moe {
     /// A ready card Autopilot will integrate (its project is on, the card unblocked, the checkout clean on the base branch):
     /// the only kind worth waiting for before a build or a batch toast.
     fn integration_pending(&self, only: Option<&Path>) -> bool {
-        let mut projects: Vec<String> = store::with("cards", |db| db.cards(None)).unwrap_or_default().into_iter().map(|c| c.project).collect();
+        let mut projects: Vec<String> = store::read("cards", |db| db.cards(None)).unwrap_or_default().into_iter().map(|c| c.project).collect();
         projects.sort();
         projects.dedup();
         projects.into_iter().map(PathBuf::from).filter(|p| only.is_none_or(|o| o == p.as_path()) && p.is_dir() && self.autopilot_on(p)).any(|p| {
             let clean = checkout_blocker(&git(&p, &["symbolic-ref", "--short", "HEAD"]).unwrap_or_default(), base_branch(&p).as_deref(), git(&p, &["status", "--porcelain"]).map_or(true, |s| !s.is_empty())).is_none();
-            clean && ready_waiting(&Self::board_cards(&p), |id| store::with("blockers", |db| db.open_blockers(id)).is_none_or(|b| !b.is_empty()))
+            clean && ready_waiting(&Self::board_cards(&p), |id| store::read("blockers", |db| db.open_blockers(id)).is_none_or(|b| !b.is_empty()))
         })
     }
 
     /// The Moe project among the projects Autopilot works on, if any.
     fn moe_project(&self) -> Option<PathBuf> {
-        let mut projects: Vec<String> = store::with("cards", |db| db.cards(None)).unwrap_or_default().into_iter().map(|c| c.project).collect();
+        let mut projects: Vec<String> = store::read("cards", |db| db.cards(None)).unwrap_or_default().into_iter().map(|c| c.project).collect();
         projects.sort();
         projects.dedup();
         projects.into_iter().map(PathBuf::from).find(|p| is_moe_project(p) && self.autopilot_on(p))
@@ -509,7 +509,7 @@ impl Moe {
             popup_open: self.slash_open || self.chat_find_open || self.design_pick.is_some(),
             youngest_agent: youngest,
             integrating: self.integrating.is_some(),
-            validating: store::with("cards", |db| db.cards(None)).unwrap_or_default().iter().any(|c| c.lane == "validating"),
+            validating: store::read("cards", |db| db.cards(None)).unwrap_or_default().iter().any(|c| c.lane == "validating"),
         }
     }
 
@@ -529,7 +529,7 @@ fn age_from_key(key: &str) -> Option<Duration> {
 }
 
 fn decisions(card: i64) -> Vec<String> {
-    store::with("events", |db| db.events(card)).unwrap_or_default().into_iter().filter(|e| e.kind == "decision").map(|e| e.text).collect()
+    store::read("events", |db| db.events(card)).unwrap_or_default().into_iter().filter(|e| e.kind == "decision").map(|e| e.text).collect()
 }
 
 /// A ready card Autopilot can integrate: it has a branch and nothing blocks it.
@@ -572,7 +572,7 @@ pub fn checkout_blocker(current: &str, base: Option<&str>, dirty: bool) -> Optio
 
 /// The brief of the card's last spawn (kept by `spawn_worker`).
 pub(super) fn last_brief(card: i64) -> Option<String> {
-    store::with("events", |db| db.events(card)).unwrap_or_default().into_iter().rev().find(|e| e.kind == "brief").map(|e| e.text)
+    store::read("events", |db| db.events(card)).unwrap_or_default().into_iter().rev().find(|e| e.kind == "brief").map(|e| e.text)
 }
 
 #[cfg(test)]
