@@ -205,6 +205,7 @@ impl Moe {
     }
 
     fn gates_done(&mut self, id: i64, ok: bool, out: &str, cx: &mut Context<Self>) {
+        let _g = crate::slow::guard("gates_done");
         store::with("gate log", |db| db.log(id, "gate", &format!("{} {}", if ok { "pass" } else { "FAIL" }, short(out, 2000))));
         let Some(card) = store::with("card", |db| db.card(id)) else { return };
         if card.lane != "validating" {

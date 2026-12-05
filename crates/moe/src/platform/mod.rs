@@ -42,4 +42,15 @@ mod tests {
         assert!(status.success());
         assert_eq!(stdout, input);
     }
+
+    /// A grandchild that leaves the process group keeps stdout open; a timeout must still return.
+    #[cfg(unix)]
+    #[test]
+    fn timeout_returns_even_if_an_escaped_grandchild_holds_the_pipe() {
+        let command = shell_command("perl -e 'setpgrp(0,0); sleep 20' & sleep 20", false);
+        let started = std::time::Instant::now();
+        let r = run_in_process_group_with_input(command, "escape", std::time::Duration::from_secs(1), None);
+        assert!(r.is_err_and(|e| e.contains("timed out")));
+        assert!(started.elapsed() < std::time::Duration::from_secs(8), "waited {:?}", started.elapsed());
+    }
 }

@@ -169,6 +169,18 @@ pub fn run_in_process_group_with_input(mut command: Command, label: &str, timeou
             Err(e) => break Err(format!("{label}: {e}")),
         }
     };
-    let (out, err) = (out.join().unwrap_or_default(), err.join().unwrap_or_default());
+    // A grandchild that left the process group (e.g. an MCP server the CLI started) can keep the
+    // pipes open forever; after a timeout, take what was read so far instead of waiting for EOF.
+    let grace = if status.is_err() { Duration::from_secs(2) } else { Duration::from_secs(30) };
+    let (out, err) = (join_within(out, grace), join_within(err, grace));
     status.map(|s| (s, out, err))
+}
+
+/// Joins a pipe-draining thread, giving up (and leaking it) after `grace`.
+fn join_within(h: std::thread::JoinHandle<String>, grace: Duration) -> String {
+    let deadline = Instant::now() + grace;
+    while !h.is_finished() && Instant::now() < deadline {
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    if h.is_finished() { h.join().unwrap_or_default() } else { String::new() }
 }

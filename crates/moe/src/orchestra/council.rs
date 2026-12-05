@@ -102,7 +102,8 @@ fn run_member(m: &Member, prompt: &str) -> Result<String, String> {
             let bin = moe_acp::which("codex").ok_or("the codex CLI was not found")?;
             let out = std::env::temp_dir().join(format!("moe-council-{}-{}.txt", std::process::id(), m.role));
             let mut command = Command::new(bin);
-            command.args(["exec", "--skip-git-repo-check", "--ephemeral", "-s", "read-only", "-C"]).arg(std::env::temp_dir()).arg("-o").arg(&out).arg("-").current_dir(std::env::temp_dir());
+            // The user's config may say xhigh (minutes per answer) and a notify hook that opens other apps.
+            command.args(["exec", "--skip-git-repo-check", "--ephemeral", "-s", "read-only", "-c", "model_reasoning_effort=\"low\"", "-c", "notify=[]", "-C"]).arg(std::env::temp_dir()).arg("-o").arg(&out).arg("-").current_dir(std::env::temp_dir());
             let (status, _, stderr) = crate::platform::run_in_process_group_with_input(command, "codex", TIMEOUT, Some(prompt.to_owned()))?;
             let text = std::fs::read_to_string(&out);
             let _ = std::fs::remove_file(&out);
@@ -162,7 +163,9 @@ fn deliberate(q: &Question, preset: Option<Framing>) -> Result<Outcome, String> 
         return Err("an option is irreversible or outward-facing: the user decides".into());
     }
     let first_round = round(&roster, q, &framing, &[], &mut tokens);
-    let votes = if first_round.len() < 2 { first_round } else { round(&roster, q, &framing, &first_round, &mut tokens) };
+    // Only members that answered get a rebuttal round: one that timed out would just time out again.
+    let answered: Vec<Member> = roster.iter().filter(|m| first_round.iter().any(|(r, _)| r == m.role)).copied().collect();
+    let votes = if first_round.len() < 2 { first_round } else { round(&answered, q, &framing, &first_round, &mut tokens) };
     // A member that fell out in the rebuttal round keeps its first answer.
     let votes: Vec<_> = roster.iter().filter_map(|m| votes.iter().find(|(r, _)| r == m.role).cloned()).collect();
     let verdict = cn::tally(&votes, &framing).ok_or("fewer than two members answered")?;
@@ -262,6 +265,7 @@ impl Moe {
     }
 
     fn council_done(&mut self, job: Job, r: Result<Outcome, String>, cx: &mut Context<Self>) {
+        let _g = crate::slow::guard("council_done");
         let id = job.card.as_ref().map_or(0, |c| c.id);
         let project = job.project.display().to_string();
         let o = match r {
