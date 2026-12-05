@@ -100,26 +100,13 @@ pub(super) fn commit_adr(project: &Path, c: &AdrCommit) -> Result<(), String> {
     git(project, &a).map(|_| ())
 }
 
+/// Today's UTC date as `YYYY-MM-DD`.
 fn today() -> String {
-    let secs = std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .map_or(0, |d| d.as_secs() as i64);
-    format_utc_date(secs)
+    format_utc_date(jiff::Timestamp::now())
 }
 
-/// Howard Hinnant's `civil_from_days` algorithm (UTC `YYYY-MM-DD`, no subprocess or chrono crate).
-fn format_utc_date(unix_secs: i64) -> String {
-    let days = unix_secs.div_euclid(86_400) + 719_468;
-    let era = days.div_euclid(146_097);
-    let doe = days.rem_euclid(146_097);
-    let yoe = (doe - doe / 1_460 + doe / 36_524 - doe / 146_096) / 365;
-    let y = yoe + era * 400;
-    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
-    let mp = (5 * doy + 2) / 153;
-    let d = doy - (153 * mp + 2) / 5 + 1;
-    let m = if mp < 10 { mp + 3 } else { mp - 9 };
-    let y = y + i64::from(m <= 2);
-    format!("{y:04}-{m:02}-{d:02}")
+fn format_utc_date(at: jiff::Timestamp) -> String {
+    at.strftime("%Y-%m-%d").to_string()
 }
 
 #[cfg(test)]
@@ -147,7 +134,7 @@ mod tests {
 
     #[test]
     fn today_formats_iso_date() {
-        assert_eq!(format_utc_date(0), "1970-01-01");
-        assert_eq!(format_utc_date(1_796_044_800), "2026-11-30");
+        assert_eq!(format_utc_date(jiff::Timestamp::UNIX_EPOCH), "1970-01-01");
+        assert_eq!(format_utc_date(jiff::Timestamp::from_second(1_796_044_800).unwrap()), "2026-11-30");
     }
 }
