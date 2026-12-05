@@ -220,7 +220,8 @@ fn acquire_gate_slot(on_wait: impl FnOnce()) -> GateSlot {
         let (running, waiting) = (q.running(), q.waiting());
         drop(q);
         tracing::info!(running, waiting, "gates waiting for a gate slot");
-        on_wait();
+        // A panicking notice must not leave this ticket unserved (every later gate would block forever).
+        let _ = std::panic::catch_unwind(std::panic::AssertUnwindSafe(on_wait));
         q = gate_queue();
     }
     while !q.try_start(ticket) {
@@ -249,38 +250,10 @@ pub fn run_in_gate_slot<T: Send + 'static>(on_wait: impl FnOnce() + Send + 'stat
     rx
 }
 
-/// Runs the gates (blocking; call off the UI thread, and through `run_gates_queued` to respect the cap).
+/// Runs the gates (blocking; call off the UI thread, and through `run_in_gate_slot` to respect the cap).
 /// (passed, last lines of output)
 pub fn run_gates(dir: &Path) -> (bool, String) {
     run_gates_within(dir, gates_timeout(dir))
-}
-
-/// On launch: kills gate process groups a previous Moe left running (they carry `MOE_GATE_RUN` in their environment).
-pub fn kill_orphaned_gates() {
-    #[cfg(unix)]
-    {
-        let Ok(out) = std::process::Command::new("ps").args(["-axeww", "-o", "pid=,pgid=,command="]).output() else { return };
-        let me = std::process::id().to_string();
-        let mut pgids = std::collections::BTreeSet::new();
-        for line in String::from_utf8_lossy(&out.stdout).lines() {
-            if !line.contains("MOE_GATE_RUN=1") {
-                continue;
-            }
-            let mut f = line.split_whitespace();
-            if let (Some(pid), Some(pgid)) = (f.next(), f.next())
-                && pid != me
-                && pgid != me
-                && pgid != "0"
-                && pgid != "1"
-            {
-                pgids.insert(pgid.to_string());
-            }
-        }
-        for pgid in pgids {
-            tracing::warn!(pgid, "killing a gate process group left by the last run");
-            let _ = std::process::Command::new("/bin/kill").args(["-KILL", "--", &format!("-{pgid}")]).status();
-        }
-    }
 }
 
 /// Lightweight Cargo env for disposable worker worktrees and gates: disables incremental
@@ -320,7 +293,7 @@ fn run_gates_within(dir: &Path, timeout: Duration) -> (bool, String) {
     tracing::info!(dir = %dir.display(), %cmd, "gates running");
     let started = std::time::Instant::now();
     let mut command = crate::platform::shell_command(&format!("{cmd} 2>&1"), true);
-    command.current_dir(dir).env("PATH", moe_acp::search_path()).env("MOE_GATE_RUN", "1");
+    command.current_dir(dir).env("PATH", moe_acp::search_path());
     for (k, v) in cargo_worker_env(dir) {
         command.env(k, v);
     }
