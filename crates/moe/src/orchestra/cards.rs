@@ -177,8 +177,6 @@ impl Moe {
 
     /// On launch: a card left in validating lost its gates/reviewer with the old process; run its gates again.
     pub fn rerun_orphaned_validating(&mut self, cx: &mut Context<Self>) {
-        // Nothing of this process runs yet: any gate process group still alive belongs to the last run.
-        super::kill_orphaned_gates();
         let cards = store::with("cards", |db| db.cards(None)).unwrap_or_default();
         for card in cards.into_iter().filter(|c| c.lane == "validating") {
             if self.sessions.iter().any(|s| s.role == "reviewer" && s.card_id == Some(card.id) && !s.archived && s.client.is_some()) {
