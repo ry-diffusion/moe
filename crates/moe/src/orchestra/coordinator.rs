@@ -112,6 +112,7 @@ impl Moe {
         }
         self.coord_queue.remove(&cid);
         self.coord_later.remove(&cid);
+        self.persist_pending();
         self.save(cid);
         tracing::info!(project = %project.display(), cid, "orchestrator stopped");
         self.board_changed(cx);
@@ -120,7 +121,10 @@ impl Moe {
     /// Tells the project's coordinator something; queued while it works, urgent first.
     pub fn notify_coordinator(&mut self, project: &Path, text: String, urgent: bool, cx: &mut Context<Self>) {
         let _g = crate::slow::guard("notify_coordinator");
-        let Some(cid) = self.coordinator(project) else { return };
+        let Some(cid) = self.coordinator(project) else {
+            tracing::debug!(project = %project.display(), urgent, "coordinator notice dropped: the project has no live coordinator");
+            return;
+        };
         let q = self.coord_queue.entry(cid).or_default();
         // A waking notice carries the routine ones held back so far.
         if let Some((_, items)) = self.coord_later.remove(&cid) {
@@ -131,13 +135,17 @@ impl Moe {
         } else {
             q.push(text);
         }
+        self.persist_pending();
         self.flush_coordinator(cid, cx);
     }
 
     /// Holds a routine event for the digest instead of waking the coordinator. Goes out with the
     /// next waking notice, or alone after the project's delay. Batching off: wakes at once.
     pub fn note_routine(&mut self, project: &Path, key: String, line: String, full: String, cx: &mut Context<Self>) {
-        let Some(cid) = self.coordinator(project) else { return };
+        let Some(cid) = self.coordinator(project) else {
+            tracing::debug!(project = %project.display(), key, "routine notice dropped: the project has no live coordinator");
+            return;
+        };
         let delay = match notices::route(notices::batch_delay(project), full) {
             Ok(d) => d,
             Err(full) => return self.notify_coordinator(project, full, false, cx),
@@ -145,6 +153,7 @@ impl Moe {
         let (_, items) = self.coord_later.entry(cid).or_insert_with(|| (Instant::now(), vec![]));
         let first = items.is_empty();
         items.push(notices::Routine { key, line });
+        self.persist_pending();
         if first {
             cx.spawn(async move |this, cx| {
                 cx.background_executor().timer(delay).await;
@@ -163,6 +172,7 @@ impl Moe {
         let d = notices::digest(items);
         self.coord_later.remove(&cid);
         self.coord_queue.entry(cid).or_default().push(d);
+        self.persist_pending();
         self.flush_coordinator(cid, cx);
     }
 
@@ -179,6 +189,9 @@ impl Moe {
         tracing::info!(cid, n = notes.len(), "coordinator notified");
         let text = notes.into_iter().map(|n| format!("[moe] {n}")).collect::<Vec<_>>().join("\n");
         self.send_system(cid, text, "note", cx);
+        // Cleared only after the hand-over: a crash before this keeps the notes stored.
+        self.save(cid);
+        self.persist_pending();
     }
 
     /// After any card change: refresh cache, repaint and let plugins (Backboard) sync.
