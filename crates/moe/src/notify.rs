@@ -140,7 +140,7 @@ fn silent_turn(role: &str, turn_started_by: Option<&str>) -> bool {
 
 impl Moe {
     pub fn notify_input(&self, focused: bool) -> Input {
-        let cards = crate::store::with("cards", |db| db.cards(None)).unwrap_or_default();
+        let cards = crate::store::read("cards", |db| db.cards(None)).unwrap_or_default();
         let sessions = self
             .sessions
             .iter()

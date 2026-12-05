@@ -156,7 +156,7 @@ impl Moe {
             // The one role guard of this entry point; board_tool keeps only the own-card/epoch check.
             let role = from.and_then(|f| self.sessions.iter().find(|s| s.id == f)).map_or("", |s| s.role.as_str());
             let card = a["card"].as_i64().or_else(|| a["card"].as_str().and_then(|s| s.trim_start_matches('#').parse().ok()));
-            let from_lane = card.filter(|_| req.tool == "board_move").and_then(|c| crate::store::with("card", |db| db.card(c))).map(|c| c.lane);
+            let from_lane = card.filter(|_| req.tool == "board_move").and_then(|c| crate::store::read("card", |db| db.card(c))).map(|c| c.lane);
             crate::orchestra::tool_allowed(role, &req.tool, from_lane.as_deref(), a["lane"].as_str())?;
         }
         match req.tool.as_str() {
@@ -253,7 +253,7 @@ impl Moe {
                     s.archived = true;
                 }
                 self.save(id);
-                if let Some(c) = card.and_then(|c| crate::store::with("card", |db| db.card(c))).filter(|c| !matches!(c.lane.as_str(), "ready" | "done")) {
+                if let Some(c) = card.and_then(|c| crate::store::read("card", |db| db.card(c))).filter(|c| !matches!(c.lane.as_str(), "ready" | "done")) {
                     crate::store::with("release", |db| db.release(c.id));
                     let _ = self.move_card(c.id, "inbox", None, Some(&format!("worker ended: {reason}")), cx);
                 }

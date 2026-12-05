@@ -43,6 +43,43 @@ pub fn with<T>(what: &str, f: impl FnOnce(&mut Db) -> moe_db::Result<T>) -> Opti
     }
 }
 
+/// The app's read-only connection: in WAL a reader never waits for a writer, so reads (cards, events,
+/// settings, frames) go here and do not queue behind a write's busy wait on `DB` (ADR 0040).
+/// Opened after `DB`, which creates and migrates the file; None when it cannot be opened.
+static READ: LazyLock<Mutex<Option<Db>>> = LazyLock::new(|| {
+    LazyLock::force(&DB);
+    Mutex::new(match Db::open_read_only_default() {
+        Ok(db) => Some(db),
+        Err(e) => {
+            tracing::warn!(error = %e, "read-only connection unavailable; reads use the shared one");
+            None
+        }
+    })
+});
+
+/// Runs the read `f` on the read-only connection (falls back to `with` when there is none); logs
+/// and returns None on failure. Use it only for queries: that connection refuses writes.
+pub fn read<T>(what: &str, f: impl FnOnce(&Db) -> moe_db::Result<T>) -> Option<T> {
+    let started = std::time::Instant::now();
+    let g = READ.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+    let Some(db) = g.as_ref() else {
+        drop(g);
+        return with(what, |db| f(db));
+    };
+    let r = f(db);
+    drop(g);
+    if started.elapsed() > std::time::Duration::from_millis(100) {
+        tracing::warn!(what, ms = started.elapsed().as_millis() as u64, "slow database read");
+    }
+    match r {
+        Ok(v) => Some(v),
+        Err(e) => {
+            tracing::warn!(what, error = %e, "database read failed");
+            None
+        }
+    }
+}
+
 /// A unique, sortable key for a new session.
 pub fn new_key() -> String {
     let n = SystemTime::now().duration_since(UNIX_EPOCH).map_or(0, |d| d.as_nanos());
@@ -294,7 +331,7 @@ pub fn set_order(keys: &[String]) {
 
 /// Earlier versions' JSON session files → rows (once).
 fn import_json() {
-    if with("import flag", |db| db.setting("imported_json")).flatten().is_some() {
+    if read("import flag", |db| db.setting("imported_json")).flatten().is_some() {
         return;
     }
     let dir = data_dir().join("sessions");
@@ -340,8 +377,8 @@ fn import_json() {
 pub fn load_all(mut next_id: impl FnMut() -> u64) -> Vec<Session> {
     import_json();
     schedule_gc();
-    let rows = with("load sessions", |db| db.sessions()).unwrap_or_default();
-    let mut chunks = with("load item slices", |db| db.all_chunks()).unwrap_or_default();
+    let rows = read("load sessions", Db::sessions).unwrap_or_default();
+    let mut chunks = read("load item slices", Db::all_chunks).unwrap_or_default();
     let mut out: Vec<(Session, Option<String>)> = vec![];
     for r in rows {
         let Some(agent) = AgentKind::from_code(&r.agent) else { continue };
@@ -408,7 +445,7 @@ pub fn load_all(mut next_id: impl FnMut() -> u64) -> Vec<Session> {
     let hashes: Vec<String> = out.iter_mut().flat_map(|(s, _)| s.t.unresolved_hashes()).collect();
     if !hashes.is_empty() {
         // If the query fails the images stay unresolved (hash kept), so a save never drops them.
-        if let Some(blobs) = with("load image blobs", |db| db.get_blobs(&hashes)) {
+        if let Some(blobs) = read("load image blobs", |db| db.get_blobs(&hashes)) {
             for (s, _) in &mut out {
                 s.t.resolve_images(|h| blobs.get(h).cloned());
             }
@@ -456,7 +493,7 @@ pub fn save_pending(json: &str, empty: bool) {
 }
 
 pub fn load_pending() -> crate::pending::Snapshot {
-    with("load pending queues", |db| db.setting(PENDING_KEY)).flatten().map(|t| crate::pending::Snapshot::from_json(&t)).unwrap_or_default()
+    read("load pending queues", |db| db.setting(PENDING_KEY)).flatten().map(|t| crate::pending::Snapshot::from_json(&t)).unwrap_or_default()
 }
 
 #[cfg(test)]

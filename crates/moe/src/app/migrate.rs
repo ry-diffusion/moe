@@ -176,7 +176,7 @@ impl Moe {
         {
             c.cancel(a);
         }
-        let card = card_id.and_then(|cid| store::with("card", |db| db.card(cid)));
+        let card = card_id.and_then(|cid| store::read("card", |db| db.card(cid)));
         let card_lane = card.as_ref().map(|c| c.lane.clone());
         let card_ctx = card.map(|c| CardContext { id: c.id, title: c.title, spec: c.spec, note: c.note, branch: c.branch });
         let git_summary = git_state_summary(&cwd);
@@ -250,7 +250,7 @@ impl Moe {
             .sessions
             .iter()
             .map(|s| {
-                let card = s.card_id.and_then(|cid| store::with("card", |db| db.card(cid)));
+                let card = s.card_id.and_then(|cid| store::read("card", |db| db.card(cid)));
                 let parent_coord = s
                     .parent
                     .and_then(|pid| self.sessions.iter().find(|p| p.id == pid && p.role == "coordinator"));
