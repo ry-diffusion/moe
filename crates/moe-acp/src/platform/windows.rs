@@ -44,8 +44,29 @@ pub fn configure_child(cmd: &mut Command, own_group: bool) {
     cmd.creation_flags(flags);
 }
 
-pub fn configure_detached(cmd: &mut Command) {
+/// A holder process that outlives Moe.
+pub struct DetachedChild(Child);
+
+impl DetachedChild {
+    pub fn id(&self) -> u32 {
+        self.0.id()
+    }
+
+    pub fn try_wait(&mut self) -> std::io::Result<Option<std::process::ExitStatus>> {
+        self.0.try_wait()
+    }
+
+    pub fn wait(&mut self) -> std::io::Result<std::process::ExitStatus> {
+        self.0.wait()
+    }
+}
+
+/// Starts `cmd` detached from Moe (own process group, no window) with stdout and stderr on `log`.
+pub fn spawn_detached(mut cmd: Command, log: &Path) -> std::io::Result<DetachedChild> {
+    let log = std::fs::OpenOptions::new().create(true).append(true).open(log)?;
+    cmd.stdin(std::process::Stdio::null()).stdout(log.try_clone()?).stderr(log);
     cmd.creation_flags(CREATE_NEW_PROCESS_GROUP | CREATE_NO_WINDOW);
+    cmd.spawn().map(DetachedChild)
 }
 
 /// Win32 Job Object handle stored as `usize` so it stays `Send + Sync` without `unsafe impl`.
