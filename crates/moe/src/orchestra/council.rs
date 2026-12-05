@@ -62,6 +62,21 @@ pub fn set_fsd(project: &Path, on: bool) {
     store::with("fsd", |db| db.set_setting(&format!("fsd:{}", project_key(project)), if on { "1" } else { "0" }));
 }
 
+impl Moe {
+    /// Turns FSD on or off and says right away what changes, since it applies to running workers too.
+    pub fn toggle_fsd(&mut self, project: &Path, on: bool, cx: &mut Context<Self>) {
+        use moe_plugins::wit_ui::{Color, Notification, Progress};
+        set_fsd(project, on);
+        let title = self.i18n.t(if on { "fsd-toast-on" } else { "fsd-toast-off" });
+        let mut body = if on { self.i18n.ta("fsd-toast-on-body", &[("k", (budget(project) / 1000).into())]) } else { self.i18n.t("fsd-toast-off-body") };
+        if on && !autopilot_enabled(project, self.coordinator(project).is_some()) {
+            body = format!("{body} {}", self.i18n.t("fsd-toast-needs-autopilot"));
+        }
+        self.notify("fsd-toggled", Notification { title, body: Some(body), color: if on { Color::Accent } else { Color::Amber }, progress: Progress::None, sticky: false, buttons: vec![] });
+        self.board_changed(cx);
+    }
+}
+
 fn budget(project: &Path) -> i64 {
     store::with("fsd budget", |db| db.setting(&format!("fsd_budget:{}", project_key(project)))).flatten().and_then(|v| v.parse().ok()).unwrap_or(cn::DEFAULT_BUDGET)
 }
