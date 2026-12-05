@@ -117,41 +117,29 @@ pub fn parse_timestamp(v: &Value) -> Option<i64> {
     parse_rfc3339_secs(s)
 }
 
-/// Minimal RFC3339 parser (`YYYY-MM-DDTHH:MM:SS(.frac)?(Z|±HH:MM)`), no chrono crate needed.
+/// Parses an RFC3339 timestamp (`2026-11-30T03:00:00.123Z`, `+05:30`, `+0530`) with jiff.
+/// Loose shapes the usage payloads have carried stay accepted: a space or lowercase `t`
+/// separator, no offset (read as UTC) and no seconds.
 fn parse_rfc3339_secs(s: &str) -> Option<i64> {
-    let (date, rest) = s.split_once(['T', 't', ' '])?;
-    let mut dp = date.split('-');
-    let y: i64 = dp.next()?.parse().ok()?;
-    let m: i64 = dp.next()?.parse().ok()?;
-    let d: i64 = dp.next()?.parse().ok()?;
-    if !(1..=12).contains(&m) || !(1..=31).contains(&d) {
-        return None;
+    let s = s.trim();
+    let mut norm = s.to_string();
+    if let Some(i) = norm.find(['t', ' ']) {
+        norm.replace_range(i..=i, "T");
     }
-    let (time_part, tz_offset) = if let Some(t) = rest.strip_suffix(['Z', 'z']) {
-        (t, 0_i64)
-    } else if let Some(idx) = rest.rfind(['+', '-']) {
-        let (t, off) = rest.split_at(idx);
-        let sign = if off.starts_with('-') { -1 } else { 1 };
-        let (oh, om) = off[1..].split_once(':')?;
-        let oh: i64 = oh.parse().ok()?;
-        let om: i64 = om.parse().ok()?;
-        (t, sign * (oh * 3600 + om * 60))
-    } else {
-        (rest, 0)
-    };
-    let time_no_frac = time_part.split('.').next()?;
-    let mut tp = time_no_frac.split(':');
-    let hh: i64 = tp.next()?.parse().ok()?;
-    let mm: i64 = tp.next()?.parse().ok()?;
-    let ss: i64 = tp.next().unwrap_or("0").parse().ok()?;
-    // Howard Hinnant's civil_from_days inverse (days since 1970-01-01).
-    let y_adj = if m <= 2 { y - 1 } else { y };
-    let era = y_adj.div_euclid(400);
-    let yoe = y_adj.rem_euclid(400);
-    let doy = (153 * (if m > 2 { m - 3 } else { m + 9 }) + 2) / 5 + d - 1;
-    let doe = yoe * 365 + yoe / 4 - yoe / 100 + doy;
-    let days = era * 146_097 + doe - 719_468;
-    Some(days * 86_400 + hh * 3600 + mm * 60 + ss - tz_offset)
+    if let Ok(ts) = norm.parse::<jiff::Timestamp>() {
+        return Some(ts.as_second());
+    }
+    // `Z` in lowercase, or an offset without a colon, which jiff's timestamp parser refuses.
+    let norm = norm.strip_suffix('z').map_or(norm.clone(), |t| format!("{t}Z"));
+    if let Ok(ts) = norm.parse::<jiff::Timestamp>() {
+        return Some(ts.as_second());
+    }
+    // No offset: wall-clock UTC. Seconds are optional.
+    let dt = norm.parse::<jiff::civil::DateTime>().ok().or_else(|| {
+        let (date, time) = norm.split_once('T')?;
+        (time.len() == 5).then(|| format!("{date}T{time}:00").parse().ok())?
+    })?;
+    jiff::tz::TimeZone::UTC.to_timestamp(dt).ok().map(jiff::Timestamp::as_second)
 }
 
 pub fn parse_oauth_usage(body: &str, subscription: Option<String>) -> Option<PlanLimits> {
@@ -198,59 +186,12 @@ pub fn now_secs() -> i64 {
     SystemTime::now().duration_since(UNIX_EPOCH).map_or(0, |d| d.as_secs() as i64)
 }
 
-/// Minimal SHA-256 (FIPS 180-4) used to match Claude Code's `CLAUDE_CONFIG_DIR` Keychain suffix.
+/// First 8 hex chars of the SHA-256, matching Claude Code's `CLAUDE_CONFIG_DIR` Keychain suffix.
 #[cfg(any(target_os = "macos", test))]
 fn sha256_prefix8(input: &[u8]) -> String {
-    const K: [u32; 64] = [
-        0x428a2f98, 0x71374491, 0xb5c0fbcf, 0xe9b5dba5, 0x3956c25b, 0x59f111f1, 0x923f82a4, 0xab1c5ed5,
-        0xd807aa98, 0x12835b01, 0x243185be, 0x550c7dc3, 0x72be5d74, 0x80deb1fe, 0x9bdc06a7, 0xc19bf174,
-        0xe49b69c1, 0xefbe4786, 0x0fc19dc6, 0x240ca1cc, 0x2de92c6f, 0x4a7484aa, 0x5cb0a9dc, 0x76f988da,
-        0x983e5152, 0xa831c66d, 0xb00327c8, 0xbf597fc7, 0xc6e00bf3, 0xd5a79147, 0x06ca6351, 0x14292967,
-        0x27b70a85, 0x2e1b2138, 0x4d2c6dfc, 0x53380d13, 0x650a7354, 0x766a0abb, 0x81c2c92e, 0x92722c85,
-        0xa2bfe8a1, 0xa81a664b, 0xc24b8b70, 0xc76c51a3, 0xd192e819, 0xd6990624, 0xf40e3585, 0x106aa070,
-        0x19a4c116, 0x1e376c08, 0x2748774c, 0x34b0bcb5, 0x391c0cb3, 0x4ed8aa4a, 0x5b9cca4f, 0x682e6ff3,
-        0x748f82ee, 0x78a5636f, 0x84c87814, 0x8cc70208, 0x90befffa, 0xa4506ceb, 0xbef9a3f7, 0xc67178f2,
-    ];
-    let mut h: [u32; 8] = [0x6a09e667, 0xbb67ae85, 0x3c6ef372, 0xa54ff53a, 0x510e527f, 0x9b05688c, 0x1f83d9ab, 0x5be0cd19];
-    let bit_len = (input.len() as u64) * 8;
-    let mut msg = input.to_vec();
-    msg.push(0x80);
-    while (msg.len() % 64) != 56 {
-        msg.push(0);
-    }
-    msg.extend_from_slice(&bit_len.to_be_bytes());
-    for chunk in msg.chunks_exact(64) {
-        let mut w = [0u32; 64];
-        for i in 0..16 {
-            w[i] = u32::from_be_bytes([chunk[4 * i], chunk[4 * i + 1], chunk[4 * i + 2], chunk[4 * i + 3]]);
-        }
-        for i in 16..64 {
-            let s0 = w[i - 15].rotate_right(7) ^ w[i - 15].rotate_right(18) ^ (w[i - 15] >> 3);
-            let s1 = w[i - 2].rotate_right(17) ^ w[i - 2].rotate_right(19) ^ (w[i - 2] >> 10);
-            w[i] = w[i - 16].wrapping_add(s0).wrapping_add(w[i - 7]).wrapping_add(s1);
-        }
-        let [mut a, mut b, mut c, mut d, mut e, mut f, mut g, mut hh] = h;
-        for i in 0..64 {
-            let s1 = e.rotate_right(6) ^ e.rotate_right(11) ^ e.rotate_right(25);
-            let ch = (e & f) ^ ((!e) & g);
-            let t1 = hh.wrapping_add(s1).wrapping_add(ch).wrapping_add(K[i]).wrapping_add(w[i]);
-            let s0 = a.rotate_right(2) ^ a.rotate_right(13) ^ a.rotate_right(22);
-            let maj = (a & b) ^ (a & c) ^ (b & c);
-            let t2 = s0.wrapping_add(maj);
-            hh = g;
-            g = f;
-            f = e;
-            e = d.wrapping_add(t1);
-            d = c;
-            c = b;
-            b = a;
-            a = t1.wrapping_add(t2);
-        }
-        for (slot, delta) in h.iter_mut().zip([a, b, c, d, e, f, g, hh]) {
-            *slot = slot.wrapping_add(delta);
-        }
-    }
-    format!("{:08x}", h[0])
+    use sha2::{Digest as _, Sha256};
+    let d = Sha256::digest(input);
+    format!("{:08x}", u32::from_be_bytes([d[0], d[1], d[2], d[3]]))
 }
 
 /// Keychain service name Claude Code uses for `config_dir` (`None` = default).
@@ -497,6 +438,29 @@ mod tests {
         lim.apply_event(&json!({"rateLimitType": "five_hour", "status": "allowed_warning", "utilization": 0.85, "resetsAt": 1_796_000_000}));
         assert!((lim.five_hour.as_ref().unwrap().utilization - 0.85).abs() < 1e-4);
         assert_eq!(lim.five_hour.as_ref().unwrap().resets_at, Some(1_796_000_000));
+    }
+
+    #[test]
+    fn rfc3339_shapes_are_parsed_strictly_with_loose_fallbacks() {
+        let at = |s: &str| parse_timestamp(&json!(s));
+        // Real usage-API shape: microseconds and a colon offset.
+        assert_eq!(at("2026-11-30T03:00:00.123456+00:00"), Some(1_796_007_600));
+        assert_eq!(at("2026-11-30T03:00:00Z"), Some(1_796_007_600));
+        assert_eq!(at("2026-11-30t03:00:00z"), Some(1_796_007_600));
+        // Offsets, with and without the colon.
+        assert_eq!(at("2026-11-30T08:30:00+05:30"), Some(1_796_007_600));
+        assert_eq!(at("2026-11-30T08:30:00+0530"), Some(1_796_007_600));
+        assert_eq!(at("2026-11-30T00:00:00-03:00"), Some(1_796_007_600));
+        // Loose shapes accepted before: space separator, no offset (UTC), no seconds.
+        assert_eq!(at("2026-11-30 03:00:00Z"), Some(1_796_007_600));
+        assert_eq!(at("2026-11-30T03:00:00"), Some(1_796_007_600));
+        assert_eq!(at("2026-11-30 03:00:00.5"), Some(1_796_007_600));
+        assert_eq!(at("2026-11-30T03:00"), Some(1_796_007_600));
+        // Invalid calendar dates and junk are rejected.
+        assert_eq!(at("2026-02-31T00:00:00Z"), None);
+        assert_eq!(at("2026-13-01T00:00:00Z"), None);
+        assert_eq!(at("not a date"), None);
+        assert_eq!(at(""), None);
     }
 
     #[test]
