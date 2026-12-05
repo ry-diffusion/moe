@@ -10,7 +10,6 @@ use jiff::{Timestamp, ZonedDateTime};
 
 /// Seconds after the reset before sessions wake (the quota rarely resets to the second).
 pub const WAKE_GRACE: i64 = 60;
-/// Used when neither the limits API nor the error text says when the quota resets.
 /// A sleep younger than this is never ended by a usage poll that shows free quota: the API can
 /// lag behind the rejection that started the sleep.
 pub const FREE_WAKE_GUARD: i64 = 5 * 60;
@@ -22,6 +21,7 @@ pub fn free_wake(asleep: bool, started: i64, now: i64, observed_free: bool) -> b
     asleep && observed_free && now - started >= FREE_WAKE_GUARD
 }
 
+/// Used when neither the limits API nor the error text says when the quota resets.
 pub const FALLBACK_SLEEP: i64 = 30 * 60;
 
 fn zone(name: Option<&str>) -> TimeZone {
