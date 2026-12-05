@@ -165,10 +165,10 @@ impl Moe {
         let expired = store::with("expire", |db| db.expire_leases(moe_db::now())).unwrap_or_default();
         for id in expired {
             // Fencing: the old worker is stopped; its epoch can no longer write.
-            if let Some(s) = self.sessions.iter().find(|s| s.card_id == Some(id))
-                && let (Some(c), Some(a)) = (&s.client, &s.acp_id)
-            {
-                c.cancel(a);
+            // Every worker of the card, not the first session found: that can be its reviewer.
+            let workers: Vec<u64> = self.sessions.iter().filter(|s| s.card_id == Some(id) && s.role == "worker").map(|s| s.id).collect();
+            for wid in workers {
+                self.stop_fenced_worker(wid, cx);
             }
             if let Some(c) = store::with("card", |db| db.card(id)) {
                 self.notify_coordinator(&PathBuf::from(&c.project), format!("card #{id} \"{}\": its worker went silent and lost the lease; it is back in the inbox", c.title), c.urgent, cx);

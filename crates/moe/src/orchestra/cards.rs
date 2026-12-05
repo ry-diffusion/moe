@@ -120,17 +120,7 @@ impl Moe {
             && let Some(wid) = self.sessions.iter().find(|s| &s.key == k && s.role == "worker").map(|s| s.id)
         {
             tracing::info!(card = id, sid = wid, "card back to inbox: stopping the old worker's agent");
-            if self.sessions.iter().any(|s| s.id == wid && s.running) {
-                self.cancel_turn(wid, cx);
-            }
-            if let Some(s) = self.session_mut(wid) {
-                crate::app::stop_agent(s);
-                s.client = None;
-                s.acp_id = None;
-                s.running = false;
-                s.turn_started = None;
-            }
-            self.save(wid);
+            self.stop_fenced_worker(wid, cx);
         }
         if before.lane != card.lane {
             self.stop_finished_agents(Some(id), cx);
@@ -163,6 +153,21 @@ impl Moe {
         }
         self.board_changed(cx);
         Ok(card)
+    }
+
+    /// A worker that lost its card: stop its agent so it can't keep writing to the worktree (conversation kept).
+    pub(crate) fn stop_fenced_worker(&mut self, wid: u64, cx: &mut Context<Self>) {
+        if self.sessions.iter().any(|s| s.id == wid && s.running) {
+            self.cancel_turn(wid, cx);
+        }
+        if let Some(s) = self.session_mut(wid) {
+            crate::app::stop_agent(s);
+            s.client = None;
+            s.acp_id = None;
+            s.running = false;
+            s.turn_started = None;
+        }
+        self.save(wid);
     }
 
     /// Plugins with the "board" permission (Backboard) hear every move made in Moe.
