@@ -464,7 +464,7 @@ impl Moe {
             .font_weight(FontWeight::MEDIUM)
             .text_color(if auto_on { p.acc } else { p.muted })
             .hover(move |st| st.bg(p.hover))
-            .tooltip(move |window, cx| gpui_component::tooltip::Tooltip::new(auto_tip.clone()).build(window, cx))
+            .tooltip(move |window, cx| gpui_component::tooltip::Tooltip::new(auto_tip.clone()).max_w(z(360.)).build(window, cx))
             .on_click(cx.listener(move |this, _, _, cx| {
                 crate::orchestra::set_autopilot(&proj_for_auto, !auto_on);
                 this.autopilot_soon(cx);
@@ -478,7 +478,6 @@ impl Moe {
         let fsd_toggle = Button::new("board-fsd")
             .ghost()
             .small()
-            .tooltip(i.t("fsd-tip"))
             .child(
                 h_flex()
                     .gap(z(5.))
@@ -525,7 +524,7 @@ impl Moe {
             .font_weight(FontWeight::MEDIUM)
             .text_color(if gate_on { p.acc } else { p.muted })
             .hover(move |st| st.bg(p.hover))
-            .tooltip(move |window, cx| gpui_component::tooltip::Tooltip::new(gate_tip.clone()).build(window, cx))
+            .tooltip(move |window, cx| gpui_component::tooltip::Tooltip::new(gate_tip.clone()).max_w(z(360.)).build(window, cx))
             .on_click(cx.listener(move |this, _, _, cx| {
                 crate::orchestra::set_gate_enabled(!gate_on);
                 this.autopilot_soon(cx);
@@ -577,7 +576,11 @@ impl Moe {
             .child(div().flex_1())
             .child(gate_toggle)
             .child(autopilot_toggle)
-            .child(fsd_toggle)
+            .child({
+                // A div owns the tooltip: Button's text tooltip can't be width-limited, and this one is long.
+                let tip = i.t("fsd-tip");
+                div().id("board-fsd-tip").tooltip(move |window, cx| gpui_component::tooltip::Tooltip::new(tip.clone()).max_w(z(360.)).build(window, cx)).child(fsd_toggle)
+            })
             .child(
                 h_flex()
                     .flex_none()
