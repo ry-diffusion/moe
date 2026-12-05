@@ -107,6 +107,7 @@ pub mod macos {
     }
 
     impl Job {
+        #[allow(unsafe_code)]
         pub fn exited(&self) -> bool {
             // SAFETY: signal 0 only probes for existence.
             let r = unsafe { libc::kill(self.pid as libc::pid_t, 0) };
@@ -134,11 +135,15 @@ pub mod macos {
         key.map(|k| format!("br.com.zesmoi.moe.hold.{k}")).ok_or_else(|| std::io::Error::other("not a `hold --key` command"))
     }
 
+    #[allow(unsafe_code)]
+    pub fn uid() -> u32 {
+        // SAFETY: plain libc call.
+        unsafe { libc::getuid() }
+    }
+
     pub fn submit(cmd: &Command, log: &Path) -> std::io::Result<Job> {
         let label = label_for(cmd)?;
-        // SAFETY: plain libc call.
-        let uid = unsafe { libc::getuid() };
-        let domain = format!("gui/{uid}");
+        let domain = format!("gui/{}", uid());
         let mut env: std::collections::BTreeMap<String, String> =
             std::env::vars_os().map(|(k, v)| (k.to_string_lossy().into_owned(), v.to_string_lossy().into_owned())).collect();
         for (k, v) in cmd.get_envs() {
@@ -349,7 +354,7 @@ mod tests {
     }
 
     fn launchctl_remove(key: &str) -> std::io::Result<std::process::ExitStatus> {
-        let uid = unsafe { libc::getuid() };
+        let uid = macos::uid();
         Command::new("/bin/launchctl").args(["bootout", &format!("gui/{uid}/br.com.zesmoi.moe.hold.{key}")]).status()
     }
 }
