@@ -162,6 +162,7 @@ How to work:
 - Commit your work on your branch with clear messages.
 - When it is done and your own checks pass, call board_move with card={id}, lane=\"validating\", epoch={epoch}, and a note saying what changed and what you verified. Moe then runs the project's gates and a clean-context reviewer reads your diff.
 - Your lease epoch is {epoch}; Moe refuses moves with an older one (you lost the card).
+- Run builds and tests in the foreground and wait for them inside your turn. Moe renews your lease only while a turn runs: end it to wait for a background job and after 30 minutes the card goes back to the inbox.
 - Disk: build only inside this worktree (or a directory under it), never in /tmp. If you make a temporary copy or checkout outside it, delete it, with its target/, before you finish (ADR 0039).{cargo}{run}{mem}",
         id = card.id,
         title = card.title,
