@@ -27,6 +27,7 @@ mod integrate;
 pub(crate) mod notices;
 pub(crate) mod leases;
 mod prompts;
+pub(crate) mod tmp_sweep;
 mod worktree;
 
 pub use cards::{reviewer_pick, tool_allowed};
