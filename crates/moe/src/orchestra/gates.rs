@@ -288,19 +288,46 @@ fn ran_out_of_space(output: &str) -> bool {
     output.contains("No space left on device") || output.contains("os error 28")
 }
 
+/// The gates of an integrate: run in the project checkout, but with a Moe-private CARGO_TARGET_DIR so they never
+/// block on (or block) bundle.sh and the user's own cargo sharing `target/` (ADR 0041).
+pub fn run_integrate_gates(project: &Path) -> (bool, String) {
+    let timeout = gates_timeout(project);
+    run_gates_with(project, timeout, integrate_env(project))
+}
+
+/// Worker env plus CARGO_TARGET_DIR pointing at the project's private integrate target. Cargo projects only.
+pub(super) fn integrate_env(project: &Path) -> Vec<(&'static str, String)> {
+    let mut env = cargo_worker_env(project);
+    if project.join("Cargo.toml").exists() {
+        let target = super::integrate_target_dir(project);
+        let _ = std::fs::create_dir_all(&target);
+        env.push(("CARGO_TARGET_DIR", target.display().to_string()));
+    }
+    env
+}
+
 fn run_gates_within(dir: &Path, timeout: Duration) -> (bool, String) {
+    run_gates_with(dir, timeout, cargo_worker_env(dir))
+}
+
+fn run_gates_with(dir: &Path, timeout: Duration, env: Vec<(&'static str, String)>) -> (bool, String) {
     let Some(cmd) = gates_cmd(dir) else { return (true, "no gates detected for this project (no Cargo.toml / package.json test / go.mod / mix.exs)".into()) };
     tracing::info!(dir = %dir.display(), %cmd, "gates running");
     let started = std::time::Instant::now();
     let mut command = crate::platform::shell_command(&format!("{cmd} 2>&1"), true);
     command.current_dir(dir).env("PATH", moe_acp::search_path());
-    for (k, v) in cargo_worker_env(dir) {
+    for (k, v) in env {
         command.env(k, v);
     }
     let r = run_process(command, "gates", timeout);
     let tail = |text: &str| text.lines().rev().take(40).collect::<Vec<_>>().into_iter().rev().collect::<Vec<_>>().join("\n");
     let ok = r.as_ref().is_ok_and(|(s, ..)| s.success());
     tracing::info!(dir = %dir.display(), ok, secs = started.elapsed().as_secs(), "gates finished");
+    // Gate output goes to moe.log so a failure is visible there (the card note only keeps a summary).
+    if let Ok((_, out, _)) = &r {
+        let out = tail(out);
+        if ok { tracing::info!(dir = %dir.display(), %out, "gate output") } else { tracing::warn!(dir = %dir.display(), %out, "gate output (failed)") }
+    }
     match r {
         Ok((_, out, _)) if !ok && ran_out_of_space(&out) => {
             let free = super::autopilot::free_bytes(dir).map_or_else(|| "?".into(), |f| format!("{:.1}", f as f64 / (1u64 << 30) as f64));
@@ -439,6 +466,23 @@ mod tests {
         let env = cargo_worker_env(&d);
         assert!(env.iter().any(|(k, v)| *k == "CARGO_INCREMENTAL" && v == "0"));
         assert!(env.iter().any(|(k, v)| *k == "CARGO_PROFILE_DEV_DEBUG" && v == "0"));
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
+    #[test]
+    fn integrate_gates_get_a_private_target_dir_only_for_cargo_projects() {
+        let d = std::env::temp_dir().join(format!("moe-integrate-env-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&d);
+        std::fs::create_dir_all(&d).unwrap();
+        assert!(integrate_env(&d).iter().all(|(k, _)| *k != "CARGO_TARGET_DIR"));
+        std::fs::write(d.join("Cargo.toml"), "").unwrap();
+        let env = integrate_env(&d);
+        let target = env.iter().find(|(k, _)| *k == "CARGO_TARGET_DIR").map(|(_, v)| PathBuf::from(v)).unwrap();
+        assert_eq!(target, crate::orchestra::integrate_target_dir(&d));
+        assert!(!target.starts_with(&d), "never inside the checkout: bundle.sh and user cargo keep target/");
+        assert!(env.iter().any(|(k, v)| *k == "CARGO_PROFILE_DEV_DEBUG" && v == "0"), "debug=0 as in ADR 0036");
+        assert!(cargo_worker_env(&d).iter().all(|(k, _)| *k != "CARGO_TARGET_DIR"), "worker/validating gates keep their own target/");
+        let _ = std::fs::remove_dir_all(&target);
         let _ = std::fs::remove_dir_all(&d);
     }
 
