@@ -142,9 +142,145 @@ pub fn gates_timeout(dir: &Path) -> Duration {
     Duration::from_secs(worktree_scripts(dir).and_then(|s| s.gates_timeout).unwrap_or(20 * 60))
 }
 
-/// Runs the gates (blocking; call off the UI thread). (passed, last lines of output)
+/// How many gate runs (cargo builds) may run at once. Others wait their turn in validating.
+pub const MAX_CONCURRENT_GATES: usize = 2;
+
+/// FIFO admission to a fixed number of gate slots. Pure bookkeeping (no I/O), so it is tested alone.
+#[derive(Debug)]
+pub struct GateQueue {
+    cap: usize,
+    running: usize,
+    next_ticket: u64,
+    serving: u64,
+}
+
+impl GateQueue {
+    pub const fn new(cap: usize) -> Self {
+        Self { cap: if cap == 0 { 1 } else { cap }, running: 0, next_ticket: 0, serving: 0 }
+    }
+
+    /// Joins the line; the ticket is that of the caller.
+    pub fn enqueue(&mut self) -> u64 {
+        self.next_ticket += 1;
+        self.next_ticket
+    }
+
+    /// Whether a new arrival would have to wait right now.
+    pub fn would_wait(&self) -> bool {
+        self.running >= self.cap || self.serving < self.next_ticket
+    }
+
+    /// Takes a slot if it is this ticket's turn and one is free.
+    pub fn try_start(&mut self, ticket: u64) -> bool {
+        if ticket == self.serving + 1 && self.running < self.cap {
+            self.serving = ticket;
+            self.running += 1;
+            true
+        } else {
+            false
+        }
+    }
+
+    pub fn finish(&mut self) {
+        self.running = self.running.saturating_sub(1);
+    }
+
+    pub fn running(&self) -> usize {
+        self.running
+    }
+
+    pub fn waiting(&self) -> usize {
+        (self.next_ticket - self.serving) as usize
+    }
+}
+
+static GATE_QUEUE: (std::sync::Mutex<GateQueue>, std::sync::Condvar) = (std::sync::Mutex::new(GateQueue::new(MAX_CONCURRENT_GATES)), std::sync::Condvar::new());
+
+fn gate_queue() -> std::sync::MutexGuard<'static, GateQueue> {
+    GATE_QUEUE.0.lock().unwrap_or_else(std::sync::PoisonError::into_inner)
+}
+
+/// A held gate slot; released on drop (also on panic).
+struct GateSlot;
+
+impl Drop for GateSlot {
+    fn drop(&mut self) {
+        gate_queue().finish();
+        GATE_QUEUE.1.notify_all();
+    }
+}
+
+/// Blocks (on the calling dedicated thread) until it is this caller's turn. `on_wait` runs once, before blocking,
+/// when no slot is free.
+fn acquire_gate_slot(on_wait: impl FnOnce()) -> GateSlot {
+    let mut q = gate_queue();
+    let waits = q.would_wait();
+    let ticket = q.enqueue();
+    if waits {
+        let (running, waiting) = (q.running(), q.waiting());
+        drop(q);
+        tracing::info!(running, waiting, "gates waiting for a gate slot");
+        on_wait();
+        q = gate_queue();
+    }
+    while !q.try_start(ticket) {
+        q = GATE_QUEUE.1.wait(q).unwrap_or_else(std::sync::PoisonError::into_inner);
+    }
+    GateSlot
+}
+
+/// The note a queued card shows while it waits for a gate slot.
+pub fn waiting_for_slot_note() -> String {
+    format!("waiting for a gate slot (other gates are running; at most {MAX_CONCURRENT_GATES} at once)")
+}
+
+/// Runs `job` on a dedicated std thread, never on the shared background executor (a gate can run for 20
+/// minutes). At most `MAX_CONCURRENT_GATES` jobs run at once, FIFO; `on_wait` is called once if this one has to
+/// queue. The gate timeout only starts when the gate process starts, so queue time is not counted.
+pub fn run_in_gate_slot<T: Send + 'static>(on_wait: impl FnOnce() + Send + 'static, job: impl FnOnce() -> T + Send + 'static) -> futures::channel::oneshot::Receiver<T> {
+    let (tx, rx) = futures::channel::oneshot::channel();
+    let spawned = std::thread::Builder::new().name("moe-gates".into()).spawn(move || {
+        let _slot = acquire_gate_slot(on_wait);
+        let _ = tx.send(job());
+    });
+    if let Err(e) = spawned {
+        tracing::error!(error = %e, "could not start the gates thread");
+    }
+    rx
+}
+
+/// Runs the gates (blocking; call off the UI thread, and through `run_gates_queued` to respect the cap).
+/// (passed, last lines of output)
 pub fn run_gates(dir: &Path) -> (bool, String) {
     run_gates_within(dir, gates_timeout(dir))
+}
+
+/// On launch: kills gate process groups a previous Moe left running (they carry `MOE_GATE_RUN` in their environment).
+pub fn kill_orphaned_gates() {
+    #[cfg(unix)]
+    {
+        let Ok(out) = std::process::Command::new("ps").args(["-axeww", "-o", "pid=,pgid=,command="]).output() else { return };
+        let me = std::process::id().to_string();
+        let mut pgids = std::collections::BTreeSet::new();
+        for line in String::from_utf8_lossy(&out.stdout).lines() {
+            if !line.contains("MOE_GATE_RUN=1") {
+                continue;
+            }
+            let mut f = line.split_whitespace();
+            if let (Some(pid), Some(pgid)) = (f.next(), f.next())
+                && pid != me
+                && pgid != me
+                && pgid != "0"
+                && pgid != "1"
+            {
+                pgids.insert(pgid.to_string());
+            }
+        }
+        for pgid in pgids {
+            tracing::warn!(pgid, "killing a gate process group left by the last run");
+            let _ = std::process::Command::new("/bin/kill").args(["-KILL", "--", &format!("-{pgid}")]).status();
+        }
+    }
 }
 
 /// Lightweight Cargo env for disposable worker worktrees and gates: disables incremental
@@ -184,7 +320,7 @@ fn run_gates_within(dir: &Path, timeout: Duration) -> (bool, String) {
     tracing::info!(dir = %dir.display(), %cmd, "gates running");
     let started = std::time::Instant::now();
     let mut command = crate::platform::shell_command(&format!("{cmd} 2>&1"), true);
-    command.current_dir(dir).env("PATH", moe_acp::search_path());
+    command.current_dir(dir).env("PATH", moe_acp::search_path()).env("MOE_GATE_RUN", "1");
     for (k, v) in cargo_worker_env(dir) {
         command.env(k, v);
     }
@@ -208,6 +344,63 @@ fn run_gates_within(dir: &Path, timeout: Duration) -> (bool, String) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn queue_admits_in_order_up_to_the_cap() {
+        let mut q = GateQueue::new(2);
+        assert!(!q.would_wait());
+        let (a, b, c, d) = (q.enqueue(), q.enqueue(), q.enqueue(), q.enqueue());
+        assert!(q.try_start(a) && q.try_start(b));
+        assert!(!q.try_start(c), "cap reached");
+        assert!(q.would_wait());
+        assert_eq!((q.running(), q.waiting()), (2, 2));
+        q.finish();
+        assert!(!q.try_start(d), "d must not jump ahead of c");
+        assert!(q.try_start(c));
+        assert!(!q.try_start(d));
+        q.finish();
+        assert!(q.try_start(d));
+        q.finish();
+        q.finish();
+        assert_eq!((q.running(), q.waiting()), (0, 0));
+        assert!(!q.would_wait());
+    }
+
+    #[test]
+    fn queue_cap_zero_still_runs_one() {
+        let mut q = GateQueue::new(0);
+        let (a, b) = (q.enqueue(), q.enqueue());
+        assert!(q.try_start(a) && !q.try_start(b));
+    }
+
+    #[test]
+    fn three_gates_run_two_at_a_time_off_the_executor() {
+        use std::sync::atomic::{AtomicUsize, Ordering::SeqCst};
+        use std::sync::Arc;
+        let (now, peak, waited) = (Arc::new(AtomicUsize::new(0)), Arc::new(AtomicUsize::new(0)), Arc::new(AtomicUsize::new(0)));
+        let rxs: Vec<_> = (0..3)
+            .map(|_| {
+                let (now, peak, waited) = (now.clone(), peak.clone(), waited.clone());
+                let w = waited.clone();
+                run_in_gate_slot(
+                    move || {
+                        w.fetch_add(1, SeqCst);
+                    },
+                    move || {
+                        let n = now.fetch_add(1, SeqCst) + 1;
+                        peak.fetch_max(n, SeqCst);
+                        std::thread::sleep(Duration::from_millis(300));
+                        now.fetch_sub(1, SeqCst);
+                    },
+                )
+            })
+            .collect();
+        for rx in rxs {
+            futures::executor::block_on(rx).unwrap();
+        }
+        assert_eq!(peak.load(SeqCst), MAX_CONCURRENT_GATES, "never more than the cap, and it did overlap");
+        assert!(waited.load(SeqCst) >= 1, "the third one was told it queued");
+    }
 
     #[test]
     fn gates_follow_the_build_tool() {
