@@ -4,9 +4,30 @@ use super::short;
 
 /// Where a card's worker gets its own checkout, outside the repo.
 pub(super) fn worktree_dir(project: &Path, card: i64) -> PathBuf {
+    moe_db::data_dir().join("worktrees").join(project_slug(project)).join(format!("card-{card}"))
+}
+
+fn project_slug(project: &Path) -> String {
     let name = project.file_name().map_or_else(|| "project".into(), |n| n.to_string_lossy().into_owned());
     let h = project.display().to_string().bytes().fold(0u32, |h, b| h.wrapping_mul(31).wrapping_add(u32::from(b)));
-    moe_db::data_dir().join("worktrees").join(format!("{name}-{h:08x}")).join(format!("card-{card}"))
+    format!("{name}-{h:08x}")
+}
+
+/// The Moe-private cargo target of a project's integrate gates (ADR 0041). Outside the checkout and outside
+/// `worktrees/`, so neither git, bundle.sh, the user's cargo nor `clean_target` ever touch it.
+pub fn integrate_target_dir(project: &Path) -> PathBuf {
+    moe_db::data_dir().join("integrate-targets").join(project_slug(project))
+}
+
+/// Deletes the project's private integrate target (ADR 0041); the next integrate builds cold. Blocking.
+pub fn clean_integrate_target(project: &Path) -> bool {
+    let dir = integrate_target_dir(project);
+    if !dir.is_dir() {
+        return false;
+    }
+    let r = std::fs::remove_dir_all(&dir);
+    tracing::info!(dir = %dir.display(), ok = r.is_ok(), "integrate target cleaned");
+    r.is_ok()
 }
 
 /// A folder inside Moe's worker worktrees root: it belongs to its origin project, so it is never
@@ -242,6 +263,15 @@ mod tests {
         assert_eq!((s.setup.as_deref(), s.run, s.timeout, s.max_heal_attempts), (Some("cp -cRp \"$MOE_PROJECT/target\" ."), None, Some(5), Some(4)));
         assert_eq!(toml::from_str::<WorktreeScripts>("").unwrap(), WorktreeScripts::default());
         assert!(toml::from_str::<WorktreeScripts>("setpu = 'x'").is_err());
+    }
+
+    #[test]
+    fn integrate_target_is_private_per_project_and_outside_worktrees() {
+        let a = integrate_target_dir(Path::new("/x/proj"));
+        assert_ne!(a, integrate_target_dir(Path::new("/y/proj")));
+        assert!(!is_worker_worktree(&a), "clean_target must never see it");
+        assert!(!a.starts_with("/x/proj"));
+        assert!(!clean_integrate_target(Path::new("/nonexistent/never-built")));
     }
 
     #[test]
