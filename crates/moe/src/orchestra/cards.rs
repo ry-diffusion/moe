@@ -65,7 +65,7 @@ impl Moe {
     /// Moves a card from the UI or a tool, then reacts (gates, notes, plugins).
     pub fn move_card(&mut self, id: i64, lane: &str, epoch: Option<i64>, note: Option<&str>, cx: &mut Context<Self>) -> Result<Card, String> {
         let _g = crate::slow::guard("move_card");
-        let before = store::with("card", |db| db.card(id)).ok_or("no such card")?;
+        let before = store::read("card", |db| db.card(id)).ok_or("no such card")?;
         let card = store::with("move card", |db| db.move_card(id, lane, epoch, note)).ok_or("move refused (stale lease epoch or bad lane)")?;
         let project = PathBuf::from(&card.project);
         // Read before the unarchive below: it reopens the worker a card sent back needs.
@@ -130,10 +130,10 @@ impl Moe {
             }
             // If a card moves back to building, warn any active dependent cards (ADR 0019).
             if card.lane == "building" {
-                let deps = store::with("card dependents", |db| db.card_dependents(id)).unwrap_or_default();
+                let deps = store::read("card dependents", |db| db.card_dependents(id)).unwrap_or_default();
                 let mut affected = vec![];
                 for dep_id in deps {
-                    if let Some(dc) = store::with("dependent card", |db| db.card(dep_id))
+                    if let Some(dc) = store::read("dependent card", |db| db.card(dep_id))
                         && matches!(dc.lane.as_str(), "building" | "validating" | "ready")
                     {
                         let _ = store::with("dep note", |db| db.log(dep_id, "note", &format!("dependency #{id} moved back to building")));
@@ -177,7 +177,7 @@ impl Moe {
 
     /// On launch: a card left in validating lost its gates/reviewer with the old process; run its gates again.
     pub fn rerun_orphaned_validating(&mut self, cx: &mut Context<Self>) {
-        let cards = store::with("cards", |db| db.cards(None)).unwrap_or_default();
+        let cards = store::read("cards", |db| db.cards(None)).unwrap_or_default();
         for card in cards.into_iter().filter(|c| c.lane == "validating") {
             if self.sessions.iter().any(|s| s.role == "reviewer" && s.card_id == Some(card.id) && !s.archived && s.client.is_some()) {
                 continue;
@@ -220,7 +220,7 @@ impl Moe {
         }
         self.save(sid);
         tracing::info!(card = card.id, sid, "clean-context reviewer started");
-        let frames = store::with("card frames", |db| db.card_frames(card.id)).unwrap_or_default();
+        let frames = store::read("card frames", |db| db.card_frames(card.id)).unwrap_or_default();
         let prompt = reviewer_prompt(card, &base, card.lease_epoch) + &crate::design_link::review_instructions(&frames);
         self.send_system(sid, prompt, "worker", cx);
         self.board_changed(cx);
@@ -229,7 +229,7 @@ impl Moe {
     fn gates_done(&mut self, id: i64, ok: bool, out: &str, cx: &mut Context<Self>) {
         let _g = crate::slow::guard("gates_done");
         store::with("gate log", |db| db.log(id, "gate", &format!("{} {}", if ok { "pass" } else { "FAIL" }, short(out, 2000))));
-        let Some(card) = store::with("card", |db| db.card(id)) else { return };
+        let Some(card) = store::read("card", |db| db.card(id)) else { return };
         if card.lane != "validating" {
             return;
         }
@@ -272,7 +272,7 @@ impl Moe {
     /// Sets the card's worktree up in the background, then sends the worker its brief. Also run on launch
     /// for a worker whose first turn never started (Moe restarted seconds after the spawn).
     pub(crate) fn start_worker_brief(&mut self, sid: u64, id: i64, proj: PathBuf, base: String, epoch: i64, brief: String, cx: &mut Context<Self>) {
-        let Some(card) = store::with("card", |db| db.card(id)) else { return };
+        let Some(card) = store::read("card", |db| db.card(id)) else { return };
         let (dir, branch) = (worktree_dir(&proj, id), format!("moe/card-{id}"));
         // The consequences report's mitigations ride along with every brief (ADR 0030).
         let mitigations = super::shown_report(&card).map(|(_, r)| r.brief_block()).unwrap_or_default();
@@ -281,7 +281,7 @@ impl Moe {
         let wdir = dir.clone();
         let br = branch.clone();
         // FigCraft is read alongside the worktree setup, with its own timeout: it never delays or blocks the spawn.
-        let frames = store::with("card frames", |db| db.card_frames(id)).unwrap_or_default();
+        let frames = store::read("card frames", |db| db.card_frames(id)).unwrap_or_default();
         let design_project = proj.clone();
         cx.spawn(async move |this, cx| {
             let design = cx.background_executor().spawn(async move { crate::design_link::design_section(&design_project, &frames) });
@@ -306,7 +306,7 @@ impl Moe {
     pub(crate) fn resume_unbriefed_workers(&mut self, cx: &mut Context<Self>) {
         let todo: Vec<(u64, i64)> = self.sessions.iter().filter(|s| s.role == "worker" && s.acp_id.is_none() && s.queued.is_empty() && needs_brief(s.archived, &s.t.items) && !moe_acp::hold::alive(&s.key)).filter_map(|s| Some((s.id, s.card_id?))).collect();
         for (sid, id) in todo {
-            let Some(card) = store::with("card", |db| db.card(id)) else { continue };
+            let Some(card) = store::read("card", |db| db.card(id)) else { continue };
             if card.lane == "done" || card.session_key.as_deref() != self.sessions.iter().find(|s| s.id == sid).map(|s| s.key.as_str()) {
                 continue;
             }
@@ -359,7 +359,7 @@ impl Moe {
 
     /// The change is handled: re-links the card's frames at today's revision, which clears "design changed".
     pub fn design_seen(&mut self, card: i64, cx: &mut Context<Self>) {
-        let frames = store::with("card frames", |db| db.card_frames(card)).unwrap_or_default();
+        let frames = store::read("card frames", |db| db.card_frames(card)).unwrap_or_default();
         self.design_changed.remove(&card);
         self.link_designs(card, frames.into_iter().map(|f| crate::design_link::DesignRef { doc: f.doc, frame: f.frame }).collect(), cx);
     }
@@ -374,7 +374,7 @@ impl Moe {
         match tool {
             "board_list" => {
                 let cards = Self::board_cards(&project);
-                let wip = store::with("wip", |db| db.wip(&project_key(&project))).unwrap_or(0);
+                let wip = store::read("wip", |db| db.wip(&project_key(&project))).unwrap_or(0);
                 Ok(serde_json::to_string_pretty(&json!({"project": project, "base_branch": base_branch(&project), "checked_out": git(&project, &["symbolic-ref", "--short", "HEAD"]).ok(), "wip": wip, "wip_limit": wip_limit(&project), "adrs": list_adrs(&project).iter().map(|(n, t, s, f)| json!({"n": n, "title": t, "status": s, "file": f})).collect::<Vec<_>>(), "cards": super::cards_view(&cards, &self.sessions, &super::BoardQuery::from_args(a))})).unwrap_or_default())
             }
             "board_add" => {
@@ -408,7 +408,7 @@ impl Moe {
                 if refs.is_empty() {
                     return Err("design needs at least one {doc, frame}".into());
                 }
-                store::with("card", |db| db.card(id)).ok_or("no such card")?;
+                store::read("card", |db| db.card(id)).ok_or("no such card")?;
                 let n = refs.len();
                 self.link_designs(id, refs, cx);
                 Ok(format!("linking {n} frame(s) to card #{id}; FigCraft is read in the background"))
@@ -418,7 +418,7 @@ impl Moe {
                 own_card_only(&caller_role, caller_card, id)?;
                 let thread = a["thread"].as_i64().ok_or("thread (the comment thread id) is required")?;
                 let text = a["text"].as_str().map(str::trim).filter(|t| !t.is_empty()).ok_or("text is required")?.to_string();
-                store::with("card", |db| db.card(id)).ok_or("no such card")?;
+                store::read("card", |db| db.card(id)).ok_or("no such card")?;
                 let agent = if caller_role.is_empty() || caller_role == "coordinator" { "Moe orchestrator".to_string() } else { format!("Moe {caller_role} #{id}") };
                 cx.spawn(async move |this, cx| {
                     let r = cx.background_executor().spawn(async move { crate::design_link::reply_as_agent(id, thread, &text, &agent) }).await;
@@ -502,13 +502,13 @@ impl Moe {
                     return Err(format!("low disk: {} GB free, workers need at least {} GB. Free some space first; Autopilot resumes by itself.", free >> 30, min >> 30));
                 }
                 let key = project_key(&project);
-                let wip = store::with("wip", |db| db.wip(&key)).unwrap_or(0);
+                let wip = store::read("wip", |db| db.wip(&key)).unwrap_or(0);
                 let limit = wip_limit(&project);
                 if wip >= limit {
                     return Err(format!("WIP limit reached ({wip}/{limit} workers busy). Wait for one to finish, or do it yourself."));
                 }
-                let card = store::with("card", |db| db.card(id)).ok_or("no such card")?;
-                let blockers = store::with("open blockers", |db| db.open_blockers(id)).unwrap_or_default();
+                let card = store::read("card", |db| db.card(id)).ok_or("no such card")?;
+                let blockers = store::read("open blockers", |db| db.open_blockers(id)).unwrap_or_default();
                 if !blockers.is_empty() {
                     let list = blockers.iter().map(|(bid, lane)| format!("#{bid} ({lane})")).collect::<Vec<_>>().join(", ");
                     return Err(format!("card #{id} is blocked by {list}; finish dependencies first"));
@@ -558,11 +558,11 @@ impl Moe {
             }
             "integrate" => {
                 let id = card_arg()?;
-                let card = store::with("card", |db| db.card(id)).ok_or("no such card")?;
+                let card = store::read("card", |db| db.card(id)).ok_or("no such card")?;
                 if card.lane != "ready" {
                     return Err(format!("card #{id} is in {}, not ready: only ready cards are integrated", card.lane));
                 }
-                let blockers = store::with("open blockers", |db| db.open_blockers(id)).unwrap_or_default();
+                let blockers = store::read("open blockers", |db| db.open_blockers(id)).unwrap_or_default();
                 if !blockers.is_empty() {
                     let list = blockers.iter().map(|(bid, lane)| format!("#{bid} ({lane})")).collect::<Vec<_>>().join(", ");
                     return Err(format!("card #{id} cannot be integrated while blocked by {list}"));

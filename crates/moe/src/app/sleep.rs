@@ -50,7 +50,7 @@ impl Moe {
 
     /// Marks the sessions a previous run left cut (called once after the sessions load).
     pub(super) fn restore_cuts(&mut self) {
-        let keys: Vec<String> = store::with("load sleep cuts", |db| db.setting("sleep_cut")).flatten().and_then(|t| serde_json::from_str(&t).ok()).unwrap_or_default();
+        let keys: Vec<String> = store::read("load sleep cuts", |db| db.setting("sleep_cut")).flatten().and_then(|t| serde_json::from_str(&t).ok()).unwrap_or_default();
         for s in self.sessions.iter_mut().filter(|s| keys.contains(&s.key)) {
             s.sleep_cut = true;
         }
@@ -133,7 +133,7 @@ impl Moe {
         for s in self.sessions.iter_mut().filter(|s| !s.archived && s.role != "side" && s.agent == agent && s.profile_id.as_deref() == profile) {
             n += 1;
             s.sleep_cut |= s.running || s.connecting;
-            if let Some(c) = s.card_id.and_then(|c| store::with("card", |db| db.card(c)))
+            if let Some(c) = s.card_id.and_then(|c| store::read("card", |db| db.card(c)))
                 && matches!(s.role.as_str(), "worker" | "reviewer")
             {
                 projects.insert(PathBuf::from(c.project));

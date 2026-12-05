@@ -54,7 +54,7 @@ fn live_count(decisions: &[moe_db::CouncilDecision], card: i64) -> usize {
 
 /// FSD is off by default and needs Autopilot.
 pub fn fsd_enabled(project: &Path, has_orchestrator: bool) -> bool {
-    store::with("fsd", |db| db.setting(&format!("fsd:{}", project_key(project)))).flatten().as_deref() == Some("1") && autopilot_enabled(project, has_orchestrator)
+    store::read("fsd", |db| db.setting(&format!("fsd:{}", project_key(project)))).flatten().as_deref() == Some("1") && autopilot_enabled(project, has_orchestrator)
 }
 
 pub fn set_fsd(project: &Path, on: bool) {
@@ -78,7 +78,7 @@ impl Moe {
 }
 
 fn budget(project: &Path) -> i64 {
-    store::with("fsd budget", |db| db.setting(&format!("fsd_budget:{}", project_key(project)))).flatten().and_then(|v| v.parse().ok()).unwrap_or(cn::DEFAULT_BUDGET)
+    store::read("fsd budget", |db| db.setting(&format!("fsd_budget:{}", project_key(project)))).flatten().and_then(|v| v.parse().ok()).unwrap_or(cn::DEFAULT_BUDGET)
 }
 
 fn spent_key(project: &Path) -> String {
@@ -86,7 +86,7 @@ fn spent_key(project: &Path) -> String {
 }
 
 fn spent_today(project: &Path) -> i64 {
-    store::with("fsd spent", |db| db.setting(&spent_key(project))).flatten().and_then(|v| v.parse().ok()).unwrap_or(0)
+    store::read("fsd spent", |db| db.setting(&spent_key(project))).flatten().and_then(|v| v.parse().ok()).unwrap_or(0)
 }
 
 fn add_spent(project: &Path, tokens: i64) {
@@ -209,7 +209,7 @@ impl Moe {
             return;
         }
         let question = format!("{PERMISSION_QUESTION} to run the tool {} on: {}", p.tool.as_deref().unwrap_or(&p.title), p.command.as_deref().or(p.target.as_deref()).unwrap_or(&p.title));
-        let card = s.card_id.and_then(|id| store::with("card", |db| db.card(id)));
+        let card = s.card_id.and_then(|id| store::read("card", |db| db.card(id)));
         self.council_start(&project, card, Subject::Permission { sid, idx }, question, cx);
     }
 
@@ -232,7 +232,7 @@ impl Moe {
         if !self.council.asked.insert((id, key)) {
             return;
         }
-        let live = live_count(&store::with("council", |db| db.council_decisions(&project.display().to_string())).unwrap_or_default(), id);
+        let live = live_count(&store::read("council", |db| db.council_decisions(&project.display().to_string())).unwrap_or_default(), id);
         if id != 0 && live >= MAX_PER_CARD {
             return note("this card already had several council decisions");
         }
@@ -330,13 +330,13 @@ impl Moe {
 
     /// Overturn: the decision is marked, the card (if any) goes back to `needs_you` for the user.
     pub fn council_overturn(&mut self, id: i64, cx: &mut Context<Self>) {
-        let Some((d, _)) = store::with("council decision", |db| db.council_decision(id)).flatten() else { return };
+        let Some((d, _)) = store::read("council decision", |db| db.council_decision(id)).flatten() else { return };
         if !store::with("overturn", |db| db.overturn_council_decision(id)).unwrap_or(false) {
             return;
         }
         tracing::info!(decision = id, card = d.card_id, "council: decision overturned");
         if d.card_id != 0 {
-            if let Some(c) = store::with("card", |db| db.card(d.card_id)) {
+            if let Some(c) = store::read("card", |db| db.card(d.card_id)) {
                 store::with("unack", |db| db.delete_events(c.id, "decision", &super::consequences::ack_mark(&c)));
                 self.council.asked.retain(|(card, _)| *card != c.id);
                 let was_permission = d.question.starts_with(PERMISSION_QUESTION);

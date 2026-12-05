@@ -217,7 +217,7 @@ impl Moe {
         // Built here, not per row per frame: the move log is a DB read.
         let flags = self.cards_by_id.values().map(|c| {
             let back = c.lane == "building"
-                && crate::store::with("card events", |db| db.events(c.id)).is_some_and(|ev| crate::view::sent_back(&ev, c.note.as_deref()));
+                && crate::store::read("card events", |db| db.events(c.id)).is_some_and(|ev| crate::view::sent_back(&ev, c.note.as_deref()));
             let reviewing = self.sessions.iter().any(|r| r.role == "reviewer" && r.card_id == Some(c.id) && !r.archived);
             (c.id, (back, reviewing))
         });
