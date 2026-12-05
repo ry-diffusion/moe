@@ -435,6 +435,30 @@ fn backup_unreadable_transcript(dir: &std::path::Path, key: &str, raw: &str) -> 
     Ok(path)
 }
 
+/// Settings key holding the pending queues (ADR 0038).
+const PENDING_KEY: &str = "pending_queues";
+
+/// Saves the pending queues (empty text clears them). Before the first non-empty write,
+/// moe.db is copied once to backups/moe-pre-pending-<secs>.db (ADR 0035 pattern).
+pub fn save_pending(json: &str, empty: bool) {
+    with("save pending queues", |db| {
+        if !empty && db.setting("pending_backup")?.is_none() {
+            let dir = data_dir().join("backups");
+            let path = dir.join(format!("moe-pre-pending-{}.db", secs(SystemTime::now())));
+            match std::fs::create_dir_all(&dir).map_err(|e| e.to_string()).and_then(|()| db.backup_to(&path).map_err(|e| e.to_string())) {
+                Ok(()) => db.set_setting("pending_backup", &path.display().to_string())?,
+                // A setting is additive and old builds ignore it: the copy is a courtesy, not a gate.
+                Err(e) => tracing::warn!(error = %e, "database backup before pending queues failed; saving anyway"),
+            }
+        }
+        db.set_setting(PENDING_KEY, json)
+    });
+}
+
+pub fn load_pending() -> crate::pending::Snapshot {
+    with("load pending queues", |db| db.setting(PENDING_KEY)).flatten().map(|t| crate::pending::Snapshot::from_json(&t)).unwrap_or_default()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

@@ -98,6 +98,7 @@ impl Moe {
         let message = PendingMessage::new(text, images, None);
         let mid = message.id;
         s.queued.push(message);
+        self.persist_pending();
         if steers {
             self.steer(sid, mid, false, cx);
         }
@@ -261,6 +262,7 @@ impl Moe {
                     s.queued.push(message);
                 }
             }
+            self.persist_pending();
             cx.notify();
             return;
         }
@@ -324,7 +326,9 @@ impl Moe {
         let Some(s) = self.session_mut(sid) else { return };
         let (Some(client), Some(acp)) = (s.client.clone(), s.acp_id.clone()) else {
             s.buffer_prompt(blocks, first);
-            if !s.connecting {
+            let connecting = s.connecting;
+            self.persist_pending();
+            if !connecting {
                 self.connect(sid, cx);
             }
             cx.notify();
@@ -570,6 +574,7 @@ impl Moe {
                     if let Some(s) = self.session_mut(p) {
                         s.queued.push(PendingMessage::new(text, vec![], Some("note")));
                     }
+                    self.persist_pending();
                     cx.notify();
                 } else {
                     self.send_system(p, text, "note", cx);

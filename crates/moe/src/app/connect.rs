@@ -241,6 +241,7 @@ impl Moe {
                 s.failed = true;
                 s.queue.clear();
                 s.t.items.push(Item::Error { text: format!("{e}\n{hint}") });
+                self.persist_pending();
             }
         }
         cx.notify();
@@ -424,16 +425,25 @@ impl Moe {
         if !was_idle_compact {
             cx.defer(move |cx| me.update(cx, |this, cx| this.orchestra_turn_end(sid, cx)));
         }
+        let mut cancelled_steer = false;
         let Some(s) = self.session_mut(sid) else { return };
         s.running = false;
         s.applying_model = false;
         s.idle_compacting = false;
         if s.agent == AgentKind::Claude && r.as_ref().is_ok_and(|v| v["stopReason"] == "cancelled") {
             s.queued.retain(|m| !m.steering);
+            cancelled_steer = true;
         }
         if !was_idle_compact {
             s.last_activity = std::time::SystemTime::now();
         }
+        let s = if cancelled_steer {
+            self.persist_pending();
+            let Some(s) = self.session_mut(sid) else { return };
+            s
+        } else {
+            s
+        };
         s.failed = !was_idle_compact && r.is_err();
         let secs = s.turn_started.take().map_or(0, |t| t.elapsed().as_secs());
         if was_idle_compact {

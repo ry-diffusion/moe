@@ -552,6 +552,7 @@ impl Moe {
         }
         self.coord_queue.remove(&id);
         self.coord_later.remove(&id);
+        self.persist_pending();
         self.open.retain(|(sid, _)| *sid != id);
         tracing::info!(id, coordinator, "session cleared");
         self.forget_session_caches(&HashSet::from([id]));
