@@ -7,7 +7,7 @@ use serde_json::{Value, json};
 
 use crate::app::Moe;
 use crate::store;
-use super::{short, run_gates, base_branch, reviewer_prompt, project_key, git, wip_limit, list_adrs, write_adr, commit_adr, adr_on_base, set_base_branch, ensure_worktree, project_pick, global_pick, effective_pick, LEASE, worker_prompt, setup_worktree, clean_target, worktree_dir, is_no_space, integrate_branch, max_heal_attempts, extract_gate_failure};
+use super::{short, run_gates, run_in_gate_slot, waiting_for_slot_note, base_branch, reviewer_prompt, project_key, git, wip_limit, list_adrs, write_adr, commit_adr, adr_on_base, set_base_branch, ensure_worktree, project_pick, global_pick, effective_pick, LEASE, worker_prompt, setup_worktree, clean_target, worktree_dir, is_no_space, integrate_branch, max_heal_attempts, extract_gate_failure};
 
 /// The role rules of the sessions MCP: what a session of `role` may call. `from_lane`/`to_lane`
 /// matter only for `board_move`. Coordinators, chats and outside callers (empty role) may do all.
@@ -190,9 +190,16 @@ impl Moe {
 
     fn run_card_gates(&mut self, card: Card, cx: &mut Context<Self>) {
         let dir = card.worktree.clone().map_or_else(|| PathBuf::from(&card.project), PathBuf::from);
+        let id = card.id;
+        let rx = run_in_gate_slot(
+            move || {
+                let note = waiting_for_slot_note();
+                store::with("gate log", |db| db.log(id, "gate", &note));
+            },
+            move || run_gates(&dir),
+        );
         cx.spawn(async move |this, cx| {
-            let d = dir.clone();
-            let (ok, out) = cx.background_executor().spawn(async move { run_gates(&d) }).await;
+            let (ok, out) = rx.await.unwrap_or_else(|_| (false, "gates thread died before finishing".into()));
             this.update(cx, |this, cx| this.gates_done(card.id, ok, &out, cx)).ok();
         })
         .detach();
@@ -581,7 +588,14 @@ impl Moe {
                     let p = project2.clone();
                     let b = branch.clone();
                     let wt = card.worktree.clone().map(PathBuf::from);
-                    let r = cx.background_executor().spawn(async move { integrate_branch(&p, &b, wt.as_deref(), &revision) }).await;
+                    let rx = run_in_gate_slot(
+                        move || {
+                            let note = waiting_for_slot_note();
+                            store::with("gate log", |db| db.log(id, "gate", &note));
+                        },
+                        move || integrate_branch(&p, &b, wt.as_deref(), &revision),
+                    );
+                    let r = rx.await.unwrap_or_else(|_| Err("integrate thread died before finishing".into()));
                     this.update(cx, |this, cx| this.integrated(id, &project2, r, cx)).ok();
                 })
                 .detach();
