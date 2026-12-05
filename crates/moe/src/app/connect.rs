@@ -184,6 +184,7 @@ impl Moe {
                     this.update(cx, |this, cx| {
                         if let Some(s) = this.session_mut(sid).filter(|s| s.connection.is_current(generation)) {
                             s.running = false;
+                            s.idle_compacting = false;
                             s.acp_id = None;
                             cx.notify();
                         }
@@ -224,6 +225,7 @@ impl Moe {
                 }
                 let Some(s) = self.session_mut(sid) else { return };
                 s.client = Some(c);
+                s.connect_retried = false;
                 s.acp_id = Some(id.clone());
                 // Antigravity's own session id is its resume token.
                 if s.agent == AgentKind::Agy {
@@ -239,7 +241,8 @@ impl Moe {
             Err(e) => {
                 tracing::error!(sid, error = %e, "could not open session");
                 s.failed = true;
-                s.queue.clear();
+                s.connect_retried = false;
+                // The prompt that triggered the connect stays buffered: the next send reconnects and delivers it.
                 s.t.items.push(Item::Error { text: format!("{e}\n{hint}") });
             }
         }
@@ -284,6 +287,7 @@ impl Moe {
             &ev,
             Event::Update(p) if matches!(p["update"]["sessionUpdate"].as_str(), Some("agent_message_chunk" | "agent_thought_chunk"))
         );
+        let mut retry_connect = false;
         let Some(s) = self.session_mut(sid) else { return };
         // The replay point moves only once the transcript has applied everything before it.
         if let Event::Seq(n) = ev {
@@ -346,6 +350,8 @@ impl Moe {
             }
             Event::Exited(tail) => {
                 tracing::warn!(sid, "agent process exited");
+                retry_connect = retry_connect_after_exit(s.connecting, !s.queue.is_empty() || !s.queued.is_empty(), s.connect_retried);
+                s.connect_retried |= retry_connect;
                 s.t.agent_exited();
                 if s.running || s.connecting || !tail.is_empty() && s.client.is_some() {
                     let last = tail.lines().rev().find(|l| !l.trim().is_empty()).unwrap_or_default().to_string();
@@ -361,6 +367,10 @@ impl Moe {
                     message.changing = false;
                 }
             }
+        }
+        if retry_connect {
+            tracing::info!(sid, "agent died while connecting with a message waiting; connecting once more");
+            self.connect(sid, cx);
         }
         // FSD: a prompt still open after the rules and the mode went to the council (#152).
         if is_permission
@@ -504,5 +514,33 @@ impl Moe {
             self.send_blocks(sid, vec![json!({"type": "text", "text": p})], cx);
         }
         cx.notify();
+    }
+}
+
+/// An agent that dies while connecting, with a message still waiting, gets one more
+/// connect. Never a second: the message is still buffered, so it cannot be sent twice,
+/// but a loop of dying agents must stop.
+pub(super) fn retry_connect_after_exit(was_connecting: bool, has_waiting: bool, already_retried: bool) -> bool {
+    was_connecting && has_waiting && !already_retried
+}
+
+#[cfg(test)]
+mod tests {
+    use super::retry_connect_after_exit;
+
+    #[test]
+    fn retries_once_when_exit_hits_a_connect_with_a_waiting_message() {
+        assert!(retry_connect_after_exit(true, true, false));
+    }
+
+    #[test]
+    fn never_retries_twice() {
+        assert!(!retry_connect_after_exit(true, true, true));
+    }
+
+    #[test]
+    fn no_retry_without_a_waiting_message_or_outside_connecting() {
+        assert!(!retry_connect_after_exit(true, false, false));
+        assert!(!retry_connect_after_exit(false, true, false));
     }
 }
