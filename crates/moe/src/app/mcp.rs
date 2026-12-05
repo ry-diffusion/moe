@@ -187,6 +187,7 @@ impl Moe {
                         let message = PendingMessage::new(text, vec![], Some("note"));
                         let mid = message.id;
                         self.session_mut(id).ok_or("no such session")?.queued.push(message);
+                        self.persist_pending();
                         self.steer(id, mid, false, cx);
                         cx.notify();
                     }
@@ -202,6 +203,7 @@ impl Moe {
                                 c.cancel(a);
                             }
                         }
+                        self.persist_pending();
                         cx.notify();
                     }
                 }
