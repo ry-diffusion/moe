@@ -39,8 +39,158 @@ pub fn configure_child(cmd: &mut Command, own_group: bool) {
     }
 }
 
-pub fn configure_detached(cmd: &mut Command) {
+/// A holder process that outlives Moe.
+pub enum DetachedChild {
+    Std(Child),
+    #[cfg(target_os = "macos")]
+    Launchd(macos::Job),
+}
+
+impl DetachedChild {
+    pub fn id(&self) -> u32 {
+        match self {
+            Self::Std(c) => c.id(),
+            #[cfg(target_os = "macos")]
+            Self::Launchd(j) => j.pid,
+        }
+    }
+
+    pub fn try_wait(&mut self) -> std::io::Result<Option<std::process::ExitStatus>> {
+        match self {
+            Self::Std(c) => c.try_wait(),
+            #[cfg(target_os = "macos")]
+            Self::Launchd(j) => Ok(j.exited().then(|| std::os::unix::process::ExitStatusExt::from_raw(0))),
+        }
+    }
+
+    pub fn wait(&mut self) -> std::io::Result<std::process::ExitStatus> {
+        match self {
+            Self::Std(c) => c.wait(),
+            #[cfg(target_os = "macos")]
+            Self::Launchd(j) => {
+                while !j.exited() {
+                    std::thread::sleep(std::time::Duration::from_secs(1));
+                }
+                Ok(std::os::unix::process::ExitStatusExt::from_raw(0))
+            }
+        }
+    }
+}
+
+/// Starts `cmd` detached from Moe (own process group) with stdout and stderr appended to `log`.
+/// On macOS the holder is started by launchd so it is not a subordinate of the app (see [`macos`]).
+pub fn spawn_detached(mut cmd: Command, log: &Path) -> std::io::Result<DetachedChild> {
+    #[cfg(target_os = "macos")]
+    match macos::submit(&cmd, log) {
+        Ok(job) => return Ok(DetachedChild::Launchd(job)),
+        Err(e) => tracing::warn!(error = %e, "launchd holder spawn failed; falling back to a plain spawn (the Dock may keep a ghost icon after a restart)"),
+    }
+    let log = std::fs::OpenOptions::new().create(true).append(true).open(log)?;
+    cmd.stdin(std::process::Stdio::null()).stdout(log.try_clone()?).stderr(log);
     cmd.process_group(0);
+    cmd.spawn().map(DetachedChild::Std)
+}
+
+/// macOS keeps an exited app's Dock icon (`exited-with-subordinates` in `lsappinfo`) while any process
+/// in its coalition lives, and a holder that survives a restart is exactly that. `posix_spawn` with
+/// `responsibility_spawnattrs_setdisclaim` does not leave the coalition (measured with `lsappinfo`), but a
+/// job bootstrapped into launchd's GUI domain does: launchd, not Moe, is its parent, so it has its own
+/// coalition and Moe's icon goes away when Moe quits. The holder's socket protocol is unchanged.
+#[cfg(target_os = "macos")]
+pub mod macos {
+    use std::path::Path;
+    use std::process::{Command, Stdio};
+
+    /// A bootstrapped launchd job running one holder.
+    pub struct Job {
+        pub pid: u32,
+    }
+
+    impl Job {
+        #[allow(unsafe_code)]
+        pub fn exited(&self) -> bool {
+            // SAFETY: signal 0 only probes for existence.
+            let r = unsafe { libc::kill(self.pid as libc::pid_t, 0) };
+            r != 0 && std::io::Error::last_os_error().raw_os_error() == Some(libc::ESRCH)
+        }
+    }
+
+    fn xml(s: &str) -> String {
+        s.replace('&', "&amp;").replace('<', "&lt;").replace('>', "&gt;")
+    }
+
+    fn launchctl(args: &[&str]) -> std::io::Result<String> {
+        let out = Command::new("/bin/launchctl").args(args).stdin(Stdio::null()).output()?;
+        if out.status.success() {
+            Ok(String::from_utf8_lossy(&out.stdout).into_owned())
+        } else {
+            Err(std::io::Error::other(format!("launchctl {}: {}", args.join(" "), String::from_utf8_lossy(&out.stderr).trim())))
+        }
+    }
+
+    /// The job's label: one per holder key (callers have validated the key as a file name).
+    fn label_for(cmd: &Command) -> std::io::Result<String> {
+        let mut args = cmd.get_args();
+        let key = args.by_ref().skip_while(|a| *a != "--key").nth(1).and_then(|k| k.to_str());
+        key.map(|k| format!("br.com.zesmoi.moe.hold.{k}")).ok_or_else(|| std::io::Error::other("not a `hold --key` command"))
+    }
+
+    #[allow(unsafe_code)]
+    pub fn uid() -> u32 {
+        // SAFETY: plain libc call.
+        unsafe { libc::getuid() }
+    }
+
+    pub fn submit(cmd: &Command, log: &Path) -> std::io::Result<Job> {
+        let label = label_for(cmd)?;
+        let domain = format!("gui/{}", uid());
+        let mut env: std::collections::BTreeMap<String, String> =
+            std::env::vars_os().map(|(k, v)| (k.to_string_lossy().into_owned(), v.to_string_lossy().into_owned())).collect();
+        for (k, v) in cmd.get_envs() {
+            match v {
+                Some(v) => env.insert(k.to_string_lossy().into_owned(), v.to_string_lossy().into_owned()),
+                None => env.remove(&*k.to_string_lossy()),
+            };
+        }
+        let mut plist = String::from("<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<!DOCTYPE plist PUBLIC \"-//Apple//DTD PLIST 1.0//EN\" \"http://www.apple.com/DTDs/PropertyList-1.0.dtd\">\n<plist version=\"1.0\"><dict>\n");
+        plist += &format!("<key>Label</key><string>{}</string>\n<key>ProgramArguments</key><array>", xml(&label));
+        plist += &format!("<string>{}</string>", xml(&cmd.get_program().to_string_lossy()));
+        for a in cmd.get_args() {
+            plist += &format!("<string>{}</string>", xml(&a.to_string_lossy()));
+        }
+        plist += "</array>\n<key>EnvironmentVariables</key><dict>";
+        for (k, v) in &env {
+            plist += &format!("<key>{}</key><string>{}</string>", xml(k), xml(v));
+        }
+        plist += "</dict>\n";
+        plist += &format!("<key>StandardOutPath</key><string>{0}</string><key>StandardErrorPath</key><string>{0}</string>\n", xml(&log.to_string_lossy()));
+        // Run once, never restart, and never kill what the holder leaves behind.
+        plist += "<key>RunAtLoad</key><true/><key>KeepAlive</key><false/><key>AbandonProcessGroup</key><true/><key>ProcessType</key><string>Interactive</string>\n</dict></plist>\n";
+
+        // A previous holder of the same key was already cleared by the caller; drop a stale job entry.
+        let _ = launchctl(&["bootout", &format!("{domain}/{label}")]);
+        // The plist carries the profile env (tokens): private file, removed as soon as launchd has loaded it.
+        let dir = super::run_dir().join("launchd");
+        std::fs::create_dir_all(&dir)?;
+        super::restrict_dir_permissions(&dir)?;
+        let path = dir.join(format!("{label}.plist"));
+        std::fs::write(&path, plist)?;
+        let booted = launchctl(&["bootstrap", &domain, &path.to_string_lossy()]);
+        let _ = std::fs::remove_file(&path);
+        booted?;
+
+        for _ in 0..50 {
+            if let Ok(out) = launchctl(&["print", &format!("{domain}/{label}")]) {
+                let pid = out.lines().find_map(|l| l.trim().strip_prefix("pid = ")).and_then(|p| p.trim().parse().ok());
+                if let Some(pid) = pid {
+                    return Ok(Job { pid });
+                }
+            }
+            std::thread::sleep(std::time::Duration::from_millis(100));
+        }
+        let _ = launchctl(&["bootout", &format!("{domain}/{label}")]);
+        Err(std::io::Error::other("launchd job did not report a pid"))
+    }
 }
 
 pub struct ProcessGroup;
@@ -154,4 +304,57 @@ pub fn which(bin: &str) -> Option<PathBuf> {
         return Some(PathBuf::from(bin)).filter(|p| p.is_file());
     }
     std::env::split_paths(&search_path()).map(|d| d.join(bin)).find(|p| p.is_file())
+}
+
+#[cfg(all(test, target_os = "macos"))]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn launchd_spawn_runs_the_command_with_env_and_log() {
+        let dir = std::env::temp_dir().join(format!("moe-detach-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let log = dir.join("out.log");
+        let key = format!("probe-{}", std::process::id());
+        let mut cmd = Command::new("sh");
+        // `--key KEY` is how the job label is derived; here it lands in $0/$1 of the script.
+        cmd.args(["-c", "echo \"$MOE_T\"; sleep 1", "x", "--key", &key]).env("MOE_T", "ok");
+        let mut child = spawn_detached(cmd, &log).unwrap();
+        assert!(matches!(child, DetachedChild::Launchd(_)), "the launchd path must be taken");
+        assert!(child.id() > 0);
+        child.wait().unwrap();
+        assert_eq!(std::fs::read_to_string(&log).unwrap().trim(), "ok");
+        let _ = launchctl_remove(&key);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    #[ignore = "manual: needs target/debug/moe; prints the holder pid for lsappinfo inspection"]
+    fn real_holder_through_launchd_reattaches() {
+        let moe = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../target/debug/moe");
+        let key = format!("probe-real-{}", std::process::id());
+        let mut cmd = Command::new(moe);
+        cmd.args(["hold", "--key", &key, "--cwd", "/tmp", "--", "cat"]);
+        let log = std::env::temp_dir().join("moe-probe-hold.log");
+        let child = spawn_detached(cmd, &log).unwrap();
+        assert!(matches!(child, DetachedChild::Launchd(_)));
+        let sock = crate::hold::sock_path(&key);
+        let end = std::time::Instant::now() + std::time::Duration::from_secs(10);
+        while !crate::hold::alive_at(&sock) {
+            assert!(std::time::Instant::now() < end, "holder socket did not come up");
+            std::thread::sleep(std::time::Duration::from_millis(50));
+        }
+        println!("HOLDER_PID={}", child.id());
+        std::thread::sleep(std::time::Duration::from_secs(10));
+        // Reattach (what a restarted Moe does) while the spawning process-tree is unchanged.
+        let (_c, _rx) = crate::Client::attach(&sock, 0).expect("reattach");
+        println!("REATTACHED");
+        crate::hold::kill_at(&sock);
+        let _ = launchctl_remove(&key);
+    }
+
+    fn launchctl_remove(key: &str) -> std::io::Result<std::process::ExitStatus> {
+        let uid = macos::uid();
+        Command::new("/bin/launchctl").args(["bootout", &format!("gui/{uid}/br.com.zesmoi.moe.hold.{key}")]).status()
+    }
 }
