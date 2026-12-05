@@ -12,7 +12,7 @@ sha2.workspace = true
 serde.workspace = true
 serde_json.workspace = true
 # Already in the lockfile through GPUI; parses the reset time and its timezone.
-jiff = "1"
+jiff.workspace = true
 
 [lints]
 workspace = true

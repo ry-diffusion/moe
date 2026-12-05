@@ -54,43 +54,6 @@ pub fn max_heal_attempts(dir: &Path) -> u32 {
     worktree_scripts(dir).and_then(|s| s.max_heal_attempts).unwrap_or(DEFAULT_MAX_HEAL_ATTEMPTS).min(10)
 }
 
-fn strip_ansi(s: &str) -> String {
-    let mut out = String::with_capacity(s.len());
-    let mut it = s.chars().peekable();
-    while let Some(c) = it.next() {
-        if c == '\x1b' {
-            match it.peek().copied() {
-                Some('[') => {
-                    it.next();
-                    for ch in it.by_ref() {
-                        if ('@'..='~').contains(&ch) {
-                            break;
-                        }
-                    }
-                }
-                Some(']') => {
-                    it.next();
-                    while let Some(ch) = it.next() {
-                        if ch == '\x07' || (ch == '\x1b' && it.peek() == Some(&'\\')) {
-                            if ch == '\x1b' {
-                                it.next();
-                            }
-                            break;
-                        }
-                    }
-                }
-                Some(_) => {
-                    it.next();
-                }
-                None => {}
-            }
-        } else if c != '\r' {
-            out.push(c);
-        }
-    }
-    out
-}
-
 fn is_signal_line(line: &str) -> bool {
     let l = line.trim();
     if l.is_empty() {
@@ -130,7 +93,7 @@ fn truncate_chars(s: &str, max_chars: usize) -> String {
 /// Strips ANSI escapes and extracts concise high-signal failure blocks from gate output,
 /// falling back to the trailing 40 non-empty lines when no known failure markers appear.
 pub fn extract_gate_failure(raw: &str, max_chars: usize) -> String {
-    let clean = strip_ansi(raw);
+    let clean = crate::ansi::strip_ansi(raw).replace('\r', "");
     let lines: Vec<&str> = clean.lines().collect();
     if lines.is_empty() {
         return String::new();

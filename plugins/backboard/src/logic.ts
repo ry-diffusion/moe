@@ -46,7 +46,11 @@ export const addedId = (out: string): number | undefined => {
 export const isWorkerBranch = (branch: string | null | undefined): boolean => /:moe\/card-\d+$/.test(branch ?? "");
 
 // Combining marks by range: the plugin's JS engine has no \p{M} regex escapes (the build fails).
-const normTitle = (t: string): string => fitTitle(t).normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase();
+// shortcut: the plugin's JS engine has no String.prototype.normalize either, so there accents still count; fine while titles come from the same writers.
+const normTitle = (t: string): string => {
+  const s = fitTitle(t);
+  return (typeof s.normalize === "function" ? s.normalize("NFD") : s).replace(/[\u0300-\u036f]/g, "").toLowerCase();
+};
 
 export interface BackboardTask {
   id: number;
