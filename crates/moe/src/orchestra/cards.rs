@@ -166,6 +166,19 @@ impl Moe {
         self.plugins.card_moved(card, from);
     }
 
+    /// On launch: a card left in validating lost its gates/reviewer with the old process; run its gates again.
+    pub fn rerun_orphaned_validating(&mut self, cx: &mut Context<Self>) {
+        let cards = store::with("cards", |db| db.cards(None)).unwrap_or_default();
+        for card in cards.into_iter().filter(|c| c.lane == "validating") {
+            if self.sessions.iter().any(|s| s.role == "reviewer" && s.card_id == Some(card.id) && !s.archived && s.client.is_some()) {
+                continue;
+            }
+            tracing::info!(card = card.id, "card left in validating by the last run: running its gates again");
+            store::with("gate log", |db| db.log(card.id, "gate", "Moe restarted while this card was in validating: running the gates again"));
+            self.run_card_gates(card, cx);
+        }
+    }
+
     fn run_card_gates(&mut self, card: Card, cx: &mut Context<Self>) {
         let dir = card.worktree.clone().map_or_else(|| PathBuf::from(&card.project), PathBuf::from);
         cx.spawn(async move |this, cx| {
