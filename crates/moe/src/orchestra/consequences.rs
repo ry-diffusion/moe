@@ -215,6 +215,29 @@ fn touched(project: &Path, base: Option<&str>, branch: &str) -> Vec<String> {
     shown
 }
 
+/// What an empty or non-empty `base...head` means for the pre-integrate report.
+#[derive(Debug, PartialEq, Eq)]
+enum DiffOutcome {
+    Report,
+    /// The branch is already in the base (integrated meanwhile): nothing to assess, and not a failure.
+    AlreadyMerged,
+    Empty,
+}
+
+fn diff_outcome(diff_empty: bool, head_in_base: bool) -> DiffOutcome {
+    match (diff_empty, head_in_base) {
+        (false, _) => DiffOutcome::Report,
+        (true, true) => DiffOutcome::AlreadyMerged,
+        (true, false) => DiffOutcome::Empty,
+    }
+}
+
+/// A card being integrated right now is assessed already: its base moves with the merge, so a new
+/// diff report would see an empty diff (#237).
+fn skip_diff_report(card: i64, integrating: Option<i64>) -> bool {
+    integrating == Some(card)
+}
+
 /// Check out no files while analyzing: the diff and overlap inputs use captured commit IDs.
 fn compute(j: &Job) -> Result<(), String> {
     let mut input = cq::Input { title: j.card.title.clone(), spec: short(&j.card.spec, 4000), ..Default::default() };
@@ -227,8 +250,14 @@ fn compute(j: &Job) -> Result<(), String> {
         let dir = j.card.worktree.as_deref().map_or_else(|| j.project.clone(), PathBuf::from);
         let range = format!("{}...{}", rev.base, rev.head);
         let diff = git(&dir, &["diff", &range])?;
-        if diff.is_empty() {
-            return Err("empty diff".into());
+        let contained = git(&j.project, &["merge-base", "--is-ancestor", &rev.head, &rev.base]).is_ok();
+        match diff_outcome(diff.is_empty(), contained) {
+            DiffOutcome::Report => {}
+            DiffOutcome::AlreadyMerged => {
+                tracing::info!(card = j.card.id, "consequences: branch already contained in the base; no diff report needed");
+                return Ok(());
+            }
+            DiffOutcome::Empty => return Err("empty diff".into()),
         }
         let files: Vec<(String, u64, u64)> = git(&dir, &["diff", "--numstat", &range])
             .unwrap_or_default()
@@ -258,6 +287,9 @@ impl Moe {
     fn compute_consequences(&mut self, card: &Card, context: &ReportContext, diff: Option<DiffRevision>, cx: &mut Context<Self>) {
         let kind = if diff.is_some() { "diff" } else { "spec" };
         let id = card.id;
+        if diff.is_some() && skip_diff_report(id, self.integrating) {
+            return;
+        }
         if self.consequences.inflight.contains(&(id, kind)) || self.consequences.inflight.len() >= MAX_INFLIGHT {
             return;
         }
@@ -385,6 +417,17 @@ mod tests {
         assert_eq!(ack_mark(&c), ack_mark(&moved));
         assert_ne!(ack_mark(&c), ack_mark(&card("t", "other spec")));
         assert_eq!(spec_key(&c), cq::spec_rev("t", "spec"));
+    }
+
+    #[test]
+    fn diff_report_ordering_and_decisions() {
+        assert_eq!(diff_outcome(false, false), DiffOutcome::Report, "ready card, not merged");
+        assert_eq!(diff_outcome(false, true), DiffOutcome::Report);
+        assert_eq!(diff_outcome(true, true), DiffOutcome::AlreadyMerged, "merged into the base: silent");
+        assert_eq!(diff_outcome(true, false), DiffOutcome::Empty, "really empty");
+        assert!(skip_diff_report(5, Some(5)), "mid-integrate: base is moving");
+        assert!(!skip_diff_report(5, Some(6)));
+        assert!(!skip_diff_report(5, None));
     }
 
     #[test]
