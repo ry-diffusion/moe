@@ -28,6 +28,9 @@ const DIFF_CHARS: usize = 30_000;
 pub struct Consequences {
     /// Model calls running (they hold a slot).
     inflight: HashSet<(i64, &'static str)>,
+    /// The diff revision each ready card's last background check resolved (none until a check ran).
+    /// Integrate re-verifies base and head, so an older entry is safe: it is rejected as stale.
+    resolved: HashMap<i64, DiffRevision>,
     /// Cheap background checks running (no slot).
     checking: HashSet<(i64, &'static str)>,
     /// When each card's check last ran, to throttle git rechecks of ready cards.
@@ -193,8 +196,10 @@ impl DiffRevision {
 }
 
 /// The revision to integrate: one with its report, or (gate off, no claude CLI, failed analysis) the bare head.
+/// Reads the revision the background check resolved: no git on the calling (main) thread. A missing
+/// entry means "not ready yet".
 pub(super) fn ready_diff_revision(card: &Card, state: &Consequences) -> Option<DiffRevision> {
-    let rev = DiffRevision::resolve(Path::new(&card.project), card.branch.as_deref()?)?;
+    let rev = state.resolved.get(&card.id)?.clone();
     let reported = load(card.id, "diff").is_some_and(|(key, _)| key == rev.key());
     (reported || state.unavailable(card.id, &rev.key())).then_some(rev)
 }
@@ -297,10 +302,10 @@ enum Outcome {
 }
 
 /// Off the main thread: resolve the diff revision and re-check the cache. No slot is held.
-fn check_request(card: &Card, want_diff: bool, failed: &HashSet<String>, retry: bool) -> Check {
+fn check_request(card: &Card, want_diff: bool, failed: &HashSet<String>, retry: bool) -> (Check, Option<DiffRevision>) {
     let project = PathBuf::from(&card.project);
     let (kind, diff) = if want_diff {
-        let Some(diff) = card.branch.as_deref().and_then(|branch| DiffRevision::resolve(&project, branch)) else { return Check::Skip };
+        let Some(diff) = card.branch.as_deref().and_then(|branch| DiffRevision::resolve(&project, branch)) else { return (Check::Skip, None) };
         ("diff", Some(diff))
     } else {
         ("spec", None)
@@ -308,12 +313,12 @@ fn check_request(card: &Card, want_diff: bool, failed: &HashSet<String>, retry: 
     let rev = diff.as_ref().map_or_else(|| spec_key(card), DiffRevision::key);
     let cached = load(card.id, kind).map(|(r, _)| r);
     if !needs_work(cached.as_deref(), &rev, !retry && failed.contains(&rev), false) {
-        return Check::Skip;
+        return (Check::Skip, diff);
     }
     if !gate_enabled() || moe_acp::which("claude").is_none() {
-        return Check::Unavailable { kind };
+        return (Check::Unavailable { kind }, diff);
     }
-    Check::Compute { kind, diff, rev }
+    (Check::Compute { kind, diff: diff.clone(), rev }, diff)
 }
 
 /// Off the main thread, holding a slot: capture the context and call the model.
@@ -355,9 +360,15 @@ impl Moe {
         let spec_at_start = spec_key(&card);
         cx.spawn(async move |this, cx| {
             let task_card = card.clone();
-            let check = cx.background_executor().spawn(async move { check_request(&task_card, want_diff, &failed, retry) }).await;
+            let (check, resolved) = cx.background_executor().spawn(async move { check_request(&task_card, want_diff, &failed, retry) }).await;
             let _ = this.update(cx, |this, cx| {
                 this.consequences.checking.remove(&key);
+                if want_diff {
+                    match resolved {
+                        Some(diff) => this.consequences.resolved.insert(id, diff),
+                        None => this.consequences.resolved.remove(&id),
+                    };
+                }
                 let current = store::with("card", |db| db.card(id));
                 let stale = current.as_ref().is_none_or(|c| spec_key(c) != spec_at_start);
                 match check {
