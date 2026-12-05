@@ -253,40 +253,102 @@ fn compute(j: &Job) -> Result<(), String> {
     })
 }
 
+/// The pure "needs work?" decision: a report is computed only when none is cached for this
+/// revision, none failed for it, none is running and a slot is free. Nothing here touches git or fs.
+fn needs_work(cached_rev: Option<&str>, rev: &str, failed: bool, inflight: bool, slots_full: bool) -> bool {
+    cached_rev != Some(rev) && !failed && !inflight && !slots_full
+}
+
+/// What the background task found; applied on the main thread with `this.update`.
+enum Outcome {
+    /// Nothing to do (no branch, cached, failed before): no board change follows.
+    Skip,
+    /// Gate off or no claude CLI: the card proceeds unreported.
+    Unavailable { kind: &'static str },
+    Stored { kind: &'static str, rev: String },
+    Failed { kind: &'static str, rev: String, error: String },
+}
+
+/// Everything slow, off the main thread: resolve the diff revision, re-check the cache, capture the
+/// context, call the model.
+fn run_request(card: Card, want_diff: bool, failed: HashSet<String>, retry: bool) -> Outcome {
+    let project = PathBuf::from(&card.project);
+    let (kind, diff) = if want_diff {
+        let Some(diff) = card.branch.as_deref().and_then(|branch| DiffRevision::resolve(&project, branch)) else { return Outcome::Skip };
+        ("diff", Some(diff))
+    } else {
+        ("spec", None)
+    };
+    let rev = diff.as_ref().map_or_else(|| spec_key(&card), DiffRevision::key);
+    let cached = load(card.id, kind).map(|(r, _)| r);
+    if !needs_work(cached.as_deref(), &rev, !retry && failed.contains(&rev), false, false) {
+        return Outcome::Skip;
+    }
+    if !gate_enabled() || moe_acp::which("claude").is_none() {
+        return Outcome::Unavailable { kind };
+    }
+    let context = ReportContext::capture(&project, &Moe::board_cards(&project));
+    tracing::info!(card = card.id, kind, "consequences: computing");
+    let job = Job { kind, project, card, context, diff, rev: rev.clone() };
+    match compute(&job) {
+        Ok(()) => Outcome::Stored { kind, rev },
+        Err(error) => Outcome::Failed { kind, rev, error },
+    }
+}
+
 impl Moe {
-    /// Starts the model call for a card unless its report is cached, running or failed.
-    fn compute_consequences(&mut self, card: &Card, context: &ReportContext, diff: Option<DiffRevision>, cx: &mut Context<Self>) {
-        let kind = if diff.is_some() { "diff" } else { "spec" };
+    /// Starts the report for a card unless it is cached, running or failed. The main thread does only
+    /// the spec cache check (one DB read); git, fs and context capture run in the background task.
+    fn request_consequences(&mut self, card: &Card, want_diff: bool, retry: bool, cx: &mut Context<Self>) {
+        let kind = if want_diff { "diff" } else { "spec" };
         let id = card.id;
-        if self.consequences.inflight.contains(&(id, kind)) || self.consequences.inflight.len() >= MAX_INFLIGHT {
+        let inflight = self.consequences.inflight.contains(&(id, kind));
+        let slots_full = self.consequences.inflight.len() >= MAX_INFLIGHT;
+        if inflight || slots_full {
             return;
         }
-        let rev = diff.as_ref().map_or_else(|| spec_key(card), DiffRevision::key);
-        if load(id, kind).is_some_and(|(cached, _)| cached == rev) || self.consequences.failed.contains(&(id, rev.clone())) {
-            return;
-        }
-        if !gate_enabled() || moe_acp::which("claude").is_none() {
-            self.proceed_unreported(card, kind, "the claude CLI was not found", cx);
-            return;
+        if !want_diff {
+            let rev = spec_key(card);
+            let cached = load(id, kind).map(|(r, _)| r);
+            if !needs_work(cached.as_deref(), &rev, self.consequences.failed.contains(&(id, rev.clone())), inflight, slots_full) {
+                return;
+            }
         }
         self.consequences.inflight.insert((id, kind));
-        let job = Job { kind, project: PathBuf::from(&card.project), card: card.clone(), context: context.clone(), diff, rev: rev.clone() };
-        tracing::info!(card = id, kind, "consequences: computing");
+        let failed: HashSet<String> = self.consequences.failed.iter().filter(|(c, _)| *c == id).map(|(_, r)| r.clone()).collect();
+        let card = card.clone();
+        let spec_at_start = spec_key(&card);
         cx.spawn(async move |this, cx| {
-            let r = cx.background_executor().spawn(async move { compute(&job) }).await;
+            let task_card = card.clone();
+            let outcome = cx.background_executor().spawn(async move { run_request(task_card, want_diff, failed, retry) }).await;
             let _ = this.update(cx, |this, cx| {
                 this.consequences.inflight.remove(&(id, kind));
-                match r {
-                    Ok(()) => tracing::info!(card = id, kind, "consequences: report stored"),
-                    Err(e) => {
-                        tracing::warn!(card = id, kind, error = %e, "consequences: report unavailable; work proceeds without it");
-                        this.consequences.failed.insert((id, rev));
-                        if let Some(card) = store::with("card", |db| db.card(id)) {
-                            this.proceed_unreported(&card, kind, &e, cx);
+                // Stale: the spec changed while the report was computed; the next board change recomputes.
+                let current = store::with("card", |db| db.card(id));
+                let stale = current.as_ref().is_none_or(|c| spec_key(c) != spec_at_start);
+                match outcome {
+                    Outcome::Skip => {}
+                    Outcome::Unavailable { kind } => {
+                        if !stale && let Some(card) = &current {
+                            this.proceed_unreported(card, kind, "the claude CLI was not found", cx);
                         }
                     }
+                    Outcome::Stored { kind, rev } => {
+                        this.consequences.failed.remove(&(id, rev));
+                        tracing::info!(card = id, kind, "consequences: report stored");
+                        this.board_changed(cx);
+                    }
+                    Outcome::Failed { kind, rev, error } => {
+                        tracing::warn!(card = id, kind, error = %error, "consequences: report unavailable; work proceeds without it");
+                        if !stale {
+                            this.consequences.failed.insert((id, rev));
+                            if let Some(card) = &current {
+                                this.proceed_unreported(card, kind, &error, cx);
+                            }
+                        }
+                        this.board_changed(cx);
+                    }
                 }
-                this.board_changed(cx);
             });
         })
         .detach();
@@ -301,37 +363,25 @@ impl Moe {
         self.notify_coordinator(Path::new(&card.project), format!("Consequences report unavailable for card #{} ({kind}: {}); it proceeds without one.", card.id, short(why, 160)), false, cx);
     }
 
+    /// Runs on every board change: no git, fs or report-context work here, only the cached spec check.
     pub(crate) fn ensure_consequences(&mut self, cx: &mut Context<Self>) {
         let all = store::with("cards", |db| db.cards(None)).unwrap_or_default();
-        let mut contexts = HashMap::new();
         for card in all.iter().filter(|c| matches!(c.lane.as_str(), "inbox" | "ready")) {
-            let project = Path::new(&card.project);
-            if super::is_worker_worktree(project) || self.consequences.inflight.len() >= MAX_INFLIGHT {
+            if self.consequences.inflight.len() >= MAX_INFLIGHT {
+                break;
+            }
+            if super::is_worker_worktree(Path::new(&card.project)) {
                 continue;
             }
-            let diff = if card.lane == "ready" {
-                let Some(diff) = card.branch.as_deref().and_then(|branch| DiffRevision::resolve(project, branch)) else { continue };
-                Some(diff)
-            } else {
-                None
-            };
-            let context = contexts.entry(project).or_insert_with(|| {
-                let cards: Vec<_> = all.iter().filter(|c| c.project == card.project).cloned().collect();
-                ReportContext::capture(project, &cards)
-            });
-            self.compute_consequences(card, context, diff, cx);
+            self.request_consequences(card, card.lane == "ready", false, cx);
         }
     }
 
     /// Pre-integrate pass, when a card reaches ready or a report needs recomputing.
     pub(super) fn consequences_before_integrate(&mut self, card: &Card, retry: bool, cx: &mut Context<Self>) {
-        let project = Path::new(&card.project);
-        let Some(diff) = card.branch.as_deref().and_then(|branch| DiffRevision::resolve(project, branch)) else { return };
-        if retry {
-            self.consequences.failed.remove(&(card.id, diff.key()));
+        if card.branch.is_some() {
+            self.request_consequences(card, true, retry, cx);
         }
-        let context = ReportContext::capture(project, &Self::board_cards(project));
-        self.compute_consequences(card, &context, Some(diff), cx);
     }
 
     /// The gate in front of a worker (`spawn_worker`, and so Autopilot). `Ok(None)`: start. `Ok(Some(msg))`:
@@ -340,7 +390,6 @@ impl Moe {
         if !gate_enabled() {
             return Ok(None);
         }
-        let project = Path::new(&card.project);
         let mark = ack_mark(card);
         let stored_ack = store::with("events", |db| db.events(card.id)).unwrap_or_default().iter().any(|e| e.kind == "decision" && e.text == mark);
         let Some(report) = spec_report(card) else {
@@ -348,8 +397,7 @@ impl Moe {
                 self.proceed_unreported(card, "spec", "analysis unavailable", cx);
                 return Ok(None);
             }
-            let context = ReportContext::capture(project, &Self::board_cards(project));
-            self.compute_consequences(card, &context, None, cx);
+            self.request_consequences(card, false, false, cx);
             return Err(format!("card #{} has no consequences report yet; Moe is computing it (a cheap model, about a minute). Try again then.", card.id));
         };
         if acknowledged && !stored_ack && (report.irreversible || report.max_axis() >= cq::GATE_AT) {
@@ -385,6 +433,16 @@ mod tests {
         assert_eq!(ack_mark(&c), ack_mark(&moved));
         assert_ne!(ack_mark(&c), ack_mark(&card("t", "other spec")));
         assert_eq!(spec_key(&c), cq::spec_rev("t", "spec"));
+    }
+
+    #[test]
+    fn needs_work_only_without_a_cached_current_report() {
+        assert!(needs_work(None, "r1", false, false, false), "no report yet");
+        assert!(needs_work(Some("r0"), "r1", false, false, false), "spec changed");
+        assert!(!needs_work(Some("r1"), "r1", false, false, false), "no change: no work, no git");
+        assert!(!needs_work(None, "r1", true, false, false), "failed before");
+        assert!(!needs_work(None, "r1", false, true, false), "already running");
+        assert!(!needs_work(None, "r1", false, false, true), "no free slot");
     }
 
     #[test]
