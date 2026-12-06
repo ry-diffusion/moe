@@ -171,6 +171,68 @@ pub fn is_moe_project(project: &Path) -> bool {
     project.join("crates/moe").is_dir() && project.join("bundle.sh").is_file()
 }
 
+// ---- the snapshot a tick decides on ------------------------------------------------------
+
+/// What a tick needs to know about one project (read on the main thread, cheap).
+struct ProbeRequest {
+    project: PathBuf,
+    base: Option<String>,
+    /// Ready cards with their branches.
+    ready: Vec<(i64, Option<String>)>,
+}
+
+/// What a tick read from disk and git for one project. Git runs only when a card is ready:
+/// nothing else looks at the checkout.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+struct ProjectProbe {
+    base: Option<String>,
+    /// The checked-out branch ("" when unreadable or detached).
+    head: String,
+    dirty: bool,
+    /// Free bytes under the project (the gates build there).
+    free: Option<u64>,
+    min_free: u64,
+    /// Diff revision of each ready card (None: a ref does not resolve).
+    revisions: std::collections::HashMap<i64, Option<super::consequences::DiffRevision>>,
+}
+
+impl ProjectProbe {
+    fn gather(req: &ProbeRequest) -> Self {
+        let project = req.project.as_path();
+        let mut probe = Self { base: req.base.clone(), free: free_bytes(project), min_free: min_free_bytes(project), ..Self::default() };
+        if req.ready.is_empty() {
+            return probe;
+        }
+        probe.head = git(project, &["symbolic-ref", "--short", "HEAD"]).unwrap_or_default();
+        probe.dirty = git(project, &["status", "--porcelain"]).map_or(true, |s| !s.is_empty());
+        if let Some(base) = &req.base {
+            for (id, branch) in &req.ready {
+                let rev = branch.as_deref().and_then(|b| super::consequences::DiffRevision::for_branches(project, base, b));
+                probe.revisions.insert(*id, rev);
+            }
+        }
+        probe
+    }
+
+    /// Why Autopilot must not integrate right now, over the snapshot.
+    fn blocker(&self) -> Option<&'static str> {
+        checkout_blocker(&self.head, self.base.as_deref(), self.dirty)
+    }
+}
+
+struct Snapshot {
+    probes: std::collections::HashMap<PathBuf, ProjectProbe>,
+    data_free: Option<u64>,
+}
+
+impl Snapshot {
+    /// Blocking: runs on the background executor.
+    fn gather(wanted: Vec<ProbeRequest>) -> Self {
+        let probes = wanted.iter().map(|r| (r.project.clone(), ProjectProbe::gather(r))).collect();
+        Self { probes, data_free: free_bytes(&moe_db::data_dir()) }
+    }
+}
+
 // ---- state -----------------------------------------------------------------------------
 
 #[derive(Default)]
@@ -194,6 +256,8 @@ pub struct Autopilot {
     restart_at: Option<Instant>,
     postponed_until: Option<Instant>,
     pub last_input: Option<Instant>,
+    /// What the last tick read off the main thread, per project.
+    probes: std::collections::HashMap<PathBuf, ProjectProbe>,
 }
 
 impl Moe {
@@ -237,7 +301,8 @@ impl Moe {
         }
     }
 
-    /// Every minute and after each board change.
+    /// Every minute and after each board change. The slow reads (git, `df`) run in one background
+    /// task; the decisions then run on the main thread over that snapshot.
     pub fn autopilot_tick(&mut self, cx: &mut Context<Self>) {
         if std::mem::replace(&mut self.autopilot.ticking, true) {
             return;
@@ -247,33 +312,56 @@ impl Moe {
         let mut projects: Vec<String> = store::with("cards", |db| db.cards(None)).unwrap_or_default().into_iter().map(|c| c.project).collect();
         projects.sort();
         projects.dedup();
-        for p in projects {
-            let project = PathBuf::from(&p);
-            if project.is_dir() && self.autopilot_on(&project) && !super::is_worker_worktree(&project) {
-                self.autopilot_project(&project, cx);
+        let wanted: Vec<ProbeRequest> = projects
+            .into_iter()
+            .map(PathBuf::from)
+            .filter(|p| p.is_dir() && self.autopilot_on(p) && !super::is_worker_worktree(p))
+            .map(|project| {
+                let ready = Self::board_cards(&project).into_iter().filter(|c| c.lane == "ready").map(|c| (c.id, c.branch)).collect();
+                ProbeRequest { base: base_branch(&project), project, ready }
+            })
+            .collect();
+        cx.spawn(async move |this, cx| {
+            let snapshot = cx.background_executor().spawn(async move { Snapshot::gather(wanted) }).await;
+            let _ = this.update(cx, |this, cx| {
+                this.autopilot_decide(snapshot, cx);
+                this.autopilot.ticking = false;
+            });
+        })
+        .detach();
+    }
+
+    fn autopilot_decide(&mut self, snapshot: Snapshot, cx: &mut Context<Self>) {
+        let Snapshot { probes, data_free } = snapshot;
+        self.autopilot.probes = probes;
+        let projects: Vec<PathBuf> = self.autopilot.probes.keys().cloned().collect();
+        for project in projects {
+            // The project may have switched autopilot off while the snapshot was gathered.
+            if self.autopilot_on(&project) {
+                self.autopilot_project(&project, data_free, cx);
             }
         }
         self.autopilot_restart(cx);
-        self.autopilot.ticking = false;
     }
 
-    fn autopilot_project(&mut self, project: &Path, cx: &mut Context<Self>) {
+    fn autopilot_project(&mut self, project: &Path, data_free: Option<u64>, cx: &mut Context<Self>) {
+        let Some(probe) = self.autopilot.probes.get(project).cloned() else { return };
         let cards = Self::board_cards(project);
         // a. integrate one ready card at a time, only into a clean checkout on the base branch:
         // a refused integrate would otherwise send the ready card back to building.
         // The gates run in the project checkout: its volume counts, not Moe's data volume.
-        let low_disk = integrate_waits(free_bytes(project), min_free_bytes(project), self.autopilot.nospace_free);
+        let low_disk = integrate_waits(probe.free, probe.min_free, self.autopilot.nospace_free);
         if !low_disk {
             self.autopilot.nospace_free = None;
         }
-        let blocker = checkout_blocker(&git(project, &["symbolic-ref", "--short", "HEAD"]).unwrap_or_default(), base_branch(project).as_deref(), git(project, &["status", "--porcelain"]).map_or(true, |s| !s.is_empty()));
+        let blocker = probe.blocker();
         if let Some(why) = blocker.filter(|_| cards.iter().any(|c| c.lane == "ready")) {
             self.skip(project, why);
         } else if low_disk && cards.iter().any(|c| c.lane == "ready") {
             // The gates would run out of space halfway: wait for room instead.
             self.skip(project, "low disk: integrate waits");
         } else if self.integrating.is_none()
-            && let Some(c) = cards.iter().find(|c| c.lane == "ready" && c.branch.is_some() && super::consequences::ready_diff_revision(c, &self.consequences).is_some() && store::with("blockers", |db| db.open_blockers(c.id)).is_some_and(|b| b.is_empty()))
+            && let Some(c) = cards.iter().find(|c| c.lane == "ready" && c.branch.is_some() && probe.revisions.get(&c.id).cloned().flatten().and_then(|rev| super::consequences::revision_ready(c.id, rev, &self.consequences)).is_some() && store::with("blockers", |db| db.open_blockers(c.id)).is_some_and(|b| b.is_empty()))
         {
             match self.board_tool("integrate", &json!({"project": project, "card": c.id}), None, cx) {
                 Ok(m) => tracing::info!(card = c.id, "autopilot: integrating: {m}"),
@@ -291,8 +379,8 @@ impl Moe {
             return self.skip(project, "no base branch set");
         }
         // d. disk
-        let min = min_free_bytes(project);
-        if let Some(free) = free_bytes(&moe_db::data_dir()).filter(|f| !disk_ok(*f, min)) {
+        let min = probe.min_free;
+        if let Some(free) = data_free.filter(|f| !disk_ok(*f, min)) {
             if !self.autopilot.disk_low {
                 self.autopilot.disk_low = true;
                 tracing::warn!(free, "autopilot: low disk; not starting workers");
@@ -481,7 +569,7 @@ impl Moe {
         projects.sort();
         projects.dedup();
         projects.into_iter().map(PathBuf::from).filter(|p| only.is_none_or(|o| o == p.as_path()) && p.is_dir() && self.autopilot_on(p)).any(|p| {
-            let clean = checkout_blocker(&git(&p, &["symbolic-ref", "--short", "HEAD"]).unwrap_or_default(), base_branch(&p).as_deref(), git(&p, &["status", "--porcelain"]).map_or(true, |s| !s.is_empty())).is_none();
+            let clean = self.autopilot.probes.get(&p).is_some_and(|probe| probe.blocker().is_none());
             clean && ready_waiting(&Self::board_cards(&p), |id| store::with("blockers", |db| db.open_blockers(id)).is_none_or(|b| !b.is_empty()))
         })
     }
@@ -709,6 +797,30 @@ mod tests {
         assert!(integrate_waits(Some(6 * gb), min, Some(6 * gb)), "above the minimum but ENOSPC at the same free space: no loop");
         assert!(!integrate_waits(Some(7 * gb), min, Some(6 * gb)), "space grew: retry");
         assert!(!integrate_waits(None, min, Some(6 * gb)), "unreadable free space never blocks");
+    }
+
+    #[test]
+    fn the_snapshot_decides_the_checkout_blocker_like_the_inputs_do() {
+        let probe = |head: &str, base: Option<&str>, dirty| ProjectProbe { head: head.into(), base: base.map(Into::into), dirty, ..ProjectProbe::default() };
+        assert_eq!(probe("develop", Some("develop"), false).blocker(), None);
+        assert_eq!(probe("feature", Some("develop"), false).blocker(), checkout_blocker("feature", Some("develop"), false));
+        assert!(probe("develop", Some("develop"), true).blocker().is_some());
+        assert_eq!(probe("", None, false).blocker(), None, "no base set: the integrate tool decides");
+    }
+
+    #[test]
+    fn a_project_without_ready_cards_costs_no_git() {
+        let dir = std::env::temp_dir().join("moe-no-such-project-243");
+        let probe = ProjectProbe::gather(&ProbeRequest { project: dir, base: Some("develop".into()), ready: vec![] });
+        assert!(probe.head.is_empty() && !probe.dirty && probe.revisions.is_empty());
+    }
+
+    #[test]
+    fn an_unreadable_checkout_with_a_ready_card_blocks_the_integrate() {
+        let dir = std::env::temp_dir().join("moe-no-such-project-243");
+        let probe = ProjectProbe::gather(&ProbeRequest { project: dir, base: Some("develop".into()), ready: vec![(1, Some("moe/card-1".into()))] });
+        assert!(probe.blocker().is_some());
+        assert_eq!(probe.revisions.get(&1), Some(&None), "an unresolvable ref gives no revision");
     }
 
     #[test]
