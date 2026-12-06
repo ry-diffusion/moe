@@ -48,7 +48,7 @@ pub fn data_dir() -> PathBuf {
 
 impl Settings {
     pub fn load() -> Self {
-        let text = crate::store::with("load settings", |db| db.setting("app")).flatten().or_else(|| {
+        let text = crate::store::read("load settings", |db| db.setting("app")).flatten().or_else(|| {
             let old = std::fs::read_to_string(data_dir().join("settings.json")).ok()?;
             tracing::info!("settings imported from settings.json");
             Some(old)

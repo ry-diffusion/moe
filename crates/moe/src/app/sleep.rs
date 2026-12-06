@@ -50,7 +50,7 @@ impl Moe {
 
     /// Marks the sessions a previous run left cut (called once after the sessions load).
     pub(super) fn restore_cuts(&mut self) {
-        let keys: Vec<String> = store::with("load sleep cuts", |db| db.setting("sleep_cut")).flatten().and_then(|t| serde_json::from_str(&t).ok()).unwrap_or_default();
+        let keys: Vec<String> = store::read("load sleep cuts", |db| db.setting("sleep_cut")).flatten().and_then(|t| serde_json::from_str(&t).ok()).unwrap_or_default();
         for s in self.sessions.iter_mut().filter(|s| keys.contains(&s.key)) {
             s.sleep_cut = true;
         }
@@ -125,15 +125,18 @@ impl Moe {
     /// the holders stay; running sessions are marked cut and sleep once their turn errors out.
     pub fn sleep_agent(&mut self, agent: moe_acp::AgentKind, profile: Option<&str>, until: i64, cx: &mut Context<Self>) {
         let key = sleep::key(agent.code(), profile);
-        let first = self.sleeps.put(&key, until);
+        let change = self.sleeps.set(&key, until);
+        let first = change == sleep::SleepChange::First;
         self.sleep_started.entry(key.clone()).or_insert_with(now_secs);
-        self.save_sleeps();
+        if change != sleep::SleepChange::Same {
+            self.save_sleeps();
+        }
         let mut projects = BTreeSet::new();
         let mut n = 0;
         for s in self.sessions.iter_mut().filter(|s| !s.archived && s.role != "side" && s.agent == agent && s.profile_id.as_deref() == profile) {
             n += 1;
             s.sleep_cut |= s.running || s.connecting;
-            if let Some(c) = s.card_id.and_then(|c| store::with("card", |db| db.card(c)))
+            if let Some(c) = s.card_id.and_then(|c| store::read("card", |db| db.card(c)))
                 && matches!(s.role.as_str(), "worker" | "reviewer")
             {
                 projects.insert(PathBuf::from(c.project));
@@ -162,8 +165,7 @@ impl Moe {
         let roster: Vec<Sleeper> = self
             .sessions
             .iter()
-            .filter(|s| !s.archived)
-            .map(|s| Sleeper { id: s.id, key: key_of(s), role: s.role.as_str(), queued: s.queued.len() + s.queue.len(), cut: s.sleep_cut && !s.running && !s.connecting })
+            .map(|s| Sleeper { id: s.id, key: key_of(s), role: s.role.as_str(), queued: s.queued.len() + s.queue.len(), cut: s.sleep_cut && !s.running && !s.connecting, archived: s.archived })
             .collect();
         let plan = sleep::wake_plan(&roster, key);
         tracing::info!(key, sessions = plan.len(), "agent awake; its sessions resume");
@@ -171,13 +173,13 @@ impl Moe {
             if let Some(s) = self.session_mut(sid) {
                 s.sleep_cut = false;
             }
-            self.save_cuts();
             match action {
                 Wake::Queued => self.send_queued(sid, cx),
                 Wake::Continue => self.send_user(sid, "continue".into(), vec![], cx),
                 Wake::Idle => {}
             }
         }
+        self.save_cuts();
         cx.notify();
     }
 
@@ -234,8 +236,9 @@ impl Moe {
                     match still {
                         Some(until) => {
                             tracing::info!(key, until, "quota still blocked at wake time; sleeping again");
-                            this.sleeps.put(&key, until);
-                            this.save_sleeps();
+                            if this.sleeps.set(&key, until) != sleep::SleepChange::Same {
+                                this.save_sleeps();
+                            }
                             cx.notify();
                         }
                         None => this.wake_agent(&key, cx),

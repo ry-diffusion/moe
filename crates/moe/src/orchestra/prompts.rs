@@ -70,8 +70,8 @@ pub fn cards_view(cards: &[Card], sessions: &[crate::session::Session], q: &Boar
             }
             let full = shown == Shown::Full;
             let worker = c.session_key.as_ref().and_then(|k| sessions.iter().find(|s| &s.key == k));
-            let deps = crate::store::with("card deps", |db| db.card_deps(c.id)).unwrap_or_default();
-            let blockers: Vec<i64> = crate::store::with("open blockers", |db| db.open_blockers(c.id))
+            let deps = crate::store::read("card deps", |db| db.card_deps(c.id)).unwrap_or_default();
+            let blockers: Vec<i64> = crate::store::read("open blockers", |db| db.open_blockers(c.id))
                 .unwrap_or_default()
                 .into_iter()
                 .map(|(id, _)| id)
@@ -85,7 +85,7 @@ pub fn cards_view(cards: &[Card], sessions: &[crate::session::Session], q: &Boar
                 "note": c.note.as_deref().map(cut), "external_id": c.external_id, "consequences": super::report_json(c),
             });
             if full {
-                let log = crate::store::with("card events", |db| db.events(c.id)).unwrap_or_default();
+                let log = crate::store::read("card events", |db| db.events(c.id)).unwrap_or_default();
                 v["log"] = json!(log.iter().map(|e| json!({"at": e.at, "kind": e.kind, "text": e.text})).collect::<Vec<_>>());
             }
             v
@@ -142,7 +142,7 @@ pub(super) fn worker_prompt(card: &Card, dir: &Path, branch: &str, epoch: i64, b
     let mem = crate::memory::context_block(dir).map(|m| format!("\n\n{m}")).unwrap_or_default();
     let cargo = if dir.join("Cargo.toml").exists() {
         let wrapper = sccache().map(|s| format!(" RUSTC_WRAPPER={} SCCACHE_CACHE_SIZE=4G", s.display())).unwrap_or_default();
-        format!("\n- Run cargo with `CARGO_INCREMENTAL=0 CARGO_PROFILE_DEV_DEBUG=line-tables-only{wrapper}` so builds avoid multi-GB incremental caches and share compiled crates across checkouts. Keep this worktree's own target/ (ADR 0013), and never point CARGO_TARGET_DIR at another checkout's target.")
+        format!("\n- Run cargo with `CARGO_INCREMENTAL=0 CARGO_PROFILE_DEV_DEBUG=line-tables-only{wrapper}` so builds avoid multi-GB incremental caches and share compiled crates across checkouts. Keep this worktree's own target/ (ADR 0013), and never point CARGO_TARGET_DIR at another checkout's target. Use the default toolchain (`$(dirname $(rustup which cargo))`), the one the gates run; a toolchain dir picked by hand can be older and report lints the gates don't.")
     } else {
         String::new()
     };
@@ -162,6 +162,7 @@ How to work:
 - Commit your work on your branch with clear messages.
 - When it is done and your own checks pass, call board_move with card={id}, lane=\"validating\", epoch={epoch}, and a note saying what changed and what you verified. Moe then runs the project's gates and a clean-context reviewer reads your diff.
 - Your lease epoch is {epoch}; Moe refuses moves with an older one (you lost the card).
+- Run builds and tests in the foreground and wait for them inside your turn. Moe renews your lease only while a turn runs: end it to wait for a background job and after 30 minutes the card goes back to the inbox.
 - Disk: build only inside this worktree (or a directory under it), never in /tmp. If you make a temporary copy or checkout outside it, delete it, with its target/, before you finish (ADR 0039).{cargo}{run}{mem}",
         id = card.id,
         title = card.title,

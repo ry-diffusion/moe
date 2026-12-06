@@ -254,6 +254,28 @@ CREATE TABLE IF NOT EXISTS bench_runs(
 CREATE INDEX IF NOT EXISTS bench_task ON bench_runs(task, agent, at);
 ";
 
+/// 1: schema + `profile_id` + `heal_attempts` applied once (before it, every open re-ran them).
+const SCHEMA_VERSION: i64 = 1;
+
+/// Adds the column unless the table has it (no failing ALTER on every open).
+fn add_column(conn: &Connection, table: &str, col: &str, decl: &str) -> Result<()> {
+    let have = conn.prepare(&format!("PRAGMA table_info({table})"))?.query_map([], |r| r.get::<_, String>(1))?.collect::<rusqlite::Result<Vec<_>>>()?;
+    if !have.iter().any(|c| c == col) {
+        conn.execute(&format!("ALTER TABLE {table} ADD COLUMN {col} {decl}"), [])?;
+    }
+    Ok(())
+}
+
+fn backup_before_gating(conn: &Connection, path: &Path) {
+    let dir = path.parent().unwrap_or(Path::new(".")).join("backups");
+    let file = dir.join(format!("moe-pre-user-version-{}.db", now()));
+    let r = std::fs::create_dir_all(&dir).map_err(|e| e.to_string()).and_then(|()| conn.execute("VACUUM INTO ?1", [file.to_string_lossy()]).map(|_| ()).map_err(|e| e.to_string()));
+    match r {
+        Ok(()) => tracing::info!(path = %file.display(), "database copied before the first schema-version gated open"),
+        Err(e) => tracing::warn!(error = %e, "database backup before the schema gating failed; continuing (the migration only adds missing pieces)"),
+    }
+}
+
 const CARD_COLS: &str = "id, project, title, spec, lane, urgent, session_key, branch, worktree, lease_epoch, lease_until, heartbeat_at, attempts, budget_tokens, spent_tokens, external_id, note, created_at, updated_at, heal_attempts";
 
 fn card_row(r: &rusqlite::Row<'_>) -> rusqlite::Result<Card> {
@@ -307,16 +329,70 @@ impl Db {
             std::fs::create_dir_all(dir)?;
         }
         let conn = Connection::open(path)?;
+        // The write path keeps the busy wait: one writer at a time, the others queue up to 5 s.
         conn.busy_timeout(Duration::from_secs(5))?;
         conn.pragma_update(None, "journal_mode", "WAL")?;
-        conn.execute_batch(SCHEMA)?;
-        let _ = conn.execute("ALTER TABLE sessions ADD COLUMN profile_id TEXT", []);
-        // Idempotent migration for existing moe.db files created before `heal_attempts`.
-        let _ = conn.execute("ALTER TABLE cards ADD COLUMN heal_attempts INTEGER NOT NULL DEFAULT 0", []);
+        // WAL + synchronous=NORMAL: a commit is not fsynced, only the checkpoint is. An app crash loses
+        // nothing; a power loss or OS crash may lose the last commits (a few seconds), never corrupts
+        // the file. Acceptable here: sessions are re-saved at every turn end (ADR 0040).
+        conn.pragma_update(None, "synchronous", "NORMAL")?;
+        // The WAL file shrinks back to ~16 MB after a checkpoint that follows a big save.
+        conn.pragma_update(None, "journal_size_limit", 16 * 1024 * 1024)?;
+        Self::migrate(&conn, path)?;
         tracing::debug!(path = %path.display(), "db open");
         let db = Db { conn };
         db.migrate_frame_fingerprints()?;
         Ok(db)
+    }
+
+    /// Opens a connection that cannot write. In WAL, readers do not wait for the writer, so the UI
+    /// reads through this one and never queues behind a write's busy wait (ADR 0040). The file must
+    /// already exist and be migrated (a `Db::open` came first).
+    pub fn open_read_only(path: &Path) -> Result<Self> {
+        use rusqlite::OpenFlags;
+        let conn = Connection::open_with_flags(path, OpenFlags::SQLITE_OPEN_READ_ONLY | OpenFlags::SQLITE_OPEN_NO_MUTEX)?;
+        conn.busy_timeout(Duration::from_secs(5))?;
+        Ok(Db { conn })
+    }
+
+    pub fn open_read_only_default() -> Result<Self> {
+        Self::open_read_only(&default_path())
+    }
+
+    /// Runs the schema and the column additions once per database: `user_version` records it, so the
+    /// next opens (one per plugin host, per writer thread) skip it. A database that already holds
+    /// data is copied to `backups/` before its first gated open.
+    fn migrate(conn: &Connection, path: &Path) -> Result<()> {
+        let version = |c: &Connection| c.query_row("PRAGMA user_version", [], |r| r.get::<_, i64>(0));
+        if version(conn)? >= SCHEMA_VERSION {
+            return Ok(());
+        }
+        let has_data = conn.query_row("SELECT count(*) FROM sqlite_master WHERE name = 'sessions'", [], |r| r.get::<_, i64>(0))? > 0;
+        if has_data {
+            backup_before_gating(conn, path);
+        }
+        // Another process may open at the same moment: whoever gets the lock first migrates.
+        conn.execute_batch("BEGIN IMMEDIATE")?;
+        let r = (|| -> Result<()> {
+            if version(conn)? >= SCHEMA_VERSION {
+                return Ok(());
+            }
+            conn.execute_batch(SCHEMA)?;
+            add_column(conn, "sessions", "profile_id", "TEXT")?;
+            // Existing moe.db files created before `heal_attempts`.
+            add_column(conn, "cards", "heal_attempts", "INTEGER NOT NULL DEFAULT 0")?;
+            conn.pragma_update(None, "user_version", SCHEMA_VERSION)?;
+            tracing::info!(version = SCHEMA_VERSION, "database schema applied");
+            Ok(())
+        })();
+        match r {
+            Ok(()) => conn.execute_batch("COMMIT")?,
+            Err(e) => {
+                let _ = conn.execute_batch("ROLLBACK");
+                return Err(e);
+            }
+        }
+        Ok(())
     }
 
     /// Once: links made before per-frame fingerprints hold the document hash in `revision`. Zero
@@ -1125,6 +1201,83 @@ mod tests {
         assert_eq!(cards.len(), 1);
         assert_eq!(cards[0].heal_attempts, 0);
         assert_eq!(db.bump_heal_attempts(cards[0].id).unwrap(), 1);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    fn temp_dir(tag: &str) -> PathBuf {
+        let dir = std::env::temp_dir().join(format!("moe-db-{tag}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        dir
+    }
+
+    fn user_version(db: &Db) -> i64 {
+        db.conn.query_row("PRAGMA user_version", [], |r| r.get(0)).unwrap()
+    }
+
+    #[test]
+    fn a_read_completes_while_another_connection_holds_a_write_transaction() {
+        let dir = temp_dir("readwhilewrite");
+        let path = dir.join("moe.db");
+        let writer = Db::open(&path).unwrap();
+        let id = writer.add_card(&NewCard { project: "p".into(), title: "t".into(), ..Default::default() }).unwrap();
+        // The writer's transaction stays open: a second writer would wait out the busy timeout.
+        writer.conn.execute_batch("BEGIN IMMEDIATE").unwrap();
+        writer.conn.execute("UPDATE cards SET title = 'uncommitted' WHERE id = ?1", [id]).unwrap();
+        let reader = Db::open_read_only(&path).unwrap();
+        let started = std::time::Instant::now();
+        assert_eq!(reader.card(id).unwrap().title, "t");
+        assert_eq!(reader.cards(None).unwrap().len(), 1);
+        assert!(reader.setting("nope").unwrap().is_none());
+        assert!(started.elapsed() < Duration::from_millis(500), "reads waited behind the write: {:?}", started.elapsed());
+        // And it cannot write.
+        assert!(reader.set_setting("k", "v").is_err());
+        writer.conn.execute_batch("COMMIT").unwrap();
+        assert_eq!(reader.card(id).unwrap().title, "uncommitted");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_fresh_database_gets_the_schema_once_and_no_backup() {
+        let dir = temp_dir("fresh");
+        let path = dir.join("moe.db");
+        let db = Db::open(&path).unwrap();
+        assert_eq!(user_version(&db), SCHEMA_VERSION);
+        assert_eq!(db.cards(None).unwrap().len(), 0);
+        assert!(!dir.join("backups").exists());
+        let sync: i64 = db.conn.query_row("PRAGMA synchronous", [], |r| r.get(0)).unwrap();
+        assert_eq!(sync, 1, "NORMAL");
+        let limit: i64 = db.conn.query_row("PRAGMA journal_size_limit", [], |r| r.get(0)).unwrap();
+        assert_eq!(limit, 16 * 1024 * 1024);
+        // Second open: nothing re-runs. Drop a table the schema creates; it must not come back.
+        db.conn.execute_batch("DROP TABLE bench_runs").unwrap();
+        drop(db);
+        let again = Db::open(&path).unwrap();
+        assert!(again.conn.prepare("SELECT 1 FROM bench_runs").is_err(), "schema ran again on a gated open");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_pre_gating_database_is_backed_up_migrated_and_then_left_alone() {
+        let dir = temp_dir("pregate");
+        let path = dir.join("moe.db");
+        {
+            // What today's builds leave behind: full schema, user_version 0, columns already added.
+            let old = Db::open(&path).unwrap();
+            old.add_card(&NewCard { project: "p".into(), title: "kept".into(), ..Default::default() }).unwrap();
+            old.conn.execute_batch("PRAGMA user_version = 0").unwrap();
+        }
+        let db = Db::open(&path).unwrap();
+        assert_eq!(user_version(&db), SCHEMA_VERSION);
+        assert_eq!(db.cards(None).unwrap()[0].title, "kept");
+        let backups: Vec<_> = std::fs::read_dir(dir.join("backups")).unwrap().collect();
+        assert_eq!(backups.len(), 1);
+        let copy = backups[0].as_ref().unwrap().path();
+        assert_eq!(Db::open_read_only(&copy).unwrap().cards(None).unwrap()[0].title, "kept");
+        drop(db);
+        // Opened again: no new backup, and the columns are not added a second time.
+        Db::open(&path).unwrap();
+        assert_eq!(std::fs::read_dir(dir.join("backups")).unwrap().count(), 1);
         let _ = std::fs::remove_dir_all(&dir);
     }
 }

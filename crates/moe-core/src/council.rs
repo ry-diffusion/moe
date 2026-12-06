@@ -32,7 +32,12 @@ const GUARDED: [(&str, &[&str]); 7] = [
 /// Why the council must not decide `text`, if so.
 pub fn guardrail(text: &str) -> Option<&'static str> {
     let t = text.to_lowercase();
-    GUARDED.iter().find(|(_, words)| words.iter().any(|w| t.contains(w))).map(|(why, _)| *why)
+    GUARDED.iter().find(|(_, words)| words.iter().any(|w| starts_a_word(&t, w))).map(|(why, _)| *why)
+}
+
+/// `w` appears where a word begins: "rm " must not match "perform ", nor "ssh " "refresh ".
+fn starts_a_word(t: &str, w: &str) -> bool {
+    t.match_indices(w).any(|(i, _)| t[..i].chars().next_back().is_none_or(|c| !c.is_alphanumeric()))
 }
 
 /// Tools whose permission prompt the council may answer: they only read, or edit files in the
@@ -255,6 +260,8 @@ mod tests {
             assert!(guardrail(t).is_some(), "{t}");
         }
         assert!(guardrail("The worker asks to run the tool Read on: src/main.rs").is_none());
+        assert!(guardrail("perform a full rewrite; the platform transform stays; refresh the cache").is_none(), "only where a word begins");
+        assert!(guardrail("then `rm -rf target` and (ssh host)").is_some());
     }
 
     #[test]
