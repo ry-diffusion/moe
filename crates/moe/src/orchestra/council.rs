@@ -97,19 +97,63 @@ fn add_spent(project: &Path, tokens: i64) {
 
 fn run_member(m: &Member, prompt: &str) -> Result<String, String> {
     match m.engine {
-        Engine::Claude => super::consequences::run_claude(m.model, prompt, TIMEOUT),
+        Engine::Claude => super::consequences::run_claude(&m.model, prompt, TIMEOUT),
         Engine::Codex => {
             let bin = moe_acp::which("codex").ok_or("the codex CLI was not found")?;
             let out = std::env::temp_dir().join(format!("moe-council-{}-{}.txt", std::process::id(), m.role));
             let mut command = Command::new(bin);
             // The user's config may say xhigh (minutes per answer) and a notify hook that opens other apps.
             command.args(["exec", "--skip-git-repo-check", "--ephemeral", "-s", "read-only", "-c", "model_reasoning_effort=\"low\"", "-c", "notify=[]", "-C"]).arg(std::env::temp_dir()).arg("-o").arg(&out).arg("-").current_dir(std::env::temp_dir());
+            // The user's MCP servers and hooks start before codex answers; spawned by Moe, some never come up (150 s timeouts).
+            match CODEX_HOME.get_or_init(council_codex_home) {
+                Ok(home) => {
+                    command.env("CODEX_HOME", home);
+                }
+                Err(e) => tracing::warn!(error = %e, "council: no isolated codex home; using the user's"),
+            }
+            if !m.model.is_empty() {
+                command.args(["-m", &m.model]);
+            }
             let (status, _, stderr) = crate::platform::run_in_process_group_with_input(command, "codex", TIMEOUT, Some(prompt.to_owned()))?;
             let text = std::fs::read_to_string(&out);
             let _ = std::fs::remove_file(&out);
             if status.success() { text.map_err(|e| e.to_string()) } else { Err(short(&stderr, 300)) }
         }
     }
+}
+
+/// Built once per launch: parallel members would otherwise rewrite the same config.toml at once.
+static CODEX_HOME: std::sync::OnceLock<Result<PathBuf, String>> = std::sync::OnceLock::new();
+
+/// A `CODEX_HOME` for council members: the user's login and model choice, none of their MCP servers, hooks or notify.
+fn council_codex_home() -> Result<PathBuf, String> {
+    let user = std::env::var_os("CODEX_HOME").map_or_else(|| moe_acp::home_dir().join(".codex"), PathBuf::from);
+    let home = crate::settings::data_dir().join("codex-council");
+    std::fs::create_dir_all(&home).map_err(|e| e.to_string())?;
+    let auth = home.join("auth.json");
+    if std::fs::symlink_metadata(&auth).is_err() {
+        link(&user.join("auth.json"), &auth)?;
+    }
+    let config = std::fs::read_to_string(user.join("config.toml")).unwrap_or_default();
+    std::fs::write(home.join("config.toml"), model_config(&config)).map_err(|e| e.to_string())?;
+    Ok(home)
+}
+
+#[cfg(unix)]
+fn link(from: &Path, to: &Path) -> Result<(), String> {
+    std::os::unix::fs::symlink(from, to).map_err(|e| e.to_string())
+}
+
+#[cfg(not(unix))]
+fn link(from: &Path, to: &Path) -> Result<(), String> {
+    std::fs::copy(from, to).map(drop).map_err(|e| e.to_string())
+}
+
+/// Only the keys that pick the model and how to reach it, from the user's codex config.
+fn model_config(user: &str) -> String {
+    let Ok(toml::Value::Table(t)) = user.parse::<toml::Value>() else { return String::new() };
+    let kept: toml::map::Map<String, toml::Value> = t.into_iter().filter(|(k, _)| matches!(k.as_str(), "model" | "model_provider" | "model_providers" | "service_tier")).collect();
+    toml::to_string(&kept).unwrap_or_default()
 }
 
 /// The result of a council: what was asked, who voted, what won.
@@ -147,8 +191,19 @@ fn round(roster: &[Member], q: &Question, f: &Framing, previous: &[(String, Answ
     votes
 }
 
-fn deliberate(q: &Question, preset: Option<Framing>) -> Result<Outcome, String> {
-    let roster = cn::roster(moe_acp::which("claude").is_some(), moe_acp::which("codex").is_some());
+/// Who sits on this project's council: the default roster with the picks from the board (`council_<role>_agent` / `_model`).
+pub fn council_roster(project: &Path) -> Vec<Member> {
+    cn::roster_with(moe_acp::which("claude").is_some(), moe_acp::which("codex").is_some(), |role| {
+        let engine = match super::project_pick(project, &format!("council_{role}_agent"))?.as_str() {
+            "claude" => Engine::Claude,
+            "codex" => Engine::Codex,
+            _ => return None,
+        };
+        Some((engine, super::project_pick(project, &format!("council_{role}_model")).unwrap_or_default()))
+    })
+}
+
+fn deliberate(roster: &[Member], q: &Question, preset: Option<Framing>) -> Result<Outcome, String> {
     let Some(first) = roster.first() else { return Err("no agent CLI (claude or codex) was found".into()) };
     let mut tokens = 0;
     let framing = if let Some(f) = preset {
@@ -162,9 +217,9 @@ fn deliberate(q: &Question, preset: Option<Framing>) -> Result<Outcome, String> 
     if framing.guarded {
         return Err("an option is irreversible or outward-facing: the user decides".into());
     }
-    let first_round = round(&roster, q, &framing, &[], &mut tokens);
+    let first_round = round(roster, q, &framing, &[], &mut tokens);
     // Only members that answered get a rebuttal round: one that timed out would just time out again.
-    let answered: Vec<Member> = roster.iter().filter(|m| first_round.iter().any(|(r, _)| r == m.role)).copied().collect();
+    let answered: Vec<Member> = roster.iter().filter(|m| first_round.iter().any(|(r, _)| r == m.role)).cloned().collect();
     let votes = if first_round.len() < 2 { first_round } else { round(&answered, q, &framing, &first_round, &mut tokens) };
     // A member that fell out in the rebuttal round keeps its first answer.
     let votes: Vec<_> = roster.iter().filter_map(|m| votes.iter().find(|(r, _)| r == m.role).cloned()).collect();
@@ -240,6 +295,7 @@ impl Moe {
             return note("the daily council budget is spent");
         }
         let adrs = list_adrs(project).into_iter().filter(|(_, _, status, _)| status == "accepted").map(|(n, title, _, _)| format!("ADR {n:04} {title}")).collect();
+        let roster = council_roster(project);
         let job = Job { subject, project: project.to_path_buf(), card, question, adrs };
         self.council.inflight += 1;
         tracing::info!(card = id, subject = ?job.subject, "council: deliberating");
@@ -249,7 +305,7 @@ impl Moe {
                 .spawn(async move {
                     let (title, spec) = job.card.as_ref().map_or((String::new(), String::new()), |c| (c.title.clone(), short(&c.spec, 3000)));
                     let q = Question { card_title: &title, card_spec: &spec, question: &job.question, adrs: &job.adrs };
-                    let r = deliberate(&q, preset(&job.subject));
+                    let r = deliberate(&roster, &q, preset(&job.subject));
                     if let Ok(o) = &r {
                         add_spent(&job.project, o.tokens);
                     }
@@ -353,6 +409,18 @@ impl Moe {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn council_codex_config_keeps_only_the_model_choice() {
+        let user = "model = \"m1\"\nmodel_reasoning_effort = \"xhigh\"\nnotify = [\"x\"]\nmodel_provider = \"p\"\n[model_providers.p]\nbase_url = \"http://h\"\n[mcp_servers.a]\ncommand = \"a\"\n";
+        let kept: toml::Value = super::model_config(user).parse().unwrap();
+        assert_eq!(kept["model"].as_str(), Some("m1"));
+        assert_eq!(kept["model_providers"]["p"]["base_url"].as_str(), Some("http://h"));
+        for gone in ["mcp_servers", "notify", "model_reasoning_effort"] {
+            assert!(kept.get(gone).is_none(), "{gone}");
+        }
+        assert_eq!(super::model_config("not toml ["), "");
+    }
+
     use super::*;
 
     #[test]
