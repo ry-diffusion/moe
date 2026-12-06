@@ -19,7 +19,3 @@ Reject migration while connecting would leave recovery unavailable exactly when 
 ## Consequences
 
 The app thread can retire a connection immediately. If an older blocking startup already owns the lock, the replacement waits for it, then the holder's existing cleanup replaces the outgoing process. The socket key and persisted state stay stable.
-
-## Notes: adapter lock order (card #251)
-
-In `moe-adapters/src/claude.rs` the order is `order` → `turn`, with `stdin` a leaf. `steer`, `change_steer` and `cancel` take `order` so their pipe writes keep their call order. `turn` is held only for bookkeeping, never across a write to the child's stdin, and no reply or `done` callback runs while `turn` or `order` is held (the reader thread's `result`, change-steer response and exit paths included), so a reply may re-enter `cancel`. Steers and changes are registered before the write and undone if it fails. `codex.rs` was audited: `stdin` is only held for the write itself and `waiting` is released before a reply runs, so it needed no change. In `moe-plugins`, `Shared` is locked with `PoisonError::into_inner`, and `ui()` runs plugin closures under `catch_unwind` and logs a panic.
