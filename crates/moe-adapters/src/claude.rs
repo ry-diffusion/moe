@@ -4,7 +4,7 @@ use std::collections::{HashMap, HashSet};
 use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::process::{Child, ChildStdin, Command, Stdio};
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, PoisonError};
 
 use serde_json::{Value, json};
 
@@ -56,6 +56,9 @@ pub struct Claude {
     model: Mutex<Option<String>>,
     mode: Mutex<Option<String>>,
     stdin: Mutex<ChildStdin>,
+    /// Orders steer / `change_steer` / cancel writes (ADR 0033 notes). Lock order: `order` → `turn`;
+    /// `stdin` is a leaf. Neither `turn` nor `order` is held while calling a reply callback.
+    order: Mutex<()>,
     child: Mutex<Child>,
     turn: Arc<Mutex<Turn>>,
 }
@@ -198,7 +201,7 @@ impl Claude {
         tracing::info!(bin = %bin.display(), cwd = %cwd.display(), mcp = servers.len(), "claude started");
         let stdin = child.stdin.take().ok_or(AdapterError::Backend("claude has no stdin".into()))?;
         let stdout = child.stdout.take().ok_or(AdapterError::Backend("claude has no stdout".into()))?;
-        let me = Arc::new(Claude { mode: Mutex::new(choice.permission_mode.clone()), model: Mutex::new(choice.model.clone()), stdin: Mutex::new(stdin), child: Mutex::new(child), turn: Arc::new(Mutex::new(Turn { done: None, cancelled: false, steers: HashMap::new(), changes: HashMap::new(), result: None })) });
+        let me = Arc::new(Claude { mode: Mutex::new(choice.permission_mode.clone()), model: Mutex::new(choice.model.clone()), stdin: Mutex::new(stdin), order: Mutex::new(()), child: Mutex::new(child), turn: Arc::new(Mutex::new(Turn { done: None, cancelled: false, steers: HashMap::new(), changes: HashMap::new(), result: None })) });
 
         let weak = Arc::downgrade(&me);
         let turn_end = me.turn.clone();
@@ -257,30 +260,52 @@ impl Backend for Claude {
     }
 
     fn steer(&self, blocks: &[Value], message: Option<u64>, now: bool, reply: Done) {
-        let mut t = self.turn.lock().unwrap();
-        if t.done.is_none() || t.cancelled {
-            return reply(Err("no turn running".into()));
-        }
-        let uuid = uuid4();
-        tracing::info!(%uuid, "claude steer");
-        match try_write_line(&self.stdin, &steer_line(&uuid, blocks, now)) {
-            Ok(()) => {
-                t.steers.insert(uuid.clone(), Steer { message, blocks: blocks.to_vec() });
-                reply(Ok(json!({"uuid": uuid, "pending": message.is_some()})));
+        // `order` keeps this write ahead of a later cancel's; `turn` is only held for bookkeeping,
+        // never across the pipe write, and `reply` runs with no lock held (it may re-enter).
+        let result = {
+            let _order = self.order.lock().unwrap_or_else(PoisonError::into_inner);
+            {
+                let t = self.turn.lock().unwrap();
+                if t.done.is_none() || t.cancelled {
+                    drop(t);
+                    return reply(Err("no turn running".into()));
+                }
             }
-            Err(e) => reply(Err(e.to_string())),
-        }
+            let uuid = uuid4();
+            tracing::info!(%uuid, "claude steer");
+            // Registered before the write so the reader thread can never see the echo first.
+            self.turn.lock().unwrap().steers.insert(uuid.clone(), Steer { message, blocks: blocks.to_vec() });
+            match try_write_line(&self.stdin, &steer_line(&uuid, blocks, now)) {
+                Ok(()) => Ok(json!({"uuid": uuid, "pending": message.is_some()})),
+                Err(e) => {
+                    self.turn.lock().unwrap().steers.remove(&uuid);
+                    Err(e.to_string())
+                }
+            }
+        };
+        reply(result);
     }
 
     fn change_steer(&self, message: u64, now: bool, reply: Done) {
-        let mut t = self.turn.lock().unwrap();
-        let Some(uuid) = t.steers.iter().find(|(_, s)| s.message == Some(message)).map(|(u, _)| u.clone()) else {
-            return reply(Ok(json!({"applied": false})));
+        let failure = {
+            let _order = self.order.lock().unwrap_or_else(PoisonError::into_inner);
+            let uuid = self.turn.lock().unwrap().steers.iter().find(|(_, s)| s.message == Some(message)).map(|(u, _)| u.clone());
+            let Some(uuid) = uuid else {
+                return reply(Ok(json!({"applied": false})));
+            };
+            let rid = format!("moe-steer-change-{}", next_id());
+            // Registered before the write, like steer; undone if the write fails.
+            self.turn.lock().unwrap().changes.insert(rid.clone(), (uuid.clone(), now, reply));
+            match try_write_line(&self.stdin, &json!({"type": "control_request", "request_id": rid, "request": {"subtype": "cancel_async_message", "message_uuid": uuid}})) {
+                Ok(()) => return,
+                Err(e) => {
+                    let back = self.turn.lock().unwrap().changes.remove(&rid);
+                    back.map(|(_, _, reply)| (reply, e.to_string()))
+                }
+            }
         };
-        let rid = format!("moe-steer-change-{}", next_id());
-        match try_write_line(&self.stdin, &json!({"type": "control_request", "request_id": rid, "request": {"subtype": "cancel_async_message", "message_uuid": uuid}})) {
-            Ok(()) => { t.changes.insert(rid, (uuid, now, reply)); }
-            Err(e) => reply(Err(e.to_string())),
+        if let Some((reply, e)) = failure {
+            reply(Err(e));
         }
     }
 
@@ -306,19 +331,34 @@ impl Backend for Claude {
     }
 
     fn cancel(&self) {
-        let mut t = self.turn.lock().unwrap();
-        t.cancelled = true;
-        t.steers.clear();
-        for (_, (_, _, reply)) in t.changes.drain() {
+        let _order = self.order.lock().unwrap_or_else(PoisonError::into_inner);
+        let replies: Vec<Done> = {
+            let mut t = self.turn.lock().unwrap();
+            t.cancelled = true;
+            t.steers.clear();
+            t.changes.drain().map(|(_, (_, _, reply))| reply).collect()
+        };
+        for reply in replies {
             reply(Ok(json!({"applied": false})));
         }
         tracing::info!("interrupting claude");
         // cancel_queued: unread steers go too, so no turn starts after Stop.
         write_line(&self.stdin, &json!({"type": "control_request", "request_id": format!("moe-int-{}", next_id()), "request": {"subtype": "interrupt", "cancel_queued": true}}));
-        if let Some(result) = &mut t.result {
-            result["stopReason"] = json!("cancelled");
+        let finished = {
+            let mut t = self.turn.lock().unwrap();
+            if let Some(result) = &mut t.result {
+                result["stopReason"] = json!("cancelled");
+            }
+            if t.steers.is_empty() && t.result.is_some() {
+                let result = t.result.take().unwrap();
+                t.done.take().map(|done| (done, result))
+            } else {
+                None
+            }
+        };
+        if let Some((done, result)) = finished {
+            done(Ok(result));
         }
-        t.finish();
     }
 }
 
@@ -1047,10 +1087,29 @@ mod tests {
         let mut child = Command::new("cmd.exe").args(["/C", "exit 0"]).stdin(Stdio::piped()).spawn().unwrap();
         let stdin = child.stdin.take().unwrap();
         child.wait().unwrap();
-        let claude = Claude { mode: Mutex::new(None), model: Mutex::new(None), stdin: Mutex::new(stdin), child: Mutex::new(child), turn: Arc::new(Mutex::new(Turn { done: None, cancelled: false, steers: HashMap::new(), changes: HashMap::new(), result: None })) };
+        let claude = Claude { mode: Mutex::new(None), model: Mutex::new(None), stdin: Mutex::new(stdin), order: Mutex::new(()), child: Mutex::new(child), turn: Arc::new(Mutex::new(Turn { done: None, cancelled: false, steers: HashMap::new(), changes: HashMap::new(), result: None })) };
         let (tx, rx) = std::sync::mpsc::channel();
         claude.prompt(&[json!({"type": "text", "text": "hi"})], &Choice::default(), Box::new(move |r| tx.send(r).unwrap()));
         assert_eq!(rx.recv_timeout(std::time::Duration::from_secs(10)).unwrap().unwrap_err(), "claude exited");
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_steer_reply_that_reenters_cancel_does_not_deadlock() {
+        let mut child = Command::new("/bin/sh").args(["-c", "cat >/dev/null"]).stdin(Stdio::piped()).spawn().unwrap();
+        let stdin = child.stdin.take().unwrap();
+        let claude = Arc::new(Claude { mode: Mutex::new(None), model: Mutex::new(None), stdin: Mutex::new(stdin), order: Mutex::new(()), child: Mutex::new(child), turn: Arc::new(Mutex::new(Turn { done: Some(Box::new(|_| {})), cancelled: false, steers: HashMap::new(), changes: HashMap::new(), result: None })) });
+        let (tx, rx) = std::sync::mpsc::channel();
+        let me = claude.clone();
+        std::thread::spawn(move || {
+            let inner = me.clone();
+            me.steer(&[json!({"type": "text", "text": "x"})], Some(1), false, Box::new(move |r| {
+                inner.cancel();
+                tx.send(r).unwrap();
+            }));
+        });
+        assert!(rx.recv_timeout(std::time::Duration::from_secs(10)).expect("steer reply re-entering cancel deadlocked").is_ok());
+        assert!(claude.turn.lock().unwrap().cancelled);
     }
 
     #[test]
