@@ -1,0 +1,325 @@
+//! What Moe picks up again after a crash, freeze or restart (card #253).
+//!
+//! Gates, reviewers, an integrate and councils live only in memory, so a restart strands
+//! their cards. Every decision here is pure over (lane, card events, live sessions, what git
+//! shows); the markers it reads are written to `card_events` *before* the work they describe,
+//! so a second crash resumes the same way. Applying the plans is in `Moe::resume_in_flight`.
+
+use std::path::Path;
+
+use super::git;
+
+/// Logged (kind "gate") when the gates pass, before the reviewer starts: `gates passed at <sha>`.
+pub(super) const GATES_PASSED: &str = "gates passed at ";
+/// Logged (kind "gate") each time startup re-runs gates or re-spawns a reviewer for a card.
+pub(super) const RESUMED: &str = "resumed at startup";
+/// Logged (kind "gate") before an integrate merges: `integrate started base=<sha> head=<sha>`.
+pub(super) const INTEGRATE_STARTED: &str = "integrate started ";
+/// Logged (kind "gate") when an integrate ends, whatever the result.
+pub(super) const INTEGRATE_FINISHED: &str = "integrate finished";
+/// Logged (kind "council") before a council deliberates a card's question.
+pub(super) const COUNCIL_PENDING: &str = "council pending";
+/// Logged (kind "council") when that council ended, with or without a decision.
+pub(super) const COUNCIL_FINISHED: &str = "council finished";
+/// The system message an idle worker with a card in building gets once.
+pub(super) const WORKER_NUDGE: &str = "[moe] Moe restarted; if your last board_move or tool call failed, retry it now.";
+/// Startup resumes of one validating card before a person looks at it.
+const MAX_RESUMES: usize = 2;
+
+/// (kind, text) of a card event, oldest first.
+pub(super) type Ev = (String, String);
+
+/// Dry-run: only log what would be resumed (`MOE_RESUME_DRY_RUN=1`).
+pub(super) fn dry_run() -> bool {
+    std::env::var("MOE_RESUME_DRY_RUN").is_ok_and(|v| !v.is_empty() && v != "0")
+}
+
+/// The events since the card last moved lane.
+fn since_last_move(events: &[Ev]) -> &[Ev] {
+    let start = events.iter().rposition(|(k, _)| k == "move").map_or(0, |i| i + 1);
+    &events[start..]
+}
+
+#[derive(Debug, PartialEq, Eq)]
+pub(super) enum ValidatingPlan {
+    /// A reviewer runs, or the card is not ours to touch.
+    Leave,
+    /// The gates never finished (or finished on other code): run them again.
+    Regate,
+    /// The gates passed on this exact sha but no reviewer is running: start one.
+    Reviewer(String),
+    /// Not resumed automatically; a person decides, with this note.
+    NeedsYou(String),
+}
+
+/// A card in validating after a restart. `head` is the worktree's HEAD, `over_budget` the
+/// card's token budget guard, `reviewer_live` a reviewer session with a client.
+pub(super) fn plan_validating(lane: &str, events: &[Ev], head: Option<&str>, reviewer_live: bool, over_budget: bool) -> ValidatingPlan {
+    if lane != "validating" || reviewer_live {
+        return ValidatingPlan::Leave;
+    }
+    let recent = since_last_move(events);
+    if over_budget {
+        return ValidatingPlan::NeedsYou("Moe restarted while this card was in validating and its token budget is spent; it was not re-run. A person decides.".into());
+    }
+    let resumes = recent.iter().filter(|(k, t)| k == "gate" && t.starts_with(RESUMED)).count();
+    if resumes >= MAX_RESUMES {
+        return ValidatingPlan::NeedsYou(format!("Moe restarted {resumes} times with this card in validating and it never finished; a person needs to look."));
+    }
+    let passed = recent.iter().rev().find_map(|(k, t)| (k == "gate").then(|| t.strip_prefix(GATES_PASSED)).flatten());
+    match (passed, head) {
+        (Some(sha), Some(head)) if sha.trim() == head => ValidatingPlan::Reviewer(head.to_string()),
+        _ => ValidatingPlan::Regate,
+    }
+}
+
+/// The base and card-branch shas of an integrate that started and never finished.
+pub(super) fn pending_integrate(events: &[Ev]) -> Option<(String, String)> {
+    let last = events.iter().rposition(|(k, t)| k == "gate" && t.starts_with(INTEGRATE_STARTED))?;
+    if events[last + 1..].iter().any(|(k, t)| k == "gate" && t.starts_with(INTEGRATE_FINISHED)) {
+        return None;
+    }
+    let rest = events[last].1.strip_prefix(INTEGRATE_STARTED)?;
+    let field = |name: &str| rest.split_whitespace().find_map(|w| w.strip_prefix(name)).map(str::to_string);
+    Some((field("base=")?, field("head=")?))
+}
+
+/// What the project checkout looks like.
+#[derive(Debug, PartialEq, Eq, Clone)]
+pub(super) struct Checkout {
+    pub head: String,
+    /// `MERGE_HEAD`, when a merge is in progress.
+    pub merge_head: Option<String>,
+    /// Parents of HEAD.
+    pub parents: Vec<String>,
+    /// `git status --porcelain` is empty.
+    pub clean: bool,
+}
+
+#[derive(Debug, PartialEq, Eq)]
+pub(super) enum IntegrateAction {
+    /// The merge never happened (or the card is not mid-integrate).
+    Nothing,
+    /// `git merge --abort`: the merge was still in progress and is the card's.
+    AbortMerge,
+    /// `git reset --keep <base>`: a merge commit of exactly this card on a clean checkout.
+    UndoMerge(String),
+    /// Anything else: never touched automatically.
+    NeedsYou(String),
+}
+
+/// Decides what to do with a checkout left by an integrate of (`base`, `head`) that never finished.
+pub(super) fn plan_integrate(base: &str, head: &str, co: &Checkout) -> IntegrateAction {
+    match &co.merge_head {
+        Some(m) if m == head && co.head == base => return IntegrateAction::AbortMerge,
+        Some(m) => return IntegrateAction::NeedsYou(format!("a merge of {m} is in progress in the project checkout, not the card's {head}; finish or abort it by hand")),
+        None => {}
+    }
+    if co.head == base {
+        return IntegrateAction::Nothing;
+    }
+    let is_ours = co.parents.len() == 2 && co.parents[0] == base && co.parents[1] == head;
+    if is_ours && co.clean {
+        IntegrateAction::UndoMerge(base.to_string())
+    } else if is_ours {
+        IntegrateAction::NeedsYou(format!("Moe restarted mid-integrate: the merge {} is in the project checkout but the checkout has local changes, so it was not undone. Undo it by hand (git reset --keep {base}) or verify it", co.head))
+    } else {
+        IntegrateAction::NeedsYou(format!("Moe restarted mid-integrate: the project checkout is at {} and is not the card's merge of {head} on {base}; check it by hand", co.head))
+    }
+}
+
+/// Reads the checkout; Err when git cannot be asked.
+pub(super) fn read_checkout(project: &Path) -> Result<Checkout, String> {
+    let head = git(project, &["rev-parse", "HEAD"])?;
+    let merge_head = git(project, &["rev-parse", "-q", "--verify", "MERGE_HEAD"]).ok().filter(|s| !s.is_empty());
+    let parents = git(project, &["rev-list", "--parents", "-n", "1", "HEAD"])?.split_whitespace().skip(1).map(str::to_string).collect();
+    let clean = git(project, &["status", "--porcelain"])?.is_empty();
+    Ok(Checkout { head, merge_head, parents, clean })
+}
+
+/// Applies an integrate plan to the checkout; returns the line for the card's log.
+pub(super) fn apply_integrate(project: &Path, plan: &IntegrateAction) -> Result<String, String> {
+    match plan {
+        IntegrateAction::Nothing => Ok("the merge never started; nothing to undo".into()),
+        IntegrateAction::AbortMerge => git(project, &["merge", "--abort"]).map(|_| "an unfinished merge was aborted".into()),
+        IntegrateAction::UndoMerge(base) => git(project, &["reset", "--keep", base]).map(|_| format!("the merge left by the interrupted integrate was undone (reset to {base})")),
+        IntegrateAction::NeedsYou(why) => Err(why.clone()),
+    }
+}
+
+/// A council that began and never ended.
+pub(super) fn council_interrupted(events: &[Ev]) -> bool {
+    let pending = events.iter().rposition(|(k, t)| k == "council" && t.starts_with(COUNCIL_PENDING));
+    let finished = events.iter().rposition(|(k, t)| k == "council" && t.starts_with(COUNCIL_FINISHED));
+    match (pending, finished) {
+        (Some(p), Some(f)) => p > f,
+        (Some(_), None) => true,
+        _ => false,
+    }
+}
+
+/// A worker idle (no turn, nothing queued, already briefed) that owns a card in building.
+pub(super) fn should_nudge_worker(lane: &str, owns_card: bool, running: bool, queued: bool, briefed: bool, archived: bool) -> bool {
+    lane == "building" && owns_card && !running && !queued && briefed && !archived
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn ev(k: &str, t: &str) -> Ev {
+        (k.into(), t.into())
+    }
+
+    #[test]
+    fn validating_without_markers_regates() {
+        let e = [ev("move", "ready? no: building → validating"), ev("gate", "waiting for a slot")];
+        assert_eq!(plan_validating("validating", &e, Some("abc"), false, false), ValidatingPlan::Regate);
+        assert_eq!(plan_validating("validating", &[], None, false, false), ValidatingPlan::Regate);
+    }
+
+    #[test]
+    fn a_live_reviewer_or_another_lane_is_left_alone() {
+        assert_eq!(plan_validating("validating", &[], None, true, false), ValidatingPlan::Leave);
+        for lane in ["inbox", "building", "ready", "needs_you", "done"] {
+            assert_eq!(plan_validating(lane, &[], None, false, false), ValidatingPlan::Leave, "{lane}");
+        }
+    }
+
+    #[test]
+    fn passed_gates_on_the_same_sha_respawn_the_reviewer() {
+        let e = [ev("move", "→ validating"), ev("gate", "gates passed at abc"), ev("gate", "gates passed; clean-context review started")];
+        assert_eq!(plan_validating("validating", &e, Some("abc"), false, false), ValidatingPlan::Reviewer("abc".into()));
+    }
+
+    #[test]
+    fn passed_gates_on_other_code_run_again() {
+        let e = [ev("move", "→ validating"), ev("gate", "gates passed at abc")];
+        assert_eq!(plan_validating("validating", &e, Some("def"), false, false), ValidatingPlan::Regate);
+        assert_eq!(plan_validating("validating", &e, None, false, false), ValidatingPlan::Regate);
+    }
+
+    #[test]
+    fn a_pass_from_before_the_last_move_does_not_count() {
+        let e = [ev("gate", "gates passed at abc"), ev("move", "validating → building"), ev("move", "building → validating")];
+        assert_eq!(plan_validating("validating", &e, Some("abc"), false, false), ValidatingPlan::Regate);
+    }
+
+    #[test]
+    fn the_budget_and_the_resume_cap_stop_the_loop() {
+        assert!(matches!(plan_validating("validating", &[], None, false, true), ValidatingPlan::NeedsYou(_)));
+        let e = [ev("move", "→ validating"), ev("gate", RESUMED), ev("gate", RESUMED)];
+        assert!(matches!(plan_validating("validating", &e, None, false, false), ValidatingPlan::NeedsYou(_)));
+        let one = [ev("move", "→ validating"), ev("gate", RESUMED)];
+        assert_eq!(plan_validating("validating", &one, None, false, false), ValidatingPlan::Regate);
+    }
+
+    /// Kill the app after each step of validating: every prefix resumes in a defined way.
+    #[test]
+    fn crash_at_every_step_of_validating() {
+        let steps = [ev("move", "building → validating"), ev("gate", "waiting for a slot"), ev("gate", "pass ok"), ev("gate", "gates passed at abc"), ev("gate", "gates passed; clean-context review started")];
+        let want = [ValidatingPlan::Regate, ValidatingPlan::Regate, ValidatingPlan::Regate, ValidatingPlan::Reviewer("abc".into()), ValidatingPlan::Reviewer("abc".into())];
+        for (n, want) in want.into_iter().enumerate() {
+            assert_eq!(plan_validating("validating", &steps[..=n], Some("abc"), false, false), want, "killed after step {n}");
+        }
+    }
+
+    #[test]
+    fn a_pending_integrate_is_read_from_its_marker() {
+        let started = ev("gate", "integrate started base=b1 head=h1");
+        assert_eq!(pending_integrate(std::slice::from_ref(&started)), Some(("b1".into(), "h1".into())));
+        assert_eq!(pending_integrate(&[started.clone(), ev("gate", "integrate finished: ok")]), None);
+        let again = [started, ev("gate", "integrate finished"), ev("gate", "integrate started base=b2 head=h2")];
+        assert_eq!(pending_integrate(&again), Some(("b2".into(), "h2".into())));
+        assert_eq!(pending_integrate(&[ev("gate", "pass")]), None);
+        assert_eq!(pending_integrate(&[ev("gate", "integrate started garbage")]), None);
+    }
+
+    fn co(head: &str, merge_head: Option<&str>, parents: &[&str], clean: bool) -> Checkout {
+        Checkout { head: head.into(), merge_head: merge_head.map(str::to_string), parents: parents.iter().map(ToString::to_string).collect(), clean }
+    }
+
+    #[test]
+    fn integrate_crash_cases() {
+        // Died before the merge: HEAD is still the base.
+        assert_eq!(plan_integrate("b", "h", &co("b", None, &["p"], true)), IntegrateAction::Nothing);
+        // Died with the merge in progress, the card's own: abort.
+        assert_eq!(plan_integrate("b", "h", &co("b", Some("h"), &["p"], false)), IntegrateAction::AbortMerge);
+        // Somebody else's merge in progress: hands off.
+        assert!(matches!(plan_integrate("b", "h", &co("b", Some("x"), &["p"], false)), IntegrateAction::NeedsYou(_)));
+        // The merge commit landed (gates unfinished): undo, only on a clean checkout.
+        assert_eq!(plan_integrate("b", "h", &co("m", None, &["b", "h"], true)), IntegrateAction::UndoMerge("b".into()));
+        assert!(matches!(plan_integrate("b", "h", &co("m", None, &["b", "h"], false)), IntegrateAction::NeedsYou(_)));
+        // A merge commit of something else, or a plain commit on top: hands off.
+        assert!(matches!(plan_integrate("b", "h", &co("m", None, &["b", "z"], true)), IntegrateAction::NeedsYou(_)));
+        assert!(matches!(plan_integrate("b", "h", &co("c", None, &["m"], true)), IntegrateAction::NeedsYou(_)));
+    }
+
+    #[test]
+    fn council_pending_without_finish_is_interrupted() {
+        assert!(!council_interrupted(&[]));
+        assert!(council_interrupted(&[ev("council", "council pending: Gate")]));
+        assert!(!council_interrupted(&[ev("council", "council pending: Gate"), ev("council", "council finished")]));
+        assert!(council_interrupted(&[ev("council", "council pending: Gate"), ev("council", "council finished"), ev("council", "council pending: Escalation")]));
+        assert!(!council_interrupted(&[ev("note", "council pending")]));
+    }
+
+    #[test]
+    fn only_idle_briefed_workers_with_a_building_card_are_nudged() {
+        assert!(should_nudge_worker("building", true, false, false, true, false));
+        assert!(!should_nudge_worker("validating", true, false, false, true, false));
+        assert!(!should_nudge_worker("building", false, false, false, true, false));
+        assert!(!should_nudge_worker("building", true, true, false, true, false));
+        assert!(!should_nudge_worker("building", true, false, true, true, false));
+        assert!(!should_nudge_worker("building", true, false, false, false, false));
+        assert!(!should_nudge_worker("building", true, false, false, true, true));
+    }
+
+    fn sh(d: &Path, args: &[&str]) -> String {
+        git(d, &[&["-c", "user.name=t", "-c", "user.email=t@t", "-c", "commit.gpgsign=false"], args].concat()).unwrap()
+    }
+
+    /// Crash injection against a real checkout: kill after the merge commit and mid-merge.
+    #[test]
+    fn crash_injection_on_a_real_checkout() {
+        let d = std::env::temp_dir().join(format!("moe-resume-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&d);
+        std::fs::create_dir_all(&d).unwrap();
+        sh(&d, &["init", "-q", "-b", "main"]);
+        std::fs::write(d.join("a"), "a").unwrap();
+        sh(&d, &["add", "."]);
+        sh(&d, &["commit", "-qm", "a"]);
+        sh(&d, &["checkout", "-qb", "feat"]);
+        std::fs::write(d.join("b"), "b").unwrap();
+        sh(&d, &["add", "."]);
+        sh(&d, &["commit", "-qm", "b"]);
+        sh(&d, &["checkout", "-q", "main"]);
+        let base = sh(&d, &["rev-parse", "HEAD"]);
+        let head = sh(&d, &["rev-parse", "feat"]);
+
+        let co0 = read_checkout(&d).unwrap();
+        assert_eq!(plan_integrate(&base, &head, &co0), IntegrateAction::Nothing);
+
+        // Killed mid-merge.
+        sh(&d, &["merge", "--no-ff", "--no-commit", "feat"]);
+        let plan = plan_integrate(&base, &head, &read_checkout(&d).unwrap());
+        assert_eq!(plan, IntegrateAction::AbortMerge);
+        apply_integrate(&d, &plan).unwrap();
+        assert_eq!(read_checkout(&d).unwrap(), co0);
+
+        // Killed after the merge commit, gates unfinished.
+        sh(&d, &["merge", "--no-ff", "--no-edit", "feat"]);
+        let plan = plan_integrate(&base, &head, &read_checkout(&d).unwrap());
+        assert_eq!(plan, IntegrateAction::UndoMerge(base.clone()));
+        apply_integrate(&d, &plan).unwrap();
+        assert_eq!(read_checkout(&d).unwrap(), co0);
+
+        // The merge commit plus a local edit: never undone.
+        sh(&d, &["merge", "--no-ff", "--no-edit", "feat"]);
+        std::fs::write(d.join("a"), "edited").unwrap();
+        let plan = plan_integrate(&base, &head, &read_checkout(&d).unwrap());
+        assert!(matches!(plan, IntegrateAction::NeedsYou(_)));
+        assert!(apply_integrate(&d, &plan).is_err());
+        let _ = std::fs::remove_dir_all(&d);
+    }
+}
