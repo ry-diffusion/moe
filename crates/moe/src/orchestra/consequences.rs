@@ -480,8 +480,8 @@ impl Moe {
     }
 
     /// Runs on every board change: no git, fs or report-context work here, only the cached spec check.
-    pub(crate) fn ensure_consequences(&mut self, cx: &mut Context<Self>) {
-        let all = store::read("cards", |db| db.cards(None)).unwrap_or_default();
+    /// `all` is the board the caller just read: one read per board change.
+    pub(crate) fn ensure_consequences(&mut self, all: &[Card], cx: &mut Context<Self>) {
         for card in all.iter().filter(|c| matches!(c.lane.as_str(), "inbox" | "ready")) {
             if super::is_worker_worktree(Path::new(&card.project)) {
                 continue;

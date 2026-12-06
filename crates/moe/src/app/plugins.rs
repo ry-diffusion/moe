@@ -212,16 +212,27 @@ impl Moe {
         .detach();
     }
 
-    pub fn refresh_cards_cache(&mut self) {
-        self.cards_by_id = Arc::new(load_cards_map());
-        // Built here, not per row per frame: the move log is a DB read.
-        let flags = self.cards_by_id.values().map(|c| {
-            let back = c.lane == "building"
-                && crate::store::read("card events", |db| db.events(c.id)).is_some_and(|ev| crate::view::sent_back(&ev, c.note.as_deref()));
+    /// Reads the board once (cards plus batched events, frames, blockers, council), rebuilds every
+    /// cache from it and returns the fresh cards (urgent first, oldest first) for the steps that follow.
+    pub fn refresh_cards_cache(&mut self) -> Vec<moe_db::Card> {
+        let snap = super::load_board_snapshot();
+        self.apply_board_snapshot(snap)
+    }
+
+    /// Installs `snap` in the caches; the card list comes back so callers need not read it again.
+    pub(super) fn apply_board_snapshot(&mut self, snap: super::BoardSnapshot) -> Vec<moe_db::Card> {
+        let super::BoardSnapshot { cards, meta, council } = snap;
+        self.cards_by_id = Arc::new(cards.iter().map(|c| (c.id, c.clone())).collect());
+        // Built here, not per row per frame.
+        let flags = cards.iter().map(|c| {
+            let back = meta.get(&c.id).is_some_and(|m| m.sent_back);
             let reviewing = self.sessions.iter().any(|r| r.role == "reviewer" && r.card_id == Some(c.id) && !r.archived);
             (c.id, (back, reviewing))
         });
         self.card_flags = Arc::new(flags.collect());
+        self.card_meta = Arc::new(meta);
+        self.council_cache = Arc::new(council);
+        cards
     }
 
     /// Opens the worker session for card `#id`, or its project board if no worker session exists.

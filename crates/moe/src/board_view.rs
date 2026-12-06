@@ -196,7 +196,8 @@ impl Moe {
         tracing::info!(project = %project.display(), "board opened");
         self.board = Some(project);
         self.current = None;
-        self.ensure_consequences(cx);
+        let cards = self.refresh_cards_cache();
+        self.ensure_consequences(&cards, cx);
         cx.notify();
     }
 
@@ -481,7 +482,7 @@ impl Moe {
             .child(i.t(if auto_on { "autopilot-on" } else { "autopilot-off" }));
         // ---- FSD toggle and the council's decisions (ADR 0029) --------------------------
         let fsd_on = crate::orchestra::fsd_enabled(project, coord.is_some());
-        let decisions = crate::store::read("council decisions", |db| db.council_decisions(&project.display().to_string())).unwrap_or_default();
+        let decisions = self.council_cache.get(&project.display().to_string()).cloned().unwrap_or_default();
         let fsd_toggle = Button::new("board-fsd")
             .ghost()
             .small()
@@ -973,7 +974,8 @@ impl Moe {
                     .child(i.t("card-urgent")),
             );
         }
-        let blockers = crate::store::read("open blockers", |db| db.open_blockers(id)).unwrap_or_default();
+        let meta = self.card_meta.get(&id).cloned().unwrap_or_default();
+        let blockers = meta.blockers;
         if !blockers.is_empty() && c.lane != "done" {
             let refs = blockers.iter().map(|(bid, _)| format!("#{bid}")).collect::<Vec<_>>().join(", ");
             top_meta = top_meta.child(
@@ -1040,8 +1042,8 @@ impl Moe {
         }
 
         // The FigCraft frames this card implements, and whether the review checked them (ADR 0028).
-        let frames = crate::store::read("card frames", |db| db.card_frames(id)).unwrap_or_default();
-        let checked = c.lane != "inbox" && crate::design_link::design_checked(&crate::store::read("card events", |db| db.events(id)).unwrap_or_default());
+        let frames = meta.frames;
+        let checked = meta.design_checked;
         let changed = self.design_changed.get(&id).cloned();
         let (changed_l, compare_l) = (i.t("card-design-changed"), i.t("card-design-compare"));
         let chips = (!frames.is_empty()).then(|| {
