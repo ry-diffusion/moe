@@ -288,14 +288,14 @@ fn ran_out_of_space(output: &str) -> bool {
     output.contains("No space left on device") || output.contains("os error 28")
 }
 
-/// The gates of an integrate: run in the project checkout, but with a Moe-private CARGO_TARGET_DIR so they never
+/// The gates of an integrate: run in the project checkout, but with a Moe-private `CARGO_TARGET_DIR` so they never
 /// block on (or block) bundle.sh and the user's own cargo sharing `target/` (ADR 0041).
 pub fn run_integrate_gates(project: &Path) -> (bool, String) {
     let timeout = gates_timeout(project);
     run_gates_with(project, timeout, integrate_env(project))
 }
 
-/// Worker env plus CARGO_TARGET_DIR pointing at the project's private integrate target. Cargo projects only.
+/// Worker env plus `CARGO_TARGET_DIR` pointing at the project's private integrate target. Cargo projects only.
 pub(super) fn integrate_env(project: &Path) -> Vec<(&'static str, String)> {
     let mut env = cargo_worker_env(project);
     if project.join("Cargo.toml").exists() {
