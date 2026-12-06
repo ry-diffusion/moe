@@ -182,6 +182,8 @@ pub struct Moe {
     pub loop_guard: moe_core::loopguard::LoopGuard,
     /// A card is being merged (merges are serial).
     pub integrating: Option<i64>,
+    /// ADR commits waiting for the integrate to release the checkout (project, card, commit).
+    pub(crate) adr_deferred: Vec<(std::path::PathBuf, Option<i64>, crate::orchestra::AdrCommit)>,
     /// Autopilot's state (orchestra/autopilot.rs).
     pub autopilot: crate::orchestra::Autopilot,
     /// Consequences reports in flight and which are expanded (orchestra/consequences.rs).
@@ -372,6 +374,7 @@ impl Moe {
             pending_saved: String::new(),
             loop_guard: moe_core::loopguard::LoopGuard::default(),
             integrating: None,
+            adr_deferred: Vec::new(),
             autopilot: crate::orchestra::Autopilot::default(),
             consequences: crate::orchestra::Consequences::default(),
             council: crate::orchestra::Council::default(),
