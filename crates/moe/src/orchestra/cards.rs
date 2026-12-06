@@ -7,11 +7,7 @@ use serde_json::{Value, json};
 
 use crate::app::Moe;
 use crate::store;
-<<<<<<< HEAD
-use super::{short, run_gates, base_branch, reviewer_prompt, project_key, git, wip_limit, list_adrs, write_adr, adr_decision, AdrDecision, spawn_adr_commit, adr_on_base, set_base_branch, ensure_worktree, project_pick, global_pick, effective_pick, LEASE, worker_prompt, setup_worktree, clean_target, worktree_dir, is_no_space, integrate_branch, max_heal_attempts, extract_gate_failure};
-=======
-use super::{short, run_gates, run_in_gate_slot, waiting_for_slot_note, base_branch, reviewer_prompt, project_key, git, wip_limit, list_adrs, write_adr, commit_adr, adr_on_base, set_base_branch, ensure_worktree, project_pick, global_pick, effective_pick, LEASE, worker_prompt, setup_worktree, clean_target, worktree_dir, is_no_space, integrate_branch, max_heal_attempts, extract_gate_failure};
->>>>>>> develop
+use super::{short, run_gates, run_in_gate_slot, waiting_for_slot_note, base_branch, reviewer_prompt, project_key, git, wip_limit, list_adrs, write_adr, adr_decision, AdrDecision, spawn_adr_commit, adr_on_base, set_base_branch, ensure_worktree, project_pick, global_pick, effective_pick, LEASE, worker_prompt, setup_worktree, clean_target, worktree_dir, is_no_space, integrate_branch, max_heal_attempts, extract_gate_failure};
 
 /// The role rules of the sessions MCP: what a session of `role` may call. `from_lane`/`to_lane`
 /// matter only for `board_move`. Coordinators, chats and outside callers (empty role) may do all.
