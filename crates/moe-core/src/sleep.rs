@@ -249,9 +249,10 @@ impl Sleeps {
     }
 }
 
-/// A worker or reviewer keeps renewing its lease while it runs or while its agent sleeps.
-pub fn renews_lease(running: bool, connecting: bool, sleeping: bool) -> bool {
-    running || connecting || sleeping
+/// A worker or reviewer keeps renewing its lease while it runs, while its agent sleeps, or while
+/// it waits on its own background task (a build it will pick up when it finishes).
+pub fn renews_lease(running: bool, connecting: bool, sleeping: bool, waiting_on_task: bool) -> bool {
+    running || connecting || sleeping || waiting_on_task
 }
 
 /// What a session does when its agent wakes.
@@ -574,9 +575,10 @@ mod tests {
 
     #[test]
     fn sleeping_workers_keep_their_lease() {
-        assert!(renews_lease(false, false, true));
-        assert!(renews_lease(true, false, false));
-        assert!(!renews_lease(false, false, false));
+        assert!(renews_lease(false, false, true, false));
+        assert!(renews_lease(true, false, false, false));
+        assert!(renews_lease(false, false, false, true), "idle but its background build still runs");
+        assert!(!renews_lease(false, false, false, false));
     }
 
     #[test]
