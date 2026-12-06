@@ -150,6 +150,18 @@ pub fn min_free_bytes(project: &Path) -> u64 {
     super::worktree_scripts(project).and_then(|s| s.min_free_gb).map_or(WORKER_COST_BYTES + FREE_MARGIN_BYTES, |g| g << 30)
 }
 
+/// The floor for an integrate: the usual floor plus a cold build when the private integrate target (ADR 0041)
+/// does not exist yet. Its volume (Moe's data dir) counts as well as the checkout's.
+pub fn integrate_min_free_bytes(project: &Path) -> u64 {
+    let cold = if super::integrate_target_dir(project).is_dir() { 0 } else { WORKER_COST_BYTES };
+    min_free_bytes(project) + cold
+}
+
+/// Free bytes the integrate can count on: the smaller of the checkout's volume and the private target's.
+pub(super) fn integrate_free_bytes(project: &Path) -> Option<u64> {
+    [free_bytes(project), free_bytes(&moe_db::data_dir())].into_iter().flatten().min()
+}
+
 pub fn disk_ok(free: u64, min: u64) -> bool {
     free >= min
 }
@@ -191,15 +203,17 @@ struct ProjectProbe {
     dirty: bool,
     /// Whether `head` and `dirty` were read (git runs only when a card was ready).
     checked: bool,
-    /// Free bytes under the project (the gates build there).
+    /// Free bytes an integrate can count on: the smaller of the checkout's volume and the private integrate target's (ADR 0041).
     free: Option<u64>,
     min_free: u64,
+    /// `min_free` plus a cold-build allowance while the private integrate target does not exist yet (ADR 0041).
+    integrate_min_free: u64,
 }
 
 impl ProjectProbe {
     fn gather(req: &ProbeRequest) -> Self {
         let project = req.project.as_path();
-        let mut probe = Self { base: req.base.clone(), free: free_bytes(project), min_free: min_free_bytes(project), ..Self::default() };
+        let mut probe = Self { base: req.base.clone(), free: integrate_free_bytes(project), min_free: min_free_bytes(project), integrate_min_free: integrate_min_free_bytes(project), ..Self::default() };
         if !req.has_ready {
             return probe;
         }
@@ -358,7 +372,7 @@ impl Moe {
         // a. integrate one ready card at a time, only into a clean checkout on the base branch:
         // a refused integrate would otherwise send the ready card back to building.
         // The gates run in the project checkout: its volume counts, not Moe's data volume.
-        let low_disk = integrate_waits(probe.free, probe.min_free, self.autopilot.nospace_free);
+        let low_disk = integrate_waits(probe.free, probe.integrate_min_free, self.autopilot.nospace_free);
         if !low_disk {
             self.autopilot.nospace_free = None;
         }
