@@ -154,7 +154,9 @@ impl Moe {
         self.wake_due(cx);
         // A sleeping agent's workers keep their lease: silence while the quota is out is not abandonment.
         let asleep = |s: &crate::session::Session| self.sleeps.until(&moe_core::sleep::key(s.agent.code(), s.profile_id.as_deref())).is_some();
-        for s in self.sessions.iter().filter(|s| matches!(s.role.as_str(), "worker" | "reviewer") && moe_core::sleep::renews_lease(s.running, s.connecting, asleep(s))) {
+        // Waiting on its own background task counts, capped so a task that never ends still loses the card.
+        let waits_on_task = |s: &crate::session::Session| s.client.is_some() && s.t.tasks_running() && now.duration_since(s.last_activity).is_ok_and(|d| d < 2 * LEASE);
+        for s in self.sessions.iter().filter(|s| matches!(s.role.as_str(), "worker" | "reviewer") && moe_core::sleep::renews_lease(s.running, s.connecting, asleep(s), waits_on_task(s))) {
             if let Some(c) = s.card_id.and_then(|c| store::read("card", |db| db.card(c)))
                 && keeps_lease(&s.role, &c.lane, c.session_key.as_deref(), &s.key)
             {
