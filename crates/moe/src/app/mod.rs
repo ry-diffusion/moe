@@ -431,7 +431,7 @@ impl Moe {
             me.reattach(id, cx);
         }
         me.resume_unbriefed_workers(cx);
-        me.rerun_orphaned_validating(cx);
+        me.resume_in_flight(cx);
         cx.spawn(async move |this, cx| {
             let _ = this.update(cx, Moe::deliver_restored);
         })
