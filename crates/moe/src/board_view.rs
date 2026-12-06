@@ -25,31 +25,38 @@ pub(crate) fn reviewer_label(a: AgentKind, m: Option<&str>, models: &[crate::ses
 }
 
 /// Menu items to pick a project's reviewer engine and model (shared by the board header and the sidebar).
-pub(crate) fn reviewer_menu(mut menu: PopupMenu, entity: &gpui::Entity<Moe>, proj: &Path, cur_agent: Option<AgentKind>, eff: (AgentKind, Option<String>), models: Vec<crate::session::ModelOpt>, auto: String) -> PopupMenu {
-    let (e0, p0) = (entity.clone(), proj.to_path_buf());
+pub(crate) fn reviewer_menu(menu: PopupMenu, entity: &gpui::Entity<Moe>, proj: &Path, cur_agent: Option<AgentKind>, eff: (AgentKind, Option<String>), models: Vec<crate::session::ModelOpt>, auto: String) -> PopupMenu {
+    pick_menu(menu, entity, proj, "reviewer", &AgentKind::ALL, cur_agent, eff, models, auto)
+}
+
+/// Auto, then one item per engine, then the effective engine's models; stored as `<key>_agent` / `<key>_model`.
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn pick_menu(mut menu: PopupMenu, entity: &gpui::Entity<Moe>, proj: &Path, key: &str, engines: &[AgentKind], cur_agent: Option<AgentKind>, eff: (AgentKind, Option<String>), models: Vec<crate::session::ModelOpt>, auto: String) -> PopupMenu {
+    let (ka, km) = (format!("{key}_agent"), format!("{key}_model"));
+    let (e0, p0, ka0, km0) = (entity.clone(), proj.to_path_buf(), ka.clone(), km.clone());
     menu = menu.item(PopupMenuItem::new(auto).checked(cur_agent.is_none()).on_click(move |_, _, cx| {
-        crate::orchestra::set_project_pick(&p0, "reviewer_agent", None);
-        crate::orchestra::set_project_pick(&p0, "reviewer_model", None);
+        crate::orchestra::set_project_pick(&p0, &ka0, None);
+        crate::orchestra::set_project_pick(&p0, &km0, None);
         e0.update(cx, Moe::board_changed);
     }));
-    for a in AgentKind::ALL {
-        let (e, p) = (entity.clone(), proj.to_path_buf());
+    for &a in engines {
+        let (e, p, ka, km) = (entity.clone(), proj.to_path_buf(), ka.clone(), km.clone());
         menu = menu.item(PopupMenuItem::new(a.name()).checked(cur_agent == Some(a)).on_click(move |_, _, cx| {
-            crate::orchestra::set_project_pick(&p, "reviewer_agent", Some(a.code()));
-            crate::orchestra::set_project_pick(&p, "reviewer_model", None);
+            crate::orchestra::set_project_pick(&p, &ka, Some(a.code()));
+            crate::orchestra::set_project_pick(&p, &km, None);
             e.update(cx, Moe::board_changed);
         }));
     }
     if !models.is_empty() {
         menu = menu.separator();
         for md in models {
-            let (e, p, id) = (entity.clone(), proj.to_path_buf(), md.id.clone());
+            let (e, p, id, ka, km) = (entity.clone(), proj.to_path_buf(), md.id.clone(), ka.clone(), km.clone());
             let on = eff.1.as_deref() == Some(md.id.as_str());
             let agent = eff.0;
             menu = menu.item(PopupMenuItem::new(md.name).checked(on).on_click(move |_, _, cx| {
                 // Pin the engine too: a model id is meaningless on another engine if the orchestrator moves.
-                crate::orchestra::set_project_pick(&p, "reviewer_agent", Some(agent.code()));
-                crate::orchestra::set_project_pick(&p, "reviewer_model", Some(&id));
+                crate::orchestra::set_project_pick(&p, &ka, Some(agent.code()));
+                crate::orchestra::set_project_pick(&p, &km, Some(&id));
                 e.update(cx, Moe::board_changed);
             }));
         }
@@ -487,11 +494,33 @@ impl Moe {
             )
             .dropdown_menu({
                 let (e, proj, tr_on, tr_head, tr_none, tr_undo) = (entity.clone(), project.to_path_buf(), i.t(if fsd_on { "fsd-on" } else { "fsd-off" }), i.t("council-decisions"), i.t("council-empty"), i.t("council-overturn"));
-                move |menu, _, _| {
+                let (tr_members, tr_auto) = (i.t("council-members"), i.t("orch-reviewers-auto"));
+                let tr_roles: Vec<String> = moe_core::council::ROLES.iter().map(|r| i.t(&format!("council-role-{r}"))).collect();
+                move |menu, window, cx| {
                     let (e0, p0) = (e.clone(), proj.clone());
                     let mut menu = menu.min_w(z(320.)).item(PopupMenuItem::new(tr_on.clone()).checked(fsd_on).on_click(move |_, _, cx| {
                         e0.update(cx, |m, cx| m.toggle_fsd(&p0, !fsd_on, cx));
                     }));
+                    // Who sits on the council, per role; read when the menu opens (it looks up the CLIs).
+                    menu = menu.separator().label(tr_members.clone());
+                    for (member, role_name) in crate::orchestra::council_roster(&proj).into_iter().zip(tr_roles.clone()) {
+                        let engine = match member.engine {
+                            moe_core::council::Engine::Claude => AgentKind::Claude,
+                            moe_core::council::Engine::Codex => AgentKind::Codex,
+                        };
+                        let key = format!("council_{}", member.role);
+                        let cur = crate::orchestra::project_pick(&proj, &format!("{key}_agent")).as_deref().and_then(AgentKind::from_code);
+                        let model = (!member.model.is_empty()).then(|| member.model.clone());
+                        let label = match &model {
+                            Some(m) => format!("{role_name}: {} · {m}", engine.name()),
+                            None => format!("{role_name}: {}", engine.name()),
+                        };
+                        let (e, proj, auto) = (e.clone(), proj.clone(), tr_auto.clone());
+                        menu = menu.submenu(label, window, cx, move |sub, _, cx| {
+                            let models = e.read(cx).models_for(engine);
+                            pick_menu(sub.min_w(z(220.)), &e, &proj, &key, &[AgentKind::Claude, AgentKind::Codex], cur, (engine, model.clone()), models, auto.clone())
+                        });
+                    }
                     menu = menu.separator().label(tr_head.clone());
                     if decisions.is_empty() {
                         menu = menu.label(tr_none.clone());

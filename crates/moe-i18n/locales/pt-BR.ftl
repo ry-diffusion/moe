@@ -795,3 +795,7 @@ fsd-toast-needs-autopilot = Ligue o Autopilot também: o FSD só funciona com el
 council-decisions = Decisões do conselho
 council-overturn = Reverter
 council-empty = Nenhuma decisão ainda
+council-members = Membros do conselho
+council-role-product = Produto
+council-role-engineering = Engenharia
+council-role-risk = Risco
