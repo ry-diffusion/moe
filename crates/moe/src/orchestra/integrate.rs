@@ -119,6 +119,7 @@ fn is_no_space_undone(e: &str) -> bool {
 impl Moe {
     pub(super) fn integrated(&mut self, id: i64, project: &Path, r: Result<String, String>, cx: &mut Context<Self>) {
         self.integrating = None;
+        store::with("gate log", |db| db.log(id, "gate", super::resume::INTEGRATE_FINISHED));
         // Success or failure, the checkout is free again: commit the ADRs that waited.
         for (p, card, commit) in std::mem::take(&mut self.adr_deferred) {
             super::spawn_adr_commit(p, card, commit, cx);

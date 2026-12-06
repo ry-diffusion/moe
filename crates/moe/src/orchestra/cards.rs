@@ -175,16 +175,99 @@ impl Moe {
         self.plugins.card_moved(card, from);
     }
 
-    /// On launch: a card left in validating lost its gates/reviewer with the old process; run its gates again.
-    pub fn rerun_orphaned_validating(&mut self, cx: &mut Context<Self>) {
+    /// On launch, after sessions are restored: picks up what the last run left in memory only
+    /// (card #253): validating cards (gates or reviewer), an interrupted integrate, councils
+    /// in flight, and workers whose last call may have hit the closed socket. The decisions are
+    /// pure (`resume.rs`); `MOE_RESUME_DRY_RUN=1` only logs them. Runs once, on the UI thread,
+    /// so a card is never resumed twice; the markers it writes keep a second crash consistent.
+    pub fn resume_in_flight(&mut self, cx: &mut Context<Self>) {
+        use super::resume as r;
+        let dry = r::dry_run();
         let cards = store::read("cards", |db| db.cards(None)).unwrap_or_default();
-        for card in cards.into_iter().filter(|c| c.lane == "validating") {
-            if self.sessions.iter().any(|s| s.role == "reviewer" && s.card_id == Some(card.id) && !s.archived && s.client.is_some()) {
-                continue;
+        for card in cards {
+            let events: Vec<r::Ev> = store::read("card events", |db| db.events(card.id)).unwrap_or_default().into_iter().map(|e| (e.kind, e.text)).collect();
+            self.resume_integrate(&card, &events, dry, cx);
+            if r::council_interrupted(&events) {
+                tracing::info!(card = card.id, dry, "resume: council interrupted; the user decides");
+                if !dry {
+                    store::with("council note", |db| {
+                        db.log(card.id, "council", r::COUNCIL_FINISHED)?;
+                        db.log(card.id, "note", "Moe restarted while the council was deliberating; council interrupted, the user decides")
+                    });
+                }
             }
-            tracing::info!(card = card.id, "card left in validating by the last run: running its gates again");
-            store::with("gate log", |db| db.log(card.id, "gate", "Moe restarted while this card was in validating: running the gates again"));
-            self.run_card_gates(card, cx);
+            if card.lane == "validating" {
+                self.resume_validating(card, &events, dry, cx);
+            }
+        }
+        self.nudge_idle_workers(dry, cx);
+    }
+
+    fn resume_integrate(&mut self, card: &Card, events: &[super::resume::Ev], dry: bool, cx: &mut Context<Self>) {
+        use super::resume as r;
+        let Some((base, head)) = r::pending_integrate(events) else { return };
+        let project = PathBuf::from(&card.project);
+        let plan = r::read_checkout(&project).map(|co| r::plan_integrate(&base, &head, &co));
+        tracing::info!(card = card.id, dry, ?plan, "resume: integrate interrupted by the last run");
+        if dry {
+            return;
+        }
+        let result = plan.and_then(|p| r::apply_integrate(&project, &p));
+        store::with("gate log", |db| db.log(card.id, "gate", r::INTEGRATE_FINISHED));
+        match result {
+            Ok(done) => {
+                store::with("gate log", |db| db.log(card.id, "gate", &format!("Moe restarted mid-integrate: {done}; the card stays {}", card.lane)));
+            }
+            Err(why) => {
+                let _ = self.move_card(card.id, "needs_you", None, Some(&why), cx);
+            }
+        }
+    }
+
+    fn resume_validating(&mut self, card: Card, events: &[super::resume::Ev], dry: bool, cx: &mut Context<Self>) {
+        use super::resume as r;
+        let reviewer_live = self.sessions.iter().any(|s| s.role == "reviewer" && s.card_id == Some(card.id) && !s.archived && s.client.is_some());
+        let head = card.worktree.as_deref().and_then(|w| git(std::path::Path::new(w), &["rev-parse", "HEAD"]).ok());
+        let over_budget = card.budget_tokens.is_some_and(|b| b > 0 && card.spent_tokens >= b);
+        let plan = r::plan_validating(&card.lane, events, head.as_deref(), reviewer_live, over_budget);
+        tracing::info!(card = card.id, dry, ?plan, "resume: card left in validating by the last run");
+        if dry {
+            return;
+        }
+        match plan {
+            r::ValidatingPlan::Leave => {}
+            r::ValidatingPlan::Regate => {
+                store::with("gate log", |db| db.log(card.id, "gate", &format!("Moe restarted while this card was in validating: running the gates again ({})", r::RESUMED)));
+                self.run_card_gates(card, cx);
+            }
+            r::ValidatingPlan::Reviewer(sha) => {
+                store::with("gate log", |db| db.log(card.id, "gate", &format!("Moe restarted after the gates passed at {sha}: starting the reviewer again ({})", r::RESUMED)));
+                self.spawn_reviewer(&card, cx);
+            }
+            r::ValidatingPlan::NeedsYou(note) => {
+                let _ = self.move_card(card.id, "needs_you", None, Some(&note), cx);
+            }
+        }
+    }
+
+    /// An idle worker whose card is still in building may have lost its last `board_move` to the closed socket.
+    fn nudge_idle_workers(&mut self, dry: bool, cx: &mut Context<Self>) {
+        let todo: Vec<u64> = self
+            .sessions
+            .iter()
+            .filter(|s| s.role == "worker")
+            .filter_map(|s| {
+                let cid = s.card_id?;
+                let card = store::read("card", |db| db.card(cid))?;
+                let owns = card.session_key.as_deref() == Some(s.key.as_str());
+                super::resume::should_nudge_worker(&card.lane, owns, s.running, !s.queued.is_empty(), !needs_brief(s.archived, &s.t.items), s.archived).then_some(s.id)
+            })
+            .collect();
+        for sid in todo {
+            tracing::info!(sid, dry, "resume: telling an idle worker that Moe restarted");
+            if !dry {
+                self.send_system(sid, super::resume::WORKER_NUDGE.into(), "note", cx);
+            }
         }
     }
 
@@ -243,6 +326,10 @@ impl Moe {
         if ok {
             // Gates pass: a reviewer with a clean context reads the diff before "ready".
             store::with("heal reset", |db| db.reset_heal_attempts(id));
+            // Written before the reviewer starts: a restart in between re-spawns the reviewer instead of re-running the gates.
+            if let Some(sha) = card.worktree.as_deref().and_then(|w| git(std::path::Path::new(w), &["rev-parse", "HEAD"]).ok()) {
+                store::with("gate log", |db| db.log(id, "gate", &format!("{}{sha}", super::resume::GATES_PASSED)));
+            }
             store::with("gate log", |db| db.log(id, "gate", "gates passed; clean-context review started"));
             self.spawn_reviewer(&card, cx);
             return;
@@ -579,6 +666,8 @@ impl Moe {
                     return Err(format!("card #{id} is waiting for its pre-integrate consequences report; Moe is computing it in the background. Try integrate again when it appears on the card."));
                 };
                 self.integrating = Some(id);
+                // Written before the merge: a crash mid-integrate is found from this marker and the checkout.
+                store::with("gate log", |db| db.log(id, "gate", &format!("{}base={} head={}", super::resume::INTEGRATE_STARTED, revision.base, revision.head)));
                 let project2 = project.clone();
                 cx.spawn(async move |this, cx| {
                     let p = project2.clone();
