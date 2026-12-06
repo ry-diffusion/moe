@@ -190,8 +190,14 @@ impl DiffRevision {
 /// The revision to integrate: one with its report, or (gate off, no claude CLI, failed analysis) the bare head.
 pub(super) fn ready_diff_revision(card: &Card, state: &Consequences) -> Option<DiffRevision> {
     let rev = DiffRevision::resolve(Path::new(&card.project), card.branch.as_deref()?)?;
-    let reported = load(card.id, "diff").is_some_and(|(key, _)| key == rev.key());
-    (reported || state.unavailable(card.id, &rev.key())).then_some(rev)
+    revision_ready(card.id, rev, state)
+}
+
+/// The part of `ready_diff_revision` that needs no git: a resolved revision counts once it has
+/// its report or analysis is unavailable. Autopilot resolves the revision off the main thread.
+pub(super) fn revision_ready(card: i64, rev: DiffRevision, state: &Consequences) -> Option<DiffRevision> {
+    let reported = load(card, "diff").is_some_and(|(key, _)| key == rev.key());
+    (reported || state.unavailable(card, &rev.key())).then_some(rev)
 }
 
 struct Job {
