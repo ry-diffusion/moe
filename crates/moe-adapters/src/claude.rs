@@ -28,27 +28,40 @@ struct Steer {
 impl Turn {
     /// `claude` is gone: fail the prompt, and answer what waits on it (a `change_steer` would
     /// otherwise block Stop forever).
+    #[cfg(test)]
     fn ended(&mut self) {
-        if let Some(done) = self.done.take() {
+        let (done, replies) = self.take_ended();
+        if let Some(done) = done {
             done(Err("claude exited".into()));
         }
-        self.steers.clear();
-        for (_, (_, _, reply)) in self.changes.drain() {
+        for reply in replies {
             reply(Ok(json!({"applied": false})));
         }
     }
 
+    /// The state change of `ended`, handing the callbacks back to run after the lock drops.
+    fn take_ended(&mut self) -> (Option<Done>, Vec<Done>) {
+        self.steers.clear();
+        (self.done.take(), self.changes.drain().map(|(_, (_, _, reply))| reply).collect())
+    }
+
     /// A late steer can start its own turn. If it is withdrawn instead, finish the
     /// original prompt with the result we already received.
+    #[cfg(test)]
     fn finish(&mut self) -> bool {
-        if !self.steers.is_empty() || self.result.is_none() {
-            return false;
-        }
-        let result = self.result.take().unwrap();
-        self.done.take().is_some_and(|done| {
+        self.take_finish().is_some_and(|(done, result)| {
             done(Ok(result));
             true
         })
+    }
+
+    /// Like `finish`, but hands the callback back so the caller can run it after dropping the lock.
+    fn take_finish(&mut self) -> Option<(Done, Value)> {
+        if !self.steers.is_empty() || self.result.is_none() {
+            return None;
+        }
+        let result = self.result.take().unwrap();
+        self.done.take().map(|done| (done, result))
     }
 }
 
@@ -61,6 +74,17 @@ pub struct Claude {
     order: Mutex<()>,
     child: Mutex<Child>,
     turn: Arc<Mutex<Turn>>,
+}
+
+/// `Turn::ended` for a shared turn, with the callbacks run after the guard drops.
+fn end_turn(turn: &Mutex<Turn>) {
+    let (done, replies) = turn.lock().unwrap().take_ended();
+    if let Some(done) = done {
+        done(Err("claude exited".into()));
+    }
+    for reply in replies {
+        reply(Ok(json!({"applied": false})));
+    }
 }
 
 /// What Claude Desktop asks the engine for: the plugin band above the prompt.
@@ -214,7 +238,7 @@ impl Claude {
             },
             move || {
                 tracing::warn!("claude exited");
-                turn_end.lock().unwrap().ended();
+                end_turn(&turn_end);
             },
         );
         ask_ui(&me.stdin);
@@ -255,7 +279,7 @@ impl Backend for Claude {
         let exited = matches!(self.child.lock().unwrap().try_wait(), Ok(Some(_)));
         if written.is_err() || exited {
             tracing::warn!(error = ?written.err(), exited, "prompt to claude failed: process is gone");
-            self.turn.lock().unwrap().ended();
+            end_turn(&self.turn);
         }
     }
 
@@ -812,7 +836,14 @@ impl Translate {
                 if !t.steers.is_empty() {
                     // The CLI runs the late steer next; the prompt ends with that turn.
                     tracing::info!(pending = t.steers.len(), "turn ended before a steer was read; waiting for its turn");
-                } else if !t.finish() {
+                }
+                // Callbacks and pipe writes run after the guard drops (they may re-enter the adapter).
+                let finished = t.take_finish();
+                let pending_steer = !t.steers.is_empty();
+                drop(t);
+                if let Some((done, result)) = finished {
+                    done(Ok(result));
+                } else if !pending_steer {
                     // No prompt of Moe's: the end of work a background task woke.
                     self.up(json!({"sessionUpdate": "session_info_update", "_meta": {"moe": {"awake": false, "at": now_ms()}}}));
                 }
@@ -834,24 +865,35 @@ impl Translate {
                 let r = &v["response"];
                 let rid = r["request_id"].as_str().unwrap_or_default();
                 if rid.starts_with("moe-steer-change-") {
-                    let mut t = me.turn.lock().unwrap();
-                    let Some((uuid, now, reply)) = t.changes.remove(rid) else { return };
+                    // `turn` is only held for bookkeeping: never across the pipe write, and
+                    // `reply` / `done` run with no lock held (they may re-enter the adapter).
+                    let removed = me.turn.lock().unwrap().changes.remove(rid);
+                    let Some((uuid, now, reply)) = removed else { return };
                     if r["subtype"] != "success" {
                         return reply(Err(r["error"].as_str().unwrap_or("Claude refused the queue change").into()));
                     }
-                    let steer = if r["response"]["cancelled"] == true { t.steers.remove(&uuid) } else { None };
+                    let steer = if r["response"]["cancelled"] == true { me.turn.lock().unwrap().steers.remove(&uuid) } else { None };
                     let Some(steer) = steer else { return reply(Ok(json!({"applied": false}))) };
+                    let mut resend_failed = None;
                     if now {
+                        let _order = me.order.lock().unwrap_or_else(PoisonError::into_inner);
                         let uuid = uuid4();
-                        if let Err(e) = try_write_line(&me.stdin, &steer_line(&uuid, &steer.blocks, true)) {
-                            reply(Ok(json!({"applied": true, "resendFailed": e.to_string()})));
-                            t.finish();
-                            return;
+                        // Registered before the write so the turn never looks steer-free in between.
+                        let blocks = steer.blocks.clone();
+                        me.turn.lock().unwrap().steers.insert(uuid.clone(), steer);
+                        if let Err(e) = try_write_line(&me.stdin, &steer_line(&uuid, &blocks, true)) {
+                            me.turn.lock().unwrap().steers.remove(&uuid);
+                            resend_failed = Some(e.to_string());
                         }
-                        t.steers.insert(uuid, steer);
                     }
-                    reply(Ok(json!({"applied": true})));
-                    t.finish();
+                    reply(Ok(match resend_failed {
+                        Some(e) => json!({"applied": true, "resendFailed": e}),
+                        None => json!({"applied": true}),
+                    }));
+                    let finished = me.turn.lock().unwrap().take_finish();
+                    if let Some((done, result)) = finished {
+                        done(Ok(result));
+                    }
                     return;
                 }
                 if rid.starts_with("moe-cmds-") {
@@ -1110,6 +1152,29 @@ mod tests {
         });
         assert!(rx.recv_timeout(std::time::Duration::from_secs(10)).expect("steer reply re-entering cancel deadlocked").is_ok());
         assert!(claude.turn.lock().unwrap().cancelled);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_change_steer_reply_that_reenters_cancel_does_not_deadlock() {
+        let mut child = Command::new("/bin/sh").args(["-c", "cat >/dev/null"]).stdin(Stdio::piped()).spawn().unwrap();
+        let stdin = child.stdin.take().unwrap();
+        let claude = Arc::new(Claude { mode: Mutex::new(None), model: Mutex::new(None), stdin: Mutex::new(stdin), order: Mutex::new(()), child: Mutex::new(child), turn: Arc::new(Mutex::new(Turn { done: Some(Box::new(|_| {})), cancelled: false, steers: HashMap::from([("u".into(), Steer { message: Some(1), blocks: vec![] })]), changes: HashMap::new(), result: None })) });
+        let (tx, rx) = std::sync::mpsc::channel();
+        let me = claude.clone();
+        let inner = claude.clone();
+        // The reader thread's answer to the cancel_async_message request, replayed by hand.
+        me.turn.lock().unwrap().changes.insert("moe-steer-change-1".into(), ("u".into(), true, Box::new(move |r| {
+            inner.cancel();
+            tx.send(r).unwrap();
+        })));
+        let t = std::thread::spawn(move || {
+            let acp = Acp::new();
+            let mut st = Translate { acp, sid: "s".into(), always: Arc::new(Mutex::new(HashSet::new())), streamed_text: false, streamed_thinking: false, subagents: HashMap::new(), last_ctx_used: 0, cache_ttl_secs: None };
+            st.on(&me, &json!({"type": "control_response", "response": {"subtype": "success", "request_id": "moe-steer-change-1", "response": {"cancelled": true}}}));
+        });
+        assert_eq!(rx.recv_timeout(std::time::Duration::from_secs(10)).expect("change_steer reply re-entering cancel deadlocked").unwrap()["applied"], true);
+        t.join().unwrap();
     }
 
     #[test]
