@@ -306,44 +306,6 @@ fn build_board_snapshot(db: &moe_db::Db) -> Result<BoardSnapshot, moe_db::DbErro
     }
 }
 
-#[cfg(test)]
-mod snapshot_tests {
-    use super::*;
-    use moe_db::{CardFrame, Db, NewCard};
-
-    fn new(db: &Db, title: &str) -> i64 {
-        db.add_card(&NewCard { project: "/p".into(), title: title.into(), ..Default::default() }).unwrap()
-    }
-
-    /// Every rebuild shows the last change: no card state older than the DB (the cache is rebuilt from scratch).
-    #[test]
-    fn a_rebuilt_snapshot_never_shows_a_state_older_than_the_last_change() {
-        let mut db = Db::memory().unwrap();
-        let (a, b) = (new(&db, "a"), new(&db, "b"));
-        let snap = build_board_snapshot(&db).unwrap();
-        assert!(snap.meta[&b].blockers.is_empty() && snap.meta[&a].frames.is_empty() && !snap.meta[&a].design_checked);
-        assert_eq!(snap.cards.iter().map(|c| c.id).collect::<Vec<_>>(), vec![a, b]);
-
-        db.set_card_deps(b, &[a]).unwrap();
-        db.link_frame(&CardFrame { card_id: a, doc: "d".into(), frame: 1, name: "f".into(), page: "p".into(), revision: 3, linked_at: 0 }).unwrap();
-        db.move_card(a, "building", None, Some("n")).unwrap();
-        db.log(a, "decision", crate::design_link::MATCH).unwrap();
-        db.add_council_decision(0, "/p", "q", "A) x", "r").unwrap();
-        let snap = build_board_snapshot(&db).unwrap();
-        assert_eq!(snap.meta[&b].blockers, vec![(a, "building".to_string())]);
-        assert_eq!(snap.meta[&a].frames.len(), 1);
-        assert!(snap.meta[&a].design_checked, "a checked design in a building card");
-        assert_eq!(snap.council["/p"].len(), 1, "a project with a decision and no card still lists it");
-        assert_eq!(snap.cards.iter().find(|c| c.id == a).unwrap().lane, "building");
-
-        db.move_card(a, "done", None, None).unwrap();
-        db.overturn_council_decision(snap.council["/p"][0].id).unwrap();
-        let snap = build_board_snapshot(&db).unwrap();
-        assert!(snap.meta[&b].blockers.is_empty(), "a done dependency unblocks");
-        assert!(snap.council["/p"][0].overturned);
-    }
-}
-
 impl Moe {
     pub fn new(window: &mut Window, cx: &mut Context<Self>) -> Self {
         let boot = load_board_snapshot();
@@ -771,5 +733,43 @@ impl Moe {
             return s.models.clone();
         }
         crate::session::default_models(agent)
+    }
+}
+
+#[cfg(test)]
+mod snapshot_tests {
+    use super::*;
+    use moe_db::{CardFrame, Db, NewCard};
+
+    fn new(db: &Db, title: &str) -> i64 {
+        db.add_card(&NewCard { project: "/p".into(), title: title.into(), ..Default::default() }).unwrap()
+    }
+
+    /// Every rebuild shows the last change: no card state older than the DB (the cache is rebuilt from scratch).
+    #[test]
+    fn a_rebuilt_snapshot_never_shows_a_state_older_than_the_last_change() {
+        let mut db = Db::memory().unwrap();
+        let (a, b) = (new(&db, "a"), new(&db, "b"));
+        let snap = build_board_snapshot(&db).unwrap();
+        assert!(snap.meta[&b].blockers.is_empty() && snap.meta[&a].frames.is_empty() && !snap.meta[&a].design_checked);
+        assert_eq!(snap.cards.iter().map(|c| c.id).collect::<Vec<_>>(), vec![a, b]);
+
+        db.set_card_deps(b, &[a]).unwrap();
+        db.link_frame(&CardFrame { card_id: a, doc: "d".into(), frame: 1, name: "f".into(), page: "p".into(), revision: 3, linked_at: 0 }).unwrap();
+        db.move_card(a, "building", None, Some("n")).unwrap();
+        db.log(a, "decision", crate::design_link::MATCH).unwrap();
+        db.add_council_decision(0, "/p", "q", "A) x", "r").unwrap();
+        let snap = build_board_snapshot(&db).unwrap();
+        assert_eq!(snap.meta[&b].blockers, vec![(a, "building".to_string())]);
+        assert_eq!(snap.meta[&a].frames.len(), 1);
+        assert!(snap.meta[&a].design_checked, "a checked design in a building card");
+        assert_eq!(snap.council["/p"].len(), 1, "a project with a decision and no card still lists it");
+        assert_eq!(snap.cards.iter().find(|c| c.id == a).unwrap().lane, "building");
+
+        db.move_card(a, "done", None, None).unwrap();
+        db.overturn_council_decision(snap.council["/p"][0].id).unwrap();
+        let snap = build_board_snapshot(&db).unwrap();
+        assert!(snap.meta[&b].blockers.is_empty(), "a done dependency unblocks");
+        assert!(snap.council["/p"][0].overturned);
     }
 }
