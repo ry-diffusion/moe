@@ -162,6 +162,10 @@ pub struct Moe {
     pub cards_by_id: Arc<HashMap<i64, moe_db::Card>>,
     /// Per card, rebuilt with the cache: (sent back to building, a reviewer is open). Feeds the sidebar badges.
     pub card_flags: Arc<HashMap<i64, (bool, bool)>>,
+    /// Per card, rebuilt with the cache: blockers, frames and design check the board draws (no DB read per repaint).
+    pub card_meta: Arc<HashMap<i64, CardMeta>>,
+    /// Council decisions per project key, rebuilt with the cache.
+    pub council_cache: Arc<HashMap<String, Vec<moe_db::CouncilDecision>>>,
     /// Claude plan rate limits (5h session, 7d weekly) from `/api/oauth/usage` and `rate_limit_event`.
     pub claude_limits: Option<crate::limits::PlanLimits>,
     /// Codex plan rate limits (5h primary, 7d secondary) from `~/.codex/sessions`.
@@ -247,16 +251,102 @@ pub enum QueueAction {
     Remove,
 }
 
-pub(super) fn load_cards_map() -> HashMap<i64, moe_db::Card> {
-    crate::store::read("cards cache", |db| db.cards(None))
-        .unwrap_or_default()
-        .into_iter()
-        .map(|c| (c.id, c))
-        .collect()
+/// What the board draws for a card besides the card itself, read once per board change
+/// (not per card per repaint): its open blockers, linked frames and whether the review
+/// checked the design.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct CardMeta {
+    pub blockers: Vec<(i64, String)>,
+    pub frames: Vec<moe_db::CardFrame>,
+    pub design_checked: bool,
+    /// The card's move log says it was sent back to building (see `view::sent_back`).
+    pub sent_back: bool,
+}
+
+/// Everything one board change reads from the database, in one read-only pass:
+/// the cards (urgent first, oldest first) and the batched per-card data.
+#[derive(Default)]
+pub struct BoardSnapshot {
+    pub cards: Vec<moe_db::Card>,
+    pub meta: HashMap<i64, CardMeta>,
+    /// Council decisions per project key (newest first), for the board's FSD menu.
+    pub council: HashMap<String, Vec<moe_db::CouncilDecision>>,
+}
+
+/// One `cards` read plus three `IN` queries (events, frames, blockers) and one query per project with council decisions.
+pub(super) fn load_board_snapshot() -> BoardSnapshot {
+    crate::store::read("board snapshot", build_board_snapshot).unwrap_or_default()
+}
+
+fn build_board_snapshot(db: &moe_db::Db) -> Result<BoardSnapshot, moe_db::DbError> {
+    {
+        let cards = db.cards(None)?;
+        let ids: Vec<i64> = cards.iter().map(|c| c.id).collect();
+        let (mut events, mut frames, mut blockers) = (db.events_for(&ids)?, db.card_frames_for(&ids)?, db.open_blockers_for(&ids)?);
+        let meta = cards
+            .iter()
+            .map(|c| {
+                let ev = events.remove(&c.id).unwrap_or_default();
+                let m = CardMeta {
+                    blockers: blockers.remove(&c.id).unwrap_or_default(),
+                    frames: frames.remove(&c.id).unwrap_or_default(),
+                    design_checked: c.lane != "inbox" && crate::design_link::design_checked(&ev),
+                    sent_back: c.lane == "building" && crate::view::sent_back(&ev, c.note.as_deref()),
+                };
+                (c.id, m)
+            })
+            .collect();
+        // Cards or not: a project with decisions and no cards still lists them.
+        let mut council = HashMap::new();
+        for project in db.council_projects()? {
+            let list = db.council_decisions(&project)?;
+            council.insert(project, list);
+        }
+        Ok(BoardSnapshot { cards, meta, council })
+    }
+}
+
+#[cfg(test)]
+mod snapshot_tests {
+    use super::*;
+    use moe_db::{CardFrame, Db, NewCard};
+
+    fn new(db: &Db, title: &str) -> i64 {
+        db.add_card(&NewCard { project: "/p".into(), title: title.into(), ..Default::default() }).unwrap()
+    }
+
+    /// Every rebuild shows the last change: no card state older than the DB (the cache is rebuilt from scratch).
+    #[test]
+    fn a_rebuilt_snapshot_never_shows_a_state_older_than_the_last_change() {
+        let mut db = Db::memory().unwrap();
+        let (a, b) = (new(&db, "a"), new(&db, "b"));
+        let snap = build_board_snapshot(&db).unwrap();
+        assert!(snap.meta[&b].blockers.is_empty() && snap.meta[&a].frames.is_empty() && !snap.meta[&a].design_checked);
+        assert_eq!(snap.cards.iter().map(|c| c.id).collect::<Vec<_>>(), vec![a, b]);
+
+        db.set_card_deps(b, &[a]).unwrap();
+        db.link_frame(&CardFrame { card_id: a, doc: "d".into(), frame: 1, name: "f".into(), page: "p".into(), revision: 3, linked_at: 0 }).unwrap();
+        db.move_card(a, "building", None, Some("n")).unwrap();
+        db.log(a, "decision", crate::design_link::MATCH).unwrap();
+        db.add_council_decision(0, "/p", "q", "A) x", "r").unwrap();
+        let snap = build_board_snapshot(&db).unwrap();
+        assert_eq!(snap.meta[&b].blockers, vec![(a, "building".to_string())]);
+        assert_eq!(snap.meta[&a].frames.len(), 1);
+        assert!(snap.meta[&a].design_checked, "a checked design in a building card");
+        assert_eq!(snap.council["/p"].len(), 1, "a project with a decision and no card still lists it");
+        assert_eq!(snap.cards.iter().find(|c| c.id == a).unwrap().lane, "building");
+
+        db.move_card(a, "done", None, None).unwrap();
+        db.overturn_council_decision(snap.council["/p"][0].id).unwrap();
+        let snap = build_board_snapshot(&db).unwrap();
+        assert!(snap.meta[&b].blockers.is_empty(), "a done dependency unblocks");
+        assert!(snap.council["/p"][0].overturned);
+    }
 }
 
 impl Moe {
     pub fn new(window: &mut Window, cx: &mut Context<Self>) -> Self {
+        let boot = load_board_snapshot();
         let s = Settings::load();
         let lang = s.lang.as_deref().and_then(Lang::from_code).unwrap_or_else(Lang::detect);
         let i18n = I18n::new(lang);
@@ -359,8 +449,10 @@ impl Moe {
             design_pick: None,
             board_version: 0,
             board_lanes_scroll: gpui::ScrollHandle::new(),
-            cards_by_id: Arc::new(load_cards_map()),
+            cards_by_id: Arc::new(boot.cards.iter().map(|c| (c.id, c.clone())).collect()),
             card_flags: Arc::default(),
+            card_meta: Arc::new(boot.meta),
+            council_cache: Arc::new(boot.council),
             claude_limits: None,
             codex_limits: None,
             agent_profiles: crate::accounts::load_profiles(),

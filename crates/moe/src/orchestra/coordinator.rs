@@ -198,11 +198,11 @@ impl Moe {
     pub fn board_changed(&mut self, cx: &mut Context<Self>) {
         let _g = crate::slow::guard("board_changed");
         self.board_version += 1;
-        {
+        let cards = {
             let _g = crate::slow::guard("refresh_cards_cache");
-            self.refresh_cards_cache();
-        }
-        self.ensure_consequences(cx);
+            self.refresh_cards_cache()
+        };
+        self.ensure_consequences(&cards, cx);
         {
             let _g = crate::slow::guard("autopilot_soon");
             self.autopilot_soon(cx);
