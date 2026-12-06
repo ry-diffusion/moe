@@ -174,9 +174,20 @@ fn exit_frame(tail: &str) -> String {
     json!({"exit": tail}).to_string()
 }
 
+/// The attached Moe. Writes go through `writer` and never under `State`'s lock, so a client that
+/// stops reading (5 s write timeout) cannot delay anything else; `ctl` closes the socket without
+/// needing the writer's lock, which also unblocks a stuck write at once.
+struct ClientConn {
+    generation: u64,
+    writer: Arc<Mutex<UnixStream>>,
+    ctl: UnixStream,
+}
+
+type Target = Option<(u64, Arc<Mutex<UnixStream>>)>;
+
 struct State {
     journal: Journal,
-    client: Option<(u64, UnixStream)>,
+    client: Option<ClientConn>,
     generation: u64,
     exit: Option<(String, Instant)>,
     delivered: bool,
@@ -185,19 +196,34 @@ struct State {
 }
 
 impl State {
-    /// Writes to the attached client; one that cannot keep up is dropped (the journal still has it).
-    fn send(&mut self, text: &str) -> bool {
-        let Some((_, c)) = &mut self.client else { return false };
-        if writeln!(c, "{text}").is_ok() {
-            return true;
-        }
-        tracing::warn!("client write failed; detaching it");
-        // Close it too: otherwise Moe stays attached to a holder that no longer sends it anything.
-        if let Some((_, c)) = self.client.take() {
-            let _ = c.shutdown(std::net::Shutdown::Both);
-        }
-        false
+    /// Who a frame produced right now goes to; take it under the lock, write after releasing it.
+    fn target(&self) -> Target {
+        self.client.as_ref().map(|c| (c.generation, c.writer.clone()))
     }
+}
+
+/// Detaches the client of `generation` (if it is still the attached one) and closes its socket.
+fn drop_client(state: &Mutex<State>, generation: u64) {
+    let old = {
+        let mut st = state.lock().unwrap();
+        if st.client.as_ref().is_some_and(|c| c.generation == generation) { st.client.take() } else { None }
+    };
+    if let Some(c) = old {
+        let _ = c.ctl.shutdown(std::net::Shutdown::Both);
+    }
+}
+
+/// Writes to a client taken with [`State::target`], without holding `state`; one that cannot keep up
+/// is dropped (the journal still has it).
+fn write_client(state: &Mutex<State>, target: Target, text: &str) -> bool {
+    let Some((generation, writer)) = target else { return false };
+    if writeln!(writer.lock().unwrap(), "{text}").is_ok() {
+        return true;
+    }
+    tracing::warn!("client write failed; detaching it");
+    // Close it too: otherwise Moe stays attached to a holder that no longer sends it anything.
+    drop_client(state, generation);
+    false
 }
 
 /// Body of `moe hold`: runs until the agent exits and the exit was delivered (or the grace passed).
@@ -215,7 +241,20 @@ fn serve_at(sock: &Path, cwd: &Path, program: &str, args: &[String], grace: Dura
     }
     let mut child = start_child(program, args, cwd, true)?;
     let group = Arc::new(ProcessGroup::attach(&child));
-    let stdin = Arc::new(Mutex::new(child.stdin.take().ok_or(AcpError::Pipe("stdin"))?));
+    // Only this thread ever writes the agent's stdin: an agent that stops reading blocks it and
+    // nothing else, so a connection can still read (and act on) a kill.
+    let (stdin_tx, stdin_rx) = std::sync::mpsc::channel::<String>();
+    {
+        let mut stdin = child.stdin.take().ok_or(AcpError::Pipe("stdin"))?;
+        std::thread::spawn(move || {
+            for line in stdin_rx {
+                if let Err(error) = writeln!(stdin, "{line}").and_then(|()| stdin.flush()) {
+                    tracing::debug!(%error, "agent stdin closed");
+                    break;
+                }
+            }
+        });
+    }
     let stdout = child.stdout.take().ok_or(AcpError::Pipe("stdout"))?;
     let tail = tail_collector(child.stderr.take().ok_or(AcpError::Pipe("stderr"))?);
     let child = Arc::new(Mutex::new(child));
@@ -233,13 +272,15 @@ fn serve_at(sock: &Path, cwd: &Path, program: &str, args: &[String], grace: Dura
         std::thread::spawn(move || {
             for line in BufReader::new(stdout).lines() {
                 let Ok(line) = line else { break };
-                let mut st = state.lock().unwrap();
-                if st.exit.is_some() {
-                    break;
-                }
-                st.last_activity = Instant::now();
-                let seq = st.journal.push(line.clone());
-                st.send(&frame(seq, &line));
+                let (seq, target) = {
+                    let mut st = state.lock().unwrap();
+                    if st.exit.is_some() {
+                        break;
+                    }
+                    st.last_activity = Instant::now();
+                    (st.journal.push(line.clone()), st.target())
+                };
+                write_client(&state, target, &frame(seq, &line));
             }
             let _ = eof_tx.send(());
         });
@@ -272,15 +313,19 @@ fn serve_at(sock: &Path, cwd: &Path, program: &str, args: &[String], grace: Dura
             }
             let tail = tail.lock().unwrap().trim().to_string();
             tracing::info!(?status, "agent exited");
-            let mut st = state.lock().unwrap();
-            st.exit = Some((tail.clone(), Instant::now()));
-            // Unlinked before the notice goes out, so `alive()` right after it sees the agent as gone.
-            // With no client the socket stays: a Moe that comes back can still collect the end.
-            if st.client.is_some() {
-                close_and_remove(&listener, &sock, my_id);
-            }
+            let target = {
+                let mut st = state.lock().unwrap();
+                st.exit = Some((tail.clone(), Instant::now()));
+                // Unlinked before the notice goes out, so `alive()` right after it sees the agent as gone.
+                // With no client the socket stays: a Moe that comes back can still collect the end.
+                if st.client.is_some() {
+                    close_and_remove(&listener, &sock, my_id);
+                }
+                st.target()
+            };
+            let sent = write_client(&state, target, &exit_frame(&tail));
             // `|=`: a kill from Moe already counts as delivered (see handle).
-            st.delivered |= st.send(&exit_frame(&tail));
+            state.lock().unwrap().delivered |= sent;
         });
     }
 
@@ -293,7 +338,7 @@ fn serve_at(sock: &Path, cwd: &Path, program: &str, args: &[String], grace: Dura
         match accepted {
             Some(Ok((conn, _))) => {
                 let _ = conn.set_nonblocking(false);
-                let (state, stdin, child, group, listener, sock) = (state.clone(), stdin.clone(), child.clone(), group.clone(), listener.clone(), sock.to_path_buf());
+                let (state, stdin, child, group, listener, sock) = (state.clone(), stdin_tx.clone(), child.clone(), group.clone(), listener.clone(), sock.to_path_buf());
                 std::thread::spawn(move || {
                     if let Err(e) = handle(conn, &state, &stdin, &child, &group, &listener, &sock, my_id) {
                         tracing::debug!(error = %e, "client connection ended");
@@ -333,7 +378,7 @@ fn kill_agent(child: &Mutex<std::process::Child>, group: &ProcessGroup) {
 fn handle(
     conn: UnixStream,
     state: &Mutex<State>,
-    stdin: &Mutex<std::process::ChildStdin>,
+    stdin: &std::sync::mpsc::Sender<String>,
     child: &Mutex<std::process::Child>,
     group: &ProcessGroup,
     listener: &Mutex<Option<UnixListener>>,
@@ -348,35 +393,39 @@ fn handle(
         return Ok(()); // a liveness probe, or noise
     }
     let from = hello["from"].as_u64().unwrap_or(0);
-    let mut live = conn.try_clone()?;
+    let live = conn.try_clone()?;
     live.set_write_timeout(Some(Duration::from_secs(5)))?;
-    let mine = {
-        let mut guard = state.lock().unwrap();
-        let st = &mut *guard;
-        if let Some((_, old)) = st.client.take() {
-            let _ = old.shutdown(std::net::Shutdown::Both);
-        }
+    let writer = Arc::new(Mutex::new(live));
+    let ctl = conn.try_clone()?;
+    // Everything is decided under `state`; the writes happen after releasing it. The writer's lock is
+    // taken first (nobody else has it yet) so live frames queue behind the replay and stay in order.
+    let (mine, replay, exit, old, mut out) = {
+        let mut st = state.lock().unwrap();
+        let old = st.client.take();
         st.generation += 1;
-        let mut ok = true;
-        for (seq, line) in st.journal.since(from) {
-            if writeln!(live, "{}", frame(*seq, line)).is_err() {
-                ok = false;
-                break;
-            }
-        }
+        let generation = st.generation;
+        let replay: Vec<String> = st.journal.since(from).map(|(seq, line)| frame(*seq, line)).collect();
         tracing::info!(from, last = st.journal.last, "client attached");
-        if let (true, Some((tail, _))) = (ok, &st.exit) {
+        let exit = st.exit.as_ref().map(|(tail, _)| tail.clone());
+        if exit.is_some() {
             close_and_remove(listener, sock, my_id); // before the notice: see the stdout thread
-            st.delivered = writeln!(live, "{}", exit_frame(tail)).is_ok();
         }
-        if ok {
-            st.client = Some((st.generation, live));
-        } else {
-            let _ = live.shutdown(std::net::Shutdown::Both); // Moe sees EOF instead of waiting on nothing
-            return Ok(());
-        }
-        st.generation
+        let out = writer.lock().unwrap();
+        st.client = Some(ClientConn { generation, writer: writer.clone(), ctl });
+        (generation, replay, exit, old, out)
     };
+    if let Some(old) = old {
+        let _ = old.ctl.shutdown(std::net::Shutdown::Both);
+    }
+    let sent = replay.iter().all(|f| writeln!(out, "{f}").is_ok()) && exit.as_ref().is_none_or(|tail| writeln!(out, "{}", exit_frame(tail)).is_ok());
+    drop(out);
+    if exit.is_some() {
+        state.lock().unwrap().delivered = sent;
+    }
+    if !sent {
+        drop_client(state, mine); // Moe sees EOF instead of waiting on nothing
+        return Ok(());
+    }
     for line in reader.lines() {
         let line = line?;
         if serde_json::from_str::<Value>(&line).is_ok_and(|v| v["moe_hold"] == "kill") {
@@ -391,12 +440,10 @@ fn handle(
             continue;
         }
         state.lock().unwrap().last_activity = Instant::now();
-        let mut w = stdin.lock().unwrap();
-        writeln!(w, "{line}")?;
-        w.flush()?;
+        stdin.send(line).map_err(|_| std::io::Error::from(std::io::ErrorKind::BrokenPipe))?;
     }
     let mut st = state.lock().unwrap();
-    if st.client.as_ref().is_some_and(|(g, _)| *g == mine) {
+    if st.client.as_ref().is_some_and(|c| c.generation == mine) {
         st.client = None;
         tracing::info!("client detached; the agent keeps running");
     }
@@ -567,10 +614,12 @@ $null = [Console]::In.ReadLine()
         std::fs::create_dir_all(&dir).unwrap();
         let (a, mut b) = stream_pair(&dir);
         a.set_write_timeout(Some(Duration::from_millis(100))).unwrap();
-        let _still_open = a.try_clone().unwrap(); // like handle's reader: dropping the state's copy alone doesn't close it
-        let mut st = State { journal: Journal::new(10), client: Some((1, a)), generation: 1, exit: None, delivered: false, last_activity: Instant::now() };
+        let ctl = a.try_clone().unwrap(); // like handle's reader: dropping the writer alone doesn't close it
+        let state = Mutex::new(State { journal: Journal::new(10), client: Some(ClientConn { generation: 1, writer: Arc::new(Mutex::new(a)), ctl }), generation: 1, exit: None, delivered: false, last_activity: Instant::now() });
         b.set_read_timeout(Some(Duration::from_secs(2))).unwrap(); // macOS refuses it once the pair is shut down
-        assert!(!st.send(&"x".repeat(16 << 20)), "nobody reads: the write times out");
+        let target = state.lock().unwrap().target();
+        assert!(!write_client(&state, target, &"x".repeat(16 << 20)), "nobody reads: the write times out");
+        assert!(state.lock().unwrap().client.is_none());
         assert!(b.read_to_end(&mut Vec::new()).is_ok(), "the peer sees EOF");
         let _ = std::fs::remove_dir_all(&dir);
     }
@@ -989,6 +1038,40 @@ touch writer-ended"#])
         assert!(matches!(next(&mut rx), Event::Update(v) if v["n"] == 7));
         c.terminate();
         join_within(fresh, "fresh holder");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// An agent that never reads stdin and a client that keeps writing into it: the stdin pipe fills,
+    /// the write blocks, and a kill on that same connection must still be read and obeyed.
+    #[cfg(unix)]
+    #[test]
+    fn kill_works_while_an_agent_stdin_write_is_blocked() {
+        use std::io::Write as _;
+        let dir = std::env::temp_dir().join(format!("moe-hold-stuck-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let sock = dir.join("h.sock");
+        let server = {
+            let (sock, dir) = (sock.clone(), dir.clone());
+            let (prog, args) = shell_inline(r#"echo '{"jsonrpc":"2.0","method":"session/update","params":{"n":1}}'; sleep 600"#);
+            std::thread::spawn(move || serve_at(&sock, &dir, prog, &args, Duration::from_secs(600)).unwrap())
+        };
+        wait_alive(&sock, &server);
+        // Raw connection: the kill must travel on the very connection whose lines are stuck.
+        let mut raw = UnixStream::connect(&sock).unwrap();
+        writeln!(raw, r#"{{"moe_hold":"attach","from":0}}"#).unwrap();
+        let mut reader = BufReader::new(raw.try_clone().unwrap());
+        let mut first = String::new();
+        reader.read_line(&mut first).unwrap();
+        assert!(first.contains("session/update"), "attached: {first}");
+        let big = "x".repeat(60_000);
+        for _ in 0..40 {
+            writeln!(raw, "{big}").unwrap(); // 2.4 MB: far past the pipe buffer, the agent never reads
+        }
+        std::thread::sleep(Duration::from_millis(300));
+        writeln!(raw, r#"{{"moe_hold":"kill"}}"#).unwrap();
+        join_within(server, "holder");
+        assert!(!sock.exists());
         let _ = std::fs::remove_dir_all(&dir);
     }
 }
