@@ -69,8 +69,10 @@ pub struct Claude {
     model: Mutex<Option<String>>,
     mode: Mutex<Option<String>>,
     stdin: Mutex<ChildStdin>,
-    /// Orders steer / `change_steer` / cancel writes (ADR 0033 notes). Lock order: `order` → `turn`;
-    /// `stdin` is a leaf. Neither `turn` nor `order` is held while calling a reply callback.
+    /// Orders steer / `change_steer` / cancel writes. Lock order: `order` → `turn`; `stdin` is a leaf.
+    /// Neither `turn` nor `order` is held while a reply or `done` callback runs, so callbacks may
+    /// re-enter the adapter. Registered-before-write: steers and changes enter `turn` before their
+    /// pipe write and are undone if it fails.
     order: Mutex<()>,
     child: Mutex<Child>,
     turn: Arc<Mutex<Turn>>,
@@ -355,31 +357,28 @@ impl Backend for Claude {
     }
 
     fn cancel(&self) {
-        let _order = self.order.lock().unwrap_or_else(PoisonError::into_inner);
-        let replies: Vec<Done> = {
-            let mut t = self.turn.lock().unwrap();
-            t.cancelled = true;
-            t.steers.clear();
-            t.changes.drain().map(|(_, (_, _, reply))| reply).collect()
-        };
-        for reply in replies {
-            reply(Ok(json!({"applied": false})));
-        }
-        tracing::info!("interrupting claude");
-        // cancel_queued: unread steers go too, so no turn starts after Stop.
-        write_line(&self.stdin, &json!({"type": "control_request", "request_id": format!("moe-int-{}", next_id()), "request": {"subtype": "interrupt", "cancel_queued": true}}));
-        let finished = {
+        // `order` covers only the bookkeeping and the interrupt write; every callback runs after it
+        // and `turn` are released, so one that re-enters the adapter cannot deadlock.
+        let (replies, finished) = {
+            let _order = self.order.lock().unwrap_or_else(PoisonError::into_inner);
+            let replies: Vec<Done> = {
+                let mut t = self.turn.lock().unwrap();
+                t.cancelled = true;
+                t.steers.clear();
+                t.changes.drain().map(|(_, (_, _, reply))| reply).collect()
+            };
+            tracing::info!("interrupting claude");
+            // cancel_queued: unread steers go too, so no turn starts after Stop.
+            write_line(&self.stdin, &json!({"type": "control_request", "request_id": format!("moe-int-{}", next_id()), "request": {"subtype": "interrupt", "cancel_queued": true}}));
             let mut t = self.turn.lock().unwrap();
             if let Some(result) = &mut t.result {
                 result["stopReason"] = json!("cancelled");
             }
-            if t.steers.is_empty() && t.result.is_some() {
-                let result = t.result.take().unwrap();
-                t.done.take().map(|done| (done, result))
-            } else {
-                None
-            }
+            (replies, t.take_finish())
         };
+        for reply in replies {
+            reply(Ok(json!({"applied": false})));
+        }
         if let Some((done, result)) = finished {
             done(Ok(result));
         }
@@ -1175,6 +1174,36 @@ mod tests {
         });
         assert_eq!(rx.recv_timeout(std::time::Duration::from_secs(10)).expect("change_steer reply re-entering cancel deadlocked").unwrap()["applied"], true);
         t.join().unwrap();
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_done_or_change_reply_that_reenters_cancel_from_cancel_does_not_deadlock() {
+        let mut child = Command::new("/bin/sh").args(["-c", "cat >/dev/null"]).stdin(Stdio::piped()).spawn().unwrap();
+        let stdin = child.stdin.take().unwrap();
+        let (tx, rx) = std::sync::mpsc::channel();
+        let (tx2, rx2) = std::sync::mpsc::channel();
+        let claude = Arc::new_cyclic(|weak: &std::sync::Weak<Claude>| {
+            let (w1, w2) = (weak.clone(), weak.clone());
+            let mut t = Turn { done: Some(Box::new(move |r| {
+                // Runs inside the outer cancel's tail: re-enter cancel and steer.
+                if let Some(c) = w1.upgrade() {
+                    c.cancel();
+                }
+                tx.send(r).unwrap();
+            })), cancelled: false, steers: HashMap::new(), changes: HashMap::new(), result: Some(json!({"stopReason": "end_turn"})) };
+            t.changes.insert("r".into(), ("u".into(), false, Box::new(move |r| {
+                if let Some(c) = w2.upgrade() {
+                    c.change_steer(1, false, Box::new(|_| {}));
+                }
+                tx2.send(r).unwrap();
+            })));
+            Claude { mode: Mutex::new(None), model: Mutex::new(None), stdin: Mutex::new(stdin), order: Mutex::new(()), child: Mutex::new(child), turn: Arc::new(Mutex::new(t)) }
+        });
+        let c = claude.clone();
+        std::thread::spawn(move || c.cancel());
+        assert_eq!(rx2.recv_timeout(std::time::Duration::from_secs(10)).expect("change reply re-entering the adapter deadlocked").unwrap()["applied"], false);
+        assert_eq!(rx.recv_timeout(std::time::Duration::from_secs(10)).expect("done re-entering cancel deadlocked").unwrap()["stopReason"], "cancelled");
     }
 
     #[test]
