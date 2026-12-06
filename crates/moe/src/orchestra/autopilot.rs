@@ -183,11 +183,79 @@ pub fn is_moe_project(project: &Path) -> bool {
     project.join("crates/moe").is_dir() && project.join("bundle.sh").is_file()
 }
 
+// ---- the snapshot a tick decides on ------------------------------------------------------
+
+/// What a tick needs to know about one project (read on the main thread, cheap).
+struct ProbeRequest {
+    project: PathBuf,
+    base: Option<String>,
+    /// A card is ready: only then does anything look at the checkout.
+    has_ready: bool,
+}
+
+/// What a tick read from disk and git for one project. Git runs only when a card is ready:
+/// nothing else looks at the checkout.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+struct ProjectProbe {
+    base: Option<String>,
+    /// The checked-out branch ("" when unreadable or detached).
+    head: String,
+    dirty: bool,
+    /// Whether `head` and `dirty` were read (git runs only when a card was ready).
+    checked: bool,
+    /// Free bytes an integrate can count on: the smaller of the checkout's volume and the private integrate target's (ADR 0041).
+    free: Option<u64>,
+    min_free: u64,
+    /// `min_free` plus a cold-build allowance while the private integrate target does not exist yet (ADR 0041).
+    integrate_min_free: u64,
+}
+
+impl ProjectProbe {
+    fn gather(req: &ProbeRequest) -> Self {
+        let project = req.project.as_path();
+        let mut probe = Self { base: req.base.clone(), free: integrate_free_bytes(project), min_free: min_free_bytes(project), integrate_min_free: integrate_min_free_bytes(project), ..Self::default() };
+        if !req.has_ready {
+            return probe;
+        }
+        probe.checked = true;
+        probe.head = git(project, &["symbolic-ref", "--short", "HEAD"]).unwrap_or_default();
+        probe.dirty = git(project, &["status", "--porcelain"]).map_or(true, |s| !s.is_empty());
+        probe
+    }
+
+    /// Why Autopilot must not integrate right now, over the snapshot.
+    /// Whether the checkout is known to be clean on the base branch. A probe taken before any
+    /// card was ready (or none yet) proves nothing, so it counts as clean: a card that just turned
+    /// ready must still hold back a restart until the next tick has looked.
+    fn clean_or_unknown(probe: Option<&Self>) -> bool {
+        probe.is_none_or(|p| !p.checked || p.blocker().is_none())
+    }
+
+    fn blocker(&self) -> Option<&'static str> {
+        checkout_blocker(&self.head, self.base.as_deref(), self.dirty)
+    }
+}
+
+struct Snapshot {
+    probes: std::collections::HashMap<PathBuf, ProjectProbe>,
+    data_free: Option<u64>,
+}
+
+impl Snapshot {
+    /// Blocking: runs on the background executor.
+    fn gather(wanted: Vec<ProbeRequest>) -> Self {
+        let probes = wanted.iter().map(|r| (r.project.clone(), ProjectProbe::gather(r))).collect();
+        Self { probes, data_free: free_bytes(&moe_db::data_dir()) }
+    }
+}
+
 // ---- state -----------------------------------------------------------------------------
 
 #[derive(Default)]
 pub struct Autopilot {
     ticking: bool,
+    /// A tick was asked for while one was in flight: run another once it settles.
+    rerun: bool,
     queued: bool,
     /// Last reason a project was skipped, so the log says it once.
     last_skip: std::collections::HashMap<String, String>,
@@ -206,6 +274,8 @@ pub struct Autopilot {
     restart_at: Option<Instant>,
     postponed_until: Option<Instant>,
     pub last_input: Option<Instant>,
+    /// What the last tick read off the main thread, per project.
+    probes: std::collections::HashMap<PathBuf, ProjectProbe>,
 }
 
 impl Moe {
@@ -249,9 +319,11 @@ impl Moe {
         }
     }
 
-    /// Every minute and after each board change.
+    /// Every minute and after each board change. The slow reads (git, `df`) run in one background
+    /// task; the decisions then run on the main thread over that snapshot.
     pub fn autopilot_tick(&mut self, cx: &mut Context<Self>) {
         if std::mem::replace(&mut self.autopilot.ticking, true) {
+            self.autopilot.rerun = true;
             return;
         }
         self.ensure_consequences(cx);
@@ -259,26 +331,52 @@ impl Moe {
         let mut projects: Vec<String> = store::read("cards", |db| db.cards(None)).unwrap_or_default().into_iter().map(|c| c.project).collect();
         projects.sort();
         projects.dedup();
-        for p in projects {
-            let project = PathBuf::from(&p);
-            if project.is_dir() && self.autopilot_on(&project) && !super::is_worker_worktree(&project) {
-                self.autopilot_project(&project, cx);
+        let wanted: Vec<ProbeRequest> = projects
+            .into_iter()
+            .map(PathBuf::from)
+            .filter(|p| p.is_dir() && self.autopilot_on(p) && !super::is_worker_worktree(p))
+            .map(|project| {
+                let has_ready = Self::board_cards(&project).iter().any(|c| c.lane == "ready");
+                ProbeRequest { base: base_branch(&project), project, has_ready }
+            })
+            .collect();
+        cx.spawn(async move |this, cx| {
+            let snapshot = cx.background_executor().spawn(async move { Snapshot::gather(wanted) }).await;
+            let _ = this.update(cx, |this, cx| {
+                this.autopilot_decide(snapshot, cx);
+                this.autopilot.ticking = false;
+                if std::mem::take(&mut this.autopilot.rerun) {
+                    this.autopilot_tick(cx);
+                }
+            });
+        })
+        .detach();
+    }
+
+    fn autopilot_decide(&mut self, snapshot: Snapshot, cx: &mut Context<Self>) {
+        let Snapshot { probes, data_free } = snapshot;
+        self.autopilot.probes = probes;
+        let projects: Vec<PathBuf> = self.autopilot.probes.keys().cloned().collect();
+        for project in projects {
+            // The project may have switched autopilot off while the snapshot was gathered.
+            if self.autopilot_on(&project) {
+                self.autopilot_project(&project, data_free, cx);
             }
         }
         self.autopilot_restart(cx);
-        self.autopilot.ticking = false;
     }
 
-    fn autopilot_project(&mut self, project: &Path, cx: &mut Context<Self>) {
+    fn autopilot_project(&mut self, project: &Path, data_free: Option<u64>, cx: &mut Context<Self>) {
+        let Some(probe) = self.autopilot.probes.get(project).cloned() else { return };
         let cards = Self::board_cards(project);
         // a. integrate one ready card at a time, only into a clean checkout on the base branch:
         // a refused integrate would otherwise send the ready card back to building.
         // The gates run in the project checkout: its volume counts, not Moe's data volume.
-        let low_disk = integrate_waits(integrate_free_bytes(project), integrate_min_free_bytes(project), self.autopilot.nospace_free);
+        let low_disk = integrate_waits(probe.free, probe.integrate_min_free, self.autopilot.nospace_free);
         if !low_disk {
             self.autopilot.nospace_free = None;
         }
-        let blocker = checkout_blocker(&git(project, &["symbolic-ref", "--short", "HEAD"]).unwrap_or_default(), base_branch(project).as_deref(), git(project, &["status", "--porcelain"]).map_or(true, |s| !s.is_empty()));
+        let blocker = probe.blocker();
         if let Some(why) = blocker.filter(|_| cards.iter().any(|c| c.lane == "ready")) {
             self.skip(project, why);
         } else if low_disk && cards.iter().any(|c| c.lane == "ready") {
@@ -303,8 +401,8 @@ impl Moe {
             return self.skip(project, "no base branch set");
         }
         // d. disk
-        let min = min_free_bytes(project);
-        if let Some(free) = free_bytes(&moe_db::data_dir()).filter(|f| !disk_ok(*f, min)) {
+        let min = probe.min_free;
+        if let Some(free) = data_free.filter(|f| !disk_ok(*f, min)) {
             if !self.autopilot.disk_low {
                 self.autopilot.disk_low = true;
                 tracing::warn!(free, "autopilot: low disk; not starting workers");
@@ -493,7 +591,7 @@ impl Moe {
         projects.sort();
         projects.dedup();
         projects.into_iter().map(PathBuf::from).filter(|p| only.is_none_or(|o| o == p.as_path()) && p.is_dir() && self.autopilot_on(p)).any(|p| {
-            let clean = checkout_blocker(&git(&p, &["symbolic-ref", "--short", "HEAD"]).unwrap_or_default(), base_branch(&p).as_deref(), git(&p, &["status", "--porcelain"]).map_or(true, |s| !s.is_empty())).is_none();
+            let clean = ProjectProbe::clean_or_unknown(self.autopilot.probes.get(&p));
             clean && ready_waiting(&Self::board_cards(&p), |id| store::read("blockers", |db| db.open_blockers(id)).is_none_or(|b| !b.is_empty()))
         })
     }
@@ -721,6 +819,40 @@ mod tests {
         assert!(integrate_waits(Some(6 * gb), min, Some(6 * gb)), "above the minimum but ENOSPC at the same free space: no loop");
         assert!(!integrate_waits(Some(7 * gb), min, Some(6 * gb)), "space grew: retry");
         assert!(!integrate_waits(None, min, Some(6 * gb)), "unreadable free space never blocks");
+    }
+
+    #[test]
+    fn the_snapshot_decides_the_checkout_blocker_like_the_inputs_do() {
+        let probe = |head: &str, base: Option<&str>, dirty| ProjectProbe { head: head.into(), base: base.map(Into::into), dirty, ..ProjectProbe::default() };
+        assert_eq!(probe("develop", Some("develop"), false).blocker(), None);
+        assert_eq!(probe("feature", Some("develop"), false).blocker(), checkout_blocker("feature", Some("develop"), false));
+        assert!(probe("develop", Some("develop"), true).blocker().is_some());
+        assert_eq!(probe("", None, false).blocker(), None, "no base set: the integrate tool decides");
+    }
+
+    #[test]
+    fn a_missing_or_unchecked_probe_still_counts_as_pending() {
+        assert!(ProjectProbe::clean_or_unknown(None), "no tick yet");
+        let unchecked = ProjectProbe { base: Some("develop".into()), ..ProjectProbe::default() };
+        assert!(unchecked.blocker().is_some() && ProjectProbe::clean_or_unknown(Some(&unchecked)), "taken with no ready card");
+        let dirty = ProjectProbe { checked: true, head: "develop".into(), base: Some("develop".into()), dirty: true, ..ProjectProbe::default() };
+        assert!(!ProjectProbe::clean_or_unknown(Some(&dirty)), "a checked dirty checkout is a real blocker");
+        let clean = ProjectProbe { dirty: false, ..dirty };
+        assert!(ProjectProbe::clean_or_unknown(Some(&clean)));
+    }
+
+    #[test]
+    fn a_project_without_ready_cards_costs_no_git() {
+        let dir = std::env::temp_dir().join("moe-no-such-project-243");
+        let probe = ProjectProbe::gather(&ProbeRequest { project: dir, base: Some("develop".into()), has_ready: false });
+        assert!(!probe.checked && probe.head.is_empty() && !probe.dirty);
+    }
+
+    #[test]
+    fn an_unreadable_checkout_with_a_ready_card_blocks_the_integrate() {
+        let dir = std::env::temp_dir().join("moe-no-such-project-243");
+        let probe = ProjectProbe::gather(&ProbeRequest { project: dir, base: Some("develop".into()), has_ready: true });
+        assert!(probe.blocker().is_some());
     }
 
     #[test]
