@@ -118,11 +118,11 @@ impl Moe {
 
     /// A session for the sessions MCP. `session_id` is its key: numeric ids are renumbered on
     /// every Moe launch, so an id held across a restart would name another session.
-    fn session_json(&self, s: &Session) -> Value {
+    fn session_json(&self, s: &Session, cut: Option<usize>) -> Value {
         let plan: Vec<Value> = s.t.plan().unwrap_or_default().iter().map(|p| json!({"content": p.content, "status": format!("{:?}", p.status).to_lowercase()})).collect();
         json!({
             "session_id": s.key, "title": s.display_title(), "agent": s.agent.code(), "cwd": s.cwd, "status": s.status(),
-            "parent": s.parent.and_then(|p| self.sessions.iter().find(|x| x.id == p)).map(|p| p.key.clone()), "plan": plan, "last_message": s.t.last_agent_text(),
+            "parent": s.parent.and_then(|p| self.sessions.iter().find(|x| x.id == p)).map(|p| p.key.clone()), "plan": plan, "last_message": s.t.last_agent_text().map(|t| cut.map_or_else(|| t.to_string(), |n| cut_text(t, n))),
             "turns": s.t.usage.turns, "tokens": s.t.usage.tokens,
         })
     }
@@ -160,11 +160,25 @@ impl Moe {
             crate::orchestra::tool_allowed(role, &req.tool, from_lane.as_deref(), a["lane"].as_str())?;
         }
         match req.tool.as_str() {
-            "list_sessions" => Ok(serde_json::to_string_pretty(&self.sessions.iter().map(|s| self.session_json(s)).collect::<Vec<_>>()).unwrap_or_default()),
+            "list_sessions" => {
+                // One entry in full when asked by session_id; otherwise the lean default (live + own children).
+                if a["session_id"].as_str().is_some() {
+                    let id = target("session_id")?;
+                    let s = self.sessions.iter().find(|s| s.id == id).ok_or("no such session")?;
+                    return Ok(serde_json::to_string_pretty(&[self.session_json(s, None)]).unwrap_or_default());
+                }
+                let rows: Vec<ListRow> = self.sessions.iter().map(|s| ListRow { status: s.status(), parent: s.parent, folder: s.folder(), cwd: s.cwd.display().to_string() }).collect();
+                let q = ListQuery { all: a["all"].as_bool().unwrap_or(false), status: a["status"].as_str(), project: a["project"].as_str() };
+                let picked = select_sessions(&rows, from, &q);
+                let total = rows.len();
+                let list: Vec<Value> = picked.iter().map(|&i| self.session_json(&self.sessions[i], Some(LAST_MESSAGE_CUT))).collect();
+                let note = if picked.len() < total && !q.all { format!("{} of {total} sessions shown (live ones and your children, last_message cut to {LAST_MESSAGE_CUT} chars); all:true lists every one, session_id gives one in full", picked.len()) } else { format!("{} sessions", picked.len()) };
+                Ok(format!("{note}\n{}", serde_json::to_string_pretty(&list).unwrap_or_default()))
+            }
             "get_session" => {
                 let id = target("session_id")?;
                 let s = self.sessions.iter().find(|s| s.id == id).ok_or("no such session")?;
-                Ok(serde_json::to_string_pretty(&self.session_json(s)).unwrap_or_default())
+                Ok(serde_json::to_string_pretty(&self.session_json(s, None)).unwrap_or_default())
             }
             "watch_pr" => self.watch_pr(from.ok_or("this tool only works from inside a Moe session")?, a),
             "send_message" => {
@@ -324,6 +338,46 @@ impl Moe {
     }
 }
 
+/// How much of `last_message` `list_sessions` keeps by default.
+const LAST_MESSAGE_CUT: usize = 300;
+
+/// `t` cut to at most `max` bytes on a char boundary, with an ellipsis when something was dropped.
+fn cut_text(t: &str, max: usize) -> String {
+    if t.len() <= max {
+        return t.to_string();
+    }
+    let end = (0..=max).rev().find(|&i| t.is_char_boundary(i)).unwrap_or(0);
+    format!("{}…", &t[..end])
+}
+
+/// What `list_sessions` needs of a session to choose it.
+struct ListRow {
+    status: &'static str,
+    parent: Option<u64>,
+    folder: String,
+    cwd: String,
+}
+
+struct ListQuery<'a> {
+    all: bool,
+    status: Option<&'a str>,
+    project: Option<&'a str>,
+}
+
+/// Indices of the sessions `list_sessions` returns. Default: not closed, plus the caller's own
+/// children. `all` or an explicit `status` start from every session; `project` matches the folder
+/// name or the full path.
+fn select_sessions(rows: &[ListRow], caller: Option<u64>, q: &ListQuery) -> Vec<usize> {
+    rows.iter()
+        .enumerate()
+        .filter(|(_, r)| {
+            let base = q.all || q.status.is_some() || r.status != "closed" || (caller.is_some() && r.parent == caller);
+            base && q.status.is_none_or(|s| r.status == s) && q.project.is_none_or(|p| r.folder == p || r.cwd == p)
+        })
+        .map(|(i, _)| i)
+        .collect()
+}
+
 #[cfg(test)]
 mod tests {
     #[test]
@@ -342,6 +396,31 @@ mod tests {
     }
 
     use super::*;
+
+    fn row(status: &'static str, parent: Option<u64>, folder: &str) -> ListRow {
+        ListRow { status, parent, folder: folder.into(), cwd: format!("/w/{folder}") }
+    }
+
+    #[test]
+    fn list_sessions_selection() {
+        let rows = [row("running", None, "a"), row("closed", None, "a"), row("closed", Some(9), "b"), row("idle", None, "b"), row("connecting", None, "b"), row("closed", Some(8), "b")];
+        let q = |all, status, project| ListQuery { all, status, project };
+        assert_eq!(select_sessions(&rows, Some(9), &q(false, None, None)), [0, 2, 3, 4], "live + the caller's closed child");
+        assert_eq!(select_sessions(&rows, None, &q(false, None, None)), [0, 3, 4], "no caller: live only");
+        assert_eq!(select_sessions(&rows, Some(9), &q(true, None, None)).len(), 6);
+        assert_eq!(select_sessions(&rows, Some(9), &q(false, Some("closed"), None)), [1, 2, 5], "status reaches closed ones");
+        assert_eq!(select_sessions(&rows, Some(9), &q(false, None, Some("b"))), [2, 3, 4]);
+        assert_eq!(select_sessions(&rows, None, &q(true, None, Some("/w/a"))), [0, 1], "project by path");
+    }
+
+    #[test]
+    fn cut_text_respects_char_boundaries() {
+        assert_eq!(cut_text("abc", 5), "abc");
+        assert_eq!(cut_text("abcdef", 3), "abc…");
+        assert_eq!(cut_text("aéb", 2), "a…", "never splits the two-byte é");
+        assert_eq!(cut_text("日本", 4), "日…");
+        assert_eq!(cut_text("é", 0), "…");
+    }
 
     #[test]
     fn stop_session_only_reaches_yourself_or_sessions_you_started() {
