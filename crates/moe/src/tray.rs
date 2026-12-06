@@ -134,7 +134,7 @@ pub fn orphan_holders(loaded: &[String], socks: Vec<String>) -> Vec<String> {
 
 impl Moe {
     pub fn tray_snapshot(&self) -> Snapshot {
-        let cards = crate::store::read("cards", |db| db.cards(None)).unwrap_or_default();
+        let cards = self.cards_in_order();
         let name = |p: &str| Path::new(p).file_name().map_or_else(|| p.to_string(), |n| n.to_string_lossy().into_owned());
         let mut sessions = vec![];
         for s in self.sessions.iter().filter(|s| !s.archived) {

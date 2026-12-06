@@ -326,9 +326,11 @@ impl Moe {
             self.autopilot.rerun = true;
             return;
         }
-        self.ensure_consequences(cx);
+        // One read for both: the consequences check and the project list.
+        let all = store::read("cards", |db| db.cards(None)).unwrap_or_default();
+        self.ensure_consequences(&all, cx);
         super::tmp_sweep::sweep_if_due();
-        let mut projects: Vec<String> = store::read("cards", |db| db.cards(None)).unwrap_or_default().into_iter().map(|c| c.project).collect();
+        let mut projects: Vec<String> = all.into_iter().map(|c| c.project).collect();
         projects.sort();
         projects.dedup();
         let wanted: Vec<ProbeRequest> = projects
@@ -425,6 +427,9 @@ impl Moe {
             forget_moved(&mut self.autopilot.spawn_failed, fresh.iter().filter(|c| c.lane == "inbox").map(|c| c.id));
             let pending_ids: std::collections::HashSet<i64> = fresh.iter().filter(|c| self.consequences.pending(c)).map(|c| c.id).collect();
             let report_pending = |c: &moe_db::Card| pending_ids.contains(&c.id);
+            let inbox_ids: Vec<i64> = fresh.iter().filter(|c| c.lane == "inbox" && c.session_key.is_none()).map(|c| c.id).collect();
+            // One IN query for every candidate; a failed read blocks them all, as a failed per-card read did.
+            let open_blockers = store::read("blockers", |db| db.open_blockers_for(&inbox_ids));
             let cands: Vec<Candidate> = fresh
                 .iter()
                 .filter(|c| c.lane == "inbox" && c.session_key.is_none())
@@ -432,7 +437,7 @@ impl Moe {
                     id: c.id,
                     urgent: c.urgent,
                     created_at: c.created_at,
-                    blocked: store::read("blockers", |db| db.open_blockers(c.id)).is_none_or(|b| !b.is_empty()),
+                    blocked: open_blockers.as_ref().is_none_or(|m| m.get(&c.id).is_some_and(|b| !b.is_empty())),
                     held: self.autopilot.spawn_failed.contains(&c.id) || held_by_consequences(&decisions(c.id)) || report_pending(c) || crate::design_link::awaiting_start(&decisions(c.id)),
                 })
                 .collect();

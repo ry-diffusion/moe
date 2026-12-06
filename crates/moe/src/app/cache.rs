@@ -174,6 +174,13 @@ impl Moe {
     }
 
     /// The project's cards from the in-memory cache (refreshed on every card change), in the board's order.
+    /// Every cached card, urgent first, then oldest first (the order `Db::cards` returns).
+    pub fn cards_in_order(&self) -> Vec<moe_db::Card> {
+        let mut v: Vec<_> = self.cards_by_id.values().cloned().collect();
+        v.sort_by_key(|c| (std::cmp::Reverse(c.urgent), c.created_at, c.id));
+        v
+    }
+
     pub fn project_cards(&self, project: &std::path::Path) -> Vec<moe_db::Card> {
         let key = crate::orchestra::project_key(project);
         let mut v: Vec<_> = self.cards_by_id.values().filter(|c| c.project == key).cloned().collect();
