@@ -97,7 +97,7 @@ fn add_spent(project: &Path, tokens: i64) {
 
 fn run_member(m: &Member, prompt: &str) -> Result<String, String> {
     match m.engine {
-        Engine::Claude => super::consequences::run_claude(m.model, prompt, TIMEOUT),
+        Engine::Claude => super::consequences::run_claude(&m.model, prompt, TIMEOUT),
         Engine::Codex => {
             let bin = moe_acp::which("codex").ok_or("the codex CLI was not found")?;
             let out = std::env::temp_dir().join(format!("moe-council-{}-{}.txt", std::process::id(), m.role));
@@ -110,6 +110,9 @@ fn run_member(m: &Member, prompt: &str) -> Result<String, String> {
                     command.env("CODEX_HOME", home);
                 }
                 Err(e) => tracing::warn!(error = %e, "council: no isolated codex home; using the user's"),
+            }
+            if !m.model.is_empty() {
+                command.args(["-m", &m.model]);
             }
             let (status, _, stderr) = crate::platform::run_in_process_group_with_input(command, "codex", TIMEOUT, Some(prompt.to_owned()))?;
             let text = std::fs::read_to_string(&out);
@@ -188,8 +191,19 @@ fn round(roster: &[Member], q: &Question, f: &Framing, previous: &[(String, Answ
     votes
 }
 
-fn deliberate(q: &Question, preset: Option<Framing>) -> Result<Outcome, String> {
-    let roster = cn::roster(moe_acp::which("claude").is_some(), moe_acp::which("codex").is_some());
+/// Who sits on this project's council: the default roster with the picks from the board (`council_<role>_agent` / `_model`).
+pub fn council_roster(project: &Path) -> Vec<Member> {
+    cn::roster_with(moe_acp::which("claude").is_some(), moe_acp::which("codex").is_some(), |role| {
+        let engine = match super::project_pick(project, &format!("council_{role}_agent"))?.as_str() {
+            "claude" => Engine::Claude,
+            "codex" => Engine::Codex,
+            _ => return None,
+        };
+        Some((engine, super::project_pick(project, &format!("council_{role}_model")).unwrap_or_default()))
+    })
+}
+
+fn deliberate(roster: &[Member], q: &Question, preset: Option<Framing>) -> Result<Outcome, String> {
     let Some(first) = roster.first() else { return Err("no agent CLI (claude or codex) was found".into()) };
     let mut tokens = 0;
     let framing = if let Some(f) = preset {
@@ -203,9 +217,9 @@ fn deliberate(q: &Question, preset: Option<Framing>) -> Result<Outcome, String> 
     if framing.guarded {
         return Err("an option is irreversible or outward-facing: the user decides".into());
     }
-    let first_round = round(&roster, q, &framing, &[], &mut tokens);
+    let first_round = round(roster, q, &framing, &[], &mut tokens);
     // Only members that answered get a rebuttal round: one that timed out would just time out again.
-    let answered: Vec<Member> = roster.iter().filter(|m| first_round.iter().any(|(r, _)| r == m.role)).copied().collect();
+    let answered: Vec<Member> = roster.iter().filter(|m| first_round.iter().any(|(r, _)| r == m.role)).cloned().collect();
     let votes = if first_round.len() < 2 { first_round } else { round(&answered, q, &framing, &first_round, &mut tokens) };
     // A member that fell out in the rebuttal round keeps its first answer.
     let votes: Vec<_> = roster.iter().filter_map(|m| votes.iter().find(|(r, _)| r == m.role).cloned()).collect();
@@ -281,6 +295,7 @@ impl Moe {
             return note("the daily council budget is spent");
         }
         let adrs = list_adrs(project).into_iter().filter(|(_, _, status, _)| status == "accepted").map(|(n, title, _, _)| format!("ADR {n:04} {title}")).collect();
+        let roster = council_roster(project);
         let job = Job { subject, project: project.to_path_buf(), card, question, adrs };
         self.council.inflight += 1;
         tracing::info!(card = id, subject = ?job.subject, "council: deliberating");
@@ -290,7 +305,7 @@ impl Moe {
                 .spawn(async move {
                     let (title, spec) = job.card.as_ref().map_or((String::new(), String::new()), |c| (c.title.clone(), short(&c.spec, 3000)));
                     let q = Question { card_title: &title, card_spec: &spec, question: &job.question, adrs: &job.adrs };
-                    let r = deliberate(&q, preset(&job.subject));
+                    let r = deliberate(&roster, &q, preset(&job.subject));
                     if let Ok(o) = &r {
                         add_spent(&job.project, o.tokens);
                     }
