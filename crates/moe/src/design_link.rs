@@ -241,7 +241,12 @@ pub struct Synced {
 /// propose inbox cards. `read_comments`: events arrived (or first pass). Never starts a worker.
 pub fn sync(source: &Source, projects: &[PathBuf], read_comments: bool, panel_doc: Option<&str>) -> Result<Synced, moe_figcraft::Error> {
     let docs = source.docs()?;
-    let cards: Vec<(Card, Vec<CardFrame>)> = store::read("cards with frames", |db| db.cards(None)?.into_iter().map(|c| db.card_frames(c.id).map(|f| (c, f))).collect::<Result<_, _>>()).unwrap_or_default();
+    let cards: Vec<(Card, Vec<CardFrame>)> = store::read("cards with frames", |db| {
+        let cards = db.cards(None)?;
+        let mut frames = db.card_frames_for(&cards.iter().map(|c| c.id).collect::<Vec<_>>())?;
+        Ok(cards.into_iter().map(|c| { let f = frames.remove(&c.id).unwrap_or_default(); (c, f) }).collect())
+    })
+    .unwrap_or_default();
     // A frame linked since the last pass (tool, popup or proposal) has threads no event announced.
     let read_comments = read_comments || links_changed(links_signature(&cards));
     let mut out = Synced::default();

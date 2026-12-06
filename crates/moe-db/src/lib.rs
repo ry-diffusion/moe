@@ -257,6 +257,13 @@ CREATE INDEX IF NOT EXISTS bench_task ON bench_runs(task, agent, at);
 /// 1: schema + `profile_id` + `heal_attempts` applied once (before it, every open re-ran them).
 const SCHEMA_VERSION: i64 = 1;
 
+/// Ids per `IN (...)` query: under SQLite's bound-variable limit on every build.
+const IN_CHUNK: usize = 500;
+
+fn placeholders(n: usize) -> String {
+    vec!["?"; n].join(",")
+}
+
 /// Adds the column unless the table has it (no failing ALTER on every open).
 fn add_column(conn: &Connection, table: &str, col: &str, decl: &str) -> Result<()> {
     let have = conn.prepare(&format!("PRAGMA table_info({table})"))?.query_map([], |r| r.get::<_, String>(1))?.collect::<rusqlite::Result<Vec<_>>>()?;
@@ -755,6 +762,13 @@ impl Db {
         Ok(rows.collect::<rusqlite::Result<_>>()?)
     }
 
+    /// Projects that have council decisions.
+    pub fn council_projects(&self) -> Result<Vec<String>> {
+        let mut st = self.conn.prepare("SELECT DISTINCT project FROM council_decisions")?;
+        let rows = st.query_map([], |r| r.get(0))?;
+        Ok(rows.collect::<rusqlite::Result<_>>()?)
+    }
+
     pub fn council_decision(&self, id: i64) -> Result<Option<(CouncilDecision, String)>> {
         Ok(self.conn.query_row("SELECT id, card_id, at, question, choice, record, overturned, project FROM council_decisions WHERE id = ?1", [id], |r| Ok((CouncilDecision { id: r.get(0)?, card_id: r.get(1)?, at: r.get(2)?, question: r.get(3)?, choice: r.get(4)?, record: r.get(5)?, overturned: r.get(6)? }, r.get(7)?))).optional()?)
     }
@@ -783,7 +797,64 @@ impl Db {
 
     /// The project's cards that count as WIP ([`Card::in_wip`]).
     pub fn wip(&self, project: &str) -> Result<i64> {
-        Ok(i64::try_from(self.cards(Some(project))?.iter().filter(|c| c.in_wip()).count()).unwrap_or(i64::MAX))
+        // Same predicate as `Card::in_wip`, counted in SQL instead of loading every card.
+        Ok(self.conn.query_row(
+            "SELECT COUNT(*) FROM cards WHERE project = ?1 AND session_key IS NOT NULL AND lane IN ('building', 'validating', 'needs_you')",
+            [project],
+            |r| r.get(0),
+        )?)
+    }
+
+    /// The history of many cards in one query: same rows and order as [`Db::events`] per card.
+    /// Cards without events are absent from the map.
+    pub fn events_for(&self, ids: &[i64]) -> Result<std::collections::HashMap<i64, Vec<CardEvent>>> {
+        let mut out: std::collections::HashMap<i64, Vec<CardEvent>> = std::collections::HashMap::new();
+        for chunk in ids.chunks(IN_CHUNK) {
+            let mut st = self.conn.prepare(&format!("SELECT id, card_id, at, kind, text FROM card_events WHERE card_id IN ({}) ORDER BY id", placeholders(chunk.len())))?;
+            let rows = st.query_map(rusqlite::params_from_iter(chunk), |r| Ok(CardEvent { id: r.get(0)?, card_id: r.get(1)?, at: r.get(2)?, kind: r.get(3)?, text: r.get(4)? }))?;
+            for e in rows {
+                let e = e?;
+                out.entry(e.card_id).or_default().push(e);
+            }
+        }
+        Ok(out)
+    }
+
+    /// Linked frames of many cards in one query: same rows and order as [`Db::card_frames`] per card.
+    pub fn card_frames_for(&self, ids: &[i64]) -> Result<std::collections::HashMap<i64, Vec<CardFrame>>> {
+        let mut out: std::collections::HashMap<i64, Vec<CardFrame>> = std::collections::HashMap::new();
+        for chunk in ids.chunks(IN_CHUNK) {
+            let mut st = self.conn.prepare(&format!(
+                "SELECT card_id, doc, frame, name, page, revision, linked_at FROM card_frames WHERE card_id IN ({}) ORDER BY linked_at, frame",
+                placeholders(chunk.len())
+            ))?;
+            let rows = st.query_map(rusqlite::params_from_iter(chunk), |r| {
+                Ok(CardFrame { card_id: r.get(0)?, doc: r.get(1)?, frame: r.get(2)?, name: r.get(3)?, page: r.get(4)?, revision: r.get::<_, i64>(5)? as u64, linked_at: r.get(6)? })
+            })?;
+            for f in rows {
+                let f = f?;
+                out.entry(f.card_id).or_default().push(f);
+            }
+        }
+        Ok(out)
+    }
+
+    /// Open blockers of many cards in one query: same rows and order as [`Db::open_blockers`] per card.
+    pub fn open_blockers_for(&self, ids: &[i64]) -> Result<std::collections::HashMap<i64, Vec<(i64, String)>>> {
+        let mut out: std::collections::HashMap<i64, Vec<(i64, String)>> = std::collections::HashMap::new();
+        for chunk in ids.chunks(IN_CHUNK) {
+            let mut st = self.conn.prepare(&format!(
+                "SELECT d.card_id, c.id, c.lane FROM card_deps d JOIN cards c ON c.id = d.depends_on
+                 WHERE d.card_id IN ({}) AND c.lane != 'done' ORDER BY d.card_id, c.id ASC",
+                placeholders(chunk.len())
+            ))?;
+            let rows = st.query_map(rusqlite::params_from_iter(chunk), |r| Ok((r.get::<_, i64>(0)?, r.get::<_, i64>(1)?, r.get::<_, String>(2)?)))?;
+            for r in rows {
+                let (card, dep, lane) = r?;
+                out.entry(card).or_default().push((dep, lane));
+            }
+        }
+        Ok(out)
     }
 
     // ---- design links (ADR 0028) ----------------------------------------------
@@ -1144,6 +1215,58 @@ mod tests {
         assert_ne!(data, logs);
         assert_ne!(cache, logs);
         assert!(default_path().starts_with(&data));
+    }
+
+    #[test]
+    fn batched_queries_match_the_per_card_ones() {
+        let mut db = Db::memory().unwrap();
+        let a = card(&db, "a", false);
+        let b = card(&db, "b", true);
+        let c = card(&db, "c", false);
+        let lone = card(&db, "lone", false);
+        db.set_card_deps(b, &[a]).unwrap();
+        db.set_card_deps(c, &[a, b]).unwrap();
+        db.move_card(b, "done", None, None).unwrap();
+        db.log(a, "note", "n1").unwrap();
+        db.log(c, "decision", "d1").unwrap();
+        db.log(a, "gate", "g1").unwrap();
+        for (card_id, frame) in [(a, 2), (a, 1), (c, 9)] {
+            db.link_frame(&CardFrame { card_id, doc: "d".into(), frame, name: format!("f{frame}"), page: "p".into(), revision: u64::MAX, linked_at: 0 }).unwrap();
+        }
+        let ids = [a, b, c, lone, 9999];
+        let (ev, fr, bl) = (db.events_for(&ids).unwrap(), db.card_frames_for(&ids).unwrap(), db.open_blockers_for(&ids).unwrap());
+        for id in ids {
+            assert_eq!(ev.get(&id).cloned().unwrap_or_default(), db.events(id).unwrap(), "events of {id}");
+            assert_eq!(fr.get(&id).cloned().unwrap_or_default(), db.card_frames(id).unwrap(), "frames of {id}");
+            assert_eq!(bl.get(&id).cloned().unwrap_or_default(), db.open_blockers(id).unwrap(), "blockers of {id}");
+        }
+        assert_eq!(bl[&c], vec![(a, "inbox".to_string())]);
+        assert!(db.events_for(&[]).unwrap().is_empty());
+        // Larger than one chunk.
+        let many: Vec<i64> = (1..=(IN_CHUNK as i64 * 2 + 3)).collect();
+        assert_eq!(db.events_for(&many).unwrap().len(), ev.len(), "only existing cards have events, across chunks");
+    }
+
+    #[test]
+    fn wip_count_matches_in_wip_over_every_lane_and_lease() {
+        let db = Db::memory().unwrap();
+        let other = db.add_card(&NewCard { project: "q".into(), title: "o".into(), ..Default::default() }).unwrap();
+        db.lease(other, "s-other", None, None, Duration::from_secs(60)).unwrap();
+        for lane in LANES {
+            for leased in [false, true] {
+                let id = card(&db, lane, false);
+                db.move_card(id, lane, None, None).unwrap();
+                if leased {
+                    db.lease(id, "s", None, None, Duration::from_secs(60)).unwrap();
+                    db.conn.execute("UPDATE cards SET lane = ?2 WHERE id = ?1", params![id, lane]).unwrap();
+                }
+            }
+        }
+        let expect = db.cards(Some("p")).unwrap().iter().filter(|c| c.in_wip()).count() as i64;
+        assert!(expect > 0);
+        assert_eq!(db.wip("p").unwrap(), expect);
+        assert_eq!(db.wip("q").unwrap(), 1);
+        assert_eq!(db.wip("none").unwrap(), 0);
     }
 
     #[test]

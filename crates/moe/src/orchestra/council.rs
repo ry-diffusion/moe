@@ -403,6 +403,8 @@ impl Moe {
                 }
             }
         }
+        // The decision list the board draws is cached: rebuild it, also when no card moved.
+        self.refresh_cards_cache();
         cx.notify();
     }
 }
