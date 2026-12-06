@@ -300,10 +300,30 @@ pub(super) fn integrate_env(project: &Path) -> Vec<(&'static str, String)> {
     let mut env = cargo_worker_env(project);
     if project.join("Cargo.toml").exists() {
         let target = super::integrate_target_dir(project);
+        warm_integrate_target(&project.join("target"), &target);
         let _ = std::fs::create_dir_all(&target);
         env.push(("CARGO_TARGET_DIR", target.display().to_string()));
     }
     env
+}
+
+/// A new integrate target starts as a copy-on-write clone of the checkout's own `target/` (same sources, same
+/// paths, so every fingerprint holds): a cold build of the workspace under load ran past the 20-minute gate timeout.
+fn warm_integrate_target(from: &Path, to: &Path) {
+    if to.exists() || !from.is_dir() || !cfg!(target_os = "macos") {
+        return;
+    }
+    if let Some(parent) = to.parent() {
+        let _ = std::fs::create_dir_all(parent);
+    }
+    let started = std::time::Instant::now();
+    match std::process::Command::new("/bin/cp").arg("-c").arg("-R").arg(from).arg(to).status() {
+        Ok(s) if s.success() => tracing::info!(to = %to.display(), secs = started.elapsed().as_secs(), "integrate target cloned from the checkout's target/"),
+        r => {
+            tracing::warn!(to = %to.display(), ?r, "could not clone the integrate target; it builds cold");
+            let _ = std::fs::remove_dir_all(to);
+        }
+    }
 }
 
 fn run_gates_within(dir: &Path, timeout: Duration) -> (bool, String) {
@@ -453,6 +473,22 @@ mod tests {
         assert_eq!(gates_timeout(&d), Duration::from_secs(20 * 60), "script timeout must not shrink gates");
         std::fs::write(d.join(".moe/worktree.toml"), "timeout = 5\ngates_timeout = 90\n").unwrap();
         assert_eq!(gates_timeout(&d), Duration::from_secs(90));
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn integrate_target_is_cloned_once_from_the_checkout_target() {
+        let d = std::env::temp_dir().join(format!("moe-warm-int-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&d);
+        std::fs::create_dir_all(d.join("target/debug")).unwrap();
+        std::fs::write(d.join("target/debug/built"), "x").unwrap();
+        let to = d.join("int/target");
+        warm_integrate_target(&d.join("target"), &to);
+        assert!(to.join("debug/built").is_file(), "cloned");
+        std::fs::write(d.join("target/debug/later"), "y").unwrap();
+        warm_integrate_target(&d.join("target"), &to);
+        assert!(!to.join("debug/later").exists(), "an existing integrate target is left alone");
         let _ = std::fs::remove_dir_all(&d);
     }
 
