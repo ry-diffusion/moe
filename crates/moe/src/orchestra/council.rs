@@ -17,6 +17,7 @@ use moe_db::Card;
 
 use crate::app::Moe;
 use crate::store;
+use super::resume::{COUNCIL_FINISHED, COUNCIL_PENDING};
 use super::{autopilot_enabled, list_adrs, project_key, short};
 
 const PERMISSION_QUESTION: &str = "The worker asks to run the tool ";
@@ -298,6 +299,10 @@ impl Moe {
         let roster = council_roster(project);
         let job = Job { subject, project: project.to_path_buf(), card, question, adrs };
         self.council.inflight += 1;
+        // Persisted before it starts: a restart finds a pending council with no end and tells the user.
+        if id != 0 {
+            store::with("council pending", |db| db.log(id, "council", &format!("{COUNCIL_PENDING}: {:?}", job.subject)));
+        }
         tracing::info!(card = id, subject = ?job.subject, "council: deliberating");
         cx.spawn(async move |this, cx| {
             let r = cx
@@ -323,6 +328,9 @@ impl Moe {
     fn council_done(&mut self, job: Job, r: Result<Outcome, String>, cx: &mut Context<Self>) {
         let _g = crate::slow::guard("council_done");
         let id = job.card.as_ref().map_or(0, |c| c.id);
+        if id != 0 {
+            store::with("council finished", |db| db.log(id, "council", COUNCIL_FINISHED));
+        }
         let project = job.project.display().to_string();
         let o = match r {
             Ok(o) => o,

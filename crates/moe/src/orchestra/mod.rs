@@ -27,6 +27,7 @@ mod integrate;
 pub(crate) mod notices;
 pub(crate) mod leases;
 mod prompts;
+mod resume;
 pub(crate) mod tmp_sweep;
 mod worktree;
 
