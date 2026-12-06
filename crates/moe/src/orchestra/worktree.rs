@@ -24,6 +24,44 @@ pub(super) fn git(dir: &Path, args: &[&str]) -> Result<String, String> {
     }
 }
 
+/// Whether a git failure is a lock collision (`index.lock`, `HEAD.lock`, ...) worth retrying.
+pub(super) fn is_lock_error(e: &str) -> bool {
+    e.contains(".lock")
+}
+
+/// Whether a failed attempt (1-based) is retried: only lock collisions, up to `max` attempts.
+pub(super) fn should_retry(e: &str, attempt: u32, max: u32) -> bool {
+    attempt < max && is_lock_error(e)
+}
+
+const WORKTREE_ATTEMPTS: u32 = 3;
+const WORKTREE_BACKOFF: std::time::Duration = std::time::Duration::from_millis(200);
+
+/// One lock per project: parallel `git worktree add/remove` collide on `.git/worktrees/*/index.lock`.
+/// Held only around the git call itself, never across gates or other long work.
+fn project_lock(project: &Path) -> std::sync::Arc<std::sync::Mutex<()>> {
+    static LOCKS: std::sync::OnceLock<std::sync::Mutex<std::collections::HashMap<PathBuf, std::sync::Arc<std::sync::Mutex<()>>>>> = std::sync::OnceLock::new();
+    let mut m = LOCKS.get_or_init(Default::default).lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+    m.entry(project.to_path_buf()).or_default().clone()
+}
+
+/// Runs a `git worktree` command serialised per project, retrying on lock collisions.
+fn git_worktree(project: &Path, args: &[&str]) -> Result<String, String> {
+    let lock = project_lock(project);
+    let _held = lock.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+    let mut attempt = 1;
+    loop {
+        match git(project, args) {
+            Err(e) if should_retry(&e, attempt, WORKTREE_ATTEMPTS) => {
+                tracing::warn!(attempt, error = %e, "git worktree hit a lock; retrying");
+                std::thread::sleep(WORKTREE_BACKOFF);
+                attempt += 1;
+            }
+            r => return r,
+        }
+    }
+}
+
 /// A worktree on `moe/card-<id>` for the card (reused on a retry); the bool says it was just created.
 pub(super) fn ensure_worktree(project: &Path, card: i64, base: &str) -> Result<(PathBuf, String, bool), String> {
     let dir = worktree_dir(project, card);
@@ -37,9 +75,9 @@ pub(super) fn ensure_worktree(project: &Path, card: i64, base: &str) -> Result<(
     }
     let d = dir.display().to_string();
     let made = if git(project, &["rev-parse", "--verify", "--quiet", &branch]).is_ok() {
-        git(project, &["worktree", "add", &d, &branch])
+        git_worktree(project, &["worktree", "add", &d, &branch])
     } else {
-        git(project, &["worktree", "add", "-b", &branch, &d, base])
+        git_worktree(project, &["worktree", "add", "-b", &branch, &d, base])
     };
     made?;
     link_sibling_deps(project, &dir);
@@ -227,7 +265,7 @@ pub fn archive_worktree(project: &Path, dir: &Path, branch: &str, card: i64) {
 /// Blocking, off the UI thread; shared by integration and the Task Manager.
 pub fn remove_worktree(project: &Path, dir: &Path, branch: &str, card: i64) -> Result<(), String> {
     archive_worktree(project, dir, branch, card);
-    let r = git(project, &["worktree", "remove", &dir.display().to_string()]).map(|_| ());
+    let r = git_worktree(project, &["worktree", "remove", &dir.display().to_string()]).map(|_| ());
     tracing::info!(card, dir = %dir.display(), ok = r.is_ok(), "worktree removed");
     r
 }
@@ -235,6 +273,14 @@ pub fn remove_worktree(project: &Path, dir: &Path, branch: &str, card: i64) -> R
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn lock_errors_retry_up_to_the_cap_and_others_never() {
+        let lock = "git worktree add: fatal: Unable to create '/r/.git/worktrees/card-1/index.lock': File exists.";
+        assert!(should_retry(lock, 1, 3) && should_retry(lock, 2, 3));
+        assert!(!should_retry(lock, 3, 3), "third attempt is the last");
+        assert!(!should_retry("fatal: invalid reference: moe/card-1", 1, 3));
+    }
 
     #[test]
     fn worktree_toml_parses_and_rejects_typos() {

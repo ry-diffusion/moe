@@ -1,4 +1,5 @@
 use std::path::{Path, PathBuf};
+use std::time::Duration;
 
 use serde_json::Value;
 
@@ -78,7 +79,7 @@ pub(super) fn write_adr(project: &Path, a: &Value) -> Result<(PathBuf, AdrCommit
 }
 
 /// The files of a written ADR and the message of the commit that records them.
-pub(super) struct AdrCommit {
+pub(crate) struct AdrCommit {
     touched: Vec<PathBuf>,
     msg: String,
 }
@@ -86,6 +87,43 @@ pub(super) struct AdrCommit {
 /// Whether the checkout is on the base branch, the only place an ADR is committed (quick).
 pub(super) fn adr_on_base(project: &Path) -> bool {
     base_branch(project).is_none_or(|b| git(project, &["symbolic-ref", "--short", "HEAD"]).is_ok_and(|cur| cur == b))
+}
+
+/// What to do with an ADR commit request: wait while an integrate holds the checkout.
+#[derive(Debug, PartialEq)]
+pub(super) enum AdrDecision {
+    Defer,
+    CommitNow,
+}
+
+pub(super) fn adr_decision(integrating: Option<i64>) -> AdrDecision {
+    if integrating.is_some() { AdrDecision::Defer } else { AdrDecision::CommitNow }
+}
+
+/// Commits, retrying once after a short wait when git reports a lock. Blocking.
+pub(super) fn commit_adr_retrying(project: &Path, c: &AdrCommit) -> Result<(), String> {
+    match commit_adr(project, c) {
+        Err(e) if super::worktree::should_retry(&e, 1, 2) => {
+            tracing::warn!(error = %e, "ADR commit hit a lock; retrying once");
+            std::thread::sleep(Duration::from_secs(2));
+            commit_adr(project, c)
+        }
+        r => r,
+    }
+}
+
+/// Commits in the background (retrying once on a lock); a failure is a note on the card.
+pub(crate) fn spawn_adr_commit(project: PathBuf, card: Option<i64>, commit: AdrCommit, cx: &mut gpui::Context<crate::app::Moe>) {
+    cx.background_executor()
+        .spawn(async move {
+            if let Err(e) = commit_adr_retrying(&project, &commit) {
+                tracing::warn!(error = %e, "ADR commit failed");
+                if let Some(c) = card {
+                    crate::store::with("adr note", |db| db.log(c, "note", &format!("ADR commit failed, commit it by hand: {e}")));
+                }
+            }
+        })
+        .detach();
 }
 
 /// Commits just the ADR files: never someone else's work. Blocking (git may wait on gpg's
@@ -113,6 +151,12 @@ fn format_utc_date(at: jiff::Timestamp) -> String {
 mod tests {
     use super::*;
     use serde_json::json;
+
+    #[test]
+    fn adr_commit_defers_only_while_integrating() {
+        assert_eq!(adr_decision(Some(3)), AdrDecision::Defer);
+        assert_eq!(adr_decision(None), AdrDecision::CommitNow);
+    }
 
     #[test]
     fn adrs_number_up_and_supersede_without_rewriting() {
