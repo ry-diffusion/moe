@@ -32,7 +32,12 @@ const GUARDED: [(&str, &[&str]); 7] = [
 /// Why the council must not decide `text`, if so.
 pub fn guardrail(text: &str) -> Option<&'static str> {
     let t = text.to_lowercase();
-    GUARDED.iter().find(|(_, words)| words.iter().any(|w| t.contains(w))).map(|(why, _)| *why)
+    GUARDED.iter().find(|(_, words)| words.iter().any(|w| starts_a_word(&t, w))).map(|(why, _)| *why)
+}
+
+/// `w` appears where a word begins: "rm " must not match "perform ", nor "ssh " "refresh ".
+fn starts_a_word(t: &str, w: &str) -> bool {
+    t.match_indices(w).any(|(i, _)| t[..i].chars().next_back().is_none_or(|c| !c.is_alphanumeric()))
 }
 
 /// Tools whose permission prompt the council may answer: they only read, or edit files in the
@@ -211,20 +216,34 @@ pub enum Engine {
     Codex,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Member {
     pub role: &'static str,
     pub engine: Engine,
-    pub model: &'static str,
+    /// Empty: the engine's own default.
+    pub model: String,
+}
+
+/// The default roster with the project's picks applied: `pick(role)` is (engine, model) or None for the default.
+/// A pick whose CLI is missing keeps the default.
+pub fn roster_with(claude: bool, codex: bool, pick: impl Fn(&str) -> Option<(Engine, String)>) -> Vec<Member> {
+    let mut members = roster(claude, codex);
+    for m in &mut members {
+        if let Some((engine, model)) = pick(m.role).filter(|(e, _)| match e { Engine::Claude => claude, Engine::Codex => codex }) {
+            m.engine = engine;
+            m.model = model;
+        }
+    }
+    members
 }
 
 /// Mixed agents when both CLIs exist; otherwise one agent with different models per role.
 pub fn roster(claude: bool, codex: bool) -> Vec<Member> {
-    let m = |role, engine, model| Member { role, engine, model };
+    let m = |role, engine, model: &str| Member { role, engine, model: model.into() };
     match (claude, codex) {
         (true, true) => vec![m("product", Engine::Claude, "sonnet"), m("engineering", Engine::Codex, ""), m("risk", Engine::Claude, "opus")],
         (true, false) => vec![m("product", Engine::Claude, "sonnet"), m("engineering", Engine::Claude, "opus"), m("risk", Engine::Claude, "haiku")],
-        (false, true) => ROLES.iter().map(|r| m(r, Engine::Codex, "")).collect(),
+        (false, true) => ROLES.iter().map(|&r| m(r, Engine::Codex, "")).collect(),
         (false, false) => vec![],
     }
 }
@@ -255,6 +274,8 @@ mod tests {
             assert!(guardrail(t).is_some(), "{t}");
         }
         assert!(guardrail("The worker asks to run the tool Read on: src/main.rs").is_none());
+        assert!(guardrail("perform a full rewrite; the platform transform stays; refresh the cache").is_none(), "only where a word begins");
+        assert!(guardrail("then `rm -rf target` and (ssh host)").is_some());
     }
 
     #[test]
@@ -304,6 +325,16 @@ mod tests {
         assert_eq!(roster(true, true).iter().map(|m| m.engine).collect::<Vec<_>>(), [Engine::Claude, Engine::Codex, Engine::Claude]);
         assert_eq!(roster(true, false).len(), 3);
         assert_eq!(roster(false, false), vec![]);
+    }
+
+    #[test]
+    fn picks_replace_a_role_only_when_its_cli_exists() {
+        let pick = |role: &str| (role == "engineering").then(|| (Engine::Claude, "opus".to_string()));
+        let r = roster_with(true, true, pick);
+        assert_eq!((r[1].engine, r[1].model.as_str()), (Engine::Claude, "opus"));
+        assert_eq!(r[0], roster(true, true)[0], "other roles keep the default");
+        let codex_pick = |_: &str| Some((Engine::Codex, String::new()));
+        assert_eq!(roster_with(true, false, codex_pick), roster(true, false), "no codex CLI: defaults stay");
     }
 
     #[test]
