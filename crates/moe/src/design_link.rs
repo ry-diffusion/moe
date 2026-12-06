@@ -34,7 +34,7 @@ pub fn parse_refs(v: &Value) -> Result<Vec<DesignRef>, String> {
 /// is unreachable or doesn't have the frame, the link is kept with a placeholder name and
 /// fingerprint 0 (unknown: no change alerts until the next sync adopts one) so the ref is not lost. Blocking.
 pub fn link_frame_to_card(card: i64, doc: &str, frame: i64) -> Result<CardFrame, String> {
-    let project = store::with("card", |db| db.card(card)).map(|c| c.project).ok_or("no such card")?;
+    let project = store::read("card", |db| db.card(card)).map(|c| c.project).ok_or("no such card")?;
     let source = Source::detect(Path::new(&project));
     let found = source.as_ref().map_err(ToString::to_string).and_then(|s| s.locate_frame(doc, frame).map_err(|e| e.to_string())).inspect_err(|e| tracing::warn!(card, doc, frame, error = %e, "could not read the frame from FigCraft; linking without its details")).ok().flatten();
     let (page, name, _) = found.clone().unwrap_or_else(|| (String::new(), format!("#{frame}"), 0));
@@ -241,7 +241,7 @@ pub struct Synced {
 /// propose inbox cards. `read_comments`: events arrived (or first pass). Never starts a worker.
 pub fn sync(source: &Source, projects: &[PathBuf], read_comments: bool, panel_doc: Option<&str>) -> Result<Synced, moe_figcraft::Error> {
     let docs = source.docs()?;
-    let cards: Vec<(Card, Vec<CardFrame>)> = store::with("cards with frames", |db| db.cards(None)?.into_iter().map(|c| db.card_frames(c.id).map(|f| (c, f))).collect::<Result<_, _>>()).unwrap_or_default();
+    let cards: Vec<(Card, Vec<CardFrame>)> = store::read("cards with frames", |db| db.cards(None)?.into_iter().map(|c| db.card_frames(c.id).map(|f| (c, f))).collect::<Result<_, _>>()).unwrap_or_default();
     // A frame linked since the last pass (tool, popup or proposal) has threads no event announced.
     let read_comments = read_comments || links_changed(links_signature(&cards));
     let mut out = Synced::default();
@@ -262,7 +262,7 @@ pub fn sync(source: &Source, projects: &[PathBuf], read_comments: bool, panel_do
         }
         for (card, frames) in linked {
             let mine: Vec<&CardFrame> = frames.iter().filter(|f| on_doc(f)).collect();
-            let events = store::with("card events", |db| db.events(card.id)).unwrap_or_default();
+            let events = store::read("card events", |db| db.events(card.id)).unwrap_or_default();
             for text in comments.iter().flat_map(|c| comment_notes(&mine, c, &events)) {
                 out.touched |= store::with("comment note", |db| db.log(card.id, "note", &text)).is_some();
             }
@@ -308,7 +308,7 @@ fn propose_ready(source: &Source, cards: &[(Card, Vec<CardFrame>)], doc_id: &str
     for item in items {
         let Some(fp) = fingerprint(source, doc_id, outline, item.id) else { continue };
         let key = format!("design-proposed:{path}#{}@{fp}", item.id);
-        let seen = store::with("proposed?", |db| db.setting(&key)).flatten().is_some();
+        let seen = store::read("proposed?", |db| db.setting(&key)).flatten().is_some();
         let lanes: Vec<String> = cards.iter().filter(|(_, fs)| fs.iter().any(|f| f.doc == path && f.frame == item.id)).map(|(c, _)| c.lane.clone()).collect();
         if !should_propose(&item, &lanes, seen) {
             continue;
@@ -338,7 +338,7 @@ fn propose_ready(source: &Source, cards: &[(Card, Vec<CardFrame>)], doc_id: &str
 /// Replies to comment thread `thread` as the agent `agent` (FigCraft signs it "(agent)"), on a
 /// frame linked to `card`. Blocking.
 pub fn reply_as_agent(card: i64, thread: i64, text: &str, agent: &str) -> Result<(), String> {
-    let (project, frames) = store::with("card frames", |db| Ok((db.card(card)?.project, db.card_frames(card)?))).ok_or("no such card")?;
+    let (project, frames) = store::read("card frames", |db| Ok((db.card(card)?.project, db.card_frames(card)?))).ok_or("no such card")?;
     let source = Source::detect(Path::new(&project)).map_err(|e| e.to_string())?;
     let mut docs: Vec<&str> = frames.iter().map(|f| f.doc.as_str()).collect();
     docs.dedup();

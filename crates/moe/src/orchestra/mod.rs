@@ -46,12 +46,12 @@ pub const WIP_LIMIT: i64 = 3;
 
 /// The project's worker limit (right-click the Orquestrador row), from the database.
 pub fn wip_limit(project: &Path) -> i64 {
-    store::with("wip limit", |db| db.setting(&format!("wip:{}", project_key(project)))).flatten().and_then(|v| v.parse().ok()).filter(|n| (1..=10).contains(n)).unwrap_or(WIP_LIMIT)
+    store::read("wip limit", |db| db.setting(&format!("wip:{}", project_key(project)))).flatten().and_then(|v| v.parse().ok()).filter(|n| (1..=10).contains(n)).unwrap_or(WIP_LIMIT)
 }
 
 /// The branch workers start from and integration merges into (asked once, then kept).
 pub fn base_branch(project: &Path) -> Option<String> {
-    store::with("base branch", |db| db.setting(&format!("base:{}", project_key(project)))).flatten().filter(|b| !b.is_empty())
+    store::read("base branch", |db| db.setting(&format!("base:{}", project_key(project)))).flatten().filter(|b| !b.is_empty())
 }
 
 pub fn set_base_branch(project: &Path, branch: &str) {
@@ -66,7 +66,7 @@ pub fn set_wip_limit(project: &Path, n: i64) {
 
 /// A per-project orchestrator choice: `orch_agent`, `orch_model`, `worker_agent` or `worker_model`.
 pub fn project_pick(project: &Path, what: &str) -> Option<String> {
-    store::with("project pick", |db| db.setting(&format!("{what}:{}", project_key(project)))).flatten().filter(|v| !v.is_empty())
+    store::read("project pick", |db| db.setting(&format!("{what}:{}", project_key(project)))).flatten().filter(|v| !v.is_empty())
 }
 
 /// "Agentes enxutos" (ADR 0037): workers and reviewers open with only Moe's MCPs. On unless the project turned it off.
@@ -95,7 +95,7 @@ pub fn set_project_pick(project: &Path, what: &str, value: Option<&str>) {
 
 /// A global default role choice: `orch_agent`, `orch_model`, `worker_agent` or `worker_model`.
 pub fn global_pick(what: &str) -> Option<String> {
-    store::with("global pick", |db| db.setting(&format!("role:{what}"))).flatten().filter(|v| !v.is_empty())
+    store::read("global pick", |db| db.setting(&format!("role:{what}"))).flatten().filter(|v| !v.is_empty())
 }
 
 /// Sets (or, with None, clears) a global default role choice.
@@ -132,14 +132,14 @@ impl Moe {
     /// The project a session works for: its card's, or its folder.
     pub(crate) fn project_of(&self, sid: u64) -> Option<PathBuf> {
         let s = self.sessions.iter().find(|s| s.id == sid)?;
-        match s.card_id.and_then(|c| store::with("card", |db| db.card(c))) {
+        match s.card_id.and_then(|c| store::read("card", |db| db.card(c))) {
             Some(c) => Some(PathBuf::from(c.project)),
             None => Some(s.cwd.clone()),
         }
     }
 
     pub fn board_cards(project: &Path) -> Vec<Card> {
-        store::with("cards", |db| db.cards(Some(&project_key(project)))).unwrap_or_default()
+        store::read("cards", |db| db.cards(Some(&project_key(project)))).unwrap_or_default()
     }
 }
 
