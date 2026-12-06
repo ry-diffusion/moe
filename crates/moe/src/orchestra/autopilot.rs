@@ -189,6 +189,8 @@ struct ProjectProbe {
     /// The checked-out branch ("" when unreadable or detached).
     head: String,
     dirty: bool,
+    /// Whether `head` and `dirty` were read (git runs only when a card was ready).
+    checked: bool,
     /// Free bytes under the project (the gates build there).
     free: Option<u64>,
     min_free: u64,
@@ -203,6 +205,7 @@ impl ProjectProbe {
         if req.ready.is_empty() {
             return probe;
         }
+        probe.checked = true;
         probe.head = git(project, &["symbolic-ref", "--short", "HEAD"]).unwrap_or_default();
         probe.dirty = git(project, &["status", "--porcelain"]).map_or(true, |s| !s.is_empty());
         if let Some(base) = &req.base {
@@ -215,6 +218,13 @@ impl ProjectProbe {
     }
 
     /// Why Autopilot must not integrate right now, over the snapshot.
+    /// Whether the checkout is known to be clean on the base branch. A probe taken before any
+    /// card was ready (or none yet) proves nothing, so it counts as clean: a card that just turned
+    /// ready must still hold back a restart until the next tick has looked.
+    fn clean_or_unknown(probe: Option<&Self>) -> bool {
+        probe.is_none_or(|p| !p.checked || p.blocker().is_none())
+    }
+
     fn blocker(&self) -> Option<&'static str> {
         checkout_blocker(&self.head, self.base.as_deref(), self.dirty)
     }
@@ -238,6 +248,8 @@ impl Snapshot {
 #[derive(Default)]
 pub struct Autopilot {
     ticking: bool,
+    /// A tick was asked for while one was in flight: run another once it settles.
+    rerun: bool,
     queued: bool,
     /// Last reason a project was skipped, so the log says it once.
     last_skip: std::collections::HashMap<String, String>,
@@ -305,6 +317,7 @@ impl Moe {
     /// task; the decisions then run on the main thread over that snapshot.
     pub fn autopilot_tick(&mut self, cx: &mut Context<Self>) {
         if std::mem::replace(&mut self.autopilot.ticking, true) {
+            self.autopilot.rerun = true;
             return;
         }
         self.ensure_consequences(cx);
@@ -326,6 +339,9 @@ impl Moe {
             let _ = this.update(cx, |this, cx| {
                 this.autopilot_decide(snapshot, cx);
                 this.autopilot.ticking = false;
+                if std::mem::take(&mut this.autopilot.rerun) {
+                    this.autopilot_tick(cx);
+                }
             });
         })
         .detach();
@@ -569,7 +585,7 @@ impl Moe {
         projects.sort();
         projects.dedup();
         projects.into_iter().map(PathBuf::from).filter(|p| only.is_none_or(|o| o == p.as_path()) && p.is_dir() && self.autopilot_on(p)).any(|p| {
-            let clean = self.autopilot.probes.get(&p).is_some_and(|probe| probe.blocker().is_none());
+            let clean = ProjectProbe::clean_or_unknown(self.autopilot.probes.get(&p));
             clean && ready_waiting(&Self::board_cards(&p), |id| store::with("blockers", |db| db.open_blockers(id)).is_none_or(|b| !b.is_empty()))
         })
     }
@@ -809,10 +825,21 @@ mod tests {
     }
 
     #[test]
+    fn a_missing_or_unchecked_probe_still_counts_as_pending() {
+        assert!(ProjectProbe::clean_or_unknown(None), "no tick yet");
+        let unchecked = ProjectProbe { base: Some("develop".into()), ..ProjectProbe::default() };
+        assert!(unchecked.blocker().is_some() && ProjectProbe::clean_or_unknown(Some(&unchecked)), "taken with no ready card");
+        let dirty = ProjectProbe { checked: true, head: "develop".into(), base: Some("develop".into()), dirty: true, ..ProjectProbe::default() };
+        assert!(!ProjectProbe::clean_or_unknown(Some(&dirty)), "a checked dirty checkout is a real blocker");
+        let clean = ProjectProbe { dirty: false, ..dirty };
+        assert!(ProjectProbe::clean_or_unknown(Some(&clean)));
+    }
+
+    #[test]
     fn a_project_without_ready_cards_costs_no_git() {
         let dir = std::env::temp_dir().join("moe-no-such-project-243");
         let probe = ProjectProbe::gather(&ProbeRequest { project: dir, base: Some("develop".into()), ready: vec![] });
-        assert!(probe.head.is_empty() && !probe.dirty && probe.revisions.is_empty());
+        assert!(!probe.checked && probe.head.is_empty() && !probe.dirty && probe.revisions.is_empty());
     }
 
     #[test]
