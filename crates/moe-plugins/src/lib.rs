@@ -26,7 +26,7 @@ use std::collections::{BTreeMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::mpsc;
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, PoisonError};
 use std::time::{Duration, Instant};
 
 use wasmtime::component::{Component, HasSelf, Linker, ResourceTable};
@@ -328,8 +328,16 @@ impl State {
         if !self.has("ui") {
             return Err(self.deny(call, "ui"));
         }
-        let mut sh = self.shared.lock().unwrap();
-        f(&mut sh)?;
+        let mut sh = self.shared.lock().unwrap_or_else(PoisonError::into_inner);
+        // A panicking closure must not take the UI thread down with it, and the lock is
+        // recovered above anyway, so a half-applied change is the worst outcome.
+        let ran = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| f(&mut sh)));
+        if let Ok(r) = ran {
+            r?;
+        } else {
+            tracing::error!(plugin = %self.name, call, "plugin ui closure panicked");
+            return Err(format!("{call} panicked"));
+        }
         sh.version += 1;
         Ok(())
     }
@@ -433,19 +441,19 @@ impl i18n_if::Host for State {
     }
 
     fn t(&mut self, id: String, args: Vec<i18n_if::Arg>) -> String {
-        let lang = self.shared.lock().unwrap().lang.clone();
+        let lang = self.shared.lock().unwrap_or_else(PoisonError::into_inner).lang.clone();
         self.i18n.format(&lang, &id, &args)
     }
 
     fn has(&mut self, id: String) -> bool {
-        let lang = self.shared.lock().unwrap().lang.clone();
+        let lang = self.shared.lock().unwrap_or_else(PoisonError::into_inner).lang.clone();
         self.i18n.has(&lang, &id)
     }
 }
 
 impl app::Host for State {
     fn lang(&mut self) -> String {
-        self.shared.lock().unwrap().lang.clone()
+        self.shared.lock().unwrap_or_else(PoisonError::into_inner).lang.clone()
     }
 
     fn home(&mut self) -> String {
@@ -456,7 +464,7 @@ impl app::Host for State {
         if !self.has("send") {
             return Err(self.deny("app.send", "send"));
         }
-        self.shared.lock().unwrap().outbox.push(Command::Send { session, text });
+        self.shared.lock().unwrap_or_else(PoisonError::into_inner).outbox.push(Command::Send { session, text });
         Ok(())
     }
 
@@ -464,7 +472,7 @@ impl app::Host for State {
         if !self.has("copy") {
             return Err(self.deny("app.copy", "copy"));
         }
-        self.shared.lock().unwrap().outbox.push(Command::Copy(text));
+        self.shared.lock().unwrap_or_else(PoisonError::into_inner).outbox.push(Command::Copy(text));
         Ok(())
     }
 
@@ -473,7 +481,7 @@ impl app::Host for State {
         if !self.grants("open", &path) {
             return Err(self.deny("app.open", &format!("open:{path}")));
         }
-        self.shared.lock().unwrap().outbox.push(Command::Open(path));
+        self.shared.lock().unwrap_or_else(PoisonError::into_inner).outbox.push(Command::Open(path));
         Ok(())
     }
 }
@@ -551,7 +559,7 @@ impl mcp_if::Host for State {
             return Err(self.deny("mcp.register", &format!("mcp:{command}")));
         }
         tracing::info!(plugin = %self.name, server = %server.name, "plugin registered an MCP server");
-        let mut sh = self.shared.lock().unwrap();
+        let mut sh = self.shared.lock().unwrap_or_else(PoisonError::into_inner);
         sh.mcp.retain(|(p, s)| !(p == &self.name && s.name == server.name));
         sh.mcp.push((self.name.clone(), mcp_if::Server { command, ..server }));
         Ok(())
@@ -669,7 +677,7 @@ struct BusyGuard<'a> {
 
 impl<'a> BusyGuard<'a> {
     fn enter(name: &'a str, shared: &'a Mutex<Shared>) -> Self {
-        let mut sh = shared.lock().unwrap();
+        let mut sh = shared.lock().unwrap_or_else(PoisonError::into_inner);
         if sh.busy.insert(name.to_string()) {
             sh.version += 1;
         }
@@ -679,7 +687,7 @@ impl<'a> BusyGuard<'a> {
 
 impl Drop for BusyGuard<'_> {
     fn drop(&mut self) {
-        let mut sh = self.shared.lock().unwrap();
+        let mut sh = self.shared.lock().unwrap_or_else(PoisonError::into_inner);
         if sh.busy.remove(self.name) {
             sh.version += 1;
         }
@@ -698,7 +706,7 @@ fn dispatch(l: &mut Live, event: &wit::Event, shared: &Mutex<Shared>) {
     if let Err(e) = l.plugin.moe_plugin_handler().call_on_event(&mut l.store, event) {
         tracing::error!(plugin = %l.m.name, error = %e, "plugin trapped; it is stopped until the plugin host restarts");
         l.dead = true;
-        let mut sh = shared.lock().unwrap();
+        let mut sh = shared.lock().unwrap_or_else(PoisonError::into_inner);
         if let Some(x) = sh.plugins.iter_mut().find(|x| x.name == l.m.name) {
             x.error = Some(format!("{e:#}"));
         }
@@ -749,7 +757,7 @@ impl Host {
         for (m, _) in &mut found {
             m.enabled = m.error.is_none() && resolve_enabled(m, overrides.get(&m.name).copied(), approved.get(&m.name));
         }
-        shared.lock().unwrap().plugins = found.iter().map(|(m, _)| m.clone()).collect();
+        shared.lock().unwrap_or_else(PoisonError::into_inner).plugins = found.iter().map(|(m, _)| m.clone()).collect();
         let (tx, rx) = mpsc::channel::<Msg>();
         let sh = shared.clone();
         let spawned = std::thread::Builder::new().name("moe-plugins".into()).spawn(move || {
@@ -757,7 +765,7 @@ impl Host {
                 Ok(e) => e,
                 Err(e) => {
                     tracing::error!(error = %e, "wasm engine failed");
-                    let mut s = sh.lock().unwrap();
+                    let mut s = sh.lock().unwrap_or_else(PoisonError::into_inner);
                     for m in &mut s.plugins {
                         m.error = Some(e.to_string());
                     }
@@ -780,13 +788,13 @@ impl Host {
             let mut workers: Vec<(String, mpsc::Sender<PluginMsg>)> = Vec::with_capacity(enabled.len());
 
             if enabled.is_empty() {
-                let mut s = sh.lock().unwrap();
+                let mut s = sh.lock().unwrap_or_else(PoisonError::into_inner);
                 s.loading = None;
                 s.ready = true;
                 s.version += 1;
             } else {
                 {
-                    let mut s = sh.lock().unwrap();
+                    let mut s = sh.lock().unwrap_or_else(PoisonError::into_inner);
                     s.loading = enabled.first().map(|(m, _)| m.name.clone());
                     for (m, _) in &enabled {
                         s.busy.insert(m.name.clone());
@@ -810,7 +818,7 @@ impl Host {
                             }
                             Err(e) => {
                                 tracing::error!(plugin = %m.name, error = %e, "plugin failed to load");
-                                let mut s = sh_c.lock().unwrap();
+                                let mut s = sh_c.lock().unwrap_or_else(PoisonError::into_inner);
                                 if let Some(x) = s.plugins.iter_mut().find(|x| x.name == m.name) {
                                     x.error = Some(format!("{e:#}"));
                                 }
@@ -822,7 +830,7 @@ impl Host {
                         // Mark host ready as soon as all plugins finish instantiating;
                         // slow `load` work (e.g. CLI exec) runs asynchronously per plugin.
                         if rem_c.fetch_sub(1, Ordering::AcqRel) == 1 {
-                            let mut s = sh_c.lock().unwrap();
+                            let mut s = sh_c.lock().unwrap_or_else(PoisonError::into_inner);
                             s.loading = None;
                             s.ready = true;
                             s.version += 1;
@@ -837,7 +845,7 @@ impl Host {
                         Ok(_) => workers.push((name, ptx)),
                         Err(e) => {
                             tracing::error!(plugin = %name, error = %e, "plugin worker thread not started");
-                            let mut s = sh.lock().unwrap();
+                            let mut s = sh.lock().unwrap_or_else(PoisonError::into_inner);
                             if let Some(x) = s.plugins.iter_mut().find(|x| x.name == name) {
                                 x.error = Some(format!("worker thread: {e}"));
                             }
@@ -855,7 +863,7 @@ impl Host {
         });
         if let Err(e) = spawned {
             tracing::error!(error = %e, "plugin thread not started");
-            shared.lock().unwrap().ready = true;
+            shared.lock().unwrap_or_else(PoisonError::into_inner).ready = true;
         }
         Host { tx, shared }
     }
@@ -886,18 +894,17 @@ impl Host {
     }
 
     pub fn take_notes(&self) -> Vec<NoteOp> {
-        std::mem::take(&mut self.shared.lock().unwrap().notes)
+        std::mem::take(&mut self.shared.lock().unwrap_or_else(PoisonError::into_inner).notes)
     }
 
     pub fn take_commands(&self) -> Vec<Command> {
-        std::mem::take(&mut self.shared.lock().unwrap().outbox)
+        std::mem::take(&mut self.shared.lock().unwrap_or_else(PoisonError::into_inner).outbox)
     }
 
     /// Plugin MCP servers as ACP `McpServer` entries.
     pub fn mcp_servers(&self) -> Vec<serde_json::Value> {
         self.shared
-            .lock()
-            .unwrap()
+            .lock().unwrap_or_else(PoisonError::into_inner)
             .mcp
             .iter()
             .map(|(_, s)| serde_json::json!({"name": s.name, "command": s.command, "args": s.args, "env": s.env.iter().map(|(k, v)| serde_json::json!({"name": k, "value": v})).collect::<Vec<_>>()}))
@@ -905,28 +912,28 @@ impl Host {
     }
 
     pub fn set_lang(&self, lang: &str) {
-        self.shared.lock().unwrap().lang = lang.into();
+        self.shared.lock().unwrap_or_else(PoisonError::into_inner).lang = lang.into();
         self.emit(wit::Event::LangChanged(lang.into()));
     }
 
     pub fn plugins(&self) -> Vec<Manifest> {
-        self.shared.lock().unwrap().plugins.clone()
+        self.shared.lock().unwrap_or_else(PoisonError::into_inner).plugins.clone()
     }
 
     pub fn ready(&self) -> bool {
-        self.shared.lock().unwrap().ready
+        self.shared.lock().unwrap_or_else(PoisonError::into_inner).ready
     }
 
     pub fn is_busy(&self, plugin: &str) -> bool {
-        self.shared.lock().unwrap().busy.contains(plugin)
+        self.shared.lock().unwrap_or_else(PoisonError::into_inner).busy.contains(plugin)
     }
 
     pub fn any_busy(&self) -> bool {
-        !self.shared.lock().unwrap().busy.is_empty()
+        !self.shared.lock().unwrap_or_else(PoisonError::into_inner).busy.is_empty()
     }
 
     pub fn busy_plugins(&self) -> HashSet<String> {
-        self.shared.lock().unwrap().busy.clone()
+        self.shared.lock().unwrap_or_else(PoisonError::into_inner).busy.clone()
     }
 
     /// Blocks until loading finished (tests, CLI).
@@ -1133,6 +1140,32 @@ mod tests {
         assert!(l.memory_growing(0, 64 << 20, None).unwrap());
         assert!(!l.memory_growing(0, 600 << 20, None).unwrap());
         assert!(!l.table_growing(0, 1_000_000, None).unwrap());
+    }
+
+    #[test]
+    fn a_panicking_ui_closure_does_not_break_the_next_call() {
+        let mut u = state(&["ui"]);
+        let r = u.ui("boom", |_| panic!("plugin closure bug"));
+        assert!(r.is_err());
+        assert_eq!(u.shared.lock().unwrap().version, 0, "a panicked call is not a change");
+        let band = wit_ui::Band { chips: vec![], buttons: vec![], metrics: vec![], notice: None };
+        assert!(ui::Host::set_band(&mut u, "b".into(), Some(band)).is_ok());
+        assert_eq!(u.shared.lock().unwrap().bands.len(), 1);
+    }
+
+    #[test]
+    fn a_poisoned_shared_lock_is_recovered() {
+        let mut u = state(&["ui"]);
+        let shared = u.shared.clone();
+        let _ = std::thread::spawn(move || {
+            let _g = shared.lock().unwrap();
+            panic!("poison it");
+        })
+        .join();
+        assert!(u.shared.is_poisoned());
+        let band = wit_ui::Band { chips: vec![], buttons: vec![], metrics: vec![], notice: None };
+        assert!(ui::Host::set_band(&mut u, "b".into(), Some(band)).is_ok());
+        assert_eq!(u.shared.lock().unwrap_or_else(PoisonError::into_inner).bands.len(), 1);
     }
 
     #[test]
