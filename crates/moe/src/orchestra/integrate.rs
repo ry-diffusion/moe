@@ -5,7 +5,7 @@ use gpui::Context;
 use crate::app::Moe;
 use crate::store;
 use super::consequences::DiffRevision;
-use super::{base_branch, git, run_gates, short, remove_worktree, NO_SPACE};
+use super::{base_branch, git, run_integrate_gates, short, clean_integrate_target, remove_worktree, NO_SPACE};
 
 const REFRESH_CONSEQUENCES: &str = "the base or card branch changed; recomputing the pre-integrate consequences report";
 
@@ -13,7 +13,7 @@ const REFRESH_CONSEQUENCES: &str = "the base or card branch changed; recomputing
 /// checkout or a changed revision.
 pub(super) fn integrate_branch(project: &Path, branch: &str, worktree: Option<&Path>, revision: &DiffRevision) -> Result<String, String> {
     let base = base_branch(project);
-    let r = integrate_with(project, branch, base.clone(), Some(revision), run_gates);
+    let r = integrate_with(project, branch, base.clone(), Some(revision), run_integrate_gates);
     // Resolve trivial conflicts as before, then assess the updated branch before retrying.
     match (&r, worktree, base) {
         (Err(e), Some(wt), Some(base)) if e.starts_with("merge conflict") && wt.is_dir() => match update_branch(wt, &base) {
@@ -119,6 +119,10 @@ fn is_no_space_undone(e: &str) -> bool {
 impl Moe {
     pub(super) fn integrated(&mut self, id: i64, project: &Path, r: Result<String, String>, cx: &mut Context<Self>) {
         self.integrating = None;
+        // Success or failure, the checkout is free again: commit the ADRs that waited.
+        for (p, card, commit) in std::mem::take(&mut self.adr_deferred) {
+            super::spawn_adr_commit(p, card, commit, cx);
+        }
         match r {
             Ok(out) => {
                 self.autopilot.nospace_free = None;
@@ -145,8 +149,11 @@ impl Moe {
                 store::with("gate log", |db| db.log(id, "gate", &format!("integration failed: {}", short(&e, 1500))));
                 // A full disk is not a code error: only when the merge was undone (a left-in merge goes the normal way), the card stays ready and Autopilot retries once there is room.
                 if is_no_space_undone(&e) {
+                    // The private target is the biggest thing Moe owns here: drop it so the room comes back (ADR 0041).
+                    let p = project.to_path_buf();
+                    cx.background_executor().spawn(async move { clean_integrate_target(&p) }).detach();
                     // Retry only once free space has grown past what it was at the failure.
-                    self.autopilot.nospace_free = super::autopilot::free_bytes(project);
+                    self.autopilot.nospace_free = super::autopilot::integrate_free_bytes(project);
                     tracing::warn!(card = id, "integrate stopped: {}", short(&e, 200));
                     let note = format!("{NO_SPACE}: integrate of card #{id} stopped (merge undone, card stays ready); free disk and integrate again. {}", short(e.lines().find(|l| l.starts_with(NO_SPACE)).unwrap_or(&e), 300));
                     store::with("no space note", |db| db.log(id, "note", &note));
