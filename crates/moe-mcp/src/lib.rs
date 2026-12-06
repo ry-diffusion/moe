@@ -94,8 +94,12 @@ fn serve_conn(conn: UnixStream, on: &(dyn Fn(Request, Reply) + Send + Sync)) -> 
 pub fn tools() -> Value {
     let id = json!({"type": "string", "description": "Moe session id: the session_id from list_sessions (a stable key), \"self\", \"orchestrator\" (your project's orchestrator) or \"parent\" (the session that started you). An alias works only when exactly one session fits; a numeric id is refused"});
     json!([
-        {"name": "list_sessions", "description": "List Moe's sessions: id, title, agent, folder, status (running/idle/connecting/closed), parent, plan and last message. Read-only.",
-         "inputSchema": {"type": "object", "properties": {}}},
+        {"name": "list_sessions", "description": "List Moe's sessions: session_id, title, agent, folder, status (running/idle/connecting/closed), parent, plan and last message. By default only live sessions (not closed) plus the ones you started, with last_message cut to 300 chars. Params: all=true lists every session including closed ones; status=<one status> filters by it (closed included); project=<folder name or path> filters by project; session_id=<id> returns that one session in full. Read-only.",
+         "inputSchema": {"type": "object", "properties": {
+             "all": {"type": "boolean", "description": "Include closed sessions too (can be hundreds: prefer status/project)"},
+             "status": {"type": "string", "enum": ["running", "idle", "connecting", "closed"], "description": "Only sessions in this status"},
+             "project": {"type": "string", "description": "Only sessions in this folder (name or full path)"},
+             "session_id": {"type": "string", "description": "One session in full (untruncated last_message)"}}}},
         {"name": "get_session", "description": "One session's state: status, plan with step statuses, last agent message, turns and tokens.",
          "inputSchema": {"type": "object", "properties": {"session_id": id}, "required": ["session_id"]}},
         {"name": "start_session", "description": "Start a separate session (a worker) for a task while you stay with the user. Give a complete brief: task, files/area, and what done looks like; the worker sees nothing of this conversation. It runs on its own; check it later with get_session. One writer per set of files: never start two sessions that edit the same files. A worker's report is a claim, not proof: verify its diff before telling the user it is done.",
