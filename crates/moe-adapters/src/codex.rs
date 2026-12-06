@@ -102,10 +102,13 @@ impl Codex {
             move || {
                 tracing::warn!("codex exited");
                 if let Some(me) = weak_end.upgrade() {
-                    for (_, r) in me.waiting.lock().unwrap().drain() {
+                    // Callbacks run unlocked: one that re-enters the adapter must not deadlock.
+                    let waiting: Vec<Reply> = me.waiting.lock().unwrap().drain().map(|(_, r)| r).collect();
+                    for r in waiting {
                         r(Err("codex exited".into()));
                     }
-                    if let Some(d) = me.done.lock().unwrap().take() {
+                    let done = me.done.lock().unwrap().take();
+                    if let Some(d) = done {
                         d(Err("codex exited".into()));
                     }
                 }
@@ -149,7 +152,8 @@ impl Codex {
 
     fn finish(&self, r: std::result::Result<Value, String>) {
         *self.turn.lock().unwrap() = None;
-        if let Some(d) = self.done.lock().unwrap().take() {
+        let done = self.done.lock().unwrap().take();
+        if let Some(d) = done {
             d(r);
         }
     }
@@ -196,7 +200,8 @@ impl Backend for Codex {
                 if let Err(e) = r {
                     // No turn began, so no turn/completed will come: end the prompt with the error.
                     tracing::error!(error = %e, "turn/start failed");
-                    if let Some(d) = done.lock().unwrap().take() {
+                    let d = done.lock().unwrap().take();
+                    if let Some(d) = d {
                         if codex_quota_message(&e) {
                             d(Ok(json!({"stopReason": "end_turn", "_meta": {"moe": {"quotaError": quota_metadata(e, None)}}})));
                         } else {
