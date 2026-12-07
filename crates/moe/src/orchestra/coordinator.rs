@@ -211,6 +211,20 @@ impl Moe {
     }
 
     /// Turn-end bookkeeping for workers and coordinators.
+    /// An idle compaction ended: flush notices that waited in the queue meanwhile and stop
+    /// finished agents (the rest of `orchestra_turn_end` is for real turns only).
+    pub fn orchestra_compaction_end(&mut self, sid: u64, cx: &mut Context<Self>) {
+        let Some(s) = self.sessions.iter().find(|s| s.id == sid) else { return };
+        match s.role.as_str() {
+            "coordinator" => self.flush_coordinator(sid, cx),
+            "worker" => {
+                let card = s.card_id;
+                self.stop_finished_agents(card, cx);
+            }
+            _ => {}
+        }
+    }
+
     pub fn orchestra_turn_end(&mut self, sid: u64, cx: &mut Context<Self>) {
         let Some(s) = self.sessions.iter().find(|s| s.id == sid) else { return };
         match s.role.as_str() {

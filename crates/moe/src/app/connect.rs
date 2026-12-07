@@ -399,8 +399,9 @@ impl Moe {
 
     /// Fires a silent `/compact` while a Claude session is idle (just before the 1h prompt cache expires).
     pub fn start_idle_compaction(&mut self, sid: u64, cx: &mut Context<Self>) {
+        let asleep = self.sleeping_until(sid).is_some();
         let Some(s) = self.session_mut(sid) else { return };
-        if s.running || s.connecting || s.client.is_none() || s.acp_id.is_none() || s.idle_compacting {
+        if s.running || s.connecting || s.client.is_none() || s.acp_id.is_none() || s.idle_compacting || asleep {
             return;
         }
         tracing::info!(sid, key = %s.key, "starting idle compaction before prompt cache expires");
@@ -431,6 +432,7 @@ impl Moe {
         let me = cx.entity();
         // The user's queued message first, then coordinator notes (they wait for an idle session).
         let me2 = me.clone();
+        let me3 = me.clone();
         if send_queued {
             cx.defer(move |cx| me2.update(cx, |this, cx| this.send_queued(sid, cx)));
         }
@@ -465,8 +467,16 @@ impl Moe {
             s.t.items.retain(|it| !matches!(it, Item::Compact { done: false, idle: true, .. }));
             if let Err(e) = &r {
                 tracing::warn!(sid, error = %e, "idle compaction failed");
+                if retry_idle_compaction(e) {
+                    s.idle_compacted_at = None;
+                }
             }
             self.save(sid);
+            // Notices that arrived during the compaction wait, and finished workers, are handled now.
+            let role = self.sessions.iter().find(|s| s.id == sid).map(|s| s.role.clone()).unwrap_or_default();
+            if after_compaction(&role) {
+                cx.defer(move |cx| me3.update(cx, |this, cx| this.orchestra_compaction_end(sid, cx)));
+            }
             cx.notify();
             return;
         }
@@ -504,8 +514,10 @@ impl Moe {
             return;
         }
         let decision = orchestrator::decide(&s.t, &stop, s.level, s.rounds);
+        let asleep = self.sleeping_until(sid).is_some();
+        let Some(s) = self.session_mut(sid) else { return };
         // A message the user queued takes the next turn instead of an automatic continue.
-        let auto = matches!(decision, Decision::Continue(_)) && s.level.max_rounds() > s.rounds && s.queue.is_empty() && s.queued.is_empty();
+        let auto = matches!(decision, Decision::Continue(_)) && s.level.max_rounds() > s.rounds && s.queue.is_empty() && s.queued.is_empty() && !asleep;
         let prompt = match &decision {
             Decision::Continue(n) if auto => Some(n.prompt()),
             _ => None,
@@ -531,6 +543,18 @@ impl Moe {
     }
 }
 
+/// Whether the turn that just ended was a failed idle `/compact` worth retrying: only a
+/// plan limit (the account is asleep now, so the retry waits for the wake-up). Other errors
+/// keep `idle_compacted_at` so a broken `/compact` is not retried every minute.
+pub(super) fn retry_idle_compaction(error: &str) -> bool {
+    moe_core::sleep::is_plan_limit(error)
+}
+
+/// Roles that have work to do once an idle compaction ends (notices queued meanwhile).
+pub(super) fn after_compaction(role: &str) -> bool {
+    matches!(role, "coordinator" | "worker")
+}
+
 /// The agent died while connecting with a prompt buffered in `queue` (the one that
 /// triggered the connect): it would sit there until an unrelated send. One retry only, so a
 /// dying agent cannot loop; the prompt was never sent, so a retry cannot send it twice.
@@ -548,7 +572,20 @@ fn retry_after_exit(s: &crate::session::Session, was_connecting: bool) -> bool {
 
 #[cfg(test)]
 mod tests {
-    use super::{retry_after_exit, retry_connect_after_exit};
+    #[test]
+    fn compaction_end_flushes_coordinators_and_workers() {
+        assert!(after_compaction("coordinator"));
+        assert!(after_compaction("worker"));
+        assert!(!after_compaction("chat"));
+    }
+
+    #[test]
+    fn failed_compact_retries_only_on_plan_limit() {
+        assert!(retry_idle_compaction("You've hit your 5-hour limit"));
+        assert!(!retry_idle_compaction("boom"));
+    }
+
+    use super::{after_compaction, retry_after_exit, retry_connect_after_exit, retry_idle_compaction};
     use crate::session::Session;
 
     fn session() -> Session {
