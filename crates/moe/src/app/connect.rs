@@ -399,8 +399,9 @@ impl Moe {
 
     /// Fires a silent `/compact` while a Claude session is idle (just before the 1h prompt cache expires).
     pub fn start_idle_compaction(&mut self, sid: u64, cx: &mut Context<Self>) {
+        let asleep = self.sleeping_until(sid).is_some();
         let Some(s) = self.session_mut(sid) else { return };
-        if s.running || s.connecting || s.client.is_none() || s.acp_id.is_none() || s.idle_compacting {
+        if !idle_compact_allowed(s.running, s.connecting, s.client.is_some() && s.acp_id.is_some(), s.idle_compacting, asleep) {
             return;
         }
         tracing::info!(sid, key = %s.key, "starting idle compaction before prompt cache expires");
@@ -431,6 +432,7 @@ impl Moe {
         let me = cx.entity();
         // The user's queued message first, then coordinator notes (they wait for an idle session).
         let me2 = me.clone();
+        let me3 = me.clone();
         if send_queued {
             cx.defer(move |cx| me2.update(cx, |this, cx| this.send_queued(sid, cx)));
         }
@@ -467,6 +469,8 @@ impl Moe {
                 tracing::warn!(sid, error = %e, "idle compaction failed");
             }
             self.save(sid);
+            // Notices that arrived during the compaction wait, and finished workers, are handled now.
+            cx.defer(move |cx| me3.update(cx, |this, cx| this.orchestra_compaction_end(sid, cx)));
             cx.notify();
             return;
         }
@@ -504,8 +508,10 @@ impl Moe {
             return;
         }
         let decision = orchestrator::decide(&s.t, &stop, s.level, s.rounds);
+        let asleep = self.sleeping_until(sid).is_some();
+        let Some(s) = self.session_mut(sid) else { return };
         // A message the user queued takes the next turn instead of an automatic continue.
-        let auto = matches!(decision, Decision::Continue(_)) && s.level.max_rounds() > s.rounds && s.queue.is_empty() && s.queued.is_empty();
+        let auto = auto_continue_allowed(matches!(decision, Decision::Continue(_)), s.level.max_rounds() > s.rounds, !s.queue.is_empty() || !s.queued.is_empty(), asleep);
         let prompt = match &decision {
             Decision::Continue(n) if auto => Some(n.prompt()),
             _ => None,
@@ -531,6 +537,18 @@ impl Moe {
     }
 }
 
+/// An idle `/compact` is only sent to an idle, connected agent whose account is awake: while
+/// asleep it would spend rounds against the limit.
+pub(super) fn idle_compact_allowed(running: bool, connecting: bool, has_agent: bool, compacting: bool, asleep: bool) -> bool {
+    !running && !connecting && has_agent && !compacting && !asleep
+}
+
+/// The orchestrator continues a turn by itself only when nothing the user queued is waiting,
+/// rounds are left and the account is awake.
+pub(super) fn auto_continue_allowed(is_continue: bool, rounds_left: bool, has_queued: bool, asleep: bool) -> bool {
+    is_continue && rounds_left && !has_queued && !asleep
+}
+
 /// The agent died while connecting with a prompt buffered in `queue` (the one that
 /// triggered the connect): it would sit there until an unrelated send. One retry only, so a
 /// dying agent cannot loop; the prompt was never sent, so a retry cannot send it twice.
@@ -548,8 +566,21 @@ fn retry_after_exit(s: &crate::session::Session, was_connecting: bool) -> bool {
 
 #[cfg(test)]
 mod tests {
-    use super::{retry_after_exit, retry_connect_after_exit};
+    use super::{auto_continue_allowed, idle_compact_allowed, retry_after_exit, retry_connect_after_exit};
     use crate::session::Session;
+
+    #[test]
+    fn asleep_blocks_idle_compaction_and_auto_continue() {
+        assert!(idle_compact_allowed(false, false, true, false, false));
+        assert!(!idle_compact_allowed(false, false, true, false, true), "asleep: no /compact");
+        assert!(!idle_compact_allowed(true, false, true, false, false));
+        assert!(!idle_compact_allowed(false, false, false, false, false));
+        assert!(auto_continue_allowed(true, true, false, false));
+        assert!(!auto_continue_allowed(true, true, false, true), "asleep: no auto-continue");
+        assert!(!auto_continue_allowed(true, true, true, false));
+        assert!(!auto_continue_allowed(true, false, false, false));
+        assert!(!auto_continue_allowed(false, true, false, false));
+    }
 
     fn session() -> Session {
         Session::new(1, moe_acp::AgentKind::Claude, ".".into(), moe_core::Level::Off)
