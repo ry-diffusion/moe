@@ -96,13 +96,108 @@ pub fn save(s: &Session, parent_key: Option<&str>) {
         return;
     };
     // Serializing a long transcript (images as base64) takes ~1 s: the writer thread does it.
-    send(Job::Save(Box::new(row), Box::new(s.t.clone())));
+    // The main thread copies only the slices that changed since the last save (card #246).
+    send(Job::Save(Box::new(row), Box::new(snapshot(&s.key, &s.t))));
+}
+
+/// What the main thread hands the writer: the whole transcript (first save of a run, or the
+/// inline fallback) or only the slices that changed.
+enum Snapshot {
+    Full(Transcript),
+    Partial {
+        /// The transcript without items (the row's part).
+        rest: Transcript,
+        /// Items in the transcript now.
+        total: usize,
+        /// One entry per slice: Some = its items changed since the last save sent, None = same.
+        slices: Vec<Option<Vec<moe_core::Item>>>,
+    },
+}
+
+impl Default for Snapshot {
+    fn default() -> Self {
+        Snapshot::Full(Transcript::default())
+    }
+}
+
+/// Whether the writer decided on slices this run: 0 undecided, 1 slices, 2 inline.
+static CHUNKED: std::sync::atomic::AtomicU8 = std::sync::atomic::AtomicU8::new(0);
+
+/// The slices as last sent to the writer, per session: the main thread compares against it (no
+/// allocation) and clones only what differs. Forgotten on delete or when the writer fails, so
+/// the next save is a full rewrite.
+static SENT: LazyLock<Mutex<std::collections::HashMap<String, Vec<Vec<moe_core::Item>>>>> = LazyLock::new(Default::default);
+
+fn forget(key: &str) {
+    SENT.lock().unwrap_or_else(std::sync::PoisonError::into_inner).remove(key);
+}
+
+fn snapshot(key: &str, t: &Transcript) -> Snapshot {
+    use std::sync::atomic::Ordering::SeqCst;
+    if CHUNKED.load(SeqCst) != 1 {
+        return Snapshot::Full(t.clone());
+    }
+    let mut sent = SENT.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+    let (rest, total, slices) = diff_slices(sent.entry(key.to_string()).or_default(), t);
+    Snapshot::Partial { rest, total, slices }
+}
+
+/// Compares `t`'s slices with `cache` (the last ones sent), updates it, returns what changed.
+fn diff_slices(cache: &mut Vec<Vec<moe_core::Item>>, t: &Transcript) -> (Transcript, usize, Vec<Option<Vec<moe_core::Item>>>) {
+    let slices: Vec<Option<Vec<moe_core::Item>>> = t
+        .items
+        .chunks(CHUNK)
+        .enumerate()
+        .map(|(i, c)| {
+            if cache.get(i).is_some_and(|old| old.as_slice() == c) {
+                None
+            } else {
+                if i < cache.len() {
+                    cache[i] = c.to_vec();
+                } else {
+                    cache.push(c.to_vec());
+                }
+                Some(c.to_vec())
+            }
+        })
+        .collect();
+    cache.truncate(slices.len());
+    (t.clone_without_items(), t.items.len(), slices)
+}
+
+/// A save superseded by a later one must not lose its slices: the main thread already counts
+/// them as sent, so they move into the later save where it has none of its own.
+fn merge_partial(earlier: &mut Snapshot, later: &mut Snapshot) {
+    if let (Snapshot::Partial { slices: e, .. }, Snapshot::Partial { slices: l, .. }) = (earlier, later) {
+        for (i, slot) in l.iter_mut().enumerate() {
+            if slot.is_none() {
+                *slot = e.get_mut(i).and_then(Option::take);
+            }
+        }
+    }
+}
+
+/// Applies `superseded`: skipped saves hand their slices to the save that replaces them.
+fn coalesce(mut batch: Vec<Job>) -> Vec<Job> {
+    let keep = superseded(&batch);
+    for i in 0..batch.len() {
+        if !keep[i] {
+            continue;
+        }
+        let Some(k) = batch[i].key().map(str::to_string) else { continue };
+        let Some(j) = (i + 1..batch.len()).take_while(|&j| !matches!(batch[j], Job::Flush(_))).find(|&j| batch[j].key() == Some(&k)) else { continue };
+        let (a, b) = batch.split_at_mut(j);
+        if let (Job::Save(_, e), Job::Save(_, l)) = (&mut a[i], &mut b[0]) {
+            merge_partial(e, l);
+        }
+    }
+    batch.into_iter().zip(keep).filter(|(_, skip)| !skip).map(|(j, _)| j).collect()
 }
 
 /// Saves and deletes, in order, on the writer thread with its own connection, so the UI never
 /// waits on a big transcript. Consecutive saves of a session collapse into the last one.
 enum Job {
-    Save(Box<SessionRow>, Box<Transcript>),
+    Save(Box<SessionRow>, Box<Snapshot>),
     Delete(String),
     /// Drops image blobs no session references; queued after the saves sent before it.
     Gc,
@@ -130,11 +225,7 @@ static WRITER: LazyLock<Mutex<std::sync::mpsc::Sender<Job>>> = LazyLock::new(|| 
         while let Ok(first) = rx.recv() {
             let mut batch = vec![first];
             batch.extend(rx.try_iter());
-            let keep = superseded(&batch);
-            for (job, skip) in batch.into_iter().zip(keep) {
-                if skip {
-                    continue;
-                }
+            for job in coalesce(batch) {
                 match job {
                     Job::Save(mut row, mut t) => {
                         let started = std::time::Instant::now();
@@ -142,16 +233,20 @@ static WRITER: LazyLock<Mutex<std::sync::mpsc::Sender<Job>>> = LazyLock::new(|| 
                             Some(db) => backup_once(db),
                             None => with("backup before slices", |db| Ok(backup_once(db))).unwrap_or(false),
                         });
+                        CHUNKED.store(if chunked { 1 } else { 2 }, std::sync::atomic::Ordering::SeqCst);
                         let r = match own.as_mut() {
-                            Some(db) => write_save(db, &mut written, chunked, &mut row, &mut t).map_err(|e| tracing::warn!(key = %row.key, error = %e, "saving session failed")).ok(),
-                            None => with("save session", |db| write_save(db, &mut written, chunked, &mut row, &mut t)),
+                            Some(db) => write_snapshot(db, &mut written, chunked, &mut row, &mut t).map_err(|e| tracing::warn!(key = %row.key, error = %e, "saving session failed")).ok(),
+                            None => with("save session", |db| write_snapshot(db, &mut written, chunked, &mut row, &mut t)),
                         };
-                        if let Some(bytes) = r {
-                            tracing::info!(key = %row.key, bytes, ms = started.elapsed().as_millis() as u64, "session saved");
+                        match r {
+                            Some(bytes) => tracing::info!(key = %row.key, bytes, ms = started.elapsed().as_millis() as u64, "session saved"),
+                            // Slices the main thread counted as sent may not be on disk: next save rewrites all.
+                            None => forget(&row.key),
                         }
                     }
                     Job::Delete(key) => {
                         written.remove(&key);
+                        forget(&key);
                         if let Some(db) = own.as_mut() {
                             if let Err(e) = db.delete_session(&key) {
                                 tracing::warn!(key, error = %e, "deleting session failed");
@@ -216,6 +311,59 @@ fn merge_items(inline: Vec<moe_core::Item>, slices: &[String]) -> serde_json::Re
     Ok(if from_slices.len() > inline.len() { from_slices } else { inline })
 }
 type Written = std::collections::HashMap<String, Vec<u64>>;
+
+/// Writes what the main thread sent: a full transcript through `write_save`, or only the changed
+/// slices. A slice the main thread did not send keeps the hash of the last write; with none to
+/// keep (state lost) the save fails and the next one is a full rewrite.
+fn write_snapshot(db: &mut Db, written: &mut Written, chunked: bool, row: &mut SessionRow, snap: &mut Snapshot) -> moe_db::Result<usize> {
+    let (rest, total, slices) = match snap {
+        Snapshot::Full(t) => return write_save(db, written, chunked, row, t),
+        Snapshot::Partial { rest, total, slices } => (rest, *total, slices),
+    };
+    if !chunked {
+        return Err(moe_db::DbError::Io(std::io::Error::other("partial snapshot without slice format")));
+    }
+    let old = written.get(&row.key).cloned().unwrap_or_default();
+    let mut hashes = Vec::with_capacity(slices.len());
+    let mut bodies: Vec<(usize, String)> = vec![];
+    for (i, sl) in slices.iter().enumerate() {
+        match sl {
+            Some(items) => {
+                let body = serde_json::to_string(items).unwrap_or_else(|_| "[]".into());
+                let h = hash_of(&body);
+                // Same bytes as the last write: nothing to store, so a missed change elsewhere cannot persist stale data.
+                if old.get(i) != Some(&h) {
+                    bodies.push((i, body));
+                }
+                hashes.push(h);
+            }
+            None => match old.get(i) {
+                Some(h) => hashes.push(*h),
+                None => return Err(moe_db::DbError::Io(std::io::Error::other(format!("slice {i} unchanged but never written")))),
+            },
+        }
+    }
+    let mut sent = Transcript::default();
+    for sl in slices.iter_mut() {
+        sent.items.extend(sl.take().unwrap_or_default());
+    }
+    row.transcript = serde_json::to_string(&*rest).unwrap_or_else(|_| "{}".into());
+    let imgs = sent.images();
+    let blobs: Vec<(&str, &str, &[u8])> = imgs.iter().map(|i| (i.sha256(), i.mime.as_str(), &*i.bytes)).collect();
+    let changed: Vec<(usize, &str)> = bodies.iter().map(|(i, b)| (*i, b.as_str())).collect();
+    let bytes = row.transcript.len() + changed.iter().map(|(_, b)| b.len()).sum::<usize>();
+    db.save_session_chunked(row, &blobs, &changed, Some(slices.len()))?;
+    debug_assert_eq!(total.div_ceil(CHUNK), slices.len());
+    written.insert(row.key.clone(), hashes);
+    Ok(bytes)
+}
+
+fn hash_of(body: &str) -> u64 {
+    use std::hash::{Hash, Hasher};
+    let mut h = std::collections::hash_map::DefaultHasher::new();
+    body.hash(&mut h);
+    h.finish()
+}
 
 /// Serializes the transcript (images by hash) and writes the row, its image blobs and only the
 /// item slices that differ from the last write (card #202: the whole conversation, up to 9 MB,
@@ -321,6 +469,7 @@ fn row_of(s: &Session, parent_key: Option<&str>) -> Option<SessionRow> {
 }
 
 pub fn delete(key: &str) {
+    forget(key);
     send(Job::Delete(key.to_string()));
 }
 
@@ -633,6 +782,108 @@ mod tests {
         t.items.truncate(10);
         write_save(&mut db, &mut w, true, &mut row, &mut t).unwrap();
         assert_eq!(load(&db, "a").items.len(), 10, "slices past the end are dropped");
+        let _ = std::fs::remove_file(p);
+    }
+
+    fn big(n: usize) -> Transcript {
+        let mut t = Transcript::default();
+        for i in 0..n {
+            t.push_user(format!("message {i}"), vec![]);
+        }
+        t
+    }
+
+    fn sent_count(slices: &[Option<Vec<moe_core::Item>>]) -> usize {
+        slices.iter().filter(|s| s.is_some()).count()
+    }
+
+    /// Card #246: appending one item copies only the last slice; any edit copies exactly its slice.
+    #[test]
+    fn the_main_thread_copies_only_the_slices_that_changed() {
+        let mut t = big(CHUNK * 3);
+        let mut cache = vec![];
+        let (_, total, first) = diff_slices(&mut cache, &t);
+        assert_eq!((total, sent_count(&first)), (CHUNK * 3, 3), "first save sends everything");
+        t.push_user("one more".into(), vec![]);
+        let (_, _, second) = diff_slices(&mut cache, &t);
+        assert_eq!(second.len(), 4);
+        assert_eq!(second.iter().map(Option::is_some).collect::<Vec<_>>(), [false, false, false, true]);
+        assert_eq!(sent_count(&diff_slices(&mut cache, &t).2), 0, "nothing new copies nothing");
+        // An in-place edit of any item (a mutator that never says so) is seen by the comparison.
+        for idx in [0, CHUNK, CHUNK * 2 + 5, CHUNK * 3] {
+            t.items[idx] = user(&format!("edited {idx}"));
+            let (_, _, s) = diff_slices(&mut cache, &t);
+            let dirty: Vec<usize> = s.iter().enumerate().filter(|(_, x)| x.is_some()).map(|(i, _)| i).collect();
+            assert_eq!(dirty, [idx / CHUNK]);
+        }
+        // Removing items from the middle shifts every slice after it; truncating drops the tail.
+        t.items.remove(3);
+        assert_eq!(sent_count(&diff_slices(&mut cache, &t).2), 3, "150 items left: three slices, all shifted");
+        t.items.truncate(10);
+        let (_, total, s) = diff_slices(&mut cache, &t);
+        assert_eq!((total, s.len(), cache.len()), (10, 1, 1));
+    }
+
+    /// Replays partial saves like the writer does and checks the database equals the transcript.
+    #[test]
+    fn load_after_partial_saves_equals_the_transcript() {
+        let (mut db, p) = temp_db("partial");
+        let (mut row, mut t) = with_images("a", vec![]);
+        t.items.clear();
+        let (mut cache, mut w) = (vec![], Written::new());
+        let mut step = |db: &mut Db, t: &Transcript| {
+            let (rest, total, slices) = diff_slices(&mut cache, t);
+            write_snapshot(db, &mut w, true, &mut row, &mut Snapshot::Partial { rest, total, slices }).unwrap()
+        };
+        t.items = big(CHUNK * 2 + 7).items;
+        let first = step(&mut db, &t);
+        t.push_user("appended".into(), vec![]);
+        let second = step(&mut db, &t);
+        assert!(second < first / 2, "{first} {second}");
+        t.items[3] = user("edited");
+        t.items.truncate(CHUNK + 1);
+        step(&mut db, &t);
+        let loaded = load(&db, "a");
+        assert_eq!(loaded.items, t.items);
+        let _ = std::fs::remove_file(p);
+    }
+
+    /// A save superseded in the same batch hands its slices to the later one.
+    #[test]
+    fn a_superseded_partial_save_hands_its_slices_to_the_next() {
+        let mut t = big(CHUNK * 2);
+        let mut cache = vec![];
+        let mut job = |t: &Transcript| {
+            let (rest, total, slices) = diff_slices(&mut cache, t);
+            Job::Save(Box::new(SessionRow { key: "a".into(), ..SessionRow::default() }), Box::new(Snapshot::Partial { rest, total, slices }))
+        };
+        let a = job(&t);
+        t.items[0] = user("edited");
+        t.push_user("tail".into(), vec![]);
+        let b = job(&t);
+        let c = job(&t); // nothing new: all None
+        let out = coalesce(vec![a, b, c]);
+        assert_eq!(out.len(), 1);
+        let Job::Save(_, snap) = &out[0] else { panic!() };
+        let Snapshot::Partial { slices, .. } = &**snap else { panic!() };
+        assert_eq!(sent_count(slices), 3, "slices 0, 1 and 2 all survive");
+    }
+
+    /// The writer's hash check: a slice sent again unchanged is not written, and an unchanged
+    /// slice with no remembered hash fails the save instead of persisting a hole.
+    #[test]
+    fn the_writer_skips_identical_slices_and_refuses_a_hole() {
+        let (mut db, p) = temp_db("hole");
+        let (mut row, _) = with_images("a", vec![]);
+        let t = big(CHUNK + 1);
+        let mut w = Written::new();
+        let (rest, total, slices) = diff_slices(&mut vec![], &t);
+        let first = write_snapshot(&mut db, &mut w, true, &mut row, &mut Snapshot::Partial { rest: rest.clone(), total, slices: slices.clone() }).unwrap();
+        let again = write_snapshot(&mut db, &mut w, true, &mut row, &mut Snapshot::Partial { rest: rest.clone(), total, slices }).unwrap();
+        assert!(again < first / 2);
+        let hole = vec![None, None];
+        w.clear();
+        assert!(write_snapshot(&mut db, &mut w, true, &mut row, &mut Snapshot::Partial { rest, total, slices: hole }).is_err());
         let _ = std::fs::remove_file(p);
     }
 
