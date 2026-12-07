@@ -81,6 +81,17 @@ pub(crate) fn note_manual_archive(key: &str, now_archived: bool) {
     }
 }
 
+/// Whether an idle agent past no turn should be stopped. Queued or buffered messages and a
+/// sleeping account keep it alive, except that a queue stuck for `2 * AGENT_TTL` cannot hold
+/// it forever.
+pub(crate) fn ttl_expired(idle: std::time::Duration, has_pending: bool, asleep: bool) -> bool {
+    if asleep {
+        return false;
+    }
+    let limit = if has_pending { 2 * AGENT_TTL } else { AGENT_TTL };
+    idle > limit
+}
+
 impl Moe {
     /// Brings an automatically archived session back (before a message reaches it).
     pub fn auto_unarchive(&mut self, sid: u64, cx: &mut Context<Self>) {
@@ -119,6 +130,10 @@ impl Moe {
         let mut to_compact: Vec<u64> = vec![];
         let mut any_scheduled = false;
         for s in &self.sessions {
+            // Asleep (plan limit out): a /compact would spend rounds against the limit.
+            if self.sleeps.until(&moe_core::sleep::key(s.agent.code(), s.profile_id.as_deref())).is_some() {
+                continue;
+            }
             match s.idle_compact_state(idle_on, limits.as_ref(), now) {
                 crate::session::IdleCompactState::Scheduled(at) if now >= at => to_compact.push(s.id),
                 crate::session::IdleCompactState::Scheduled(_) => any_scheduled = true,
@@ -129,7 +144,8 @@ impl Moe {
             self.start_idle_compaction(sid, cx);
         }
         // Not while background tasks run (results come back to this agent) or while idle compaction is armed/running.
-        for s in self.sessions.iter_mut().filter(|s| {
+        let asleep_keys: Vec<bool> = self.sessions.iter().map(|s| self.sleeps.until(&moe_core::sleep::key(s.agent.code(), s.profile_id.as_deref())).is_some()).collect();
+        for (s, asleep) in self.sessions.iter_mut().zip(asleep_keys).filter(|(s, _)| {
             s.client.is_some()
                 && !s.running
                 && !s.connecting
@@ -140,7 +156,8 @@ impl Moe {
                     crate::session::IdleCompactState::Scheduled(_) | crate::session::IdleCompactState::Running
                 )
         }) {
-            if now.duration_since(s.last_activity).is_ok_and(|d| d > AGENT_TTL) {
+            let idle = now.duration_since(s.last_activity).unwrap_or_default();
+            if ttl_expired(idle, !s.queued.is_empty() || !s.queue.is_empty(), asleep) {
                 tracing::info!(sid = s.id, key = %s.key, "agent idle past its TTL; stopping it (resumes on the next message)");
                 crate::app::stop_agent(s);
                 s.client = None;
@@ -315,5 +332,15 @@ mod tests {
         // Archived by the user: never brought back automatically.
         assert!(!should_auto_unarchive("worker", Some("building"), false));
         assert!(!should_auto_unarchive("coordinator", Some("building"), true));
+    }
+
+    #[test]
+    fn ttl_skips_sessions_with_pending_work_or_asleep() {
+        let d = std::time::Duration::from_secs;
+        assert!(!ttl_expired(AGENT_TTL, false, false));
+        assert!(ttl_expired(AGENT_TTL + d(1), false, false));
+        assert!(!ttl_expired(AGENT_TTL + d(1), true, false), "pending messages keep it alive");
+        assert!(!ttl_expired(AGENT_TTL + d(1), false, true), "asleep keeps it alive");
+        assert!(ttl_expired(2 * AGENT_TTL + d(1), true, false), "a stuck queue cannot keep it forever");
     }
 }
