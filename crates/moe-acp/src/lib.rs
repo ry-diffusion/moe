@@ -19,6 +19,9 @@ use platform::UnixStream;
 use serde_json::{Value, json};
 
 pub use platform::{configure_background_command, home_dir, search_path, which};
+#[cfg(target_os = "macos")]
+pub use platform::macos as launchd;
+pub use platform::logs_dir;
 
 #[derive(Debug, thiserror::Error)]
 pub enum AcpError {
