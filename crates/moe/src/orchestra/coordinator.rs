@@ -9,6 +9,24 @@ use crate::app::Moe;
 use crate::store;
 use super::{notices, is_worker_worktree, cards_json, effective_pick, project_pick, coordinator_prompt, LEASE, short};
 
+/// What a session owes once its idle compaction ends.
+#[derive(Debug, PartialEq, Eq)]
+pub(crate) enum CompactionFollowup {
+    /// Coordinator: notices queued during the compaction wait are sent now.
+    FlushNotices,
+    /// Worker: finished agents are stopped (skipped by the compaction branch of `turn_done`).
+    StopFinished,
+    Nothing,
+}
+
+pub(crate) fn compaction_followup(role: &str) -> CompactionFollowup {
+    match role {
+        "coordinator" => CompactionFollowup::FlushNotices,
+        "worker" => CompactionFollowup::StopFinished,
+        _ => CompactionFollowup::Nothing,
+    }
+}
+
 impl Moe {
     /// Switches the orchestrator on for a project (or opens its coordinator).
     pub fn start_orchestrator(&mut self, project: PathBuf, cx: &mut Context<Self>) -> Option<u64> {
@@ -210,21 +228,19 @@ impl Moe {
         cx.notify();
     }
 
-    /// Turn-end bookkeeping for workers and coordinators.
     /// An idle compaction ended: flush notices that waited in the queue meanwhile and stop
     /// finished agents (the rest of `orchestra_turn_end` is for real turns only).
     pub fn orchestra_compaction_end(&mut self, sid: u64, cx: &mut Context<Self>) {
         let Some(s) = self.sessions.iter().find(|s| s.id == sid) else { return };
-        match s.role.as_str() {
-            "coordinator" => self.flush_coordinator(sid, cx),
-            "worker" => {
-                let card = s.card_id;
-                self.stop_finished_agents(card, cx);
-            }
-            _ => {}
+        let card = s.card_id;
+        match compaction_followup(&s.role) {
+            CompactionFollowup::FlushNotices => self.flush_coordinator(sid, cx),
+            CompactionFollowup::StopFinished => self.stop_finished_agents(card, cx),
+            CompactionFollowup::Nothing => {}
         }
     }
 
+    /// Turn-end bookkeeping for workers and coordinators.
     pub fn orchestra_turn_end(&mut self, sid: u64, cx: &mut Context<Self>) {
         let Some(s) = self.sessions.iter().find(|s| s.id == sid) else { return };
         match s.role.as_str() {
@@ -250,5 +266,17 @@ impl Moe {
             }
             _ => {}
         }
+    }
+}
+
+#[cfg(test)]
+mod compaction_tests {
+    use super::{CompactionFollowup, compaction_followup};
+
+    #[test]
+    fn compaction_end_flushes_coordinator_notices_and_stops_finished_workers() {
+        assert_eq!(compaction_followup("coordinator"), CompactionFollowup::FlushNotices);
+        assert_eq!(compaction_followup("worker"), CompactionFollowup::StopFinished);
+        assert_eq!(compaction_followup("chat"), CompactionFollowup::Nothing);
     }
 }

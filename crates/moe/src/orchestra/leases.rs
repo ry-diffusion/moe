@@ -81,15 +81,10 @@ pub(crate) fn note_manual_archive(key: &str, now_archived: bool) {
     }
 }
 
-/// Whether an idle agent past no turn should be stopped. Queued or buffered messages and a
-/// sleeping account keep it alive, except that a queue stuck for `2 * AGENT_TTL` cannot hold
-/// it forever.
+/// Whether an idle agent should be stopped: queued or buffered messages and a sleeping
+/// account keep it alive.
 pub(crate) fn ttl_expired(idle: std::time::Duration, has_pending: bool, asleep: bool) -> bool {
-    if asleep {
-        return false;
-    }
-    let limit = if has_pending { 2 * AGENT_TTL } else { AGENT_TTL };
-    idle > limit
+    !asleep && !has_pending && idle > AGENT_TTL
 }
 
 impl Moe {
@@ -341,6 +336,6 @@ mod tests {
         assert!(ttl_expired(AGENT_TTL + d(1), false, false));
         assert!(!ttl_expired(AGENT_TTL + d(1), true, false), "pending messages keep it alive");
         assert!(!ttl_expired(AGENT_TTL + d(1), false, true), "asleep keeps it alive");
-        assert!(ttl_expired(2 * AGENT_TTL + d(1), true, false), "a stuck queue cannot keep it forever");
+        assert!(!ttl_expired(100 * AGENT_TTL, true, false), "pending work is never stopped by the TTL");
     }
 }
