@@ -80,6 +80,22 @@ pub struct ContextUsage {
 }
 
 impl Transcript {
+    /// The saved fields without the items: what the store keeps in the session row (live-only
+    /// fields are `serde(skip)`, so they are left at their defaults). Costs nothing per item.
+    pub fn clone_without_items(&self) -> Self {
+        Self {
+            items: vec![],
+            usage: self.usage.clone(),
+            title: self.title.clone(),
+            commands: self.commands.clone(),
+            resume: self.resume.clone(),
+            artifacts: self.artifacts.clone(),
+            mcp: self.mcp.clone(),
+            context: self.context.clone(),
+            ..Self::default()
+        }
+    }
+
     /// Adds a version of artifact `id` (a new one when `id` is None) and its chat card.
     pub fn publish(&mut self, id: Option<&str>, kind: &str, title: &str, content: String) -> crate::Artifact {
         let id = id.map_or_else(|| format!("a{}", self.artifacts.iter().map(|a| a.id.clone()).collect::<std::collections::HashSet<_>>().len() + 1), str::to_string);
