@@ -141,11 +141,31 @@ pub mod macos {
         unsafe { libc::getuid() }
     }
 
+    /// Label of the one-shot job that relaunches Moe (one at a time; a stale one is booted out first).
+    pub const RELAUNCH_LABEL: &str = "br.com.zesmoi.moe.relaunch";
+
+    /// What the job is, beyond the command it runs.
+    pub struct Spec {
+        pub label: String,
+        /// Carry Moe's environment (plus the command's) into the job. Holders need it for the profile; the
+        /// relauncher must not, so profile secrets never reach its plist.
+        pub inherit_env: bool,
+        /// Wait until launchd reports a pid (holders need it; the relauncher is fire-and-forget).
+        pub wait_pid: bool,
+    }
+
+    /// A holder: label from `--key`, full environment, waits for the pid.
     pub fn submit(cmd: &Command, log: &Path) -> std::io::Result<Job> {
-        let label = label_for(cmd)?;
-        let domain = format!("gui/{}", uid());
-        let mut env: std::collections::BTreeMap<String, String> =
-            std::env::vars_os().map(|(k, v)| (k.to_string_lossy().into_owned(), v.to_string_lossy().into_owned())).collect();
+        submit_as(&Spec { label: label_for(cmd)?, inherit_env: true, wait_pid: true }, cmd, log)
+    }
+
+    /// The plist for a one-shot job: run once, never restart, never kill what the command leaves behind.
+    pub fn plist_for(label: &str, cmd: &Command, log: &Path, inherit_env: bool) -> String {
+        let mut env: std::collections::BTreeMap<String, String> = if inherit_env {
+            std::env::vars_os().map(|(k, v)| (k.to_string_lossy().into_owned(), v.to_string_lossy().into_owned())).collect()
+        } else {
+            std::collections::BTreeMap::new()
+        };
         for (k, v) in cmd.get_envs() {
             match v {
                 Some(v) => env.insert(k.to_string_lossy().into_owned(), v.to_string_lossy().into_owned()),
@@ -153,7 +173,7 @@ pub mod macos {
             };
         }
         let mut plist = String::from("<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<!DOCTYPE plist PUBLIC \"-//Apple//DTD PLIST 1.0//EN\" \"http://www.apple.com/DTDs/PropertyList-1.0.dtd\">\n<plist version=\"1.0\"><dict>\n");
-        plist += &format!("<key>Label</key><string>{}</string>\n<key>ProgramArguments</key><array>", xml(&label));
+        plist += &format!("<key>Label</key><string>{}</string>\n<key>ProgramArguments</key><array>", xml(label));
         plist += &format!("<string>{}</string>", xml(&cmd.get_program().to_string_lossy()));
         for a in cmd.get_args() {
             plist += &format!("<string>{}</string>", xml(&a.to_string_lossy()));
@@ -164,8 +184,14 @@ pub mod macos {
         }
         plist += "</dict>\n";
         plist += &format!("<key>StandardOutPath</key><string>{0}</string><key>StandardErrorPath</key><string>{0}</string>\n", xml(&log.to_string_lossy()));
-        // Run once, never restart, and never kill what the holder leaves behind.
         plist += "<key>RunAtLoad</key><true/><key>KeepAlive</key><false/><key>AbandonProcessGroup</key><true/><key>ProcessType</key><string>Interactive</string>\n</dict></plist>\n";
+        plist
+    }
+
+    pub fn submit_as(spec: &Spec, cmd: &Command, log: &Path) -> std::io::Result<Job> {
+        let label = spec.label.clone();
+        let domain = format!("gui/{}", uid());
+        let plist = plist_for(&label, cmd, log, spec.inherit_env);
 
         // A previous holder of the same key was already cleared by the caller; drop a stale job entry.
         let _ = launchctl(&["bootout", &format!("{domain}/{label}")]);
@@ -179,6 +205,9 @@ pub mod macos {
         let _ = std::fs::remove_file(&path);
         booted?;
 
+        if !spec.wait_pid {
+            return Ok(Job { pid: 0 });
+        }
         for _ in 0..50 {
             if let Ok(out) = launchctl(&["print", &format!("{domain}/{label}")]) {
                 let pid = out.lines().find_map(|l| l.trim().strip_prefix("pid = ")).and_then(|p| p.trim().parse().ok());
@@ -309,6 +338,21 @@ pub fn which(bin: &str) -> Option<PathBuf> {
 #[cfg(all(test, target_os = "macos"))]
 mod tests {
     use super::*;
+
+    #[test]
+    fn plist_is_one_shot_and_env_is_opt_in() {
+        let mut cmd = Command::new("/bin/sh");
+        cmd.args(["-c", "a & <b>"]).env("ONLY_CMD", "1");
+        let log = Path::new("/tmp/x.log");
+        let clean = macos::plist_for(macos::RELAUNCH_LABEL, &cmd, log, false);
+        assert!(clean.contains("<string>br.com.zesmoi.moe.relaunch</string>"));
+        assert!(clean.contains("a &amp; &lt;b&gt;"));
+        assert!(clean.contains("<key>RunAtLoad</key><true/><key>KeepAlive</key><false/>"));
+        assert!(clean.contains("<key>ONLY_CMD</key>"));
+        assert!(!clean.contains("<key>HOME</key>"), "the clean env must not inherit Moe's environment");
+        // The inherited environment is Moe's own: HOME is always set when tests run.
+        assert!(macos::plist_for("l", &cmd, log, true).contains("<key>HOME</key>"));
+    }
 
     #[test]
     fn launchd_spawn_runs_the_command_with_env_and_log() {
