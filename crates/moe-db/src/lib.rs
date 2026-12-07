@@ -160,10 +160,14 @@ pub fn ends_lease_on_move(from: &str, to: &str) -> bool {
 }
 
 impl Card {
-    /// Held by a worker (active lease) in `building`, `validating` or `needs_you`: the WIP
-    /// the limit and the board count. A worker blocked on the user keeps its session.
+    /// Held by a worker (active lease) in `building` or `needs_you`: the WIP the limit and the
+    /// board count. A worker blocked on the user keeps its session. `validating` and `ready`
+    /// belong to Moe (gates, reviewer), so they free the slot while the lease row stays (fencing
+    /// data untouched) and a bounce back to `building` still reaches the same worker: returning
+    /// work is not new work, and no WIP check guards `board_move`. Existing validating leases
+    /// need no upgrade: the count is derived from lane + lease on every read.
     pub fn in_wip(&self) -> bool {
-        self.session_key.is_some() && matches!(self.lane.as_str(), "building" | "validating" | "needs_you")
+        self.session_key.is_some() && matches!(self.lane.as_str(), "building" | "needs_you")
     }
 }
 
@@ -799,7 +803,7 @@ impl Db {
     pub fn wip(&self, project: &str) -> Result<i64> {
         // Same predicate as `Card::in_wip`, counted in SQL instead of loading every card.
         Ok(self.conn.query_row(
-            "SELECT COUNT(*) FROM cards WHERE project = ?1 AND session_key IS NOT NULL AND lane IN ('building', 'validating', 'needs_you')",
+            "SELECT COUNT(*) FROM cards WHERE project = ?1 AND session_key IS NOT NULL AND lane IN ('building', 'needs_you')",
             [project],
             |r| r.get(0),
         )?)
@@ -1096,6 +1100,33 @@ mod tests {
         assert!(e2 > e1);
         assert_eq!(db.move_card(id, "validating", Some(e2), Some("tests pass")).unwrap().lane, "validating");
         assert!(db.events(id).unwrap().iter().any(|e| e.kind == "lease"));
+    }
+
+    #[test]
+    fn validating_releases_its_wip_slot_and_a_bounce_gets_the_worker_back() {
+        let db = Db::memory().unwrap();
+        let ttl = Duration::from_secs(60);
+        let id = card(&db, "x", false);
+        let e = db.lease(id, "w1", Some("moe/x"), None, ttl).unwrap();
+        assert_eq!(db.wip("p").unwrap(), 1);
+        db.move_card(id, "validating", Some(e), None).unwrap();
+        // A lease taken before this change and already in validating: derived, no upgrade needed.
+        assert_eq!(db.wip("p").unwrap(), 0, "validating does not hold a slot");
+        let c = db.card(id).unwrap();
+        assert!(!c.in_wip() && c.session_key.as_deref() == Some("w1") && c.lease_epoch == e, "lease row untouched");
+        // Fill every slot, then bounce: it goes through and the worker is the same.
+        for n in 0..3 {
+            let o = card(&db, &format!("o{n}"), false);
+            db.lease(o, &format!("s{n}"), None, None, ttl).unwrap();
+        }
+        assert_eq!(db.wip("p").unwrap(), 3);
+        let b = db.move_card(id, "building", Some(e), Some("review: fix X")).unwrap();
+        assert!(b.in_wip() && b.session_key.as_deref() == Some("w1") && b.lease_epoch == e);
+        assert_eq!(db.wip("p").unwrap(), 4, "returning work may exceed the limit");
+        // ready frees the slot too.
+        db.move_card(id, "validating", Some(e), None).unwrap();
+        db.move_card(id, "ready", None, None).unwrap();
+        assert_eq!(db.wip("p").unwrap(), 3);
     }
 
     #[test]

@@ -594,8 +594,8 @@ impl Moe {
                 let key = project_key(&project);
                 let wip = store::read("wip", |db| db.wip(&key)).unwrap_or(0);
                 let limit = wip_limit(&project);
-                if wip >= limit {
-                    return Err(format!("WIP limit reached ({wip}/{limit} workers busy). Wait for one to finish, or do it yourself."));
+                if let Some(e) = wip_refusal(wip, limit) {
+                    return Err(e);
                 }
                 let card = store::read("card", |db| db.card(id)).ok_or("no such card")?;
                 let blockers = store::read("open blockers", |db| db.open_blockers(id)).unwrap_or_default();
@@ -714,8 +714,29 @@ pub fn reviewer_pick(agent_code: Option<&str>, model: Option<String>, orch: Agen
     (agent, model)
 }
 
+/// The spawn refusal when every worker slot is busy. Cards in validating/ready do not count.
+fn wip_refusal(wip: i64, limit: i64) -> Option<String> {
+    (wip >= limit).then(|| format!("WIP limit reached ({wip}/{limit} workers busy). Wait for one to finish, or do it yourself."))
+}
+
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn spawn_is_refused_only_when_working_cards_fill_the_limit() {
+        use moe_db::{Db, NewCard};
+        let db = Db::memory().unwrap();
+        let ttl = std::time::Duration::from_secs(60);
+        let mut ids = vec![];
+        for n in 0..3 {
+            let id = db.add_card(&NewCard { project: "p".into(), title: format!("c{n}"), ..Default::default() }).unwrap();
+            let e = db.lease(id, &format!("s{n}"), None, None, ttl).unwrap();
+            ids.push((id, e));
+        }
+        assert!(super::wip_refusal(db.wip("p").unwrap(), 3).is_some());
+        db.move_card(ids[0].0, "validating", Some(ids[0].1), None).unwrap();
+        assert!(super::wip_refusal(db.wip("p").unwrap(), 3).is_none(), "a validating card frees its slot");
+    }
+
     #[test]
     fn target_is_freed_only_when_leaving_work_and_a_full_disk_is_not_a_gate_failure() {
         for (b, a, want) in [("validating", "ready", true), ("building", "inbox", true), ("validating", "done", true), ("validating", "building", false), ("building", "validating", false), ("ready", "done", false), ("validating", "needs_you", false)] {

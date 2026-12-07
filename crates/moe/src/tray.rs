@@ -42,7 +42,7 @@ pub struct Snapshot {
     pub needs_you: Vec<CardRow>,
     /// Sum of the worker limits of the projects that have workers running.
     pub wip_limit: i64,
-    /// Cards in WIP (a worker holds them: building, validating, `needs_you`), as the board counts them.
+    /// Cards in WIP (a worker holds them: building, `needs_you`), as the board counts them.
     pub wip: usize,
     /// With the window closed (no sessions loaded): live holders, i.e. agents still working.
     pub holders: usize,
