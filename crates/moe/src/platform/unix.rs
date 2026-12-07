@@ -71,6 +71,20 @@ pub fn relaunch(exe: &Path) -> io::Result<()> {
         None => format!("sleep 1; {} >/dev/null 2>&1 &", shell_quote(&exe.display().to_string())),
     };
     tracing::info!(%cmd, "restarting Moe");
+    // In a bundle on macOS the relauncher is a launchd job, so the new Moe is not in the old app's
+    // coalition (a child of the old Moe keeps its Dock icon alive as a ghost; ADR 0038).
+    #[cfg(target_os = "macos")]
+    if bundle.is_some() {
+        let mut job = Command::new("/bin/sh");
+        job.arg("-c").arg(&cmd);
+        let log = moe_acp::logs_dir().join("relaunch.log");
+        let _ = std::fs::create_dir_all(moe_acp::logs_dir());
+        let spec = moe_acp::launchd::Spec { label: moe_acp::launchd::RELAUNCH_LABEL.into(), inherit_env: false, wait_pid: false };
+        match moe_acp::launchd::submit_as(&spec, &job, &log) {
+            Ok(_) => return Ok(()),
+            Err(e) => tracing::warn!(error = %e, "launchd relaunch failed; falling back to a plain spawn (the Dock may keep a ghost icon)"),
+        }
+    }
     Command::new("/bin/sh")
         .arg("-c")
         .arg(&cmd)
