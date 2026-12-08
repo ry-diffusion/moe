@@ -13,7 +13,7 @@ fn req(tool: &str, args: Value, from: Option<&str>) -> moe_mcp::Request {
 }
 
 /// The answer the caller would get: `Now` at once, `Background` after its reads, `Later` once started.
-fn call(m: &Entity<Moe>, vcx: &mut VisualTestContext, r: &moe_mcp::Request) -> Result<String, String> {
+pub(crate) fn call(m: &Entity<Moe>, vcx: &mut VisualTestContext, r: &moe_mcp::Request) -> Result<String, String> {
     match m.update(vcx, |m, cx| m.handle_mcp_step(r, cx)) {
         McpStep::Now(r) => r,
         McpStep::Background(work) => {
@@ -116,7 +116,7 @@ fn list_sessions_default_all_and_one(cx: &mut TestAppContext) {
     assert!(out.starts_with("3 sessions\n["), "{out}");
 
     let out = call(&m, vcx, &req("list_sessions", json!({"status": "closed", "project": "ls"}), Some("ls-boss"))).unwrap();
-    assert!(out.starts_with("2 sessions\n["), "an explicit status starts from every session; project matches the folder name: {out}");
+    assert!(out.starts_with("2 of 3 sessions shown"), "an explicit status starts from every session, project matches the folder name; the note still says some are hidden: {out}");
 
     let one = call(&m, vcx, &req("list_sessions", json!({"session_id": "ls-kid"}), Some("ls-boss"))).unwrap();
     let list: Vec<Value> = serde_json::from_str(&one).unwrap();
@@ -404,4 +404,9 @@ fn spawn_worker_refusals(cx: &mut TestAppContext) {
     let e = call(&m, vcx, &req("spawn_worker", json!({"card": ready, "brief": "go"}), Some("sp-coord"))).unwrap_err();
     assert_eq!(e, format!("card #{ready} is in ready: spawn_worker only starts cards in inbox, building or needs_you"));
     assert_eq!(call(&m, vcx, &req("spawn_worker", json!({"card": next}), Some("sp-coord"))).unwrap_err(), "brief is required");
+}
+
+/// Entry for the sibling test files: they cannot name the private `handle_mcp_step`.
+pub(crate) fn characterization_call(m: &Entity<Moe>, vcx: &mut VisualTestContext, r: &moe_mcp::Request) -> Result<String, String> {
+    call(m, vcx, r)
 }

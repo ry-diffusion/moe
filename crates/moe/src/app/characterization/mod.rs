@@ -75,3 +75,8 @@ pub(crate) fn db_card(id: i64) -> moe_db::Card {
     crate::store::flush();
     crate::store::with("test: read card", |db| db.card(id)).expect("card read")
 }
+
+/// A sessions-MCP call by the tokenless session `from`, answered as its caller would see it (see `mcp.rs`).
+pub(crate) fn mcp_call(moe: &Entity<Moe>, vcx: &mut VisualTestContext, tool: &str, args: serde_json::Value, from: &str) -> Result<String, String> {
+    super::mcp::characterization::characterization_call(moe, vcx, &moe_mcp::Request { tool: tool.into(), args, from: Some(from.into()), token: None })
+}
