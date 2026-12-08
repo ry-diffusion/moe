@@ -307,7 +307,7 @@ mod tests {
 
     #[test]
     fn socket_round_trip() {
-        let path = std::env::temp_dir().join(format!("moe-test-{}.sock", std::process::id()));
+        let path = moe_tmp::TempPath::new("moe-test", ".sock");
         listen(&path, |req, reply| {
             let _ = reply.send(if req.tool == "list_sessions" { Ok(format!("from {:?}", req.from)) } else { Err("nope".into()) });
         })
@@ -326,7 +326,7 @@ mod tests {
 
     #[test]
     fn a_connection_from_before_a_restart_reconnects() {
-        let path = std::env::temp_dir().join(format!("moe-test-restart-{}.sock", std::process::id()));
+        let path = moe_tmp::TempPath::new("moe-test-restart", ".sock");
         let _ = std::fs::remove_file(&path);
         // The old Moe: accepts the connection, then goes away.
         let old = UnixListener::bind(&path).unwrap();
@@ -382,7 +382,7 @@ mod tests {
 
     #[test]
     fn the_token_travels_with_the_call() {
-        let path = std::env::temp_dir().join(format!("moe-test-token-{}.sock", std::process::id()));
+        let path = moe_tmp::TempPath::new("moe-test-token", ".sock");
         listen(&path, |req, reply| {
             let _ = reply.send(Ok(format!("{:?}/{:?}", req.from, req.token)));
         })

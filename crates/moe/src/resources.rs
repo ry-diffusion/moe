@@ -294,7 +294,7 @@ mod tests {
 
     #[test]
     fn dir_size_sums_files_and_formats() {
-        let d = std::env::temp_dir().join(format!("moe-res-{}", std::process::id()));
+        let d = moe_tmp::TempPath::new("moe-res", "");
         let _ = std::fs::remove_dir_all(&d);
         std::fs::create_dir_all(d.join("a/b")).unwrap();
         std::fs::write(d.join("x"), [0u8; 100]).unwrap();

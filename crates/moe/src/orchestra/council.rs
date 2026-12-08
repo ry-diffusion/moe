@@ -533,7 +533,7 @@ mod tests {
 
     #[test]
     fn parallel_spent_updates_are_not_lost() {
-        let dir = std::env::temp_dir().join(format!("moe-spent-test-{}", std::process::id()));
+        let dir = moe_tmp::TempPath::new("moe-spent-test", "");
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).unwrap();
         let path = dir.join("t.db");

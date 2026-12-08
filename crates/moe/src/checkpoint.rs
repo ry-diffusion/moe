@@ -125,7 +125,7 @@ mod tests {
 
     #[test]
     fn capture_and_restore_preserves_head_ignored_files_and_backup() {
-        let dir = std::env::temp_dir().join(format!("moe-ckpt-test-{}", std::process::id()));
+        let dir = moe_tmp::TempPath::new("moe-ckpt-test", "");
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).unwrap();
         git(&dir, &["init", "-q"]);

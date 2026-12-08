@@ -216,7 +216,7 @@ alerts = { $n ->
 
     #[test]
     fn loads_ftl_files_from_locales_directory() {
-        let dir = std::env::temp_dir().join(format!("moe-plugin-ftl-{}", std::process::id()));
+        let dir = moe_tmp::TempPath::new("moe-plugin-ftl", "");
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).unwrap();
         std::fs::write(dir.join("en.ftl"), "title = Deployments\n").unwrap();

@@ -112,7 +112,7 @@ mod tests {
 
     #[test]
     fn finds_only_live_apps_with_a_token() {
-        let d = std::env::temp_dir().join(format!("moe-fc-test-{}", std::process::id()));
+        let d = moe_tmp::TempPath::new("moe-fc-test", "");
         std::fs::create_dir_all(&d).unwrap();
         for (port, pid, token) in [(9230, "111", "aaa"), (9231, "222", "bbb"), (9232, "111", ""), (9233, "", "ccc")] {
             std::fs::write(d.join(format!("{port}.pid")), pid).unwrap();

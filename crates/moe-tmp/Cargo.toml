@@ -1,0 +1,10 @@
+[package]
+name = "moe-tmp"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+description = "Test-only temp paths that remove themselves on Drop (card #305)."
+
+[lints]
+workspace = true

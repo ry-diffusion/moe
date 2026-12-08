@@ -264,10 +264,8 @@ impl Rules {
 mod tests {
     use super::*;
 
-    fn tmp(name: &str) -> PathBuf {
-        let d = std::env::temp_dir().join(format!("moe-rules-{}-{name}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&d);
-        d
+    fn tmp(name: &str) -> moe_tmp::TempPath {
+        moe_tmp::TempPath::new(&format!("moe-rules-{name}"), "")
     }
 
     #[test]

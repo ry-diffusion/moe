@@ -913,7 +913,7 @@ mod tests {
 
     #[test]
     fn a_stop_before_turn_started_interrupts_the_turn_when_it_starts() {
-        let out = std::env::temp_dir().join(format!("moe-codex-stop-{}", std::process::id()));
+        let out = moe_tmp::TempPath::new("moe-codex-stop", "");
         let _ = std::fs::remove_file(&out);
         let me = codex_capture(&out);
         *me.cancelled.lock().unwrap() = true;

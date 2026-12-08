@@ -183,7 +183,7 @@ mod tests {
 
     #[test]
     fn build_map_respects_filters_and_max_chars() {
-        let dir = std::env::temp_dir().join(format!("moe-repomap-{}", std::process::id()));
+        let dir = moe_tmp::TempPath::new("moe-repomap", "");
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(dir.join("src")).unwrap();
         std::fs::write(dir.join("src/a.rs"), "pub fn alpha() {}\npub fn beta() {}\n").unwrap();
