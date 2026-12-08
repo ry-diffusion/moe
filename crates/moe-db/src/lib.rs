@@ -11,6 +11,11 @@
 //! Every process (the app, the plugin host, the sessions MCP) opens its own connection;
 //! WAL mode and a busy timeout let them share the file.
 
+pub mod codec;
+pub mod objects;
+mod storage;
+pub use storage::Progress;
+
 use std::path::{Path, PathBuf};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
@@ -291,7 +296,17 @@ const MIGRATIONS: &[Migration] = &[
         conn.execute_batch("CREATE TABLE IF NOT EXISTS session_tokens (key TEXT PRIMARY KEY, token TEXT NOT NULL);")?;
         Ok(())
     },
+    // 4 -> 5: compressed slices and images as files (card #300, ADR 0045). The format change itself is
+    // lazy (new writes are compressed, old rows still read); this step only records that the background
+    // migration is pending, inside the transaction that follows the backup.
+    |conn| {
+        conn.execute("INSERT OR IGNORE INTO settings(k, v) VALUES('zstd_migration', 'pending')", [])?;
+        Ok(())
+    },
 ];
+
+/// The `user_version` that introduced compressed rows and object files.
+const ZSTD_VERSION: i64 = 5;
 
 /// The `user_version` of a fully migrated database: the number of steps.
 const SCHEMA_VERSION: i64 = MIGRATIONS.len() as i64;
@@ -329,13 +344,19 @@ fn run_steps(conn: &Connection, steps: &[Migration], from: i64) -> Result<()> {
     Ok(())
 }
 
-fn backup_before_gating(conn: &Connection, path: &Path) {
+fn backup_before_gating(conn: &Connection, path: &Path) -> Option<PathBuf> {
     let dir = path.parent().unwrap_or(Path::new(".")).join("backups");
     let file = dir.join(format!("moe-pre-user-version-{}.db", now()));
     let r = std::fs::create_dir_all(&dir).map_err(|e| e.to_string()).and_then(|()| conn.execute("VACUUM INTO ?1", [file.to_string_lossy()]).map(|_| ()).map_err(|e| e.to_string()));
     match r {
-        Ok(()) => tracing::info!(path = %file.display(), "database copied before the first schema-version gated open"),
-        Err(e) => tracing::warn!(error = %e, "database backup before the schema gating failed; continuing (the migration only adds missing pieces)"),
+        Ok(()) => {
+            tracing::info!(path = %file.display(), "database copied before the first schema-version gated open");
+            Some(file)
+        }
+        Err(e) => {
+            tracing::warn!(error = %e, "database backup before the schema gating failed; continuing (the migration only adds missing pieces)");
+            None
+        }
     }
 }
 
@@ -385,6 +406,34 @@ pub struct CouncilDecision {
 
 pub struct Db {
     conn: Connection,
+    /// Image files (`<data dir>/objects`); None for an in-memory store, whose images stay in `blobs`.
+    objects: Option<objects::Objects>,
+    /// Where the next background blob batch resumes (rows that failed are skipped, not retried in a loop).
+    blob_cursor: String,
+}
+
+/// Adds every run of exactly 64 lowercase hex digits in `text` to `out`.
+fn scan_hashes(text: &str, out: &mut std::collections::HashSet<String>) {
+    let b = text.as_bytes();
+    let mut start = None;
+    for i in 0..=b.len() {
+        let hex = b.get(i).is_some_and(|c| matches!(c, b'0'..=b'9' | b'a'..=b'f'));
+        match (hex, start) {
+            (true, None) => start = Some(i),
+            (false, Some(st)) => {
+                if i - st == 64 {
+                    out.insert(text[st..i].to_string());
+                }
+                start = None;
+            }
+            _ => {}
+        }
+    }
+}
+
+/// The object store next to the database file.
+fn objects_beside(path: &Path) -> Option<objects::Objects> {
+    Some(objects::Objects::new(path.parent()?.join("objects")))
 }
 
 impl Db {
@@ -404,7 +453,7 @@ impl Db {
         conn.pragma_update(None, "journal_size_limit", 16 * 1024 * 1024)?;
         Self::migrate(&conn, path)?;
         tracing::debug!(path = %path.display(), "db open");
-        let db = Db { conn };
+        let db = Db { conn, objects: objects_beside(path), blob_cursor: String::new() };
         db.migrate_frame_fingerprints()?;
         Ok(db)
     }
@@ -416,7 +465,7 @@ impl Db {
         use rusqlite::OpenFlags;
         let conn = Connection::open_with_flags(path, OpenFlags::SQLITE_OPEN_READ_ONLY | OpenFlags::SQLITE_OPEN_NO_MUTEX)?;
         conn.busy_timeout(Duration::from_secs(5))?;
-        Ok(Db { conn })
+        Ok(Db { conn, objects: objects_beside(path), blob_cursor: String::new() })
     }
 
     pub fn open_read_only_default() -> Result<Self> {
@@ -432,16 +481,19 @@ impl Db {
             return Ok(());
         }
         let has_data = conn.query_row("SELECT count(*) FROM sqlite_master WHERE name = 'sessions'", [], |r| r.get::<_, i64>(0))? > 0;
-        if has_data {
-            backup_before_gating(conn, path);
-        }
+        let backup = if has_data { backup_before_gating(conn, path) } else { None };
         // Another process may open at the same moment: whoever gets the lock first migrates.
         conn.execute_batch("BEGIN IMMEDIATE")?;
         let r = (|| -> Result<()> {
             if version(conn)? >= SCHEMA_VERSION {
                 return Ok(());
             }
-            run_steps(conn, MIGRATIONS, version(conn)?)?;
+            let from = version(conn)?;
+            run_steps(conn, MIGRATIONS, from)?;
+            // The background zstd migration deletes rows only once this copy exists (card #300).
+            if let (Some(file), true) = (&backup, from < ZSTD_VERSION) {
+                conn.execute("INSERT OR REPLACE INTO settings(k, v) VALUES('zstd_backup', ?1)", [file.display().to_string()])?;
+            }
             tracing::info!(version = SCHEMA_VERSION, "database schema applied");
             Ok(())
         })();
@@ -476,7 +528,7 @@ impl Db {
     pub fn memory() -> Result<Self> {
         let conn = Connection::open_in_memory()?;
         conn.execute_batch(SCHEMA)?;
-        Ok(Db { conn })
+        Ok(Db { conn, objects: None, blob_cursor: String::new() })
     }
 
     // ---- settings -------------------------------------------------------------
@@ -515,6 +567,7 @@ impl Db {
     }
 
     fn insert_session(conn: &Connection, s: &SessionRow) -> Result<()> {
+        let transcript = codec::compress(&s.transcript)?;
         conn.execute(
             "INSERT INTO sessions(key, agent, cwd, title, level, model, effort, branch, parent, archived, perm_mode, last_activity, role, card_id, worktree, acp_id, last_seq, profile_id, transcript)
              VALUES(?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18, ?19)
@@ -524,7 +577,7 @@ impl Db {
                worktree = excluded.worktree, acp_id = excluded.acp_id, last_seq = excluded.last_seq, profile_id = excluded.profile_id, transcript = excluded.transcript",
             params![
                 s.key, s.agent, s.cwd, s.title, s.level, s.model, s.effort, s.branch, s.parent, s.archived, s.perm_mode, s.last_activity, s.role, s.card_id,
-                s.worktree, s.acp_id, s.last_seq, s.profile_id, s.transcript
+                s.worktree, s.acp_id, s.last_seq, s.profile_id, transcript
             ],
         )?;
         Ok(())
@@ -552,14 +605,18 @@ impl Db {
     /// `changed` slices `(idx, json)` and drops the slices past `total` (the new slice count).
     /// `total: None` means the items are inline in `s.transcript`: every slice is dropped.
     pub fn save_session_chunked(&mut self, s: &SessionRow, blobs: &[(&str, &str, &[u8])], changed: &[(usize, &str)], total: Option<usize>) -> Result<()> {
+        // Images go to files first: a crash before the commit leaves an unreferenced file the GC removes.
+        // A file that cannot be written stays in `blobs`, so the transcript never points at nothing.
+        let in_rows = self.put_objects(blobs);
+        let compressed = changed.iter().map(|(i, body)| Ok((*i, codec::compress(body)?))).collect::<std::io::Result<Vec<_>>>()?;
         let tx = self.conn.transaction()?;
         {
             let mut st = tx.prepare_cached("INSERT OR IGNORE INTO blobs(hash, mime, bytes, created_at) VALUES(?1, ?2, ?3, ?4)")?;
-            for (h, m, b) in blobs {
+            for (h, m, b) in &in_rows {
                 st.execute(params![h, m, b, now()])?;
             }
             let mut up = tx.prepare_cached("INSERT INTO session_chunks(key, idx, body) VALUES(?1, ?2, ?3) ON CONFLICT(key, idx) DO UPDATE SET body = excluded.body")?;
-            for (i, body) in changed {
+            for (i, body) in &compressed {
                 up.execute(params![s.key, *i as i64, body])?;
             }
         }
@@ -579,7 +636,7 @@ impl Db {
     pub fn all_chunks(&self) -> Result<std::collections::HashMap<String, Vec<String>>> {
         let mut out: std::collections::HashMap<String, Vec<String>> = std::collections::HashMap::new();
         let mut st = self.conn.prepare("SELECT key, body FROM session_chunks ORDER BY key, idx")?;
-        for row in st.query_map([], |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?)))? {
+        for row in st.query_map([], |r| Ok((r.get::<_, String>(0)?, codec::column_text(r, 1)?)))? {
             let (k, b) = row?;
             out.entry(k).or_default().push(b);
         }
@@ -592,28 +649,56 @@ impl Db {
         let mut slices = self.conn.prepare("SELECT body FROM session_chunks WHERE key = ?1 ORDER BY idx")?;
         let mut out = vec![];
         for k in keys {
-            let Some(t) = row.query_row([k], |r| r.get::<_, String>(0)).optional()? else { continue };
-            let bodies = slices.query_map([k], |r| r.get::<_, String>(0))?.collect::<rusqlite::Result<Vec<_>>>()?;
+            let Some(t) = row.query_row([k], |r| codec::column_text(r, 0)).optional()? else { continue };
+            let bodies = slices.query_map([k], |r| codec::column_text(r, 0))?.collect::<rusqlite::Result<Vec<_>>>()?;
             out.push((k.clone(), t, bodies));
         }
         Ok(out)
     }
 
+    /// Writes each image to its file; returns the ones that must go to `blobs` instead (no object
+    /// store, or the file write failed).
+    fn put_objects<'a>(&self, blobs: &[(&'a str, &'a str, &'a [u8])]) -> Vec<(&'a str, &'a str, &'a [u8])> {
+        let Some(objs) = &self.objects else { return blobs.to_vec() };
+        blobs
+            .iter()
+            .filter(|(h, m, b)| match objs.put(h, m, b) {
+                Ok(()) => false,
+                Err(e) => {
+                    tracing::warn!(hash = h, error = %e, "image file write failed; keeping the image in the database");
+                    true
+                }
+            })
+            .copied()
+            .collect()
+    }
+
     pub fn put_blob(&self, hash: &str, mime: &str, bytes: &[u8]) -> Result<()> {
-        self.conn.execute("INSERT OR IGNORE INTO blobs(hash, mime, bytes, created_at) VALUES(?1, ?2, ?3, ?4)", params![hash, mime, bytes, now()])?;
+        for (h, m, b) in self.put_objects(&[(hash, mime, bytes)]) {
+            self.conn.execute("INSERT OR IGNORE INTO blobs(hash, mime, bytes, created_at) VALUES(?1, ?2, ?3, ?4)", params![h, m, b, now()])?;
+        }
         Ok(())
     }
 
     pub fn get_blob(&self, hash: &str) -> Result<Option<Vec<u8>>> {
-        Ok(self.conn.query_row("SELECT bytes FROM blobs WHERE hash = ?1", [hash], |r| r.get(0)).optional()?)
+        Ok(self.get_blobs(&[hash.to_string()])?.remove(hash))
     }
 
-    /// The bytes of each of `hashes` that exists, in one pass.
+    /// The bytes of each of `hashes` that exists, in one pass: the object file first, the legacy
+    /// `blobs` row for what has no file.
     pub fn get_blobs(&self, hashes: &[String]) -> Result<std::collections::HashMap<String, Vec<u8>>> {
         let mut out = std::collections::HashMap::new();
-        for chunk in hashes.chunks(500) {
-            let marks = vec!["?"; chunk.len()].join(",");
-            let mut st = self.conn.prepare(&format!("SELECT hash, bytes FROM blobs WHERE hash IN ({marks})"))?;
+        let mut rest: Vec<&String> = vec![];
+        for h in hashes {
+            match self.objects.as_ref().and_then(|o| o.get(h)) {
+                Some(b) => {
+                    out.insert(h.clone(), b);
+                }
+                None => rest.push(h),
+            }
+        }
+        for chunk in rest.chunks(IN_CHUNK) {
+            let mut st = self.conn.prepare(&format!("SELECT hash, bytes FROM blobs WHERE hash IN ({})", placeholders(chunk.len())))?;
             for row in st.query_map(rusqlite::params_from_iter(chunk), |r| Ok((r.get::<_, String>(0)?, r.get::<_, Vec<u8>>(1)?)))? {
                 let (h, b) = row?;
                 out.insert(h, b);
@@ -622,10 +707,37 @@ impl Db {
         Ok(out)
     }
 
-    /// Deletes blobs no session's transcript mentions; returns how many.
+    /// Every 64-hex hash any session's row or slices mention. Fails on an unreadable value: a GC
+    /// must never delete on a partial view.
+    fn referenced_hashes(&self) -> Result<std::collections::HashSet<String>> {
+        let mut seen = std::collections::HashSet::new();
+        for sql in ["SELECT transcript FROM sessions", "SELECT body FROM session_chunks"] {
+            let mut st = self.conn.prepare(sql)?;
+            let mut rows = st.query([])?;
+            while let Some(r) = rows.next()? {
+                scan_hashes(&codec::column_text(r, 0)?, &mut seen);
+            }
+        }
+        Ok(seen)
+    }
+
+    /// Deletes images (rows and files) no session's transcript mentions; returns how many.
     pub fn gc_blobs(&self) -> Result<usize> {
-        Ok(self.conn.execute("DELETE FROM blobs WHERE NOT EXISTS (SELECT 1 FROM sessions WHERE instr(sessions.transcript, blobs.hash) > 0)
-               AND NOT EXISTS (SELECT 1 FROM session_chunks WHERE instr(session_chunks.body, blobs.hash) > 0)", [])?)
+        let referenced = self.referenced_hashes()?;
+        let mut removed = 0;
+        let hashes = self.conn.prepare("SELECT hash FROM blobs")?.query_map([], |r| r.get::<_, String>(0))?.collect::<rusqlite::Result<Vec<_>>>()?;
+        for h in hashes.iter().filter(|h| !referenced.contains(*h)) {
+            removed += self.conn.execute("DELETE FROM blobs WHERE hash = ?1", [h])?;
+        }
+        if let Some(objs) = &self.objects {
+            for (h, path) in objs.list() {
+                if !referenced.contains(&h) && std::fs::remove_file(&path).is_ok() {
+                    removed += 1;
+                }
+            }
+            objs.sweep_tmp();
+        }
+        Ok(removed)
     }
 
     /// The session's MCP token, minted from `fresh` the first time (a later call returns the stored one).
@@ -693,7 +805,7 @@ impl Db {
                 acp_id: r.get(15)?,
                 last_seq: r.get(16)?,
                 profile_id: r.get(17)?,
-                transcript: r.get(18)?,
+                transcript: codec::column_text(r, 18)?,
             })
         })?;
         Ok(rows.collect::<rusqlite::Result<_>>()?)
@@ -1711,7 +1823,7 @@ mod tests {
             old.conn.execute_batch("DROP TABLE session_tokens; PRAGMA user_version = 3").unwrap();
         }
         let db = Db::open(&path).unwrap();
-        assert_eq!(user_version(&db), 4);
+        assert_eq!(user_version(&db), SCHEMA_VERSION);
         assert_eq!(db.session_tokens().unwrap().len(), 0, "table exists");
         assert_eq!(db.ensure_session_token("k", "t").unwrap(), "t");
         assert_eq!(std::fs::read_dir(dir.join("backups")).unwrap().count(), 1, "ADR 0040 backup before the bump");
@@ -1754,7 +1866,7 @@ mod tests {
     #[test]
     fn the_version_numbers_are_pinned_to_the_steps_they_always_meant() {
         assert_eq!(SCHEMA_VERSION, MIGRATIONS.len() as i64);
-        assert_eq!(SCHEMA_VERSION, 4, "append a step, then update this and the rewind helper");
+        assert_eq!(SCHEMA_VERSION, 5, "append a step, then update this and the rewind helper");
     }
 
     #[test]
@@ -1820,5 +1932,267 @@ mod tests {
         run_steps(&conn, steps, 2).unwrap();
         assert_eq!(*RAN.lock().unwrap(), vec![3]);
         assert_eq!(conn.query_row("PRAGMA user_version", [], |r| r.get::<_, i64>(0)).unwrap(), 3);
+    }
+
+    // ---- card #300: zstd slices and image files ----------------------------------------------
+
+    fn session(key: &str) -> SessionRow {
+        SessionRow { key: key.into(), agent: "claude".into(), cwd: "/x".into(), perm_mode: "default".into(), role: "chat".into(), transcript: "{}".into(), ..Default::default() }
+    }
+
+    fn typeof_chunk(db: &Db, key: &str, idx: i64) -> String {
+        db.conn.query_row("SELECT typeof(body) FROM session_chunks WHERE key = ?1 AND idx = ?2", params![key, idx], |r| r.get(0)).unwrap()
+    }
+
+    fn legacy_slice(db: &Db, key: &str, idx: i64, body: &str) {
+        db.conn.execute("INSERT INTO session_chunks(key, idx, body) VALUES(?1, ?2, ?3)", params![key, idx, body]).unwrap();
+    }
+
+    #[test]
+    fn writes_are_compressed_and_reads_accept_old_and_new_slices_together() {
+        let dir = temp_dir("zstd-mixed");
+        let mut db = Db::open(&dir.path().join("moe.db")).unwrap();
+        let mut s = session("a");
+        s.transcript = r#"{"title":"row"}"#.repeat(50);
+        db.save_session_chunked(&s, &[], &[(0, r#"["new0"]"#), (1, r#"["new1"]"#)], Some(2)).unwrap();
+        assert_eq!(typeof_chunk(&db, "a", 0), "blob", "writers always compress");
+        // An old build's slice and row: plain TEXT.
+        db.conn.execute("DELETE FROM session_chunks WHERE key = 'a' AND idx = 1", []).unwrap();
+        legacy_slice(&db, "a", 1, r#"["old1"]"#);
+        db.conn.execute("UPDATE sessions SET transcript = ?1 WHERE key = 'a'", [&s.transcript]).unwrap();
+        assert_eq!(typeof_chunk(&db, "a", 1), "text");
+        let parts = db.transcript_parts(&["a".to_string()]).unwrap();
+        assert_eq!(parts[0].1, s.transcript);
+        assert_eq!(parts[0].2, vec![r#"["new0"]"#.to_string(), r#"["old1"]"#.to_string()]);
+        assert_eq!(db.sessions().unwrap()[0].transcript, s.transcript);
+        assert_eq!(db.all_chunks().unwrap()["a"].len(), 2);
+    }
+
+    #[test]
+    fn a_blob_that_is_not_a_zstd_frame_is_an_error() {
+        let dir = temp_dir("zstd-garbage");
+        let db = Db::open(&dir.path().join("moe.db")).unwrap();
+        db.conn.execute("INSERT INTO session_chunks(key, idx, body) VALUES('a', 0, ?1)", [b"[1]".to_vec()]).unwrap();
+        assert!(db.transcript_parts(&["a".to_string()]).is_ok(), "no session row: skipped");
+        db.save_session(&session("a")).unwrap();
+        db.conn.execute("INSERT INTO session_chunks(key, idx, body) VALUES('a', 0, ?1)", [b"[1]".to_vec()]).unwrap_or(0);
+        db.conn.execute("UPDATE session_chunks SET body = ?1 WHERE key = 'a'", [b"[1]".to_vec()]).unwrap();
+        assert!(db.transcript_parts(&["a".to_string()]).is_err());
+    }
+
+    #[test]
+    fn images_are_written_to_files_named_by_hash_and_read_back() {
+        let dir = temp_dir("obj-save");
+        let mut db = Db::open(&dir.path().join("moe.db")).unwrap();
+        let h = objects::sha256_hex(b"png-bytes");
+        db.save_session_chunked(&session("a"), &[(&h, "image/png", b"png-bytes")], &[(0, &format!(r#"[{{"sha256":"{h}"}}]"#))], Some(1)).unwrap();
+        assert!(dir.path().join("objects").join(&h[..2]).join(format!("{h}.png")).is_file());
+        assert_eq!(db.conn.query_row("SELECT count(*) FROM blobs", [], |r| r.get::<_, i64>(0)).unwrap(), 0, "not in the database");
+        assert_eq!(db.get_blob(&h).unwrap().unwrap(), b"png-bytes");
+        // A legacy row still reads when there is no file.
+        let h2 = objects::sha256_hex(b"old");
+        db.conn.execute("INSERT INTO blobs(hash, mime, bytes, created_at) VALUES(?1, 'image/png', ?2, 0)", params![h2, b"old".to_vec()]).unwrap();
+        let got = db.get_blobs(&[h.clone(), h2.clone(), "0".repeat(64)]).unwrap();
+        assert_eq!(got.len(), 2);
+        assert_eq!(got[&h2], b"old");
+    }
+
+    #[test]
+    fn a_failed_file_write_keeps_the_image_in_the_database() {
+        let dir = temp_dir("obj-fail");
+        let mut db = Db::open(&dir.path().join("moe.db")).unwrap();
+        std::fs::write(dir.path().join("objects"), b"a file where the directory should be").unwrap();
+        let h = objects::sha256_hex(b"px");
+        db.save_session_chunked(&session("a"), &[(&h, "image/png", b"px")], &[(0, &format!(r#"["{h}"]"#))], Some(1)).unwrap();
+        assert_eq!(db.get_blob(&h).unwrap().unwrap(), b"px");
+        assert_eq!(db.conn.query_row("SELECT count(*) FROM blobs", [], |r| r.get::<_, i64>(0)).unwrap(), 1);
+    }
+
+    #[test]
+    fn gc_keeps_referenced_images_and_removes_unreferenced_rows_and_files() {
+        let dir = temp_dir("obj-gc");
+        let mut db = Db::open(&dir.path().join("moe.db")).unwrap();
+        let keep = objects::sha256_hex(b"keep");
+        let drop_file = objects::sha256_hex(b"drop-file");
+        let keep_row = objects::sha256_hex(b"keep-row");
+        let drop_row = objects::sha256_hex(b"drop-row");
+        // keep: referenced from a compressed slice; keep_row: from a legacy text row.
+        db.save_session_chunked(&session("a"), &[(&keep, "image/png", b"keep"), (&drop_file, "image/png", b"drop-file")], &[(0, &format!(r#"[{{"sha256":"{keep}"}}]"#))], Some(1)).unwrap();
+        let mut b = session("b");
+        b.transcript = format!(r#"{{"items":[{{"sha256":"{keep_row}"}}]}}"#);
+        db.save_session(&b).unwrap();
+        db.conn.execute("UPDATE sessions SET transcript = ?1 WHERE key = 'b'", [&b.transcript]).unwrap();
+        for (h, bytes) in [(&keep_row, b"keep-row".to_vec()), (&drop_row, b"drop-row".to_vec())] {
+            db.conn.execute("INSERT INTO blobs(hash, mime, bytes, created_at) VALUES(?1, 'image/png', ?2, 0)", params![h, bytes]).unwrap();
+        }
+        assert_eq!(db.gc_blobs().unwrap(), 2, "one file and one row");
+        assert!(db.get_blob(&keep).unwrap().is_some());
+        assert!(db.get_blob(&keep_row).unwrap().is_some());
+        assert!(db.get_blob(&drop_file).unwrap().is_none());
+        assert!(db.get_blob(&drop_row).unwrap().is_none());
+        assert_eq!(db.gc_blobs().unwrap(), 0);
+    }
+
+    #[test]
+    fn gc_deletes_nothing_when_a_value_cannot_be_read() {
+        let dir = temp_dir("obj-gc-bad");
+        let mut db = Db::open(&dir.path().join("moe.db")).unwrap();
+        let h = objects::sha256_hex(b"x");
+        db.save_session_chunked(&session("a"), &[(&h, "image/png", b"x")], &[], Some(0)).unwrap();
+        db.conn.execute("INSERT INTO session_chunks(key, idx, body) VALUES('a', 0, ?1)", [b"junk".to_vec()]).unwrap();
+        assert!(db.gc_blobs().is_err());
+        assert!(db.get_blob(&h).unwrap().is_some());
+    }
+
+    /// A database as the previous build left it: TEXT slices and rows, images in `blobs`.
+    fn legacy_db(path: &Path, slices: usize, images: usize) -> Vec<String> {
+        let db = Db::open(path).unwrap();
+        db.save_session(&session("a")).unwrap();
+        db.save_session(&session("b")).unwrap();
+        db.conn.execute("UPDATE sessions SET transcript = '{\"t\":1}'", []).unwrap();
+        for i in 0..slices {
+            legacy_slice(&db, if i % 2 == 0 { "a" } else { "b" }, i as i64 / 2, &format!(r#"["slice {i}"]"#));
+        }
+        let mut hashes = vec![];
+        for i in 0..images {
+            let bytes = format!("image {i}").into_bytes();
+            let h = objects::sha256_hex(&bytes);
+            db.conn.execute("INSERT INTO blobs(hash, mime, bytes, created_at) VALUES(?1, 'image/png', ?2, 0)", params![h, bytes]).unwrap();
+            hashes.push(h);
+        }
+        db.conn.execute("UPDATE settings SET v = 'pending' WHERE k = 'zstd_migration'", []).unwrap();
+        hashes
+    }
+
+    fn drain(db: &mut Db) -> Progress {
+        loop {
+            match db.storage_migration_step().unwrap() {
+                Progress::More => {}
+                other => return other,
+            }
+        }
+    }
+
+    #[test]
+    fn the_migration_converts_everything_and_keeps_a_backup_first() {
+        let dir = temp_dir("mig-full");
+        let path = dir.path().join("moe.db");
+        let hashes = legacy_db(&path, 40, 9);
+        let mut db = Db::open(&path).unwrap();
+        assert_eq!(drain(&mut db), Progress::Done);
+        assert_eq!(db.conn.query_row("SELECT count(*) FROM session_chunks WHERE typeof(body) = 'text'", [], |r| r.get::<_, i64>(0)).unwrap(), 0);
+        assert_eq!(db.conn.query_row("SELECT count(*) FROM sessions WHERE typeof(transcript) = 'text'", [], |r| r.get::<_, i64>(0)).unwrap(), 0);
+        assert_eq!(db.conn.query_row("SELECT count(*) FROM blobs", [], |r| r.get::<_, i64>(0)).unwrap(), 0);
+        assert_eq!(db.sessions().unwrap()[0].transcript, r#"{"t":1}"#);
+        assert_eq!(db.all_chunks().unwrap()["a"][3], r#"["slice 6"]"#);
+        assert_eq!(db.get_blobs(&hashes).unwrap().len(), 9);
+        assert_eq!(db.setting("zstd_migration").unwrap().as_deref(), Some("done"));
+        assert_eq!(db.setting("zstd_vacuum").unwrap().as_deref(), Some("done"));
+        let backup = db.setting("zstd_backup").unwrap().unwrap();
+        assert!(Path::new(&backup).is_file(), "the pre-migration copy exists");
+        // The copy still holds the legacy rows.
+        let old = Connection::open(&backup).unwrap();
+        assert_eq!(old.query_row("SELECT count(*) FROM blobs", [], |r| r.get::<_, i64>(0)).unwrap(), 9);
+        assert_eq!(drain(&mut db), Progress::Done, "a finished migration is a no-op");
+    }
+
+    #[test]
+    fn a_migration_stopped_mid_batch_resumes_and_every_row_stays_readable() {
+        let count = |db: &Db, sql: &str| db.conn.query_row(sql, [], |r| r.get::<_, i64>(0)).unwrap();
+        let dir = temp_dir("mig-resume");
+        let path = dir.path().join("moe.db");
+        let hashes = legacy_db(&path, 100, 9);
+        {
+            let mut db = Db::open(&path).unwrap();
+            for _ in 0..2 {
+                assert_eq!(db.storage_migration_step().unwrap(), Progress::More);
+            }
+            // The process dies here: some slices compressed, some not.
+            let texts = count(&db, "SELECT count(*) FROM session_chunks WHERE typeof(body) = 'text'");
+            assert!(texts > 0 && texts < 100, "stopped halfway: {texts}");
+            assert_eq!(db.all_chunks().unwrap()["a"].len(), 50, "mixed rows read fine");
+        }
+        {
+            let mut db = Db::open(&path).unwrap();
+            for _ in 0..6 {
+                assert_eq!(db.storage_migration_step().unwrap(), Progress::More);
+            }
+            // Dies again, with the slices done and the images half moved.
+            let left = count(&db, "SELECT count(*) FROM blobs");
+            assert!(left > 0 && left < 9, "images halfway: {left}");
+            assert_eq!(db.get_blobs(&hashes).unwrap().len(), 9, "every image readable, from a file or a row");
+        }
+        let mut db = Db::open(&path).unwrap();
+        assert_eq!(drain(&mut db), Progress::Done);
+        assert_eq!(db.all_chunks().unwrap()["b"][49], r#"["slice 99"]"#);
+        assert_eq!(db.get_blobs(&hashes).unwrap().len(), 9);
+        assert_eq!(count(&db, "SELECT count(*) FROM blobs"), 0);
+    }
+
+    #[test]
+    fn a_blob_row_survives_a_failed_file_write_and_the_migration_reports_incomplete() {
+        let dir = temp_dir("mig-fail");
+        let path = dir.path().join("moe.db");
+        let hashes = legacy_db(&path, 2, 3);
+        std::fs::write(dir.path().join("objects"), b"in the way").unwrap();
+        let mut db = Db::open(&path).unwrap();
+        assert_eq!(drain(&mut db), Progress::Incomplete);
+        assert_eq!(db.conn.query_row("SELECT count(*) FROM blobs", [], |r| r.get::<_, i64>(0)).unwrap(), 3, "no row deleted");
+        assert_eq!(db.get_blobs(&hashes).unwrap().len(), 3, "still readable");
+        assert_ne!(db.setting("zstd_migration").unwrap().as_deref(), Some("done"));
+        // Fixed: the next run moves them.
+        std::fs::remove_file(dir.path().join("objects")).unwrap();
+        assert_eq!(drain(&mut db), Progress::Done);
+        assert_eq!(db.get_blobs(&hashes).unwrap().len(), 3);
+    }
+
+    #[test]
+    fn a_blob_whose_hash_is_not_its_content_is_never_deleted() {
+        let dir = temp_dir("mig-badhash");
+        let path = dir.path().join("moe.db");
+        legacy_db(&path, 0, 0);
+        let mut db = Db::open(&path).unwrap();
+        db.conn.execute("INSERT INTO blobs(hash, mime, bytes, created_at) VALUES(?1, 'image/png', ?2, 0)", params!["f".repeat(64), b"not that".to_vec()]).unwrap();
+        assert_eq!(drain(&mut db), Progress::Incomplete);
+        assert_eq!(db.conn.query_row("SELECT count(*) FROM blobs", [], |r| r.get::<_, i64>(0)).unwrap(), 1);
+    }
+
+    #[test]
+    fn opening_a_pre_zstd_database_takes_a_backup_and_records_it_for_the_migration() {
+        let dir = temp_dir("mig-gate");
+        let path = dir.path().join("moe.db");
+        legacy_db(&path, 2, 1);
+        {
+            let old = Db::open(&path).unwrap();
+            old.conn.execute_batch("DELETE FROM settings WHERE k IN ('zstd_migration', 'zstd_backup'); PRAGMA user_version = 4").unwrap();
+        }
+        let db = Db::open(&path).unwrap();
+        assert_eq!(user_version(&db), SCHEMA_VERSION);
+        assert_eq!(db.setting("zstd_migration").unwrap().as_deref(), Some("pending"));
+        let backup = db.setting("zstd_backup").unwrap().unwrap();
+        assert!(backup.contains("moe-pre-user-version-") && Path::new(&backup).is_file());
+    }
+
+    /// Card #300 measurement on a COPY of moe.db: `MOE_BENCH_DB=/copy/moe.db cargo test -p moe-db
+    /// bench_storage_migration -- --ignored --nocapture`. Never point it at the live file.
+    #[test]
+    #[ignore = "needs MOE_BENCH_DB, a copy of a real moe.db"]
+    fn bench_storage_migration() {
+        let Ok(path) = std::env::var("MOE_BENCH_DB") else { return };
+        let path = PathBuf::from(path);
+        let size = |p: &Path| std::fs::metadata(p).map_or(0, |m| m.len());
+        println!("before: db {} bytes, wal {} bytes", size(&path), size(&path.with_extension("db-wal")));
+        let mut db = Db::open(&path).unwrap();
+        let t = std::time::Instant::now();
+        let mut steps = 0;
+        let end = loop {
+            steps += 1;
+            match db.storage_migration_step().unwrap() {
+                Progress::More => {}
+                other => break other,
+            }
+        };
+        println!("migration: {end:?} in {:?}, {steps} steps", t.elapsed());
+        println!("after: db {} bytes, wal {} bytes, objects {} bytes", size(&path), size(&path.with_extension("db-wal")), db.objects.as_ref().unwrap().size());
     }
 }
