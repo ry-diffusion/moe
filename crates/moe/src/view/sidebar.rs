@@ -252,11 +252,17 @@ impl Moe {
                 }
             }
         }
-        if self.show_archived {
-            for s in self.sessions.iter().filter(|s| s.archived) {
-                vis_ids.push(s.id);
-            }
-        }
+        // The archived ids drawn: search hits while a query is active, else the newest; bounded by the pages loaded (#326).
+        let aq = self.archived_search.read(cx).value().trim().to_string();
+        let archived_ids: Vec<u64> = if !self.show_archived {
+            vec![]
+        } else if aq.is_empty() {
+            archived_newest_first(self.sessions.iter().filter(|s| s.archived).map(|s| s.id))
+        } else {
+            archived_newest_first(self.arch_search.view(&aq).0.iter().map(|h| h.sid))
+        };
+        let archived_shown = archived_rows_to_build(archived_ids.len(), self.archived_pages);
+        vis_ids.extend(archived_ids.iter().take(archived_shown));
         let visible = Arc::new(vis_ids);
         let mut list = v_flex().gap(z(1.));
         for (n, proj) in self.projects.iter().enumerate() {
@@ -589,10 +595,71 @@ impl Moe {
                                         .on_click(cx.listener(|this, _, _, cx| this.new_project(cx))),
                                 ),
                         )
-                        .child(div().id("projects").flex_1().min_h_0().overflow_y_scroll().pb(z(12.)).child(list).when(self.show_archived, |d| {
-                            let mut arch = v_flex().pt(z(12.)).child(div().px(z(8.)).pb(z(4.)).text_size(z(13.)).text_color(p.subtle).child(i.t("archived")));
-                            for s in self.sessions.iter().filter(|s| s.archived) {
-                                arch = arch.child(self.session_row(s, 10., &visible, p, cx));
+                        .child(div().id("projects").track_scroll(&self.projects_scroll).flex_1().min_h_0().overflow_y_scroll().pb(z(12.)).child(list).when(self.show_archived, |d| {
+                            let ids = &archived_ids;
+                            let shown = archived_shown;
+                            // Lazy load: near the end of the scroll the next page is appended, no button.
+                            // `max` is last frame's layout: 0 on the first frame after opening (no page is loaded then), and a
+                            // page is only loaded again once the content has grown past the max seen at the previous load.
+                            let max = f32::from(self.projects_scroll.max_offset().y);
+                            let remaining = f32::from((self.projects_scroll.max_offset().y + self.projects_scroll.offset().y).max(gpui::px(0.)));
+                            let last_visible = shown.saturating_sub((remaining / ROW_H).ceil() as usize);
+                            if max > self.archived_load_guard && should_load_next_page(shown, ids.len(), last_visible) {
+                                let this = cx.entity();
+                                cx.defer(move |cx| {
+                                    this.update(cx, |this, cx| {
+                                        this.archived_load_guard = max;
+                                        this.archived_pages += 1;
+                                        cx.notify();
+                                    });
+                                });
+                            }
+                            let search_focus = gpui::Focusable::focus_handle(self.archived_search.read(cx), cx);
+                            let mut arch = v_flex().pt(z(12.)).child(div().px(z(8.)).pb(z(4.)).text_size(z(13.)).text_color(p.subtle).child(i.t("archived"))).child(
+                                h_flex()
+                                    .id("archived-search-wrap")
+                                    .track_focus(&search_focus)
+                                    // Esc reaches the wrapper as the input's `Escape` action (the input does not consume it when empty of popups).
+                                    .on_action(cx.listener(|this, _: &gpui_component::input::Escape, window, cx| {
+                                        this.archived_search.update(cx, |s, cx| s.set_value("", window, cx));
+                                        cx.stop_propagation();
+                                    }))
+                                    .w_full()
+                                    .h(z(ROW_H))
+                                    .px(z(8.))
+                                    .mb(z(4.))
+                                    .gap(z(6.))
+                                    .items_center()
+                                    .rounded(z(7.))
+                                    .border_1()
+                                    .border_color(gpui::transparent_black())
+                                    .hover(move |st| st.bg(p.hover))
+                                    .in_focus(move |st| st.bg(p.fill).border_color(p.acc))
+                                    .child(icon_slot(icon(ph!("magnifying-glass"), IC_MD, p.muted)))
+                                    .child(div().flex_1().min_w_0().child(gpui_component::input::Input::new(&self.archived_search).small().appearance(false)))
+                                    .when(!aq.is_empty(), |d| {
+                                        d.child(
+                                            div()
+                                                .id("archived-search-clear")
+                                                .cursor_pointer()
+                                                .p(z(2.))
+                                                .rounded(z(4.))
+                                                .hover(move |st| st.bg(p.hover))
+                                                .child(icon(ph!("x"), 11., p.subtle))
+                                                .on_click(cx.listener(|this, _, window, cx| {
+                                                    this.archived_search.update(cx, |s, cx| s.set_value("", window, cx));
+                                                    cx.notify();
+                                                })),
+                                        )
+                                    }),
+                            );
+                            if !aq.is_empty() && ids.is_empty() {
+                                arch = arch.child(div().px(z(10.)).py(z(8.)).text_size(z(12.5)).text_color(p.subtle).child(i.t("search-no-results")));
+                            }
+                            for id in ids.iter().take(shown) {
+                                if let Some(s) = self.sessions.iter().find(|s| s.id == *id) {
+                                    arch = arch.child(self.session_row(s, 10., &visible, p, cx));
+                                }
                             }
                             d.child(arch)
                         }))
@@ -706,6 +773,8 @@ impl Moe {
                                 .child(i.ta("archived-n", &[("n", n.into())]))
                                 .on_click(cx.listener(|this, _, _, cx| {
                                     this.show_archived = !this.show_archived;
+                                    this.archived_pages = 1;
+                                    this.archived_load_guard = 0.;
                                     cx.notify();
                                 })),
                         )
@@ -866,6 +935,29 @@ fn group_card_agents(items: &[(u64, Option<i64>)]) -> Vec<AgentGroup> {
     out
 }
 
+/// Archived rows per "show more" page (#326).
+const ARCHIVED_PAGE: usize = 50;
+
+/// How many archived rows to build: `pages` pages of [`ARCHIVED_PAGE`], never more than exist.
+fn archived_rows_to_build(total: usize, pages: usize) -> usize {
+    total.min(pages.max(1).saturating_mul(ARCHIVED_PAGE))
+}
+
+/// Lazy loading: another page is due when the last visible row is within [`ARCHIVED_OVERSCAN`] rows of
+/// the end of what is built and more exist.
+fn should_load_next_page(shown: usize, total: usize, last_visible: usize) -> bool {
+    shown < total && last_visible + ARCHIVED_OVERSCAN >= shown
+}
+
+const ARCHIVED_OVERSCAN: usize = 10;
+
+/// Newest first: ids grow with creation.
+fn archived_newest_first(ids: impl Iterator<Item = u64>) -> Vec<u64> {
+    let mut v: Vec<u64> = ids.collect();
+    v.sort_unstable_by(|a, b| b.cmp(a));
+    v
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -910,5 +1002,38 @@ mod tests {
         assert!(worktree_unused(wt, [(other, false)]));
         assert!(!worktree_unused(wt, [(wt, true), (wt, false)]));
         assert!(worktree_unused(wt, []));
+    }
+
+    /// Element count for the archived section (#326): one `session_row` per id drawn, so the rows built
+    /// are `archived_rows_to_build`. Before the fix every archived session got a row.
+    #[test]
+    fn archived_row_tree_for_536_sessions_is_50_not_536() {
+        let ids: Vec<u64> = (1..=536).collect();
+        let before = ids.len(); // old render: `for s in archived { session_row }`
+        let after = archived_newest_first(ids.iter().copied()).into_iter().take(archived_rows_to_build(ids.len(), 1)).count();
+        assert_eq!((before, after), (536, 50));
+        // Scrolling to the end loads pages until all 536 exist, one page at a time.
+        let mut pages = 1;
+        while should_load_next_page(archived_rows_to_build(536, pages), 536, archived_rows_to_build(536, pages)) {
+            pages += 1;
+        }
+        assert_eq!((pages, archived_rows_to_build(536, pages)), (11, 536));
+    }
+
+    #[test]
+    fn archived_rows_are_bounded_by_pages() {
+        assert_eq!(archived_rows_to_build(536, 1), 50);
+        assert_eq!(archived_rows_to_build(536, 3), 150);
+        assert_eq!(archived_rows_to_build(536, 0), 50);
+        assert_eq!(archived_rows_to_build(10, 1), 10);
+        assert_eq!(archived_rows_to_build(0, 1), 0);
+        assert_eq!(archived_rows_to_build(536, 100), 536);
+        assert_eq!(archived_rows_to_build(536, usize::MAX), 536);
+        assert!(should_load_next_page(50, 536, 45));
+        assert!(should_load_next_page(50, 536, 40));
+        assert!(!should_load_next_page(50, 536, 20));
+        assert!(!should_load_next_page(536, 536, 536));
+        assert!(!should_load_next_page(0, 0, 0));
+        assert_eq!(archived_newest_first([3, 9, 1].into_iter()), vec![9, 3, 1]);
     }
 }
