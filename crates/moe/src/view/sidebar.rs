@@ -417,7 +417,8 @@ impl Moe {
                                 for sid in sessions {
                                     if let Some(w) = self.sessions.iter().find(|s| s.id == sid) {
                                         let role_name = match w.role.as_str() {
-                                            "worker" => self.i18n.t("role-worker"),
+                                            // A worker with a persona shows its name instead of "Worker" (ADR 0046).
+                                            "worker" => self.personas_by_card.get(&card_id).map_or_else(|| self.i18n.t("role-worker"), |pv| pv.name.clone()),
                                             "reviewer" => self.i18n.t("role-reviewer"),
                                             other if !other.is_empty() => other.to_string(),
                                             _ => w.display_title().to_string(),
@@ -524,12 +525,12 @@ impl Moe {
                     .text_color(p.muted)
                     .hover(move |st| st.bg(p.hover).text_color(p.text))
                     .tooltip({
-                        let tip = format!("{} (⌘N)", i.t("new-session"));
+                        let tip = format!("{} (⇧⌘N)", i.t("new-project"));
                         move |window, cx| gpui_component::tooltip::Tooltip::new(tip.clone()).build(window, cx)
                     })
-                    .child(icon_slot(icon(ph!("plus"), IC_MD, p.muted)))
-                    .child(i.t("new-session"))
-                    .on_click(cx.listener(|this, _, window, cx| this.new_session(window, cx))),
+                    .child(icon_slot(icon(ph!("folder-plus"), IC_MD, p.muted)))
+                    .child(i.t("new-project"))
+                    .on_click(cx.listener(|this, _, _, cx| this.new_project(cx))),
             )
             .child({
                 let q_now = self.sidebar_search.read(cx).value().to_string();
@@ -583,9 +584,9 @@ impl Moe {
                                 .text_color(p.muted)
                                 .child(div().flex_1().child(i.t("projects")))
                                 .child(
-                                    cds_icon_btn("add-project", ph!("plus"), IC_SM, false, true, format!("{} (⌘O)", i.t("add-project")), p)
+                                    cds_icon_btn("add-project", ph!("plus"), IC_SM, false, true, format!("{} (⇧⌘N)", i.t("new-project")), p)
                                         .size(z(22.))
-                                        .on_click(cx.listener(|this, _, _, cx| this.pick_folder(cx))),
+                                        .on_click(cx.listener(|this, _, _, cx| this.new_project(cx))),
                                 ),
                         )
                         .child(div().id("projects").flex_1().min_h_0().overflow_y_scroll().pb(z(12.)).child(list).when(self.show_archived, |d| {

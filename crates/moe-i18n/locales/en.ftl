@@ -8,6 +8,8 @@ connect-hint = If the agent needs a login, run it once in a terminal (claude, co
 lang-tip = Language (⇧⌘L)
 untitled = New session
 new-session = New session
+new-project = New project
+m-new-project = New Project
 sessions = Sessions
 hero-title = What are we making today?
 sug-build = Fix the build and show it passing
@@ -844,3 +846,5 @@ set-io-warning-hint = Shows "Slow I/O" in the title bar when the database is slo
 
 write-failed = A change could not be saved
 write-failed-body = { $what } did not reach the database ({ $error }). The screen shows the new value, but it will be lost on restart.
+# Worker personas (card #293)
+persona-tip = { $name }: { $character } Lessons learned: { $n }.
