@@ -1,10 +1,10 @@
 //! Settings → Permissions: the persistent permission rules (card #66), per scope, with edit and remove.
 
 use gpui::{Context, Entity, ParentElement as _, Styled as _, Window, div, prelude::*, px};
-use gpui_component::button::Button;
-use gpui_component::input::{Input, InputState};
-use gpui_component::setting::{SettingGroup, SettingItem, SettingPage};
-use gpui_component::{Icon, Sizable as _, h_flex, v_flex};
+use gpui::component::button::Button;
+use gpui::component::input::{Input, InputState};
+use gpui::component::setting::{SettingGroup, SettingItem, SettingPage};
+use gpui::component::{Icon, Sizable as _, h_flex, v_flex};
 use moe_core::permrules::{PermRule, Verdict};
 use moe_i18n::I18n;
 

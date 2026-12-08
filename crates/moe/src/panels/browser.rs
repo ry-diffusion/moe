@@ -1,8 +1,8 @@
 use std::rc::Rc;
 
 use gpui::{AnyElement, Bounds, Context, IntoElement, Window, div, px};
-use gpui_component::input::Input;
-use gpui_component::{h_flex, v_flex};
+use gpui::component::input::Input;
+use gpui::component::{h_flex, v_flex};
 
 use crate::app::Moe;
 use crate::ph;
@@ -89,7 +89,7 @@ impl Moe {
                             .cursor_pointer()
                             .when(picking, |d| d.bg(p.acc.opacity(0.18)))
                             .hover(move |st| st.bg(p.hover))
-                            .tooltip(move |window, cx| gpui_component::tooltip::Tooltip::new(pick_tip.clone()).build(window, cx))
+                            .tooltip(move |window, cx| gpui::component::tooltip::Tooltip::new(pick_tip.clone()).build(window, cx))
                             .child(crate::view::icon(ph!("arrows-out"), 16., if picking { p.acc } else { p.muted }))
                             .on_click(cx.listener(|this, _, window, cx| this.toggle_web_pick(window, cx))),
                     ),

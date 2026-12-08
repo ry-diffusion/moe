@@ -8,8 +8,8 @@ use std::time::{Duration, Instant};
 
 use futures::StreamExt as _;
 use gpui::{AppContext as _, Context, Entity, FocusHandle, ListState, Subscription, Window, actions};
-use gpui_component::input::{InputEvent, TextareaState};
-use gpui_component::WindowExt as _;
+use gpui::component::input::{InputEvent, TextareaState};
+use gpui::component::WindowExt as _;
 use moe_acp::AgentKind;
 use moe_core::{Img, Level};
 use moe_i18n::{I18n, Lang};
@@ -112,9 +112,9 @@ pub struct Moe {
     pub view_mode: TranscriptView,
     /// Session whose title is being edited, and its input.
     pub renaming: Option<u64>,
-    pub rename_input: Entity<gpui_component::input::InputState>,
+    pub rename_input: Entity<gpui::component::input::InputState>,
     /// `AskUserQuestion`'s "Other" field (one question card waits at a time); its text lives per question in the item.
-    pub ask_other: Entity<gpui_component::input::InputState>,
+    pub ask_other: Entity<gpui::component::input::InputState>,
     /// The question card's focus, for its keys (1-9, ↑/↓, Enter, ⌘Enter).
     pub ask_focus: FocusHandle,
     /// Session whose new question card takes focus on the next render, if the composer is empty.
@@ -134,7 +134,7 @@ pub struct Moe {
     /// Scroll `max_offset` seen when the last archived page was loaded (guards against stale layout).
     pub archived_load_guard: f32,
     /// Search box at the top of the archived section, and its cached hits (#326).
-    pub archived_search: Entity<gpui_component::input::InputState>,
+    pub archived_search: Entity<gpui::component::input::InputState>,
     pub arch_search: crate::search::SbSearch,
     /// Scroll position of the sidebar's project list: lazy-loads the next archived page near the end.
     pub projects_scroll: gpui::ScrollHandle,
@@ -248,12 +248,12 @@ pub struct Moe {
     /// Cached from `~/.claude/settings.json` (`idleCompaction` / `autoCompactEnabled`, defaults true).
     pub idle_compaction_enabled: bool,
     /// Sidebar conversation search input (filters active + archived sessions by title & content).
-    pub sidebar_search: Entity<gpui_component::input::InputState>,
+    pub sidebar_search: Entity<gpui::component::input::InputState>,
     /// In-chat ⌘F search bar state (#68).
     pub chat_find_open: bool,
     /// Cached sidebar search hits for `sb_search.query` (#284); recomputed only when the query changes.
     pub sb_search: crate::search::SbSearch,
-    pub chat_find: Entity<gpui_component::input::InputState>,
+    pub chat_find: Entity<gpui::component::input::InputState>,
     pub chat_find_matches: Vec<usize>,
     pub chat_find_idx: usize,
     pub feat_blast_radius: bool,
@@ -468,8 +468,8 @@ impl Moe {
             nav_pos: 0,
             view_mode: TranscriptView::Normal,
             renaming: None,
-            rename_input: cx.new(|cx| gpui_component::input::InputState::new(window, cx)),
-            ask_other: cx.new(|cx| gpui_component::input::InputState::new(window, cx).placeholder(ask_placeholder)),
+            rename_input: cx.new(|cx| gpui::component::input::InputState::new(window, cx)),
+            ask_other: cx.new(|cx| gpui::component::input::InputState::new(window, cx).placeholder(ask_placeholder)),
             ask_focus: cx.focus_handle(),
             ask_autofocus: None,
             keep_awake: None,
@@ -480,7 +480,7 @@ impl Moe {
             show_archived: false,
             archived_pages: 1,
             archived_load_guard: 0.,
-            archived_search: cx.new(|cx| gpui_component::input::InputState::new(window, cx).placeholder(arch_search_ph)),
+            archived_search: cx.new(|cx| gpui::component::input::InputState::new(window, cx).placeholder(arch_search_ph)),
             arch_search: crate::search::SbSearch::default(),
             projects_scroll: gpui::ScrollHandle::new(),
             git_changes: HashMap::new(),
@@ -549,9 +549,9 @@ impl Moe {
             project_names: s.names.clone(),
             custom_icons: s.icons.clone(),
             idle_compaction_enabled: crate::session::idle_compaction_enabled(),
-            sidebar_search: cx.new(|cx| gpui_component::input::InputState::new(window, cx).placeholder(sb_search_ph)),
+            sidebar_search: cx.new(|cx| gpui::component::input::InputState::new(window, cx).placeholder(sb_search_ph)),
             chat_find_open: false,
-            chat_find: cx.new(|cx| gpui_component::input::InputState::new(window, cx).placeholder(chat_find_ph)),
+            chat_find: cx.new(|cx| gpui::component::input::InputState::new(window, cx).placeholder(chat_find_ph)),
             chat_find_matches: vec![],
             sb_search: crate::search::SbSearch::default(),
             chat_find_idx: 0,

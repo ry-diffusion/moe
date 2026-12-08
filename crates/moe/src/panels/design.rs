@@ -8,9 +8,9 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use gpui::{AnyElement, Context, FontWeight, IntoElement, ObjectFit, SharedString, Window, div, img};
-use gpui_component::{WindowExt as _, h_flex, v_flex};
+use gpui::component::{WindowExt as _, h_flex, v_flex};
 use gpui::{MouseButton, Point};
-use gpui_component::input::{Input, InputEvent};
+use gpui::component::input::{Input, InputEvent};
 use moe_figcraft::{Comment, DocInfo, Error, Layer, Outline, Source, ZOOM_MAX_REAL, cache_key, clamp_pan, clamp_zoom, fractions, hit, to_page, to_view, zoom_at};
 
 use crate::app::Moe;
@@ -235,7 +235,7 @@ impl Moe {
         }
         let is_app = d.source.as_ref().is_some_and(|s| s.is_app());
         let action = |id: &'static str, ic: &'static str, tip: String| {
-            gpui_component::button::Button::new(id).ghost().small().icon(gpui_component::Icon::empty().path(ic)).tooltip(tip)
+            gpui::component::button::Button::new(id).ghost().small().icon(gpui::component::Icon::empty().path(ic)).tooltip(tip)
         };
         bar = bar
             .child(div().flex_1())
@@ -566,10 +566,10 @@ impl Moe {
                             .child(
                                 h_flex()
                                     .gap(z(6.))
-                                    .child(gpui_component::button::Button::new("dz-reply").primary().small().label(reply_l.clone()).on_click(move |_, window, cx| {
+                                    .child(gpui::component::button::Button::new("dz-reply").primary().small().label(reply_l.clone()).on_click(move |_, window, cx| {
                                         e_rep.update(cx, |m, cx| m.lb_reply(window, cx));
                                     }))
-                                    .child(gpui_component::button::Button::new("dz-resolve").outline().small().label(if resolved { reopen_l.clone() } else { resolve_l.clone() }).on_click(move |_, _, cx| {
+                                    .child(gpui::component::button::Button::new("dz-resolve").outline().small().label(if resolved { reopen_l.clone() } else { resolve_l.clone() }).on_click(move |_, _, cx| {
                                         e_res.update(cx, |m, cx| m.lb_resolve(cid, !resolved, cx));
                                     })),
                             )
@@ -585,7 +585,7 @@ impl Moe {
                 popover = Some(
                     pop_card(&p, ("dz-pop-new", 0), (px_, py_), fx > 0.55, (w, h))
                         .child(div().child(Input::new(&input).small()))
-                        .child(gpui_component::button::Button::new("dz-lb-add").primary().small().label(add_l.clone()).on_click(move |_, window, cx| {
+                        .child(gpui::component::button::Button::new("dz-lb-add").primary().small().label(add_l.clone()).on_click(move |_, window, cx| {
                             e_add.update(cx, |m, cx| m.lb_submit(window, cx));
                         }))
                         .into_any_element(),
@@ -616,8 +616,8 @@ impl Moe {
                 }
                 _ => div().into_any_element(),
             };
-            let zicon = |id: &'static str, ic: &'static str, tip: String| gpui_component::button::Button::new(id).ghost().small().icon(gpui_component::Icon::empty().path(ic)).tooltip(tip);
-            let zlabel = |id: &'static str, label: String, tip: String| gpui_component::button::Button::new(id).ghost().small().label(label).tooltip(tip);
+            let zicon = |id: &'static str, ic: &'static str, tip: String| gpui::component::button::Button::new(id).ghost().small().icon(gpui::component::Icon::empty().path(ic)).tooltip(tip);
+            let zlabel = |id: &'static str, label: String, tip: String| gpui::component::button::Button::new(id).ghost().small().label(label).tooltip(tip);
             let fit = zoom <= 1.0001;
             let pct = format!("{:.0}%", zoom * w / (lb_w as f32).max(1.) * 100.);
             v_flex()
@@ -644,17 +644,17 @@ impl Moe {
                         .child(zlabel("dz-lb-z100", "100%".into(), z100_l.clone()).on_click(move |_, _, cx| {
                             e_z100.update(cx, |m, cx| m.lb_zoom_reset(true, cx));
                         }))
-                        .child({ let b = gpui_component::button::Button::new("dz-lb-showres").small().label(showres_l.clone()); if show_resolved { b.outline() } else { b.ghost() } }.on_click(move |_, _, cx| {
+                        .child({ let b = gpui::component::button::Button::new("dz-lb-showres").small().label(showres_l.clone()); if show_resolved { b.outline() } else { b.ghost() } }.on_click(move |_, _, cx| {
                             e_res.update(cx, Moe::lb_show_resolved);
                         }))
                         .when(can_pick, |r| {
-                            let b = gpui_component::button::Button::new("dz-lb-comment").small().icon(gpui_component::Icon::empty().path(ph!("chat-circle"))).label(cmt_l.clone());
+                            let b = gpui::component::button::Button::new("dz-lb-comment").small().icon(gpui::component::Icon::empty().path(ph!("chat-circle"))).label(cmt_l.clone());
                             r.child(if comment_mode { b.primary() } else { b.outline() }.on_click(move |_, _, cx| {
                                 e_cmt.update(cx, Moe::lb_toggle_comment);
                             }))
                         })
                         .when(has_path, |r| {
-                            r.child(gpui_component::button::Button::new("dz-lb-open").outline().small().icon(gpui_component::Icon::empty().path(ph!("arrow-square-out"))).label(open_l.clone()).on_click(move |_, _, cx| {
+                            r.child(gpui::component::button::Button::new("dz-lb-open").outline().small().icon(gpui::component::Icon::empty().path(ph!("arrow-square-out"))).label(open_l.clone()).on_click(move |_, _, cx| {
                                 let me = e_open.read(cx);
                                 let d = &me.panels.design;
                                 if let Some(path) = d.doc.as_ref().and_then(|id| d.docs.iter().find(|x| &x.id == id)).and_then(|x| x.path.clone())
@@ -664,7 +664,7 @@ impl Moe {
                                 }
                             }))
                         })
-                        .child(gpui_component::button::Button::new("dz-lb-send").primary().small().icon(gpui_component::Icon::empty().path(ph!("paper-plane-tilt"))).label(send_l.clone()).on_click(move |_, window, cx| {
+                        .child(gpui::component::button::Button::new("dz-lb-send").primary().small().icon(gpui::component::Icon::empty().path(ph!("paper-plane-tilt"))).label(send_l.clone()).on_click(move |_, window, cx| {
                             e_send.update(cx, |m, cx| {
                                 let pick = m.panels.design.lb.as_ref().and_then(|lb| lb.picked.clone().map(|l| (l, lb.facts.clone().unwrap_or_default())));
                                 m.design_send(pick, window, cx);

@@ -2,7 +2,7 @@ use std::time::Duration;
 
 use gpui::{AnyElement, Context, ElementId, FontWeight, IntoElement, div};
 use crate::shimmer::ShimmerText;
-use gpui_component::{h_flex, v_flex};
+use gpui::component::{h_flex, v_flex};
 use moe_core::{Diff, Tool, ToolStatus, one_line};
 
 use crate::app::Moe;
@@ -241,7 +241,7 @@ impl Moe {
         let expand = (!sections.is_empty()).then(|| {
             div().id(eid("expand", k)).flex_none().cursor_pointer().child(icon(ph!("arrows-out"), 14., p.subtle))
                 .hover(move |st| st.opacity(0.7))
-                .tooltip(move |window, cx| gpui_component::tooltip::Tooltip::new(expand_tip.clone()).build(window, cx))
+                .tooltip(move |window, cx| gpui::component::tooltip::Tooltip::new(expand_tip.clone()).build(window, cx))
                 .on_click(cx.listener(move |_, _, window, cx| iobox::open_tool_dialog(window, cx, dlg_title.clone(), sections.clone(), k)))
         });
         // The button sits in the Input heading, or in the Output one when there is no Input.

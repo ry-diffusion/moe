@@ -77,12 +77,12 @@ impl AssetSource for Assets {
             if path.starts_with("phosphor/") {
                 tracing::warn!(path, "missing Phosphor icon");
             }
-            gpui_kit_assets::AllAssets.load(path)
+            gpui::assets::AllAssets.load(path)
         }
     }
 
     fn list(&self, path: &str) -> anyhow::Result<Vec<SharedString>> {
-        gpui_kit_assets::AllAssets.list(path)
+        gpui::assets::AllAssets.list(path)
     }
 }
 
