@@ -53,7 +53,7 @@ impl Moe {
         let multi_on = self.selected_sessions.contains(&s.id);
         let id = s.id;
         let title = title_override.unwrap_or_else(|| if s.display_title().is_empty() { self.i18n.t("untitled") } else { s.display_title().to_string() });
-        let running = s.running || s.connecting || s.t.awake.is_some();
+        let running = s.working();
         let status = if running { p.acc } else if s.failed { p.red } else if s.t.usage.turns > 0 { p.green } else { p.subtle };
         let indicator = div().size(z(5.)).flex_none().rounded_full().bg(status);
         let indicator = if running {
@@ -276,7 +276,7 @@ impl Moe {
             let folded = self.collapsed.contains(proj);
             let (busy, on) = {
                 let c = self.coordinator(proj).and_then(|c| self.sessions.iter().find(|s| s.id == c));
-                (c.is_some_and(|c| c.running || c.connecting), c.is_some_and(|c| self.current == Some(c.id)))
+                (c.is_some_and(crate::session::Session::working), c.is_some_and(|c| self.current == Some(c.id)))
             };
             let (pa, pb, pcb) = (proj.clone(), proj.clone(), proj.clone());
             let coord = self.coordinator(proj).and_then(|c| self.sessions.iter().find(|s| s.id == c));
@@ -972,7 +972,7 @@ impl Moe {
             .sessions
             .iter()
             .filter(|w| w.parent == Some(cid) && !w.archived && w.role != "side")
-            .map(|w| SubEntry { key: SubKey::Session(w.id), running: w.running || w.connecting || w.t.awake.is_some(), at: w.last_activity })
+            .map(|w| SubEntry { key: SubKey::Session(w.id), running: w.working(), at: w.last_activity })
             .collect();
         let (rows, hidden) = fold_subs(all, self.panels.agents_open.contains(&cid));
         (rows.into_iter().filter_map(|e| if let SubKey::Session(id) = e.key { Some(id) } else { None }).collect(), hidden)

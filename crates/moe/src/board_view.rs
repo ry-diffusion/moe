@@ -214,7 +214,7 @@ impl Moe {
         let waiting = cards.iter().filter(|c| c.in_wip() && c.lane == "needs_you").count();
         let gates = crate::orchestra::gates_running();
         let coord = self.coordinator(project).and_then(|c| self.sessions.iter().find(|s| s.id == c));
-        let (coord_id, coord_busy) = (coord.map(|c| c.id), coord.is_some_and(|c| c.running || c.connecting));
+        let (coord_id, coord_busy) = (coord.map(|c| c.id), coord.is_some_and(crate::session::Session::working));
 
         // The orchestrator's state and sanitized preview line.
         let (state, line, is_error) = match coord {
@@ -1042,7 +1042,7 @@ impl Moe {
             let plan = w.t.plan().map(|pl| (pl.iter().filter(|s| matches!(s.status, moe_core::StepStatus::Done)).count(), pl.len()));
             let raw_last = w.t.last_agent_text().unwrap_or_default();
             let (last, last_err) = clean_status_line(raw_last);
-            let active = w.running || w.connecting;
+            let active = w.working();
 
             v_flex()
                 .w_full()
