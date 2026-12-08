@@ -12,6 +12,15 @@ use moe_acp::AgentKind;
 use moe_core::Item;
 use moe_db::{Card, LANES};
 
+/// Most cards drawn in the done lane (#326).
+const DONE_LANE_MAX: usize = 30;
+
+/// Cards left out of a lane of `count` cards.
+fn lane_older(count: usize) -> usize {
+    count.saturating_sub(DONE_LANE_MAX)
+}
+
+
 use crate::app::Moe;
 use crate::ph;
 use crate::theme::{Pal, z};
@@ -724,8 +733,14 @@ impl Moe {
         let lanes_scroll = self.board_lanes_scroll.clone();
         let mut lanes = h_flex().id("lanes").items_stretch().gap(z(10.)).w_full().flex_1().min_h_0().overflow_x_scroll().restrict_scroll_to_axis().track_scroll(&lanes_scroll);
         for lane in LANES {
-            let in_lane: Vec<&Card> = cards.iter().filter(|c| c.lane == lane).collect();
+            let mut in_lane: Vec<&Card> = cards.iter().filter(|c| c.lane == lane).collect();
             let count = in_lane.len();
+            // The done lane only grows: draw the newest cards, not all of them (#326).
+            let older = if lane == "done" { lane_older(count) } else { 0 };
+            if older > 0 {
+                in_lane.sort_unstable_by_key(|a| std::cmp::Reverse(a.id));
+                in_lane.truncate(DONE_LANE_MAX);
+            }
             let accent = lane_accent(lane, &p);
             let highlight_count = count > 0 && matches!(lane, "needs_you" | "ready" | "building" | "validating");
 
@@ -776,6 +791,9 @@ impl Moe {
             } else {
                 for c in &in_lane {
                     list = list.child(self.card_view(c, accent, &p, cx));
+                }
+                if older > 0 {
+                    list = list.child(div().w_full().py(z(6.)).text_center().text_size(z(11.5)).text_color(p.subtle).child(i.ta("lane-older", &[("n", older.into())])));
                 }
             }
 
@@ -1276,6 +1294,14 @@ impl Moe {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn done_lane_leaves_out_only_the_oldest() {
+        assert_eq!(super::lane_older(0), 0);
+        assert_eq!(super::lane_older(30), 0);
+        assert_eq!(super::lane_older(31), 1);
+        assert_eq!(super::lane_older(500), 470);
+    }
+
     use super::*;
 
     #[test]

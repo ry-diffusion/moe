@@ -184,7 +184,7 @@ fn fingerprint(s: &Session) -> (usize, usize) {
 /// Brings `snaps` up to date with `sessions`. Only sessions whose fingerprint changed re-copy their
 /// item texts, so repeated searches while typing are cheap on the UI thread. Pass an empty vec to
 /// start from scratch; drop the vec when the search closes to release the memory.
-pub fn refresh_snapshots(snaps: &mut Vec<SnapSession>, sessions: &[Session]) {
+pub fn refresh_snapshots<'a>(snaps: &mut Vec<SnapSession>, sessions: impl IntoIterator<Item = &'a Session>) {
     let old: std::collections::HashMap<u64, SnapSession> = snaps.drain(..).map(|x| (x.sid, x)).collect();
     let mut old = old;
     for s in sessions {
@@ -351,6 +351,24 @@ mod tests {
         assert_eq!(hits[0].sid, 2);
         assert!(hits[0].archived);
         assert!(hits[0].snippet.as_deref().unwrap().contains("OAuth"));
+    }
+
+    #[test]
+    fn archived_scoped_snapshots_only_find_archived_sessions() {
+        let mut live = Session::new(1, AgentKind::Claude, PathBuf::from("/tmp/app"), Level::default());
+        live.title = "needle live".into();
+        let mut old = Session::new(2, AgentKind::Claude, PathBuf::from("/tmp/app"), Level::default());
+        old.title = "needle old".into();
+        old.archived = true;
+        let mut old2 = Session::new(3, AgentKind::Claude, PathBuf::from("/tmp/app"), Level::default());
+        old2.t.items.push(Item::Agent { text: "has a NEEDLE inside".into(), images: vec![] });
+        old2.archived = true;
+        let sessions = [live, old, old2];
+        let mut snaps = vec![];
+        refresh_snapshots(&mut snaps, sessions.iter().filter(|s| s.archived));
+        let hits = search_snapshots(&snaps, "needle", usize::MAX);
+        assert_eq!(hits.iter().map(|h| h.sid).collect::<Vec<_>>(), vec![2, 3]);
+        assert!(hits.iter().all(|h| h.archived));
     }
 
     fn hit(sid: u64) -> SessionHit {
