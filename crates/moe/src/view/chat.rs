@@ -170,6 +170,9 @@ impl Moe {
     pub(super) fn chat(&mut self, p: &Pal, gutter: gpui::Pixels, cx: &mut Context<Self>) -> AnyElement {
         let Some(sid) = self.current else { return self.hero(p, cx) };
         let Some(si) = self.sessions.iter().position(|s| s.id == sid) else { return self.hero(p, cx) };
+        if !self.sessions[si].transcript_loaded {
+            return v_flex().flex_1().items_center().justify_center().child(div().text_color(p.muted).child(self.i18n.t("loading-conversation"))).into_any_element();
+        }
         if self.sessions[si].t.items.is_empty() && !self.sessions[si].connecting {
             return self.hero(p, cx);
         }
