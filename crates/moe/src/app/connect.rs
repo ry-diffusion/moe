@@ -73,13 +73,11 @@ pub(super) fn decide(holder_alive: bool, reattach_in_flight: bool, connected: bo
 impl Moe {
     // ---- agent side ---------------------------------------------------------
 
-    fn mcp_servers(&self, sid: u64) -> Vec<Value> {
+    fn mcp_servers(&self, sid: u64, token: Option<String>) -> Vec<Value> {
         let mut v = self.plugins.mcp_servers();
         match std::env::current_exe() {
             Ok(exe) => {
                 let key = self.sessions.iter().find(|s| s.id == sid).map(|s| s.key.clone()).unwrap_or_default();
-                // Minted at the first connect and kept: a reattached agent still holds the one it started with.
-                let token = crate::store::with("session token", |db| db.ensure_session_token(&key, &moe_mcp::new_token()));
                 if let Some(token) = token {
                     v.push(moe_mcp::server_entry(&exe, &key, &token));
                 } else {
@@ -92,16 +90,46 @@ impl Moe {
     }
 
     pub(super) fn connect(&mut self, sid: u64, cx: &mut Context<Self>) {
+        let Some(key) = self.sessions.iter().find(|s| s.id == sid).map(|s| s.key.clone()) else { return };
+        if !self.connect_allowed(sid) {
+            return;
+        }
+        // Connecting from now on (as it always was after this check): sends queue while the token is minted.
+        if let Some(s) = self.session_mut(sid) {
+            s.connecting = true;
+        }
+        // Minted at the first connect and kept (a reattached agent still holds the one it started with): an
+        // insert whose result is the token, so an awaited call on moe-io, never a sync write on the UI thread.
+        cx.spawn(async move |this, cx| {
+            let token = crate::store::call("session token", move |db| db.ensure_session_token(&key, &moe_mcp::new_token())).await;
+            let _ = this.update(cx, |this, cx| this.connect_with_token(sid, token, cx));
+        })
+        .detach();
+    }
+
+    /// The verdict of `decide` for a session that is about to connect; logs a refused reattach.
+    fn connect_allowed(&self, sid: u64) -> bool {
         if let Some(s) = self.sessions.iter().find(|s| s.id == sid) {
             let verdict = decide(moe_acp::hold::alive(&s.key), s.reattaching, s.client.is_some());
             if verdict != Ensure::Spawn {
                 if s.reattaching {
                     tracing::warn!(sid, key = %s.key, ?verdict, "refusing to spawn a holder: a reattach is in flight; the message stays queued");
                 }
-                return;
+                return false;
             }
         }
-        let mcp = self.mcp_servers(sid);
+        true
+    }
+
+    fn connect_with_token(&mut self, sid: u64, token: Option<String>, cx: &mut Context<Self>) {
+        // The token call was awaited: the session may be gone or already connected meanwhile.
+        if !self.sessions.iter().any(|s| s.id == sid) || !self.connect_allowed(sid) {
+            if let Some(s) = self.session_mut(sid) {
+                s.connecting = false;
+            }
+            return;
+        }
+        let mcp = self.mcp_servers(sid, token);
         let thinking = self.thinking_display.clone();
         let Some(s) = self.session_mut(sid) else { return };
         s.connecting = true;
@@ -533,7 +561,7 @@ impl Moe {
         // The card's active agent time: worker and reviewer turns only (failed ones too: the agent worked).
         if !was_idle_compact && matches!(s.role.as_str(), "worker" | "reviewer") {
             if let Some(card) = s.card_id {
-                crate::store::with("agent_secs", |db| db.add_agent_secs(card, secs as i64));
+                crate::store::send("agent_secs", move |db| db.add_agent_secs(card, secs as i64));
             }
         }
         if was_idle_compact {

@@ -844,5 +844,7 @@ slow-io-row = { $ms } ms · { $n ->
 set-io-warning = Slow I/O warning
 set-io-warning-hint = Shows "Slow I/O" in the title bar when the database is slow (p95 over 2 s in the last 30 s, or a job queued over 5 s) and clears after 30 s under 1 s. Turn it off if it misfires.
 
+write-failed = A change could not be saved
+write-failed-body = { $what } did not reach the database ({ $error }). The screen shows the new value, but it will be lost on restart.
 # Worker personas (card #293)
 persona-tip = { $name }: { $character } Lessons learned: { $n }.

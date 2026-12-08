@@ -3,7 +3,6 @@ use std::path::Path;
 use gpui::Context;
 
 use crate::app::Moe;
-use crate::store;
 use super::consequences::DiffRevision;
 use super::{base_branch, git, run_integrate_gates, GateConfig, short, clean_integrate_target, remove_worktree, NO_SPACE};
 
@@ -121,7 +120,7 @@ fn is_no_space_undone(e: &str) -> bool {
 impl Moe {
     pub(super) fn integrated(&mut self, id: i64, project: &Path, r: Result<String, String>, cx: &mut Context<Self>) {
         self.integrating = None;
-        store::with("gate log", |db| db.log(id, "gate", super::resume::INTEGRATE_FINISHED));
+        crate::store::log_card("gate log", id, "gate", super::resume::INTEGRATE_FINISHED);
         // Success or failure, the checkout is free again: commit the ADRs that waited.
         for (p, card, commit) in std::mem::take(&mut self.adr_deferred) {
             super::spawn_adr_commit(p, card, commit, cx);
@@ -129,11 +128,11 @@ impl Moe {
         match r {
             Ok(out) => {
                 self.autopilot.nospace_free = None;
-                store::with("gate log", |db| db.log(id, "gate", &format!("integrated: {}", short(&out, 1500))));
+                crate::store::log_card("gate log", id, "gate", &format!("integrated: {}", short(&out, 1500)));
                 self.autopilot_landed(id, project);
-                let _ = self.move_card(id, "done", None, Some("merged and gates pass on the whole"), cx);
-                if let Some(c) = store::read("card", |db| db.card(id)) {
-                    store::with("release", |db| db.release(id));
+                let _ = self.move_card(id, "done", Some("merged and gates pass on the whole"), cx);
+                if let Some(c) = self.cached_card(id) {
+                    crate::store::send("release", move |db| db.release(id));
                     if let Some(w) = c.worktree {
                         let (p, br) = (project.to_path_buf(), c.branch.clone().unwrap_or_default());
                         cx.background_executor().spawn(async move {
@@ -143,13 +142,13 @@ impl Moe {
                 }
             }
             Err(e) if e == REFRESH_CONSEQUENCES => {
-                if let Some(card) = store::read("card", |db| db.card(id)) {
+                if let Some(card) = self.cached_card(id) {
                     self.consequences_before_integrate(&card, false, cx);
                 }
-                store::with("gate log", |db| db.log(id, "gate", &e));
+                crate::store::log_card("gate log", id, "gate", &e);
             }
             Err(e) => {
-                store::with("gate log", |db| db.log(id, "gate", &format!("integration failed: {}", short(&e, 1500))));
+                crate::store::log_card("gate log", id, "gate", &format!("integration failed: {}", short(&e, 1500)));
                 // A full disk is not a code error: only when the merge was undone (a left-in merge goes the normal way), the card stays ready and Autopilot retries once there is room.
                 if is_no_space_undone(&e) {
                     // The private target is the biggest thing Moe owns here: drop it so the room comes back (ADR 0041).
@@ -159,12 +158,12 @@ impl Moe {
                     self.autopilot.nospace_free = super::autopilot::integrate_free_bytes(project);
                     tracing::warn!(card = id, "integrate stopped: {}", short(&e, 200));
                     let note = format!("{NO_SPACE}: integrate of card #{id} stopped (merge undone, card stays ready); free disk and integrate again. {}", short(e.lines().find(|l| l.starts_with(NO_SPACE)).unwrap_or(&e), 300));
-                    store::with("no space note", |db| db.log(id, "note", &note));
+                    crate::store::log_card("no space note", id, "note", &note);
                     self.notify_coordinator(project, format!("[moe] {note}"), false, cx);
                     cx.notify();
                     return;
                 }
-                let _ = self.move_card(id, "building", None, Some(&format!("integration failed: {}", short(&e, 800))), cx);
+                let _ = self.move_card(id, "building", Some(&format!("integration failed: {}", short(&e, 800))), cx);
             }
         }
         cx.notify();
