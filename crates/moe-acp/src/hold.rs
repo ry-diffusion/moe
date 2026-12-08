@@ -27,7 +27,7 @@ const STDOUT_DRAIN: Duration = Duration::from_secs(2);
 const IDLE_TTL: Duration = Duration::from_secs(2 * 60 * 60);
 
 pub fn run_dir() -> PathBuf {
-    platform::run_dir()
+    moe_db::data_dir().join("run")
 }
 
 pub fn sock_path(key: &str) -> PathBuf {
@@ -75,12 +75,8 @@ fn close_and_remove(listener: &Mutex<Option<UnixListener>>, sock: &Path, id: Soc
 /// Starts `<current_exe> hold ...` fully detached and waits until its socket answers.
 /// Any existing holder for `key` (e.g. a dead one lingering in `GRACE` or dying after `/clear`)
 /// is cleared first so `connect()` never attaches to an exiting agent.
-pub fn spawn(key: &str, kind: AgentKind, cwd: &Path) -> Result<PathBuf> {
-    spawn_with_env(key, kind, cwd, &[])
-}
-
-/// Same as [`spawn`], passing `extra_env` (e.g. `CLAUDE_CONFIG_DIR` / `CODEX_HOME`) to the holder
-/// and its child agent process.
+///
+/// `extra_env` (e.g. `CLAUDE_CONFIG_DIR` / `CODEX_HOME`) goes to the holder and its child agent process.
 pub fn spawn_with_env(key: &str, kind: AgentKind, cwd: &Path, extra_env: &[(String, String)]) -> Result<PathBuf> {
     check_key(key)?;
     let sock = sock_path(key);
@@ -89,7 +85,7 @@ pub fn spawn_with_env(key: &str, kind: AgentKind, cwd: &Path, extra_env: &[(Stri
         kill_at(&sock);
     }
     let (program, args) = kind.command();
-    let logs = platform::logs_dir();
+    let logs = moe_db::logs_dir();
     std::fs::create_dir_all(&logs)?;
     let log = logs.join(format!("hold-{key}.log"));
     let mut cmd = std::process::Command::new(std::env::current_exe()?);
@@ -1073,5 +1069,17 @@ touch writer-ended"#])
         join_within(server, "holder");
         assert!(!sock.exists());
         let _ = std::fs::remove_dir_all(&dir);
+    }
+}
+
+#[cfg(all(test, target_os = "macos"))]
+mod dir_tests {
+    /// Existing sockets and run dirs must still be found where they were before the dirs were shared.
+    #[test]
+    fn platform_dirs_keep_their_macos_locations() {
+        let home = crate::home_dir();
+        assert_eq!(super::run_dir(), home.join("Library/Application Support/Moe/run"));
+        assert_eq!(crate::logs_dir(), home.join("Library/Logs/Moe"));
+        assert_eq!(moe_db::data_dir().join("moe.sock"), home.join("Library/Application Support/Moe/moe.sock"));
     }
 }
