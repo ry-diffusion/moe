@@ -334,37 +334,57 @@ pub fn save_dirty(sessions: &[(&Session, Option<&str>)]) -> QuitStats {
         return QuitStats { sessions: sessions.len(), row_writes: 0, full_saves: sessions.len() };
     }
     let (rows, fulls) = plan_quit(sessions);
-    let mut stats = QuitStats { sessions: sessions.len(), ..Default::default() };
-    stats.row_writes = rows.len();
-    stats.full_saves = fulls.len();
+    let stats = QuitStats { sessions: sessions.len(), row_writes: rows.len(), full_saves: fulls.len() };
+    dispatch_quit(rows, fulls, &mut enqueue);
+    stats
+}
+
+/// Hands a quit plan to the writer through `send`: the one row transaction first, then each changed
+/// loaded session. (`send` is `enqueue` in the app; the tests give it their own writer.)
+fn dispatch_quit(rows: Vec<(SessionRow, u64)>, fulls: Vec<(&Session, Option<&str>)>, send: &mut impl FnMut(Job)) {
     if !rows.is_empty() {
-        drop(call("save session rows", move |db| {
+        let (job, _result) = call_job("save session rows", move |db| {
             let batch: Vec<SessionRow> = rows.iter().map(|(r, _)| r.clone()).collect();
             let n = db.update_session_rows(&batch)?;
             tracing::info!(rows = batch.len(), written = n, "session rows saved in one transaction");
+            // Only a committed batch is remembered: a failure leaves these sessions dirty for the next quit.
             for (r, fp) in &rows {
                 note_saved(&r.key, *fp);
             }
             Ok(n)
-        }));
+        });
+        send(job);
     }
     for (s, parent) in fulls {
-        save_full(s, parent);
+        match full_job(s, parent) {
+            Some(job) => send(job),
+            None => save_row_only(s, parent),
+        }
     }
-    stats
 }
 
 /// Like `save`, but always the whole transcript: the quit/flush path must not depend on partial
 /// saves that may have failed earlier (card #266).
 pub fn save_full(s: &Session, parent_key: Option<&str>) {
-    let Some(row) = row_of(s, parent_key) else {
-        save_row_only(s, parent_key);
-        return;
-    };
-    // The next partial save must not trust what the main thread thinks it sent.
+    match full_job(s, parent_key) {
+        Some(job) => enqueue(job),
+        None => save_row_only(s, parent_key),
+    }
+}
+
+/// The whole-transcript save of a loaded session; None when it is not loaded (row only).
+fn full_job(s: &Session, parent_key: Option<&str>) -> Option<Job> {
+    let row = row_of(s, parent_key)?;
+    // Whatever earlier partial saves sent is not trusted; this full one is what the main thread now
+    // counts as sent (a failure forgets it again), so an unchanged session is not rewritten by the
+    // next quit-save either.
     forget(&s.key);
+    if CHUNKED.load(std::sync::atomic::Ordering::SeqCst) == 1 {
+        let mut sent = SENT.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+        diff_slices(sent.entry(s.key.clone()).or_default(), &s.t);
+    }
     note_saved(&s.key, fingerprint(&row, Some(&s.t)));
-    enqueue(Job::Save(Box::new(row), Box::new(Snapshot::Full(s.t.clone()))));
+    Some(Job::Save(Box::new(row), Box::new(Snapshot::Full(s.t.clone()))))
 }
 
 /// What the main thread hands the writer: the whole transcript (first save of a run, or the
@@ -1387,22 +1407,90 @@ mod tests {
         assert_eq!(by("quit-dirty-0").title, "t");
     }
 
+    /// Runs `jobs` on a real writer loop with its own connection to `path`, then drains it like `flush`.
+    fn run_writer(path: &std::path::Path, jobs: Vec<Job>) {
+        let (tx, rx) = std::sync::mpsc::channel();
+        let db = Db::open(path).unwrap();
+        let h = std::thread::Builder::new().name("moe-io-test".into()).spawn(move || writer_loop(rx, Some(db))).unwrap();
+        for j in jobs {
+            tx.send(j).unwrap();
+        }
+        let (done_tx, done_rx) = std::sync::mpsc::channel();
+        tx.send(Job::Flush(done_tx)).unwrap();
+        done_rx.recv_timeout(std::time::Duration::from_secs(30)).expect("flush drains the writer");
+        drop(tx);
+        h.join().unwrap();
+    }
+
+    fn quit_through_writer(path: &std::path::Path, sessions: &[Session]) -> QuitStats {
+        let list: Vec<(&Session, Option<&str>)> = sessions.iter().map(|s| (s, None)).collect();
+        let (rows, fulls) = plan_quit(&list);
+        let stats = QuitStats { sessions: list.len(), row_writes: rows.len(), full_saves: fulls.len() };
+        let mut jobs = vec![];
+        dispatch_quit(rows, fulls, &mut |j| jobs.push(j));
+        run_writer(path, jobs);
+        stats
+    }
+
+    /// A second connection that makes any write of a session titled "boom" fail, like a disk error mid-quit.
+    fn poison(path: &std::path::Path, on: bool) {
+        let c = rusqlite::Connection::open(path).unwrap();
+        let sql = if on {
+            "CREATE TRIGGER boom BEFORE UPDATE ON sessions WHEN NEW.title = 'boom' BEGIN SELECT RAISE(ABORT, 'boom'); END;"
+        } else {
+            "DROP TRIGGER boom;"
+        };
+        c.execute_batch(sql).unwrap();
+    }
+
     #[test]
-    fn a_failed_row_batch_leaves_the_sessions_dirty_for_the_next_quit() {
-        // The batch records a fingerprint only after it succeeded: a crash or error mid-quit means
-        // the next quit still sees the session as dirty and writes it.
-        let key = "quit-crash-1";
-        let mut s = unloaded(key, "before");
-        let list = [(&s, None)];
-        let (rows, _) = plan_quit(&list);
-        note_saved(key, rows[0].1);
-        s.title = "after".into();
-        let list = [(&s, None)];
-        let (rows, _) = plan_quit(&list);
-        assert_eq!(rows.len(), 1, "dirty");
-        // The write never ran (crash): nothing was noted, so it is still dirty.
-        let (again, _) = plan_quit(&list);
-        assert_eq!(again.len(), 1);
+    fn a_quit_whose_writes_fail_leaves_every_dirty_session_dirty_and_the_retry_makes_them_durable() {
+        let (mut db, p) = temp_db("quit-crash");
+        let path = p.path().join("moe.db");
+        let keys: Vec<String> = ["row-a", "row-b"].iter().map(|k| format!("quit-crash-{k}")).collect();
+        seed_rows(&mut db, &keys);
+        // A loaded session with stored content too.
+        let loaded_key = "quit-crash-loaded".to_string();
+        let mut loaded = unloaded(&loaded_key, "t");
+        loaded.apply_transcript(Ok(Transcript::default()));
+        let mut row = row_fields(&loaded, None);
+        let mut t = Transcript::default();
+        write_save(&mut db, &mut Written::new(), true, &mut row, &mut t).unwrap();
+        drop(db);
+        let mut sessions: Vec<Session> = keys.iter().map(|k| unloaded(k, "t")).collect();
+        sessions.push(loaded);
+        // A clean first quit: every candidate is checked, nothing is changed.
+        quit_through_writer(&path, &sessions);
+        // Everything becomes dirty, and the disk refuses the writes.
+        for s in &mut sessions {
+            s.title = "boom".into();
+        }
+        sessions[2].t.push_user("new message".into(), vec![]);
+        poison(&path, true);
+        let stats = quit_through_writer(&path, &sessions);
+        assert_eq!((stats.row_writes, stats.full_saves), (2, 1));
+        {
+            let db = Db::open(&path).unwrap();
+            assert!(db.sessions().unwrap().iter().all(|r| r.title == "t"), "failed batch is all or nothing");
+        }
+        // The process "restarts the quit": the same sessions are still planned.
+        let list: Vec<(&Session, Option<&str>)> = sessions.iter().map(|s| (s, None)).collect();
+        let (rows, fulls) = plan_quit(&list);
+        assert_eq!((rows.len(), fulls.len()), (2, 1), "still dirty after the failure");
+        // Disk is fine again: the retry makes all of it durable after a flush.
+        poison(&path, false);
+        for s in &mut sessions {
+            s.title = "kept".into();
+        }
+        quit_through_writer(&path, &sessions);
+        let db = Db::open(&path).unwrap();
+        let got = db.sessions().unwrap();
+        assert!(keys.iter().chain([&loaded_key]).all(|k| got.iter().find(|r| &r.key == k).is_some_and(|r| r.title == "kept")));
+        assert_eq!(load(&db, &loaded_key).items.len(), 1, "the dirty loaded session's items are on disk after the flush");
+        // And once durable, a further quit has nothing to write.
+        let list: Vec<(&Session, Option<&str>)> = sessions.iter().map(|s| (s, None)).collect();
+        let (rows, fulls) = plan_quit(&list);
+        assert_eq!((rows.len(), fulls.len()), (0, 0));
     }
 
     #[test]
