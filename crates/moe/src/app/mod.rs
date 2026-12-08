@@ -252,6 +252,19 @@ pub struct Moe {
     pub sleep_started: std::collections::BTreeMap<String, i64>,
 }
 
+/// How the main thread answers a sessions-MCP call: now, or after work done off it.
+pub enum McpStep {
+    /// The reply is ready.
+    Now(Result<String, String>),
+    /// Slow reads (git, `df`, files) to run on the background executor. They return the closure that
+    /// finishes the call back on the main thread; the reply goes out when it returns, so the caller
+    /// simply waits a little longer for it.
+    Background(Box<dyn FnOnce() -> McpFinish + Send>),
+}
+
+/// The main-thread half of a [`McpStep::Background`] call.
+pub type McpFinish = Box<dyn FnOnce(&mut Moe, &mut gpui::Context<Moe>) -> Result<String, String> + Send>;
+
 /// What a sessions-MCP call wants from the UI thread.
 pub struct McpCall {
     pub req: moe_mcp::Request,
