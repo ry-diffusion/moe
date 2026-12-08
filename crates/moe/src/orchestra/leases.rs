@@ -121,6 +121,7 @@ impl Moe {
     /// Every minute: renew leases of workers that are active, expire silent ones, and stop
     /// agents idle past `AGENT_TTL` (the next message reconnects and resumes them).
     pub fn leases_tick(&mut self, cx: &mut Context<Self>) {
+        self.keep_awake_tick();
         let now = std::time::SystemTime::now();
         let idle_on = self.idle_compaction_enabled;
         // Idle compaction: fire before the 1h prompt cache expires (at 90% = 54m), and keep

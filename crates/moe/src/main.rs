@@ -6,6 +6,7 @@
 //! - `moe acp claude|codex`: Moe's own ACP adapters for those CLIs.
 
 mod accounts;
+mod keep_awake;
 mod ansi;
 mod app;
 mod autopilot_dialog;

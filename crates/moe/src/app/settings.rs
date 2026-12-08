@@ -34,25 +34,63 @@ impl Moe {
             appearance: Some(self.appearance.clone()),
             collapsed: { let mut c: Vec<_> = self.collapsed.iter().cloned().collect(); c.sort(); c },
             push_url: self.push_url.clone(),
+            keep_awake: Some(self.keep_awake_mode),
         }
         .save();
     }
 
-    /// Keeps the computer awake while Moe runs, like Claude's toggle.
-    pub fn toggle_keep_awake(&mut self, cx: &mut Context<Self>) {
-        match self.keep_awake.take() {
-            Some(_) => {
-                tracing::info!("keep awake off");
-            }
-            None => match crate::platform::KeepAwake::start() {
-                Ok(guard) => {
-                    tracing::info!("keep awake on");
-                    self.keep_awake = Some(guard);
-                }
-                Err(e) => tracing::warn!(error = %e, "keep awake failed"),
-            },
-        }
+    pub fn set_keep_awake_mode(&mut self, mode: crate::keep_awake::KeepAwakeMode, cx: &mut Context<Self>) {
+        tracing::info!(mode = mode.code(), "keep awake mode");
+        self.keep_awake_mode = mode;
+        self.save_settings();
+        self.keep_awake_tick();
         cx.notify();
+    }
+
+    /// Holds or drops the keep-awake guard for the mode and the agents working now (run on the leases tick).
+    pub fn keep_awake_tick(&mut self) {
+        use crate::keep_awake::want_awake;
+        let working = self.keep_awake_working();
+        let now = std::time::Instant::now();
+        if working > 0 {
+            self.keep_awake_quiet_since = None;
+        } else if self.keep_awake_quiet_since.is_none() {
+            self.keep_awake_quiet_since = Some(now);
+        }
+        self.keep_awake_count = working;
+        let want = want_awake(self.keep_awake_mode, working, self.keep_awake_quiet_since, now);
+        match (want, self.keep_awake.is_some()) {
+            (true, false) => match crate::platform::KeepAwake::start() {
+                Ok(guard) => {
+                    tracing::info!(mode = self.keep_awake_mode.code(), working, "keep awake on");
+                    self.keep_awake = Some(guard);
+                    self.keep_awake_failed = false;
+                }
+                Err(e) => {
+                    if !self.keep_awake_failed {
+                        tracing::warn!(error = %e, "keep awake failed");
+                    }
+                    self.keep_awake_failed = true;
+                }
+            },
+            (false, false) => self.keep_awake_failed = false,
+            (false, true) => {
+                tracing::info!(mode = self.keep_awake_mode.code(), working, "keep awake off");
+                self.keep_awake = None;
+            }
+            _ => {}
+        }
+    }
+
+    /// Agents really working (a turn in flight or woken by a background task) plus gate/integrate runs.
+    /// Sleeping agents (plan limit) and agents waiting on the user (permission or question) don't count.
+    fn keep_awake_working(&self) -> usize {
+        let agents = self
+            .sessions
+            .iter()
+            .filter(|s| !s.archived && s.working() && !self.is_asleep(s) && !s.t.items.iter().any(|it| matches!(it, Item::Permission(p) if p.answer.is_none())))
+            .count();
+        agents + crate::orchestra::gates_running()
     }
 
     pub fn set_perm_mode(&mut self, mode: String, cx: &mut Context<Self>) {

@@ -118,6 +118,13 @@ pub struct Moe {
     pub ask_autofocus: Option<u64>,
     /// Keeps the computer awake while sessions run (`caffeinate` on macOS, execution state on Windows).
     pub keep_awake: Option<crate::platform::KeepAwake>,
+    pub keep_awake_mode: crate::keep_awake::KeepAwakeMode,
+    /// When the working count last dropped to zero (the guard is held 2 min past it).
+    pub keep_awake_quiet_since: Option<std::time::Instant>,
+    /// Working count at the last evaluation, for the menu line.
+    pub keep_awake_count: usize,
+    /// The last `KeepAwake::start` failed: warn once, not on every tick.
+    pub keep_awake_failed: bool,
     pub show_archived: bool,
     /// git changes per folder: (added, removed, files).
     pub git_changes: HashMap<PathBuf, (u64, u64, usize)>,
@@ -404,6 +411,10 @@ impl Moe {
             ask_focus: cx.focus_handle(),
             ask_autofocus: None,
             keep_awake: None,
+            keep_awake_mode: s.keep_awake.unwrap_or_default(),
+            keep_awake_quiet_since: None,
+            keep_awake_count: 0,
+            keep_awake_failed: false,
             show_archived: false,
             git_changes: HashMap::new(),
             list: ListState::new(0, gpui::ListAlignment::Top, gpui::px(600.)),
@@ -581,6 +592,7 @@ impl Moe {
         }));
         // Autopilot waits for a quiet window: note every keystroke.
         me._subs.push(cx.observe_keystrokes(|this, _, _, _| this.autopilot.last_input = Some(std::time::Instant::now())));
+        me.keep_awake_tick();
         // Orchestrator rails: renew active workers' leases, expire silent ones.
         cx.spawn(async move |this, cx| {
             loop {
