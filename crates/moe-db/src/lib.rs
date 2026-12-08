@@ -278,6 +278,11 @@ CREATE TABLE IF NOT EXISTS bench_runs(
   moe_commit TEXT, note TEXT);
 CREATE INDEX IF NOT EXISTS bench_task ON bench_runs(task, agent, at);
 CREATE TABLE IF NOT EXISTS session_tokens (key TEXT PRIMARY KEY, token TEXT NOT NULL);
+CREATE TABLE IF NOT EXISTS personas(
+  id INTEGER PRIMARY KEY AUTOINCREMENT, project TEXT NOT NULL, name TEXT NOT NULL, character TEXT NOT NULL,
+  created_at INTEGER NOT NULL, last_used INTEGER NOT NULL DEFAULT 0, card_id INTEGER,
+  lessons TEXT NOT NULL DEFAULT '[]', areas TEXT NOT NULL DEFAULT '{}', UNIQUE(project, name));
+CREATE INDEX IF NOT EXISTS personas_card ON personas(card_id);
 ";
 
 /// One step of the schema history. `MIGRATIONS[i]` takes a database from `user_version` i to i+1, so
