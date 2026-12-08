@@ -377,6 +377,7 @@ fn writer_loop(rx: std::sync::mpsc::Receiver<Job>, mut own: Option<Db>) {
 /// Runs `f` on the io thread's writer connection, in order after every save, delete and call queued
 /// before it, and resolves with the result (None when it failed or the thread is gone). The caller
 /// awaits it on the gpui executor; nothing blocks the UI. Logs `what`, its ms and its queue wait.
+#[allow(dead_code)] // callers arrive with #281, #283 and #285
 pub fn call<T: Send + 'static>(what: &'static str, f: impl FnOnce(&mut Db) -> moe_db::Result<T> + Send + 'static) -> impl std::future::Future<Output = Option<T>> {
     let (job, rx) = call_job(what, f);
     enqueue(job);
@@ -384,6 +385,7 @@ pub fn call<T: Send + 'static>(what: &'static str, f: impl FnOnce(&mut Db) -> mo
 }
 
 /// The queue entry of a `call` and the receiver of its result.
+#[allow(dead_code)] // callers arrive with #281, #283 and #285
 fn call_job<T: Send + 'static>(what: &'static str, f: impl FnOnce(&mut Db) -> moe_db::Result<T> + Send + 'static) -> (Job, futures::channel::oneshot::Receiver<Option<T>>) {
     let (tx, rx) = futures::channel::oneshot::channel();
     let work = Box::new(move |db: &mut Db| {
@@ -410,10 +412,13 @@ fn send_job(what: &'static str, f: impl FnOnce(&mut Db) -> moe_db::Result<()> + 
     Job::Run(Run { what, work })
 }
 
+#[allow(dead_code)] // callers arrive with #281, #283 and #285
 type ReadWork = Box<dyn FnOnce(&Db) + Send>;
 
+#[allow(dead_code)] // callers arrive with #281, #283 and #285
 type ReadJob = (&'static str, std::time::Instant, ReadWork);
 
+#[allow(dead_code)] // callers arrive with #281, #283 and #285
 static READER: LazyLock<Mutex<std::sync::mpsc::Sender<ReadJob>>> = LazyLock::new(|| {
     let (tx, rx) = std::sync::mpsc::channel::<ReadJob>();
     let spawned = std::thread::Builder::new().name("moe-io-read".into()).spawn(move || {
@@ -430,6 +435,7 @@ static READER: LazyLock<Mutex<std::sync::mpsc::Sender<ReadJob>>> = LazyLock::new
 
 /// The read thread's body: runs the queue until every sender is gone. `own` is its read-only
 /// connection (None: it borrows the shared one through `with`).
+#[allow(dead_code)] // callers arrive with #281, #283 and #285
 fn reader_loop(rx: std::sync::mpsc::Receiver<ReadJob>, own: Option<Db>) {
     for (what, queued, work) in rx {
         crate::iostats::dequeued(true);
@@ -446,6 +452,7 @@ fn reader_loop(rx: std::sync::mpsc::Receiver<ReadJob>, own: Option<Db>) {
 }
 
 /// The queue entry of a `read_async` and the receiver of its result.
+#[allow(dead_code)] // callers arrive with #281, #283 and #285
 fn read_job<T: Send + 'static>(what: &'static str, f: impl FnOnce(&Db) -> moe_db::Result<T> + Send + 'static) -> (ReadJob, futures::channel::oneshot::Receiver<Option<T>>) {
     let (tx, rx) = futures::channel::oneshot::channel();
     let work: ReadWork = Box::new(move |db: &Db| {
@@ -457,6 +464,7 @@ fn read_job<T: Send + 'static>(what: &'static str, f: impl FnOnce(&Db) -> moe_db
 
 /// Like `read`, off the calling thread: runs `f` on the read-only connection of the `moe-io-read`
 /// thread (WAL: it never waits for the writer) and resolves with the result.
+#[allow(dead_code)] // callers arrive with #281, #283 and #285
 pub fn read_async<T: Send + 'static>(what: &'static str, f: impl FnOnce(&Db) -> moe_db::Result<T> + Send + 'static) -> impl std::future::Future<Output = Option<T>> {
     let (job, rx) = read_job(what, f);
     let q = READER.lock().unwrap_or_else(std::sync::PoisonError::into_inner);

@@ -42,7 +42,8 @@ impl Moe {
     }
 
     fn save_sleeps(&self) {
-        store::with("save sleeps", |db| db.set_setting("sleeps", &self.sleeps.to_json()));
+        let json = self.sleeps.to_json();
+        store::send("save sleeps", move |db| db.set_setting("sleeps", &json));
     }
 
     /// The reset of the window that is blocking `(agent, profile)`, from the limits API,
@@ -56,7 +57,8 @@ impl Moe {
     /// continues them on wake (ADR 0002).
     pub(super) fn save_cuts(&self) {
         let keys: Vec<&str> = self.sessions.iter().filter(|s| s.sleep_cut).map(|s| s.key.as_str()).collect();
-        store::with("save sleep cuts", |db| db.set_setting("sleep_cut", &serde_json::json!(keys).to_string()));
+        let json = serde_json::json!(keys).to_string();
+        store::send("save sleep cuts", move |db| db.set_setting("sleep_cut", &json));
     }
 
     /// Marks the sessions a previous run left cut (called once after the sessions load).
