@@ -159,6 +159,7 @@ How to work:
 - Only this card. Never call spawn_worker or start_session.
 - To reach the orchestrator (a question, a blocker), call send_message with session_id \"orchestrator\"; never a numeric id.
 - Moe already mirrors this card to Backboard and keeps the task in sync. Do not call Backboard's add_task or update_task for it, whatever other instructions say about starting work there.
+- Scope never shrinks silently: if you drop, skip or change any part of the spec, the \"Done when\" lines or the \"Must also do\" list, call board_move to needs_you with the item and a reason. A commit message or your final message is not enough; wait for the orchestrator or user to agree in the card log.
 - Commit your work on your branch with clear messages.
 - When it is done and your own checks pass, call board_move with card={id}, lane=\"validating\", epoch={epoch}, and a note saying what changed and what you verified. Moe then runs the project's gates and a clean-context reviewer reads your diff.
 - Your lease epoch is {epoch}; Moe refuses moves with an older one (you lost the card).
@@ -170,12 +171,27 @@ How to work:
     )
 }
 
-pub(super) fn reviewer_prompt(card: &Card, base: &str, epoch: i64) -> String {
+/// The reviewer's explicit checklist: the card's \"Done when\" lines plus the consequences review's
+/// mitigations. Empty when the card has neither, so such cards get no extra section.
+fn review_checklist(spec: &str, mitigations: &[String]) -> String {
+    let done: Vec<&str> = spec.lines().map(str::trim).filter(|l| {
+        let l = l.to_lowercase();
+        l.contains("done when") || l.contains("pronto quando")
+    }).collect();
+    if done.is_empty() && mitigations.is_empty() {
+        return String::new();
+    }
+    let items = done.iter().map(|d| format!("- [Done when] {d}")).chain(mitigations.iter().map(|m| format!("- [Mitigation] {m}"))).collect::<Vec<_>>().join("\n");
+    format!("\n\nChecklist, every item must be met:\n{items}\nBounce the card to building (lane=\"building\") if any item is missing, or if the worker's final message says it dropped or skipped something. Read the card log with board_list card=<id>: a dropped item is acceptable only when the orchestrator or user agreed to it there (a worker's board_move to needs_you with the reason, then an answer). Mention in a commit message alone does not count.")
+}
+
+pub(super) fn reviewer_prompt(card: &Card, base: &str, epoch: i64, mitigations: &[String]) -> String {
+    let checklist = review_checklist(&card.spec, mitigations);
     format!(
         "You are a clean-context reviewer for Moe card #{id} \"{title}\". You have not seen how it was built, on purpose.
 
 The card:
-{spec}
+{spec}{checklist}
 
 Review the change on this branch: run `git diff {base}...HEAD` and `git log {base}..HEAD --oneline`, and read docs/adr. Do not edit files; build only inside this worktree, and delete any temporary checkout or target/ you create outside it (ADR 0039). Moe mirrors this card to Backboard itself: do not call Backboard's add_task or update_task for it.
 Check: does it do what the card asks, nothing more; does it respect the accepted ADRs; are callers of anything changed updated; is behaviour that changed covered by a test; anything risky (data loss, security, breaking an API consumer).
@@ -189,6 +205,28 @@ Then call board_move with card={id}, epoch={epoch} and either lane=\"ready\" wit
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn reviewer_checklist_lists_done_when_and_mitigations_only_when_present() {
+        let card = Card { id: 7, spec: "Do x.\nDone when: y works.".into(), ..Card::default() };
+        let p = reviewer_prompt(&card, "main", 1, &["add a test".into()]);
+        assert!(p.contains("- [Mitigation] add a test"));
+        assert!(p.contains("- [Done when] Done when: y works."));
+        assert!(p.contains("Bounce the card to building"));
+        let plain = Card { id: 7, spec: "Do x.".into(), ..Card::default() };
+        assert!(!reviewer_prompt(&plain, "main", 1, &[]).contains("Checklist"));
+    }
+
+    #[test]
+    fn worker_prompt_carries_the_must_also_do_list_and_the_drop_rule() {
+        let card = Card::default();
+        let d = std::env::temp_dir().join("moe-no-such-dir-268");
+        let r = moe_core::consequences::Report { mitigations: vec!["land after #1".into()], ..Default::default() };
+        let p = worker_prompt(&card, &d, "b", 1, &format!("brief{}", r.brief_block()));
+        assert!(p.contains("Must also do (from the consequences review") && p.contains("- land after #1"));
+        assert!(p.contains("board_move to needs_you with the item and a reason"));
+        assert!(!worker_prompt(&card, &d, "b", 1, "brief").contains("from the consequences review"));
+    }
 
     #[test]
     fn brief_mentions_the_run_command_only_when_set() {

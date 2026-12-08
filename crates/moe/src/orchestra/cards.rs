@@ -311,7 +311,7 @@ impl Moe {
         self.save(sid);
         tracing::info!(card = card.id, sid, "clean-context reviewer started");
         let frames = store::read("card frames", |db| db.card_frames(card.id)).unwrap_or_default();
-        let prompt = reviewer_prompt(card, &base, card.lease_epoch) + &crate::design_link::review_instructions(&frames);
+        let prompt = reviewer_prompt(card, &base, card.lease_epoch, &super::spec_mitigations(card)) + &crate::design_link::review_instructions(&frames);
         self.send_system(sid, prompt, "worker", cx);
         self.board_changed(cx);
     }

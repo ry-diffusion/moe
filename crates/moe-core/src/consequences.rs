@@ -78,7 +78,7 @@ impl Report {
             return String::new();
         }
         let list = self.mitigations.iter().map(|m| format!("- {m}")).collect::<Vec<_>>().join("\n");
-        format!("\n\nConsequences of this card (max friction {}/5{}); apply these mitigations:\n{list}", self.max_axis(), if self.irreversible { ", irreversible" } else { "" })
+        format!("\n\nMust also do (from the consequences review; max friction {}/5{}):\n{list}", self.max_axis(), if self.irreversible { ", irreversible" } else { "" })
     }
 }
 
@@ -342,6 +342,7 @@ mod tests {
         }
         assert!(!build_prompt(&Input::default()).contains("Diff:"));
         assert!(parse(GOOD).unwrap().brief_block().contains("- flag it"));
+        assert!(parse(GOOD).unwrap().brief_block().contains("Must also do (from the consequences review"));
         assert_eq!(Report::default().brief_block(), "");
     }
 }
