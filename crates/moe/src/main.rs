@@ -164,7 +164,10 @@ fn load_fonts(cx: &mut App) {
 
 /// Opens Moe's window, or brings the open one forward (also from the menu bar item).
 fn open_main_window(cx: &mut App) {
-    if cx.windows().is_empty() {
+    // open_window is async: until the task finishes cx.windows() is still empty, so a second call
+    // (a fast double click on the tray item) would open a second window. Set and cleared on the UI thread.
+    static OPENING: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+    if cx.windows().is_empty() && !OPENING.swap(true, std::sync::atomic::Ordering::SeqCst) {
         let bounds = Bounds::centered(None, size(px(1280.), px(840.)), cx);
         let opened = cx.open_window(
             WindowOptions {
@@ -192,7 +195,9 @@ fn open_main_window(cx: &mut App) {
         );
         // open_window is async since gpui-pre 0.3.16 and dropping the task cancels it: await it detached.
         cx.spawn(async move |cx| {
-            if let Err(e) = opened.await {
+            let result = opened.await;
+            OPENING.store(false, std::sync::atomic::Ordering::SeqCst);
+            if let Err(e) = result {
                 tracing::error!(error = %e, "could not open the window");
                 cx.update(|cx| cx.quit());
             }
