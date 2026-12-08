@@ -8,6 +8,7 @@
 
 mod accounts;
 mod iostats;
+mod shimmer;
 mod keep_awake;
 mod ansi;
 mod app;

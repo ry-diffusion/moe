@@ -274,7 +274,10 @@ mod glyph_tests {
             div()
                 .child(div().size(z(5.)).with_animation("pulse", pulse_animation(), gpui::Styled::opacity))
                 .child(crate::spinner::ispinner("spin", 20., Hsla::default()))
-                .child(div().with_animation("verbs", verbs_animation(5), |el, v| el.child(format!("{v}"))))
+                .child(div().with_animation("verbs", verbs_animation(5), |el, _| el.child(crate::shimmer::ShimmerText::new("Pensando…").id("working").highlight_color(Hsla::white()).duration(Duration::from_millis(2600)))))
+                // A running tool headline, a thinking preview and the connecting label.
+                .child(crate::shimmer::ShimmerText::new("cargo build").id("mc-sh").highlight_color(Hsla::white()).duration(Duration::from_millis(3000)))
+                .child(crate::shimmer::ShimmerText::new("compacting").id("compact-sh").duration(Duration::from_millis(3000)))
                 .child(thinking_glyph(ElementId::Name("g".into()), Hsla::default()))
         }
     }
@@ -282,6 +285,7 @@ mod glyph_tests {
     /// A working agent's row pulse, toolbar spinner, verbs and glyph request no display-frame redraws.
     #[gpui::test]
     fn working_animations_request_no_display_frames(cx: &mut gpui::TestAppContext) {
+        cx.update(gpui_component::init);
         let (_, vcx) = cx.add_window_view(|_, _| AllHost);
         assert_eq!(vcx.update(gpui::Window::simulate_next_frame), 0);
         for _ in 0..30 {
