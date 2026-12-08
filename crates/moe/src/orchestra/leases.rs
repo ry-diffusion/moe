@@ -81,10 +81,14 @@ pub(crate) fn note_manual_archive(key: &str, now_archived: bool) {
     }
 }
 
-/// Whether an idle agent should be stopped: queued or buffered messages and a sleeping
-/// account keep it alive.
+/// Pending work shields an idle agent only this long: a queue that never drains is a bug, not a reason to live forever.
+pub(crate) const PENDING_TTL_CAP: std::time::Duration = std::time::Duration::from_secs(AGENT_TTL.as_secs() * 4);
+
+/// Whether an idle agent should be stopped: queued or buffered messages keep it alive up to
+/// `PENDING_TTL_CAP`; a sleeping account (`asleep` = its reset is still in the future) keeps it alive
+/// without a cap, since a quota-reset wait is legitimately long.
 pub(crate) fn ttl_expired(idle: std::time::Duration, has_pending: bool, asleep: bool) -> bool {
-    !asleep && !has_pending && idle > AGENT_TTL
+    !asleep && idle > AGENT_TTL && (!has_pending || idle > PENDING_TTL_CAP)
 }
 
 impl Moe {
@@ -126,7 +130,7 @@ impl Moe {
         let mut any_scheduled = false;
         for s in &self.sessions {
             // Asleep (plan limit out): a /compact would spend rounds against the limit.
-            if self.sleeps.until(&moe_core::sleep::key(s.agent.code(), s.profile_id.as_deref())).is_some() {
+            if self.is_asleep(s) {
                 continue;
             }
             match s.idle_compact_state(idle_on, limits.as_ref(), now) {
@@ -139,7 +143,9 @@ impl Moe {
             self.start_idle_compaction(sid, cx);
         }
         // Not while background tasks run (results come back to this agent) or while idle compaction is armed/running.
-        let asleep_keys: Vec<bool> = self.sessions.iter().map(|s| self.sleeps.until(&moe_core::sleep::key(s.agent.code(), s.profile_id.as_deref())).is_some()).collect();
+        let now_secs = moe_db::now();
+        // Asleep only while the reset is still ahead: a stale or missing entry gets no shelter from the TTL.
+        let asleep_keys: Vec<bool> = self.sessions.iter().map(|s| self.sleep_until_of(s).is_some_and(|u| u > now_secs)).collect();
         for (s, asleep) in self.sessions.iter_mut().zip(asleep_keys).filter(|(s, _)| {
             s.client.is_some()
                 && !s.running
@@ -152,7 +158,11 @@ impl Moe {
                 )
         }) {
             let idle = now.duration_since(s.last_activity).unwrap_or_default();
-            if ttl_expired(idle, !s.queued.is_empty() || !s.queue.is_empty(), asleep) {
+            let has_pending = !s.queued.is_empty() || !s.queue.is_empty();
+            if ttl_expired(idle, has_pending, asleep) {
+                if has_pending {
+                    tracing::warn!(sid = s.id, key = %s.key, queued = s.queued.len(), queue = s.queue.len(), idle_secs = idle.as_secs(), "queue never drained: stopping the agent at the pending-work TTL cap");
+                }
                 tracing::info!(sid = s.id, key = %s.key, "agent idle past its TTL; stopping it (resumes on the next message)");
                 crate::app::stop_agent(s);
                 s.client = None;
@@ -165,7 +175,7 @@ impl Moe {
         }
         self.wake_due(cx);
         // A sleeping agent's workers keep their lease: silence while the quota is out is not abandonment.
-        let asleep = |s: &crate::session::Session| self.sleeps.until(&moe_core::sleep::key(s.agent.code(), s.profile_id.as_deref())).is_some();
+        let asleep = |s: &crate::session::Session| self.is_asleep(s);
         // Waiting on its own background task counts, capped so a task that never ends still loses the card.
         let waits_on_task = |s: &crate::session::Session| s.client.is_some() && s.t.tasks_running() && now.duration_since(s.last_activity).is_ok_and(|d| d < 2 * LEASE);
         for s in self.sessions.iter().filter(|s| matches!(s.role.as_str(), "worker" | "reviewer") && moe_core::sleep::renews_lease(s.running, s.connecting, asleep(s), waits_on_task(s))) {
@@ -336,6 +346,9 @@ mod tests {
         assert!(ttl_expired(AGENT_TTL + d(1), false, false));
         assert!(!ttl_expired(AGENT_TTL + d(1), true, false), "pending messages keep it alive");
         assert!(!ttl_expired(AGENT_TTL + d(1), false, true), "asleep keeps it alive");
-        assert!(!ttl_expired(100 * AGENT_TTL, true, false), "pending work is never stopped by the TTL");
+        assert!(!ttl_expired(PENDING_TTL_CAP, true, false), "pending work shields up to the cap");
+        assert!(ttl_expired(PENDING_TTL_CAP + d(1), true, false), "a stuck queue cannot keep it alive forever");
+        assert!(!ttl_expired(100 * AGENT_TTL, true, true), "a future quota reset is never cut short");
+        assert!(ttl_expired(100 * AGENT_TTL, false, false), "stale/absent sleep gets no shelter");
     }
 }
