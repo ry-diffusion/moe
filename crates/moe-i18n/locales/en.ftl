@@ -144,6 +144,13 @@ set-thinking = Show thinking expanded
 set-thinking-hint = Thinking always streams open; this keeps it open after the turn too.
 set-notifications = Notifications
 set-notifications-hint = A macOS notification and a Dock badge when a turn ends, a card needs you or an agent asks something, unless you are looking at it.
+set-push = Phone push (ntfy)
+set-push-hint = Off while empty. Sends only "#number short title — needs you" for cards that need you, and one line a day on how many landed; never spec, code or notes.
+set-push-placeholder = https://ntfy.sh/your-long-random-topic
+set-push-warning = Anyone who knows a public ntfy.sh topic can read it: use a long random topic or your own ntfy server. This address is kept like a secret and never logged.
+set-push-saved = Saved.
+set-push-bad-shape = Use an address like https://ntfy.sh/your-topic.
+set-push-bad-http = Use https; plain http only for a server on your own network (localhost, 192.168.x.x, 10.x.x.x, .local).
 set-plugins = Plugins
 set-plugins-hint = Sandboxed WebAssembly plugins. Each one can only do what its permissions allow. Toggling one reloads plugins.
 set-builtin = built-in
@@ -302,6 +309,9 @@ board-title = Board · { $name }
 board-wip = { $n }/{ $max } working{ $waiting ->
         [0] {""}
        *[other] {" · "}{ $waiting } waiting on you
+    }{ $gates ->
+        [0] {""}
+       *[other] {" · "}{ $gates } gate runs
     }
 board-add = New demand (start with ! if urgent)
 orch-start = Start orchestrator
@@ -335,7 +345,7 @@ consequences-axis-review = Review
 consequences-axis-rollback = Rollback
 consequences-gate-on = Consequence gate
 consequences-gate-off = Consequence gate off
-consequences-gate-tip = A card whose consequences score 4 or 5 on any axis, or that cannot be undone, waits in Needs you before a worker starts. Click to turn off.
+consequences-gate-tip = A card whose consequences score 4 or 5 on any axis, or that cannot be undone, waits in Needs you before a worker starts.
 card-move = Move to
 card-click-open = Click to open
 m-board = Project Board
@@ -556,7 +566,10 @@ mc-how-interrupted = (interrupting)
 tray-header = { $n ->
     [one] 1 session running
    *[other] { $n } sessions running
-} · { $w }/{ $l } workers
+} · { $w }/{ $l } workers{ $g ->
+    [0] {""}
+   *[other] {" · "}{ $g } gate runs
+}
 tray-idle = No sessions running
 tray-needs = Needs you: #{ $id } { $title }
 tray-session-needs = Waiting for you: { $title }
@@ -754,6 +767,11 @@ design-comment-show-resolved = Resolved
 design-zoom-fit-label = Fit
 
 # Autopilot (card #149)
+autopilot-settings-title = Autopilot settings
+autopilot-section-autopilot = Autopilot
+autopilot-section-gate = Consequence gate
+autopilot-section-council = Agent council
+autopilot-extras = Agent council or consequence gate on
 autopilot-on = Autopilot
 autopilot-off = Autopilot off
 autopilot-tip = Autopilot: Moe integrates ready cards, starts the next inbox card when a worker slot frees and, for Moe's own project, rebuilds and restarts the app at a quiet moment. It only calls you when something needs you. Cards with high friction or irreversible impact wait for you before a worker starts.
@@ -784,14 +802,14 @@ needs-you-toast = Needs you
 
 council-allowed = Council allowed this once: { $choice }
 council-rejected = Council rejected this: { $choice }
-fsd-on = FSD
-fsd-off = FSD off
-fsd-tip = Full Self Developing: a council of three agents (product, engineering, risk) answers the questions that wait for you, using a daily token budget. Irreversible or outward-facing actions always stay with you. Needs Autopilot. Click to turn on or off.
-fsd-toast-on = FSD is on
+fsd-on = Agent council
+fsd-off = Agent council off
+fsd-tip = Agent council: three agents (product, engineering, risk) answers the questions that wait for you, using a daily token budget. Irreversible or outward-facing actions always stay with you. Needs Autopilot.
+fsd-toast-on = Agent council is on
 fsd-toast-on-body = From now on the council answers your workers' questions and permission prompts, including the workers already running, up to { $k }k tokens a day. Shell, network, MCP and irreversible actions still come to you.
-fsd-toast-off = FSD is off
+fsd-toast-off = Agent council is off
 fsd-toast-off-body = Workers' questions and permission prompts come to you again.
-fsd-toast-needs-autopilot = Turn Autopilot on too: FSD only works with it.
+fsd-toast-needs-autopilot = Turn Autopilot on too: the agent council only works with it.
 council-decisions = Council decisions
 council-overturn = Overturn
 council-empty = No decisions yet

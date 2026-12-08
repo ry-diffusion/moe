@@ -8,6 +8,7 @@
 mod accounts;
 mod ansi;
 mod app;
+mod autopilot_dialog;
 mod assets;
 mod design_link;
 mod design_ref;
@@ -20,6 +21,7 @@ mod notify;
 mod orchestra;
 mod panels;
 mod pending;
+mod push;
 mod platform;
 mod resources;
 mod tiles;
@@ -34,6 +36,7 @@ mod slash;
 mod suggest;
 mod settings;
 mod settings_permissions;
+mod settings_push;
 mod settings_rules;
 mod settings_window;
 mod spinner;
@@ -121,7 +124,7 @@ pub fn menus(i: &I18n) -> Vec<Menu> {
 /// Saves every session: a session is otherwise saved only when a turn ends, so quitting would lose the rest.
 pub fn save_sessions(cx: &mut App) {
     if let Some(m) = cx.try_global::<tray::CurrentMoe>().and_then(|g| g.0.upgrade()) {
-        m.read(cx).save_all();
+        m.read(cx).save_all_full();
     }
     store::flush();
 }
