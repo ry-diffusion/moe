@@ -62,6 +62,15 @@ pub(super) fn plugin_badge(b: &moe_plugins::wit_ui::Badge, p: &Pal) -> AnyElemen
         .into_any_element()
 }
 
+/// Centered spinner over a loading caption.
+fn loading_block(id: impl Into<gpui::ElementId>, label: impl Into<SharedString>, p: &Pal) -> gpui::Div {
+    v_flex()
+        .items_center()
+        .gap(z(10.))
+        .child(crate::spinner::ispinner(id, 22., p.muted))
+        .child(div().text_size(z(13.)).text_color(p.subtle).child(label.into()))
+}
+
 fn plugin_view_btn(
     plugin: &str,
     id: String,
@@ -79,7 +88,7 @@ fn plugin_view_btn(
         ButtonStyle::Primary => (
             p.acc,
             p.acc.opacity(0.88),
-            if p.dark { gpui::rgb(0x1C1A18).into() } else { gpui::rgb(0xFFFCF6).into() },
+            p.on_acc(),
             p.acc,
         ),
         ButtonStyle::Danger => (
@@ -135,15 +144,8 @@ impl Moe {
     }
 
     pub fn toggle_plugin_view(&mut self, sid: u64, plugin: String, id: String, cx: &mut Context<Self>) {
-        let already_active = self.layout_of(sid).is_some_and(|l| {
-            if !l.shows(Pane::Plugin) {
-                return false;
-            }
-            match &l.plugin_view {
-                Some((p, v)) => p == &plugin && v == &id,
-                None => self.plugins.shared.lock().unwrap().views.keys().next().is_some_and(|(p, v)| p == &plugin && v == &id),
-            }
-        });
+        let views = self.plugin_views_snapshot();
+        let already_active = self.shown_plugin_key(sid, &views).is_some_and(|(p, v)| p == plugin && v == id);
         if already_active {
             let flex = self.pane_flex;
             self.layout_mut(sid).toggle(Pane::Plugin, flex);
@@ -154,7 +156,7 @@ impl Moe {
         }
     }
 
-    pub(super) fn plugin_views_snapshot(&self) -> Vec<((String, String), moe_plugins::wit_ui::View)> {
+    pub(crate) fn plugin_views_snapshot(&self) -> Vec<((String, String), moe_plugins::wit_ui::View)> {
         self.plugins.shared.lock().unwrap().views.iter().map(|(k, v)| (k.clone(), v.clone())).collect()
     }
 
@@ -165,6 +167,20 @@ impl Moe {
     ) -> Option<&'a ((String, String), moe_plugins::wit_ui::View)> {
         let wanted = self.layout_of(sid).and_then(|l| l.plugin_view.as_ref());
         wanted.and_then(|k| views.iter().find(|(vk, _)| vk == k)).or_else(|| views.first())
+    }
+
+    /// Key of the plugin view the toolbar and pane show right now: `None` while the plugin pane
+    /// is closed. Resolved through `active_plugin_view`, so a stale `layout.plugin_view` (after a
+    /// plugin reload) falls back to the first live view instead of matching nothing.
+    pub(crate) fn shown_plugin_key(
+        &self,
+        sid: u64,
+        views: &[((String, String), moe_plugins::wit_ui::View)],
+    ) -> Option<(String, String)> {
+        if !self.layout_of(sid).is_some_and(|l| l.shows(Pane::Plugin)) {
+            return None;
+        }
+        self.active_plugin_view(sid, views).map(|(k, _)| k.clone())
     }
 
     // ---- Plugin UI views ----------------------------------------------------------------
@@ -194,11 +210,7 @@ impl Moe {
                         .child(crate::view::icon(ph!("lightning"), 26., p.subtle))
                         .child(div().text_size(z(13.)).text_color(p.subtle).child(self.i18n.t("panel-plugin-empty")))
                 } else {
-                    v_flex()
-                        .items_center()
-                        .gap(z(10.))
-                        .child(crate::spinner::ispinner("plugin-view-loading", 22., p.muted))
-                        .child(div().text_size(z(13.)).text_color(p.subtle).child(self.i18n.t("panel-plugin-loading")))
+                    loading_block("plugin-view-loading", self.i18n.t("panel-plugin-loading"), &p)
                 })
                 .into_any_element();
         };
@@ -214,13 +226,7 @@ impl Moe {
                 .items_center()
                 .justify_center()
                 .p(z(24.))
-                .child(
-                    v_flex()
-                        .items_center()
-                        .gap(z(10.))
-                        .child(crate::spinner::ispinner(SharedString::from(format!("pv-sp-{plugin}-{view_id}")), 22., p.muted))
-                        .child(div().text_size(z(13.)).text_color(p.subtle).child(self.i18n.t("panel-plugin-loading"))),
-                )
+                .child(loading_block(SharedString::from(format!("pv-sp-{plugin}-{view_id}")), self.i18n.t("panel-plugin-loading"), &p))
                 .into_any_element();
         }
 

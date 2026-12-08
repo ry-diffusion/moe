@@ -189,7 +189,7 @@ impl Moe {
         // A running subagent: "<latest tool> · <count>", or finished step count when collapsed.
         let activity = if live {
             t.activity.as_ref().map(|(name, n)| {
-                let name = if name.chars().count() > 24 { name.chars().take(23).collect::<String>() + "…" } else { name.clone() };
+                let name = crate::text::ellipsize(name, 24);
                 format!("{name} · {n}")
             })
         } else if !t.subagent_steps.is_empty() {
@@ -270,13 +270,7 @@ impl Moe {
                             .p(z(8.))
                             .gap(z(4.))
                             .children(t.subagent_steps.iter().enumerate().map(|(si, st)| {
-                                let status_ic: AnyElement = if !st.done {
-                                    crate::spinner::ispinner(eid("substep", k * 1000 + si as u64), 11., p.muted).into_any_element()
-                                } else if st.failed {
-                                    icon(ph!("x"), 11., p.red).into_any_element()
-                                } else {
-                                    icon(ph!("check"), 11., p.green).into_any_element()
-                                };
+                                let status_ic = step_status_icon(eid("substep", k * 1000 + si as u64), 11., st, &p);
                                 h_flex()
                                     .w_full()
                                     .min_w_0()
