@@ -962,6 +962,29 @@ fn archived_newest_first(ids: impl Iterator<Item = u64>) -> Vec<u64> {
 mod tests {
     use super::*;
 
+    /// A window that draws one project row's icon, the way the sidebar does.
+    struct IconHarness;
+
+    impl gpui::Render for IconHarness {
+        fn render(&mut self, _: &mut gpui::Window, _: &mut Context<Self>) -> impl IntoElement {
+            use gpui::InteractiveElement as _;
+            let pal = Pal::new(true);
+            div().flex().items_start().child(div().debug_selector(|| "project-icon".into()).child(project_icon(std::path::Path::new("/work/moe"), None, &pal)))
+        }
+    }
+
+    /// Proves the headless harness (gpui test-support, no real window): the view renders and
+    /// the project icon is laid out at its 18pt size.
+    #[gpui::test]
+    fn project_row_icon_renders_headless(cx: &mut gpui::TestAppContext) {
+        let (_, cx) = cx.add_window_view(|_, _| IconHarness);
+        let b = cx.debug_bounds("project-icon").expect("project icon was laid out");
+        // Layout snaps to device pixels, so compare with a tolerance.
+        let want = f32::from(z(18.));
+        assert!((f32::from(b.size.width) - want).abs() < 1., "width {:?}", b.size.width);
+        assert!((f32::from(b.size.height) - want).abs() < 1., "height {:?}", b.size.height);
+    }
+
     #[test]
     fn groups_multiple_sessions_of_same_card_only() {
         let g = group_card_agents(&[(1, Some(72)), (2, Some(73)), (3, Some(72)), (4, None)]);
