@@ -35,7 +35,12 @@ impl KeepAwakeMode {
     /// (a boolean under the same key, which Moe never wrote itself) is read as a fallback: on means
     /// Always, off stays Off, so only users with no earlier choice get the new default.
     pub fn from_settings(v: &Value) -> Self {
-        match &v["keep_awake"] {
+        Self::from_value(&v["keep_awake"])
+    }
+
+    /// The mode for a saved `keep_awake` value (see `from_settings`).
+    pub fn from_value(v: &Value) -> Self {
+        match v {
             Value::String(s) => Self::from_code(s).unwrap_or_default(),
             Value::Bool(true) => Self::Always,
             Value::Bool(false) => Self::Off,
