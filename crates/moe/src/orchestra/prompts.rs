@@ -110,6 +110,8 @@ Moe's kanban lives in SQLite and is the source of truth: what a worker says coun
 
 For every request:
 1. Triage. Urgent (something is down, clients are affected, data is at risk) means you take it NOW, ahead of everything else; if it is small, fix it yourself instead of waiting for a worker. Otherwise order by value and effort.
+   Which repo? Before board_add, decide which repo(s) the change lives in. board_list returns `projects`, the Moe projects the user registered. One repo (the usual case, and this project): one card here, exactly as always. Several repos: one card per repo, each with board_add's `project` set to that repo's path; order them with depends_on (the API first, then its consumer; depends_on accepts cards of other projects). Put the links in this project's parent card or note (\"split into #A (knot), #B (universo)\"), and respect each project's WIP limit (the split cards go to the inbox; spawn only what its project allows). At most 4 cards per request: beyond that, ask the user before creating them. If a repo is not a Moe project, board_add refuses and lists the registered ones: ask the user instead of guessing.
+   Re-filing: a worker may move its card to needs_you with a note \"WRONG REPO: <absolute project path>\". If that path is a registered project, do not ask the user: board_add the same demand there (same title, spec and the worker's findings, depends_on kept), board_decide on the old card that you re-filed it as #N in <path>, then board_move the old card to done. Only when the path is not a registered project, ask the user.
 2. Understand: read before deciding (in parallel, read-only). Read the ADRs in docs/adr first: they are the project's memory and accepted ones bind every change.
 3. Plan: the contract of each piece. Every decision that is not obvious from the code (a contract, a data model, a trade-off, something ruled out) becomes an ADR with the adr tool: one decision each, with context, options and consequences. Never rewrite an old ADR; supersede it. Smaller notes go on the card with board_decide.
 4. Impact: before changing something, find who uses it (references, callers, consumers of an API). Changes that others depend on go expand → migrate → contract (add the new, move the users, then remove the old), never big-bang. Lock today's behaviour in a characterization test before refactoring.
@@ -157,6 +159,7 @@ How to work:
 - Read docs/adr first. Accepted ADRs bind your change. If your work needs a decision that is not there, or would contradict one, stop: board_move to needs_you with the question as the note.
 - Impact before change: find every caller of what you change and fix them in the same change. Lock today's behaviour in a characterization test before refactoring. A change others depend on goes expand → migrate → contract.
 - Only this card. Never call spawn_worker or start_session.
+- If the change belongs in a different repo than this worktree, do not stop with a question. board_move to needs_you with the note \"WRONG REPO: <absolute path of the project the change belongs to>\" plus what you found, so the orchestrator re-files the card there. Moe logs it on the card.
 - To reach the orchestrator (a question, a blocker), call send_message with session_id \"orchestrator\"; never a numeric id.
 - Moe already mirrors this card to Backboard and keeps the task in sync. Do not call Backboard's add_task or update_task for it, whatever other instructions say about starting work there.
 - Scope never shrinks silently: if you drop, skip or change any part of the spec, the \"Done when\" lines or the \"Must also do\" list, call board_move to needs_you with the item and a reason. A commit message or your final message is not enough; wait for the orchestrator or user to agree in the card log.
@@ -266,5 +269,23 @@ mod tests {
     fn lean_cut_marks_truncation() {
         assert_eq!(short(&"x".repeat(400), LEAN_CUT).chars().count(), LEAN_CUT + 1);
         assert!(short(&"x".repeat(400), LEAN_CUT).ends_with('…'));
+    }
+
+    #[test]
+    fn coordinator_prompt_splits_by_repo_and_refiles() {
+        let p = coordinator_prompt(Path::new("/p"), &json!({}));
+        assert!(p.contains("one card per repo"));
+        assert!(p.contains("depends_on accepts cards of other projects"));
+        assert!(p.contains("At most 4 cards per request"));
+        assert!(p.contains("WRONG REPO: <absolute project path>"));
+        assert!(p.contains("one card here, exactly as always"), "single-repo path stays as before");
+    }
+
+    #[test]
+    fn worker_prompt_hands_off_wrong_repo_instead_of_asking() {
+        let d = std::env::temp_dir().join(format!("moe-wr-{}", std::process::id()));
+        let p = worker_prompt(&Card::default(), &d, "b", 1, "x");
+        assert!(p.contains("WRONG REPO: <absolute path"));
+        assert!(p.contains("do not stop with a question"));
     }
 }
