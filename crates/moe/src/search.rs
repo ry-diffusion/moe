@@ -184,7 +184,7 @@ fn fingerprint(s: &Session) -> (usize, usize) {
 /// Brings `snaps` up to date with `sessions`. Only sessions whose fingerprint changed re-copy their
 /// item texts, so repeated searches while typing are cheap on the UI thread. Pass an empty vec to
 /// start from scratch; drop the vec when the search closes to release the memory.
-pub fn refresh_snapshots(snaps: &mut Vec<SnapSession>, sessions: &[Session]) {
+pub fn refresh_snapshots<'a>(snaps: &mut Vec<SnapSession>, sessions: impl IntoIterator<Item = &'a Session>) {
     let old: std::collections::HashMap<u64, SnapSession> = snaps.drain(..).map(|x| (x.sid, x)).collect();
     let mut old = old;
     for s in sessions {
