@@ -223,6 +223,23 @@ mod tests {
     use super::*;
 
     #[test]
+    fn quotes_single_quote() {
+        assert_eq!(shell_quote("a'b"), "'a'\\''b'");
+    }
+
+    #[test]
+    fn round_trips_through_sh() {
+        for s in ["/Applications/My App/Moe.app", "it's a \"path\" $HOME `x` \\ ok", "''"] {
+            let out = std::process::Command::new("/bin/sh")
+                .arg("-c")
+                .arg(format!("printf %s {}", shell_quote(s)))
+                .output()
+                .unwrap();
+            assert_eq!(String::from_utf8_lossy(&out.stdout), s);
+        }
+    }
+
+    #[test]
     fn output_read_before_the_grace_ends_is_kept_when_a_grandchild_holds_the_pipe() {
         let command = super::shell_command("echo hi; (sleep 30 >&1 &); exit 3", false);
         let started = Instant::now();

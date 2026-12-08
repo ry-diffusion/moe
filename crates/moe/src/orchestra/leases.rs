@@ -45,7 +45,7 @@ pub(crate) fn should_auto_archive(enabled: bool, role: &str, card_lane: Option<&
         return false;
     }
     match role {
-        "worker" => matches!(card_lane, Some("ready" | "done" | "archived")),
+        "worker" => matches!(card_lane, Some("ready" | "done")),
         "reviewer" => card_lane.is_some_and(|l| l != "validating"),
         _ => false,
     }
@@ -123,7 +123,6 @@ impl Moe {
     pub fn leases_tick(&mut self, cx: &mut Context<Self>) {
         let now = std::time::SystemTime::now();
         let idle_on = self.idle_compaction_enabled;
-        let limits = self.claude_limits.clone();
         // Idle compaction: fire before the 1h prompt cache expires (at 90% = 54m), and keep
         // sessions armed for idle compaction alive past AGENT_TTL until they compact.
         let mut to_compact: Vec<u64> = vec![];
@@ -133,7 +132,7 @@ impl Moe {
             if self.is_asleep(s) {
                 continue;
             }
-            match s.idle_compact_state(idle_on, limits.as_ref(), now) {
+            match s.idle_compact_state(idle_on, self.limits_for(s.agent, s.profile_id.as_deref()), now) {
                 crate::session::IdleCompactState::Scheduled(at) if now >= at => to_compact.push(s.id),
                 crate::session::IdleCompactState::Scheduled(_) => any_scheduled = true,
                 _ => {}
@@ -146,14 +145,14 @@ impl Moe {
         let now_secs = moe_db::now();
         // Asleep only while the reset is still ahead: a stale or missing entry gets no shelter from the TTL.
         let asleep_keys: Vec<bool> = self.sessions.iter().map(|s| self.sleep_until_of(s).is_some_and(|u| u > now_secs)).collect();
+        let limits_by_sid: std::collections::HashMap<u64, Option<crate::limits::PlanLimits>> =
+            self.sessions.iter().map(|s| (s.id, self.limits_for(s.agent, s.profile_id.as_deref()).cloned())).collect();
         for (s, asleep) in self.sessions.iter_mut().zip(asleep_keys).filter(|(s, _)| {
             s.client.is_some()
-                && !s.running
-                && !s.connecting
-                && s.t.awake.is_none()
+                && !s.working()
                 && !s.t.tasks_running()
                 && !matches!(
-                    s.idle_compact_state(idle_on, limits.as_ref(), now),
+                    s.idle_compact_state(idle_on, limits_by_sid.get(&s.id).and_then(Option::as_ref), now),
                     crate::session::IdleCompactState::Scheduled(_) | crate::session::IdleCompactState::Running
                 )
         }) {
@@ -243,7 +242,7 @@ impl Moe {
             }
             if s.client.is_none() {
                 // Stopped (now or before): archive it if its role is over (never the one on screen).
-                let busy = watching.contains(&s.key) || s.running || s.connecting || s.t.tasks_running() || s.t.awake.is_some() || !s.queued.is_empty()
+                let busy = watching.contains(&s.key) || s.working() || s.t.tasks_running() || !s.queued.is_empty()
                     || s.t.items.iter().any(|it| matches!(it, moe_core::Item::Permission(p) if p.answer.is_none()));
                 let kept = auto && !s.archived && archive_flag(&s.key).as_deref() == Some("kept");
                 if current != Some(s.id) && should_auto_archive(auto, &s.role, lane.as_deref(), s.archived, kept, busy) {
@@ -292,7 +291,7 @@ mod tests {
     fn finished_worker_and_reviewer_stop_rule() {
         // Worker stops once its card leaves building and nothing is active.
         assert!(!should_stop_finished_agent("worker", Some("building"), false, false, false, false, false));
-        for lane in ["validating", "ready", "needs_you", "done", "archived"] {
+        for lane in ["validating", "ready", "needs_you", "done"] {
             assert!(should_stop_finished_agent("worker", Some(lane), false, false, false, false, false), "worker should stop in {lane}");
         }
         assert!(should_stop_finished_agent("worker", None, false, false, false, false, false));

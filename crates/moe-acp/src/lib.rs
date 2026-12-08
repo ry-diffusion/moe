@@ -21,7 +21,7 @@ use serde_json::{Value, json};
 pub use platform::{configure_background_command, home_dir, search_path, which};
 #[cfg(target_os = "macos")]
 pub use platform::macos as launchd;
-pub use platform::logs_dir;
+pub use moe_db::logs_dir;
 
 #[derive(Debug, thiserror::Error)]
 pub enum AcpError {
@@ -123,7 +123,12 @@ type Reply = oneshot::Receiver<Result<Value>>;
 type Pending = Mutex<HashMap<u64, oneshot::Sender<Result<Value>>>>;
 
 pub struct Client {
-    writer: Mutex<Box<dyn Write + Send>>,
+    /// Lines for the writer thread. Sending never blocks, so a peer that stops reading cannot
+    /// stall the caller (or cancel/respond/steer, which share this path). Dropping the client closes
+    /// the channel; the thread still writes what was queued before it exits.
+    outbox: std::sync::mpsc::Sender<String>,
+    /// Set by the writer thread after a failed write: later requests fail at once.
+    broken: std::sync::atomic::AtomicBool,
     /// The agent process when this client owns it; None when attached to a holder.
     child: Mutex<Option<Child>>,
     sock: Option<UnixStream>,
@@ -189,12 +194,8 @@ pub(crate) fn start_child_with_env(bin: &str, args: &[String], cwd: &Path, own_g
 }
 
 impl Client {
-    /// Starts the agent in `cwd`; updates and permission requests go to `events`.
-    pub fn spawn(kind: AgentKind, cwd: &Path, events: mpsc::UnboundedSender<Event>) -> Result<Arc<Self>> {
-        Self::spawn_with_env(kind, cwd, events, &[])
-    }
-
-    /// Starts the agent in `cwd` with extra environment variables (e.g. profile config dirs).
+    /// Starts the agent in `cwd` with extra environment variables (e.g. profile config dirs); updates
+    /// and permission requests go to `events`.
     pub fn spawn_with_env(kind: AgentKind, cwd: &Path, events: mpsc::UnboundedSender<Event>, extra_env: &[(String, String)]) -> Result<Arc<Self>> {
         let (bin, args) = kind.command();
         tracing::info!(agent = kind.code(), "spawning agent");
@@ -202,12 +203,17 @@ impl Client {
     }
 
     fn new(writer: Box<dyn Write + Send>, child: Option<Child>, sock: Option<UnixStream>, first_id: u64, seq: u64) -> Arc<Self> {
-        Arc::new(Client { writer: Mutex::new(writer), child: Mutex::new(child), sock, next: AtomicU64::new(first_id), seq: AtomicU64::new(seq), pending: Mutex::new(HashMap::new()) })
-    }
-
-    /// Starts any ACP agent program.
-    pub fn spawn_command(bin: &str, args: &[String], cwd: &Path, events: mpsc::UnboundedSender<Event>) -> Result<Arc<Self>> {
-        Self::spawn_command_with_env(bin, args, cwd, events, &[])
+        let (outbox, queue) = std::sync::mpsc::channel();
+        let client = Arc::new(Client { outbox, broken: std::sync::atomic::AtomicBool::new(false), child: Mutex::new(child), sock, next: AtomicU64::new(first_id), seq: AtomicU64::new(seq), pending: Mutex::new(HashMap::new()) });
+        let weak = Arc::downgrade(&client);
+        let sock = client.sock.as_ref().and_then(|s| s.try_clone().ok());
+        std::thread::spawn(move || {
+            write_loop(&weak, writer, &queue);
+            if let Some(s) = sock {
+                let _ = s.shutdown(std::net::Shutdown::Write);
+            }
+        });
+        client
     }
 
     /// Starts any ACP agent program with extra environment variables.
@@ -258,16 +264,19 @@ impl Client {
         }
     }
 
+    /// Queues a line for the writer thread; returns at once. Write failures fail the pending requests.
     fn send(&self, v: &Value) {
-        let mut w = self.writer.lock().unwrap();
-        let _ = writeln!(w, "{v}");
-        let _ = w.flush();
+        let _ = self.outbox.send(v.to_string());
     }
 
     /// Sends a request; the receiver resolves with `result` or the error message.
     pub fn request(&self, method: &str, params: Value) -> Reply {
         let id = self.next.fetch_add(1, Ordering::Relaxed);
         let (tx, rx) = oneshot::channel();
+        if self.broken.load(Ordering::Relaxed) {
+            let _ = tx.send(Err(AcpError::Socket(std::io::ErrorKind::BrokenPipe.into())));
+            return rx;
+        }
         self.pending.lock().unwrap().insert(id, tx);
         self.send(&json!({"jsonrpc": "2.0", "id": id, "method": method, "params": params}));
         rx
@@ -328,6 +337,23 @@ impl Client {
 
     pub fn cancel(&self, session_id: &str) {
         self.notify("session/cancel", json!({"sessionId": session_id}));
+    }
+}
+
+/// Writes queued lines in order. After a failed write the client is marked broken and every
+/// pending request fails with the I/O error; the rest of the queue is discarded.
+fn write_loop(weak: &Weak<Client>, mut writer: Box<dyn Write + Send>, queue: &std::sync::mpsc::Receiver<String>) {
+    while let Ok(line) = queue.recv() {
+        let r = writeln!(writer, "{line}").and_then(|()| writer.flush());
+        let Err(e) = r else { continue };
+        tracing::warn!(error = %e, "writing to the agent failed");
+        if let Some(c) = weak.upgrade() {
+            c.broken.store(true, Ordering::Relaxed);
+            for (_, tx) in c.pending.lock().unwrap().drain() {
+                let _ = tx.send(Err(AcpError::Socket(std::io::Error::new(e.kind(), e.to_string()))));
+            }
+        }
+        return;
     }
 }
 
@@ -433,8 +459,10 @@ impl Drop for Client {
         if let Some(c) = self.child.lock().unwrap().as_mut() {
             let _ = c.kill();
         }
+        // Only the read side: the writer thread still owes the peer what was queued (e.g. a kill),
+        // and closes the write side itself once the queue is empty.
         if let Some(s) = &self.sock {
-            let _ = s.shutdown(std::net::Shutdown::Both);
+            let _ = s.shutdown(std::net::Shutdown::Read);
         }
     }
 }
@@ -504,6 +532,57 @@ mod tests {
     }
 
     #[test]
+    fn send_returns_at_once_when_the_peer_does_not_read() {
+        let (a, _b) = std::os::unix::net::UnixStream::pair().unwrap();
+        let c = Client::new(Box::new(a), None, None, 1, 0);
+        let big = "x".repeat(1 << 20);
+        let start = std::time::Instant::now();
+        for _ in 0..64 {
+            c.notify("m", json!({"big": big}));
+            c.cancel("s");
+        }
+        assert!(start.elapsed() < std::time::Duration::from_secs(2), "send blocked on a peer that is not reading");
+    }
+
+    #[test]
+    fn queued_writes_keep_their_order() {
+        use std::io::BufRead;
+        let (a, b) = std::os::unix::net::UnixStream::pair().unwrap();
+        let c = Client::new(Box::new(a), None, None, 1, 0);
+        for n in 0..200 {
+            c.notify("m", json!({"n": n}));
+        }
+        let mut lines = std::io::BufReader::new(b).lines();
+        for n in 0..200 {
+            let v: Value = serde_json::from_str(&lines.next().unwrap().unwrap()).unwrap();
+            assert_eq!(v["params"]["n"], n);
+        }
+    }
+
+    #[test]
+    fn queued_writes_are_flushed_when_the_client_is_dropped() {
+        use std::io::BufRead;
+        let (a, b) = std::os::unix::net::UnixStream::pair().unwrap();
+        let c = Client::new(Box::new(a), None, None, 1, 0);
+        c.notify("last", json!({}));
+        drop(c);
+        let line = std::io::BufReader::new(b).lines().next().unwrap().unwrap();
+        assert!(line.contains("last"));
+    }
+
+    #[test]
+    fn a_dead_peer_fails_the_pending_request() {
+        let (a, b) = std::os::unix::net::UnixStream::pair().unwrap();
+        drop(b);
+        let c = Client::new(Box::new(a), None, None, 1, 0);
+        let rx = c.request("ping", json!({}));
+        let r = futures::executor::block_on(rx).unwrap();
+        assert!(matches!(r, Err(AcpError::Socket(_))), "{r:?}");
+        let again = futures::executor::block_on(c.request("ping", json!({}))).unwrap();
+        assert!(matches!(again, Err(AcpError::Socket(_))));
+    }
+
+    #[test]
     fn errors_keep_their_data() {
         assert_eq!(error_text(&json!({"code": -32000, "message": "Authentication required"})), "Authentication required");
         assert_eq!(error_text(&json!({"message": "bad", "data": "why"})), "bad: why");
@@ -552,7 +631,7 @@ read l; echo '{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"
 echo '{"jsonrpc":"2.0","id":3,"result":{"stopReason":"end_turn"}}'"#;
             let file = dir.join("agent.sh");
             std::fs::write(&file, script).unwrap();
-            Client::spawn_command("/bin/sh", &[file.display().to_string()], &dir, tx).unwrap()
+            Client::spawn_command_with_env("/bin/sh", &[file.display().to_string()], &dir, tx, &[]).unwrap()
         };
         #[cfg(windows)]
         let c = {
@@ -565,7 +644,7 @@ $null = [Console]::In.ReadLine()
 [Console]::Out.WriteLine('{"jsonrpc":"2.0","id":3,"result":{"stopReason":"end_turn"}}')"#;
             let file = dir.join("agent.ps1");
             std::fs::write(&file, script).unwrap();
-            Client::spawn_command("powershell.exe", &["-NoProfile".into(), "-ExecutionPolicy".into(), "Bypass".into(), "-File".into(), file.display().to_string()], &dir, tx).unwrap()
+            Client::spawn_command_with_env("powershell.exe", &["-NoProfile".into(), "-ExecutionPolicy".into(), "Bypass".into(), "-File".into(), file.display().to_string()], &dir, tx, &[]).unwrap()
         };
         let (sid, _) = futures::executor::block_on(c.open_session(&dir, vec![], json!({}))).unwrap();
         assert_eq!(sid, "s1");

@@ -31,8 +31,7 @@ impl Moe {
     pub fn forget_session_caches(&mut self, ids: &HashSet<u64>) {
         self.segments_cache.retain(|(sid, _), _| !ids.contains(sid));
         self.review_cache.get_mut().retain(|sid, _| !ids.contains(sid));
-        let live = self.sessions.iter().flat_map(|s| s.t.items.iter()).flat_map(item_images).map(|i| Arc::as_ptr(&i.bytes).cast::<u8>() as usize).collect();
-        evict_dead(&mut self.textures, &live);
+        evict_dead(&mut self.textures);
     }
 
     pub fn has_cached_segments(&self, sid: u64, idx: usize, len: usize) -> bool {
@@ -90,7 +89,7 @@ impl Moe {
                                 tracing::warn!(sid = s.id, "agent awake with no output for 10 min; treating its work as ended");
                                 s.t.awake = None;
                             }
-                            more |= s.running || s.connecting || s.t.awake.is_some();
+                            more |= s.working();
                         }
                         cx.notify();
                         if !more {
@@ -201,17 +200,11 @@ impl Moe {
     }
 }
 
-fn item_images(i: &moe_core::Item) -> Vec<&Img> {
-    match i {
-        moe_core::Item::User { images, .. } | moe_core::Item::Agent { images, .. } => images.iter().collect(),
-        moe_core::Item::Tool(t) => t.images.iter().collect(),
-        _ => vec![],
-    }
-}
-
-/// Keeps only the entries whose image address is in `live`.
-fn evict_dead<V>(m: &mut HashMap<usize, (Arc<[u8]>, V)>, live: &HashSet<usize>) {
-    m.retain(|k, _| live.contains(k));
+/// Keeps only the entries whose image bytes something else still holds. Each entry keeps one
+/// `Arc` of its own, so a count of 1 means no transcript, queue or composer shows the image any
+/// more: no need to walk every item of every session.
+fn evict_dead<V>(m: &mut HashMap<usize, (Arc<[u8]>, V)>) {
+    m.retain(|_, (bytes, _)| Arc::strong_count(bytes) > 1);
 }
 
 #[cfg(test)]
@@ -222,8 +215,10 @@ mod tests {
     fn eviction_keeps_only_live_images() {
         let (a, b): (Arc<[u8]>, Arc<[u8]>) = (vec![1].into(), vec![2].into());
         let (ka, kb) = (Arc::as_ptr(&a).cast::<u8>() as usize, Arc::as_ptr(&b).cast::<u8>() as usize);
+        let held_elsewhere = b.clone();
         let mut m = HashMap::from([(ka, (a, ())), (kb, (b, ()))]);
-        evict_dead(&mut m, &HashSet::from([kb]));
+        evict_dead(&mut m);
+        drop(held_elsewhere);
         assert_eq!(m.keys().copied().collect::<Vec<_>>(), vec![kb]);
     }
 

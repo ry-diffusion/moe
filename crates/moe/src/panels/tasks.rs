@@ -63,7 +63,7 @@ impl Moe {
             .sessions
             .iter()
             .filter(|s| s.parent == Some(sid) && !s.archived && s.role != "side")
-            .map(|s| (s.id, s.display_title().to_string(), s.status(), s.running || s.connecting))
+            .map(|s| (s.id, s.display_title().to_string(), s.status(), s.working()))
             .collect();
         let tasks: Vec<BgTask> = self.sessions.iter().find(|s| s.id == sid).map(|s| s.t.tasks.clone()).unwrap_or_default();
         let mut list = v_flex().gap(z(2.)).p(z(8.));

@@ -509,7 +509,7 @@ set-perm-copy = Área de transferência
 set-perm-read = Leitura
 set-perm-mcp = MCP
 set-perm-open = Abrir
-set-perm-exec = Executar
+set-perm-exec = Executa programas como você (acesso total)
 
 toast-more = +{ $n } mais
 # Moe's own tools as cards in the conversation

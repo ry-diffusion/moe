@@ -10,9 +10,7 @@ pub use windows::*;
 
 use std::path::PathBuf;
 
-fn home_dir() -> PathBuf {
-    dirs::home_dir()
-        .or_else(|| std::env::var_os("HOME").map(PathBuf::from))
-        .or_else(|| std::env::var_os("USERPROFILE").map(PathBuf::from))
-        .unwrap_or_default()
+/// Moe's control socket, inside the app data dir (the same `moe_db::data_dir()` the app uses).
+pub fn default_socket_path() -> PathBuf {
+    moe_db::data_dir().join("moe.sock")
 }
