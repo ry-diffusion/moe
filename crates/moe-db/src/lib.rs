@@ -711,6 +711,32 @@ impl Db {
         Ok(n > 0)
     }
 
+    /// `update_session_row` for many sessions in ONE transaction (card #333: quitting wrote one
+    /// transaction per session, 894 of them). A row is written only when a column differs
+    /// (`IS NOT` is null-safe), so unchanged sessions cost a lookup and no write. All or nothing:
+    /// a crash or error leaves every row as it was. Returns how many rows were actually changed.
+    pub fn update_session_rows(&mut self, rows: &[SessionRow]) -> Result<usize> {
+        let tx = self.conn.transaction()?;
+        let mut changed = 0;
+        {
+            let mut st = tx.prepare_cached(
+                "UPDATE sessions SET agent = ?2, cwd = ?3, title = ?4, level = ?5, model = ?6, effort = ?7, branch = ?8, parent = ?9, archived = ?10,
+                   perm_mode = ?11, last_activity = ?12, role = ?13, card_id = ?14, worktree = ?15, profile_id = ?16
+                 WHERE key = ?1 AND (agent IS NOT ?2 OR cwd IS NOT ?3 OR title IS NOT ?4 OR level IS NOT ?5 OR model IS NOT ?6 OR effort IS NOT ?7
+                   OR branch IS NOT ?8 OR parent IS NOT ?9 OR archived IS NOT ?10 OR perm_mode IS NOT ?11 OR last_activity IS NOT ?12 OR role IS NOT ?13
+                   OR card_id IS NOT ?14 OR worktree IS NOT ?15 OR profile_id IS NOT ?16)",
+            )?;
+            for s in rows {
+                changed += st.execute(params![
+                    s.key, s.agent, s.cwd, s.title, s.level, s.model, s.effort, s.branch, s.parent, s.archived, s.perm_mode, s.last_activity, s.role, s.card_id,
+                    s.worktree, s.profile_id
+                ])?;
+            }
+        }
+        tx.commit()?;
+        Ok(changed)
+    }
+
     /// Saves the session row and its image blobs (`hash, mime, bytes`) in one transaction, so
     /// a crash never leaves a transcript pointing at a blob that was not written.
     pub fn save_session_with_blobs(&mut self, s: &SessionRow, blobs: &[(&str, &str, &[u8])]) -> Result<()> {
@@ -2415,6 +2441,25 @@ mod tests {
         assert_eq!(db.all_chunks().unwrap()["b"][49], r#"["slice 99"]"#);
         assert_eq!(db.get_blobs(&hashes).unwrap().len(), 9);
         assert_eq!(count(&db, "SELECT count(*) FROM blobs"), 0);
+    }
+
+    #[test]
+    fn update_session_rows_is_one_transaction_that_rolls_back_whole() {
+        let dir = temp_dir("rows-atomic");
+        let path = dir.path().join("moe.db");
+        let mut db = Db::open(&path).unwrap();
+        let row = |k: &str, title: &str| SessionRow { key: k.into(), agent: "claude".into(), cwd: "/x".into(), title: title.into(), perm_mode: "default".into(), role: "chat".into(), ..Default::default() };
+        for k in ["a", "b", "c"] {
+            db.save_session_with_blobs(&row(k, "t"), &[]).unwrap();
+        }
+        // Unchanged rows: no write at all.
+        assert_eq!(db.update_session_rows(&[row("a", "t"), row("b", "t"), row("c", "t")]).unwrap(), 0);
+        // A crash/error on the last row of the batch (a trigger makes it fail) undoes the earlier ones.
+        db.conn.execute_batch("CREATE TRIGGER boom BEFORE UPDATE ON sessions WHEN NEW.title = 'boom' BEGIN SELECT RAISE(ABORT, 'boom'); END;").unwrap();
+        assert!(db.update_session_rows(&[row("a", "new"), row("b", "new"), row("c", "boom")]).is_err());
+        drop(db);
+        let db = Db::open(&path).unwrap();
+        assert!(db.sessions().unwrap().iter().all(|r| r.title == "t"), "all or nothing");
     }
 
     #[test]
