@@ -315,8 +315,7 @@ impl Moe {
                     return Ok(if running { format!("cancelled: session {id}'s turn stops (closed locally in 5 s if the agent doesn't answer)") } else { format!("session {id} was not running") });
                 }
                 if let Some(s) = self.session_mut(id) {
-                    s.halt_agent();
-                    s.archived = true;
+                    s.halt_and_archive();
                 }
                 self.save(id);
                 if let Some(c) = card.and_then(|c| crate::store::read("card", |db| db.card(c))).filter(|c| !matches!(c.lane.as_str(), "ready" | "done")) {

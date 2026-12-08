@@ -71,6 +71,14 @@ pub fn drop_nav(nav: &mut Vec<u64>, pos: &mut usize, gone: &HashSet<u64>) {
     *pos = nav.len().saturating_sub(1);
 }
 
+/// Takes deleted ids out of the multi-selection and its shift-click anchor ("N selected").
+pub fn drop_selection(selected: &mut HashSet<u64>, anchor: &mut Option<u64>, gone: &HashSet<u64>) {
+    selected.retain(|id| !gone.contains(id));
+    if anchor.is_some_and(|id| gone.contains(&id)) {
+        *anchor = None;
+    }
+}
+
 /// The next Back/Forward position that holds a live session, skipping dead ids; `None` when there is none.
 pub fn step_nav(nav: &[u64], pos: usize, back: bool, live: &HashSet<u64>) -> Option<usize> {
     let mut p = pos;
@@ -444,10 +452,7 @@ impl Moe {
         if self.current.is_some_and(|c| drop_set.contains(&c)) {
             self.current = None;
         }
-        self.selected_sessions.retain(|id| !drop_set.contains(id));
-        if self.last_selected_session.is_some_and(|id| drop_set.contains(&id)) {
-            self.last_selected_session = None;
-        }
+        drop_selection(&mut self.selected_sessions, &mut self.last_selected_session, &drop_set);
         cx.notify();
     }
 
@@ -592,6 +597,18 @@ mod tests {
         let (mut empty, mut p) = (vec![5], 0);
         drop_nav(&mut empty, &mut p, &set(&[5]));
         assert!(empty.is_empty() && p == 0);
+    }
+
+    #[test]
+    fn deleting_takes_the_session_out_of_the_selection_and_the_anchor() {
+        let mut sel = set(&[1, 2, 3]);
+        let mut anchor = Some(2);
+        drop_selection(&mut sel, &mut anchor, &set(&[2, 9]));
+        assert_eq!(sel, set(&[1, 3]), "N selected no longer counts the deleted one");
+        assert_eq!(anchor, None);
+        let mut keep = Some(1);
+        drop_selection(&mut sel, &mut keep, &set(&[3]));
+        assert_eq!((sel, keep), (set(&[1]), Some(1)));
     }
 
     #[test]

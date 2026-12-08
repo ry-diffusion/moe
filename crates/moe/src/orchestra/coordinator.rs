@@ -120,8 +120,7 @@ impl Moe {
     pub fn stop_orchestrator(&mut self, project: &Path, cx: &mut Context<Self>) {
         let Some(cid) = self.coordinator(project) else { return };
         if let Some(s) = self.session_mut(cid) {
-            s.halt_agent();
-            s.archived = true;
+            s.halt_and_archive();
         }
         self.coord_queue.remove(&cid);
         self.coord_later.remove(&cid);
