@@ -407,6 +407,21 @@ impl Session {
         out
     }
 
+    /// Drops the agent link after a stop, rewind, migration or exit: nothing is in flight any more,
+    /// including a reattach (a stuck `reattaching` would block every later connect, card #318).
+    pub fn reset_agent_link(&mut self) {
+        self.client = None;
+        self.acp_id = None;
+        self.running = false;
+        self.connecting = false;
+        self.reattaching = false;
+    }
+
+    /// Whether `send_queued` must hold the queue back: no transcript yet, a turn / connect / reattach in flight, or a steer pending.
+    pub fn flush_blocked(&self) -> bool {
+        !self.can_send() || self.turn_active() || self.queued.iter().any(|m| m.steering)
+    }
+
     pub fn buffer_prompt(&mut self, blocks: Vec<Value>, first: bool) {
         if first {
             self.queue.push_front(blocks);

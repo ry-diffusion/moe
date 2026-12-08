@@ -665,6 +665,8 @@ mod tests {
 
     #[test]
     fn alive_holder_with_a_reattach_in_flight_never_spawns() {
+        // `holder_alive` is an input by spec but does not change the verdict today: only an in-flight
+        // reattach blocks a spawn, an alive holder alone still spawns (connect() clears a dying one).
         for connected in [false, true] {
             assert_ne!(decide(true, true, connected), Ensure::Spawn);
         }
@@ -683,16 +685,28 @@ mod tests {
         let mut s = session();
         s.reattaching = true;
         assert!(s.turn_active(), "reattaching counts as busy");
+        assert!(s.flush_blocked(), "send_queued must hold back while the reattach is in flight");
         // What deliver_blocks does with no client: buffer, then ask the one rule.
         buffer(&mut s);
         assert_eq!(decide(true, s.reattaching, s.client.is_some()), Ensure::Queue);
         assert_eq!(s.queue.len(), 1);
         // Another trigger (nudge) while still in flight changes nothing.
         assert_eq!(decide(true, s.reattaching, s.client.is_some()), Ensure::Queue);
-        // The reattach lands: the flush pops the queue once.
+        // The reattach lands (reattach() clears the flag, then calls send_queued): the gate opens, the flush pops once.
         s.reattaching = false;
+        assert!(!s.flush_blocked());
         assert!(s.queue.pop_front().is_some());
         assert!(s.queue.pop_front().is_none(), "no second delivery");
+    }
+
+    #[test]
+    fn migrate_rewind_and_stop_clear_a_stuck_reattach() {
+        let mut s = session();
+        s.reattaching = true;
+        s.connecting = true;
+        s.reset_agent_link();
+        assert!(!s.reattaching && !s.connecting && !s.flush_blocked());
+        assert_eq!(decide(true, s.reattaching, false), Ensure::Spawn, "the session can reconnect again");
     }
 
     fn session() -> Session {

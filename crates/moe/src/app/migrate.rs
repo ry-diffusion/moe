@@ -74,10 +74,7 @@ fn role_instructions(role: &str, transcript: &moe_core::Transcript) -> Option<St
 fn reset_agent_for_migration(s: &mut Session, expired: &str) {
     s.connection.advance();
     crate::app::stop_agent(s);
-    s.client = None;
-    s.acp_id = None;
-    s.running = false;
-    s.connecting = false;
+    s.reset_agent_link();
     s.turn_started = None;
     s.applying_model = false;
     s.last_seq = 0;
@@ -483,6 +480,16 @@ impl Moe {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn migration_clears_an_in_flight_reattach() {
+        let mut s = Session::new(1, moe_acp::AgentKind::Claude, ".".into(), moe_core::Level::Off);
+        s.reattaching = true;
+        let before = s.connection.generation();
+        reset_agent_for_migration(&mut s, "x");
+        assert!(!s.reattaching);
+        assert_ne!(s.connection.generation(), before);
+    }
 
     #[test]
     fn migration_retires_old_callbacks_before_starting_the_handoff() {
