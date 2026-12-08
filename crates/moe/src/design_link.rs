@@ -129,11 +129,6 @@ fn building_or_later(lane: &str) -> bool {
 /// First words of the decision a proposed card carries: Autopilot never starts it by itself.
 pub const PROPOSED: &str = "Proposed from FigCraft (ready for dev):";
 
-/// Whether the decision log says the card is a FigCraft proposal still waiting for a person.
-pub fn awaiting_start(decisions: &[String]) -> bool {
-    decisions.iter().any(|d| d.starts_with(PROPOSED))
-}
-
 /// FigCraft signs an agent's comment "<name> (agent)".
 fn by_agent(author: &str) -> bool {
     author.ends_with("(agent)")
@@ -447,7 +442,6 @@ mod tests {
         assert!(!should_propose(&item(true), &lanes(&["inbox"]), false), "an open card already covers it");
         assert!(!should_propose(&item(false), &lanes(&["done"]), false), "finished card, no design change");
         assert!(should_propose(&item(true), &lanes(&["done", "wontdo"]), false));
-        assert!(awaiting_start(&[format!("{PROPOSED} a person starts it")]) && !awaiting_start(&["Design match: Home".into()]));
     }
 
     #[test]

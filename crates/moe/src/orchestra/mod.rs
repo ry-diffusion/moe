@@ -35,7 +35,7 @@ pub use cards::{reviewer_pick, tool_allowed, UNTRUSTED};
 use integrate::integrate_branch;
 
 pub use adr::*;
-pub use consequences::{Consequences, gate_enabled, report_json, set_gate_enabled, shown_report, spec_mitigations};
+pub use consequences::{Consequences, Revs, load_revs, gate_enabled, report_json, set_gate_enabled, shown_report, spec_mitigations};
 pub use council::{Council, Subject, council_roster, fsd_enabled};
 pub use autopilot::{Autopilot, autopilot_enabled, set_autopilot};
 pub use gates::*;
@@ -117,14 +117,6 @@ pub fn role_pick(project: &Path, role: &str) -> (Option<moe_acp::AgentKind>, Opt
     let agent = effective_pick(project, &agent_key).and_then(|c| moe_acp::AgentKind::from_code(&c));
     let model = if project_pick(project, &agent_key).is_some() { project_pick(project, &model_key) } else { effective_pick(project, &model_key) };
     (agent, model)
-}
-
-/// Every project that has a card, sorted and without repeats.
-pub fn card_projects() -> Vec<String> {
-    let mut projects: Vec<String> = store::read("cards", |db| db.cards(None)).unwrap_or_default().into_iter().map(|c| c.project).collect();
-    projects.sort();
-    projects.dedup();
-    projects
 }
 
 /// "#4 (building), #7 (ready)": the open blockers of a card, or None when it is free.

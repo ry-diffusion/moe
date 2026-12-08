@@ -277,13 +277,14 @@ impl Moe {
 
     /// An idle worker whose card is still in building may have lost its last `board_move` to the closed socket.
     fn nudge_idle_workers(&mut self, dry: bool, cx: &mut Context<Self>) {
+        let cards = self.cards_by_id.clone();
         let todo: Vec<u64> = self
             .sessions
             .iter()
             .filter(|s| s.role == "worker")
             .filter_map(|s| {
                 let cid = s.card_id?;
-                let card = store::read("card", |db| db.card(cid))?;
+                let card = cards.get(&cid)?;
                 let owns = card.session_key.as_deref() == Some(s.key.as_str());
                 super::resume::should_nudge_worker(&card.lane, owns, s.running, !s.queued.is_empty(), !needs_brief(s.archived, &s.t.items), s.archived).then_some(s.id)
             })
