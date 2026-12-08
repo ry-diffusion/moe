@@ -241,17 +241,29 @@ impl Moe {
                             .relative()
                             .size(z(18.))
                             .flex_none()
-                            .child(project_icon(proj, self.project_icon_file(proj).as_ref(), &p))
-                            .when(busy, |d| d.child(busy_badge(eid("proj-busy", n as u64), 18., p.acc, p.chrome))),
+                            .child(project_icon(proj, self.project_icon_file(proj).as_ref(), &p)),
                     )
                     .child(div().flex_1().min_w_0().truncate().child(name))
                     .when_some(self.sleeping_until(coord.map_or(0, |c| c.id)).filter(|_| coord.is_some()), |d, until| {
                         d.child(h_flex().flex_none().gap(z(3.)).items_center().text_size(z(11.)).font_weight(FontWeight::NORMAL).text_color(p.amber).child(icon(ph!("clock"), 11., p.amber)).child(Self::sleep_clock(until)))
                     })
                     .when(coord.is_some_and(|c| c.failed && !busy), |d| d.child(div().size(z(5.)).flex_none().rounded_full().bg(p.red)))
+                    // Busy: the working glyph replaces the time (kept as its tooltip); idle: the time.
                     .when_some(coord.filter(|c| c.has_activity()).map(|c| c.last_activity), |d, t| {
-                        d.child(div().flex_none().text_size(z(12.)).font_weight(FontWeight::NORMAL).text_color(p.subtle).child(ago(t)))
+                        if busy {
+                            let tip = ago(t);
+                            d.child(
+                                div()
+                                    .id(eid("proj-glyph-tip", n as u64))
+                                    .flex_none()
+                                    .tooltip(move |window, cx| gpui_component::tooltip::Tooltip::new(tip.clone()).build(window, cx))
+                                    .child(thinking_glyph(eid("proj-glyph", n as u64), p.acc)),
+                            )
+                        } else {
+                            d.child(div().flex_none().text_size(z(12.)).font_weight(FontWeight::NORMAL).text_color(p.subtle).child(ago(t)))
+                        }
                     })
+                    .when(busy && !coord.is_some_and(crate::session::Session::has_activity), |d| d.child(div().flex_none().child(thinking_glyph(eid("proj-glyph", n as u64), p.acc))))
                     .child({
                         let pc = proj.clone();
                         div()
