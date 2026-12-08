@@ -365,12 +365,19 @@ impl State {
 use bindings::moe::plugin::{app, board as board_if, exec as exec_if, fs, i18n as i18n_if, log, mcp as mcp_if, types, ui};
 
 fn wit_card(c: moe_db::Card) -> board_if::Card {
-    board_if::Card { id: c.id, project: c.project, title: c.title, spec: c.spec, lane: c.lane, urgent: c.urgent, branch: c.branch, external_id: c.external_id, note: c.note, spent_tokens: c.spent_tokens, agent_secs: c.agent_secs }
+    board_if::Card { id: c.id, project: c.project, title: c.title, spec: c.spec, lane: c.lane, urgent: c.urgent, branch: c.branch, external_id: c.external_id, note: c.note }
 }
 
 impl board_if::Host for State {
     fn list_cards(&mut self, project: Option<String>) -> std::result::Result<Vec<board_if::Card>, String> {
         self.board("board.list", |db, _| Ok(db.cards(project.as_deref())?.into_iter().map(wit_card).collect()))
+    }
+
+    fn work(&mut self, id: i64) -> std::result::Result<board_if::CardWork, String> {
+        self.board("board.work", |db, _| {
+            let c = db.card(id)?;
+            Ok(board_if::CardWork { spent_tokens: c.spent_tokens, agent_secs: c.agent_secs })
+        })
     }
 
     fn upsert(&mut self, c: board_if::NewCard) -> std::result::Result<i64, String> {
