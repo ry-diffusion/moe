@@ -894,7 +894,7 @@ mod tests {
         let (mut row, mut t) = with_images("a", vec![]);
         t.items = big(CHUNK * 4).items;
         let (mut cache, mut w) = (vec![], Written::new());
-        let mut partial = |t: &Transcript, cache: &mut Vec<Vec<moe_core::Item>>| {
+        let partial = |t: &Transcript, cache: &mut Vec<Vec<moe_core::Item>>| {
             let (rest, total, slices) = diff_slices(cache, t);
             Snapshot::Partial { rest, total, slices }
         };
