@@ -1,7 +1,9 @@
 use std::os::unix::fs::{MetadataExt, PermissionsExt};
 use std::os::unix::process::CommandExt;
 use std::path::{Path, PathBuf};
-use std::process::{Child, Command};
+use std::io::Read;
+use std::process::{Child, Command, ExitStatus, Stdio};
+use std::time::{Duration, Instant};
 
 pub use std::os::unix::net::{UnixListener, UnixStream};
 
@@ -600,5 +602,107 @@ mod tests {
     fn launchctl_remove(key: &str) -> std::io::Result<std::process::ExitStatus> {
         let uid = macos::uid();
         Command::new("/bin/launchctl").args(["bootout", &format!("gui/{uid}/br.com.zesmoi.moe.hold.{key}")]).status()
+    }
+}
+
+// shortcut: this is the ONE unix process-group runner. The app, plugins and bench use it (or `ProcessGroup` /
+// `configure_child`) instead of shelling out to /bin/kill or killing only the direct child. Windows keeps its job objects.
+
+/// Runs `command` in its own process group with piped output and a timeout; on timeout the whole group is killed.
+pub fn run_in_process_group(command: Command, label: &str, timeout: Duration) -> Result<(ExitStatus, String, String), String> {
+    run_in_process_group_with_input(command, label, timeout, None)
+}
+
+pub fn run_in_process_group_with_input(mut command: Command, label: &str, timeout: Duration, input: Option<String>) -> Result<(ExitStatus, String, String), String> {
+    let mut child = command
+        .process_group(0)
+        .stdin(if input.is_some() { Stdio::piped() } else { Stdio::null() })
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .map_err(|e| format!("{label} did not start: {e}"))?;
+    feed_stdin(child.stdin.take(), input);
+    let (out, err) = (Drain::start(child.stdout.take().map(|r| Box::new(r) as _)), Drain::start(child.stderr.take().map(|r| Box::new(r) as _)));
+    let deadline = Instant::now() + timeout;
+    let status = loop {
+        match child.try_wait() {
+            Ok(Some(s)) => break Ok(s),
+            Ok(None) if Instant::now() >= deadline => {
+                kill_group(child.id());
+                let _ = child.kill();
+                let _ = child.wait();
+                break Err(format!("{label} timed out after {}s", timeout.as_secs()));
+            }
+            Ok(None) => std::thread::sleep(Duration::from_millis(50)),
+            Err(e) => break Err(format!("{label}: {e}")),
+        }
+    };
+    // A grandchild that left the process group (e.g. an MCP server the CLI started) can keep the
+    // pipes open forever; after a timeout, take what was read so far instead of waiting for EOF.
+    let grace = if status.is_err() { Duration::from_secs(2) } else { Duration::from_secs(30) };
+    let (out, err) = (out.finish(grace, label), err.finish(grace, label));
+    status.map(|s| (s, out, err))
+}
+
+/// A pipe-draining thread that keeps what it has read in a shared buffer, so a pipe that never closes
+/// (a grandchild holding it) costs only the wait, not the output already read.
+struct Drain {
+    buf: std::sync::Arc<std::sync::Mutex<Vec<u8>>>,
+    handle: std::thread::JoinHandle<()>,
+}
+
+impl Drain {
+    fn start(r: Option<Box<dyn Read + Send>>) -> Self {
+        let buf = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
+        let shared = buf.clone();
+        let handle = std::thread::Builder::new().name("moe-drain".into()).spawn(move || {
+            let Some(mut r) = r else { return };
+            let mut chunk = [0u8; 8192];
+            loop {
+                match r.read(&mut chunk) {
+                    Ok(0) | Err(_) => break,
+                    Ok(n) => shared.lock().unwrap_or_else(std::sync::PoisonError::into_inner).extend_from_slice(&chunk[..n]),
+                }
+            }
+        }).expect("thread spawn");
+        Self { buf, handle }
+    }
+
+    /// Waits up to `grace` for EOF, then returns whatever was read (the thread is leaked when the pipe is still open).
+    fn finish(self, grace: Duration, label: &str) -> String {
+        let deadline = Instant::now() + grace;
+        while !self.handle.is_finished() && Instant::now() < deadline {
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        if !self.handle.is_finished() {
+            tracing::warn!(label, "pipe still open after exit; output may be cut");
+        }
+        let bytes = self.buf.lock().unwrap_or_else(std::sync::PoisonError::into_inner).clone();
+        String::from_utf8_lossy(&bytes).into_owned()
+    }
+}
+
+fn feed_stdin(stdin: Option<std::process::ChildStdin>, input: Option<String>) {
+    use std::io::Write as _;
+
+    if let (Some(mut stdin), Some(input)) = (stdin, input) {
+        std::thread::Builder::new().name("moe-feed-stdin".into()).spawn(move || {
+            let _ = stdin.write_all(input.as_bytes());
+        }).expect("thread spawn");
+    }
+}
+
+#[cfg(test)]
+mod group_tests {
+    use super::*;
+
+    #[test]
+    fn output_read_before_the_grace_ends_is_kept_when_a_grandchild_holds_the_pipe() {
+        let command = { let mut c = Command::new("/bin/sh"); c.args(["-c", "echo hi; (sleep 30 >&1 &); exit 3"]); c };
+        let started = Instant::now();
+        let (status, out, _) = run_in_process_group(command, "leaky", Duration::from_secs(60)).unwrap();
+        assert_eq!(status.code(), Some(3));
+        assert_eq!(out, "hi\n");
+        assert!(started.elapsed() < Duration::from_secs(45), "must return after the grace, not wait for the grandchild");
     }
 }

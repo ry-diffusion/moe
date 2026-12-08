@@ -32,8 +32,8 @@ pub(crate) fn open(window: &mut Window, cx: &mut gpui::App, main: Entity<Moe>, p
     let view = cx.new(|cx| AutopilotDialog { _sub: cx.observe(&main, |_, _, cx| cx.notify()), main, project });
     tracing::info!("autopilot settings opened");
     let bg = Pal::of(cx).content;
-    crate::view::morph::open(window, cx, TRIGGER, crate::view::morph::Kind::Panel { width: 560., bg }, move |d, _, _, _| {
-        d.bg(bg).title(title.clone()).w(z(560.)).child(view.clone())
+    crate::view::morph::open(window, cx, TRIGGER, crate::view::morph::Kind::Panel { bg }, move |d, _, _, probe| {
+        d.bg(bg).title(probe.title(title.clone())).w(z(560.)).child(view.clone())
     });
 }
 

@@ -248,13 +248,40 @@ fn serve_at(sock: &Path, cwd: &Path, program: &str, args: &[String], grace: Dura
     if alive_at(sock) {
         return Err(AcpError::Hold(format!("{} already has a holder", sock.display())));
     }
-    let mut child = start_child(program, args, cwd, true)?;
+    // Bind before the agent starts: a failed bind must not leave an agent running with no holder.
+    // Connections that arrive before the accept loop starts wait in the listen backlog.
+    let _ = std::fs::remove_file(sock); // stale socket of a dead holder
+    let raw_listener = UnixListener::bind(sock)?;
+    let bound = || -> Result<platform::SocketId> {
+        raw_listener.set_nonblocking(true)?;
+        platform::socket_id(sock).ok_or_else(|| AcpError::Hold(format!("missing socket {}", sock.display())))
+    };
+    let my_id = match bound() {
+        Ok(id) => id,
+        Err(e) => {
+            let _ = std::fs::remove_file(sock);
+            return Err(e);
+        }
+    };
+    let mut child = match start_child(program, args, cwd, true) {
+        Ok(c) => c,
+        Err(e) => {
+            let _ = std::fs::remove_file(sock);
+            return Err(e);
+        }
+    };
     let group = Arc::new(ProcessGroup::attach(&child));
     // Only this thread ever writes the agent's stdin: an agent that stops reading blocks it and
     // nothing else, so a connection can still read (and act on) a kill.
     let (stdin_tx, stdin_rx) = std::sync::mpsc::channel::<String>();
+    let (Some(mut stdin), Some(stdout), Some(stderr)) = (child.stdin.take(), child.stdout.take(), child.stderr.take()) else {
+        // A started agent with a missing pipe must not outlive this holder.
+        group.kill_tree(&mut child);
+        let _ = child.wait();
+        let _ = std::fs::remove_file(sock);
+        return Err(AcpError::Pipe("stdio"));
+    };
     {
-        let mut stdin = child.stdin.take().ok_or(AcpError::Pipe("stdin"))?;
         std::thread::Builder::new().name("moe-hold-stdin".into()).spawn(move || {
             for line in stdin_rx {
                 if let Err(error) = writeln!(stdin, "{line}").and_then(|()| stdin.flush()) {
@@ -264,13 +291,8 @@ fn serve_at(sock: &Path, cwd: &Path, program: &str, args: &[String], grace: Dura
             }
         }).expect("thread spawn");
     }
-    let stdout = child.stdout.take().ok_or(AcpError::Pipe("stdout"))?;
-    let tail = tail_collector(child.stderr.take().ok_or(AcpError::Pipe("stderr"))?);
+    let tail = tail_collector(stderr);
     let child = Arc::new(Mutex::new(child));
-    let _ = std::fs::remove_file(sock); // stale socket of a dead holder
-    let raw_listener = UnixListener::bind(sock)?;
-    raw_listener.set_nonblocking(true)?;
-    let my_id = platform::socket_id(sock).ok_or_else(|| AcpError::Hold(format!("missing socket {}", sock.display())))?;
     let listener = Arc::new(Mutex::new(Some(raw_listener)));
     tracing::info!(sock = %sock.display(), "holder listening");
 
@@ -1012,6 +1034,21 @@ touch writer-ended"#])
     /// A holder whose agent exited while no Moe was attached lingers GRACE on its socket;
     /// `kill_at` clears it immediately so a fresh holder can bind the same path, and the
     /// old holder's shutdown must not unlink the new holder's socket.
+    #[cfg(unix)]
+    #[test]
+    fn a_failed_bind_does_not_start_the_agent() {
+        let dir = moe_tmp::TempPath::new("moe-hold-bindfail", "");
+        std::fs::create_dir_all(&dir).unwrap();
+        let marker = dir.join("started");
+        let script = format!("echo $$ > '{}'; sleep 300", marker.display());
+        // The socket's parent directory does not exist, so bind fails.
+        let sock = dir.join("missing").join("h.sock");
+        let e = serve_at(&sock, &dir, "/bin/sh", &["-c".into(), script], Duration::from_secs(1));
+        assert!(e.is_err());
+        std::thread::sleep(Duration::from_millis(300));
+        assert!(!marker.exists(), "the agent was started although bind failed");
+    }
+
     #[test]
     fn dead_holder_in_grace_is_cleared_for_fresh_spawn() {
         let dir = moe_tmp::TempPath::new("moe-hold-grace", "");

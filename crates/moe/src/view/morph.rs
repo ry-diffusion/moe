@@ -37,8 +37,13 @@ pub(crate) const CLOSE_MS: u64 = 220;
 /// Corner radius of a trigger (buttons, thumbnails) and of a dialog frame.
 const FROM_RADIUS: f32 = 8.;
 const TO_RADIUS: f32 = 10.;
-/// The dialog frame's own bottom padding (`gpui_component`'s default).
+/// The dialog surface's own padding above the title and below the body (`gpui_component`'s
+/// default) and its 1 px border: the only things between what we measure and the surface edge.
 const DIALOG_PAD: f32 = 16.;
+const DIALOG_BORDER: f32 = 1.;
+/// The body's box reaches this far into the padding below it (the library's focus-ring bleed:
+/// negative margin on the body wrapper).
+const BODY_BLEED: f32 = 3.;
 
 fn lerp(a: f32, b: f32, t: f32) -> f32 {
     a + (b - a) * t
@@ -81,12 +86,15 @@ impl Timeline {
     }
 }
 
-/// Where the dialog frame lands: the 1/10-of-height top and centred x `gpui_component` uses, with
-/// the height read from where its content ends.
-fn panel_rect(viewport: gpui::Size<Pixels>, width: f32, content_bottom: Pixels) -> Bounds<Pixels> {
-    let w = px(width).min(viewport.width - px(32.)).max(px(0.));
-    let y = viewport.height / 10.;
-    Bounds::new(point((viewport.width - w) / 2., y), size(w, (content_bottom + px(DIALOG_PAD) - y).max(px(0.))))
+/// Where the dialog surface lands, from what the hidden dialog measured of itself: the body's
+/// visible box `body` (its width spans the surface's inner width, its bottom is the surface's
+/// bottom less padding) and the title's top `title_top`. Nothing is predicted from the viewport:
+/// the library's margin, offsets, snapping and window padding are already in those numbers.
+fn panel_rect(body: Bounds<Pixels>, title_top: Pixels) -> Bounds<Pixels> {
+    let inset = px(DIALOG_BORDER);
+    let top = title_top - px(DIALOG_PAD) - inset;
+    let bottom = body.bottom() + px(DIALOG_PAD) + inset - px(BODY_BLEED);
+    Bounds::new(point(body.origin.x - inset, top), size(body.size.width + inset * 2., (bottom - top).max(px(0.))))
 }
 
 /// The size a picture of `natural` pixels takes in a box of at most `max` (w, h): aspect kept,
@@ -135,6 +143,8 @@ pub(crate) fn tracker(key: impl Into<SharedString>) -> impl IntoElement {
         |_, (), _, _| {},
     )
     .absolute()
+    .top_0()
+    .left_0()
     .size_full()
 }
 
@@ -152,8 +162,8 @@ fn on_screen(b: Bounds<Pixels>, window: &Window) -> bool {
 /// What moves.
 #[derive(Clone)]
 pub(crate) enum Kind {
-    /// A dialog frame of this width, filled with `bg`.
-    Panel { width: f32, bg: Hsla },
+    /// A dialog frame filled with `bg`, sized by what the dialog measures (see [`Probe::title`]).
+    Panel { bg: Hsla },
     /// The picture itself; `aspect` is its natural size, used to fit it in the lightbox.
     Image { texture: Arc<gpui::Image>, aspect: Option<(f32, f32)> },
 }
@@ -165,8 +175,10 @@ struct Shared {
     animating: Cell<bool>,
     /// Width the dialog's content area measured at its last layout (0 = not yet).
     avail_w: Cell<f32>,
-    /// Where the content ends (panel) or the picture box (image), window coordinates.
+    /// The body's visible box (panel) or the picture box (image), window coordinates.
     probe: Cell<Option<Bounds<Pixels>>>,
+    /// Top of the dialog's title (panel), window coordinates.
+    title_top: Cell<Option<Pixels>>,
 }
 
 /// Passed to the dialog builder so an image lightbox can mark its picture box.
@@ -182,13 +194,32 @@ impl Probe {
     /// An absolute child that records its parent's width: the room the picture can take.
     pub(crate) fn mark_avail(&self) -> impl IntoElement + use<> {
         let s = self.0.clone();
-        canvas(move |b, _, _| s.avail_w.set(f32::from(b.size.width)), |_, (), _, _| {}).absolute().size_full()
+        canvas(move |b, _, _| s.avail_w.set(f32::from(b.size.width)), |_, (), _, _| {}).absolute().top_0().left_0().size_full()
+    }
+
+    /// Wraps the dialog's title so its top is measured (panel kind: the surface starts a padding
+    /// above it). The wrapper adds nothing visible.
+    pub(crate) fn title<T: IntoElement>(&self, title: T) -> impl IntoElement + use<T> {
+        let s = self.0.clone();
+        let mark = canvas(move |b, _, _| s.title_top.set(Some(b.origin.y)), |_, (), _, _| {}).absolute().top_0().left_0().size_full();
+        div().relative().child(title).child(mark)
+    }
+
+    /// Like [`Self::mark_box`], clipped to what the dialog shows of it: a body taller than the
+    /// window is cut by the surface (`max_h`), and only the visible part is the surface's.
+    fn mark_body(&self) -> impl IntoElement + use<> {
+        let s = self.0.clone();
+        canvas(move |b, window, _| s.probe.set(Some(b.intersect(&window.content_mask().bounds))), |_, (), _, _| {})
+            .absolute()
+            .top_0()
+            .left_0()
+            .size_full()
     }
 
     /// An absolute child that records its parent's bounds as the morph target (image kind).
     pub(crate) fn mark_box(&self) -> impl IntoElement + use<> {
         let s = self.0.clone();
-        canvas(move |b, _, _| s.probe.set(Some(b)), |_, (), _, _| {}).absolute().size_full()
+        canvas(move |b, _, _| s.probe.set(Some(b)), |_, (), _, _| {}).absolute().top_0().left_0().size_full()
     }
 }
 
@@ -323,9 +354,9 @@ where
         let _keep = &guard;
         let mut d = build(d, w, cx, &probe).entrance(DialogEntrance::None);
         if panel {
-            // Zero-height tail: its bottom is where the content ends.
-            let s = probe.0.clone();
-            d = d.child(canvas(move |b, _, _| s.probe.set(Some(b)), |_, (), _, _| {}).w_full().h(px(0.)));
+            // Fills the body's visible box (absolute, so it takes no room): where the dialog
+            // really laid its content, whatever the library did to the viewport.
+            d = d.child(probe.mark_body());
         }
         if probe.0.animating.get() {
             d = d.overlay(false);
@@ -384,22 +415,16 @@ impl Render for MorphLayer {
         if !a.phase.overlay_visible() {
             return div().into_any_element();
         }
-        // Resolve the target once the dialog has been laid out.
-        if a.to.is_none()
-            && let Some(p) = a.shared.probe.get()
-        {
-            a.to = Some(match &a.kind {
-                Kind::Panel { width, .. } => panel_rect(window.viewport_size(), *width, p.bottom()),
-                Kind::Image { aspect, .. } => contain_rect(p, *aspect),
+        // The target follows the hidden dialog's last layout (content measured late, the picture
+        // resized once the content width is known) until the morph lands.
+        if a.to.is_none() || a.phase == Phase::Opening {
+            let measured = a.shared.probe.get().and_then(|p| match &a.kind {
+                Kind::Panel { .. } => a.shared.title_top.get().map(|t| panel_rect(p, t)),
+                Kind::Image { aspect, .. } => Some(contain_rect(p, *aspect)),
             });
-        }
-        // The target can still change while the dialog is hidden (content measured late, the
-        // picture resized once the content width is known): follow the last layout.
-        if let (Some(p), Phase::Opening) = (a.shared.probe.get(), a.phase) {
-            a.to = Some(match &a.kind {
-                Kind::Panel { width, .. } => panel_rect(window.viewport_size(), *width, p.bottom()),
-                Kind::Image { aspect, .. } => contain_rect(p, *aspect),
-            });
+            if measured.is_some() {
+                a.to = measured;
+            }
         }
         let Some(to) = a.to else {
             // Waiting for the first layout of the hidden dialog.
@@ -452,11 +477,89 @@ impl Render for MorphLayer {
                 .absolute()
                 .size_full()
                 .when(blocking, gpui::InteractiveElement::occlude)
-                .child(div().absolute().size_full().bg(backdrop.opacity(t)))
+                .child(div().absolute().top_0().left_0().size_full().bg(backdrop.opacity(t)))
                 .child(moving),
         )
         .with_priority(100)
         .into_any_element()
+    }
+}
+
+/// Headless harness shared by the morph tests (here and in the dialogs that use it).
+#[cfg(test)]
+pub(crate) mod testkit {
+    use super::*;
+    use gpui::{Context, TestAppContext, VisualTestContext};
+    use gpui_component::Root;
+
+    pub(crate) const TRIGGER: &str = "testkit-trigger";
+
+    pub(crate) struct Host;
+
+    impl Render for Host {
+        fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+            div()
+                .size_full()
+                .child(div().absolute().left(px(10.)).top(px(10.)).w(px(100.)).h(px(30.)).relative().child(tracker(TRIGGER)))
+                .child(layer(cx))
+        }
+    }
+
+    /// A window of `win` size with Root (dialogs), the morph layer and a tracked trigger, drawn once.
+    pub(crate) fn host(cx: &mut TestAppContext, win: gpui::Size<Pixels>) -> &mut VisualTestContext {
+        cx.update(gpui_component::init);
+        let (_, vcx) = cx.add_window_view(|w, cx| {
+            let v = cx.new(|_| Host);
+            Root::new(v, w, cx)
+        });
+        vcx.simulate_resize(win);
+        vcx.run_until_parked();
+        vcx.update(|w, cx| w.draw(cx).clear(cx));
+        vcx
+    }
+
+    pub(crate) fn open(vcx: &mut VisualTestContext, f: impl FnOnce(&mut Window, &mut App)) {
+        vcx.update(|w, cx| f(w, cx));
+    }
+
+    /// Draws until the morph has landed (it runs on wall-clock time) and returns its target rect.
+    pub(crate) fn land(vcx: &mut VisualTestContext) -> Option<Bounds<Pixels>> {
+        for _ in 0..80 {
+            vcx.update(|w, cx| {
+                w.refresh();
+                w.draw(cx).clear(cx);
+            });
+            vcx.run_until_parked();
+            if target(vcx).is_some() && landed(vcx) {
+                break;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(10));
+        }
+        vcx.update(|w, cx| {
+            w.refresh();
+            w.draw(cx).clear(cx);
+        });
+        target(vcx)
+    }
+
+    fn state(vcx: &mut VisualTestContext) -> Option<(Option<Bounds<Pixels>>, Phase)> {
+        vcx.update(|_, cx| {
+            let l = layer(cx).downcast::<MorphLayer>().ok()?;
+            l.read(cx).active.as_ref().map(|a| (a.to, a.phase))
+        })
+    }
+    pub(crate) fn target(vcx: &mut VisualTestContext) -> Option<Bounds<Pixels>> {
+        state(vcx).and_then(|s| s.0)
+    }
+    fn landed(vcx: &mut VisualTestContext) -> bool {
+        state(vcx).is_some_and(|s| s.1 == Phase::Landed)
+    }
+
+    /// Same rect within 1 px on every edge.
+    pub(crate) fn assert_close(a: Bounds<Pixels>, b: Bounds<Pixels>, what: &str) {
+        let d = |x: Pixels, y: Pixels| f32::from(x - y).abs();
+        let ok = d(a.origin.x, b.origin.x) <= 1. && d(a.origin.y, b.origin.y) <= 1. && d(a.size.width, b.size.width) <= 1. && d(a.size.height, b.size.height) <= 1.;
+        assert!(ok, "{what}: morph target {a:?} vs painted {b:?}");
     }
 }
 
@@ -618,10 +721,9 @@ mod tests {
     }
 
     #[test]
-    fn panel_rect_is_centred_a_tenth_down() {
-        let r = panel_rect(size(px(1000.), px(800.)), 560., px(300.));
-        assert_eq!((r.origin.x, r.origin.y, r.size.width), (px(220.), px(80.), px(560.)));
-        assert_eq!(r.size.height, px(300. + DIALOG_PAD - 80.));
+    fn panel_rect_wraps_the_measured_body_and_title() {
+        let r = panel_rect(b(221., 120., 558., 300.), px(96.));
+        assert_eq!(r, b(220., 79., 560., 355.));
     }
 
     #[test]
@@ -629,5 +731,29 @@ mod tests {
         let r = contain_rect(b(0., 0., 400., 200.), Some((100., 100.)));
         assert_eq!((r.size.width, r.size.height, r.origin.x), (px(200.), px(200.), px(100.)));
         assert_eq!(contain_rect(b(0., 0., 4., 2.), None), b(0., 0., 4., 2.));
+    }
+
+    /// The Autopilot-shaped panel's morph ends on the surface the library lays out: centred x,
+    /// its own top, the real height; also in other window sizes and a dialog taller than the window
+    /// (snapped to the margin).
+    #[gpui::test]
+    fn panel_morph_lands_on_the_dialog_surface(cx: &mut gpui::TestAppContext) {
+        for (win, body_h) in [
+            (size(px(1200.), px(900.)), 300.),
+            (size(px(1000.), px(700.)), 200.),
+            (size(px(640.), px(480.)), 120.),
+            (size(px(1000.), px(500.)), 2000.),
+            (size(px(400.), px(600.)), 200.),
+        ] {
+            let vcx = testkit::host(cx, win);
+            testkit::open(vcx, |w, cx| {
+                open(w, cx, testkit::TRIGGER, Kind::Panel { bg: Hsla::white() }, move |d, _, _, probe| {
+                    d.title(probe.title("Title")).w(px(560.)).child(div().h(px(body_h)))
+                });
+            });
+            let to = testkit::land(vcx).expect("morph target");
+            let surface = vcx.debug_bounds("dialog-0").expect("surface painted");
+            testkit::assert_close(to, surface, &format!("{win:?} body {body_h}"));
+        }
     }
 }

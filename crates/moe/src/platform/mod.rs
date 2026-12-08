@@ -13,6 +13,7 @@ pub use unix::*;
 #[cfg(windows)]
 pub use windows::*;
 
+#[cfg(windows)]
 fn feed_stdin(stdin: Option<std::process::ChildStdin>, input: Option<String>) {
     use std::io::Write as _;
 
