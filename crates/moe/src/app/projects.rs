@@ -440,6 +440,7 @@ mod tests {
         assert_eq!(new_project_action(Path::new("/not-git"), &[], false), NewProjectAction::AddAndStartOrchestrator);
     }
 
+    #[cfg(unix)]
     #[test]
     fn a_symlinked_spelling_is_the_same_folder() {
         let d = std::env::temp_dir().join(format!("moe-321-{}", std::process::id()));
