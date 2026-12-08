@@ -258,12 +258,14 @@ CREATE TABLE IF NOT EXISTS bench_runs(
   passed INTEGER NOT NULL, secs REAL NOT NULL, tokens INTEGER NOT NULL, cost REAL, turns INTEGER NOT NULL,
   moe_commit TEXT, note TEXT);
 CREATE INDEX IF NOT EXISTS bench_task ON bench_runs(task, agent, at);
+CREATE TABLE IF NOT EXISTS session_tokens (key TEXT PRIMARY KEY, token TEXT NOT NULL);
 ";
 
 /// 1: schema + `profile_id` + `heal_attempts` applied once (before it, every open re-ran them).
 /// 2: `cards.agent_secs`.
 /// 3: `spent_session_key` + `spent_session_tokens` (per-session baseline of the card's token spend).
-const SCHEMA_VERSION: i64 = 3;
+/// 4: `session_tokens` (the secret each session proves itself to the sessions MCP with; card #287).
+const SCHEMA_VERSION: i64 = 4;
 
 /// Ids per `IN (...)` query: under SQLite's bound-variable limit on every build.
 const IN_CHUNK: usize = 500;
@@ -565,7 +567,30 @@ impl Db {
                AND NOT EXISTS (SELECT 1 FROM session_chunks WHERE instr(session_chunks.body, blobs.hash) > 0)", [])?)
     }
 
+    /// The session's MCP token, minted from `fresh` the first time (a later call returns the stored one).
+    pub fn ensure_session_token(&self, key: &str, fresh: &str) -> Result<String> {
+        self.conn.execute("INSERT OR IGNORE INTO session_tokens(key, token) VALUES(?1, ?2)", params![key, fresh])?;
+        Ok(self.conn.query_row("SELECT token FROM session_tokens WHERE key = ?1", [key], |r| r.get(0))?)
+    }
+
+    /// Gives every key in `keys` a token (minted with `mint`) unless it has one; returns how many were new.
+    pub fn ensure_session_tokens(&self, keys: &[&str], mut mint: impl FnMut() -> String) -> Result<usize> {
+        let mut added = 0;
+        for k in keys {
+            added += self.conn.execute("INSERT OR IGNORE INTO session_tokens(key, token) VALUES(?1, ?2)", params![k, mint()])?;
+        }
+        Ok(added)
+    }
+
+    /// Every `(session key, token)`.
+    pub fn session_tokens(&self) -> Result<Vec<(String, String)>> {
+        let mut st = self.conn.prepare("SELECT key, token FROM session_tokens")?;
+        let rows = st.query_map([], |r| Ok((r.get(0)?, r.get(1)?)))?;
+        Ok(rows.collect::<rusqlite::Result<_>>()?)
+    }
+
     pub fn delete_session(&self, key: &str) -> Result<()> {
+        self.conn.execute("DELETE FROM session_tokens WHERE key = ?1", [key])?;
         self.conn.execute("DELETE FROM session_chunks WHERE key = ?1", [key])?;
         self.conn.execute("DELETE FROM sessions WHERE key = ?1", [key])?;
         Ok(())
@@ -1574,6 +1599,69 @@ mod tests {
         // Opened again: no new backup, and the columns are not added a second time.
         Db::open(&path).unwrap();
         assert_eq!(std::fs::read_dir(dir.join("backups")).unwrap().count(), 1);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn session_tokens_are_minted_once_and_dropped_with_the_session() {
+        let dir = temp_dir("tokens");
+        let db = Db::open(&dir.join("moe.db")).unwrap();
+        assert_eq!(db.ensure_session_token("k", "first").unwrap(), "first");
+        assert_eq!(db.ensure_session_token("k", "second").unwrap(), "first");
+        assert_eq!(db.session_tokens().unwrap(), vec![("k".to_string(), "first".to_string())]);
+        db.delete_session("k").unwrap();
+        assert_eq!(db.session_tokens().unwrap().len(), 0);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn startup_gives_every_session_a_token_once() {
+        let dir = temp_dir("startup-tokens");
+        let db = Db::open(&dir.join("moe.db")).unwrap();
+        let mut n = 0;
+        let mut mint = || {
+            n += 1;
+            format!("t{n}")
+        };
+        assert_eq!(db.ensure_session_token("a", "kept").unwrap(), "kept");
+        assert_eq!(db.ensure_session_tokens(&["a", "b", "c"], &mut mint).unwrap(), 2);
+        assert_eq!(db.ensure_session_tokens(&["a", "b", "c"], &mut mint).unwrap(), 0);
+        let all = db.session_tokens().unwrap();
+        assert_eq!(all.len(), 3);
+        assert!(all.contains(&("a".to_string(), "kept".to_string())));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_database_stamped_at_the_previous_version_gets_the_token_table_and_a_backup() {
+        // Version 3 is what develop had before the token table: sharing it would skip the migration
+        // and leave every MCP caller untrusted.
+        let dir = temp_dir("v3");
+        let path = dir.join("moe.db");
+        {
+            let old = Db::open(&path).unwrap();
+            old.conn.execute_batch("DROP TABLE session_tokens; PRAGMA user_version = 3").unwrap();
+        }
+        let db = Db::open(&path).unwrap();
+        assert_eq!(user_version(&db), 4);
+        assert_eq!(db.session_tokens().unwrap().len(), 0, "table exists");
+        assert_eq!(db.ensure_session_token("k", "t").unwrap(), "t");
+        assert_eq!(std::fs::read_dir(dir.join("backups")).unwrap().count(), 1, "ADR 0040 backup before the bump");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_version_1_database_is_backed_up_before_the_token_table() {
+        let dir = temp_dir("v1");
+        let path = dir.join("moe.db");
+        {
+            let old = Db::open(&path).unwrap();
+            old.conn.execute_batch("DROP TABLE session_tokens; PRAGMA user_version = 1").unwrap();
+        }
+        let db = Db::open(&path).unwrap();
+        assert_eq!(user_version(&db), SCHEMA_VERSION);
+        assert_eq!(std::fs::read_dir(dir.join("backups")).unwrap().count(), 1);
+        assert_eq!(db.session_tokens().unwrap().len(), 0);
         let _ = std::fs::remove_dir_all(&dir);
     }
 }

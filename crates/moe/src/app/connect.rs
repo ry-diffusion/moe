@@ -44,7 +44,16 @@ impl Moe {
     fn mcp_servers(&self, sid: u64) -> Vec<Value> {
         let mut v = self.plugins.mcp_servers();
         match std::env::current_exe() {
-            Ok(exe) => v.push(moe_mcp::server_entry(&exe, &self.sessions.iter().find(|s| s.id == sid).map(|s| s.key.clone()).unwrap_or_default())),
+            Ok(exe) => {
+                let key = self.sessions.iter().find(|s| s.id == sid).map(|s| s.key.clone()).unwrap_or_default();
+                // Minted at the first connect and kept: a reattached agent still holds the one it started with.
+                let token = crate::store::with("session token", |db| db.ensure_session_token(&key, &moe_mcp::new_token()));
+                if let Some(token) = token {
+                    v.push(moe_mcp::server_entry(&exe, &key, &token));
+                } else {
+                    tracing::warn!(sid, "no session token; sessions MCP not offered to this agent");
+                }
+            }
             Err(e) => tracing::warn!(error = %e, "no current exe; sessions MCP not offered"),
         }
         v
