@@ -109,7 +109,7 @@ impl KeepAwake {
         #[cfg(target_os = "macos")]
         {
             Command::new("caffeinate")
-                .args(["-i", "-w", &std::process::id().to_string()])
+                .args(["-i", "-s", "-w", &std::process::id().to_string()])
                 .spawn()
                 .map(|c| Self(Some(c)))
                 .map_err(|e| format!("caffeinate failed: {e}"))

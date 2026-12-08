@@ -44,6 +44,8 @@ pub struct Settings {
     pub appearance: Option<String>,
     /// ntfy topic URL for phone pushes (a secret; unset = off).
     pub push_url: Option<String>,
+    /// "off", "`while_agents_run`" (default) or "always"; the old manual toggle was a bool under this key.
+    pub keep_awake: Option<crate::keep_awake::KeepAwakeMode>,
 }
 
 /// The folded sidebar projects saved under `collapsed` (missing or malformed entries are skipped).
@@ -104,6 +106,7 @@ impl Settings {
             auto_archive: v["auto_archive"].as_bool(),
             collapsed: parse_collapsed(&v),
             push_url: s("push_url"),
+            keep_awake: Some(crate::keep_awake::KeepAwakeMode::from_settings(&v)),
         }
     }
 
@@ -111,7 +114,7 @@ impl Settings {
         let v = json!({
             "lang": self.lang, "agent": self.agent, "cwd": self.cwd, "level": self.level, "projects": self.projects, "plugins": self.plugins, "plugin_approved": self.plugin_approved,
             "thinking": self.thinking, "thinking_display": self.thinking_display, "perm_mode": self.perm_mode, "inspector": self.inspector, "sidebar": self.sidebar, "notifications": self.notifications, "names": self.names, "icons": self.icons,
-            "feat_blast_radius": self.feat_blast_radius, "start_figcraft": self.start_figcraft, "design_thumb_h": self.design_thumb_h, "limit_mode": self.limit_mode, "appearance": self.appearance, "auto_archive": self.auto_archive, "push_url": self.push_url, "collapsed": self.collapsed,
+            "feat_blast_radius": self.feat_blast_radius, "start_figcraft": self.start_figcraft, "design_thumb_h": self.design_thumb_h, "limit_mode": self.limit_mode, "appearance": self.appearance, "auto_archive": self.auto_archive, "push_url": self.push_url, "collapsed": self.collapsed, "keep_awake": self.keep_awake.map(crate::keep_awake::KeepAwakeMode::code),
         });
         crate::store::with("save settings", |db| db.set_setting("app", &v.to_string()));
     }
