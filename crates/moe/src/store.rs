@@ -210,7 +210,7 @@ fn coalesce(mut batch: Vec<Job>) -> Vec<Job> {
             continue;
         }
         let Some(k) = batch[i].key().map(str::to_string) else { continue };
-        let Some(j) = (i + 1..batch.len()).take_while(|&j| !matches!(batch[j], Job::Flush(_))).find(|&j| batch[j].key() == Some(&k)) else { continue };
+        let Some(j) = (i + 1..batch.len()).take_while(|&j| !batch[j].is_barrier()).find(|&j| batch[j].key() == Some(&k)) else { continue };
         let (a, b) = batch.split_at_mut(j);
         if let (Job::Save(_, e), Job::Save(_, l)) = (&mut a[i], &mut b[0]) {
             merge_partial(e, l);
@@ -227,6 +227,16 @@ enum Job {
     /// Drops image blobs no session references; queued after the saves sent before it.
     Gc,
     Flush(std::sync::mpsc::Sender<()>),
+    /// A closure from `call`, run on the writer's connection in queue order.
+    #[allow(dead_code)] // phase 2 (card #301) uses it
+    Run(Run),
+}
+
+/// A request for the io thread: what it is (for the log), when it was queued, and the work.
+struct Run {
+    what: &'static str,
+    queued: std::time::Instant,
+    work: Box<dyn FnOnce(&mut Db) + Send>,
 }
 
 impl Job {
@@ -234,73 +244,194 @@ impl Job {
         match self {
             Job::Save(r, _) => Some(&r.key),
             Job::Delete(k) => Some(k),
-            Job::Gc | Job::Flush(_) => None,
+            Job::Gc | Job::Flush(_) | Job::Run(_) => None,
         }
+    }
+
+    /// Jobs saves are never coalesced across: a `call` must see every save queued before it.
+    fn is_barrier(&self) -> bool {
+        matches!(self, Job::Flush(_) | Job::Run(_))
     }
 }
 
 static WRITER: LazyLock<Mutex<std::sync::mpsc::Sender<Job>>> = LazyLock::new(|| {
     let (tx, rx) = std::sync::mpsc::channel::<Job>();
-    let spawned = std::thread::Builder::new().name("moe-store-writer".into()).spawn(move || {
-        let mut own = Db::open_default().map_err(|e| tracing::warn!(error = %e, "writer connection unavailable; using the shared one")).ok();
-        // Hash of each item slice as last written, per session: only changed slices are written.
-        let mut written = Written::new();
-        // Whether the slice format may be used this run: decided at the first save, after the backup.
-        let mut chunked: Option<bool> = None;
-        while let Ok(first) = rx.recv() {
-            let mut batch = vec![first];
-            batch.extend(rx.try_iter());
-            for job in coalesce(batch) {
-                match job {
-                    Job::Save(mut row, mut t) => {
-                        let started = std::time::Instant::now();
-                        let chunked = *chunked.get_or_insert_with(|| match own.as_ref() {
-                            Some(db) => backup_once(db),
-                            None => with("backup before slices", |db| Ok(backup_once(db))).unwrap_or(false),
-                        });
-                        CHUNKED.store(if chunked { 1 } else { 2 }, std::sync::atomic::Ordering::SeqCst);
-                        let r = match own.as_mut() {
-                            Some(db) => write_snapshot(db, &mut written, chunked, &mut row, &mut t).map_err(|e| tracing::warn!(key = %row.key, error = %e, "saving session failed")).ok(),
-                            None => with("save session", |db| write_snapshot(db, &mut written, chunked, &mut row, &mut t)),
-                        };
-                        match r {
-                            Some(bytes) => tracing::info!(key = %row.key, bytes, ms = started.elapsed().as_millis() as u64, "session saved"),
-                            // Slices the main thread counted as sent may not be on disk: next save rewrites all.
-                            None => after_failed_save(&mut written, &row.key),
-                        }
-                    }
-                    Job::Delete(key) => {
-                        written.remove(&key);
-                        forget(&key);
-                        if let Some(db) = own.as_mut() {
-                            if let Err(e) = db.delete_session(&key) {
-                                tracing::warn!(key, error = %e, "deleting session failed");
-                            }
-                        } else {
-                            with("delete session", |db| db.delete_session(&key));
-                        }
-                    }
-                    Job::Gc => {
-                        let r = match own.as_ref() {
-                            Some(db) => db.gc_blobs().map_err(|e| tracing::warn!(error = %e, "blob gc failed")).ok(),
-                            None => with("blob gc", |db| db.gc_blobs()),
-                        };
-                        if let Some(n) = r {
-                            tracing::info!(removed = n, "unreferenced image blobs deleted");
-                        }
-                    }
-                    Job::Flush(done) => {
-                        let _ = done.send(());
-                    }
-                }
-            }
-        }
+    let spawned = std::thread::Builder::new().name("moe-io".into()).spawn(move || {
+        let own = Db::open_default().map_err(|e| tracing::warn!(error = %e, "writer connection unavailable; using the shared one")).ok();
+        writer_loop(rx, own);
     });
     if let Err(e) = spawned {
-        tracing::error!(error = %e, "store writer thread failed to start");
+        tracing::error!(error = %e, "moe-io thread failed to start");
     }
     Mutex::new(tx)
 });
+
+/// The io thread's body: runs the queue until every sender is gone. `own` is its connection (None:
+/// it borrows the shared one through `with`).
+fn writer_loop(rx: std::sync::mpsc::Receiver<Job>, mut own: Option<Db>) {
+    // Hash of each item slice as last written, per session: only changed slices are written.
+    let mut written = Written::new();
+    // Whether the slice format may be used this run: decided at the first save, after the backup.
+    let mut chunked: Option<bool> = None;
+    while let Ok(first) = rx.recv() {
+        let mut batch = vec![first];
+        batch.extend(rx.try_iter());
+        for job in coalesce(batch) {
+            match job {
+                Job::Save(mut row, mut t) => {
+                    let started = std::time::Instant::now();
+                    let chunked = *chunked.get_or_insert_with(|| match own.as_ref() {
+                        Some(db) => backup_once(db),
+                        None => with("backup before slices", |db| Ok(backup_once(db))).unwrap_or(false),
+                    });
+                    CHUNKED.store(if chunked { 1 } else { 2 }, std::sync::atomic::Ordering::SeqCst);
+                    let r = match own.as_mut() {
+                        Some(db) => write_snapshot(db, &mut written, chunked, &mut row, &mut t).map_err(|e| tracing::warn!(key = %row.key, error = %e, "saving session failed")).ok(),
+                        None => with("save session", |db| write_snapshot(db, &mut written, chunked, &mut row, &mut t)),
+                    };
+                    let took = started.elapsed();
+                    match r {
+                        Some(bytes) => tracing::info!(key = %row.key, bytes, ms = took.as_millis() as u64, "session saved"),
+                        // Slices the main thread counted as sent may not be on disk: next save rewrites all.
+                        None => after_failed_save(&mut written, &row.key),
+                    }
+                    note_io("save session", Default::default(), took);
+                }
+                Job::Delete(key) => {
+                    let started = std::time::Instant::now();
+                    written.remove(&key);
+                    forget(&key);
+                    if let Some(db) = own.as_mut() {
+                        if let Err(e) = db.delete_session(&key) {
+                            tracing::warn!(key, error = %e, "deleting session failed");
+                        }
+                    } else {
+                        with("delete session", |db| db.delete_session(&key));
+                    }
+                    note_io("delete session", Default::default(), started.elapsed());
+                }
+                Job::Gc => {
+                    let started = std::time::Instant::now();
+                    let r = match own.as_ref() {
+                        Some(db) => db.gc_blobs().map_err(|e| tracing::warn!(error = %e, "blob gc failed")).ok(),
+                        None => with("blob gc", |db| db.gc_blobs()),
+                    };
+                    if let Some(n) = r {
+                        tracing::info!(removed = n, "unreferenced image blobs deleted");
+                    }
+                    note_io("blob gc", Default::default(), started.elapsed());
+                }
+                Job::Flush(done) => {
+                    let _ = done.send(());
+                }
+                Job::Run(Run { what, queued, work }) => {
+                    let started = std::time::Instant::now();
+                    let wait = started.duration_since(queued);
+                    match own.as_mut() {
+                        Some(db) => work(db),
+                        None => {
+                            with(what, |db| {
+                                work(db);
+                                Ok(())
+                            });
+                        }
+                    }
+                    note_io(what, wait, started.elapsed());
+                }
+            }
+        }
+    }
+}
+
+/// Past this, an op (or its wait in the queue) makes the UI warn that IO is slow.
+const SLOW_IO: std::time::Duration = std::time::Duration::from_millis(250);
+/// How long the warning stays after the last slow op.
+const SLOW_IO_HOLD: std::time::Duration = std::time::Duration::from_secs(10);
+
+/// Milliseconds since the first IO note, plus 1 (0 means "never"), of the last slow op.
+static LAST_SLOW: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+static IO_EPOCH: LazyLock<std::time::Instant> = LazyLock::new(std::time::Instant::now);
+
+/// Logs one database op (what, ms, queue wait) and raises the slow-IO state when either passes `SLOW_IO`.
+fn note_io(what: &str, wait: std::time::Duration, took: std::time::Duration) {
+    let (wait_ms, ms) = (wait.as_millis() as u64, took.as_millis() as u64);
+    if wait > SLOW_IO || took > SLOW_IO {
+        tracing::warn!(what, ms, wait_ms, "slow IO");
+        LAST_SLOW.store(IO_EPOCH.elapsed().as_millis() as u64 + 1, std::sync::atomic::Ordering::Relaxed);
+    } else {
+        tracing::debug!(what, ms, wait_ms, "database op");
+    }
+}
+
+/// True from a slow op until 10 s pass without another: the UI shows "slow IO" meanwhile.
+pub fn slow_io() -> bool {
+    still_slow(LAST_SLOW.load(std::sync::atomic::Ordering::Relaxed), IO_EPOCH.elapsed().as_millis() as u64)
+}
+
+fn still_slow(last: u64, now_ms: u64) -> bool {
+    last != 0 && now_ms + 1 < last + SLOW_IO_HOLD.as_millis() as u64
+}
+
+/// Runs `f` on the io thread's writer connection, in order after every save, delete and call queued
+/// before it, and resolves with the result (None when it failed or the thread is gone). The caller
+/// awaits it on the gpui executor; nothing blocks the UI. Logs `what`, its ms and its queue wait.
+#[allow(dead_code)] // callers arrive in phase 2 of card #301
+pub fn call<T: Send + 'static>(what: &'static str, f: impl FnOnce(&mut Db) -> moe_db::Result<T> + Send + 'static) -> impl std::future::Future<Output = Option<T>> {
+    let (tx, rx) = futures::channel::oneshot::channel();
+    let work = Box::new(move |db: &mut Db| {
+        let r = f(db).map_err(|e| tracing::warn!(what, error = %e, "database operation failed")).ok();
+        let _ = tx.send(r);
+    });
+    send(Job::Run(Run { what, queued: std::time::Instant::now(), work }));
+    async move { rx.await.ok().flatten() }
+}
+
+#[allow(dead_code)] // callers arrive in phase 2 of card #301
+type ReadWork = Box<dyn FnOnce(&Db) + Send>;
+
+#[allow(dead_code)] // callers arrive in phase 2 of card #301
+static READER: LazyLock<Mutex<std::sync::mpsc::Sender<(&'static str, std::time::Instant, ReadWork)>>> = LazyLock::new(|| {
+    let (tx, rx) = std::sync::mpsc::channel::<(&'static str, std::time::Instant, ReadWork)>();
+    let spawned = std::thread::Builder::new().name("moe-io-read".into()).spawn(move || {
+        // The writer thread creates and migrates the file (ADR 0040): open the reader after it.
+        LazyLock::force(&DB);
+        let own = Db::open_read_only_default().map_err(|e| tracing::warn!(error = %e, "read-only connection unavailable; async reads use the shared one")).ok();
+        for (what, queued, work) in rx {
+            let started = std::time::Instant::now();
+            let wait = started.duration_since(queued);
+            match own.as_ref() {
+                Some(db) => work(db),
+                None => {
+                    with(what, |db| {
+                        work(db);
+                        Ok(())
+                    });
+                }
+            }
+            note_io(what, wait, started.elapsed());
+        }
+    });
+    if let Err(e) = spawned {
+        tracing::error!(error = %e, "moe-io-read thread failed to start");
+    }
+    Mutex::new(tx)
+});
+
+/// Like `read`, off the calling thread: runs `f` on the read-only connection of the `moe-io-read`
+/// thread (WAL: it never waits for the writer) and resolves with the result.
+#[allow(dead_code)] // callers arrive in phase 2 of card #301
+pub fn read_async<T: Send + 'static>(what: &'static str, f: impl FnOnce(&Db) -> moe_db::Result<T> + Send + 'static) -> impl std::future::Future<Output = Option<T>> {
+    let (tx, rx) = futures::channel::oneshot::channel();
+    let work: ReadWork = Box::new(move |db: &Db| {
+        let r = f(db).map_err(|e| tracing::warn!(what, error = %e, "database read failed")).ok();
+        let _ = tx.send(r);
+    });
+    let q = READER.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+    if q.send((what, std::time::Instant::now(), work)).is_err() {
+        tracing::error!(what, "moe-io-read is gone; read dropped");
+    }
+    async move { rx.await.ok().flatten() }
+}
 
 /// Items per stored slice: a save rewrites the slices that changed (usually the last one).
 const CHUNK: usize = 50;
@@ -439,7 +570,7 @@ fn superseded(batch: &[Job]) -> Vec<bool> {
     (0..batch.len())
         .map(|i| {
             let Some(k) = batch[i].key() else { return false };
-            batch[i + 1..].iter().take_while(|j| !matches!(j, Job::Flush(_))).any(|j| j.key() == Some(k))
+            batch[i + 1..].iter().take_while(|j| !j.is_barrier()).any(|j| j.key() == Some(k))
         })
         .collect()
 }
@@ -1051,5 +1182,58 @@ mod tests {
         for x in ["", "-wal", "-shm"] {
             let _ = std::fs::remove_file(format!("{}{x}", p.display()));
         }
+    }
+
+    #[test]
+    fn slow_io_holds_for_ten_seconds_after_the_last_slow_op() {
+        assert!(!still_slow(0, 100));
+        assert!(still_slow(1_001, 1_000));
+        assert!(still_slow(1_001, 10_999));
+        assert!(!still_slow(1_001, 11_001));
+    }
+
+    #[test]
+    fn calls_run_in_queue_order_and_a_write_before_flush_is_on_disk() {
+        let (_db, path) = temp_db("io-order");
+        let (tx, rx) = std::sync::mpsc::channel::<Job>();
+        let p2 = path.to_path_buf();
+        let h = std::thread::Builder::new().name("moe-io-test".into()).spawn(move || writer_loop(rx, Some(Db::open(&p2).unwrap()))).unwrap();
+        let (rtx, rrx) = std::sync::mpsc::channel();
+        for i in 0..20 {
+            let rtx = rtx.clone();
+            let work = Box::new(move |db: &mut Db| {
+                db.set_setting("order", &i.to_string()).unwrap();
+                rtx.send(i).unwrap();
+            });
+            tx.send(Job::Run(Run { what: "test write", queued: std::time::Instant::now(), work })).unwrap();
+        }
+        // Quit: flush, then the file holds the last write.
+        let (ftx, frx) = std::sync::mpsc::channel();
+        tx.send(Job::Flush(ftx)).unwrap();
+        frx.recv_timeout(std::time::Duration::from_secs(10)).unwrap();
+        assert_eq!(rrx.try_iter().collect::<Vec<_>>(), (0..20).collect::<Vec<_>>());
+        assert_eq!(Db::open_read_only(&path).unwrap().setting("order").unwrap().as_deref(), Some("19"));
+        drop(tx);
+        h.join().unwrap();
+    }
+
+    #[test]
+    fn a_long_write_does_not_block_a_read() {
+        let (_db, path) = temp_db("io-read");
+        let (tx, rx) = std::sync::mpsc::channel::<Job>();
+        let p2 = path.to_path_buf();
+        let h = std::thread::Builder::new().name("moe-io-test".into()).spawn(move || writer_loop(rx, Some(Db::open(&p2).unwrap()))).unwrap();
+        let work = Box::new(|db: &mut Db| {
+            db.set_setting("k", "v").unwrap();
+            std::thread::sleep(std::time::Duration::from_millis(800));
+        });
+        tx.send(Job::Run(Run { what: "long write", queued: std::time::Instant::now(), work })).unwrap();
+        std::thread::sleep(std::time::Duration::from_millis(100));
+        let started = std::time::Instant::now();
+        let ro = Db::open_read_only(&path).unwrap();
+        ro.setting("k").unwrap();
+        assert!(started.elapsed() < std::time::Duration::from_millis(400), "the read waited for the writer");
+        drop(tx);
+        h.join().unwrap();
     }
 }

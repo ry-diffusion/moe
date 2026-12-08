@@ -80,14 +80,35 @@ impl Moe {
         self.toasts.set(APP, id, n, now);
     }
 
+    /// Shows a sticky warning while the database io thread is slow (card #301), and drops it 10 s after
+    /// the last slow op; true when the stack changed.
+    fn sync_slow_io_toast(&mut self, now: u64) -> bool {
+        const ID: &str = "slow-io";
+        let shown = self.toasts.items.iter().any(|t| t.plugin == APP && t.id == ID);
+        match (crate::store::slow_io(), shown) {
+            (true, false) => {
+                let title = self.i18n.t("slow-io");
+                let n = Notification { title, body: None, color: moe_plugins::wit_ui::Color::Amber, progress: Progress::None, sticky: true, buttons: vec![] };
+                self.toasts.set(APP, ID, n, now);
+                true
+            }
+            (false, true) => {
+                self.toasts.dismiss(APP, ID);
+                true
+            }
+            _ => false,
+        }
+    }
+
     /// Applies plugin notification changes and expires old toasts; true when the stack changed.
     pub(crate) fn pump_toasts(&mut self) -> bool {
         let now = self.boot_started.elapsed().as_millis() as u64;
         let ops = self.plugins.take_notes();
-        let changed = !ops.is_empty();
+        let mut changed = !ops.is_empty();
         for op in ops {
             self.toasts.apply(op, now);
         }
+        changed |= self.sync_slow_io_toast(now);
         self.toasts.expire(now) || changed
     }
 
