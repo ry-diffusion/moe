@@ -77,7 +77,7 @@ impl Moe {
             let exists = self.sessions.iter().any(|s| s.key == w.session);
             // A watch still waiting keeps its session as it is: an auto-archived worker must not
             // reappear on every poll, and the watch stays until the result arrives.
-            if exists && w.result.is_none() {
+            if keeps_waiting(exists, w.result.is_some()) {
                 continue;
             }
             if let Some(sid) = self.sessions.iter().find(|s| s.key == w.session).map(|s| s.id) {
@@ -108,5 +108,24 @@ impl Moe {
             if let Err(error) = checks::save(&self.check_watches) { tracing::error!(%error, "could not remove completed check monitors"); }
             cx.notify();
         }
+    }
+}
+
+/// A watch whose session exists but has no result yet changes nothing: the session is not
+/// unarchived (an auto-archived worker would reappear on every 30 s poll) and the watch stays.
+fn keeps_waiting(session_exists: bool, has_result: bool) -> bool {
+    session_exists && !has_result
+}
+
+#[cfg(test)]
+mod pending_watch_tests {
+    use super::keeps_waiting;
+
+    #[test]
+    fn a_pending_watch_leaves_its_session_and_itself_alone() {
+        assert!(keeps_waiting(true, false), "pending: no unarchive, not removed");
+        assert!(!keeps_waiting(true, true), "result in: deliver (unarchiving if it was automatic)");
+        assert!(!keeps_waiting(false, false), "no session: the watch is dropped");
+        assert!(!keeps_waiting(false, true));
     }
 }

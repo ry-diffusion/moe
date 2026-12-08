@@ -406,8 +406,6 @@ impl Session {
         out
     }
 
-    /// Drops the agent link after a stop, rewind, migration or exit: nothing is in flight any more,
-    /// including a reattach (a stuck `reattaching` would block every later connect, card #318).
     /// The one "stop the agent and drop its client": kills the agent (through the connection's
     /// generation lock, ADR 0031/0033) and clears every flag that says it is alive or busy.
     /// Callers add their own extras after it (archived, migration resets, ...). It never touches
@@ -418,6 +416,15 @@ impl Session {
         self.turn_started = None;
     }
 
+    /// Ends a session for good: the agent halted and the session archived (MCP `stop_session`
+    /// with `end`, switching an orchestrator off).
+    pub fn halt_and_archive(&mut self) {
+        self.halt_agent();
+        self.archived = true;
+    }
+
+    /// Drops the agent link after a stop, rewind, migration or exit: nothing is in flight any more,
+    /// including a reattach (a stuck `reattaching` would block every later connect, card #318).
     pub fn reset_agent_link(&mut self) {
         self.client = None;
         self.acp_id = None;
@@ -601,6 +608,63 @@ mod tests {
         assert!(!s.archived, "archiving is the caller's extra");
         assert_eq!(s.queued.len(), 1, "queued messages survive a stop");
         assert_eq!(s.connection.generation(), generation, "only a handoff advances the generation (ADR 0031)");
+    }
+
+    /// A session in the state each old stop copy met: alive, mid-turn, connecting.
+    fn busy() -> Session {
+        let mut s = Session::new(1, AgentKind::Claude, ".".into(), Level::Off);
+        s.acp_id = Some("acp".into());
+        s.running = true;
+        s.connecting = true;
+        s.turn_started = Some(std::time::Instant::now());
+        s
+    }
+
+    fn assert_halted(s: &Session) {
+        assert!(s.client.is_none() && s.acp_id.is_none() && !s.running && !s.connecting && !s.reattaching && s.turn_started.is_none());
+    }
+
+    /// Rewind and /clear keep their own extras after the halt: the transcript edit and queue reset.
+    #[test]
+    fn rewind_and_clear_keep_their_extras_after_halt_agent() {
+        let mut s = busy();
+        s.t.resume = Some("r".into());
+        s.halt_agent();
+        s.t.resume = None; // perform_rewind
+        s.t.items.truncate(0);
+        assert_halted(&s);
+        assert!(s.t.resume.is_none() && !s.archived);
+        let mut c = busy();
+        c.queued.push(PendingMessage::new("x".into(), vec![], None));
+        c.halt_agent();
+        c.queue.clear(); // clear_session
+        c.queued.clear();
+        assert_halted(&c);
+        assert!(c.queued.is_empty());
+    }
+
+    /// Task Manager stop, idle-TTL stop, finished-agent stop and stop_fenced_worker are the bare halt:
+    /// not archived, the conversation and queued messages kept (the next message resumes it).
+    #[test]
+    fn plain_stops_keep_the_session_unarchived_with_its_queue() {
+        let mut s = busy();
+        s.queued.push(PendingMessage::new("later".into(), vec![], None));
+        s.t.push_user("hello".into(), vec![]);
+        s.halt_agent();
+        assert_halted(&s);
+        assert!(!s.archived);
+        assert_eq!((s.queued.len(), s.t.items.len()), (1, 1));
+    }
+
+    /// MCP stop_session(end) and stop_orchestrator add `archived = true` and nothing else.
+    #[test]
+    fn ending_a_session_halts_and_archives_it() {
+        let mut s = busy();
+        s.queued.push(PendingMessage::new("later".into(), vec![], None));
+        s.halt_and_archive();
+        assert_halted(&s);
+        assert!(s.archived);
+        assert_eq!(s.queued.len(), 1);
     }
 
     #[test]
