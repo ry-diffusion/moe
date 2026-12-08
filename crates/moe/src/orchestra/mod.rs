@@ -110,6 +110,29 @@ pub fn effective_pick(project: &Path, what: &str) -> Option<String> {
     project_pick(project, what).or_else(|| global_pick(what))
 }
 
+/// The agent and model the user picked for a role (`orch` or `worker`): the project's override, else the global
+/// default. A project's agent override brings its own model (or none), never the global model of another agent.
+pub fn role_pick(project: &Path, role: &str) -> (Option<moe_acp::AgentKind>, Option<String>) {
+    let (agent_key, model_key) = (format!("{role}_agent"), format!("{role}_model"));
+    let agent = effective_pick(project, &agent_key).and_then(|c| moe_acp::AgentKind::from_code(&c));
+    let model = if project_pick(project, &agent_key).is_some() { project_pick(project, &model_key) } else { effective_pick(project, &model_key) };
+    (agent, model)
+}
+
+/// Every project that has a card, sorted and without repeats.
+pub fn card_projects() -> Vec<String> {
+    let mut projects: Vec<String> = store::read("cards", |db| db.cards(None)).unwrap_or_default().into_iter().map(|c| c.project).collect();
+    projects.sort();
+    projects.dedup();
+    projects
+}
+
+/// "#4 (building), #7 (ready)": the open blockers of a card, or None when it is free.
+pub fn blockers_list(id: i64) -> Option<String> {
+    let blockers = store::read("open blockers", |db| db.open_blockers(id)).unwrap_or_default();
+    (!blockers.is_empty()).then(|| blockers.iter().map(|(bid, lane)| format!("#{bid} ({lane})")).collect::<Vec<_>>().join(", "))
+}
+
 pub const LEASE: Duration = Duration::from_secs(30 * 60);
 
 /// An idle agent (no turn running) is stopped after this; its session resumes it later.

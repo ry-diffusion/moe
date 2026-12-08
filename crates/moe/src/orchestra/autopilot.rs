@@ -59,28 +59,6 @@ pub fn set_autopilot(project: &Path, on: bool) {
 
 // ---- picking the next card -----------------------------------------------------------
 
-/// Words that name a friction axis in a consequences note.
-const AXES: [&str; 11] = ["friction", "breaking", "migration", "ux", "disruption", "coordination", "review", "test", "effort", "rollback", "difficulty"];
-
-/// Whether a card's decision log (its consequences note) keeps it from starting by itself:
-/// a score of 4 or 5 on an axis, or a note that says `needs_you`. A score is a 4 or 5 right after
-/// an axis word ("friction 4", "rollback: 5") or written "4/5" / "5/5"; the "/5" of "1/5" and
-/// counts like "touches 4 files" are not scores.
-pub fn held_by_consequences(decisions: &[String]) -> bool {
-    decisions.iter().filter(|d| d.to_lowercase().contains("consequence")).any(|d| {
-        let mut t = d.to_lowercase();
-        if t.contains("needs_you") || t.contains("needs you") {
-            return true;
-        }
-        for scale in ["0–5", "0-5", "0 to 5", "0..5", "0—5"] {
-            t = t.replace(scale, " ");
-        }
-        let t = t.replace("/ 5", "/5");
-        let tokens: Vec<&str> = t.split(|c: char| !c.is_alphanumeric() && c != '/').filter(|w| !w.is_empty()).collect();
-        tokens.iter().enumerate().any(|(i, w)| matches!(*w, "4/5" | "5/5") || (matches!(*w, "4" | "5") && i > 0 && AXES.contains(&tokens[i - 1])))
-    })
-}
-
 /// An inbox card as the picker sees it.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Candidate {
@@ -330,9 +308,7 @@ impl Moe {
         let all = store::read("cards", |db| db.cards(None)).unwrap_or_default();
         self.ensure_consequences(&all, cx);
         super::tmp_sweep::sweep_if_due();
-        let mut projects: Vec<String> = all.into_iter().map(|c| c.project).collect();
-        projects.sort();
-        projects.dedup();
+        let projects = super::card_projects();
         let wanted: Vec<ProbeRequest> = projects
             .into_iter()
             .map(PathBuf::from)
@@ -438,20 +414,15 @@ impl Moe {
                     urgent: c.urgent,
                     created_at: c.created_at,
                     blocked: open_blockers.as_ref().is_none_or(|m| m.get(&c.id).is_some_and(|b| !b.is_empty())),
-                    held: self.autopilot.spawn_failed.contains(&c.id) || held_by_consequences(&decisions(c.id)) || report_pending(c) || crate::design_link::awaiting_start(&decisions(c.id)),
+                    held: self.autopilot.spawn_failed.contains(&c.id) || report_pending(c) || crate::design_link::awaiting_start(&decisions(c.id)),
                 })
                 .collect();
-            // A card without its report or with a high consequences decision waits for the orchestrator; it is told once.
-            let held: Vec<i64> = cands.iter().filter(|c| c.held && !c.blocked && !self.autopilot.spawn_failed.contains(&c.id) && !crate::design_link::awaiting_start(&decisions(c.id))).map(|c| c.id).collect();
+            // A card without its report waits for the orchestrator; it is told once.
+            let held: Vec<i64> = fresh.iter().filter(|c| c.lane == "inbox" && c.session_key.is_none() && report_pending(c)).map(|c| c.id).filter(|id| cands.iter().any(|k| k.id == *id && !k.blocked) && !self.autopilot.spawn_failed.contains(id) && !crate::design_link::awaiting_start(&decisions(*id))).collect();
             for id in held {
                 if self.autopilot.held_told.insert(id) {
-                    tracing::info!(card = id, "autopilot: held by its consequences note");
-                    let pending = fresh.iter().find(|c| c.id == id).is_some_and(report_pending);
-                    let why = if pending {
-                        "its report is not ready. Moe will not start it without a report; retry spawn_worker once it appears, or disable the consequences gate."
-                    } else {
-                        "its consequences decision is high or says needs_you. Check board_list and ask the user before retrying spawn_worker."
-                    };
+                    tracing::info!(card = id, "autopilot: held until its consequences report is ready");
+                    let why = "its report is not ready. Moe will not start it without a report; retry spawn_worker once it appears, or disable the consequences gate.";
                     self.notify_coordinator(project, format!("Autopilot: card #{id} is held: {why}"), false, cx);
                 }
             }
@@ -592,9 +563,7 @@ impl Moe {
     /// A ready card Autopilot will integrate (its project is on, the card unblocked, the checkout clean on the base branch):
     /// the only kind worth waiting for before a build or a batch toast.
     fn integration_pending(&self, only: Option<&Path>) -> bool {
-        let mut projects: Vec<String> = store::read("cards", |db| db.cards(None)).unwrap_or_default().into_iter().map(|c| c.project).collect();
-        projects.sort();
-        projects.dedup();
+        let projects = super::card_projects();
         projects.into_iter().map(PathBuf::from).filter(|p| only.is_none_or(|o| o == p.as_path()) && p.is_dir() && self.autopilot_on(p)).any(|p| {
             let clean = ProjectProbe::clean_or_unknown(self.autopilot.probes.get(&p));
             clean && ready_waiting(&Self::board_cards(&p), |id| store::read("blockers", |db| db.open_blockers(id)).is_none_or(|b| !b.is_empty()))
@@ -603,9 +572,7 @@ impl Moe {
 
     /// The Moe project among the projects Autopilot works on, if any.
     fn moe_project(&self) -> Option<PathBuf> {
-        let mut projects: Vec<String> = store::read("cards", |db| db.cards(None)).unwrap_or_default().into_iter().map(|c| c.project).collect();
-        projects.sort();
-        projects.dedup();
+        let projects = super::card_projects();
         projects.into_iter().map(PathBuf::from).find(|p| is_moe_project(p) && self.autopilot_on(p))
     }
 
@@ -712,24 +679,6 @@ mod tests {
         let held = Candidate { held: true, ..cand(2, true, 2) };
         assert_eq!(next_card(&[blocked.clone(), held.clone(), cand(3, false, 3)]), Some(3));
         assert_eq!(next_card(&[blocked, held]), None);
-    }
-
-    #[test]
-    fn high_friction_or_needs_you_holds_a_card() {
-        let h = |t: &str| held_by_consequences(&[t.to_string()]);
-        assert!(h("Consequences: friction 4 on UX disruption"));
-        assert!(h("Consequences. breaking 1/5, rollback 5/5"));
-        assert!(h("consequences note: needs_you before starting"));
-        assert!(!h("Consequences: friction 0–5 scale. breaking 1, UX 2, coordination 0, review 2, rollback 1"));
-        assert!(!h("Consequences: all axes 0 to 5: 1, 2, 0, 3, 1"));
-        assert!(!h("friction 5 in an ordinary note"), "only the consequences note counts");
-        assert!(!h("Consequences: breaking 1/5, UX 2/5, coordination 0/5, review 3/5, rollback 1/5"), "the /5 is the scale");
-        assert!(!h("Consequences: touches 4 files, 5 screens, friction 1"), "a count is not a score");
-        assert!(h("Consequences: breaking 1/5, rollback 5/5"));
-        assert!(h("Consequences: UX disruption: 4 because the layout moves"));
-        assert!(h("Consequences: rollback difficulty = 5"));
-        assert!(!h("Consequences: 14 files, friction 1"), "4 inside a number is not a score");
-        assert!(!held_by_consequences(&[]));
     }
 
     #[test]

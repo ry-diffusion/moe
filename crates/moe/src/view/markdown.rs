@@ -187,6 +187,7 @@ mod note_tests {
                     heal_attempts: 0,
                     budget_tokens: None,
                     spent_tokens: 0,
+                    agent_secs: 0,
                     external_id: None,
                     note: None,
                     created_at: 0,
