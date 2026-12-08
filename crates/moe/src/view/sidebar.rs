@@ -244,23 +244,13 @@ impl Moe {
                 continue;
             }
             if let Some(cid) = self.coordinator(proj) {
-                vis_ids.extend(self.shown_agents(cid).0);
+                vis_ids.extend(drawn_order(&self.agent_groups(cid)));
             }
-            let wts = self.worktrees.get(proj);
-            let mut groups: Vec<(PathBuf, String, bool)> = vec![];
-            for s in self.sessions.iter().filter(|s| s.parent.is_none() && !s.archived && s.role == "chat" && (&s.cwd == proj || wts.is_some_and(|ws| ws.iter().any(|w| w.path == s.cwd)))) {
-                let b = s.branch_name.clone().unwrap_or_else(|| "—".into());
-                if !groups.iter().any(|(d, gb, _)| d == &s.cwd && gb == &b) {
-                    groups.push((s.cwd.clone(), b, &s.cwd == proj));
-                }
-            }
-            groups.sort_by_key(|g| !g.2);
-            for (dir, b, _) in groups {
-                for s in self.sessions.iter().filter(|s| s.parent.is_none() && !s.archived && s.role == "chat" && s.cwd == dir && s.branch_name.clone().unwrap_or_else(|| "—".into()) == b) {
+            let wts = self.worktrees.get(proj).map(Vec::as_slice).unwrap_or_default();
+            for (dir, b, _) in self.chat_groups(proj, wts) {
+                for s in self.chats_in_group(&dir, &b) {
                     vis_ids.push(s.id);
-                    for child in self.sessions.iter().filter(|c| c.parent == Some(s.id) && c.role != "side") {
-                        vis_ids.push(child.id);
-                    }
+                    vis_ids.extend(self.chat_children(s.id).map(|c| c.id));
                 }
             }
         }
@@ -581,27 +571,15 @@ impl Moe {
             {
                 if let Some(c) = coord {
                     let cid = c.id;
-                    let (shown, hidden) = self.shown_agents(cid);
-                    let pairs: Vec<(u64, Option<i64>)> = shown
-                        .iter()
-                        .filter_map(|id| self.sessions.iter().find(|s| s.id == *id).map(|s| (s.id, leading_card_id(s))))
-                        .collect();
-                    for group in group_card_agents(&pairs) {
+                    let hidden = self.shown_agents(cid).1;
+                    for group in self.agent_groups(cid) {
                         match group {
                             AgentGroup::Single(sid) => {
                                 if let Some(w) = self.sessions.iter().find(|s| s.id == sid) {
                                     list = list.child(self.session_row(w, 26., &visible, p, cx));
                                 }
                             }
-                            AgentGroup::Card { card_id, mut sessions } => {
-                                sessions.sort_by_key(|sid| {
-                                    let role = self.sessions.iter().find(|s| s.id == *sid).map_or("", |s| s.role.as_str());
-                                    match role {
-                                        "worker" => 0,
-                                        "reviewer" => 1,
-                                        _ => 2,
-                                    }
-                                });
+                            AgentGroup::Card { card_id, sessions } => {
                                 let card_title = self
                                     .cards_by_id
                                     .get(&card_id)
@@ -674,7 +652,7 @@ impl Moe {
             }
             // Worktrees nobody opened a session in yet stay folded, like Claude's "Hiding N worktrees".
             let wts = self.worktrees.get(proj).cloned().unwrap_or_default();
-            let unused: Vec<_> = wts.iter().filter(|w| !self.sessions.iter().any(|s| s.cwd == w.path)).cloned().collect();
+            let unused: Vec<_> = wts.iter().filter(|w| worktree_unused(&w.path, self.sessions.iter().map(|s| (s.cwd.as_path(), s.archived)))).cloned().collect();
             if !unused.is_empty() {
                 let shown = self.show_worktrees.contains(proj);
                 let pc = proj.clone();
@@ -704,23 +682,16 @@ impl Moe {
                 }
             }
             // Sessions grouped by (folder, branch): the main checkout first, then worktrees.
-            let mut groups: Vec<(PathBuf, String, bool)> = vec![];
-            for s in self.sessions.iter().filter(|s| s.parent.is_none() && !s.archived && s.role == "chat" && (&s.cwd == proj || wts.iter().any(|w| w.path == s.cwd))) {
-                let b = s.branch_name.clone().unwrap_or_else(|| "—".into());
-                if !groups.iter().any(|(d, gb, _)| d == &s.cwd && gb == &b) {
-                    groups.push((s.cwd.clone(), b, &s.cwd == proj));
-                }
-            }
-            groups.sort_by_key(|g| !g.2);
+            let groups = self.chat_groups(proj, &wts);
             for (dir, b, main) in groups {
-                let in_group: Vec<&Session> = self.sessions.iter().filter(|s| s.parent.is_none() && !s.archived && s.role == "chat" && s.cwd == dir && s.branch_name.clone().unwrap_or_else(|| "—".into()) == b).collect();
+                let in_group = self.chats_in_group(&dir, &b);
                 let last = in_group.iter().filter(|s| s.has_activity()).map(|s| s.last_activity).max();
-                if b != "—" || !main {
+                if b != NO_BRANCH || !main {
                     list = list.child(self.branch_row(hash(&format!("{}{b}", dir.display())), &b, main, last, dir.clone(), p, cx));
                 }
                 for s in in_group {
-                    list = list.child(self.session_row(s, if b == "—" && main { 12. } else { 24. }, &visible, p, cx));
-                    for child in self.sessions.iter().filter(|c| c.parent == Some(s.id) && c.role != "side") {
+                    list = list.child(self.session_row(s, if b == NO_BRANCH && main { 12. } else { 24. }, &visible, p, cx));
+                    for child in self.chat_children(s.id) {
                         list = list.child(self.session_row(child, 44., &visible, p, cx));
                     }
                 }
@@ -976,6 +947,83 @@ impl Moe {
     }
 }
 
+/// Branch label of a session that has none (a plain folder chat).
+const NO_BRANCH: &str = "—";
+
+impl Moe {
+    /// The orchestrator's agents exactly as the sidebar draws them: grouped by card, and
+    /// inside a card worker, then reviewer, then the rest. Render and Shift-range both use it.
+    fn agent_groups(&self, cid: u64) -> Vec<AgentGroup> {
+        let items: Vec<(u64, Option<i64>, &str)> = self
+            .shown_agents(cid)
+            .0
+            .iter()
+            .filter_map(|id| self.sessions.iter().find(|s| s.id == *id).map(|s| (s.id, leading_card_id(s), s.role.as_str())))
+            .collect();
+        order_agent_groups(&items)
+    }
+
+    /// (folder, branch, is the main checkout) groups of a project's chats, main checkout first.
+    fn chat_groups(&self, proj: &PathBuf, wts: &[crate::app::Worktree]) -> Vec<(PathBuf, String, bool)> {
+        let mut groups: Vec<(PathBuf, String, bool)> = vec![];
+        for s in self.sessions.iter().filter(|s| is_top_chat(s) && (&s.cwd == proj || wts.iter().any(|w| w.path == s.cwd))) {
+            let b = s.branch_name.clone().unwrap_or_else(|| NO_BRANCH.into());
+            if !groups.iter().any(|(d, gb, _)| d == &s.cwd && gb == &b) {
+                groups.push((s.cwd.clone(), b, &s.cwd == proj));
+            }
+        }
+        groups.sort_by_key(|g| !g.2);
+        groups
+    }
+
+    fn chats_in_group(&self, dir: &std::path::Path, branch: &str) -> Vec<&Session> {
+        self.sessions
+            .iter()
+            .filter(|s| is_top_chat(s) && s.cwd == dir && s.branch_name.as_deref().unwrap_or(NO_BRANCH) == branch)
+            .collect()
+    }
+
+    fn chat_children(&self, id: u64) -> impl Iterator<Item = &Session> {
+        self.sessions.iter().filter(move |c| c.parent == Some(id) && c.role != "side")
+    }
+}
+
+fn is_top_chat(s: &Session) -> bool {
+    s.parent.is_none() && !s.archived && s.role == "chat"
+}
+
+/// A discovered worktree gets its own row only while no live (unarchived) session sits in it.
+fn worktree_unused<'a>(path: &std::path::Path, sessions: impl IntoIterator<Item = (&'a std::path::Path, bool)>) -> bool {
+    !sessions.into_iter().any(|(cwd, archived)| cwd == path && !archived)
+}
+
+/// Groups agents by card and sorts each card's sessions worker → reviewer → other.
+fn order_agent_groups(items: &[(u64, Option<i64>, &str)]) -> Vec<AgentGroup> {
+    let pairs: Vec<(u64, Option<i64>)> = items.iter().map(|&(id, c, _)| (id, c)).collect();
+    let mut groups = group_card_agents(&pairs);
+    for g in &mut groups {
+        if let AgentGroup::Card { sessions, .. } = g {
+            sessions.sort_by_key(|sid| match items.iter().find(|i| i.0 == *sid).map_or("", |i| i.2) {
+                "worker" => 0,
+                "reviewer" => 1,
+                _ => 2,
+            });
+        }
+    }
+    groups
+}
+
+/// Session ids in the order the groups are drawn.
+fn drawn_order(groups: &[AgentGroup]) -> Vec<u64> {
+    groups
+        .iter()
+        .flat_map(|g| match g {
+            AgentGroup::Single(id) => vec![*id],
+            AgentGroup::Card { sessions, .. } => sessions.clone(),
+        })
+        .collect()
+}
+
 #[derive(Debug, PartialEq, Eq)]
 enum AgentGroup {
     Single(u64),
@@ -1027,5 +1075,26 @@ mod tests {
                 AgentGroup::Single(4),
             ]
         );
+    }
+
+    #[test]
+    fn shift_range_over_grouped_agents_equals_drawn_order() {
+        // shown order: reviewer of #72, lone orchestrator child, worker of #72, worker of #73
+        let items = [(1, Some(72), "reviewer"), (2, None, "worker"), (3, Some(72), "worker"), (4, Some(73), "worker")];
+        let groups = order_agent_groups(&items);
+        // drawn: card #72 (worker 3, reviewer 1), then 2, then 4 — not the raw 1,2,3,4
+        assert_eq!(drawn_order(&groups), vec![3, 1, 2, 4]);
+        let raw: Vec<u64> = items.iter().map(|i| i.0).collect();
+        assert_ne!(raw, drawn_order(&groups));
+    }
+
+    #[test]
+    fn worktree_with_only_an_archived_session_still_gets_a_row() {
+        let wt = std::path::Path::new("/wt/a");
+        let other = std::path::Path::new("/wt/b");
+        assert!(worktree_unused(wt, [(wt, true)]));
+        assert!(worktree_unused(wt, [(other, false)]));
+        assert!(!worktree_unused(wt, [(wt, true), (wt, false)]));
+        assert!(worktree_unused(wt, []));
     }
 }
