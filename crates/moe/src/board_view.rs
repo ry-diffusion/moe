@@ -452,10 +452,13 @@ impl Moe {
                 }
             });
 
-        // ---- Autopilot toggle ----------------------------------------------------------
+        // ---- Autopilot button: opens the settings dialog (Autopilot, gate, agent council) ----
         let auto_on = crate::orchestra::autopilot_enabled(project, coord.is_some());
-        let auto_tip = i.t("autopilot-tip");
-        let proj_for_auto = project.to_path_buf();
+        let fsd_on = crate::orchestra::fsd_enabled(project, coord.is_some());
+        let gate_on = crate::orchestra::gate_enabled();
+        let extras_on = fsd_on || gate_on;
+        let extras_tip = i.t("autopilot-extras");
+        let (entity_ap, proj_ap) = (entity.clone(), project.to_path_buf());
         let autopilot_toggle = h_flex()
             .id("board-autopilot")
             .flex_none()
@@ -472,96 +475,12 @@ impl Moe {
             .font_weight(FontWeight::MEDIUM)
             .text_color(if auto_on { p.acc } else { p.muted })
             .hover(move |st| st.bg(p.hover))
-            .tooltip(move |window, cx| gpui_component::tooltip::Tooltip::new(auto_tip.clone()).max_w(z(360.)).build(window, cx))
-            .on_click(cx.listener(move |this, _, _, cx| {
-                crate::orchestra::set_autopilot(&proj_for_auto, !auto_on);
-                this.autopilot_soon(cx);
-                cx.notify();
-            }))
+            .on_click(move |_, window, cx| crate::autopilot_dialog::open(window, cx, entity_ap.clone(), &proj_ap))
             .child(crate::view::icon(ph!("lightning"), 13., if auto_on { p.acc } else { p.subtle }))
-            .child(i.t(if auto_on { "autopilot-on" } else { "autopilot-off" }));
-        // ---- FSD toggle and the council's decisions (ADR 0029) --------------------------
-        let fsd_on = crate::orchestra::fsd_enabled(project, coord.is_some());
-        let decisions = self.council_cache.get(&project.display().to_string()).cloned().unwrap_or_default();
-        let fsd_toggle = Button::new("board-fsd")
-            .ghost()
-            .small()
-            .child(
-                h_flex()
-                    .gap(z(5.))
-                    .items_center()
-                    .child(crate::view::icon(ph!("git-fork"), 13., if fsd_on { p.acc } else { p.subtle }))
-                    .child(div().text_size(z(12.5)).font_weight(FontWeight::MEDIUM).text_color(if fsd_on { p.acc } else { p.muted }).child(i.t(if fsd_on { "fsd-on" } else { "fsd-off" }))),
-            )
-            .dropdown_menu({
-                let (e, proj, tr_on, tr_head, tr_none, tr_undo) = (entity.clone(), project.to_path_buf(), i.t(if fsd_on { "fsd-on" } else { "fsd-off" }), i.t("council-decisions"), i.t("council-empty"), i.t("council-overturn"));
-                let (tr_members, tr_auto) = (i.t("council-members"), i.t("orch-reviewers-auto"));
-                let tr_roles: Vec<String> = moe_core::council::ROLES.iter().map(|r| i.t(&format!("council-role-{r}"))).collect();
-                move |menu, window, cx| {
-                    let (e0, p0) = (e.clone(), proj.clone());
-                    let mut menu = menu.min_w(z(320.)).item(PopupMenuItem::new(tr_on.clone()).checked(fsd_on).on_click(move |_, _, cx| {
-                        e0.update(cx, |m, cx| m.toggle_fsd(&p0, !fsd_on, cx));
-                    }));
-                    // Who sits on the council, per role; read when the menu opens (it looks up the CLIs).
-                    menu = menu.separator().label(tr_members.clone());
-                    for (member, role_name) in crate::orchestra::council_roster(&proj).into_iter().zip(tr_roles.clone()) {
-                        let engine = match member.engine {
-                            moe_core::council::Engine::Claude => AgentKind::Claude,
-                            moe_core::council::Engine::Codex => AgentKind::Codex,
-                        };
-                        let key = format!("council_{}", member.role);
-                        let cur = crate::orchestra::project_pick(&proj, &format!("{key}_agent")).as_deref().and_then(AgentKind::from_code);
-                        let model = (!member.model.is_empty()).then(|| member.model.clone());
-                        let label = match &model {
-                            Some(m) => format!("{role_name}: {} · {m}", engine.name()),
-                            None => format!("{role_name}: {}", engine.name()),
-                        };
-                        let (e, proj, auto) = (e.clone(), proj.clone(), tr_auto.clone());
-                        menu = menu.submenu(label, window, cx, move |sub, _, cx| {
-                            let models = e.read(cx).models_for(engine);
-                            pick_menu(sub.min_w(z(220.)), &e, &proj, &key, &[AgentKind::Claude, AgentKind::Codex], cur, (engine, model.clone()), models, auto.clone())
-                        });
-                    }
-                    menu = menu.separator().label(tr_head.clone());
-                    if decisions.is_empty() {
-                        menu = menu.label(tr_none.clone());
-                    }
-                    for d in decisions.iter().take(8) {
-                        let (e, id) = (e.clone(), d.id);
-                        let text = format!("#{} {}{}{}", d.card_id, if d.overturned { "↩ " } else { "" }, d.choice.chars().take(70).collect::<String>(), if d.overturned { String::new() } else { format!(" · {tr_undo}") });
-                        menu = menu.item(PopupMenuItem::new(text).disabled(d.overturned).on_click(move |_, _, cx| {
-                            e.update(cx, |this, cx| this.council_overturn(id, cx));
-                        }));
-                    }
-                    menu
-                }
+            .child(i.t(if auto_on { "autopilot-on" } else { "autopilot-off" }))
+            .when(extras_on, |d| {
+                d.child(div().id("board-autopilot-extras").size(z(6.)).rounded_full().bg(p.acc).tooltip(move |window, cx| gpui_component::tooltip::Tooltip::new(extras_tip.clone()).build(window, cx)))
             });
-        let gate_on = crate::orchestra::gate_enabled();
-        let gate_tip = i.t("consequences-gate-tip");
-        let gate_toggle = h_flex()
-            .id("board-consequences-gate")
-            .flex_none()
-            .h(z(30.))
-            .px(z(10.))
-            .gap(z(6.))
-            .items_center()
-            .rounded(z(8.))
-            .cursor_pointer()
-            .bg(if gate_on { p.acc.opacity(0.14) } else { p.chrome })
-            .border_1()
-            .border_color(if gate_on { p.acc.opacity(0.45) } else { p.line })
-            .text_size(z(12.5))
-            .font_weight(FontWeight::MEDIUM)
-            .text_color(if gate_on { p.acc } else { p.muted })
-            .hover(move |st| st.bg(p.hover))
-            .tooltip(move |window, cx| gpui_component::tooltip::Tooltip::new(gate_tip.clone()).max_w(z(360.)).build(window, cx))
-            .on_click(cx.listener(move |this, _, _, cx| {
-                crate::orchestra::set_gate_enabled(!gate_on);
-                this.autopilot_soon(cx);
-                cx.notify();
-            }))
-            .child(crate::view::icon(ph!("warning-circle"), 13., if gate_on { p.acc } else { p.subtle }))
-            .child(i.t(if gate_on { "consequences-gate-on" } else { "consequences-gate-off" }));
         // ---- Header ---------------------------------------------------------------------
         let wip_label = i.ta("board-wip", &[("n", wip.into()), ("max", wip_max.into()), ("waiting", waiting.into())]);
         let header = h_flex()
@@ -604,13 +523,7 @@ impl Moe {
                     ),
             )
             .child(div().flex_1())
-            .child(gate_toggle)
             .child(autopilot_toggle)
-            .child({
-                // A div owns the tooltip: Button's text tooltip can't be width-limited, and this one is long.
-                let tip = i.t("fsd-tip");
-                div().id("board-fsd-tip").tooltip(move |window, cx| gpui_component::tooltip::Tooltip::new(tip.clone()).max_w(z(360.)).build(window, cx)).child(fsd_toggle)
-            })
             .child(
                 h_flex()
                     .flex_none()
