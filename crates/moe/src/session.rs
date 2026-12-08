@@ -631,7 +631,7 @@ mod tests {
         s.t.resume = Some("r".into());
         s.halt_agent();
         s.t.resume = None; // perform_rewind
-        s.t.items.truncate(0);
+        s.t.items.clear();
         assert_halted(&s);
         assert!(s.t.resume.is_none() && !s.archived);
         let mut c = busy();
@@ -643,7 +643,7 @@ mod tests {
         assert!(c.queued.is_empty());
     }
 
-    /// Task Manager stop, idle-TTL stop, finished-agent stop and stop_fenced_worker are the bare halt:
+    /// Task Manager stop, idle-TTL stop, finished-agent stop and `stop_fenced_worker` are the bare halt:
     /// not archived, the conversation and queued messages kept (the next message resumes it).
     #[test]
     fn plain_stops_keep_the_session_unarchived_with_its_queue() {
@@ -656,7 +656,7 @@ mod tests {
         assert_eq!((s.queued.len(), s.t.items.len()), (1, 1));
     }
 
-    /// MCP stop_session(end) and stop_orchestrator add `archived = true` and nothing else.
+    /// MCP `stop_session` (end) and `stop_orchestrator` add `archived = true` and nothing else.
     #[test]
     fn ending_a_session_halts_and_archives_it() {
         let mut s = busy();
