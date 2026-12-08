@@ -31,6 +31,7 @@ impl Moe {
             design_thumb_h: self.design_thumb_h,
             limit_mode: Some(self.limit_mode.code().into()),
             auto_archive: Some(self.auto_archive),
+            io_warning: Some(self.io_warning),
             appearance: Some(self.appearance.clone()),
             collapsed: { let mut c: Vec<_> = self.collapsed.iter().cloned().collect(); c.sort(); c },
             push_url: self.push_url.clone(),
