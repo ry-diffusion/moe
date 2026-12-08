@@ -175,6 +175,16 @@ impl Moe {
         self.plugins.card_moved(card, from);
     }
 
+    /// For lane changes the store makes itself (a lease takes inbox → building, an expiry building →
+    /// inbox): re-reads the card and tells the plugins if its lane really differs from `from`.
+    pub(crate) fn card_lane_changed(&self, id: i64, from: &str) {
+        if let Some(card) = store::read("card", |db| db.card(id))
+            && let Some(from) = moved_from(from, &card)
+        {
+            self.plugins_card_moved(&card, from);
+        }
+    }
+
     /// On launch, after sessions are restored: picks up what the last run left in memory only
     /// (card #253): validating cards (gates or reviewer), an interrupted integrate, councils
     /// in flight, and workers whose last call may have hit the closed socket. The decisions are
@@ -640,6 +650,8 @@ impl Moe {
                     s.title = format!("#{id} {}", card.title);
                 }
                 self.save(sid);
+                // The lease moved the card inbox → building behind move_card's back: plugins hear it too.
+                self.card_lane_changed(id, &card.lane);
                 self.start_worker_brief(sid, id, project.clone(), base, epoch, brief, cx);
                 self.board_changed(cx);
                 tracing::info!(card = id, sid, %branch, epoch, "worker spawned");
@@ -693,7 +705,12 @@ impl Moe {
 
 /// An archived worker was put away on purpose: it is never revived.
 /// A card that left building/validating needs no target (ADR 0036).
-fn frees_target(before: &str, after: &str) -> bool {
+/// The lane a card left, when `card` (read after a change) sits in another one.
+pub(crate) fn moved_from<'a>(before: &'a str, card: &Card) -> Option<&'a str> {
+    (before != card.lane).then_some(before)
+}
+
+pub(crate) fn frees_target(before: &str, after: &str) -> bool {
     matches!(before, "building" | "validating") && matches!(after, "ready" | "done" | "inbox")
 }
 
@@ -723,6 +740,28 @@ fn wip_refusal(wip: i64, gates: i64, limit: i64) -> Option<String> {
 
 #[cfg(test)]
 mod tests {
+    /// Lane changes the store makes itself (lease, expiry) must be seen as moves, so plugins hear them.
+    #[test]
+    fn lease_and_expiry_lane_changes_are_reported_as_moves() {
+        use moe_db::{Db, NewCard};
+        let db = Db::memory().unwrap();
+        let id = db.add_card(&NewCard { project: "p".into(), title: "c".into(), ..Default::default() }).unwrap();
+        let mut events: Vec<(String, String)> = vec![];
+        let mut record = |before: &str, db: &Db| {
+            let card = db.card(id).unwrap();
+            if let Some(from) = super::moved_from(before, &card) {
+                events.push((from.into(), card.lane));
+            }
+        };
+        db.lease(id, "w1", None, None, std::time::Duration::from_secs(60)).unwrap();
+        record("inbox", &db);
+        record("building", &db); // nothing moved: no event
+        assert_eq!(db.expire_leases(moe_db::now() + 3600).unwrap(), vec![id]);
+        record("building", &db);
+        assert_eq!(events, vec![("inbox".into(), "building".into()), ("building".into(), "inbox".into())]);
+        assert!(super::frees_target("building", "inbox"), "expiry frees the idle target like a move to the inbox");
+    }
+
     #[test]
     fn spawn_is_refused_only_when_working_cards_fill_the_limit() {
         use moe_db::{Db, NewCard};
