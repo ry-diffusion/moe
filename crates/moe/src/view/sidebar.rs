@@ -252,7 +252,15 @@ impl Moe {
                 }
             }
         }
-        let archived_ids = if self.show_archived { archived_newest_first(self.sessions.iter().filter(|s| s.archived).map(|s| s.id)) } else { vec![] };
+        // The archived ids drawn: search hits while a query is active, else the newest; bounded by the pages loaded (#326).
+        let aq = self.archived_search.read(cx).value().trim().to_string();
+        let archived_ids: Vec<u64> = if !self.show_archived {
+            vec![]
+        } else if aq.is_empty() {
+            archived_newest_first(self.sessions.iter().filter(|s| s.archived).map(|s| s.id))
+        } else {
+            archived_newest_first(self.arch_search.view(&aq).0.iter().map(|h| h.sid))
+        };
         let archived_shown = archived_rows_to_build(archived_ids.len(), self.archived_pages);
         vis_ids.extend(archived_ids.iter().take(archived_shown));
         let visible = Arc::new(vis_ids);
@@ -588,15 +596,8 @@ impl Moe {
                                 ),
                         )
                         .child(div().id("projects").track_scroll(&self.projects_scroll).flex_1().min_h_0().overflow_y_scroll().pb(z(12.)).child(list).when(self.show_archived, |d| {
-                            let aq = self.archived_search.read(cx).value().trim().to_string();
-                            // Searching: the cached hits (ids, newest first); otherwise every archived id. Either way only a bounded prefix is built (#326).
-                            let ids: Vec<u64> = if aq.is_empty() {
-                                archived_ids.clone()
-                            } else {
-                                let (hits, _) = self.arch_search.view(&aq);
-                                archived_newest_first(hits.iter().map(|h| h.sid))
-                            };
-                            let shown = archived_rows_to_build(ids.len(), self.archived_pages);
+                            let ids = &archived_ids;
+                            let shown = archived_shown;
                             // Lazy load: near the end of the scroll the next page is appended, no button.
                             // `max` is last frame's layout: 0 on the first frame after opening (no page is loaded then), and a
                             // page is only loaded again once the content has grown past the max seen at the previous load.
@@ -1001,6 +1002,22 @@ mod tests {
         assert!(worktree_unused(wt, [(other, false)]));
         assert!(!worktree_unused(wt, [(wt, true), (wt, false)]));
         assert!(worktree_unused(wt, []));
+    }
+
+    /// Element count for the archived section (#326): one `session_row` per id drawn, so the rows built
+    /// are `archived_rows_to_build`. Before the fix every archived session got a row.
+    #[test]
+    fn archived_row_tree_for_536_sessions_is_50_not_536() {
+        let ids: Vec<u64> = (1..=536).collect();
+        let before = ids.len(); // old render: `for s in archived { session_row }`
+        let after = archived_newest_first(ids.iter().copied()).into_iter().take(archived_rows_to_build(ids.len(), 1)).count();
+        assert_eq!((before, after), (536, 50));
+        // Scrolling to the end loads pages until all 536 exist, one page at a time.
+        let mut pages = 1;
+        while should_load_next_page(archived_rows_to_build(536, pages), 536, archived_rows_to_build(536, pages)) {
+            pages += 1;
+        }
+        assert_eq!((pages, archived_rows_to_build(536, pages)), (11, 536));
     }
 
     #[test]
