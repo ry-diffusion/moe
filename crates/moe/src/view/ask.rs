@@ -66,7 +66,7 @@ impl Moe {
                     .into_any_element(),
             });
         if waiting {
-            card.with_animation(eid("permpulse", k), Animation::new(Duration::from_millis(1600)).repeat().with_easing(pulsating_between(0.35, 0.9)), move |el, v| el.border_color(p.amber.opacity(v))).into_any_element()
+            card.with_animation(eid("permpulse", k), Animation::new(Duration::from_millis(1600)).repeat().with_easing(pulsating_between(0.35, 0.9)).with_steps(16), move |el, v| el.border_color(p.amber.opacity(v))).into_any_element()
         } else {
             card.into_any_element()
         }
