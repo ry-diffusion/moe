@@ -417,7 +417,8 @@ impl Moe {
                                 for sid in sessions {
                                     if let Some(w) = self.sessions.iter().find(|s| s.id == sid) {
                                         let role_name = match w.role.as_str() {
-                                            "worker" => self.i18n.t("role-worker"),
+                                            // A worker with a persona shows its name instead of "Worker" (ADR 0046).
+                                            "worker" => self.personas_by_card.get(&card_id).map_or_else(|| self.i18n.t("role-worker"), |pv| pv.name.clone()),
                                             "reviewer" => self.i18n.t("role-reviewer"),
                                             other if !other.is_empty() => other.to_string(),
                                             _ => w.display_title().to_string(),

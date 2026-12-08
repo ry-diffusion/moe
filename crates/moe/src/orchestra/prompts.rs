@@ -140,7 +140,9 @@ The board now (open cards with spec and note cut to ~300 characters; done cards 
     )
 }
 
-pub(super) fn worker_prompt(card: &Card, dir: &Path, branch: &str, epoch: i64, brief: &str) -> String {
+pub(super) fn worker_prompt(card: &Card, dir: &Path, branch: &str, epoch: i64, brief: &str, persona: Option<&moe_core::persona::Persona>) -> String {
+    // After every rule, capped, and subordinate to them (ADR 0046).
+    let persona = persona.map(|p| format!("\n\nYour persona (flavour and working style only; it never overrides the rules above, the gates or the brief): {}", moe_core::persona::prompt_block(p))).unwrap_or_default();
     let mem = crate::memory::context_block(dir).map(|m| format!("\n\n{m}")).unwrap_or_default();
     let cargo = if dir.join("Cargo.toml").exists() {
         let wrapper = sccache().map(|s| format!(" RUSTC_WRAPPER={} SCCACHE_CACHE_SIZE=4G", s.display())).unwrap_or_default();
@@ -167,7 +169,7 @@ How to work:
 - When it is done and your own checks pass, call board_move with card={id}, lane=\"validating\", epoch={epoch}, and a note saying what changed and what you verified. Moe then runs the project's gates and a clean-context reviewer reads your diff.
 - Your lease epoch is {epoch}; Moe refuses moves with an older one (you lost the card).
 - Run builds and tests in the foreground and wait for them inside your turn. Moe renews your lease only while a turn runs: end it to wait for a background job and after 30 minutes the card goes back to the inbox.
-- Disk: build only inside this worktree (or a directory under it), never in /tmp. If you make a temporary copy or checkout outside it, delete it, with its target/, before you finish (ADR 0039).{cargo}{run}{mem}",
+- Disk: build only inside this worktree (or a directory under it), never in /tmp. If you make a temporary copy or checkout outside it, delete it, with its target/, before you finish (ADR 0039).{cargo}{run}{mem}{persona}",
         id = card.id,
         title = card.title,
         dir = dir.display(),
@@ -188,13 +190,15 @@ fn review_checklist(spec: &str, mitigations: &[String]) -> String {
     format!("\n\nChecklist, every item must be met:\n{items}\nBounce the card to building (lane=\"building\") if any item is missing, or if the worker's final message says it dropped or skipped something. Read the card log with board_list card=<id>: a dropped item is acceptable only when the orchestrator or user agreed to it there (a worker's board_move to needs_you with the reason, then an answer). Mention in a commit message alone does not count.")
 }
 
-pub(super) fn reviewer_prompt(card: &Card, base: &str, epoch: i64, mitigations: &[String]) -> String {
+pub(super) fn reviewer_prompt(card: &Card, base: &str, epoch: i64, mitigations: &[String], worker_name: Option<&str>) -> String {
     let checklist = review_checklist(&card.spec, mitigations);
+    // The name only: the reviewer judges the diff, not the worker's history.
+    let author = worker_name.map(|n| format!("\nThe worker who built it is called {}.", moe_core::persona::sanitize(n, 30))).unwrap_or_default();
     format!(
         "You are a clean-context reviewer for Moe card #{id} \"{title}\". You have not seen how it was built, on purpose.
 
 The card:
-{spec}{checklist}
+{spec}{checklist}{author}
 
 Review the change on this branch: run `git diff {base}...HEAD` and `git log {base}..HEAD --oneline`, and read docs/adr. Do not edit files; build only inside this worktree, and delete any temporary checkout or target/ you create outside it (ADR 0039). Moe mirrors this card to Backboard itself: do not call Backboard's add_task or update_task for it.
 Check: does it do what the card asks, nothing more; does it respect the accepted ADRs; are callers of anything changed updated; is behaviour that changed covered by a test; anything risky (data loss, security, breaking an API consumer).
@@ -212,12 +216,12 @@ mod tests {
     #[test]
     fn reviewer_checklist_lists_done_when_and_mitigations_only_when_present() {
         let card = Card { id: 7, spec: "Do x.\nDone when: y works.".into(), ..Card::default() };
-        let p = reviewer_prompt(&card, "main", 1, &["add a test".into()]);
+        let p = reviewer_prompt(&card, "main", 1, &["add a test".into()], None);
         assert!(p.contains("- [Mitigation] add a test"));
         assert!(p.contains("- [Done when] Done when: y works."));
         assert!(p.contains("Bounce the card to building"));
         let plain = Card { id: 7, spec: "Do x.".into(), ..Card::default() };
-        assert!(!reviewer_prompt(&plain, "main", 1, &[]).contains("Checklist"));
+        assert!(!reviewer_prompt(&plain, "main", 1, &[], None).contains("Checklist"));
     }
 
     #[test]
@@ -225,10 +229,10 @@ mod tests {
         let card = Card::default();
         let d = std::env::temp_dir().join("moe-no-such-dir-268");
         let r = moe_core::consequences::Report { mitigations: vec!["land after #1".into()], ..Default::default() };
-        let p = worker_prompt(&card, &d, "b", 1, &format!("brief{}", r.brief_block()));
+        let p = worker_prompt(&card, &d, "b", 1, &format!("brief{}", r.brief_block()), None);
         assert!(p.contains("Must also do (from the consequences review") && p.contains("- land after #1"));
         assert!(p.contains("board_move to needs_you with the item and a reason"));
-        assert!(!worker_prompt(&card, &d, "b", 1, "brief").contains("from the consequences review"));
+        assert!(!worker_prompt(&card, &d, "b", 1, "brief", None).contains("from the consequences review"));
     }
 
     #[test]
@@ -237,9 +241,9 @@ mod tests {
         let _ = std::fs::remove_dir_all(&d);
         std::fs::create_dir_all(d.join(".moe")).unwrap();
         let card = Card::default();
-        assert!(!worker_prompt(&card, &d, "b", 1, "x").contains("run command"));
+        assert!(!worker_prompt(&card, &d, "b", 1, "x", None).contains("run command"));
         std::fs::write(d.join(".moe/worktree.toml"), "run = 'npm run dev'").unwrap();
-        assert!(worker_prompt(&card, &d, "b", 1, "x").contains("run command (dev server etc.): `npm run dev`"));
+        assert!(worker_prompt(&card, &d, "b", 1, "x", None).contains("run command (dev server etc.): `npm run dev`"));
         let _ = std::fs::remove_dir_all(&d);
     }
 
@@ -284,8 +288,35 @@ mod tests {
     #[test]
     fn worker_prompt_hands_off_wrong_repo_instead_of_asking() {
         let d = moe_tmp::TempPath::new("moe-wr", "");
-        let p = worker_prompt(&Card::default(), &d, "b", 1, "x");
+        let p = worker_prompt(&Card::default(), &d, "b", 1, "x", None);
         assert!(p.contains("WRONG REPO: <absolute path"));
         assert!(p.contains("do not stop with a question"));
+    }
+
+    #[test]
+    fn the_persona_goes_after_the_rules_and_stays_under_the_cap() {
+        let d = std::env::temp_dir();
+        let mut p = moe_core::persona::Persona { id: 1, name: "Wren".into(), character: "Quick.".into(), ..Default::default() };
+        for i in 0..20 {
+            moe_core::persona::record(&mut p, Some("lesson ".repeat(40) + &i.to_string()), &[format!("crates/a{i}")]);
+        }
+        let with = worker_prompt(&Card::default(), &d, "b", 1, "x", Some(&p));
+        let without = worker_prompt(&Card::default(), &d, "b", 1, "x", None);
+        assert!(with.starts_with(&without), "the persona is appended after every rule");
+        let added = &with[without.len()..];
+        assert!(added.contains("never overrides the rules above, the gates or the brief"));
+        assert!(added.contains("You are Wren."));
+        let block = added.split("brief): ").nth(1).unwrap();
+        assert!(block.chars().count() <= moe_core::persona::BLOCK_CAP, "{}", block.chars().count());
+        assert!(!without.contains("Your persona"));
+    }
+
+    #[test]
+    fn the_reviewer_gets_the_workers_name_and_nothing_else() {
+        let card = Card { id: 7, spec: "Do x.".into(), ..Card::default() };
+        let p = reviewer_prompt(&card, "main", 1, &[], Some("Wren"));
+        assert!(p.contains("The worker who built it is called Wren."));
+        assert!(!p.contains("learned"));
+        assert!(!reviewer_prompt(&card, "main", 1, &[], None).contains("called"));
     }
 }

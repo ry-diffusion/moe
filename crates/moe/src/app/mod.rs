@@ -173,6 +173,8 @@ pub struct Moe {
     pub board_lanes_scroll: gpui::ScrollHandle,
     /// Cached board cards by id (refreshed on startup and board changes) for `#<id>` hover previews.
     pub cards_by_id: Arc<HashMap<i64, moe_db::Card>>,
+    /// Persona of the worker on each card (name, character line, lesson count); refreshed with the board.
+    pub personas_by_card: Arc<HashMap<i64, crate::orchestra::personas::PersonaView>>,
     /// The same cards, urgent first then oldest first, sorted once when the cache is built (pollers read it every 500 ms).
     pub cards_sorted: Arc<Vec<moe_db::Card>>,
     /// Per card, rebuilt with the cache: (sent back to building, a reviewer is open). Feeds the sidebar badges.
@@ -310,6 +312,8 @@ pub struct BoardSnapshot {
     pub council: HashMap<String, Vec<moe_db::CouncilDecision>>,
     /// Stored report revisions of the inbox and ready cards, for the consequences check of this change.
     pub revs: crate::orchestra::Revs,
+    /// The persona working each card (ADR 0046), for worker rows and footers.
+    pub personas: HashMap<i64, crate::orchestra::personas::PersonaView>,
 }
 
 /// One `cards` read plus three `IN` queries (events, frames, blockers) and one query per project with council decisions.
@@ -359,7 +363,8 @@ fn build_board_snapshot(db: &moe_db::Db) -> Result<BoardSnapshot, moe_db::DbErro
             council.insert(project, list);
         }
         let revs = crate::orchestra::load_revs(db, &cards)?;
-        Ok(BoardSnapshot { cards, meta, council, revs })
+        let personas = crate::orchestra::personas::views_by_card(db)?;
+        Ok(BoardSnapshot { cards, meta, council, revs, personas })
     }
 }
 
@@ -479,6 +484,7 @@ impl Moe {
             board_version: 0,
             board_lanes_scroll: gpui::ScrollHandle::new(),
             cards_by_id: Arc::new(boot.cards.iter().map(|c| (c.id, c.clone())).collect()),
+            personas_by_card: Arc::default(),
             cards_sorted: Arc::new(cache::sorted_cards(boot.cards.iter().cloned())),
             card_flags: Arc::default(),
             card_meta: Arc::new(boot.meta),

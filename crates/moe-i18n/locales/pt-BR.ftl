@@ -841,3 +841,6 @@ slow-io-row = { $ms } ms · { $n ->
 }
 set-io-warning = Aviso de E/S lenta
 set-io-warning-hint = Mostra "E/S lenta" na barra de título quando o banco está lento (p95 acima de 2 s nos últimos 30 s, ou um job na fila há mais de 5 s) e some depois de 30 s abaixo de 1 s. Desligue se der alarme falso.
+
+# Worker personas (card #293)
+persona-tip = { $name }: { $character } Lições aprendidas: { $n }.
