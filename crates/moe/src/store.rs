@@ -43,6 +43,58 @@ pub fn with<T>(what: &str, f: impl FnOnce(&mut Db) -> moe_db::Result<T>) -> Opti
     }
 }
 
+// ---- settings cache ------------------------------------------------------------------
+//
+// Pollers (notifications, tray) and the board's render read project settings (autopilot, fsd, gate, wip limit,
+// picks, base branch) several times a second on the UI thread. Those reads are served from memory. Every write
+// from this process goes through `set_setting`, which updates the cache with the written value. A write from
+// another process (a plugin's own connection, a second Moe) is seen after at most `SETTING_TTL`: that is the
+// explicit staleness bound.
+
+/// How long a cached setting is trusted before it is read again (covers writes by other processes).
+pub const SETTING_TTL: std::time::Duration = std::time::Duration::from_secs(5);
+
+/// key → (value, when it was loaded or written).
+#[derive(Default)]
+pub struct SettingsCache {
+    map: std::collections::HashMap<String, (Option<String>, std::time::Instant)>,
+}
+
+impl SettingsCache {
+    /// The cached value of `key` if it is younger than `SETTING_TTL` at `now`, else loads it with `load` and keeps it.
+    pub fn get(&mut self, key: &str, now: std::time::Instant, load: impl FnOnce() -> Option<String>) -> Option<String> {
+        if let Some((v, at)) = self.map.get(key)
+            && now.saturating_duration_since(*at) < SETTING_TTL
+        {
+            return v.clone();
+        }
+        let v = load();
+        self.map.insert(key.to_string(), (v.clone(), now));
+        v
+    }
+
+    /// Records a value just written.
+    pub fn put(&mut self, key: &str, value: &str, now: std::time::Instant) {
+        self.map.insert(key.to_string(), (Some(value.to_string()), now));
+    }
+}
+
+static SETTINGS: LazyLock<Mutex<SettingsCache>> = LazyLock::new(|| Mutex::new(SettingsCache::default()));
+
+/// A setting's value, from memory when fresh (see `SETTING_TTL`), else from the database.
+pub fn setting(key: &str) -> Option<String> {
+    let mut c = SETTINGS.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+    // The load runs under the cache lock so two threads don't both read; reads use their own connection.
+    c.get(key, std::time::Instant::now(), || read("setting", |db| db.setting(key)).flatten())
+}
+
+/// Writes a setting and updates the cache: the one write path for settings read through `setting`.
+pub fn set_setting(what: &str, key: &str, value: &str) -> Option<()> {
+    with(what, |db| db.set_setting(key, value))?;
+    SETTINGS.lock().unwrap_or_else(std::sync::PoisonError::into_inner).put(key, value, std::time::Instant::now());
+    Some(())
+}
+
 /// The app's read-only connection: in WAL a reader never waits for a writer, so reads (cards, events,
 /// settings, frames) go here and do not queue behind a write's busy wait on `DB` (ADR 0040).
 /// Opened after `DB`, which creates and migrates the file; None when it cannot be opened.
@@ -804,6 +856,41 @@ pub fn load_pending() -> crate::pending::Snapshot {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn settings_cache_serves_memory_until_ttl_and_a_write_invalidates() {
+        let mut c = SettingsCache::default();
+        let t0 = std::time::Instant::now();
+        let mut loads = 0;
+        let mut get = |c: &mut SettingsCache, now, v: &str| {
+            c.get("k", now, || {
+                loads += 1;
+                Some(v.to_string())
+            })
+        };
+        assert_eq!(get(&mut c, t0, "a").as_deref(), Some("a"));
+        // Within the TTL the database is not read again, even if it changed under us.
+        assert_eq!(get(&mut c, t0 + SETTING_TTL / 2, "b").as_deref(), Some("a"));
+        assert_eq!(loads, 1);
+        // A write from this process shows at once.
+        c.put("k", "w", t0 + SETTING_TTL / 2);
+        assert_eq!(get(&mut c, t0 + SETTING_TTL / 2, "b").as_deref(), Some("w"));
+        assert_eq!(loads, 1);
+        // Another process's write shows after the TTL.
+        assert_eq!(get(&mut c, t0 + SETTING_TTL / 2 + SETTING_TTL, "b").as_deref(), Some("b"));
+        assert_eq!(loads, 2);
+    }
+
+    #[test]
+    fn settings_cache_remembers_an_absent_setting() {
+        let mut c = SettingsCache::default();
+        let t0 = std::time::Instant::now();
+        let mut loads = 0;
+        for _ in 0..3 {
+            assert_eq!(c.get("none", t0, || { loads += 1; None }), None);
+        }
+        assert_eq!(loads, 1);
+    }
 
     #[test]
     fn a_session_with_an_unreadable_transcript_is_never_saved() {

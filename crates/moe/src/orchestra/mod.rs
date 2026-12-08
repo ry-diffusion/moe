@@ -47,27 +47,27 @@ pub const WIP_LIMIT: i64 = 3;
 
 /// The project's worker limit (right-click the Orquestrador row), from the database.
 pub fn wip_limit(project: &Path) -> i64 {
-    store::read("wip limit", |db| db.setting(&format!("wip:{}", project_key(project)))).flatten().and_then(|v| v.parse().ok()).filter(|n| (1..=10).contains(n)).unwrap_or(WIP_LIMIT)
+    store::setting(&format!("wip:{}", project_key(project))).and_then(|v| v.parse().ok()).filter(|n| (1..=10).contains(n)).unwrap_or(WIP_LIMIT)
 }
 
 /// The branch workers start from and integration merges into (asked once, then kept).
 pub fn base_branch(project: &Path) -> Option<String> {
-    store::read("base branch", |db| db.setting(&format!("base:{}", project_key(project)))).flatten().filter(|b| !b.is_empty())
+    store::setting(&format!("base:{}", project_key(project))).filter(|b| !b.is_empty())
 }
 
 pub fn set_base_branch(project: &Path, branch: &str) {
     tracing::info!(project = %project.display(), branch, "base branch set");
-    store::with("base branch", |db| db.set_setting(&format!("base:{}", project_key(project)), branch));
+    store::set_setting("base branch", &format!("base:{}", project_key(project)), branch);
 }
 
 pub fn set_wip_limit(project: &Path, n: i64) {
     tracing::info!(project = %project.display(), n, "worker limit set");
-    store::with("wip limit", |db| db.set_setting(&format!("wip:{}", project_key(project)), &n.to_string()));
+    store::set_setting("wip limit", &format!("wip:{}", project_key(project)), &n.to_string());
 }
 
 /// A per-project orchestrator choice: `orch_agent`, `orch_model`, `worker_agent` or `worker_model`.
 pub fn project_pick(project: &Path, what: &str) -> Option<String> {
-    store::read("project pick", |db| db.setting(&format!("{what}:{}", project_key(project)))).flatten().filter(|v| !v.is_empty())
+    store::setting(&format!("{what}:{}", project_key(project))).filter(|v| !v.is_empty())
 }
 
 /// "Agentes enxutos" (ADR 0037): workers and reviewers open with only Moe's MCPs. On unless the project turned it off.
@@ -91,18 +91,18 @@ fn parse_lean_keep(text: &str) -> Vec<String> {
 /// Sets (or, with None, clears back to the default) a per-project orchestrator choice.
 pub fn set_project_pick(project: &Path, what: &str, value: Option<&str>) {
     tracing::info!(project = %project.display(), what, ?value, "orchestrator choice set");
-    store::with("project pick", |db| db.set_setting(&format!("{what}:{}", project_key(project)), value.unwrap_or("")));
+    store::set_setting("project pick", &format!("{what}:{}", project_key(project)), value.unwrap_or(""));
 }
 
 /// A global default role choice: `orch_agent`, `orch_model`, `worker_agent` or `worker_model`.
 pub fn global_pick(what: &str) -> Option<String> {
-    store::read("global pick", |db| db.setting(&format!("role:{what}"))).flatten().filter(|v| !v.is_empty())
+    store::setting(&format!("role:{what}")).filter(|v| !v.is_empty())
 }
 
 /// Sets (or, with None, clears) a global default role choice.
 pub fn set_global_pick(what: &str, value: Option<&str>) {
     tracing::info!(what, ?value, "global role choice set");
-    store::with("global pick", |db| db.set_setting(&format!("role:{what}"), value.unwrap_or("")));
+    store::set_setting("global pick", &format!("role:{what}"), value.unwrap_or(""));
 }
 
 /// Effective choice for `project`: per-project override if set, else global role default.

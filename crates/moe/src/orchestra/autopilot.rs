@@ -40,7 +40,7 @@ pub fn autopilot_default(has_orchestrator: bool) -> bool {
 }
 
 pub fn autopilot_enabled(project: &Path, has_orchestrator: bool) -> bool {
-    let v = store::read("autopilot", |db| db.setting(&format!("autopilot:{}", project_key(project)))).flatten();
+    let v = store::setting(&format!("autopilot:{}", project_key(project)));
     setting_value(v.as_deref(), has_orchestrator)
 }
 
@@ -54,7 +54,7 @@ fn setting_value(stored: Option<&str>, has_orchestrator: bool) -> bool {
 
 pub fn set_autopilot(project: &Path, on: bool) {
     tracing::info!(project = %project.display(), on, "autopilot toggled");
-    store::with("autopilot", |db| db.set_setting(&format!("autopilot:{}", project_key(project)), if on { "1" } else { "0" }));
+    store::set_setting("autopilot", &format!("autopilot:{}", project_key(project)), if on { "1" } else { "0" });
 }
 
 // ---- picking the next card -----------------------------------------------------------
