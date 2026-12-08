@@ -854,7 +854,7 @@ fn import_json() {
         return;
     }
     let dir = data_dir().join("sessions");
-    let mut files: Vec<PathBuf> = std::fs::read_dir(&dir).map(|rd| rd.flatten().map(|e| e.path()).filter(|p| p.extension().is_some_and(|x| x == "json")).collect()).unwrap_or_default();
+    let mut files: Vec<PathBuf> = std::fs::read_dir(&dir).map_or_default(|rd| rd.flatten().map(|e| e.path()).filter(|p| p.extension().is_some_and(|x| x == "json")).collect());
     files.sort();
     let mut n = 0;
     for f in files {
@@ -1054,7 +1054,7 @@ pub fn save_pending(json: &str, empty: bool) {
 }
 
 pub fn load_pending() -> crate::pending::Snapshot {
-    read("load pending queues", |db| db.setting(PENDING_KEY)).flatten().map(|t| crate::pending::Snapshot::from_json(&t)).unwrap_or_default()
+    read("load pending queues", |db| db.setting(PENDING_KEY)).flatten().map_or_default(|t| crate::pending::Snapshot::from_json(&t))
 }
 
 #[cfg(test)]

@@ -588,7 +588,7 @@ impl Moe {
         }
         let r = self.sessions.iter().find(|s| s.id == to);
         let (title, card) = r.map_or_else(|| (to.to_string(), None), |r| (r.display_title().to_string(), r.card_id));
-        let reply = r.and_then(|r| r.t.last_agent_text()).map(|t| short_text(t, 300)).unwrap_or_default();
+        let reply = r.and_then(|r| r.t.last_agent_text()).map_or_default(|t| short_text(t, 300));
         tracing::warn!(from = %key, to, ?verdict, "repeated identical message not delivered");
         if verdict == Verdict::Escalate {
             let sent = short_text(msg, 300);

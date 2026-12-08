@@ -58,8 +58,7 @@ pub fn extract_symbols(rel_path: &str, content: &str) -> Vec<String> {
     let ext = Path::new(rel_path)
         .extension()
         .and_then(|e| e.to_str())
-        .map(str::to_ascii_lowercase)
-        .unwrap_or_default();
+        .map_or_default(str::to_ascii_lowercase);
     let mut out = Vec::new();
     let mut seen = HashSet::new();
 

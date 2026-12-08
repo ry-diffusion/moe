@@ -248,13 +248,12 @@ pub fn parse_codex_models_cache(v: &Value) -> Vec<ModelOpt> {
             let efforts: Vec<String> = m["supported_reasoning_levels"]
                 .as_array()
                 .or(m["supportedReasoningEfforts"].as_array())
-                .map(|a| {
+                .map_or_default(|a| {
                     a.iter()
                         .filter_map(|e| e["effort"].as_str().or(e["reasoningEffort"].as_str()).or(e.as_str()))
                         .map(str::to_string)
                         .collect()
-                })
-                .unwrap_or_default();
+                });
             Some(ModelOpt { id, name, efforts })
         })
         .collect()
@@ -301,7 +300,7 @@ pub fn parse_models(v: &Value) -> (Vec<ModelOpt>, Option<String>) {
         .map(|m| ModelOpt {
             id: m["modelId"].as_str().unwrap_or_default().to_string(),
             name: m["name"].as_str().or(m["modelId"].as_str()).unwrap_or_default().to_string(),
-            efforts: m["efforts"].as_array().map(|a| a.iter().filter_map(Value::as_str).map(str::to_string).collect()).unwrap_or_default(),
+            efforts: m["efforts"].as_array().map_or_default(|a| a.iter().filter_map(Value::as_str).map(str::to_string).collect()),
         })
         .filter(|m| !m.id.is_empty())
         .collect();
@@ -467,7 +466,7 @@ impl Session {
 }
 
 /// Wait after a failed idle `/compact` before its single retry.
-pub const IDLE_COMPACT_RETRY_BACKOFF: std::time::Duration = std::time::Duration::from_secs(10 * 60);
+pub const IDLE_COMPACT_RETRY_BACKOFF: std::time::Duration = std::time::Duration::from_mins(10);
 
 /// Whether idle compaction already ran for this activity. A failed run is retried once, after
 /// `IDLE_COMPACT_RETRY_BACKOFF`; a success, or a second failure, is final until new activity.
@@ -615,7 +614,7 @@ mod tests {
         assert_eq!(idle_compact_schedule(None, t0, t0 + std::time::Duration::from_secs(60)), None);
         // 1h cache schedules at 54m (3240s) while still warm.
         let at = idle_compact_schedule(Some(3600), t0, t0 + std::time::Duration::from_secs(600)).unwrap();
-        assert_eq!(at, t0 + std::time::Duration::from_secs(3240));
+        assert_eq!(at, t0 + std::time::Duration::from_mins(54));
         // Past cache expiry (60m), returns None (cache lapsed).
         assert_eq!(idle_compact_schedule(Some(3600), t0, t0 + std::time::Duration::from_secs(3600)), None);
     }

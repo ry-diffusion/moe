@@ -38,8 +38,7 @@ pub(super) fn git_out(cwd: &Path, args: &[&str]) -> String {
         .args(args)
         .output()
         .ok()
-        .map(|o| String::from_utf8_lossy(&o.stdout).to_string())
-        .unwrap_or_default()
+        .map_or_default(|o| String::from_utf8_lossy(&o.stdout).to_string())
 }
 
 fn run_cmd(cwd: &Path, bin: &str, args: &[String]) -> Result<String, String> {
@@ -279,7 +278,7 @@ impl Moe {
             .detach();
         }
         let loaded = self.panels.changes.is_some();
-        let files = self.panels.changes.as_ref().map(|(_, f)| f.clone()).unwrap_or_default();
+        let files = self.panels.changes.as_ref().map_or_default(|(_, f)| f.clone());
         let info = self.panels.git_info.clone().unwrap_or_default();
         let busy = self.panels.git_action_busy;
         let project_root = self.project_of(sid).unwrap_or_else(|| cwd.clone());

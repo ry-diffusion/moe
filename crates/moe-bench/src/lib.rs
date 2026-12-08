@@ -280,7 +280,7 @@ pub fn run(args: &[String]) -> Result<()> {
     println!("moe bench · {} task(s) × {} setup(s) × {} · moe {} · {}", tasks.len(), a.setups.len(), a.repeat, commit.as_deref().unwrap_or("?"), root.display());
     let mut rows: Vec<(BenchRun, String)> = vec![];
     for task in &tasks {
-        let name = task.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
+        let name = task.file_name().map_or_default(|n| n.to_string_lossy().into_owned());
         let spec: TaskSpec = serde_json::from_str(&std::fs::read_to_string(task.join("task.json"))?).map_err(|e| BenchError::Task { task: name.clone(), msg: e.to_string() })?;
         for setup in &a.setups {
             for n in 0..a.repeat {

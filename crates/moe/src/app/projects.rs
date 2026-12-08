@@ -317,7 +317,7 @@ impl Moe {
 
     pub fn rename_project(&mut self, project: &std::path::Path, name: &str, cx: &mut Context<Self>) {
         let key = project.display().to_string();
-        let folder = project.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
+        let folder = project.file_name().map_or_default(|n| n.to_string_lossy().into_owned());
         if name.is_empty() || name == folder {
             self.project_names.remove(&key);
         } else {

@@ -52,7 +52,7 @@ pub struct Settings {
 
 /// The folded sidebar projects saved under `collapsed` (missing or malformed entries are skipped).
 fn parse_collapsed(v: &Value) -> Vec<PathBuf> {
-    v["collapsed"].as_array().map(|a| a.iter().filter_map(Value::as_str).map(PathBuf::from).collect()).unwrap_or_default()
+    v["collapsed"].as_array().map_or_default(|a| a.iter().filter_map(Value::as_str).map(PathBuf::from).collect())
 }
 
 pub fn data_dir() -> PathBuf {
@@ -72,7 +72,7 @@ impl Settings {
             Value::Null
         });
         let s = |k: &str| v[k].as_str().map(str::to_string);
-        let mut projects: Vec<PathBuf> = v["projects"].as_array().map(|a| a.iter().filter_map(Value::as_str).map(PathBuf::from).filter(|p| p.is_dir()).collect()).unwrap_or_default();
+        let mut projects: Vec<PathBuf> = v["projects"].as_array().map_or_default(|a| a.iter().filter_map(Value::as_str).map(PathBuf::from).filter(|p| p.is_dir()).collect());
         // Workers' worktrees that older versions saved as projects by mistake.
         projects.retain(|p| {
             let worker = crate::orchestra::is_worker_worktree(p);
@@ -81,9 +81,9 @@ impl Settings {
             }
             !worker
         });
-        let map = |k: &str| -> BTreeMap<String, String> { v[k].as_object().map(|o| o.iter().filter_map(|(k, x)| x.as_str().map(|s| (k.clone(), s.to_string()))).collect()).unwrap_or_default() };
-        let plugins = v["plugins"].as_object().map(|o| o.iter().filter_map(|(k, x)| x.as_bool().map(|b| (k.clone(), b))).collect()).unwrap_or_default();
-        let plugin_approved = v["plugin_approved"].as_object().map(|o| o.iter().map(|(k, x)| (k.clone(), x.as_array().map(|a| a.iter().filter_map(Value::as_str).map(str::to_string).collect()).unwrap_or_default())).collect()).unwrap_or_default();
+        let map = |k: &str| -> BTreeMap<String, String> { v[k].as_object().map_or_default(|o| o.iter().filter_map(|(k, x)| x.as_str().map(|s| (k.clone(), s.to_string()))).collect()) };
+        let plugins = v["plugins"].as_object().map_or_default(|o| o.iter().filter_map(|(k, x)| x.as_bool().map(|b| (k.clone(), b))).collect());
+        let plugin_approved = v["plugin_approved"].as_object().map_or_default(|o| o.iter().map(|(k, x)| (k.clone(), x.as_array().map_or_default(|a| a.iter().filter_map(Value::as_str).map(str::to_string).collect()))).collect());
         Settings {
             lang: s("lang"),
             agent: s("agent"),

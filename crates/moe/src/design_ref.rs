@@ -195,7 +195,7 @@ fn fetch(root: &Path, doc: &str, node: i64, scale: f32) -> Fetched {
     };
     let png = src.render(doc, node, scale).inspect_err(|e| tracing::warn!(doc, node, scale, error = %e, "design ref: render failed")).ok();
     let facts = src.layer_facts(doc, node).inspect_err(|e| tracing::warn!(doc, node, error = %e, "design ref: facts failed")).unwrap_or_default();
-    let context = src.design_brief(doc, node).inspect_err(|e| tracing::debug!(doc, node, error = %e, "design ref: no design context")).map(|(c, _)| cap(c)).unwrap_or_default();
+    let context = src.design_brief(doc, node).inspect_err(|e| tracing::debug!(doc, node, error = %e, "design ref: no design context")).map_or_default(|(c, _)| cap(c));
     Fetched { png, facts, context }
 }
 

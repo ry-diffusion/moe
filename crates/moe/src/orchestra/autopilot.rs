@@ -30,7 +30,7 @@ pub const AGENT_GRACE: Duration = Duration::from_secs(120);
 /// The restart is announced this long ahead.
 pub const ANNOUNCE: Duration = Duration::from_secs(30);
 /// What "Postpone" waits.
-pub const POSTPONE: Duration = Duration::from_secs(15 * 60);
+pub const POSTPONE: Duration = Duration::from_mins(15);
 pub const RESTART_TOAST: &str = "autopilot-restart";
 
 // ---- the setting ---------------------------------------------------------------------
@@ -344,7 +344,7 @@ impl Moe {
         if !self.autopilot_on(project) {
             return;
         }
-        let title = store::read("card", |db| db.card(id)).map(|c| c.title).unwrap_or_default();
+        let title = store::read("card", |db| db.card(id)).map_or_default(|c| c.title);
         self.autopilot.landed.push((id, title, is_moe_project(project)));
         // A new landing makes a finished build stale (unless its restart is already announced).
         if self.autopilot.restart_at.is_none() {

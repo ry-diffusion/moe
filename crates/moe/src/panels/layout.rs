@@ -60,7 +60,7 @@ impl Moe {
 
     pub(crate) fn layout_mut(&mut self, sid: u64) -> &mut Layout {
         if !self.layouts.contains_key(&sid) {
-            let key = self.sessions.iter().find(|s| s.id == sid).map(|s| s.key.clone()).unwrap_or_default();
+            let key = self.sessions.iter().find(|s| s.id == sid).map_or_default(|s| s.key.clone());
             let saved = crate::store::read("tiles", |db| db.setting(&format!("tiles:{key}"))).flatten().and_then(|t| serde_json::from_str::<Layout>(&t).ok());
             let mut layout = saved.unwrap_or_default();
             layout.alloc_ids();
@@ -74,7 +74,7 @@ impl Moe {
             return;
         }
         self.panels.last_save = Some(Instant::now());
-        let key = self.sessions.iter().find(|s| s.id == sid).map(|s| s.key.clone()).unwrap_or_default();
+        let key = self.sessions.iter().find(|s| s.id == sid).map_or_default(|s| s.key.clone());
         if let Some(l) = self.layouts.get(&sid) {
             let json = serde_json::to_string(l).unwrap_or_default();
             crate::store::send("tiles", move |db| db.set_setting(&format!("tiles:{key}"), &json));

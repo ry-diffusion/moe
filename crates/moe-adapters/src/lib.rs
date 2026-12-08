@@ -77,7 +77,7 @@ impl Choice {
     pub fn from_meta(params: &Value) -> Self {
         let m = &params["_meta"]["moe"];
         let s = |k: &str| m[k].as_str().filter(|s| !s.is_empty() && *s != "default").map(str::to_string);
-        Choice { model: s("model"), effort: s("effort"), thinking: s("thinking"), resume: s("resume"), permission_mode: s("permission_mode"), lean: m["lean"].as_bool().unwrap_or(false), keep_mcp: m["keep_mcp"].as_array().map(|a| a.iter().filter_map(|v| v.as_str().map(str::to_string)).collect()).unwrap_or_default() }
+        Choice { model: s("model"), effort: s("effort"), thinking: s("thinking"), resume: s("resume"), permission_mode: s("permission_mode"), lean: m["lean"].as_bool().unwrap_or(false), keep_mcp: m["keep_mcp"].as_array().map_or_default(|a| a.iter().filter_map(|v| v.as_str().map(str::to_string)).collect()) }
     }
 }
 
@@ -147,17 +147,16 @@ pub fn permission_options() -> Value {
 pub fn mcp_entries(servers: &Value) -> Vec<(String, String, Vec<String>, Vec<(String, String)>)> {
     servers
         .as_array()
-        .map(|a| {
+        .map_or_default(|a| {
             a.iter()
                 .filter(|s| s["command"].is_string())
                 .map(|s| {
-                    let strs = |v: &Value| v.as_array().map(|a| a.iter().filter_map(|x| x.as_str().map(str::to_string)).collect()).unwrap_or_default();
-                    let env = s["env"].as_array().map(|a| a.iter().map(|e| (e["name"].as_str().unwrap_or_default().to_string(), e["value"].as_str().unwrap_or_default().to_string())).collect()).unwrap_or_default();
+                    let strs = |v: &Value| v.as_array().map_or_default(|a| a.iter().filter_map(|x| x.as_str().map(str::to_string)).collect());
+                    let env = s["env"].as_array().map_or_default(|a| a.iter().map(|e| (e["name"].as_str().unwrap_or_default().to_string(), e["value"].as_str().unwrap_or_default().to_string())).collect());
                     (s["name"].as_str().unwrap_or("mcp").to_string(), s["command"].as_str().unwrap_or_default().to_string(), strs(&s["args"]), env)
                 })
                 .collect()
         })
-        .unwrap_or_default()
 }
 
 /// Runs an adapter until stdin closes.

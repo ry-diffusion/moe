@@ -20,7 +20,7 @@ fn project_icon(dir: &std::path::Path, found: Option<&PathBuf>, p: &Pal) -> AnyE
     if let Some(f) = found {
         return img(f.clone()).size(z(18.)).rounded(z(5.)).flex_none().into_any_element();
     }
-    let name = dir.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
+    let name = dir.file_name().map_or_default(|n| n.to_string_lossy().into_owned());
     let hues = [0.02, 0.08, 0.13, 0.33, 0.52, 0.6, 0.75, 0.9];
     let hue = hues[(hash(&name) % hues.len() as u64) as usize];
     let bg = gpui::hsla(hue, 0.55, if p.dark { 0.45 } else { 0.55 }, 1.);
@@ -35,7 +35,7 @@ fn project_icon(dir: &std::path::Path, found: Option<&PathBuf>, p: &Pal) -> AnyE
         .text_size(z(11.))
         .font_weight(FontWeight::BOLD)
         .text_color(gpui::white())
-        .child(name.chars().next().map(|c| c.to_uppercase().to_string()).unwrap_or_default())
+        .child(name.chars().next().map_or_default(|c| c.to_uppercase().to_string()))
         .into_any_element()
 }
 
@@ -244,7 +244,7 @@ impl Moe {
             if let Some(cid) = self.coordinator(proj) {
                 vis_ids.extend(drawn_order(&self.agent_groups(cid)));
             }
-            let wts = self.worktrees.get(proj).map(Vec::as_slice).unwrap_or_default();
+            let wts = self.worktrees.get(proj).map_or_default(Vec::as_slice);
             for (dir, b, _) in self.chat_groups(proj, wts) {
                 for s in self.chats_in_group(&dir, &b) {
                     vis_ids.push(s.id);
