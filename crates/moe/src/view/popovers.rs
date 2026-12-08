@@ -31,10 +31,20 @@ pub(super) struct LimitRow {
     pub(super) reset: Option<String>,
 }
 
+/// Usage above this turns the bar/ring red (context bar, ring and limit rows alike).
+const USAGE_RED: f32 = 0.8;
+/// Usage above this turns it amber.
+const USAGE_AMBER: f32 = 0.6;
+
+/// The one warning colour scale for context and limit meters.
+fn usage_color(pct: f32, p: &Pal) -> Hsla {
+    if pct > USAGE_RED { p.red } else if pct > USAGE_AMBER { p.amber } else { p.acc }
+}
+
 pub(super) fn render_limit_rows(rows: &[LimitRow], p: &Pal) -> impl IntoElement {
     v_flex().gap(z(7.)).children(rows.iter().map(|r| {
         let pct = r.pct.clamp(0., 1.);
-        let bar_color = if pct >= 0.90 { p.red } else if pct >= 0.70 { p.amber } else { p.acc };
+        let bar_color = usage_color(pct, p);
         v_flex()
             .gap(z(3.))
             .child(
@@ -94,7 +104,7 @@ impl Render for ContextPopover {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let p = Pal::of(cx);
         let pct = self.pct.clamp(0., 1.);
-        let bar_color = if pct > 0.8 { p.red } else if pct > 0.6 { p.amber } else { p.acc };
+        let bar_color = usage_color(pct, &p);
         let cat_color = |name: &str| match name {
             "Messages" => p.acc,
             "MCP tools" => gpui::hsla(0.06, 0.75, 0.55, 1.),
@@ -403,7 +413,7 @@ pub(super) fn context_ring_img(pct: f32, p: &Pal) -> Arc<gpui::Image> {
             return img.clone();
         }
         let f = f32::from(pct_u8) / 100.;
-        let color = if f > 0.8 { p.red } else if f > 0.6 { p.amber } else { p.acc };
+        let color = usage_color(f, p);
         let len = 2. * std::f32::consts::PI * 7.;
         let hex = |h: Hsla| {
             let c = gpui::Rgba::from(h);
@@ -479,6 +489,15 @@ fn truncate_popover_text(text: &str, max_chars: usize) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn usage_scale_is_the_context_bar_one() {
+        let p = Pal::new(true);
+        assert_eq!(usage_color(0.6, &p), p.acc);
+        assert_eq!(usage_color(0.61, &p), p.amber);
+        assert_eq!(usage_color(0.8, &p), p.amber);
+        assert_eq!(usage_color(0.81, &p), p.red);
+    }
 
     #[test]
     fn popover_text_truncates_cleanly() {
