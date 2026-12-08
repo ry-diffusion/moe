@@ -379,7 +379,7 @@ impl Moe {
             }
             "restart_app" => {
                 tracing::info!(?from, "restart requested by an agent");
-                self.save_all();
+                // No save here: `restart` saves once, after the delay (card #335).
                 cx.spawn(async move |_, cx| {
                     cx.background_executor().timer(Duration::from_millis(500)).await;
                     cx.update(crate::restart);
