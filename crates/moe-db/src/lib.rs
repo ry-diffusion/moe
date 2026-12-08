@@ -2148,7 +2148,7 @@ mod tests {
         assert_eq!(user_version(&db), SCHEMA_VERSION);
         assert_eq!(db.cards(None).unwrap().len() as i64, cards);
         assert_eq!(count(&path, "sessions"), sessions);
-        assert!(db.personas(None).unwrap().is_empty());
+        assert_eq!(db.personas(None).unwrap().len(), 0);
         assert!(path.parent().unwrap().join("backups").read_dir().unwrap().count() >= 1, "ADR 0040 backup");
     }
 
