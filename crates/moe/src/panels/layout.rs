@@ -3,8 +3,8 @@ use std::rc::Rc;
 use std::time::{Duration, Instant};
 
 use gpui::{AnyElement, Bounds, Context, CursorStyle, FontWeight, IntoElement, MouseButton, Pixels, Point, SharedString, Window, div, px};
-use gpui_component::menu::{ContextMenuExt as _, PopupMenu, PopupMenuItem};
-use gpui_component::{h_flex, v_flex};
+use gpui::component::menu::{ContextMenuExt as _, PopupMenu, PopupMenuItem};
+use gpui::component::{h_flex, v_flex};
 
 use crate::app::Moe;
 use crate::ph;
@@ -272,26 +272,26 @@ impl Moe {
                     .child(crate::view::icon(icon, crate::view::IC_MD, p.muted))
                     .child(div().flex_1().min_w_0().truncate().child(title))
                     .child(
-                        gpui_component::button::Button::new(SharedString::from(format!("popup-place-{pane:?}")))
+                        gpui::component::button::Button::new(SharedString::from(format!("popup-place-{pane:?}")))
                             .ghost()
                             .small()
-                            .icon(gpui_component::Icon::empty().path(ph!("arrow-square-out")))
+                            .icon(gpui::component::Icon::empty().path(ph!("arrow-square-out")))
                             .tooltip(self.i18n.t("panel-place"))
                             .dropdown_menu(move |menu, _, _| placement_menu(menu, &menu_entity, sid, pane, Placement::Popup, None, &tr)),
                     )
                     .child(
-                        gpui_component::button::Button::new(SharedString::from(format!("popup-dock-{pane:?}")))
+                        gpui::component::button::Button::new(SharedString::from(format!("popup-dock-{pane:?}")))
                             .ghost()
                             .small()
-                            .icon(gpui_component::Icon::empty().path(ph!("sidebar-simple")))
+                            .icon(gpui::component::Icon::empty().path(ph!("sidebar-simple")))
                             .tooltip(self.i18n.t("panel-dock-back"))
                             .on_click(dock_back),
                     )
                     .child(
-                        gpui_component::button::Button::new(SharedString::from(format!("popup-x-{pane:?}")))
+                        gpui::component::button::Button::new(SharedString::from(format!("popup-x-{pane:?}")))
                             .ghost()
                             .small()
-                            .icon(gpui_component::Icon::empty().path(ph!("x")))
+                            .icon(gpui::component::Icon::empty().path(ph!("x")))
                             .tooltip(self.i18n.t("panel-close"))
                             .on_click(close),
                     ),
@@ -445,10 +445,10 @@ impl Moe {
                                 .border_b_1()
                                 .border_color(p.line)
                                 .child(
-                                    gpui_component::button::Button::new("dock-to-tabs")
+                                    gpui::component::button::Button::new("dock-to-tabs")
                                         .ghost()
                                         .xsmall()
-                                        .icon(gpui_component::Icon::empty().path(ph!("columns")))
+                                        .icon(gpui::component::Icon::empty().path(ph!("columns")))
                                         .label(tabs_tip)
                                         .on_click(cx.listener(move |this, _, _, cx| {
                                             this.layout_mut(sid).toggle_side_split();
@@ -541,10 +541,10 @@ impl Moe {
                     .context_menu(move |menu, _, _| placement_menu(menu, &menu_entity, sid, pane, Placement::Dock, menu_view.clone(), &menu_tr))
             }))
             .into_any_element();
-        let split = gpui_component::button::Button::new("dock-to-split")
+        let split = gpui::component::button::Button::new("dock-to-split")
             .ghost()
             .small()
-            .icon(gpui_component::Icon::empty().path(ph!("columns")))
+            .icon(gpui::component::Icon::empty().path(ph!("columns")))
             .tooltip(split_tip)
             .on_click(cx.listener(move |this, _, _, cx| {
                 this.layout_mut(sid).toggle_side_split();
@@ -687,10 +687,10 @@ impl Moe {
                     let disabled = bt.disabled;
                     let tip = bt.label.clone();
                     let ic = plugin_icon_path(bt.icon.as_deref());
-                    gpui_component::button::Button::new(SharedString::from(format!("pv-ha-{pl}-{idx}")))
+                    gpui::component::button::Button::new(SharedString::from(format!("pv-ha-{pl}-{idx}")))
                         .ghost()
                         .small()
-                        .icon(gpui_component::Icon::empty().path(ic))
+                        .icon(gpui::component::Icon::empty().path(ic))
                         .tooltip(tip)
                         .disabled(disabled)
                         .on_click(cx.listener(move |this, _, _, _| {
@@ -724,31 +724,31 @@ impl Moe {
                     .children(header_actions)
                     .children(dock_split)
                     .child(
-                        gpui_component::button::Button::new(SharedString::from(format!("pane-place-{pane:?}")))
+                        gpui::component::button::Button::new(SharedString::from(format!("pane-place-{pane:?}")))
                             .ghost()
                             .small()
-                            .icon(gpui_component::Icon::empty().path(ph!("arrow-square-out")))
+                            .icon(gpui::component::Icon::empty().path(ph!("arrow-square-out")))
                             .tooltip(self.i18n.t("panel-place"))
                             .dropdown_menu(move |menu, _, _| placement_menu(menu, &place_entity, sid, pane, place_now, None, &place_tr)),
                     )
                     // Claude's "+": every pane + plugin views as checkbox items.
                     .child(
-                        gpui_component::button::Button::new(SharedString::from(format!("pane-add-{pane:?}")))
+                        gpui::component::button::Button::new(SharedString::from(format!("pane-add-{pane:?}")))
                             .ghost()
                             .small()
-                            .icon(gpui_component::Icon::empty().path(ph!("plus")))
+                            .icon(gpui::component::Icon::empty().path(ph!("plus")))
                             .tooltip(self.i18n.t("panel-add"))
                             .dropdown_menu(move |menu, _, _| {
                                 let mut menu = menu.min_w(z(240.));
                                 for (q, label, on) in &items {
                                     let (e, q) = (menu_entity.clone(), *q);
-                                    menu = menu.item(gpui_component::menu::PopupMenuItem::new(format!("{label}   {}", pane_shortcut(q))).checked(*on).on_click(move |_, window, cx| e.update(cx, |m, cx| m.toggle_pane(q, window, cx))));
+                                    menu = menu.item(gpui::component::menu::PopupMenuItem::new(format!("{label}   {}", pane_shortcut(q))).checked(*on).on_click(move |_, window, cx| e.update(cx, |m, cx| m.toggle_pane(q, window, cx))));
                                 }
                                 if !plugin_menu_items.is_empty() {
                                     menu = menu.separator();
                                     for (pl, vid, label, on) in &plugin_menu_items {
                                         let (e, pl, vid) = (menu_entity.clone(), pl.clone(), vid.clone());
-                                        menu = menu.item(gpui_component::menu::PopupMenuItem::new(label.clone()).checked(*on).on_click(move |_, _, cx| {
+                                        menu = menu.item(gpui::component::menu::PopupMenuItem::new(label.clone()).checked(*on).on_click(move |_, _, cx| {
                                             e.update(cx, |m, cx| m.toggle_plugin_view(sid, pl.clone(), vid.clone(), cx));
                                         }));
                                     }
@@ -757,10 +757,10 @@ impl Moe {
                             }),
                     )
                     .child(
-                        gpui_component::button::Button::new(SharedString::from(format!("pane-x-{pane:?}")))
+                        gpui::component::button::Button::new(SharedString::from(format!("pane-x-{pane:?}")))
                             .ghost()
                             .small()
-                            .icon(gpui_component::Icon::empty().path(ph!("x")))
+                            .icon(gpui::component::Icon::empty().path(ph!("x")))
                             .tooltip(self.i18n.t("panel-close"))
                             .on_click(cx.listener(move |this, _, window, cx| this.toggle_pane(pane, window, cx))),
                     ),

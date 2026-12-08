@@ -1,7 +1,7 @@
 use std::time::Duration;
 
 use gpui::{AnyElement, Context, FontWeight, IntoElement, SharedString, div};
-use gpui_component::{h_flex, v_flex};
+use gpui::component::{h_flex, v_flex};
 use moe_core::{BgTask, TaskStatus};
 
 use crate::app::Moe;

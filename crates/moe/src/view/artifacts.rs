@@ -1,10 +1,10 @@
 use std::sync::Arc;
 
 use gpui::{AnyElement, Context, FontWeight, IntoElement, ObjectFit, Render, SharedString, Window, div, img};
-use gpui_component::button::Button;
-use gpui_component::menu::PopupMenuItem;
-use gpui_component::text::TextView;
-use gpui_component::{Icon, h_flex, v_flex};
+use gpui::component::button::Button;
+use gpui::component::menu::PopupMenuItem;
+use gpui::component::text::TextView;
+use gpui::component::{Icon, h_flex, v_flex};
 use moe_core::{Artifact, ChartKind, ChartSpec, Diff, Img};
 
 use crate::app::Moe;
@@ -25,7 +25,7 @@ pub(super) fn artifact_icon(kind: &str) -> &'static str {
 
 /// Native chart (gpui-component plots): bar, line, area or pie.
 pub(super) fn chart_view(c: &ChartSpec, key: u64, p: &Pal) -> AnyElement {
-    use gpui_component::chart::{AreaChart, BarChart, LineChart, PieChart};
+    use gpui::component::chart::{AreaChart, BarChart, LineChart, PieChart};
     let data = c.points.clone();
     let palette = [p.acc, p.green, p.amber, p.red, gpui::hsla(0.6, 0.55, 0.55, 1.), gpui::hsla(0.75, 0.45, 0.6, 1.)];
     let acc = p.acc;

@@ -4,10 +4,10 @@ use std::time::Duration;
 use gpui::{
     Animation, AnyElement, Context, FontWeight, IntoElement, div,
     ease_out_quint, relative};
-use gpui_component::button::Button;
+use gpui::component::button::Button;
 use crate::shimmer::ShimmerText;
-use gpui_component::text::TextView;
-use gpui_component::{Icon, h_flex, v_flex};
+use gpui::component::text::TextView;
+use gpui::component::{Icon, h_flex, v_flex};
 use moe_core::{Decision, Item, Next, Segment, Step, StepStatus, Tool};
 
 use crate::app::{Moe, TranscriptView, decision_text};
@@ -111,7 +111,7 @@ impl Moe {
                         .justify_center()
                         .cursor_pointer()
                         .hover(move |st| st.bg(p.hover))
-                        .tooltip(move |window, cx| gpui_component::tooltip::Tooltip::new(tip.clone()).build(window, cx))
+                        .tooltip(move |window, cx| gpui::component::tooltip::Tooltip::new(tip.clone()).build(window, cx))
                         .child(icon(ic, 16., p.subtle))
                 };
                 v_flex()

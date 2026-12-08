@@ -8,8 +8,8 @@ use std::time::Duration;
 use std::sync::{Arc, Mutex, PoisonError};
 
 use gpui::{AnyElement, App, Context, FontWeight, Hsla, IntoElement, SharedString, Window, div};
-use gpui_component::button::Button;
-use gpui_component::{WindowExt as _, h_flex, v_flex};
+use gpui::component::button::Button;
+use gpui::component::{WindowExt as _, h_flex, v_flex};
 use sysinfo::System;
 
 use crate::app::Moe;
@@ -227,7 +227,7 @@ impl Moe {
                     }
                     Err(e) => {
                         tracing::warn!(card = wt.card, error = %e, "worktree removal refused");
-                        window.push_notification(gpui_component::notification::Notification::error(this.i18n.ta("res-remove-failed", &[("error", e.into())])), cx);
+                        window.push_notification(gpui::component::notification::Notification::error(this.i18n.ta("res-remove-failed", &[("error", e.into())])), cx);
                     }
                 }
                 cx.notify();
@@ -237,7 +237,7 @@ impl Moe {
     }
 
     fn res_icon_button(&self, id: SharedString, icon: &'static str, tip: String) -> Button {
-        Button::new(id).ghost().small().icon(gpui_component::Icon::empty().path(icon)).tooltip(tip)
+        Button::new(id).ghost().small().icon(gpui::component::Icon::empty().path(icon)).tooltip(tip)
     }
 
     /// One owner's row (click to expand its processes) and, when open, those processes.
@@ -315,7 +315,7 @@ impl Moe {
                                 .min_w_0()
                                 .overflow_hidden()
                                 .gap(z(6.))
-                                .tooltip(move |window, cx| gpui_component::tooltip::Tooltip::new(cmd.clone()).build(window, cx))
+                                .tooltip(move |window, cx| gpui::component::tooltip::Tooltip::new(cmd.clone()).build(window, cx))
                                 .when_some(hint, |d, n| d.child(div().flex_none().child(format!("↳ {n}"))))
                                 .child(div().flex_shrink(1.).min_w_0().truncate().child(shown))
                                 // The pid is the first thing to go when the row is short.

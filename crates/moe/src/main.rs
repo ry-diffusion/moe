@@ -52,7 +52,7 @@ use std::borrow::Cow;
 
 use color_eyre::eyre::{Result, WrapErr as _, eyre};
 use gpui::{App, AppContext as _, Bounds, KeyBinding, Menu, MenuItem, OsAction, WindowBackgroundAppearance, WindowBounds, WindowOptions, px, size};
-use gpui_component::{Root, TitleBar, input};
+use gpui::component::{Root, TitleBar, input};
 use moe_i18n::I18n;
 use tracing_subscriber::prelude::*;
 
@@ -270,8 +270,8 @@ fn main() -> Result<()> {
     }));
     tracing::info!(version = moe_core::version::full(), commit = env!("MOE_GIT"), "moe starting");
 
-    gpui_platform::application().with_assets(assets::Assets).run(|cx: &mut App| {
-        gpui_component::init(cx);
+    gpui::application().with_assets(assets::Assets).run(|cx: &mut App| {
+        gpui::component::init(cx);
         cx.set_app_identity("br.com.zesmoi.moe", "Moe");
         load_fonts(cx);
         #[cfg(target_os = "macos")]

@@ -24,9 +24,6 @@ toml = "0.8"
 # Already in the lockfile through GPUI; only the process table is needed here.
 sysinfo = { version = "0.31", default-features = false, features = ["system"] }
 gpui.workspace = true
-gpui-component.workspace = true
-gpui_platform.workspace = true
-gpui-kit-assets.workspace = true
 moe-acp.workspace = true
 moe-core.workspace = true
 moe-i18n.workspace = true

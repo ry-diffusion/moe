@@ -10,7 +10,7 @@ use std::sync::Arc;
 
 use gpui::prelude::FluentBuilder as _;
 use gpui::{AnyElement, AnyWindowHandle, Context, ElementId, InteractiveElement, IntoElement, ObjectFit, ParentElement, Render, StatefulInteractiveElement, Styled, StyledImage, Window, div, img, px};
-use gpui_component::{h_flex, v_flex};
+use gpui::component::{h_flex, v_flex};
 use moe_core::{DesignMeta, Img};
 use moe_figcraft::Source;
 

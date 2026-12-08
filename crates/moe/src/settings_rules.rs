@@ -6,11 +6,11 @@ use std::io;
 use std::path::{Path, PathBuf};
 
 use gpui::{Context, Entity, ParentElement as _, SharedString, Styled as _, Window, div, prelude::*, px};
-use gpui_component::Disableable as _;
-use gpui_component::button::Button;
-use gpui_component::input::{Textarea, TextareaState};
-use gpui_component::setting::{SettingField, SettingGroup, SettingItem, SettingPage};
-use gpui_component::{Icon, Sizable as _, h_flex, v_flex};
+use gpui::component::Disableable as _;
+use gpui::component::button::Button;
+use gpui::component::input::{Textarea, TextareaState};
+use gpui::component::setting::{SettingField, SettingGroup, SettingItem, SettingPage};
+use gpui::component::{Icon, Sizable as _, h_flex, v_flex};
 use moe_i18n::I18n;
 
 use crate::ph;

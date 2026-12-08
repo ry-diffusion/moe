@@ -13,7 +13,7 @@ use gpui::{
     InspectorElementId, IntoElement, LayoutId, LineLayout, ParentElement as _, Pixels, Point, RenderOnce, SharedString,
     Styled as _, StyledText, TextAlign, Window, WrapBoundary, div, point, px, size,
 };
-use gpui_component::{ActiveTheme as _, Colorize as _};
+use gpui::component::{ActiveTheme as _, Colorize as _};
 
 const SHIMMER_LAYER_COUNT: usize = 12;
 /// Highlight half-width as a fraction of the text width (gpui-component's default).

@@ -1,9 +1,9 @@
 use std::path::PathBuf;
 
 use gpui::{Context, FontWeight, IntoElement, div};
-use gpui_component::WindowExt as _;
-use gpui_component::button::Button;
-use gpui_component::{Icon, h_flex, v_flex};
+use gpui::component::WindowExt as _;
+use gpui::component::button::Button;
+use gpui::component::{Icon, h_flex, v_flex};
 
 use crate::app::Moe;
 use crate::ph;

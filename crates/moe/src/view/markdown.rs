@@ -1,6 +1,6 @@
 
 use gpui::{Context, ElementId};
-use gpui_component::text::TextView;
+use gpui::component::text::TextView;
 
 use crate::app::Moe;
 use crate::session::Session;
@@ -149,7 +149,7 @@ impl Moe {
                 {
                     return cx.new(|_| pop).into();
                 }
-                gpui_component::tooltip::Tooltip::new(url.clone()).build(window, cx)
+                gpui::component::tooltip::Tooltip::new(url.clone()).build(window, cx)
             })
             .on_link_click(move |url, _, _, cx| {
                 if let Some(cid) = url.strip_prefix("moe-card://").and_then(|s| s.parse::<i64>().ok()) {
