@@ -120,10 +120,7 @@ impl Moe {
     pub fn stop_orchestrator(&mut self, project: &Path, cx: &mut Context<Self>) {
         let Some(cid) = self.coordinator(project) else { return };
         if let Some(s) = self.session_mut(cid) {
-            crate::app::stop_agent(s);
-            s.client = None;
-            s.acp_id = None;
-            s.running = false;
+            s.halt_agent();
             s.archived = true;
         }
         self.coord_queue.remove(&cid);

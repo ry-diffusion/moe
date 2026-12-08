@@ -74,6 +74,12 @@ impl Moe {
     fn deliver_check_results(&mut self, cx: &mut Context<Self>) {
         let mut remove = vec![];
         for w in self.check_watches.clone() {
+            let exists = self.sessions.iter().any(|s| s.key == w.session);
+            // A watch still waiting keeps its session as it is: an auto-archived worker must not
+            // reappear on every poll, and the watch stays until the result arrives.
+            if exists && w.result.is_none() {
+                continue;
+            }
             if let Some(sid) = self.sessions.iter().find(|s| s.key == w.session).map(|s| s.id) {
                 self.auto_unarchive(sid, cx);
             }

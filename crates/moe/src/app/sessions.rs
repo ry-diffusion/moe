@@ -60,6 +60,30 @@ pub fn stop_agent(s: &Session) {
     tracing::info!(key = %s.key, "agent stopped");
 }
 
+/// What a bulk archive sets: archived, unless every session in the set already is (then it unarchives).
+pub fn archive_target(archived: impl Iterator<Item = bool>) -> bool {
+    !archived.fold(None, |all: Option<bool>, a| Some(all.unwrap_or(true) && a)).unwrap_or(false)
+}
+
+/// Forgets deleted ids in the Back/Forward history and keeps the position on the last entry.
+pub fn drop_nav(nav: &mut Vec<u64>, pos: &mut usize, gone: &HashSet<u64>) {
+    nav.retain(|n| !gone.contains(n));
+    *pos = nav.len().saturating_sub(1);
+}
+
+/// The next Back/Forward position that holds a live session, skipping dead ids; `None` when there is none.
+pub fn step_nav(nav: &[u64], pos: usize, back: bool, live: &HashSet<u64>) -> Option<usize> {
+    let mut p = pos;
+    loop {
+        p = if back { p.checked_sub(1)? } else { p + 1 };
+        match nav.get(p) {
+            Some(id) if live.contains(id) => return Some(p),
+            Some(_) => {}
+            None => return None,
+        }
+    }
+}
+
 impl Moe {
     pub fn can_go(&self, back: bool) -> bool {
         if back { self.nav_pos > 0 } else { self.nav_pos + 1 < self.nav.len() }
@@ -69,11 +93,10 @@ impl Moe {
         if !self.can_go(back) {
             return;
         }
-        self.nav_pos = if back { self.nav_pos - 1 } else { self.nav_pos + 1 };
-        let id = self.nav[self.nav_pos];
-        if self.sessions.iter().any(|s| s.id == id) {
-            self.show(id, cx);
-        }
+        let live: HashSet<u64> = self.sessions.iter().map(|s| s.id).collect();
+        let Some(pos) = step_nav(&self.nav, self.nav_pos, back, &live) else { return };
+        self.nav_pos = pos;
+        self.show(self.nav[pos], cx);
     }
 
     /// Every changed session to the database on quit or restart: rows in one transaction, loaded
@@ -265,8 +288,7 @@ impl Moe {
             self.panels.change_open = None;
         }
         if let Some(s) = self.session_mut(sid) {
-            crate::app::stop_agent(s);
-            s.reset_agent_link();
+            s.halt_agent();
             s.t.resume = None;
             s.t.items.truncate(idx);
             s.fork_context = !s.t.items.is_empty();
@@ -291,53 +313,21 @@ impl Moe {
     pub fn stop_session_agent(&mut self, sid: u64, cx: &mut Context<Self>) {
         tracing::info!(sid, "session stopped from the Task Manager");
         if let Some(s) = self.session_mut(sid) {
-            stop_agent(s);
-            s.reset_agent_link();
-            s.turn_started = None;
+            s.halt_agent();
         }
         self.save(sid);
         cx.notify();
     }
 
+    /// The current session: archive it, or unarchive it when it already is.
     pub fn archive(&mut self, cx: &mut Context<Self>) {
         let Some(id) = self.current else { return };
-        if let Some(s) = self.session_mut(id) {
-            s.archived = !s.archived;
-            crate::orchestra::leases::note_manual_archive(&s.key, s.archived);
-            // An archived session needs no running agent; unarchiving resumes it on demand.
-            if s.archived {
-                stop_agent(s);
-                s.client = None;
-                s.acp_id = None;
-                s.running = false;
-            }
-        }
-        self.save(id);
-        // After the save: it refills the cache entry that an archived session no longer needs.
-        if let Some(s) = self.session_mut(id).filter(|s| s.archived) {
-            crate::store::release_memory(&s.key);
-        }
-        self.release_orphaned_leases(cx);
-        self.current = None;
-        cx.notify();
+        self.archive_sessions(vec![id], cx);
     }
 
     pub fn delete_current(&mut self, cx: &mut Context<Self>) {
         let Some(id) = self.current else { return };
-        if let Some(s) = self.sessions.iter().find(|s| s.id == id) {
-            if let (Some(c), Some(a)) = (&s.client, &s.acp_id) {
-                c.cancel(a);
-            }
-            stop_agent(s);
-            crate::store::delete(&s.key);
-        }
-        tracing::info!(id, "session deleted");
-        self.sessions.retain(|s| s.id != id);
-        self.forget_session_caches(&HashSet::from([id]));
-        self.nav.retain(|n| *n != id);
-        self.nav_pos = self.nav.len().saturating_sub(1);
-        self.current = None;
-        cx.notify();
+        self.delete_sessions(vec![id], cx);
     }
 
     pub fn cur(&self) -> Option<&Session> {
@@ -402,19 +392,22 @@ impl Moe {
         }
     }
 
+    /// Archives every session in `ids`, or unarchives them all when each one already is archived.
+    /// One target for the whole set: a mixed selection (a shift-click range over archived rows)
+    /// never un-archives the rows that were already archived.
     pub fn archive_sessions(&mut self, ids: Vec<u64>, cx: &mut Context<Self>) {
+        let target = archive_target(self.sessions.iter().filter(|s| ids.contains(&s.id)).map(|s| s.archived));
         for id in &ids {
             if let Some(s) = self.session_mut(*id) {
-                s.archived = !s.archived;
-                crate::orchestra::leases::note_manual_archive(&s.key, s.archived);
-                if s.archived {
-                    stop_agent(s);
-                    s.client = None;
-                    s.acp_id = None;
-                    s.running = false;
+                s.archived = target;
+                crate::orchestra::leases::note_manual_archive(&s.key, target);
+                // An archived session needs no running agent; unarchiving resumes it on demand.
+                if target {
+                    s.halt_agent();
                 }
             }
             self.save(*id);
+            // After the save: it refills the cache entry that an archived session no longer needs.
             if let Some(s) = self.session_mut(*id).filter(|s| s.archived) {
                 crate::store::release_memory(&s.key);
             }
@@ -427,26 +420,34 @@ impl Moe {
         cx.notify();
     }
 
+    /// Deletes sessions for good: agent stopped, rows and slices dropped through `store::delete`
+    /// (which forgets the save bookkeeping, so nothing re-seeds or resurrects them), and every
+    /// in-memory trace gone: selection, Back/Forward history, caches and pending queues (ADR 0038).
     pub fn delete_sessions(&mut self, ids: Vec<u64>, cx: &mut Context<Self>) {
         for id in &ids {
-            if let Some(s) = self.sessions.iter().find(|s| s.id == *id) {
+            if let Some(s) = self.sessions.iter_mut().find(|s| s.id == *id) {
                 if let (Some(c), Some(a)) = (&s.client, &s.acp_id) {
                     c.cancel(a);
                 }
-                stop_agent(s);
+                s.halt_agent();
                 crate::store::delete(&s.key);
             }
             tracing::info!(id, "session deleted");
         }
         let drop_set: HashSet<u64> = ids.into_iter().collect();
         self.sessions.retain(|s| !drop_set.contains(&s.id));
-        self.nav.retain(|n| !drop_set.contains(n));
-        self.nav_pos = self.nav.len().saturating_sub(1);
+        drop_nav(&mut self.nav, &mut self.nav_pos, &drop_set);
         self.forget_session_caches(&drop_set);
+        self.coord_queue.retain(|id, _| !drop_set.contains(id));
+        self.coord_later.retain(|id, _| !drop_set.contains(id));
+        self.persist_pending();
         if self.current.is_some_and(|c| drop_set.contains(&c)) {
             self.current = None;
         }
-        self.selected_sessions.clear();
+        self.selected_sessions.retain(|id| !drop_set.contains(id));
+        if self.last_selected_session.is_some_and(|id| drop_set.contains(&id)) {
+            self.last_selected_session = None;
+        }
         cx.notify();
     }
 
@@ -543,8 +544,7 @@ impl Moe {
             crate::orchestra::coordinator_prompt(&cwd, &crate::orchestra::cards_json(&Self::board_cards(&cwd), &self.sessions))
         });
         let Some(s) = self.session_mut(id) else { return };
-        stop_agent(s);
-        s.reset_agent_link();
+        s.halt_agent();
         s.idle_compacting = false;
         s.idle_compacted_at = None;
         s.queue.clear();
@@ -563,5 +563,47 @@ impl Moe {
         self.forget_session_caches(&HashSet::from([id]));
         self.save(id);
         cx.notify();
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn set(ids: &[u64]) -> HashSet<u64> {
+        ids.iter().copied().collect()
+    }
+
+    /// Card #294: a shift-click range over archived and live rows archives all of them.
+    #[test]
+    fn a_mixed_selection_archives_everything_and_only_a_full_one_unarchives() {
+        assert!(archive_target([true, false, true].into_iter()), "mixed: archive all, never un-archive the archived ones");
+        assert!(archive_target([false, false].into_iter()));
+        assert!(!archive_target([true, true].into_iter()), "every row archived: unarchive");
+        assert!(archive_target([false].into_iter()));
+    }
+
+    #[test]
+    fn deleting_leaves_no_dead_id_in_the_history() {
+        let (mut nav, mut pos) = (vec![1, 2, 3, 2, 4], 1);
+        drop_nav(&mut nav, &mut pos, &set(&[2]));
+        assert_eq!(nav, [1, 3, 4]);
+        assert_eq!(pos, 2);
+        let (mut empty, mut p) = (vec![5], 0);
+        drop_nav(&mut empty, &mut p, &set(&[5]));
+        assert!(empty.is_empty() && p == 0);
+    }
+
+    #[test]
+    fn back_and_forward_skip_ids_that_no_longer_exist() {
+        let nav = [1, 9, 3, 8, 4];
+        let live = set(&[1, 3, 4]);
+        assert_eq!(step_nav(&nav, 4, true, &live), Some(2), "back skips the dead 8");
+        assert_eq!(step_nav(&nav, 2, true, &live), Some(0), "back skips the dead 9");
+        assert_eq!(step_nav(&nav, 0, true, &live), None);
+        assert_eq!(step_nav(&nav, 0, false, &live), Some(2));
+        assert_eq!(step_nav(&nav, 2, false, &live), Some(4));
+        assert_eq!(step_nav(&nav, 4, false, &live), None);
+        assert_eq!(step_nav(&[1, 9], 0, false, &set(&[1])), None, "only dead ids ahead");
     }
 }

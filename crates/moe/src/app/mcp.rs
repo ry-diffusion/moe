@@ -315,11 +315,7 @@ impl Moe {
                     return Ok(if running { format!("cancelled: session {id}'s turn stops (closed locally in 5 s if the agent doesn't answer)") } else { format!("session {id} was not running") });
                 }
                 if let Some(s) = self.session_mut(id) {
-                    stop_agent(s);
-                    s.client = None;
-                    s.acp_id = None;
-                    s.running = false;
-                    s.turn_started = None;
+                    s.halt_agent();
                     s.archived = true;
                 }
                 self.save(id);
@@ -336,16 +332,8 @@ impl Moe {
                 if let Some(f) = from.and_then(|f| self.sessions.iter().find(|s| s.id == f)) {
                     may_stop(f.id, &f.role, id, s.parent, false)?;
                 }
-                if let (Some(c), Some(acp)) = (&s.client, &s.acp_id) {
-                    c.cancel(acp);
-                }
-                stop_agent(s);
-                crate::store::delete(&s.key);
-                self.sessions.retain(|s| s.id != id);
-                if self.current == Some(id) {
-                    self.current = None;
-                }
-                cx.notify();
+                // Today's meaning, kept: dismissing deletes the session. Now through the one delete path.
+                self.delete_sessions(vec![id], cx);
                 Ok(format!("session {id} dismissed"))
             }
             "artifact" => {
