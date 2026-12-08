@@ -804,3 +804,7 @@ council-members = Council members
 council-role-product = Product
 council-role-engineering = Engineering
 council-role-risk = Risk
+proj-collapse = Collapse
+proj-expand = Expand
+view-orch = Orchestrator
+view-board = Board
