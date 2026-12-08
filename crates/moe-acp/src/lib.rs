@@ -21,6 +21,8 @@ use platform::UnixStream;
 use serde_json::{Value, json};
 
 pub use platform::{configure_background_command, home_dir, search_path, which};
+#[cfg(unix)]
+pub use platform::{ProcessGroup, configure_child, run_in_process_group, run_in_process_group_with_input};
 #[cfg(target_os = "macos")]
 pub use platform::macos as launchd;
 pub use moe_db::logs_dir;

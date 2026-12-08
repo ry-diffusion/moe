@@ -39,6 +39,10 @@ impl Drop for Listed {
 }
 
 pub fn run(plugin: &str, command: &str, args: &[String], cwd: &Path) -> Result<Output, String> {
+    run_within(plugin, command, args, cwd, TIMEOUT)
+}
+
+fn run_within(plugin: &str, command: &str, args: &[String], cwd: &Path, timeout: Duration) -> Result<Output, String> {
     let mut cmd = Command::new(command);
     cmd.args(args).current_dir(cwd).stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::piped());
     configure_command(&mut cmd);
@@ -67,12 +71,12 @@ pub fn run(plugin: &str, command: &str, args: &[String], cwd: &Path) -> Result<O
     };
     let (out, out_done) = drain(child.stdout.take().map(|r| Box::new(r) as _));
     let (err, err_done) = drain(child.stderr.take().map(|r| Box::new(r) as _));
-    let deadline = Instant::now() + TIMEOUT;
+    let deadline = Instant::now() + timeout;
     let status = loop {
         match child.try_wait().map_err(|e| e.to_string())? {
             Some(s) => break Some(s),
             None if Instant::now() >= deadline => {
-                tracing::warn!(%command, "exec timed out after 120 s; killing it");
+                tracing::warn!(%command, "exec timed out after {} s; killing it", timeout.as_secs());
                 group.kill_tree(&mut child);
                 let _ = child.wait();
                 break None;
@@ -96,6 +100,28 @@ pub fn run(plugin: &str, command: &str, args: &[String], cwd: &Path) -> Result<O
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// True while `pid` is alive or a zombie (still listed by ps).
+    #[cfg(unix)]
+    fn listed(pid: &str) -> bool {
+        Command::new("ps").args(["-o", "stat=", "-p", pid.trim()]).output().is_ok_and(|o| !o.stdout.is_empty())
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_timeout_kills_the_grandchildren_too() {
+        let file = std::env::temp_dir().join(format!("moe-exec-gc-{}", std::process::id()));
+        let script = format!("sleep 300 & echo $! > {}; wait", file.display());
+        let out = run_within("t", "/bin/sh", &["-c".into(), script], &std::env::temp_dir(), Duration::from_secs(1)).unwrap();
+        assert_eq!(out.code, -1);
+        let pid = std::fs::read_to_string(&file).unwrap();
+        let _ = std::fs::remove_file(&file);
+        let deadline = Instant::now() + Duration::from_secs(5);
+        while listed(&pid) && Instant::now() < deadline {
+            std::thread::sleep(Duration::from_millis(50));
+        }
+        assert!(!listed(&pid), "grandchild {pid} survived the timeout kill");
+    }
 
     #[test]
     fn a_grandchild_holding_the_pipes_does_not_hold_the_caller() {

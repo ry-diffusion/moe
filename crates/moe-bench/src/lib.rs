@@ -120,6 +120,8 @@ fn sh(dir: &Path, cmd: &str, timeout: Duration) -> (bool, String) {
     let mut command = {
         let mut c = std::process::Command::new("/bin/zsh");
         c.arg("-lc").arg(format!("{cmd} 2>&1"));
+        // Own process group, so a timeout can kill the whole tree (shortcut: the group logic is moe-acp's).
+        moe_acp::configure_child(&mut c, true);
         c
     };
     #[cfg(windows)]
@@ -133,26 +135,42 @@ fn sh(dir: &Path, cmd: &str, timeout: Duration) -> (bool, String) {
     let child = command.current_dir(dir).env("PATH", moe_acp::search_path()).stdout(std::process::Stdio::piped()).spawn();
     let Ok(mut child) = child else { return (false, "could not run the check".into()) };
     let out = child.stdout.take();
-    let reader = std::thread::Builder::new().name("moe-bench-check-read".into()).spawn(move || {
+    let (tx, rx) = std::sync::mpsc::channel();
+    std::thread::Builder::new().name("moe-bench-check-read".into()).spawn(move || {
         let mut s = String::new();
         if let Some(mut o) = out {
             let _ = std::io::Read::read_to_string(&mut o, &mut s);
         }
-        s
+        let _ = tx.send(s);
     }).expect("thread spawn");
     let started = Instant::now();
     let status = loop {
         match child.try_wait() {
             Ok(Some(s)) => break Some(s),
             Ok(None) if started.elapsed() > timeout => {
-                let _ = child.kill();
+                kill_tree(&mut child);
                 break None;
             }
             Ok(None) => std::thread::sleep(Duration::from_millis(200)),
-            Err(_) => break None,
+            Err(_) => {
+                kill_tree(&mut child);
+                break None;
+            }
         }
     };
-    (status.is_some_and(|s| s.success()), reader.join().unwrap_or_default())
+    // Reap the shell on every path (no zombie). A grandchild that left the group can keep the pipe open:
+    // after a kill, take what was read within a short grace instead of waiting for EOF.
+    let _ = child.wait();
+    let grace = if status.is_some() { Duration::from_secs(30) } else { Duration::from_secs(2) };
+    (status.is_some_and(|s| s.success()), rx.recv_timeout(grace).unwrap_or_default())
+}
+
+/// Kills the whole process tree of `child` (the group on unix; `kill` where there are no groups here).
+fn kill_tree(child: &mut std::process::Child) {
+    #[cfg(unix)]
+    moe_acp::ProcessGroup::attach(child).kill_tree(child);
+    #[cfg(not(unix))]
+    let _ = child.kill();
 }
 
 fn git(dir: &Path, args: &[&str]) -> bool {
@@ -345,6 +363,29 @@ pub fn run(args: &[String]) -> Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[cfg(unix)]
+    fn listed(pid: &str) -> bool {
+        std::process::Command::new("ps").args(["-o", "stat=", "-p", pid.trim()]).output().is_ok_and(|o| !o.stdout.is_empty())
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_check_timeout_returns_on_time_and_kills_the_tree() {
+        let dir = std::env::temp_dir();
+        let file = dir.join(format!("moe-bench-gc-{}", std::process::id()));
+        let started = Instant::now();
+        let (ok, _) = sh(&dir, &format!("sleep 300 & echo $! > {}; wait", file.display()), Duration::from_secs(1));
+        assert!(!ok);
+        assert!(started.elapsed() < Duration::from_secs(10), "{:?}", started.elapsed());
+        let pid = std::fs::read_to_string(&file).unwrap();
+        let _ = std::fs::remove_file(&file);
+        let deadline = Instant::now() + Duration::from_secs(5);
+        while listed(&pid) && Instant::now() < deadline {
+            std::thread::sleep(Duration::from_millis(50));
+        }
+        assert!(!listed(&pid), "grandchild {pid} survived the timeout kill");
+    }
 
     #[test]
     fn setups_parse_model_and_harness() {
