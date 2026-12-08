@@ -111,23 +111,23 @@ pub(crate) fn busy_badge_metrics(icon_size: f32) -> (f32, f32, f32) {
 /// on a `bg` disc. The badge is absolute, so toggling `busy` never changes the box.
 pub(crate) fn icon_busy(id: impl Into<ElementId>, path: &'static str, size: f32, color: Hsla, busy: bool, bg: Hsla) -> gpui::Div {
     let el = div().relative().size(z(size)).flex_none().child(icon(path, size, color));
-    if !busy {
-        return el;
-    }
+    if busy { el.child(busy_badge(id, size, color, bg)) } else { el }
+}
+
+/// The spinner badge itself: absolute, bottom-right of a `size` icon box, on a `bg` disc.
+pub(crate) fn busy_badge(id: impl Into<ElementId>, size: f32, color: Hsla, bg: Hsla) -> gpui::Div {
     let (sp, disc, off) = busy_badge_metrics(size);
-    el.child(
-        div()
-            .absolute()
-            .bottom(z(off))
-            .right(z(off))
-            .size(z(disc))
-            .rounded_full()
-            .bg(bg)
-            .flex()
-            .items_center()
-            .justify_center()
-            .child(crate::spinner::ispinner(id, f32::from(z(sp)), color)),
-    )
+    div()
+        .absolute()
+        .bottom(z(off))
+        .right(z(off))
+        .size(z(disc))
+        .rounded_full()
+        .bg(bg)
+        .flex()
+        .items_center()
+        .justify_center()
+        .child(crate::spinner::ispinner(id, f32::from(z(sp)), color))
 }
 
 /// Fixed 18×18 centered slot so leading sidebar icons and labels share one vertical grid.
@@ -187,10 +187,6 @@ impl Render for DragSession {
 }
 
 /// Claude Code's working glyph: ·✢✳✶✻✽ and back, 120 ms a frame.
-pub(super) fn glyph_n(id: &'static str, n: u64, color: Hsla) -> impl IntoElement {
-    thinking_glyph(eid(id, n), color)
-}
-
 pub(crate) fn glyph(id: &'static str, color: Hsla) -> impl IntoElement {
     thinking_glyph(ElementId::Name(id.into()), color)
 }
