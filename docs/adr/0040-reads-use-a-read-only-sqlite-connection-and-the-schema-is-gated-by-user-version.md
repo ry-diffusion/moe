@@ -24,3 +24,9 @@ Reads never wait for writes. A read sees only committed data, which is all the c
 Future schema changes bump `SCHEMA_VERSION` and add their step in `Db::migrate`.
 
 Schema 2 adds `cards.agent_secs` (card #273): the seconds of the card's worker and reviewer turns, summed at each turn end and exposed to plugins by `board.work`. It went through this gate (backup, then `add_column`).
+
+### Update (card #306): migrations are an ordered list
+
+`SCHEMA_VERSION` is no longer a hand-picked constant: `MIGRATIONS` in `moe-db` is an ordered slice and `MIGRATIONS[i]` takes a database from version i to i+1, so `SCHEMA_VERSION = MIGRATIONS.len()`. A new schema change appends one entry at the tail; never edit, reorder or remove an entry. Two branches that both append conflict textually on the tail, and the right resolution is to keep both, in merge order. Each step must be idempotent. The backup and the single `BEGIN IMMEDIATE` transaction are unchanged; `user_version` is stamped after each step inside it.
+
+Rollback: before the first gated open of a database holding data, it is copied to `<data dir>/backups/moe-pre-user-version-<secs>.db`. To roll back, quit Moe, replace `moe.db` (and delete its `-wal`/`-shm` files) with that copy, and run the previous build.
