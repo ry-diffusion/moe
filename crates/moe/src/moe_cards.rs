@@ -51,8 +51,7 @@ fn hash_num(s: &str) -> Option<i64> {
 }
 
 fn clip(s: &str, n: usize) -> String {
-    let s = s.trim();
-    if s.chars().count() > n { s.chars().take(n - 1).collect::<String>() + "…" } else { s.to_string() }
+    crate::text::ellipsize(s, n)
 }
 
 /// Whether a call to `server`/`name` is drawn as a Moe card (the one definition grouping and drawing share).

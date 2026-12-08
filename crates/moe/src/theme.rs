@@ -81,6 +81,16 @@ impl Pal {
         { self.chrome }
     }
 
+    /// Soft background tint of a status colour (pills, badges).
+    pub fn tint(&self, c: Hsla) -> Hsla {
+        c.opacity(if self.dark { 0.16 } else { 0.12 })
+    }
+
+    /// Text/icon colour on an accent-filled button.
+    pub fn on_acc(&self) -> Hsla {
+        if self.dark { self.content } else { self.card }
+    }
+
     pub fn card_shadow(&self) -> Vec<BoxShadow> {
         vec![
             BoxShadow { color: self.shadow, offset: point(px(0.), px(3.)), blur_radius: px(12.), spread_radius: px(0.), inset: false },
