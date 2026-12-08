@@ -420,3 +420,14 @@ mod busy_badge_tests {
         assert!(disc > sp && disc < 20.);
     }
 }
+
+/// Status icon of a subagent step: spinner while running, red cross on failure, green check when done.
+pub(crate) fn step_status_icon(id: impl Into<ElementId>, size: f32, st: &moe_core::SubagentStep, p: &Pal) -> AnyElement {
+    if !st.done {
+        crate::spinner::ispinner(id, size, p.muted).into_any_element()
+    } else if st.failed {
+        icon(crate::ph!("x"), size, p.red).into_any_element()
+    } else {
+        icon(crate::ph!("check"), size, p.green).into_any_element()
+    }
+}
