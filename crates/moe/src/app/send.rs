@@ -8,6 +8,7 @@ use moe_core::orchestrator::Decision;
 use moe_core::{Img, Item};
 use serde_json::{Value, json};
 
+use crate::slash::MoeCmd;
 use crate::session::{PendingMessage, Session};
 use super::*;
 
@@ -123,37 +124,40 @@ impl Moe {
         if self.current.and_then(|id| self.sessions.iter().find(|s| s.id == id)).is_some_and(|s| !s.can_send()) {
             return;
         }
-        let is_cmd = text == "/clear" || text == "/remember" || text.starts_with("/remember ") || text == "/map";
-        if !is_cmd && self.design_refs.has_pending_no_preview() {
+        let own_cmd = crate::slash::moe_command(&text);
+        if own_cmd.is_none() && self.design_refs.has_pending_no_preview() {
             self.design_refs.defer_send(window.window_handle(), self.current, defer);
             cx.notify();
             return;
         }
         self.composer.update(cx, |s, cx| s.set_value("", window, cx));
         // Moe's own commands (not sent to the agent).
-        if text == "/clear" {
-            if let Some(id) = self.current {
-                self.clear_session(id, cx);
-            }
-            return;
-        }
-        if text == "/remember" || text.starts_with("/remember ") {
-            let dir = self.mention_dir();
-            let rule = text.strip_prefix("/remember").unwrap_or_default().trim();
-            if rule.is_empty() {
-                self.notify_simple("remember", self.i18n.t("mem-usage"), None, moe_plugins::wit_ui::Color::Amber, cx);
-            } else {
-                match crate::memory::append_rule(&dir, rule) {
-                    Ok(true) => self.notify_simple("remember", self.i18n.t("mem-saved"), Some(rule.to_string()), moe_plugins::wit_ui::Color::Green, cx),
-                    Ok(false) => self.notify_simple("remember", self.i18n.t("mem-exists"), Some(rule.to_string()), moe_plugins::wit_ui::Color::Muted, cx),
-                    Err(e) => self.notify_simple("remember", e.to_string(), None, moe_plugins::wit_ui::Color::Red, cx),
+        match own_cmd {
+            Some(MoeCmd::Clear) => {
+                if let Some(id) = self.current {
+                    self.clear_session(id, cx);
                 }
+                return;
             }
-            return;
-        }
-        if text == "/map" {
-            self.open_symbol_map(window, cx);
-            return;
+            Some(MoeCmd::Remember(rule)) => {
+                let dir = self.mention_dir();
+                let rule = rule.as_str();
+                if rule.is_empty() {
+                    self.notify_simple("remember", self.i18n.t("mem-usage"), None, moe_plugins::wit_ui::Color::Amber, cx);
+                } else {
+                    match crate::memory::append_rule(&dir, rule) {
+                        Ok(true) => self.notify_simple("remember", self.i18n.t("mem-saved"), Some(rule.to_string()), moe_plugins::wit_ui::Color::Green, cx),
+                        Ok(false) => self.notify_simple("remember", self.i18n.t("mem-exists"), Some(rule.to_string()), moe_plugins::wit_ui::Color::Muted, cx),
+                        Err(e) => self.notify_simple("remember", e.to_string(), None, moe_plugins::wit_ui::Color::Red, cx),
+                    }
+                }
+                return;
+            }
+            Some(MoeCmd::Map) => {
+                self.open_symbol_map(window, cx);
+                return;
+            }
+            None => {}
         }
         // Moe's own commands above never reach the agent, even while a turn runs.
         // Busy: like Claude Desktop, the message joins the running turn (steer, ADR 0012); agy
@@ -588,10 +592,10 @@ impl Moe {
         }
         let r = self.sessions.iter().find(|s| s.id == to);
         let (title, card) = r.map_or_else(|| (to.to_string(), None), |r| (r.display_title().to_string(), r.card_id));
-        let reply = r.and_then(|r| r.t.last_agent_text()).map_or_default(|t| short_text(t, 300));
+        let reply = r.and_then(|r| r.t.last_agent_text()).map_or_default(|t| crate::text::cut_chars(t, 300));
         tracing::warn!(from = %key, to, ?verdict, "repeated identical message not delivered");
         if verdict == Verdict::Escalate {
-            let sent = short_text(msg, 300);
+            let sent = crate::text::cut_chars(msg, 300);
             let text = self.i18n.ta("loop-needs-you", &[("from", key.clone().into()), ("to", title.clone().into()), ("sent", sent.into()), ("reply", reply.clone().into())]);
             self.needs_user(card.or_else(|| from.and_then(|f| self.sessions.iter().find(|s| s.id == f)).and_then(|s| s.card_id)), text, cx);
         }
@@ -618,7 +622,7 @@ impl Moe {
         let Some(s) = self.sessions.iter().find(|s| s.id == sid) else { return };
         let Some(q) = s.t.last_agent_text().and_then(moe_core::loopguard::question) else { return };
         let (title, parent, card) = (s.display_title().to_string(), s.parent, s.card_id);
-        let q = short_text(&q, 600);
+        let q = crate::text::cut_chars(&q, 600);
         tracing::info!(sid, "round limit stopped a session with a pending question");
         let text = self.i18n.ta("limit-asks", &[("title", title.into()), ("question", q.into())]);
         match parent.filter(|p| self.sessions.iter().any(|s| s.id == *p)) {
@@ -641,7 +645,3 @@ impl Moe {
     }
 }
 
-fn short_text(s: &str, n: usize) -> String {
-    let t: String = s.trim().chars().take(n).collect();
-    if t.len() < s.trim().len() { format!("{t}…") } else { t }
-}

@@ -5,7 +5,6 @@ pick-folder = Choose the project folder
 attach = Attach images (⇧⌘A)
 loading-conversation = Loading conversation…
 connect-hint = If the agent needs a login, run it once in a terminal (claude, codex or agy) and try again.
-lang-tip = Language (⇧⌘L)
 untitled = New session
 new-session = New session
 new-project = New project
@@ -85,7 +84,6 @@ st-turns = { $n ->
     [one] 1 turn
    *[other] { $n } turns
 }
-st-context = context
 m-new = New Session
 m-open-folder = Open Folder…
 m-attach = Attach Images…
@@ -168,9 +166,6 @@ m-settings = Settings…
 thought = Thought
 sidebar = Sidebar
 context-title = Context
-worked-steps = Worked for { $secs } · { $n ->
-    [one] 1 step
-   *[other] { $n } steps
 }
 effort-low = Low
 effort-medium = Medium
@@ -184,9 +179,6 @@ set-thinking-display-hint = How much of Claude's thinking it sends. Applies to n
 thinking-summarized = Summarized
 thinking-highlights = Highlights
 thinking-omitted = Hidden
-steps-n = { $n ->
-    [one] 1 step
-   *[other] { $n } steps
 }
 m-open-in = Open in
 m-rename = Rename
@@ -320,7 +312,6 @@ perm-bypassPermissions-d = Accepts all permissions
 thinking-verbs = Thinking|Noodling|Razzmatazzing|Cogitating|Pondering|Contemplating|Brewing|Cooking|Flibbertigibbeting|Percolating|Mulling|Ruminating|Simmering|Marinating|Tinkering|Puttering|Doodling|Moseying|Schlepping|Finagling|Discombobulating|Bamboozling|Hornswoggling|Lollygagging|Dillydallying|Kerfuffling|Wrangling|Conjuring|Concocting|Whittling|Spelunking|Moonwalking|Boondoggling|Gallivanting|Hullaballooing|Skedaddling|Zigzagging|Jitterbugging|Shimmying|Bebopping|Kneading|Fermenting|Distilling|Alchemizing|Transmuting|Tessellating|Untangling|Unfurling|Crystallizing|Synthesizing|Scheming|Plotting|Hatching|Cerebrating|Deliberating|Woolgathering|Daydreaming|Philosophizing|Gesticulating|Befuddling|Frolicking|Canoodling|Hobnobbing|Shenaniganing|Tomfoolering|Whatchamacalliting
 m-unarchive = Unarchive
 board = Board
-board-title = Board · { $name }
 board-wip = { $n }/{ $max } working{ $waiting ->
         [0] {""}
        *[other] {" · "}{ $waiting } waiting on you
@@ -328,7 +319,6 @@ board-wip = { $n }/{ $max } working{ $waiting ->
         [0] {""}
        *[other] {" · "}{ $gates } gate runs
     }
-board-add = New demand (start with ! if urgent)
 orch-start = Start orchestrator
 orch-open = Open orchestrator
 orch-session = Orchestrator · { $name }
@@ -367,7 +357,6 @@ m-board = Project Board
 m-restart = Restart Moe
 sys-orchestrator = Orchestrator instructions
 sys-worker = Card brief
-board-ask = Ask the orchestrator (start with ! if urgent)
 board-empty = Nothing on the board yet
 board-empty-hint = Talk to the orchestrator (Orchestrator, right under the project). It decides the cards, splits the work and puts workers on it in their own worktrees; whatever needs you shows up in "Needs you".
 orch-off = Orchestrator off
@@ -461,7 +450,6 @@ panel-show = Show panels
 panel-hide = Hide panels
 art-switch = Switch artifact
 art-versions = Artifact versions
-panes = Panes
 activity-panel = Activity panel
 changes-none = No changes since the last commit.
 changes-comment = Add a comment on this line
@@ -628,8 +616,6 @@ set-permissions-global = Global
 set-permissions-empty = No rules yet. Use "Always in this project" or "Never" on a permission request.
 set-permissions-allow = Allow
 set-permissions-deny = Deny
-set-permissions-tool = Tool
-set-permissions-pattern = Pattern (optional)
 set-permissions-save = Save
 set-permissions-cancel = Cancel
 set-permissions-edit = Edit
@@ -656,7 +642,6 @@ img-dialog-title = Image
 img-open = Open
 img-download = Download
 
-changes-commit-placeholder = Commit message…
 changes-commit = Commit
 changes-commit-suggest = Suggest
 changes-push = Push
@@ -754,7 +739,6 @@ design-comment-mode = Comment
 design-comment-ph = Comment on the pinned spot…
 design-comment-add = Add comment
 design-comment-hint = Click the screen to pin a comment
-design-layer-picked = Selected: { $layer }
 card-design-checked = Checked against the design
 card-link-design = Link design…
 card-design-changed = Design changed
@@ -791,9 +775,6 @@ autopilot-extras = Agent council or consequence gate on
 autopilot-on = Autopilot
 autopilot-off = Autopilot off
 autopilot-tip = Autopilot: Moe integrates ready cards, starts the next inbox card when a worker slot frees and, for Moe's own project, rebuilds and restarts the app at a quiet moment. It only calls you when something needs you. Cards with high friction or irreversible impact wait for you before a worker starts.
-happening-running = Running ({ $n })
-happening-waiting = Waiting ({ $n })
-happening-landed = Landed since you last looked ({ $n })
 autopilot-disk-low = Autopilot paused: low disk
 autopilot-disk-low-body = Only { $gb } GB free; no worker starts and nothing integrates until there are { $need } GB.
 autopilot-landed = { $n ->

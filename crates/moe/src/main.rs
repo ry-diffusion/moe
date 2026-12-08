@@ -45,6 +45,7 @@ mod settings_rules;
 mod settings_window;
 mod spinner;
 mod store;
+mod text;
 mod theme;
 mod view;
 

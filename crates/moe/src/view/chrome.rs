@@ -73,9 +73,7 @@ impl Moe {
                 let raw = s.display_title();
                 if raw.is_empty() {
                     i.t("untitled")
-                } else if s.role == "coordinator"
-                    && (raw.starts_with("Orquestrador · ") || raw.starts_with("Orchestrator · "))
-                {
+                } else if s.role == "coordinator" && is_orchestrator_title(raw) {
                     i.t("orchestrator")
                 } else {
                     raw.to_string()
@@ -206,20 +204,15 @@ impl Moe {
         };
         let (back, fwd) = (self.can_go(true), self.can_go(false));
         let side_on = self.current.and_then(|s| self.layout_of(s)).is_some_and(crate::tiles::Layout::side_open);
-        let active_plugin_view = self.current.and_then(|s| self.layout_of(s)).and_then(|l| {
-            l.shows(crate::tiles::Pane::Plugin).then(|| l.plugin_view.clone()).flatten()
-        });
+        let plugin_views = self.plugin_views_snapshot();
+        let active_plugin_view = self.current.and_then(|s| self.shown_plugin_key(s, &plugin_views));
         let (plugin_buttons, pending_busy): (Vec<(String, String, String, &'static str, Option<Hsla>, bool, bool)>, bool) = {
             let sh = self.plugins.shared.lock().unwrap();
-            let first_key = sh.views.keys().next().cloned();
             let btns: Vec<_> = sh
                 .views
                 .iter()
                 .map(|((pl, id), v)| {
-                    let is_on = active_plugin_view.as_ref().is_some_and(|k| k.0 == *pl && k.1 == *id)
-                        || (active_plugin_view.is_none()
-                            && self.current.and_then(|s| self.layout_of(s)).is_some_and(|l| l.shows(crate::tiles::Pane::Plugin))
-                            && first_key.as_ref().is_some_and(|k| k.0 == *pl && k.1 == *id));
+                    let is_on = active_plugin_view.as_ref().is_some_and(|k| k.0 == *pl && k.1 == *id);
                     let dot = v.badge.as_ref().map(|b| color_of(&p, b.color));
                     let busy = sh.busy.contains(pl);
                     (pl.clone(), id.clone(), v.title.clone(), crate::panels::plugin_icon_path(v.icon.as_deref()), dot, is_on, busy)
@@ -336,5 +329,39 @@ impl Moe {
                         )),
                 ),
         )
+    }
+}
+
+/// The `orch-session` prefix ("Orchestrator · ") of every language: a title saved in either one
+/// still counts after the language is switched.
+fn orchestrator_prefixes() -> &'static [String] {
+    static PREFIXES: std::sync::OnceLock<Vec<String>> = std::sync::OnceLock::new();
+    PREFIXES.get_or_init(|| {
+        [moe_i18n::Lang::En, moe_i18n::Lang::PtBr]
+            .into_iter()
+            .map(|l| moe_i18n::I18n::new(l).ta("orch-session", &[("name", String::new().into())]))
+            .collect()
+    })
+}
+
+/// Whether `title` is an orchestrator session title (the key `orch-session` filled with a project name).
+fn is_orchestrator_title(title: &str) -> bool {
+    orchestrator_prefixes().iter().any(|p| title.starts_with(p.as_str()))
+}
+
+#[cfg(test)]
+mod orchestrator_title_tests {
+    use super::*;
+
+    #[test]
+    fn recognises_the_orchestrator_title_in_both_languages() {
+        for lang in [moe_i18n::Lang::En, moe_i18n::Lang::PtBr] {
+            let t = moe_i18n::I18n::new(lang).ta("orch-session", &[("name", "moe".to_string().into())]);
+            assert!(is_orchestrator_title(&t), "{t}");
+        }
+        assert!(is_orchestrator_title("Orquestrador · moe"));
+        assert!(is_orchestrator_title("Orchestrator · moe"));
+        assert!(!is_orchestrator_title("Fix the orchestrator"));
+        assert!(!is_orchestrator_title("Orchestrator"));
     }
 }
