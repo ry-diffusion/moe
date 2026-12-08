@@ -464,12 +464,12 @@ fn writer_loop(rx: std::sync::mpsc::Receiver<Job>, mut own: Option<Db>) {
                 Job::Migrate => crate::iostats::run("moe-io", "storage migration", queued, |x| {
                     let r = match own.as_mut() {
                         Some(db) => db.storage_migration_step().map_err(|e| tracing::warn!(error = %e, "storage migration stopped; it resumes at the next launch")).ok(),
-                        None => with("storage migration", |db| db.storage_migration_step()),
+                        None => with("storage migration", Db::storage_migration_step),
                     };
                     x.rows = Some(1);
                     // Queued behind whatever arrived meanwhile, so saves are never starved by the migration.
                     if r == Some(moe_db::Progress::More) {
-                        send(Job::Migrate);
+                        enqueue(Job::Migrate);
                     }
                 }),
                 Job::Flush(done) => {
@@ -753,7 +753,7 @@ fn schedule_storage_migration() {
     ONCE.call_once(|| {
         let _ = std::thread::Builder::new().name("moe-storage-migration".into()).spawn(|| {
             std::thread::sleep(std::time::Duration::from_secs(20));
-            send(Job::Migrate);
+            enqueue(Job::Migrate);
         });
     });
 }
@@ -1079,8 +1079,9 @@ mod tests {
 
     /// The guard removes the db and its -wal/-shm on Drop (card #305), even when an assert fails.
     fn temp_db(name: &str) -> (Db, moe_tmp::TempPath) {
-        let p = moe_tmp::TempPath::new(&format!("moe-store-{name}"), ".db");
-        (Db::open(&p).unwrap(), p)
+        // A directory of its own: image files go to `objects/` beside the database (card #300).
+        let p = moe_tmp::TempPath::dir(&format!("moe-store-{name}"));
+        (Db::open(&p.path().join("moe.db")).unwrap(), p)
     }
 
     fn with_images(key: &str, imgs: Vec<moe_core::Img>) -> (SessionRow, Transcript) {
@@ -1161,7 +1162,7 @@ mod tests {
         s.last_seq = 99;
         assert!(db.update_session_row(&row_fields(&s, None)).unwrap());
         drop(db);
-        let db = Db::open(&p).unwrap();
+        let db = Db::open(&p.path().join("moe.db")).unwrap();
         let r = db.sessions().unwrap().remove(0);
         assert_eq!((r.title.as_str(), r.archived), ("renamed", true));
         assert_eq!((r.acp_id, r.last_seq), (acp_before, seq_before), "the resume token goes with the transcript");
@@ -1480,7 +1481,7 @@ mod tests {
         use std::time::{Duration, Instant};
         let chunked = std::env::var("MOE_MEASURE").is_ok_and(|m| m == "slices");
         let (mut db, p) = temp_db("measure");
-        let main_db = Db::open(&p).unwrap();
+        let main_db = Db::open(&p.path().join("moe.db")).unwrap();
         let mut t = Transcript::default();
         for i in 0..3000 {
             t.push_user(format!("{i} {}", "x".repeat(3000)), vec![]);
@@ -1520,7 +1521,7 @@ mod tests {
     fn calls_run_in_queue_order_and_a_write_before_flush_is_on_disk() {
         let (_db, path) = temp_db("io-order");
         let (tx, rx) = std::sync::mpsc::channel::<Job>();
-        let p2 = path.to_path_buf();
+        let p2 = path.path().join("moe.db");
         let h = std::thread::Builder::new().name("moe-io-test".into()).spawn(move || writer_loop(rx, Some(Db::open(&p2).unwrap()))).unwrap();
         let (rtx, rrx) = std::sync::mpsc::channel();
         for i in 0..20 {
@@ -1536,7 +1537,7 @@ mod tests {
         tx.send(Job::Flush(ftx)).unwrap();
         frx.recv_timeout(std::time::Duration::from_secs(10)).unwrap();
         assert_eq!(rrx.try_iter().collect::<Vec<_>>(), (0..20).collect::<Vec<_>>());
-        assert_eq!(Db::open_read_only(&path).unwrap().setting("order").unwrap().as_deref(), Some("19"));
+        assert_eq!(Db::open_read_only(&path.path().join("moe.db")).unwrap().setting("order").unwrap().as_deref(), Some("19"));
         drop(tx);
         h.join().unwrap();
     }
@@ -1545,7 +1546,7 @@ mod tests {
     fn send_keeps_order_with_call() {
         let (_db, path) = temp_db("io-send");
         let (tx, rx) = std::sync::mpsc::channel::<Job>();
-        let p2 = path.to_path_buf();
+        let p2 = path.path().join("moe.db");
         let h = std::thread::Builder::new().name("moe-io-test".into()).spawn(move || writer_loop(rx, Some(Db::open(&p2).unwrap()))).unwrap();
         for i in 0..20 {
             tx.send(send_job("test send", move |db| db.set_setting("sent", &i.to_string()))).unwrap();
@@ -1574,7 +1575,7 @@ mod tests {
     fn a_long_write_does_not_block_a_read() {
         let (_db, path) = temp_db("io-read");
         let (tx, rx) = std::sync::mpsc::channel::<Job>();
-        let p2 = path.to_path_buf();
+        let p2 = path.path().join("moe.db");
         let h = std::thread::Builder::new().name("moe-io-test".into()).spawn(move || writer_loop(rx, Some(Db::open(&p2).unwrap()))).unwrap();
         tx.send(send_job("long write", |db| {
             db.set_setting("k", "v")?;
@@ -1586,7 +1587,7 @@ mod tests {
         let started = std::time::Instant::now();
         // The app's read path: a read_job on the read thread's loop, over a read-only connection.
         let (rtx, rrx) = std::sync::mpsc::channel::<ReadJob>();
-        let ro = Db::open_read_only(&path).unwrap();
+        let ro = Db::open_read_only(&path.path().join("moe.db")).unwrap();
         let reader = std::thread::Builder::new().name("moe-io-read-test".into()).spawn(move || reader_loop(rrx, Some(ro))).unwrap();
         let (job, mut result) = read_job("test read", |db| db.setting("k"));
         rtx.send(job).unwrap();

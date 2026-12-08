@@ -9,6 +9,8 @@ use std::sync::atomic::{AtomicU64, Ordering};
 
 use sha2::{Digest as _, Sha256};
 
+static N: AtomicU64 = AtomicU64::new(0);
+
 /// Extensions a stored object can have; a read looks for each in turn.
 const EXTS: [&str; 6] = ["png", "jpg", "gif", "webp", "svg", "bin"];
 
@@ -77,7 +79,6 @@ impl Objects {
         }
         let dir = path.parent().ok_or_else(|| invalid("object path has no directory"))?;
         std::fs::create_dir_all(dir)?;
-        static N: AtomicU64 = AtomicU64::new(0);
         let tmp = dir.join(format!(".tmp-{hash}-{}-{}", std::process::id(), N.fetch_add(1, Ordering::Relaxed)));
         let written = (|| {
             let mut f = std::fs::File::create(&tmp)?;
