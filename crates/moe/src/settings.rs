@@ -6,7 +6,7 @@ use std::path::PathBuf;
 
 use serde_json::{Value, json};
 
-#[derive(Default)]
+#[derive(Default, Debug, PartialEq)]
 pub struct Settings {
     pub lang: Option<String>,
     pub agent: Option<String>,
@@ -67,7 +67,12 @@ impl Settings {
             Some(old)
         });
         let Some(text) = text else { return Settings::default() };
-        let v: Value = serde_json::from_str(&text).unwrap_or_else(|e| {
+        Self::from_json(&text)
+    }
+
+    /// Settings from the saved JSON text; unreadable text gives the defaults.
+    fn from_json(text: &str) -> Self {
+        let v: Value = serde_json::from_str(text).unwrap_or_else(|e| {
             tracing::warn!(error = %e, "settings unreadable; using defaults");
             Value::Null
         });
@@ -114,13 +119,18 @@ impl Settings {
     }
 
     pub fn save(&self) {
+        let text = self.to_json();
+        crate::store::send("save settings", move |db| db.set_setting("app", &text));
+    }
+
+    /// The exact text stored under the `app` setting.
+    fn to_json(&self) -> String {
         let v = json!({
             "lang": self.lang, "agent": self.agent, "cwd": self.cwd, "level": self.level, "projects": self.projects, "plugins": self.plugins, "plugin_approved": self.plugin_approved,
             "thinking": self.thinking, "thinking_display": self.thinking_display, "perm_mode": self.perm_mode, "inspector": self.inspector, "sidebar": self.sidebar, "notifications": self.notifications, "names": self.names, "icons": self.icons,
             "feat_blast_radius": self.feat_blast_radius, "start_figcraft": self.start_figcraft, "design_thumb_h": self.design_thumb_h, "limit_mode": self.limit_mode, "appearance": self.appearance, "auto_archive": self.auto_archive, "io_warning": self.io_warning, "push_url": self.push_url, "collapsed": self.collapsed, "keep_awake": self.keep_awake.map(crate::keep_awake::KeepAwakeMode::code),
         });
-        let text = v.to_string();
-        crate::store::send("save settings", move |db| db.set_setting("app", &text));
+        v.to_string()
     }
 }
 
@@ -134,5 +144,72 @@ mod collapsed_tests {
         assert_eq!(parse_collapsed(&json!({"collapsed": ["/a", 3, "/b"]})), vec![PathBuf::from("/a"), PathBuf::from("/b")]);
         let saved = json!({"collapsed": vec![PathBuf::from("/x")]});
         assert_eq!(parse_collapsed(&saved), vec![PathBuf::from("/x")]);
+    }
+}
+
+#[cfg(test)]
+mod format_tests {
+    use super::*;
+    use crate::keep_awake::KeepAwakeMode;
+
+    /// Every field set to something a real file could hold.
+    fn full() -> Settings {
+        Settings {
+            lang: Some("pt-BR".into()),
+            agent: Some("claude".into()),
+            cwd: Some(PathBuf::from("/")),
+            level: Some("highlights".into()),
+            projects: vec![PathBuf::from("/")],
+            plugins: BTreeMap::from([("a".to_string(), true), ("b".to_string(), false)]),
+            plugin_approved: BTreeMap::from([("a".to_string(), vec!["exec".to_string(), "net".to_string()])]),
+            thinking: Some(true),
+            thinking_display: Some("summarized".into()),
+            perm_mode: Some("plan".into()),
+            inspector: Some(false),
+            sidebar: Some(true),
+            notifications: Some(false),
+            names: BTreeMap::from([("/".to_string(), "Root".to_string())]),
+            icons: BTreeMap::from([("/".to_string(), "rocket".to_string())]),
+            feat_blast_radius: Some(true),
+            start_figcraft: Some(false),
+            design_thumb_h: Some(96.5),
+            limit_mode: Some("migrate".into()),
+            auto_archive: Some(true),
+            io_warning: Some(false),
+            collapsed: vec![PathBuf::from("/x")],
+            appearance: Some("dark".into()),
+            push_url: Some("https://ntfy.sh/t".into()),
+            keep_awake: Some(KeepAwakeMode::Always),
+        }
+    }
+
+    /// What older versions wrote for `full()`: this text is frozen, a refactor must not change it.
+    const FULL_JSON: &str = "{\"lang\":\"pt-BR\",\"agent\":\"claude\",\"cwd\":\"/\",\"level\":\"highlights\",\"projects\":[\"/\"],\"plugins\":{\"a\":true,\"b\":false},\"plugin_approved\":{\"a\":[\"exec\",\"net\"]},\"thinking\":true,\"thinking_display\":\"summarized\",\"perm_mode\":\"plan\",\"inspector\":false,\"sidebar\":true,\"notifications\":false,\"names\":{\"/\":\"Root\"},\"icons\":{\"/\":\"rocket\"},\"feat_blast_radius\":true,\"start_figcraft\":false,\"design_thumb_h\":96.5,\"limit_mode\":\"migrate\",\"appearance\":\"dark\",\"auto_archive\":true,\"io_warning\":false,\"push_url\":\"https://ntfy.sh/t\",\"collapsed\":[\"/x\"],\"keep_awake\":\"always\"}";
+
+    #[test]
+    fn save_writes_the_same_bytes_as_before() {
+        assert_eq!(full().to_json(), FULL_JSON);
+        assert_eq!(Settings::default().to_json(), DEFAULT_JSON);
+    }
+
+    const DEFAULT_JSON: &str = "{\"lang\":null,\"agent\":null,\"cwd\":null,\"level\":null,\"projects\":[],\"plugins\":{},\"plugin_approved\":{},\"thinking\":null,\"thinking_display\":null,\"perm_mode\":null,\"inspector\":null,\"sidebar\":null,\"notifications\":null,\"names\":{},\"icons\":{},\"feat_blast_radius\":null,\"start_figcraft\":null,\"design_thumb_h\":null,\"limit_mode\":null,\"appearance\":null,\"auto_archive\":null,\"io_warning\":null,\"push_url\":null,\"collapsed\":[],\"keep_awake\":null}";
+
+    #[test]
+    fn an_old_file_loads_to_the_same_struct() {
+        assert_eq!(Settings::from_json(FULL_JSON), full());
+        // Old files lacking newer fields, wrong-typed values and the legacy bool keep_awake.
+        let old = r#"{"lang":"en","projects":["/","/definitely/not/here"],"thinking":"yes","keep_awake":true,"plugins":{"p":true,"q":3}}"#;
+        let s = Settings::from_json(old);
+        assert_eq!(s.lang.as_deref(), Some("en"));
+        assert_eq!(s.projects, vec![PathBuf::from("/")]);
+        assert_eq!(s.thinking, None);
+        assert_eq!(s.keep_awake, Some(KeepAwakeMode::Always));
+        assert_eq!(s.plugins, BTreeMap::from([("p".to_string(), true)]));
+        assert_eq!(s.agent, None);
+        assert!(s.collapsed.is_empty());
+        // Garbage or empty: defaults (keep_awake gets its default mode, as before).
+        let d = Settings::from_json("not json");
+        assert_eq!(d, Settings { keep_awake: Some(KeepAwakeMode::default()), ..Settings::default() });
+        assert_eq!(Settings::from_json("{}"), d);
     }
 }
