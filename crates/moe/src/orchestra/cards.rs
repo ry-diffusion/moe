@@ -274,6 +274,13 @@ impl Moe {
     fn run_card_gates(&mut self, card: Card, cx: &mut Context<Self>) {
         let dir = card.worktree.clone().map_or_else(|| PathBuf::from(&card.project), PathBuf::from);
         let id = card.id;
+        // One run per card: a bounce validating -> building -> validating must not start a second thread (two slots, up to 20 min).
+        // The run in flight is re-checked against HEAD when it ends and restarted if the code moved (ADR 0043).
+        if !gates_in_flight().lock().map_or(true, |mut s| s.insert(id)) {
+            store::with("gate log", |db| db.log(id, "gate", "gates already running for this card; waiting for that run"));
+            return;
+        }
+        let head = git(&dir, &["rev-parse", "HEAD"]).ok();
         let rx = run_in_gate_slot(
             move || {
                 let note = waiting_for_slot_note();
@@ -283,7 +290,10 @@ impl Moe {
         );
         cx.spawn(async move |this, cx| {
             let (ok, out) = rx.await.unwrap_or_else(|_| (false, "gates thread died before finishing".into()));
-            this.update(cx, |this, cx| this.gates_done(card.id, ok, &out, cx)).ok();
+            if let Ok(mut s) = gates_in_flight().lock() {
+                s.remove(&card.id);
+            }
+            this.update(cx, |this, cx| this.gates_done(card.id, ok, &out, head.as_deref(), cx)).ok();
         })
         .detach();
     }
@@ -316,8 +326,17 @@ impl Moe {
         self.board_changed(cx);
     }
 
-    fn gates_done(&mut self, id: i64, ok: bool, out: &str, cx: &mut Context<Self>) {
+    fn gates_done(&mut self, id: i64, ok: bool, out: &str, started_at: Option<&str>, cx: &mut Context<Self>) {
         let _g = crate::slow::guard("gates_done");
+        // The result is for the code the gates ran on; if the worktree moved since, it says nothing about the new code.
+        let now = store::read("card", |db| db.card(id)).and_then(|c| c.worktree).and_then(|w| git(std::path::Path::new(&w), &["rev-parse", "HEAD"]).ok());
+        if !result_is_current(started_at, now.as_deref()) {
+            store::with("gate log", |db| db.log(id, "gate", "gate result dropped: the code changed while the gates ran"));
+            if let Some(card) = store::read("card", |db| db.card(id)).filter(|c| c.lane == "validating") {
+                self.run_card_gates(card, cx);
+            }
+            return;
+        }
         store::with("gate log", |db| db.log(id, "gate", &format!("{} {}", if ok { "pass" } else { "FAIL" }, short(out, 2000))));
         let Some(card) = store::read("card", |db| db.card(id)) else { return };
         if card.lane != "validating" {
@@ -721,8 +740,27 @@ fn wip_refusal(wip: i64, gates: i64, limit: i64) -> Option<String> {
     (wip + gates >= limit).then(|| format!("WIP limit reached ({wip} workers + {gates} gate runs busy, limit {limit}). Wait for one to finish, or do it yourself."))
 }
 
+/// Cards whose gates are running now (in memory: a restart re-runs them anyway).
+fn gates_in_flight() -> &'static std::sync::Mutex<std::collections::HashSet<i64>> {
+    static S: std::sync::OnceLock<std::sync::Mutex<std::collections::HashSet<i64>>> = std::sync::OnceLock::new();
+    S.get_or_init(Default::default)
+}
+
+/// A gate result applies only if the worktree is still at the commit the run started on.
+fn result_is_current(started_at: Option<&str>, now: Option<&str>) -> bool {
+    started_at == now
+}
+
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn a_gate_result_for_other_code_is_ignored() {
+        use super::result_is_current;
+        assert!(result_is_current(Some("abc"), Some("abc")));
+        assert!(!result_is_current(Some("abc"), Some("def")), "HEAD moved: stale result");
+        assert!(!result_is_current(Some("abc"), None));
+    }
+
     #[test]
     fn spawn_is_refused_only_when_working_cards_fill_the_limit() {
         use moe_db::{Db, NewCard};
