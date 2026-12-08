@@ -134,15 +134,13 @@ impl Moe {
         });
         let (e2, p2, e3, p3) = (entity.clone(), proj.clone(), entity.clone(), proj.clone());
         let (e6, p6, base6) = (entity.clone(), proj.clone(), base.clone());
-        let bsub = PopupMenu::build(window, cx, move |mut m, _, _| {
-            for (b, _) in crate::app::local_branches(&p6) {
-                let (e, p, b2) = (e6.clone(), p6.clone(), b.clone());
-                m = m.item(PopupMenuItem::new(b.clone()).checked(base6.as_deref() == Some(b.as_str())).on_click(move |_, _, cx| {
-                    crate::orchestra::set_base_branch(&p, &b2);
-                    e.update(cx, crate::app::Moe::board_changed);
-                }));
-            }
-            m.max_h(z(420.)).scrollable(true)
+        let p6b = p6.clone();
+        let bsub = lazy_branch_submenu(window, cx, p6b, move |b, _| {
+            let (e, p, b2) = (e6.clone(), p6.clone(), b.clone());
+            PopupMenuItem::new(b.clone()).checked(base6.as_deref() == Some(b.as_str())).on_click(move |_, _, cx| {
+                crate::orchestra::set_base_branch(&p, &b2);
+                e.update(cx, crate::app::Moe::board_changed);
+            })
         });
         // The project's main agent & model (applies when the orchestrator next starts).
         let (e7, p7, tr7, omodels7, om7) = (entity.clone(), proj.clone(), tr2.3.clone(), orch_models.clone(), orch_model.clone());
@@ -272,18 +270,14 @@ impl Moe {
     let i = &self.i18n;
     let tr = (i.t("proj-branch"), i.t("finder"), i.t("proj-remove"), i.t("m-board"), i.t("proj-edit-menu"));
     move |menu, window, cx| {
-        // Branches are read when the menu opens, so the list is current.
-        let branches = crate::app::local_branches(&proj);
+        // Branches are read in the background when the menu opens (so the list is current) and fill the submenu once read.
         let (e1, p1) = (entity.clone(), proj.clone());
-        let sub = PopupMenu::build(window, cx, move |mut m, _, _| {
-            for (b, current) in &branches {
-                let (e, p, b) = (e1.clone(), p1.clone(), b.clone());
-                m = m.item(PopupMenuItem::new(b.clone()).checked(*current).on_click(move |_, window, cx| {
-                    let (p, b) = (p.clone(), b.clone());
-                    e.update(cx, |m, cx| m.switch_branch(p, b, window, cx));
-                }));
-            }
-            m.max_h(z(420.)).scrollable(true)
+        let sub = lazy_branch_submenu(window, cx, proj.clone(), move |b, current| {
+            let (e, p, b) = (e1.clone(), p1.clone(), b.clone());
+            PopupMenuItem::new(b.clone()).checked(current).on_click(move |_, window, cx| {
+                let (p, b) = (p.clone(), b.clone());
+                e.update(cx, |m, cx| m.switch_branch(p, b, window, cx));
+            })
         });
         let (e2, p2, e3, p3, e4, p4) = (entity.clone(), proj.clone(), entity.clone(), proj.clone(), entity.clone(), proj.clone());
         let (e5, p5) = (entity.clone(), proj.clone());
@@ -300,4 +294,20 @@ impl Moe {
             .item(PopupMenuItem::new(tr.2.clone()).on_click(move |_, _, cx| e3.update(cx, |m, cx| m.remove_project(&p3, cx))))
     }
     }
+}
+
+/// A submenu of `dir`'s local branches. It opens at once with a placeholder; `git branch` runs on the
+/// background executor and fills the items when it returns. `item(branch, is_current)` makes each entry.
+fn lazy_branch_submenu(window: &mut Window, cx: &mut gpui::App, dir: std::path::PathBuf, item: impl Fn(String, bool) -> PopupMenuItem + 'static) -> gpui::Entity<PopupMenu> {
+    let sub = PopupMenu::build(window, cx, |m, _, _| m.item(PopupMenuItem::new("…").disabled(true)));
+    let weak = sub.downgrade();
+    window
+        .spawn(cx, async move |cx| {
+            let branches = cx.background_executor().spawn(async move { crate::app::local_branches(&dir) }).await;
+            let _ = weak.update_in(cx, |menu, window, cx| {
+                menu.rebuild(window, cx, |m, _, _| branches.into_iter().fold(m, |m, (b, cur)| m.item(item(b, cur))).max_h(z(420.)).scrollable(true));
+            });
+        })
+        .detach();
+    sub
 }

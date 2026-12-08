@@ -5,7 +5,7 @@ use moe_acp::AgentKind;
 use moe_db::{Card, NewCard};
 use serde_json::{Value, json};
 
-use crate::app::Moe;
+use crate::app::{McpStep, Moe};
 use crate::store;
 use super::{short, run_gates, run_in_gate_slot, waiting_for_slot_note, base_branch, reviewer_prompt, project_key, git, wip_limit, list_adrs, write_adr, adr_decision, AdrDecision, spawn_adr_commit, adr_on_base, set_base_branch, ensure_worktree, project_pick, role_pick, blockers_list, LEASE, worker_prompt, setup_worktree, clean_target, worktree_dir, is_no_space, integrate_branch, max_heal_attempts, extract_gate_failure};
 
@@ -240,9 +240,19 @@ impl Moe {
     }
 
     fn resume_validating(&mut self, card: Card, events: &[super::resume::Ev], dry: bool, cx: &mut Context<Self>) {
+        // The card's HEAD is read in the background; the decision then runs on the state of that moment.
+        let dir = card.worktree.clone().map(PathBuf::from);
+        let events = events.to_vec();
+        cx.spawn(async move |this, cx| {
+            let head = cx.background_executor().spawn(async move { dir.and_then(|d| head_of_guarded(&d)) }).await;
+            this.update(cx, |this, cx| this.resume_validating_with(card, &events, head, dry, cx)).ok();
+        })
+        .detach();
+    }
+
+    fn resume_validating_with(&mut self, card: Card, events: &[super::resume::Ev], head: Option<String>, dry: bool, cx: &mut Context<Self>) {
         use super::resume as r;
         let reviewer_live = self.sessions.iter().any(|s| s.role == "reviewer" && s.card_id == Some(card.id) && !s.archived && s.client.is_some());
-        let head = card.worktree.as_deref().and_then(|w| git(std::path::Path::new(w), &["rev-parse", "HEAD"]).ok());
         let over_budget = moe_core::budget::over_budget(card.spent_tokens, card.budget_tokens);
         let plan = r::plan_validating(&card.lane, events, head.as_deref(), reviewer_live, over_budget);
         tracing::info!(card = card.id, dry, ?plan, "resume: card left in validating by the last run");
@@ -296,20 +306,27 @@ impl Moe {
             store::with("gate log", |db| db.log(id, "gate", "gates already running for this card; waiting for that run"));
             return;
         }
-        let head = head_of(&dir);
+        let dir_after = dir.clone();
+        // The commit the gates test is read inside the gate thread, once the slot is won: git never runs on the main thread.
         let rx = run_in_gate_slot(
             move || {
                 let note = waiting_for_slot_note();
                 store::with("gate log", |db| db.log(id, "gate", &note));
             },
-            move || run_gates(&root, &dir),
+            move || {
+                let head = head_of_guarded(&dir);
+                let (ok, out) = run_gates(&root, &dir);
+                (ok, out, head)
+            },
         );
         cx.spawn(async move |this, cx| {
-            let (ok, out) = rx.await.unwrap_or_else(|_| (false, "gates thread died before finishing".into()));
+            let (ok, out, head) = rx.await.unwrap_or_else(|_| (false, "gates thread died before finishing".into(), None));
             if let Ok(mut s) = gates_in_flight().lock() {
                 s.remove(&card.id);
             }
-            this.update(cx, |this, cx| this.gates_done(card.id, ok, &out, head.as_deref(), cx)).ok();
+            // Where the worktree is now, read off the main thread; gates_done compares it with `head`.
+            let now = cx.background_executor().spawn(async move { head_of_guarded(&dir_after) }).await;
+            this.update(cx, |this, cx| this.gates_done(card.id, ok, &out, head.as_deref(), now.as_deref(), cx)).ok();
         })
         .detach();
     }
@@ -324,7 +341,7 @@ impl Moe {
         let parent = self.coordinator(&project);
         let orch = parent.and_then(|c| self.sessions.iter().find(|s| s.id == c)).map_or(self.agent, |s| s.agent);
         let (agent, model) = reviewer_pick(project_pick(&project, "reviewer_agent").as_deref(), project_pick(&project, "reviewer_model"), orch);
-        let sid = self.create_background_session(agent, dir, parent, cx);
+        let sid = self.create_background_session(agent, dir, parent, card.branch.clone(), cx);
         if let Some(s) = self.session_mut(sid) {
             s.role = "reviewer".into();
             if model.is_some() {
@@ -342,11 +359,11 @@ impl Moe {
         self.board_changed(cx);
     }
 
-    fn gates_done(&mut self, id: i64, ok: bool, out: &str, started_at: Option<&str>, cx: &mut Context<Self>) {
+    /// `now`: the worktree's HEAD when the gates ended, read in the background by the caller.
+    fn gates_done(&mut self, id: i64, ok: bool, out: &str, started_at: Option<&str>, now: Option<&str>, cx: &mut Context<Self>) {
         let _g = crate::slow::guard("gates_done");
         // The result is for the code the gates ran on; if the worktree moved since, it says nothing about the new code.
-        let now = store::read("card", |db| db.card(id)).and_then(|c| head_of(&card_dir(&c)));
-        if !result_is_current(started_at, now.as_deref()) {
+        if !result_is_current(started_at, now) {
             store::with("gate log", |db| db.log(id, "gate", "gate result dropped: the code changed while the gates ran"));
             if let Some(card) = store::read("card", |db| db.card(id)).filter(|c| c.lane == "validating") {
                 self.run_card_gates(card, cx);
@@ -501,11 +518,6 @@ impl Moe {
         let project = a["project"].as_str().map(PathBuf::from).or_else(|| from.and_then(|f| self.project_of(f))).ok_or("project is required (absolute path)")?;
         let card_arg = || a["card"].as_i64().or_else(|| a["card"].as_str().and_then(|s| s.trim_start_matches('#').parse().ok())).ok_or_else(|| "card is required".to_string());
         match tool {
-            "board_list" => {
-                let cards = Self::board_cards(&project);
-                let wip = store::read("wip", |db| db.wip(&project_key(&project))).unwrap_or(0);
-                Ok(serde_json::to_string_pretty(&json!({"project": project, "base_branch": base_branch(&project), "checked_out": git(&project, &["symbolic-ref", "--short", "HEAD"]).ok(), "wip": wip, "wip_limit": wip_limit(&project), "projects": self.projects, "adrs": list_adrs(&project).iter().map(|(n, t, s, f)| json!({"n": n, "title": t, "status": s, "file": f})).collect::<Vec<_>>(), "cards": super::cards_view(&cards, &self.sessions, &super::BoardQuery::from_args(a))})).unwrap_or_default())
-            }
             "board_add" => {
                 let title = a["title"].as_str().ok_or("title is required")?;
                 if a["project"].as_str().is_some() {
@@ -594,101 +606,11 @@ impl Moe {
                 }
                 Ok(format!("card #{} is now in {}{}", c.id, c.lane, if c.lane == "validating" { "; Moe is running the gates" } else { "" }))
             }
-            "adr" => {
-                let (file, commit) = write_adr(&project, a)?;
-                if let Some(c) = a["card"].as_i64() {
-                    store::with("decision", |db| db.log(c, "decision", &format!("ADR {}", file.display())));
-                }
-                if !adr_on_base(&project) {
-                    return Ok(format!("ADR written: {} (not committed: the checkout is not on the base branch; commit it with the work)", file.display()));
-                }
-                let card = a["card"].as_i64();
-                if adr_decision(self.integrating) == AdrDecision::Defer {
-                    // An integrate is mid-merge in this checkout (index.lock): commit once it ends.
-                    self.adr_deferred.push((project.clone(), card, commit));
-                    return Ok(format!("ADR written: {} (an integrate is running; it is committed right after, a failure is logged as a note on the card)", file.display()));
-                }
-                spawn_adr_commit(project.clone(), card, commit, cx);
-                Ok(format!("ADR written: {} (committing in the background; a failure is logged as a note on the card)", file.display()))
-            }
-            "set_base_branch" => {
-                let b = a["branch"].as_str().ok_or("branch is required")?.trim();
-                git(&project, &["rev-parse", "--verify", "--quiet", b]).map_err(|_| format!("{b} is not a branch of this project"))?;
-                set_base_branch(&project, b);
-                Ok(format!("base branch is now {b}: workers start from it and integration merges into it"))
-            }
             "board_decide" => {
                 let id = card_arg()?;
                 let text = a["text"].as_str().ok_or("text is required")?;
                 store::with("decision", |db| db.log(id, "decision", text)).ok_or("could not log it")?;
                 Ok(format!("decision logged on card #{id}"))
-            }
-            "spawn_worker" => {
-                if caller_role == "worker" {
-                    return Err("spawn depth is 1: a worker cannot spawn workers. Ask the orchestrator with a note on your card.".into());
-                }
-                let id = card_arg()?;
-                let brief = a["brief"].as_str().or(a["prompt"].as_str()).ok_or("brief is required")?.to_string();
-                let card = store::read("card", |db| db.card(id)).ok_or("no such card")?;
-                if let Some(e) = spawn_lane_refusal(id, &card.lane) {
-                    store::with("spawn refused", |db| db.log(id, "note", &format!("spawn_worker refused: {e}")));
-                    return Err(e);
-                }
-                let min = super::autopilot::min_free_bytes(&project);
-                if let Some(free) = super::autopilot::free_bytes(&moe_db::data_dir()).filter(|f| !super::autopilot::disk_ok(*f, min)) {
-                    tracing::warn!(free, card = id, "spawn_worker refused: low disk");
-                    return Err(format!("low disk: {} GB free, workers need at least {} GB. Free some space first; Autopilot resumes by itself.", free >> 30, min >> 30));
-                }
-                let key = project_key(&project);
-                let wip = store::read("wip", |db| db.wip(&key)).unwrap_or(0);
-                let limit = wip_limit(&project);
-                if let Some(e) = wip_refusal(wip, super::gates_running() as i64, limit) {
-                    return Err(e);
-                }
-                if let Some(list) = blockers_list(id) {
-                    return Err(format!("card #{id} is blocked by {list}; finish dependencies first"));
-                }
-                if holds_session(card.session_key.as_deref(), self.sessions.iter().map(|s| (s.key.as_str(), s.archived))) {
-                    return Err(format!("card #{id} already has a worker session; call stop_session(end) on it first, then spawn again"));
-                }
-                // Every refusal is behind us. Kept so Autopilot can re-spawn the card with its last
-                // brief, including after the consequences gate below holds it for an answer.
-                store::with("brief", |db| db.log(id, "brief", &brief));
-                let caller_agent = caller.map(|c| c.agent);
-                if let Some(held) = self.consequences_gate(&card, a["acknowledged"].as_bool().unwrap_or(false), cx)? {
-                    return Ok(held);
-                }
-                let base = base_branch(&project).ok_or("no base branch yet: ask the user which branch the work starts from and merges into (suggest develop or main), then call set_base_branch")?;
-                // Paths are known up front; the git work (worktree add) runs in the background below.
-                let (dir, branch) = (worktree_dir(&project, id), format!("moe/card-{id}"));
-                // The user's pick for workers (project override, else global) wins over the orchestrator's.
-                let (picked, raw_model) = role_pick(&project, "worker");
-                let agent = picked.or_else(|| a["agent"].as_str().and_then(AgentKind::from_code)).or(caller_agent).unwrap_or(self.agent);
-                let model = raw_model.filter(|_| picked.is_some_and(|p| p == agent));
-                // Autopilot spawns with no caller; the worker still nests under the orchestrator in the sidebar.
-                let parent = from.or_else(|| self.coordinator(&project));
-                let sid = self.create_background_session(agent, dir.clone(), parent, cx);
-                let skey = self.session_mut(sid).map(|s| s.key.clone()).unwrap_or_default();
-                let epoch = store::with("lease", |db| db.lease(id, &skey, Some(&branch), Some(&dir.display().to_string()), LEASE)).ok_or("could not lease the card")?;
-                if let Some(s) = self.session_mut(sid) {
-                    s.role = "worker".into();
-                    s.level = moe_core::Level::Off;
-                    if model.is_some() {
-                        s.model = model;
-                    }
-                    s.card_id = Some(id);
-                    s.branch_name = Some(branch.clone());
-                    s.worktree = Some(dir.clone());
-                    s.title = format!("#{id} {}", card.title);
-                }
-                self.save(sid);
-                // The lease moved the card inbox → building behind move_card's back: plugins hear it too.
-                self.card_lane_changed(id, &card.lane);
-                self.start_worker_brief(sid, id, project.clone(), base, epoch, brief, cx);
-                self.board_changed(cx);
-                tracing::info!(card = id, sid, %branch, epoch, "worker spawned");
-                let key = self.sessions.iter().find(|s| s.id == sid).map(|s| s.key.clone()).unwrap_or_default();
-                Ok(json!({"session_id": key, "card": id, "branch": branch, "worktree": dir, "epoch": epoch}).to_string())
             }
             "integrate" => {
                 let id = card_arg()?;
@@ -730,6 +652,164 @@ impl Moe {
             }
             other => Err(format!("unknown board tool {other}")),
         }
+    }
+
+    /// The board tools that read git, `df` or the ADR folder. They never do it here (the main thread):
+    /// each returns the work for the background executor plus the closure that finishes on the main
+    /// thread, and the MCP reply goes out when that is done ([`crate::app::McpStep`]).
+    pub fn board_deferred(&mut self, tool: &str, a: &Value, from: Option<u64>) -> Result<McpStep, String> {
+        let project = a["project"].as_str().map(PathBuf::from).or_else(|| from.and_then(|f| self.project_of(f))).ok_or("project is required (absolute path)")?;
+        match tool {
+            "board_list" => {
+                let cards = Self::board_cards(&project);
+                let inputs = BoardListInputs {
+                    project: project.clone(),
+                    base: base_branch(&project),
+                    wip: store::read("wip", |db| db.wip(&project_key(&project))).unwrap_or(0),
+                    wip_limit: wip_limit(&project),
+                    projects: self.projects.clone(),
+                    cards: super::cards_view(&cards, &self.sessions, &super::BoardQuery::from_args(a)),
+                };
+                let recent_head = self.autopilot.recent_head(&project);
+                Ok(McpStep::Background(Box::new(move || {
+                    let p = project.clone();
+                    let reads = board_reads_job(recent_head, move || git(&project, &["symbolic-ref", "--short", "HEAD"]).ok(), move || list_adrs(&p))();
+                    Box::new(move |_, _| Ok(board_list_body(&inputs, reads)))
+                })))
+            }
+            "set_base_branch" => {
+                let b = a["branch"].as_str().ok_or("branch is required")?.trim().to_string();
+                Ok(McpStep::Background(Box::new(move || {
+                    let known = git(&project, &["rev-parse", "--verify", "--quiet", &b]).is_ok();
+                    Box::new(move |_, _| {
+                        if !known {
+                            return Err(format!("{b} is not a branch of this project"));
+                        }
+                        set_base_branch(&project, &b);
+                        Ok(format!("base branch is now {b}: workers start from it and integration merges into it"))
+                    })
+                })))
+            }
+            "adr" => {
+                // The file is written and the checkout read in the background; what to do with the commit
+                // (defer behind an integrate, or commit now) is decided after, on the main thread.
+                let a = a.clone();
+                let base = base_branch(&project);
+                Ok(McpStep::Background(Box::new(move || {
+                    let written = write_adr(&project, &a);
+                    let on_base = written.is_ok() && adr_on_base(&project, base.as_deref());
+                    Box::new(move |this, cx| {
+                        let (file, commit) = written?;
+                        if let Some(c) = a["card"].as_i64() {
+                            store::with("decision", |db| db.log(c, "decision", &format!("ADR {}", file.display())));
+                        }
+                        if !on_base {
+                            return Ok(format!("ADR written: {} (not committed: the checkout is not on the base branch; commit it with the work)", file.display()));
+                        }
+                        let card = a["card"].as_i64();
+                        if adr_decision(this.integrating) == AdrDecision::Defer {
+                            // An integrate is mid-merge in this checkout (index.lock): commit once it ends.
+                            this.adr_deferred.push((project.clone(), card, commit));
+                            return Ok(format!("ADR written: {} (an integrate is running; it is committed right after, a failure is logged as a note on the card)", file.display()));
+                        }
+                        spawn_adr_commit(project.clone(), card, commit, cx);
+                        Ok(format!("ADR written: {} (committing in the background; a failure is logged as a note on the card)", file.display()))
+                    })
+                })))
+            }
+            "spawn_worker" => {
+                if self.caller_role(from) == "worker" {
+                    return Err("spawn depth is 1: a worker cannot spawn workers. Ask the orchestrator with a note on your card.".into());
+                }
+                let a = a.clone();
+                // The disk reading (`df`) is the only slow step before the session is made. Everything
+                // else, including every refusal, runs after it in the original order, on the state of that moment.
+                let recent = self.autopilot.recent_data_free();
+                Ok(McpStep::Background(Box::new(move || {
+                    let free = recent.or_else(|| super::autopilot::free_bytes(&moe_db::data_dir()));
+                    Box::new(move |this, cx| this.spawn_worker_now(&project, &a, from, free, cx))
+                })))
+            }
+            other => Err(format!("unknown deferred board tool {other}")),
+        }
+    }
+
+    fn caller_role(&self, from: Option<u64>) -> String {
+        from.and_then(|f| self.sessions.iter().find(|s| s.id == f)).map_or_else(|| UNTRUSTED.to_string(), |s| s.role.clone())
+    }
+
+    /// `spawn_worker`, once the disk reading is in hand (`free`: free bytes of Moe's data volume).
+    /// Everything after the read runs in the order it always did: lane, disk, WIP, blockers, session,
+    /// consequences, base branch, session, lease. MCP gets `free` from a background read
+    /// ([`Self::board_deferred`]); Autopilot passes the value its tick already read.
+    pub(super) fn spawn_worker_now(&mut self, project: &Path, a: &Value, from: Option<u64>, free: Option<u64>, cx: &mut Context<Self>) -> Result<String, String> {
+        let caller = from.and_then(|f| self.sessions.iter().find(|s| s.id == f));
+        let caller_role = caller.map_or_else(|| UNTRUSTED.to_string(), |s| s.role.clone());
+        if caller_role == "worker" {
+            return Err("spawn depth is 1: a worker cannot spawn workers. Ask the orchestrator with a note on your card.".into());
+        }
+        let id = a["card"].as_i64().or_else(|| a["card"].as_str().and_then(|s| s.trim_start_matches('#').parse().ok())).ok_or_else(|| "card is required".to_string())?;
+        let brief = a["brief"].as_str().or(a["prompt"].as_str()).ok_or("brief is required")?.to_string();
+        let card = store::read("card", |db| db.card(id)).ok_or("no such card")?;
+        if let Some(e) = spawn_lane_refusal(id, &card.lane) {
+            store::with("spawn refused", |db| db.log(id, "note", &format!("spawn_worker refused: {e}")));
+            return Err(e);
+        }
+        let min = super::autopilot::min_free_bytes(project);
+        if let Some(free) = free.filter(|f| !super::autopilot::disk_ok(*f, min)) {
+            tracing::warn!(free, card = id, "spawn_worker refused: low disk");
+            return Err(format!("low disk: {} GB free, workers need at least {} GB. Free some space first; Autopilot resumes by itself.", free >> 30, min >> 30));
+        }
+        let key = project_key(project);
+        let wip = store::read("wip", |db| db.wip(&key)).unwrap_or(0);
+        let limit = wip_limit(project);
+        if let Some(e) = wip_refusal(wip, super::gates_running() as i64, limit) {
+            return Err(e);
+        }
+        if let Some(list) = blockers_list(id) {
+            return Err(format!("card #{id} is blocked by {list}; finish dependencies first"));
+        }
+        if holds_session(card.session_key.as_deref(), self.sessions.iter().map(|s| (s.key.as_str(), s.archived))) {
+            return Err(format!("card #{id} already has a worker session; call stop_session(end) on it first, then spawn again"));
+        }
+        // Every refusal is behind us. Kept so Autopilot can re-spawn the card with its last
+        // brief, including after the consequences gate below holds it for an answer.
+        store::with("brief", |db| db.log(id, "brief", &brief));
+        let caller_agent = caller.map(|c| c.agent);
+        if let Some(held) = self.consequences_gate(&card, a["acknowledged"].as_bool().unwrap_or(false), cx)? {
+            return Ok(held);
+        }
+        let base = base_branch(project).ok_or("no base branch yet: ask the user which branch the work starts from and merges into (suggest develop or main), then call set_base_branch")?;
+        // Paths are known up front; the git work (worktree add) runs in the background below.
+        let (dir, branch) = (worktree_dir(project, id), format!("moe/card-{id}"));
+        // The user's pick for workers (project override, else global) wins over the orchestrator's.
+        let (picked, raw_model) = role_pick(project, "worker");
+        let agent = picked.or_else(|| a["agent"].as_str().and_then(AgentKind::from_code)).or(caller_agent).unwrap_or(self.agent);
+        let model = raw_model.filter(|_| picked.is_some_and(|p| p == agent));
+        // Autopilot spawns with no caller; the worker still nests under the orchestrator in the sidebar.
+        let parent = from.or_else(|| self.coordinator(project));
+        let sid = self.create_background_session(agent, dir.clone(), parent, Some(branch.clone()), cx);
+        let skey = self.session_mut(sid).map(|s| s.key.clone()).unwrap_or_default();
+        let epoch = store::with("lease", |db| db.lease(id, &skey, Some(&branch), Some(&dir.display().to_string()), LEASE)).ok_or("could not lease the card")?;
+        if let Some(s) = self.session_mut(sid) {
+            s.role = "worker".into();
+            s.level = moe_core::Level::Off;
+            if model.is_some() {
+                s.model = model;
+            }
+            s.card_id = Some(id);
+            s.branch_name = Some(branch.clone());
+            s.worktree = Some(dir.clone());
+            s.title = format!("#{id} {}", card.title);
+        }
+        self.save(sid);
+        // The lease moved the card inbox → building behind move_card's back: plugins hear it too.
+        self.card_lane_changed(id, &card.lane);
+        self.start_worker_brief(sid, id, project.to_path_buf(), base, epoch, brief, cx);
+        self.board_changed(cx);
+        tracing::info!(card = id, sid, %branch, epoch, "worker spawned");
+        let key = self.sessions.iter().find(|s| s.id == sid).map(|s| s.key.clone()).unwrap_or_default();
+        Ok(json!({"session_id": key, "card": id, "branch": branch, "worktree": dir, "epoch": epoch}).to_string())
     }
 }
 
@@ -783,6 +863,54 @@ fn head_of(dir: &std::path::Path) -> Option<String> {
     git(dir, &["rev-parse", "HEAD"]).ok()
 }
 
+/// One lock per worktree: Moe's own reads of a card's HEAD (gate start, gate end, restart recovery) take
+/// turns instead of stacking git processes on a worktree a worker is busy writing. A worker's own commits
+/// cannot be locked out; the HEAD comparison of [`result_is_current`] is what catches those.
+fn worktree_guard(dir: &std::path::Path) -> std::sync::Arc<std::sync::Mutex<()>> {
+    static GUARDS: std::sync::OnceLock<std::sync::Mutex<std::collections::HashMap<PathBuf, std::sync::Arc<std::sync::Mutex<()>>>>> = std::sync::OnceLock::new();
+    let mut m = GUARDS.get_or_init(Default::default).lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+    m.entry(dir.to_path_buf()).or_default().clone()
+}
+
+/// [`head_of`] under the worktree's guard. Runs git: off the main thread only.
+fn head_of_guarded(dir: &std::path::Path) -> Option<String> {
+    let g = worktree_guard(dir);
+    let _held = g.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+    head_of(dir)
+}
+
+/// What `board_list` reads from git and disk.
+#[derive(Debug, PartialEq)]
+struct BoardReads {
+    checked_out: Option<String>,
+    adrs: Vec<(u32, String, String, PathBuf)>,
+}
+
+/// The reads of `board_list` as a job for the background executor: nothing runs until it is called.
+/// `recent_head` is the checked-out branch Autopilot's last tick already read; it saves the git call.
+fn board_reads_job(
+    recent_head: Option<String>,
+    head: impl FnOnce() -> Option<String> + Send + 'static,
+    adrs: impl FnOnce() -> Vec<(u32, String, String, PathBuf)> + Send + 'static,
+) -> impl FnOnce() -> BoardReads + Send + 'static {
+    move || BoardReads { checked_out: recent_head.or_else(head), adrs: adrs() }
+}
+
+/// What `board_list` knows without reading anything.
+struct BoardListInputs {
+    project: PathBuf,
+    base: Option<String>,
+    wip: i64,
+    wip_limit: i64,
+    projects: Vec<PathBuf>,
+    cards: Value,
+}
+
+fn board_list_body(i: &BoardListInputs, reads: BoardReads) -> String {
+    let adrs: Vec<Value> = reads.adrs.iter().map(|(n, t, s, f)| json!({"n": n, "title": t, "status": s, "file": f})).collect();
+    serde_json::to_string_pretty(&json!({"project": i.project, "base_branch": i.base, "checked_out": reads.checked_out, "wip": i.wip, "wip_limit": i.wip_limit, "projects": i.projects, "adrs": adrs, "cards": i.cards})).unwrap_or_default()
+}
+
 /// A gate result applies only if the worktree is still at the commit the run started on.
 fn result_is_current(started_at: Option<&str>, now: Option<&str>) -> bool {
     started_at == now
@@ -797,6 +925,62 @@ fn spawn_lane_refusal(id: i64, lane: &str) -> Option<String> {
 
 #[cfg(test)]
 mod tests {
+    use super::*;
+    use std::sync::atomic::{AtomicUsize, Ordering};
+    use std::sync::Arc;
+
+    /// `board_list`'s git and ADR reads are a job: building it reads nothing, calling it (the background closure) reads once.
+    #[test]
+    fn board_list_reads_happen_only_inside_the_job() {
+        let (git_calls, adr_calls) = (Arc::new(AtomicUsize::new(0)), Arc::new(AtomicUsize::new(0)));
+        let (g, a) = (git_calls.clone(), adr_calls.clone());
+        let job = board_reads_job(
+            None,
+            move || {
+                g.fetch_add(1, Ordering::SeqCst);
+                Some("develop".into())
+            },
+            move || {
+                a.fetch_add(1, Ordering::SeqCst);
+                vec![(1, "t".into(), "accepted".into(), PathBuf::from("docs/adr/0001-t.md"))]
+            },
+        );
+        assert_eq!((git_calls.load(Ordering::SeqCst), adr_calls.load(Ordering::SeqCst)), (0, 0), "nothing is read while the job is only built");
+        let reads = std::thread::spawn(job).join().unwrap();
+        assert_eq!((git_calls.load(Ordering::SeqCst), adr_calls.load(Ordering::SeqCst)), (1, 1));
+        assert_eq!(reads.checked_out.as_deref(), Some("develop"));
+        assert_eq!(reads.adrs.len(), 1);
+    }
+
+    /// A branch the last Autopilot tick already read is reused: no second git call.
+    #[test]
+    fn board_list_reuses_the_autopilot_head() {
+        let calls = Arc::new(AtomicUsize::new(0));
+        let c = calls.clone();
+        let job = board_reads_job(Some("main".into()), move || { c.fetch_add(1, Ordering::SeqCst); None }, Vec::new);
+        assert_eq!(job().checked_out.as_deref(), Some("main"));
+        assert_eq!(calls.load(Ordering::SeqCst), 0);
+    }
+
+    /// The reply body is built from the gathered values alone (no git, no disk).
+    #[test]
+    fn board_list_body_is_pure() {
+        let i = BoardListInputs { project: "/p".into(), base: Some("develop".into()), wip: 1, wip_limit: 3, projects: vec!["/p".into()], cards: json!([]) };
+        let out: Value = serde_json::from_str(&board_list_body(&i, BoardReads { checked_out: Some("develop".into()), adrs: vec![(2, "T".into(), "accepted".into(), "f.md".into())] })).unwrap();
+        assert_eq!(out["base_branch"], "develop");
+        assert_eq!(out["checked_out"], "develop");
+        assert_eq!(out["wip_limit"], 3);
+        assert_eq!(out["adrs"][0]["n"], 2);
+    }
+
+    /// One guard per worktree, the same one every time; two worktrees do not share it.
+    #[test]
+    fn worktree_guard_is_per_worktree() {
+        let a = worktree_guard(std::path::Path::new("/w/a"));
+        assert!(Arc::ptr_eq(&a, &worktree_guard(std::path::Path::new("/w/a"))));
+        assert!(!Arc::ptr_eq(&a, &worktree_guard(std::path::Path::new("/w/b"))));
+    }
+
     /// Lane changes the store makes itself (lease, expiry) must be seen as moves, so plugins hear them.
     #[test]
     fn lease_and_expiry_lane_changes_are_reported_as_moves() {
@@ -902,8 +1086,6 @@ mod tests {
         assert_eq!(reviewer_pick(Some("claude"), None, AgentKind::Codex), (AgentKind::Claude, Some("sonnet".into())));
         assert_eq!(reviewer_pick(Some("nope"), None, AgentKind::Claude).0, AgentKind::Claude);
     }
-
-    use super::*;
 
     #[test]
     fn a_first_turn_that_never_started_is_resumed() {
