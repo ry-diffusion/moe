@@ -276,7 +276,13 @@ pub enum McpStep {
     /// finishes the call back on the main thread; the reply goes out when it returns, so the caller
     /// simply waits a little longer for it.
     Background(Box<dyn FnOnce() -> McpFinish + Send>),
+    /// Like `Background`, but the main-thread half only starts the work (an awaited write on moe-io) and hands
+    /// back the receiver of the reply, which goes out when that work completes.
+    Later(Box<dyn FnOnce() -> McpStart + Send>),
 }
+
+/// The main-thread half of a [`McpStep::Later`] call.
+pub type McpStart = Box<dyn FnOnce(&mut Moe, &mut gpui::Context<Moe>) -> Result<futures::channel::oneshot::Receiver<Result<String, String>>, String> + Send>;
 
 /// The main-thread half of a [`McpStep::Background`] call.
 pub type McpFinish = Box<dyn FnOnce(&mut Moe, &mut gpui::Context<Moe>) -> Result<String, String> + Send>;

@@ -535,6 +535,7 @@ impl Moe {
             };
             let brief = brief_of(&fresh, id, &reads.briefs).unwrap_or_default();
             match self.spawn_worker_now(project, &json!({"project": project, "card": id, "brief": brief}), None, data_free, cx) {
+                // The lease lands a moment later; the cards cache already shows the holder, so the loop sees the slot taken.
                 Ok(_) => {
                     tracing::info!(card = id, "autopilot: worker spawned from the stored brief");
                     cards = self.project_cards(project);

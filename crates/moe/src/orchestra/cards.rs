@@ -406,7 +406,23 @@ impl Moe {
         }
         // The limit comes from the project root, never the worktree: the worker can edit its own copy.
         let limit = max_heal_attempts(&PathBuf::from(&card.project));
-        let attempt = store::with("heal bump", |db| db.bump_heal_attempts(id)).unwrap_or(card.heal_attempts + 1);
+        // The attempt counter is bumped atomically on moe-io and the decision reads its result: an awaited call.
+        let fallback = card.heal_attempts + 1;
+        let out = out.to_string();
+        cx.spawn(async move |this, cx| {
+            let attempt = store::call("heal bump", move |db| db.bump_heal_attempts(id)).await.unwrap_or(fallback);
+            let _ = this.update(cx, move |this, cx| this.gate_failed_decide(card, attempt, limit, &out, cx));
+        })
+        .detach();
+    }
+
+    /// What a failed gate run leads to, once its attempt number is known.
+    fn gate_failed_decide(&mut self, card: Card, attempt: i64, limit: u32, out: &str, cx: &mut Context<Self>) {
+        let id = card.id;
+        // The bump was awaited: the card may have left validating meanwhile (moved by the user), then nothing is decided.
+        if self.cached_card(id).is_some_and(|c| c.lane != "validating") {
+            return;
+        }
         let excerpt = extract_gate_failure(out, 2_000);
         match decide_gate_failure(attempt, limit, card.spent_tokens, card.budget_tokens) {
             GateFailureAction::AutoHeal => {
@@ -530,34 +546,6 @@ impl Moe {
         let project = a["project"].as_str().map(PathBuf::from).or_else(|| from.and_then(|f| self.project_of(f))).ok_or("project is required (absolute path)")?;
         let card_arg = || a["card"].as_i64().or_else(|| a["card"].as_str().and_then(|s| s.trim_start_matches('#').parse().ok())).ok_or_else(|| "card is required".to_string());
         match tool {
-            "board_add" => {
-                let title = a["title"].as_str().ok_or("title is required")?;
-                if a["project"].as_str().is_some() {
-                    check_registered_project(&project, &self.projects)?;
-                }
-                let new = NewCard {
-                    project: project_key(&project),
-                    title: title.into(),
-                    spec: a["spec"].as_str().unwrap_or_default().into(),
-                    urgent: a["urgent"].as_bool().unwrap_or(false),
-                    budget_tokens: a["budget_tokens"].as_i64(),
-                    ..Default::default()
-                };
-                let id = store::with("add card", |db| db.add_card(&new)).ok_or("could not add the card")?;
-                if let Some(arr) = a["depends_on"].as_array() {
-                    let deps: Vec<i64> = arr.iter().filter_map(serde_json::Value::as_i64).collect();
-                    if !deps.is_empty() {
-                        let res = store::with("set card deps", |db| db.set_card_deps(id, &deps));
-                        if res.is_none() {
-                            return Err(format!("card #{id} added, but could not set depends_on (check for missing card or cycle)"));
-                        }
-                    }
-                }
-                let refs = crate::design_link::parse_refs(&a["design"]).map_err(|e| format!("card #{id} added, but {e}"))?;
-                self.link_designs(id, refs, cx);
-                self.board_changed(cx);
-                Ok(format!("card #{id} added to the inbox"))
-            }
             "board_link_design" => {
                 let id = card_arg()?;
                 let refs = crate::design_link::parse_refs(&a["design"])?;
@@ -705,6 +693,40 @@ impl Moe {
                     })
                 })))
             }
+            "board_add" => {
+                let title = a["title"].as_str().ok_or("title is required")?;
+                if a["project"].as_str().is_some() {
+                    check_registered_project(&project, &self.projects)?;
+                }
+                let new = NewCard {
+                    project: project_key(&project),
+                    title: title.into(),
+                    spec: a["spec"].as_str().unwrap_or_default().into(),
+                    urgent: a["urgent"].as_bool().unwrap_or(false),
+                    budget_tokens: a["budget_tokens"].as_i64(),
+                    ..Default::default()
+                };
+                let deps: Vec<i64> = a["depends_on"].as_array().map(|arr| arr.iter().filter_map(serde_json::Value::as_i64).collect()).unwrap_or_default();
+                let design = a["design"].clone();
+                // The new id comes back from the insert: an awaited call on moe-io, off the UI thread.
+                Ok(McpStep::Background(Box::new(move || {
+                    let added = futures::executor::block_on(store::call("add card", move |db| {
+                        let id = db.add_card(&new)?;
+                        let deps_ok = deps.is_empty() || db.set_card_deps(id, &deps).is_ok();
+                        Ok((id, deps_ok))
+                    }));
+                    Box::new(move |this, cx| {
+                        let (id, deps_ok) = added.ok_or("could not add the card")?;
+                        this.board_changed(cx);
+                        if !deps_ok {
+                            return Err(format!("card #{id} added, but could not set depends_on (check for missing card or cycle)"));
+                        }
+                        let refs = crate::design_link::parse_refs(&design).map_err(|e| format!("card #{id} added, but {e}"))?;
+                        this.link_designs(id, refs, cx);
+                        Ok(format!("card #{id} added to the inbox"))
+                    })
+                })))
+            }
             "set_base_branch" => {
                 let b = a["branch"].as_str().ok_or("branch is required")?.trim().to_string();
                 Ok(McpStep::Background(Box::new(move || {
@@ -753,7 +775,7 @@ impl Moe {
                 // The disk reading (`df`) is the only slow step before the session is made. Everything
                 // else, including every refusal, runs after it in the original order, on the state of that moment.
                 let recent = self.autopilot.recent_data_free();
-                Ok(McpStep::Background(Box::new(move || {
+                Ok(McpStep::Later(Box::new(move || {
                     let free = recent.or_else(|| super::autopilot::free_bytes(&moe_db::data_dir()));
                     Box::new(move |this, cx| this.spawn_worker_now(&project, &a, from, free, cx))
                 })))
@@ -770,7 +792,7 @@ impl Moe {
     /// Everything after the read runs in the order it always did: lane, disk, WIP, blockers, session,
     /// consequences, base branch, session, lease. MCP gets `free` from a background read
     /// ([`Self::board_deferred`]); Autopilot passes the value its tick already read.
-    pub(super) fn spawn_worker_now(&mut self, project: &Path, a: &Value, from: Option<u64>, free: Option<u64>, cx: &mut Context<Self>) -> Result<String, String> {
+    pub(super) fn spawn_worker_now(&mut self, project: &Path, a: &Value, from: Option<u64>, free: Option<u64>, cx: &mut Context<Self>) -> Result<futures::channel::oneshot::Receiver<Result<String, String>>, String> {
         let caller = from.and_then(|f| self.sessions.iter().find(|s| s.id == f));
         let caller_role = caller.map_or_else(|| UNTRUSTED.to_string(), |s| s.role.clone());
         if caller_role == "worker" {
@@ -788,8 +810,7 @@ impl Moe {
             tracing::warn!(free, card = id, "spawn_worker refused: low disk");
             return Err(format!("low disk: {} GB free, workers need at least {} GB. Free some space first; Autopilot resumes by itself.", free >> 30, min >> 30));
         }
-        let key = project_key(project);
-        let wip = store::read("wip", |db| db.wip(&key)).unwrap_or(0);
+        let wip = self.project_cards(project).iter().filter(|c| c.in_wip()).count() as i64;
         let limit = wip_limit(project);
         if let Some(e) = wip_refusal(wip, super::gates_running() as i64, limit) {
             return Err(e);
@@ -805,7 +826,9 @@ impl Moe {
         crate::store::log_card("brief", id, "brief", &brief);
         let caller_agent = caller.map(|c| c.agent);
         if let Some(held) = self.consequences_gate(&card, a["acknowledged"].as_bool().unwrap_or(false), cx)? {
-            return Ok(held);
+            let (tx, rx) = futures::channel::oneshot::channel();
+            let _ = tx.send(Ok(held));
+            return Ok(rx);
         }
         let base = base_branch(project).ok_or("no base branch yet: ask the user which branch the work starts from and merges into (suggest develop or main), then call set_base_branch")?;
         // Paths are known up front; the git work (worktree add) runs in the background below.
@@ -818,7 +841,6 @@ impl Moe {
         let parent = from.or_else(|| self.coordinator(project));
         let sid = self.create_background_session(agent, dir.clone(), parent, Some(branch.clone()), cx);
         let skey = self.session_mut(sid).map(|s| s.key.clone()).unwrap_or_default();
-        let epoch = store::with("lease", |db| db.lease(id, &skey, Some(&branch), Some(&dir.display().to_string()), LEASE)).ok_or("could not lease the card")?;
         if let Some(s) = self.session_mut(sid) {
             s.role = "worker".into();
             s.level = moe_core::Level::Off;
@@ -831,13 +853,38 @@ impl Moe {
             s.title = format!("#{id} {}", card.title);
         }
         self.save(sid);
-        // The lease moved the card inbox → building behind move_card's back: plugins hear it too.
-        self.card_lane_changed(id, &card.lane);
-        self.start_worker_brief(sid, id, project.to_path_buf(), base, epoch, brief, cx);
-        self.board_changed(cx);
-        tracing::info!(card = id, sid, %branch, epoch, "worker spawned");
-        let key = self.sessions.iter().find(|s| s.id == sid).map(|s| s.key.clone()).unwrap_or_default();
-        Ok(json!({"session_id": key, "card": id, "branch": branch, "worktree": dir, "epoch": epoch}).to_string())
+        // The lease is a check-and-set that decides who owns the card: an awaited call on moe-io, never on the UI
+        // thread. Until it lands the cards cache already shows the holder (and the building lane), so a second
+        // spawn in the same tick sees the WIP slot taken and the card as held.
+        let mut held = card.clone();
+        held.session_key = Some(skey.clone());
+        if held.lane == "inbox" {
+            held.lane = "building".into();
+        }
+        self.put_card_in_cache(&held);
+        let (tx, rx) = futures::channel::oneshot::channel();
+        let (project, prev_lane, dir_s) = (project.to_path_buf(), card.lane.clone(), dir.display().to_string());
+        let (skey2, branch2) = (skey, branch.clone());
+        cx.spawn(async move |this, cx| {
+            let epoch = store::call("lease", move |db| db.lease(id, &skey2, Some(&branch2), Some(&dir_s), LEASE)).await;
+            let _ = this.update(cx, move |this, cx| {
+                let Some(epoch) = epoch else {
+                    tracing::warn!(card = id, sid, "spawn_worker: could not lease the card");
+                    this.board_changed(cx);
+                    let _ = tx.send(Err("could not lease the card".into()));
+                    return;
+                };
+                // The lease moved the card inbox → building behind move_card's back: plugins hear it too.
+                this.card_lane_changed(id, &prev_lane);
+                this.start_worker_brief(sid, id, project, base, epoch, brief, cx);
+                this.board_changed(cx);
+                tracing::info!(card = id, sid, %branch, epoch, "worker spawned");
+                let key = this.sessions.iter().find(|s| s.id == sid).map(|s| s.key.clone()).unwrap_or_default();
+                let _ = tx.send(Ok(json!({"session_id": key, "card": id, "branch": branch, "worktree": dir, "epoch": epoch}).to_string()));
+            });
+        })
+        .detach();
+        Ok(rx)
     }
 }
 
