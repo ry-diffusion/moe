@@ -113,7 +113,9 @@ impl Moe {
                 }
                 Err(e) => {
                     tracing::warn!(sid, error = %e, "agent holder unavailable; running the agent inside Moe (it stops when Moe quits)");
-                    Client::spawn_with_env(agent, &cwd, tx, &extra_env)
+                    // Spawning a process blocks: do it on the background executor.
+                    let cwd = cwd.clone();
+                    cx.background_executor().spawn(async move { Client::spawn_with_env(agent, &cwd, tx, &extra_env) }).await
                 }
             };
             let opened = cx

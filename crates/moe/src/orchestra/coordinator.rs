@@ -2,12 +2,11 @@ use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
 use gpui::Context;
-use moe_acp::AgentKind;
 use moe_core::Item;
 
 use crate::app::Moe;
 use crate::store;
-use super::{notices, is_worker_worktree, cards_json, effective_pick, project_pick, coordinator_prompt, LEASE, short};
+use super::{notices, is_worker_worktree, cards_json, role_pick, coordinator_prompt, LEASE, short};
 
 /// What a session owes once its idle compaction ends.
 #[derive(Debug, PartialEq, Eq)]
@@ -48,12 +47,8 @@ impl Moe {
         let (current, board) = (self.current, self.board.clone());
         let board_now = cards_json(&Self::board_cards(&project), &self.sessions);
         // The project's (or global) main agent and model, if the user picked them.
-        let agent = effective_pick(&project, "orch_agent").and_then(|c| AgentKind::from_code(&c)).unwrap_or(self.agent);
-        let model = if project_pick(&project, "orch_agent").is_some() {
-            project_pick(&project, "orch_model")
-        } else {
-            effective_pick(&project, "orch_model")
-        };
+        let (agent, model) = role_pick(&project, "orch");
+        let agent = agent.unwrap_or(self.agent);
         let id = self.create_session(agent, project.clone(), None, cx);
         let title = self.i18n.t("orchestrator");
         if let Some(s) = self.session_mut(id) {
@@ -251,21 +246,47 @@ impl Moe {
                 self.stop_finished_agents(card, cx);
             }
             "worker" => {
-                let (key, tokens, last) = (s.key.clone(), s.t.usage.tokens, s.t.last_agent_text().unwrap_or_default());
+                let (key, tokens, last, sleep_cut) = (s.key.clone(), s.t.usage.tokens, s.t.last_agent_text().unwrap_or_default().to_string(), s.sleep_cut);
                 let Some(c) = s.card_id.and_then(|c| store::read("card", |db| db.card(c))) else { return };
+                let mut c = c;
                 if c.session_key.as_deref() == Some(key.as_str()) {
                     store::with("heartbeat", |db| db.heartbeat(c.id, c.lease_epoch, LEASE));
-                    store::with("spent", |db| db.add_spent(c.id, tokens as i64 - c.spent_tokens));
+                    if let Some(spent) = store::with("spent", |db| db.add_spent_session(c.id, &key, tokens as i64)) {
+                        c.spent_tokens = spent;
+                    }
+                    if budget_stops_worker(&c.lane, c.spent_tokens, c.budget_tokens) {
+                        tracing::warn!(card = c.id, spent = c.spent_tokens, budget = ?c.budget_tokens, "token budget spent at turn end; stopping the worker");
+                        let note = format!("the card's token budget is spent ({} / {}); a person decides whether to raise it or take over", c.spent_tokens, c.budget_tokens.unwrap_or_default());
+                        let _ = self.move_card(c.id, "needs_you", None, Some(&note), cx);
+                    }
                 }
-                if !s.sleep_cut || self.sleeping_until(sid).is_none() {
-                    let full = format!("worker of card #{} \"{}\" ended a turn (card in {}): {}", c.id, c.title, c.lane, short(last, 500));
-                    self.note_routine(&PathBuf::from(&c.project), format!("turn #{}", c.id), format!("#{} worker ended a turn in {}: {}", c.id, c.lane, short(last, 200)), full, cx);
+                if !sleep_cut || self.sleeping_until(sid).is_none() {
+                    let full = format!("worker of card #{} \"{}\" ended a turn (card in {}): {}", c.id, c.title, c.lane, short(&last, 500));
+                    self.note_routine(&PathBuf::from(&c.project), format!("turn #{}", c.id), format!("#{} worker ended a turn in {}: {}", c.id, c.lane, short(&last, 200)), full, cx);
                 }
                 self.stop_finished_agents(Some(c.id), cx);
                 self.board_changed(cx);
             }
             _ => {}
         }
+    }
+}
+
+/// A worker turn ended on a card still being built: stop it once the token budget is spent.
+fn budget_stops_worker(lane: &str, spent: i64, budget: Option<i64>) -> bool {
+    lane == "building" && moe_core::budget::over_budget(spent, budget)
+}
+
+#[cfg(test)]
+mod budget_turn_tests {
+    use super::budget_stops_worker;
+
+    #[test]
+    fn over_budget_at_turn_end_moves_building_card_to_needs_you() {
+        assert!(budget_stops_worker("building", 500, Some(500)));
+        assert!(!budget_stops_worker("building", 499, Some(500)));
+        assert!(!budget_stops_worker("building", 900, None));
+        assert!(!budget_stops_worker("validating", 900, Some(500)), "gates and reviewer own that lane");
     }
 }
 

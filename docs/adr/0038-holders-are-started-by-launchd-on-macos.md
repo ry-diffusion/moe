@@ -14,3 +14,7 @@ This amends ADR 0003; the holder, its socket, journal and reattach protocol are 
 ## Consequences
 
 One Moe icon after a restart; agents still reattach. A finished holder leaves an idle job entry until the next spawn of the same key bootstraps over it (it is booted out first). Other platforms are unchanged.
+
+## Update (card #291)
+
+A finished holder no longer leaves its job loaded: after `serve` returns Ok the holder boots out its own label (only while launchd shows that label running its own pid), and the app boots it out when it sees the holder exit (never while another pid runs under the label). Exit is read from `launchctl print` (pid, `last exit code`), not `kill(pid, 0)`, so a reused pid does not hide it and a crash shows its real status. The plist is created with `create_new` at 0600; plists older than 60 s are swept at every submit and at app startup.
