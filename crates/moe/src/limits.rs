@@ -35,6 +35,11 @@ impl PlanLimits {
         self.five_hour.is_none() && self.seven_day.is_none() && self.seven_day_opus.is_none() && self.seven_day_sonnet.is_none()
     }
 
+    /// True when the 5h window is used up (>= 99%) or the API rejected it.
+    pub fn five_hour_hit(&self) -> bool {
+        self.five_hour.as_ref().is_some_and(|w| w.utilization >= 0.99 || w.status.as_deref() == Some("rejected"))
+    }
+
     /// True when Claude's 5h or 7d quota is near or at the limit (mirrors Claude Code's `near_limit` guard for idle compaction).
     pub fn near_limit(&self) -> bool {
         let hot = |w: Option<&LimitWindow>| {
