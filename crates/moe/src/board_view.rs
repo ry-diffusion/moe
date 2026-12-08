@@ -476,6 +476,8 @@ impl Moe {
             .font_weight(FontWeight::MEDIUM)
             .text_color(if auto_on { p.acc } else { p.muted })
             .hover(move |st| st.bg(p.hover))
+            .relative()
+            .child(crate::view::morph::tracker(crate::autopilot_dialog::TRIGGER))
             .on_click(move |_, window, cx| crate::autopilot_dialog::open(window, cx, entity_ap.clone(), &proj_ap))
             .child(crate::view::icon(ph!("lightning"), 13., if auto_on { p.acc } else { p.subtle }))
             .child(i.t(if auto_on { "autopilot-on" } else { "autopilot-off" }))

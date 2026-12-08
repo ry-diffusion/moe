@@ -9,7 +9,7 @@ use gpui_component::button::{Button, ButtonVariants as _};
 use gpui_component::Disableable as _;
 use gpui_component::menu::DropdownMenu as _;
 use gpui_component::switch::Switch;
-use gpui_component::{Sizable as _, WindowExt as _, h_flex, v_flex};
+use gpui_component::{Sizable as _, h_flex, v_flex};
 use moe_acp::AgentKind;
 
 use crate::app::Moe;
@@ -22,6 +22,9 @@ pub(crate) struct AutopilotDialog {
     _sub: gpui::Subscription,
 }
 
+/// Key of the toolbar button the dialog morphs out of (`crate::view::morph::tracker`).
+pub(crate) const TRIGGER: &str = "autopilot-button";
+
 /// Opens the dialog for `project`.
 pub(crate) fn open(window: &mut Window, cx: &mut gpui::App, main: Entity<Moe>, project: &Path) {
     let title = main.read(cx).i18n.t("autopilot-settings-title");
@@ -29,7 +32,9 @@ pub(crate) fn open(window: &mut Window, cx: &mut gpui::App, main: Entity<Moe>, p
     let view = cx.new(|cx| AutopilotDialog { _sub: cx.observe(&main, |_, _, cx| cx.notify()), main, project });
     tracing::info!("autopilot settings opened");
     let bg = Pal::of(cx).content;
-    window.open_dialog(cx, move |d, _, _| d.bg(bg).title(title.clone()).w(z(560.)).child(view.clone()));
+    crate::view::morph::open(window, cx, TRIGGER, crate::view::morph::Kind::Panel { width: 560., bg }, move |d, _, _, _| {
+        d.bg(bg).title(title.clone()).w(z(560.)).child(view.clone())
+    });
 }
 
 fn row(p: &Pal, title: String, desc: String, switch: Switch) -> gpui::Div {
