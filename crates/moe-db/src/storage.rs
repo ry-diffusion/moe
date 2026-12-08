@@ -5,7 +5,11 @@
 //! written, fsynced and read back identical (images), so every row stays readable in one format or
 //! the other, and the next call resumes from what is left.
 
-use super::*;
+use std::path::Path;
+
+use rusqlite::params;
+
+use crate::{Db, DbError, Result, codec, now, objects};
 
 /// What a step left to do.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -32,20 +36,18 @@ impl Db {
         if self.compress_text_batch()? > 0 {
             return Ok(Progress::More);
         }
-        match self.move_blob_batch()? {
-            true => Ok(Progress::More),
-            false => {
-                let left: i64 = self.conn.query_row("SELECT count(*) FROM blobs", [], |r| r.get(0))?;
-                self.blob_cursor.clear();
-                if left > 0 {
-                    tracing::warn!(left, "some images could not be moved to files; they stay in the database");
-                    return Ok(Progress::Incomplete);
-                }
-                self.set_setting("zstd_migration", "done")?;
-                self.vacuum_after_migration();
-                Ok(Progress::Done)
-            }
+        if self.move_blob_batch()? {
+            return Ok(Progress::More);
         }
+        let left: i64 = self.conn.query_row("SELECT count(*) FROM blobs", [], |r| r.get(0))?;
+        self.blob_cursor.clear();
+        if left > 0 {
+            tracing::warn!(left, "some images could not be moved to files; they stay in the database");
+            return Ok(Progress::Incomplete);
+        }
+        self.set_setting("zstd_migration", "done")?;
+        self.vacuum_after_migration();
+        Ok(Progress::Done)
     }
 
     /// The pre-migration copy (ADR 0040 pattern): the one the schema gate took, else a new one.
