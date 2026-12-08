@@ -212,6 +212,7 @@ impl Moe {
         let prefs = self.board_prefs(project);
         let wip_max = prefs.wip_max;
         let waiting = cards.iter().filter(|c| c.in_wip() && c.lane == "needs_you").count();
+        let gates = crate::orchestra::gates_running();
         let coord = self.coordinator(project).and_then(|c| self.sessions.iter().find(|s| s.id == c));
         let (coord_id, coord_busy) = (coord.map(|c| c.id), coord.is_some_and(|c| c.running || c.connecting));
 
@@ -563,7 +564,7 @@ impl Moe {
             .child(crate::view::icon(ph!("warning-circle"), 13., if gate_on { p.acc } else { p.subtle }))
             .child(i.t(if gate_on { "consequences-gate-on" } else { "consequences-gate-off" }));
         // ---- Header ---------------------------------------------------------------------
-        let wip_label = i.ta("board-wip", &[("n", wip.into()), ("max", wip_max.into()), ("waiting", waiting.into())]);
+        let wip_label = i.ta("board-wip", &[("n", wip.into()), ("max", wip_max.into()), ("waiting", waiting.into()), ("gates", gates.into())]);
         let header = h_flex()
             .w_full()
             .items_center()

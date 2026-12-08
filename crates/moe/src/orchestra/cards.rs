@@ -594,7 +594,7 @@ impl Moe {
                 let key = project_key(&project);
                 let wip = store::read("wip", |db| db.wip(&key)).unwrap_or(0);
                 let limit = wip_limit(&project);
-                if let Some(e) = wip_refusal(wip, limit) {
+                if let Some(e) = wip_refusal(wip, super::gates_running() as i64, limit) {
                     return Err(e);
                 }
                 let card = store::read("card", |db| db.card(id)).ok_or("no such card")?;
@@ -714,9 +714,11 @@ pub fn reviewer_pick(agent_code: Option<&str>, model: Option<String>, orch: Agen
     (agent, model)
 }
 
-/// The spawn refusal when every worker slot is busy. Cards in validating/ready do not count.
-fn wip_refusal(wip: i64, limit: i64) -> Option<String> {
-    (wip >= limit).then(|| format!("WIP limit reached ({wip}/{limit} workers busy). Wait for one to finish, or do it yourself."))
+/// The spawn refusal when every worker slot is busy. Cards in validating/ready do not count as workers, but
+/// the gate runs holding a gate slot do count as busy: each is a heavy cargo build next to the workers.
+/// (A card bounced from validating back to building never goes through this check, as #239 decided.)
+fn wip_refusal(wip: i64, gates: i64, limit: i64) -> Option<String> {
+    (wip + gates >= limit).then(|| format!("WIP limit reached ({wip} workers + {gates} gate runs busy, limit {limit}). Wait for one to finish, or do it yourself."))
 }
 
 #[cfg(test)]
@@ -732,9 +734,15 @@ mod tests {
             let e = db.lease(id, &format!("s{n}"), None, None, ttl).unwrap();
             ids.push((id, e));
         }
-        assert!(super::wip_refusal(db.wip("p").unwrap(), 3).is_some());
+        assert!(super::wip_refusal(db.wip("p").unwrap(), 0, 3).is_some());
         db.move_card(ids[0].0, "validating", Some(ids[0].1), None).unwrap();
-        assert!(super::wip_refusal(db.wip("p").unwrap(), 3).is_none(), "a validating card frees its slot");
+        assert!(super::wip_refusal(db.wip("p").unwrap(), 0, 3).is_none(), "a validating card frees its slot");
+    }
+
+    #[test]
+    fn running_gates_count_as_busy_for_the_spawn_check() {
+        assert!(super::wip_refusal(2, 1, 3).is_some(), "2 workers + 1 gate at limit 3");
+        assert!(super::wip_refusal(2, 0, 3).is_none(), "2 workers + 0 gates at limit 3");
     }
 
     #[test]
