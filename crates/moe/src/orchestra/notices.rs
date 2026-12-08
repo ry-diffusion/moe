@@ -48,7 +48,7 @@ pub fn route(delay: Option<Duration>, full: String) -> Result<Duration, String> 
 }
 
 fn batch_setting(project: &Path) -> Option<String> {
-    store::read("notice batch", |db| db.setting(&format!("notice_batch:{}", project_key(project)))).flatten()
+    store::setting(&format!("notice_batch:{}", project_key(project)))
 }
 
 /// How long routine notices of the project may wait; `None` = send everything at once.
@@ -67,7 +67,7 @@ pub fn batching_enabled(project: &Path) -> bool {
 
 pub fn set_batching(project: &Path, on: bool) {
     tracing::info!(project = %project.display(), on, "notice batching toggled");
-    store::with("notice batch", |db| db.set_setting(&format!("notice_batch:{}", project_key(project)), if on { "1" } else { "0" }));
+    store::set_setting("notice batch", &format!("notice_batch:{}", project_key(project)), if on { "1" } else { "0" });
 }
 
 #[cfg(test)]
