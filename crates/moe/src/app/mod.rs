@@ -131,6 +131,8 @@ pub struct Moe {
     pub show_archived: bool,
     /// Pages of 50 archived rows built in the sidebar (#326).
     pub archived_pages: usize,
+    /// Scroll `max_offset` seen when the last archived page was loaded (guards against stale layout).
+    pub archived_load_guard: f32,
     /// Search box at the top of the archived section, and its cached hits (#326).
     pub archived_search: Entity<gpui_component::input::InputState>,
     pub arch_search: crate::search::SbSearch,
@@ -464,6 +466,7 @@ impl Moe {
             keep_awake_failed: false,
             show_archived: false,
             archived_pages: 1,
+            archived_load_guard: 0.,
             archived_search: cx.new(|cx| gpui_component::input::InputState::new(window, cx).placeholder(arch_search_ph)),
             arch_search: crate::search::SbSearch::default(),
             projects_scroll: gpui::ScrollHandle::new(),
@@ -631,6 +634,7 @@ impl Moe {
         me._subs.push(cx.subscribe_in(&arch_in, window, |this, _, ev: &InputEvent, _, cx| {
             if matches!(ev, InputEvent::Change) {
                 this.archived_pages = 1;
+                this.archived_load_guard = 0.;
                 this.archived_search_changed(cx);
             }
         }));

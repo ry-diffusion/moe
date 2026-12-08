@@ -353,6 +353,24 @@ mod tests {
         assert!(hits[0].snippet.as_deref().unwrap().contains("OAuth"));
     }
 
+    #[test]
+    fn archived_scoped_snapshots_only_find_archived_sessions() {
+        let mut live = Session::new(1, AgentKind::Claude, PathBuf::from("/tmp/app"), Level::default());
+        live.title = "needle live".into();
+        let mut old = Session::new(2, AgentKind::Claude, PathBuf::from("/tmp/app"), Level::default());
+        old.title = "needle old".into();
+        old.archived = true;
+        let mut old2 = Session::new(3, AgentKind::Claude, PathBuf::from("/tmp/app"), Level::default());
+        old2.t.items.push(Item::Agent { text: "has a NEEDLE inside".into(), images: vec![] });
+        old2.archived = true;
+        let sessions = [live, old, old2];
+        let mut snaps = vec![];
+        refresh_snapshots(&mut snaps, sessions.iter().filter(|s| s.archived));
+        let hits = search_snapshots(&snaps, "needle", usize::MAX);
+        assert_eq!(hits.iter().map(|h| h.sid).collect::<Vec<_>>(), vec![2, 3]);
+        assert!(hits.iter().all(|h| h.archived));
+    }
+
     fn hit(sid: u64) -> SessionHit {
         SessionHit { sid, title: String::new(), snippet: None, archived: false, match_count: 1 }
     }

@@ -598,12 +598,16 @@ impl Moe {
                             };
                             let shown = archived_rows_to_build(ids.len(), self.archived_pages);
                             // Lazy load: near the end of the scroll the next page is appended, no button.
-                            let remaining = self.projects_scroll.max_offset().y + self.projects_scroll.offset().y;
-                            let last_visible = shown.saturating_sub((f32::from(remaining.max(gpui::px(0.))) / ROW_H).ceil() as usize);
-                            if should_load_next_page(shown, ids.len(), last_visible) {
+                            // `max` is last frame's layout: 0 on the first frame after opening (no page is loaded then), and a
+                            // page is only loaded again once the content has grown past the max seen at the previous load.
+                            let max = f32::from(self.projects_scroll.max_offset().y);
+                            let remaining = f32::from((self.projects_scroll.max_offset().y + self.projects_scroll.offset().y).max(gpui::px(0.)));
+                            let last_visible = shown.saturating_sub((remaining / ROW_H).ceil() as usize);
+                            if max > self.archived_load_guard && should_load_next_page(shown, ids.len(), last_visible) {
                                 let this = cx.entity();
                                 cx.defer(move |cx| {
                                     this.update(cx, |this, cx| {
+                                        this.archived_load_guard = max;
                                         this.archived_pages += 1;
                                         cx.notify();
                                     });
@@ -614,11 +618,10 @@ impl Moe {
                                 h_flex()
                                     .id("archived-search-wrap")
                                     .track_focus(&search_focus)
-                                    .on_key_down(cx.listener(|this, ev: &gpui::KeyDownEvent, window, cx| {
-                                        if ev.keystroke.key == "escape" {
-                                            this.archived_search.update(cx, |s, cx| s.set_value("", window, cx));
-                                            cx.stop_propagation();
-                                        }
+                                    // Esc reaches the wrapper as the input's `Escape` action (the input does not consume it when empty of popups).
+                                    .on_action(cx.listener(|this, _: &gpui_component::input::Escape, window, cx| {
+                                        this.archived_search.update(cx, |s, cx| s.set_value("", window, cx));
+                                        cx.stop_propagation();
                                     }))
                                     .w_full()
                                     .h(z(ROW_H))
@@ -770,6 +773,7 @@ impl Moe {
                                 .on_click(cx.listener(|this, _, _, cx| {
                                     this.show_archived = !this.show_archived;
                                     this.archived_pages = 1;
+                                    this.archived_load_guard = 0.;
                                     cx.notify();
                                 })),
                         )
