@@ -824,6 +824,30 @@ impl Db {
         Ok(out)
     }
 
+    /// Like [`Db::events_for`] but only events of `kind`, and, with `text_prefix`, only those whose text
+    /// starts with it (matched in SQL, so other rows' long text is never read).
+    pub fn events_of_kind(&self, ids: &[i64], kind: &str, text_prefix: Option<&str>) -> Result<std::collections::HashMap<i64, Vec<CardEvent>>> {
+        let mut out: std::collections::HashMap<i64, Vec<CardEvent>> = std::collections::HashMap::new();
+        let prefix = text_prefix.unwrap_or("");
+        for chunk in ids.chunks(IN_CHUNK) {
+            let mut st = self.conn.prepare(&format!(
+                "SELECT id, card_id, at, kind, text FROM card_events WHERE card_id IN ({}) AND kind = ? AND substr(text, 1, ?) = ? ORDER BY id",
+                placeholders(chunk.len())
+            ))?;
+            let len = prefix.chars().count() as i64;
+            let mut params: Vec<rusqlite::types::Value> = chunk.iter().map(|i| (*i).into()).collect();
+            params.push(kind.to_string().into());
+            params.push(len.into());
+            params.push(prefix.to_string().into());
+            let rows = st.query_map(rusqlite::params_from_iter(params), |r| Ok(CardEvent { id: r.get(0)?, card_id: r.get(1)?, at: r.get(2)?, kind: r.get(3)?, text: r.get(4)? }))?;
+            for e in rows {
+                let e = e?;
+                out.entry(e.card_id).or_default().push(e);
+            }
+        }
+        Ok(out)
+    }
+
     /// Linked frames of many cards in one query: same rows and order as [`Db::card_frames`] per card.
     pub fn card_frames_for(&self, ids: &[i64]) -> Result<std::collections::HashMap<i64, Vec<CardFrame>>> {
         let mut out: std::collections::HashMap<i64, Vec<CardFrame>> = std::collections::HashMap::new();
