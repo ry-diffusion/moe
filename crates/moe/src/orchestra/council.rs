@@ -282,9 +282,11 @@ struct Job {
     adrs: Vec<String>,
 }
 
-/// A council outcome may act on a card only while it still waits for the user.
-fn still_waiting(lane: Option<&str>) -> bool {
-    lane == Some("needs_you")
+/// A council outcome is valid only for the state it saw (#277's idea): it may act on a card only
+/// while the card is still where the council started (waiting for the user) and nobody took the
+/// lease since (a new lease bumps the epoch). `None` for the lane means the card is gone.
+fn outcome_applies(lane_start: &str, lane_now: Option<&str>, epoch_start: i64, epoch_now: i64) -> bool {
+    lane_now == Some("needs_you") && lane_now == Some(lane_start) && epoch_start == epoch_now
 }
 
 impl Moe {
@@ -396,10 +398,13 @@ impl Moe {
         let yes = o.verdict.choice == 'B';
         // The council can take minutes: act on the card as it is now, not as it was when asked.
         let fresh = job.card.as_ref().and_then(|c| store::read("council card", |db| db.card(c.id)));
-        let moved_on = matches!(job.subject, Subject::Gate | Subject::Escalation) && job.card.is_some() && !still_waiting(fresh.as_ref().map(|c| c.lane.as_str()));
+        let moved_on = matches!(job.subject, Subject::Gate | Subject::Escalation)
+            && job.card.as_ref().is_some_and(|c0| !outcome_applies(&c0.lane, fresh.as_ref().map(|c| c.lane.as_str()), c0.lease_epoch, fresh.as_ref().map_or(-1, |c| c.lease_epoch)));
         if moved_on {
-            tracing::info!(card = id, "council: outcome ignored, card moved on");
-            store::with("council note", |db| db.log(id, "note", "council outcome ignored: card moved on"));
+            let now = fresh.as_ref().map_or("gone", |c| c.lane.as_str());
+            tracing::info!(card = id, lane = now, "council: outcome ignored, card moved on");
+            let text = format!("council decided {choice}, but the card had already moved on (now in {now}, lease changed or card left needs_you); not applied");
+            store::with("council note", |db| db.log(id, "note", &text));
             self.board_changed(cx);
             return;
         }
@@ -470,6 +475,18 @@ impl Moe {
 #[cfg(test)]
 mod tests {
     #[test]
+    fn outcome_applies_only_to_the_state_the_council_saw() {
+        use super::outcome_applies as ok;
+        assert!(ok("needs_you", Some("needs_you"), 1, 1));
+        assert!(!ok("needs_you", Some("building"), 1, 1));
+        assert!(!ok("needs_you", Some("building"), 1, 2));
+        assert!(!ok("needs_you", Some("needs_you"), 1, 2));
+        assert!(!ok("needs_you", Some("inbox"), 1, 1));
+        assert!(!ok("needs_you", None, 1, -1));
+        assert!(!ok("building", Some("needs_you"), 1, 1));
+    }
+
+    #[test]
     fn failure_reason_skips_the_codex_banner_and_the_echoed_prompt() {
         let banner = "OpenAI Codex v0.172.0\n--------\nworkdir: /tmp\nmodel: gpt-5\nprovider: openai\napproval: never\nsandbox: read-only\n--------\nuser\nYou are the engineering member of a council.\nAnswer with A) or B).\n";
         let err = format!("{banner}mcp startup: no servers\nERROR: unexpected status 401 Unauthorized: token expired\n");
@@ -498,11 +515,10 @@ mod tests {
 
     #[test]
     fn a_council_outcome_only_acts_on_a_card_still_in_needs_you() {
-        assert!(still_waiting(Some("needs_you")));
         for lane in ["inbox", "building", "validating", "ready", "done"] {
-            assert!(!still_waiting(Some(lane)), "{lane}");
+            assert!(!outcome_applies("needs_you", Some(lane), 1, 1), "{lane}");
         }
-        assert!(!still_waiting(None), "a card that vanished is not acted on");
+        assert!(!outcome_applies("needs_you", None, 1, -1), "a card that vanished is not acted on");
     }
 
     #[test]
