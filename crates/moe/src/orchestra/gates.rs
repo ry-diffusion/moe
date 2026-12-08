@@ -230,6 +230,12 @@ fn acquire_gate_slot(on_wait: impl FnOnce()) -> GateSlot {
     GateSlot
 }
 
+/// Gate runs (and integrates) holding a gate slot right now. They are heavy cargo processes, so a worker
+/// spawn counts them as busy next to the WIP cards. The slots are machine-wide, so this is too.
+pub fn gates_running() -> usize {
+    gate_queue().running()
+}
+
 /// The note a queued card shows while it waits for a gate slot.
 pub fn waiting_for_slot_note() -> String {
     format!("waiting for a gate slot (other gates are running; at most {MAX_CONCURRENT_GATES} at once)")
