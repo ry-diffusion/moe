@@ -406,6 +406,10 @@ impl Moe {
         }
         tracing::info!(sid, key = %s.key, "starting idle compaction before prompt cache expires");
         s.idle_compacting = true;
+        if s.idle_compacted_at != Some(s.last_activity) {
+            s.idle_compact_failures = 0;
+            s.idle_compact_failed_at = None;
+        }
         s.idle_compacted_at = Some(s.last_activity);
         if !s.t.items.iter().rev().take(3).any(|it| matches!(it, Item::Compact { done: false, .. })) {
             s.t.items.push(Item::Compact { done: false, from: 0, to: None, idle: true });
@@ -466,7 +470,12 @@ impl Moe {
             // Drop any dangling in-progress idle compaction spinner if compact_boundary never came.
             s.t.items.retain(|it| !matches!(it, Item::Compact { done: false, idle: true, .. }));
             if let Err(e) = &r {
-                tracing::warn!(sid, error = %e, "idle compaction failed");
+                s.idle_compact_failures = s.idle_compact_failures.saturating_add(1);
+                s.idle_compact_failed_at = Some(std::time::SystemTime::now());
+                tracing::warn!(sid, error = %e, failures = s.idle_compact_failures, "idle compaction failed; one retry after the backoff");
+            } else {
+                s.idle_compact_failures = 0;
+                s.idle_compact_failed_at = None;
             }
             self.save(sid);
             // Notices that arrived during the compaction wait, and finished workers, are handled now.
