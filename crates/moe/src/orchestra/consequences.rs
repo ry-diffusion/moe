@@ -62,6 +62,30 @@ fn load(card: i64, kind: &str) -> Option<(String, Report)> {
     Some((rev, serde_json::from_str(&json).ok()?))
 }
 
+/// The stored report revisions of a set of cards, read once per pass: `(card, kind) -> rev`.
+/// Steps that only compare a revision (is there a report for this text?) use it instead of one
+/// DB read per card; a decision that writes re-reads the DB (a stale entry only decides what to try).
+#[derive(Default, Clone, Debug)]
+pub struct Revs(HashMap<(i64, String), String>);
+
+impl From<HashMap<(i64, String), String>> for Revs {
+    fn from(m: HashMap<(i64, String), String>) -> Self {
+        Self(m)
+    }
+}
+
+impl Revs {
+    pub fn get(&self, card: i64, kind: &str) -> Option<&str> {
+        self.0.get(&(card, kind.to_owned())).map(String::as_str)
+    }
+}
+
+/// The revisions of the cards the board change and the Autopilot tick look at (inbox and ready).
+pub fn load_revs(db: &moe_db::Db, cards: &[Card]) -> moe_db::Result<Revs> {
+    let ids: Vec<i64> = cards.iter().filter(|c| matches!(c.lane.as_str(), "inbox" | "ready")).map(|c| c.id).collect();
+    Ok(Revs(db.consequence_revs(&ids)?))
+}
+
 /// Cache key, gate and ack of a spec report: the card's text only. Context (base, branches, ADRs)
 /// feeds the prompt but not the key, or any unrelated commit would invalidate every report and ack.
 fn spec_key(c: &Card) -> String {
@@ -87,8 +111,8 @@ impl Consequences {
     }
 
     /// A gated spawn waits only while a report can still arrive.
-    pub(super) fn pending(&self, c: &Card) -> bool {
-        spec_report(c).is_none() && !self.unavailable(c.id, &spec_key(c))
+    pub(super) fn pending(&self, c: &Card, revs: &Revs) -> bool {
+        revs.get(c.id, "spec") != Some(spec_key(c).as_str()) && !self.unavailable(c.id, &spec_key(c))
     }
 }
 
@@ -204,9 +228,20 @@ impl DiffRevision {
 /// Reads the revision the background check resolved: no git on the calling (main) thread. A missing
 /// entry means "not ready yet".
 pub(super) fn ready_diff_revision(card: &Card, state: &Consequences) -> Option<DiffRevision> {
-    let rev = state.resolved.get(&card.id)?.clone();
+    let rev = state.resolved.get(&card.id)?;
     let reported = load(card.id, "diff").is_some_and(|(key, _)| key == rev.key());
-    (reported || state.unavailable(card.id, &rev.key())).then_some(rev)
+    diff_revision_if(card, state, rev, reported)
+}
+
+/// `ready_diff_revision` over preloaded revisions: only for deciding what to try; integrate re-checks.
+pub(super) fn ready_diff_revision_in(card: &Card, state: &Consequences, revs: &Revs) -> Option<DiffRevision> {
+    let rev = state.resolved.get(&card.id)?;
+    let reported = revs.get(card.id, "diff") == Some(rev.key().as_str());
+    diff_revision_if(card, state, rev, reported)
+}
+
+fn diff_revision_if(card: &Card, state: &Consequences, rev: &DiffRevision, reported: bool) -> Option<DiffRevision> {
+    (reported || state.unavailable(card.id, &rev.key())).then(|| rev.clone())
 }
 
 struct Job {
@@ -399,7 +434,7 @@ impl Moe {
     /// Starts the report for a card unless it is cached, running or failed. The main thread does only
     /// the spec cache check (one DB read); git, fs and context capture run in background tasks, and a
     /// card takes a model slot only after the check decided it needs a report.
-    fn request_consequences(&mut self, card: &Card, want_diff: bool, retry: bool, force: bool, cx: &mut Context<Self>) {
+    fn request_consequences(&mut self, card: &Card, want_diff: bool, retry: bool, force: bool, revs: Option<&Revs>, cx: &mut Context<Self>) {
         let kind = if want_diff { "diff" } else { "spec" };
         let id = card.id;
         if want_diff && skip_diff_report(id, self.integrating) {
@@ -413,7 +448,11 @@ impl Moe {
         }
         if !want_diff {
             let rev = spec_key(card);
-            let cached = load(id, kind).map(|(r, _)| r);
+            // With the preloaded revisions no DB read happens here; the background check re-reads the cache anyway.
+            let cached = match revs {
+                Some(r) => r.get(id, kind).map(str::to_owned),
+                None => load(id, kind).map(|(r, _)| r),
+            };
             if !needs_work(cached.as_deref(), &rev, self.consequences.failed.contains(&(id, rev.clone())), false) {
                 return;
             }
@@ -503,12 +542,12 @@ impl Moe {
 
     /// Runs on every board change: no git, fs or report-context work here, only the cached spec check.
     /// `all` is the board the caller just read: one read per board change.
-    pub(crate) fn ensure_consequences(&mut self, all: &[Card], cx: &mut Context<Self>) {
+    pub(crate) fn ensure_consequences(&mut self, all: &[Card], revs: &Revs, cx: &mut Context<Self>) {
         for card in all.iter().filter(|c| matches!(c.lane.as_str(), "inbox" | "ready")) {
             if super::is_worker_worktree(Path::new(&card.project)) {
                 continue;
             }
-            self.request_consequences(card, card.lane == "ready", false, false, cx);
+            self.request_consequences(card, card.lane == "ready", false, false, Some(revs), cx);
         }
     }
 
@@ -516,7 +555,7 @@ impl Moe {
     pub(super) fn consequences_before_integrate(&mut self, card: &Card, retry: bool, cx: &mut Context<Self>) {
         if card.branch.is_some() {
             // Reaching ready always checks git: the head just moved.
-            self.request_consequences(card, true, retry, true, cx);
+            self.request_consequences(card, true, retry, true, None, cx);
         }
     }
 
@@ -533,7 +572,7 @@ impl Moe {
                 self.proceed_unreported(card, "spec", "analysis unavailable", cx);
                 return Ok(None);
             }
-            self.request_consequences(card, false, false, false, cx);
+            self.request_consequences(card, false, false, false, None, cx);
             return Err(format!("card #{} has no consequences report yet; Moe is computing it (a cheap model, about a minute). Try again then.", card.id));
         };
         if acknowledged && !stored_ack && (report.irreversible || report.max_axis() >= cq::GATE_AT) {

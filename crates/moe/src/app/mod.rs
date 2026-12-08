@@ -308,6 +308,8 @@ pub struct BoardSnapshot {
     pub meta: HashMap<i64, CardMeta>,
     /// Council decisions per project key (newest first), for the board's FSD menu.
     pub council: HashMap<String, Vec<moe_db::CouncilDecision>>,
+    /// Stored report revisions of the inbox and ready cards, for the consequences check of this change.
+    pub revs: crate::orchestra::Revs,
 }
 
 /// One `cards` read plus three `IN` queries (events, frames, blockers) and one query per project with council decisions.
@@ -356,7 +358,8 @@ fn build_board_snapshot(db: &moe_db::Db) -> Result<BoardSnapshot, moe_db::DbErro
             let list = db.council_decisions(&project)?;
             council.insert(project, list);
         }
-        Ok(BoardSnapshot { cards, meta, council })
+        let revs = crate::orchestra::load_revs(db, &cards)?;
+        Ok(BoardSnapshot { cards, meta, council, revs })
     }
 }
 
