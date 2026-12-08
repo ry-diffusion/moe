@@ -73,6 +73,10 @@ impl Moe {
     // ---- sessions MCP -------------------------------------------------------
 
     pub(super) fn start_mcp_listener(&self, cx: &mut Context<Self>) {
+        // Tests never bind (or replace) the real sessions socket.
+        if cfg!(test) {
+            return;
+        }
         let (tx, mut rx) = mpsc::unbounded::<McpCall>();
         let path = moe_mcp::socket_path();
         if let Err(e) = moe_mcp::listen(&path, move |req, reply| {
@@ -456,6 +460,10 @@ pub fn authenticate_checked(sessions: &[(u64, &str, &str)], tokens: Option<&[(St
         None => Caller { session: None, role: crate::orchestra::UNTRUSTED.into() },
     }
 }
+
+#[cfg(test)]
+#[path = "characterization/mcp.rs"]
+pub(in crate::app) mod characterization;
 
 #[cfg(test)]
 mod tests {
