@@ -3,7 +3,7 @@ use std::time::Duration;
 
 use serde_json::Value;
 
-use super::{base_branch, git};
+use super::git;
 
 // ---- ADRs (docs/adr, MADR): the project's decision log, in the repo ----------------
 
@@ -84,9 +84,10 @@ pub(crate) struct AdrCommit {
     msg: String,
 }
 
-/// Whether the checkout is on the base branch, the only place an ADR is committed (quick).
-pub(super) fn adr_on_base(project: &Path) -> bool {
-    base_branch(project).is_none_or(|b| git(project, &["symbolic-ref", "--short", "HEAD"]).is_ok_and(|cur| cur == b))
+/// Whether the checkout is on `base` (no base set: yes), the only place an ADR is committed. Runs git:
+/// call it off the main thread, with `base` read beforehand.
+pub(super) fn adr_on_base(project: &Path, base: Option<&str>) -> bool {
+    base.is_none_or(|b| git(project, &["symbolic-ref", "--short", "HEAD"]).is_ok_and(|cur| cur == b))
 }
 
 /// What to do with an ADR commit request: wait while an integrate holds the checkout.
