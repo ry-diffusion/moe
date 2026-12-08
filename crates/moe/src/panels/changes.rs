@@ -1,9 +1,8 @@
 use std::collections::HashSet;
-use std::path::{Path, PathBuf};
+use std::path::Path;
 use std::time::{Duration, Instant};
 
-use gpui::{AnyElement, ClipboardItem, Context, FontWeight, IntoElement, SharedString, div};
-use gpui_component::WindowExt as _;
+use gpui::{AnyElement, ClipboardItem, Context, IntoElement, SharedString, div};
 use gpui_component::button::Button;
 use gpui_component::input::Textarea;
 use gpui_component::text::{TextView, TextViewStyle};
@@ -32,7 +31,7 @@ pub(super) enum PrCli {
     GitLab,
 }
 
-fn git_out(cwd: &Path, args: &[&str]) -> String {
+pub(super) fn git_out(cwd: &Path, args: &[&str]) -> String {
     std::process::Command::new("git")
         .arg("-C")
         .arg(cwd)
@@ -79,7 +78,10 @@ pub(super) fn parse_branch_status(out: &str) -> (String, bool, u64, u64, HashSet
     for line in out.lines() {
         if let Some(rest) = line.strip_prefix("## ") {
             let head = rest.split(" [").next().unwrap_or(rest);
-            if let Some((local, _)) = head.split_once("...") {
+            if head.starts_with("HEAD (no branch)") {
+                // Detached HEAD: no branch, so push/PR stay disabled by the empty-branch guards.
+                branch = String::new();
+            } else if let Some((local, _)) = head.split_once("...") {
                 branch = local.trim().to_string();
                 has_upstream = true;
             } else {
@@ -159,10 +161,29 @@ fn fetch_git_status(cwd: &Path) -> GitStatusInfo {
     GitStatusInfo { branch, has_upstream, ahead, behind, remote_url, staged, untracked }
 }
 
-fn fence_diff(text: &str) -> String {
-    let run = text.split(|c| c != '`').map(str::len).max().unwrap_or(0);
-    let f = "`".repeat((run + 1).max(3));
-    format!("{f}diff\n{text}\n{f}")
+/// Why a commit click is refused.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum Deny {
+    NoStaged,
+    NoMessage,
+    /// On a base branch without a confirmation for *this* branch yet.
+    ConfirmBase,
+}
+
+/// The commit rules, in order: staged files, a message, then a second click on a base branch.
+/// `confirmed_branch` is the branch the pending warning was shown for; it only counts when it is
+/// the branch we are on now.
+pub(super) fn commit_gate(has_staged: bool, msg: &str, on_base: bool, confirmed_branch: Option<&str>, branch: &str) -> Result<(), Deny> {
+    if !has_staged {
+        return Err(Deny::NoStaged);
+    }
+    if msg.trim().is_empty() {
+        return Err(Deny::NoMessage);
+    }
+    if on_base && confirmed_branch != Some(branch) {
+        return Err(Deny::ConfirmBase);
+    }
+    Ok(())
 }
 
 impl Moe {
@@ -178,7 +199,7 @@ impl Moe {
         }
         self.panels.git_action_busy = true;
         self.panels.git_action_msg = None;
-        self.panels.confirm_base_commit = false;
+        self.panels.confirm_base_commit = None;
         cx.notify();
         cx.spawn_in(window, async move |this, cx| {
             let res = cx.background_executor().spawn(async move { run_cmd(&cwd, bin, &args) }).await;
@@ -216,7 +237,7 @@ impl Moe {
             self.panels.change_open = None;
             self.panels.comment_edit = None;
             self.panels.git_action_msg = None;
-            self.panels.confirm_base_commit = false;
+            self.panels.confirm_base_commit = None;
         }
         let open = self.panels.change_open.clone();
         // git runs in the background (never in render): on the 3 s staleness check, and when the open file changes.
@@ -367,6 +388,7 @@ impl Moe {
             let all_staged = !files.is_empty() && files.iter().all(|(f, _, _)| info.staged.contains(f));
             let has_staged = !info.staged.is_empty();
             let (cwd_commit, cwd_stage) = (cwd.clone(), cwd.clone());
+            let branch_now = info.branch.clone();
             let mut box_el = v_flex()
                 .px(z(8.))
                 .py(z(4.))
@@ -393,22 +415,26 @@ impl Moe {
                                 .label(commit_l)
                                 .disabled(busy)
                                 .on_click(cx.listener(move |this, _, window, cx| {
-                                    if !has_staged {
-                                        this.panels.git_action_msg = Some((true, stage_needed.clone()));
-                                        cx.notify();
-                                        return;
-                                    }
                                     let msg = this.panels.commit_input.read(cx).value().trim().to_string();
-                                    if msg.is_empty() {
-                                        this.panels.git_action_msg = Some((true, msg_needed.clone()));
-                                        cx.notify();
-                                        return;
-                                    }
-                                    if on_base && !this.panels.confirm_base_commit {
-                                        this.panels.confirm_base_commit = true;
-                                        this.panels.git_action_msg = Some((true, base_warn.clone()));
-                                        cx.notify();
-                                        return;
+                                    let confirmed = this.panels.confirm_base_commit.clone();
+                                    match commit_gate(has_staged, &msg, on_base, confirmed.as_deref(), &branch_now) {
+                                        Ok(()) => {}
+                                        Err(Deny::NoStaged) => {
+                                            this.panels.git_action_msg = Some((true, stage_needed.clone()));
+                                            cx.notify();
+                                            return;
+                                        }
+                                        Err(Deny::NoMessage) => {
+                                            this.panels.git_action_msg = Some((true, msg_needed.clone()));
+                                            cx.notify();
+                                            return;
+                                        }
+                                        Err(Deny::ConfirmBase) => {
+                                            this.panels.confirm_base_commit = Some(branch_now.clone());
+                                            this.panels.git_action_msg = Some((true, base_warn.clone()));
+                                            cx.notify();
+                                            return;
+                                        }
                                     }
                                     this.run_git_action(cwd_commit.clone(), "git", commit_args(&msg), committed_msg.clone(), true, window, cx);
                                 })),
@@ -570,7 +596,7 @@ impl Moe {
                     .px(z(8.))
                     .pb(z(12.))
                     .child(
-                        TextView::markdown(SharedString::from(format!("chg-sel-{sid}-{f}")), fence_diff(&raw))
+                        TextView::markdown(SharedString::from(format!("chg-sel-{sid}-{f}")), crate::view::fence(&raw, "diff"))
                             .style(TextViewStyle::default().code_block(block))
                             .selectable(true),
                     )
@@ -724,217 +750,6 @@ impl Moe {
             )
             .into_any_element()
     }
-
-    pub fn open_blast_radius(&mut self, cwd: PathBuf, files: Vec<(String, u64, u64)>, window: &mut Window, cx: &mut Context<Self>) {
-        if self.panels.blast_busy {
-            return;
-        }
-        self.panels.blast_busy = true;
-        let wh = window.window_handle();
-        cx.notify();
-        cx.spawn(async move |this, cx| {
-            let report = cx
-                .background_executor()
-                .spawn(async move {
-                    let mut diff = git_out(&cwd, &["diff", "HEAD"]);
-                    // `git diff HEAD` skips untracked files: add them as all-added diffs.
-                    for f in git_out(&cwd, &["ls-files", "--others", "--exclude-standard"]).lines() {
-                        diff.push_str(&git_out(&cwd, &["diff", "--no-index", "--", "/dev/null", f]));
-                    }
-                    moe_core::blast_radius::analyze_blast_radius(&cwd, &files, &diff)
-                })
-                .await;
-            let _ = wh.update(cx, |_, window, cx| {
-                let _ = this.update(cx, |this, cx| {
-                    this.panels.blast_busy = false;
-                    this.render_blast_radius_dialog(report, window, cx);
-                    cx.notify();
-                });
-            });
-        })
-        .detach();
-    }
-
-    fn render_blast_radius_dialog(&mut self, report: moe_core::blast_radius::BlastReport, window: &mut Window, cx: &mut Context<Self>) {
-        use moe_core::blast_radius::{RiskFlag, RiskLevel};
-
-        let i = &self.i18n;
-        let title = i.t("br-title");
-        let risk_label = match report.risk_level {
-            RiskLevel::Low => i.t("br-risk-low"),
-            RiskLevel::Medium => i.t("br-risk-med"),
-            RiskLevel::High => i.t("br-risk-high"),
-        };
-        let callers_label = i.ta("br-callers", &[("n", (report.total_callers as u64).into())]);
-        let no_callers_lbl = i.t("br-no-callers");
-        let audit_lbl = i.t("br-audit");
-        let cancel_lbl = i.t("proj-cancel");
-        let flag_labels: Vec<(RiskFlag, String)> = [
-            (RiskFlag::DependencyChanged, i.t("br-flag-dep")),
-            (RiskFlag::MigrationOrSchema, i.t("br-flag-schema")),
-            (RiskFlag::AuthOrSecurity, i.t("br-flag-auth")),
-            (RiskFlag::EnvOrConfig, i.t("br-flag-env")),
-            (RiskFlag::TestsWeakened, i.t("br-flag-tests")),
-        ]
-        .into_iter()
-        .collect();
-        let entity = cx.entity();
-        crate::view::open_dialog(window, cx, title, 780., move |_, cx| {
-            let p = Pal::of(cx);
-            let mono = cx.theme().mono_font_family.clone();
-            let (risk_bg, risk_fg) = match report.risk_level {
-                RiskLevel::Low => (p.green.opacity(if p.dark { 0.16 } else { 0.12 }), p.green),
-                RiskLevel::Medium => (p.amber.opacity(if p.dark { 0.16 } else { 0.12 }), p.amber),
-                RiskLevel::High => (p.red.opacity(if p.dark { 0.16 } else { 0.12 }), p.red),
-            };
-            let flag_name = |f: RiskFlag| -> String {
-                flag_labels.iter().find(|(k, _)| *k == f).map(|(_, s)| s.clone()).unwrap_or_default()
-            };
-            let e_audit = entity.clone();
-            let audit_prompt = report.audit_prompt();
-            v_flex()
-                .gap(z(12.))
-                .child(
-                    h_flex()
-                        .w_full()
-                        .gap(z(8.))
-                        .flex_wrap()
-                        .items_center()
-                        .child(
-                            div()
-                                .px(z(8.))
-                                .py(z(3.))
-                                .rounded_full()
-                                .bg(risk_bg)
-                                .text_size(z(11.5))
-                                .font_weight(FontWeight::SEMIBOLD)
-                                .text_color(risk_fg)
-                                .child(risk_label.clone()),
-                        )
-                        .child(div().text_size(z(12.5)).text_color(p.muted).child(callers_label.clone()))
-                        .children(report.summary_flags.iter().map(|&rf| {
-                            div()
-                                .px(z(7.))
-                                .py(z(2.))
-                                .rounded(z(6.))
-                                .border_1()
-                                .border_color(p.line)
-                                .bg(p.chrome)
-                                .text_size(z(11.))
-                                .text_color(p.text)
-                                .child(flag_name(rf))
-                        })),
-                )
-                .child(
-                    div()
-                        .id("br-node-list")
-                        .max_h(z(420.))
-                        .overflow_y_scroll()
-                        .child(
-                            v_flex().gap(z(8.)).children(report.nodes.iter().enumerate().map(|(idx, node)| {
-                                let path_pick = node.path.clone();
-                                let e_pick = entity.clone();
-                                let syms_text = if node.symbols.is_empty() {
-                                    String::new()
-                                } else {
-                                    format!(" · {}", node.symbols.join(", "))
-                                };
-                                v_flex()
-                                    .id(("br-node", idx))
-                                    .w_full()
-                                    .p(z(10.))
-                                    .gap(z(6.))
-                                    .rounded(z(8.))
-                                    .bg(p.chrome)
-                                    .border_1()
-                                    .border_color(p.line)
-                                    .cursor_pointer()
-                                    .hover(move |st| st.border_color(p.acc.opacity(0.5)))
-                                    .on_click(move |_, window, cx| {
-                                        let fp = path_pick.clone();
-                                        window.close_dialog(cx);
-                                        e_pick.update(cx, |m, cx| {
-                                            m.panels.change_open = Some(fp);
-                                            cx.notify();
-                                        });
-                                    })
-                                    .child(
-                                        h_flex()
-                                            .w_full()
-                                            .gap(z(6.))
-                                            .items_center()
-                                            .child(div().font_family(mono.clone()).text_size(z(12.5)).font_weight(FontWeight::MEDIUM).text_color(p.text).child(format!("{}{}", node.path, syms_text)))
-                                            .child(div().flex_1())
-                                            .child(div().font_family(mono.clone()).text_size(z(11.)).text_color(p.green).child(format!("+{}", node.added)))
-                                            .child(div().font_family(mono.clone()).text_size(z(11.)).text_color(p.red).child(format!("-{}", node.removed))),
-                                    )
-                                    .child(
-                                        h_flex()
-                                            .gap(z(6.))
-                                            .flex_wrap()
-                                            .items_center()
-                                            .children(node.risks.iter().map(|&rf| {
-                                                div()
-                                                    .px(z(6.))
-                                                    .py(z(1.))
-                                                    .rounded_full()
-                                                    .bg(p.red.opacity(if p.dark { 0.16 } else { 0.10 }))
-                                                    .text_size(z(10.5))
-                                                    .text_color(p.red)
-                                                    .child(flag_name(rf))
-                                            }))
-                                            .when(node.callers.is_empty(), |d| {
-                                                d.child(div().text_size(z(11.)).text_color(p.subtle).child(no_callers_lbl.clone()))
-                                            })
-                                            .children(node.callers.iter().map(|c| {
-                                                div()
-                                                    .px(z(6.))
-                                                    .py(z(1.))
-                                                    .rounded(z(5.))
-                                                    .bg(p.fill)
-                                                    .font_family(mono.clone())
-                                                    .text_size(z(10.5))
-                                                    .text_color(p.muted)
-                                                    .child(format!("← {c}"))
-                                            })),
-                                    )
-                            })),
-                        ),
-                )
-                .child(
-                    h_flex()
-                        .w_full()
-                        .justify_end()
-                        .gap(z(8.))
-                        .child(
-                            Button::new("br-close")
-                                .outline()
-                                .small()
-                                .label(cancel_lbl.clone())
-                                .on_click(|_, window, cx| window.close_dialog(cx)),
-                        )
-                        .child(
-                            Button::new("br-audit")
-                                .primary()
-                                .small()
-                                .icon(Icon::empty().path(ph!("shield")))
-                                .label(audit_lbl.clone())
-                                .on_click(move |_, window, cx| {
-                                    let prompt = audit_prompt.clone();
-                                    window.close_dialog(cx);
-                                    e_audit.update(cx, |m, cx| {
-                                        m.composer.update(cx, |st, cx| {
-                                            st.set_value(prompt, window, cx);
-                                            st.focus(window, cx);
-                                        });
-                                        cx.notify();
-                                    });
-                                }),
-                        ),
-                )
-                .into_any_element()
-        });
-    }
 }
 
 #[cfg(test)]
@@ -973,5 +788,39 @@ mod tests {
         assert!(is_base_branch("develop", None));
         assert!(is_base_branch("trunk", Some("trunk")));
         assert!(!is_base_branch("feat/abc", Some("develop")));
+    }
+
+    #[test]
+    fn commit_gate_needs_staged_then_message() {
+        assert_eq!(commit_gate(false, "m", false, None, "feat/x"), Err(Deny::NoStaged));
+        assert_eq!(commit_gate(true, "  ", false, None, "feat/x"), Err(Deny::NoMessage));
+        assert_eq!(commit_gate(true, "m", false, None, "feat/x"), Ok(()));
+    }
+
+    #[test]
+    fn commit_gate_base_branch_needs_a_second_click() {
+        assert_eq!(commit_gate(true, "m", true, None, "main"), Err(Deny::ConfirmBase));
+        assert_eq!(commit_gate(true, "m", true, Some("main"), "main"), Ok(()));
+    }
+
+    #[test]
+    fn commit_gate_confirmation_is_for_one_branch() {
+        // Warned on main, then a terminal switched to develop: the old confirmation must not count.
+        assert_eq!(commit_gate(true, "m", true, Some("main"), "develop"), Err(Deny::ConfirmBase));
+    }
+
+    #[test]
+    fn commit_gate_checks_staged_before_message_before_confirm() {
+        assert_eq!(commit_gate(false, "", true, None, "main"), Err(Deny::NoStaged));
+        assert_eq!(commit_gate(true, "", true, None, "main"), Err(Deny::NoMessage));
+    }
+
+    #[test]
+    fn detached_head_has_no_branch_so_push_and_pr_are_disabled() {
+        let (br, up, ..) = parse_branch_status("## HEAD (no branch)\nM  a.rs\n");
+        assert!(br.is_empty() && !up);
+        // The panel disables Push and PR on `busy || branch.is_empty()`, and on_base needs a branch.
+        let on_base = !br.is_empty() && is_base_branch(&br, None);
+        assert!(!on_base);
     }
 }
