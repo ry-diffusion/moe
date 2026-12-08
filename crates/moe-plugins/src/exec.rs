@@ -25,7 +25,7 @@ pub fn run(command: &str, args: &[String], cwd: &Path) -> Result<Output, String>
         let buf = Arc::new(Mutex::new(Vec::new()));
         let (done_tx, done) = mpsc::channel();
         let shared = buf.clone();
-        std::thread::spawn(move || {
+        std::thread::Builder::new().name("moe-plugin-drain".into()).spawn(move || {
             if let Some(mut r) = r {
                 let mut chunk = [0u8; 8192];
                 while let Ok(n) = r.read(&mut chunk) {
@@ -38,7 +38,7 @@ pub fn run(command: &str, args: &[String], cwd: &Path) -> Result<Output, String>
                 }
             }
             let _ = done_tx.send(());
-        });
+        }).expect("thread spawn");
         (buf, done)
     };
     let (out, out_done) = drain(child.stdout.take().map(|r| Box::new(r) as _));

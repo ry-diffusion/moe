@@ -51,9 +51,9 @@ pub fn stop_agent(s: &Session) {
             let key = s.key.clone();
             let connection = s.connection.clone();
             let generation = connection.generation();
-            std::thread::spawn(move || {
+            std::thread::Builder::new().name("moe-holder-kill".into()).spawn(move || {
                 connection.with_holder(generation, || moe_acp::hold::kill(&key));
-            });
+            }).expect("thread spawn");
         }
         None => {}
     }
