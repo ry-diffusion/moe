@@ -62,7 +62,9 @@ pub fn load() -> Vec<Watch> {
 
 pub fn save(watches: &[Watch]) -> Result<(), String> {
     let text = serde_json::to_string(watches).map_err(|e| e.to_string())?;
-    crate::store::with("save check monitors", |db| db.set_setting(SETTING, &text)).ok_or_else(|| "could not save check monitors".into())
+    // Queued on moe-io like the other settings blobs; a failure is toasted by the store.
+    crate::store::send("save check monitors", move |db| db.set_setting(SETTING, &text));
+    Ok(())
 }
 
 pub fn probe(watch: &Watch) -> Result<Option<String>, String> {

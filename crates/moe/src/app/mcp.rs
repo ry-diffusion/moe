@@ -123,6 +123,19 @@ impl Moe {
                         })
                         .detach();
                     }
+                    Ok(McpStep::Later(work)) => {
+                        let this = this.clone();
+                        cx.spawn(async move |cx| {
+                            let start = cx.background_executor().spawn(async move { work() }).await;
+                            let started = this.update(cx, |this, cx| start(this, cx)).unwrap_or_else(|_| Err("moe is closing".into()));
+                            let r = match started {
+                                Ok(rx) => rx.await.unwrap_or_else(|_| Err("moe is closing".into())),
+                                Err(e) => Err(e),
+                            };
+                            let _ = call.reply.send(r);
+                        })
+                        .detach();
+                    }
                     Err(_) => {
                         let _ = call.reply.send(Err("moe is closing".into()));
                     }
@@ -161,7 +174,7 @@ impl Moe {
 
     /// The tools whose answer needs git, `df` or file reads: they reply through [`McpStep::Background`].
     fn is_deferred_tool(tool: &str) -> bool {
-        matches!(tool, "board_list" | "board_move" | "set_base_branch" | "adr" | "spawn_worker")
+        matches!(tool, "board_list" | "board_add" | "board_move" | "set_base_branch" | "adr" | "spawn_worker")
     }
 
     /// Entry of the sessions MCP: the slow tools hand their reads to the background executor,
@@ -375,7 +388,7 @@ impl Moe {
                 .detach();
                 Ok("Moe restarts in a moment; you keep running and it reattaches.".into())
             }
-            "board_add" | "board_link_design" | "board_design_reply" | "board_decide" | "integrate" => self.board_tool(&req.tool, a, from, cx),
+            "board_link_design" | "board_design_reply" | "board_decide" | "integrate" => self.board_tool(&req.tool, a, from, cx),
             "run_in_terminal" | "read_terminal" | "open_terminal_tab" | "list_terminal_tabs" | "stop_terminal_tab" => self.terminal_tool(&req.tool, a, from, cx),
             other => Err(format!("unknown tool {other}")),
         }
@@ -465,10 +478,10 @@ mod tests {
     /// The tools that answer after a background read, and only them.
     #[test]
     fn only_the_git_and_disk_tools_are_deferred() {
-        for t in ["board_list", "board_move", "set_base_branch", "adr", "spawn_worker"] {
+        for t in ["board_list", "board_add", "board_move", "set_base_branch", "adr", "spawn_worker"] {
             assert!(Moe::is_deferred_tool(t), "{t}");
         }
-        for t in ["board_add", "integrate", "send_message", "list_sessions"] {
+        for t in ["integrate", "send_message", "list_sessions"] {
             assert!(!Moe::is_deferred_tool(t), "{t}");
         }
     }

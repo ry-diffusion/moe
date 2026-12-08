@@ -459,9 +459,16 @@ impl Moe {
     /// Overturn: the decision is marked, the card (if any) goes back to `needs_you` for the user.
     pub fn council_overturn(&mut self, id: i64, cx: &mut Context<Self>) {
         let Some((d, _)) = store::read("council decision", |db| db.council_decision(id)).flatten() else { return };
-        if !store::with("overturn", |db| db.overturn_council_decision(id)).unwrap_or(false) {
-            return;
-        }
+        // The flag flips atomically on moe-io and the rest depends on whether it did: an awaited call.
+        cx.spawn(async move |this, cx| {
+            if store::call("overturn", move |db| db.overturn_council_decision(id)).await.unwrap_or(false) {
+                let _ = this.update(cx, move |this, cx| this.council_overturned(d, id, cx));
+            }
+        })
+        .detach();
+    }
+
+    fn council_overturned(&mut self, d: moe_db::CouncilDecision, id: i64, cx: &mut Context<Self>) {
         tracing::info!(decision = id, card = d.card_id, "council: decision overturned");
         if d.card_id != 0 {
             if let Some(c) = self.cached_card(d.card_id) {
