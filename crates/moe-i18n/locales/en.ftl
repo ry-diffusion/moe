@@ -302,6 +302,9 @@ board-title = Board · { $name }
 board-wip = { $n }/{ $max } working{ $waiting ->
         [0] {""}
        *[other] {" · "}{ $waiting } waiting on you
+    }{ $gates ->
+        [0] {""}
+       *[other] {" · "}{ $gates } gate runs
     }
 board-add = New demand (start with ! if urgent)
 orch-start = Start orchestrator
@@ -556,7 +559,10 @@ mc-how-interrupted = (interrupting)
 tray-header = { $n ->
     [one] 1 session running
    *[other] { $n } sessions running
-} · { $w }/{ $l } workers
+} · { $w }/{ $l } workers{ $g ->
+    [0] {""}
+   *[other] {" · "}{ $g } gate runs
+}
 tray-idle = No sessions running
 tray-needs = Needs you: #{ $id } { $title }
 tray-session-needs = Waiting for you: { $title }

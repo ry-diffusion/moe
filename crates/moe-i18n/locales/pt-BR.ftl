@@ -302,6 +302,9 @@ board-title = Quadro · { $name }
 board-wip = { $n }/{ $max } trabalhando{ $waiting ->
         [0] {""}
        *[other] {" · "}{ $waiting } esperando você
+    }{ $gates ->
+        [0] {""}
+       *[other] {" · "}{ $gates } gates rodando
     }
 board-add = Nova demanda (comece com ! se for urgente)
 orch-start = Ligar orquestrador
@@ -556,7 +559,10 @@ mc-how-interrupted = (interrompendo)
 tray-header = { $n ->
     [one] 1 sessão rodando
    *[other] { $n } sessões rodando
-} · { $w }/{ $l } workers
+} · { $w }/{ $l } workers{ $g ->
+    [0] {""}
+   *[other] {" · "}{ $g } gates rodando
+}
 tray-idle = Nenhuma sessão rodando
 tray-needs = Precisa de você: #{ $id } { $title }
 tray-session-needs = Esperando você: { $title }
