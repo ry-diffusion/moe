@@ -611,10 +611,8 @@ impl Moe {
                     .font_weight(FontWeight::MEDIUM)
                     .text_color(if coord.is_some() {
                         p.text
-                    } else if p.dark {
-                        gpui::rgb(0x1C1A18).into()
                     } else {
-                        gpui::rgb(0xFFFCF6).into()
+                        p.on_acc()
                     })
                     .hover(move |st| {
                         if coord.is_some() {
@@ -628,10 +626,8 @@ impl Moe {
                         crate::view::IC_SM,
                         if coord.is_some() {
                             p.acc
-                        } else if p.dark {
-                            gpui::rgb(0x1C1A18).into()
                         } else {
-                            gpui::rgb(0xFFFCF6).into()
+                            p.on_acc()
                         },
                     ))
                     .child(orch_cta_label.clone())
@@ -873,7 +869,7 @@ impl Moe {
                         .font_family(mono.clone())
                         .text_size(z(11.))
                         .font_weight(FontWeight::MEDIUM)
-                        .bg(if highlight_count { accent.opacity(if p.dark { 0.16 } else { 0.12 }) } else { p.fill })
+                        .bg(if highlight_count { p.tint(accent) } else { p.fill })
                         .text_color(if highlight_count { accent } else { p.subtle })
                         .child(count.to_string()),
                 );
@@ -942,7 +938,7 @@ impl Moe {
                     .px(z(6.))
                     .py(z(1.))
                     .rounded_full()
-                    .bg(p.red.opacity(if p.dark { 0.16 } else { 0.12 }))
+                    .bg(p.tint(p.red))
                     .text_size(z(10.5))
                     .font_weight(FontWeight::MEDIUM)
                     .text_color(p.red)
@@ -958,7 +954,7 @@ impl Moe {
                     .px(z(6.))
                     .py(z(1.))
                     .rounded_full()
-                    .bg(p.amber.opacity(if p.dark { 0.16 } else { 0.12 }))
+                    .bg(p.tint(p.amber))
                     .text_size(z(10.5))
                     .font_weight(FontWeight::MEDIUM)
                     .text_color(p.amber)
@@ -980,7 +976,7 @@ impl Moe {
                     .py(z(1.))
                     .rounded_full()
                     .cursor_pointer()
-                    .bg(color.opacity(if p.dark { 0.16 } else { 0.12 }))
+                    .bg(p.tint(color))
                     .text_size(z(10.5))
                     .font_weight(FontWeight::MEDIUM)
                     .text_color(color)

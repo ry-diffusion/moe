@@ -270,13 +270,7 @@ impl Moe {
                             .p(z(8.))
                             .gap(z(4.))
                             .children(t.subagent_steps.iter().enumerate().map(|(si, st)| {
-                                let status_ic: AnyElement = if !st.done {
-                                    crate::spinner::ispinner(eid("substep", k * 1000 + si as u64), 11., p.muted).into_any_element()
-                                } else if st.failed {
-                                    icon(ph!("x"), 11., p.red).into_any_element()
-                                } else {
-                                    icon(ph!("check"), 11., p.green).into_any_element()
-                                };
+                                let status_ic = step_status_icon(eid("substep", k * 1000 + si as u64), 11., st, &p);
                                 h_flex()
                                     .w_full()
                                     .min_w_0()
