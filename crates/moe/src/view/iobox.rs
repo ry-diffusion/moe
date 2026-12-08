@@ -171,23 +171,37 @@ pub(super) fn open_image_dialog(
         let p = Pal::of(cx);
         let (im_open, im_dl) = (image.clone(), image.clone());
         let (open_l, dl_l) = (open_label.clone(), download_label.clone());
-        let body = v_flex()
-            .gap(z(12.))
-            .items_center()
-            .child(
+        // The picture's box is sized from the content width measured at the last layout (a first
+        // guess before it), keeps the aspect and never exceeds the natural size: nothing is
+        // cropped and the box is exactly the image, so it is also the morph target.
+        let max_h = f32::from(z(560.));
+        let picture: AnyElement = match aspect {
+            Some(nat) => {
+                let (w, h) = super::morph::fit_size(nat, (probe.avail_w(780.), max_h));
                 div()
-                    .w_full()
-                    .max_h(z(560.))
+                    .relative()
+                    .w(gpui::px(w))
+                    .h(gpui::px(h))
                     .rounded(z(8.))
                     .overflow_hidden()
                     .bg(p.fill)
-                    .flex()
-                    .items_center()
-                    .justify_center()
-                    .relative()
+                    .child(gpui::img(texture.clone()).size_full().object_fit(gpui::ObjectFit::Contain))
                     .child(probe.mark_box())
-                    .child(gpui::img(texture.clone()).max_w_full().max_h(z(560.)).object_fit(gpui::ObjectFit::Contain)),
-            )
+                    .into_any_element()
+            }
+            None => div()
+                .relative()
+                .max_h(gpui::px(max_h))
+                .rounded(z(8.))
+                .overflow_hidden()
+                .child(gpui::img(texture.clone()).max_w_full().max_h(gpui::px(max_h)).object_fit(gpui::ObjectFit::Contain))
+                .child(probe.mark_box())
+                .into_any_element(),
+        };
+        let body = v_flex()
+            .gap(z(12.))
+            .items_center()
+            .child(div().relative().w_full().flex().justify_center().child(probe.mark_avail()).child(picture))
             .child(
                 h_flex()
                     .w_full()
