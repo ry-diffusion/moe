@@ -71,3 +71,37 @@ export function importable(t: BackboardTask, project: string, cards: { title: st
   const title = normTitle(t.title);
   return !cards.some((c) => c.lane !== "done" && normTitle(c.title) === title);
 }
+
+/** Seconds between two stats pushes of the same task from turn ends. */
+export const STATS_EVERY = 60;
+
+/** What Backboard learns about a card's real work: active agent minutes (rounded up, so a short run is not 0) and tokens. */
+export function workStats(c: { agentSecs?: bigint | number; spentTokens?: bigint | number }): { agent_minutes: number; tokens: number } {
+  return { agent_minutes: Math.ceil(Number(c.agentSecs ?? 0) / 60), tokens: Number(c.spentTokens ?? 0) };
+}
+
+/** Per-task record of the last stats sent: at most one push a minute, and none when nothing changed. */
+export class StatsGate {
+  private last = new Map<number, { at: number; key: string }>();
+  private every: number;
+  constructor(every = STATS_EVERY) {
+    this.every = every;
+  }
+  /** True when the stats should go now. `force` (a lane move) skips the clock but still skips identical stats. */
+  due(id: number, stats: { agent_minutes: number; tokens: number }, now: number, force = false): boolean {
+    const prev = this.last.get(id);
+    if (stats.agent_minutes === 0 && stats.tokens === 0) return false;
+    if (!prev) return true;
+    if (prev.key === JSON.stringify(stats)) return false;
+    return force || now - prev.at >= this.every;
+  }
+  sent(id: number, stats: { agent_minutes: number; tokens: number }, now: number) {
+    this.last.set(id, { at: now, key: JSON.stringify(stats) });
+  }
+}
+
+/** An older Backboard rejects the stats fields it does not know. */
+export const isUnknownField = (msg: string): boolean => /(agent_minutes|tokens)/.test(msg) && /(unknown|unexpected|unrecognized|invalid|additional|not allowed|not supported)/i.test(msg);
+
+/** Backboard's reply for a task that was deleted there: "task 42 not found". */
+export const isTaskNotFound = (msg: string): boolean => /task \d+ not found/i.test(msg);

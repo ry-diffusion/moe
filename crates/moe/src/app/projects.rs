@@ -337,6 +337,7 @@ impl Moe {
         if !self.collapsed.remove(&p) {
             self.collapsed.insert(p);
         }
+        self.save_settings();
         cx.notify();
     }
 

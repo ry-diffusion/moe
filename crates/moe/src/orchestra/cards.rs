@@ -175,6 +175,16 @@ impl Moe {
         self.plugins.card_moved(card, from);
     }
 
+    /// For lane changes the store makes itself (a lease takes inbox → building, an expiry building →
+    /// inbox): re-reads the card and tells the plugins if its lane really differs from `from`.
+    pub(crate) fn card_lane_changed(&self, id: i64, from: &str) {
+        if let Some(card) = store::read("card", |db| db.card(id))
+            && let Some(from) = moved_from(from, &card)
+        {
+            self.plugins_card_moved(&card, from);
+        }
+    }
+
     /// On launch, after sessions are restored: picks up what the last run left in memory only
     /// (card #253): validating cards (gates or reviewer), an interrupted integrate, councils
     /// in flight, and workers whose last call may have hit the closed socket. The decisions are
@@ -272,8 +282,15 @@ impl Moe {
     }
 
     fn run_card_gates(&mut self, card: Card, cx: &mut Context<Self>) {
-        let dir = card.worktree.clone().map_or_else(|| PathBuf::from(&card.project), PathBuf::from);
+        let dir = card_dir(&card);
         let id = card.id;
+        // One run per card: a bounce validating -> building -> validating must not start a second thread (two slots, up to 20 min).
+        // The run in flight is re-checked against HEAD when it ends and restarted if the code moved (ADR 0043).
+        if !gates_in_flight().lock().map_or(true, |mut s| s.insert(id)) {
+            store::with("gate log", |db| db.log(id, "gate", "gates already running for this card; waiting for that run"));
+            return;
+        }
+        let head = head_of(&dir);
         let rx = run_in_gate_slot(
             move || {
                 let note = waiting_for_slot_note();
@@ -283,7 +300,10 @@ impl Moe {
         );
         cx.spawn(async move |this, cx| {
             let (ok, out) = rx.await.unwrap_or_else(|_| (false, "gates thread died before finishing".into()));
-            this.update(cx, |this, cx| this.gates_done(card.id, ok, &out, cx)).ok();
+            if let Ok(mut s) = gates_in_flight().lock() {
+                s.remove(&card.id);
+            }
+            this.update(cx, |this, cx| this.gates_done(card.id, ok, &out, head.as_deref(), cx)).ok();
         })
         .detach();
     }
@@ -316,8 +336,17 @@ impl Moe {
         self.board_changed(cx);
     }
 
-    fn gates_done(&mut self, id: i64, ok: bool, out: &str, cx: &mut Context<Self>) {
+    fn gates_done(&mut self, id: i64, ok: bool, out: &str, started_at: Option<&str>, cx: &mut Context<Self>) {
         let _g = crate::slow::guard("gates_done");
+        // The result is for the code the gates ran on; if the worktree moved since, it says nothing about the new code.
+        let now = store::read("card", |db| db.card(id)).and_then(|c| head_of(&card_dir(&c)));
+        if !result_is_current(started_at, now.as_deref()) {
+            store::with("gate log", |db| db.log(id, "gate", "gate result dropped: the code changed while the gates ran"));
+            if let Some(card) = store::read("card", |db| db.card(id)).filter(|c| c.lane == "validating") {
+                self.run_card_gates(card, cx);
+            }
+            return;
+        }
         store::with("gate log", |db| db.log(id, "gate", &format!("{} {}", if ok { "pass" } else { "FAIL" }, short(out, 2000))));
         let Some(card) = store::read("card", |db| db.card(id)) else { return };
         if card.lane != "validating" {
@@ -591,8 +620,11 @@ impl Moe {
                 }
                 let id = card_arg()?;
                 let brief = a["brief"].as_str().or(a["prompt"].as_str()).ok_or("brief is required")?.to_string();
-                // Kept so Autopilot can re-spawn the card with its last brief.
-                store::with("brief", |db| db.log(id, "brief", &brief));
+                let card = store::read("card", |db| db.card(id)).ok_or("no such card")?;
+                if let Some(e) = spawn_lane_refusal(id, &card.lane) {
+                    store::with("spawn refused", |db| db.log(id, "note", &format!("spawn_worker refused: {e}")));
+                    return Err(e);
+                }
                 let min = super::autopilot::min_free_bytes(&project);
                 if let Some(free) = super::autopilot::free_bytes(&moe_db::data_dir()).filter(|f| !super::autopilot::disk_ok(*f, min)) {
                     tracing::warn!(free, card = id, "spawn_worker refused: low disk");
@@ -604,13 +636,15 @@ impl Moe {
                 if let Some(e) = wip_refusal(wip, super::gates_running() as i64, limit) {
                     return Err(e);
                 }
-                let card = store::read("card", |db| db.card(id)).ok_or("no such card")?;
                 if let Some(list) = blockers_list(id) {
                     return Err(format!("card #{id} is blocked by {list}; finish dependencies first"));
                 }
                 if holds_session(card.session_key.as_deref(), self.sessions.iter().map(|s| (s.key.as_str(), s.archived))) {
                     return Err(format!("card #{id} already has a worker session; call stop_session(end) on it first, then spawn again"));
                 }
+                // Every refusal is behind us. Kept so Autopilot can re-spawn the card with its last
+                // brief, including after the consequences gate below holds it for an answer.
+                store::with("brief", |db| db.log(id, "brief", &brief));
                 let caller_agent = caller.map(|c| c.agent);
                 if let Some(held) = self.consequences_gate(&card, a["acknowledged"].as_bool().unwrap_or(false), cx)? {
                     return Ok(held);
@@ -639,6 +673,8 @@ impl Moe {
                     s.title = format!("#{id} {}", card.title);
                 }
                 self.save(sid);
+                // The lease moved the card inbox → building behind move_card's back: plugins hear it too.
+                self.card_lane_changed(id, &card.lane);
                 self.start_worker_brief(sid, id, project.clone(), base, epoch, brief, cx);
                 self.board_changed(cx);
                 tracing::info!(card = id, sid, %branch, epoch, "worker spawned");
@@ -690,7 +726,12 @@ impl Moe {
 
 /// An archived worker was put away on purpose: it is never revived.
 /// A card that left building/validating needs no target (ADR 0036).
-fn frees_target(before: &str, after: &str) -> bool {
+/// The lane a card left, when `card` (read after a change) sits in another one.
+pub(crate) fn moved_from<'a>(before: &'a str, card: &Card) -> Option<&'a str> {
+    (before != card.lane).then_some(before)
+}
+
+pub(crate) fn frees_target(before: &str, after: &str) -> bool {
     matches!(before, "building" | "validating") && matches!(after, "ready" | "done" | "inbox")
 }
 
@@ -718,8 +759,96 @@ fn wip_refusal(wip: i64, gates: i64, limit: i64) -> Option<String> {
     (wip + gates >= limit).then(|| format!("WIP limit reached ({wip} workers + {gates} gate runs busy, limit {limit}). Wait for one to finish, or do it yourself."))
 }
 
+/// Cards whose gates are running now (in memory: a restart re-runs them anyway).
+fn gates_in_flight() -> &'static std::sync::Mutex<std::collections::HashSet<i64>> {
+    static S: std::sync::OnceLock<std::sync::Mutex<std::collections::HashSet<i64>>> = std::sync::OnceLock::new();
+    S.get_or_init(Default::default)
+}
+
+/// Where a card's gates run: its worktree, or the project root when it has none.
+fn card_dir(card: &Card) -> PathBuf {
+    card.worktree.clone().map_or_else(|| PathBuf::from(&card.project), PathBuf::from)
+}
+
+fn head_of(dir: &std::path::Path) -> Option<String> {
+    git(dir, &["rev-parse", "HEAD"]).ok()
+}
+
+/// A gate result applies only if the worktree is still at the commit the run started on.
+fn result_is_current(started_at: Option<&str>, now: Option<&str>) -> bool {
+    started_at == now
+}
+
+/// `spawn_worker` starts a card that is waiting or between workers. A card in validating, ready or
+/// done has a live reviewer or is finished: leasing it would fence the reviewer and start a second
+/// worker.
+fn spawn_lane_refusal(id: i64, lane: &str) -> Option<String> {
+    (!matches!(lane, "inbox" | "building" | "needs_you")).then(|| format!("card #{id} is in {lane}: spawn_worker only starts cards in inbox, building or needs_you"))
+}
+
 #[cfg(test)]
 mod tests {
+    /// Lane changes the store makes itself (lease, expiry) must be seen as moves, so plugins hear them.
+    #[test]
+    fn lease_and_expiry_lane_changes_are_reported_as_moves() {
+        use moe_db::{Db, NewCard};
+        let db = Db::memory().unwrap();
+        let id = db.add_card(&NewCard { project: "p".into(), title: "c".into(), ..Default::default() }).unwrap();
+        let mut events: Vec<(String, String)> = vec![];
+        let mut record = |before: &str, db: &Db| {
+            let card = db.card(id).unwrap();
+            if let Some(from) = super::moved_from(before, &card) {
+                events.push((from.into(), card.lane));
+            }
+        };
+        db.lease(id, "w1", None, None, std::time::Duration::from_secs(60)).unwrap();
+        record("inbox", &db);
+        record("building", &db); // nothing moved: no event
+        assert_eq!(db.expire_leases(moe_db::now() + 3600).unwrap(), vec![id]);
+        record("building", &db);
+        assert_eq!(events, vec![("inbox".into(), "building".into()), ("building".into(), "inbox".into())]);
+        assert!(super::frees_target("building", "inbox"), "expiry frees the idle target like a move to the inbox");
+    }
+
+    #[test]
+    fn spawn_only_starts_cards_in_inbox_building_or_needs_you() {
+        for lane in ["inbox", "building", "needs_you"] {
+            assert_eq!(super::spawn_lane_refusal(1, lane), None, "{lane}");
+        }
+        for lane in ["validating", "ready", "done"] {
+            let e = super::spawn_lane_refusal(1, lane).unwrap();
+            assert!(e.contains(lane), "{e}");
+        }
+    }
+
+    #[test]
+    fn a_card_without_a_worktree_uses_the_project_for_start_and_end_heads() {
+        use moe_db::{Db, NewCard};
+        let db = Db::memory().unwrap();
+        let id = db.add_card(&NewCard { project: "/some/project".into(), title: "t".into(), ..Default::default() }).unwrap();
+        let card = db.card(id).unwrap();
+        assert!(card.worktree.is_none());
+        assert_eq!(super::card_dir(&card), std::path::PathBuf::from("/some/project"));
+        let here = std::path::Path::new(env!("CARGO_MANIFEST_DIR"));
+        let (a, b) = (super::head_of(here), super::head_of(&super::card_dir(&card_with_dir(here))));
+        assert!(super::result_is_current(a.as_deref(), b.as_deref()), "same dir, same HEAD: result applies");
+    }
+
+    fn card_with_dir(dir: &std::path::Path) -> moe_db::Card {
+        use moe_db::{Db, NewCard};
+        let db = Db::memory().unwrap();
+        let id = db.add_card(&NewCard { project: dir.display().to_string(), title: "t".into(), ..Default::default() }).unwrap();
+        db.card(id).unwrap()
+    }
+
+    #[test]
+    fn a_gate_result_for_other_code_is_ignored() {
+        use super::result_is_current;
+        assert!(result_is_current(Some("abc"), Some("abc")));
+        assert!(!result_is_current(Some("abc"), Some("def")), "HEAD moved: stale result");
+        assert!(!result_is_current(Some("abc"), None));
+    }
+
     #[test]
     fn spawn_is_refused_only_when_working_cards_fill_the_limit() {
         use moe_db::{Db, NewCard};
