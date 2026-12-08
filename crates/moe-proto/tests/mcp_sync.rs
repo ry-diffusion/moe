@@ -99,13 +99,14 @@ fn statuses_are_the_mcp_statuses() {
     assert_eq!(ours, strings(&tool("list_sessions")["inputSchema"]["properties"]["status"]["enum"]));
 }
 
-/// `session_json` lives in the app crate, which this crate must not depend on: read its source
-/// and require that every field of [`SessionInfo`] is still emitted under the same name.
+/// Since card #345 the app builds `session_json` from [`SessionInfo`] itself (`session_info`), so the
+/// two cannot drift in shape. This keeps that true: the app's `session_info` must set every field of
+/// `SessionInfo` by name, and `session_json` must serialize it rather than build its own object.
 #[test]
 fn session_info_is_session_json() {
     let src = include_str!("../../moe/src/app/mcp.rs");
-    let start = src.find("fn session_json").expect("session_json moved: update this test and SessionInfo");
-    let body = &src[start..src[start..].find("\n    }\n").map_or(src.len(), |e| start + e)];
+    let info_at = src.find("fn session_info").expect("session_info moved: update this test");
+    let info_body = &src[info_at..src[info_at..].find("\n    }\n").map_or(src.len(), |e| info_at + e)];
     let info = serde_json::to_value(SessionInfo {
         session_id: s("k"),
         title: s("t"),
@@ -120,13 +121,9 @@ fn session_info_is_session_json() {
     })
     .unwrap();
     for field in keys(&info) {
-        assert!(body.contains(&format!("\"{field}\"")), "session_json no longer emits \"{field}\": SessionInfo is out of sync");
+        assert!(info_body.contains(&format!("{field}:")), "session_info no longer sets `{field}`: SessionInfo is out of sync");
     }
-    // And the other way: nothing session_json emits is missing from SessionInfo.
-    for emitted in body.split('"').skip(1).step_by(2).filter(|w| w.chars().all(|c| c.is_ascii_lowercase() || c == '_') && !w.is_empty()) {
-        // Only the object keys: they sit directly before a ':' in the source.
-        if body.contains(&format!("\"{emitted}\":")) {
-            assert!(keys(&info).contains(emitted) || emitted == "content" || emitted == "status", "session_json emits \"{emitted}\", which SessionInfo lacks");
-        }
-    }
+    let json_at = src.find("fn session_json").expect("session_json moved: update this test");
+    let json_body = &src[json_at..src[json_at..].find("\n    }\n").map_or(src.len(), |e| json_at + e)];
+    assert!(json_body.contains("session_info"), "session_json must serialize SessionInfo, not build its own object");
 }

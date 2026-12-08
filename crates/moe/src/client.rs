@@ -57,6 +57,17 @@ struct Shared {
     board_version: u64,
     /// Open board subscriptions. Zero means the host records nothing.
     board_subs: usize,
+    /// Open session subscriptions. Zero means the host never diffs sessions.
+    session_subs: usize,
+    /// What the session followers were last told, by session key.
+    seen: HashMap<String, SeenSession>,
+}
+
+/// What a session's followers know: enough to tell what changed without keeping the transcript.
+pub struct SeenSession {
+    pub info: moe_proto::SessionInfo,
+    pub items: usize,
+    pub last_item: Option<moe_proto::Item>,
 }
 
 /// The host's end: records changes and answers commands. Cheap to clone (a shared handle).
@@ -66,7 +77,7 @@ pub struct Hub(Rc<RefCell<Shared>>);
 impl Hub {
     /// A client wired to this host with no subscription.
     pub fn connect(&self) -> Transport {
-        Transport::InProcess(InProcess { hub: self.clone(), board: false })
+        Transport::InProcess(InProcess { hub: self.clone(), board: false, sessions: false })
     }
 
     /// True while a client follows the board; the host skips the change records otherwise.
@@ -140,10 +151,27 @@ impl Hub {
         self.0.borrow().board_version
     }
 
-    /// Nothing queued: the per-frame pump returns at once.
+    /// Nothing queued: the pump returns at once.
     pub fn idle(&self) -> bool {
         let s = self.0.borrow();
-        s.inbox.is_empty() && s.cards.is_empty() && !s.resync
+        s.inbox.is_empty() && s.cards.is_empty() && !s.resync && s.session_subs == 0
+    }
+
+    /// True while a client follows sessions: only then does the host diff them.
+    pub fn sessions_watched(&self) -> bool {
+        self.0.borrow().session_subs > 0
+    }
+
+    /// Lets the host compare sessions with what the followers were told. The closure returns the
+    /// events for the changes it found; they go out as one batch.
+    pub fn diff_sessions(&self, ts: u64, f: impl FnOnce(&mut HashMap<String, SeenSession>) -> Vec<Event>) {
+        let mut s = self.0.borrow_mut();
+        let events = f(&mut s.seen);
+        for event in events {
+            s.seq += 1;
+            let seq = s.seq;
+            s.outbox.push_back(Envelope { v: PROTOCOL, seq, ts, event });
+        }
     }
 }
 
@@ -151,6 +179,7 @@ impl Hub {
 pub struct InProcess {
     hub: Hub,
     board: bool,
+    sessions: bool,
 }
 
 impl InProcess {
@@ -163,11 +192,28 @@ impl InProcess {
     }
 }
 
+impl InProcess {
+    /// Starts telling this client about session changes. Idempotent.
+    #[allow(dead_code)] // no screen follows sessions yet (the sidebar moves in a later card); the tests do
+    pub fn follow_sessions(&mut self) {
+        if !self.sessions {
+            self.sessions = true;
+            self.hub.0.borrow_mut().session_subs += 1;
+        }
+    }
+}
+
 impl Drop for InProcess {
     fn drop(&mut self) {
+        let mut s = self.hub.0.borrow_mut();
         if self.board {
-            let mut s = self.hub.0.borrow_mut();
             s.board_subs = s.board_subs.saturating_sub(1);
+        }
+        if self.sessions {
+            s.session_subs = s.session_subs.saturating_sub(1);
+            if s.session_subs == 0 {
+                s.seen.clear();
+            }
         }
     }
 }
@@ -292,7 +338,7 @@ mod tests {
         hub.card_changed(card(1, Lane::Inbox, false));
         hub.flush(0);
         let mut c = hub.connect();
-        assert!(c.poll().is_empty());
+        assert_eq!(c.poll().len(), 0);
         assert!(hub.idle());
     }
 
@@ -313,7 +359,7 @@ mod tests {
         let Event::CardChanged { card: c1 } = &got[0].event else { panic!() };
         assert_eq!((c1.id, c1.lane), (1, Lane::Building), "the last change of a card wins");
         hub.flush(6);
-        assert!(c.poll().is_empty(), "an empty flush emits nothing");
+        assert_eq!(c.poll().len(), 0, "an empty flush emits nothing");
     }
 
     #[test]
