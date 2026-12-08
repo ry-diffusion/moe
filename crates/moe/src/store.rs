@@ -295,7 +295,7 @@ fn writer_loop(rx: std::sync::mpsc::Receiver<Job>, mut own: Option<Db>) {
                         // Slices the main thread counted as sent may not be on disk: next save rewrites all.
                         None => after_failed_save(&mut written, &row.key),
                     }
-                    note_io("save session", Default::default(), took);
+                    note_io("save session", std::time::Duration::ZERO, took);
                 }
                 Job::Delete(key) => {
                     let started = std::time::Instant::now();
@@ -308,7 +308,7 @@ fn writer_loop(rx: std::sync::mpsc::Receiver<Job>, mut own: Option<Db>) {
                     } else {
                         with("delete session", |db| db.delete_session(&key));
                     }
-                    note_io("delete session", Default::default(), started.elapsed());
+                    note_io("delete session", std::time::Duration::ZERO, started.elapsed());
                 }
                 Job::Gc => {
                     let started = std::time::Instant::now();
@@ -319,7 +319,7 @@ fn writer_loop(rx: std::sync::mpsc::Receiver<Job>, mut own: Option<Db>) {
                     if let Some(n) = r {
                         tracing::info!(removed = n, "unreferenced image blobs deleted");
                     }
-                    note_io("blob gc", Default::default(), started.elapsed());
+                    note_io("blob gc", std::time::Duration::ZERO, started.elapsed());
                 }
                 Job::Flush(done) => {
                     let _ = done.send(());
