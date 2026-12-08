@@ -5595,6 +5595,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "moe-proto"
+version = "2026.11.1"
+dependencies = [
+ "moe-core",
+ "moe-mcp",
+ "serde",
+ "serde_json",
+]
+
+[[package]]
 name = "moe-term"
 version = "2026.11.1"
 dependencies = [

@@ -1,0 +1,16 @@
+{
+  "data": {
+    "images": [
+      {
+        "mime": "image/png",
+        "sha256": "0f0e0d0c0b0a09080706050403020100ffeeddccbbaa99887766554433221100"
+      }
+    ],
+    "message": "Also run the lints.",
+    "priority": "later",
+    "session_id": "a1b2c3"
+  },
+  "id": "c-1",
+  "type": "send",
+  "v": 1
+}
