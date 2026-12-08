@@ -58,7 +58,7 @@ function build() {
     ftlInit.length > 0
       ? [
           'import { addFtl } from "moe:plugin/i18n@0.1.0";',
-          'import plugin from "../src/index.ts";',
+          'import plugin from "./src/index.ts";',
           "let ftlReady = false;",
           "export const handler = {",
           "  onEvent(event: Parameters<typeof plugin.onEvent>[0]) {",
@@ -71,15 +71,13 @@ function build() {
           "};",
           "",
         ].join("\n")
-      : 'import plugin from "../src/index.ts";\nexport const handler = plugin;\n';
+      : 'import plugin from "./src/index.ts";\nexport const handler = plugin;\n';
   // The SDK is bundled in; the WIT imports stay external for componentize.
-  const entryFile = `dist/entry-${process.pid}.ts`; // unique: concurrent builds must not share it
-  writeFileSync(entryFile, entry);
-  run("esbuild", [entryFile, "--bundle", "--format=esm", "--platform=neutral", "--external:moe:plugin/*", "--outfile=dist/plugin.js", "--log-level=warning"]);
-  // No HTTP or fetch: plugins get network only through declared host calls (none today).
+  // The entry goes in through stdin: a file name (a pid, say) would land in the bundle's comments and make every
+  // build different bytes, so the wasm compile cache (keyed by the bytes) would miss on every launch.
+  run("esbuild", ["--bundle", "--format=esm", "--platform=neutral", "--external:moe:plugin/*", "--outfile=dist/plugin.js", "--log-level=warning", "--loader=ts", "--sourcefile=entry.ts"], { input: entry, stdio: ["pipe", "inherit", "inherit"] });
   run("jco", ["componentize", "dist/plugin.js", "--wit", wit, "--world-name", "plugin", "--disable", "http", "--disable", "fetch-event", "--out", "dist/plugin.wasm"], { stdio: ["inherit", "ignore", "inherit"] });
   cpSync("plugin.json", "dist/plugin.json");
-  rmSync(entryFile, { force: true });
   console.log(`built ${m.name} ${m.version} → dist/plugin.wasm`);
 }
 
