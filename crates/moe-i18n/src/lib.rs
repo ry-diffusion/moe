@@ -126,6 +126,16 @@ mod tests {
         v
     }
 
+    /// A deleted key's leftover line (a stray `}`) only shows up as a runtime "ftl parse errors" log.
+    #[test]
+    fn locales_parse_without_errors() {
+        for lang in [Lang::En, Lang::PtBr] {
+            if let Err((_, errs)) = FluentResource::try_new(lang.source().0.to_string()) {
+                panic!("{lang:?}: {errs:?}");
+            }
+        }
+    }
+
     #[test]
     fn both_languages_have_the_same_messages() {
         assert_eq!(ids(EN), ids(PT_BR));
