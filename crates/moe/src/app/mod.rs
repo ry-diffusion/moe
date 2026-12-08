@@ -373,7 +373,7 @@ impl Moe {
             sidebar_open: s.sidebar.unwrap_or(true),
             sidebar_anim: 0,
             projects: s.projects.clone(),
-            collapsed: HashSet::new(),
+            collapsed: s.collapsed.iter().cloned().collect(),
             worktrees: HashMap::new(),
             show_worktrees: HashSet::new(),
             inspector_open: s.inspector.unwrap_or(true),

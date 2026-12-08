@@ -596,8 +596,11 @@ impl Moe {
                 }
                 let id = card_arg()?;
                 let brief = a["brief"].as_str().or(a["prompt"].as_str()).ok_or("brief is required")?.to_string();
-                // Kept so Autopilot can re-spawn the card with its last brief.
-                store::with("brief", |db| db.log(id, "brief", &brief));
+                let card = store::read("card", |db| db.card(id)).ok_or("no such card")?;
+                if let Some(e) = spawn_lane_refusal(id, &card.lane) {
+                    store::with("spawn refused", |db| db.log(id, "note", &format!("spawn_worker refused: {e}")));
+                    return Err(e);
+                }
                 let min = super::autopilot::min_free_bytes(&project);
                 if let Some(free) = super::autopilot::free_bytes(&moe_db::data_dir()).filter(|f| !super::autopilot::disk_ok(*f, min)) {
                     tracing::warn!(free, card = id, "spawn_worker refused: low disk");
@@ -609,7 +612,6 @@ impl Moe {
                 if let Some(e) = wip_refusal(wip, super::gates_running() as i64, limit) {
                     return Err(e);
                 }
-                let card = store::read("card", |db| db.card(id)).ok_or("no such card")?;
                 let blockers = store::read("open blockers", |db| db.open_blockers(id)).unwrap_or_default();
                 if !blockers.is_empty() {
                     let list = blockers.iter().map(|(bid, lane)| format!("#{bid} ({lane})")).collect::<Vec<_>>().join(", ");
@@ -618,6 +620,9 @@ impl Moe {
                 if holds_session(card.session_key.as_deref(), self.sessions.iter().map(|s| (s.key.as_str(), s.archived))) {
                     return Err(format!("card #{id} already has a worker session; call stop_session(end) on it first, then spawn again"));
                 }
+                // Every refusal is behind us. Kept so Autopilot can re-spawn the card with its last
+                // brief, including after the consequences gate below holds it for an answer.
+                store::with("brief", |db| db.log(id, "brief", &brief));
                 let caller_agent = caller.map(|c| c.agent);
                 if let Some(held) = self.consequences_gate(&card, a["acknowledged"].as_bool().unwrap_or(false), cx)? {
                     return Ok(held);
@@ -733,8 +738,26 @@ fn wip_refusal(wip: i64, gates: i64, limit: i64) -> Option<String> {
     (wip + gates >= limit).then(|| format!("WIP limit reached ({wip} workers + {gates} gate runs busy, limit {limit}). Wait for one to finish, or do it yourself."))
 }
 
+/// `spawn_worker` starts a card that is waiting or between workers. A card in validating, ready or
+/// done has a live reviewer or is finished: leasing it would fence the reviewer and start a second
+/// worker.
+fn spawn_lane_refusal(id: i64, lane: &str) -> Option<String> {
+    (!matches!(lane, "inbox" | "building" | "needs_you")).then(|| format!("card #{id} is in {lane}: spawn_worker only starts cards in inbox, building or needs_you"))
+}
+
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn spawn_only_starts_cards_in_inbox_building_or_needs_you() {
+        for lane in ["inbox", "building", "needs_you"] {
+            assert_eq!(super::spawn_lane_refusal(1, lane), None, "{lane}");
+        }
+        for lane in ["validating", "ready", "done"] {
+            let e = super::spawn_lane_refusal(1, lane).unwrap();
+            assert!(e.contains(lane), "{e}");
+        }
+    }
+
     #[test]
     fn spawn_is_refused_only_when_working_cards_fill_the_limit() {
         use moe_db::{Db, NewCard};
