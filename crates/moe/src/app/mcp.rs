@@ -130,8 +130,8 @@ impl Moe {
     /// Who made an MCP call, proven by its token (see [`authenticate`]).
     fn authenticate_call(&self, req: &moe_mcp::Request) -> Caller {
         let sessions: Vec<(u64, &str, &str)> = self.sessions.iter().map(|s| (s.id, s.key.as_str(), s.role.as_str())).collect();
-        let tokens = crate::store::read("session tokens", moe_db::Db::session_tokens).unwrap_or_default();
-        let c = authenticate(&sessions, &tokens, req.from.as_deref(), req.token.as_deref());
+        let tokens = crate::store::read("session tokens", moe_db::Db::session_tokens);
+        let c = authenticate_checked(&sessions, tokens.as_deref(), req.from.as_deref(), req.token.as_deref());
         if c.session.is_none() {
             tracing::warn!(tool = %req.tool, from = ?req.from, has_token = req.token.is_some(), "sessions MCP caller is not a proven session; limited to the untrusted role");
         }
@@ -413,6 +413,15 @@ pub fn authenticate(sessions: &[(u64, &str, &str)], tokens: &[(String, String)],
     }
 }
 
+/// [`authenticate`] where the token list may have failed to load (`None`): that must not look like
+/// "no tokens", which would accept bare keys, so the caller is untrusted.
+pub fn authenticate_checked(sessions: &[(u64, &str, &str)], tokens: Option<&[(String, String)]>, from: Option<&str>, token: Option<&str>) -> Caller {
+    match tokens {
+        Some(t) => authenticate(sessions, t, from, token),
+        None => Caller { session: None, role: crate::orchestra::UNTRUSTED.into() },
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::authenticate;
@@ -445,6 +454,14 @@ mod tests {
         let c = authenticate(&SESSIONS, &tokens(), Some("coord"), Some("tw"));
         assert_eq!((c.session, c.role.as_str()), (Some(2), "worker"));
         assert!(privileged(&c.role));
+    }
+
+    #[test]
+    fn unreadable_tokens_fail_closed() {
+        let c = super::authenticate_checked(&SESSIONS, None, Some("coord"), None);
+        assert_eq!((c.session, privileged(&c.role)), (None, true));
+        let c = super::authenticate_checked(&SESSIONS, Some(&tokens()), None, Some("tc"));
+        assert_eq!(c.session, Some(1));
     }
 
     #[test]
