@@ -47,12 +47,12 @@ pub struct Consequences {
 
 /// The gate is on by default.
 pub fn gate_enabled() -> bool {
-    store::read("consequences gate", |db| db.setting("consequences_gate")).flatten().as_deref() != Some("0")
+    store::setting("consequences_gate").as_deref() != Some("0")
 }
 
 pub fn set_gate_enabled(on: bool) {
     tracing::info!(on, "consequences gate toggled");
-    store::with("consequences gate", |db| db.set_setting("consequences_gate", if on { "1" } else { "0" }));
+    store::set_setting("consequences gate", "consequences_gate", if on { "1" } else { "0" });
 }
 
 // ---- cache -------------------------------------------------------------------------------
