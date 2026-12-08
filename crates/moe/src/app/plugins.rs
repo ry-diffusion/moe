@@ -120,6 +120,9 @@ impl Moe {
         if repaint || reload {
             cx.notify();
         }
+        if self.settings_refreshed.elapsed() >= crate::store::SETTING_TTL {
+            self.refresh_settings(cx);
+        }
         // Poll Claude plan usage limits on startup and every 3 minutes in the background.
         if self.limits_fetched.is_none_or(|t| t.elapsed() >= Duration::from_secs(180)) {
             self.refresh_claude_limits(cx);
