@@ -194,7 +194,15 @@ impl Moe {
             for wid in workers {
                 self.stop_fenced_worker(wid, cx);
             }
+            // building → inbox, made by the store: plugins hear it like any move.
+            self.card_lane_changed(id, "building");
             if let Some(c) = store::read("card", |db| db.card(id)) {
+                // The worker is fenced above, so the target is idle: free it as a move to the inbox does (ADR 0036).
+                if super::cards::frees_target("building", &c.lane)
+                    && let Some(w) = c.worktree.clone().map(PathBuf::from)
+                {
+                    cx.background_executor().spawn(async move { super::clean_target(&w) }).detach();
+                }
                 self.notify_coordinator(&PathBuf::from(&c.project), format!("card #{id} \"{}\": its worker went silent and lost the lease; it is back in the inbox", c.title), c.urgent, cx);
             }
             self.board_changed(cx);
