@@ -3,6 +3,8 @@
 //! - In-chat `⌘F` match indexing across virtualized `transcript_rows`
 //! - Global search across all loaded/archived sessions with context snippets
 
+use std::sync::Arc;
+
 use moe_core::Item;
 
 use crate::session::Session;
@@ -118,6 +120,8 @@ pub fn snippet(text: &str, query: &str, radius: usize) -> Option<String> {
 }
 
 /// Searches all sessions (active + archived) by title, branch, folder, and message content.
+/// Reference implementation straight over `Session`s; the app searches `SnapSession`s instead.
+#[cfg(test)]
 pub fn search_sessions(sessions: &[Session], query: &str, limit: usize) -> Vec<SessionHit> {
     let q = query.trim().to_lowercase();
     if q.is_empty() {
@@ -156,6 +160,124 @@ pub fn search_sessions(sessions: &[Session], query: &str, limit: usize) -> Vec<S
         }
     }
     hits
+}
+
+/// Owned, thread-safe copy of what search needs from one session (#284). The item texts sit behind an
+/// `Arc`, so reusing a snapshot is free and a background search never touches `Session`.
+#[derive(Clone, Debug)]
+pub struct SnapSession {
+    pub sid: u64,
+    pub title: String,
+    pub branch: Option<String>,
+    pub folder: String,
+    pub archived: bool,
+    pub side: bool,
+    pub texts: Arc<Vec<String>>,
+    /// Cheap change detector: (item count, text length of the last item).
+    fp: (usize, usize),
+}
+
+fn fingerprint(s: &Session) -> (usize, usize) {
+    (s.t.items.len(), s.t.items.last().and_then(item_text).map_or(0, |t| t.len()))
+}
+
+/// Brings `snaps` up to date with `sessions`. Only sessions whose fingerprint changed re-copy their
+/// item texts, so repeated searches while typing are cheap on the UI thread. Pass an empty vec to
+/// start from scratch; drop the vec when the search closes to release the memory.
+pub fn refresh_snapshots(snaps: &mut Vec<SnapSession>, sessions: &[Session]) {
+    let old: std::collections::HashMap<u64, SnapSession> = snaps.drain(..).map(|x| (x.sid, x)).collect();
+    let mut old = old;
+    for s in sessions {
+        let fp = fingerprint(s);
+        let texts = match old.remove(&s.id) {
+            Some(prev) if prev.fp == fp => prev.texts,
+            _ => Arc::new(s.t.items.iter().filter_map(item_text).collect()),
+        };
+        snaps.push(SnapSession {
+            sid: s.id,
+            title: s.display_title().to_string(),
+            branch: s.branch_name.clone(),
+            folder: s.folder(),
+            archived: s.archived,
+            side: s.role == "side",
+            texts,
+            fp,
+        });
+    }
+}
+
+/// Same results as `search_sessions`, over snapshots (safe to run off the UI thread).
+pub fn search_snapshots(snaps: &[SnapSession], query: &str, limit: usize) -> Vec<SessionHit> {
+    let q = query.trim().to_lowercase();
+    if q.is_empty() {
+        return vec![];
+    }
+    let mut hits = vec![];
+    for s in snaps {
+        if s.side {
+            continue;
+        }
+        let title_hit = contains_ci(&s.title, &q) || s.branch.as_deref().is_some_and(|b| contains_ci(b, &q)) || contains_ci(&s.folder, &q);
+        let mut match_count = 0usize;
+        let mut first_snip = None;
+        for txt in s.texts.iter() {
+            if contains_ci(txt, &q) {
+                match_count += 1;
+                if first_snip.is_none() {
+                    first_snip = snippet(txt, &q, 32);
+                }
+            }
+        }
+        if title_hit || match_count > 0 {
+            hits.push(SessionHit { sid: s.sid, title: s.title.clone(), snippet: first_snip, archived: s.archived, match_count });
+            if hits.len() >= limit {
+                break;
+            }
+        }
+    }
+    hits
+}
+
+/// Sidebar search cache (#284). `hits` belong to `query`; `generation` tags the latest keystroke so
+/// results of superseded queries are discarded. Hits only refresh when the query changes (a session
+/// that changes while the same query stays put shows up on the next keystroke).
+#[derive(Default)]
+pub struct SbSearch {
+    pub query: String,
+    pub hits: Arc<Vec<SessionHit>>,
+    pub generation: u64,
+    pub snaps: Vec<SnapSession>,
+}
+
+impl SbSearch {
+    /// A new query was typed: returns the generation to tag its search with. An empty query closes the
+    /// search: drops hits and the snapshot, and returns `None`.
+    pub fn begin(&mut self, query: &str) -> Option<u64> {
+        self.generation += 1;
+        if query.is_empty() {
+            self.query.clear();
+            self.hits = Arc::default();
+            self.snaps = Vec::new();
+            return None;
+        }
+        Some(self.generation)
+    }
+
+    /// Stores finished hits unless a newer keystroke superseded them. Returns whether they were applied.
+    pub fn apply(&mut self, generation: u64, query: String, hits: Vec<SessionHit>) -> bool {
+        if generation != self.generation {
+            return false;
+        }
+        self.query = query;
+        self.hits = Arc::new(hits);
+        true
+    }
+
+    /// What render shows for `query`: the cached hits plus whether they are still pending. While pending,
+    /// the previous hits stay on screen (no flicker); this never searches.
+    pub fn view(&self, query: &str) -> (Arc<Vec<SessionHit>>, bool) {
+        (self.hits.clone(), self.query != query)
+    }
 }
 
 #[cfg(test)]
@@ -229,5 +351,60 @@ mod tests {
         assert_eq!(hits[0].sid, 2);
         assert!(hits[0].archived);
         assert!(hits[0].snippet.as_deref().unwrap().contains("OAuth"));
+    }
+
+    fn hit(sid: u64) -> SessionHit {
+        SessionHit { sid, title: String::new(), snippet: None, archived: false, match_count: 1 }
+    }
+
+    #[test]
+    fn view_never_searches_and_keeps_previous_hits_while_pending() {
+        let mut c = SbSearch::default();
+        let g = c.begin("oau").unwrap();
+        assert!(c.apply(g, "oau".into(), vec![hit(1)]));
+        // Unchanged query: cached, not pending.
+        let (h, pending) = c.view("oau");
+        assert!(!pending && h.len() == 1);
+        // Query typed further: previous hits stay, flagged pending.
+        let g2 = c.begin("oauth").unwrap();
+        let (h, pending) = c.view("oauth");
+        assert!(pending && h.len() == 1);
+        assert!(c.apply(g2, "oauth".into(), vec![hit(2), hit(3)]));
+        assert_eq!(c.view("oauth").0.len(), 2);
+    }
+
+    #[test]
+    fn superseded_generations_are_discarded_and_closing_frees_state() {
+        let mut c = SbSearch::default();
+        let g1 = c.begin("a").unwrap();
+        let g2 = c.begin("ab").unwrap();
+        assert!(!c.apply(g1, "a".into(), vec![hit(1)]));
+        assert!(c.view("a").1 && c.hits.is_empty());
+        assert!(c.apply(g2, "ab".into(), vec![hit(2)]));
+        c.snaps.push(SnapSession { sid: 1, title: String::new(), branch: None, folder: String::new(), archived: false, side: false, texts: Arc::default(), fp: (0, 0) });
+        assert!(c.begin("").is_none());
+        assert!(c.hits.is_empty() && c.snaps.is_empty() && c.query.is_empty());
+        // A result from before the close is dropped too.
+        assert!(!c.apply(g2, "ab".into(), vec![hit(2)]));
+    }
+
+    #[test]
+    fn snapshot_search_equals_reference_and_refreshes_changed_sessions() {
+        let mut s1 = Session::new(1, AgentKind::Claude, PathBuf::from("/tmp/app"), Level::default());
+        s1.title = "Atualização".into();
+        s1.t.items.push(Item::Agent { text: "Conexão com OAuth token".into(), images: vec![] });
+        let mut s2 = Session::new(2, AgentKind::Codex, PathBuf::from("/tmp/other"), Level::default());
+        s2.t.items.push(Item::User { text: "nada".into(), images: vec![], at: 0, system: None });
+        let mut sessions = vec![s1, s2];
+        let mut snaps = vec![];
+        refresh_snapshots(&mut snaps, &sessions);
+        for q in ["oauth", "CONEXÃO", "atualizacao", "atualização", "app", "zzz"] {
+            assert_eq!(search_snapshots(&snaps, q, 40), search_sessions(&sessions, q, 40), "q={q}");
+        }
+        let kept = Arc::as_ptr(&snaps[0].texts);
+        sessions[1].t.items.push(Item::Agent { text: "novo oauth".into(), images: vec![] });
+        refresh_snapshots(&mut snaps, &sessions);
+        assert_eq!(Arc::as_ptr(&snaps[0].texts), kept, "unchanged session reuses its snapshot");
+        assert_eq!(search_snapshots(&snaps, "oauth", 40).len(), 2);
     }
 }
