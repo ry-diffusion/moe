@@ -99,6 +99,37 @@ pub(crate) fn icon(path: &'static str, size: f32, color: Hsla) -> gpui::Svg {
     svg().path(path).size(z(size)).flex_none().text_color(color)
 }
 
+/// Badge geometry for a busy icon: (spinner size, disc size, offset past the icon's corner), all in
+/// unzoomed units and derived from the icon size so the layout box never changes.
+pub(crate) fn busy_badge_metrics(icon_size: f32) -> (f32, f32, f32) {
+    let spinner = icon_size * 0.55;
+    let disc = icon_size * 0.72;
+    (spinner, disc, -(disc - icon_size * 0.5).max(0.) * 0.35)
+}
+
+/// The icon at its normal size; while `busy` a small spinner badge sits over its bottom-right corner
+/// on a `bg` disc. The badge is absolute, so toggling `busy` never changes the box.
+pub(crate) fn icon_busy(id: impl Into<ElementId>, path: &'static str, size: f32, color: Hsla, busy: bool, bg: Hsla) -> gpui::Div {
+    let el = div().relative().size(z(size)).flex_none().child(icon(path, size, color));
+    if !busy {
+        return el;
+    }
+    let (sp, disc, off) = busy_badge_metrics(size);
+    el.child(
+        div()
+            .absolute()
+            .bottom(z(off))
+            .right(z(off))
+            .size(z(disc))
+            .rounded_full()
+            .bg(bg)
+            .flex()
+            .items_center()
+            .justify_center()
+            .child(crate::spinner::ispinner(id, f32::from(z(sp)), color)),
+    )
+}
+
 /// Fixed 18×18 centered slot so leading sidebar icons and labels share one vertical grid.
 pub(super) fn icon_slot(el: impl IntoElement) -> gpui::Div {
     div().size(z(18.)).flex_none().flex().items_center().justify_center().child(el)
@@ -269,5 +300,17 @@ impl Render for Moe {
             .child(div().absolute().top_0().left_0().right_0().child(self.title_bar(&p, cx)))
             .child(self.toast_stack(&p, cx))
             .when(booting, |d| d.child(self.splash(&p)))
+    }
+}
+
+#[cfg(test)]
+mod busy_badge_tests {
+    use super::busy_badge_metrics;
+
+    #[test]
+    fn badge_is_a_fraction_of_the_icon() {
+        let (sp, disc, _) = busy_badge_metrics(20.);
+        assert!((0.5..=0.6).contains(&(sp / 20.)));
+        assert!(disc > sp && disc < 20.);
     }
 }
