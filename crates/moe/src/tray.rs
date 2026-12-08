@@ -44,13 +44,15 @@ pub struct Snapshot {
     pub wip_limit: i64,
     /// Cards in WIP (a worker holds them: building, `needs_you`), as the board counts them.
     pub wip: usize,
+    /// Gate runs holding a gate slot; the spawn check counts them next to `wip`.
+    pub gates: usize,
     /// With the window closed (no sessions loaded): live holders, i.e. agents still working.
     pub holders: usize,
 }
 
 impl Default for Snapshot {
     fn default() -> Self {
-        Self { lang: Lang::En, sessions: vec![], needs_you: vec![], wip_limit: 0, wip: 0, holders: 0 }
+        Self { lang: Lang::En, sessions: vec![], needs_you: vec![], wip_limit: 0, wip: 0, gates: 0, holders: 0 }
     }
 }
 
@@ -88,14 +90,14 @@ impl Snapshot {
 
     pub fn model(&self) -> Model {
         let i = I18n::new(self.lang);
-        let (n, w) = (self.running(), self.wip);
+        let (n, w, g) = (self.running(), self.wip, self.gates);
         let counts = (w > 0).then(|| format!("{w}/{}", self.wip_limit));
         let title = [self.needs_user().then(|| "●".to_string()), counts].into_iter().flatten().collect::<Vec<_>>().join(" ");
         let header = if self.holders > 0 && self.sessions.is_empty() {
             i.ta("tray-detached", &[("n", self.holders.into())])
-        } else if n == 0 && w == 0 {
+        } else if n == 0 && w == 0 && g == 0 {
             i.t("tray-idle")
-        } else { i.ta("tray-header", &[("n", n.into()), ("w", w.into()), ("l", self.wip_limit.into())]) };
+        } else { i.ta("tray-header", &[("n", n.into()), ("w", w.into()), ("l", self.wip_limit.into()), ("g", g.into())]) };
         let mut entries = vec![Entry::Header(header)];
         for s in self.sessions.iter().filter(|s| s.active || s.waiting) {
             let label = if s.waiting { i.ta("tray-session-needs", &[("title", s.title.as_str().into())]) } else { s.title.clone() };
@@ -162,7 +164,7 @@ impl Moe {
         }
         let wip_limit = by_project.iter().map(|(p, _)| crate::orchestra::wip_limit(Path::new(p))).sum();
         let wip = by_project.iter().map(|(_, n)| n).sum();
-        Snapshot { lang: self.i18n.lang, sessions, needs_you, wip_limit, wip, holders: 0 }
+        Snapshot { lang: self.i18n.lang, sessions, needs_you, wip_limit, wip, gates: crate::orchestra::gates_running(), holders: 0 }
     }
 }
 
