@@ -425,12 +425,18 @@ fn run_gates_with(dir: &Path, config: &GateConfig, env: Vec<(&'static str, Strin
     let Some(cmd) = config.cmd.clone() else { return (true, "no gates detected for this project (no Cargo.toml / package.json test / go.mod / mix.exs)".into()) };
     tracing::info!(dir = %dir.display(), %cmd, "gates running");
     let started = std::time::Instant::now();
-    let mut command = crate::platform::shell_command(&format!("{cmd} 2>&1"), true);
+    let mut command = crate::platform::shell_command(&format!("({cmd}) 2>&1"), true);
     command.current_dir(dir).env("PATH", moe_acp::search_path());
     for (k, v) in env {
         command.env(k, v);
     }
-    let r = run_process(command, "gates", timeout);
+    // `({cmd}) 2>&1` groups the chain: unparenthesised, `2>&1` binds to the last command only, so an earlier
+    // step's stderr (cargo's compile errors) used to land in `err` and be dropped. Anything still on stderr is
+    // appended to the output as a safety net.
+    let r = run_process(command, "gates", timeout).map(|(s, out, err)| {
+        let out = if err.trim().is_empty() { out } else if out.is_empty() { err } else { format!("{out}\n{err}") };
+        (s, out, String::new())
+    });
     let tail = |text: &str| text.lines().rev().take(40).collect::<Vec<_>>().into_iter().rev().collect::<Vec<_>>().join("\n");
     let ok = r.as_ref().is_ok_and(|(s, ..)| s.success());
     let exit = r.as_ref().ok().map(|(s, ..)| GateExit::of(*s));
@@ -463,6 +469,16 @@ fn run_gates_with(dir: &Path, config: &GateConfig, env: Vec<(&'static str, Strin
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_failing_first_step_reports_its_stderr() {
+        let dir = std::env::temp_dir();
+        let config = GateConfig { cmd: Some("sh -c 'echo boom >&2; exit 1' && true".into()), timeout: Duration::from_secs(30) };
+        let (ok, summary) = run_gates_with(&dir, &config, vec![]);
+        assert!(!ok);
+        assert!(summary.contains("boom"), "{summary}");
+        assert!(!summary.contains("no output"), "{summary}");
+    }
 
     #[test]
     fn empty_output_failure_names_the_status() {
