@@ -76,19 +76,17 @@ impl Moe {
         }
     }
 
-    /// Every session to the database (before a restart).
-    pub fn save_all(&self) {
-        for s in &self.sessions {
-            self.save(s.id);
-        }
+    /// Every changed session to the database (before a restart): rows in one transaction, loaded
+    /// transcripts after them (card #333). Returns what was queued.
+    pub fn save_all(&self) -> crate::store::QuitStats {
+        let parents: Vec<Option<String>> = self.sessions.iter().map(|s| s.parent.and_then(|p| self.sessions.iter().find(|x| x.id == p)).map(|p| p.key.clone())).collect();
+        let list: Vec<(&crate::session::Session, Option<&str>)> = self.sessions.iter().zip(&parents).map(|(s, p)| (s, p.as_deref())).collect();
+        crate::store::save_dirty(&list)
     }
 
-    /// Quit path: every session as a full snapshot, independent of earlier partial saves.
-    pub fn save_all_full(&self) {
-        for s in &self.sessions {
-            let parent = s.parent.and_then(|p| self.sessions.iter().find(|x| x.id == p)).map(|p| p.key.clone());
-            crate::store::save_full(s, parent.as_deref());
-        }
+    /// Quit path: the same, independent of earlier partial saves (a changed loaded session goes whole).
+    pub fn save_all_full(&self) -> crate::store::QuitStats {
+        self.save_all()
     }
 
     pub fn save(&self, sid: u64) {
