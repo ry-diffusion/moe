@@ -15,11 +15,35 @@ const GRACE: Duration = Duration::from_secs(2);
 /// Bytes kept per stream; the rest is read and dropped so the program never blocks on a full pipe.
 const CAP: u64 = 1 << 20;
 
-pub fn run(command: &str, args: &[String], cwd: &Path) -> Result<Output, String> {
+/// Programs plugins are running right now, `(pid, plugin name)`, for the Task Manager's labels.
+static LIVE: Mutex<Vec<(u32, String)>> = Mutex::new(Vec::new());
+
+pub fn live() -> Vec<(u32, String)> {
+    LIVE.lock().unwrap_or_else(std::sync::PoisonError::into_inner).clone()
+}
+
+/// Lists the child while it runs and unlists it on every way out of `run`.
+struct Listed(u32);
+
+impl Listed {
+    fn new(pid: u32, plugin: &str) -> Self {
+        LIVE.lock().unwrap_or_else(std::sync::PoisonError::into_inner).push((pid, plugin.to_string()));
+        Self(pid)
+    }
+}
+
+impl Drop for Listed {
+    fn drop(&mut self) {
+        LIVE.lock().unwrap_or_else(std::sync::PoisonError::into_inner).retain(|(p, _)| *p != self.0);
+    }
+}
+
+pub fn run(plugin: &str, command: &str, args: &[String], cwd: &Path) -> Result<Output, String> {
     let mut cmd = Command::new(command);
     cmd.args(args).current_dir(cwd).stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::piped());
     configure_command(&mut cmd);
     let mut child = cmd.spawn().map_err(|e| format!("{command}: {e}"))?;
+    let _listed = Listed::new(child.id(), plugin);
     let group = ProcessGroup::attach(&child);
     let drain = |r: Option<Box<dyn Read + Send>>| {
         let buf = Arc::new(Mutex::new(Vec::new()));
@@ -77,9 +101,10 @@ mod tests {
     fn a_grandchild_holding_the_pipes_does_not_hold_the_caller() {
         let start = Instant::now();
         #[cfg(unix)]
-        let out = run("/bin/sh", &["-c".into(), "sleep 6 & echo hi".into()], &std::env::temp_dir()).unwrap();
+        let out = run("t", "/bin/sh", &["-c".into(), "sleep 6 & echo hi".into()], &std::env::temp_dir()).unwrap();
         #[cfg(windows)]
         let out = run(
+            "t",
             "powershell.exe",
             &["-NoProfile".into(), "-Command".into(), "Start-Process -WindowStyle Hidden powershell.exe -ArgumentList '-NoProfile','-Command','Start-Sleep -Seconds 6' | Out-Null; [Console]::Out.Write(\"hi`n\")".into()],
             &std::env::temp_dir(),
@@ -87,5 +112,18 @@ mod tests {
         .unwrap();
         assert!(start.elapsed() < Duration::from_secs(5), "{:?}", start.elapsed());
         assert_eq!(out.stdout, "hi\n");
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_running_program_is_listed_with_its_plugin_until_it_exits() {
+        let t = std::thread::spawn(|| run("lister", "/bin/sh", &["-c".into(), "sleep 1".into()], &std::env::temp_dir()));
+        let seen = (0..40).any(|_| {
+            std::thread::sleep(Duration::from_millis(25));
+            live().iter().any(|(_, p)| p == "lister")
+        });
+        t.join().unwrap().unwrap();
+        assert!(seen);
+        assert!(!live().iter().any(|(_, p)| p == "lister"));
     }
 }

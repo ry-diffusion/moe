@@ -19,6 +19,8 @@
 //! | \`board.*\` and the \`card-moved\` event | \`board\` |
 
 mod exec;
+/// `(pid, plugin)` of the programs plugins are running now (the Task Manager labels them).
+pub use exec::live as exec_live;
 mod i18n;
 mod mcp;
 mod platform;
@@ -625,7 +627,7 @@ impl exec_if::Host for State {
         }
         let cwd = cwd.map_or_else(home, |c| PathBuf::from(expand(&c)));
         let start = Instant::now();
-        let out = exec::run(&command, &args, &cwd);
+        let out = exec::run(&self.name, &command, &args, &cwd);
         let took = start.elapsed();
         self.refund(took);
         match &out {

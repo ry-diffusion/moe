@@ -4795,6 +4795,7 @@ dependencies = [
  "gpui-pre-platform",
  "imagesize 0.14.0",
  "jiff 1.0.3",
+ "libc",
  "moe-acp",
  "moe-adapters",
  "moe-bench",

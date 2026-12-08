@@ -20,11 +20,14 @@ pub struct Proc {
     pub ppid: u32,
     /// Percent of one core, like `top` (can exceed 100).
     pub cpu: f32,
-    /// Resident bytes (shared pages are counted per process, so sums run high).
+    /// Bytes: the resident size from sysinfo, replaced by the macOS physical footprint (what
+    /// Activity Monitor shows) for the processes the Task Manager lists, see `refine_mem`.
     pub mem: u64,
     pub name: String,
-    /// The full command line (for the Task Manager's tooltip); empty when the OS hides it.
-    pub cmd: String,
+    /// The command line split into arguments; empty when the OS hides it.
+    pub argv: Vec<String>,
+    /// What the row says (`label_of`); filled in by `build` for the processes it lists.
+    pub label: String,
     /// The session key when this is `moe hold --key K ...`.
     pub holder: Option<String>,
 }
@@ -32,6 +35,8 @@ pub struct Proc {
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub enum Owner {
     Moe,
+    /// Short-lived children of Moe (builds, gates, plugin programs), apart from the app itself.
+    Jobs,
     /// A session's holder tree, by session key.
     Session(String),
     /// A terminal tab: (session id, tab id).
@@ -54,6 +59,76 @@ pub struct Targets {
     pub me: u32,
     pub terms: Vec<(Owner, u32)>,
     pub figcraft: Vec<u32>,
+    /// What Moe knows about a pid it spawned (a plugin program: "Plugin exec: name").
+    pub tags: HashMap<u32, String>,
+}
+
+/// What a process row says it is, and whether it is a transient job rather than part of the app.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Label {
+    pub text: String,
+    pub job: bool,
+}
+
+const GATE_MARK: &str = "# moe-gate";
+
+/// Appended to the gate shell command (a comment, so the shell ignores it) so the process list can
+/// tell which card's gates a `sh -c` is. Empty where the shell has no `#` comments.
+pub fn gate_marker(dir: &Path) -> String {
+    if cfg!(windows) {
+        return String::new();
+    }
+    let card = dir.file_name().and_then(|n| n.to_str()).and_then(|n| n.strip_prefix("card-")).filter(|n| !n.is_empty() && n.bytes().all(|b| b.is_ascii_digit()));
+    format!(" {GATE_MARK}{}", card.map_or_else(String::new, |c| format!(" #{c}")))
+}
+
+fn base(path: &str) -> &str {
+    path.rsplit(['/', '\\']).next().unwrap_or(path)
+}
+
+/// A path as the row shows it: `./x` stays, a longer path becomes `…/last`.
+fn short_path(p: &str) -> String {
+    if p.starts_with("./") || !p.contains('/') { p.to_string() } else { format!("…/{}", base(p)) }
+}
+
+fn clip(s: &str, n: usize) -> String {
+    if s.chars().count() <= n { s.to_string() } else { format!("{}…", s.chars().take(n).collect::<String>()) }
+}
+
+const INTERPRETERS: [&str; 10] = ["bash", "sh", "zsh", "node", "python", "python3", "ruby", "deno", "bun", "npx"];
+
+/// Names a process: Moe's own tag, then what Moe spawns by its command line (the autopilot's
+/// rebuild, gates, `caffeinate`), then the most useful argv piece (`bash ./bundle.sh`,
+/// `node …/componentize`), then the process name.
+pub fn label_of(name: &str, argv: &[String], tag: Option<&str>) -> Label {
+    if let Some(t) = tag {
+        return Label { text: t.to_string(), job: true };
+    }
+    let Some(first) = argv.first().map(|a| base(a)).filter(|b| !b.is_empty()) else {
+        return Label { text: name.to_string(), job: false };
+    };
+    if first == "caffeinate" {
+        return Label { text: "Keep awake".into(), job: false };
+    }
+    if !INTERPRETERS.contains(&first) {
+        return Label { text: first.to_string(), job: false };
+    }
+    // `sh -c "<command>"`: gates carry a marker; any other command is shown clipped.
+    if let Some(at) = argv.iter().skip(1).position(|a| a.starts_with('-') && a.contains('c') && !a.starts_with("--")) {
+        let Some(script) = argv.get(at + 2) else { return Label { text: first.to_string(), job: false } };
+        if let Some(m) = script.rfind(GATE_MARK) {
+            let card = script[m + GATE_MARK.len()..].trim();
+            return Label { text: if card.is_empty() { "Gates".into() } else { format!("Gates {card}") }, job: true };
+        }
+        return Label { text: format!("{first} -c {}", clip(script.trim(), 40)), job: false };
+    }
+    let Some(script) = argv.iter().skip(1).find(|a| !a.starts_with('-')) else {
+        return Label { text: first.to_string(), job: false };
+    };
+    if base(script) == "bundle.sh" {
+        return Label { text: "Rebuild (Autopilot)".into(), job: true };
+    }
+    Label { text: format!("{first} {}", short_path(script)), job: false }
 }
 
 /// `K` of an argv shaped like `moe hold --key K --cwd ...`.
@@ -78,11 +153,13 @@ pub fn build(table: &[Proc], t: &Targets) -> Vec<Entry> {
         v.sort_unstable();
     }
     let mut claimed: HashSet<u32> = HashSet::new();
+    let mut jobs: HashMap<u32, bool> = HashMap::new();
     let mut out = vec![];
     let mut roots: Vec<(Owner, u32)> = table.iter().filter_map(|p| Some((Owner::Session(p.holder.clone()?), p.pid))).collect();
     roots.extend(t.terms.iter().cloned());
     roots.extend(t.figcraft.iter().map(|p| (Owner::Figcraft, *p)));
     roots.push((Owner::Moe, t.me));
+    let label = |p: &Proc| label_of(&p.name, &p.argv, t.tags.get(&p.pid).map(String::as_str));
     for (owner, root) in roots {
         if !by_pid.contains_key(&root) || claimed.contains(&root) {
             continue;
@@ -93,7 +170,11 @@ pub fn build(table: &[Proc], t: &Targets) -> Vec<Entry> {
             if !claimed.insert(pid) {
                 continue;
             }
-            procs.push((depth, (*by_pid[&pid]).clone()));
+            let mut pr = (*by_pid[&pid]).clone();
+            let l = label(&pr);
+            pr.label = l.text;
+            jobs.insert(pid, l.job);
+            procs.push((depth, pr));
             // Reversed so the lowest pid pops first.
             stack.extend(kids.get(&pid).into_iter().flatten().rev().map(|k| (depth + 1, *k)));
         }
@@ -108,7 +189,68 @@ pub fn build(table: &[Proc], t: &Targets) -> Vec<Entry> {
             None => out.push(Entry { owner, cpu, mem, procs }),
         }
     }
+    split_jobs(&mut out, &jobs);
     out
+}
+
+/// Moves the transient jobs (a direct child of Moe that `label_of` calls a job, with everything
+/// below it) out of Moe's entry into their own, so the app's memory reads on its own.
+fn split_jobs(out: &mut Vec<Entry>, jobs: &HashMap<u32, bool>) {
+    let Some(at) = out.iter().position(|e| e.owner == Owner::Moe) else { return };
+    let moe = std::mem::take(&mut out[at].procs);
+    let (mut keep, mut moved) = (vec![], vec![]);
+    let mut in_job = false;
+    for (depth, p) in moe {
+        if depth == 1 {
+            in_job = jobs.get(&p.pid).copied().unwrap_or(false);
+        } else if depth == 0 {
+            in_job = false;
+        }
+        if in_job { moved.push((depth - 1, p)) } else { keep.push((depth, p)) }
+    }
+    let sum = |v: &[(usize, Proc)]| v.iter().fold((0., 0), |(c, m), (_, p)| (c + p.cpu, m + p.mem));
+    (out[at].cpu, out[at].mem) = sum(&keep);
+    out[at].procs = keep;
+    if !moved.is_empty() {
+        let (cpu, mem) = sum(&moved);
+        out.insert(at + 1, Entry { owner: Owner::Jobs, cpu, mem, procs: moved });
+    }
+}
+
+/// Replaces each listed process's memory with `read(pid)` where it answers (the macOS physical
+/// footprint), then redoes the sums. Only the listed processes are asked, never the whole system.
+pub fn refine_mem(entries: &mut [Entry], read: impl Fn(u32) -> Option<u64>) {
+    for e in entries {
+        for (_, p) in &mut e.procs {
+            if let Some(m) = read(p.pid) {
+                p.mem = m;
+            }
+        }
+        e.mem = e.procs.iter().map(|(_, p)| p.mem).sum();
+    }
+}
+
+/// The process's physical footprint in bytes: what Activity Monitor and `top` report, including
+/// compressed and GPU memory that the resident size leaves out. `None` when the OS refuses
+/// (another user's process, one that just exited).
+#[cfg(target_os = "macos")]
+#[allow(unsafe_code)]
+pub fn phys_footprint(pid: u32) -> Option<u64> {
+    let mut info = std::mem::MaybeUninit::<libc::rusage_info_v2>::zeroed();
+    // SAFETY: `info` is a zeroed `rusage_info_v2`, the struct RUSAGE_INFO_V2 asks the kernel to fill.
+    let rc = unsafe { libc::proc_pid_rusage(i32::try_from(pid).ok()?, libc::RUSAGE_INFO_V2, info.as_mut_ptr().cast()) };
+    if rc != 0 {
+        tracing::debug!(pid, rc, "proc_pid_rusage refused");
+        return None;
+    }
+    // SAFETY: the call succeeded, so the kernel wrote the whole struct.
+    Some(unsafe { info.assume_init() }.ri_phys_footprint)
+}
+
+/// Other platforms keep sysinfo's value.
+#[cfg(not(target_os = "macos"))]
+pub fn phys_footprint(_pid: u32) -> Option<u64> {
+    None
 }
 
 /// `(pid, name)` of the process at `i` and everything below it in `e.procs`, parents first.
@@ -143,19 +285,22 @@ pub fn sample(sys: &mut System, t: &Targets) -> Vec<Entry> {
         .processes()
         .values()
         .map(|p| {
-            let cmd: Vec<String> = p.cmd().iter().map(|a| a.to_string_lossy().into_owned()).collect();
+            let argv: Vec<String> = p.cmd().iter().map(|a| a.to_string_lossy().into_owned()).collect();
             Proc {
                 pid: p.pid().as_u32(),
                 ppid: p.parent().map_or(0, sysinfo::Pid::as_u32),
                 cpu: p.cpu_usage(),
                 mem: p.memory(),
                 name: p.name().to_string_lossy().into_owned(),
-                cmd: cmd.join(" "),
-                holder: holder_key(&cmd).map(str::to_string),
+                label: String::new(),
+                holder: holder_key(&argv).map(str::to_string),
+                argv,
             }
         })
         .collect();
-    build(&table, t)
+    let mut entries = build(&table, t);
+    refine_mem(&mut entries, phys_footprint);
+    entries
 }
 
 /// Kills the given processes, children first, skipping any whose pid now belongs to something
@@ -202,7 +347,7 @@ mod tests {
     use super::*;
 
     fn p(pid: u32, ppid: u32, cpu: f32, mem: u64, name: &str) -> Proc {
-        Proc { pid, ppid, cpu, mem, name: name.into(), cmd: String::new(), holder: None }
+        Proc { pid, ppid, cpu, mem, name: name.into(), argv: vec![], label: String::new(), holder: None }
     }
     fn hold(pid: u32, ppid: u32, key: &str) -> Proc {
         Proc { holder: Some(key.into()), ..p(pid, ppid, 1., 10, "moe") }
@@ -235,7 +380,7 @@ mod tests {
             p(41, 40, 90., 300, "cargo"),
             p(50, 1, 3., 400, "figcraft"),
         ];
-        let t = Targets { me: 10, terms: vec![(Owner::Term(7, 1), 40)], figcraft: vec![50] };
+        let t = Targets { me: 10, terms: vec![(Owner::Term(7, 1), 40)], figcraft: vec![50], ..Targets::default() };
         let es = build(&table, &t);
         assert_eq!(of(&es, &Owner::Session("k1".into())), (82., 1260, vec![20, 21, 22, 23]));
         assert_eq!(of(&es, &Owner::Session("k2".into())).2, [30]);
@@ -275,7 +420,7 @@ mod tests {
 
     #[test]
     fn a_missing_root_is_skipped() {
-        assert!(build(&[p(1, 0, 0., 0, "x")], &Targets { me: 5, terms: vec![(Owner::Term(1, 1), 6)], figcraft: vec![7] }).is_empty());
+        assert!(build(&[p(1, 0, 0., 0, "x")], &Targets { me: 5, terms: vec![(Owner::Term(1, 1), 6)], figcraft: vec![7], ..Targets::default() }).is_empty());
     }
 
     #[test]
@@ -303,5 +448,91 @@ mod tests {
         assert_eq!(dir_size(&d.join("missing")), 0);
         let _ = std::fs::remove_dir_all(&d);
         assert_eq!((fmt_bytes(512).as_str(), fmt_bytes(1536).as_str(), fmt_bytes(3 << 30).as_str()), ("512 B", "1.5 KB", "3.0 GB"));
+    }
+
+    fn a(s: &str) -> Vec<String> {
+        s.split(' ').map(str::to_string).collect()
+    }
+    fn lab(name: &str, argv: &str) -> (String, bool) {
+        let l = label_of(name, &a(argv), None);
+        (l.text, l.job)
+    }
+
+    #[test]
+    fn labels_say_what_the_process_is() {
+        assert_eq!(lab("bash", "bash ./bundle.sh"), ("Rebuild (Autopilot)".into(), true));
+        assert_eq!(lab("bash", "/bin/bash ./scripts/build-plugins.sh"), ("bash ./scripts/build-plugins.sh".into(), false));
+        assert_eq!(lab("node", "node /a/b/node_modules/.bin/componentize --x"), ("node …/componentize".into(), false));
+        assert_eq!(lab("caffeinate", "caffeinate -i -s -w 5"), ("Keep awake".into(), false));
+        assert_eq!(lab("cargo", "/home/x/.cargo/bin/cargo build"), ("cargo".into(), false));
+        assert_eq!(lab("node", "node"), ("node".into(), false));
+        assert_eq!(lab("5 node", ""), ("5 node".into(), false));
+        assert_eq!(label_of("x", &[], Some("Plugin exec: git")), Label { text: "Plugin exec: git".into(), job: true });
+        assert_eq!(lab("zsh", "/bin/zsh -lc echo"), ("zsh -c echo".into(), false));
+    }
+
+    #[test]
+    fn gates_are_named_by_the_marker_the_gate_command_carries() {
+        let m = gate_marker(Path::new("/w/moe-1/card-338"));
+        let argv = vec!["/bin/zsh".to_string(), "-lc".into(), format!("(cargo test) 2>&1{m}")];
+        if cfg!(windows) {
+            assert_eq!(m, "");
+        } else {
+            assert_eq!(label_of("zsh", &argv, None), Label { text: "Gates #338".into(), job: true });
+            assert_eq!(gate_marker(Path::new("/w/x")), " # moe-gate");
+            assert_eq!(label_of("sh", &["sh".into(), "-c".into(), format!("(x) 2>&1{}", gate_marker(Path::new("/w/x")))], None).text, "Gates");
+        }
+    }
+
+    #[test]
+    fn jobs_under_moe_get_their_own_group_and_moe_keeps_the_rest() {
+        let mut bundle = p(11, 10, 5., 300, "bash");
+        bundle.argv = a("bash ./bundle.sh");
+        let table = [p(10, 1, 1., 700, "Moe"), bundle, p(12, 11, 20., 400, "node"), p(13, 10, 0., 5, "git"), {
+            let mut c = p(14, 10, 0., 3, "caffeinate");
+            c.argv = a("caffeinate -i");
+            c
+        }, p(15, 13, 0., 2, "sub")];
+        let es = build(&table, &Targets { me: 10, ..Targets::default() });
+        let moe = es.iter().find(|e| e.owner == Owner::Moe).unwrap();
+        let jobs = es.iter().find(|e| e.owner == Owner::Jobs).unwrap();
+        assert_eq!((moe.mem, moe.procs.iter().map(|(_, p)| p.pid).collect::<Vec<_>>()), (710, vec![10, 13, 15, 14]));
+        assert_eq!((jobs.mem, jobs.cpu, jobs.procs.iter().map(|(d, p)| (*d, p.pid)).collect::<Vec<_>>()), (700, 25., vec![(0, 11), (1, 12)]));
+        assert_eq!(jobs.procs[0].1.label, "Rebuild (Autopilot)");
+        assert_eq!(totals(&es).1, 1410);
+    }
+
+    #[test]
+    fn refine_mem_replaces_what_the_reader_knows_and_resums() {
+        let table = [hold(2, 1, "k"), p(3, 2, 0., 7, "a")];
+        let mut es = build(&table, &Targets { me: 99, ..Targets::default() });
+        refine_mem(&mut es, |pid| (pid == 2).then_some(1000));
+        assert_eq!(es[0].mem, 1007);
+    }
+
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn the_macos_footprint_of_this_process_is_real_and_not_below_its_resident_size() {
+        let me = std::process::id();
+        let held = vec![1u8; 32 << 20]; // touch some pages so there is something to count
+        std::hint::black_box(&held);
+        let foot = phys_footprint(me).expect("proc_pid_rusage works on our own pid");
+        let mut sys = System::new();
+        sys.refresh_processes_specifics(ProcessesToUpdate::Some(&[sysinfo::Pid::from_u32(me)]), ProcessRefreshKind::new().with_memory());
+        let rss = sys.process(sysinfo::Pid::from_u32(me)).unwrap().memory();
+        assert!(foot > 0);
+        // Footprint counts compressed pages too, so it can sit a little under RSS (shared libraries); never far under.
+        assert!(foot >= rss / 4, "footprint {foot} vs rss {rss}");
+        assert!(foot >= 32 << 20, "the 32 MB we hold is counted: {foot}");
+        assert_eq!(phys_footprint(u32::MAX - 1), None);
+    }
+
+    /// Manual check against `top`: `MOE_PROBE_PID=<pid> cargo test -- --ignored probe_footprint --nocapture`.
+    #[cfg(target_os = "macos")]
+    #[test]
+    #[ignore = "needs MOE_PROBE_PID"]
+    fn probe_footprint() {
+        let pid: u32 = std::env::var("MOE_PROBE_PID").unwrap().parse().unwrap();
+        println!("footprint {pid}: {}", fmt_bytes(phys_footprint(pid).unwrap()));
     }
 }
