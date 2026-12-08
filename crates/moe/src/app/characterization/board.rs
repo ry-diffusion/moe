@@ -78,7 +78,7 @@ fn expired_leases_return_to_the_inbox() {
     assert_eq!(db.card(b).unwrap().lane, "needs_you");
 }
 
-/// WIP is the project's cards that hold a lease in building or needs_you; validating, ready, done and unleased cards are not.
+/// WIP is the project's cards that hold a lease in building or `needs_you`; validating, ready, done and unleased cards are not.
 #[test]
 fn wip_counts_leased_building_and_needs_you_only() {
     let db = Db::memory().unwrap();

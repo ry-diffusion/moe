@@ -41,7 +41,7 @@ fn put_claude_to_sleep(m: &Entity<Moe>, vcx: &mut VisualTestContext) {
 }
 
 fn queued_texts(m: &Entity<Moe>, vcx: &mut VisualTestContext, id: u64) -> Vec<(String, Option<String>)> {
-    m.update(vcx, |m, _| m.sessions.iter().find(|s| s.id == id).map(|s| s.queued.iter().map(|q| (q.text.clone(), q.system.clone())).collect()).unwrap_or_default())
+    m.update(vcx, |m, _| m.sessions.iter().find(|s| s.id == id).map_or_default(|s| s.queued.iter().map(|q| (q.text.clone(), q.system.clone())).collect()))
 }
 
 // ---- get_session / list_sessions -----------------------------------------------------------
@@ -337,7 +337,7 @@ fn board_add_and_decide(cx: &mut TestAppContext) {
     assert_eq!(call(&m, vcx, &req("board_decide", json!({"card": id}), Some("ba-coord"))).unwrap_err(), "text is required");
 }
 
-/// A worker's `board_move`: only its own card, only to building / validating / needs_you, never from done,
+/// A worker's `board_move`: only its own card, only to building / validating / `needs_you`, never from done,
 /// and it must pass the lease epoch (see board.rs for the epoch fencing itself).
 #[gpui::test]
 fn board_move_role_gate_for_workers(cx: &mut TestAppContext) {
