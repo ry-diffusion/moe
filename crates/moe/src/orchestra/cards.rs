@@ -272,7 +272,7 @@ impl Moe {
     }
 
     fn run_card_gates(&mut self, card: Card, cx: &mut Context<Self>) {
-        let dir = card.worktree.clone().map_or_else(|| PathBuf::from(&card.project), PathBuf::from);
+        let dir = card_dir(&card);
         let id = card.id;
         // One run per card: a bounce validating -> building -> validating must not start a second thread (two slots, up to 20 min).
         // The run in flight is re-checked against HEAD when it ends and restarted if the code moved (ADR 0043).
@@ -280,7 +280,7 @@ impl Moe {
             store::with("gate log", |db| db.log(id, "gate", "gates already running for this card; waiting for that run"));
             return;
         }
-        let head = git(&dir, &["rev-parse", "HEAD"]).ok();
+        let head = head_of(&dir);
         let rx = run_in_gate_slot(
             move || {
                 let note = waiting_for_slot_note();
@@ -329,7 +329,7 @@ impl Moe {
     fn gates_done(&mut self, id: i64, ok: bool, out: &str, started_at: Option<&str>, cx: &mut Context<Self>) {
         let _g = crate::slow::guard("gates_done");
         // The result is for the code the gates ran on; if the worktree moved since, it says nothing about the new code.
-        let now = store::read("card", |db| db.card(id)).and_then(|c| c.worktree).and_then(|w| git(std::path::Path::new(&w), &["rev-parse", "HEAD"]).ok());
+        let now = store::read("card", |db| db.card(id)).and_then(|c| head_of(&card_dir(&c)));
         if !result_is_current(started_at, now.as_deref()) {
             store::with("gate log", |db| db.log(id, "gate", "gate result dropped: the code changed while the gates ran"));
             if let Some(card) = store::read("card", |db| db.card(id)).filter(|c| c.lane == "validating") {
@@ -746,6 +746,15 @@ fn gates_in_flight() -> &'static std::sync::Mutex<std::collections::HashSet<i64>
     S.get_or_init(Default::default)
 }
 
+/// Where a card's gates run: its worktree, or the project root when it has none.
+fn card_dir(card: &Card) -> PathBuf {
+    card.worktree.clone().map_or_else(|| PathBuf::from(&card.project), PathBuf::from)
+}
+
+fn head_of(dir: &std::path::Path) -> Option<String> {
+    git(dir, &["rev-parse", "HEAD"]).ok()
+}
+
 /// A gate result applies only if the worktree is still at the commit the run started on.
 fn result_is_current(started_at: Option<&str>, now: Option<&str>) -> bool {
     started_at == now
@@ -753,6 +762,26 @@ fn result_is_current(started_at: Option<&str>, now: Option<&str>) -> bool {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn a_card_without_a_worktree_uses_the_project_for_start_and_end_heads() {
+        use moe_db::{Db, NewCard};
+        let db = Db::memory().unwrap();
+        let id = db.add_card(&NewCard { project: "/some/project".into(), title: "t".into(), ..Default::default() }).unwrap();
+        let card = db.card(id).unwrap();
+        assert!(card.worktree.is_none());
+        assert_eq!(super::card_dir(&card), std::path::PathBuf::from("/some/project"));
+        let here = std::path::Path::new(env!("CARGO_MANIFEST_DIR"));
+        let (a, b) = (super::head_of(here), super::head_of(&super::card_dir(&card_with_dir(here))));
+        assert!(super::result_is_current(a.as_deref(), b.as_deref()), "same dir, same HEAD: result applies");
+    }
+
+    fn card_with_dir(dir: &std::path::Path) -> moe_db::Card {
+        use moe_db::{Db, NewCard};
+        let db = Db::memory().unwrap();
+        let id = db.add_card(&NewCard { project: dir.display().to_string(), title: "t".into(), ..Default::default() }).unwrap();
+        db.card(id).unwrap()
+    }
+
     #[test]
     fn a_gate_result_for_other_code_is_ignored() {
         use super::result_is_current;
