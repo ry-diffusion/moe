@@ -88,7 +88,8 @@ pub(crate) fn learn(card: &Card, outcome: Outcome, detail: &str, touched: &[Stri
     areas.dedup();
     persona::record(&mut p, persona::lesson(outcome, &card.title, detail), &areas);
     let (lessons, counts) = (serde_json::to_string(&p.lessons).unwrap_or_default(), serde_json::to_string(&p.areas).unwrap_or_default());
-    store::with("persona learn", |db| db.save_persona_experience(p.id, &lessons, &counts));
+    let pid = p.id;
+    store::send("persona learn", move |db| db.save_persona_experience(pid, &lessons, &counts));
     tracing::info!(card = card.id, persona = %p.name, ?outcome, lessons = p.lessons.len(), "persona learned from the card");
 }
 
@@ -99,7 +100,7 @@ pub(crate) fn touched_files(worktree: &Path, base: &str) -> Vec<String> {
 
 /// Frees the persona of a card that is finished or went back to the inbox.
 pub(crate) fn release(card: i64) {
-    store::with("persona release", |db| db.release_persona(card));
+    store::send("persona release", move |db| db.release_persona(card));
 }
 
 #[cfg(test)]
