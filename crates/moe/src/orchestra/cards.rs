@@ -7,7 +7,7 @@ use serde_json::{Value, json};
 
 use crate::app::Moe;
 use crate::store;
-use super::{short, run_gates, run_in_gate_slot, waiting_for_slot_note, base_branch, reviewer_prompt, project_key, git, wip_limit, list_adrs, write_adr, adr_decision, AdrDecision, spawn_adr_commit, adr_on_base, set_base_branch, ensure_worktree, project_pick, global_pick, effective_pick, LEASE, worker_prompt, setup_worktree, clean_target, worktree_dir, is_no_space, integrate_branch, max_heal_attempts, extract_gate_failure};
+use super::{short, run_gates, run_in_gate_slot, waiting_for_slot_note, base_branch, reviewer_prompt, project_key, git, wip_limit, list_adrs, write_adr, adr_decision, AdrDecision, spawn_adr_commit, adr_on_base, set_base_branch, ensure_worktree, project_pick, role_pick, blockers_list, LEASE, worker_prompt, setup_worktree, clean_target, worktree_dir, is_no_space, integrate_branch, max_heal_attempts, extract_gate_failure};
 
 /// The role rules of the sessions MCP: what a session of `role` may call. `from_lane`/`to_lane`
 /// matter only for `board_move`. Coordinators, chats and outside callers (empty role) may do all.
@@ -636,9 +636,7 @@ impl Moe {
                 if let Some(e) = wip_refusal(wip, super::gates_running() as i64, limit) {
                     return Err(e);
                 }
-                let blockers = store::read("open blockers", |db| db.open_blockers(id)).unwrap_or_default();
-                if !blockers.is_empty() {
-                    let list = blockers.iter().map(|(bid, lane)| format!("#{bid} ({lane})")).collect::<Vec<_>>().join(", ");
+                if let Some(list) = blockers_list(id) {
                     return Err(format!("card #{id} is blocked by {list}; finish dependencies first"));
                 }
                 if holds_session(card.session_key.as_deref(), self.sessions.iter().map(|s| (s.key.as_str(), s.archived))) {
@@ -655,14 +653,8 @@ impl Moe {
                 // Paths are known up front; the git work (worktree add) runs in the background below.
                 let (dir, branch) = (worktree_dir(&project, id), format!("moe/card-{id}"));
                 // The user's pick for workers (project override, else global) wins over the orchestrator's.
-                let proj_worker = project_pick(&project, "worker_agent").and_then(|c| AgentKind::from_code(&c));
-                let picked = proj_worker.or_else(|| global_pick("worker_agent").and_then(|c| AgentKind::from_code(&c)));
+                let (picked, raw_model) = role_pick(&project, "worker");
                 let agent = picked.or_else(|| a["agent"].as_str().and_then(AgentKind::from_code)).or(caller_agent).unwrap_or(self.agent);
-                let raw_model = if proj_worker.is_some() {
-                    project_pick(&project, "worker_model")
-                } else {
-                    effective_pick(&project, "worker_model")
-                };
                 let model = raw_model.filter(|_| picked.is_some_and(|p| p == agent));
                 // Autopilot spawns with no caller; the worker still nests under the orchestrator in the sidebar.
                 let parent = from.or_else(|| self.coordinator(&project));
@@ -695,9 +687,7 @@ impl Moe {
                 if card.lane != "ready" {
                     return Err(format!("card #{id} is in {}, not ready: only ready cards are integrated", card.lane));
                 }
-                let blockers = store::read("open blockers", |db| db.open_blockers(id)).unwrap_or_default();
-                if !blockers.is_empty() {
-                    let list = blockers.iter().map(|(bid, lane)| format!("#{bid} ({lane})")).collect::<Vec<_>>().join(", ");
+                if let Some(list) = blockers_list(id) {
                     return Err(format!("card #{id} cannot be integrated while blocked by {list}"));
                 }
                 if self.integrating.is_some() {

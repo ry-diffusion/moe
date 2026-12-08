@@ -45,7 +45,7 @@ pub(crate) fn should_auto_archive(enabled: bool, role: &str, card_lane: Option<&
         return false;
     }
     match role {
-        "worker" => matches!(card_lane, Some("ready" | "done" | "archived")),
+        "worker" => matches!(card_lane, Some("ready" | "done")),
         "reviewer" => card_lane.is_some_and(|l| l != "validating"),
         _ => false,
     }
@@ -292,7 +292,7 @@ mod tests {
     fn finished_worker_and_reviewer_stop_rule() {
         // Worker stops once its card leaves building and nothing is active.
         assert!(!should_stop_finished_agent("worker", Some("building"), false, false, false, false, false));
-        for lane in ["validating", "ready", "needs_you", "done", "archived"] {
+        for lane in ["validating", "ready", "needs_you", "done"] {
             assert!(should_stop_finished_agent("worker", Some(lane), false, false, false, false, false), "worker should stop in {lane}");
         }
         assert!(should_stop_finished_agent("worker", None, false, false, false, false, false));

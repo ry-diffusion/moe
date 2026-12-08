@@ -101,16 +101,36 @@ const VERIFY: [&str; 22] = [
     "xcodebuild", "swift build", "make", "gradle", "playwright", "curl", "svelte-check", "eslint", "biome",
 ];
 
+fn words(s: &str) -> Vec<String> {
+    s.to_lowercase().split(|c: char| !c.is_alphanumeric()).filter(|w| !w.is_empty()).map(str::to_string).collect()
+}
+
+/// Whether the command contains a verification word on word boundaries: `cargo test` and
+/// `npm run test:unit` do, `git checkout`, `cat Makefile` and `ls tests/` do not.
 fn is_verification(cmd: &str) -> bool {
-    let c = cmd.to_lowercase();
-    VERIFY.iter().any(|v| c.contains(v))
+    let c = words(cmd);
+    VERIFY.iter().any(|v| {
+        let v = words(v);
+        c.windows(v.len()).any(|w| w == v.as_slice())
+    })
 }
 
 /// Same failure this many times means the agent is looping.
 const LOOP_AT: usize = 3;
 
+/// The command without leading `cd … &&` hops, so `cd /x && cargo build` and `cargo test` do not collide on `cd`.
+fn strip_cd(mut cmd: &str) -> &str {
+    loop {
+        let t = cmd.trim_start();
+        match t.strip_prefix("cd ").and_then(|r| r.split_once("&&")) {
+            Some((_, rest)) => cmd = rest,
+            None => return t,
+        }
+    }
+}
+
 fn key(cmd: &str) -> String {
-    cmd.split_whitespace().take(4).collect::<Vec<_>>().join(" ")
+    strip_cd(cmd).split_whitespace().take(4).collect::<Vec<_>>().join(" ")
 }
 
 /// `stop` is the turn's ACP stop reason. `rounds` is how many follow-ups the
@@ -131,10 +151,14 @@ fn decide_inner(t: &Transcript, stop: &str) -> Decision {
         _ => {}
     }
 
-    // Loop: one command keeps failing across the session.
+    // Loop: one command keeps failing across the session. A later success of the same command clears its failures.
     let mut fails: Vec<(String, usize)> = vec![];
-    for tool in t.tools().filter(|x| x.status == ToolStatus::Failed) {
+    for tool in t.tools().filter(|x| matches!(x.status, ToolStatus::Failed | ToolStatus::Done)) {
         let k = key(tool.command.as_deref().unwrap_or(&tool.title));
+        if tool.status == ToolStatus::Done {
+            fails.retain(|(f, _)| *f != k);
+            continue;
+        }
         match fails.iter_mut().find(|(f, _)| *f == k) {
             Some((_, n)) => *n += 1,
             None => fails.push((k, 1)),
@@ -219,6 +243,42 @@ mod tests {
             tool(&mut t, &i.to_string(), "execute", "npm test -- --watch=false", "failed");
         }
         assert!(matches!(decide(&t, "end_turn", Level::Full, 0), Decision::Stop { reason: StopWhy::Loop { times: 3, .. } }));
+    }
+
+    #[test]
+    fn a_later_success_clears_earlier_failures() {
+        let mut t = turn();
+        for i in 0..3 {
+            tool(&mut t, &i.to_string(), "execute", "cargo test", "failed");
+        }
+        tool(&mut t, "ok", "execute", "cargo test", "completed");
+        tool(&mut t, "edit", "edit", "src/a.rs", "completed");
+        assert!(!matches!(decide(&t, "end_turn", Level::Full, 0), Decision::Stop { .. }));
+    }
+
+    #[test]
+    fn cd_prefixed_commands_key_on_the_command() {
+        assert_eq!(key("cd /x && cargo build"), key("cargo build"));
+        assert_eq!(key("cd /x && cd y && cargo test --lib"), "cargo test --lib");
+        let mut t = turn();
+        for (i, c) in ["cd /x && cargo build", "cd /x && cargo test", "cd /x && cargo clippy"].iter().enumerate() {
+            tool(&mut t, &i.to_string(), "execute", c, "failed");
+        }
+        assert!(!matches!(decide(&t, "end_turn", Level::Full, 0), Decision::Stop { reason: StopWhy::Loop { .. } }));
+        for i in 3..6 {
+            tool(&mut t, &i.to_string(), "execute", "cd /x && cargo build", "failed");
+        }
+        assert!(matches!(decide(&t, "end_turn", Level::Full, 0), Decision::Stop { reason: StopWhy::Loop { .. } }));
+    }
+
+    #[test]
+    fn verification_matches_on_word_boundaries() {
+        for c in ["cargo test", "npm run test:unit", "cd /x && cargo clippy --all", "go vet ./...", "svelte-check", "make"] {
+            assert!(is_verification(c), "{c}");
+        }
+        for c in ["git checkout main", "cat Makefile", "ls tests/", "git commit -m prefix"] {
+            assert!(!is_verification(c), "{c}");
+        }
     }
 
     #[test]
