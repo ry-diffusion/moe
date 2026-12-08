@@ -402,6 +402,9 @@ impl Db {
             add_column(conn, "cards", "heal_attempts", "INTEGER NOT NULL DEFAULT 0")?;
             add_column(conn, "cards", "spent_session_key", "TEXT")?;
             add_column(conn, "cards", "spent_session_tokens", "INTEGER NOT NULL DEFAULT 0")?;
+            // Once, on upgrade: before this, `spent_tokens` held the holder session's cumulative usage,
+            // so that session's baseline is the current spend (else its next report is added twice).
+            conn.execute("UPDATE cards SET spent_session_key = session_key, spent_session_tokens = spent_tokens WHERE session_key IS NOT NULL AND spent_session_key IS NULL", [])?;
             conn.pragma_update(None, "user_version", SCHEMA_VERSION)?;
             tracing::info!(version = SCHEMA_VERSION, "database schema applied");
             Ok(())
@@ -1424,6 +1427,23 @@ mod tests {
         drop(db);
         let db = Db::open(&path).unwrap();
         assert_eq!(db.add_spent_session(id, "b", 8_000).unwrap(), 488_000);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn upgrading_seeds_the_session_baseline_so_spend_is_not_counted_twice() {
+        let dir = temp_dir("spent-seed");
+        let path = dir.join("moe.db");
+        {
+            let db = Db::open(&path).unwrap();
+            let id = db.add_card(&NewCard { project: "p".into(), title: "t".into(), ..Default::default() }).unwrap();
+            // Back to a v1 database: no baseline columns, spend = the holder's cumulative usage.
+            db.conn.execute_batch("ALTER TABLE cards DROP COLUMN spent_session_key; ALTER TABLE cards DROP COLUMN spent_session_tokens; PRAGMA user_version = 1;").unwrap();
+            db.conn.execute("UPDATE cards SET session_key = 'a', spent_tokens = 300000 WHERE id = ?1", [id]).unwrap();
+        }
+        let db = Db::open(&path).unwrap();
+        let id = db.cards(Some("p")).unwrap()[0].id;
+        assert_eq!(db.add_spent_session(id, "a", 320_000).unwrap(), 320_000, "not 620_000");
         let _ = std::fs::remove_dir_all(&dir);
     }
 
