@@ -144,6 +144,7 @@ pub struct Moe {
     pub plugin_overrides: BTreeMap<String, bool>,
     plugin_approved: BTreeMap<String, Vec<String>>,
     plugin_version: u64,
+    plugin_cards_version: u64,
     pub(crate) toasts: crate::toast::Toasts,
     /// Texture per image address. The `Arc<[u8]>` is kept so the address can't be reused while cached.
     textures: HashMap<usize, (Arc<[u8]>, Arc<gpui::Image>)>,
@@ -428,6 +429,7 @@ impl Moe {
             plugin_overrides: s.plugins.clone(),
             plugin_approved: s.plugin_approved.clone(),
             plugin_version: 0,
+            plugin_cards_version: 0,
             toasts: crate::toast::Toasts::default(),
             textures: HashMap::new(),
             review_cache: std::cell::RefCell::default(),
