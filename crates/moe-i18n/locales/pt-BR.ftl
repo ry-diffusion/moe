@@ -5,7 +5,6 @@ pick-folder = Escolha a pasta do projeto
 attach = Anexar imagens (⇧⌘A)
 loading-conversation = Carregando a conversa…
 connect-hint = Se o agente pedir login, rode ele uma vez no terminal (claude, codex ou agy) e tente de novo.
-lang-tip = Idioma (⇧⌘L)
 untitled = Nova sessão
 new-session = Nova sessão
 new-project = Novo projeto
@@ -85,7 +84,6 @@ st-turns = { $n ->
     [one] 1 turno
    *[other] { $n } turnos
 }
-st-context = contexto
 m-new = Nova Sessão
 m-open-folder = Abrir Pasta…
 m-attach = Anexar Imagens…
@@ -168,9 +166,6 @@ m-settings = Configurações…
 thought = Pensou
 sidebar = Barra lateral
 context-title = Contexto
-worked-steps = Trabalhou por { $secs } · { $n ->
-    [one] 1 etapa
-   *[other] { $n } etapas
 }
 effort-low = Baixo
 effort-medium = Médio
@@ -184,9 +179,6 @@ set-thinking-display-hint = Quanto do pensamento o Claude envia. Vale para novas
 thinking-summarized = Resumido
 thinking-highlights = Destaques
 thinking-omitted = Oculto
-steps-n = { $n ->
-    [one] 1 etapa
-   *[other] { $n } etapas
 }
 m-open-in = Abrir em
 m-rename = Mudar o nome
@@ -320,7 +312,6 @@ perm-bypassPermissions-d = Aceita todas as permissões
 thinking-verbs = Pensando|Matutando|Cogitando|Ponderando|Contemplando|Refletindo|Cozinhando|Fuçando|Futucando|Esmiuçando|Destrinchando|Garimpando|Maquinando|Tramando|Arquitetando|Engendrando|Fermentando|Marinando|Temperando|Remexendo|Rebolando|Sambando|Gingando|Batucando|Rabiscando|Desenrolando|Desembaraçando|Fuxicando|Bisbilhotando|Xeretando|Caraminholando|Elucubrando|Divagando|Devaneando|Filosofando|Bolando|Inventando|Destilando|Lapidando|Burilando|Garatujando|Perambulando|Zanzando|Ziguezagueando|Fervilhando|Borbulhando|Chocando|Encafifando|Peneirando|Costurando|Tricotando|Bordando|Amassando|Sovando|Assando|Ruminando|Conjurando|Alquimiando|Mandingando|Arrumando a casa|Quebrando a cuca|Puxando o fio|Juntando as peças|Fazendo arte
 m-unarchive = Desarquivar
 board = Quadro
-board-title = Quadro · { $name }
 board-wip = { $n }/{ $max } trabalhando{ $waiting ->
         [0] {""}
        *[other] {" · "}{ $waiting } esperando você
@@ -328,7 +319,6 @@ board-wip = { $n }/{ $max } trabalhando{ $waiting ->
         [0] {""}
        *[other] {" · "}{ $gates } gates rodando
     }
-board-add = Nova demanda (comece com ! se for urgente)
 orch-start = Ligar orquestrador
 orch-open = Abrir orquestrador
 orch-session = Orquestrador · { $name }
@@ -367,7 +357,6 @@ m-board = Quadro do Projeto
 m-restart = Reiniciar o Moe
 sys-orchestrator = Instruções do orquestrador
 sys-worker = Briefing do card
-board-ask = Peça ao orquestrador (comece com ! se for urgente)
 board-empty = Nada no quadro ainda
 board-empty-hint = Converse com o orquestrador (Orquestrador, logo abaixo do projeto). Ele decide os cards, divide o trabalho e põe workers em worktrees próprias; o que precisar de você aparece em "Precisa de você".
 orch-off = Orquestrador desligado
@@ -461,7 +450,6 @@ panel-show = Mostrar painéis
 panel-hide = Ocultar painéis
 art-switch = Trocar artefato
 art-versions = Versões do artefato
-panes = Painéis
 activity-panel = Painel de atividades
 changes-none = Nenhuma alteração em relação ao último commit.
 changes-comment = Comentar esta linha
@@ -628,8 +616,6 @@ set-permissions-global = Global
 set-permissions-empty = Nenhuma regra ainda. Use "Sempre neste projeto" ou "Nunca" num pedido de permissão.
 set-permissions-allow = Permitir
 set-permissions-deny = Negar
-set-permissions-tool = Ferramenta
-set-permissions-pattern = Padrão (opcional)
 set-permissions-save = Salvar
 set-permissions-cancel = Cancelar
 set-permissions-edit = Editar
@@ -656,7 +642,6 @@ img-dialog-title = Imagem
 img-open = Abrir
 img-download = Baixar
 
-changes-commit-placeholder = Mensagem do commit…
 changes-commit = Commitar
 changes-commit-suggest = Sugerir
 changes-push = Push
@@ -754,7 +739,6 @@ design-comment-mode = Comentar
 design-comment-ph = Comente no ponto marcado…
 design-comment-add = Adicionar comentário
 design-comment-hint = Clique na tela para fixar um comentário
-design-layer-picked = Selecionada: { $layer }
 card-design-checked = Conferido com o design
 card-link-design = Ligar design…
 card-design-changed = Design mudou
@@ -791,9 +775,6 @@ autopilot-extras = Conselho de agentes ou portão de consequências ligado
 autopilot-on = Autopilot
 autopilot-off = Autopilot desligado
 autopilot-tip = Autopilot: o Moe integra cards prontos, inicia o próximo card da caixa de entrada quando um worker fica livre e, no projeto do próprio Moe, recompila e reinicia o app num momento calmo. Só chama você quando algo precisa de você. Cards com muito atrito ou impacto irreversível esperam por você antes de um worker começar.
-happening-running = Rodando ({ $n })
-happening-waiting = Esperando ({ $n })
-happening-landed = Entrou desde a última vez que você olhou ({ $n })
 autopilot-disk-low = Autopilot pausado: pouco disco
 autopilot-disk-low-body = Só { $gb } GB livres; nenhum worker começa e nada integra até haver { $need } GB.
 autopilot-landed = { $n ->
