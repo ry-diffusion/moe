@@ -3,6 +3,7 @@
 composer-placeholder = Descreva uma tarefa ou faça uma pergunta
 pick-folder = Escolha a pasta do projeto
 attach = Anexar imagens (⇧⌘A)
+loading-conversation = Carregando a conversa…
 connect-hint = Se o agente pedir login, rode ele uma vez no terminal (claude, codex ou agy) e tente de novo.
 lang-tip = Idioma (⇧⌘L)
 untitled = Nova sessão
@@ -830,4 +831,12 @@ proj-collapse = Recolher
 proj-expand = Expandir
 view-orch = Orquestrador
 view-board = Board
-slow-io = E/S lenta — o Moe pode não funcionar corretamente
+slow-io = E/S lenta
+slow-io-body = O Moe pode não funcionar corretamente.
+slow-io-slowest = Operações mais lentas
+slow-io-row = { $ms } ms · { $n ->
+    [one] 1 vez
+   *[other] { $n } vezes
+}
+set-io-warning = Aviso de E/S lenta
+set-io-warning-hint = Mostra "E/S lenta" na barra de título quando o banco está lento (p95 acima de 2 s nos últimos 30 s, ou um job na fila há mais de 5 s) e some depois de 30 s abaixo de 1 s. Desligue se der alarme falso.

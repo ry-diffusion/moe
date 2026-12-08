@@ -155,7 +155,7 @@ pub fn tools() -> Value {
             "kind": {"type": "string", "enum": ["markdown", "chart", "svg", "diff", "code", "html", "mermaid"]},
             "title": {"type": "string", "description": "Short title, shown on the card"},
             "content": {"type": "string", "description": "The artifact itself (Markdown text, chart JSON, SVG source, unified diff, code, HTML, mermaid)"}}, "required": ["content"]}},
-        {"name": "board_list", "description": "Moe's kanban for a project (the source of truth): by default the cards not in done (id, title, lane, urgent, worker session and status, branch, attempts, tokens spent, spec and note cut to ~300 characters with …) plus the done cards of the last 24 h as id and title only; plus WIP and the WIP limit. Each card carries consequences (badge low/medium/high, friction 0–5 per axis with reasons, who is affected, mitigations, irreversible). Pass card=N for one card with spec, note and decision log in full.",
+        {"name": "board_list", "description": "Moe's kanban for a project (the source of truth): by default the cards not in done (id, title, lane, urgent, worker session and status, branch, attempts, tokens spent, spec and note cut to ~300 characters with …) plus the done cards of the last 24 h as id and title only; plus WIP and the WIP limit. Each card carries consequences (badge low/medium/high, friction 0–5 per axis with reasons, who is affected, mitigations, irreversible). Pass card=N for one card with spec, note and decision log in full. Reply contract: Moe reads git, disk and files off its UI thread, so the reply arrives a moment after the call (not instantly); just wait for it, and do not repeat the call.",
          "inputSchema": {"type": "object", "properties": {"project": {"type": "string", "description": "Absolute project path; defaults to yours"}, "card": {"type": "integer", "description": "One card with spec, note and decision log in full"}, "lanes": {"type": "array", "items": {"type": "string", "enum": ["inbox", "building", "validating", "needs_you", "ready", "done"]}, "description": "Only cards in these lanes (cut form; include done to see old done cards)"}, "all": {"type": "boolean", "description": "Every card including all done ones (cut form)"}}}},
         {"name": "board_add", "description": "Add a demand to the project's kanban inbox. Mark it urgent only when something is down, clients are affected or data is at risk.",
          "inputSchema": {"type": "object", "properties": {"title": {"type": "string", "description": "Short imperative"}, "spec": {"type": "string", "description": "What done looks like, constraints"}, "urgent": {"type": "boolean"}, "budget_tokens": {"type": "integer"}, "depends_on": {"type": "array", "items": {"type": "integer"}, "description": "Card IDs this card waits for"}, "design": {"type": "array", "items": {"type": "object", "properties": {"doc": {"type": "string", "description": "Path of the .figcraft document"}, "frame": {"type": "integer", "description": "Frame id (from the Design tab or FigCraft)"}}, "required": ["doc", "frame"]}, "description": "FigCraft frames this card implements: workers get their design context, reviewers compare the UI against them"}, "project": {"type": "string"}}, "required": ["title"]}},
@@ -167,9 +167,9 @@ pub fn tools() -> Value {
          "inputSchema": {"type": "object", "properties": {"card": {"type": "integer"}, "lane": {"type": "string", "enum": ["inbox", "building", "validating", "needs_you", "ready", "done"]}, "note": {"type": "string"}, "epoch": {"type": "integer", "description": "Your lease epoch (workers)"}, "depends_on": {"type": "array", "items": {"type": "integer"}, "description": "Optional replacement list of dependency card IDs"}, "project": {"type": "string"}}, "required": ["card", "lane"]}},
         {"name": "board_decide", "description": "Write a decision to the card's decision log: what was decided and why (contracts, trade-offs, what was ruled out).",
          "inputSchema": {"type": "object", "properties": {"card": {"type": "integer"}, "text": {"type": "string"}, "project": {"type": "string"}}, "required": ["card", "text"]}},
-        {"name": "spawn_worker", "description": "Start a worker on a card in its own git worktree and branch (moe/card-<id>); Moe leases the card to it. Refused for workers (spawn depth 1) and when the project's WIP limit is reached. The worker sees nothing of your conversation: the brief must say the goal, files/area, what done looks like and how to check it.",
+        {"name": "spawn_worker", "description": "Start a worker on a card in its own git worktree and branch (moe/card-<id>); Moe leases the card to it. Refused for workers (spawn depth 1) and when the project's WIP limit is reached. The worker sees nothing of your conversation: the brief must say the goal, files/area, what done looks like and how to check it. Reply contract: Moe reads git, disk and files off its UI thread, so the reply arrives a moment after the call (not instantly); just wait for it, and do not repeat the call.",
          "inputSchema": {"type": "object", "properties": {"card": {"type": "integer"}, "brief": {"type": "string"}, "agent": {"type": "string", "enum": ["claude", "codex", "agy"]}, "acknowledged": {"type": "boolean", "description": "The user accepted the card's high consequences (see board_list); without it such a card goes to needs_you instead of starting"}, "project": {"type": "string"}}, "required": ["card", "brief"]}},
-        {"name": "adr", "description": "Record an Architecture Decision Record in the project's docs/adr (MADR): one decision per ADR, with its context, the options considered and the consequences. ADRs are the project's memory: write one for every decision that is not obvious from the code (a contract, a data model, a trade-off, something ruled out). Never edit an old ADR's decision: supersede it with a new one (supersedes = its number). Moe commits it on the base branch.",
+        {"name": "adr", "description": "Record an Architecture Decision Record in the project's docs/adr (MADR): one decision per ADR, with its context, the options considered and the consequences. ADRs are the project's memory: write one for every decision that is not obvious from the code (a contract, a data model, a trade-off, something ruled out). Never edit an old ADR's decision: supersede it with a new one (supersedes = its number). Moe commits it on the base branch. Reply contract: Moe reads git, disk and files off its UI thread, so the reply arrives a moment after the call (not instantly); just wait for it, and do not repeat the call.",
          "inputSchema": {"type": "object", "properties": {
             "title": {"type": "string", "description": "The decision as a short statement, e.g. 'Store links in D1, not KV'"},
             "context": {"type": "string", "description": "The forces and facts that made a decision necessary"},
@@ -179,7 +179,7 @@ pub fn tools() -> Value {
             "status": {"type": "string", "enum": ["proposed", "accepted"]},
             "supersedes": {"type": "integer", "description": "Number of the ADR this replaces"},
             "card": {"type": "integer"}, "project": {"type": "string"}}, "required": ["title", "decision"]}},
-        {"name": "set_base_branch", "description": "Set the project's base branch: workers start from it and integrate merges into it. Ask the user which one when it is not set (board_list shows base_branch); never guess.",
+        {"name": "set_base_branch", "description": "Set the project's base branch: workers start from it and integrate merges into it. Ask the user which one when it is not set (board_list shows base_branch); never guess. Reply contract: Moe reads git, disk and files off its UI thread, so the reply arrives a moment after the call (not instantly); just wait for it, and do not repeat the call.",
          "inputSchema": {"type": "object", "properties": {"branch": {"type": "string"}, "project": {"type": "string"}}, "required": ["branch"]}},
         {"name": "integrate", "description": "Merge a ready card's branch into the project's checkout and run the gates on the whole. Serial: one at a time. Refused on a dirty checkout; a conflict or failed gates undo the merge and send the card back to building.",
          "inputSchema": {"type": "object", "properties": {"card": {"type": "integer"}, "project": {"type": "string"}}, "required": ["card"]}},
@@ -296,6 +296,22 @@ fn send(path: &Path, conn: &mut Option<(UnixStream, BufReader<UnixStream>)>, req
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Tool names are plain identifiers (clients dispatch by them), and the tools that answer after a
+    /// background read say so in their description.
+    #[test]
+    fn tool_names_are_plain_and_deferred_tools_document_the_async_reply() {
+        let all = tools();
+        let list = all["tools"].as_array().or(all.as_array()).expect("a list of tools");
+        for t in list {
+            let name = t["name"].as_str().unwrap();
+            assert!(!name.is_empty() && name.bytes().all(|b| b.is_ascii_lowercase() || b == b'_'), "bad tool name {name:?}");
+        }
+        for n in ["board_list", "spawn_worker", "adr", "set_base_branch"] {
+            let t = list.iter().find(|t| t["name"] == n).unwrap_or_else(|| panic!("{n} missing"));
+            assert!(t["description"].as_str().unwrap().contains("Reply contract"), "{n} does not document the async reply");
+        }
+    }
 
     #[test]
     fn tokens_are_32_hex_digits_and_differ() {

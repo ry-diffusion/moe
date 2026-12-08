@@ -65,7 +65,7 @@ impl Moe {
             return;
         }
         let Some(s) = self.session_mut(sid) else { return };
-        if s.turn_active() || s.queued.iter().any(|m| m.steering) {
+        if !s.can_send() || s.turn_active() || s.queued.iter().any(|m| m.steering) {
             return;
         }
         let handoff = s.queued.first().is_some_and(|m| m.system.as_deref() == Some("migrate"));
@@ -303,6 +303,11 @@ fn apply_pending(snap: &crate::pending::Snapshot, sessions: &mut [crate::session
         }
     }
     tracing::info!(queued = snap.queued.len(), notices = snap.coord_queue.len(), digests = snap.coord_later.len(), "pending queues restored");
+}
+
+#[cfg(test)]
+pub(super) fn apply_pending_for_test(snap: &crate::pending::Snapshot, sessions: &mut [crate::session::Session], coord_queue: &mut HashMap<u64, Vec<String>>) {
+    apply_pending(snap, sessions, coord_queue);
 }
 
 #[cfg(test)]

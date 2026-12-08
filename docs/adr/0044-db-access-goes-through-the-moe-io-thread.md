@@ -19,3 +19,9 @@ One thread for reads and writes: simpler, but a big save would delay reads. A po
 ## Consequences
 
 Call sites on the UI thread become async (cx.spawn + await) and see results one tick later. Ordering of writes is the queue's order. Quit must flush. Remaining phases: move UI hot paths, the remaining call sites, then name all std::thread::spawn and add the clippy lint.
+
+### Update (card #302): db_op spans, rolling stats and the "Slow I/O" indicator
+
+`iostats::run` wraps every op of `moe-io`, `moe-io-read` and a sync `store::with`/`read` from another thread in a `db_op` span (what, thread, queue_ms, run_ms, bytes/rows when known): DEBUG normally, WARN when queue + run pass 500 ms (`SLOW_OP`). The last 200 ops per thread stay in memory (p50/p95, slowest labels). The 250 ms one-shot toast (`store::slow_io`, `sync_slow_io_toast`, key `slow-io` as a toast) is replaced by a title-bar indicator: on when the p95 of queue + run over the last 30 s is above 2 s, or a queued job has waited more than 5 s; off only after 30 s with p95 under 1 s and nothing stuck. Clicking it opens a popover with the slowest labels (ms, count). It reads memory only, on the plugin tick. The constants are named in `iostats.rs`. Setting `io_warning` (Settings, "Slow I/O warning") gates it and is **off by default** until the thresholds are checked on a real slow disk.
+
+Removed log messages (one path now): "slow database operation (lock or busy wait)" and "slow database read" (>100 ms, in `store::with`/`read`), and "slow IO" / "database op" from `note_io`. Search the log for "slow database op" (WARN) or the `db_op` span (DEBUG) instead. Log volume: one DEBUG line per op, the same count as the old `note_io` debug line.

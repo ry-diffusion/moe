@@ -267,10 +267,61 @@ pub fn clean_target(dir: &Path) -> bool {
     let trash = dir.parent().unwrap_or(dir).join(format!(".trash-{}-{nanos}", dir.file_name().map_or_else(String::new, |n| n.to_string_lossy().into_owned())));
     let r = std::fs::rename(&target, &trash).and_then(|()| std::fs::remove_dir_all(&trash));
     tracing::info!(dir = %dir.display(), ok = r.is_ok(), "worker target cleaned");
+    if let Err(e) = &r {
+        // The half-deleted trash stays behind; `sweep_worktree_leftovers` retries it later.
+        tracing::warn!(dir = %dir.display(), trash = %trash.display(), error = %e, "worker target removal failed; the trash is left for the sweep");
+    }
     if r.is_ok() {
         let _ = std::fs::write(cleaned_marker(dir), "");
     }
     r.is_ok()
+}
+
+/// `.trash-*` (a target whose delete failed) or `.cleaned-card-N` (a marker): the only names the sweep may touch.
+fn leftover_kind(name: &str) -> Option<bool> {
+    if name.starts_with(".trash-") {
+        return Some(true);
+    }
+    let n = name.strip_prefix(".cleaned-card-")?;
+    (!n.is_empty() && n.bytes().all(|b| b.is_ascii_digit())).then_some(false)
+}
+
+/// Sweeps what `clean_target` leaves behind (ADR 0036) in the worktrees root `root`: `.trash-*` dirs (never in
+/// use, the rename is atomic) and `.cleaned-card-N` markers whose `card-N` worktree is gone. Looks only at direct
+/// children of `root` and of its project folders, and never follows symlinks. Blocking: run it off the UI
+/// thread. Returns the bytes freed.
+pub fn sweep_worktree_leftovers(root: &Path) -> u64 {
+    let mut dirs = vec![root.to_path_buf()];
+    if let Ok(rd) = std::fs::read_dir(root) {
+        dirs.extend(rd.flatten().filter(|e| e.file_type().is_ok_and(|t| t.is_dir()) && !e.file_name().to_string_lossy().starts_with('.')).map(|e| e.path()));
+    }
+    let mut freed = 0;
+    for dir in dirs {
+        let Ok(rd) = std::fs::read_dir(&dir) else { continue };
+        for entry in rd.flatten() {
+            let name = entry.file_name().to_string_lossy().into_owned();
+            let Some(is_trash) = leftover_kind(&name) else { continue };
+            let path = entry.path();
+            let Ok(meta) = std::fs::symlink_metadata(&path) else { continue };
+            if is_trash && meta.is_dir() {
+                let size = super::tmp_sweep::dir_size(&path);
+                let r = std::fs::remove_dir_all(&path);
+                tracing::info!(path = %path.display(), size_bytes = size, ok = r.is_ok(), "worktree sweep: trash");
+                if let Err(e) = r {
+                    tracing::warn!(path = %path.display(), error = %e, "worktree sweep: trash not removed; retried on the next sweep");
+                } else {
+                    freed += size;
+                }
+            } else if !is_trash && meta.is_file() {
+                let card = name.trim_start_matches(".cleaned-");
+                if std::fs::symlink_metadata(dir.join(card)).is_err() {
+                    let r = std::fs::remove_file(&path);
+                    tracing::info!(path = %path.display(), ok = r.is_ok(), "worktree sweep: stale marker");
+                }
+            }
+        }
+    }
+    freed
 }
 
 /// Runs the project's archive script, if any, before the worktree is removed. Blocking.
@@ -287,6 +338,10 @@ pub fn archive_worktree(project: &Path, dir: &Path, branch: &str, card: i64) {
 pub fn remove_worktree(project: &Path, dir: &Path, branch: &str, card: i64) -> Result<(), String> {
     archive_worktree(project, dir, branch, card);
     let r = git_worktree(project, &["worktree", "remove", &dir.display().to_string()]).map(|_| ());
+    if r.is_ok() {
+        // Only once the worktree is really gone: a live card's marker is never dropped.
+        let _ = std::fs::remove_file(cleaned_marker(dir));
+    }
     tracing::info!(card, dir = %dir.display(), ok = r.is_ok(), "worktree removed");
     r
 }
@@ -347,6 +402,28 @@ mod tests {
         mk(&out, true);
         assert!(!clean_target(&out) && out.join("target/debug/x").exists());
         let _ = std::fs::remove_dir_all(&out);
+    }
+
+    #[test]
+    fn sweep_removes_trash_and_stale_markers_only() {
+        let root = moe_tmp::TempPath::new("moe-wt-sweep", "");
+        let _ = std::fs::remove_dir_all(&root);
+        let proj = root.join("proj-1");
+        std::fs::create_dir_all(proj.join(".trash-card-1-5/debug")).unwrap();
+        std::fs::write(proj.join(".trash-card-1-5/debug/x"), "xxxx").unwrap();
+        std::fs::create_dir_all(proj.join("card-2/target")).unwrap();
+        std::fs::create_dir_all(proj.join("card-2/.trash-inside")).unwrap();
+        std::fs::write(proj.join(".cleaned-card-1"), "").unwrap(); // card-1 is gone: stale
+        std::fs::write(proj.join(".cleaned-card-2"), "").unwrap(); // card-2 is live
+        std::fs::write(proj.join(".cleaned-other"), "").unwrap();
+        std::fs::create_dir_all(proj.join("keep/.trash-deep")).unwrap();
+        let freed = sweep_worktree_leftovers(&root);
+        assert!(freed >= 4);
+        assert!(!proj.join(".trash-card-1-5").exists() && !proj.join(".cleaned-card-1").exists());
+        assert!(proj.join(".cleaned-card-2").exists(), "a live card's marker stays");
+        assert!(proj.join("card-2/target").exists() && proj.join("card-2/.trash-inside").exists(), "live card dirs untouched");
+        assert!(proj.join(".cleaned-other").exists() && proj.join("keep/.trash-deep").exists(), "other names and depths refused");
+        let _ = std::fs::remove_dir_all(&root);
     }
 
     #[test]

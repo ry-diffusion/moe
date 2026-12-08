@@ -3,6 +3,7 @@
 composer-placeholder = Describe a task or ask a question
 pick-folder = Choose the project folder
 attach = Attach images (⇧⌘A)
+loading-conversation = Loading conversation…
 connect-hint = If the agent needs a login, run it once in a terminal (claude, codex or agy) and try again.
 lang-tip = Language (⇧⌘L)
 untitled = New session
@@ -830,4 +831,12 @@ proj-collapse = Collapse
 proj-expand = Expand
 view-orch = Orchestrator
 view-board = Board
-slow-io = Slow I/O — Moe may not work properly
+slow-io = Slow I/O
+slow-io-body = Moe may not work correctly.
+slow-io-slowest = Slowest operations
+slow-io-row = { $ms } ms · { $n ->
+    [one] 1 time
+   *[other] { $n } times
+}
+set-io-warning = Slow I/O warning
+set-io-warning-hint = Shows "Slow I/O" in the title bar when the database is slow (p95 over 2 s in the last 30 s, or a job queued over 5 s) and clears after 30 s under 1 s. Turn it off if it misfires.

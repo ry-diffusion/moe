@@ -530,6 +530,18 @@ impl Db {
         Ok(())
     }
 
+    /// Updates the row-level columns of an existing session (title, archived, model, parent...) and
+    /// nothing else: not the transcript, not `acp_id` or `last_seq` (they go with it), never the
+    /// chunks. For a session whose transcript is not in memory yet. Returns whether the row exists.
+    pub fn update_session_row(&self, s: &SessionRow) -> Result<bool> {
+        let n = self.conn.execute(
+            "UPDATE sessions SET agent = ?2, cwd = ?3, title = ?4, level = ?5, model = ?6, effort = ?7, branch = ?8, parent = ?9, archived = ?10,
+               perm_mode = ?11, last_activity = ?12, role = ?13, card_id = ?14, worktree = ?15, profile_id = ?16 WHERE key = ?1",
+            params![s.key, s.agent, s.cwd, s.title, s.level, s.model, s.effort, s.branch, s.parent, s.archived, s.perm_mode, s.last_activity, s.role, s.card_id, s.worktree, s.profile_id],
+        )?;
+        Ok(n > 0)
+    }
+
     /// Saves the session row and its image blobs (`hash, mime, bytes`) in one transaction, so
     /// a crash never leaves a transcript pointing at a blob that was not written.
     pub fn save_session_with_blobs(&mut self, s: &SessionRow, blobs: &[(&str, &str, &[u8])]) -> Result<()> {
@@ -570,6 +582,19 @@ impl Db {
         for row in st.query_map([], |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?)))? {
             let (k, b) = row?;
             out.entry(k).or_default().push(b);
+        }
+        Ok(out)
+    }
+
+    /// For each of `keys` that exists: the row's part of the transcript and its item slices in order.
+    pub fn transcript_parts(&self, keys: &[String]) -> Result<Vec<(String, String, Vec<String>)>> {
+        let mut row = self.conn.prepare("SELECT transcript FROM sessions WHERE key = ?1")?;
+        let mut slices = self.conn.prepare("SELECT body FROM session_chunks WHERE key = ?1 ORDER BY idx")?;
+        let mut out = vec![];
+        for k in keys {
+            let Some(t) = row.query_row([k], |r| r.get::<_, String>(0)).optional()? else { continue };
+            let bodies = slices.query_map([k], |r| r.get::<_, String>(0))?.collect::<rusqlite::Result<Vec<_>>>()?;
+            out.push((k.clone(), t, bodies));
         }
         Ok(out)
     }
@@ -634,10 +659,20 @@ impl Db {
 
     /// Sessions in the user's order (`ord`), then newest first.
     pub fn sessions(&self) -> Result<Vec<SessionRow>> {
-        let mut st = self.conn.prepare(
-            "SELECT key, agent, cwd, title, level, model, effort, branch, parent, archived, perm_mode, last_activity, role, card_id, worktree, acp_id, last_seq, profile_id, transcript
-             FROM sessions ORDER BY ord ASC, last_activity DESC",
-        )?;
+        self.sessions_with("transcript")
+    }
+
+    /// Like `sessions`, but every `transcript` is empty: the rows are cheap to read and the
+    /// transcripts come later, per session, from `transcript_parts` (card #285).
+    pub fn session_rows(&self) -> Result<Vec<SessionRow>> {
+        self.sessions_with("''")
+    }
+
+    fn sessions_with(&self, transcript_column: &str) -> Result<Vec<SessionRow>> {
+        let mut st = self.conn.prepare(&format!(
+            "SELECT key, agent, cwd, title, level, model, effort, branch, parent, archived, perm_mode, last_activity, role, card_id, worktree, acp_id, last_seq, profile_id, {transcript_column}
+             FROM sessions ORDER BY ord ASC, last_activity DESC"
+        ))?;
         let rows = st.query_map([], |r| {
             Ok(SessionRow {
                 key: r.get(0)?,

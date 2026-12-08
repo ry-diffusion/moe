@@ -29,11 +29,8 @@ pub fn with<T>(what: &str, f: impl FnOnce(&mut Db) -> moe_db::Result<T>) -> Opti
     let started = std::time::Instant::now();
     let mut g = DB.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
     let db = g.as_mut()?;
-    let r = f(db);
-    // A write waits on the writer thread's transaction (SQLite allows one writer): name it when it shows.
-    if started.elapsed() > std::time::Duration::from_millis(100) {
-        tracing::warn!(what, ms = started.elapsed().as_millis() as u64, "slow database operation (lock or busy wait)");
-    }
+    // A write waits on the writer thread's transaction (SQLite allows one writer): the lock wait counts as queue time.
+    let r = traced("sync", what, started, || f(db));
     match r {
         Ok(v) => Some(v),
         Err(e) => {
@@ -134,6 +131,15 @@ pub fn prefill_settings() {
     }
 }
 
+/// Runs a sync op under a `db_op` span. On the io threads (the shared-connection fallback) the job is
+/// already traced by its own span, so it just runs.
+fn traced<R>(thread: &'static str, what: &str, queued: std::time::Instant, f: impl FnOnce() -> R) -> R {
+    if std::thread::current().name().is_some_and(|n| n.starts_with("moe-io")) {
+        return f();
+    }
+    crate::iostats::run(thread, what, queued, |_| f())
+}
+
 /// The app's read-only connection: in WAL a reader never waits for a writer, so reads (cards, events,
 /// settings, frames) go here and do not queue behind a write's busy wait on `DB` (ADR 0040).
 /// Opened after `DB`, which creates and migrates the file; None when it cannot be opened.
@@ -157,11 +163,8 @@ pub fn read<T>(what: &str, f: impl FnOnce(&Db) -> moe_db::Result<T>) -> Option<T
         drop(g);
         return with(what, |db| f(db));
     };
-    let r = f(db);
+    let r = traced("sync", what, started, || f(db));
     drop(g);
-    if started.elapsed() > std::time::Duration::from_millis(100) {
-        tracing::warn!(what, ms = started.elapsed().as_millis() as u64, "slow database read");
-    }
     match r {
         Ok(v) => Some(v),
         Err(e) => {
@@ -183,7 +186,7 @@ fn secs(t: SystemTime) -> i64 {
 
 pub fn save(s: &Session, parent_key: Option<&str>) {
     let Some(row) = row_of(s, parent_key) else {
-        tracing::warn!(key = %s.key, "transcript was unreadable at load; not saving this session so the stored row is kept");
+        save_row_only(s, parent_key);
         return;
     };
     // Serializing a long transcript (images as base64) takes ~1 s: the writer thread does it.
@@ -191,11 +194,23 @@ pub fn save(s: &Session, parent_key: Option<&str>) {
     send(Job::Save(Box::new(row), Box::new(snapshot(&s.key, &s.t))));
 }
 
+/// A session whose transcript is not in memory (still loading): only its row-level columns are
+/// written, by an UPDATE that never touches the transcript or the chunks, so a rename or archive
+/// right before quitting is kept. An unreadable one is not written at all.
+fn save_row_only(s: &Session, parent_key: Option<&str>) {
+    if s.transcript_unreadable {
+        tracing::warn!(key = %s.key, "transcript unreadable; not saving this session so the stored row is kept");
+        return;
+    }
+    let row = row_fields(s, parent_key);
+    drop(call("save session row", move |db| db.update_session_row(&row)));
+}
+
 /// Like `save`, but always the whole transcript: the quit/flush path must not depend on partial
 /// saves that may have failed earlier (card #266).
 pub fn save_full(s: &Session, parent_key: Option<&str>) {
     let Some(row) = row_of(s, parent_key) else {
-        tracing::warn!(key = %s.key, "transcript was unreadable at load; not saving this session so the stored row is kept");
+        save_row_only(s, parent_key);
         return;
     };
     // The next partial save must not trust what the main thread thinks it sent.
@@ -323,10 +338,9 @@ enum Job {
     Run(Run),
 }
 
-/// A request for the io thread: what it is (for the log), when it was queued, and the work.
+/// A request for the io thread: what it is (for the log) and the work.
 struct Run {
     what: &'static str,
-    queued: std::time::Instant,
     work: Box<dyn FnOnce(&mut Db) + Send>,
 }
 
@@ -367,9 +381,16 @@ fn writer_loop(rx: std::sync::mpsc::Receiver<Job>, mut own: Option<Db>) {
     while let Ok(first) = rx.recv() {
         let mut batch = vec![first];
         batch.extend(rx.try_iter());
-        for job in coalesce(batch) {
+        let sent = batch.len();
+        let jobs = coalesce(batch);
+        // Jobs coalesced away never run: they leave the queue now.
+        for _ in jobs.len()..sent {
+            crate::iostats::dequeued(false);
+        }
+        for job in jobs {
+            let queued = crate::iostats::dequeued(false).unwrap_or_else(std::time::Instant::now);
             match job {
-                Job::Save(mut row, mut t) => {
+                Job::Save(mut row, mut t) => crate::iostats::run("moe-io", "save session", queued, |x| {
                     let started = std::time::Instant::now();
                     let chunked = *chunked.get_or_insert_with(|| match own.as_ref() {
                         Some(db) => backup_once(db),
@@ -380,16 +401,16 @@ fn writer_loop(rx: std::sync::mpsc::Receiver<Job>, mut own: Option<Db>) {
                         Some(db) => write_snapshot(db, &mut written, chunked, &mut row, &mut t).map_err(|e| tracing::warn!(key = %row.key, error = %e, "saving session failed")).ok(),
                         None => with("save session", |db| write_snapshot(db, &mut written, chunked, &mut row, &mut t)),
                     };
-                    let took = started.elapsed();
                     match r {
-                        Some(bytes) => tracing::info!(key = %row.key, bytes, ms = took.as_millis() as u64, "session saved"),
+                        Some(bytes) => {
+                            x.bytes = Some(bytes as u64);
+                            tracing::info!(key = %row.key, bytes, ms = started.elapsed().as_millis() as u64, "session saved");
+                        }
                         // Slices the main thread counted as sent may not be on disk: next save rewrites all.
                         None => after_failed_save(&mut written, &row.key),
                     }
-                    note_io("save session", std::time::Duration::ZERO, took);
-                }
-                Job::Delete(key) => {
-                    let started = std::time::Instant::now();
+                }),
+                Job::Delete(key) => crate::iostats::run("moe-io", "delete session", queued, |_| {
                     written.remove(&key);
                     forget(&key);
                     if let Some(db) = own.as_mut() {
@@ -399,68 +420,32 @@ fn writer_loop(rx: std::sync::mpsc::Receiver<Job>, mut own: Option<Db>) {
                     } else {
                         with("delete session", |db| db.delete_session(&key));
                     }
-                    note_io("delete session", std::time::Duration::ZERO, started.elapsed());
-                }
-                Job::Gc => {
-                    let started = std::time::Instant::now();
+                }),
+                Job::Gc => crate::iostats::run("moe-io", "blob gc", queued, |x| {
                     let r = match own.as_ref() {
                         Some(db) => db.gc_blobs().map_err(|e| tracing::warn!(error = %e, "blob gc failed")).ok(),
                         None => with("blob gc", |db| db.gc_blobs()),
                     };
                     if let Some(n) = r {
+                        x.rows = Some(n as u64);
                         tracing::info!(removed = n, "unreferenced image blobs deleted");
                     }
-                    note_io("blob gc", std::time::Duration::ZERO, started.elapsed());
-                }
+                }),
                 Job::Flush(done) => {
                     let _ = done.send(());
                 }
-                Job::Run(Run { what, queued, work }) => {
-                    let started = std::time::Instant::now();
-                    let wait = started.duration_since(queued);
-                    match own.as_mut() {
-                        Some(db) => work(db),
-                        None => {
-                            with(what, |db| {
-                                work(db);
-                                Ok(())
-                            });
-                        }
+                Job::Run(Run { what, work }) => crate::iostats::run("moe-io", what, queued, |_| match own.as_mut() {
+                    Some(db) => work(db),
+                    None => {
+                        with(what, |db| {
+                            work(db);
+                            Ok(())
+                        });
                     }
-                    note_io(what, wait, started.elapsed());
-                }
+                }),
             }
         }
     }
-}
-
-/// Past this, an op (or its wait in the queue) makes the UI warn that IO is slow.
-const SLOW_IO: std::time::Duration = std::time::Duration::from_millis(250);
-/// How long the warning stays after the last slow op.
-const SLOW_IO_HOLD: std::time::Duration = std::time::Duration::from_secs(10);
-
-/// Milliseconds since the first IO note, plus 1 (0 means "never"), of the last slow op.
-static LAST_SLOW: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
-static IO_EPOCH: LazyLock<std::time::Instant> = LazyLock::new(std::time::Instant::now);
-
-/// Logs one database op (what, ms, queue wait) and raises the slow-IO state when either passes `SLOW_IO`.
-fn note_io(what: &str, wait: std::time::Duration, took: std::time::Duration) {
-    let (wait_ms, ms) = (wait.as_millis() as u64, took.as_millis() as u64);
-    if wait > SLOW_IO || took > SLOW_IO {
-        tracing::warn!(what, ms, wait_ms, "slow IO");
-        LAST_SLOW.store(IO_EPOCH.elapsed().as_millis() as u64 + 1, std::sync::atomic::Ordering::Relaxed);
-    } else {
-        tracing::debug!(what, ms, wait_ms, "database op");
-    }
-}
-
-/// True from a slow op until 10 s pass without another: the UI shows "slow IO" meanwhile.
-pub fn slow_io() -> bool {
-    still_slow(LAST_SLOW.load(std::sync::atomic::Ordering::Relaxed), IO_EPOCH.elapsed().as_millis() as u64)
-}
-
-fn still_slow(last: u64, now_ms: u64) -> bool {
-    last != 0 && now_ms + 1 < last + SLOW_IO_HOLD.as_millis() as u64
 }
 
 /// Runs `f` on the io thread's writer connection, in order after every save, delete and call queued
@@ -473,7 +458,7 @@ pub fn call<T: Send + 'static>(what: &'static str, f: impl FnOnce(&mut Db) -> mo
         let r = f(db).map_err(|e| tracing::warn!(what, error = %e, "database operation failed")).ok();
         let _ = tx.send(r);
     });
-    send(Job::Run(Run { what, queued: std::time::Instant::now(), work }));
+    send(Job::Run(Run { what, work }));
     async move { rx.await.ok().flatten() }
 }
 
@@ -488,9 +473,8 @@ static READER: LazyLock<Mutex<std::sync::mpsc::Sender<(&'static str, std::time::
         LazyLock::force(&DB);
         let own = Db::open_read_only_default().map_err(|e| tracing::warn!(error = %e, "read-only connection unavailable; async reads use the shared one")).ok();
         for (what, queued, work) in rx {
-            let started = std::time::Instant::now();
-            let wait = started.duration_since(queued);
-            match own.as_ref() {
+            crate::iostats::dequeued(true);
+            crate::iostats::run("moe-io-read", what, queued, |_| match own.as_ref() {
                 Some(db) => work(db),
                 None => {
                     with(what, |db| {
@@ -498,8 +482,7 @@ static READER: LazyLock<Mutex<std::sync::mpsc::Sender<(&'static str, std::time::
                         Ok(())
                     });
                 }
-            }
-            note_io(what, wait, started.elapsed());
+            });
         }
     });
     if let Err(e) = spawned {
@@ -518,7 +501,9 @@ pub fn read_async<T: Send + 'static>(what: &'static str, f: impl FnOnce(&Db) -> 
         let _ = tx.send(r);
     });
     let q = READER.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+    crate::iostats::enqueued(true);
     if q.send((what, std::time::Instant::now(), work)).is_err() {
+        crate::iostats::dequeued(true);
         tracing::error!(what, "moe-io-read is gone; read dropped");
     }
     async move { rx.await.ok().flatten() }
@@ -650,7 +635,9 @@ fn write_save(db: &mut Db, written: &mut Written, chunked: bool, row: &mut Sessi
 
 fn send(job: Job) {
     let tx = WRITER.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+    crate::iostats::enqueued(false);
     if tx.send(job).is_err() {
+        crate::iostats::dequeued(false);
         tracing::error!("store writer is gone; change not saved");
     }
 }
@@ -688,10 +675,16 @@ pub fn flush() {
 
 /// The row to store; None for a session whose saved transcript could not be read.
 fn row_of(s: &Session, parent_key: Option<&str>) -> Option<SessionRow> {
-    if s.transcript_unreadable {
+    // Not loaded yet: saving would write an empty transcript over the real one.
+    if s.transcript_unreadable || !s.transcript_loaded {
         return None;
     }
-    Some(SessionRow {
+    Some(row_fields(s, parent_key))
+}
+
+/// The row's columns from the session, with an empty transcript.
+fn row_fields(s: &Session, parent_key: Option<&str>) -> SessionRow {
+    SessionRow {
         key: s.key.clone(),
         agent: s.agent.code().into(),
         cwd: s.cwd.display().to_string(),
@@ -712,7 +705,7 @@ fn row_of(s: &Session, parent_key: Option<&str>) -> Option<SessionRow> {
         last_seq: s.last_seq as i64,
         profile_id: s.profile_id.clone(),
         transcript: String::new(),
-    })
+    }
 }
 
 pub fn delete(key: &str) {
@@ -769,12 +762,13 @@ fn import_json() {
     tracing::info!(count = n, from = %dir.display(), "old JSON sessions imported into SQLite");
 }
 
-/// Saved sessions in sidebar order, with ids from `next_id` on. Parents are linked by key.
-pub fn load_all(mut next_id: impl FnMut() -> u64) -> Vec<Session> {
+/// Saved sessions in sidebar order, with ids from `next_id` on, parents linked by key. Only the
+/// rows: titles and metadata, no transcripts. Each session is `transcript_loaded == false` until
+/// `load_transcripts` fills it in (card #285), and is not saved before that.
+pub fn load_rows(mut next_id: impl FnMut() -> u64) -> Vec<Session> {
     import_json();
     schedule_gc();
-    let rows = read("load sessions", Db::sessions).unwrap_or_default();
-    let mut chunks = read("load item slices", Db::all_chunks).unwrap_or_default();
+    let rows = read("load sessions", Db::session_rows).unwrap_or_default();
     let mut out: Vec<(Session, Option<String>)> = vec![];
     for r in rows {
         let Some(agent) = AgentKind::from_code(&r.agent) else { continue };
@@ -784,7 +778,8 @@ pub fn load_all(mut next_id: impl FnMut() -> u64) -> Vec<Session> {
         s.title = r.title;
         s.model = r.model;
         s.effort = r.effort;
-        s.branch_name = r.branch.or_else(|| crate::session::git_branch(&s.cwd));
+        // A row without a branch gets it from git in the launch probe (card #285), not here.
+        s.branch_name = r.branch;
         s.archived = r.archived;
         s.perm_mode = r.perm_mode;
         s.role = r.role;
@@ -794,67 +789,106 @@ pub fn load_all(mut next_id: impl FnMut() -> u64) -> Vec<Session> {
         s.last_seq = r.last_seq.max(0) as u64;
         s.profile_id = r.profile_id;
         s.last_activity = UNIX_EPOCH + std::time::Duration::from_secs(r.last_activity.max(0) as u64);
-        let slices = chunks.remove(&s.key).unwrap_or_default();
-        let parsed = serde_json::from_str::<Transcript>(&r.transcript).and_then(|mut t| {
-            t.items = merge_items(std::mem::take(&mut t.items), &slices)?;
-            Ok(t)
-        });
-        match parsed {
-            Ok(mut t) => {
-                // An unanswered prompt can still be answered when its agent lives on under its
-                // holder; otherwise its process is gone and nothing could answer it.
-                if !moe_acp::hold::alive(&s.key) {
-                    t.items.retain(|it| !matches!(it, moe_core::Item::Permission(p) if p.answer.is_none()));
-                }
-                // Saved before Moe marked its own messages: recognize them by their opening.
-                for it in &mut t.items {
-                    if let moe_core::Item::User { text, system: system @ None, .. } = it {
-                        *system = if text.starts_with("You are Moe's orchestrator") {
-                            Some("orchestrator".into())
-                        } else if text.starts_with("You are a Moe worker") {
-                            Some("worker".into())
-                        } else if text.starts_with("[moe] ") {
-                            Some("note".into())
-                        } else {
-                            None
-                        };
-                    }
-                }
-                s.t = t;
-            }
-            Err(e) => {
-                match backup_unreadable_transcript(&data_dir().join("corrupt-transcripts"), &s.key, &[r.transcript.as_str()].into_iter().chain(slices.iter().map(String::as_str)).collect::<Vec<_>>().join("\n")) {
-                    Ok(path) => {
-                        tracing::error!(key = %s.key, error = %e, backup = %path.display(), "transcript unreadable; backed up original and continuing so new turns are saved");
-                    }
-                    Err(be) => {
-                        tracing::error!(key = %s.key, error = %e, backup_error = %be, "transcript unreadable and backup failed; session kept without history and never saved over the stored row");
-                        s.transcript_unreadable = true;
-                    }
-                }
-            }
-        }
-        s.t.normalize_mcp();
+        s.transcript_loaded = false;
         out.push((s, r.parent));
     }
-    // Images are saved by hash: fetch every blob in one query.
-    let hashes: Vec<String> = out.iter_mut().flat_map(|(s, _)| s.t.unresolved_hashes()).collect();
-    if !hashes.is_empty() {
-        // If the query fails the images stay unresolved (hash kept), so a save never drops them.
-        if let Some(blobs) = read("load image blobs", |db| db.get_blobs(&hashes)) {
-            for (s, _) in &mut out {
-                s.t.resolve_images(|h| blobs.get(h).cloned());
-            }
-        }
-    }
     let keys: Vec<(String, u64)> = out.iter().map(|(s, _)| (s.key.clone(), s.id)).collect();
-    tracing::info!(count = out.len(), "sessions loaded");
+    tracing::info!(count = out.len(), "session rows loaded; transcripts follow");
     out.into_iter()
         .map(|(mut s, parent)| {
             s.parent = parent.and_then(|p| keys.iter().find(|(k, _)| *k == p).map(|(_, id)| *id));
             s
         })
         .collect()
+}
+
+/// One session's transcript as read in the background.
+pub struct LoadedTranscript {
+    pub key: String,
+    /// Err(the stored text, row and slices) when it could not be parsed.
+    pub t: Result<Transcript, (String, String)>,
+}
+
+/// Reads and parses the transcripts of `keys` (row part, slices, image blobs), off the UI thread.
+pub fn load_transcripts(db: &Db, keys: &[String]) -> moe_db::Result<Vec<LoadedTranscript>> {
+    let started = std::time::Instant::now();
+    let parts = db.transcript_parts(keys)?;
+    let mut out: Vec<LoadedTranscript> = parts
+        .into_iter()
+        .map(|(key, row, slices)| {
+            let parsed = serde_json::from_str::<Transcript>(&row).and_then(|mut t| {
+                t.items = merge_items(std::mem::take(&mut t.items), &slices)?;
+                Ok(t)
+            });
+            let t = match parsed {
+                Ok(mut t) => {
+                    // An unanswered prompt can still be answered when its agent lives on under its
+                    // holder; otherwise its process is gone and nothing could answer it.
+                    if !moe_acp::hold::alive(&key) {
+                        t.items.retain(|it| !matches!(it, moe_core::Item::Permission(p) if p.answer.is_none()));
+                    }
+                    mark_moe_messages(&mut t);
+                    Ok(t)
+                }
+                Err(e) => Err((e.to_string(), [row.as_str()].into_iter().chain(slices.iter().map(String::as_str)).collect::<Vec<_>>().join("\n"))),
+            };
+            LoadedTranscript { key, t }
+        })
+        .collect();
+    for l in &mut out {
+        if let Ok(t) = &mut l.t {
+            t.normalize_mcp();
+        }
+    }
+    // Images are saved by hash: fetch every blob in one query.
+    let hashes: Vec<String> = out.iter_mut().filter_map(|l| l.t.as_mut().ok()).flat_map(moe_core::Transcript::unresolved_hashes).collect();
+    if !hashes.is_empty() {
+        // If the query fails the images stay unresolved (hash kept), so a save never drops them.
+        match db.get_blobs(&hashes) {
+            Ok(blobs) => {
+                for l in &mut out {
+                    if let Ok(t) = &mut l.t {
+                        t.resolve_images(|h| blobs.get(h).cloned());
+                    }
+                }
+            }
+            Err(e) => tracing::warn!(error = %e, "load image blobs failed; images stay unresolved"),
+        }
+    }
+    tracing::info!(count = out.len(), ms = started.elapsed().as_millis() as u64, "transcripts loaded");
+    Ok(out)
+}
+
+/// Saved before Moe marked its own messages: recognize them by their opening.
+fn mark_moe_messages(t: &mut Transcript) {
+    for it in &mut t.items {
+        if let moe_core::Item::User { text, system: system @ None, .. } = it {
+            *system = if text.starts_with("You are Moe's orchestrator") {
+                Some("orchestrator".into())
+            } else if text.starts_with("You are a Moe worker") {
+                Some("worker".into())
+            } else if text.starts_with("[moe] ") {
+                Some("note".into())
+            } else {
+                None
+            };
+        }
+    }
+}
+
+/// Backs up the stored text of a transcript that could not be parsed. Err when the backup failed
+/// too: then the session must never be saved over the stored row.
+pub fn back_up_unreadable(key: &str, error: &str, raw: &str) -> bool {
+    match backup_unreadable_transcript(&data_dir().join("corrupt-transcripts"), key, raw) {
+        Ok(path) => {
+            tracing::error!(key, error, backup = %path.display(), "transcript unreadable; backed up original and continuing so new turns are saved");
+            true
+        }
+        Err(be) => {
+            tracing::error!(key, error, backup_error = %be, "transcript unreadable and backup failed; session kept without history and never saved over the stored row");
+            false
+        }
+    }
 }
 
 /// Saves a copy of an unreadable transcript so the original data is never lost, allowing the
@@ -971,6 +1005,87 @@ mod tests {
 
     fn imgs_of(t: &mut Transcript) -> Vec<moe_core::Img> {
         t.images().into_iter().cloned().collect()
+    }
+
+    #[test]
+    fn rows_come_without_transcripts_and_the_transcripts_load_apart() {
+        let (mut db, _p) = temp_db("lazy");
+        let img = moe_core::Img::new("image/png", vec![9; 500]);
+        let (mut row, mut t) = with_images("a", vec![img.clone()]);
+        write_save(&mut db, &mut Written::new(), true, &mut row, &mut t).unwrap();
+        let rows = db.session_rows().unwrap();
+        assert_eq!(rows.len(), 1);
+        assert!(rows[0].transcript.is_empty(), "rows alone must not carry the transcript");
+        let mut loaded = load_transcripts(&db, &["a".to_string(), "missing".to_string()]).unwrap();
+        assert_eq!(loaded.len(), 1, "a key with no row is skipped");
+        let mut got = loaded.remove(0).t.expect("parsed");
+        assert_eq!(got.items.len(), 1);
+        assert_eq!(imgs_of(&mut got), vec![img], "image blobs are resolved in the background load");
+    }
+
+    /// Cold-start numbers on a COPY of moe.db: `MOE_BENCH_DB=/copy/moe.db cargo test -p moe --release? bench_cold_load -- --ignored --nocapture`.
+    #[test]
+    #[ignore = "needs MOE_BENCH_DB, a copy of a real moe.db"]
+    fn bench_cold_load() {
+        let Ok(path) = std::env::var("MOE_BENCH_DB") else { return };
+        let db = Db::open_read_only(std::path::Path::new(&path)).unwrap();
+        let t = std::time::Instant::now();
+        let rows = db.sessions().unwrap();
+        let chunks = db.all_chunks().unwrap();
+        let old_sync_db = t.elapsed();
+        println!("before: sessions+all_chunks {old_sync_db:?} ({} rows, {} sessions with slices)", rows.len(), chunks.len());
+        drop((rows, chunks));
+        let t = std::time::Instant::now();
+        let keys_all: Vec<String> = db.session_rows().unwrap().into_iter().map(|r| r.key).collect();
+        println!("after step 1, synchronous part (session_rows): {:?}", t.elapsed());
+        let t = std::time::Instant::now();
+        let all = load_transcripts(&db, &keys_all).unwrap();
+        println!("transcripts parse+blobs for all {} sessions (was synchronous, now background): {:?}", all.len(), t.elapsed());
+        let t = std::time::Instant::now();
+        let live: Vec<String> = db.session_rows().unwrap().into_iter().filter(|r| !r.archived).map(|r| r.key).collect();
+        let some = load_transcripts(&db, &live).unwrap();
+        println!("background load of non-archived only ({}): {:?}", some.len(), t.elapsed());
+    }
+
+    #[test]
+    fn rename_and_archive_of_an_unloaded_session_persist_and_leave_the_chunks_alone() {
+        let (mut db, p) = temp_db("rowonly");
+        let (mut row, mut t) = with_images("a", vec![]);
+        for _ in 0..120 {
+            t.push_user("x".into(), vec![]);
+        }
+        write_save(&mut db, &mut Written::new(), true, &mut row, &mut t).unwrap();
+        let before = db.all_chunks().unwrap();
+        let (acp_before, seq_before) = db.sessions().unwrap().iter().map(|r| (r.acp_id.clone(), r.last_seq)).next().unwrap();
+        let mut s = Session::new(1, AgentKind::Claude, PathBuf::from("/x"), Level::default());
+        s.key = "a".into();
+        s.transcript_loaded = false;
+        s.title = "renamed".into();
+        s.archived = true;
+        s.acp_id = Some("must-not-be-written".into());
+        s.last_seq = 99;
+        assert!(db.update_session_row(&row_fields(&s, None)).unwrap());
+        drop(db);
+        let db = Db::open(&p).unwrap();
+        let r = db.sessions().unwrap().remove(0);
+        assert_eq!((r.title.as_str(), r.archived), ("renamed", true));
+        assert_eq!((r.acp_id, r.last_seq), (acp_before, seq_before), "the resume token goes with the transcript");
+        assert_eq!(db.all_chunks().unwrap(), before, "chunks untouched");
+        let mut loaded = load_transcripts(&db, &["a".to_string()]).unwrap();
+        assert_eq!(loaded.remove(0).t.unwrap().items.len(), 121);
+        // A missing row is not created.
+        let mut ghost = row_fields(&s, None);
+        ghost.key = "ghost".into();
+        assert!(!db.update_session_row(&ghost).unwrap());
+    }
+
+    #[test]
+    fn a_session_whose_transcript_has_not_loaded_is_never_saved() {
+        let mut s = Session::new(1, AgentKind::Claude, PathBuf::from("/tmp"), Level::default());
+        s.transcript_loaded = false;
+        assert!(row_of(&s, None).is_none(), "saving would write an empty transcript over the real one");
+        s.apply_transcript(Ok(Transcript::default()));
+        assert!(row_of(&s, None).is_some());
     }
 
     #[test]
@@ -1307,14 +1422,6 @@ mod tests {
     }
 
     #[test]
-    fn slow_io_holds_for_ten_seconds_after_the_last_slow_op() {
-        assert!(!still_slow(0, 100));
-        assert!(still_slow(1_001, 1_000));
-        assert!(still_slow(1_001, 10_999));
-        assert!(!still_slow(1_001, 11_001));
-    }
-
-    #[test]
     fn calls_run_in_queue_order_and_a_write_before_flush_is_on_disk() {
         let (_db, path) = temp_db("io-order");
         let (tx, rx) = std::sync::mpsc::channel::<Job>();
@@ -1327,7 +1434,7 @@ mod tests {
                 db.set_setting("order", &i.to_string()).unwrap();
                 rtx.send(i).unwrap();
             });
-            tx.send(Job::Run(Run { what: "test write", queued: std::time::Instant::now(), work })).unwrap();
+            tx.send(Job::Run(Run { what: "test write", work })).unwrap();
         }
         // Quit: flush, then the file holds the last write.
         let (ftx, frx) = std::sync::mpsc::channel();
@@ -1349,7 +1456,7 @@ mod tests {
             db.set_setting("k", "v").unwrap();
             std::thread::sleep(std::time::Duration::from_millis(800));
         });
-        tx.send(Job::Run(Run { what: "long write", queued: std::time::Instant::now(), work })).unwrap();
+        tx.send(Job::Run(Run { what: "long write", work })).unwrap();
         std::thread::sleep(std::time::Duration::from_millis(100));
         let started = std::time::Instant::now();
         let ro = Db::open_read_only(&path).unwrap();
