@@ -112,9 +112,6 @@ pub fn save_full(s: &Session, parent_key: Option<&str>) {
     send(Job::Save(Box::new(row), Box::new(Snapshot::Full(s.t.clone()))));
 }
 
-/// Sessions whose last save failed: `flush` reports them so a quit never loses messages silently.
-static FAILED: LazyLock<Mutex<std::collections::HashSet<String>>> = LazyLock::new(Default::default);
-
 /// What the main thread hands the writer: the whole transcript (first save of a run, or the
 /// inline fallback) or only the slices that changed.
 enum Snapshot {
@@ -158,7 +155,6 @@ pub fn release_memory(key: &str) {
 fn after_failed_save(written: &mut Written, key: &str) {
     written.remove(key);
     forget(key);
-    FAILED.lock().unwrap_or_else(std::sync::PoisonError::into_inner).insert(key.to_string());
 }
 
 fn snapshot(key: &str, t: &Transcript) -> Snapshot {
@@ -268,10 +264,7 @@ static WRITER: LazyLock<Mutex<std::sync::mpsc::Sender<Job>>> = LazyLock::new(|| 
                             None => with("save session", |db| write_snapshot(db, &mut written, chunked, &mut row, &mut t)),
                         };
                         match r {
-                            Some(bytes) => {
-                                FAILED.lock().unwrap_or_else(std::sync::PoisonError::into_inner).remove(&row.key);
-                                tracing::info!(key = %row.key, bytes, ms = started.elapsed().as_millis() as u64, "session saved");
-                            }
+                            Some(bytes) => tracing::info!(key = %row.key, bytes, ms = started.elapsed().as_millis() as u64, "session saved"),
                             // Slices the main thread counted as sent may not be on disk: next save rewrites all.
                             None => after_failed_save(&mut written, &row.key),
                         }
@@ -462,20 +455,13 @@ fn schedule_gc() {
     });
 }
 
-/// Blocks until every save and delete sent so far is on disk (before quitting). Returns false
-/// when the writer timed out or a session's last save failed: messages may not be on disk.
-pub fn flush() -> bool {
+/// Blocks until every save and delete sent so far is on disk (before quitting).
+pub fn flush() {
     let (tx, rx) = std::sync::mpsc::channel();
     send(Job::Flush(tx));
     if rx.recv_timeout(std::time::Duration::from_secs(30)).is_err() {
         tracing::error!("store writer did not finish within 30 s; some sessions may not be saved");
-        return false;
     }
-    let failed = FAILED.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
-    if !failed.is_empty() {
-        tracing::error!(sessions = ?failed, "saving sessions failed; their latest messages are not on disk");
-    }
-    failed.is_empty()
 }
 
 /// The row to store; None for a session whose saved transcript could not be read.
