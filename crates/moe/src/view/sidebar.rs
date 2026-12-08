@@ -252,11 +252,9 @@ impl Moe {
                 }
             }
         }
-        if self.show_archived {
-            for s in self.sessions.iter().filter(|s| s.archived) {
-                vis_ids.push(s.id);
-            }
-        }
+        let archived_ids = if self.show_archived { archived_newest_first(self.sessions.iter().filter(|s| s.archived).map(|s| s.id)) } else { vec![] };
+        let archived_shown = archived_rows_to_build(archived_ids.len(), self.archived_pages);
+        vis_ids.extend(archived_ids.iter().take(archived_shown));
         let visible = Arc::new(vis_ids);
         let mut list = v_flex().gap(z(1.));
         for (n, proj) in self.projects.iter().enumerate() {
@@ -591,8 +589,32 @@ impl Moe {
                         )
                         .child(div().id("projects").flex_1().min_h_0().overflow_y_scroll().pb(z(12.)).child(list).when(self.show_archived, |d| {
                             let mut arch = v_flex().pt(z(12.)).child(div().px(z(8.)).pb(z(4.)).text_size(z(13.)).text_color(p.subtle).child(i.t("archived")));
-                            for s in self.sessions.iter().filter(|s| s.archived) {
-                                arch = arch.child(self.session_row(s, 10., &visible, p, cx));
+                            // Only the newest page(s) are built: a row per archived session (536+) made every frame lay out the whole tree (#326).
+                            for id in archived_ids.iter().take(archived_shown) {
+                                if let Some(s) = self.sessions.iter().find(|s| s.id == *id) {
+                                    arch = arch.child(self.session_row(s, 10., &visible, p, cx));
+                                }
+                            }
+                            let more = archived_ids.len() - archived_shown;
+                            if more > 0 {
+                                arch = arch.child(
+                                    h_flex()
+                                        .id("archived-more")
+                                        .h(z(ROW_H))
+                                        .mx(z(8.))
+                                        .px(z(10.))
+                                        .items_center()
+                                        .rounded(z(8.))
+                                        .cursor_pointer()
+                                        .text_size(z(13.))
+                                        .text_color(p.muted)
+                                        .hover(move |st| st.bg(p.hover))
+                                        .child(i.ta("archived-more", &[("n", more.into())]))
+                                        .on_click(cx.listener(|this, _, _, cx| {
+                                            this.archived_pages += 1;
+                                            cx.notify();
+                                        })),
+                                );
                             }
                             d.child(arch)
                         }))
@@ -706,6 +728,7 @@ impl Moe {
                                 .child(i.ta("archived-n", &[("n", n.into())]))
                                 .on_click(cx.listener(|this, _, _, cx| {
                                     this.show_archived = !this.show_archived;
+                                    this.archived_pages = 1;
                                     cx.notify();
                                 })),
                         )
@@ -866,6 +889,21 @@ fn group_card_agents(items: &[(u64, Option<i64>)]) -> Vec<AgentGroup> {
     out
 }
 
+/// Archived rows per "show more" page (#326).
+const ARCHIVED_PAGE: usize = 50;
+
+/// How many archived rows to build: `pages` pages of [`ARCHIVED_PAGE`], never more than exist.
+fn archived_rows_to_build(total: usize, pages: usize) -> usize {
+    total.min(pages.max(1).saturating_mul(ARCHIVED_PAGE))
+}
+
+/// Newest first: ids grow with creation.
+fn archived_newest_first(ids: impl Iterator<Item = u64>) -> Vec<u64> {
+    let mut v: Vec<u64> = ids.collect();
+    v.sort_unstable_by(|a, b| b.cmp(a));
+    v
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -910,5 +948,17 @@ mod tests {
         assert!(worktree_unused(wt, [(other, false)]));
         assert!(!worktree_unused(wt, [(wt, true), (wt, false)]));
         assert!(worktree_unused(wt, []));
+    }
+
+    #[test]
+    fn archived_rows_are_bounded_by_pages() {
+        assert_eq!(archived_rows_to_build(536, 1), 50);
+        assert_eq!(archived_rows_to_build(536, 3), 150);
+        assert_eq!(archived_rows_to_build(536, 0), 50);
+        assert_eq!(archived_rows_to_build(10, 1), 10);
+        assert_eq!(archived_rows_to_build(0, 1), 0);
+        assert_eq!(archived_rows_to_build(536, 100), 536);
+        assert_eq!(archived_rows_to_build(536, usize::MAX), 536);
+        assert_eq!(archived_newest_first([3, 9, 1].into_iter()), vec![9, 3, 1]);
     }
 }

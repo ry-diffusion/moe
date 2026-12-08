@@ -216,6 +216,7 @@ changes = Alterações
 files-n = { $n } arquivos
 commit-changes = Fazer commit das alterações
 archived = Arquivadas
+archived-more = Mostrar mais · { $n }
 archived-n = Arquivadas · { $n }
 art-markdown = Documento
 art-chart = Gráfico
