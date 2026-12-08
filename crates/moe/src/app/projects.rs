@@ -213,7 +213,7 @@ impl Moe {
     /// Checks out `branch` in the project's main checkout (refused by git when local
     /// changes would be lost; the error shows in a notification).
     pub fn switch_branch(&mut self, project: PathBuf, branch: String, window: &mut Window, cx: &mut Context<Self>) {
-        use gpui_component::WindowExt as _;
+        use gpui::component::WindowExt as _;
         // git switch can take long on a big checkout (hooks, LFS): off the UI thread.
         let (p, br) = (project.clone(), branch.clone());
         let task = cx.background_executor().spawn(async move { std::process::Command::new("git").arg("-C").arg(&p).args(["switch", &br]).output() });
@@ -230,7 +230,7 @@ impl Moe {
                     Ok(o) => {
                         let err = String::from_utf8_lossy(&o.stderr).trim().to_string();
                         tracing::warn!(project = %project.display(), %branch, %err, "branch switch refused");
-                        window.push_notification(gpui_component::notification::Notification::error(err), cx);
+                        window.push_notification(gpui::component::notification::Notification::error(err), cx);
                     }
                     Err(e) => tracing::error!(error = %e, "git not runnable"),
                 }
@@ -253,11 +253,11 @@ impl Moe {
     /// Editar projeto: display name (saved on Salvar or Enter) and icon (applied at once).
     pub fn edit_project(&mut self, project: PathBuf, window: &mut Window, cx: &mut Context<Self>) {
         use gpui::{IntoElement as _, ParentElement as _, Styled as _};
-        use gpui_component::button::{Button, ButtonVariants as _};
-        use gpui_component::{Sizable as _, WindowExt as _};
+        use gpui::component::button::{Button, ButtonVariants as _};
+        use gpui::component::{Sizable as _, WindowExt as _};
         let name = self.project_name(&project);
         let input = cx.new(|cx| {
-            let mut s = gpui_component::input::InputState::new(window, cx);
+            let mut s = gpui::component::input::InputState::new(window, cx);
             s.set_value(name, window, cx);
             s
         });
@@ -284,12 +284,12 @@ impl Moe {
                 .title(t_title.clone())
                 .w(crate::theme::z(460.))
                 .child(
-                    gpui_component::v_flex()
+                    gpui::component::v_flex()
                         .gap(crate::theme::z(14.))
-                        .child(gpui_component::v_flex().gap(crate::theme::z(6.)).child(gpui::div().text_size(crate::theme::z(13.)).text_color(p.muted).child(t_name.clone())).child(gpui_component::input::Input::new(&input)))
+                        .child(gpui::component::v_flex().gap(crate::theme::z(6.)).child(gpui::div().text_size(crate::theme::z(13.)).text_color(p.muted).child(t_name.clone())).child(gpui::component::input::Input::new(&input)))
                         .child(
-                            gpui_component::v_flex().gap(crate::theme::z(6.)).child(gpui::div().text_size(crate::theme::z(13.)).text_color(p.muted).child(t_icon.clone())).child(
-                                gpui_component::h_flex()
+                            gpui::component::v_flex().gap(crate::theme::z(6.)).child(gpui::div().text_size(crate::theme::z(13.)).text_color(p.muted).child(t_icon.clone())).child(
+                                gpui::component::h_flex()
                                     .gap(crate::theme::z(10.))
                                     .child(match icon {
                                         Some(f) => gpui::img(f).size(crate::theme::z(36.)).rounded(crate::theme::z(8.)).into_any_element(),
@@ -301,7 +301,7 @@ impl Moe {
                         ),
                 )
                 .footer(
-                    gpui_component::h_flex()
+                    gpui::component::h_flex()
                         .w_full()
                         .justify_end()
                         .gap(crate::theme::z(8.))

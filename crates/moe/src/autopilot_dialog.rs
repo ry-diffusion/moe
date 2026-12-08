@@ -5,11 +5,11 @@
 use std::path::{Path, PathBuf};
 
 use gpui::{Context, Entity, FontWeight, IntoElement, Render, SharedString, Window, div, prelude::*};
-use gpui_component::button::{Button, ButtonVariants as _};
-use gpui_component::Disableable as _;
-use gpui_component::menu::DropdownMenu as _;
-use gpui_component::switch::Switch;
-use gpui_component::{Sizable as _, h_flex, v_flex};
+use gpui::component::button::{Button, ButtonVariants as _};
+use gpui::component::Disableable as _;
+use gpui::component::menu::DropdownMenu as _;
+use gpui::component::switch::Switch;
+use gpui::component::{Sizable as _, h_flex, v_flex};
 use moe_acp::AgentKind;
 
 use crate::app::Moe;

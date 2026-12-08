@@ -1,5 +1,5 @@
 use gpui::{Context, Window};
-use gpui_component::menu::{PopupMenu, PopupMenuItem};
+use gpui::component::menu::{PopupMenu, PopupMenuItem};
 use moe_acp::AgentKind;
 
 use crate::app::Moe;

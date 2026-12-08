@@ -5,7 +5,7 @@ use std::time::Duration;
 use gpui::{
     Animation, AnyElement, Context, ElementId, FontWeight, IntoElement, div,
     ease_out_quint, img};
-use gpui_component::{h_flex, v_flex};
+use gpui::component::{h_flex, v_flex};
 
 use crate::app::Moe;
 use crate::ph;
@@ -301,7 +301,7 @@ impl Moe {
                             .justify_center()
                             .tooltip({
                                 let t = i.t(if folded { "proj-expand" } else { "proj-collapse" });
-                                move |window, cx| gpui_component::tooltip::Tooltip::new(t.clone()).build(window, cx)
+                                move |window, cx| gpui::component::tooltip::Tooltip::new(t.clone()).build(window, cx)
                             })
                             .child(icon(if folded { ph!("caret-right") } else { ph!("caret-down") }, 10., p.subtle))
                             .on_click(cx.listener(move |this, _, _, cx| {
@@ -331,7 +331,7 @@ impl Moe {
                                     div()
                                         .id(eid("proj-glyph-tip", n as u64))
                                         .flex_none()
-                                        .tooltip(move |window, cx| gpui_component::tooltip::Tooltip::new(tip.clone()).build(window, cx))
+                                        .tooltip(move |window, cx| gpui::component::tooltip::Tooltip::new(tip.clone()).build(window, cx))
                                         .child(thinking_glyph(eid("proj-glyph", n as u64), p.acc))
                                         .into_any_element(),
                                 )
@@ -345,7 +345,7 @@ impl Moe {
                             .id(eid("proj-board", n as u64))
                             .tooltip({
                                 let t = format!("{} (⌘B)", i.t("m-board"));
-                                move |window, cx| gpui_component::tooltip::Tooltip::new(t.clone()).build(window, cx)
+                                move |window, cx| gpui::component::tooltip::Tooltip::new(t.clone()).build(window, cx)
                             })
                             .child(icon(ph!("columns"), IC_MD, p.muted))
                             .on_click(cx.listener(move |this, _, _, cx| {
@@ -357,7 +357,7 @@ impl Moe {
                             .id(eid("proj-new", n as u64))
                             .tooltip({
                                 let t = i.t("new-session");
-                                move |window, cx| gpui_component::tooltip::Tooltip::new(t.clone()).build(window, cx)
+                                move |window, cx| gpui::component::tooltip::Tooltip::new(t.clone()).build(window, cx)
                             })
                             .child(icon(ph!("plus"), IC_MD, p.muted))
                             .on_click(cx.listener(move |this, _, window, cx| {
@@ -534,7 +534,7 @@ impl Moe {
                     .hover(move |st| st.bg(p.hover).text_color(p.text))
                     .tooltip({
                         let tip = format!("{} (⇧⌘N)", i.t("new-project"));
-                        move |window, cx| gpui_component::tooltip::Tooltip::new(tip.clone()).build(window, cx)
+                        move |window, cx| gpui::component::tooltip::Tooltip::new(tip.clone()).build(window, cx)
                     })
                     .child(icon_slot(icon(ph!("folder-plus"), IC_MD, p.muted)))
                     .child(i.t("new-project"))
@@ -557,7 +557,7 @@ impl Moe {
                     .hover(move |st| st.bg(p.hover))
                     .in_focus(move |st| st.bg(p.fill).border_color(p.acc))
                     .child(icon_slot(icon(ph!("magnifying-glass"), IC_MD, p.muted)))
-                    .child(div().flex_1().min_w_0().child(gpui_component::input::Input::new(&self.sidebar_search).small().appearance(false)))
+                    .child(div().flex_1().min_w_0().child(gpui::component::input::Input::new(&self.sidebar_search).small().appearance(false)))
                     .when(!q_now.is_empty(), |d| {
                         d.child(
                             div()
@@ -624,7 +624,7 @@ impl Moe {
                                     .id("archived-search-wrap")
                                     .track_focus(&search_focus)
                                     // Esc reaches the wrapper as the input's `Escape` action (the input does not consume it when empty of popups).
-                                    .on_action(cx.listener(|this, _: &gpui_component::input::Escape, window, cx| {
+                                    .on_action(cx.listener(|this, _: &gpui::component::input::Escape, window, cx| {
                                         this.archived_search.update(cx, |s, cx| s.set_value("", window, cx));
                                         cx.stop_propagation();
                                     }))
@@ -640,7 +640,7 @@ impl Moe {
                                     .hover(move |st| st.bg(p.hover))
                                     .in_focus(move |st| st.bg(p.fill).border_color(p.acc))
                                     .child(icon_slot(icon(ph!("magnifying-glass"), IC_MD, p.muted)))
-                                    .child(div().flex_1().min_w_0().child(gpui_component::input::Input::new(&self.archived_search).small().appearance(false)))
+                                    .child(div().flex_1().min_w_0().child(gpui::component::input::Input::new(&self.archived_search).small().appearance(false)))
                                     .when(!aq.is_empty(), |d| {
                                         d.child(
                                             div()
@@ -743,7 +743,7 @@ impl Moe {
                                 .hover(move |st| st.bg(p.red.opacity(0.14)))
                                 .tooltip({
                                     let tip = i.t("m-delete");
-                                    move |window, cx| gpui_component::tooltip::Tooltip::new(tip.clone()).build(window, cx)
+                                    move |window, cx| gpui::component::tooltip::Tooltip::new(tip.clone()).build(window, cx)
                                 })
                                 .child(icon(ph!("x"), IC_SM, p.red))
                                 .on_click(cx.listener(move |this, _, _, cx| this.delete_sessions(ids_del.clone(), cx))),

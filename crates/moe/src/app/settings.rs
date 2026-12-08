@@ -141,7 +141,7 @@ impl Moe {
     /// Settings (⌘,) as a dialog over the main window, like Claude's.
     pub fn open_settings(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         use gpui::{ParentElement as _, Styled as _};
-        use gpui_component::WindowExt as _;
+        use gpui::component::WindowExt as _;
         if window.has_active_dialog(cx) {
             return;
         }

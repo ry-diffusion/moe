@@ -1,8 +1,8 @@
 
 use gpui::{AnyElement, Context, IntoElement, SharedString, Window, div};
-use gpui_component::input::Textarea;
-use gpui_component::text::TextView;
-use gpui_component::{h_flex, v_flex};
+use gpui::component::input::Textarea;
+use gpui::component::text::TextView;
+use gpui::component::{h_flex, v_flex};
 use moe_core::Item;
 
 use crate::app::Moe;

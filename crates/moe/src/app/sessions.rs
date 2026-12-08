@@ -170,9 +170,9 @@ impl Moe {
     /// Opens a confirmation dialog to rewind the conversation (and optionally files) to user message `idx` (ADR 0020).
     pub fn open_rewind_dialog(&mut self, sid: u64, idx: usize, window: &mut Window, cx: &mut Context<Self>) {
         use gpui::prelude::*;
-        use gpui_component::WindowExt as _;
-        use gpui_component::button::{Button, ButtonVariants as _};
-        use gpui_component::{Sizable as _, h_flex, v_flex};
+        use gpui::component::WindowExt as _;
+        use gpui::component::button::{Button, ButtonVariants as _};
+        use gpui::component::{Sizable as _, h_flex, v_flex};
 
         let Some((cwd, key, excerpt)) = self.sessions.iter().find(|s| s.id == sid).and_then(|s| {
             let Item::User { text, .. } = s.t.items.get(idx)? else { return None };

@@ -9,11 +9,11 @@ use std::rc::Rc;
 use std::time::Instant;
 
 use gpui::{AnimationExt as _, Bounds, Context, FocusHandle, Pixels, Window, prelude::*};
-use gpui_component::input::{InputState, TextareaState};
+use gpui::component::input::{InputState, TextareaState};
 
-use gpui_component::button::ButtonVariants as _;
-use gpui_component::menu::DropdownMenu as _;
-use gpui_component::{ActiveTheme as _, Disableable as _, Sizable as _};
+use gpui::component::button::ButtonVariants as _;
+use gpui::component::menu::DropdownMenu as _;
+use gpui::component::{ActiveTheme as _, Disableable as _, Sizable as _};
 
 use crate::app::Moe;
 

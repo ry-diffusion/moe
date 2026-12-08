@@ -5,7 +5,7 @@
 use std::time::Duration;
 
 use gpui::{Animation, AnimationExt as _, Context, FontWeight, IntoElement, SharedString, div, prelude::*, relative, svg};
-use gpui_component::{h_flex, v_flex};
+use gpui::component::{h_flex, v_flex};
 use moe_plugins::{NoteOp, wit_ui::{Notification, Progress}};
 
 use crate::app::Moe;

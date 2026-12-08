@@ -2,10 +2,10 @@ use std::time::Duration;
 
 use gpui::{
     Animation, AnyElement, Context, FontWeight, IntoElement, div, pulsating_between};
-use gpui_component::button::Button;
-use gpui_component::input::self;
-use gpui_component::text::TextView;
-use gpui_component::{Icon, h_flex, v_flex};
+use gpui::component::button::Button;
+use gpui::component::input::self;
+use gpui::component::text::TextView;
+use gpui::component::{Icon, h_flex, v_flex};
 use moe_core::permrules::Verdict;
 use moe_core::{Permission, one_line};
 

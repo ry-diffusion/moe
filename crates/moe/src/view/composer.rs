@@ -3,10 +3,10 @@ use std::time::Duration;
 use gpui::{
     Animation, AnyElement, Context, ExternalPaths, FontWeight, IntoElement, div,
     ease_out_quint, img};
-use gpui_component::button::Button;
-use gpui_component::input::{self, Textarea};
-use gpui_component::menu::PopupMenuItem;
-use gpui_component::{Icon, h_flex, v_flex};
+use gpui::component::button::Button;
+use gpui::component::input::{self, Textarea};
+use gpui::component::menu::PopupMenuItem;
+use gpui::component::{Icon, h_flex, v_flex};
 
 use crate::app::{Moe, QueueAction};
 use crate::ph;
@@ -177,7 +177,7 @@ impl Moe {
             .justify_center()
             .cursor_pointer()
             .hover(move |st| st.bg(p.fill).border_color(p.subtle))
-            .tooltip(move |window, cx| gpui_component::tooltip::Tooltip::new(stop_tip.clone()).build(window, cx))
+            .tooltip(move |window, cx| gpui::component::tooltip::Tooltip::new(stop_tip.clone()).build(window, cx))
             .child(icon(ph!("stop"), IC_SM, p.text))
             .on_click(cx.listener(|this, _, window, cx| this.stop(window, cx)));
         let send = div()
@@ -195,7 +195,7 @@ impl Moe {
                     .on_click(cx.listener(|this, _, window, cx| this.submit(window, cx)))
             })
             .when(empty, |d| d.bg(p.hover.opacity(0.5)))
-            .tooltip(move |window, cx| gpui_component::tooltip::Tooltip::new(send_tip.clone()).build(window, cx))
+            .tooltip(move |window, cx| gpui::component::tooltip::Tooltip::new(send_tip.clone()).build(window, cx))
             .child(icon(ph!("arrow-up"), IC_SM, if empty { p.subtle.opacity(0.55) } else { p.content }));
         let mut atts = h_flex().gap(z(8.)).flex_wrap();
         for (n, im) in self.attachments.iter().enumerate() {
@@ -522,7 +522,7 @@ impl Moe {
             tokens_label: i.t("st-tokens"),
             turns_label: i.ta("st-turns", &[("n", turns.into())]),
         };
-        gpui_component::popover::Popover::new("composer-ctx-popover")
+        gpui::component::popover::Popover::new("composer-ctx-popover")
             .anchor(gpui::Anchor::BottomRight)
             .appearance(false)
             .trigger(
@@ -551,7 +551,7 @@ impl Moe {
         let label = modes.iter().find(|(m, ..)| *m == current).map_or_else(|| current.clone(), |(_, l, _)| l.clone());
         let header = i.t("mode");
         Button::new("mode-picker").ghost().small().label(label).dropdown_menu(move |menu, _, _| {
-            let mut menu = menu.min_w(z(280.)).check_side(gpui_component::Side::Right).label(header.clone());
+            let mut menu = menu.min_w(z(280.)).check_side(gpui::component::Side::Right).label(header.clone());
             for (m, l, d) in &modes {
                 let (e, m2) = (entity.clone(), m.clone());
                 let (l, d) = (l.clone(), d.clone());

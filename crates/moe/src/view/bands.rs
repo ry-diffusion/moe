@@ -3,9 +3,9 @@ use std::time::Duration;
 use gpui::{
     Animation, AnyElement, Context, FontWeight, IntoElement, ObjectFit, SharedString, div,
     ease_out_quint, img};
-use gpui_component::button::Button;
-use gpui_component::menu::PopupMenuItem;
-use gpui_component::{Icon, h_flex, v_flex};
+use gpui::component::button::Button;
+use gpui::component::menu::PopupMenuItem;
+use gpui::component::{Icon, h_flex, v_flex};
 
 use crate::app::Moe;
 use crate::ph;
@@ -320,7 +320,7 @@ impl Moe {
                     .w_full()
                     .min_w_0()
                     .text_color(p.text)
-                    .child(gpui_component::text::TextView::markdown(eid("band-md", *n), text.trim().to_string()).selectable(true))
+                    .child(gpui::component::text::TextView::markdown(eid("band-md", *n), text.trim().to_string()).selectable(true))
                     .into_any_element()
             }
             "Code" => {

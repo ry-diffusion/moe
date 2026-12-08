@@ -3,10 +3,10 @@ use std::path::Path;
 use std::time::{Duration, Instant};
 
 use gpui::{AnyElement, ClipboardItem, Context, IntoElement, SharedString, div};
-use gpui_component::button::Button;
-use gpui_component::input::Textarea;
-use gpui_component::text::{TextView, TextViewStyle};
-use gpui_component::{Icon, h_flex, v_flex};
+use gpui::component::button::Button;
+use gpui::component::input::Textarea;
+use gpui::component::text::{TextView, TextViewStyle};
+use gpui::component::{Icon, h_flex, v_flex};
 
 use crate::app::Moe;
 use crate::ph;
@@ -334,7 +334,7 @@ impl Moe {
                     Button::new("chg-blast")
                         .outline()
                         .xsmall()
-                        .icon(gpui_component::Icon::empty().path(ph!("tree-structure")))
+                        .icon(gpui::component::Icon::empty().path(ph!("tree-structure")))
                         .label(blast_label)
                         .disabled(blast_busy)
                         .on_click(cx.listener(move |this, _, window, cx| {
@@ -650,7 +650,7 @@ impl Moe {
                     let (file, l, tip) = (file.to_string(), l.clone(), self.i18n.t("changes-comment"));
                     let existing = self.panels.comments.get(&sid).and_then(|v| v.iter().find(|c| c.at(&file, &l)).cloned());
                     d.child(
-                        div().id(SharedString::from(format!("chg-add-{i}"))).invisible().group_hover(gid.clone(), gpui::Styled::visible).cursor_pointer().text_color(p.acc).tooltip(move |window, cx| gpui_component::tooltip::Tooltip::new(tip.clone()).build(window, cx)).child("+").on_click(cx.listener(move |this, _, window, cx| {
+                        div().id(SharedString::from(format!("chg-add-{i}"))).invisible().group_hover(gid.clone(), gpui::Styled::visible).cursor_pointer().text_color(p.acc).tooltip(move |window, cx| gpui::component::tooltip::Tooltip::new(tip.clone()).build(window, cx)).child("+").on_click(cx.listener(move |this, _, window, cx| {
                             let c = existing.clone().unwrap_or_else(|| diff::Comment { file: file.clone(), kind: l.kind, no: l.no, line: l.text.clone(), body: String::new() });
                             let ph = this.i18n.t("changes-comment-placeholder");
                             this.panels.comment_input.update(cx, |s, cx| {
