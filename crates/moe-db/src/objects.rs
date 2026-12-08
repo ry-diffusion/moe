@@ -129,10 +129,10 @@ impl Objects {
             let Ok(files) = std::fs::read_dir(shard.path()) else { continue };
             for f in files.flatten() {
                 let name = f.file_name().to_string_lossy().into_owned();
-                if let Some((stem, _)) = name.split_once('.') {
-                    if is_hash(stem) {
-                        out.push((stem.to_string(), f.path()));
-                    }
+                if let Some((stem, _)) = name.split_once('.')
+                    && is_hash(stem)
+                {
+                    out.push((stem.to_string(), f.path()));
                 }
             }
         }

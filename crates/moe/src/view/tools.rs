@@ -232,7 +232,7 @@ impl Moe {
         let card = || v_flex().w_full().min_w_0().rounded(z(8.)).border_1().border_color(p.border).overflow_hidden().font_family(mono.clone()).text_size(z(13.)).line_height(z(19.));
         let has_output = !out_tail.is_empty() || !t.diffs.is_empty() || !t.images.is_empty();
         let input = iobox::input_text(t);
-        let in_lang = input.as_deref().map(|x| iobox::lang_for(t, x, true)).unwrap_or_default();
+        let in_lang = input.as_deref().map_or_default(|x| iobox::lang_for(t, x, true));
         let out_lang = iobox::lang_for(t, &out_tail, false);
         // The dialog shows both in full, the output as the transcript keeps it.
         let sections: Vec<(String, String, String)> = input.iter().map(|x| (i.t("tool-input"), x.clone(), in_lang.clone()))

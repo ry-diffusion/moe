@@ -75,7 +75,7 @@ impl Moe {
                 RiskLevel::High => (p.red.opacity(if p.dark { 0.16 } else { 0.12 }), p.red),
             };
             let flag_name = |f: RiskFlag| -> String {
-                flag_labels.iter().find(|(k, _)| *k == f).map(|(_, s)| s.clone()).unwrap_or_default()
+                flag_labels.iter().find(|(k, _)| *k == f).map_or_default(|(_, s)| s.clone())
             };
             let e_audit = entity.clone();
             let audit_prompt = report.audit_prompt();

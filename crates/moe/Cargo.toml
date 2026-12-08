@@ -61,6 +61,8 @@ windows-sys = { version = "0.61", features = [
 
 [dev-dependencies]
 moe-tmp = { path = "../moe-tmp" }
+# Headless UI tests (TestAppContext / VisualTestContext).
+gpui = { workspace = true, features = ["test-support"] }
 rusqlite.workspace = true
 
 [lints]

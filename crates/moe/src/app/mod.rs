@@ -562,7 +562,7 @@ impl Moe {
             io_slow: false,
             design_thumb_h: s.design_thumb_h,
             design_thumb_gen: 0,
-            sleeps: crate::store::read("load sleeps", |db| db.setting("sleeps")).flatten().map(|t| moe_core::sleep::Sleeps::from_json(&t)).unwrap_or_default(),
+            sleeps: crate::store::read("load sleeps", |db| db.setting("sleeps")).flatten().map_or_default(|t| moe_core::sleep::Sleeps::from_json(&t)),
             limit_mode: moe_core::sleep::LimitMode::from_code(s.limit_mode.as_deref()),
             appearance: s.appearance.clone().unwrap_or_else(|| "system".into()),
             sleep_probing: std::collections::BTreeSet::default(),
@@ -862,11 +862,10 @@ impl Moe {
         let query = self.chat_find.read(cx).value().to_string();
         let matches = self
             .cur()
-            .map(|s| {
+            .map_or_default(|s| {
                 let rows = crate::view::transcript_rows(&s.t.items);
                 crate::search::matching_rows(&s.t.items, &rows, &query)
-            })
-            .unwrap_or_default();
+            });
         self.chat_find_matches = matches;
         if self.chat_find_matches.is_empty() {
             self.chat_find_idx = 0;

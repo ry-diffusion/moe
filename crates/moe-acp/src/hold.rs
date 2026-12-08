@@ -24,7 +24,7 @@ const GRACE: Duration = Duration::from_secs(600);
 const STDOUT_DRAIN: Duration = Duration::from_secs(2);
 /// An agent nobody is attached to and that said nothing for this long is stopped
 /// (`MOE_HOLD_IDLE_TTL`, seconds, overrides it).
-const IDLE_TTL: Duration = Duration::from_secs(2 * 60 * 60);
+const IDLE_TTL: Duration = Duration::from_hours(2);
 
 pub fn run_dir() -> PathBuf {
     moe_db::data_dir().join("run")

@@ -177,7 +177,7 @@ fn parse_manifest(text: &str, builtin: bool, dir: Option<PathBuf>) -> serde_json
         name: v["name"].as_str().unwrap_or("unnamed").to_string(),
         version: v["version"].as_str().unwrap_or("0.0.0").to_string(),
         description: v["description"].as_str().unwrap_or_default().to_string(),
-        permissions: v["permissions"].as_array().map(|a| a.iter().filter_map(serde_json::Value::as_str).map(str::to_string).collect()).unwrap_or_default(),
+        permissions: v["permissions"].as_array().map_or_default(|a| a.iter().filter_map(serde_json::Value::as_str).map(str::to_string).collect()),
         every: v["every"].as_u64().unwrap_or(0),
         api: v["api"].as_str().map(str::to_string),
         builtin,

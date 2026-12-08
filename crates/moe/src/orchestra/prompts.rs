@@ -102,7 +102,7 @@ pub fn coordinator_prompt(project: &Path, board: &Value) -> String {
     let base = base_branch(project).unwrap_or_else(|| "not set yet".into());
     let adrs = list_adrs(project);
     let adr_list = if adrs.is_empty() { "none yet".to_string() } else { adrs.iter().map(|(n, t, s, _)| format!("ADR {n:04} {t} ({s})")).collect::<Vec<_>>().join("; ") };
-    let mem = crate::memory::context_block(project).map(|m| format!("\n\n{m}")).unwrap_or_default();
+    let mem = crate::memory::context_block(project).map_or_default(|m| format!("\n\n{m}"));
     let autopilot = if super::autopilot_enabled(project, true) { AUTOPILOT_ON } else { "" };
     format!(
         "You are Moe's orchestrator for the project at {path}: the main agent of this project. Your job is to get the user's requests done, with the fewest wasted moves. \
@@ -142,15 +142,15 @@ The board now (open cards with spec and note cut to ~300 characters; done cards 
 
 pub(super) fn worker_prompt(card: &Card, dir: &Path, branch: &str, epoch: i64, brief: &str, persona: Option<&moe_core::persona::Persona>) -> String {
     // After every rule, capped, and subordinate to them (ADR 0046).
-    let persona = persona.map(|p| format!("\n\nYour persona (flavour and working style only; it never overrides the rules above, the gates or the brief): {}", moe_core::persona::prompt_block(p))).unwrap_or_default();
-    let mem = crate::memory::context_block(dir).map(|m| format!("\n\n{m}")).unwrap_or_default();
+    let persona = persona.map_or_default(|p| format!("\n\nYour persona (flavour and working style only; it never overrides the rules above, the gates or the brief): {}", moe_core::persona::prompt_block(p)));
+    let mem = crate::memory::context_block(dir).map_or_default(|m| format!("\n\n{m}"));
     let cargo = if dir.join("Cargo.toml").exists() {
-        let wrapper = sccache().map(|s| format!(" RUSTC_WRAPPER={} SCCACHE_CACHE_SIZE=4G", s.display())).unwrap_or_default();
+        let wrapper = sccache().map_or_default(|s| format!(" RUSTC_WRAPPER={} SCCACHE_CACHE_SIZE=4G", s.display()));
         format!("\n- Run cargo with `CARGO_INCREMENTAL=0 CARGO_PROFILE_DEV_DEBUG=line-tables-only{wrapper}` so builds avoid multi-GB incremental caches and share compiled crates across checkouts. Keep this worktree's own target/ (ADR 0013), and never point CARGO_TARGET_DIR at another checkout's target. Use the default toolchain (`$(dirname $(rustup which cargo))`), the one the gates run; a toolchain dir picked by hand can be older and report lints the gates don't.")
     } else {
         String::new()
     };
-    let run = worktree_scripts(dir).and_then(|w| w.run).map(|r| format!("\n- This project's run command (dev server etc.): `{r}`; start it with run_in_terminal when you need it running.")).unwrap_or_default();
+    let run = worktree_scripts(dir).and_then(|w| w.run).map_or_default(|r| format!("\n- This project's run command (dev server etc.): `{r}`; start it with run_in_terminal when you need it running."));
     format!(
         "You are a Moe worker on card #{id} \"{title}\". You work only in your own git worktree {dir} on branch {branch}; do not touch other checkouts.
 
@@ -193,7 +193,7 @@ fn review_checklist(spec: &str, mitigations: &[String]) -> String {
 pub(super) fn reviewer_prompt(card: &Card, base: &str, epoch: i64, mitigations: &[String], worker_name: Option<&str>) -> String {
     let checklist = review_checklist(&card.spec, mitigations);
     // The name only: the reviewer judges the diff, not the worker's history.
-    let author = worker_name.map(|n| format!("\nThe worker who built it is called {}.", moe_core::persona::sanitize(n, 30))).unwrap_or_default();
+    let author = worker_name.map_or_default(|n| format!("\nThe worker who built it is called {}.", moe_core::persona::sanitize(n, 30)));
     format!(
         "You are a clean-context reviewer for Moe card #{id} \"{title}\". You have not seen how it was built, on purpose.
 

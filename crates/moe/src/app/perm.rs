@@ -60,7 +60,7 @@ pub(crate) fn answer_permission_by_council(s: &mut Session, idx: usize, allow: b
 impl Moe {
     /// "Always in this project" / "Never": stores the rule made from the request and answers it.
     pub fn answer_with_rule(&mut self, sid: u64, idx: usize, verdict: Verdict, cx: &mut Context<Self>) {
-        let project = self.project_of(sid).map(|p| p.display().to_string()).unwrap_or_default();
+        let project = self.project_of(sid).map_or_default(|p| p.display().to_string());
         let key = if verdict == Verdict::Allow { "perm-by-rule-allow" } else { "perm-by-rule-deny" };
         let Some(s) = self.session_mut(sid) else { return };
         let Some(Item::Permission(p)) = s.t.items.get(idx) else { return };

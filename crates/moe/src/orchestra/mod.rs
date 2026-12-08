@@ -126,10 +126,10 @@ pub fn blockers_list(id: i64) -> Option<String> {
     (!blockers.is_empty()).then(|| blockers.iter().map(|(bid, lane)| format!("#{bid} ({lane})")).collect::<Vec<_>>().join(", "))
 }
 
-pub const LEASE: Duration = Duration::from_secs(30 * 60);
+pub const LEASE: Duration = Duration::from_mins(30);
 
 /// An idle agent (no turn running) is stopped after this; its session resumes it later.
-pub const AGENT_TTL: Duration = Duration::from_secs(30 * 60);
+pub const AGENT_TTL: Duration = Duration::from_mins(30);
 
 pub fn project_key(p: &Path) -> String {
     p.display().to_string()

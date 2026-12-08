@@ -69,7 +69,7 @@ pub(super) fn write_adr(project: &Path, a: &Value) -> Result<(PathBuf, AdrCommit
         && let Some((_, _, _, old)) = existing.iter().find(|e| u64::from(e.0) == s)
         && let Ok(text) = std::fs::read_to_string(old)
     {
-        let name = file.file_name().map(|f| f.to_string_lossy().into_owned()).unwrap_or_default();
+        let name = file.file_name().map_or_default(|f| f.to_string_lossy().into_owned());
         let marked = text.lines().map(|l| if l.starts_with("Status:") { format!("Status: superseded by [ADR {n:04}]({name})") } else { l.to_string() }).collect::<Vec<_>>().join("\n") + "\n";
         let _ = std::fs::write(old, marked);
         touched.push(old.clone());
