@@ -7,6 +7,7 @@ license.workspace = true
 
 [dependencies]
 dirs.workspace = true
+moe-db.workspace = true
 thiserror.workspace = true
 tracing.workspace = true
 futures.workspace = true
