@@ -89,7 +89,10 @@ impl Moe {
             _ => None,
         };
         let entity = cx.entity();
-        let awake = self.keep_awake.is_some();
+        let awake_mode = self.keep_awake_mode;
+        let awake_names: Vec<(crate::keep_awake::KeepAwakeMode, String)> =
+            crate::keep_awake::KeepAwakeMode::ALL.into_iter().map(|m| (m, i.t(&format!("keep-awake-{}", m.code())))).collect();
+        let awake_line = self.keep_awake.is_some().then(|| i.ta("m-keep-awake-on", &[("n", self.keep_awake_count.into())]));
         let view_mode = self.view_mode;
         let editors: Vec<&'static str> = installed_editors().to_vec();
         let tr: Vec<String> = [
@@ -149,6 +152,22 @@ impl Moe {
                                 m
                             })
                         };
+                        let awake_sub = {
+                            let e = e.clone();
+                            let names = awake_names.clone();
+                            let line = awake_line.clone();
+                            gpui_component::menu::PopupMenu::build(window, cx, |m, _, _| {
+                                let mut m = m;
+                                if let Some(line) = line {
+                                    m = m.item(PopupMenuItem::new(line).disabled(true)).separator();
+                                }
+                                for (mode, name) in names {
+                                    let e = e.clone();
+                                    m = m.item(PopupMenuItem::new(name).checked(awake_mode == mode).on_click(move |_, _, cx| e.update(cx, |m, cx| m.set_keep_awake_mode(mode, cx))));
+                                }
+                                m
+                            })
+                        };
                         let view_sub = {
                             let e = e.clone();
                             let names = [(TranscriptView::Normal, tr[9].clone()), (TranscriptView::Thinking, tr[10].clone()), (TranscriptView::Verbose, tr[11].clone())];
@@ -166,7 +185,7 @@ impl Moe {
                                 m
                             })
                         };
-                        let (e1, e2, e3, e4, e5, e6) = (e.clone(), e.clone(), e.clone(), e.clone(), e.clone(), e.clone());
+                        let (e1, e2, e3, e5, e6) = (e.clone(), e.clone(), e.clone(), e.clone(), e.clone());
                         menu.min_w(z(260.))
                             .item(PopupMenuItem::submenu(tr[0].clone(), open_in))
                             .separator()
@@ -177,7 +196,7 @@ impl Moe {
                             .separator()
                             .item(PopupMenuItem::submenu(tr[4].clone(), view_sub))
                             .separator()
-                            .item(PopupMenuItem::new(tr[5].clone()).checked(awake).on_click(move |_, _, cx| e4.update(cx, crate::app::Moe::toggle_keep_awake)))
+                            .item(PopupMenuItem::submenu(awake_line.clone().unwrap_or_else(|| tr[5].clone()), awake_sub))
                             .separator()
                             .item(PopupMenuItem::new(tr[7].clone()).on_click(move |_, _, cx| e5.update(cx, crate::app::Moe::archive)))
                             .item(PopupMenuItem::new(tr[8].clone()).on_click(move |_, _, cx| e6.update(cx, crate::app::Moe::delete_current)))

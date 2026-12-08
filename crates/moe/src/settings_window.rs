@@ -317,6 +317,7 @@ impl Render for SettingsWindow {
         let (aa_get, aa_set) = (self.main.clone(), self.main.clone());
         let (fc_get, fc_set) = (self.main.clone(), self.main.clone());
         let (ap_get, ap_set) = (self.main.clone(), self.main.clone());
+        let (ka_get, ka_set) = (self.main.clone(), self.main.clone());
         let general = SettingPage::new(i.t("set-general")).icon(Icon::empty().path(ph!("gear-six"))).group(
             SettingGroup::new()
                 .item(SettingItem::new(
@@ -352,6 +353,21 @@ impl Render for SettingsWindow {
                         },
                     ),
                 ))
+                .item(
+                    SettingItem::new(
+                        i.t("set-keep-awake"),
+                        SettingField::dropdown(
+                            crate::keep_awake::KeepAwakeMode::ALL.iter().map(|m| (SharedString::from(m.code()), SharedString::from(i.t(&format!("keep-awake-{}", m.code()))))).collect(),
+                            move |cx| SharedString::from(ka_get.read(cx).keep_awake_mode.code()),
+                            move |v, cx| {
+                                if let Some(m) = crate::keep_awake::KeepAwakeMode::from_code(&v) {
+                                    ka_set.update(cx, |app, cx| app.set_keep_awake_mode(m, cx));
+                                }
+                            },
+                        ),
+                    )
+                    .description(i.t("set-keep-awake-hint")),
+                )
                 .item(
                     SettingItem::new(
                         i.t("set-orchestrator"),

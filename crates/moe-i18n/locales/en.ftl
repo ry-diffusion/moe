@@ -188,8 +188,17 @@ m-open-in = Open in
 m-rename = Rename
 m-fork = Fork
 m-share = Copy as Markdown
-m-keep-awake = Keep computer awake
-m-keep-awake-hint = While Moe is open
+m-keep-awake = Keep Mac awake
+m-keep-awake-hint = Keep Mac awake
+m-keep-awake-on = { $n ->
+    [one] Keeping the Mac awake: 1 agent working
+   *[other] Keeping the Mac awake: { $n } agents working
+}
+keep-awake-off = Off
+keep-awake-while_agents_run = While agents run
+keep-awake-always = Always
+set-keep-awake = Keep Mac awake
+set-keep-awake-hint = While agents run holds the Mac awake while an agent or a gate run is working, and releases it 2 minutes after the last one goes quiet. Agents that are sleeping or waiting for you don't count. A closed lid on battery still sleeps the Mac.
 m-archive = Archive
 m-delete = Delete
 view-normal = Normal

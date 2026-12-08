@@ -188,8 +188,17 @@ m-open-in = Abrir em
 m-rename = Mudar o nome
 m-fork = Bifurcar
 m-share = Copiar como Markdown
-m-keep-awake = Manter computador ativo
-m-keep-awake-hint = Enquanto o Moe estiver aberto
+m-keep-awake = Manter o Mac acordado
+m-keep-awake-hint = Manter o Mac acordado
+m-keep-awake-on = { $n ->
+    [one] Mantendo o Mac acordado: 1 agente trabalhando
+   *[other] Mantendo o Mac acordado: { $n } agentes trabalhando
+}
+keep-awake-off = Desligado
+keep-awake-while_agents_run = Enquanto agentes rodam
+keep-awake-always = Sempre
+set-keep-awake = Manter o Mac acordado
+set-keep-awake-hint = Enquanto agentes rodam mantém o Mac acordado enquanto um agente ou uma rodada de gates trabalha, e solta 2 minutos depois que o último fica quieto. Agentes dormindo ou esperando você não contam. Com a tampa fechada na bateria o Mac ainda dorme.
 m-archive = Arquivar
 m-delete = Apagar
 view-normal = Normal
