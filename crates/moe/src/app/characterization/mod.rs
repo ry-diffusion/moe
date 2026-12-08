@@ -1,0 +1,77 @@
+//! Characterization tests for the core extraction (ADR 0049, phase 1.1, card #343): they lock what
+//! `Moe` does today, so the expand → migrate → contract steps can prove they changed nothing.
+//! Where today's behaviour looks wrong, the test says so (`KNOWN-WRONG`) instead of freezing it silently.
+//!
+//! One headless `Moe` entity (gpui test-support) over the test binary's in-memory database
+//! (`store::DB` is `Db::memory()` under `cfg(test)`; plugins and the sessions socket are off).
+//! `mcp.rs` is a child of `app::mcp` (it calls the private `handle_mcp`); `send.rs` and `board.rs` are here.
+
+mod board;
+mod send;
+
+use gpui::{Entity, TestAppContext, VisualTestContext};
+use moe_acp::AgentKind;
+use moe_core::Level;
+
+use super::Moe;
+use crate::session::Session;
+
+/// A headless `Moe` in a test window. Every test passes its own project paths: the in-memory
+/// database is shared by the whole test binary.
+pub(crate) fn moe(cx: &mut TestAppContext) -> (Entity<Moe>, &mut VisualTestContext) {
+    // One test at a time: they share the in-memory database, and `pending_queues` is one setting (ADR 0038).
+    static ONE_AT_A_TIME: std::sync::Mutex<()> = std::sync::Mutex::new(());
+    thread_local! {
+        static HELD: std::cell::RefCell<Option<std::sync::MutexGuard<'static, ()>>> = const { std::cell::RefCell::new(None) };
+    }
+    HELD.with(|h| *h.borrow_mut() = Some(ONE_AT_A_TIME.lock().unwrap_or_else(std::sync::PoisonError::into_inner)));
+    // Moe's own io threads (moe-io, moe-io-read) wake foreground tasks: not deterministic, and meant to be.
+    cx.executor().allow_parking();
+    cx.update(gpui::component::init);
+    // `save_pending` backs the database up into the data dir the first time; mark it done so a test never writes there.
+    crate::store::with("test: no pending backup", |db| db.set_setting("pending_backup", "test"));
+    let (view, vcx) = cx.add_window_view(|window, cx| Moe::new(window, cx));
+    // Sessions other tests saved into the shared database are not this test's.
+    view.update(vcx, |m, _| {
+        m.sessions.clear();
+        m.current = None;
+    });
+    vcx.run_until_parked();
+    (view, vcx)
+}
+
+/// Adds a session with `key` and `role` to the entity; returns its id.
+pub(crate) fn add_session(moe: &Entity<Moe>, vcx: &mut VisualTestContext, key: &str, role: &str, cwd: &str) -> u64 {
+    moe.update(vcx, |m, _| {
+        let id = m.next_id;
+        m.next_id += 1;
+        let mut s = Session::new(id, AgentKind::Claude, cwd.into(), Level::default());
+        s.key = key.into();
+        s.role = role.into();
+        m.sessions.push(s);
+        id
+    })
+}
+
+/// A card in the shared in-memory database; returns its id.
+pub(crate) fn new_card(project: &str, title: &str) -> i64 {
+    crate::store::with("test: add card", |db| db.add_card(&moe_db::NewCard { project: project.into(), title: title.into(), ..Default::default() })).expect("card added")
+}
+
+/// Puts the database's current copy of the card in the entity's cards caches (as the board snapshot would).
+pub(crate) fn adopt_card(moe: &Entity<Moe>, vcx: &mut VisualTestContext, id: i64) -> moe_db::Card {
+    let card = crate::store::with("test: read card", |db| db.card(id)).expect("card read");
+    moe.update(vcx, |m, _| {
+        std::sync::Arc::make_mut(&mut m.cards_by_id).insert(id, card.clone());
+        let sorted = std::sync::Arc::make_mut(&mut m.cards_sorted);
+        sorted.retain(|c| c.id != id);
+        sorted.push(card.clone());
+    });
+    card
+}
+
+/// The card as the database holds it now, after the writer thread drained its queue.
+pub(crate) fn db_card(id: i64) -> moe_db::Card {
+    crate::store::flush();
+    crate::store::with("test: read card", |db| db.card(id)).expect("card read")
+}

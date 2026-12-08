@@ -15,6 +15,10 @@ use crate::session::Session;
 use crate::settings::data_dir;
 
 static DB: LazyLock<Mutex<Option<Db>>> = LazyLock::new(|| {
+    // Tests never touch the user's moe.db: one in-memory database for the whole test binary (card #343).
+    #[cfg(test)]
+    return Mutex::new(Db::memory().ok());
+    #[cfg(not(test))]
     Mutex::new(match Db::open_default() {
         Ok(db) => Some(db),
         Err(e) => {
@@ -183,6 +187,9 @@ fn traced<R>(thread: &'static str, what: &str, queued: std::time::Instant, f: im
 /// Opened after `DB`, which creates and migrates the file; None when it cannot be opened.
 static READ: LazyLock<Mutex<Option<Db>>> = LazyLock::new(|| {
     LazyLock::force(&DB);
+    #[cfg(test)]
+    return Mutex::new(None);
+    #[cfg(not(test))]
     Mutex::new(match Db::open_read_only_default() {
         Ok(db) => Some(db),
         Err(e) => {
@@ -610,6 +617,10 @@ impl Job {
 static WRITER: LazyLock<Mutex<std::sync::mpsc::Sender<Job>>> = LazyLock::new(|| {
     let (tx, rx) = std::sync::mpsc::channel::<Job>();
     let spawned = std::thread::Builder::new().name("moe-io".into()).spawn(move || {
+        // Tests: no second connection to the user's file; the writer borrows the shared in-memory one.
+        #[cfg(test)]
+        let own: Option<Db> = None;
+        #[cfg(not(test))]
         let own = Db::open_default().map_err(|e| tracing::warn!(error = %e, "writer connection unavailable; using the shared one")).ok();
         writer_loop(rx, own);
     });
@@ -783,6 +794,9 @@ static READER: LazyLock<Mutex<std::sync::mpsc::Sender<ReadJob>>> = LazyLock::new
     let spawned = std::thread::Builder::new().name("moe-io-read".into()).spawn(move || {
         // The writer thread creates and migrates the file (ADR 0040): open the reader after it.
         LazyLock::force(&DB);
+        #[cfg(test)]
+        let own: Option<Db> = None;
+        #[cfg(not(test))]
         let own = Db::open_read_only_default().map_err(|e| tracing::warn!(error = %e, "read-only connection unavailable; async reads use the shared one")).ok();
         reader_loop(rx, own);
     });

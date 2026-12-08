@@ -1022,6 +1022,10 @@ impl Moe {
     /// runs [`crate::design_link::sync`] (comment notes, "design changed", ready-for-dev proposals)
     /// and hands the Design tab its document's comments, so the tab and the cards share one cursor.
     pub fn start_design_watch(&mut self, cx: &mut Context<Self>) {
+        // Tests never connect to the user's running FigCraft (card #343).
+        if cfg!(test) {
+            return;
+        }
         cx.spawn(async move |this, cx| {
             let mut after = None;
             let mut source: Option<Arc<Source>> = None;
