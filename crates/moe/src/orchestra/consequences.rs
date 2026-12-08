@@ -343,7 +343,7 @@ fn compute(j: &Job) -> Result<Computed, String> {
         let json = serde_json::to_string(&rep).map_err(|e| e.to_string())?;
         store::with("consequences", |db| db.set_consequences(j.card.id, j.kind, &j.rev, &json)).ok_or("could not store the report")?;
         if j.kind == "diff" && rep.badge() == cq::Badge::High {
-            store::with("consequences note", |db| db.log(j.card.id, "note", &format!("Consequences before integrate: {}", rep.summary())));
+            crate::store::log_card("consequences note", j.card.id, "note", &format!("Consequences before integrate: {}", rep.summary()));
         }
         Ok(Computed::Stored)
     })
@@ -576,14 +576,14 @@ impl Moe {
             return Err(format!("card #{} has no consequences report yet; Moe is computing it (a cheap model, about a minute). Try again then.", card.id));
         };
         if acknowledged && !stored_ack && (report.irreversible || report.max_axis() >= cq::GATE_AT) {
-            store::with("ack", |db| db.log(card.id, "decision", &mark));
+            crate::store::log_card("ack", card.id, "decision", &mark);
         }
         let acked = acknowledged || stored_ack;
         let Gate::Ask(question) = cq::gate(&report, true, acked) else { return Ok(None) };
         // With FSD on, the council answers it unless the impact is irreversible (ADR 0029).
         tracing::info!(card = card.id, max = report.max_axis(), irreversible = report.irreversible, "consequences gate: card goes to needs_you");
         // The council sees the card as it is after this move (lane needs_you, current lease epoch).
-        let held = self.move_card(card.id, "needs_you", None, Some(&question), cx)?;
+        let held = self.move_card(card.id, "needs_you", Some(&question), cx)?;
         if !report.irreversible {
             self.council_consider(&held, super::council::Subject::Gate, question, cx);
         }

@@ -601,7 +601,7 @@ impl Moe {
     /// Asks the user: moves the card to `needs_you` with `text` as the note, or raises a toast without one.
     pub(super) fn needs_user(&mut self, card: Option<i64>, text: String, cx: &mut Context<Self>) {
         if let Some(c) = card
-            && self.move_card(c, "needs_you", None, Some(&text), cx).is_ok()
+            && self.move_card(c, "needs_you", Some(&text), cx).is_ok()
         {
             if let Some(card) = crate::store::read("card", |db| db.card(c)) {
                 self.council_consider(&card, crate::orchestra::Subject::Escalation, text, cx);

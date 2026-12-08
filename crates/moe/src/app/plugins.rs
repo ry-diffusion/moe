@@ -240,7 +240,7 @@ impl Moe {
     }
 
     /// Installs `snap` in the caches; the card list comes back so callers need not read it again.
-    pub(super) fn apply_board_snapshot(&mut self, snap: super::BoardSnapshot) -> (Vec<moe_db::Card>, crate::orchestra::Revs) {
+    pub(crate) fn apply_board_snapshot(&mut self, snap: super::BoardSnapshot) -> (Vec<moe_db::Card>, crate::orchestra::Revs) {
         let super::BoardSnapshot { cards, meta, council, revs } = snap;
         self.cards_by_id = Arc::new(cards.iter().map(|c| (c.id, c.clone())).collect());
         self.cards_sorted = Arc::new(super::cache::sorted_cards(cards.iter().cloned()));

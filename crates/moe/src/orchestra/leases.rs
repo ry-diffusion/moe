@@ -178,15 +178,45 @@ impl Moe {
         let asleep = |s: &crate::session::Session| self.is_asleep(s);
         // Waiting on its own background task counts, capped so a task that never ends still loses the card.
         let waits_on_task = |s: &crate::session::Session| s.client.is_some() && s.t.tasks_running() && now.duration_since(s.last_activity).is_ok_and(|d| d < 2 * LEASE);
+        let mut beats: Vec<(i64, i64)> = vec![];
         for s in self.sessions.iter().filter(|s| matches!(s.role.as_str(), "worker" | "reviewer") && moe_core::sleep::renews_lease(s.running, s.connecting, asleep(s), waits_on_task(s))) {
-            if let Some(c) = s.card_id.and_then(|c| store::read("card", |db| db.card(c)))
+            if let Some(c) = s.card_id.and_then(|c| self.cached_card(c))
                 && keeps_lease(&s.role, &c.lane, c.session_key.as_deref(), &s.key)
             {
-                store::with("heartbeat", |db| db.heartbeat(c.id, c.lease_epoch, LEASE));
+                beats.push((c.id, c.lease_epoch));
             }
         }
         self.release_orphaned_leases(cx);
-        let expired = store::with("expire", |db| db.expire_leases(moe_db::now())).unwrap_or_default();
+        self.lease_tick(beats, cx);
+        self.autopilot_tick(cx);
+    }
+
+    /// Heartbeats the live holders and expires the silent leases, in one awaited check-and-set on moe-io (a lease
+    /// write is never a fire-and-forget `send`: its result decides who owns the card). The heartbeats go first
+    /// in the same job, as they always did. The UI thread only reacts to the cards that expired.
+    fn lease_tick(&mut self, beats: Vec<(i64, i64)>, cx: &mut Context<Self>) {
+        if self.lease_tick_inflight {
+            return;
+        }
+        self.lease_tick_inflight = true;
+        cx.spawn(async move |this, cx| {
+            let expired = store::call("lease tick", move |db| {
+                for (id, epoch) in beats {
+                    db.heartbeat(id, epoch, LEASE)?;
+                }
+                db.expire_leases(moe_db::now())
+            })
+            .await
+            .unwrap_or_default();
+            let _ = this.update(cx, |this, cx| {
+                this.lease_tick_inflight = false;
+                this.leases_expired(expired, cx);
+            });
+        })
+        .detach();
+    }
+
+    fn leases_expired(&mut self, expired: Vec<i64>, cx: &mut Context<Self>) {
         for id in expired {
             // Fencing: the old worker is stopped; its epoch can no longer write.
             // Every worker of the card, not the first session found: that can be its reviewer.
@@ -196,7 +226,7 @@ impl Moe {
             }
             // building → inbox, made by the store: plugins hear it like any move.
             self.card_lane_changed(id, "building");
-            if let Some(c) = store::read("card", |db| db.card(id)) {
+            if let Some(c) = self.cached_card(id) {
                 // The worker is fenced above, so the target is idle: free it as a move to the inbox does (ADR 0036).
                 if super::cards::frees_target("building", &c.lane)
                     && let Some(w) = c.worktree.clone().map(PathBuf::from)
@@ -207,15 +237,19 @@ impl Moe {
             }
             self.board_changed(cx);
         }
-        self.autopilot_tick(cx);
     }
 
     /// The one rule for a worker that is archived, ended or removed: a card it left in
-    /// `needs_you` stops holding a WIP slot (other lanes expire through their lease).
+    /// `needs_you` stops holding a WIP slot (other lanes expire through their lease). A lease write, so it is
+    /// awaited on moe-io; the board refreshes when it released something.
     pub fn release_orphaned_leases(&mut self, cx: &mut Context<Self>) {
-        if !store::with("release orphans", |db| db.release_orphaned_leases()).unwrap_or_default().is_empty() {
-            self.board_changed(cx);
-        }
+        cx.spawn(async move |this, cx| {
+            let released = store::call("release orphans", |db| db.release_orphaned_leases()).await.unwrap_or_default();
+            if !released.is_empty() {
+                let _ = this.update(cx, crate::app::Moe::board_changed);
+            }
+        })
+        .detach();
     }
 
     /// Stops the agent process of any idle worker/reviewer whose card has moved past its work
@@ -268,11 +302,12 @@ impl Moe {
     /// `building` (and the coordinator hears it through `move_card`).
     pub fn worker_resumed(&mut self, sid: u64, cx: &mut Context<Self>) {
         let Some(s) = self.sessions.iter().find(|s| s.id == sid && s.role == "worker") else { return };
-        let Some(c) = s.card_id.and_then(|c| store::read("card", |db| db.card(c))) else { return };
+        let Some(c) = s.card_id.and_then(|c| self.cached_card(c)) else { return };
         if c.lane == "needs_you" && c.session_key.as_deref() == Some(s.key.as_str()) {
             tracing::info!(sid, card = c.id, "worker resumed; card back to building");
-            store::with("heal reset", |db| db.reset_heal_attempts(c.id));
-            let _ = self.move_card(c.id, "building", None, Some("o worker retomou"), cx);
+            let cid = c.id;
+            store::send("heal reset", move |db| db.reset_heal_attempts(cid));
+            let _ = self.move_card(c.id, "building", Some("o worker retomou"), cx);
         }
     }
 }

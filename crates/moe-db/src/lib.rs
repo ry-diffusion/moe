@@ -167,6 +167,28 @@ pub fn ends_lease_on_move(from: &str, to: &str) -> bool {
 }
 
 impl Card {
+    /// The card as `Db::move_card` leaves it after a move without a lease epoch (a UI move): the same lane,
+    /// note, timestamp and lease rules, computed in memory so the board shows the move before the write
+    /// lands. `Err` for an unknown lane, as the database refuses it.
+    pub fn moved(&self, lane: &str, note: Option<&str>, at: i64) -> Result<Card> {
+        check_lane(lane)?;
+        let mut c = self.clone();
+        c.lane = lane.to_string();
+        if let Some(n) = note {
+            c.note = Some(n.to_string());
+        }
+        c.updated_at = at;
+        if ends_lease_on_move(&self.lane, lane) {
+            c.session_key = None;
+            c.lease_until = None;
+            c.lease_epoch += 1;
+        } else if lane == "done" {
+            c.lease_epoch += 1;
+            c.lease_until = None;
+        }
+        Ok(c)
+    }
+
     /// Held by a worker (active lease) in `building` or `needs_you`: the WIP the limit and the
     /// board count. A worker blocked on the user keeps its session. `validating` and `ready`
     /// belong to Moe (gates, reviewer), so they free the slot while the lease row stays (fencing
@@ -1360,6 +1382,28 @@ mod tests {
         assert_eq!(keys, ["b", "a"]);
         db.delete_session("b").unwrap();
         assert_eq!(db.sessions().unwrap().len(), 1);
+    }
+
+    /// `Card::moved` (the UI's in-memory move) must leave exactly what `Db::move_card` leaves (epoch None).
+    #[test]
+    fn moved_card_matches_the_database_move() {
+        for (from, to, note) in [("building", "inbox", Some("back")), ("building", "validating", None), ("ready", "done", Some("merged")), ("inbox", "inbox", None)] {
+            let db = Db::memory().unwrap();
+            let id = card(&db, "x", false);
+            db.lease(id, "w1", Some("moe/x"), None, Duration::from_secs(60)).unwrap();
+            if from != "building" {
+                db.move_card(id, from, None, None).unwrap();
+            }
+            let before = db.card(id).unwrap();
+            let mut got = before.moved(to, note, 0).unwrap();
+            let mut want = db.move_card(id, to, None, note).unwrap();
+            got.updated_at = 0;
+            want.updated_at = 0;
+            assert_eq!(got, want, "{from} -> {to}");
+        }
+        let c = Db::memory().unwrap();
+        let id = card(&c, "z", false);
+        assert!(matches!(c.card(id).unwrap().moved("nope", None, 0), Err(DbError::BadLane { .. })));
     }
 
     #[test]

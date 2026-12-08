@@ -134,6 +134,16 @@ pub fn set_setting(what: &'static str, key: &str, value: &str) {
     send(what, move |db| db.set_setting(&k, &v));
 }
 
+/// Adds to a numeric setting: the cache changes now and one SQL increment is queued on moe-io, so parallel
+/// adders (the council) never overwrite each other's total.
+pub fn add_to_setting(what: &'static str, key: &str, delta: i64) {
+    // A key the cache does not hold is "not set": 0, as the SQL increment treats it.
+    let cur = settings().get(key).and_then(|v| v.parse::<i64>().ok()).unwrap_or(0);
+    settings().put(key, &(cur + delta).to_string());
+    let k = key.to_string();
+    send(what, move |db| db.add_to_setting(&k, delta));
+}
+
 /// The cache generation to hand to `apply_settings` with the rows `load_settings` reads next.
 pub fn settings_generation() -> u64 {
     settings().generation
@@ -522,9 +532,35 @@ fn send_job(what: &'static str, f: impl FnOnce(&mut Db) -> moe_db::Result<()> + 
     let work = Box::new(move |db: &mut Db| {
         if let Err(e) = f(db) {
             tracing::warn!(what, error = %e, "database operation failed");
+            note_failed_write(what, &e.to_string());
         }
     });
     Job::Run(Run { what, work })
+}
+
+/// Queued writes that failed since the app last looked: (what, error). A `send` returns before it runs, so
+/// the caller cannot see a failure; the app drains this on its tick and tells the user (the cache already
+/// shows the new value, so a silent failure would make the screen lie about what is on disk).
+static FAILED_WRITES: Mutex<Vec<(&'static str, String)>> = Mutex::new(Vec::new());
+
+/// Remembers a failed queued write; bounded so a broken disk cannot grow it.
+fn note_failed_write(what: &'static str, error: &str) {
+    let mut g = FAILED_WRITES.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+    if g.len() < 50 {
+        g.push((what, error.to_string()));
+    }
+}
+
+/// The failed queued writes since the last call (oldest first).
+pub fn take_failed_writes() -> Vec<(&'static str, String)> {
+    std::mem::take(&mut *FAILED_WRITES.lock().unwrap_or_else(std::sync::PoisonError::into_inner))
+}
+
+/// Appends an event to a card's log without waiting: queued on moe-io, in order with the other writes.
+/// For notes, gate marks and decisions, where the caller ignores the outcome.
+pub fn log_card(what: &'static str, card: i64, kind: &str, text: &str) {
+    let (kind, text) = (kind.to_string(), text.to_string());
+    send(what, move |db| db.log(card, &kind, &text));
 }
 
 #[allow(dead_code)] // callers arrive with #281, #283 and #285
@@ -1558,6 +1594,53 @@ mod tests {
         drop(tx);
         h.join().unwrap();
         assert_eq!(rrx.try_recv().unwrap().flatten().flatten().as_deref(), Some("19"));
+    }
+
+    /// A toggle burst: each toggle is visible in memory the moment it is made, and the queued writes land in
+    /// the order they were sent; a flush (quit) acknowledges them, so the file holds the last value.
+    #[test]
+    fn a_toggle_burst_reads_back_at_once_and_lands_in_order() {
+        let (_db, path) = temp_db("io-toggle");
+        let (tx, rx) = std::sync::mpsc::channel::<Job>();
+        let p2 = path.path().join("moe.db");
+        let h = std::thread::Builder::new().name("moe-io-test".into()).spawn(move || writer_loop(rx, Some(Db::open(&p2).unwrap()))).unwrap();
+        let mut cache = SettingsCache::default();
+        for i in 0..31 {
+            let v = if i % 2 == 0 { "1" } else { "0" };
+            // The set_setting recipe: cache first, then queue the write.
+            cache.put("autopilot:/p", v);
+            assert_eq!(cache.get("autopilot:/p").as_deref(), Some(v), "an immediate read sees the toggle from memory");
+            tx.send(send_job("toggle", move |db| {
+                db.set_setting("autopilot:/p", v)?;
+                let seen = db.setting("trail")?.unwrap_or_default();
+                db.set_setting("trail", &format!("{seen}{i},"))
+            }))
+            .unwrap();
+        }
+        let (ftx, frx) = std::sync::mpsc::channel();
+        tx.send(Job::Flush(ftx)).unwrap();
+        frx.recv_timeout(std::time::Duration::from_secs(10)).unwrap();
+        let ro = Db::open_read_only(&path.path().join("moe.db")).unwrap();
+        let want: String = (0..31).fold(String::new(), |acc, i| acc + &i.to_string() + ",");
+        assert_eq!(ro.setting("trail").unwrap().as_deref(), Some(want.as_str()), "the writes ran in send order");
+        assert_eq!(ro.setting("autopilot:/p").unwrap().as_deref(), Some("1"), "the last toggle is what is on disk");
+        assert_eq!(cache.get("autopilot:/p").as_deref(), Some("1"));
+        drop(tx);
+        h.join().unwrap();
+    }
+
+    /// A queued write that fails is remembered for the app to show, not only logged.
+    #[test]
+    fn a_failed_queued_write_is_kept_for_the_user() {
+        let (_db, path) = temp_db("io-failed");
+        let (tx, rx) = std::sync::mpsc::channel::<Job>();
+        let p2 = path.path().join("moe.db");
+        let h = std::thread::Builder::new().name("moe-io-test".into()).spawn(move || writer_loop(rx, Some(Db::open(&p2).unwrap()))).unwrap();
+        tx.send(send_job("failing toggle test", |_| Err(moe_db::DbError::Io(std::io::Error::other("disk full"))))).unwrap();
+        drop(tx);
+        h.join().unwrap();
+        let failed = take_failed_writes();
+        assert!(failed.iter().any(|(what, e)| *what == "failing toggle test" && e.contains("disk full")), "{failed:?}");
     }
 
     #[cfg(debug_assertions)]
