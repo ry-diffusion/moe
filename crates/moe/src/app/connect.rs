@@ -13,6 +13,15 @@ use serde_json::{Value, json};
 use crate::session::parse_models;
 use super::*;
 
+/// How long an agent gets to answer `initialize`/`session/new` before the session fails and offers a retry.
+const CONNECT_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(60);
+/// Agy may wait on a browser sign-in before it answers, so it gets longer.
+const CONNECT_TIMEOUT_AUTH: std::time::Duration = std::time::Duration::from_secs(180);
+
+fn connect_timeout(agent: AgentKind) -> std::time::Duration {
+    if agent == AgentKind::Agy { CONNECT_TIMEOUT_AUTH } else { CONNECT_TIMEOUT }
+}
+
 pub(super) fn is_current_connection(sessions: &[Session], sid: u64, generation: u64) -> bool {
     sessions.iter().any(|s| s.id == sid && s.connection.is_current(generation))
 }
@@ -131,7 +140,7 @@ impl Moe {
                 .background_executor()
                 .spawn(async move {
                     let c = client?;
-                    let (id, result) = c.open_session(&cwd, mcp, meta).await?;
+                    let (id, result) = c.open_session_within(connect_timeout(agent), &cwd, mcp, meta).await?;
                     let _ = loaded.unbounded_send(Event::Loaded);
                     Ok::<_, moe_acp::AcpError>((c, id, result))
                 })
