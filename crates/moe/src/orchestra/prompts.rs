@@ -233,7 +233,7 @@ mod tests {
 
     #[test]
     fn brief_mentions_the_run_command_only_when_set() {
-        let d = std::env::temp_dir().join(format!("moe-run-{}", std::process::id()));
+        let d = moe_tmp::TempPath::new("moe-run", "");
         let _ = std::fs::remove_dir_all(&d);
         std::fs::create_dir_all(d.join(".moe")).unwrap();
         let card = Card::default();
@@ -283,7 +283,7 @@ mod tests {
 
     #[test]
     fn worker_prompt_hands_off_wrong_repo_instead_of_asking() {
-        let d = std::env::temp_dir().join(format!("moe-wr-{}", std::process::id()));
+        let d = moe_tmp::TempPath::new("moe-wr", "");
         let p = worker_prompt(&Card::default(), &d, "b", 1, "x");
         assert!(p.contains("WRONG REPO: <absolute path"));
         assert!(p.contains("do not stop with a question"));

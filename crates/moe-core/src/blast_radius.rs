@@ -378,7 +378,7 @@ diff --git a/migrations/001.sql b/migrations/001.sql
 
     #[test]
     fn finds_downstream_callers_and_computes_high_risk() {
-        let dir = std::env::temp_dir().join(format!("moe-blast-test-{}", std::process::id()));
+        let dir = moe_tmp::TempPath::new("moe-blast-test", "");
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(dir.join("src")).unwrap();
         std::fs::write(dir.join("src/auth_token.rs"), "pub fn verify_session() {}\n").unwrap();

@@ -505,7 +505,7 @@ mod tests {
     #[test]
     fn plist_is_written_private_and_sweep_removes_leftovers() {
         use std::os::unix::fs::PermissionsExt;
-        let dir = std::env::temp_dir().join(format!("moe-plist-{}", std::process::id()));
+        let dir = moe_tmp::TempPath::new("moe-plist", "");
         std::fs::create_dir_all(&dir).unwrap();
         let p = dir.join("a.plist");
         macos::write_private(&p, "x").unwrap();
@@ -548,7 +548,7 @@ mod tests {
 
     #[test]
     fn launchd_spawn_runs_the_command_with_env_and_log() {
-        let dir = std::env::temp_dir().join(format!("moe-detach-{}", std::process::id()));
+        let dir = moe_tmp::TempPath::new("moe-detach", "");
         std::fs::create_dir_all(&dir).unwrap();
         let log = dir.join("out.log");
         let key = format!("probe-{}", std::process::id());

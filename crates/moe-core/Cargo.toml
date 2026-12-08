@@ -14,5 +14,8 @@ serde_json.workspace = true
 # Already in the lockfile through GPUI; parses the reset time and its timezone.
 jiff.workspace = true
 
+[dev-dependencies]
+moe-tmp = { path = "../moe-tmp" }
+
 [lints]
 workspace = true

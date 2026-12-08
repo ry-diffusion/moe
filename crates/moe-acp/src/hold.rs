@@ -565,7 +565,7 @@ mod tests {
     /// A fake agent behind a real socket: replay from a seq, an orphan response, the exit notice.
     #[test]
     fn holder_replays_and_survives_a_client() {
-        let dir = std::env::temp_dir().join(format!("moe-hold-{}", std::process::id()));
+        let dir = moe_tmp::TempPath::new("moe-hold", "");
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).unwrap();
         #[cfg(unix)]
@@ -588,7 +588,7 @@ $null = [Console]::In.ReadLine()
         );
         let sock = dir.join("h.sock");
         let server = {
-            let (sock, dir) = (sock.clone(), dir.clone());
+            let (sock, dir) = (sock.clone(), dir.to_path_buf());
             std::thread::spawn(move || serve_at(&sock, &dir, prog, &args, Duration::from_secs(5)).unwrap())
         };
         while !alive_at(&sock) {
@@ -618,7 +618,7 @@ $null = [Console]::In.ReadLine()
     #[test]
     fn dropped_slow_client_gets_eof() {
         use std::io::Read;
-        let dir = std::env::temp_dir().join(format!("moe-hold-pair-{}", std::process::id()));
+        let dir = moe_tmp::TempPath::new("moe-hold-pair", "");
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).unwrap();
         let (a, mut b) = stream_pair(&dir);
@@ -660,7 +660,7 @@ $null = [Console]::In.ReadLine()
         }
         #[cfg(windows)]
         {
-            let dir = std::env::temp_dir().join(format!("moe-hold-exited-{}", std::process::id()));
+            let dir = moe_tmp::TempPath::new("moe-hold-exited", "");
             let _ = std::fs::remove_dir_all(&dir);
             std::fs::create_dir_all(&dir).unwrap();
             let pid_file = dir.join("bg.pid");
@@ -688,12 +688,12 @@ $null = [Console]::In.ReadLine()
     /// must not linger its grace with a live socket, or the next connect attaches to a dead agent.
     #[test]
     fn killed_agent_does_not_leave_a_live_holder() {
-        let dir = std::env::temp_dir().join(format!("moe-hold-kill-{}", std::process::id()));
+        let dir = moe_tmp::TempPath::new("moe-hold-kill", "");
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).unwrap();
         let sock = dir.join("h.sock");
         let server = {
-            let (sock, dir) = (sock.clone(), dir.clone());
+            let (sock, dir) = (sock.clone(), dir.to_path_buf());
             #[cfg(unix)]
             let (prog, args) = shell_inline(r#"echo '{"jsonrpc":"2.0","method":"session/update","params":{"n":1}}'; read l"#);
             #[cfg(windows)]
@@ -721,7 +721,7 @@ $null = [Console]::In.ReadLine()
     /// even when SIGTERM is ignored in the environment (the grandchild inherits that).
     #[test]
     fn kill_ends_the_agents_descendants() {
-        let dir = std::env::temp_dir().join(format!("moe-hold-group-{}", std::process::id()));
+        let dir = moe_tmp::TempPath::new("moe-hold-group", "");
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).unwrap();
         let sock = dir.join("h.sock");
@@ -730,7 +730,7 @@ $null = [Console]::In.ReadLine()
             // A sleep length unique to this run, so a leftover from another run is not mistaken for ours.
             let secs = 1000 + std::process::id() % 5000;
             let server = {
-                let (sock, dir) = (sock.clone(), dir.clone());
+                let (sock, dir) = (sock.clone(), dir.to_path_buf());
                 // `trap '' TERM`: the grandchild ignores SIGTERM, as under a runner that does.
                 let (prog, args) = shell_inline(&format!(r#"trap '' TERM; echo '{{"jsonrpc":"2.0","method":"session/update","params":{{"n":1}}}}'; sleep {secs} & read l"#));
                 std::thread::spawn(move || serve_at(&sock, &dir, prog, &args, Duration::from_secs(600)).unwrap())
@@ -788,7 +788,7 @@ $null = [Console]::In.ReadLine()
     /// The agent crashes on its own, leaving children (claude, MCP servers): they die with it.
     #[test]
     fn a_crashed_agent_takes_its_children_along() {
-        let dir = std::env::temp_dir().join(format!("moe-hold-crash-{}", std::process::id()));
+        let dir = moe_tmp::TempPath::new("moe-hold-crash", "");
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).unwrap();
         #[cfg(unix)]
@@ -797,7 +797,7 @@ $null = [Console]::In.ReadLine()
             let secs = 9001 + std::process::id() % 2000;
             let (prog, args) = shell_inline(&format!("sleep {secs} >/dev/null 2>&1 </dev/null & sleep 0.3; exit 3"));
             let server = {
-                let dir = dir.clone();
+                let dir = dir.to_path_buf();
                 std::thread::spawn(move || serve_at(&dir.join("h.sock"), &dir, prog, &args, Duration::from_secs(1)).unwrap())
             };
             let child = || std::process::Command::new("pgrep").args(["-f", &format!("sleep {secs}")]).output().unwrap().status.success();
@@ -841,12 +841,12 @@ $null = [Console]::In.ReadLine()
     /// `kill` right after the holder comes up, with no output to wait for: the agent still dies.
     #[test]
     fn kill_without_a_client_ends_the_holder() {
-        let dir = std::env::temp_dir().join(format!("moe-hold-kill2-{}", std::process::id()));
+        let dir = moe_tmp::TempPath::new("moe-hold-kill2", "");
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).unwrap();
         let sock = dir.join("h.sock");
         let server = {
-            let (sock, dir) = (sock.clone(), dir.clone());
+            let (sock, dir) = (sock.clone(), dir.to_path_buf());
             #[cfg(unix)]
             let (prog, args) = shell_inline("read l");
             #[cfg(windows)]
@@ -869,7 +869,7 @@ $null = [Console]::In.ReadLine()
     /// the next attach, from the seq Moe saved, still gets the turn's end.
     #[test]
     fn turn_end_while_no_client_reaches_the_next_attach() {
-        let dir = std::env::temp_dir().join(format!("moe-hold-away-{}", std::process::id()));
+        let dir = moe_tmp::TempPath::new("moe-hold-away", "");
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).unwrap();
         let (away, ended) = (dir.join("away"), dir.join("ended"));
@@ -907,7 +907,7 @@ $null = [Console]::In.ReadLine()"#,
         );
         let sock = dir.join("h.sock");
         let server = {
-            let (sock, dir) = (sock.clone(), dir.clone());
+            let (sock, dir) = (sock.clone(), dir.to_path_buf());
             std::thread::spawn(move || serve_at(&sock, &dir, prog, &args, Duration::from_secs(5)).unwrap())
         };
         while !alive_at(&sock) {
@@ -939,12 +939,12 @@ $null = [Console]::In.ReadLine()"#,
     #[cfg(unix)]
     #[test]
     fn exit_is_seen_while_a_leftover_holds_stdout() {
-        let dir = std::env::temp_dir().join(format!("moe-hold-leftover-{}", std::process::id()));
+        let dir = moe_tmp::TempPath::new("moe-hold-leftover", "");
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).unwrap();
         let sock = dir.join("h.sock");
         let server = {
-            let (sock, dir) = (sock.clone(), dir.clone());
+            let (sock, dir) = (sock.clone(), dir.to_path_buf());
             let (prog, args) = shell_inline(
                 r#"sleep 15 & echo '{"jsonrpc":"2.0","method":"session/update","params":{"n":1}}'; exit 0"#,
             );
@@ -982,12 +982,12 @@ touch writer-ended"#])
     #[cfg(unix)]
     #[test]
     fn exit_is_delivered_with_stdout_open_outside_the_agent_group() {
-        let dir = std::env::temp_dir().join(format!("moe-hold-external-writer-{}", std::process::id()));
+        let dir = moe_tmp::TempPath::new("moe-hold-external-writer", "");
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).unwrap();
         let sock = dir.join("h.sock");
         let server = {
-            let (sock, dir) = (sock.clone(), dir.clone());
+            let (sock, dir) = (sock.clone(), dir.to_path_buf());
             let exe = std::env::current_exe().unwrap();
             let args = ["--exact", "hold::tests::agent_with_external_stdout_writer", "--ignored", "--nocapture"].map(str::to_string);
             std::thread::spawn(move || serve_at(&sock, &dir, exe.to_str().unwrap(), &args, Duration::from_secs(600)).unwrap())
@@ -1012,13 +1012,13 @@ touch writer-ended"#])
     /// old holder's shutdown must not unlink the new holder's socket.
     #[test]
     fn dead_holder_in_grace_is_cleared_for_fresh_spawn() {
-        let dir = std::env::temp_dir().join(format!("moe-hold-grace-{}", std::process::id()));
+        let dir = moe_tmp::TempPath::new("moe-hold-grace", "");
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).unwrap();
         let sock = dir.join("h.sock");
         // First holder's agent exits immediately with no client attached, leaving the socket in GRACE.
         let old = {
-            let (sock, dir) = (sock.clone(), dir.clone());
+            let (sock, dir) = (sock.clone(), dir.to_path_buf());
             let (prog, args) = shell_inline("exit 0");
             std::thread::spawn(move || serve_at(&sock, &dir, prog, &args, Duration::from_secs(600)).unwrap())
         };
@@ -1031,7 +1031,7 @@ touch writer-ended"#])
         assert!(!alive_at(&sock));
 
         let fresh = {
-            let (sock, dir) = (sock.clone(), dir.clone());
+            let (sock, dir) = (sock.clone(), dir.to_path_buf());
             #[cfg(unix)]
             let (prog, args) = shell_inline(r#"echo '{"jsonrpc":"2.0","method":"session/update","params":{"n":7}}'; read l"#);
             #[cfg(windows)]
@@ -1056,12 +1056,12 @@ touch writer-ended"#])
     #[test]
     fn kill_works_while_an_agent_stdin_write_is_blocked() {
         use std::io::Write as _;
-        let dir = std::env::temp_dir().join(format!("moe-hold-stuck-{}", std::process::id()));
+        let dir = moe_tmp::TempPath::new("moe-hold-stuck", "");
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).unwrap();
         let sock = dir.join("h.sock");
         let server = {
-            let (sock, dir) = (sock.clone(), dir.clone());
+            let (sock, dir) = (sock.clone(), dir.to_path_buf());
             let (prog, args) = shell_inline(r#"echo '{"jsonrpc":"2.0","method":"session/update","params":{"n":1}}'; sleep 600"#);
             std::thread::spawn(move || serve_at(&sock, &dir, prog, &args, Duration::from_secs(600)).unwrap())
         };

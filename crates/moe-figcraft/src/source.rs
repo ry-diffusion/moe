@@ -455,7 +455,7 @@ mod tests {
 
     #[test]
     fn finds_a_figcraft_file_two_levels_down_skipping_junk() {
-        let d = std::env::temp_dir().join(format!("moe-fc-find-{}", std::process::id()));
+        let d = moe_tmp::TempPath::new("moe-fc-find", "");
         std::fs::create_dir_all(d.join("node_modules/x")).unwrap();
         std::fs::create_dir_all(d.join("design")).unwrap();
         std::fs::write(d.join("node_modules/x/bad.figcraft"), "").unwrap();

@@ -1032,8 +1032,8 @@ fn plugin_text(text: &str) -> String {
 mod tests {
     use super::*;
 
-    fn scratch(name: &str, file: &str, body: &str) -> PathBuf {
-        let d = std::env::temp_dir().join(format!("moe-lean-{name}-{}", std::process::id()));
+    fn scratch(name: &str, file: &str, body: &str) -> moe_tmp::TempPath {
+        let d = moe_tmp::TempPath::new(&format!("moe-lean-{name}"), "");
         std::fs::create_dir_all(&d).unwrap();
         std::fs::write(d.join(file), body).unwrap();
         d

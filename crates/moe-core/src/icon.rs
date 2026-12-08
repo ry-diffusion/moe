@@ -198,11 +198,8 @@ mod tests {
 
     const PNG: &[u8] = b"\x89PNG\r\n\x1a\n0000";
 
-    fn tmp(name: &str) -> PathBuf {
-        let d = std::env::temp_dir().join(format!("moe-icon-{name}-{}", std::process::id()));
-        let _ = fs::remove_dir_all(&d);
-        fs::create_dir_all(&d).unwrap();
-        d
+    fn tmp(name: &str) -> moe_tmp::TempPath {
+        moe_tmp::TempPath::dir(&format!("moe-icon-{name}"))
     }
     fn put(dir: &Path, rel: &str, bytes: &[u8]) {
         let p = dir.join(rel);

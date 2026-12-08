@@ -563,7 +563,7 @@ mod tests {
 
     #[test]
     fn gates_follow_the_build_tool() {
-        let d = std::env::temp_dir().join(format!("moe-gates-{}", std::process::id()));
+        let d = moe_tmp::TempPath::new("moe-gates", "");
         std::fs::create_dir_all(&d).unwrap();
         assert_eq!(gates_cmd(&d), None);
         std::fs::write(d.join("package.json"), r#"{"scripts":{"test":"vitest"}}"#).unwrap();
@@ -575,7 +575,7 @@ mod tests {
 
     #[test]
     fn project_gates_override_the_guess() {
-        let d = std::env::temp_dir().join(format!("moe-gates-override-{}", std::process::id()));
+        let d = moe_tmp::TempPath::new("moe-gates-override", "");
         let _ = std::fs::remove_dir_all(&d);
         std::fs::create_dir_all(d.join(".moe")).unwrap();
         std::fs::write(d.join("Cargo.toml"), "").unwrap();
@@ -587,7 +587,7 @@ mod tests {
 
     #[test]
     fn gates_timeout_kills_the_whole_process_group() {
-        let d = std::env::temp_dir().join(format!("moe-gates-timeout-{}", std::process::id()));
+        let d = moe_tmp::TempPath::new("moe-gates-timeout", "");
         let _ = std::fs::remove_dir_all(&d);
         std::fs::create_dir_all(d.join(".moe")).unwrap();
         // A grandchild keeps the pipe open, like cargo does when only the shell is killed.
@@ -605,7 +605,7 @@ mod tests {
 
     #[test]
     fn gates_timeout_is_independent_of_script_timeout() {
-        let d = std::env::temp_dir().join(format!("moe-gates-to-cfg-{}", std::process::id()));
+        let d = moe_tmp::TempPath::new("moe-gates-to-cfg", "");
         let _ = std::fs::remove_dir_all(&d);
         std::fs::create_dir_all(d.join(".moe")).unwrap();
         std::fs::write(d.join(".moe/worktree.toml"), "timeout = 5\n").unwrap();
@@ -618,7 +618,7 @@ mod tests {
     #[cfg(target_os = "macos")]
     #[test]
     fn integrate_target_is_cloned_once_from_the_checkout_target() {
-        let d = std::env::temp_dir().join(format!("moe-warm-int-{}", std::process::id()));
+        let d = moe_tmp::TempPath::new("moe-warm-int", "");
         let _ = std::fs::remove_dir_all(&d);
         std::fs::create_dir_all(d.join("target/debug")).unwrap();
         std::fs::write(d.join("target/debug/built"), "x").unwrap();
@@ -633,7 +633,7 @@ mod tests {
 
     #[test]
     fn cargo_worker_env_applies_only_to_cargo_dirs() {
-        let d = std::env::temp_dir().join(format!("moe-cargo-env-{}", std::process::id()));
+        let d = moe_tmp::TempPath::new("moe-cargo-env", "");
         let _ = std::fs::remove_dir_all(&d);
         std::fs::create_dir_all(&d).unwrap();
         assert_eq!(cargo_worker_env(&d), vec![]);
@@ -646,7 +646,7 @@ mod tests {
 
     #[test]
     fn integrate_gates_get_a_private_target_dir_only_for_cargo_projects() {
-        let d = std::env::temp_dir().join(format!("moe-integrate-env-{}", std::process::id()));
+        let d = moe_tmp::TempPath::new("moe-integrate-env", "");
         let _ = std::fs::remove_dir_all(&d);
         std::fs::create_dir_all(&d).unwrap();
         assert!(integrate_env(&d).iter().all(|(k, _)| *k != "CARGO_TARGET_DIR"));
@@ -665,7 +665,7 @@ mod tests {
     fn a_full_disk_is_told_apart_from_a_code_failure() {
         assert!(ran_out_of_space("error: failed to write: No space left on device (os error 28)"));
         assert!(!ran_out_of_space("error[E0308]: mismatched types"));
-        let d = std::env::temp_dir().join(format!("moe-gates-enospc-{}", std::process::id()));
+        let d = moe_tmp::TempPath::new("moe-gates-enospc", "");
         let _ = std::fs::remove_dir_all(&d);
         std::fs::create_dir_all(d.join(".moe")).unwrap();
         std::fs::write(d.join(".moe/worktree.toml"), "gates = 'echo No space left on device; exit 1'").unwrap();
@@ -704,7 +704,7 @@ mod tests {
 
     #[test]
     fn max_heal_attempts_defaults_and_clamps() {
-        let d = std::env::temp_dir().join(format!("moe-heal-cfg-{}", std::process::id()));
+        let d = moe_tmp::TempPath::new("moe-heal-cfg", "");
         let _ = std::fs::remove_dir_all(&d);
         std::fs::create_dir_all(d.join(".moe")).unwrap();
         assert_eq!(max_heal_attempts(&d), DEFAULT_MAX_HEAL_ATTEMPTS);
@@ -715,11 +715,8 @@ mod tests {
         let _ = std::fs::remove_dir_all(&d);
     }
 
-    fn tmp(name: &str) -> PathBuf {
-        let d = std::env::temp_dir().join(format!("moe-{name}-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&d);
-        std::fs::create_dir_all(&d).unwrap();
-        d
+    fn tmp(name: &str) -> moe_tmp::TempPath {
+        moe_tmp::TempPath::dir(&format!("moe-{name}"))
     }
 
     #[test]

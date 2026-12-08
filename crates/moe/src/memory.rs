@@ -74,7 +74,7 @@ mod tests {
 
     #[test]
     fn append_deduplicates_and_reads_memory() {
-        let dir = std::env::temp_dir().join(format!("moe-mem-{}", std::process::id()));
+        let dir = moe_tmp::TempPath::new("moe-mem", "");
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).unwrap();
 

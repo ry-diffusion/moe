@@ -342,7 +342,7 @@ mod tests {
         assert!(!clean_target(&no_cargo) && no_cargo.join("target/debug/x").exists(), "no Cargo.toml: untouched");
         let _ = std::fs::remove_dir_all(&root);
         // outside the worktrees root (the project checkout, a temp dir): untouched
-        let out = std::env::temp_dir().join(format!("moe-clean-out-{}", std::process::id()));
+        let out = moe_tmp::TempPath::new("moe-clean-out", "");
         let _ = std::fs::remove_dir_all(&out);
         mk(&out, true);
         assert!(!clean_target(&out) && out.join("target/debug/x").exists());
@@ -369,7 +369,7 @@ mod tests {
 
     #[test]
     fn setup_and_archive_scripts_run_end_to_end_and_failures_are_reported() {
-        let d = std::env::temp_dir().join(format!("moe-wt-{}", std::process::id()));
+        let d = moe_tmp::TempPath::new("moe-wt", "");
         let _ = std::fs::remove_dir_all(&d);
         std::fs::create_dir_all(d.join(".moe")).unwrap();
         #[cfg(unix)]
@@ -414,7 +414,7 @@ mod tests {
 
     #[test]
     fn remove_worktree_deletes_a_clean_checkout_and_refuses_a_dirty_one() {
-        let root = std::env::temp_dir().join(format!("moe-rm-{}", std::process::id()));
+        let root = moe_tmp::TempPath::new("moe-rm", "");
         let _ = std::fs::remove_dir_all(&root);
         let repo = root.join("repo");
         std::fs::create_dir_all(&repo).unwrap();
@@ -459,7 +459,7 @@ mod tests {
 
     #[test]
     fn link_sibling_deps_symlinks_referenced_siblings() {
-        let root = std::env::temp_dir().join(format!("moe-sib-{}", std::process::id()));
+        let root = moe_tmp::TempPath::new("moe-sib", "");
         let _ = std::fs::remove_dir_all(&root);
         let proj = root.join("repos/app.web");
         let sib1 = root.join("repos/lib.core");
