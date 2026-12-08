@@ -284,16 +284,24 @@ fn build_board_snapshot(db: &moe_db::Db) -> Result<BoardSnapshot, moe_db::DbErro
     {
         let cards = db.cards(None)?;
         let ids: Vec<i64> = cards.iter().map(|c| c.id).collect();
-        let (mut events, mut frames, mut blockers) = (db.events_for(&ids)?, db.card_frames_for(&ids)?, db.open_blockers_for(&ids)?);
+        // Read only what the board draws (the briefs and notes in the log are kilobytes each):
+        // design matches (tiny rows, matched by prefix in SQL) for the lanes that show them, and the
+        // move log only for building cards, where `sent_back` reads it. Done cards load no events.
+        let shown: Vec<i64> = cards.iter().filter(|c| c.lane != "inbox").map(|c| c.id).collect();
+        let building: Vec<i64> = cards.iter().filter(|c| c.lane == "building").map(|c| c.id).collect();
+        let mut matches = db.events_of_kind(&shown, "decision", Some(crate::design_link::MATCH))?;
+        let mut moves = db.events_of_kind(&building, "move", None)?;
+        let (mut frames, mut blockers) = (db.card_frames_for(&ids)?, db.open_blockers_for(&ids)?);
         let meta = cards
             .iter()
             .map(|c| {
-                let ev = events.remove(&c.id).unwrap_or_default();
+                let matched = matches.remove(&c.id).unwrap_or_default();
+                let moved = moves.remove(&c.id).unwrap_or_default();
                 let m = CardMeta {
                     blockers: blockers.remove(&c.id).unwrap_or_default(),
                     frames: frames.remove(&c.id).unwrap_or_default(),
-                    design_checked: c.lane != "inbox" && crate::design_link::design_checked(&ev),
-                    sent_back: c.lane == "building" && crate::view::sent_back(&ev, c.note.as_deref()),
+                    design_checked: c.lane != "inbox" && crate::design_link::design_checked(&matched),
+                    sent_back: c.lane == "building" && crate::view::sent_back(&moved, c.note.as_deref()),
                 };
                 (c.id, m)
             })
@@ -772,7 +780,57 @@ mod snapshot_tests {
         db.move_card(a, "done", None, None).unwrap();
         db.overturn_council_decision(snap.council["/p"][0].id).unwrap();
         let snap = build_board_snapshot(&db).unwrap();
+        assert!(snap.meta[&a].design_checked, "a done card keeps its design check");
         assert!(snap.meta[&b].blockers.is_empty(), "a done dependency unblocks");
         assert!(snap.council["/p"][0].overturned);
+    }
+
+    /// The snapshot reads only the events the board draws: a done card's move log is not loaded,
+    /// a building card's last move still decides `sent_back`, and long unrelated events are skipped.
+    #[test]
+    fn the_snapshot_reads_only_the_events_the_board_draws() {
+        let db = Db::memory().unwrap();
+        let (live, done, inbox) = (new(&db, "live"), new(&db, "done"), new(&db, "inbox"));
+        for id in [live, done] {
+            db.move_card(id, "building", None, Some("n")).unwrap();
+            db.log(id, "decision", &format!("{} Home", crate::design_link::MATCH)).unwrap();
+            db.log(id, "decision", &"long brief ".repeat(500)).unwrap();
+        }
+        db.move_card(live, "validating", None, None).unwrap();
+        db.move_card(live, "building", None, Some("gates failed: x")).unwrap();
+        db.move_card(done, "validating", None, None).unwrap();
+        db.move_card(done, "building", None, Some("gates failed: x")).unwrap();
+        db.move_card(done, "done", None, None).unwrap();
+        db.log(inbox, "decision", &format!("{} Home", crate::design_link::MATCH)).unwrap();
+
+        let snap = build_board_snapshot(&db).unwrap();
+        assert!(snap.meta[&live].sent_back && snap.meta[&live].design_checked);
+        assert!(!snap.meta[&done].sent_back, "done cards read no move log");
+        assert!(snap.meta[&done].design_checked);
+        assert!(!snap.meta[&inbox].design_checked);
+
+        let ids = [live, done];
+        let m = db.events_of_kind(&ids, "move", None).unwrap();
+        assert!(m[&live].iter().all(|e| e.kind == "move"));
+        let d = db.events_of_kind(&ids, "decision", Some(crate::design_link::MATCH)).unwrap();
+        assert_eq!(d[&live].len(), 1, "only the match decision, not the long brief");
+    }
+
+    /// Manual timing on a copy of a real database: `MOE_SNAPSHOT_DB=/path/copy.db cargo test -p moe snapshot_timing -- --ignored --nocapture`.
+    #[test]
+    #[ignore = "manual timing on a real database copy"]
+    fn snapshot_timing() {
+        let path = std::env::var("MOE_SNAPSHOT_DB").expect("MOE_SNAPSHOT_DB");
+        let db = Db::open_read_only(std::path::Path::new(&path)).unwrap();
+        for round in 0..3 {
+            let t = std::time::Instant::now();
+            let cards = db.cards(None).unwrap();
+            let ids: Vec<i64> = cards.iter().map(|c| c.id).collect();
+            let all = db.events_for(&ids).unwrap();
+            let old = t.elapsed();
+            let t = std::time::Instant::now();
+            let snap = build_board_snapshot(&db).unwrap();
+            println!("round {round}: old events read {old:?} ({} cards, {} events); new snapshot {:?} ({} cards)", ids.len(), all.values().map(Vec::len).sum::<usize>(), t.elapsed(), snap.cards.len());
+        }
     }
 }
