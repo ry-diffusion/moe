@@ -559,7 +559,7 @@ mod tests {
     fn fake(bin: &str, args: &[&str]) -> (Arc<Client>, mpsc::UnboundedReceiver<Event>) {
         let (tx, rx) = mpsc::unbounded();
         let args: Vec<String> = args.iter().map(ToString::to_string).collect();
-        (Client::spawn_command(bin, &args, &std::env::temp_dir(), tx).unwrap(), rx)
+        (Client::spawn_command_with_env(bin, &args, &std::env::temp_dir(), tx, &[]).unwrap(), rx)
     }
 
     #[test]
