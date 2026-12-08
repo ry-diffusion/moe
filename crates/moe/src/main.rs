@@ -190,11 +190,14 @@ fn open_main_window(cx: &mut App) {
                 cx.new(|cx| Root::new(view, window, cx))
             },
         );
-        if let Err(e) = opened {
-            tracing::error!(error = %e, "could not open the window");
-            cx.quit();
-        }
-    
+        // open_window is async since gpui-pre 0.3.16 and dropping the task cancels it: await it detached.
+        cx.spawn(async move |cx| {
+            if let Err(e) = opened.await {
+                tracing::error!(error = %e, "could not open the window");
+                cx.update(|cx| cx.quit());
+            }
+        })
+        .detach();
     }
     cx.activate(true);
 }
