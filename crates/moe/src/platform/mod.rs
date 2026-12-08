@@ -17,9 +17,9 @@ fn feed_stdin(stdin: Option<std::process::ChildStdin>, input: Option<String>) {
     use std::io::Write as _;
 
     if let (Some(mut stdin), Some(input)) = (stdin, input) {
-        std::thread::spawn(move || {
+        std::thread::Builder::new().name("moe-feed-stdin".into()).spawn(move || {
             let _ = stdin.write_all(input.as_bytes());
-        });
+        }).expect("thread spawn");
     }
 }
 

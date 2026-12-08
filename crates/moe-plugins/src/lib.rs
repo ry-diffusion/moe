@@ -1,3 +1,4 @@
+#![cfg_attr(test, allow(clippy::disallowed_methods))] // tests may spawn unnamed threads
 //! Moe's plugin API: WebAssembly components against \`wit/moe-plugin.wit\` (world \`plugin\`),
 //! run by wasmtime in a sandbox.
 //!
@@ -800,12 +801,12 @@ impl Host {
             let ticker = engine.clone();
             let stop = Arc::new(AtomicBool::new(false));
             let _guard = StopOnDrop(stop.clone());
-            std::thread::spawn(move || {
+            std::thread::Builder::new().name("moe-plugin-epoch".into()).spawn(move || {
                 while !stop.load(Ordering::Relaxed) {
                     std::thread::sleep(Duration::from_millis(100));
                     ticker.increment_epoch();
                 }
-            });
+            }).expect("thread spawn");
             let enabled: Vec<(Manifest, Vec<u8>)> = found.into_iter().filter(|(m, _)| m.enabled).collect();
             let remaining = Arc::new(AtomicUsize::new(enabled.len()));
             let mut workers: Vec<(String, mpsc::Sender<PluginMsg>)> = Vec::with_capacity(enabled.len());

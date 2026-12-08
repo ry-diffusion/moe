@@ -133,13 +133,13 @@ fn sh(dir: &Path, cmd: &str, timeout: Duration) -> (bool, String) {
     let child = command.current_dir(dir).env("PATH", moe_acp::search_path()).stdout(std::process::Stdio::piped()).spawn();
     let Ok(mut child) = child else { return (false, "could not run the check".into()) };
     let out = child.stdout.take();
-    let reader = std::thread::spawn(move || {
+    let reader = std::thread::Builder::new().name("moe-bench-check-read".into()).spawn(move || {
         let mut s = String::new();
         if let Some(mut o) = out {
             let _ = std::io::Read::read_to_string(&mut o, &mut s);
         }
         s
-    });
+    }).expect("thread spawn");
     let started = Instant::now();
     let status = loop {
         match child.try_wait() {
@@ -180,7 +180,7 @@ fn run_agent(setup: &Setup, dir: &Path, prompt: &str, timeout: Duration) -> Outc
     let t = Arc::new(Mutex::new(Transcript::default()));
     {
         let (t, c) = (t.clone(), client.clone());
-        std::thread::spawn(move || {
+        std::thread::Builder::new().name("moe-bench-events".into()).spawn(move || {
             futures::executor::block_on(async move {
                 while let Some(ev) = rx.next().await {
                     match ev {
@@ -199,7 +199,7 @@ fn run_agent(setup: &Setup, dir: &Path, prompt: &str, timeout: Duration) -> Outc
                     }
                 }
             });
-        });
+        }).expect("thread spawn");
     }
     let meta = json!({"model": setup.model, "permission_mode": "bypassPermissions", "thinking": "omitted"});
     let session = match futures::executor::block_on(client.open_session(dir, vec![], meta.clone())) {
@@ -212,9 +212,9 @@ fn run_agent(setup: &Setup, dir: &Path, prompt: &str, timeout: Duration) -> Outc
     let text = if setup.harness { format!("{HARNESS}\n\n{prompt}") } else { prompt.to_string() };
     let reply = client.prompt(&session, vec![json!({"type": "text", "text": text})], meta);
     let (done_tx, done_rx) = std::sync::mpsc::channel();
-    std::thread::spawn(move || {
+    std::thread::Builder::new().name("moe-bench-prompt".into()).spawn(move || {
         let _ = done_tx.send(moe_acp::flat(futures::executor::block_on(reply)));
-    });
+    }).expect("thread spawn");
     let result = done_rx.recv_timeout(timeout);
     let secs = started.elapsed().as_secs_f64();
     let error = match &result {

@@ -86,17 +86,17 @@ pub fn listen(path: &Path, on: impl Fn(Request, Reply) + Send + Sync + 'static) 
     let listener = UnixListener::bind(path).map_err(|source| McpError::Socket { path: path.into(), source })?;
     tracing::info!(path = %path.display(), "sessions MCP listening");
     let on = std::sync::Arc::new(on);
-    std::thread::spawn(move || {
+    std::thread::Builder::new().name("moe-mcp-accept".into()).spawn(move || {
         for conn in listener.incoming() {
             let Ok(conn) = conn else { continue };
             let on = on.clone();
-            std::thread::spawn(move || {
+            std::thread::Builder::new().name("moe-mcp-conn".into()).spawn(move || {
                 if let Err(e) = serve_conn(conn, &*on) {
                     tracing::warn!(error = %e, "sessions MCP connection failed");
                 }
-            });
+            }).expect("thread spawn");
         }
-    });
+    }).expect("thread spawn");
     Ok(())
 }
 

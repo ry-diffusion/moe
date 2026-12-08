@@ -1,3 +1,4 @@
+#![cfg_attr(test, allow(clippy::disallowed_methods))] // tests may spawn unnamed threads
 //! Agent Client Protocol (v1) client: newline-delimited JSON-RPC over an agent's stdio.
 //!
 //! Plain threads and channels, no async runtime, so the GPUI app can await the
@@ -152,7 +153,7 @@ fn id_base() -> u64 {
 pub(crate) fn tail_collector(mut stderr: impl Read + Send + 'static) -> Arc<Mutex<String>> {
     let tail = Arc::new(Mutex::new(String::new()));
     let tail_w = tail.clone();
-    std::thread::spawn(move || {
+    std::thread::Builder::new().name("moe-acp-stderr-tail".into()).spawn(move || {
         let mut buf = [0u8; 4096];
         while let Ok(n) = stderr.read(&mut buf) {
             if n == 0 {
@@ -166,7 +167,7 @@ pub(crate) fn tail_collector(mut stderr: impl Read + Send + 'static) -> Arc<Mute
                 t.drain(..cut);
             }
         }
-    });
+    }).expect("thread spawn");
     tail
 }
 
@@ -212,12 +213,12 @@ impl Client {
         let client = Arc::new(Client { outbox, broken: std::sync::atomic::AtomicBool::new(false), child: Mutex::new(child), sock, next: AtomicU64::new(first_id), seq: AtomicU64::new(seq), pending: Mutex::new(HashMap::new()), closed: AtomicBool::new(false) });
         let weak = Arc::downgrade(&client);
         let sock = client.sock.as_ref().and_then(|s| s.try_clone().ok());
-        std::thread::spawn(move || {
+        std::thread::Builder::new().name("moe-acp-write".into()).spawn(move || {
             write_loop(&weak, writer, &queue);
             if let Some(s) = sock {
                 let _ = s.shutdown(std::net::Shutdown::Write);
             }
-        });
+        }).expect("thread spawn");
         client
     }
 
@@ -230,11 +231,11 @@ impl Client {
         let client = Self::new(Box::new(stdin), Some(child), None, 1, 0);
         let tail = tail_collector(stderr);
         let weak = Arc::downgrade(&client);
-        std::thread::spawn(move || {
+        std::thread::Builder::new().name("moe-acp-pump".into()).spawn(move || {
             pump(&weak, &events, BufReader::new(stdout), false);
             let tail = tail.lock().unwrap().trim().to_string();
             finish(&weak, &events, tail);
-        });
+        }).expect("thread spawn");
         Ok(client)
     }
 
@@ -248,10 +249,10 @@ impl Client {
         let (tx, rx) = mpsc::unbounded();
         let weak = Arc::downgrade(&client);
         tracing::info!(sock = %sock.display(), from_seq, "attached to holder");
-        std::thread::spawn(move || {
+        std::thread::Builder::new().name("moe-acp-attach-pump".into()).spawn(move || {
             let tail = pump(&weak, &tx, BufReader::new(stream), true).unwrap_or_default();
             finish(&weak, &tx, tail);
-        });
+        }).expect("thread spawn");
         Ok((client, rx))
     }
 
@@ -342,11 +343,11 @@ impl Client {
         let (stop, alarm) = std::sync::mpsc::channel::<()>();
         let (fire, fired) = oneshot::channel::<()>();
         // The timer thread ends as soon as `stop` drops (the open finished first).
-        std::thread::spawn(move || {
+        std::thread::Builder::new().name("moe-acp-open-timer".into()).spawn(move || {
             if let Err(std::sync::mpsc::RecvTimeoutError::Timeout) = alarm.recv_timeout(limit) {
                 let _ = fire.send(());
             }
-        });
+        }).expect("thread spawn");
         let open = std::pin::pin!(self.open_session(cwd, mcp_servers, meta));
         let out = match futures::future::select(open, fired).await {
             futures::future::Either::Left((r, _)) => r,
