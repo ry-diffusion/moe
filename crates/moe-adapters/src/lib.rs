@@ -1,3 +1,4 @@
+#![cfg_attr(test, allow(clippy::disallowed_methods))] // tests may spawn unnamed threads
 //! Moe's own ACP adapters: `moe acp claude` and `moe acp codex` speak ACP on stdio
 //! and drive the installed CLIs through their native protocols, the same ones their
 //! desktop apps use:
@@ -332,13 +333,13 @@ fn humanize(tool: &str) -> String {
 
 /// Reads JSON lines from a child's stdout until it closes.
 pub(crate) fn read_lines(r: impl std::io::Read + Send + 'static, mut f: impl FnMut(Value) + Send + 'static, on_end: impl FnOnce() + Send + 'static) {
-    std::thread::spawn(move || {
+    std::thread::Builder::new().name("moe-adapter-read".into()).spawn(move || {
         for line in std::io::BufReader::new(r).lines() {
             let Ok(line) = line else { break };
             if let Ok(v) = serde_json::from_str::<Value>(line.trim()) { f(v) } else { tracing::debug!(%line, "non-JSON backend line") }
         }
         on_end();
-    });
+    }).expect("thread spawn");
 }
 
 #[cfg(test)]

@@ -1,3 +1,4 @@
+#![cfg_attr(test, allow(clippy::disallowed_methods))] // tests may spawn unnamed threads
 //! Moe: a native desktop for producing things with coding agents (Claude Code, Codex,
 //! Antigravity) over ACP, with an orchestrator, Backboard sync and a sessions MCP.
 //!

@@ -1,0 +1,1 @@
+disallowed-methods = [{ path = "std::thread::spawn", reason = "name the thread: std::thread::Builder::new().name(\"moe-<job>\".into()).spawn(..)" }]

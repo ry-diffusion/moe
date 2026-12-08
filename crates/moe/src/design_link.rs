@@ -66,10 +66,10 @@ pub fn design_section(project: &Path, frames: &[CardFrame]) -> String {
     }
     let (tx, rx) = std::sync::mpsc::channel();
     let (project, owned) = (project.to_path_buf(), frames.to_vec());
-    std::thread::spawn(move || {
+    std::thread::Builder::new().name("moe-design-brief".into()).spawn(move || {
         let r = moe_figcraft::Source::detect(&project).and_then(|s| owned.iter().map(|f| s.design_brief(&f.doc, f.frame).map(|b| (f.clone(), b))).collect::<Result<Vec<_>, _>>());
         let _ = tx.send(r);
-    });
+    }).expect("thread spawn");
     match rx.recv_timeout(BRIEF_TIMEOUT) {
         Ok(Ok(parts)) => format_section(&parts),
         Ok(Err(e)) => {

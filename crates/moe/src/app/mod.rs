@@ -532,9 +532,9 @@ impl Moe {
         if me.start_figcraft {
             // Hidden FigCraft for the Design tab; a no-op when it isn't installed or already runs.
             let roots = me.projects.clone();
-            std::thread::spawn(move || {
+            std::thread::Builder::new().name("moe-figcraft-start".into()).spawn(move || {
                 moe_figcraft::start_app(&roots);
-            });
+            }).expect("thread spawn");
         }
         // Sessions from earlier launches, newest first; they reconnect (and resume) on the next message.
         let mut n = me.next_id;

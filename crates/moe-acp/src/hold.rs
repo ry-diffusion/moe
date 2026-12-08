@@ -101,10 +101,10 @@ pub fn spawn_with_env(key: &str, kind: AgentKind, cwd: &Path, extra_env: &[(Stri
     loop {
         if alive_at(&sock) {
             // Reap it when it ends, without ever killing it, and release its launchd job entry.
-            std::thread::spawn(move || {
+            std::thread::Builder::new().name("moe-hold-reap".into()).spawn(move || {
                 drop(child.wait());
                 child.cleanup();
-            });
+            }).expect("thread spawn");
             return Ok(sock);
         }
         if let Some(status) = child.try_wait()? {
@@ -255,14 +255,14 @@ fn serve_at(sock: &Path, cwd: &Path, program: &str, args: &[String], grace: Dura
     let (stdin_tx, stdin_rx) = std::sync::mpsc::channel::<String>();
     {
         let mut stdin = child.stdin.take().ok_or(AcpError::Pipe("stdin"))?;
-        std::thread::spawn(move || {
+        std::thread::Builder::new().name("moe-hold-stdin".into()).spawn(move || {
             for line in stdin_rx {
                 if let Err(error) = writeln!(stdin, "{line}").and_then(|()| stdin.flush()) {
                     tracing::debug!(%error, "agent stdin closed");
                     break;
                 }
             }
-        });
+        }).expect("thread spawn");
     }
     let stdout = child.stdout.take().ok_or(AcpError::Pipe("stdout"))?;
     let tail = tail_collector(child.stderr.take().ok_or(AcpError::Pipe("stderr"))?);
@@ -278,7 +278,7 @@ fn serve_at(sock: &Path, cwd: &Path, program: &str, args: &[String], grace: Dura
     let (eof_tx, eof_rx) = std::sync::mpsc::channel::<()>();
     {
         let state = state.clone();
-        std::thread::spawn(move || {
+        std::thread::Builder::new().name("moe-hold-stdout".into()).spawn(move || {
             for line in BufReader::new(stdout).lines() {
                 let Ok(line) = line else { break };
                 let (seq, target) = {
@@ -292,11 +292,11 @@ fn serve_at(sock: &Path, cwd: &Path, program: &str, args: &[String], grace: Dura
                 write_client(&state, target, &frame(seq, &line));
             }
             let _ = eof_tx.send(());
-        });
+        }).expect("thread spawn");
     }
     {
         let (state, child, group, listener, sock) = (state.clone(), child.clone(), group.clone(), listener.clone(), sock.to_path_buf());
-        std::thread::spawn(move || {
+        std::thread::Builder::new().name("moe-hold-watch".into()).spawn(move || {
             // Watch the process, not stdout's EOF: anything else holding the pipe (a background child
             // the agent left, or a spawn elsewhere that inherited the fd) would hide the exit forever.
             let status = loop {
@@ -335,7 +335,7 @@ fn serve_at(sock: &Path, cwd: &Path, program: &str, args: &[String], grace: Dura
             let sent = write_client(&state, target, &exit_frame(&tail));
             // `|=`: a kill from Moe already counts as delivered (see handle).
             state.lock().unwrap().delivered |= sent;
-        });
+        }).expect("thread spawn");
     }
 
     // TTL: with no Moe attached and nothing said either way for this long, the agent is
@@ -348,11 +348,11 @@ fn serve_at(sock: &Path, cwd: &Path, program: &str, args: &[String], grace: Dura
             Some(Ok((conn, _))) => {
                 let _ = conn.set_nonblocking(false);
                 let (state, stdin, child, group, listener, sock) = (state.clone(), stdin_tx.clone(), child.clone(), group.clone(), listener.clone(), sock.to_path_buf());
-                std::thread::spawn(move || {
+                std::thread::Builder::new().name("moe-hold-conn".into()).spawn(move || {
                     if let Err(e) = handle(conn, &state, &stdin, &child, &group, &listener, &sock, my_id) {
                         tracing::debug!(error = %e, "client connection ended");
                     }
-                });
+                }).expect("thread spawn");
             }
             Some(Err(e)) if e.kind() == std::io::ErrorKind::WouldBlock => std::thread::sleep(Duration::from_millis(20)),
             Some(Err(e)) => tracing::warn!(error = %e, "accept failed"),

@@ -237,14 +237,14 @@ pub fn run_in_process_group_with_input(mut command: Command, label: &str, timeou
     });
     super::feed_stdin(child.stdin.take(), input);
     let drain = |r: Option<Box<dyn Read + Send>>| {
-        std::thread::spawn(move || {
+        std::thread::Builder::new().name("moe-drain".into()).spawn(move || {
             r.map(|mut r| {
                 let mut b = String::new();
                 let _ = r.read_to_string(&mut b);
                 b
             })
             .unwrap_or_default()
-        })
+        }).expect("thread spawn")
     };
     let (out, err) = (drain(child.stdout.take().map(|r| Box::new(r) as _)), drain(child.stderr.take().map(|r| Box::new(r) as _)));
     let deadline = Instant::now() + timeout;

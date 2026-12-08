@@ -24,8 +24,37 @@ static DB: LazyLock<Mutex<Option<Db>>> = LazyLock::new(|| {
     })
 });
 
+/// Debug builds: the labels already reported as sync DB access on the UI thread.
+#[cfg(debug_assertions)]
+static UI_SEEN: LazyLock<Mutex<std::collections::HashSet<String>>> = LazyLock::new(Default::default);
+
+/// Whether this is the process's main thread, where gpui runs the UI.
+#[cfg(debug_assertions)]
+fn on_ui_thread() -> bool {
+    std::thread::current().name() == Some("main")
+}
+
+/// Logs WARN once per `what` when it is `on_main` and was not reported in `seen` yet; returns whether it did.
+#[cfg(debug_assertions)]
+fn warn_ui_access(on_main: bool, what: &str, seen: &Mutex<std::collections::HashSet<String>>) -> bool {
+    if !on_main || !seen.lock().unwrap_or_else(std::sync::PoisonError::into_inner).insert(what.to_string()) {
+        return false;
+    }
+    tracing::warn!(what, "sync DB access on the UI thread: {what}");
+    true
+}
+
+/// Debug builds only: makes the leftover sync DB calls of the UI thread visible in moe.log.
+fn detect_ui_access(what: &str) {
+    #[cfg(debug_assertions)]
+    warn_ui_access(on_ui_thread(), what, &UI_SEEN);
+    #[cfg(not(debug_assertions))]
+    let _ = what;
+}
+
 /// Runs `f` on the app's connection; logs and returns None on failure.
 pub fn with<T>(what: &str, f: impl FnOnce(&mut Db) -> moe_db::Result<T>) -> Option<T> {
+    detect_ui_access(what);
     let started = std::time::Instant::now();
     let mut g = DB.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
     let db = g.as_mut()?;
@@ -102,8 +131,7 @@ pub fn setting(key: &str) -> Option<String> {
 pub fn set_setting(what: &'static str, key: &str, value: &str) {
     settings().put(key, value);
     let (k, v) = (key.to_string(), value.to_string());
-    // The job is queued by `call` itself; nobody awaits its result.
-    drop(call(what, move |db| db.set_setting(&k, &v)));
+    send(what, move |db| db.set_setting(&k, &v));
 }
 
 /// The cache generation to hand to `apply_settings` with the rows `load_settings` reads next.
@@ -157,6 +185,7 @@ static READ: LazyLock<Mutex<Option<Db>>> = LazyLock::new(|| {
 /// Runs the read `f` on the read-only connection (falls back to `with` when there is none); logs
 /// and returns None on failure. Use it only for queries: that connection refuses writes.
 pub fn read<T>(what: &str, f: impl FnOnce(&Db) -> moe_db::Result<T>) -> Option<T> {
+    detect_ui_access(what);
     let started = std::time::Instant::now();
     let g = READ.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
     let Some(db) = g.as_ref() else {
@@ -191,7 +220,7 @@ pub fn save(s: &Session, parent_key: Option<&str>) {
     };
     // Serializing a long transcript (images as base64) takes ~1 s: the writer thread does it.
     // The main thread copies only the slices that changed since the last save (card #246).
-    send(Job::Save(Box::new(row), Box::new(snapshot(&s.key, &s.t))));
+    enqueue(Job::Save(Box::new(row), Box::new(snapshot(&s.key, &s.t))));
 }
 
 /// A session whose transcript is not in memory (still loading): only its row-level columns are
@@ -215,7 +244,7 @@ pub fn save_full(s: &Session, parent_key: Option<&str>) {
     };
     // The next partial save must not trust what the main thread thinks it sent.
     forget(&s.key);
-    send(Job::Save(Box::new(row), Box::new(Snapshot::Full(s.t.clone()))));
+    enqueue(Job::Save(Box::new(row), Box::new(Snapshot::Full(s.t.clone()))));
 }
 
 /// What the main thread hands the writer: the whole transcript (first save of a run, or the
@@ -334,7 +363,6 @@ enum Job {
     Gc,
     Flush(std::sync::mpsc::Sender<()>),
     /// A closure from `call`, run on the writer's connection in queue order.
-    #[allow(dead_code)] // phase 2 (card #301) uses it
     Run(Run),
 }
 
@@ -451,39 +479,55 @@ fn writer_loop(rx: std::sync::mpsc::Receiver<Job>, mut own: Option<Db>) {
 /// Runs `f` on the io thread's writer connection, in order after every save, delete and call queued
 /// before it, and resolves with the result (None when it failed or the thread is gone). The caller
 /// awaits it on the gpui executor; nothing blocks the UI. Logs `what`, its ms and its queue wait.
-#[allow(dead_code)] // callers arrive in phase 2 of card #301
+#[allow(dead_code)] // callers arrive with #281, #283 and #285
 pub fn call<T: Send + 'static>(what: &'static str, f: impl FnOnce(&mut Db) -> moe_db::Result<T> + Send + 'static) -> impl std::future::Future<Output = Option<T>> {
+    let (job, rx) = call_job(what, f);
+    enqueue(job);
+    async move { rx.await.ok().flatten() }
+}
+
+/// The queue entry of a `call` and the receiver of its result.
+#[allow(dead_code)] // callers arrive with #281, #283 and #285
+fn call_job<T: Send + 'static>(what: &'static str, f: impl FnOnce(&mut Db) -> moe_db::Result<T> + Send + 'static) -> (Job, futures::channel::oneshot::Receiver<Option<T>>) {
     let (tx, rx) = futures::channel::oneshot::channel();
     let work = Box::new(move |db: &mut Db| {
         let r = f(db).map_err(|e| tracing::warn!(what, error = %e, "database operation failed")).ok();
         let _ = tx.send(r);
     });
-    send(Job::Run(Run { what, work }));
-    async move { rx.await.ok().flatten() }
+    (Job::Run(Run { what, work }), rx)
 }
 
-#[allow(dead_code)] // callers arrive in phase 2 of card #301
+/// Fire-and-forget write: queues `f` on the io thread, in order with every save, delete, `send` and
+/// `call` queued before it, and returns at once; the UI never waits on it. A failure is logged.
+/// Use it only where the caller ignores the outcome; a write whose result is read back stays on `call`.
+pub fn send(what: &'static str, f: impl FnOnce(&mut Db) -> moe_db::Result<()> + Send + 'static) {
+    enqueue(send_job(what, f));
+}
+
+/// The queue entry of a `send`.
+fn send_job(what: &'static str, f: impl FnOnce(&mut Db) -> moe_db::Result<()> + Send + 'static) -> Job {
+    let work = Box::new(move |db: &mut Db| {
+        if let Err(e) = f(db) {
+            tracing::warn!(what, error = %e, "database operation failed");
+        }
+    });
+    Job::Run(Run { what, work })
+}
+
+#[allow(dead_code)] // callers arrive with #281, #283 and #285
 type ReadWork = Box<dyn FnOnce(&Db) + Send>;
 
-#[allow(dead_code)] // callers arrive in phase 2 of card #301
-static READER: LazyLock<Mutex<std::sync::mpsc::Sender<(&'static str, std::time::Instant, ReadWork)>>> = LazyLock::new(|| {
-    let (tx, rx) = std::sync::mpsc::channel::<(&'static str, std::time::Instant, ReadWork)>();
+#[allow(dead_code)] // callers arrive with #281, #283 and #285
+type ReadJob = (&'static str, std::time::Instant, ReadWork);
+
+#[allow(dead_code)] // callers arrive with #281, #283 and #285
+static READER: LazyLock<Mutex<std::sync::mpsc::Sender<ReadJob>>> = LazyLock::new(|| {
+    let (tx, rx) = std::sync::mpsc::channel::<ReadJob>();
     let spawned = std::thread::Builder::new().name("moe-io-read".into()).spawn(move || {
         // The writer thread creates and migrates the file (ADR 0040): open the reader after it.
         LazyLock::force(&DB);
         let own = Db::open_read_only_default().map_err(|e| tracing::warn!(error = %e, "read-only connection unavailable; async reads use the shared one")).ok();
-        for (what, queued, work) in rx {
-            crate::iostats::dequeued(true);
-            crate::iostats::run("moe-io-read", what, queued, |_| match own.as_ref() {
-                Some(db) => work(db),
-                None => {
-                    with(what, |db| {
-                        work(db);
-                        Ok(())
-                    });
-                }
-            });
-        }
+        reader_loop(rx, own);
     });
     if let Err(e) = spawned {
         tracing::error!(error = %e, "moe-io-read thread failed to start");
@@ -491,18 +535,43 @@ static READER: LazyLock<Mutex<std::sync::mpsc::Sender<(&'static str, std::time::
     Mutex::new(tx)
 });
 
-/// Like `read`, off the calling thread: runs `f` on the read-only connection of the `moe-io-read`
-/// thread (WAL: it never waits for the writer) and resolves with the result.
-#[allow(dead_code)] // callers arrive in phase 2 of card #301
-pub fn read_async<T: Send + 'static>(what: &'static str, f: impl FnOnce(&Db) -> moe_db::Result<T> + Send + 'static) -> impl std::future::Future<Output = Option<T>> {
+/// The read thread's body: runs the queue until every sender is gone. `own` is its read-only
+/// connection (None: it borrows the shared one through `with`).
+#[allow(dead_code)] // callers arrive with #281, #283 and #285
+fn reader_loop(rx: std::sync::mpsc::Receiver<ReadJob>, own: Option<Db>) {
+    for (what, queued, work) in rx {
+        crate::iostats::dequeued(true);
+        crate::iostats::run("moe-io-read", what, queued, |_| match own.as_ref() {
+            Some(db) => work(db),
+            None => {
+                with(what, |db| {
+                    work(db);
+                    Ok(())
+                });
+            }
+        });
+    }
+}
+
+/// The queue entry of a `read_async` and the receiver of its result.
+#[allow(dead_code)] // callers arrive with #281, #283 and #285
+fn read_job<T: Send + 'static>(what: &'static str, f: impl FnOnce(&Db) -> moe_db::Result<T> + Send + 'static) -> (ReadJob, futures::channel::oneshot::Receiver<Option<T>>) {
     let (tx, rx) = futures::channel::oneshot::channel();
     let work: ReadWork = Box::new(move |db: &Db| {
         let r = f(db).map_err(|e| tracing::warn!(what, error = %e, "database read failed")).ok();
         let _ = tx.send(r);
     });
+    ((what, std::time::Instant::now(), work), rx)
+}
+
+/// Like `read`, off the calling thread: runs `f` on the read-only connection of the `moe-io-read`
+/// thread (WAL: it never waits for the writer) and resolves with the result.
+#[allow(dead_code)] // callers arrive with #281, #283 and #285
+pub fn read_async<T: Send + 'static>(what: &'static str, f: impl FnOnce(&Db) -> moe_db::Result<T> + Send + 'static) -> impl std::future::Future<Output = Option<T>> {
+    let (job, rx) = read_job(what, f);
     let q = READER.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
     crate::iostats::enqueued(true);
-    if q.send((what, std::time::Instant::now(), work)).is_err() {
+    if q.send(job).is_err() {
         crate::iostats::dequeued(true);
         tracing::error!(what, "moe-io-read is gone; read dropped");
     }
@@ -633,7 +702,7 @@ fn write_save(db: &mut Db, written: &mut Written, chunked: bool, row: &mut Sessi
     Ok(bytes)
 }
 
-fn send(job: Job) {
+fn enqueue(job: Job) {
     let tx = WRITER.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
     crate::iostats::enqueued(false);
     if tx.send(job).is_err() {
@@ -659,7 +728,7 @@ fn schedule_gc() {
     ONCE.call_once(|| {
         let _ = std::thread::Builder::new().name("moe-blob-gc".into()).spawn(|| {
             std::thread::sleep(std::time::Duration::from_secs(180));
-            send(Job::Gc);
+            enqueue(Job::Gc);
         });
     });
 }
@@ -667,7 +736,7 @@ fn schedule_gc() {
 /// Blocks until every save and delete sent so far is on disk (before quitting).
 pub fn flush() {
     let (tx, rx) = std::sync::mpsc::channel();
-    send(Job::Flush(tx));
+    enqueue(Job::Flush(tx));
     if rx.recv_timeout(std::time::Duration::from_secs(30)).is_err() {
         tracing::error!("store writer did not finish within 30 s; some sessions may not be saved");
     }
@@ -710,7 +779,7 @@ fn row_fields(s: &Session, parent_key: Option<&str>) -> SessionRow {
 
 pub fn delete(key: &str) {
     forget(key);
-    send(Job::Delete(key.to_string()));
+    enqueue(Job::Delete(key.to_string()));
 }
 
 /// The sidebar order, first to last.
@@ -1447,20 +1516,64 @@ mod tests {
     }
 
     #[test]
+    fn send_keeps_order_with_call() {
+        let (_db, path) = temp_db("io-send");
+        let (tx, rx) = std::sync::mpsc::channel::<Job>();
+        let p2 = path.to_path_buf();
+        let h = std::thread::Builder::new().name("moe-io-test".into()).spawn(move || writer_loop(rx, Some(Db::open(&p2).unwrap()))).unwrap();
+        for i in 0..20 {
+            tx.send(send_job("test send", move |db| db.set_setting("sent", &i.to_string()))).unwrap();
+        }
+        // A failing send is only logged; the queue goes on.
+        tx.send(send_job("test failing send", |_| Err(moe_db::DbError::Io(std::io::Error::other("boom"))))).unwrap();
+        let (job, mut rrx) = call_job("test call", |db| db.setting("sent"));
+        tx.send(job).unwrap();
+        drop(tx);
+        h.join().unwrap();
+        assert_eq!(rrx.try_recv().unwrap().flatten().flatten().as_deref(), Some("19"));
+    }
+
+    #[cfg(debug_assertions)]
+    #[test]
+    fn the_ui_thread_detector_fires_once_per_label() {
+        let seen = Mutex::new(std::collections::HashSet::new());
+        assert!(warn_ui_access(true, "a", &seen));
+        assert!(!warn_ui_access(true, "a", &seen));
+        assert!(warn_ui_access(true, "b", &seen));
+        assert!(!warn_ui_access(false, "c", &seen), "other threads never warn");
+        assert!(warn_ui_access(true, "c", &seen), "and do not use up the label");
+    }
+
+    #[test]
     fn a_long_write_does_not_block_a_read() {
         let (_db, path) = temp_db("io-read");
         let (tx, rx) = std::sync::mpsc::channel::<Job>();
         let p2 = path.to_path_buf();
         let h = std::thread::Builder::new().name("moe-io-test".into()).spawn(move || writer_loop(rx, Some(Db::open(&p2).unwrap()))).unwrap();
-        let work = Box::new(|db: &mut Db| {
-            db.set_setting("k", "v").unwrap();
+        tx.send(send_job("long write", |db| {
+            db.set_setting("k", "v")?;
             std::thread::sleep(std::time::Duration::from_millis(800));
-        });
-        tx.send(Job::Run(Run { what: "long write", work })).unwrap();
+            Ok(())
+        }))
+        .unwrap();
         std::thread::sleep(std::time::Duration::from_millis(100));
         let started = std::time::Instant::now();
+        // The app's read path: a read_job on the read thread's loop, over a read-only connection.
+        let (rtx, rrx) = std::sync::mpsc::channel::<ReadJob>();
         let ro = Db::open_read_only(&path).unwrap();
-        ro.setting("k").unwrap();
+        let reader = std::thread::Builder::new().name("moe-io-read-test".into()).spawn(move || reader_loop(rrx, Some(ro))).unwrap();
+        let (job, mut result) = read_job("test read", |db| db.setting("k"));
+        rtx.send(job).unwrap();
+        let got = loop {
+            if let Ok(Some(v)) = result.try_recv() {
+                break v;
+            }
+            assert!(started.elapsed() < std::time::Duration::from_secs(5), "the read never finished");
+            std::thread::sleep(std::time::Duration::from_millis(5));
+        };
+        assert_eq!(got.flatten().as_deref(), Some("v"));
+        drop(rtx);
+        reader.join().unwrap();
         assert!(started.elapsed() < std::time::Duration::from_millis(400), "the read waited for the writer");
         drop(tx);
         h.join().unwrap();

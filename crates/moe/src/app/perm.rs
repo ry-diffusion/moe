@@ -20,7 +20,7 @@ pub fn load_rules() -> Vec<PermRule> {
 
 pub fn save_rules(rules: &[PermRule]) {
     let json = serde_json::to_string(rules).unwrap_or_else(|_| "[]".into());
-    crate::store::with("save permission rules", |db| db.set_setting(KEY, &json));
+    crate::store::send("save permission rules", move |db| db.set_setting(KEY, &json));
 }
 
 /// Answers permission `idx` with the first option of `verdict`'s kind; returns the option's name.

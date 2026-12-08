@@ -119,7 +119,8 @@ impl Settings {
             "thinking": self.thinking, "thinking_display": self.thinking_display, "perm_mode": self.perm_mode, "inspector": self.inspector, "sidebar": self.sidebar, "notifications": self.notifications, "names": self.names, "icons": self.icons,
             "feat_blast_radius": self.feat_blast_radius, "start_figcraft": self.start_figcraft, "design_thumb_h": self.design_thumb_h, "limit_mode": self.limit_mode, "appearance": self.appearance, "auto_archive": self.auto_archive, "io_warning": self.io_warning, "push_url": self.push_url, "collapsed": self.collapsed, "keep_awake": self.keep_awake.map(crate::keep_awake::KeepAwakeMode::code),
         });
-        crate::store::with("save settings", |db| db.set_setting("app", &v.to_string()));
+        let text = v.to_string();
+        crate::store::send("save settings", move |db| db.set_setting("app", &text));
     }
 }
 
