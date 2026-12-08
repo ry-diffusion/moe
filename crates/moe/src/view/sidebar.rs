@@ -806,15 +806,14 @@ impl Moe {
                         .into_any_element()
                 } else {
                     // Cached by `sidebar_search_changed` (debounced); render never searches (#284).
-                    let hits = if self.sb_search.query == q { self.sb_search.hits.clone() } else { Vec::new() };
-                    let searching = self.sb_search.query != q;
+                    let (hits, searching) = self.sb_search.view(&q);
                     let mut res = v_flex().id("sb-search-results").flex_1().min_h_0().overflow_y_scroll().gap(z(4.)).pb(z(12.));
                     if hits.is_empty() && searching {
                         // Debounce window: nothing to show yet.
                     } else if hits.is_empty() {
                         res = res.child(div().px(z(10.)).py(z(16.)).text_size(z(12.5)).text_color(p.subtle).child(i.t("search-no-results")));
                     } else {
-                        for h in hits {
+                        for h in hits.iter().cloned() {
                             let (hit_sid, hit_q) = (h.sid, q.clone());
                             let active = self.current == Some(h.sid) && self.board.is_none();
                             res = res.child(
