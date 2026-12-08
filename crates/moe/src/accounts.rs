@@ -59,7 +59,7 @@ pub fn load_profiles() -> Vec<AgentProfile> {
 
 pub fn save_profiles(profiles: &[AgentProfile]) {
     if let Ok(json) = serde_json::to_string(profiles) {
-        crate::store::with("save agent profiles", |db| db.set_setting("agent_profiles", &json));
+        crate::store::send("save agent profiles", move |db| db.set_setting("agent_profiles", &json));
     }
 }
 

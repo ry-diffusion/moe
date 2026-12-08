@@ -34,7 +34,7 @@ fn call_within(command: &str, args: &[String], tool: &str, arguments: &Value, ti
     let out = child.stdout.take().ok_or("no stdout")?;
     // Read in a thread: a hung server must not block the plugin thread forever.
     let (tx, rx) = mpsc::channel();
-    std::thread::spawn(move || {
+    std::thread::Builder::new().name("moe-plugin-mcp-read".into()).spawn(move || {
         for line in BufReader::new(out).lines() {
             let Ok(line) = line else { break };
             if let Ok(v) = serde_json::from_str::<Value>(&line)
@@ -44,7 +44,7 @@ fn call_within(command: &str, args: &[String], tool: &str, arguments: &Value, ti
                 break;
             }
         }
-    });
+    }).expect("thread spawn");
     let reply = rx.recv_timeout(timeout);
     group.kill_tree(&mut child);
     let _ = child.wait();

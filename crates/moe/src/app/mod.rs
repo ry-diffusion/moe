@@ -145,6 +145,7 @@ pub struct Moe {
     pub plugin_overrides: BTreeMap<String, bool>,
     plugin_approved: BTreeMap<String, Vec<String>>,
     plugin_version: u64,
+    plugin_cards_version: u64,
     pub(crate) toasts: crate::toast::Toasts,
     /// Texture per image address. The `Arc<[u8]>` is kept so the address can't be reused while cached.
     textures: HashMap<usize, (Arc<[u8]>, Arc<gpui::Image>)>,
@@ -172,6 +173,8 @@ pub struct Moe {
     pub board_lanes_scroll: gpui::ScrollHandle,
     /// Cached board cards by id (refreshed on startup and board changes) for `#<id>` hover previews.
     pub cards_by_id: Arc<HashMap<i64, moe_db::Card>>,
+    /// The same cards, urgent first then oldest first, sorted once when the cache is built (pollers read it every 500 ms).
+    pub cards_sorted: Arc<Vec<moe_db::Card>>,
     /// Per card, rebuilt with the cache: (sent back to building, a reviewer is open). Feeds the sidebar badges.
     pub card_flags: Arc<HashMap<i64, (bool, bool)>>,
     /// Per card, rebuilt with the cache: blockers, frames and design check the board draws (no DB read per repaint).
@@ -183,6 +186,9 @@ pub struct Moe {
     /// Usage limits keyed by `(agent, profile_id)` (`None` = default CLI profile).
     pub profile_limits: HashMap<(AgentKind, Option<String>), crate::limits::PlanLimits>,
     limits_fetched: Option<Instant>,
+    /// A settings refresh is running on moe-io-read / when the last one was started.
+    settings_inflight: bool,
+    settings_refreshed: Instant,
     limits_in_flight: bool,
     /// [moe] notes waiting for a busy coordinator, per coordinator session.
     pub coord_queue: HashMap<u64, Vec<String>>,
@@ -356,6 +362,8 @@ fn build_board_snapshot(db: &moe_db::Db) -> Result<BoardSnapshot, moe_db::DbErro
 
 impl Moe {
     pub fn new(window: &mut Window, cx: &mut Context<Self>) -> Self {
+        // Before the first frame, like the board snapshot: later reads of settings are memory-only (ADR 0044).
+        crate::store::prefill_settings();
         let boot = load_board_snapshot();
         let s = Settings::load();
         crate::push::configure(s.push_url.as_deref());
@@ -448,6 +456,7 @@ impl Moe {
             plugin_overrides: s.plugins.clone(),
             plugin_approved: s.plugin_approved.clone(),
             plugin_version: 0,
+            plugin_cards_version: 0,
             toasts: crate::toast::Toasts::default(),
             textures: HashMap::new(),
             review_cache: std::cell::RefCell::default(),
@@ -467,12 +476,15 @@ impl Moe {
             board_version: 0,
             board_lanes_scroll: gpui::ScrollHandle::new(),
             cards_by_id: Arc::new(boot.cards.iter().map(|c| (c.id, c.clone())).collect()),
+            cards_sorted: Arc::new(cache::sorted_cards(boot.cards.iter().cloned())),
             card_flags: Arc::default(),
             card_meta: Arc::new(boot.meta),
             council_cache: Arc::new(boot.council),
             agent_profiles: crate::accounts::load_profiles(),
             profile_limits: HashMap::new(),
             limits_fetched: None,
+            settings_inflight: false,
+            settings_refreshed: Instant::now(),
             limits_in_flight: false,
             coord_queue: HashMap::new(),
             coord_later: HashMap::new(),
@@ -520,9 +532,9 @@ impl Moe {
         if me.start_figcraft {
             // Hidden FigCraft for the Design tab; a no-op when it isn't installed or already runs.
             let roots = me.projects.clone();
-            std::thread::spawn(move || {
+            std::thread::Builder::new().name("moe-figcraft-start".into()).spawn(move || {
                 moe_figcraft::start_app(&roots);
-            });
+            }).expect("thread spawn");
         }
         // Sessions from earlier launches, newest first; they reconnect (and resume) on the next message.
         let mut n = me.next_id;

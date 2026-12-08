@@ -1,3 +1,4 @@
+#![cfg_attr(test, allow(clippy::disallowed_methods))] // tests may spawn unnamed threads
 //! Moe's plugin API: WebAssembly components against \`wit/moe-plugin.wit\` (world \`plugin\`),
 //! run by wasmtime in a sandbox.
 //!
@@ -114,8 +115,12 @@ pub struct Shared {
     /// Notification changes the app has not applied to its toast stack yet.
     pub notes: Vec<NoteOp>,
     pub lang: String,
-    /// Bumped on every UI change, so the app repaints only when needed.
+    /// Bumped on every UI change (bands, busy marks, load state), so the app repaints only when needed.
+    /// It never means the board's cards changed: that is `cards_version`.
     pub version: u64,
+    /// Bumped only when a plugin command changed cards (`board.upsert`, `board.link`, `board.move-to`), so the
+    /// app reloads its cards cache then and not on every busy toggle.
+    pub cards_version: u64,
     /// Every plugin found, with load errors; filled as they load.
     pub plugins: Vec<Manifest>,
     /// Name of the plugin being loaded right now (startup screen).
@@ -313,6 +318,11 @@ impl State {
         Ok(self.db.as_ref().expect("opened above"))
     }
 
+    /// Tells the app a plugin command changed cards, so it reloads them.
+    fn cards_changed(&self) {
+        self.shared.lock().unwrap_or_else(PoisonError::into_inner).cards_version += 1;
+    }
+
     /// Runs a board call, logging why it failed.
     fn board<T>(&mut self, call: &str, f: impl FnOnce(&moe_db::Db, &Path) -> std::result::Result<T, BoardError>) -> std::result::Result<T, String> {
         let name = self.name.clone();
@@ -382,7 +392,7 @@ impl board_if::Host for State {
 
     fn upsert(&mut self, c: board_if::NewCard) -> std::result::Result<i64, String> {
         let name = self.name.clone();
-        self.board("board.upsert", |db, _| {
+        let r = self.board("board.upsert", |db, _| {
             let id = db.upsert_external(&moe_db::NewCard {
                 project: c.project,
                 title: c.title,
@@ -395,12 +405,16 @@ impl board_if::Host for State {
             })?;
             tracing::info!(plugin = %name, id, "plugin upserted a card");
             Ok(id)
-        })
+        });
+        if r.is_ok() {
+            self.cards_changed();
+        }
+        r
     }
 
     fn link(&mut self, id: i64, external_id: String) -> std::result::Result<(), String> {
         let name = self.name.clone();
-        self.board("board.link", |db, path| {
+        let r = self.board("board.link", |db, path| {
             let card = db.card(id).map_err(|e| match e {
                 moe_db::DbError::NoCard(n) => BoardError::NoCard(n),
                 e => e.into(),
@@ -416,16 +430,24 @@ impl board_if::Host for State {
             db.log(id, "note", &format!("linked to {external_id}"))?;
             tracing::info!(plugin = %name, id, external_id, "plugin linked a card");
             Ok(())
-        })
+        });
+        if r.is_ok() {
+            self.cards_changed();
+        }
+        r
     }
 
     fn move_to(&mut self, id: i64, lane: String, note: Option<String>) -> std::result::Result<board_if::Card, String> {
         let name = self.name.clone();
-        self.board("board.move-to", |db, _| {
+        let r = self.board("board.move-to", |db, _| {
             let card = db.move_card(id, &lane, None, note.as_deref())?;
             tracing::info!(plugin = %name, id, lane, "plugin moved a card");
             Ok(wit_card(card))
-        })
+        });
+        if r.is_ok() {
+            self.cards_changed();
+        }
+        r
     }
 }
 
@@ -800,12 +822,12 @@ impl Host {
             let ticker = engine.clone();
             let stop = Arc::new(AtomicBool::new(false));
             let _guard = StopOnDrop(stop.clone());
-            std::thread::spawn(move || {
+            std::thread::Builder::new().name("moe-plugin-epoch".into()).spawn(move || {
                 while !stop.load(Ordering::Relaxed) {
                     std::thread::sleep(Duration::from_millis(100));
                     ticker.increment_epoch();
                 }
-            });
+            }).expect("thread spawn");
             let enabled: Vec<(Manifest, Vec<u8>)> = found.into_iter().filter(|(m, _)| m.enabled).collect();
             let remaining = Arc::new(AtomicUsize::new(enabled.len()));
             let mut workers: Vec<(String, mpsc::Sender<PluginMsg>)> = Vec::with_capacity(enabled.len());
@@ -1279,6 +1301,8 @@ mod tests {
         assert!(board_if::Host::move_to(&mut s, a, "nope".into(), None).is_err());
         assert_eq!(board_if::Host::list_cards(&mut s, Some("p".into())).unwrap().len(), 1);
         assert!(board_if::Host::list_cards(&mut s, Some("other".into())).unwrap().is_empty());
+        // Card writes bump `cards_version` (upsert, upsert, link, move: four successes); reads and failures do not.
+        assert_eq!(s.shared.lock().unwrap().cards_version, 4);
         for ext in ["", "-wal", "-shm"] {
             let _ = std::fs::remove_file(format!("{}{ext}", path.display()));
         }
@@ -1330,7 +1354,7 @@ mod tests {
     }
 
     #[test]
-    fn busy_guard_tracks_loading_and_bumps_version() {
+    fn busy_guard_tracks_loading_and_bumps_only_the_ui_version() {
         let shared = Mutex::new(Shared::default());
         assert_eq!(shared.lock().unwrap().version, 0);
         assert!(shared.lock().unwrap().busy.is_empty());
@@ -1339,10 +1363,12 @@ mod tests {
             let s = shared.lock().unwrap();
             assert!(s.busy.contains("demo"));
             assert_eq!(s.version, 1);
+            assert_eq!(s.cards_version, 0, "a busy toggle is not a card change");
         }
         let s = shared.lock().unwrap();
         assert!(!s.busy.contains("demo"));
         assert_eq!(s.version, 2);
+        assert_eq!(s.cards_version, 0);
     }
 
     #[test]

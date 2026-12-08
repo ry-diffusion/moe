@@ -64,11 +64,11 @@ pub(crate) fn should_auto_unarchive(role: &str, card_lane: Option<&str>, auto_ar
 /// Why a session is archived, kept in the settings table: `auto` (Moe archived it) or `kept`
 /// (the user unarchived it after that, so Moe leaves it alone).
 fn archive_flag(key: &str) -> Option<String> {
-    store::read("archive flag", |db| db.setting(&format!("autoarch:{key}"))).flatten()
+    store::setting(&format!("autoarch:{key}"))
 }
 
 fn set_archive_flag(key: &str, v: &str) {
-    store::with("archive flag", |db| db.set_setting(&format!("autoarch:{key}"), v));
+    store::set_setting("archive flag", &format!("autoarch:{key}"), v);
 }
 
 /// A manual archive toggle: archiving clears the automatic state, unarchiving an automatic
