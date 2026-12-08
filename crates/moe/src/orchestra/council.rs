@@ -9,6 +9,7 @@
 use std::collections::HashSet;
 use std::path::{Path, PathBuf};
 use std::process::Command;
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::Duration;
 
 use gpui::Context;
@@ -91,17 +92,30 @@ fn spent_today(project: &Path) -> i64 {
 }
 
 fn add_spent(project: &Path, tokens: i64) {
-    store::with("fsd spent", |db| db.set_setting(&spent_key(project), &(spent_today(project) + tokens).to_string()));
+    // One SQL UPDATE: councils finishing in parallel must not overwrite each other's total.
+    store::with("fsd spent", |db| db.add_to_setting(&spent_key(project), tokens));
 }
 
 // ---- the model calls ---------------------------------------------------------------------
+
+/// Unique per call: concurrent councils (and members of one) must never read or delete each other's answer.
+fn output_path(role: &str) -> PathBuf {
+    static NEXT: AtomicU64 = AtomicU64::new(0);
+    std::env::temp_dir().join(format!("moe-council-{}-{}-{}.txt", std::process::id(), NEXT.fetch_add(1, Ordering::Relaxed), role))
+}
+
+/// Whether one more council fits today's budget, counting the ones still running (their spend is written only when they finish).
+fn council_fits(spent: i64, inflight: usize, budget: i64) -> bool {
+    let one = CALLS * CALL_ESTIMATE;
+    cn::within_budget(spent + inflight as i64 * one, budget, one)
+}
 
 fn run_member(m: &Member, prompt: &str) -> Result<String, String> {
     match m.engine {
         Engine::Claude => super::consequences::run_claude(&m.model, prompt, TIMEOUT),
         Engine::Codex => {
             let bin = moe_acp::which("codex").ok_or("the codex CLI was not found")?;
-            let out = std::env::temp_dir().join(format!("moe-council-{}-{}.txt", std::process::id(), m.role));
+            let out = output_path(m.role);
             let mut command = Command::new(bin);
             // The user's config may say xhigh (minutes per answer) and a notify hook that opens other apps.
             command.args(["exec", "--skip-git-repo-check", "--ephemeral", "-s", "read-only", "-c", "model_reasoning_effort=\"low\"", "-c", "notify=[]", "-C"]).arg(std::env::temp_dir()).arg("-o").arg(&out).arg("-").current_dir(std::env::temp_dir());
@@ -268,6 +282,11 @@ struct Job {
     adrs: Vec<String>,
 }
 
+/// A council outcome may act on a card only while it still waits for the user.
+fn still_waiting(lane: Option<&str>) -> bool {
+    lane == Some("needs_you")
+}
+
 impl Moe {
     /// Sends a question that is waiting for the user to the council, when FSD is on and the
     /// guardrails, the budget and the per-card limit allow. Otherwise nothing changes.
@@ -313,7 +332,7 @@ impl Moe {
         if id != 0 && live >= MAX_PER_CARD {
             return note("this card already had several council decisions");
         }
-        if !cn::within_budget(spent_today(project), budget(project), CALLS * CALL_ESTIMATE) {
+        if !council_fits(spent_today(project), self.council.inflight, budget(project)) {
             return note("the daily council budget is spent");
         }
         let adrs = list_adrs(project).into_iter().filter(|(_, _, status, _)| status == "accepted").map(|(n, title, _, _)| format!("ADR {n:04} {title}")).collect();
@@ -375,6 +394,16 @@ impl Moe {
             store::with("council note", |db| db.log(id, "note", &record));
         }
         let yes = o.verdict.choice == 'B';
+        // The council can take minutes: act on the card as it is now, not as it was when asked.
+        let fresh = job.card.as_ref().and_then(|c| store::read("council card", |db| db.card(c.id)));
+        let moved_on = matches!(job.subject, Subject::Gate | Subject::Escalation) && job.card.is_some() && !still_waiting(fresh.as_ref().map(|c| c.lane.as_str()));
+        if moved_on {
+            tracing::info!(card = id, "council: outcome ignored, card moved on");
+            store::with("council note", |db| db.log(id, "note", "council outcome ignored: card moved on"));
+            self.board_changed(cx);
+            return;
+        }
+        let job = Job { card: fresh.or(job.card), ..job };
         match &job.subject {
             Subject::Permission { sid, idx } => {
                 let note = self.i18n.ta(if yes { "council-allowed" } else { "council-rejected" }, &[("choice", choice.into())]);
@@ -468,6 +497,15 @@ mod tests {
     use super::*;
 
     #[test]
+    fn a_council_outcome_only_acts_on_a_card_still_in_needs_you() {
+        assert!(still_waiting(Some("needs_you")));
+        for lane in ["inbox", "building", "validating", "ready", "done"] {
+            assert!(!still_waiting(Some(lane)), "{lane}");
+        }
+        assert!(!still_waiting(None), "a card that vanished is not acted on");
+    }
+
+    #[test]
     fn overturned_decisions_do_not_count_against_a_card() {
         let db = moe_db::Db::memory().unwrap();
         let a = db.add_council_decision(5, "p", "q1", "A) x", "r").unwrap();
@@ -476,6 +514,34 @@ mod tests {
         assert_eq!(live_count(&db.council_decisions("p").unwrap(), 5), 2);
         db.overturn_council_decision(a).unwrap();
         assert_eq!(live_count(&db.council_decisions("p").unwrap(), 5), 1);
+    }
+
+    #[test]
+    fn the_budget_counts_councils_still_running() {
+        let one = CALLS * CALL_ESTIMATE;
+        assert!(council_fits(0, 0, one));
+        assert!(!council_fits(0, 1, one), "one in flight already takes the whole budget");
+        assert!(council_fits(0, 4, 5 * one));
+        assert!(!council_fits(0, 5, 5 * one), "five concurrent escalations no longer all pass");
+        assert!(!council_fits(one, 0, one));
+    }
+
+    #[test]
+    fn output_paths_differ_per_call() {
+        assert_ne!(output_path("a"), output_path("a"));
+    }
+
+    #[test]
+    fn parallel_spent_updates_are_not_lost() {
+        let dir = std::env::temp_dir().join(format!("moe-spent-test-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("t.db");
+        moe_db::Db::open(&path).unwrap();
+        let hs: Vec<_> = (0..8).map(|_| { let p = path.clone(); std::thread::spawn(move || { let db = moe_db::Db::open(&p).unwrap(); for _ in 0..25 { db.add_to_setting("k", 10).unwrap(); } }) }).collect();
+        for h in hs { h.join().unwrap(); }
+        assert_eq!(moe_db::Db::open(&path).unwrap().setting("k").unwrap().as_deref(), Some("2000"));
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]

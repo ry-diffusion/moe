@@ -145,6 +145,8 @@ pub struct Card {
     pub heartbeat_at: Option<i64>,
     pub attempts: i64,
     pub heal_attempts: i64,
+    /// Seconds the card's worker and reviewer agents spent in turns (turn start to turn end, idle time excluded).
+    pub agent_secs: i64,
     pub budget_tokens: Option<i64>,
     pub spent_tokens: i64,
     /// Id in an outside tracker (e.g. `backboard:42`), unique.
@@ -225,7 +227,7 @@ CREATE TABLE IF NOT EXISTS cards(
   spec TEXT NOT NULL DEFAULT '', lane TEXT NOT NULL DEFAULT 'inbox', urgent INTEGER NOT NULL DEFAULT 0,
   session_key TEXT, branch TEXT, worktree TEXT,
   lease_epoch INTEGER NOT NULL DEFAULT 0, lease_until INTEGER, heartbeat_at INTEGER,
-  attempts INTEGER NOT NULL DEFAULT 0, heal_attempts INTEGER NOT NULL DEFAULT 0, budget_tokens INTEGER, spent_tokens INTEGER NOT NULL DEFAULT 0,
+  attempts INTEGER NOT NULL DEFAULT 0, heal_attempts INTEGER NOT NULL DEFAULT 0, budget_tokens INTEGER, spent_tokens INTEGER NOT NULL DEFAULT 0, agent_secs INTEGER NOT NULL DEFAULT 0,
   external_id TEXT UNIQUE, note TEXT, created_at INTEGER NOT NULL, updated_at INTEGER NOT NULL);
 CREATE INDEX IF NOT EXISTS cards_project ON cards(project, lane);
 CREATE TABLE IF NOT EXISTS card_events(
@@ -259,8 +261,9 @@ CREATE INDEX IF NOT EXISTS bench_task ON bench_runs(task, agent, at);
 ";
 
 /// 1: schema + `profile_id` + `heal_attempts` applied once (before it, every open re-ran them).
-/// 2: `spent_session_key` + `spent_session_tokens` (per-session baseline of the card's token spend).
-const SCHEMA_VERSION: i64 = 2;
+/// 2: `cards.agent_secs`.
+/// 3: `spent_session_key` + `spent_session_tokens` (per-session baseline of the card's token spend).
+const SCHEMA_VERSION: i64 = 3;
 
 /// Ids per `IN (...)` query: under SQLite's bound-variable limit on every build.
 const IN_CHUNK: usize = 500;
@@ -295,7 +298,7 @@ fn backup_before_gating(conn: &Connection, path: &Path) {
     }
 }
 
-const CARD_COLS: &str = "id, project, title, spec, lane, urgent, session_key, branch, worktree, lease_epoch, lease_until, heartbeat_at, attempts, budget_tokens, spent_tokens, external_id, note, created_at, updated_at, heal_attempts";
+const CARD_COLS: &str = "id, project, title, spec, lane, urgent, session_key, branch, worktree, lease_epoch, lease_until, heartbeat_at, attempts, budget_tokens, spent_tokens, external_id, note, created_at, updated_at, heal_attempts, agent_secs";
 
 fn card_row(r: &rusqlite::Row<'_>) -> rusqlite::Result<Card> {
     Ok(Card {
@@ -319,6 +322,7 @@ fn card_row(r: &rusqlite::Row<'_>) -> rusqlite::Result<Card> {
         created_at: r.get(17)?,
         updated_at: r.get(18)?,
         heal_attempts: r.get(19)?,
+        agent_secs: r.get(20)?,
     })
 }
 
@@ -400,6 +404,7 @@ impl Db {
             add_column(conn, "sessions", "profile_id", "TEXT")?;
             // Existing moe.db files created before `heal_attempts`.
             add_column(conn, "cards", "heal_attempts", "INTEGER NOT NULL DEFAULT 0")?;
+            add_column(conn, "cards", "agent_secs", "INTEGER NOT NULL DEFAULT 0")?;
             add_column(conn, "cards", "spent_session_key", "TEXT")?;
             add_column(conn, "cards", "spent_session_tokens", "INTEGER NOT NULL DEFAULT 0")?;
             // Once, on upgrade: before this, `spent_tokens` held the holder session's cumulative usage,
@@ -451,6 +456,15 @@ impl Db {
 
     pub fn set_setting(&self, k: &str, v: &str) -> Result<()> {
         self.conn.execute("INSERT INTO settings(k, v) VALUES(?1, ?2) ON CONFLICT(k) DO UPDATE SET v = excluded.v", params![k, v])?;
+        Ok(())
+    }
+
+    /// Adds `delta` to an integer setting in one statement, so parallel writers never lose an update.
+    pub fn add_to_setting(&self, k: &str, delta: i64) -> Result<()> {
+        self.conn.execute(
+            "INSERT INTO settings(k, v) VALUES(?1, CAST(?2 AS TEXT)) ON CONFLICT(k) DO UPDATE SET v = CAST(CAST(v AS INTEGER) + ?2 AS TEXT)",
+            params![k, delta],
+        )?;
         Ok(())
     }
 
@@ -751,6 +765,12 @@ impl Db {
             params![id, delta, session_key, tokens.max(0)],
         )?;
         Ok(self.conn.query_row("SELECT spent_tokens FROM cards WHERE id = ?1", [id], |r| r.get(0))?)
+    }
+
+    /// Adds the seconds of one worker or reviewer turn to the card's active agent time.
+    pub fn add_agent_secs(&self, id: i64, secs: i64) -> Result<()> {
+        self.conn.execute("UPDATE cards SET agent_secs = agent_secs + ?2 WHERE id = ?1", params![id, secs.max(0)])?;
+        Ok(())
     }
 
     /// Increments consecutive auto-heal attempts after a failed gate check and returns the updated count.
@@ -1366,6 +1386,39 @@ mod tests {
         assert_eq!(db.open_blockers(b).unwrap(), vec![(a, "inbox".into())]);
         db.move_card(a, "done", None, None).unwrap();
         assert!(db.open_blockers(b).unwrap().is_empty(), "done dependency unblocks");
+    }
+
+    #[test]
+    fn agent_secs_accumulate_per_card_and_ignore_negatives() {
+        let db = Db::memory().unwrap();
+        let a = card(&db, "inbox", false);
+        let b = card(&db, "inbox", false);
+        assert_eq!(db.card(a).unwrap().agent_secs, 0);
+        db.add_agent_secs(a, 90).unwrap();
+        db.add_agent_secs(a, 30).unwrap();
+        db.add_agent_secs(a, -5).unwrap();
+        assert_eq!(db.card(a).unwrap().agent_secs, 120);
+        assert_eq!(db.card(b).unwrap().agent_secs, 0);
+    }
+
+    #[test]
+    fn a_version_1_database_gets_agent_secs_with_a_backup() {
+        let dir = temp_dir("agentsecs");
+        let path = dir.join("moe.db");
+        let id = {
+            let old = Db::open(&path).unwrap();
+            let id = old.add_card(&NewCard { project: "p".into(), title: "kept".into(), ..Default::default() }).unwrap();
+            old.conn.execute_batch("ALTER TABLE cards DROP COLUMN agent_secs; PRAGMA user_version = 1").unwrap();
+            id
+        };
+        let db = Db::open(&path).unwrap();
+        assert_eq!(user_version(&db), SCHEMA_VERSION);
+        assert_eq!(db.card(id).unwrap().agent_secs, 0);
+        db.add_agent_secs(id, 7).unwrap();
+        assert_eq!(db.card(id).unwrap().agent_secs, 7);
+        assert_eq!(std::fs::read_dir(dir.join("backups")).unwrap().count(), 1);
+        drop(db);
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]

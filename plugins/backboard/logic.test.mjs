@@ -58,3 +58,38 @@ test("importable works in the plugin engine, which has no String.prototype.norma
     String.prototype.normalize = saved;
   }
 });
+
+import { StatsGate, isTaskNotFound, isUnknownField, workStats } from "./src/logic.ts";
+
+test("workStats rounds agent seconds up to minutes and passes tokens", () => {
+  assert.deepEqual(workStats({ agentSecs: 0n, spentTokens: 0n }), { agent_minutes: 0, tokens: 0 });
+  assert.deepEqual(workStats({ agentSecs: 1n, spentTokens: 1200n }), { agent_minutes: 1, tokens: 1200 });
+  assert.deepEqual(workStats({ agentSecs: 125, spentTokens: 5 }), { agent_minutes: 3, tokens: 5 });
+  assert.deepEqual(workStats({}), { agent_minutes: 0, tokens: 0 });
+});
+
+test("StatsGate sends once a minute per task, never identical or empty stats", () => {
+  const g = new StatsGate(60);
+  const a = { agent_minutes: 1, tokens: 10 };
+  const b = { agent_minutes: 2, tokens: 20 };
+  assert.equal(g.due(1, { agent_minutes: 0, tokens: 0 }, 0), false, "nothing to report");
+  assert.equal(g.due(1, a, 100), true);
+  g.sent(1, a, 100);
+  assert.equal(g.due(1, a, 400), false, "same stats");
+  assert.equal(g.due(1, b, 130), false, "inside the minute");
+  assert.equal(g.due(1, b, 160), true, "a minute later");
+  assert.equal(g.due(1, b, 130, true), true, "a lane move skips the clock");
+  g.sent(1, b, 160);
+  assert.equal(g.due(1, b, 130, true), false, "but not identical stats");
+  assert.equal(g.due(2, a, 101), true, "another task has its own clock");
+});
+
+test("older Backboard errors are told apart from a deleted task", () => {
+  assert.equal(isUnknownField("unknown field agent_minutes"), true);
+  assert.equal(isUnknownField("Unexpected argument: tokens"), true);
+  assert.equal(isUnknownField("task 4 not found"), false);
+  assert.equal(isUnknownField("'now' is full"), false);
+  assert.equal(isTaskNotFound("task 42 not found"), true);
+  assert.equal(isTaskNotFound("Error: Task 7 not found"), true);
+  assert.equal(isTaskNotFound("unknown field tokens"), false);
+});

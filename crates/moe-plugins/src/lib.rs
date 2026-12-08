@@ -373,6 +373,13 @@ impl board_if::Host for State {
         self.board("board.list", |db, _| Ok(db.cards(project.as_deref())?.into_iter().map(wit_card).collect()))
     }
 
+    fn work(&mut self, id: i64) -> std::result::Result<board_if::CardWork, String> {
+        self.board("board.work", |db, _| {
+            let c = db.card(id)?;
+            Ok(board_if::CardWork { spent_tokens: c.spent_tokens, agent_secs: c.agent_secs })
+        })
+    }
+
     fn upsert(&mut self, c: board_if::NewCard) -> std::result::Result<i64, String> {
         let name = self.name.clone();
         self.board("board.upsert", |db, _| {

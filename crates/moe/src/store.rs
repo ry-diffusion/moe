@@ -100,6 +100,18 @@ pub fn save(s: &Session, parent_key: Option<&str>) {
     send(Job::Save(Box::new(row), Box::new(snapshot(&s.key, &s.t))));
 }
 
+/// Like `save`, but always the whole transcript: the quit/flush path must not depend on partial
+/// saves that may have failed earlier (card #266).
+pub fn save_full(s: &Session, parent_key: Option<&str>) {
+    let Some(row) = row_of(s, parent_key) else {
+        tracing::warn!(key = %s.key, "transcript was unreadable at load; not saving this session so the stored row is kept");
+        return;
+    };
+    // The next partial save must not trust what the main thread thinks it sent.
+    forget(&s.key);
+    send(Job::Save(Box::new(row), Box::new(Snapshot::Full(s.t.clone()))));
+}
+
 /// What the main thread hands the writer: the whole transcript (first save of a run, or the
 /// inline fallback) or only the slices that changed.
 enum Snapshot {
@@ -130,6 +142,19 @@ static SENT: LazyLock<Mutex<std::collections::HashMap<String, Vec<Vec<moe_core::
 
 fn forget(key: &str) {
     SENT.lock().unwrap_or_else(std::sync::PoisonError::into_inner).remove(key);
+}
+
+/// Drops the main thread's copy of an archived session's slices; the next save sends them all again.
+pub fn release_memory(key: &str) {
+    forget(key);
+}
+
+/// A save failed: the slices of earlier saves may not be on disk, so the writer's hashes are not
+/// trusted either. A later partial save relying on an unchanged slice then fails ("never written"),
+/// and the next save is a full one.
+fn after_failed_save(written: &mut Written, key: &str) {
+    written.remove(key);
+    forget(key);
 }
 
 fn snapshot(key: &str, t: &Transcript) -> Snapshot {
@@ -241,7 +266,7 @@ static WRITER: LazyLock<Mutex<std::sync::mpsc::Sender<Job>>> = LazyLock::new(|| 
                         match r {
                             Some(bytes) => tracing::info!(key = %row.key, bytes, ms = started.elapsed().as_millis() as u64, "session saved"),
                             // Slices the main thread counted as sent may not be on disk: next save rewrites all.
-                            None => forget(&row.key),
+                            None => after_failed_save(&mut written, &row.key),
                         }
                     }
                     Job::Delete(key) => {
@@ -845,6 +870,41 @@ mod tests {
         step(&mut db, &t);
         let loaded = load(&db, "a");
         assert_eq!(loaded.items, t.items);
+        let _ = std::fs::remove_file(p);
+    }
+
+    /// Card #266: a failed partial write must not let a later partial save keep a stale slice.
+    #[test]
+    fn a_failed_partial_write_never_leaves_a_stale_slice_after_the_next_save() {
+        let (mut db, p) = temp_db("failed-partial");
+        let (mut row, mut t) = with_images("a", vec![]);
+        t.items = big(CHUNK * 4).items;
+        let (mut cache, mut w) = (vec![], Written::new());
+        let partial = |t: &Transcript, cache: &mut Vec<Vec<moe_core::Item>>| {
+            let (rest, total, slices) = diff_slices(cache, t);
+            Snapshot::Partial { rest, total, slices }
+        };
+        write_snapshot(&mut db, &mut w, true, &mut row, &mut partial(&t, &mut cache)).unwrap();
+        // Save A changes slice 3; its write fails (the database is locked): the writer's cleanup runs.
+        t.items[CHUNK * 3 + 1] = user("edited in A");
+        let _lost = partial(&t, &mut cache);
+        after_failed_save(&mut w, "a");
+        forget("a");
+        // Save B was snapshotted before the cleanup: slice 3 is None (the cache saw it as sent).
+        t.push_user("added in B".into(), vec![]);
+        let mut b = partial(&t, &mut cache);
+        let Snapshot::Partial { slices, .. } = &b else { panic!() };
+        assert!(slices[3].is_none(), "the scenario: B relies on slice 3 being unchanged");
+        assert!(write_snapshot(&mut db, &mut w, true, &mut row, &mut b).is_err(), "must not reuse the stale hash");
+        // The disk still holds a consistent older state, never a mix claiming to be current.
+        // The next save is full (cache forgotten) and rewrites everything.
+        cache.clear();
+        write_snapshot(&mut db, &mut w, true, &mut row, &mut partial(&t, &mut cache)).unwrap();
+        assert_eq!(load(&db, "a").items, t.items);
+        // The quit path: a Full snapshot after any history equals the transcript.
+        t.items[0] = user("edited before quit");
+        write_snapshot(&mut db, &mut w, true, &mut row, &mut Snapshot::Full(t.clone())).unwrap();
+        assert_eq!(load(&db, "a").items, t.items);
         let _ = std::fs::remove_file(p);
     }
 
