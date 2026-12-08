@@ -490,7 +490,7 @@ impl Render for MorphLayer {
 pub(crate) mod testkit {
     use super::*;
     use gpui::{Context, TestAppContext, VisualTestContext};
-    use gpui_component::Root;
+    use gpui::component::Root;
 
     pub(crate) const TRIGGER: &str = "testkit-trigger";
 
@@ -507,7 +507,7 @@ pub(crate) mod testkit {
 
     /// A window of `win` size with Root (dialogs), the morph layer and a tracked trigger, drawn once.
     pub(crate) fn host(cx: &mut TestAppContext, win: gpui::Size<Pixels>) -> &mut VisualTestContext {
-        cx.update(gpui_component::init);
+        cx.update(gpui::component::init);
         let (_, vcx) = cx.add_window_view(|w, cx| {
             let v = cx.new(|_| Host);
             Root::new(v, w, cx)
