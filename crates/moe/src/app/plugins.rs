@@ -68,6 +68,11 @@ pub fn decision_text(i: &I18n, d: &Decision) -> String {
     }
 }
 
+/// What the plugin host's counters (ui, cards) moving since `seen` ask of the app: (repaint, reload the cards cache).
+pub(super) fn plugin_changes(seen: (u64, u64), now: (u64, u64)) -> (bool, bool) {
+    (now.0 != seen.0, now.1 != seen.1)
+}
+
 impl Moe {
     /// Runs what plugins asked for and repaints when their UI changed.
     pub(super) fn pump_plugins(&mut self, cx: &mut Context<Self>) {
@@ -106,14 +111,13 @@ impl Moe {
             let s = self.plugins.shared.lock().unwrap();
             (s.version, s.cards_version)
         };
+        let (repaint, reload) = plugin_changes((self.plugin_version, self.plugin_cards_version), (v, cv));
+        (self.plugin_version, self.plugin_cards_version) = (v, cv);
         // Busy toggles and band changes only repaint; the cards cache reloads when a plugin changed cards.
-        if cv != self.plugin_cards_version {
-            self.plugin_cards_version = cv;
+        if reload {
             self.refresh_cards_cache();
-            cx.notify();
         }
-        if v != self.plugin_version {
-            self.plugin_version = v;
+        if repaint || reload {
             cx.notify();
         }
         // Poll Claude plan usage limits on startup and every 3 minutes in the background.
@@ -229,6 +233,7 @@ impl Moe {
     pub(super) fn apply_board_snapshot(&mut self, snap: super::BoardSnapshot) -> Vec<moe_db::Card> {
         let super::BoardSnapshot { cards, meta, council } = snap;
         self.cards_by_id = Arc::new(cards.iter().map(|c| (c.id, c.clone())).collect());
+        self.cards_sorted = Arc::new(super::cache::sorted_cards(cards.iter().cloned()));
         // Built here, not per row per frame.
         let flags = cards.iter().map(|c| {
             let back = meta.get(&c.id).is_some_and(|m| m.sent_back);
@@ -289,5 +294,19 @@ impl Moe {
         self.plugin_version = u64::MAX;
         self.plugin_cards_version = u64::MAX;
         cx.notify();
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::plugin_changes;
+
+    #[test]
+    fn a_busy_toggle_repaints_but_does_not_reload_cards() {
+        // The host's ui version moved (busy mark, band), its cards version did not.
+        assert_eq!(plugin_changes((3, 7), (4, 7)), (true, false));
+        assert_eq!(plugin_changes((3, 7), (3, 7)), (false, false));
+        // A plugin command that changed cards reloads them.
+        assert_eq!(plugin_changes((3, 7), (3, 8)), (false, true));
     }
 }
