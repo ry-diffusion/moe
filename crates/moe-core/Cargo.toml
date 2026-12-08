@@ -9,7 +9,8 @@ license.workspace = true
 tracing.workspace = true
 base64.workspace = true
 sha2.workspace = true
-serde.workspace = true
+# `rc`: `Arc<DesignMeta>` in `Img` (wasm32 check from the ADR 0049 spike).
+serde = { workspace = true, features = ["rc"] }
 serde_json.workspace = true
 # Already in the lockfile through GPUI; parses the reset time and its timezone.
 jiff.workspace = true

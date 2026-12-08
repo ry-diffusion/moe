@@ -1,0 +1,7 @@
+{
+  "v": 1,
+  "seq": 44,
+  "ts": 1780000000200,
+  "type": "error",
+  "data": { "id": "c-9", "code": "quota_exceeded", "message": "a code this version lacks", "retry_after": 30 }
+}

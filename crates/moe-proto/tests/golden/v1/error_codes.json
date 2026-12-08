@@ -1,0 +1,12 @@
+[
+  "unsupported_protocol",
+  "bad_request",
+  "unknown_command",
+  "unauthorized",
+  "forbidden",
+  "not_found",
+  "conflict",
+  "rate_limited",
+  "busy",
+  "internal"
+]

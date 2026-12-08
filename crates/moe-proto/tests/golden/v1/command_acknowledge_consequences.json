@@ -1,0 +1,9 @@
+{
+  "data": {
+    "card": 7,
+    "project": "/work/demo"
+  },
+  "id": "c-1",
+  "type": "acknowledge_consequences",
+  "v": 1
+}

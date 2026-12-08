@@ -1,0 +1,7 @@
+{
+  "hello": {
+    "client": "web",
+    "protocol": 1,
+    "resume_from": null
+  }
+}

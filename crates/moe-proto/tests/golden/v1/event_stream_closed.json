@@ -1,0 +1,10 @@
+{
+  "data": {
+    "reason": "peer closed",
+    "stream": 1
+  },
+  "seq": 42,
+  "ts": 1780000000000,
+  "type": "stream_closed",
+  "v": 1
+}

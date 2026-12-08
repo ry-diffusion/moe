@@ -1,0 +1,12 @@
+{
+  "data": {
+    "body": "2 GB left.",
+    "level": "warn",
+    "session_id": "a1b2c3",
+    "title": "Disk is low"
+  },
+  "seq": 42,
+  "ts": 1780000000000,
+  "type": "notice",
+  "v": 1
+}
