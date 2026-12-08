@@ -11,7 +11,8 @@ use std::collections::HashMap;
 use std::io::{BufRead, BufReader, Read, Write};
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::time::Duration;
 use std::sync::{Arc, Mutex, Weak};
 
 use futures::channel::{mpsc, oneshot};
@@ -35,6 +36,8 @@ pub enum AcpError {
     Pipe(&'static str),
     #[error("agent exited")]
     Exited,
+    #[error("the agent did not answer within {0} s")]
+    Timeout(u64),
     #[error("{message}")]
     Rpc { code: i64, message: String },
     #[error("unexpected reply: {0}")]
@@ -130,6 +133,8 @@ pub struct Client {
     next: AtomicU64,
     seq: AtomicU64,
     pending: Pending,
+    /// Set once the agent is gone: later requests fail at once instead of waiting for a reply that cannot come.
+    closed: AtomicBool,
 }
 
 /// First request id of a client attached to a holder: microseconds since the epoch
@@ -202,7 +207,7 @@ impl Client {
     }
 
     fn new(writer: Box<dyn Write + Send>, child: Option<Child>, sock: Option<UnixStream>, first_id: u64, seq: u64) -> Arc<Self> {
-        Arc::new(Client { writer: Mutex::new(writer), child: Mutex::new(child), sock, next: AtomicU64::new(first_id), seq: AtomicU64::new(seq), pending: Mutex::new(HashMap::new()) })
+        Arc::new(Client { writer: Mutex::new(writer), child: Mutex::new(child), sock, next: AtomicU64::new(first_id), seq: AtomicU64::new(seq), pending: Mutex::new(HashMap::new()), closed: AtomicBool::new(false) })
     }
 
     /// Starts any ACP agent program.
@@ -258,18 +263,43 @@ impl Client {
         }
     }
 
-    fn send(&self, v: &Value) {
+    /// Writes one line; false when the agent is gone or the write failed.
+    fn send(&self, v: &Value) -> bool {
+        if self.closed.load(Ordering::SeqCst) {
+            return false;
+        }
         let mut w = self.writer.lock().unwrap();
-        let _ = writeln!(w, "{v}");
-        let _ = w.flush();
+        let ok = writeln!(w, "{v}").and_then(|()| w.flush()).is_ok();
+        if !ok {
+            tracing::warn!("write to the agent failed");
+        }
+        ok
+    }
+
+    fn dead_reply() -> Reply {
+        let (tx, rx) = oneshot::channel();
+        let _ = tx.send(Err(AcpError::Exited));
+        rx
     }
 
     /// Sends a request; the receiver resolves with `result` or the error message.
     pub fn request(&self, method: &str, params: Value) -> Reply {
         let id = self.next.fetch_add(1, Ordering::Relaxed);
+        if self.closed.load(Ordering::SeqCst) {
+            return Self::dead_reply();
+        }
         let (tx, rx) = oneshot::channel();
         self.pending.lock().unwrap().insert(id, tx);
-        self.send(&json!({"jsonrpc": "2.0", "id": id, "method": method, "params": params}));
+        if !self.send(&json!({"jsonrpc": "2.0", "id": id, "method": method, "params": params})) {
+            self.pending.lock().unwrap().remove(&id);
+            return Self::dead_reply();
+        }
+        // finish() may have drained `pending` between the check and the insert.
+        if self.closed.load(Ordering::SeqCst) {
+            if let Some(tx) = self.pending.lock().unwrap().remove(&id) {
+                let _ = tx.send(Err(AcpError::Exited));
+            }
+        }
         rx
     }
 
@@ -297,6 +327,30 @@ impl Client {
         let s = flat(self.request("session/new", json!({"cwd": cwd, "mcpServers": mcp_servers, "_meta": {"moe": meta}})).await)?;
         let id = s["sessionId"].as_str().map(str::to_string).ok_or(AcpError::Protocol("session/new returned no sessionId"))?;
         Ok((id, s))
+    }
+
+    /// `open_session` that gives up after `limit`: an agent that never answers `initialize`
+    /// (e.g. waiting on auth) would otherwise leave the session connecting forever.
+    pub async fn open_session_within(&self, limit: Duration, cwd: &Path, mcp_servers: Vec<Value>, meta: Value) -> Result<(String, Value)> {
+        let (stop, alarm) = std::sync::mpsc::channel::<()>();
+        let (fire, fired) = oneshot::channel::<()>();
+        // The timer thread ends as soon as `stop` drops (the open finished first).
+        std::thread::spawn(move || {
+            if let Err(std::sync::mpsc::RecvTimeoutError::Timeout) = alarm.recv_timeout(limit) {
+                let _ = fire.send(());
+            }
+        });
+        let open = std::pin::pin!(self.open_session(cwd, mcp_servers, meta));
+        let out = match futures::future::select(open, fired).await {
+            futures::future::Either::Left((r, _)) => r,
+            futures::future::Either::Right(_) => {
+                tracing::warn!(secs = limit.as_secs(), "agent did not answer while opening the session");
+                self.terminate();
+                Err(AcpError::Timeout(limit.as_secs()))
+            }
+        };
+        drop(stop);
+        out
     }
 
     /// Plain ACP agents do not read Moe's model metadata. Ask for the model before prompting.
@@ -382,6 +436,7 @@ fn pump(weak: &Weak<Client>, events: &mpsc::UnboundedSender<Event>, reader: impl
 /// The agent is gone: fail what is pending and tell the app.
 fn finish(weak: &Weak<Client>, events: &mpsc::UnboundedSender<Event>, tail: String) {
     if let Some(c) = weak.upgrade() {
+        c.closed.store(true, Ordering::SeqCst);
         for (_, tx) in c.pending.lock().unwrap().drain() {
             let _ = tx.send(Err(AcpError::Exited));
         }
@@ -471,6 +526,42 @@ mod tests {
             assert_ne!(a.command().0, "");
             assert_eq!(AgentKind::from_code(a.code()), Some(a));
         }
+    }
+
+    use futures::StreamExt;
+
+    fn fake(bin: &str, args: &[&str]) -> (Arc<Client>, mpsc::UnboundedReceiver<Event>) {
+        let (tx, rx) = mpsc::unbounded();
+        let args: Vec<String> = args.iter().map(|a| a.to_string()).collect();
+        (Client::spawn_command(bin, &args, &std::env::temp_dir(), tx).unwrap(), rx)
+    }
+
+    #[test]
+    fn a_request_after_the_agent_ended_resolves_with_exited() {
+        let (c, mut events) = fake("true", &[]);
+        futures::executor::block_on(async { while !matches!(events.next().await, Some(Event::Exited(_)) | None) {} });
+        let r = futures::executor::block_on(c.request("initialize", json!({})));
+        assert!(matches!(flat(r), Err(AcpError::Exited)));
+    }
+
+    #[test]
+    fn a_failed_write_resolves_with_exited() {
+        struct Broken;
+        impl Write for Broken {
+            fn write(&mut self, _: &[u8]) -> std::io::Result<usize> { Err(std::io::ErrorKind::BrokenPipe.into()) }
+            fn flush(&mut self) -> std::io::Result<()> { Ok(()) }
+        }
+        let c = Client::new(Box::new(Broken), None, None, 1, 0);
+        let r = futures::executor::block_on(c.request("x", json!({})));
+        assert!(matches!(flat(r), Err(AcpError::Exited)));
+        assert!(c.pending.lock().unwrap().is_empty());
+    }
+
+    #[test]
+    fn open_session_times_out_against_an_agent_that_never_answers() {
+        let (c, _events) = fake("sleep", &["30"]);
+        let r = futures::executor::block_on(c.open_session_within(Duration::from_millis(200), &std::env::temp_dir(), vec![], json!({})));
+        assert!(matches!(r, Err(AcpError::Timeout(_))), "{r:?}");
     }
 
     #[test]
