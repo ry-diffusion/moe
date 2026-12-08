@@ -216,6 +216,8 @@ pub(super) struct CardPopover {
     pub(super) branch: Option<String>,
     pub(super) external_id: Option<String>,
     pub(super) worker: Option<(String, String, bool)>,
+    /// The worker's persona line (name, character, lessons learned), already translated.
+    pub(super) persona: Option<String>,
     pub(super) click_hint: String,
 }
 
@@ -331,6 +333,7 @@ impl Render for CardPopover {
                         .child(spec),
                 )
             })
+            .when_some(self.persona.clone(), |d, line| d.child(div().text_size(z(11.5)).line_height(z(16.)).text_color(p.muted).max_h(z(48.)).overflow_hidden().child(line)))
             .child(
                 h_flex()
                     .w_full()
@@ -460,6 +463,7 @@ impl Moe {
             branch: card.branch.clone().filter(|b| !b.is_empty()),
             external_id: card.external_id.clone().filter(|e| !e.is_empty()),
             worker,
+            persona: self.personas_by_card.get(&id).map(|pv| i.ta("persona-tip", &[("name", pv.name.clone().into()), ("character", pv.character.clone().into()), ("n", pv.lessons.into())])),
             click_hint: i.t("card-click-open"),
         })
     }
