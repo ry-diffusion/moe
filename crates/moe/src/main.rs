@@ -133,9 +133,11 @@ pub fn save_sessions(cx: &mut App) {
 /// this process is gone. Agents survive because each runs under its own `moe hold`.
 pub fn restart(cx: &mut App) {
     let exe = std::env::current_exe().unwrap_or_default();
+    // Save (and drain the writer, bounded at 30 s) BEFORE the relauncher starts: it reopens
+    // Moe after ~1 s, and a new instance must not read the DB while this one is still writing.
+    save_sessions(cx);
     match platform::relaunch(&exe) {
         Ok(()) => {
-            save_sessions(cx);
             platform::shutdown_tray();
             cx.quit();
         }
