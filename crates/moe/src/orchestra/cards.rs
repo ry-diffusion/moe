@@ -553,14 +553,11 @@ impl Moe {
                 }
                 if let Some(arr) = a["depends_on"].as_array() {
                     let deps: Vec<i64> = arr.iter().filter_map(serde_json::Value::as_i64).collect();
-                    // A fenced worker (stale epoch) must not rewrite dependencies: check the lease before touching them.
-                    if let Some(e) = epoch
-                        && is_fenced(&caller_role, e, store::read("card", |db| db.card(id)).map(|c| c.lease_epoch))
-                    {
-                        return Err(format!("stale lease epoch {e} for card #{id}; you lost the card"));
-                    }
-                    if store::with("set card deps", |db| db.set_card_deps(id, &deps)).is_none() {
-                        return Err("could not update depends_on (check for missing card or cycle)".into());
+                    // A fenced worker (stale or missing epoch) must not rewrite dependencies: the lease is checked first.
+                    match store::with("set card deps", |db| Ok(set_deps_fenced(db, &caller_role, id, epoch, &deps))) {
+                        Some(Ok(())) => {}
+                        Some(Err(e)) => return Err(e),
+                        None => return Err("could not update depends_on (check for missing card or cycle)".into()),
                     }
                 }
                 let c = self.move_card(id, lane, epoch, a["note"].as_str(), cx)?;
@@ -922,22 +919,60 @@ mod tests {
     }
 }
 
-/// A worker or reviewer whose lease epoch no longer matches the card's lost it: it may not touch the card, its dependencies included.
-fn is_fenced(role: &str, epoch: i64, current: Option<i64>) -> bool {
-    (role == "worker" || role == "reviewer") && current.is_some_and(|cur| cur != epoch)
+/// A worker or reviewer whose lease epoch is missing, unreadable or no longer the card's lost the card: it may not touch it, its dependencies included. Fails closed.
+fn is_fenced(role: &str, epoch: Option<i64>, current: Option<i64>) -> bool {
+    (role == "worker" || role == "reviewer") && (epoch.is_none() || current.is_none() || epoch != current)
+}
+
+/// Writes `deps` of card `id` only if the caller still holds the card (see `is_fenced`).
+fn set_deps_fenced(db: &mut moe_db::Db, role: &str, id: i64, epoch: Option<i64>, deps: &[i64]) -> Result<(), String> {
+    if (role == "worker" || role == "reviewer") && epoch.is_none() {
+        return Err("lease epoch required to change depends_on".into());
+    }
+    let current = db.card(id).ok().map(|c| c.lease_epoch);
+    if is_fenced(role, epoch, current) {
+        return Err(format!("stale lease epoch for card #{id} (or card unreadable); you lost the card"));
+    }
+    db.set_card_deps(id, deps).map_err(|e| format!("could not update depends_on (check for missing card or cycle): {e}"))
 }
 
 #[cfg(test)]
 mod fence_tests {
-    use super::is_fenced;
+    use super::{is_fenced, set_deps_fenced};
 
     #[test]
     fn a_stale_epoch_fences_workers_and_reviewers_before_deps_are_written() {
-        assert!(is_fenced("worker", 1, Some(2)));
-        assert!(is_fenced("reviewer", 1, Some(2)));
-        assert!(!is_fenced("worker", 2, Some(2)));
-        assert!(!is_fenced("orchestrator", 1, Some(2)), "the orchestrator has no lease");
-        assert!(!is_fenced("worker", 1, None));
+        assert!(is_fenced("worker", Some(1), Some(2)));
+        assert!(is_fenced("reviewer", Some(1), Some(2)));
+        assert!(!is_fenced("worker", Some(2), Some(2)));
+        assert!(!is_fenced("orchestrator", Some(1), Some(2)), "the orchestrator has no lease");
+        assert!(!is_fenced("orchestrator", None, None));
+        assert!(is_fenced("worker", Some(1), None), "a failed card read fails closed");
+        assert!(is_fenced("worker", None, Some(1)), "a missing epoch fails closed");
+        assert!(is_fenced("reviewer", None, None));
+    }
+
+    #[test]
+    fn a_stale_epoch_leaves_card_deps_unchanged() {
+        let mut db = moe_db::Db::memory().unwrap();
+        let mk = |db: &moe_db::Db, t: &str| db.add_card(&moe_db::NewCard { project: "p".into(), title: t.into(), ..Default::default() }).unwrap();
+        let (a, b, c) = (mk(&db, "a"), mk(&db, "b"), mk(&db, "c"));
+        db.set_card_deps(c, &[a]).unwrap();
+        let e1 = db.lease(c, "w1", None, None, std::time::Duration::from_secs(60)).unwrap();
+        assert_eq!(db.expire_leases(i64::MAX / 2).unwrap().len(), 1);
+        let e2 = db.lease(c, "w2", None, None, std::time::Duration::from_secs(60)).unwrap();
+        assert!(e2 > e1);
+        // The fenced worker (old epoch) tries to clear and to rewrite; a missing epoch and an unknown card too.
+        assert!(set_deps_fenced(&mut db, "worker", c, Some(e1), &[]).is_err());
+        assert!(set_deps_fenced(&mut db, "worker", c, Some(e1), &[b]).is_err());
+        assert!(set_deps_fenced(&mut db, "worker", c, None, &[]).is_err());
+        assert!(set_deps_fenced(&mut db, "reviewer", 999, Some(1), &[]).is_err());
+        assert_eq!(db.card_deps(c).unwrap(), vec![a], "dependencies untouched");
+        // The current holder and the orchestrator can still write.
+        set_deps_fenced(&mut db, "worker", c, Some(e2), &[b]).unwrap();
+        assert_eq!(db.card_deps(c).unwrap(), vec![b]);
+        set_deps_fenced(&mut db, "orchestrator", c, None, &[a]).unwrap();
+        assert_eq!(db.card_deps(c).unwrap(), vec![a]);
     }
 }
 
