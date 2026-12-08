@@ -830,3 +830,4 @@ proj-collapse = Collapse
 proj-expand = Expand
 view-orch = Orchestrator
 view-board = Board
+slow-io = Slow I/O — Moe may not work properly
