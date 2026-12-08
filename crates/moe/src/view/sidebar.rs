@@ -95,7 +95,7 @@ fn trailing_with_actions(
             row.with_animation(
                 ElementId::from((eid_, "actions")),
                 Animation::new(Duration::from_millis(SLIDE_MS)).with_easing(ease_out_quint()),
-                |el, v| el.opacity(v),
+                gpui::Styled::opacity,
             ),
         );
     }
