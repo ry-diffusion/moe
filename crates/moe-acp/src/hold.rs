@@ -429,7 +429,9 @@ fn handle(
     let sent = replay.iter().all(|f| writeln!(out, "{f}").is_ok()) && exit.as_ref().is_none_or(|tail| writeln!(out, "{}", exit_frame(tail)).is_ok());
     drop(out);
     if exit.is_some() {
-        state.lock().unwrap().delivered = sent;
+        // The socket was unlinked above, so nobody can attach again to collect the exit: even if this
+        // write failed (the client already hung up, e.g. `kill_at` returning), lingering GRACE is pointless.
+        state.lock().unwrap().delivered = true;
     }
     if !sent {
         drop_client(state, mine); // Moe sees EOF instead of waiting on nothing
