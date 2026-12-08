@@ -8,6 +8,7 @@
 mod accounts;
 mod ansi;
 mod app;
+mod autopilot_dialog;
 mod assets;
 mod design_link;
 mod design_ref;
