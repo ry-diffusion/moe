@@ -8,6 +8,8 @@ connect-hint = Se o agente pedir login, rode ele uma vez no terminal (claude, co
 lang-tip = Idioma (⇧⌘L)
 untitled = Nova sessão
 new-session = Nova sessão
+new-project = Novo projeto
+m-new-project = Novo Projeto
 sessions = Sessões
 hero-title = O que vamos produzir hoje?
 sug-build = Arrumar o build e mostrar passando
@@ -844,3 +846,5 @@ set-io-warning-hint = Mostra "E/S lenta" na barra de título quando o banco est�
 
 write-failed = Uma alteração não foi salva
 write-failed-body = { $what } não chegou ao banco ({ $error }). A tela mostra o valor novo, mas ele se perde ao reiniciar.
+# Worker personas (card #293)
+persona-tip = { $name }: { $character } Lições aprendidas: { $n }.

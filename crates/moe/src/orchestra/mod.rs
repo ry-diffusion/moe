@@ -26,6 +26,7 @@ mod gates;
 mod integrate;
 pub(crate) mod notices;
 pub(crate) mod leases;
+pub(crate) mod personas;
 mod prompts;
 mod resume;
 pub(crate) mod tmp_sweep;

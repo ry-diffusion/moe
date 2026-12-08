@@ -84,6 +84,7 @@ impl Moe {
     pub(crate) fn after_card_move(&mut self, before: Card, card: Card, note: Option<&str>, cx: &mut Context<Self>) -> Card {
         let id = card.id;
         let project = PathBuf::from(&card.project);
+        self.persona_learns(&before, &card, note, cx);
         // Read before the unarchive below: it reopens the worker a card sent back needs.
         let worker_alive = before.session_key.as_ref().is_some_and(|k| self.sessions.iter().any(|s| &s.key == k && s.role == "worker" && !s.archived));
         // Before anything is sent: an archived worker/reviewer that is needed again comes back first.
@@ -366,7 +367,7 @@ impl Moe {
         self.save(sid);
         tracing::info!(card = card.id, sid, "clean-context reviewer started");
         let frames = store::read("card frames", |db| db.card_frames(card.id)).unwrap_or_default();
-        let prompt = reviewer_prompt(card, &base, card.lease_epoch, &super::spec_mitigations(card)) + &crate::design_link::review_instructions(&frames);
+        let prompt = reviewer_prompt(card, &base, card.lease_epoch, &super::spec_mitigations(card), super::personas::for_card(card.id).as_ref().map(|p| p.name.as_str())) + &crate::design_link::review_instructions(&frames);
         self.send_system(sid, prompt, "worker", cx);
         self.board_changed(cx);
     }
@@ -443,6 +444,28 @@ impl Moe {
         }
     }
 
+    /// A bounce from validation or a finished card teaches the card's persona a lesson; a finished card or
+    /// one back in the inbox frees it (ADR 0046).
+    fn persona_learns(&mut self, before: &Card, card: &Card, note: Option<&str>, cx: &mut Context<Self>) {
+        use super::personas as pe;
+        let outcome = pe::outcome_of(&before.lane, &card.lane, note);
+        match outcome {
+            Some(moe_core::persona::Outcome::Done) => {
+                let (c, base, wt) = (card.clone(), base_branch(Path::new(&card.project)), card.worktree.clone());
+                cx.background_executor()
+                    .spawn(async move {
+                        let touched = base.zip(wt).map(|(b, w)| pe::touched_files(Path::new(&w), &b)).unwrap_or_default();
+                        pe::learn(&c, moe_core::persona::Outcome::Done, "", &touched);
+                        pe::release(c.id);
+                    })
+                    .detach();
+            }
+            Some(o) => pe::learn(card, o, note.unwrap_or_default(), &[]),
+            None if moe_db::ends_lease_on_move(&before.lane, &card.lane) => pe::release(card.id),
+            None => {}
+        }
+    }
+
     /// Sets the card's worktree up in the background, then sends the worker its brief. Also run on launch
     /// for a worker whose first turn never started (Moe restarted seconds after the spawn).
     pub(crate) fn start_worker_brief(&mut self, sid: u64, id: i64, proj: PathBuf, base: String, epoch: i64, brief: String, cx: &mut Context<Self>) {
@@ -450,7 +473,7 @@ impl Moe {
         let (dir, branch) = (worktree_dir(&proj, id), format!("moe/card-{id}"));
         // The consequences report's mitigations ride along with every brief (ADR 0030).
         let mitigations = super::shown_report(&card).map(|(_, r)| r.brief_block()).unwrap_or_default();
-        let prompt = worker_prompt(&card, &dir, &branch, epoch, &format!("{brief}{mitigations}"));
+        let prompt = worker_prompt(&card, &dir, &branch, epoch, &format!("{brief}{mitigations}"), super::personas::for_card(id).as_ref());
         // The brief goes out once the warm target is in place, so no cargo runs mid-clone.
         let wdir = dir.clone();
         let br = branch.clone();
@@ -863,10 +886,14 @@ impl Moe {
         }
         self.put_card_in_cache(&held);
         let (tx, rx) = futures::channel::oneshot::channel();
-        let (project, prev_lane, dir_s) = (project.to_path_buf(), card.lane.clone(), dir.display().to_string());
+        let (project, prev_lane, dir_s, card2) = (project.to_path_buf(), card.lane.clone(), dir.display().to_string(), card.clone());
         let (skey2, branch2) = (skey, branch.clone());
         cx.spawn(async move |this, cx| {
             let epoch = store::call("lease", move |db| db.lease(id, &skey2, Some(&branch2), Some(&dir_s), LEASE)).await;
+            // Before the brief is built: the worker's prompt carries its persona (ADR 0046). A write, so on moe-io too.
+            if epoch.is_some() {
+                let _ = store::call("persona assign", move |db| super::personas::assign_in(db, &card2)).await;
+            }
             let _ = this.update(cx, move |this, cx| {
                 let Some(epoch) = epoch else {
                     tracing::warn!(card = id, sid, "spawn_worker: could not lease the card");

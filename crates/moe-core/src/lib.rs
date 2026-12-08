@@ -11,6 +11,7 @@ pub mod loopguard;
 pub mod migrate;
 pub mod orchestrator;
 pub mod permrules;
+pub mod persona;
 pub mod repomap;
 pub mod sleep;
 pub mod transcript;
