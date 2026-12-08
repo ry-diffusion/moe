@@ -35,7 +35,7 @@ pub use cards::{reviewer_pick, tool_allowed};
 use integrate::integrate_branch;
 
 pub use adr::*;
-pub use consequences::{Consequences, gate_enabled, report_json, set_gate_enabled, shown_report};
+pub use consequences::{Consequences, gate_enabled, report_json, set_gate_enabled, shown_report, spec_mitigations};
 pub use council::{Council, Subject, council_roster, fsd_enabled};
 pub use autopilot::{Autopilot, autopilot_enabled, set_autopilot};
 pub use gates::*;

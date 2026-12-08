@@ -11,6 +11,7 @@ imagesize = "0.14" # already built for gpui; reads image sizes from the header
 anyhow.workspace = true
 color-eyre.workspace = true
 tracing.workspace = true
+thiserror.workspace = true
 tracing-subscriber.workspace = true
 tracing-error.workspace = true
 base64.workspace = true

@@ -83,6 +83,14 @@ impl Moe {
         }
     }
 
+    /// Quit path: every session as a full snapshot, independent of earlier partial saves.
+    pub fn save_all_full(&self) {
+        for s in &self.sessions {
+            let parent = s.parent.and_then(|p| self.sessions.iter().find(|x| x.id == p)).map(|p| p.key.clone());
+            crate::store::save_full(s, parent.as_deref());
+        }
+    }
+
     pub fn save(&self, sid: u64) {
         let _g = crate::slow::guard("save");
         if let Some(s) = self.sessions.iter().find(|s| s.id == sid) {
@@ -316,6 +324,10 @@ impl Moe {
             }
         }
         self.save(id);
+        // After the save: it refills the cache entry that an archived session no longer needs.
+        if let Some(s) = self.session_mut(id).filter(|s| s.archived) {
+            crate::store::release_memory(&s.key);
+        }
         self.release_orphaned_leases(cx);
         self.current = None;
         cx.notify();
@@ -414,6 +426,9 @@ impl Moe {
                 }
             }
             self.save(*id);
+            if let Some(s) = self.session_mut(*id).filter(|s| s.archived) {
+                crate::store::release_memory(&s.key);
+            }
             if self.current == Some(*id) {
                 self.current = None;
             }
