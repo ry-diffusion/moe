@@ -58,7 +58,7 @@ fn newest_mtime(dir: &Path, depth: u8) -> u64 {
     newest
 }
 
-fn dir_size(dir: &Path) -> u64 {
+pub(super) fn dir_size(dir: &Path) -> u64 {
     let mut total = 0;
     if let Ok(rd) = std::fs::read_dir(dir) {
         for e in rd.flatten() {
@@ -158,6 +158,8 @@ pub fn sweep_if_due() {
         return;
     }
     std::thread::spawn(move || {
+        let trash = super::worktree::sweep_worktree_leftovers(&moe_db::data_dir().join("worktrees"));
+        tracing::info!(freed_bytes = trash, "worktree sweep finished");
         let freed = sweep(now);
         tracing::info!(freed_bytes = freed, "tmp sweep finished");
     });
