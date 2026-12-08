@@ -129,6 +129,8 @@ pub struct Moe {
     /// The last `KeepAwake::start` failed: warn once, not on every tick.
     pub keep_awake_failed: bool,
     pub show_archived: bool,
+    /// Pages of 50 archived rows built in the sidebar (#326).
+    pub archived_pages: usize,
     /// git changes per folder: (added, removed, files).
     pub git_changes: HashMap<PathBuf, (u64, u64, usize)>,
     /// Virtualized transcript: one list row per item / tool run, plus a footer row.
@@ -455,6 +457,7 @@ impl Moe {
             keep_awake_count: 0,
             keep_awake_failed: false,
             show_archived: false,
+            archived_pages: 1,
             git_changes: HashMap::new(),
             list: ListState::new(0, gpui::ListAlignment::Top, gpui::px(600.)),
             list_key: None,
