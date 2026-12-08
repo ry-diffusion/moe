@@ -245,6 +245,20 @@ impl Moe {
                 .child(
                     h_flex().flex_1().min_w_0().h_full().pl(z(12.)).pr(z(10.)).gap(z(8.))
                         .child(div().flex_1().min_w_0().child(title_el))
+                        .when(self.io_slow, |d| {
+                            // Memory only: the stats were read on the plugin tick (card #302).
+                            let rows = crate::iostats::slowest(6).into_iter().map(|s| (s.what, i.ta("slow-io-row", &[("ms", s.max_ms.into()), ("n", s.count.into())]))).collect();
+                            let pop = super::popovers::SlowIoPopover { title: i.t("slow-io"), body: i.t("slow-io-body"), slowest_title: i.t("slow-io-slowest"), rows };
+                            d.child(
+                                gpui_component::popover::Popover::new("slow-io-popover")
+                                    .anchor(gpui::Anchor::TopRight)
+                                    .appearance(false)
+                                    .trigger(
+                                        Button::new("tb-slow-io").ghost().xsmall().icon(Icon::empty().path(ph!("warning-circle")).text_color(p.amber)).label(i.t("slow-io")).text_color(p.amber),
+                                    )
+                                    .content(move |_, _, cx| cx.new(|_| pop.clone())),
+                            )
+                        })
                         .when_some(orch_switch, |d, (proj, on_board)| {
                             let seg = |id: &'static str, label: String, on: bool| {
                                 div().id(id).flex_none().h(z(22.)).px(z(10.)).flex().items_center().rounded(z(6.)).text_size(z(12.)).cursor_pointer()

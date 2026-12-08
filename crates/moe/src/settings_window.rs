@@ -315,6 +315,7 @@ impl Render for SettingsWindow {
         let (nt_get, nt_set) = (self.main.clone(), self.main.clone());
         let (br_get, br_set) = (self.main.clone(), self.main.clone());
         let (aa_get, aa_set) = (self.main.clone(), self.main.clone());
+        let (iw_get, iw_set) = (self.main.clone(), self.main.clone());
         let (fc_get, fc_set) = (self.main.clone(), self.main.clone());
         let (ap_get, ap_set) = (self.main.clone(), self.main.clone());
         let (ka_get, ka_set) = (self.main.clone(), self.main.clone());
@@ -464,6 +465,22 @@ impl Render for SettingsWindow {
                         ),
                     )
                     .description(i.t("set-auto-archive-hint")),
+                )
+                .item(
+                    SettingItem::new(
+                        i.t("set-io-warning"),
+                        SettingField::switch(
+                            move |cx| iw_get.read(cx).io_warning,
+                            move |v, cx| {
+                                iw_set.update(cx, |m, cx| {
+                                    m.io_warning = v;
+                                    m.save_settings();
+                                    cx.notify();
+                                });
+                            },
+                        ),
+                    )
+                    .description(i.t("set-io-warning-hint")),
                 )
                 .item(
                     SettingItem::new(
