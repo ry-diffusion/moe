@@ -595,7 +595,9 @@ impl Moe {
                                         .on_click(cx.listener(|this, _, _, cx| this.new_project(cx))),
                                 ),
                         )
-                        .child(div().id("projects").track_scroll(&self.projects_scroll).flex_1().min_h_0().overflow_y_scroll().pb(z(12.)).child(list).when(self.show_archived, |d| {
+                        .child(div().id("projects").track_scroll(&self.projects_scroll).flex_1().min_h_0().overflow_y_scroll().pb(z(12.))
+                        // Archived replaces the project list: appended below it, it opened off-screen and the click looked dead.
+                        .when(!self.show_archived, |d| d.child(list)).when(self.show_archived, |d| {
                             let ids = &archived_ids;
                             let shown = archived_shown;
                             // Lazy load: near the end of the scroll the next page is appended, no button.
@@ -769,12 +771,14 @@ impl Moe {
                                 .text_size(z(14.))
                                 .text_color(p.muted)
                                 .hover(move |st| st.bg(p.hover))
+                                .when(self.show_archived, |d| d.bg(p.sel).text_color(p.text))
                                 .child(icon_slot(icon(ph!("bookmark-simple"), IC_MD, p.muted)))
                                 .child(i.ta("archived-n", &[("n", n.into())]))
                                 .on_click(cx.listener(|this, _, _, cx| {
                                     this.show_archived = !this.show_archived;
                                     this.archived_pages = 1;
                                     this.archived_load_guard = 0.;
+                                    this.projects_scroll.set_offset(gpui::point(gpui::px(0.), gpui::px(0.)));
                                     cx.notify();
                                 })),
                         )
