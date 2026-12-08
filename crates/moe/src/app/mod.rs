@@ -131,6 +131,11 @@ pub struct Moe {
     pub show_archived: bool,
     /// Pages of 50 archived rows built in the sidebar (#326).
     pub archived_pages: usize,
+    /// Search box at the top of the archived section, and its cached hits (#326).
+    pub archived_search: Entity<gpui_component::input::InputState>,
+    pub arch_search: crate::search::SbSearch,
+    /// Scroll position of the sidebar's project list: lazy-loads the next archived page near the end.
+    pub projects_scroll: gpui::ScrollHandle,
     /// git changes per folder: (added, removed, files).
     pub git_changes: HashMap<PathBuf, (u64, u64, usize)>,
     /// Virtualized transcript: one list row per item / tool run, plus a footer row.
@@ -409,6 +414,7 @@ impl Moe {
         let side_placeholder = i18n.t("side-placeholder");
         let ask_placeholder = i18n.t("ask-other-placeholder");
         let sb_search_ph = i18n.t("search-sidebar-ph");
+        let arch_search_ph = i18n.t("search-archived-ph");
         let chat_find_ph = i18n.t("search-chat-ph");
         let plugins = moe_plugins::Host::start(&builtin_plugins_dir(), &moe_plugins::plugins_dir(), &s.plugins, &s.plugin_approved, lang.code());
         let cwd = s.cwd.clone().filter(|p| p.is_dir()).unwrap_or_else(moe_db::home_dir);
@@ -458,6 +464,9 @@ impl Moe {
             keep_awake_failed: false,
             show_archived: false,
             archived_pages: 1,
+            archived_search: cx.new(|cx| gpui_component::input::InputState::new(window, cx).placeholder(arch_search_ph)),
+            arch_search: crate::search::SbSearch::default(),
+            projects_scroll: gpui::ScrollHandle::new(),
             git_changes: HashMap::new(),
             list: ListState::new(0, gpui::ListAlignment::Top, gpui::px(600.)),
             list_key: None,
@@ -618,6 +627,13 @@ impl Moe {
                 this.sidebar_search_changed(cx);
             }
         }));
+        let arch_in = me.archived_search.clone();
+        me._subs.push(cx.subscribe_in(&arch_in, window, |this, _, ev: &InputEvent, _, cx| {
+            if matches!(ev, InputEvent::Change) {
+                this.archived_pages = 1;
+                this.archived_search_changed(cx);
+            }
+        }));
         let cf_in = me.chat_find.clone();
         me._subs.push(cx.subscribe_in(&cf_in, window, |this, _, ev: &InputEvent, _, cx| match ev {
             InputEvent::Change => this.recompute_chat_find(true, cx),
@@ -755,7 +771,7 @@ impl Moe {
                     return None;
                 }
                 let mut snaps = std::mem::take(&mut this.sb_search.snaps);
-                crate::search::refresh_snapshots(&mut snaps, &this.sessions);
+                crate::search::refresh_snapshots(&mut snaps, this.sessions.iter());
                 Some(snaps)
             }) else {
                 return;
@@ -773,6 +789,46 @@ impl Moe {
                     this.sb_search.snaps = snaps;
                 }
                 if this.sb_search.apply(generation, query, hits) {
+                    cx.notify();
+                }
+            });
+        })
+        .detach();
+        cx.notify();
+    }
+
+    /// Same as `sidebar_search_changed`, scoped to archived sessions (#326): only their snapshots are
+    /// kept, and the hits are not capped at 40 because the list renders lazily.
+    pub fn archived_search_changed(&mut self, cx: &mut Context<Self>) {
+        let query = self.archived_search.read(cx).value().trim().to_string();
+        let Some(generation) = self.arch_search.begin(&query) else {
+            cx.notify();
+            return;
+        };
+        cx.spawn(async move |this, cx| {
+            cx.background_executor().timer(Duration::from_millis(150)).await;
+            let Ok(Some(snaps)) = this.update(cx, |this, _| {
+                if this.arch_search.generation != generation {
+                    return None;
+                }
+                let mut snaps = std::mem::take(&mut this.arch_search.snaps);
+                crate::search::refresh_snapshots(&mut snaps, this.sessions.iter().filter(|s| s.archived));
+                Some(snaps)
+            }) else {
+                return;
+            };
+            let q = query.clone();
+            let (hits, snaps) = cx
+                .background_spawn(async move {
+                    let hits = crate::search::search_snapshots(&snaps, &q, usize::MAX);
+                    (hits, snaps)
+                })
+                .await;
+            let _ = this.update(cx, |this, cx| {
+                if this.arch_search.generation == generation || !this.archived_search.read(cx).value().trim().is_empty() {
+                    this.arch_search.snaps = snaps;
+                }
+                if this.arch_search.apply(generation, query, hits) {
                     cx.notify();
                 }
             });
