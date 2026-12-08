@@ -67,7 +67,7 @@ pub(super) fn compact(text: &str, max: usize) -> (String, bool) {
 }
 
 /// A fenced block whose fence outgrows any backtick run inside the text.
-fn fence(text: &str, lang: &str) -> String {
+pub(crate) fn fence(text: &str, lang: &str) -> String {
     let run = text.split(|c| c != '`').map(str::len).max().unwrap_or(0);
     let f = "`".repeat((run + 1).max(3));
     format!("{f}{lang}\n{text}\n{f}")

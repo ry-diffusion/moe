@@ -79,7 +79,10 @@ pub(super) fn parse_branch_status(out: &str) -> (String, bool, u64, u64, HashSet
     for line in out.lines() {
         if let Some(rest) = line.strip_prefix("## ") {
             let head = rest.split(" [").next().unwrap_or(rest);
-            if let Some((local, _)) = head.split_once("...") {
+            if head.starts_with("HEAD (no branch)") {
+                // Detached HEAD: no branch, so push/PR stay disabled by the empty-branch guards.
+                branch = String::new();
+            } else if let Some((local, _)) = head.split_once("...") {
                 branch = local.trim().to_string();
                 has_upstream = true;
             } else {
@@ -159,10 +162,29 @@ fn fetch_git_status(cwd: &Path) -> GitStatusInfo {
     GitStatusInfo { branch, has_upstream, ahead, behind, remote_url, staged, untracked }
 }
 
-fn fence_diff(text: &str) -> String {
-    let run = text.split(|c| c != '`').map(str::len).max().unwrap_or(0);
-    let f = "`".repeat((run + 1).max(3));
-    format!("{f}diff\n{text}\n{f}")
+/// Why a commit click is refused.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum Deny {
+    NoStaged,
+    NoMessage,
+    /// On a base branch without a confirmation for *this* branch yet.
+    ConfirmBase,
+}
+
+/// The commit rules, in order: staged files, a message, then a second click on a base branch.
+/// `confirmed_branch` is the branch the pending warning was shown for; it only counts when it is
+/// the branch we are on now.
+pub(super) fn commit_gate(has_staged: bool, msg: &str, on_base: bool, confirmed_branch: Option<&str>, branch: &str) -> Result<(), Deny> {
+    if !has_staged {
+        return Err(Deny::NoStaged);
+    }
+    if msg.trim().is_empty() {
+        return Err(Deny::NoMessage);
+    }
+    if on_base && confirmed_branch != Some(branch) {
+        return Err(Deny::ConfirmBase);
+    }
+    Ok(())
 }
 
 impl Moe {
@@ -178,7 +200,7 @@ impl Moe {
         }
         self.panels.git_action_busy = true;
         self.panels.git_action_msg = None;
-        self.panels.confirm_base_commit = false;
+        self.panels.confirm_base_commit = None;
         cx.notify();
         cx.spawn_in(window, async move |this, cx| {
             let res = cx.background_executor().spawn(async move { run_cmd(&cwd, bin, &args) }).await;
@@ -216,7 +238,7 @@ impl Moe {
             self.panels.change_open = None;
             self.panels.comment_edit = None;
             self.panels.git_action_msg = None;
-            self.panels.confirm_base_commit = false;
+            self.panels.confirm_base_commit = None;
         }
         let open = self.panels.change_open.clone();
         // git runs in the background (never in render): on the 3 s staleness check, and when the open file changes.
@@ -367,6 +389,7 @@ impl Moe {
             let all_staged = !files.is_empty() && files.iter().all(|(f, _, _)| info.staged.contains(f));
             let has_staged = !info.staged.is_empty();
             let (cwd_commit, cwd_stage) = (cwd.clone(), cwd.clone());
+            let branch_now = info.branch.clone();
             let mut box_el = v_flex()
                 .px(z(8.))
                 .py(z(4.))
@@ -393,22 +416,26 @@ impl Moe {
                                 .label(commit_l)
                                 .disabled(busy)
                                 .on_click(cx.listener(move |this, _, window, cx| {
-                                    if !has_staged {
-                                        this.panels.git_action_msg = Some((true, stage_needed.clone()));
-                                        cx.notify();
-                                        return;
-                                    }
                                     let msg = this.panels.commit_input.read(cx).value().trim().to_string();
-                                    if msg.is_empty() {
-                                        this.panels.git_action_msg = Some((true, msg_needed.clone()));
-                                        cx.notify();
-                                        return;
-                                    }
-                                    if on_base && !this.panels.confirm_base_commit {
-                                        this.panels.confirm_base_commit = true;
-                                        this.panels.git_action_msg = Some((true, base_warn.clone()));
-                                        cx.notify();
-                                        return;
+                                    let confirmed = this.panels.confirm_base_commit.clone();
+                                    match commit_gate(has_staged, &msg, on_base, confirmed.as_deref(), &branch_now) {
+                                        Ok(()) => {}
+                                        Err(Deny::NoStaged) => {
+                                            this.panels.git_action_msg = Some((true, stage_needed.clone()));
+                                            cx.notify();
+                                            return;
+                                        }
+                                        Err(Deny::NoMessage) => {
+                                            this.panels.git_action_msg = Some((true, msg_needed.clone()));
+                                            cx.notify();
+                                            return;
+                                        }
+                                        Err(Deny::ConfirmBase) => {
+                                            this.panels.confirm_base_commit = Some(branch_now.clone());
+                                            this.panels.git_action_msg = Some((true, base_warn.clone()));
+                                            cx.notify();
+                                            return;
+                                        }
                                     }
                                     this.run_git_action(cwd_commit.clone(), "git", commit_args(&msg), committed_msg.clone(), true, window, cx);
                                 })),
@@ -570,7 +597,7 @@ impl Moe {
                     .px(z(8.))
                     .pb(z(12.))
                     .child(
-                        TextView::markdown(SharedString::from(format!("chg-sel-{sid}-{f}")), fence_diff(&raw))
+                        TextView::markdown(SharedString::from(format!("chg-sel-{sid}-{f}")), crate::view::fence(&raw, "diff"))
                             .style(TextViewStyle::default().code_block(block))
                             .selectable(true),
                     )
@@ -973,5 +1000,39 @@ mod tests {
         assert!(is_base_branch("develop", None));
         assert!(is_base_branch("trunk", Some("trunk")));
         assert!(!is_base_branch("feat/abc", Some("develop")));
+    }
+
+    #[test]
+    fn commit_gate_needs_staged_then_message() {
+        assert_eq!(commit_gate(false, "m", false, None, "feat/x"), Err(Deny::NoStaged));
+        assert_eq!(commit_gate(true, "  ", false, None, "feat/x"), Err(Deny::NoMessage));
+        assert_eq!(commit_gate(true, "m", false, None, "feat/x"), Ok(()));
+    }
+
+    #[test]
+    fn commit_gate_base_branch_needs_a_second_click() {
+        assert_eq!(commit_gate(true, "m", true, None, "main"), Err(Deny::ConfirmBase));
+        assert_eq!(commit_gate(true, "m", true, Some("main"), "main"), Ok(()));
+    }
+
+    #[test]
+    fn commit_gate_confirmation_is_for_one_branch() {
+        // Warned on main, then a terminal switched to develop: the old confirmation must not count.
+        assert_eq!(commit_gate(true, "m", true, Some("main"), "develop"), Err(Deny::ConfirmBase));
+    }
+
+    #[test]
+    fn commit_gate_checks_staged_before_message_before_confirm() {
+        assert_eq!(commit_gate(false, "", true, None, "main"), Err(Deny::NoStaged));
+        assert_eq!(commit_gate(true, "", true, None, "main"), Err(Deny::NoMessage));
+    }
+
+    #[test]
+    fn detached_head_has_no_branch_so_push_and_pr_are_disabled() {
+        let (br, up, ..) = parse_branch_status("## HEAD (no branch)\nM  a.rs\n");
+        assert!(br.is_empty() && !up);
+        // The panel disables Push and PR on `busy || branch.is_empty()`, and on_base needs a branch.
+        let on_base = !br.is_empty() && is_base_branch(&br, None);
+        assert!(!on_base);
     }
 }
