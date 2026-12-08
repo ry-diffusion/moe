@@ -276,6 +276,16 @@ mod tests {
     }
 
     #[test]
+    fn a_folder_without_git_still_gets_the_base_branch_question() {
+        // New project on a non-git folder: no git call is made to build the prompt, the base
+        // branch is unset, so the orchestrator is told to ask the user and call set_base_branch.
+        let dir = std::env::temp_dir().join("moe-321-not-a-repo");
+        let p = coordinator_prompt(&dir, &json!({}));
+        assert!(p.contains("Base branch: not set yet"));
+        assert!(p.contains("ask the user which branch the work starts from"));
+    }
+
+    #[test]
     fn coordinator_prompt_splits_by_repo_and_refiles() {
         let p = coordinator_prompt(Path::new("/p"), &json!({}));
         assert!(p.contains("one card per repo"));
