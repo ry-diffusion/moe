@@ -206,20 +206,15 @@ impl Moe {
         };
         let (back, fwd) = (self.can_go(true), self.can_go(false));
         let side_on = self.current.and_then(|s| self.layout_of(s)).is_some_and(crate::tiles::Layout::side_open);
-        let active_plugin_view = self.current.and_then(|s| self.layout_of(s)).and_then(|l| {
-            l.shows(crate::tiles::Pane::Plugin).then(|| l.plugin_view.clone()).flatten()
-        });
+        let plugin_views = self.plugin_views_snapshot();
+        let active_plugin_view = self.current.and_then(|s| self.shown_plugin_key(s, &plugin_views));
         let (plugin_buttons, pending_busy): (Vec<(String, String, String, &'static str, Option<Hsla>, bool, bool)>, bool) = {
             let sh = self.plugins.shared.lock().unwrap();
-            let first_key = sh.views.keys().next().cloned();
             let btns: Vec<_> = sh
                 .views
                 .iter()
                 .map(|((pl, id), v)| {
-                    let is_on = active_plugin_view.as_ref().is_some_and(|k| k.0 == *pl && k.1 == *id)
-                        || (active_plugin_view.is_none()
-                            && self.current.and_then(|s| self.layout_of(s)).is_some_and(|l| l.shows(crate::tiles::Pane::Plugin))
-                            && first_key.as_ref().is_some_and(|k| k.0 == *pl && k.1 == *id));
+                    let is_on = active_plugin_view.as_ref().is_some_and(|k| k.0 == *pl && k.1 == *id);
                     let dot = v.badge.as_ref().map(|b| color_of(&p, b.color));
                     let busy = sh.busy.contains(pl);
                     (pl.clone(), id.clone(), v.title.clone(), crate::panels::plugin_icon_path(v.icon.as_deref()), dot, is_on, busy)

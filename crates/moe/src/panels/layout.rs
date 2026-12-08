@@ -574,11 +574,7 @@ impl Moe {
         let items: Vec<(Pane, String, bool)> = self.pane_choices(sid).into_iter()
             .map(|q| (q, self.i18n.t(pane_key(q)), self.layout_of(sid).is_some_and(|l| l.shows(q))))
             .collect();
-        let active_key_for_menu = self.layout_of(sid).and_then(|l| {
-            l.shows(Pane::Plugin).then(|| {
-                l.plugin_view.clone().or_else(|| plugin_views.first().map(|(k, _)| k.clone()))
-            }).flatten()
-        });
+        let active_key_for_menu = self.shown_plugin_key(sid, &plugin_views);
         let plugin_menu_items: Vec<(String, String, String, bool)> = plugin_views
             .iter()
             .map(|((pl, id), v)| {
