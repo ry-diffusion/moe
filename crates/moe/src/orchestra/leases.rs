@@ -164,9 +164,7 @@ impl Moe {
                     tracing::warn!(sid = s.id, key = %s.key, queued = s.queued.len(), queue = s.queue.len(), idle_secs = idle.as_secs(), "queue never drained: stopping the agent at the pending-work TTL cap");
                 }
                 tracing::info!(sid = s.id, key = %s.key, "agent idle past its TTL; stopping it (resumes on the next message)");
-                crate::app::stop_agent(s);
-                s.client = None;
-                s.acp_id = None;
+                s.halt_agent();
             }
         }
         self.stop_finished_agents(None, cx);
@@ -272,9 +270,7 @@ impl Moe {
             let lane = s.card_id.and_then(|cid| cards.get(&cid).map(|c| c.lane.clone()).or_else(|| store::read("card", |db| db.card(cid)).map(|c| c.lane)));
             if s.client.is_some() && should_stop_finished_agent(&s.role, lane.as_deref(), s.running, s.connecting, s.t.tasks_running(), s.t.awake.is_some(), !s.queued.is_empty()) {
                 tracing::info!(sid = s.id, key = %s.key, role = %s.role, card = ?s.card_id, lane = ?lane, "stopping finished worker/reviewer agent process");
-                crate::app::stop_agent(s);
-                s.client = None;
-                s.acp_id = None;
+                s.halt_agent();
                 stopped = true;
             }
             if s.client.is_none() {

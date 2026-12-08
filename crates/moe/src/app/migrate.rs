@@ -73,9 +73,7 @@ fn role_instructions(role: &str, transcript: &moe_core::Transcript) -> Option<St
 /// Retire the outgoing connection before its queued callbacks can reach the new agent.
 fn reset_agent_for_migration(s: &mut Session, expired: &str) {
     s.connection.advance();
-    crate::app::stop_agent(s);
-    s.reset_agent_link();
-    s.turn_started = None;
+    s.halt_agent();
     s.applying_model = false;
     s.last_seq = 0;
     s.idle_compacting = false;
@@ -479,6 +477,27 @@ impl Moe {
 
 #[cfg(test)]
 mod tests {
+    /// The migration copy of the stop: the halt plus its own resets (ADR 0017), the generation advanced first (ADR 0031).
+    #[test]
+    fn migration_reset_halts_then_applies_its_own_extras() {
+        let mut s = super::Session::new(1, moe_acp::AgentKind::Claude, ".".into(), moe_core::Level::Off);
+        s.acp_id = Some("acp".into());
+        s.running = true;
+        s.connecting = true;
+        s.applying_model = true;
+        s.last_seq = 9;
+        s.idle_compacting = true;
+        s.queued.push(crate::session::PendingMessage::new("q".into(), vec![], None));
+        s.queued[0].steering = true;
+        let before = s.connection.generation();
+        super::reset_agent_for_migration(&mut s, "expired");
+        assert!(s.client.is_none() && s.acp_id.is_none() && !s.running && !s.connecting && s.turn_started.is_none());
+        assert!(!s.applying_model && s.last_seq == 0 && !s.idle_compacting);
+        assert!(!s.queued[0].steering, "queued messages stay, no longer steering");
+        assert!(s.connection.generation() > before);
+        assert!(!s.archived);
+    }
+
     use super::*;
 
     #[test]
