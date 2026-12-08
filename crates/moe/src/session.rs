@@ -74,6 +74,9 @@ pub struct Session {
     pub preamble: Option<String>,
     /// Last `last_activity` timestamp for which idle compaction already ran.
     pub idle_compacted_at: Option<std::time::SystemTime>,
+    /// When the last idle `/compact` for this activity failed, and how many times it has.
+    pub idle_compact_failed_at: Option<std::time::SystemTime>,
+    pub idle_compact_failures: u8,
     /// True while a background idle `/compact` turn is running (hides TurnEnd/user-bubble noise).
     pub idle_compacting: bool,
     /// The turn was cut by a plan limit (card #151): it gets "continue" when its agent wakes.
@@ -352,6 +355,8 @@ impl Session {
             last_seq: 0,
             preamble: None,
             idle_compacted_at: None,
+            idle_compact_failed_at: None,
+            idle_compact_failures: 0,
             idle_compacting: false,
             sleep_cut: false,
             queued: vec![],
@@ -380,7 +385,7 @@ impl Session {
             return IdleCompactState::Disabled;
         }
         let used = self.t.context.as_ref().map(|c| c.total).filter(|&t| t > 0).unwrap_or(self.t.usage.ctx_used);
-        if self.idle_compacted_at == Some(self.last_activity) {
+        if idle_compact_done(self.idle_compacted_at, self.last_activity, self.idle_compact_failed_at, self.idle_compact_failures, now) {
             return IdleCompactState::Done;
         }
         if self.client.is_none() && used == 0 {
@@ -402,6 +407,27 @@ impl Session {
             Some(at) => IdleCompactState::Scheduled(at),
             None => IdleCompactState::Inactive,
         }
+    }
+}
+
+/// Wait after a failed idle `/compact` before its single retry.
+pub const IDLE_COMPACT_RETRY_BACKOFF: std::time::Duration = std::time::Duration::from_secs(10 * 60);
+
+/// Whether idle compaction already ran for this activity. A failed run is retried once, after
+/// `IDLE_COMPACT_RETRY_BACKOFF`; a success, or a second failure, is final until new activity.
+pub fn idle_compact_done(
+    compacted_at: Option<std::time::SystemTime>,
+    last_activity: std::time::SystemTime,
+    failed_at: Option<std::time::SystemTime>,
+    failures: u8,
+    now: std::time::SystemTime,
+) -> bool {
+    if compacted_at != Some(last_activity) {
+        return false;
+    }
+    match failed_at {
+        Some(f) if failures == 1 => now.duration_since(f).is_ok_and(|d| d < IDLE_COMPACT_RETRY_BACKOFF),
+        _ => true,
     }
 }
 
@@ -496,6 +522,25 @@ mod tests {
         s.accept_steer(id);
         assert_eq!(s.queued.len(), 1);
         assert!(matches!(s.t.items.as_slice(), [moe_core::Item::User { images, .. }] if images.len() == 1));
+    }
+
+    #[test]
+    fn idle_compact_retry_after_failure_is_single_and_backed_off() {
+        let t0 = std::time::SystemTime::UNIX_EPOCH + std::time::Duration::from_secs(1000);
+        let m = |n: u64| std::time::Duration::from_secs(60 * n);
+        // Never ran for this activity.
+        assert!(!idle_compact_done(None, t0, None, 0, t0));
+        // Success: not retried.
+        assert!(idle_compact_done(Some(t0), t0, None, 0, t0 + m(500)));
+        // One failure: waits out the backoff, then retries.
+        let f = t0 + m(60);
+        assert!(idle_compact_done(Some(t0), t0, Some(f), 1, f + m(1)), "no tight loop");
+        assert!(idle_compact_done(Some(t0), t0, Some(f), 1, f + m(9)));
+        assert!(!idle_compact_done(Some(t0), t0, Some(f), 1, f + m(10)));
+        // The retry failed too: final until new activity.
+        assert!(idle_compact_done(Some(t0), t0, Some(f + m(10)), 2, f + m(500)));
+        // New activity: runs again.
+        assert!(!idle_compact_done(Some(t0), t0 + m(1), Some(f), 1, f));
     }
 
     #[test]
