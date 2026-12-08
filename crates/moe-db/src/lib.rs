@@ -523,6 +523,18 @@ impl Db {
         Ok(())
     }
 
+    /// Updates the row-level columns of an existing session (title, archived, model, parent...) and
+    /// nothing else: not the transcript, not `acp_id` or `last_seq` (they go with it), never the
+    /// chunks. For a session whose transcript is not in memory yet. Returns whether the row exists.
+    pub fn update_session_row(&self, s: &SessionRow) -> Result<bool> {
+        let n = self.conn.execute(
+            "UPDATE sessions SET agent = ?2, cwd = ?3, title = ?4, level = ?5, model = ?6, effort = ?7, branch = ?8, parent = ?9, archived = ?10,
+               perm_mode = ?11, last_activity = ?12, role = ?13, card_id = ?14, worktree = ?15, profile_id = ?16 WHERE key = ?1",
+            params![s.key, s.agent, s.cwd, s.title, s.level, s.model, s.effort, s.branch, s.parent, s.archived, s.perm_mode, s.last_activity, s.role, s.card_id, s.worktree, s.profile_id],
+        )?;
+        Ok(n > 0)
+    }
+
     /// Saves the session row and its image blobs (`hash, mime, bytes`) in one transaction, so
     /// a crash never leaves a transcript pointing at a blob that was not written.
     pub fn save_session_with_blobs(&mut self, s: &SessionRow, blobs: &[(&str, &str, &[u8])]) -> Result<()> {

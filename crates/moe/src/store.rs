@@ -92,7 +92,7 @@ fn secs(t: SystemTime) -> i64 {
 
 pub fn save(s: &Session, parent_key: Option<&str>) {
     let Some(row) = row_of(s, parent_key) else {
-        tracing::warn!(key = %s.key, "transcript unreadable or not loaded yet; not saving this session so the stored row is kept");
+        save_row_only(s, parent_key);
         return;
     };
     // Serializing a long transcript (images as base64) takes ~1 s: the writer thread does it.
@@ -100,11 +100,23 @@ pub fn save(s: &Session, parent_key: Option<&str>) {
     send(Job::Save(Box::new(row), Box::new(snapshot(&s.key, &s.t))));
 }
 
+/// A session whose transcript is not in memory (still loading): only its row-level columns are
+/// written, by an UPDATE that never touches the transcript or the chunks, so a rename or archive
+/// right before quitting is kept. An unreadable one is not written at all.
+fn save_row_only(s: &Session, parent_key: Option<&str>) {
+    if s.transcript_unreadable {
+        tracing::warn!(key = %s.key, "transcript unreadable; not saving this session so the stored row is kept");
+        return;
+    }
+    let row = row_fields(s, parent_key);
+    drop(call("save session row", move |db| db.update_session_row(&row)));
+}
+
 /// Like `save`, but always the whole transcript: the quit/flush path must not depend on partial
 /// saves that may have failed earlier (card #266).
 pub fn save_full(s: &Session, parent_key: Option<&str>) {
     let Some(row) = row_of(s, parent_key) else {
-        tracing::warn!(key = %s.key, "transcript unreadable or not loaded yet; not saving this session so the stored row is kept");
+        save_row_only(s, parent_key);
         return;
     };
     // The next partial save must not trust what the main thread thinks it sent.
@@ -601,7 +613,12 @@ fn row_of(s: &Session, parent_key: Option<&str>) -> Option<SessionRow> {
     if s.transcript_unreadable || !s.transcript_loaded {
         return None;
     }
-    Some(SessionRow {
+    Some(row_fields(s, parent_key))
+}
+
+/// The row's columns from the session, with an empty transcript.
+fn row_fields(s: &Session, parent_key: Option<&str>) -> SessionRow {
+    SessionRow {
         key: s.key.clone(),
         agent: s.agent.code().into(),
         cwd: s.cwd.display().to_string(),
@@ -622,7 +639,7 @@ fn row_of(s: &Session, parent_key: Option<&str>) -> Option<SessionRow> {
         last_seq: s.last_seq as i64,
         profile_id: s.profile_id.clone(),
         transcript: String::new(),
-    })
+    }
 }
 
 pub fn delete(key: &str) {
@@ -931,6 +948,38 @@ mod tests {
         let live: Vec<String> = db.session_rows().unwrap().into_iter().filter(|r| !r.archived).map(|r| r.key).collect();
         let some = load_transcripts(&db, &live).unwrap();
         println!("background load of non-archived only ({}): {:?}", some.len(), t.elapsed());
+    }
+
+    #[test]
+    fn rename_and_archive_of_an_unloaded_session_persist_and_leave_the_chunks_alone() {
+        let (mut db, p) = temp_db("rowonly");
+        let (mut row, mut t) = with_images("a", vec![]);
+        for _ in 0..120 {
+            t.push_user("x".into(), vec![]);
+        }
+        write_save(&mut db, &mut Written::new(), true, &mut row, &mut t).unwrap();
+        let before = db.all_chunks().unwrap();
+        let (acp_before, seq_before) = db.sessions().unwrap().iter().map(|r| (r.acp_id.clone(), r.last_seq)).next().unwrap();
+        let mut s = Session::new(1, AgentKind::Claude, PathBuf::from("/x"), Level::default());
+        s.key = "a".into();
+        s.transcript_loaded = false;
+        s.title = "renamed".into();
+        s.archived = true;
+        s.acp_id = Some("must-not-be-written".into());
+        s.last_seq = 99;
+        assert!(db.update_session_row(&row_fields(&s, None)).unwrap());
+        drop(db);
+        let db = Db::open(&p).unwrap();
+        let r = db.sessions().unwrap().remove(0);
+        assert_eq!((r.title.as_str(), r.archived), ("renamed", true));
+        assert_eq!((r.acp_id, r.last_seq), (acp_before, seq_before), "the resume token goes with the transcript");
+        assert_eq!(db.all_chunks().unwrap(), before, "chunks untouched");
+        let mut loaded = load_transcripts(&db, &["a".to_string()]).unwrap();
+        assert_eq!(loaded.remove(0).t.unwrap().items.len(), 121);
+        // A missing row is not created.
+        let mut ghost = row_fields(&s, None);
+        ghost.key = "ghost".into();
+        assert!(!db.update_session_row(&ghost).unwrap());
     }
 
     #[test]
