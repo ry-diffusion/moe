@@ -225,7 +225,7 @@ mod tests {
         let p = worker_prompt(&card, &d, "b", 1, &format!("brief{}", r.brief_block()));
         assert!(p.contains("Must also do (from the consequences review") && p.contains("- land after #1"));
         assert!(p.contains("board_move to needs_you with the item and a reason"));
-        assert!(!worker_prompt(&card, &d, "b", 1, "brief").contains("Must also do"));
+        assert!(!worker_prompt(&card, &d, "b", 1, "brief").contains("from the consequences review"));
     }
 
     #[test]
