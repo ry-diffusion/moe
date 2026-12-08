@@ -1,0 +1,58 @@
+{
+  "data": {
+    "card": {
+      "attempts": 2,
+      "branch": "moe/card-7",
+      "consequences": {
+        "affected": [
+          {
+            "how": "see a new button",
+            "who": "users"
+          }
+        ],
+        "axes": [
+          {
+            "reason": "axis 0",
+            "score": 0
+          },
+          {
+            "reason": "axis 1",
+            "score": 1
+          },
+          {
+            "reason": "axis 2",
+            "score": 2
+          },
+          {
+            "reason": "axis 3",
+            "score": 3
+          },
+          {
+            "reason": "axis 4",
+            "score": 4
+          }
+        ],
+        "irreversible": false,
+        "mitigations": [
+          "ship behind a flag"
+        ]
+      },
+      "depends_on": [
+        3,
+        5
+      ],
+      "id": 7,
+      "lane": "needs_you",
+      "note": "Waiting on a decision.",
+      "spec": "Done when the thing works.",
+      "title": "Add the thing",
+      "tokens": 900,
+      "urgent": true,
+      "worker": "a1b2c3"
+    }
+  },
+  "seq": 42,
+  "ts": 1780000000000,
+  "type": "card_changed",
+  "v": 1
+}

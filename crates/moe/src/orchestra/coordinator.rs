@@ -265,7 +265,8 @@ impl Moe {
 
     /// A card from the in-memory cache; the database only when the cache has not seen it yet.
     pub(crate) fn cached_card(&self, id: i64) -> Option<Card> {
-        self.cards_by_id.get(&id).cloned().or_else(|| self.cached_card(id))
+        // The fallback was `self.cached_card(id)` (#314), which recursed forever on a miss.
+        self.cards_by_id.get(&id).cloned().or_else(|| store::read("card", |db| db.card(id)))
     }
 
     /// An idle compaction ended: flush notices that waited in the queue meanwhile and stop

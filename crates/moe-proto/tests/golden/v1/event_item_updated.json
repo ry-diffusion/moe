@@ -1,0 +1,15 @@
+{
+  "data": {
+    "index": 4,
+    "item": {
+      "Thought": {
+        "text": "Hmm."
+      }
+    },
+    "session_id": "a1b2c3"
+  },
+  "seq": 42,
+  "ts": 1780000000000,
+  "type": "item_updated",
+  "v": 1
+}

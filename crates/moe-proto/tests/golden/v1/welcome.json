@@ -1,0 +1,7 @@
+{
+  "welcome": {
+    "head_seq": 4000,
+    "protocol_max": 1,
+    "protocol_min": 1
+  }
+}

@@ -1,0 +1,9 @@
+{
+  "data": {
+    "device_id": "dev-1",
+    "scope": "control"
+  },
+  "id": "c-1",
+  "type": "grant_scope",
+  "v": 1
+}

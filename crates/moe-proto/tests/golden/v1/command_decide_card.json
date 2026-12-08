@@ -1,0 +1,10 @@
+{
+  "data": {
+    "card": 7,
+    "project": "/work/demo",
+    "text": "Use a flag."
+  },
+  "id": "c-1",
+  "type": "decide_card",
+  "v": 1
+}
