@@ -1,7 +1,7 @@
 //! One-shot stdio MCP client for `moe.mcp_call`: initialize, call one tool, exit.
 
 use std::io::{BufRead, BufReader, Write};
-use std::process::{Command, Stdio};
+use std::process::{Child, Command, Stdio};
 use std::sync::mpsc;
 use std::time::Duration;
 
@@ -11,6 +11,19 @@ use crate::platform::{ProcessGroup, configure_command};
 
 const TIMEOUT: Duration = Duration::from_secs(30);
 
+/// The server child: killed (whole tree) and reaped on every path out of a call, including an early `?`.
+struct Server {
+    child: Child,
+    group: ProcessGroup,
+}
+
+impl Drop for Server {
+    fn drop(&mut self) {
+        self.group.kill_tree(&mut self.child);
+        let _ = self.child.wait();
+    }
+}
+
 pub fn call(command: &str, args: &[String], tool: &str, arguments: &Value) -> Result<String, String> {
     call_within(command, args, tool, arguments, TIMEOUT)
 }
@@ -19,9 +32,10 @@ fn call_within(command: &str, args: &[String], tool: &str, arguments: &Value, ti
     let mut cmd = Command::new(command);
     cmd.args(args).stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::null());
     configure_command(&mut cmd);
-    let mut child = cmd.spawn().map_err(|e| format!("{command}: {e}"))?;
+    let child = cmd.spawn().map_err(|e| format!("{command}: {e}"))?;
     let group = ProcessGroup::attach(&child);
-    let mut stdin = child.stdin.take().ok_or("no stdin")?;
+    let mut server = Server { child, group };
+    let mut stdin = server.child.stdin.take().ok_or("no stdin")?;
     let msgs = [
         json!({"jsonrpc": "2.0", "id": 1, "method": "initialize", "params": {"protocolVersion": "2025-06-18", "capabilities": {}, "clientInfo": {"name": "moe", "version": env!("CARGO_PKG_VERSION")}}}),
         json!({"jsonrpc": "2.0", "method": "notifications/initialized"}),
@@ -31,7 +45,7 @@ fn call_within(command: &str, args: &[String], tool: &str, arguments: &Value, ti
         writeln!(stdin, "{m}").map_err(|e| e.to_string())?;
     }
     drop(stdin);
-    let out = child.stdout.take().ok_or("no stdout")?;
+    let out = server.child.stdout.take().ok_or("no stdout")?;
     // Read in a thread: a hung server must not block the plugin thread forever.
     let (tx, rx) = mpsc::channel();
     std::thread::Builder::new().name("moe-plugin-mcp-read".into()).spawn(move || {
@@ -46,8 +60,7 @@ fn call_within(command: &str, args: &[String], tool: &str, arguments: &Value, ti
         }
     }).expect("thread spawn");
     let reply = rx.recv_timeout(timeout);
-    group.kill_tree(&mut child);
-    let _ = child.wait();
+    drop(server);
     if matches!(reply, Err(mpsc::RecvTimeoutError::Timeout)) {
         tracing::warn!(%command, tool, "MCP server timed out; killed");
         return Err(format!("MCP server timed out after {} s", timeout.as_secs()));
@@ -67,6 +80,41 @@ fn call_within(command: &str, args: &[String], tool: &str, arguments: &Value, ti
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[cfg(unix)]
+    fn listed(pid: &str) -> bool {
+        Command::new("ps").args(["-o", "stat=", "-p", pid.trim()]).output().is_ok_and(|o| !o.stdout.is_empty())
+    }
+
+    /// A server that exits at once makes the first write fail (EPIPE) or the read end early; either way
+    /// the child must be reaped, not left a zombie.
+    #[cfg(unix)]
+    #[test]
+    fn a_server_that_exits_at_once_is_reaped() {
+        let file = std::env::temp_dir().join(format!("moe-mcp-zombie-{}", std::process::id()));
+        let script = format!("echo $$ > {}; exec 0<&-; exit 0", file.display());
+        let e = call_within("/bin/sh", &["-c".into(), script], "t", &json!({"big": "x".repeat(200_000)}), Duration::from_secs(5)).unwrap_err();
+        assert!(!e.contains("timed out"), "{e}");
+        let pid = std::fs::read_to_string(&file).unwrap();
+        let _ = std::fs::remove_file(&file);
+        assert!(!listed(&pid), "server {pid} left as a zombie");
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_timeout_kills_the_servers_children() {
+        let file = std::env::temp_dir().join(format!("moe-mcp-gc-{}", std::process::id()));
+        let script = format!("sleep 300 & echo $! > {}; wait", file.display());
+        let e = call_within("/bin/sh", &["-c".into(), script], "t", &json!({}), Duration::from_secs(1)).unwrap_err();
+        assert!(e.contains("timed out"), "{e}");
+        let pid = std::fs::read_to_string(&file).unwrap();
+        let _ = std::fs::remove_file(&file);
+        let deadline = std::time::Instant::now() + Duration::from_secs(5);
+        while listed(&pid) && std::time::Instant::now() < deadline {
+            std::thread::sleep(Duration::from_millis(50));
+        }
+        assert!(!listed(&pid), "grandchild {pid} survived the timeout kill");
+    }
 
     #[test]
     fn a_hung_server_times_out() {
