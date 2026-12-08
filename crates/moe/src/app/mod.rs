@@ -490,6 +490,12 @@ impl Moe {
         me.next_id = n;
         // Already in the user's drag order, newest first among the rest.
         me.sessions = saved;
+        // Every persisted session holds a token from here on, so a bare key never proves a session
+        // (card #287); an agent still running with the old env must reconnect to get it.
+        let keys: Vec<&str> = me.sessions.iter().filter(|s| !s.archived).map(|s| s.key.as_str()).collect();
+        if let Some(n) = crate::store::with("session tokens at startup", |db| db.ensure_session_tokens(&keys, moe_mcp::new_token)) {
+            tracing::info!(minted = n, "session tokens ensured at startup");
+        }
         me.restore_cuts();
         me.restore_pending();
         // Agents that kept running under their holders while Moe was closed.

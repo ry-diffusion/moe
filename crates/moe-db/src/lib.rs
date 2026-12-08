@@ -546,6 +546,15 @@ impl Db {
         Ok(self.conn.query_row("SELECT token FROM session_tokens WHERE key = ?1", [key], |r| r.get(0))?)
     }
 
+    /// Gives every key in `keys` a token (minted with `mint`) unless it has one; returns how many were new.
+    pub fn ensure_session_tokens(&self, keys: &[&str], mut mint: impl FnMut() -> String) -> Result<usize> {
+        let mut added = 0;
+        for k in keys {
+            added += self.conn.execute("INSERT OR IGNORE INTO session_tokens(key, token) VALUES(?1, ?2)", params![k, mint()])?;
+        }
+        Ok(added)
+    }
+
     /// Every `(session key, token)`.
     pub fn session_tokens(&self) -> Result<Vec<(String, String)>> {
         let mut st = self.conn.prepare("SELECT key, token FROM session_tokens")?;
@@ -1484,6 +1493,24 @@ mod tests {
         assert_eq!(db.session_tokens().unwrap(), vec![("k".to_string(), "first".to_string())]);
         db.delete_session("k").unwrap();
         assert_eq!(db.session_tokens().unwrap().len(), 0);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn startup_gives_every_session_a_token_once() {
+        let dir = temp_dir("startup-tokens");
+        let db = Db::open(&dir.join("moe.db")).unwrap();
+        let mut n = 0;
+        let mut mint = || {
+            n += 1;
+            format!("t{n}")
+        };
+        assert_eq!(db.ensure_session_token("a", "kept").unwrap(), "kept");
+        assert_eq!(db.ensure_session_tokens(&["a", "b", "c"], &mut mint).unwrap(), 2);
+        assert_eq!(db.ensure_session_tokens(&["a", "b", "c"], &mut mint).unwrap(), 0);
+        let all = db.session_tokens().unwrap();
+        assert_eq!(all.len(), 3);
+        assert!(all.contains(&("a".to_string(), "kept".to_string())));
         let _ = std::fs::remove_dir_all(&dir);
     }
 
