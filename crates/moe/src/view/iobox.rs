@@ -157,17 +157,21 @@ pub(super) fn suggested_image_name(mime: &str, unix_secs: u64) -> String {
 pub(super) fn open_image_dialog(
     window: &mut Window,
     cx: &mut App,
+    trigger: &str,
     texture: std::sync::Arc<gpui::Image>,
     image: moe_core::Img,
     title: String,
     open_label: String,
     download_label: String,
 ) {
-    open_dialog(window, cx, title, 860., move |_, cx| {
+    let bg = Pal::of(cx).content;
+    let aspect = imagesize::blob_size(&image.bytes).ok().map(|s| (s.width as f32, s.height as f32));
+    let kind = super::morph::Kind::Image { texture: texture.clone(), aspect };
+    super::morph::open(window, cx, trigger, kind, move |d, _, cx, probe| {
         let p = Pal::of(cx);
         let (im_open, im_dl) = (image.clone(), image.clone());
         let (open_l, dl_l) = (open_label.clone(), download_label.clone());
-        v_flex()
+        let body = v_flex()
             .gap(z(12.))
             .items_center()
             .child(
@@ -180,6 +184,8 @@ pub(super) fn open_image_dialog(
                     .flex()
                     .items_center()
                     .justify_center()
+                    .relative()
+                    .child(probe.mark_box())
                     .child(gpui::img(texture.clone()).max_w_full().max_h(z(560.)).object_fit(gpui::ObjectFit::Contain)),
             )
             .child(
@@ -221,7 +227,8 @@ pub(super) fn open_image_dialog(
                             }),
                     ),
             )
-            .into_any_element()
+            .into_any_element();
+        d.bg(bg).title(title.clone()).w(z(860.)).child(body)
     });
 }
 
