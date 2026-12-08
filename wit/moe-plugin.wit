@@ -325,6 +325,14 @@ interface board {
         note: option<string>,
     }
 
+    /// The work spent on a card so far (a separate record: `card` stays as built plugins know it).
+    record card-work {
+        /// Tokens the card's worker has spent.
+        spent-tokens: s64,
+        /// Seconds the card's worker and reviewer agents spent in turns (idle time excluded).
+        agent-secs: s64,
+    }
+
     record new-card {
         project: string,
         title: string,
@@ -341,6 +349,8 @@ interface board {
     /// Creates the card, or, when a card with this external-id exists, updates its
     /// title, spec, urgent and note (not its lane). Returns the card id.
     upsert: func(card: new-card) -> result<s64, string>;
+    /// Tokens and active agent time spent on a card.
+    work: func(id: s64) -> result<card-work, string>;
     /// Gives an existing card without an external id one (fails if taken).
     link: func(id: s64, external-id: string) -> result<_, string>;
     /// Moves a card to a lane, optionally setting its note. Returns the card.
