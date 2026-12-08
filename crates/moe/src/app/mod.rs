@@ -20,6 +20,7 @@ use crate::settings::Settings;
 mod cache;
 mod checks;
 mod connect;
+mod load;
 mod mcp;
 mod migrate;
 pub(crate) mod perm;
@@ -189,6 +190,8 @@ pub struct Moe {
     pub coord_later: HashMap<u64, (Instant, Vec<crate::orchestra::notices::Routine>)>,
     /// The last `pending_queues` text written (ADR 0038), to skip identical writes.
     pub(crate) pending_saved: String,
+    /// The launch load of transcripts finished and the sessions were reattached (card #285).
+    pub(crate) launched: bool,
     /// Repeated identical messages between two sessions (card #160).
     pub loop_guard: moe_core::loopguard::LoopGuard,
     /// A card is being merged (merges are serial).
@@ -457,6 +460,7 @@ impl Moe {
             coord_queue: HashMap::new(),
             coord_later: HashMap::new(),
             pending_saved: String::new(),
+            launched: false,
             loop_guard: moe_core::loopguard::LoopGuard::default(),
             integrating: None,
             adr_deferred: Vec::new(),
@@ -503,7 +507,7 @@ impl Moe {
         }
         // Sessions from earlier launches, newest first; they reconnect (and resume) on the next message.
         let mut n = me.next_id;
-        let saved = crate::store::load_all(|| {
+        let saved = crate::store::load_rows(|| {
             n += 1;
             n - 1
         });
@@ -521,16 +525,9 @@ impl Moe {
         }
         me.restore_cuts();
         me.restore_pending();
-        // Agents that kept running under their holders while Moe was closed.
-        for id in me.sessions.iter().map(|s| s.id).collect::<Vec<_>>() {
-            me.reattach(id, cx);
-        }
-        me.resume_unbriefed_workers(cx);
-        me.resume_in_flight(cx);
-        cx.spawn(async move |this, cx| {
-            let _ = this.update(cx, Moe::deliver_restored);
-        })
-        .detach();
+        // Transcripts load in the background; when they are in, agents that kept running under
+        // their holders are reattached, interrupted work resumes and the restored queues go out.
+        me.load_transcripts_at_launch(cx);
         let subs2 = cx.subscribe_in(&me.rename_input, window, |this, _, ev: &InputEvent, _, cx| match ev {
             InputEvent::PressEnter { .. } => this.finish_rename(cx),
             InputEvent::Blur => this.finish_rename(cx),

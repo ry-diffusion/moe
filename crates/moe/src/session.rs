@@ -24,6 +24,11 @@ pub struct Session {
     pub t: Transcript,
     /// The saved transcript could not be read: `store::save` must never overwrite the real row with an empty one.
     pub transcript_unreadable: bool,
+    /// The transcript is read from the database in the background after launch (card #285): until
+    /// then `t` is empty and the session is neither saved nor sent to.
+    pub transcript_loaded: bool,
+    /// A load for this session is in flight.
+    pub transcript_loading: bool,
     /// Coordinates the live ACP connection. Never persisted.
     pub connection: AgentConnection,
     pub client: Option<Arc<Client>>,
@@ -334,6 +339,8 @@ impl Session {
             title: String::new(),
             t: Transcript::default(),
             transcript_unreadable: false,
+            transcript_loaded: true,
+            transcript_loading: false,
             connection: AgentConnection::default(),
             client: None,
             acp_id: None,
