@@ -34,6 +34,8 @@ pub struct Session {
     pub client: Option<Arc<Client>>,
     pub acp_id: Option<String>,
     pub connecting: bool,
+    /// A reattach to a held agent is in flight (card #318): nothing may spawn a fresh holder meanwhile.
+    pub reattaching: bool,
     pub running: bool,
     pub turn_started: Option<Instant>,
     /// The next prompt is waiting for the Antigravity model selection to be acknowledged.
@@ -345,6 +347,7 @@ impl Session {
             client: None,
             acp_id: None,
             connecting: false,
+            reattaching: false,
             running: false,
             turn_started: None,
             applying_model: false,
@@ -402,6 +405,21 @@ impl Session {
             out.extend(self.send_slots.pop_front().and_then(|x| x.ready));
         }
         out
+    }
+
+    /// Drops the agent link after a stop, rewind, migration or exit: nothing is in flight any more,
+    /// including a reattach (a stuck `reattaching` would block every later connect, card #318).
+    pub fn reset_agent_link(&mut self) {
+        self.client = None;
+        self.acp_id = None;
+        self.running = false;
+        self.connecting = false;
+        self.reattaching = false;
+    }
+
+    /// Whether `send_queued` must hold the queue back: no transcript yet, a turn / connect / reattach in flight, or a steer pending.
+    pub fn flush_blocked(&self) -> bool {
+        !self.can_send() || self.turn_active() || self.queued.iter().any(|m| m.steering)
     }
 
     pub fn buffer_prompt(&mut self, blocks: Vec<Value>, first: bool) {
@@ -521,7 +539,7 @@ impl Session {
 
     /// A prompt is in flight: the turn is running or the agent is still connecting.
     pub fn turn_active(&self) -> bool {
-        self.running || self.connecting
+        self.running || self.connecting || self.reattaching
     }
 
     /// The UI's "is this session working?": a turn in flight, or the agent woken by a background task.

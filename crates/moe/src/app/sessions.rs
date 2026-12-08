@@ -271,10 +271,7 @@ impl Moe {
         }
         if let Some(s) = self.session_mut(sid) {
             crate::app::stop_agent(s);
-            s.client = None;
-            s.acp_id = None;
-            s.running = false;
-            s.connecting = false;
+            s.reset_agent_link();
             s.t.resume = None;
             s.t.items.truncate(idx);
             s.fork_context = !s.t.items.is_empty();
@@ -300,10 +297,7 @@ impl Moe {
         tracing::info!(sid, "session stopped from the Task Manager");
         if let Some(s) = self.session_mut(sid) {
             stop_agent(s);
-            s.client = None;
-            s.acp_id = None;
-            s.running = false;
-            s.connecting = false;
+            s.reset_agent_link();
             s.turn_started = None;
         }
         self.save(sid);
@@ -555,10 +549,7 @@ impl Moe {
         });
         let Some(s) = self.session_mut(id) else { return };
         stop_agent(s);
-        s.client = None;
-        s.acp_id = None;
-        s.running = false;
-        s.connecting = false;
+        s.reset_agent_link();
         s.idle_compacting = false;
         s.idle_compacted_at = None;
         s.queue.clear();

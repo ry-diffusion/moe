@@ -47,6 +47,29 @@ async fn consume_agent_events(
     }
 }
 
+/// What to do with a session that has to reach its agent (card #318). One rule for every sender.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum Ensure {
+    /// Already attached: deliver now.
+    Attach,
+    /// A reattach or connect is in flight: keep the message in the pending queue; it flushes when that lands.
+    Queue,
+    /// Nothing alive and nothing in flight: start a fresh holder.
+    Spawn,
+}
+
+/// Pure: an alive holder with a reattach in flight never spawns (that would kill the live agent).
+pub(super) fn decide(holder_alive: bool, reattach_in_flight: bool, connected: bool) -> Ensure {
+    if connected {
+        Ensure::Attach
+    } else if reattach_in_flight {
+        Ensure::Queue
+    } else {
+        let _ = holder_alive; // alive without a reattach: connect() clears a stale/dying holder as before.
+        Ensure::Spawn
+    }
+}
+
 impl Moe {
     // ---- agent side ---------------------------------------------------------
 
@@ -69,6 +92,15 @@ impl Moe {
     }
 
     pub(super) fn connect(&mut self, sid: u64, cx: &mut Context<Self>) {
+        if let Some(s) = self.sessions.iter().find(|s| s.id == sid) {
+            let verdict = decide(moe_acp::hold::alive(&s.key), s.reattaching, s.client.is_some());
+            if verdict != Ensure::Spawn {
+                if s.reattaching {
+                    tracing::warn!(sid, key = %s.key, ?verdict, "refusing to spawn a holder: a reattach is in flight; the message stays queued");
+                }
+                return;
+            }
+        }
         let mcp = self.mcp_servers(sid);
         let thinking = self.thinking_display.clone();
         let Some(s) = self.session_mut(sid) else { return };
@@ -169,6 +201,7 @@ impl Moe {
             return;
         }
         let generation = s.connection.advance();
+        s.reattaching = true;
         let connection = s.connection.clone();
         let (sock, from) = (moe_acp::hold::sock_path(&s.key), s.last_seq);
         tracing::info!(sid, key = %s.key, from, "reattaching to held agent");
@@ -182,7 +215,15 @@ impl Moe {
             let attached = cx.background_executor().spawn(async move {
                 connection.with_holder(generation, || Client::attach(&sock, from))
             }).await;
-            let Some(attached) = attached else { return };
+            let Some(attached) = attached else {
+                // Superseded (stopped, migrated): whoever took over owns the state; just do not stay stuck.
+                this.update(cx, |this, _| {
+                    if let Some(s) = this.session_mut(sid).filter(|s| s.connection.is_current(generation)) {
+                        s.reattaching = false;
+                    }
+                }).ok();
+                return;
+            };
             let rx = match attached {
                 Ok((c, rx)) => {
                     let current = this.update(cx, |this, cx| {
@@ -190,7 +231,10 @@ impl Moe {
                             return false;
                         };
                         s.client = Some(c);
+                        s.reattaching = false;
                         s.choice_dirty |= s.agent == AgentKind::Agy;
+                        // What was queued while the attach was in flight goes out now, once.
+                        this.send_queued(sid, cx);
                         cx.notify();
                         true
                     });
@@ -204,10 +248,12 @@ impl Moe {
                     this.update(cx, |this, cx| {
                         if let Some(s) = this.session_mut(sid).filter(|s| s.connection.is_current(generation)) {
                             s.running = false;
+                            s.reattaching = false;
                             s.idle_compacting = false;
                             s.acp_id = None;
-                            cx.notify();
                         }
+                        this.send_queued(sid, cx);
+                        cx.notify();
                     })
                     .ok();
                     return;
@@ -377,6 +423,7 @@ impl Moe {
                 s.acp_id = None;
                 s.running = false;
                 s.connecting = false;
+                s.reattaching = false;
                 s.idle_compacting = false;
                 for message in &mut s.queued {
                     message.steering = false;
@@ -612,6 +659,54 @@ mod tests {
         assert!(!auto_continue_allowed(true, true, true, false));
         assert!(!auto_continue_allowed(true, false, false, false));
         assert!(!auto_continue_allowed(false, true, false, false));
+    }
+
+    use super::{Ensure, decide};
+
+    #[test]
+    fn alive_holder_with_a_reattach_in_flight_never_spawns() {
+        // `holder_alive` is an input by spec but does not change the verdict today: only an in-flight
+        // reattach blocks a spawn, an alive holder alone still spawns (connect() clears a dying one).
+        for connected in [false, true] {
+            assert_ne!(decide(true, true, connected), Ensure::Spawn);
+        }
+        assert_eq!(decide(true, true, false), Ensure::Queue);
+        assert_eq!(decide(false, true, false), Ensure::Queue);
+        assert_eq!(decide(true, false, true), Ensure::Attach);
+        // Characterization: nothing in flight and not connected spawns, alive or not.
+        assert_eq!(decide(false, false, false), Ensure::Spawn);
+        assert_eq!(decide(true, false, false), Ensure::Spawn);
+    }
+
+    /// Restart simulation: holder alive, reattach in flight, a notice arrives. It is verdict Queue
+    /// (no spawn), stays in the pending queue and comes out exactly once after the reattach lands.
+    #[test]
+    fn notice_during_reattach_is_delivered_exactly_once_after_it_lands() {
+        let mut s = session();
+        s.reattaching = true;
+        assert!(s.turn_active(), "reattaching counts as busy");
+        assert!(s.flush_blocked(), "send_queued must hold back while the reattach is in flight");
+        // What deliver_blocks does with no client: buffer, then ask the one rule.
+        buffer(&mut s);
+        assert_eq!(decide(true, s.reattaching, s.client.is_some()), Ensure::Queue);
+        assert_eq!(s.queue.len(), 1);
+        // Another trigger (nudge) while still in flight changes nothing.
+        assert_eq!(decide(true, s.reattaching, s.client.is_some()), Ensure::Queue);
+        // The reattach lands (reattach() clears the flag, then calls send_queued): the gate opens, the flush pops once.
+        s.reattaching = false;
+        assert!(!s.flush_blocked());
+        assert!(s.queue.pop_front().is_some());
+        assert!(s.queue.pop_front().is_none(), "no second delivery");
+    }
+
+    #[test]
+    fn migrate_rewind_and_stop_clear_a_stuck_reattach() {
+        let mut s = session();
+        s.reattaching = true;
+        s.connecting = true;
+        s.reset_agent_link();
+        assert!(!s.reattaching && !s.connecting && !s.flush_blocked());
+        assert_eq!(decide(true, s.reattaching, false), Ensure::Spawn, "the session can reconnect again");
     }
 
     fn session() -> Session {

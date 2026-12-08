@@ -65,7 +65,7 @@ impl Moe {
             return;
         }
         let Some(s) = self.session_mut(sid) else { return };
-        if !s.can_send() || s.turn_active() || s.queued.iter().any(|m| m.steering) {
+        if s.flush_blocked() {
             return;
         }
         let handoff = s.queued.first().is_some_and(|m| m.system.as_deref() == Some("migrate"));
