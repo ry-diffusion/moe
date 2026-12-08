@@ -261,11 +261,40 @@ CREATE INDEX IF NOT EXISTS bench_task ON bench_runs(task, agent, at);
 CREATE TABLE IF NOT EXISTS session_tokens (key TEXT PRIMARY KEY, token TEXT NOT NULL);
 ";
 
-/// 1: schema + `profile_id` + `heal_attempts` applied once (before it, every open re-ran them).
-/// 2: `cards.agent_secs`.
-/// 3: `spent_session_key` + `spent_session_tokens` (per-session baseline of the card's token spend).
-/// 4: `session_tokens` (the secret each session proves itself to the sessions MCP with; card #287).
-const SCHEMA_VERSION: i64 = 4;
+/// One step of the schema history. `MIGRATIONS[i]` takes a database from `user_version` i to i+1, so
+/// a step's number is its position and cannot be claimed twice. To change the schema, append ONE
+/// entry at the end; never edit, reorder or remove an existing entry (databases already past it
+/// would not rerun it). If two branches both append, git conflicts on the tail: keep both entries,
+/// in merge order. Every step must be safe to run on a database that already has its effect.
+type Migration = fn(&Connection) -> Result<()>;
+
+const MIGRATIONS: &[Migration] = &[
+    // 0 -> 1: schema + `profile_id` + `heal_attempts` applied once (before it, every open re-ran them).
+    |conn| {
+        conn.execute_batch(SCHEMA)?;
+        add_column(conn, "sessions", "profile_id", "TEXT")?;
+        add_column(conn, "cards", "heal_attempts", "INTEGER NOT NULL DEFAULT 0")
+    },
+    // 1 -> 2: `cards.agent_secs` (card #273).
+    |conn| add_column(conn, "cards", "agent_secs", "INTEGER NOT NULL DEFAULT 0"),
+    // 2 -> 3: `spent_session_key` + `spent_session_tokens`, the per-session baseline of the card's token spend.
+    |conn| {
+        add_column(conn, "cards", "spent_session_key", "TEXT")?;
+        add_column(conn, "cards", "spent_session_tokens", "INTEGER NOT NULL DEFAULT 0")?;
+        // Once, on upgrade: before this, `spent_tokens` held the holder session's cumulative usage,
+        // so that session's baseline is the current spend (else its next report is added twice).
+        conn.execute("UPDATE cards SET spent_session_key = session_key, spent_session_tokens = spent_tokens WHERE session_key IS NOT NULL AND spent_session_key IS NULL", [])?;
+        Ok(())
+    },
+    // 3 -> 4: `session_tokens`, the secret each session proves itself to the sessions MCP with (card #287).
+    |conn| {
+        conn.execute_batch("CREATE TABLE IF NOT EXISTS session_tokens (key TEXT PRIMARY KEY, token TEXT NOT NULL);")?;
+        Ok(())
+    },
+];
+
+/// The `user_version` of a fully migrated database: the number of steps.
+const SCHEMA_VERSION: i64 = MIGRATIONS.len() as i64;
 
 /// Ids per `IN (...)` query: under SQLite's bound-variable limit on every build.
 const IN_CHUNK: usize = 500;
@@ -286,6 +315,16 @@ fn add_column(conn: &Connection, table: &str, col: &str, decl: &str) -> Result<(
     let have = conn.prepare(&format!("PRAGMA table_info({table})"))?.query_map([], |r| r.get::<_, String>(1))?.collect::<rusqlite::Result<Vec<_>>>()?;
     if !have.iter().any(|c| c == col) {
         conn.execute(&format!("ALTER TABLE {table} ADD COLUMN {col} {decl}"), [])?;
+    }
+    Ok(())
+}
+
+/// Applies `steps[from..]` in order, stamping `user_version` after each (inside the caller's transaction).
+fn run_steps(conn: &Connection, steps: &[Migration], from: i64) -> Result<()> {
+    for (i, step) in steps.iter().enumerate().skip(from.max(0) as usize) {
+        step(conn)?;
+        conn.pragma_update(None, "user_version", i as i64 + 1)?;
+        tracing::debug!(version = i + 1, "database migration step applied");
     }
     Ok(())
 }
@@ -384,7 +423,7 @@ impl Db {
         Self::open_read_only(&default_path())
     }
 
-    /// Runs the schema and the column additions once per database: `user_version` records it, so the
+    /// Runs the pending `MIGRATIONS` once per database: `user_version` records it, so the
     /// next opens (one per plugin host, per writer thread) skip it. A database that already holds
     /// data is copied to `backups/` before its first gated open.
     fn migrate(conn: &Connection, path: &Path) -> Result<()> {
@@ -402,17 +441,7 @@ impl Db {
             if version(conn)? >= SCHEMA_VERSION {
                 return Ok(());
             }
-            conn.execute_batch(SCHEMA)?;
-            add_column(conn, "sessions", "profile_id", "TEXT")?;
-            // Existing moe.db files created before `heal_attempts`.
-            add_column(conn, "cards", "heal_attempts", "INTEGER NOT NULL DEFAULT 0")?;
-            add_column(conn, "cards", "agent_secs", "INTEGER NOT NULL DEFAULT 0")?;
-            add_column(conn, "cards", "spent_session_key", "TEXT")?;
-            add_column(conn, "cards", "spent_session_tokens", "INTEGER NOT NULL DEFAULT 0")?;
-            // Once, on upgrade: before this, `spent_tokens` held the holder session's cumulative usage,
-            // so that session's baseline is the current spend (else its next report is added twice).
-            conn.execute("UPDATE cards SET spent_session_key = session_key, spent_session_tokens = spent_tokens WHERE session_key IS NOT NULL AND spent_session_key IS NULL", [])?;
-            conn.pragma_update(None, "user_version", SCHEMA_VERSION)?;
+            run_steps(conn, MIGRATIONS, version(conn)?)?;
             tracing::info!(version = SCHEMA_VERSION, "database schema applied");
             Ok(())
         })();
@@ -1663,5 +1692,94 @@ mod tests {
         assert_eq!(std::fs::read_dir(dir.join("backups")).unwrap().count(), 1);
         assert_eq!(db.session_tokens().unwrap().len(), 0);
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// What a database stamped at `v` looks like: the effects of the steps after `v` are missing.
+    fn rewind_to(conn: &Connection, v: i64) {
+        if v < 4 {
+            conn.execute_batch("DROP TABLE session_tokens").unwrap();
+        }
+        if v < 3 {
+            conn.execute_batch("ALTER TABLE cards DROP COLUMN spent_session_key; ALTER TABLE cards DROP COLUMN spent_session_tokens").unwrap();
+        }
+        if v < 2 {
+            conn.execute_batch("ALTER TABLE cards DROP COLUMN agent_secs").unwrap();
+        }
+        conn.pragma_update(None, "user_version", v).unwrap();
+    }
+
+    fn columns(db: &Db, table: &str) -> Vec<String> {
+        db.conn.prepare(&format!("PRAGMA table_info({table})")).unwrap().query_map([], |r| r.get::<_, String>(1)).unwrap().map(|c| c.unwrap()).collect()
+    }
+
+    #[test]
+    fn the_version_numbers_are_pinned_to_the_steps_they_always_meant() {
+        assert_eq!(SCHEMA_VERSION, MIGRATIONS.len() as i64);
+        assert_eq!(SCHEMA_VERSION, 4, "append a step, then update this and the rewind helper");
+    }
+
+    #[test]
+    fn a_fresh_database_reaches_the_last_version_without_a_backup() {
+        let dir = temp_dir("fresh-len");
+        let db = Db::open(&dir.join("moe.db")).unwrap();
+        assert_eq!(user_version(&db), MIGRATIONS.len() as i64);
+        assert!(!dir.join("backups").exists());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_database_at_each_older_version_migrates_without_duplicate_columns_and_keeps_its_data() {
+        for v in 1..SCHEMA_VERSION {
+            let dir = temp_dir(&format!("stamp{v}"));
+            let path = dir.join("moe.db");
+            let id = {
+                let old = Db::open(&path).unwrap();
+                let id = old.add_card(&NewCard { project: "p".into(), title: "kept".into(), ..Default::default() }).unwrap();
+                rewind_to(&old.conn, v);
+                id
+            };
+            let db = Db::open(&path).unwrap();
+            assert_eq!(user_version(&db), SCHEMA_VERSION, "from v{v}");
+            for t in ["cards", "sessions"] {
+                let cols = columns(&db, t);
+                let mut uniq = cols.clone();
+                uniq.sort();
+                uniq.dedup();
+                assert_eq!(cols.len(), uniq.len(), "duplicate column in {t} from v{v}");
+            }
+            for c in ["agent_secs", "spent_session_key", "spent_session_tokens", "heal_attempts"] {
+                assert!(columns(&db, "cards").iter().any(|x| x == c), "{c} missing from v{v}");
+            }
+            assert_eq!(db.card(id).unwrap().title, "kept");
+            assert_eq!(db.session_tokens().unwrap().len(), 0, "table exists");
+            assert_eq!(std::fs::read_dir(dir.join("backups")).unwrap().count(), 1, "ADR 0040 backup from v{v}");
+            let _ = std::fs::remove_dir_all(&dir);
+        }
+    }
+
+    #[test]
+    fn only_the_steps_after_the_stamp_run_and_in_order() {
+        use std::sync::Mutex;
+        static RAN: Mutex<Vec<i64>> = Mutex::new(Vec::new());
+        fn step(n: i64) -> i64 {
+            RAN.lock().unwrap().push(n);
+            n
+        }
+        let steps: &[Migration] = &[
+            |c| { step(1); c.execute_batch("CREATE TABLE t(a)")?; Ok(()) },
+            // depends on the column the previous step created
+            |c| { step(2); c.execute_batch("ALTER TABLE t ADD COLUMN b; UPDATE t SET b = a")?; Ok(()) },
+            |c| { step(3); c.execute_batch("ALTER TABLE t ADD COLUMN c; UPDATE t SET c = b")?; Ok(()) },
+        ];
+        let conn = Connection::open_in_memory().unwrap();
+        run_steps(&conn, steps, 0).unwrap();
+        assert_eq!(*RAN.lock().unwrap(), vec![1, 2, 3]);
+        assert_eq!(conn.query_row("PRAGMA user_version", [], |r| r.get::<_, i64>(0)).unwrap(), 3);
+        RAN.lock().unwrap().clear();
+        let conn = Connection::open_in_memory().unwrap();
+        conn.execute_batch("CREATE TABLE t(a); ALTER TABLE t ADD COLUMN b; PRAGMA user_version = 2").unwrap();
+        run_steps(&conn, steps, 2).unwrap();
+        assert_eq!(*RAN.lock().unwrap(), vec![3]);
+        assert_eq!(conn.query_row("PRAGMA user_version", [], |r| r.get::<_, i64>(0)).unwrap(), 3);
     }
 }
