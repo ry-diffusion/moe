@@ -3,7 +3,7 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use gpui::{
-    Animation, AnyElement, Context, FontWeight, IntoElement, div,
+    Animation, AnyElement, Context, ElementId, FontWeight, IntoElement, div,
     ease_out_quint, img, pulsating_between};
 use gpui_component::{h_flex, v_flex};
 
@@ -37,6 +37,69 @@ fn project_icon(dir: &std::path::Path, found: Option<&PathBuf>, p: &Pal) -> AnyE
         .text_color(gpui::white())
         .child(name.chars().next().map(|c| c.to_uppercase().to_string()).unwrap_or_default())
         .into_any_element()
+}
+
+/// Slide of the trailing meta (time / working glyph) when a row's hover actions appear:
+/// the meta starts `w` px away from its resting place and eases into it.
+/// Hovering in: starts at the right (+w, where it sat flush); hovering out: starts at the left (-w).
+fn meta_slide(hovered: bool, v: f32, w: f32) -> f32 {
+    (1. - v) * if hovered { w } else { -w }
+}
+
+const SLIDE_MS: u64 = 160;
+const ACTION_GAP: f32 = 8.;
+
+impl Moe {
+    /// Records the hover state of a row with hover-only actions; repaints only on change.
+    fn track_row_hover(&mut self, key: (&'static str, u64), hovered: bool, cx: &mut Context<Self>) {
+        if self.row_hover.insert(key, hovered).unwrap_or(false) != hovered {
+            cx.notify();
+        }
+    }
+}
+
+/// Shared "trailing meta + hover actions" cell of a sidebar row, used by every row that has
+/// hover-only actions. Not hovered: the meta sits flush at the row's right edge. Hovered: the
+/// actions fade in at the right edge (an absolute overlay) and the meta slides left to make room.
+/// The cell reserves the actions' width only while hovered, so the title is laid out once per
+/// hover change (not per frame) and keeps truncating correctly in both states. The row must set
+/// `.on_hover` through [`Moe::track_row_hover`] and be `h_full`-compatible (fixed height).
+fn trailing_with_actions(
+    key: (&'static str, u64),
+    hover: Option<bool>,
+    meta: Option<AnyElement>,
+    actions: Vec<AnyElement>,
+    icon_w: f32,
+) -> AnyElement {
+    let n = actions.len() as f32;
+    let w = n * icon_w + (n - 1.).max(0.) * 4. + ACTION_GAP;
+    let hovered = hover == Some(true);
+    let mut cell = div().relative().flex_none().h_full().flex().items_center().justify_end();
+    let eid_ = eid(key.0, key.1);
+    if let Some(m) = meta {
+        let m = div().relative().flex_none().child(m);
+        cell = cell.child(match hover {
+            None => m.into_any_element(),
+            Some(h) => m
+                .with_animation(
+                    ElementId::from((eid_.clone(), if h { "in" } else { "out" })),
+                    Animation::new(Duration::from_millis(SLIDE_MS)).with_easing(ease_out_quint()),
+                    move |el, v| el.left(z(meta_slide(h, v, w))),
+                )
+                .into_any_element(),
+        });
+    }
+    if hovered {
+        let row = h_flex().absolute().right_0().top_0().bottom_0().items_center().gap(z(4.)).pl(z(ACTION_GAP)).children(actions);
+        cell = cell.child(div().flex_none().w(z(w)).h_full()).child(
+            row.with_animation(
+                ElementId::from((eid_, "actions")),
+                Animation::new(Duration::from_millis(SLIDE_MS)).with_easing(ease_out_quint()),
+                |el, v| el.opacity(v),
+            ),
+        );
+    }
+    cell.into_any_element()
 }
 
 impl Moe {
@@ -134,9 +197,9 @@ impl Moe {
     }
 
     fn branch_row(&self, key_n: u64, branch: &str, main: bool, last: Option<std::time::SystemTime>, dir: PathBuf, p: Pal, cx: &mut Context<Self>) -> impl IntoElement {
+        let hover = self.row_hover.get(&("branch", key_n)).copied();
         h_flex()
             .id(eid("branch", key_n))
-            .group("branch")
             .w_full()
             .h(z(26.))
             .pl(z(10.))
@@ -150,19 +213,22 @@ impl Moe {
             .child(div().min_w_0().truncate().child(branch.to_string()))
             .when(main, |d| d.child(icon(ph!("house"), IC_SM, p.subtle)))
             .child(div().flex_1())
-            .child(
-                div()
+            .child(trailing_with_actions(
+                ("branch-t", key_n),
+                hover,
+                last.map(|t| div().text_size(z(12.)).text_color(p.subtle).child(ago(t)).into_any_element()),
+                vec![div()
                     .id(eid("branch-new", key_n))
-                    .invisible()
-                    .group_hover("branch", gpui::Styled::visible)
                     .cursor_pointer()
                     .child(icon(ph!("plus"), IC_SM, p.muted))
                     .on_click(cx.listener(move |this, _, window, cx| {
                         cx.stop_propagation();
                         this.new_in(dir.clone(), window, cx);
-                    })),
-            )
-            .when_some(last, |d, t| d.child(div().text_size(z(12.)).text_color(p.subtle).child(ago(t))))
+                    }))
+                    .into_any_element()],
+                IC_SM,
+            ))
+            .on_hover(cx.listener(move |this, h: &bool, _, cx| this.track_row_hover(("branch", key_n), *h, cx)))
     }
 
     pub(super) fn sidebar(&self, p: &Pal, cx: &mut Context<Self>) -> impl IntoElement {
@@ -206,7 +272,6 @@ impl Moe {
             list = list.child(
                 h_flex()
                     .id(eid("proj", n as u64))
-                    .group("proj")
                     .w_full()
                     .h(z(ROW_H))
                     .mt(z(if n == 0 { 0. } else { 12. }))
@@ -249,52 +314,52 @@ impl Moe {
                     })
                     .when(coord.is_some_and(|c| c.failed && !busy), |d| d.child(div().size(z(5.)).flex_none().rounded_full().bg(p.red)))
                     // Busy: the working glyph replaces the time (kept as its tooltip); idle: the time.
-                    .when_some(coord.filter(|c| c.has_activity()).map(|c| c.last_activity), |d, t| {
-                        if busy {
-                            let tip = ago(t);
-                            d.child(
-                                div()
-                                    .id(eid("proj-glyph-tip", n as u64))
-                                    .flex_none()
-                                    .tooltip(move |window, cx| gpui_component::tooltip::Tooltip::new(tip.clone()).build(window, cx))
-                                    .child(thinking_glyph(eid("proj-glyph", n as u64), p.acc)),
-                            )
-                        } else {
-                            d.child(div().flex_none().text_size(z(12.)).font_weight(FontWeight::NORMAL).text_color(p.subtle).child(ago(t)))
-                        }
-                    })
-                    .when(busy && !coord.is_some_and(crate::session::Session::has_activity), |d| d.child(div().flex_none().child(thinking_glyph(eid("proj-glyph", n as u64), p.acc))))
+                    // Time/glyph and the hover actions share one cell: flush right, sliding left on hover.
                     .child({
-                        let pc = proj.clone();
-                        div()
+                        let meta: Option<AnyElement> = match (coord.filter(|c| c.has_activity()).map(|c| c.last_activity), busy) {
+                            (Some(t), true) => {
+                                let tip = ago(t);
+                                Some(
+                                    div()
+                                        .id(eid("proj-glyph-tip", n as u64))
+                                        .flex_none()
+                                        .tooltip(move |window, cx| gpui_component::tooltip::Tooltip::new(tip.clone()).build(window, cx))
+                                        .child(thinking_glyph(eid("proj-glyph", n as u64), p.acc))
+                                        .into_any_element(),
+                                )
+                            }
+                            (Some(t), false) => Some(div().flex_none().text_size(z(12.)).font_weight(FontWeight::NORMAL).text_color(p.subtle).child(ago(t)).into_any_element()),
+                            (None, true) => Some(div().flex_none().child(thinking_glyph(eid("proj-glyph", n as u64), p.acc)).into_any_element()),
+                            (None, false) => None,
+                        };
+                        let (pc, pa) = (proj.clone(), pa.clone());
+                        let board = div()
                             .id(eid("proj-board", n as u64))
                             .tooltip({
                                 let t = format!("{} (⌘B)", i.t("m-board"));
                                 move |window, cx| gpui_component::tooltip::Tooltip::new(t.clone()).build(window, cx)
                             })
-                            .invisible()
-                            .group_hover("proj", gpui::Styled::visible)
                             .child(icon(ph!("columns"), IC_MD, p.muted))
                             .on_click(cx.listener(move |this, _, _, cx| {
                                 cx.stop_propagation();
                                 this.open_board(pc.clone(), cx);
                             }))
-                    })
-                    .child(
-                        div()
+                            .into_any_element();
+                        let new = div()
                             .id(eid("proj-new", n as u64))
                             .tooltip({
                                 let t = i.t("new-session");
                                 move |window, cx| gpui_component::tooltip::Tooltip::new(t.clone()).build(window, cx)
                             })
-                            .invisible()
-                            .group_hover("proj", gpui::Styled::visible)
                             .child(icon(ph!("plus"), IC_MD, p.muted))
                             .on_click(cx.listener(move |this, _, window, cx| {
                                 cx.stop_propagation();
                                 this.select_project(pa.clone(), window, cx);
-                            })),
-                    )
+                            }))
+                            .into_any_element();
+                        trailing_with_actions(("proj-t", n as u64), self.row_hover.get(&("proj", n as u64)).copied(), meta, vec![board, new], IC_MD)
+                    })
+                    .on_hover(cx.listener(move |this, h: &bool, _, cx| this.track_row_hover(("proj", n as u64), *h, cx)))
                     .on_click(cx.listener(move |this, _, _, cx| {
                         // The project row is its orchestrator: open it (or start one), like the old "Orchestrator" row.
                         this.start_orchestrator(pb.clone(), cx);
@@ -826,6 +891,14 @@ mod tests {
         assert_eq!(drawn_order(&groups), vec![3, 1, 2, 4]);
         let raw: Vec<u64> = items.iter().map(|i| i.0).collect();
         assert_ne!(raw, drawn_order(&groups));
+    }
+
+    #[test]
+    fn meta_slide_starts_away_and_lands_at_rest() {
+        assert_eq!(meta_slide(true, 0., 40.), 40.);
+        assert_eq!(meta_slide(false, 0., 40.), -40.);
+        assert_eq!(meta_slide(true, 1., 40.), 0.);
+        assert_eq!(meta_slide(false, 1., 40.), 0.);
     }
 
     #[test]
