@@ -38,8 +38,17 @@ pub struct Settings {
     pub limit_mode: Option<String>,
     /// Archive finished workers/reviewers by themselves and bring them back when needed (on unless turned off).
     pub auto_archive: Option<bool>,
+    /// Projects whose sidebar group is folded.
+    pub collapsed: Vec<PathBuf>,
     /// "system" (default), "light" or "dark".
     pub appearance: Option<String>,
+    /// ntfy topic URL for phone pushes (a secret; unset = off).
+    pub push_url: Option<String>,
+}
+
+/// The folded sidebar projects saved under `collapsed` (missing or malformed entries are skipped).
+fn parse_collapsed(v: &Value) -> Vec<PathBuf> {
+    v["collapsed"].as_array().map(|a| a.iter().filter_map(Value::as_str).map(PathBuf::from).collect()).unwrap_or_default()
 }
 
 pub fn data_dir() -> PathBuf {
@@ -93,6 +102,8 @@ impl Settings {
             limit_mode: s("limit_mode"),
             appearance: s("appearance"),
             auto_archive: v["auto_archive"].as_bool(),
+            collapsed: parse_collapsed(&v),
+            push_url: s("push_url"),
         }
     }
 
@@ -100,8 +111,21 @@ impl Settings {
         let v = json!({
             "lang": self.lang, "agent": self.agent, "cwd": self.cwd, "level": self.level, "projects": self.projects, "plugins": self.plugins, "plugin_approved": self.plugin_approved,
             "thinking": self.thinking, "thinking_display": self.thinking_display, "perm_mode": self.perm_mode, "inspector": self.inspector, "sidebar": self.sidebar, "notifications": self.notifications, "names": self.names, "icons": self.icons,
-            "feat_blast_radius": self.feat_blast_radius, "start_figcraft": self.start_figcraft, "design_thumb_h": self.design_thumb_h, "limit_mode": self.limit_mode, "appearance": self.appearance, "auto_archive": self.auto_archive,
+            "feat_blast_radius": self.feat_blast_radius, "start_figcraft": self.start_figcraft, "design_thumb_h": self.design_thumb_h, "limit_mode": self.limit_mode, "appearance": self.appearance, "auto_archive": self.auto_archive, "push_url": self.push_url, "collapsed": self.collapsed,
         });
         crate::store::with("save settings", |db| db.set_setting("app", &v.to_string()));
+    }
+}
+
+#[cfg(test)]
+mod collapsed_tests {
+    use super::*;
+
+    #[test]
+    fn collapsed_projects_round_trip_and_default_to_open() {
+        assert_eq!(parse_collapsed(&json!({})), Vec::<PathBuf>::new());
+        assert_eq!(parse_collapsed(&json!({"collapsed": ["/a", 3, "/b"]})), vec![PathBuf::from("/a"), PathBuf::from("/b")]);
+        let saved = json!({"collapsed": vec![PathBuf::from("/x")]});
+        assert_eq!(parse_collapsed(&saved), vec![PathBuf::from("/x")]);
     }
 }
