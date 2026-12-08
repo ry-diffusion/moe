@@ -492,3 +492,38 @@ mod tests {
         assert_eq!(out.chars().count(), 161);
     }
 }
+
+/// The "Slow I/O" popover: the slowest database ops of the rolling window, from memory only (card #302).
+#[derive(Clone)]
+pub(super) struct SlowIoPopover {
+    pub(super) title: String,
+    pub(super) body: String,
+    pub(super) slowest_title: String,
+    /// Label and its already-formatted "ms · n times" text.
+    pub(super) rows: Vec<(String, String)>,
+}
+
+impl Render for SlowIoPopover {
+    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let p = Pal::of(cx);
+        v_flex()
+            .w(z(268.))
+            .p(z(12.))
+            .gap(z(8.))
+            .rounded(z(10.))
+            .bg(p.chrome)
+            .border_1()
+            .border_color(p.line)
+            .child(div().text_size(z(13.)).font_weight(FontWeight::SEMIBOLD).text_color(p.text).child(self.title.clone()))
+            .child(div().text_size(z(12.)).text_color(p.muted).child(self.body.clone()))
+            .child(div().text_size(z(11.)).font_weight(FontWeight::SEMIBOLD).text_color(p.subtle).child(self.slowest_title.clone()))
+            .children(self.rows.iter().map(|(what, stat)| {
+                h_flex()
+                    .justify_between()
+                    .gap(z(8.))
+                    .text_size(z(12.))
+                    .child(div().min_w_0().truncate().text_color(p.text).child(what.clone()))
+                    .child(div().flex_none().text_color(p.muted).child(stat.clone()))
+            }))
+    }
+}
