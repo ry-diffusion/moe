@@ -241,6 +241,8 @@ enum Job {
     Delete(String),
     /// Drops image blobs no session references; queued after the saves sent before it.
     Gc,
+    /// One batch of the zstd / object-file migration (card #300); re-queues itself until done.
+    Migrate,
     Flush(std::sync::mpsc::Sender<()>),
     /// A closure from `call`, run on the writer's connection in queue order.
     #[allow(dead_code)] // phase 2 (card #301) uses it
@@ -258,7 +260,7 @@ impl Job {
         match self {
             Job::Save(r, _) => Some(&r.key),
             Job::Delete(k) => Some(k),
-            Job::Gc | Job::Flush(_) | Job::Run(_) => None,
+            Job::Gc | Job::Migrate | Job::Flush(_) | Job::Run(_) => None,
         }
     }
 
@@ -338,6 +340,17 @@ fn writer_loop(rx: std::sync::mpsc::Receiver<Job>, mut own: Option<Db>) {
                     if let Some(n) = r {
                         x.rows = Some(n as u64);
                         tracing::info!(removed = n, "unreferenced image blobs deleted");
+                    }
+                }),
+                Job::Migrate => crate::iostats::run("moe-io", "storage migration", queued, |x| {
+                    let r = match own.as_mut() {
+                        Some(db) => db.storage_migration_step().map_err(|e| tracing::warn!(error = %e, "storage migration stopped; it resumes at the next launch")).ok(),
+                        None => with("storage migration", |db| db.storage_migration_step()),
+                    };
+                    x.rows = Some(1);
+                    // Queued behind whatever arrived meanwhile, so saves are never starved by the migration.
+                    if r == Some(moe_db::Progress::More) {
+                        send(Job::Migrate);
                     }
                 }),
                 Job::Flush(done) => {
@@ -573,6 +586,18 @@ fn schedule_gc() {
     });
 }
 
+/// Starts the storage migration (compressed slices, images as files) shortly after launch, once per
+/// run. It does nothing when the database is already converted.
+fn schedule_storage_migration() {
+    static ONCE: std::sync::Once = std::sync::Once::new();
+    ONCE.call_once(|| {
+        let _ = std::thread::Builder::new().name("moe-storage-migration".into()).spawn(|| {
+            std::thread::sleep(std::time::Duration::from_secs(20));
+            send(Job::Migrate);
+        });
+    });
+}
+
 /// Blocks until every save and delete sent so far is on disk (before quitting).
 pub fn flush() {
     let (tx, rx) = std::sync::mpsc::channel();
@@ -677,6 +702,7 @@ fn import_json() {
 pub fn load_rows(mut next_id: impl FnMut() -> u64) -> Vec<Session> {
     import_json();
     schedule_gc();
+    schedule_storage_migration();
     let rows = read("load sessions", Db::session_rows).unwrap_or_default();
     let mut out: Vec<(Session, Option<String>)> = vec![];
     for r in rows {
