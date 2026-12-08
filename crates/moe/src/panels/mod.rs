@@ -79,7 +79,8 @@ pub struct Panels {
     git_info: Option<changes::GitStatusInfo>,
     git_action_busy: bool,
     git_action_msg: Option<(bool, String)>,
-    confirm_base_commit: bool,
+    /// Branch the pending base-branch commit warning was shown for (flag and branch can't drift).
+    confirm_base_commit: Option<String>,
     diff_select_mode: bool,
     blast_busy: bool,
     changes_scope: Option<(u64, std::path::PathBuf)>,
@@ -132,7 +133,7 @@ impl Panels {
             git_info: None,
             git_action_busy: false,
             git_action_msg: None,
-            confirm_base_commit: false,
+            confirm_base_commit: None,
             diff_select_mode: false,
             blast_busy: false,
             changes_scope: None,
