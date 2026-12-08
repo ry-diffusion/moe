@@ -4935,6 +4935,7 @@ name = "moe-plugins"
 version = "2026.11.1"
 dependencies = [
  "fluent-bundle",
+ "moe-acp",
  "moe-db",
  "moe-tmp",
  "rusqlite",

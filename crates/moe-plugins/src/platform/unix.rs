@@ -1,17 +1,13 @@
-use std::process::{Child, Command};
+//! Unix process handling for plugin children. shortcut: the group logic is moe-acp's (the single source);
+//! do not re-implement kill/group here.
 
-pub fn configure_command(_cmd: &mut Command) {}
+use std::process::Command;
 
-pub struct ProcessGroup;
+pub use moe_acp::ProcessGroup;
 
-impl ProcessGroup {
-    pub fn attach(_child: &Child) -> Self {
-        Self
-    }
-
-    pub fn kill_tree(&self, child: &mut Child) {
-        let _ = child.kill();
-    }
+/// Puts the child in its own process group so [`ProcessGroup::kill_tree`] reaches its grandchildren.
+pub fn configure_command(cmd: &mut Command) {
+    moe_acp::configure_child(cmd, true);
 }
 
 #[cfg(test)]
