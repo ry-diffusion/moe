@@ -273,13 +273,14 @@ impl Moe {
 
     fn run_card_gates(&mut self, card: Card, cx: &mut Context<Self>) {
         let dir = card.worktree.clone().map_or_else(|| PathBuf::from(&card.project), PathBuf::from);
+        let root = PathBuf::from(&card.project);
         let id = card.id;
         let rx = run_in_gate_slot(
             move || {
                 let note = waiting_for_slot_note();
                 store::with("gate log", |db| db.log(id, "gate", &note));
             },
-            move || run_gates(&dir),
+            move || run_gates(&root, &dir),
         );
         cx.spawn(async move |this, cx| {
             let (ok, out) = rx.await.unwrap_or_else(|_| (false, "gates thread died before finishing".into()));
@@ -539,6 +540,12 @@ impl Moe {
                 }
                 if let Some(arr) = a["depends_on"].as_array() {
                     let deps: Vec<i64> = arr.iter().filter_map(serde_json::Value::as_i64).collect();
+                    // A fenced worker (stale epoch) must not rewrite dependencies: check the lease before touching them.
+                    if let Some(e) = epoch
+                        && is_fenced(&caller_role, e, store::read("card", |db| db.card(id)).map(|c| c.lease_epoch))
+                    {
+                        return Err(format!("stale lease epoch {e} for card #{id}; you lost the card"));
+                    }
                     if store::with("set card deps", |db| db.set_card_deps(id, &deps)).is_none() {
                         return Err("could not update depends_on (check for missing card or cycle)".into());
                     }
@@ -835,5 +842,24 @@ mod tests {
         assert_eq!(decide_gate_failure(1, 3, 500, Some(500)), EscalateBudget);
         assert_eq!(decide_gate_failure(1, 3, 499, Some(500)), AutoHeal);
         assert_eq!(decide_gate_failure(1, 3, 10, Some(0)), AutoHeal, "zero budget means unset");
+    }
+}
+
+/// A worker or reviewer whose lease epoch no longer matches the card's lost it: it may not touch the card, its dependencies included.
+fn is_fenced(role: &str, epoch: i64, current: Option<i64>) -> bool {
+    (role == "worker" || role == "reviewer") && current.is_some_and(|cur| cur != epoch)
+}
+
+#[cfg(test)]
+mod fence_tests {
+    use super::is_fenced;
+
+    #[test]
+    fn a_stale_epoch_fences_workers_and_reviewers_before_deps_are_written() {
+        assert!(is_fenced("worker", 1, Some(2)));
+        assert!(is_fenced("reviewer", 1, Some(2)));
+        assert!(!is_fenced("worker", 2, Some(2)));
+        assert!(!is_fenced("orchestrator", 1, Some(2)), "the orchestrator has no lease");
+        assert!(!is_fenced("worker", 1, None));
     }
 }
