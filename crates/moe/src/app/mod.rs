@@ -24,7 +24,7 @@ mod load;
 mod mcp;
 mod migrate;
 pub(crate) mod perm;
-mod plugins;
+pub mod plugins;
 mod projects;
 mod queue;
 mod send;

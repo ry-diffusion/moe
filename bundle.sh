@@ -35,6 +35,8 @@ cp assets/icons/phosphor/LICENSE "$APP/Contents/Resources/Phosphor-LICENSE.txt"
 mkdir -p "$APP/Contents/Resources/plugins"
 cp assets/plugins/*.wasm assets/plugins/*.json "$APP/Contents/Resources/plugins/"
 for d in assets/plugins/*.locales; do [ -d "$d" ] && cp -R "$d" "$APP/Contents/Resources/plugins/"; done
+# Compile the plugins into the wasm cache now (~5 s cold in a debug build): the first launch then loads them in ms.
+"$APP/Contents/MacOS/Moe" warm-plugins || echo "bundle.sh: plugin cache warm-up failed (the app compiles on first launch)" >&2
 # actool turns the .icon into Assets.car (light, dark, tinted, clear) plus a legacy Moe.icns.
 # Absolute paths: actool's daemon may resolve relative ones against another cwd and fail silently.
 xcrun actool --compile "$PWD/$APP/Contents/Resources" --platform macosx --minimum-deployment-target 13.0 \
