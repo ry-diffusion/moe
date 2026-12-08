@@ -130,7 +130,7 @@ impl Moe {
         let mut any_scheduled = false;
         for s in &self.sessions {
             // Asleep (plan limit out): a /compact would spend rounds against the limit.
-            if self.sleeps.until(&moe_core::sleep::key(s.agent.code(), s.profile_id.as_deref())).is_some() {
+            if self.is_asleep(s) {
                 continue;
             }
             match s.idle_compact_state(idle_on, limits.as_ref(), now) {
@@ -145,7 +145,7 @@ impl Moe {
         // Not while background tasks run (results come back to this agent) or while idle compaction is armed/running.
         let now_secs = moe_db::now();
         // Asleep only while the reset is still ahead: a stale or missing entry gets no shelter from the TTL.
-        let asleep_keys: Vec<bool> = self.sessions.iter().map(|s| self.sleeps.until(&moe_core::sleep::key(s.agent.code(), s.profile_id.as_deref())).is_some_and(|u| u > now_secs)).collect();
+        let asleep_keys: Vec<bool> = self.sessions.iter().map(|s| self.sleep_until_of(s).is_some_and(|u| u > now_secs)).collect();
         for (s, asleep) in self.sessions.iter_mut().zip(asleep_keys).filter(|(s, _)| {
             s.client.is_some()
                 && !s.running
@@ -175,7 +175,7 @@ impl Moe {
         }
         self.wake_due(cx);
         // A sleeping agent's workers keep their lease: silence while the quota is out is not abandonment.
-        let asleep = |s: &crate::session::Session| self.sleeps.until(&moe_core::sleep::key(s.agent.code(), s.profile_id.as_deref())).is_some();
+        let asleep = |s: &crate::session::Session| self.is_asleep(s);
         // Waiting on its own background task counts, capped so a task that never ends still loses the card.
         let waits_on_task = |s: &crate::session::Session| s.client.is_some() && s.t.tasks_running() && now.duration_since(s.last_activity).is_ok_and(|d| d < 2 * LEASE);
         for s in self.sessions.iter().filter(|s| matches!(s.role.as_str(), "worker" | "reviewer") && moe_core::sleep::renews_lease(s.running, s.connecting, asleep(s), waits_on_task(s))) {

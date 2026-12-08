@@ -15,14 +15,25 @@ pub(crate) fn now_secs() -> i64 {
     std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_secs() as i64)
 }
 
-fn key_of(s: &Session) -> String {
+pub(crate) fn key_of(s: &Session) -> String {
     sleep::key(s.agent.code(), s.profile_id.as_deref())
 }
 
 impl Moe {
     /// When the agent account of session `sid` wakes up, if it sleeps.
     pub fn sleeping_until(&self, sid: u64) -> Option<i64> {
-        self.sessions.iter().find(|s| s.id == sid).and_then(|s| self.sleeps.until(&key_of(s)))
+        self.sessions.iter().find(|s| s.id == sid).and_then(|s| self.sleep_until_of(s))
+    }
+
+    /// When the agent account of `s` wakes up, if it sleeps. The one rule behind the TTL,
+    /// idle compaction and lease paths.
+    pub(crate) fn sleep_until_of(&self, s: &Session) -> Option<i64> {
+        self.sleeps.until(&key_of(s))
+    }
+
+    /// Whether the agent account of `s` has a sleep entry.
+    pub(crate) fn is_asleep(&self, s: &Session) -> bool {
+        self.sleep_until_of(s).is_some()
     }
 
     /// "13:00" for the badges, in the system timezone.
@@ -247,5 +258,21 @@ impl Moe {
             })
             .detach();
         }
+    }
+}
+
+#[cfg(test)]
+mod key_tests {
+    use super::*;
+
+    #[test]
+    fn key_of_matches_the_old_inline_expression() {
+        let mut s = Session::new(1, moe_acp::AgentKind::Claude, ".".into(), moe_core::Level::Off);
+        s.profile_id = None;
+        let bare = key_of(&s);
+        assert_eq!(bare, sleep::key(s.agent.code(), None));
+        s.profile_id = Some("work".into());
+        assert_eq!(key_of(&s), sleep::key(s.agent.code(), Some("work")));
+        assert_ne!(key_of(&s), bare);
     }
 }
