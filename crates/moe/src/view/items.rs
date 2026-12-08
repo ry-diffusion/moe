@@ -5,7 +5,7 @@ use gpui::{
     Animation, AnyElement, Context, FontWeight, IntoElement, div,
     ease_out_quint, relative};
 use gpui_component::button::Button;
-use gpui_component::shimmer::ShimmerText;
+use crate::shimmer::ShimmerText;
 use gpui_component::text::TextView;
 use gpui_component::{Icon, h_flex, v_flex};
 use moe_core::{Decision, Item, Next, Segment, Step, StepStatus, Tool};

@@ -4,7 +4,7 @@ use std::time::Duration;
 
 use gpui::{
     Animation, AnyElement, Context, ElementId, FontWeight, IntoElement, div,
-    ease_out_quint, img, pulsating_between};
+    ease_out_quint, img};
 use gpui_component::{h_flex, v_flex};
 
 use crate::app::Moe;
@@ -118,7 +118,7 @@ impl Moe {
         let status = if running { p.acc } else if s.failed { p.red } else if s.t.usage.turns > 0 { p.green } else { p.subtle };
         let indicator = div().size(z(5.)).flex_none().rounded_full().bg(status);
         let indicator = if running {
-            indicator.with_animation(eid("pulse", id), Animation::new(Duration::from_millis(1100)).repeat().with_easing(pulsating_between(0.4, 1.)), gpui::Styled::opacity).into_any_element()
+            indicator.with_animation(eid("pulse", id), pulse_animation(), gpui::Styled::opacity).into_any_element()
         } else {
             indicator.into_any_element()
         };

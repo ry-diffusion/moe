@@ -3,7 +3,7 @@ use std::time::Duration;
 
 use gpui::{
     Animation, AnyElement, Context, FontWeight, IntoElement, SharedString, div,
-    ease_out_quint, img, pulsating_between, relative};
+    ease_out_quint, img, relative};
 use gpui_component::button::Button;
 use gpui_component::{h_flex, v_flex};
 use moe_core::Artifact;
@@ -225,7 +225,7 @@ impl Moe {
                         };
                         let dot = div().size(z(5.)).flex_none().rounded_full().bg(if r.running { p.acc } else if t.status == moe_core::ToolStatus::Failed { p.red } else { p.green });
                         let dot = if r.running {
-                            dot.with_animation(eid("subpulse", tid_hash), Animation::new(Duration::from_millis(1100)).repeat().with_easing(pulsating_between(0.4, 1.)), gpui::Styled::opacity).into_any_element()
+                            dot.with_animation(eid("subpulse", tid_hash), super::pulse_animation(), gpui::Styled::opacity).into_any_element()
                         } else {
                             dot.into_any_element()
                         };

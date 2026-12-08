@@ -190,16 +190,121 @@ impl Render for DragSession {
 }
 
 /// Claude Code's working glyph: ·✢✳✶✻✽ and back, 120 ms a frame.
+///
+/// The animation is stepped (one step per glyph frame), so gpui re-renders the owning view only when
+/// the glyph changes (a timer, 8.3 Hz) and not on every display-link frame (card #332): before, a
+/// working agent forced a full-window layout 60-120 times a second.
 pub(crate) fn glyph(id: &'static str, color: Hsla) -> impl IntoElement {
     thinking_glyph(ElementId::Name(id.into()), color)
 }
 
 pub(super) fn thinking_glyph(id: ElementId, color: Hsla) -> impl IntoElement {
-    const FRAMES: [&str; 10] = ["·", "✢", "✳", "✶", "✻", "✽", "✻", "✶", "✳", "✢"];
-    div().w(z(14.)).flex().justify_center().text_color(color).font_weight(FontWeight::BOLD).with_animation(id, Animation::new(Duration::from_millis(1200)).repeat(), |el, v| {
-        let f = ((v * FRAMES.len() as f32) as usize).min(FRAMES.len() - 1);
-        el.child(FRAMES[f])
-    })
+    div().w(z(14.)).flex().justify_center().text_color(color).font_weight(FontWeight::BOLD).with_animation(id, Animation::new(Duration::from_millis(GLYPH_CYCLE_MS)).repeat().with_steps(GLYPH_FRAMES.len()), |el, v| el.child(glyph_frame(v)))
+}
+
+/// The running-row pulse dot: 1100 ms, 11 steps (100 ms), so it re-renders 10 times a second, not per display frame (card #332).
+pub(super) fn pulse_animation() -> Animation {
+    Animation::new(Duration::from_millis(1100)).repeat().with_easing(gpui::pulsating_between(0.4, 1.)).with_steps(11)
+}
+
+/// The rotating "thinking" verbs: one step per verb of a 2600 ms-per-verb cycle (card #332).
+pub(super) fn verbs_animation(len: usize) -> Animation {
+    Animation::new(Duration::from_millis(2600 * len as u64)).repeat().with_steps(len)
+}
+
+const GLYPH_FRAMES: [&str; 10] = ["·", "✢", "✳", "✶", "✻", "✽", "✻", "✶", "✳", "✢"];
+const GLYPH_CYCLE_MS: u64 = 1200;
+
+/// The glyph drawn at animation progress `v` (0..1).
+fn glyph_frame(v: f32) -> &'static str {
+    GLYPH_FRAMES[((v * GLYPH_FRAMES.len() as f32) as usize).min(GLYPH_FRAMES.len() - 1)]
+}
+
+#[cfg(test)]
+mod glyph_tests {
+    use super::*;
+    use std::{cell::Cell, rc::Rc};
+
+    struct Host {
+        renders: Rc<Cell<usize>>,
+        glyph: bool,
+    }
+
+    impl Render for Host {
+        fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+            self.renders.set(self.renders.get() + 1);
+            div().child(if self.glyph { thinking_glyph(ElementId::Name("g".into()), Hsla::default()).into_any_element() } else { div().into_any_element() })
+        }
+    }
+
+    #[test]
+    fn frames_are_unchanged() {
+        // Same frame the old continuous mapping gave at every 120 ms step and mid-step.
+        let want = ["·", "✢", "✳", "✶", "✻", "✽", "✻", "✶", "✳", "✢"];
+        for (i, w) in want.iter().enumerate() {
+            assert_eq!(glyph_frame(i as f32 / 10.), *w);
+            assert_eq!(glyph_frame((i as f32 + 0.5) / 10.), *w);
+        }
+        assert_eq!(glyph_frame(1.0), "✢");
+    }
+
+    /// A working glyph re-renders its view once per 120 ms frame (10 a cycle) and requests no display-link
+    /// frames, so the window is not laid out every frame.
+    #[gpui::test]
+    fn glyph_tick_renders_at_frame_rate_not_per_display_frame(cx: &mut gpui::TestAppContext) {
+        let renders = Rc::new(Cell::new(0));
+        let r = renders.clone();
+        let (_, vcx) = cx.add_window_view(move |_, _| Host { renders: r, glyph: true });
+        let base = renders.get();
+        // No display-link frame is pending: nothing for a 60-120 Hz loop to run.
+        let pending = vcx.update(gpui::Window::simulate_next_frame);
+        assert_eq!(pending, 0);
+        for _ in 0..10 {
+            vcx.executor().advance_clock(Duration::from_millis(120));
+            vcx.run_until_parked();
+        }
+        let n = renders.get() - base;
+        assert!((9..=11).contains(&n), "10 frames in one 1200 ms cycle, got {n} renders");
+    }
+
+    struct AllHost;
+
+    impl Render for AllHost {
+        fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+            div()
+                .child(div().size(z(5.)).with_animation("pulse", pulse_animation(), gpui::Styled::opacity))
+                .child(crate::spinner::ispinner("spin", 20., Hsla::default()))
+                .child(div().with_animation("verbs", verbs_animation(5), |el, _| el.child(crate::shimmer::ShimmerText::new("Pensando…").id("working").highlight_color(Hsla::white()).duration(Duration::from_millis(2600)))))
+                // A running tool headline, a thinking preview and the connecting label.
+                .child(crate::shimmer::ShimmerText::new("cargo build").id("mc-sh").highlight_color(Hsla::white()).duration(Duration::from_millis(3000)))
+                .child(crate::shimmer::ShimmerText::new("compacting").id("compact-sh").duration(Duration::from_millis(3000)))
+                .child(thinking_glyph(ElementId::Name("g".into()), Hsla::default()))
+        }
+    }
+
+    /// A working agent's row pulse, toolbar spinner, verbs and glyph request no display-frame redraws.
+    #[gpui::test]
+    fn working_animations_request_no_display_frames(cx: &mut gpui::TestAppContext) {
+        cx.update(gpui_component::init);
+        let (_, vcx) = cx.add_window_view(|_, _| AllHost);
+        assert_eq!(vcx.update(gpui::Window::simulate_next_frame), 0);
+        for _ in 0..30 {
+            vcx.executor().advance_clock(Duration::from_millis(100));
+            vcx.run_until_parked();
+            assert_eq!(vcx.update(gpui::Window::simulate_next_frame), 0);
+        }
+    }
+
+    #[gpui::test]
+    fn no_glyph_no_renders(cx: &mut gpui::TestAppContext) {
+        let renders = Rc::new(Cell::new(0));
+        let r = renders.clone();
+        let (_, vcx) = cx.add_window_view(move |_, _| Host { renders: r, glyph: false });
+        let base = renders.get();
+        vcx.executor().advance_clock(Duration::from_millis(1200));
+        vcx.run_until_parked();
+        assert_eq!(renders.get(), base);
+    }
 }
 
 impl Render for Moe {
