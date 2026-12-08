@@ -17,6 +17,8 @@ import type { ActionEvent, CardMoved, Event, Session, TurnEnd, Usage, Decision }
 
 export type { ActionEvent, CardMoved, Session, TurnEnd, Usage, Decision };
 export type Card = rawBoard.Card;
+/** Tokens and active agent seconds spent on a card (`board.work`). */
+export type CardWork = rawBoard.CardWork;
 /** Kanban lanes, in board order. */
 export type Lane = "inbox" | "building" | "validating" | "needs_you" | "ready" | "done";
 export type NewCard = Partial<Omit<rawBoard.NewCard, "project" | "title" | "lane">> & Pick<rawBoard.NewCard, "project" | "title"> & { lane?: Lane };
@@ -242,6 +244,8 @@ export const board = {
   list: (project?: string): Card[] => wrap("board.list", () => rawBoard.listCards(project)),
   /** Creates a card, or updates the title, spec, urgent and note of the one with the same `externalId` (never its lane). Returns the card id. */
   upsert: (card: NewCard): bigint => wrap("board.upsert", () => rawBoard.upsert({ spec: "", urgent: false, ...card })),
+  /** Tokens spent and active agent seconds (worker and reviewer turns) of a card. */
+  work: (id: bigint): CardWork => wrap("board.work", () => rawBoard.work(id)),
   /** Gives a card without an external id one, e.g. "backboard:42". */
   link: (id: bigint, externalId: string) => wrap("board.link", () => rawBoard.link(id, externalId)),
   /** Moves a card to a lane, optionally setting its note. */
