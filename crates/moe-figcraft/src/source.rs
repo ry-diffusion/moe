@@ -351,9 +351,7 @@ fn parse_comments(v: &Value) -> Vec<Comment> {
 }
 
 fn find_cli() -> Option<PathBuf> {
-    let name = if cfg!(windows) { "figcraft-cli.exe" } else { "figcraft-cli" };
-    let on_path = std::env::var_os("PATH").into_iter().flat_map(|p| std::env::split_paths(&p).collect::<Vec<_>>());
-    on_path.chain(dirs::home_dir().map(|h| h.join(".local").join("bin"))).map(|d| d.join(name)).find(|p| p.is_file())
+    moe_acp::which("figcraft-cli")
 }
 
 /// The first .figcraft file in the project root or up to two folders down (design/, docs/design/…).

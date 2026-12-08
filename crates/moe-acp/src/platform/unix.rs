@@ -9,28 +9,6 @@ use super::home_dir;
 
 pub type SocketId = u64;
 
-pub fn run_dir() -> PathBuf {
-    #[cfg(target_os = "macos")]
-    {
-        home_dir().join("Library/Application Support/Moe/run")
-    }
-    #[cfg(not(target_os = "macos"))]
-    {
-        dirs::data_dir().unwrap_or_else(|| home_dir().join(".local/share")).join("moe/run")
-    }
-}
-
-pub fn logs_dir() -> PathBuf {
-    #[cfg(target_os = "macos")]
-    {
-        home_dir().join("Library/Logs/Moe")
-    }
-    #[cfg(not(target_os = "macos"))]
-    {
-        dirs::state_dir().or_else(dirs::data_dir).unwrap_or_else(|| home_dir().join(".local/state")).join("moe/logs")
-    }
-}
-
 pub fn configure_background_command(_cmd: &mut Command) {}
 
 pub fn configure_child(cmd: &mut Command, own_group: bool) {
@@ -196,7 +174,7 @@ pub mod macos {
         // A previous holder of the same key was already cleared by the caller; drop a stale job entry.
         let _ = launchctl(&["bootout", &format!("{domain}/{label}")]);
         // The plist carries the profile env (tokens): private file, removed as soon as launchd has loaded it.
-        let dir = super::run_dir().join("launchd");
+        let dir = crate::hold::run_dir().join("launchd");
         std::fs::create_dir_all(&dir)?;
         super::restrict_dir_permissions(&dir)?;
         let path = dir.join(format!("{label}.plist"));
