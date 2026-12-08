@@ -30,7 +30,7 @@ pub(crate) fn moe(cx: &mut TestAppContext) -> (Entity<Moe>, &mut VisualTestConte
     cx.update(gpui::component::init);
     // `save_pending` backs the database up into the data dir the first time; mark it done so a test never writes there.
     crate::store::with("test: no pending backup", |db| db.set_setting("pending_backup", "test"));
-    let (view, vcx) = cx.add_window_view(|window, cx| Moe::new(window, cx));
+    let (view, vcx) = cx.add_window_view(Moe::new);
     // Sessions other tests saved into the shared database are not this test's.
     view.update(vcx, |m, _| {
         m.sessions.clear();
