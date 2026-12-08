@@ -10,6 +10,12 @@ use moe_acp::{AgentKind, Client};
 use moe_core::{Level, Transcript};
 use serde_json::Value;
 
+/// One prompt waiting its turn to be sent (see [`Session::send_slots`]).
+pub struct SendSlot {
+    pub id: u64,
+    pub ready: Option<(Vec<Value>, bool)>,
+}
+
 pub struct Session {
     pub id: u64,
     pub agent: AgentKind,
@@ -69,6 +75,10 @@ pub struct Session {
     pub last_seq: u64,
     /// Messages waiting locally or waiting for the agent to confirm it read them.
     pub queued: Vec<PendingMessage>,
+    /// Prompts whose image blocks are still being encoded in the background, in send order:
+    /// later prompts wait behind them so the agent sees messages in the order they were written.
+    pub send_slots: std::collections::VecDeque<SendSlot>,
+    pub next_slot: u64,
     pub queue_collapsed: bool,
     /// Sent ahead of the next user message, not shown in its bubble.
     pub preamble: Option<String>,
@@ -360,10 +370,31 @@ impl Session {
             idle_compacting: false,
             sleep_cut: false,
             queued: vec![],
+            send_slots: std::collections::VecDeque::new(),
+            next_slot: 0,
             queue_collapsed: false,
             profile_id: None,
             title_locked: false,
         }
+    }
+
+    /// Reserves the next place in the send order for a prompt that is still being encoded.
+    pub fn reserve_slot(&mut self) -> u64 {
+        self.next_slot += 1;
+        self.send_slots.push_back(SendSlot { id: self.next_slot, ready: None });
+        self.next_slot
+    }
+
+    /// Fills a reserved slot (None if it is gone) and returns the prompts now free to go, in order.
+    pub fn fill_slot(&mut self, id: u64, blocks: Vec<Value>, first: bool) -> Vec<(Vec<Value>, bool)> {
+        if let Some(slot) = self.send_slots.iter_mut().find(|x| x.id == id) {
+            slot.ready = Some((blocks, first));
+        }
+        let mut out = vec![];
+        while let Some(SendSlot { ready: Some(_), .. }) = self.send_slots.front() {
+            out.extend(self.send_slots.pop_front().and_then(|x| x.ready));
+        }
+        out
     }
 
     pub fn buffer_prompt(&mut self, blocks: Vec<Value>, first: bool) {
@@ -639,5 +670,24 @@ mod tests {
         chat.title = "oi, investiga esse bug aqui pra mim".into();
         chat.t.title = Some("Investigate Login Bug".into());
         assert_eq!(chat.display_title(), "Investigate Login Bug");
+    }
+}
+
+#[cfg(test)]
+mod send_slot_tests {
+    use super::*;
+
+    fn b(n: u64) -> Vec<Value> {
+        vec![serde_json::json!(n)]
+    }
+
+    #[test]
+    fn prompts_leave_in_reserved_order_even_when_filled_late() {
+        let mut s = Session::new(1, AgentKind::Claude, ".".into(), Level::Off);
+        let (a, c) = (s.reserve_slot(), s.reserve_slot());
+        assert!(s.fill_slot(c, b(2), false).is_empty(), "the later one waits for the earlier");
+        let out = s.fill_slot(a, b(1), false);
+        assert_eq!(out.iter().map(|(v, _)| v[0].as_u64().unwrap()).collect::<Vec<_>>(), [1, 2]);
+        assert!(s.send_slots.is_empty());
     }
 }
