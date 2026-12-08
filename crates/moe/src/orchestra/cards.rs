@@ -1,4 +1,4 @@
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 use gpui::Context;
 use moe_acp::AgentKind;
@@ -469,10 +469,13 @@ impl Moe {
             "board_list" => {
                 let cards = Self::board_cards(&project);
                 let wip = store::read("wip", |db| db.wip(&project_key(&project))).unwrap_or(0);
-                Ok(serde_json::to_string_pretty(&json!({"project": project, "base_branch": base_branch(&project), "checked_out": git(&project, &["symbolic-ref", "--short", "HEAD"]).ok(), "wip": wip, "wip_limit": wip_limit(&project), "adrs": list_adrs(&project).iter().map(|(n, t, s, f)| json!({"n": n, "title": t, "status": s, "file": f})).collect::<Vec<_>>(), "cards": super::cards_view(&cards, &self.sessions, &super::BoardQuery::from_args(a))})).unwrap_or_default())
+                Ok(serde_json::to_string_pretty(&json!({"project": project, "base_branch": base_branch(&project), "checked_out": git(&project, &["symbolic-ref", "--short", "HEAD"]).ok(), "wip": wip, "wip_limit": wip_limit(&project), "projects": self.projects, "adrs": list_adrs(&project).iter().map(|(n, t, s, f)| json!({"n": n, "title": t, "status": s, "file": f})).collect::<Vec<_>>(), "cards": super::cards_view(&cards, &self.sessions, &super::BoardQuery::from_args(a))})).unwrap_or_default())
             }
             "board_add" => {
                 let title = a["title"].as_str().ok_or("title is required")?;
+                if a["project"].as_str().is_some() {
+                    check_registered_project(&project, &self.projects)?;
+                }
                 let new = NewCard {
                     project: project_key(&project),
                     title: title.into(),
@@ -544,7 +547,11 @@ impl Moe {
                     }
                 }
                 let c = self.move_card(id, lane, epoch, a["note"].as_str(), cx)?;
-                if c.lane == "needs_you" && caller_role == "worker" && let Some(q) = a["note"].as_str() {
+                let wrong_repo = c.lane == "needs_you" && caller_role == "worker" && a["note"].as_str().is_some_and(is_wrong_repo_note);
+                if wrong_repo {
+                    store::with("re-route note", |db| db.log(id, "note", "worker asked to re-file this card in another repo; the orchestrator re-creates it there"));
+                }
+                if c.lane == "needs_you" && caller_role == "worker" && !wrong_repo && let Some(q) = a["note"].as_str() {
                     self.council_consider(&c, super::council::Subject::Escalation, q.to_owned(), cx);
                 }
                 Ok(format!("card #{} is now in {}{}", c.id, c.lane, if c.lane == "validating" { "; Moe is running the gates" } else { "" }))
@@ -843,5 +850,40 @@ mod tests {
         assert_eq!(decide_gate_failure(1, 3, 500, Some(500)), EscalateBudget);
         assert_eq!(decide_gate_failure(1, 3, 499, Some(500)), AutoHeal);
         assert_eq!(decide_gate_failure(1, 3, 10, Some(0)), AutoHeal, "zero budget means unset");
+    }
+}
+
+/// A worker's "the change is in another repo" hand-off: not a question for the council or the user.
+pub(super) fn is_wrong_repo_note(note: &str) -> bool {
+    note.trim_start().starts_with("WRONG REPO:")
+}
+
+/// `board_add` into an explicit `project` only works for a registered Moe project; the error lists them so the caller can retry.
+pub(super) fn check_registered_project(project: &Path, registered: &[PathBuf]) -> Result<(), String> {
+    let norm = |p: &Path| p.components().collect::<PathBuf>();
+    if registered.iter().any(|r| norm(r) == norm(project)) {
+        return Ok(());
+    }
+    let list = if registered.is_empty() { "none".to_string() } else { registered.iter().map(|r| r.display().to_string()).collect::<Vec<_>>().join(", ") };
+    Err(format!("{} is not a registered Moe project, so no card was added. Registered projects: {list}. If the repo is not a Moe project, ask the user to add it instead of guessing.", project.display()))
+}
+
+#[cfg(test)]
+mod multi_repo_tests {
+    use super::*;
+
+    #[test]
+    fn wrong_repo_note_is_recognised() {
+        assert!(is_wrong_repo_note("  WRONG REPO: /git/knot\nfound it"));
+        assert!(!is_wrong_repo_note("which repo?"));
+    }
+
+    #[test]
+    fn unknown_project_lists_registered_ones() {
+        let reg = vec![PathBuf::from("/git/knot"), PathBuf::from("/git/universo")];
+        assert!(check_registered_project(Path::new("/git/knot/"), &reg).is_ok());
+        let e = check_registered_project(Path::new("/git/other"), &reg).unwrap_err();
+        assert!(e.contains("/git/other is not a registered Moe project"), "{e}");
+        assert!(e.contains("/git/knot") && e.contains("/git/universo"), "{e}");
     }
 }
