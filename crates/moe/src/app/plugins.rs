@@ -228,13 +228,18 @@ impl Moe {
     /// Reads the board once (cards plus batched events, frames, blockers, council), rebuilds every
     /// cache from it and returns the fresh cards (urgent first, oldest first) for the steps that follow.
     pub fn refresh_cards_cache(&mut self) -> Vec<moe_db::Card> {
+        self.refresh_board().0
+    }
+
+    /// Like `refresh_cards_cache`, with the report revisions the same read loaded.
+    pub fn refresh_board(&mut self) -> (Vec<moe_db::Card>, crate::orchestra::Revs) {
         let snap = super::load_board_snapshot();
         self.apply_board_snapshot(snap)
     }
 
     /// Installs `snap` in the caches; the card list comes back so callers need not read it again.
-    pub(super) fn apply_board_snapshot(&mut self, snap: super::BoardSnapshot) -> Vec<moe_db::Card> {
-        let super::BoardSnapshot { cards, meta, council } = snap;
+    pub(super) fn apply_board_snapshot(&mut self, snap: super::BoardSnapshot) -> (Vec<moe_db::Card>, crate::orchestra::Revs) {
+        let super::BoardSnapshot { cards, meta, council, revs } = snap;
         self.cards_by_id = Arc::new(cards.iter().map(|c| (c.id, c.clone())).collect());
         self.cards_sorted = Arc::new(super::cache::sorted_cards(cards.iter().cloned()));
         // Built here, not per row per frame.
@@ -246,7 +251,7 @@ impl Moe {
         self.card_flags = Arc::new(flags.collect());
         self.card_meta = Arc::new(meta);
         self.council_cache = Arc::new(council);
-        cards
+        (cards, revs)
     }
 
     /// Opens the worker session for card `#id`, or its project board if no worker session exists.
