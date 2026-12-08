@@ -208,8 +208,7 @@ impl Moe {
             let me = auth.session.and_then(|c| self.sessions.iter().find(|s| s.id == c));
             let orchestrators: Vec<u64> = auth.session
                 .and_then(|c| self.project_of(c))
-                .map(|p| self.sessions.iter().filter(|s| s.role == "coordinator" && s.cwd == p && !s.archived).map(|s| s.id).collect())
-                .unwrap_or_default();
+                .map_or_default(|p| self.sessions.iter().filter(|s| s.role == "coordinator" && s.cwd == p && !s.archived).map(|s| s.id).collect());
             let live: Vec<(u64, &str, String)> = self.sessions.iter().map(|s| (s.id, s.key.as_str(), s.display_title().to_string())).collect();
             let live: Vec<(u64, &str, &str)> = live.iter().map(|(i, k, t)| (*i, *k, t.as_str())).collect();
             resolve_target(v, &live, &orchestrators, me.and_then(|m| m.parent))
@@ -295,7 +294,7 @@ impl Moe {
                     s.title = a["title"].as_str().map_or_else(|| prompt.chars().take(70).collect(), str::to_string);
                 }
                 self.send_user(id, prompt, vec![], cx);
-                let key = self.sessions.iter().find(|s| s.id == id).map(|s| s.key.clone()).unwrap_or_default();
+                let key = self.sessions.iter().find(|s| s.id == id).map_or_default(|s| s.key.clone());
                 Ok(json!({"session_id": key, "status": "started"}).to_string())
             }
             "stop_session" => {

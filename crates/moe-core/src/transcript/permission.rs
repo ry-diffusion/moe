@@ -236,7 +236,7 @@ impl Transcript {
         let tc = &params["toolCall"];
         let options = params["options"]
             .as_array()
-            .map(|a| {
+            .map_or_default(|a| {
                 a.iter()
                     .map(|o| PermOption {
                         id: o["optionId"].as_str().unwrap_or_default().to_string(),
@@ -244,8 +244,7 @@ impl Transcript {
                         kind: o["kind"].as_str().unwrap_or_default().to_string(),
                     })
                     .collect()
-            })
-            .unwrap_or_default();
+            });
         let raw_title = tc["title"].as_str().unwrap_or_default();
         let command = command_of(&tc["rawInput"]);
         let parsed_mcp = command.is_none().then(|| super::tools::parse_mcp_title(raw_title)).flatten();

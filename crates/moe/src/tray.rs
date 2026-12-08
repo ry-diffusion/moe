@@ -318,7 +318,7 @@ mod native {
         let keys = cx
             .update(|cx| {
                 let moe = cx.try_global::<CurrentMoe>().and_then(|g| g.0.upgrade());
-                let loaded: Vec<String> = moe.map(|m| m.read(cx).sessions.iter().map(|s| s.key.clone()).collect()).unwrap_or_default();
+                let loaded: Vec<String> = moe.map_or_default(|m| m.read(cx).sessions.iter().map(|s| s.key.clone()).collect());
                 let mut all = loaded.clone();
                 if let Some(m) = cx.try_global::<CurrentMoe>().and_then(|g| g.0.upgrade()) {
                     m.read(cx).sessions.iter().for_each(crate::app::stop_agent);

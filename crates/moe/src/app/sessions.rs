@@ -542,7 +542,7 @@ impl Moe {
     pub fn clear_session(&mut self, id: u64, cx: &mut Context<Self>) {
         let coordinator = self.sessions.iter().find(|s| s.id == id).is_some_and(|s| s.role == "coordinator");
         let instructions = coordinator.then(|| {
-            let cwd = self.sessions.iter().find(|s| s.id == id).map(|s| s.cwd.clone()).unwrap_or_default();
+            let cwd = self.sessions.iter().find(|s| s.id == id).map_or_default(|s| s.cwd.clone());
             crate::orchestra::coordinator_prompt(&cwd, &crate::orchestra::cards_json(&Self::board_cards(&cwd), &self.sessions))
         });
         let Some(s) = self.session_mut(id) else { return };

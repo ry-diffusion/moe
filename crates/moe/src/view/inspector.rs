@@ -38,10 +38,10 @@ impl Moe {
         let panels: Vec<((String, String), moe_plugins::wit_ui::Panel)> = self.plugins.shared.lock().unwrap().panels.iter().map(|(k, v)| (k.clone(), v.clone())).collect();
         let cost = u.cost.as_ref().map(|(a, c)| if c == "USD" { format!("{}{a:.2}", '$') } else { format!("{a:.2} {c}") });
         let home = moe_db::home_dir().display().to_string();
-        let parent = s.cwd.parent().map(|p| {
+        let parent = s.cwd.parent().map_or_default(|p| {
             let s = p.display().to_string();
             if home.is_empty() { s } else { s.replace(&home, "~") }
-        }).unwrap_or_default();
+        });
         let connectors = if s.t.mcp.is_empty() { self.plugins.mcp_servers().len() + 1 } else { s.t.mcp.len() };
         let attention = s.t.mcp.iter().filter(|m| matches!(m.status.as_str(), "failed" | "needs-auth")).count();
         let sid = s.id;
@@ -462,7 +462,7 @@ impl Moe {
                     .gap(z(10.))
                     .rounded(z(6.))
                     .text_size(z(14.))
-                    .child(div().size(z(20.)).rounded(z(5.)).bg(p.fill).flex().items_center().justify_center().text_size(z(11.)).text_color(p.muted).child(name.chars().next().map(|c| c.to_uppercase().to_string()).unwrap_or_default()))
+                    .child(div().size(z(20.)).rounded(z(5.)).bg(p.fill).flex().items_center().justify_center().text_size(z(11.)).text_color(p.muted).child(name.chars().next().map_or_default(|c| c.to_uppercase().to_string())))
                     .child(div().flex_1().min_w_0().truncate().child(name))
                     .when(!label.is_empty(), |d| d.child(div().text_size(z(12.)).text_color(dot).child(label)))
                     .child(div().size(z(6.)).rounded_full().bg(dot))

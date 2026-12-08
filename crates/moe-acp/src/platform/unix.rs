@@ -451,7 +451,7 @@ pub fn login_path() -> &'static str {
 /// install places so `cargo`, `npx`, `node`, `agy` and `claude` resolve.
 pub fn search_path() -> String {
     let home = home_dir();
-    let mut dirs: Vec<PathBuf> = std::env::var_os("PATH").map(|p| std::env::split_paths(&p).collect()).unwrap_or_default();
+    let mut dirs: Vec<PathBuf> = std::env::var_os("PATH").map_or_default(|p| std::env::split_paths(&p).collect());
     dirs.extend(std::env::split_paths(login_path()).filter(|d| d.is_absolute()));
     dirs.extend([
         home.join(".local/bin"),
@@ -472,7 +472,7 @@ pub fn search_path() -> String {
     }
     let mut seen = std::collections::HashSet::new();
     dirs.retain(|d| seen.insert(d.clone()));
-    std::env::join_paths(dirs).map(|p| p.to_string_lossy().into_owned()).unwrap_or_default()
+    std::env::join_paths(dirs).map_or_default(|p| p.to_string_lossy().into_owned())
 }
 
 /// Full path of `bin` on [`search_path`], if it exists.

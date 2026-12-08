@@ -244,11 +244,10 @@ fn group_permissions(perms: &[String], i: &I18n) -> Vec<(String, &'static str, S
             order.push(kind.to_string());
         }
         let entry = map.entry(kind.to_string()).or_default();
-        if let Some(t) = target {
-            if !entry.iter().any(|x| x == t) {
+        if let Some(t) = target
+            && !entry.iter().any(|x| x == t) {
                 entry.push(t.to_string());
             }
-        }
     }
     order
         .into_iter()

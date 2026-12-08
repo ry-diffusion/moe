@@ -77,7 +77,7 @@ impl Moe {
         let mut v = self.plugins.mcp_servers();
         match std::env::current_exe() {
             Ok(exe) => {
-                let key = self.sessions.iter().find(|s| s.id == sid).map(|s| s.key.clone()).unwrap_or_default();
+                let key = self.sessions.iter().find(|s| s.id == sid).map_or_default(|s| s.key.clone());
                 if let Some(token) = token {
                     v.push(moe_mcp::server_entry(&exe, &key, &token));
                 } else {
@@ -149,7 +149,7 @@ impl Moe {
             .and_then(|id| crate::store::read("session card", |db| db.card(id)))
             .map(|c| std::path::PathBuf::from(c.project))
             .filter(|p| crate::orchestra::lean_agents(p));
-        let keep = lean_project.as_deref().map(crate::orchestra::lean_keep).unwrap_or_default();
+        let keep = lean_project.as_deref().map_or_default(crate::orchestra::lean_keep);
         let Some(s) = self.session_mut(sid) else { return };
         let meta = json!({"model": s.model, "effort": s.effort, "thinking": thinking, "resume": s.t.resume, "permission_mode": s.perm_mode, "lean": lean_project.is_some(), "keep_mcp": keep});
         // Antigravity resumes with session/load and replays its history: drop the replay.
@@ -371,7 +371,7 @@ impl Moe {
             self.profile_limits.entry((AgentKind::Codex, profile)).or_default().apply_live_codex(limits);
         }
         // Persistent permission rules answer before the mode or the user does.
-        let rule_ctx = matches!(ev, Event::Permission { .. }).then(|| (self.perm_rules.clone(), self.project_of(sid).map(|p| p.display().to_string()).unwrap_or_default(), I18n::new(self.i18n.lang)));
+        let rule_ctx = matches!(ev, Event::Permission { .. }).then(|| (self.perm_rules.clone(), self.project_of(sid).map_or_default(|p| p.display().to_string()), I18n::new(self.i18n.lang)));
         let is_permission = matches!(ev, Event::Permission { .. });
         let is_current = self.current == Some(sid);
         let is_stream_chunk = matches!(
@@ -559,11 +559,10 @@ impl Moe {
         s.failed = !was_idle_compact && r.is_err();
         let secs = s.turn_started.take().map_or(0, |t| t.elapsed().as_secs());
         // The card's active agent time: worker and reviewer turns only (failed ones too: the agent worked).
-        if !was_idle_compact && matches!(s.role.as_str(), "worker" | "reviewer") {
-            if let Some(card) = s.card_id {
+        if !was_idle_compact && matches!(s.role.as_str(), "worker" | "reviewer")
+            && let Some(card) = s.card_id {
                 crate::store::send("agent_secs", move |db| db.add_agent_secs(card, secs as i64));
             }
-        }
         if was_idle_compact {
             // Drop any dangling in-progress idle compaction spinner if compact_boundary never came.
             s.t.items.retain(|it| !matches!(it, Item::Compact { done: false, idle: true, .. }));

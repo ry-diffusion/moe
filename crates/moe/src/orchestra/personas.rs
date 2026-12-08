@@ -95,7 +95,7 @@ pub(crate) fn learn(card: &Card, outcome: Outcome, detail: &str, touched: &[Stri
 
 /// The files a card's branch changed against the base, as `git diff --name-only` lists them.
 pub(crate) fn touched_files(worktree: &Path, base: &str) -> Vec<String> {
-    super::worktree::git(worktree, &["diff", "--name-only", &format!("{base}...HEAD")]).map(|o| o.lines().map(str::to_string).collect()).unwrap_or_default()
+    super::worktree::git(worktree, &["diff", "--name-only", &format!("{base}...HEAD")]).map_or_default(|o| o.lines().map(str::to_string).collect())
 }
 
 /// Frees the persona of a card that is finished or went back to the inbox.

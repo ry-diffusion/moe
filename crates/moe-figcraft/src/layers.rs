@@ -76,8 +76,8 @@ pub fn facts(v: &Value) -> String {
         p.push(format!("text \"{}\"", moe_text(t)));
     }
     if let Some(f) = v["fontFamily"].as_str() {
-        let size = v["fontSize"].as_f64().map(|s| format!(" {s}px")).unwrap_or_default();
-        let weight = v["fontWeight"].as_i64().map(|w| format!(" w{w}")).unwrap_or_default();
+        let size = v["fontSize"].as_f64().map_or_default(|s| format!(" {s}px"));
+        let weight = v["fontWeight"].as_i64().map_or_default(|w| format!(" w{w}"));
         p.push(format!("font {f}{size}{weight}"));
     }
     if let Some(r) = v["cornerRadius"].as_f64().filter(|r| *r > 0.) {

@@ -176,9 +176,9 @@ impl Moe {
         let tab = a["tab_id"].as_str().map(str::to_string).or_else(|| a["tab_id"].as_u64().map(|n| n.to_string()));
         let result = match tool {
             "list_terminal_tabs" => {
-                let tabs: Vec<serde_json::Value> = self.panels.terms.get(&sid).map(|v| {
+                let tabs: Vec<serde_json::Value> = self.panels.terms.get(&sid).map_or_default(|v| {
                     v.iter().map(|t| json!({"tab_id": t.id.to_string(), "title": t.term.title().unwrap_or_else(|| t.title.clone()), "cwd": t.cwd, "running": !t.term.exited(), "opened_by_you": t.by_agent})).collect()
-                }).unwrap_or_default();
+                });
                 Ok(if tabs.is_empty() { "No Terminal tabs in this session.".into() } else { serde_json::to_string_pretty(&tabs).unwrap_or_default() })
             }
             "read_terminal" => {

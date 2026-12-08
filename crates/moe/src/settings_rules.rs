@@ -114,7 +114,7 @@ impl Rules {
     }
 
     fn text(&self, cx: &gpui::App) -> String {
-        self.editor.as_ref().map(|e| e.read(cx).value().to_string()).unwrap_or_default()
+        self.editor.as_ref().map_or_default(|e| e.read(cx).value().to_string())
     }
 
     fn dirty(&self, cx: &gpui::App) -> bool {
@@ -253,7 +253,7 @@ pub fn page(w: &mut SettingsWindow, projects: &[PathBuf], i: &I18n, p: Pal, wind
 
 impl Rules {
     pub fn selected(&self) -> String {
-        self.selected.as_ref().map(|p| p.display().to_string()).unwrap_or_default()
+        self.selected.as_ref().map_or_default(|p| p.display().to_string())
     }
     pub fn select(&mut self, path: PathBuf) {
         self.selected = Some(path);

@@ -454,7 +454,7 @@ impl Moe {
                 let (c, base, wt) = (card.clone(), base_branch(Path::new(&card.project)), card.worktree.clone());
                 cx.background_executor()
                     .spawn(async move {
-                        let touched = base.zip(wt).map(|(b, w)| pe::touched_files(Path::new(&w), &b)).unwrap_or_default();
+                        let touched = base.zip(wt).map_or_default(|(b, w)| pe::touched_files(Path::new(&w), &b));
                         pe::learn(&c, moe_core::persona::Outcome::Done, "", &touched);
                         pe::release(c.id);
                     })
@@ -472,7 +472,7 @@ impl Moe {
         let Some(card) = self.cached_card(id) else { return };
         let (dir, branch) = (worktree_dir(&proj, id), format!("moe/card-{id}"));
         // The consequences report's mitigations ride along with every brief (ADR 0030).
-        let mitigations = super::shown_report(&card).map(|(_, r)| r.brief_block()).unwrap_or_default();
+        let mitigations = super::shown_report(&card).map_or_default(|(_, r)| r.brief_block());
         let prompt = worker_prompt(&card, &dir, &branch, epoch, &format!("{brief}{mitigations}"), super::personas::for_card(id).as_ref());
         // The brief goes out once the warm target is in place, so no cargo runs mid-clone.
         let wdir = dir.clone();
@@ -729,7 +729,7 @@ impl Moe {
                     budget_tokens: a["budget_tokens"].as_i64(),
                     ..Default::default()
                 };
-                let deps: Vec<i64> = a["depends_on"].as_array().map(|arr| arr.iter().filter_map(serde_json::Value::as_i64).collect()).unwrap_or_default();
+                let deps: Vec<i64> = a["depends_on"].as_array().map_or_default(|arr| arr.iter().filter_map(serde_json::Value::as_i64).collect());
                 let design = a["design"].clone();
                 // The new id comes back from the insert: an awaited call on moe-io, off the UI thread.
                 Ok(McpStep::Background(Box::new(move || {
@@ -863,7 +863,7 @@ impl Moe {
         // Autopilot spawns with no caller; the worker still nests under the orchestrator in the sidebar.
         let parent = from.or_else(|| self.coordinator(project));
         let sid = self.create_background_session(agent, dir.clone(), parent, Some(branch.clone()), cx);
-        let skey = self.session_mut(sid).map(|s| s.key.clone()).unwrap_or_default();
+        let skey = self.session_mut(sid).map_or_default(|s| s.key.clone());
         if let Some(s) = self.session_mut(sid) {
             s.role = "worker".into();
             s.level = moe_core::Level::Off;
@@ -906,7 +906,7 @@ impl Moe {
                 this.start_worker_brief(sid, id, project, base, epoch, brief, cx);
                 this.board_changed(cx);
                 tracing::info!(card = id, sid, %branch, epoch, "worker spawned");
-                let key = this.sessions.iter().find(|s| s.id == sid).map(|s| s.key.clone()).unwrap_or_default();
+                let key = this.sessions.iter().find(|s| s.id == sid).map_or_default(|s| s.key.clone());
                 let _ = tx.send(Ok(json!({"session_id": key, "card": id, "branch": branch, "worktree": dir, "epoch": epoch}).to_string()));
             });
         })

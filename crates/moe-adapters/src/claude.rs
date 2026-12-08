@@ -441,7 +441,7 @@ pub(crate) fn pretty_model(id: &str) -> String {
     let mut parts = base.split('-');
     let family = parts.next().unwrap_or(base);
     let version: Vec<&str> = parts.take_while(|p| p.chars().all(|c| c.is_ascii_digit()) && p.len() <= 2).collect();
-    let mut name = family.chars().next().map(|c| c.to_uppercase().collect::<String>() + &family[c.len_utf8()..]).unwrap_or_default();
+    let mut name = family.chars().next().map_or_default(|c| c.to_uppercase().collect::<String>() + &family[c.len_utf8()..]);
     if !version.is_empty() {
         name = format!("{name} {}", version.join("."));
     }
@@ -523,7 +523,7 @@ pub(crate) fn edit_content(name: &str, input: &Value) -> Vec<Value> {
     match name {
         "Edit" => vec![json!({"type": "diff", "path": path, "oldText": input["old_string"], "newText": input["new_string"]})],
         "Write" => vec![json!({"type": "diff", "path": path, "oldText": null, "newText": input["content"]})],
-        "MultiEdit" => input["edits"].as_array().map(|a| a.iter().map(|e| json!({"type": "diff", "path": path, "oldText": e["old_string"], "newText": e["new_string"]})).collect()).unwrap_or_default(),
+        "MultiEdit" => input["edits"].as_array().map_or_default(|a| a.iter().map(|e| json!({"type": "diff", "path": path, "oldText": e["old_string"], "newText": e["new_string"]})).collect()),
         _ => vec![],
     }
 }
@@ -706,7 +706,7 @@ impl Translate {
         }
         match v["type"].as_str().unwrap_or_default() {
             "system" if v["subtype"] == "init" => {
-                let cmds: Vec<Value> = v["slash_commands"].as_array().map(|a| a.iter().filter_map(Value::as_str).map(|c| json!({"name": c, "description": ""})).collect()).unwrap_or_default();
+                let cmds: Vec<Value> = v["slash_commands"].as_array().map_or_default(|a| a.iter().filter_map(Value::as_str).map(|c| json!({"name": c, "description": ""})).collect());
                 tracing::info!(model = %v["model"], commands = cmds.len(), "claude session init");
                 self.up(json!({"sessionUpdate": "available_commands_update", "availableCommands": cmds}));
                 if let Some(id) = v["session_id"].as_str() {

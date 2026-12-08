@@ -108,7 +108,7 @@ impl Moe {
     let worker_agent = prefs.worker_agent.as_deref().and_then(AgentKind::from_code);
     let worker_same_agent = crate::session::allow_orch_choice_for_worker_model(orch_agent, worker_agent);
     let orch_models = self.models_for(orch_agent);
-    let worker_models = worker_agent.map(|a| self.models_for(a)).unwrap_or_default();
+    let worker_models = worker_agent.map_or_default(|a| self.models_for(a));
     let worker_model = prefs.worker_model.clone().or_else(|| (!worker_same_agent).then(|| worker_models.first().map(|m| m.id.clone())).flatten());
     let first_by_agent: std::collections::HashMap<AgentKind, String> = AgentKind::ALL
         .into_iter()

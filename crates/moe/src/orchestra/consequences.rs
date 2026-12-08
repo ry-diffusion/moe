@@ -118,7 +118,7 @@ impl Consequences {
 
 /// Mitigations of the spec report the card started under; the reviewer's checklist (empty without a report).
 pub fn spec_mitigations(c: &Card) -> Vec<String> {
-    spec_report(c).map(|r| r.mitigations).unwrap_or_default()
+    spec_report(c).map_or_default(|r| r.mitigations)
 }
 
 fn diff_report(c: &Card) -> Option<Report> {
@@ -293,7 +293,7 @@ fn compute(j: &Job) -> Result<Computed, String> {
     let mut input = cq::Input { title: j.card.title.clone(), spec: short(&j.card.spec, 4000), ..Default::default() };
     input.adrs.clone_from(&j.context.adrs);
     input.board = j.context.work.iter().filter(|c| c.id != j.card.id).map(|c| {
-        let files = c.head.as_deref().map(|head| touched(&j.project, j.context.base.as_deref(), head)).unwrap_or_default();
+        let files = c.head.as_deref().map_or_default(|head| touched(&j.project, j.context.base.as_deref(), head));
         if files.is_empty() { c.description.clone() } else { format!("{} touches {}", c.description, files.join(", ")) }
     }).collect();
     if let Some(rev) = &j.diff {

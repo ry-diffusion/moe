@@ -114,9 +114,9 @@ mod tests {
 
     #[test]
     fn delay_defaults_and_off() {
-        assert_eq!(delay_from(None, None), Some(Duration::from_secs(30 * 60)));
+        assert_eq!(delay_from(None, None), Some(Duration::from_mins(30)));
         assert_eq!(delay_from(Some("1"), Some(5)), Some(Duration::from_secs(300)));
-        assert_eq!(delay_from(None, Some(0)), Some(Duration::from_secs(30 * 60)));
+        assert_eq!(delay_from(None, Some(0)), Some(Duration::from_mins(30)));
         assert_eq!(delay_from(Some("0"), Some(5)), None);
     }
 }
