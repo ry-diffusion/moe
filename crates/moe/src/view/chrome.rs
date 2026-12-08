@@ -196,7 +196,7 @@ impl Moe {
                             .separator()
                             .item(PopupMenuItem::submenu(tr[4].clone(), view_sub))
                             .separator()
-                            .item(PopupMenuItem::submenu(tr[5].clone(), awake_sub))
+                            .item(PopupMenuItem::submenu(awake_line.clone().unwrap_or_else(|| tr[5].clone()), awake_sub))
                             .separator()
                             .item(PopupMenuItem::new(tr[7].clone()).on_click(move |_, _, cx| e5.update(cx, crate::app::Moe::archive)))
                             .item(PopupMenuItem::new(tr[8].clone()).on_click(move |_, _, cx| e6.update(cx, crate::app::Moe::delete_current)))
