@@ -157,10 +157,10 @@ pub fn sweep_if_due() {
     if now.saturating_sub(last) < EVERY_SECS || LAST_RUN.compare_exchange(last, now, Ordering::Relaxed, Ordering::Relaxed).is_err() {
         return;
     }
-    std::thread::spawn(move || {
+    std::thread::Builder::new().name("moe-tmp-sweep".into()).spawn(move || {
         let freed = sweep(now);
         tracing::info!(freed_bytes = freed, "tmp sweep finished");
-    });
+    }).expect("thread spawn");
 }
 
 #[cfg(test)]
