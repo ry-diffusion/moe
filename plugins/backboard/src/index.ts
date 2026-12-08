@@ -53,9 +53,20 @@ function withStatus(status: string, note: string | undefined, f: (status: string
   }
 }
 
+/** The card's work stats, or none when the host cannot tell. */
+function statsOf(c: Card | undefined) {
+  if (!c) return undefined;
+  try {
+    return workStats(board.work(c.id));
+  } catch (e) {
+    log.debug(`card ${c.id}: no work stats (${e instanceof Error ? e.message : e})`);
+    return undefined;
+  }
+}
+
 /** update_task with the card's work stats; an older Backboard rejects them once, then they are left out. */
 function updateTask(id: number, c: Card | undefined, fields: Record<string, unknown>, force: boolean): string {
-  const stats = c && statsSupported ? workStats(c) : undefined;
+  const stats = statsSupported ? statsOf(c) : undefined;
   const withStats = stats && gate.due(id, stats, nowSecs(), force);
   try {
     const out = call("update_task", { id, ...fields, ...(withStats ? stats : {}) });
@@ -113,8 +124,8 @@ function pushWork(s: Session) {
   const c = board.list(s.project).find((c) => live(c.externalId) !== undefined && c.branch && s.branch!.endsWith(`:${c.branch}`));
   const id = c && live(c.externalId);
   if (!c || id === undefined) return;
-  const stats = workStats(c);
-  if (!gate.due(id, stats, nowSecs())) return;
+  const stats = statsOf(c);
+  if (!stats || !gate.due(id, stats, nowSecs())) return;
   try {
     updateTask(id, c, {}, false);
     log.debug(`task ${id}: ${stats.agent_minutes} min, ${stats.tokens} tokens`);
