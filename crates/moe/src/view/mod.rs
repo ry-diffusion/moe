@@ -190,16 +190,83 @@ impl Render for DragSession {
 }
 
 /// Claude Code's working glyph: ·✢✳✶✻✽ and back, 120 ms a frame.
+///
+/// The animation is stepped (one step per glyph frame), so gpui re-renders the owning view only when
+/// the glyph changes (a timer, 8.3 Hz) and not on every display-link frame (card #332): before, a
+/// working agent forced a full-window layout 60-120 times a second.
 pub(crate) fn glyph(id: &'static str, color: Hsla) -> impl IntoElement {
     thinking_glyph(ElementId::Name(id.into()), color)
 }
 
 pub(super) fn thinking_glyph(id: ElementId, color: Hsla) -> impl IntoElement {
-    const FRAMES: [&str; 10] = ["·", "✢", "✳", "✶", "✻", "✽", "✻", "✶", "✳", "✢"];
-    div().w(z(14.)).flex().justify_center().text_color(color).font_weight(FontWeight::BOLD).with_animation(id, Animation::new(Duration::from_millis(1200)).repeat(), |el, v| {
-        let f = ((v * FRAMES.len() as f32) as usize).min(FRAMES.len() - 1);
-        el.child(FRAMES[f])
-    })
+    div().w(z(14.)).flex().justify_center().text_color(color).font_weight(FontWeight::BOLD).with_animation(id, Animation::new(Duration::from_millis(GLYPH_CYCLE_MS)).repeat().with_steps(GLYPH_FRAMES.len()), |el, v| el.child(glyph_frame(v)))
+}
+
+const GLYPH_FRAMES: [&str; 10] = ["·", "✢", "✳", "✶", "✻", "✽", "✻", "✶", "✳", "✢"];
+const GLYPH_CYCLE_MS: u64 = 1200;
+
+/// The glyph drawn at animation progress `v` (0..1).
+fn glyph_frame(v: f32) -> &'static str {
+    GLYPH_FRAMES[((v * GLYPH_FRAMES.len() as f32) as usize).min(GLYPH_FRAMES.len() - 1)]
+}
+
+#[cfg(test)]
+mod glyph_tests {
+    use super::*;
+    use std::{cell::Cell, rc::Rc};
+
+    struct Host {
+        renders: Rc<Cell<usize>>,
+        glyph: bool,
+    }
+
+    impl Render for Host {
+        fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+            self.renders.set(self.renders.get() + 1);
+            div().child(if self.glyph { thinking_glyph(ElementId::Name("g".into()), Hsla::default()).into_any_element() } else { div().into_any_element() })
+        }
+    }
+
+    #[test]
+    fn frames_are_unchanged() {
+        // Same frame the old continuous mapping gave at every 120 ms step and mid-step.
+        let want = ["·", "✢", "✳", "✶", "✻", "✽", "✻", "✶", "✳", "✢"];
+        for (i, w) in want.iter().enumerate() {
+            assert_eq!(glyph_frame(i as f32 / 10.), *w);
+            assert_eq!(glyph_frame((i as f32 + 0.5) / 10.), *w);
+        }
+        assert_eq!(glyph_frame(1.0), "✢");
+    }
+
+    /// A working glyph re-renders its view once per 120 ms frame (10 a cycle) and requests no display-link
+    /// frames, so the window is not laid out every frame.
+    #[gpui::test]
+    fn glyph_tick_renders_at_frame_rate_not_per_display_frame(cx: &mut gpui::TestAppContext) {
+        let renders = Rc::new(Cell::new(0));
+        let r = renders.clone();
+        let (_, vcx) = cx.add_window_view(move |_, _| Host { renders: r, glyph: true });
+        let base = renders.get();
+        // No display-link frame is pending: nothing for a 60-120 Hz loop to run.
+        let pending = vcx.update(|window, cx| window.simulate_next_frame(cx));
+        assert_eq!(pending, 0);
+        for _ in 0..10 {
+            vcx.executor().advance_clock(Duration::from_millis(120));
+            vcx.run_until_parked();
+        }
+        let n = renders.get() - base;
+        assert!((9..=11).contains(&n), "10 frames in one 1200 ms cycle, got {n} renders");
+    }
+
+    #[gpui::test]
+    fn no_glyph_no_renders(cx: &mut gpui::TestAppContext) {
+        let renders = Rc::new(Cell::new(0));
+        let r = renders.clone();
+        let (_, vcx) = cx.add_window_view(move |_, _| Host { renders: r, glyph: false });
+        let base = renders.get();
+        vcx.executor().advance_clock(Duration::from_millis(1200));
+        vcx.run_until_parked();
+        assert_eq!(renders.get(), base);
+    }
 }
 
 impl Render for Moe {
