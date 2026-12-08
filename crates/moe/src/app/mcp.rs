@@ -463,7 +463,7 @@ pub fn authenticate_checked(sessions: &[(u64, &str, &str)], tokens: Option<&[(St
 
 #[cfg(test)]
 #[path = "characterization/mcp.rs"]
-mod characterization;
+pub(in crate::app) mod characterization;
 
 #[cfg(test)]
 mod tests {
