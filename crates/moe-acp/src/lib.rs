@@ -12,8 +12,8 @@ use std::io::{BufRead, BufReader, Read, Write};
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
-use std::time::Duration;
 use std::sync::{Arc, Mutex, Weak};
+use std::time::Duration;
 
 use futures::channel::{mpsc, oneshot};
 use platform::UnixStream;
@@ -302,10 +302,18 @@ impl Client {
         }
         self.pending.lock().unwrap().insert(id, tx);
         self.send(&json!({"jsonrpc": "2.0", "id": id, "method": method, "params": params}));
-        // finish() may have drained `pending` between the check and the insert.
-        if self.closed.load(Ordering::SeqCst) {
+        // finish() or the writer thread may have drained `pending` between the checks and the insert
+        // (both set their flag before draining, so the flag is visible here).
+        let err = if self.closed.load(Ordering::SeqCst) {
+            Some(AcpError::Exited)
+        } else if self.broken.load(Ordering::Relaxed) {
+            Some(AcpError::Socket(std::io::ErrorKind::BrokenPipe.into()))
+        } else {
+            None
+        };
+        if let Some(err) = err {
             if let Some(tx) = self.pending.lock().unwrap().remove(&id) {
-                let _ = tx.send(Err(AcpError::Exited));
+                let _ = tx.send(Err(err));
             }
         }
         rx
@@ -581,6 +589,23 @@ mod tests {
         let c = Client::new(Box::new(Broken), None, None, 1, 0);
         let r = futures::executor::block_on(c.request("x", json!({})));
         assert!(matches!(flat(r), Err(AcpError::Socket(_) | AcpError::Exited)));
+        assert!(c.pending.lock().unwrap().is_empty());
+    }
+
+    #[test]
+    fn a_request_after_the_writer_broke_fails_instead_of_hanging() {
+        struct Broken;
+        impl Write for Broken {
+            fn write(&mut self, _: &[u8]) -> std::io::Result<usize> { Err(std::io::ErrorKind::BrokenPipe.into()) }
+            fn flush(&mut self) -> std::io::Result<()> { Ok(()) }
+        }
+        let c = Client::new(Box::new(Broken), None, None, 1, 0);
+        let _ = futures::executor::block_on(c.request("first", json!({})));
+        while !c.broken.load(Ordering::Relaxed) {
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        let r = futures::executor::block_on(c.request("second", json!({})));
+        assert!(matches!(flat(r), Err(AcpError::Socket(_))));
         assert!(c.pending.lock().unwrap().is_empty());
     }
 
