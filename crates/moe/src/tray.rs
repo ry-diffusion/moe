@@ -468,19 +468,19 @@ mod windows_tray {
             }
             for k in orphan_holders(&loaded, sock_keys(&moe_acp::hold::run_dir())) {
                 let key = k.clone();
-                std::thread::spawn(move || moe_acp::hold::kill(&key));
+                std::thread::Builder::new().name("moe-tray-kill".into()).spawn(move || moe_acp::hold::kill(&key)).expect("thread spawn");
                 all.push(k);
             }
             all
         });
         let (tx, rx) = futures::channel::oneshot::channel();
-        std::thread::spawn(move || {
+        std::thread::Builder::new().name("moe-tray-wait".into()).spawn(move || {
             let t = Instant::now();
             while t.elapsed() < Duration::from_secs(3) && keys.iter().any(|k| moe_acp::hold::alive(k)) {
                 std::thread::sleep(Duration::from_millis(50));
             }
             let _ = tx.send(());
-        });
+        }).expect("thread spawn");
         let _ = rx.await;
         tracing::info!("quitting Moe and all agents from the Windows tray");
         let () = cx.update(|cx| {
