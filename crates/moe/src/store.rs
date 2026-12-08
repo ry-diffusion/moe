@@ -684,7 +684,7 @@ mod tests {
 
     #[test]
     fn unreadable_transcript_backup_preserves_original_and_allows_new_turns() {
-        let dir = std::env::temp_dir().join(format!("moe-corrupt-backup-{}", std::process::id()));
+        let dir = moe_tmp::TempPath::new("moe-corrupt-backup", "");
         let _ = std::fs::remove_dir_all(&dir);
         let raw = r#"{"items": [broken json"#;
         let path = backup_unreadable_transcript(&dir, "abc/123", raw).unwrap();
@@ -695,11 +695,9 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
     }
 
-    fn temp_db(name: &str) -> (Db, PathBuf) {
-        let p = std::env::temp_dir().join(format!("moe-store-{name}-{}.db", std::process::id()));
-        for x in ["", "-wal", "-shm"] {
-            let _ = std::fs::remove_file(format!("{}{x}", p.display()));
-        }
+    /// The guard removes the db and its -wal/-shm on Drop (card #305), even when an assert fails.
+    fn temp_db(name: &str) -> (Db, moe_tmp::TempPath) {
+        let p = moe_tmp::TempPath::new(&format!("moe-store-{name}"), ".db");
         (Db::open(&p).unwrap(), p)
     }
 
@@ -1000,7 +998,7 @@ mod tests {
         write_save(&mut db, &mut Written::new(), false, &mut row, &mut t).unwrap();
         assert!(db.all_chunks().unwrap().is_empty());
         assert_eq!(serde_json::from_str::<Transcript>(&row.transcript).unwrap().items.len(), 1);
-        let copy = std::env::temp_dir().join(format!("moe-store-copy-{}.db", std::process::id()));
+        let copy = moe_tmp::TempPath::new("moe-store-copy", ".db");
         let _ = std::fs::remove_file(&copy);
         db.backup_to(&copy).unwrap();
         assert_eq!(Db::open(&copy).unwrap().sessions().unwrap().len(), 1);

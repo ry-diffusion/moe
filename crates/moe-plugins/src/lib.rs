@@ -1043,7 +1043,7 @@ mod tests {
 
     #[test]
     fn permissions_gate_every_host_call() {
-        let dir = std::env::temp_dir().join(format!("moe-plugins-gate-{}", std::process::id()));
+        let dir = moe_tmp::TempPath::new("moe-plugins-gate", "");
         let _ = std::fs::remove_dir_all(&dir);
         let read_dir = dir.join("Backboard");
         let mcp_dir = dir.join("Backboard.app/Contents/MacOS");
@@ -1104,7 +1104,7 @@ mod tests {
 
     #[test]
     fn grants_compare_components_urls_and_real_paths() {
-        let dir = std::env::temp_dir().join(format!("moe-grants-{}", std::process::id()));
+        let dir = moe_tmp::TempPath::new("moe-grants", "");
         let _ = std::fs::remove_dir_all(&dir);
         let (ok, sibling, outside) = (dir.join("x"), dir.join("x-secrets"), dir.join("out"));
         for d in [&ok, &sibling, &outside] {
@@ -1249,10 +1249,10 @@ mod tests {
     fn board_calls_need_the_permission_and_round_trip() {
         let mut denied = state(&["ui"]);
         assert!(board_if::Host::list_cards(&mut denied, None).unwrap_err().contains("board"));
-        let path = std::env::temp_dir().join(format!("moe-plugins-board-{}.db", std::process::id()));
+        let path = moe_tmp::TempPath::new("moe-plugins-board", ".db");
         let _ = std::fs::remove_file(&path);
         let mut s = state(&["board"]);
-        s.db_path = path.clone();
+        s.db_path = path.to_path_buf();
         let new = |ext: Option<&str>| board_if::NewCard { project: "p".into(), title: "t".into(), spec: String::new(), lane: None, urgent: true, external_id: ext.map(Into::into), note: None };
         let a = board_if::Host::upsert(&mut s, new(None)).unwrap();
         board_if::Host::link(&mut s, a, "backboard:1".into()).unwrap();

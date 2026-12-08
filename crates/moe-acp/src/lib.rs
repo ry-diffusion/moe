@@ -461,7 +461,7 @@ mod tests {
 
     #[test]
     fn a_missing_cwd_is_reported_as_the_directory_instead_of_the_executable() {
-        let dir = std::env::temp_dir().join(format!("moe-missing-cwd-{}", std::process::id())).join("missing");
+        let dir = moe_tmp::TempPath::new("moe-missing-cwd", "").join("missing");
         assert!(matches!(start_child("not-a-real-command", &[], &dir, false), Err(AcpError::WorkingDirectory { .. })));
     }
 
@@ -541,7 +541,7 @@ mod tests {
     #[test]
     fn talks_to_a_stdio_agent() {
         let (tx, mut rx) = mpsc::unbounded();
-        let dir = std::env::temp_dir().join(format!("moe-acp-{}", std::process::id()));
+        let dir = moe_tmp::TempPath::new("moe-acp", "");
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).unwrap();
         #[cfg(unix)]
@@ -579,7 +579,7 @@ $null = [Console]::In.ReadLine()
     #[cfg(windows)]
     #[test]
     fn which_resolves_windows_pathext_executables() {
-        let dir = std::env::temp_dir().join(format!("moe-acp-which-{}", std::process::id()));
+        let dir = moe_tmp::TempPath::new("moe-acp-which", "");
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).unwrap();
         let cmd_file = dir.join("fake-cli.cmd");

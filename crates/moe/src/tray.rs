@@ -572,7 +572,7 @@ mod tests {
 
     #[test]
     fn only_unloaded_holders_are_orphans() {
-        let dir = std::env::temp_dir().join(format!("moe-tray-socks-{}", std::process::id()));
+        let dir = moe_tmp::TempPath::new("moe-tray-socks", "");
         std::fs::create_dir_all(&dir).unwrap();
         for f in ["a.sock", "b.sock", "c.txt"] {
             std::fs::write(dir.join(f), "").unwrap();

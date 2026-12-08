@@ -193,7 +193,7 @@ mod tests {
 
     #[test]
     fn target_of_requires_a_cargo_target() {
-        let root = std::env::temp_dir().join(format!("moe-sweep-test-{}", std::process::id()));
+        let root = moe_tmp::TempPath::new("moe-sweep-test", "");
         let _ = std::fs::remove_dir_all(&root);
         let (a, b, c) = (root.join("a"), root.join("b"), root.join("c"));
         std::fs::create_dir_all(a.join("target/debug")).unwrap();

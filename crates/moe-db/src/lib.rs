@@ -1436,7 +1436,7 @@ mod tests {
 
     #[test]
     fn open_migrates_legacy_cards_table_missing_heal_attempts() {
-        let dir = std::env::temp_dir().join(format!("moe-db-legacy-{}", std::process::id()));
+        let dir = moe_tmp::TempPath::new("moe-db-legacy", "");
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).unwrap();
         let path = dir.join("moe.db");
@@ -1500,11 +1500,8 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
     }
 
-    fn temp_dir(tag: &str) -> PathBuf {
-        let dir = std::env::temp_dir().join(format!("moe-db-{tag}-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&dir);
-        std::fs::create_dir_all(&dir).unwrap();
-        dir
+    fn temp_dir(tag: &str) -> moe_tmp::TempPath {
+        moe_tmp::TempPath::dir(&format!("moe-db-{tag}"))
     }
 
     fn user_version(db: &Db) -> i64 {

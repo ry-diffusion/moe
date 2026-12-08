@@ -12,5 +12,8 @@ thiserror.workspace = true
 tracing.workspace = true
 moe-acp.workspace = true
 
+[dev-dependencies]
+moe-tmp = { path = "../moe-tmp" }
+
 [lints]
 workspace = true

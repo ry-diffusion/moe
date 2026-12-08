@@ -160,7 +160,7 @@ mod tests {
 
     #[test]
     fn adrs_number_up_and_supersede_without_rewriting() {
-        let d = std::env::temp_dir().join(format!("moe-adr-{}", std::process::id()));
+        let d = moe_tmp::TempPath::new("moe-adr", "");
         let _ = std::fs::remove_dir_all(&d);
         std::fs::create_dir_all(&d).unwrap();
         let (a1, _) = write_adr(&d, &json!({"title": "Store links in D1, not KV!", "decision": "Use D1."})).unwrap();

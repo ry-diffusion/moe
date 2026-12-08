@@ -186,8 +186,8 @@ mod tests {
     }
 
     /// main with a file, and a `feat` branch with one more commit.
-    fn repo(name: &str) -> std::path::PathBuf {
-        let d = std::env::temp_dir().join(format!("moe-integrate-{name}-{}", std::process::id()));
+    fn repo(name: &str) -> moe_tmp::TempPath {
+        let d = moe_tmp::TempPath::new(&format!("moe-integrate-{name}"), "");
         let _ = std::fs::remove_dir_all(&d);
         std::fs::create_dir_all(&d).unwrap();
         sh(&d, &["init", "-q", "-b", "main"]);
