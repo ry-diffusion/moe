@@ -30,7 +30,7 @@ use gpui::{
     AnyElement, AnyView, App, AppContext as _, AsyncApp, Bounds, Context, Entity, Global, Hsla, IntoElement, Pixels, Render,
     SharedString, Window, canvas, deferred, div, ease_out_quint, img, point, prelude::*, px, size,
 };
-use gpui_component::{ActiveTheme as _, WindowExt as _, dialog::{Dialog, DialogEntrance}};
+use gpui::component::{ActiveTheme as _, WindowExt as _, dialog::{Dialog, DialogEntrance}};
 
 pub(crate) const OPEN_MS: u64 = 280;
 pub(crate) const CLOSE_MS: u64 = 220;

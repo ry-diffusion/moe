@@ -5,11 +5,11 @@ use std::collections::{BTreeMap, HashMap};
 use std::sync::Arc;
 
 use gpui::{AnyWindowHandle, ClipboardItem, Context, Entity, FontWeight, IntoElement, ParentElement as _, Render, SharedString, Styled as _, Subscription, Window, div, prelude::*, px, svg};
-use gpui_component::ActiveTheme as _;
-use gpui_component::button::{Button, ButtonVariants as _};
-use gpui_component::setting::{SelectIndex, SettingField, SettingGroup, SettingItem, SettingPage, Settings};
-use gpui_component::switch::Switch;
-use gpui_component::{Icon, Sizable as _, h_flex, v_flex};
+use gpui::component::ActiveTheme as _;
+use gpui::component::button::{Button, ButtonVariants as _};
+use gpui::component::setting::{SelectIndex, SettingField, SettingGroup, SettingItem, SettingPage, Settings};
+use gpui::component::switch::Switch;
+use gpui::component::{Icon, Sizable as _, h_flex, v_flex};
 use moe_acp::AgentKind;
 use moe_core::Level;
 use moe_i18n::{I18n, Lang};
@@ -606,7 +606,7 @@ impl Render for SettingsWindow {
                                         .child(svg().path(ic).size(px(13.)).flex_none().text_color(p.subtle))
                                         .child(text)
                                         .when_some(tip, |el, t| {
-                                            el.tooltip(move |window, cx| gpui_component::tooltip::Tooltip::new(t.clone()).build(window, cx))
+                                            el.tooltip(move |window, cx| gpui::component::tooltip::Tooltip::new(t.clone()).build(window, cx))
                                         })
                                 })),
                         )

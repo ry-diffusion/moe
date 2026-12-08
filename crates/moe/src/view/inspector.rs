@@ -4,8 +4,8 @@ use std::time::Duration;
 use gpui::{
     Animation, AnyElement, Context, FontWeight, IntoElement, SharedString, div,
     ease_out_quint, img, relative};
-use gpui_component::button::Button;
-use gpui_component::{h_flex, v_flex};
+use gpui::component::button::Button;
+use gpui::component::{h_flex, v_flex};
 use moe_core::Artifact;
 
 use crate::app::Moe;
@@ -466,7 +466,7 @@ impl Moe {
                     .child(div().flex_1().min_w_0().truncate().child(name))
                     .when(!label.is_empty(), |d| d.child(div().text_size(z(12.)).text_color(dot).child(label)))
                     .child(div().size(z(6.)).rounded_full().bg(dot))
-                    .when_some(err, |d, e| d.tooltip(move |window, cx| gpui_component::tooltip::Tooltip::new(e.clone()).build(window, cx))),
+                    .when_some(err, |d, e| d.tooltip(move |window, cx| gpui::component::tooltip::Tooltip::new(e.clone()).build(window, cx))),
             );
         }
         if n > 6 {

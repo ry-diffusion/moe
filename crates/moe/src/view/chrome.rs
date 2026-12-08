@@ -2,9 +2,9 @@ use std::path::PathBuf;
 use std::sync::OnceLock;
 
 use gpui::{AnyElement, Context, ElementId, FontWeight, Hsla, IntoElement, SharedString, div};
-use gpui_component::button::Button;
-use gpui_component::menu::PopupMenuItem;
-use gpui_component::{Icon, TitleBar, h_flex};
+use gpui::component::button::Button;
+use gpui::component::menu::PopupMenuItem;
+use gpui::component::{Icon, TitleBar, h_flex};
 
 use crate::app::{Moe, TranscriptView};
 use crate::ph;
@@ -46,7 +46,7 @@ pub(super) fn cds_icon_btn(
         .when(enabled, |d| {
             d.cursor_pointer().hover(move |st| st.bg(p.hover).text_color(p.text))
         })
-        .tooltip(move |window, cx| gpui_component::tooltip::Tooltip::new(tip.clone()).build(window, cx))
+        .tooltip(move |window, cx| gpui::component::tooltip::Tooltip::new(tip.clone()).build(window, cx))
         .child(icon(ic, ic_size, fg))
 }
 
@@ -105,7 +105,7 @@ impl Moe {
             cds_icon_btn(id, ic, IC_MD, on, enabled, tip, p)
         };
         let title_el: AnyElement = if self.renaming.is_some() {
-            div().w(z(320.)).max_w_full().child(gpui_component::input::Input::new(&self.rename_input).small()).into_any_element()
+            div().w(z(320.)).max_w_full().child(gpui::component::input::Input::new(&self.rename_input).small()).into_any_element()
         } else {
             h_flex()
                 .gap(z(7.))
@@ -139,7 +139,7 @@ impl Moe {
                             let e = e.clone();
                             let editors = editors.clone();
                             let (finder, terminal) = (tr[12].clone(), tr[13].clone());
-                            gpui_component::menu::PopupMenu::build(window, cx, |m, _, _| {
+                            gpui::component::menu::PopupMenu::build(window, cx, |m, _, _| {
                                 let mut m = m;
                                 let e1 = e.clone();
                                 m = m.item(PopupMenuItem::new(finder).on_click(move |_, _, cx| e1.read(cx).open_in(None)));
@@ -156,7 +156,7 @@ impl Moe {
                             let e = e.clone();
                             let names = awake_names.clone();
                             let line = awake_line.clone();
-                            gpui_component::menu::PopupMenu::build(window, cx, |m, _, _| {
+                            gpui::component::menu::PopupMenu::build(window, cx, |m, _, _| {
                                 let mut m = m;
                                 if let Some(line) = line {
                                     m = m.item(PopupMenuItem::new(line).disabled(true)).separator();
@@ -171,7 +171,7 @@ impl Moe {
                         let view_sub = {
                             let e = e.clone();
                             let names = [(TranscriptView::Normal, tr[9].clone()), (TranscriptView::Thinking, tr[10].clone()), (TranscriptView::Verbose, tr[11].clone())];
-                            gpui_component::menu::PopupMenu::build(window, cx, |m, _, _| {
+                            gpui::component::menu::PopupMenu::build(window, cx, |m, _, _| {
                                 let mut m = m;
                                 for (mode, name) in names {
                                     let e = e.clone();
@@ -250,7 +250,7 @@ impl Moe {
                             let rows = crate::iostats::slowest(6).into_iter().map(|s| (s.what, i.ta("slow-io-row", &[("ms", s.max_ms.into()), ("n", s.count.into())]))).collect();
                             let pop = super::popovers::SlowIoPopover { title: i.t("slow-io"), body: i.t("slow-io-body"), slowest_title: i.t("slow-io-slowest"), rows };
                             d.child(
-                                gpui_component::popover::Popover::new("slow-io-popover")
+                                gpui::component::popover::Popover::new("slow-io-popover")
                                     .anchor(gpui::Anchor::TopRight)
                                     .appearance(false)
                                     .trigger(
@@ -297,7 +297,7 @@ impl Moe {
                                         .cursor_pointer()
                                         .when(on, |d| d.bg(p.fill))
                                         .hover(move |st| st.bg(p.hover).text_color(p.text))
-                                        .tooltip(move |w, cx| gpui_component::tooltip::Tooltip::new(label.clone()).build(w, cx))
+                                        .tooltip(move |w, cx| gpui::component::tooltip::Tooltip::new(label.clone()).build(w, cx))
                                         .child(crate::view::icon_busy(SharedString::from(format!("tb-pl-sp-{pl}-{id}")), ic, IC_MD, fg, busy, p.chrome))
                                         .relative();
                                     if let Some(dot_c) = dot {
@@ -327,7 +327,7 @@ impl Moe {
                                             .items_center()
                                             .justify_center()
                                             .rounded(z(6.))
-                                            .tooltip(move |w, cx| gpui_component::tooltip::Tooltip::new(tip.clone()).build(w, cx))
+                                            .tooltip(move |w, cx| gpui::component::tooltip::Tooltip::new(tip.clone()).build(w, cx))
                                             .child(crate::spinner::ispinner("tb-pl-loading-sp", IC_SM, p.muted)),
                                     )
                                 })

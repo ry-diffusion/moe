@@ -1,7 +1,7 @@
 //! Moe’s workspace palette and shared scale for native controls.
 
 use gpui::{App, BoxShadow, Hsla, Window, point, px, rgb};
-use gpui_component::{ActiveTheme, Theme};
+use gpui::component::{ActiveTheme, Theme};
 
 /// Workspace zoom, shared by the chat, sidebar, and native panels.
 pub const ZOOM: f32 = 1.2;
@@ -92,8 +92,8 @@ impl Pal {
 /// the best installed mono for code.
 pub fn apply_theme(window: Option<&mut Window>, cx: &mut App) {
     match crate::settings::Settings::load().appearance.as_deref() {
-        Some("light") => Theme::change(gpui_component::ThemeMode::Light, window, cx),
-        Some("dark") => Theme::change(gpui_component::ThemeMode::Dark, window, cx),
+        Some("light") => Theme::change(gpui::component::ThemeMode::Light, window, cx),
+        Some("dark") => Theme::change(gpui::component::ThemeMode::Dark, window, cx),
         _ => Theme::sync_system_appearance(window, cx),
     }
     let p = Pal::of(cx);
@@ -109,7 +109,7 @@ pub fn apply_theme(window: Option<&mut Window>, cx: &mut App) {
         t.radius = z(8.);
         t.radius_lg = z(14.);
         // Code blocks follow light/dark (syntect highlighting).
-        t.highlight_theme = if p.dark { gpui_component::highlighter::HighlightTheme::default_dark() } else { gpui_component::highlighter::HighlightTheme::default_light() };
+        t.highlight_theme = if p.dark { gpui::component::highlighter::HighlightTheme::default_dark() } else { gpui::component::highlighter::HighlightTheme::default_light() };
         let button_ink = c(if p.dark { 0x2A1B14 } else { 0xFFF9F2 });
         let k = &mut t.colors;
         #[cfg(target_os = "macos")]

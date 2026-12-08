@@ -8,10 +8,10 @@ use gpui::{
     Animation, AnimationExt as _, AnyElement, Context, ElementId, FontWeight, Hsla, IntoElement, Render, Window, div,
     ease_out_quint, prelude::*, svg};
 
-use gpui_component::button::ButtonVariants as _;
-use gpui_component::menu::DropdownMenu as _;
-use gpui_component::menu::ContextMenuExt as _;
-use gpui_component::{ActiveTheme as _, Disableable as _, Sizable as _, h_flex, v_flex};
+use gpui::component::button::ButtonVariants as _;
+use gpui::component::menu::DropdownMenu as _;
+use gpui::component::menu::ContextMenuExt as _;
+use gpui::component::{ActiveTheme as _, Disableable as _, Sizable as _, h_flex, v_flex};
 
 use crate::app::{Moe, NewSession, NewProject, Stop, ToggleSidebar, ToggleInspector, ToggleLang, OpenFolder, AttachImage, CopyLast, OpenSettings, GoBack, ShowTerminal, ShowBrowser, ShowSide, ShowChanges, ShowDesign, ShowResources, ToggleSideArea, OpenBoard, Minimize, Zoom, GoForward, FocusComposer, ClearSelection, FindInChat, FindNext, FindPrev, CloseFind};
 use crate::theme::{Pal, z};
@@ -285,7 +285,7 @@ mod glyph_tests {
     /// A working agent's row pulse, toolbar spinner, verbs and glyph request no display-frame redraws.
     #[gpui::test]
     fn working_animations_request_no_display_frames(cx: &mut gpui::TestAppContext) {
-        cx.update(gpui_component::init);
+        cx.update(gpui::component::init);
         let (_, vcx) = cx.add_window_view(|_, _| AllHost);
         assert_eq!(vcx.update(gpui::Window::simulate_next_frame), 0);
         for _ in 0..30 {

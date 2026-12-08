@@ -3,7 +3,7 @@ use std::collections::HashMap;
 use std::sync::Arc;
 
 use gpui::{AnyElement, Context, FontWeight, Hsla, IntoElement, Render, Window, div, img, relative};
-use gpui_component::{h_flex, v_flex};
+use gpui::component::{h_flex, v_flex};
 
 use crate::app::Moe;
 use crate::ph;

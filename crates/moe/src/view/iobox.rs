@@ -5,9 +5,9 @@ use std::cell::RefCell;
 use std::collections::HashMap;
 
 use gpui::{AnyElement, App, ClipboardItem, ElementId, IntoElement, ScrollHandle, Window, div, prelude::*};
-use gpui_component::button::{Button, ButtonVariants as _};
-use gpui_component::text::{TextView, TextViewStyle};
-use gpui_component::{Icon, Sizable as _, WindowExt as _, h_flex, v_flex};
+use gpui::component::button::{Button, ButtonVariants as _};
+use gpui::component::text::{TextView, TextViewStyle};
+use gpui::component::{Icon, Sizable as _, WindowExt as _, h_flex, v_flex};
 use moe_core::Tool;
 
 use crate::ph;

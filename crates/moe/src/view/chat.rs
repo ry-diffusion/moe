@@ -6,7 +6,7 @@ use gpui::{
     Animation, AnyElement, Context, ElementId, FontWeight, Hsla, IntoElement, ObjectFit, SharedString, div,
     ease_out_quint, img, relative};
 use crate::shimmer::ShimmerText;
-use gpui_component::{h_flex, v_flex};
+use gpui::component::{h_flex, v_flex};
 use moe_core::{Img, Item, ToolStatus};
 
 use crate::app::Moe;
@@ -263,7 +263,7 @@ impl Moe {
                         this.close_chat_find(window, cx);
                     }
                 }))
-                .child(div().flex_1().min_w_0().child(gpui_component::input::Input::new(&self.chat_find).small().appearance(false)))
+                .child(div().flex_1().min_w_0().child(gpui::component::input::Input::new(&self.chat_find).small().appearance(false)))
                 .child(div().flex_none().text_size(z(11.5)).text_color(p_copy.subtle).child(count_txt))
                 .child(
                     div()
@@ -324,7 +324,7 @@ impl Moe {
                         .justify_center()
                         .cursor_pointer()
                         .hover(move |st| st.bg(p_copy.hover).border_color(p_copy.subtle))
-                        .tooltip(move |window, cx| gpui_component::tooltip::Tooltip::new(tip_latest.clone()).build(window, cx))
+                        .tooltip(move |window, cx| gpui::component::tooltip::Tooltip::new(tip_latest.clone()).build(window, cx))
                         .child(icon(ph!("arrow-down"), IC_MD, p_copy.text))
                         .on_click(cx.listener(|this, _, _, cx| this.jump_to_latest(cx))),
                 ),

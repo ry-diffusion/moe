@@ -4,10 +4,10 @@
 use std::path::{Path, PathBuf};
 
 use gpui::{AnyElement, Context, FontWeight, Hsla, IntoElement, Render, SharedString, Window, div, img, prelude::*, px};
-use gpui_component::ActiveTheme as _;
-use gpui_component::button::{Button, ButtonVariants as _};
-use gpui_component::menu::{ContextMenuExt as _, DropdownMenu as _, PopupMenu, PopupMenuItem};
-use gpui_component::{Sizable as _, h_flex, v_flex};
+use gpui::component::ActiveTheme as _;
+use gpui::component::button::{Button, ButtonVariants as _};
+use gpui::component::menu::{ContextMenuExt as _, DropdownMenu as _, PopupMenu, PopupMenuItem};
+use gpui::component::{Sizable as _, h_flex, v_flex};
 use moe_acp::AgentKind;
 use moe_core::Item;
 use moe_db::{Card, LANES};
@@ -532,7 +532,7 @@ impl Moe {
             .child(crate::view::icon(ph!("lightning"), 13., if auto_on { p.acc } else { p.subtle }))
             .child(i.t(if auto_on { "autopilot-on" } else { "autopilot-off" }))
             .when(extras_on, |d| {
-                d.child(div().id("board-autopilot-extras").size(z(6.)).rounded_full().bg(p.acc).tooltip(move |window, cx| gpui_component::tooltip::Tooltip::new(extras_tip.clone()).build(window, cx)))
+                d.child(div().id("board-autopilot-extras").size(z(6.)).rounded_full().bg(p.acc).tooltip(move |window, cx| gpui::component::tooltip::Tooltip::new(extras_tip.clone()).build(window, cx)))
             });
         // ---- Header ---------------------------------------------------------------------
         let wip_label = i.ta("board-wip", &[("n", wip.into()), ("max", wip_max.into()), ("waiting", waiting.into()), ("gates", gates.into())]);
@@ -986,7 +986,7 @@ impl Moe {
                     .text_color(color)
                     .tooltip({
                         let tip = i.t("consequences-tip");
-                        move |window, cx| gpui_component::tooltip::Tooltip::new(tip.clone()).build(window, cx)
+                        move |window, cx| gpui::component::tooltip::Tooltip::new(tip.clone()).build(window, cx)
                     })
                     .on_mouse_down(gpui::MouseButton::Left, |_, _, cx| cx.stop_propagation())
                     .on_click(cx.listener(move |this, _, _, cx| {
@@ -1133,7 +1133,7 @@ impl Moe {
                                 .min_w_0()
                                 .truncate()
                                 .child(state)
-                                .when_some(persona_tip, |d, tip| d.tooltip(move |window, cx| gpui_component::tooltip::Tooltip::new(tip.clone()).build(window, cx))),
+                                .when_some(persona_tip, |d, tip| d.tooltip(move |window, cx| gpui::component::tooltip::Tooltip::new(tip.clone()).build(window, cx))),
                         )
                         .when_some(plan.filter(|(_, n)| *n > 0), |d, (done, n)| {
                             let ratio = (done as f32 / n as f32).clamp(0., 1.);

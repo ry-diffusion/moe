@@ -2,10 +2,10 @@
 //! the field is masked, the value is validated before saving and never logged.
 
 use gpui::{AppContext as _, Context, Entity, ParentElement as _, Styled as _, Window, div, px};
-use gpui_component::button::Button;
-use gpui_component::input::{Input, InputState};
-use gpui_component::setting::SettingItem;
-use gpui_component::{Sizable as _, h_flex, v_flex};
+use gpui::component::button::Button;
+use gpui::component::input::{Input, InputState};
+use gpui::component::setting::SettingItem;
+use gpui::component::{Sizable as _, h_flex, v_flex};
 use moe_i18n::I18n;
 
 use crate::push::{UrlError, valid_url};
@@ -57,7 +57,7 @@ pub fn item(w: &mut SettingsWindow, i: &I18n, p: Pal, window: &mut Window, cx: &
     let (this, warn, save_t) = (cx.entity(), i.t("set-push-warning"), i.t("set-permissions-save"));
     SettingItem::new(
         i.t("set-push"),
-        gpui_component::setting::SettingField::render(move |_, _, _| {
+        gpui::component::setting::SettingField::render(move |_, _, _| {
             let this = this.clone();
             let mut col = v_flex().w_full().gap(px(6.)).child(
                 h_flex()
