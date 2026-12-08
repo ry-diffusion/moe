@@ -1004,6 +1004,21 @@ impl Db {
         Ok(self.conn.query_row("SELECT rev, report FROM consequences WHERE card_id = ?1 AND kind = ?2", params![card_id, kind], |r| Ok((r.get(0)?, r.get(1)?))).optional()?)
     }
 
+    /// The revision of every stored report of `ids`, in one query per chunk: `(card, kind) -> rev`.
+    /// The report text is not read; callers that only compare revisions skip the long rows.
+    pub fn consequence_revs(&self, ids: &[i64]) -> Result<std::collections::HashMap<(i64, String), String>> {
+        let mut out = std::collections::HashMap::new();
+        for chunk in ids.chunks(IN_CHUNK) {
+            let mut st = self.conn.prepare(&format!("SELECT card_id, kind, rev FROM consequences WHERE card_id IN ({})", placeholders(chunk.len())))?;
+            let rows = st.query_map(rusqlite::params_from_iter(chunk), |r| Ok(((r.get::<_, i64>(0)?, r.get::<_, String>(1)?), r.get::<_, String>(2)?)))?;
+            for r in rows {
+                let (k, v) = r?;
+                out.insert(k, v);
+            }
+        }
+        Ok(out)
+    }
+
     pub fn set_consequences(&self, card_id: i64, kind: &str, rev: &str, report: &str) -> Result<()> {
         self.conn.execute("INSERT OR REPLACE INTO consequences(card_id, kind, rev, report, at) VALUES(?1, ?2, ?3, ?4, ?5)", params![card_id, kind, rev, report, now()])?;
         Ok(())

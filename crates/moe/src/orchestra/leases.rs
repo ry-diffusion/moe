@@ -226,6 +226,8 @@ impl Moe {
         // A pending GitHub check watch will resume its session: not finished yet.
         let watching: Vec<String> = self.check_watches.iter().map(|w| w.session.clone()).collect();
         let mut archived = vec![];
+        // The lane comes from the cards cache (refreshed on every board change); only a card the cache lacks is read.
+        let cards = self.cards_by_id.clone();
         for s in &mut self.sessions {
             if !matches!(s.role.as_str(), "worker" | "reviewer") {
                 continue;
@@ -233,7 +235,7 @@ impl Moe {
             if card_id.is_some() && s.card_id != card_id {
                 continue;
             }
-            let lane = s.card_id.and_then(|cid| store::read("card", |db| db.card(cid))).map(|c| c.lane);
+            let lane = s.card_id.and_then(|cid| cards.get(&cid).map(|c| c.lane.clone()).or_else(|| store::read("card", |db| db.card(cid)).map(|c| c.lane)));
             if s.client.is_some() && should_stop_finished_agent(&s.role, lane.as_deref(), s.running, s.connecting, s.t.tasks_running(), s.t.awake.is_some(), !s.queued.is_empty()) {
                 tracing::info!(sid = s.id, key = %s.key, role = %s.role, card = ?s.card_id, lane = ?lane, "stopping finished worker/reviewer agent process");
                 crate::app::stop_agent(s);

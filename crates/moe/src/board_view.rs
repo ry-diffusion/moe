@@ -196,8 +196,8 @@ impl Moe {
         tracing::info!(project = %project.display(), "board opened");
         self.board = Some(project);
         self.current = None;
-        let cards = self.refresh_cards_cache();
-        self.ensure_consequences(&cards, cx);
+        let (cards, revs) = self.refresh_board();
+        self.ensure_consequences(&cards, &revs, cx);
         cx.notify();
     }
 

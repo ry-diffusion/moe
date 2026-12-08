@@ -212,11 +212,11 @@ impl Moe {
         let _g = crate::slow::guard("board_changed");
         self.board_version += 1;
         self.refresh_settings(cx);
-        let cards = {
+        let (cards, revs) = {
             let _g = crate::slow::guard("refresh_cards_cache");
-            self.refresh_cards_cache()
+            self.refresh_board()
         };
-        self.ensure_consequences(&cards, cx);
+        self.ensure_consequences(&cards, &revs, cx);
         {
             let _g = crate::slow::guard("autopilot_soon");
             self.autopilot_soon(cx);

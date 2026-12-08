@@ -4,8 +4,9 @@
 //! Rust, no LLM turn. The decisions are pure functions below, tested; `Moe::autopilot_tick`
 //! reads the app and acts.
 
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use gpui::Context;
@@ -227,6 +228,67 @@ impl Snapshot {
     }
 }
 
+// ---- the tick's reads ------------------------------------------------------------------
+
+/// Everything a tick reads from the database, in one pass (`load_tick`); the decisions of the tick
+/// read only this. A stale entry only decides what to try: spawning, integrating and moving re-check
+/// the card in the database before they write (leases and lanes are compare-and-set there).
+#[derive(Default)]
+pub(super) struct TickReads {
+    pub cards: Vec<Card>,
+    /// Report revisions of the inbox and ready cards.
+    pub revs: super::Revs,
+    /// Open blockers of the inbox and ready cards (absent: none).
+    pub blockers: HashMap<i64, Vec<(i64, String)>>,
+    /// Inbox cards proposed from `FigCraft`: a person starts them (decision text starts with `design_link::PROPOSED`).
+    pub proposed: HashSet<i64>,
+    /// The last brief of each inbox card.
+    pub briefs: HashMap<i64, String>,
+}
+
+/// The queries a tick makes: each one is a single read whatever the number of cards.
+pub(super) trait TickSource {
+    fn cards(&self) -> moe_db::Result<Vec<Card>>;
+    fn revs(&self, ids: &[i64]) -> moe_db::Result<HashMap<(i64, String), String>>;
+    fn open_blockers(&self, ids: &[i64]) -> moe_db::Result<HashMap<i64, Vec<(i64, String)>>>;
+    /// Events of one kind per card, optionally only those whose text starts with the prefix.
+    fn events_of_kind(&self, ids: &[i64], kind: &str, prefix: Option<&str>) -> moe_db::Result<HashMap<i64, Vec<moe_db::CardEvent>>>;
+}
+
+pub(super) struct DbSource<'a>(pub &'a moe_db::Db);
+
+impl TickSource for DbSource<'_> {
+    fn cards(&self) -> moe_db::Result<Vec<Card>> {
+        self.0.cards(None)
+    }
+    fn revs(&self, ids: &[i64]) -> moe_db::Result<HashMap<(i64, String), String>> {
+        self.0.consequence_revs(ids)
+    }
+    fn open_blockers(&self, ids: &[i64]) -> moe_db::Result<HashMap<i64, Vec<(i64, String)>>> {
+        self.0.open_blockers_for(ids)
+    }
+    fn events_of_kind(&self, ids: &[i64], kind: &str, prefix: Option<&str>) -> moe_db::Result<HashMap<i64, Vec<moe_db::CardEvent>>> {
+        self.0.events_of_kind(ids, kind, prefix)
+    }
+}
+
+/// Four queries and the cards, for any number of cards (the counting test holds this to it).
+pub(super) fn load_tick(src: &impl TickSource) -> moe_db::Result<TickReads> {
+    let cards = src.cards()?;
+    let inbox: Vec<i64> = cards.iter().filter(|c| c.lane == "inbox").map(|c| c.id).collect();
+    let open: Vec<i64> = cards.iter().filter(|c| matches!(c.lane.as_str(), "inbox" | "ready")).map(|c| c.id).collect();
+    let revs = super::Revs::from(src.revs(&open)?);
+    let blockers = src.open_blockers(&open)?;
+    let proposed = src.events_of_kind(&inbox, "decision", Some(crate::design_link::PROPOSED))?.into_keys().collect();
+    let briefs = src.events_of_kind(&inbox, "brief", None)?.into_iter().filter_map(|(id, ev)| Some((id, ev.into_iter().next_back()?.text))).collect();
+    Ok(TickReads { cards, revs, blockers, proposed, briefs })
+}
+
+/// Workers running in the project (the predicate of `Db::wip`), from its cards.
+fn wip_of(cards: &[Card]) -> i64 {
+    cards.iter().filter(|c| c.in_wip()).count() as i64
+}
+
 // ---- state -----------------------------------------------------------------------------
 
 #[derive(Default)]
@@ -316,31 +378,28 @@ impl Moe {
         }
     }
 
-    /// Every minute and after each board change. The slow reads (git, `df`) run in one background
-    /// task; the decisions then run on the main thread over that snapshot.
+    /// Every minute and after each board change. One batched read (cards, report revisions, blockers,
+    /// design holds) and the slow probes (git, `df`) run in background tasks; the decisions then run on
+    /// the main thread over those two snapshots, without touching the database again.
     pub fn autopilot_tick(&mut self, cx: &mut Context<Self>) {
         if std::mem::replace(&mut self.autopilot.ticking, true) {
             self.autopilot.rerun = true;
             return;
         }
-        // One read for both: the consequences check and the project list.
-        let all = store::read("cards", |db| db.cards(None)).unwrap_or_default();
-        self.ensure_consequences(&all, cx);
         super::tmp_sweep::sweep_if_due();
-        let projects = super::card_projects();
-        let wanted: Vec<ProbeRequest> = projects
-            .into_iter()
-            .map(PathBuf::from)
-            .filter(|p| p.is_dir() && self.autopilot_on(p) && !super::is_worker_worktree(p))
-            .map(|project| {
-                let has_ready = Self::board_cards(&project).iter().any(|c| c.lane == "ready");
-                ProbeRequest { base: base_branch(&project), project, has_ready }
-            })
-            .collect();
         cx.spawn(async move |this, cx| {
+            let reads = store::read_async("autopilot tick", |db| load_tick(&DbSource(db))).await.unwrap_or_default();
+            let reads = Arc::new(reads);
+            let task_reads = reads.clone();
+            let wanted = this
+                .update(cx, |this, cx| {
+                    this.ensure_consequences(&task_reads.cards, &task_reads.revs, cx);
+                    this.probe_requests(&task_reads)
+                })
+                .unwrap_or_default();
             let snapshot = cx.background_executor().spawn(async move { Snapshot::gather(wanted) }).await;
             let _ = this.update(cx, |this, cx| {
-                this.autopilot_decide(snapshot, cx);
+                this.autopilot_decide(snapshot, &reads, cx);
                 this.autopilot.ticking = false;
                 if std::mem::take(&mut this.autopilot.rerun) {
                     this.autopilot_tick(cx);
@@ -350,7 +409,24 @@ impl Moe {
         .detach();
     }
 
-    fn autopilot_decide(&mut self, snapshot: Snapshot, cx: &mut Context<Self>) {
+    /// The projects Autopilot works on, from the tick's cards (no DB read).
+    fn probe_requests(&self, reads: &TickReads) -> Vec<ProbeRequest> {
+        let mut projects: Vec<&str> = reads.cards.iter().map(|c| c.project.as_str()).collect();
+        projects.sort_unstable();
+        projects.dedup();
+        projects
+            .into_iter()
+            .map(PathBuf::from)
+            .filter(|p| p.is_dir() && self.autopilot_on(p) && !super::is_worker_worktree(p))
+            .map(|project| {
+                let key = project_key(&project);
+                let has_ready = reads.cards.iter().any(|c| c.project == key && c.lane == "ready");
+                ProbeRequest { base: base_branch(&project), project, has_ready }
+            })
+            .collect()
+    }
+
+    fn autopilot_decide(&mut self, snapshot: Snapshot, reads: &TickReads, cx: &mut Context<Self>) {
         let Snapshot { probes, data_free } = snapshot;
         self.autopilot.probes = probes;
         self.autopilot.probed_at = Some(Instant::now());
@@ -359,15 +435,16 @@ impl Moe {
         for project in projects {
             // The project may have switched autopilot off while the snapshot was gathered.
             if self.autopilot_on(&project) {
-                self.autopilot_project(&project, data_free, cx);
+                self.autopilot_project(&project, reads, data_free, cx);
             }
         }
         self.autopilot_restart(cx);
     }
 
-    fn autopilot_project(&mut self, project: &Path, data_free: Option<u64>, cx: &mut Context<Self>) {
+    fn autopilot_project(&mut self, project: &Path, reads: &TickReads, data_free: Option<u64>, cx: &mut Context<Self>) {
         let Some(probe) = self.autopilot.probes.get(project).cloned() else { return };
-        let cards = Self::board_cards(project);
+        let key = project_key(project);
+        let mut cards: Vec<Card> = reads.cards.iter().filter(|c| c.project == key).cloned().collect();
         // a. integrate one ready card at a time, only into a clean checkout on the base branch:
         // a refused integrate would otherwise send the ready card back to building.
         // The gates run in the project checkout: its volume counts, not Moe's data volume.
@@ -382,7 +459,7 @@ impl Moe {
             // The gates would run out of space halfway: wait for room instead.
             self.skip(project, "low disk: integrate waits");
         } else if self.integrating.is_none()
-            && let Some(c) = cards.iter().find(|c| c.lane == "ready" && c.branch.is_some() && super::consequences::ready_diff_revision(c, &self.consequences).is_some() && store::read("blockers", |db| db.open_blockers(c.id)).is_some_and(|b| b.is_empty()))
+            && let Some(c) = cards.iter().find(|c| c.lane == "ready" && c.branch.is_some() && super::consequences::ready_diff_revision_in(c, &self.consequences, &reads.revs).is_some() && reads.blockers.get(&c.id).is_none_or(Vec::is_empty))
         {
             match self.board_tool("integrate", &json!({"project": project, "card": c.id}), None, cx) {
                 Ok(m) => tracing::info!(card = c.id, "autopilot: integrating: {m}"),
@@ -390,10 +467,8 @@ impl Moe {
             }
         }
         // c. spawn into free slots
-        let key = project_key(project);
         let limit = wip_limit(project);
-        let wip = || store::read("wip", |db| db.wip(&key)).unwrap_or(0);
-        if wip() >= limit || !cards.iter().any(|c| c.lane == "inbox") {
+        if wip_of(&cards) >= limit || !cards.iter().any(|c| c.lane == "inbox") {
             return;
         }
         if base_branch(project).is_none() {
@@ -417,16 +492,14 @@ impl Moe {
             self.toasts.dismiss(crate::toast::APP, "autopilot-disk-low");
         }
         for _ in 0..limit {
-            if wip() >= limit {
+            if wip_of(&cards) >= limit {
                 break;
             }
-            let fresh = Self::board_cards(project);
+            // The first pass reads the tick's cards; a spawn refreshes the cache (board_changed), which later passes read.
+            let fresh = cards.clone();
             forget_moved(&mut self.autopilot.spawn_failed, fresh.iter().filter(|c| c.lane == "inbox").map(|c| c.id));
-            let pending_ids: std::collections::HashSet<i64> = fresh.iter().filter(|c| self.consequences.pending(c)).map(|c| c.id).collect();
+            let pending_ids: std::collections::HashSet<i64> = fresh.iter().filter(|c| self.consequences.pending(c, &reads.revs)).map(|c| c.id).collect();
             let report_pending = |c: &moe_db::Card| pending_ids.contains(&c.id);
-            let inbox_ids: Vec<i64> = fresh.iter().filter(|c| c.lane == "inbox" && c.session_key.is_none()).map(|c| c.id).collect();
-            // One IN query for every candidate; a failed read blocks them all, as a failed per-card read did.
-            let open_blockers = store::read("blockers", |db| db.open_blockers_for(&inbox_ids));
             let cands: Vec<Candidate> = fresh
                 .iter()
                 .filter(|c| c.lane == "inbox" && c.session_key.is_none())
@@ -434,12 +507,12 @@ impl Moe {
                     id: c.id,
                     urgent: c.urgent,
                     created_at: c.created_at,
-                    blocked: open_blockers.as_ref().is_none_or(|m| m.get(&c.id).is_some_and(|b| !b.is_empty())),
-                    held: self.autopilot.spawn_failed.contains(&c.id) || report_pending(c) || crate::design_link::awaiting_start(&decisions(c.id)),
+                    blocked: reads.blockers.get(&c.id).is_some_and(|b| !b.is_empty()),
+                    held: self.autopilot.spawn_failed.contains(&c.id) || report_pending(c) || reads.proposed.contains(&c.id),
                 })
                 .collect();
             // A card without its report waits for the orchestrator; it is told once.
-            let held: Vec<i64> = fresh.iter().filter(|c| c.lane == "inbox" && c.session_key.is_none() && report_pending(c)).map(|c| c.id).filter(|id| cands.iter().any(|k| k.id == *id && !k.blocked) && !self.autopilot.spawn_failed.contains(id) && !crate::design_link::awaiting_start(&decisions(*id))).collect();
+            let held: Vec<i64> = fresh.iter().filter(|c| c.lane == "inbox" && c.session_key.is_none() && report_pending(c)).map(|c| c.id).filter(|id| cands.iter().any(|k| k.id == *id && !k.blocked) && !self.autopilot.spawn_failed.contains(id) && !reads.proposed.contains(id)).collect();
             for id in held {
                 if self.autopilot.held_told.insert(id) {
                     tracing::info!(card = id, "autopilot: held until its consequences report is ready");
@@ -451,7 +524,7 @@ impl Moe {
             let mut cands = cands;
             let id = loop {
                 let Some(id) = next_card(&cands) else { return };
-                if brief_of(&cards, id).is_some() {
+                if brief_of(&fresh, id, &reads.briefs).is_some() {
                     break id;
                 }
                 if self.autopilot.briefless_told.insert(id) {
@@ -460,9 +533,12 @@ impl Moe {
                 }
                 cands.retain(|c| c.id != id);
             };
-            let brief = brief_of(&cards, id).unwrap_or_default();
+            let brief = brief_of(&fresh, id, &reads.briefs).unwrap_or_default();
             match self.spawn_worker_now(project, &json!({"project": project, "card": id, "brief": brief}), None, data_free, cx) {
-                Ok(_) => tracing::info!(card = id, "autopilot: worker spawned from the stored brief"),
+                Ok(_) => {
+                    tracing::info!(card = id, "autopilot: worker spawned from the stored brief");
+                    cards = self.project_cards(project);
+                }
                 Err(e) => return self.skip(project, &format!("spawn #{id}: {}", short(&e, 160))),
             }
         }
@@ -499,7 +575,7 @@ impl Moe {
         if self.autopilot.restart_at.is_some() || self.autopilot.postponed_until.is_some_and(|t| Instant::now() < t) {
             return;
         }
-        match restart_guard(&self.quiet(cx)) {
+        match restart_guard(&self.quiet(false, cx)) {
             Ok(()) => {
                 tracing::info!(n, "autopilot: announcing the restart in 30 s");
                 self.autopilot.restart_at = Some(Instant::now() + ANNOUNCE);
@@ -568,7 +644,7 @@ impl Moe {
         if self.autopilot.restart_at.take().is_none() {
             return;
         }
-        if let Err(why) = restart_guard(&self.quiet(cx)) {
+        if let Err(why) = restart_guard(&self.quiet(true, cx)) {
             tracing::info!(?why, "autopilot: restart cancelled, the app is busy again");
             self.toasts.dismiss(crate::toast::APP, RESTART_TOAST);
             return;
@@ -584,20 +660,29 @@ impl Moe {
     /// A ready card Autopilot will integrate (its project is on, the card unblocked, the checkout clean on the base branch):
     /// the only kind worth waiting for before a build or a batch toast.
     fn integration_pending(&self, only: Option<&Path>) -> bool {
-        let projects = super::card_projects();
-        projects.into_iter().map(PathBuf::from).filter(|p| only.is_none_or(|o| o == p.as_path()) && p.is_dir() && self.autopilot_on(p)).any(|p| {
+        // From the board caches (refreshed on every card change): this only decides whether to wait or to announce.
+        self.cards_project_paths().into_iter().filter(|p| only.is_none_or(|o| o == p.as_path()) && p.is_dir() && self.autopilot_on(p)).any(|p| {
             let clean = ProjectProbe::clean_or_unknown(self.autopilot.probes.get(&p));
-            clean && ready_waiting(&Self::board_cards(&p), |id| store::read("blockers", |db| db.open_blockers(id)).is_none_or(|b| !b.is_empty()))
+            clean && ready_waiting(&self.project_cards(&p), |id| self.card_meta.get(&id).is_none_or(|m| !m.blockers.is_empty()))
         })
     }
 
     /// The Moe project among the projects Autopilot works on, if any.
     fn moe_project(&self) -> Option<PathBuf> {
-        let projects = super::card_projects();
-        projects.into_iter().map(PathBuf::from).find(|p| is_moe_project(p) && self.autopilot_on(p))
+        self.cards_project_paths().into_iter().find(|p| is_moe_project(p) && self.autopilot_on(p))
     }
 
-    fn quiet(&self, cx: &Context<Self>) -> Quiet {
+    /// Every project with a card, sorted, from the cards cache.
+    fn cards_project_paths(&self) -> Vec<PathBuf> {
+        let mut projects: Vec<&str> = self.cards_sorted.iter().map(|c| c.project.as_str()).collect();
+        projects.sort_unstable();
+        projects.dedup();
+        projects.into_iter().map(PathBuf::from).collect()
+    }
+
+    /// `fresh_board`: ask the database whether a card is validating (the restart itself); otherwise the
+    /// cards cache answers (the announcement, which `autopilot_restart_now` checks again).
+    fn quiet(&self, fresh_board: bool, cx: &Context<Self>) -> Quiet {
         let now = Instant::now();
         let typed = !self.composer.read(cx).value().trim().is_empty();
         let youngest = self
@@ -612,7 +697,7 @@ impl Moe {
             popup_open: self.slash_open || self.chat_find_open || self.design_pick.is_some(),
             youngest_agent: youngest,
             integrating: self.integrating.is_some(),
-            validating: store::read("cards", |db| db.cards(None)).unwrap_or_default().iter().any(|c| c.lane == "validating"),
+            validating: if fresh_board { store::read("cards", |db| db.cards(None)).unwrap_or_default().iter().any(|c| c.lane == "validating") } else { self.cards_sorted.iter().any(|c| c.lane == "validating") },
         }
     }
 
@@ -629,10 +714,6 @@ fn age_from_key(key: &str) -> Option<Duration> {
     let nanos = u128::from_str_radix(key, 16).ok()?;
     let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).ok()?.as_nanos();
     Some(Duration::from_nanos(u64::try_from(now.checked_sub(nanos)?).ok()?))
-}
-
-fn decisions(card: i64) -> Vec<String> {
-    store::read("events", |db| db.events(card)).unwrap_or_default().into_iter().filter(|e| e.kind == "decision").map(|e| e.text).collect()
 }
 
 /// A ready card Autopilot can integrate: it has a branch and nothing blocks it.
@@ -658,8 +739,8 @@ fn forget_moved(failed: &mut HashSet<i64>, inbox: impl Iterator<Item = i64>) {
 }
 
 /// What to brief the worker with: the last spawn's brief, else the card's own spec.
-fn brief_of(cards: &[Card], id: i64) -> Option<String> {
-    last_brief(id).or_else(|| cards.iter().find(|c| c.id == id).map(|c| c.spec.trim().to_string()).filter(|s| !s.is_empty()))
+fn brief_of(cards: &[Card], id: i64, briefs: &HashMap<i64, String>) -> Option<String> {
+    briefs.get(&id).cloned().or_else(|| cards.iter().find(|c| c.id == id).map(|c| c.spec.trim().to_string()).filter(|s| !s.is_empty()))
 }
 
 /// Why Autopilot must not integrate right now (the integrate would be refused and demote the card).
@@ -680,6 +761,60 @@ pub(super) fn last_brief(card: i64) -> Option<String> {
 
 #[cfg(test)]
 mod tests {
+    use super::*;
+    use std::cell::Cell;
+
+    /// A store that only counts the queries a tick makes.
+    struct Fake {
+        cards: Vec<Card>,
+        reads: Cell<usize>,
+    }
+
+    impl TickSource for Fake {
+        fn cards(&self) -> moe_db::Result<Vec<Card>> {
+            self.reads.set(self.reads.get() + 1);
+            Ok(self.cards.clone())
+        }
+        fn revs(&self, _: &[i64]) -> moe_db::Result<HashMap<(i64, String), String>> {
+            self.reads.set(self.reads.get() + 1);
+            Ok(HashMap::new())
+        }
+        fn open_blockers(&self, ids: &[i64]) -> moe_db::Result<HashMap<i64, Vec<(i64, String)>>> {
+            self.reads.set(self.reads.get() + 1);
+            Ok(ids.iter().map(|id| (*id, vec![(0, "building".to_string())])).collect())
+        }
+        fn events_of_kind(&self, ids: &[i64], kind: &str, _: Option<&str>) -> moe_db::Result<HashMap<i64, Vec<moe_db::CardEvent>>> {
+            self.reads.set(self.reads.get() + 1);
+            Ok(ids.iter().map(|id| (*id, vec![moe_db::CardEvent { id: *id, card_id: *id, at: 0, kind: kind.into(), text: format!("t{id}") }])).collect())
+        }
+    }
+
+    fn board(n: i64) -> Vec<Card> {
+        (1..=n).map(|id| Card { id, project: "/p".into(), lane: ["inbox", "ready", "building", "done"][(id % 4) as usize].into(), ..Default::default() }).collect()
+    }
+
+    /// The reads of a tick do not grow with the board: 5 queries for 4 cards and for 4000.
+    #[test]
+    fn a_tick_reads_a_constant_number_of_times_whatever_the_card_count() {
+        let counts: Vec<usize> = [4, 40, 4000]
+            .into_iter()
+            .map(|n| {
+                let fake = Fake { cards: board(n), reads: Cell::new(0) };
+                let reads = load_tick(&fake).unwrap();
+                assert_eq!(reads.cards.len(), n as usize);
+                assert!(!reads.briefs.is_empty() && !reads.proposed.is_empty() && !reads.blockers.is_empty());
+                fake.reads.get()
+            })
+            .collect();
+        assert_eq!(counts, [5, 5, 5], "one read per kind of data, not per card");
+    }
+
+    #[test]
+    fn wip_counts_workers_in_building_and_needs_you_only() {
+        let c = |lane: &str, key: Option<&str>| Card { lane: lane.into(), session_key: key.map(Into::into), ..Default::default() };
+        assert_eq!(wip_of(&[c("building", Some("k")), c("needs_you", Some("k")), c("validating", Some("k")), c("building", None), c("inbox", None)]), 2);
+    }
+
     /// MCP tools reuse a tick's readings only while they are recent, and only when the tick really read them.
     #[test]
     fn recent_readings_are_reused_only_when_fresh_and_read() {
@@ -698,8 +833,6 @@ mod tests {
         a.data_free = Some((Some(5 << 30), Instant::now().checked_sub(PROBE_MAX_AGE * 2).unwrap()));
         assert_eq!(a.recent_data_free(), None, "stale: read again");
     }
-
-    use super::*;
 
     fn cand(id: i64, urgent: bool, at: i64) -> Candidate {
         Candidate { id, urgent, created_at: at, blocked: false, held: false }
