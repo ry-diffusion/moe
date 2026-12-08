@@ -230,6 +230,7 @@ pub fn save(s: &Session, parent_key: Option<&str>) {
     };
     // Serializing a long transcript (images as base64) takes ~1 s: the writer thread does it.
     // The main thread copies only the slices that changed since the last save (card #246).
+    note_saved(&s.key, fingerprint(&row, Some(&s.t)));
     enqueue(Job::Save(Box::new(row), Box::new(snapshot(&s.key, &s.t))));
 }
 
@@ -242,19 +243,148 @@ fn save_row_only(s: &Session, parent_key: Option<&str>) {
         return;
     }
     let row = row_fields(s, parent_key);
-    drop(call("save session row", move |db| db.update_session_row(&row)));
+    let fp = fingerprint(&row, None);
+    drop(call("save session row", move |db| {
+        let r = db.update_session_row(&row);
+        if r.is_ok() {
+            note_saved(&row.key, fp);
+        }
+        r
+    }));
+}
+
+/// What the last save of each session sent (main thread's view): a fingerprint of the row's columns
+/// and, for a loaded session, of the transcript without items. Quit saves only sessions that differ
+/// (card #333). Optimistic like `SENT`: a failed write removes the entry, so the next quit writes it.
+static LAST: LazyLock<Mutex<std::collections::HashMap<String, u64>>> = LazyLock::new(Default::default);
+
+fn note_saved(key: &str, fp: u64) {
+    LAST.lock().unwrap_or_else(std::sync::PoisonError::into_inner).insert(key.to_string(), fp);
+}
+
+fn last_saved(key: &str) -> Option<u64> {
+    LAST.lock().unwrap_or_else(std::sync::PoisonError::into_inner).get(key).copied()
+}
+
+/// Hash of what a save would write besides the items: the row columns plus `rest` (the transcript
+/// without items) when the session is loaded.
+fn fingerprint(row: &SessionRow, rest: Option<&Transcript>) -> u64 {
+    let mut text = format!("{row:?}");
+    if let Some(t) = rest {
+        text.push_str(&serde_json::to_string(&t.clone_without_items()).unwrap_or_default());
+    }
+    hash_of(&text)
+}
+
+/// Whether the writer was already sent exactly these items (nothing changed since the last save).
+fn items_in_sync(key: &str, t: &Transcript) -> bool {
+    let sent = SENT.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+    sent.get(key).is_some_and(|c| c.len() == t.items.chunks(CHUNK).count() && t.items.chunks(CHUNK).zip(c).all(|(a, b)| a == b.as_slice()))
+}
+
+/// What a quit save decided, for the log and the tests.
+#[derive(Debug, Default, PartialEq, Eq)]
+pub struct QuitStats {
+    pub sessions: usize,
+    /// Unloaded sessions whose row changed: written in one transaction.
+    pub row_writes: usize,
+    /// Loaded sessions saved with their transcript (own transaction each, after the rows).
+    pub full_saves: usize,
+}
+
+/// Switch for the old behaviour (every session, full, one op each). Kept for one release: env
+/// `MOE_QUIT_SAVE_ALL=1` or setting `quit_save_all` = `1`.
+fn quit_save_all() -> bool {
+    std::env::var_os("MOE_QUIT_SAVE_ALL").is_some_and(|v| v == "1") || setting("quit_save_all").as_deref() == Some("1")
+}
+
+/// Which sessions a quit must write: rows of unloaded ones whose columns changed, and loaded ones
+/// whose row, transcript header or items changed since the last save sent. Pure of IO.
+fn plan_quit<'a>(sessions: &[(&'a Session, Option<&'a str>)]) -> (Vec<(SessionRow, u64)>, Vec<(&'a Session, Option<&'a str>)>) {
+    let mut rows = vec![];
+    let mut fulls = vec![];
+    for &(s, parent) in sessions {
+        if s.transcript_unreadable {
+            tracing::warn!(key = %s.key, "transcript unreadable; not saving this session so the stored row is kept");
+            continue;
+        }
+        let row = row_fields(s, parent);
+        if row_of(s, parent).is_none() {
+            let fp = fingerprint(&row, None);
+            if last_saved(&s.key) != Some(fp) {
+                rows.push((row, fp));
+            }
+        } else if last_saved(&s.key) != Some(fingerprint(&row, Some(&s.t))) || !items_in_sync(&s.key, &s.t) {
+            fulls.push((s, parent));
+        }
+    }
+    (rows, fulls)
+}
+
+/// The quit / restart save: only sessions that changed since their last save. Unloaded sessions'
+/// rows go in ONE `call` queued first, so a big transcript save behind it cannot delay them; each
+/// changed loaded session then goes as a full snapshot (the writer still skips unchanged slices,
+/// ADR 0035/0045). Everything dirty is queued before `flush` drains it.
+pub fn save_dirty(sessions: &[(&Session, Option<&str>)]) -> QuitStats {
+    let legacy = quit_save_all();
+    if legacy {
+        for &(s, parent) in sessions {
+            save_full(s, parent);
+        }
+        return QuitStats { sessions: sessions.len(), row_writes: 0, full_saves: sessions.len() };
+    }
+    let (rows, fulls) = plan_quit(sessions);
+    let stats = QuitStats { sessions: sessions.len(), row_writes: rows.len(), full_saves: fulls.len() };
+    dispatch_quit(rows, fulls, &mut enqueue);
+    stats
+}
+
+/// Hands a quit plan to the writer through `send`: the one row transaction first, then each changed
+/// loaded session. (`send` is `enqueue` in the app; the tests give it their own writer.)
+fn dispatch_quit(rows: Vec<(SessionRow, u64)>, fulls: Vec<(&Session, Option<&str>)>, send: &mut impl FnMut(Job)) {
+    if !rows.is_empty() {
+        let (job, _result) = call_job("save session rows", move |db| {
+            let batch: Vec<SessionRow> = rows.iter().map(|(r, _)| r.clone()).collect();
+            let n = db.update_session_rows(&batch)?;
+            tracing::info!(rows = batch.len(), written = n, "session rows saved in one transaction");
+            // Only a committed batch is remembered: a failure leaves these sessions dirty for the next quit.
+            for (r, fp) in &rows {
+                note_saved(&r.key, *fp);
+            }
+            Ok(n)
+        });
+        send(job);
+    }
+    for (s, parent) in fulls {
+        match full_job(s, parent) {
+            Some(job) => send(job),
+            None => save_row_only(s, parent),
+        }
+    }
 }
 
 /// Like `save`, but always the whole transcript: the quit/flush path must not depend on partial
 /// saves that may have failed earlier (card #266).
 pub fn save_full(s: &Session, parent_key: Option<&str>) {
-    let Some(row) = row_of(s, parent_key) else {
-        save_row_only(s, parent_key);
-        return;
-    };
-    // The next partial save must not trust what the main thread thinks it sent.
+    match full_job(s, parent_key) {
+        Some(job) => enqueue(job),
+        None => save_row_only(s, parent_key),
+    }
+}
+
+/// The whole-transcript save of a loaded session; None when it is not loaded (row only).
+fn full_job(s: &Session, parent_key: Option<&str>) -> Option<Job> {
+    let row = row_of(s, parent_key)?;
+    // Whatever earlier partial saves sent is not trusted; this full one is what the main thread now
+    // counts as sent (a failure forgets it again), so an unchanged session is not rewritten by the
+    // next quit-save either.
     forget(&s.key);
-    enqueue(Job::Save(Box::new(row), Box::new(Snapshot::Full(s.t.clone()))));
+    if CHUNKED.load(std::sync::atomic::Ordering::SeqCst) == 1 {
+        let mut sent = SENT.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+        diff_slices(sent.entry(s.key.clone()).or_default(), &s.t);
+    }
+    note_saved(&s.key, fingerprint(&row, Some(&s.t)));
+    Some(Job::Save(Box::new(row), Box::new(Snapshot::Full(s.t.clone()))))
 }
 
 /// What the main thread hands the writer: the whole transcript (first save of a run, or the
@@ -300,6 +430,7 @@ pub fn release_memory(key: &str) {
 fn after_failed_save(written: &mut Written, key: &str) {
     written.remove(key);
     forget(key);
+    LAST.lock().unwrap_or_else(std::sync::PoisonError::into_inner).remove(key);
 }
 
 fn snapshot(key: &str, t: &Transcript) -> Snapshot {
@@ -840,6 +971,7 @@ fn row_fields(s: &Session, parent_key: Option<&str>) -> SessionRow {
 
 pub fn delete(key: &str) {
     forget(key);
+    LAST.lock().unwrap_or_else(std::sync::PoisonError::into_inner).remove(key);
     enqueue(Job::Delete(key.to_string()));
 }
 
@@ -1209,6 +1341,194 @@ mod tests {
         let mut ghost = row_fields(&s, None);
         ghost.key = "ghost".into();
         assert!(!db.update_session_row(&ghost).unwrap());
+    }
+
+    fn unloaded(key: &str, title: &str) -> Session {
+        let mut s = Session::new(1, AgentKind::Claude, PathBuf::from("/x"), Level::default());
+        s.key = key.into();
+        s.title = title.into();
+        s.transcript_loaded = false;
+        s
+    }
+
+    fn seed_rows(db: &mut Db, keys: &[String]) {
+        for k in keys {
+            let mut row = row_fields(&unloaded(k, "t"), None);
+            let mut t = Transcript::default();
+            write_save(db, &mut Written::new(), true, &mut row, &mut t).unwrap();
+        }
+    }
+
+    #[test]
+    fn quitting_with_unchanged_sessions_issues_zero_row_writes() {
+        let (mut db, _p) = temp_db("quit-unchanged");
+        let keys: Vec<String> = (0..50).map(|i| format!("quit-unchanged-{i}")).collect();
+        seed_rows(&mut db, &keys);
+        let sessions: Vec<Session> = keys.iter().map(|k| unloaded(k, "t")).collect();
+        let list: Vec<(&Session, Option<&str>)> = sessions.iter().map(|s| (s, None)).collect();
+        // First quit of the run: nothing is known, so every row is a candidate...
+        let (rows, fulls) = plan_quit(&list);
+        assert_eq!((rows.len(), fulls.len()), (50, 0));
+        // ...but the one transaction writes none of them: the columns equal what is stored.
+        let batch: Vec<SessionRow> = rows.iter().map(|(r, _)| r.clone()).collect();
+        assert_eq!(db.update_session_rows(&batch).unwrap(), 0, "unchanged rows are not written");
+        for (r, fp) in &rows {
+            note_saved(&r.key, *fp);
+        }
+        // Every later quit plans nothing at all.
+        let (rows, fulls) = plan_quit(&list);
+        assert_eq!((rows.len(), fulls.len()), (0, 0));
+    }
+
+    #[test]
+    fn only_the_dirty_sessions_are_written_and_in_one_transaction() {
+        let (mut db, p) = temp_db("quit-dirty");
+        let keys: Vec<String> = (0..20).map(|i| format!("quit-dirty-{i}")).collect();
+        seed_rows(&mut db, &keys);
+        let mut sessions: Vec<Session> = keys.iter().map(|k| unloaded(k, "t")).collect();
+        let list: Vec<(&Session, Option<&str>)> = sessions.iter().map(|s| (s, None)).collect();
+        for (r, fp) in plan_quit(&list).0 {
+            note_saved(&r.key, fp);
+        }
+        sessions[3].title = "renamed".into();
+        sessions[7].archived = true;
+        let list: Vec<(&Session, Option<&str>)> = sessions.iter().map(|s| (s, None)).collect();
+        let (rows, _) = plan_quit(&list);
+        assert_eq!(rows.iter().map(|(r, _)| r.key.as_str()).collect::<Vec<_>>(), vec!["quit-dirty-3", "quit-dirty-7"]);
+        let batch: Vec<SessionRow> = rows.iter().map(|(r, _)| r.clone()).collect();
+        assert_eq!(db.update_session_rows(&batch).unwrap(), 2);
+        // Durable without any graceful close: reopen the file.
+        drop(db);
+        let db = Db::open(&p.path().join("moe.db")).unwrap();
+        let got = db.sessions().unwrap();
+        let by = |k: &str| got.iter().find(|r| r.key == k).unwrap().clone();
+        assert_eq!(by("quit-dirty-3").title, "renamed");
+        assert!(by("quit-dirty-7").archived);
+        assert_eq!(by("quit-dirty-0").title, "t");
+    }
+
+    /// Runs `jobs` on a real writer loop with its own connection to `path`, then drains it like `flush`.
+    fn run_writer(path: &std::path::Path, jobs: Vec<Job>) {
+        let (tx, rx) = std::sync::mpsc::channel();
+        let db = Db::open(path).unwrap();
+        let h = std::thread::Builder::new().name("moe-io-test".into()).spawn(move || writer_loop(rx, Some(db))).unwrap();
+        for j in jobs {
+            tx.send(j).unwrap();
+        }
+        let (done_tx, done_rx) = std::sync::mpsc::channel();
+        tx.send(Job::Flush(done_tx)).unwrap();
+        done_rx.recv_timeout(std::time::Duration::from_secs(30)).expect("flush drains the writer");
+        drop(tx);
+        h.join().unwrap();
+    }
+
+    fn quit_through_writer(path: &std::path::Path, sessions: &[Session]) -> QuitStats {
+        let list: Vec<(&Session, Option<&str>)> = sessions.iter().map(|s| (s, None)).collect();
+        let (rows, fulls) = plan_quit(&list);
+        let stats = QuitStats { sessions: list.len(), row_writes: rows.len(), full_saves: fulls.len() };
+        let mut jobs = vec![];
+        dispatch_quit(rows, fulls, &mut |j| jobs.push(j));
+        run_writer(path, jobs);
+        stats
+    }
+
+    /// A second connection that makes any write of a session titled "boom" fail, like a disk error mid-quit.
+    fn poison(path: &std::path::Path, on: bool) {
+        let c = rusqlite::Connection::open(path).unwrap();
+        let sql = if on {
+            "CREATE TRIGGER boom BEFORE UPDATE ON sessions WHEN NEW.title = 'boom' BEGIN SELECT RAISE(ABORT, 'boom'); END;"
+        } else {
+            "DROP TRIGGER boom;"
+        };
+        c.execute_batch(sql).unwrap();
+    }
+
+    #[test]
+    fn a_quit_whose_writes_fail_leaves_every_dirty_session_dirty_and_the_retry_makes_them_durable() {
+        let (mut db, p) = temp_db("quit-crash");
+        let path = p.path().join("moe.db");
+        let keys: Vec<String> = ["row-a", "row-b"].iter().map(|k| format!("quit-crash-{k}")).collect();
+        seed_rows(&mut db, &keys);
+        // A loaded session with stored content too.
+        let loaded_key = "quit-crash-loaded".to_string();
+        let mut loaded = unloaded(&loaded_key, "t");
+        loaded.apply_transcript(Ok(Transcript::default()));
+        let mut row = row_fields(&loaded, None);
+        let mut t = Transcript::default();
+        write_save(&mut db, &mut Written::new(), true, &mut row, &mut t).unwrap();
+        drop(db);
+        let mut sessions: Vec<Session> = keys.iter().map(|k| unloaded(k, "t")).collect();
+        sessions.push(loaded);
+        // A clean first quit: every candidate is checked, nothing is changed.
+        quit_through_writer(&path, &sessions);
+        // Everything becomes dirty, and the disk refuses the writes.
+        for s in &mut sessions {
+            s.title = "boom".into();
+        }
+        sessions[2].t.push_user("new message".into(), vec![]);
+        poison(&path, true);
+        let stats = quit_through_writer(&path, &sessions);
+        assert_eq!((stats.row_writes, stats.full_saves), (2, 1));
+        {
+            let db = Db::open(&path).unwrap();
+            assert!(db.sessions().unwrap().iter().all(|r| r.title == "t"), "failed batch is all or nothing");
+        }
+        // The process "restarts the quit": the same sessions are still planned.
+        let list: Vec<(&Session, Option<&str>)> = sessions.iter().map(|s| (s, None)).collect();
+        let (rows, fulls) = plan_quit(&list);
+        assert_eq!((rows.len(), fulls.len()), (2, 1), "still dirty after the failure");
+        // Disk is fine again: the retry makes all of it durable after a flush.
+        poison(&path, false);
+        for s in &mut sessions {
+            s.title = "kept".into();
+        }
+        quit_through_writer(&path, &sessions);
+        let db = Db::open(&path).unwrap();
+        let got = db.sessions().unwrap();
+        assert!(keys.iter().chain([&loaded_key]).all(|k| got.iter().find(|r| &r.key == k).is_some_and(|r| r.title == "kept")));
+        assert_eq!(load(&db, &loaded_key).items.len(), 1, "the dirty loaded session's items are on disk after the flush");
+        // And once durable, a further quit has nothing to write.
+        let list: Vec<(&Session, Option<&str>)> = sessions.iter().map(|s| (s, None)).collect();
+        let (rows, fulls) = plan_quit(&list);
+        assert_eq!((rows.len(), fulls.len()), (0, 0));
+    }
+
+    #[test]
+    fn a_loaded_session_is_dirty_only_when_items_or_header_changed() {
+        let key = "quit-loaded-1";
+        let mut s = unloaded(key, "t");
+        s.apply_transcript(Ok(Transcript::default()));
+        let list = [(&s, None)];
+        assert_eq!(plan_quit(&list).1.len(), 1, "never saved this run: written whole");
+        // As the save would leave it.
+        let row = row_fields(&s, None);
+        note_saved(key, fingerprint(&row, Some(&s.t)));
+        snapshot_for_test(key, &s.t);
+        assert_eq!(plan_quit(&list).1.len(), 0, "clean");
+        s.t.push_user("hello".into(), vec![]);
+        assert_eq!(plan_quit(&[(&s, None)]).1.len(), 1, "new item");
+    }
+
+    fn snapshot_for_test(key: &str, t: &Transcript) {
+        let mut sent = SENT.lock().unwrap();
+        diff_slices(sent.entry(key.to_string()).or_default(), t);
+    }
+
+    /// Quit-save numbers on a COPY of moe.db: `MOE_BENCH_DB=/copy/moe.db cargo test -p moe bench_quit_rows -- --ignored --nocapture`.
+    #[test]
+    #[ignore = "needs MOE_BENCH_DB, a copy of a real moe.db"]
+    fn bench_quit_rows() {
+        let Ok(path) = std::env::var("MOE_BENCH_DB") else { return };
+        let mut db = Db::open(std::path::Path::new(&path)).unwrap();
+        let rows: Vec<SessionRow> = db.session_rows().unwrap();
+        let t = std::time::Instant::now();
+        let n = db.update_session_rows(&rows).unwrap();
+        println!("one transaction, {} unchanged rows: {:?}, rows written: {n}", rows.len(), t.elapsed());
+        let t = std::time::Instant::now();
+        for r in &rows {
+            db.update_session_row(r).unwrap();
+        }
+        println!("old way, {} separate updates: {:?}", rows.len(), t.elapsed());
     }
 
     #[test]

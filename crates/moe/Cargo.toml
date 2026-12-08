@@ -61,6 +61,7 @@ windows-sys = { version = "0.61", features = [
 
 [dev-dependencies]
 moe-tmp = { path = "../moe-tmp" }
+rusqlite.workspace = true
 
 [lints]
 workspace = true
