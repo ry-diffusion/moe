@@ -588,7 +588,9 @@ impl mcp_if::Host for State {
 impl exec_if::Host for State {
     fn run(&mut self, command: String, args: Vec<String>, cwd: Option<String>) -> std::result::Result<exec_if::Output, String> {
         let command = expand(&command);
-        // Exact paths only: "exec:~/.cargo/bin/mytool" must not grant ".../mytool-other" or a PATH lookup.
+        // Absolute paths only, matched by path-component prefix: "exec:~/.cargo/bin/mytool" grants that
+        // program (and paths under it), not ".../mytool-other" or a PATH lookup. Arguments and cwd are NOT
+        // checked, so an exec grant is as strong as the program itself (the UI says so).
         let cmd_path = Path::new(&command);
         let granted = cmd_path.is_absolute()
             && !cmd_path.components().any(|c| matches!(c, std::path::Component::ParentDir))

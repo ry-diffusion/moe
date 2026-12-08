@@ -23,18 +23,6 @@ use super::home_dir;
 /// Unique NTFS file identity `(volume_serial, index_high, index_low)`.
 pub type SocketId = (u32, u32, u32);
 
-pub fn data_dir() -> PathBuf {
-    dirs::data_local_dir().unwrap_or_else(home_dir).join("Moe")
-}
-
-pub fn run_dir() -> PathBuf {
-    data_dir().join("run")
-}
-
-pub fn logs_dir() -> PathBuf {
-    data_dir().join("logs")
-}
-
 pub fn configure_background_command(cmd: &mut Command) {
     cmd.creation_flags(CREATE_NO_WINDOW);
 }

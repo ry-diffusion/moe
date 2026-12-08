@@ -389,7 +389,7 @@ impl Moe {
             _ => false,
         };
         // Also while a background task woke the agent after its turn (no prompt of Moe's).
-        if (s.running || s.connecting || s.t.awake.is_some()) && !busy_elsewhere {
+        if s.working() && !busy_elsewhere {
             let label = if s.connecting { self.i18n.ta("connecting", &[("name", s.agent.name().into())]) } else { String::new() };
             let secs = s.turn_started.map_or_else(|| s.t.awake.map_or(0, |a| moe_core::now_ms().saturating_sub(a) / 1000), |t| t.elapsed().as_secs());
             col = col.child(enter(

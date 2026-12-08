@@ -89,7 +89,7 @@ impl Moe {
                                 tracing::warn!(sid = s.id, "agent awake with no output for 10 min; treating its work as ended");
                                 s.t.awake = None;
                             }
-                            more |= s.running || s.connecting || s.t.awake.is_some();
+                            more |= s.working();
                         }
                         cx.notify();
                         if !more {
