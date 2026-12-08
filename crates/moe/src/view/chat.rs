@@ -409,7 +409,7 @@ impl Moe {
                         let hl = p.text;
                         let len = verbs.len().max(1);
                         div()
-                            .with_animation(eid("verbs", sid), Animation::new(Duration::from_millis(2600 * len as u64)).repeat(), move |el, v| {
+                            .with_animation(eid("verbs", sid), verbs_animation(len), move |el, v| {
                                 let i = ((v * len as f32) as usize).min(len - 1);
                                 el.child(ShimmerText::new(verbs.get(i).cloned().unwrap_or_default()).id("working").highlight_color(hl).duration(Duration::from_millis(2600)))
                             })
