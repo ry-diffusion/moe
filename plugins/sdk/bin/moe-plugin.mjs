@@ -73,12 +73,13 @@ function build() {
         ].join("\n")
       : 'import plugin from "../src/index.ts";\nexport const handler = plugin;\n';
   // The SDK is bundled in; the WIT imports stay external for componentize.
-  writeFileSync("dist/entry.ts", entry);
-  run("esbuild", ["dist/entry.ts", "--bundle", "--format=esm", "--platform=neutral", "--external:moe:plugin/*", "--outfile=dist/plugin.js", "--log-level=warning"]);
+  const entryFile = `dist/entry-${process.pid}.ts`; // unique: concurrent builds must not share it
+  writeFileSync(entryFile, entry);
+  run("esbuild", [entryFile, "--bundle", "--format=esm", "--platform=neutral", "--external:moe:plugin/*", "--outfile=dist/plugin.js", "--log-level=warning"]);
   // No HTTP or fetch: plugins get network only through declared host calls (none today).
   run("jco", ["componentize", "dist/plugin.js", "--wit", wit, "--world-name", "plugin", "--disable", "http", "--disable", "fetch-event", "--out", "dist/plugin.wasm"], { stdio: ["inherit", "ignore", "inherit"] });
   cpSync("plugin.json", "dist/plugin.json");
-  rmSync("dist/entry.ts");
+  rmSync(entryFile, { force: true });
   console.log(`built ${m.name} ${m.version} → dist/plugin.wasm`);
 }
 

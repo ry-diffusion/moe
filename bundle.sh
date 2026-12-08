@@ -3,6 +3,23 @@
 # Debug build by default (fast); PROFILE=release ./bundle.sh for an optimized one.
 set -e
 cd "$(dirname "$0")"
+# One bundle.sh per checkout at a time (Autopilot's background run vs. a manual one):
+# mkdir is atomic; the holder's pid is stale-checked; waits up to 10 min.
+mkdir -p target
+LOCK=target/.bundle.lock
+waited=0
+until mkdir "$LOCK" 2>/dev/null; do
+  holder=$(cat "$LOCK/pid" 2>/dev/null || true)
+  if [ -n "$holder" ] && ! kill -0 "$holder" 2>/dev/null; then
+    echo "bundle.sh: lock holder pid $holder is gone; removing stale lock" >&2
+    rm -rf "$LOCK"; continue
+  fi
+  if [ "$waited" -ge 600 ]; then echo "bundle.sh: gave up waiting for pid ${holder:-?} after 10 min" >&2; exit 1; fi
+  [ $((waited % 10)) -eq 0 ] && echo "bundle.sh: waiting for another run (holder pid ${holder:-unknown}, ${waited}s)" >&2
+  sleep 1; waited=$((waited + 1))
+done
+echo $$ > "$LOCK/pid"
+trap 'rm -rf "$LOCK"' EXIT
 # Debug while Moe is under development; PROFILE=release for an optimized build.
 PROFILE="${PROFILE:-debug}"
 if [ "$PROFILE" = release ]; then cargo build --release -p moe; else cargo build -p moe; fi
