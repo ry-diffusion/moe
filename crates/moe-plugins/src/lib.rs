@@ -723,14 +723,9 @@ fn dispatch(l: &mut Live, event: &wit::Event, shared: &Mutex<Shared>) {
     }
 }
 
-impl Host {
-    /// Loads plugins on the plugin thread. `builtin_dir` holds the bundled ones as
-    /// `<name>.json` + `<name>.wasm`; `user_dir` holds one folder per plugin
-    /// (`plugin.json` + `plugin.wasm`). A user plugin with a built-in's name replaces it.
-    /// `overrides` turns plugins on/off by name over their defaults; a user plugin also needs
-    /// `approved` (name → the permissions the user saw when enabling it) to match its manifest.
-    pub fn start(builtin_dir: &Path, user_dir: &Path, overrides: &BTreeMap<String, bool>, approved: &BTreeMap<String, Vec<String>>, lang: &str) -> Host {
-        let shared = Arc::new(Mutex::new(Shared { lang: lang.to_string(), ..Shared::default() }));
+/// Reads every plugin's manifest and wasm from disk and decides which are enabled. Runs on the
+/// plugin thread: the app's thread never waits for these reads (card #285).
+fn discover(builtin_dir: &Path, user_dir: &Path, overrides: &BTreeMap<String, bool>, approved: &BTreeMap<String, Vec<String>>) -> Vec<(Manifest, Vec<u8>)> {
         let mut found: Vec<(Manifest, Vec<u8>)> = vec![];
         let mut add = |manifest: std::io::Result<String>, wasm: std::io::Result<Vec<u8>>, builtin: bool, dir: &Path| {
             let m = manifest.map_err(PluginError::from).and_then(|t| Ok(parse_manifest(&t, builtin, Some(dir.to_path_buf()))?));
@@ -766,10 +761,29 @@ impl Host {
         for (m, _) in &mut found {
             m.enabled = m.error.is_none() && resolve_enabled(m, overrides.get(&m.name).copied(), approved.get(&m.name));
         }
-        shared.lock().unwrap_or_else(PoisonError::into_inner).plugins = found.iter().map(|(m, _)| m.clone()).collect();
+    found
+}
+
+impl Host {
+    /// Loads plugins on the plugin thread. `builtin_dir` holds the bundled ones as
+    /// `<name>.json` + `<name>.wasm`; `user_dir` holds one folder per plugin
+    /// (`plugin.json` + `plugin.wasm`). A user plugin with a built-in's name replaces it.
+    /// `overrides` turns plugins on/off by name over their defaults; a user plugin also needs
+    /// `approved` (name → the permissions the user saw when enabling it) to match its manifest.
+    /// Returns at once with the shared state: discovery (reading every manifest and wasm) happens on
+    /// the plugin thread too, so `plugins()` is empty until it finishes and `ready()` stays false.
+    pub fn start(builtin_dir: &Path, user_dir: &Path, overrides: &BTreeMap<String, bool>, approved: &BTreeMap<String, Vec<String>>, lang: &str) -> Host {
+        let shared = Arc::new(Mutex::new(Shared { lang: lang.to_string(), ..Shared::default() }));
         let (tx, rx) = mpsc::channel::<Msg>();
         let sh = shared.clone();
+        let (builtin_dir, user_dir, overrides, approved) = (builtin_dir.to_path_buf(), user_dir.to_path_buf(), overrides.clone(), approved.clone());
         let spawned = std::thread::Builder::new().name("moe-plugins".into()).spawn(move || {
+            let found = discover(&builtin_dir, &user_dir, &overrides, &approved);
+            {
+                let mut s = sh.lock().unwrap_or_else(PoisonError::into_inner);
+                s.plugins = found.iter().map(|(m, _)| m.clone()).collect();
+                s.version += 1;
+            }
             let engine = match engine() {
                 Ok(e) => e,
                 Err(e) => {

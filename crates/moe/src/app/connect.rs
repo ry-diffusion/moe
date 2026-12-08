@@ -165,7 +165,7 @@ impl Moe {
     /// it said since the transcript was last saved. No new ACP session is opened.
     pub fn reattach(&mut self, sid: u64, cx: &mut Context<Self>) {
         let Some(s) = self.session_mut(sid) else { return };
-        if s.client.is_some() || s.acp_id.is_none() || !moe_acp::hold::alive(&s.key) {
+        if !s.transcript_loaded || s.client.is_some() || s.acp_id.is_none() || !moe_acp::hold::alive(&s.key) {
             return;
         }
         let generation = s.connection.advance();

@@ -119,6 +119,10 @@ impl Moe {
         if text.is_empty() && self.attachments.is_empty() && self.design_refs.list.is_empty() {
             return;
         }
+        // Typed into a session whose transcript has not loaded: keep the text, nothing goes out yet.
+        if self.current.and_then(|id| self.sessions.iter().find(|s| s.id == id)).is_some_and(|s| !s.can_send()) {
+            return;
+        }
         let is_cmd = text == "/clear" || text == "/remember" || text.starts_with("/remember ") || text == "/map";
         if !is_cmd && self.design_refs.has_pending_no_preview() {
             self.design_refs.defer_send(window.window_handle(), self.current, defer);
@@ -251,6 +255,20 @@ impl Moe {
     fn send_user_inner(&mut self, sid: u64, text: String, images: Vec<Img>, system: Option<&str>, cx: &mut Context<Self>) {
         let _g = crate::slow::guard("send_user");
         let handoff = system == Some("migrate");
+        // Its transcript is still loading: the message waits in the queue and goes out once it is in.
+        if self.session_mut(sid).is_some_and(|s| !s.can_send()) {
+            if let Some(s) = self.session_mut(sid) {
+                let message = PendingMessage::new(text, images, system);
+                if handoff {
+                    s.queued.insert(0, message);
+                } else {
+                    s.queued.push(message);
+                }
+            }
+            self.persist_pending();
+            self.ensure_loaded(sid, cx);
+            return;
+        }
         self.auto_unarchive(sid, cx);
         // Its agent sleeps on a plan limit: the message waits in the queue until it wakes.
         if self.sleeping_until(sid).is_some() {
@@ -343,6 +361,12 @@ impl Moe {
 
     pub(super) fn send_blocks_next(&mut self, sid: u64, blocks: Vec<Value>, first: bool, cx: &mut Context<Self>) {
         let Some(s) = self.session_mut(sid) else { return };
+        if !s.can_send() {
+            s.queue.push_back(blocks);
+            self.persist_pending();
+            self.ensure_loaded(sid, cx);
+            return;
+        }
         // An earlier prompt is still encoding: this one goes out right after it.
         if !s.send_slots.is_empty() {
             let slot = s.reserve_slot();
