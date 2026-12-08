@@ -139,7 +139,7 @@ impl Moe {
             .px(z(GUTTER))
             .child(enter(div().flex().justify_center().child(img("moe/mark.png").size(z(56.))), eid("hero-i", 0)))
             .child(enter(div().text_center().text_size(z(26.25)).font_weight(FontWeight::SEMIBOLD).child(i.t("hero-title")), eid("hero-t", 0)))
-            .child(enter(div().text_center().text_color(p.muted).child(i.ta("hero-sub-in", &[("name", self.cwd.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default().into())])), eid("hero-s", 0)))
+            .child(enter(div().text_center().text_color(p.muted).child(i.ta("hero-sub-in", &[("name", self.cwd.file_name().map_or_default(|n| n.to_string_lossy().into_owned()).into())])), eid("hero-s", 0)))
             .child(h_flex().gap(z(8.)).flex_wrap().justify_center().children(sugs.iter().enumerate().map(|(n, k)| {
                 let text = i.t(k);
                 let fill = text.clone();

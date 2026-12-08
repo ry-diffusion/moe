@@ -322,11 +322,10 @@ impl Client {
         } else {
             None
         };
-        if let Some(err) = err {
-            if let Some(tx) = self.pending.lock().unwrap().remove(&id) {
+        if let Some(err) = err
+            && let Some(tx) = self.pending.lock().unwrap().remove(&id) {
                 let _ = tx.send(Err(err));
             }
-        }
         rx
     }
 

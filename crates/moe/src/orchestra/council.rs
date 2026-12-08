@@ -470,8 +470,8 @@ impl Moe {
 
     fn council_overturned(&mut self, d: moe_db::CouncilDecision, id: i64, cx: &mut Context<Self>) {
         tracing::info!(decision = id, card = d.card_id, "council: decision overturned");
-        if d.card_id != 0 {
-            if let Some(c) = self.cached_card(d.card_id) {
+        if d.card_id != 0
+            && let Some(c) = self.cached_card(d.card_id) {
                 let (cid, mark) = (c.id, super::consequences::ack_mark(&c));
                 store::send("unack", move |db| db.delete_events(cid, "decision", &mark));
                 self.council.asked.retain(|(card, _)| *card != c.id);
@@ -482,7 +482,6 @@ impl Moe {
                     self.send_system(wid, format!("[moe] The user overturned the council's decision ({}). Stop and wait: the user will answer this question: {}", d.choice, short(&d.question, 600)), "note", cx);
                 }
             }
-        }
         // The decision list the board draws is cached: rebuild it, also when no card moved.
         self.refresh_cards_cache();
         cx.notify();

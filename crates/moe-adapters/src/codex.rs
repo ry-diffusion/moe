@@ -366,13 +366,12 @@ fn models_from_list(v: &Value) -> Value {
             let efforts: Vec<Value> = m["supportedReasoningEfforts"]
                 .as_array()
                 .or(m["supported_reasoning_levels"].as_array())
-                .map(|a| {
+                .map_or_default(|a| {
                     a.iter()
                         .filter_map(|e| e["reasoningEffort"].as_str().or(e["effort"].as_str()).or(e.as_str()))
                         .map(|s| json!(s))
                         .collect()
-                })
-                .unwrap_or_default();
+                });
             let name = m["displayName"].as_str().or(m["display_name"].as_str()).unwrap_or(&id);
             Some(json!({"modelId": id, "name": name, "efforts": efforts}))
         })

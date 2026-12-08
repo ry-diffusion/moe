@@ -494,7 +494,7 @@ impl Moe {
         };
         let categories: Vec<(String, u64, String, String)> = ctx_detail
             .as_ref()
-            .map(|c| {
+            .map_or_default(|c| {
                 c.categories
                     .iter()
                     .map(|(name, tok, kind)| {
@@ -502,8 +502,7 @@ impl Moe {
                         (name.clone(), *tok, kind.clone(), i.t_or(&key, name))
                     })
                     .collect()
-            })
-            .unwrap_or_default();
+            });
         let idle_compact = self.cur().and_then(|s| self.idle_compact_row(s));
         let popover = ContextPopover {
             pct,

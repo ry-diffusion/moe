@@ -127,7 +127,7 @@ impl Moe {
                 }
             }
         }
-        t.figcraft = moe_figcraft::control_dir().map(|d| moe_figcraft::control_pids(&d)).unwrap_or_default();
+        t.figcraft = moe_figcraft::control_dir().map_or_default(|d| moe_figcraft::control_pids(&d));
         let sessions: Vec<SessMeta> = self
             .sessions
             .iter()

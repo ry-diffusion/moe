@@ -125,7 +125,7 @@ impl Transcript {
             "plan" => {
                 let steps: Vec<Step> = u["entries"]
                     .as_array()
-                    .map(|a| {
+                    .map_or_default(|a| {
                         a.iter()
                             .map(|e| Step {
                                 content: e["content"].as_str().unwrap_or_default().to_string(),
@@ -136,8 +136,7 @@ impl Transcript {
                                 },
                             })
                             .collect()
-                    })
-                    .unwrap_or_default();
+                    });
                 // One plan per turn: replace the one since the last user message.
                 let turn_start = self.items.iter().rposition(|i| matches!(i, Item::User { .. })).unwrap_or(0);
                 if let Some(Item::Plan(p)) = self.items[turn_start..].iter_mut().rev().find(|i| matches!(i, Item::Plan(_))) {

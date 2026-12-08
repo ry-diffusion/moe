@@ -62,7 +62,7 @@ mod tests {
     #[test]
     fn each_mode() {
         let t0 = Instant::now();
-        let later = t0 + Duration::from_secs(900);
+        let later = t0 + Duration::from_mins(15);
         assert!(!want_awake(KeepAwakeMode::Off, 3, None, t0));
         assert!(want_awake(KeepAwakeMode::Always, 0, Some(t0), later));
         assert!(want_awake(KeepAwakeMode::WhileAgentsRun, 1, None, t0));

@@ -20,7 +20,7 @@ impl Moe {
         let (k, p) = (key(sid, idx), *p);
         let mono = cx.theme().mono_font_family.clone();
         let waiting = perm.answer.is_none();
-        let base = self.sessions.iter().find(|s| s.id == sid).map(|s| format!("{}/", s.cwd.display())).unwrap_or_default();
+        let base = self.sessions.iter().find(|s| s.id == sid).map_or_default(|s| format!("{}/", s.cwd.display()));
         if !perm.questions.is_empty() {
             return self.questions(sid, idx, perm, &p, cx);
         }

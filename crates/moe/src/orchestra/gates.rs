@@ -609,7 +609,7 @@ mod tests {
         let _ = std::fs::remove_dir_all(&d);
         std::fs::create_dir_all(d.join(".moe")).unwrap();
         std::fs::write(d.join(".moe/worktree.toml"), "timeout = 5\n").unwrap();
-        assert_eq!(gates_timeout(&d), Duration::from_secs(20 * 60), "script timeout must not shrink gates");
+        assert_eq!(gates_timeout(&d), Duration::from_mins(20), "script timeout must not shrink gates");
         std::fs::write(d.join(".moe/worktree.toml"), "timeout = 5\ngates_timeout = 90\n").unwrap();
         assert_eq!(gates_timeout(&d), Duration::from_secs(90));
         let _ = std::fs::remove_dir_all(&d);
@@ -741,6 +741,6 @@ mod tests {
         std::fs::write(wt.join("go.mod"), "module x").unwrap();
         let cfg = GateConfig::read(&root, &wt);
         assert_eq!(cfg.cmd.as_deref(), Some("go build ./... && go test ./..."));
-        assert_eq!(cfg.timeout, Duration::from_secs(20 * 60));
+        assert_eq!(cfg.timeout, Duration::from_mins(20));
     }
 }

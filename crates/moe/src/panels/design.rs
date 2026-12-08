@@ -224,7 +224,7 @@ impl Moe {
             }
         }
         let outline = d.outline.as_ref();
-        for pg in outline.map(|o| o.pages.as_slice()).unwrap_or_default() {
+        for pg in outline.map_or_default(|o| o.pages.as_slice()) {
             let id = pg.id;
             bar = bar.child(chip(format!("dz-page-{id}").into(), pg.name.clone(), d.page == Some(id)).on_click(cx.listener(move |this, _, _, cx| {
                 let d = &mut this.panels.design;
@@ -261,7 +261,7 @@ impl Moe {
             .when(is_app, |b| b.child(action("dz-preview", ph!("play"), i.t("design-preview")).on_click(cx.listener(|this, _, _, cx| this.design_preview(cx)))))
             .when(d.frame.is_some(), |b| b.child(action("dz-send", ph!("paper-plane-tilt"), i.t("design-send")).on_click(cx.listener(|this, _, window, cx| this.design_send(None, window, cx)))));
 
-        let frames = outline.zip(d.page).and_then(|(o, pg)| o.pages.iter().find(|x| x.id == pg)).map(|x| x.frames.clone()).unwrap_or_default();
+        let frames = outline.zip(d.page).and_then(|(o, pg)| o.pages.iter().find(|x| x.id == pg)).map_or_default(|x| x.frames.clone());
         let (doc, rev) = (d.doc.clone().unwrap_or_default(), outline.map_or(0, |o| o.revision));
         let th = th_;
         let mut strip = h_flex().flex_wrap().gap(z(10.)).p(z(8.)).items_start();
@@ -991,7 +991,7 @@ impl Moe {
                 d.failed.retain(|k| k.0 == doc && k.2 == outline.revision);
                 d.layers.retain(|k, _| k.0 == doc && k.2 == outline.revision);
                 d.page = d.page.filter(|p| outline.pages.iter().any(|x| x.id == *p)).or(outline.current_page.filter(|p| outline.pages.iter().any(|x| x.id == *p))).or(outline.pages.first().map(|p| p.id));
-                let frames = outline.pages.iter().find(|p| Some(p.id) == d.page).map(|p| p.frames.as_slice()).unwrap_or_default();
+                let frames = outline.pages.iter().find(|p| Some(p.id) == d.page).map_or_default(|p| p.frames.as_slice());
                 d.frame = d.frame.filter(|f| frames.iter().any(|x| x.id == *f)).or(frames.first().map(|f| f.id));
                 d.source = Some(source);
                 d.docs = docs;
