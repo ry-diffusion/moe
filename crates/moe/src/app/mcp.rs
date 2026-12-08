@@ -457,6 +457,22 @@ mod tests {
     }
 
     #[test]
+    fn a_coordinator_running_since_before_the_upgrade_keeps_its_role() {
+        // At launch: "old" (live holder, old env) is left tokenless, "idle" (no agent) is minted.
+        let rows = [("old", false, true), ("idle", false, false), ("gone", true, false)];
+        assert_eq!(super::super::startup_token_keys(&rows), ["idle"]);
+        let sessions = [(1, "old", "coordinator"), (2, "idle", "coordinator")];
+        let tokens = vec![("idle".to_string(), "ti".to_string())];
+        // The running coordinator calls with its key only: it keeps coordinator, so it can still orchestrate.
+        let c = authenticate(&sessions, &tokens, Some("old"), None);
+        assert_eq!((c.session, c.role.as_str()), (Some(1), "coordinator"));
+        assert!(tool_allowed(&c.role, "spawn_worker", None, None).is_ok());
+        // The idle one cannot be impersonated by its bare key.
+        assert_eq!(authenticate(&sessions, &tokens, Some("idle"), None).session, None);
+        assert_eq!(authenticate(&sessions, &tokens, None, Some("ti")).session, Some(2));
+    }
+
+    #[test]
     fn unreadable_tokens_fail_closed() {
         let c = super::authenticate_checked(&SESSIONS, None, Some("coord"), None);
         assert_eq!((c.session, privileged(&c.role)), (None, true));
