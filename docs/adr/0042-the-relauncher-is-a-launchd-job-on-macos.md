@@ -14,3 +14,7 @@ Inside a bundle on macOS, `relaunch` submits that command as a one-shot launchd 
 ## Consequences
 
 One Moe icon after a restart. A finished relaunch job leaves an idle entry until the next restart boots it out.
+
+## Update (card #291)
+
+The relauncher job is booted out by the next Moe at startup (not from its own `sh -c`), together with the leftover-plist sweep.

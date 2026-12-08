@@ -33,6 +33,7 @@ mod items;
 mod markdown;
 mod popovers;
 mod sidebar;
+mod sidebar_menus;
 mod tools;
 
 use popovers::ContextPopover;

@@ -2,12 +2,11 @@ use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
 use gpui::Context;
-use moe_acp::AgentKind;
 use moe_core::Item;
 
 use crate::app::Moe;
 use crate::store;
-use super::{notices, is_worker_worktree, cards_json, effective_pick, project_pick, coordinator_prompt, LEASE, short};
+use super::{notices, is_worker_worktree, cards_json, role_pick, coordinator_prompt, LEASE, short};
 
 /// What a session owes once its idle compaction ends.
 #[derive(Debug, PartialEq, Eq)]
@@ -48,12 +47,8 @@ impl Moe {
         let (current, board) = (self.current, self.board.clone());
         let board_now = cards_json(&Self::board_cards(&project), &self.sessions);
         // The project's (or global) main agent and model, if the user picked them.
-        let agent = effective_pick(&project, "orch_agent").and_then(|c| AgentKind::from_code(&c)).unwrap_or(self.agent);
-        let model = if project_pick(&project, "orch_agent").is_some() {
-            project_pick(&project, "orch_model")
-        } else {
-            effective_pick(&project, "orch_model")
-        };
+        let (agent, model) = role_pick(&project, "orch");
+        let agent = agent.unwrap_or(self.agent);
         let id = self.create_session(agent, project.clone(), None, cx);
         let title = self.i18n.t("orchestrator");
         if let Some(s) = self.session_mut(id) {

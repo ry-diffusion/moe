@@ -9,28 +9,6 @@ use super::home_dir;
 
 pub type SocketId = u64;
 
-pub fn run_dir() -> PathBuf {
-    #[cfg(target_os = "macos")]
-    {
-        home_dir().join("Library/Application Support/Moe/run")
-    }
-    #[cfg(not(target_os = "macos"))]
-    {
-        dirs::data_dir().unwrap_or_else(|| home_dir().join(".local/share")).join("moe/run")
-    }
-}
-
-pub fn logs_dir() -> PathBuf {
-    #[cfg(target_os = "macos")]
-    {
-        home_dir().join("Library/Logs/Moe")
-    }
-    #[cfg(not(target_os = "macos"))]
-    {
-        dirs::state_dir().or_else(dirs::data_dir).unwrap_or_else(|| home_dir().join(".local/state")).join("moe/logs")
-    }
-}
-
 pub fn configure_background_command(_cmd: &mut Command) {}
 
 pub fn configure_child(cmd: &mut Command, own_group: bool) {
@@ -59,7 +37,16 @@ impl DetachedChild {
         match self {
             Self::Std(c) => c.try_wait(),
             #[cfg(target_os = "macos")]
-            Self::Launchd(j) => Ok(j.exited().then(|| std::os::unix::process::ExitStatusExt::from_raw(0))),
+            Self::Launchd(j) => Ok(j.exit_status()),
+        }
+    }
+
+    /// Releases what the OS keeps for a finished holder (the launchd job entry). Call it once the holder
+    /// has exited; a no-op elsewhere.
+    pub fn cleanup(&self) {
+        #[cfg(target_os = "macos")]
+        if let Self::Launchd(j) = self {
+            j.bootout_if_finished();
         }
     }
 
@@ -67,12 +54,12 @@ impl DetachedChild {
         match self {
             Self::Std(c) => c.wait(),
             #[cfg(target_os = "macos")]
-            Self::Launchd(j) => {
-                while !j.exited() {
-                    std::thread::sleep(std::time::Duration::from_secs(1));
+            Self::Launchd(j) => loop {
+                if let Some(status) = j.exit_status() {
+                    return Ok(status);
                 }
-                Ok(std::os::unix::process::ExitStatusExt::from_raw(0))
-            }
+                std::thread::sleep(std::time::Duration::from_secs(1));
+            },
         }
     }
 }
@@ -104,15 +91,175 @@ pub mod macos {
     /// A bootstrapped launchd job running one holder.
     pub struct Job {
         pub pid: u32,
+        pub label: String,
+    }
+
+    /// What `launchctl print` says about a job.
+    #[derive(Debug, Default, PartialEq, Eq)]
+    pub struct PrintInfo {
+        pub pid: Option<u32>,
+        /// Exit code of the last run (`last exit code = N`).
+        pub exit_code: Option<i32>,
+        /// Signal that ended the last run (`last terminated by signal = Killed: 9`), as a number when known.
+        pub signal: Option<i32>,
+    }
+
+    fn signal_number(name: &str) -> Option<i32> {
+        let name = name.trim();
+        if let Ok(n) = name.parse() {
+            return Some(n);
+        }
+        // launchd prints strsignal() text, e.g. "Killed: 9", "Segmentation fault: 11", "Terminated: 15".
+        name.rsplit(':').next().and_then(|n| n.trim().parse().ok())
+    }
+
+    /// Parses the output of `launchctl print gui/<uid>/<label>`.
+    pub fn parse_print(out: &str) -> PrintInfo {
+        let mut info = PrintInfo::default();
+        for line in out.lines() {
+            let line = line.trim();
+            if let Some(v) = line.strip_prefix("pid = ") {
+                info.pid = v.trim().parse().ok();
+            } else if let Some(v) = line.strip_prefix("last exit code = ").or_else(|| line.strip_prefix("last exit status = ")) {
+                info.exit_code = v.trim().parse().ok();
+            } else if let Some(v) = line.strip_prefix("last terminated by signal = ") {
+                info.signal = signal_number(v);
+            }
+        }
+        info
+    }
+
+    fn exit_status_of(info: &PrintInfo) -> std::process::ExitStatus {
+        use std::os::unix::process::ExitStatusExt;
+        match (info.signal, info.exit_code) {
+            (Some(sig), _) => std::process::ExitStatus::from_raw(sig & 0x7f),
+            (None, Some(code)) => std::process::ExitStatus::from_raw((code & 0xff) << 8),
+            (None, None) => std::process::ExitStatus::from_raw(0),
+        }
+    }
+
+    /// What `launchctl print` told us about a job.
+    #[derive(Debug, PartialEq, Eq)]
+    pub enum Lookup {
+        Found(PrintInfo),
+        /// launchd has no such service (exit 113, "Could not find service"): the only proof of "gone".
+        NotFound,
+        /// Any other failure (busy, timeout, spawn error): we do not know.
+        Unknown(String),
+    }
+
+    /// Classifies a finished `launchctl print`.
+    pub fn classify_print(code: Option<i32>, stdout: &str, stderr: &str) -> Lookup {
+        if code == Some(0) {
+            Lookup::Found(parse_print(stdout))
+        } else if code == Some(113) || stderr.contains("Could not find service") {
+            Lookup::NotFound
+        } else {
+            Lookup::Unknown(format!("exit {code:?}: {}", stderr.trim()))
+        }
+    }
+
+    fn lookup_job(label: &str) -> Lookup {
+        let target = format!("gui/{}/{label}", uid());
+        match Command::new("/bin/launchctl").args(["print", &target]).stdin(Stdio::null()).output() {
+            Ok(o) => classify_print(o.status.code(), &String::from_utf8_lossy(&o.stdout), &String::from_utf8_lossy(&o.stderr)),
+            Err(e) => Lookup::Unknown(e.to_string()),
+        }
+    }
+
+    /// `Some` only when launchd answered; an unknown outcome is logged and yields `None`.
+    fn print_job(label: &str) -> Option<PrintInfo> {
+        match lookup_job(label) {
+            Lookup::Found(i) => Some(i),
+            Lookup::NotFound => None,
+            Lookup::Unknown(why) => {
+                tracing::warn!(label, %why, "launchctl print failed; job state unknown");
+                None
+            }
+        }
     }
 
     impl Job {
-        #[allow(unsafe_code)]
-        pub fn exited(&self) -> bool {
-            // SAFETY: signal 0 only probes for existence.
-            let r = unsafe { libc::kill(self.pid as libc::pid_t, 0) };
-            r != 0 && std::io::Error::last_os_error().raw_os_error() == Some(libc::ESRCH)
+        /// `Some(status)` once the job is no longer running our pid: launchd forgot it, or it runs another
+        /// pid, or it is not running. A reused pid therefore does not hide the exit (kill(pid, 0) would).
+        pub fn exit_status(&self) -> Option<std::process::ExitStatus> {
+            match lookup_job(&self.label) {
+                Lookup::NotFound => Some(exit_status_of(&PrintInfo::default())),
+                Lookup::Unknown(why) => {
+                    tracing::warn!(label = %self.label, %why, "launchctl print failed; treating the holder as still running");
+                    None
+                }
+                Lookup::Found(info) if info.pid == Some(self.pid) => None,
+                Lookup::Found(info) => Some(exit_status_of(&info)),
+            }
         }
+
+        /// Boots the job out unless it now runs a different (newer) holder under the same label.
+        pub fn bootout_if_finished(&self) {
+            if print_job(&self.label).is_some_and(|i| i.pid.is_some() && i.pid != Some(self.pid)) {
+                return;
+            }
+            bootout(&self.label);
+        }
+    }
+
+    pub fn bootout(label: &str) {
+        let _ = launchctl(&["bootout", &format!("gui/{}/{label}", uid())]);
+    }
+
+    /// For the holder itself, after its serve returned and its agent has exited: remove its own job entry.
+    /// Only when the job still runs this process (a newer holder under the same label stays). launchd may
+    /// SIGTERM us as part of the bootout, which is fine at this point.
+    pub fn bootout_self(key: &str) {
+        let label = format!("br.com.zesmoi.moe.hold.{key}");
+        if print_job(&label).is_some_and(|i| i.pid == Some(std::process::id())) {
+            bootout(&label);
+        }
+    }
+
+    /// Plists older than this are leftovers of a Moe that died between writing and bootstrapping.
+    const PLIST_MAX_AGE: std::time::Duration = std::time::Duration::from_secs(60);
+
+    fn launchd_dir() -> std::path::PathBuf {
+        crate::hold::run_dir().join("launchd")
+    }
+
+    /// Removes `*.plist` files older than `max_age` from `dir` (a submit in progress writes a fresh one).
+    pub fn sweep_plists(dir: &Path, max_age: std::time::Duration) -> usize {
+        let Ok(rd) = std::fs::read_dir(dir) else { return 0 };
+        let mut n = 0;
+        for e in rd.flatten() {
+            let path = e.path();
+            if path.extension().is_none_or(|x| x != "plist") {
+                continue;
+            }
+            let old = e.metadata().and_then(|m| m.modified()).ok().and_then(|t| t.elapsed().ok()).is_some_and(|a| a >= max_age);
+            if old && std::fs::remove_file(&path).is_ok() {
+                n += 1;
+            }
+        }
+        if n > 0 {
+            tracing::warn!(n, dir = %dir.display(), "removed leftover launchd plists (they can carry profile tokens)");
+        }
+        n
+    }
+
+    /// At app startup: sweep leftover plists and drop the finished relauncher job.
+    pub fn startup_cleanup() {
+        sweep_plists(&launchd_dir(), PLIST_MAX_AGE);
+        // Only when launchd answered and the job is not running (an unknown state leaves it alone).
+        if matches!(lookup_job(RELAUNCH_LABEL), Lookup::Found(i) if i.pid.is_none()) {
+            bootout(RELAUNCH_LABEL);
+        }
+    }
+
+    /// Writes the plist as a new 0600 file (never a wider mode, even briefly).
+    pub fn write_private(path: &Path, contents: &str) -> std::io::Result<()> {
+        use std::io::Write;
+        use std::os::unix::fs::OpenOptionsExt;
+        let _ = std::fs::remove_file(path);
+        let mut f = std::fs::OpenOptions::new().write(true).create_new(true).mode(0o600).open(path)?;
+        f.write_all(contents.as_bytes())
     }
 
     fn xml(s: &str) -> String {
@@ -196,28 +343,29 @@ pub mod macos {
         // A previous holder of the same key was already cleared by the caller; drop a stale job entry.
         let _ = launchctl(&["bootout", &format!("{domain}/{label}")]);
         // The plist carries the profile env (tokens): private file, removed as soon as launchd has loaded it.
-        let dir = super::run_dir().join("launchd");
+        let dir = launchd_dir();
         std::fs::create_dir_all(&dir)?;
         super::restrict_dir_permissions(&dir)?;
+        sweep_plists(&dir, PLIST_MAX_AGE);
         let path = dir.join(format!("{label}.plist"));
-        std::fs::write(&path, plist)?;
+        write_private(&path, &plist)?;
         let booted = launchctl(&["bootstrap", &domain, &path.to_string_lossy()]);
         let _ = std::fs::remove_file(&path);
         booted?;
 
         if !spec.wait_pid {
-            return Ok(Job { pid: 0 });
+            return Ok(Job { pid: 0, label });
         }
         for _ in 0..50 {
             if let Ok(out) = launchctl(&["print", &format!("{domain}/{label}")]) {
                 let pid = out.lines().find_map(|l| l.trim().strip_prefix("pid = ")).and_then(|p| p.trim().parse().ok());
                 if let Some(pid) = pid {
-                    return Ok(Job { pid });
+                    return Ok(Job { pid, label });
                 }
             }
             std::thread::sleep(std::time::Duration::from_millis(100));
         }
-        let _ = launchctl(&["bootout", &format!("{domain}/{label}")]);
+        bootout(&label);
         Err(std::io::Error::other("launchd job did not report a pid"))
     }
 }
@@ -355,6 +503,50 @@ mod tests {
     }
 
     #[test]
+    fn plist_is_written_private_and_sweep_removes_leftovers() {
+        use std::os::unix::fs::PermissionsExt;
+        let dir = std::env::temp_dir().join(format!("moe-plist-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let p = dir.join("a.plist");
+        macos::write_private(&p, "x").unwrap();
+        assert_eq!(std::fs::metadata(&p).unwrap().permissions().mode() & 0o777, 0o600);
+        // Overwriting a leftover keeps it private too.
+        macos::write_private(&p, "y").unwrap();
+        assert_eq!(std::fs::read_to_string(&p).unwrap(), "y");
+        std::fs::write(dir.join("keep.txt"), "k").unwrap();
+        // A fresh plist is a submit in progress: kept. With a zero age it is a leftover: removed.
+        assert_eq!(macos::sweep_plists(&dir, std::time::Duration::from_secs(60)), 0);
+        assert!(p.exists());
+        assert_eq!(macos::sweep_plists(&dir, std::time::Duration::ZERO), 1);
+        assert!(!p.exists() && dir.join("keep.txt").exists());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn only_a_missing_service_counts_as_gone() {
+        use macos::{classify_print, Lookup};
+        assert_eq!(classify_print(Some(113), "", "Could not find service \"x\" in domain for user gui: 501"), Lookup::NotFound);
+        assert_eq!(classify_print(Some(1), "", "Could not find service \"x\""), Lookup::NotFound);
+        assert!(matches!(classify_print(Some(1), "", "Operation not permitted"), Lookup::Unknown(_)));
+        assert!(matches!(classify_print(None, "", ""), Lookup::Unknown(_)), "killed by a signal is unknown, not gone");
+        assert!(matches!(classify_print(Some(0), "\tpid = 7\n", ""), Lookup::Found(i) if i.pid == Some(7)));
+    }
+
+    #[test]
+    fn print_output_gives_pid_and_exit_status() {
+        use std::os::unix::process::ExitStatusExt;
+        let running = "gui/501/x = {\n\tstate = running\n\tpid = 4242\n\tlast exit code = (never exited)\n}";
+        assert_eq!(macos::parse_print(running), macos::PrintInfo { pid: Some(4242), exit_code: None, signal: None });
+        let crashed = "gui/501/x = {\n\tstate = not running\n\tlast exit code = 78\n}";
+        let info = macos::parse_print(crashed);
+        assert_eq!((info.pid, info.exit_code), (None, Some(78)));
+        let killed = "{\n\tstate = not running\n\tlast terminated by signal = Killed: 9\n}";
+        assert_eq!(macos::parse_print(killed).signal, Some(9));
+        // The status keeps the code, so "exit status: 78" and not 0 reaches the user.
+        assert_eq!(std::process::ExitStatus::from_raw(78 << 8).code(), Some(78));
+    }
+
+    #[test]
     fn launchd_spawn_runs_the_command_with_env_and_log() {
         let dir = std::env::temp_dir().join(format!("moe-detach-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
@@ -366,7 +558,10 @@ mod tests {
         let mut child = spawn_detached(cmd, &log).unwrap();
         assert!(matches!(child, DetachedChild::Launchd(_)), "the launchd path must be taken");
         assert!(child.id() > 0);
-        child.wait().unwrap();
+        let status = child.wait().unwrap();
+        assert!(status.success());
+        child.cleanup();
+        assert!(launchctl_print_fails(&key), "a finished holder's job must be booted out");
         assert_eq!(std::fs::read_to_string(&log).unwrap().trim(), "ok");
         let _ = launchctl_remove(&key);
         let _ = std::fs::remove_dir_all(&dir);
@@ -395,6 +590,11 @@ mod tests {
         println!("REATTACHED");
         crate::hold::kill_at(&sock);
         let _ = launchctl_remove(&key);
+    }
+
+    fn launchctl_print_fails(key: &str) -> bool {
+        let uid = macos::uid();
+        !Command::new("/bin/launchctl").args(["print", &format!("gui/{uid}/br.com.zesmoi.moe.hold.{key}")]).output().unwrap().status.success()
     }
 
     fn launchctl_remove(key: &str) -> std::io::Result<std::process::ExitStatus> {

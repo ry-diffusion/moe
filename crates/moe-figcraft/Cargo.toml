@@ -8,30 +8,10 @@ license.workspace = true
 [dependencies]
 base64.workspace = true
 dirs.workspace = true
+moe-acp.workspace = true
 serde_json.workspace = true
 thiserror.workspace = true
 tracing.workspace = true
-
-# Spike (card #162): FigCraft's own crates in-process. Off by default; see docs/spikes/figcraft-native.md.
-figcraft-doc = { git = "https://github.com/storytold/figcraft", rev = "6975590011b3d8695441e4e4d224046267a41b95", optional = true }
-figcraft-format = { git = "https://github.com/storytold/figcraft", rev = "6975590011b3d8695441e4e4d224046267a41b95", optional = true }
-figcraft-geom = { git = "https://github.com/storytold/figcraft", rev = "6975590011b3d8695441e4e4d224046267a41b95", optional = true }
-figcraft-render = { git = "https://github.com/storytold/figcraft", rev = "6975590011b3d8695441e4e4d224046267a41b95", optional = true }
-figcraft-text = { git = "https://github.com/storytold/figcraft", rev = "6975590011b3d8695441e4e4d224046267a41b95", optional = true }
-
-[dev-dependencies]
-png = "0.18"
-
-[target.'cfg(target_os = "macos")'.dev-dependencies]
-libc = "0.2"
-
-[features]
-default = []
-native = ["dep:figcraft-doc", "dep:figcraft-format", "dep:figcraft-geom", "dep:figcraft-render", "dep:figcraft-text"]
-
-[[example]]
-name = "native_bench"
-required-features = ["native"]
 
 [lints]
 workspace = true
