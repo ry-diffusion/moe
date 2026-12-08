@@ -210,15 +210,15 @@ fn daily_gate(now: u64) -> bool {
 }
 
 fn daily(now: u64) {
-    let last = crate::store::read("push summary", |db| db.setting(SUMMARY_KEY)).flatten().and_then(|v| v.parse().ok());
+    let last = crate::store::setting(SUMMARY_KEY).and_then(|v| v.parse().ok());
     if last.is_none() {
-        crate::store::with("push summary", |db| db.set_setting(SUMMARY_KEY, &now.to_string()));
+        crate::store::set_setting("push summary", SUMMARY_KEY, &now.to_string());
         return;
     }
     if !summary_due(now, last) {
         return;
     }
-    crate::store::with("push summary", |db| db.set_setting(SUMMARY_KEY, &now.to_string()));
+    crate::store::set_setting("push summary", SUMMARY_KEY, &now.to_string());
     let since = now.saturating_sub(SUMMARY_SECS) as i64;
     let n = crate::store::read("cards", |db| db.cards(None)).unwrap_or_default().iter().filter(|c| c.lane == "done" && c.updated_at >= since).count();
     if let Some((t, b)) = summary(n) {

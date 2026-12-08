@@ -45,8 +45,9 @@ pub(crate) fn views_by_card(db: &moe_db::Db) -> Result<HashMap<i64, PersonaView>
 /// Seeds the project's personas on first use, then gives the card its persona (the one it already holds,
 /// else the best match for the paths its spec names). `None` when every persona is busy: the worker then
 /// runs without one, as before.
-pub(crate) fn assign_for_card(card: &Card) -> Option<Persona> {
-    store::with("persona assign", |db| {
+/// The assignment itself, for a caller that runs it on moe-io (`store::call`) instead of the UI thread.
+pub(crate) fn assign_in(db: &mut moe_db::Db, card: &Card) -> moe_db::Result<Option<Persona>> {
+    {
         db.seed_personas(&card.project, &persona::SEEDS)?;
         let all: Vec<Persona> = db.personas(Some(&card.project))?.iter().map(from_row).collect();
         let areas = persona::areas_in(&format!("{}\n{}", card.title, card.spec));
@@ -55,8 +56,7 @@ pub(crate) fn assign_for_card(card: &Card) -> Option<Persona> {
             return Ok(None);
         }
         Ok(all.into_iter().find(|p| p.id == id))
-    })
-    .flatten()
+    }
 }
 
 /// The persona holding the card, if any.
@@ -88,7 +88,8 @@ pub(crate) fn learn(card: &Card, outcome: Outcome, detail: &str, touched: &[Stri
     areas.dedup();
     persona::record(&mut p, persona::lesson(outcome, &card.title, detail), &areas);
     let (lessons, counts) = (serde_json::to_string(&p.lessons).unwrap_or_default(), serde_json::to_string(&p.areas).unwrap_or_default());
-    store::with("persona learn", |db| db.save_persona_experience(p.id, &lessons, &counts));
+    let pid = p.id;
+    store::send("persona learn", move |db| db.save_persona_experience(pid, &lessons, &counts));
     tracing::info!(card = card.id, persona = %p.name, ?outcome, lessons = p.lessons.len(), "persona learned from the card");
 }
 
@@ -99,7 +100,7 @@ pub(crate) fn touched_files(worktree: &Path, base: &str) -> Vec<String> {
 
 /// Frees the persona of a card that is finished or went back to the inbox.
 pub(crate) fn release(card: i64) {
-    store::with("persona release", |db| db.release_persona(card));
+    store::send("persona release", move |db| db.release_persona(card));
 }
 
 #[cfg(test)]

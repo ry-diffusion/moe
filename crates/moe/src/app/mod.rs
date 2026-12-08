@@ -190,6 +190,13 @@ pub struct Moe {
     limits_fetched: Option<Instant>,
     /// A settings refresh is running on moe-io-read / when the last one was started.
     settings_inflight: bool,
+    /// A board snapshot is being read on moe-io (ordered after every queued write); `board_again` asks for one more.
+    pub(crate) board_inflight: bool,
+    pub(crate) board_again: bool,
+    /// A heartbeat + expiry job is queued on moe-io (the tick does not stack another behind it).
+    pub(crate) lease_tick_inflight: bool,
+    /// Bumped by every in-place edit of the cards cache, so a snapshot read before the edit is not applied over it.
+    pub(crate) card_edits: u64,
     settings_refreshed: Instant,
     limits_in_flight: bool,
     /// [moe] notes waiting for a busy coordinator, per coordinator session.
@@ -271,7 +278,13 @@ pub enum McpStep {
     /// finishes the call back on the main thread; the reply goes out when it returns, so the caller
     /// simply waits a little longer for it.
     Background(Box<dyn FnOnce() -> McpFinish + Send>),
+    /// Like `Background`, but the main-thread half only starts the work (an awaited write on moe-io) and hands
+    /// back the receiver of the reply, which goes out when that work completes.
+    Later(Box<dyn FnOnce() -> McpStart + Send>),
 }
+
+/// The main-thread half of a [`McpStep::Later`] call.
+pub type McpStart = Box<dyn FnOnce(&mut Moe, &mut gpui::Context<Moe>) -> Result<futures::channel::oneshot::Receiver<Result<String, String>>, String> + Send>;
 
 /// The main-thread half of a [`McpStep::Background`] call.
 pub type McpFinish = Box<dyn FnOnce(&mut Moe, &mut gpui::Context<Moe>) -> Result<String, String> + Send>;
@@ -330,7 +343,7 @@ fn pick_limits<'a>(
     map.get(&(agent, profile_id.map(str::to_string)))
 }
 
-fn build_board_snapshot(db: &moe_db::Db) -> Result<BoardSnapshot, moe_db::DbError> {
+pub(crate) fn build_board_snapshot(db: &moe_db::Db) -> Result<BoardSnapshot, moe_db::DbError> {
     {
         let cards = db.cards(None)?;
         let ids: Vec<i64> = cards.iter().map(|c| c.id).collect();
@@ -493,6 +506,10 @@ impl Moe {
             profile_limits: HashMap::new(),
             limits_fetched: None,
             settings_inflight: false,
+            board_inflight: false,
+            board_again: false,
+            lease_tick_inflight: false,
+            card_edits: 0,
             settings_refreshed: Instant::now(),
             limits_in_flight: false,
             coord_queue: HashMap::new(),
