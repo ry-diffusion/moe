@@ -202,6 +202,16 @@ pub(super) fn thinking_glyph(id: ElementId, color: Hsla) -> impl IntoElement {
     div().w(z(14.)).flex().justify_center().text_color(color).font_weight(FontWeight::BOLD).with_animation(id, Animation::new(Duration::from_millis(GLYPH_CYCLE_MS)).repeat().with_steps(GLYPH_FRAMES.len()), |el, v| el.child(glyph_frame(v)))
 }
 
+/// The running-row pulse dot: 1100 ms, 11 steps (100 ms), so it re-renders 10 times a second, not per display frame (card #332).
+pub(super) fn pulse_animation() -> Animation {
+    Animation::new(Duration::from_millis(1100)).repeat().with_easing(gpui::pulsating_between(0.4, 1.)).with_steps(11)
+}
+
+/// The rotating "thinking" verbs: one step per verb of a 2600 ms-per-verb cycle (card #332).
+pub(super) fn verbs_animation(len: usize) -> Animation {
+    Animation::new(Duration::from_millis(2600 * len as u64)).repeat().with_steps(len)
+}
+
 const GLYPH_FRAMES: [&str; 10] = ["·", "✢", "✳", "✶", "✻", "✽", "✻", "✶", "✳", "✢"];
 const GLYPH_CYCLE_MS: u64 = 1200;
 
@@ -255,6 +265,30 @@ mod glyph_tests {
         }
         let n = renders.get() - base;
         assert!((9..=11).contains(&n), "10 frames in one 1200 ms cycle, got {n} renders");
+    }
+
+    struct AllHost;
+
+    impl Render for AllHost {
+        fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+            div()
+                .child(div().size(z(5.)).with_animation("pulse", pulse_animation(), gpui::Styled::opacity))
+                .child(crate::spinner::ispinner("spin", 20., Hsla::default()))
+                .child(div().with_animation("verbs", verbs_animation(5), |el, v| el.child(format!("{v}"))))
+                .child(thinking_glyph(ElementId::Name("g".into()), Hsla::default()))
+        }
+    }
+
+    /// A working agent's row pulse, toolbar spinner, verbs and glyph request no display-frame redraws.
+    #[gpui::test]
+    fn working_animations_request_no_display_frames(cx: &mut gpui::TestAppContext) {
+        let (_, vcx) = cx.add_window_view(|_, _| AllHost);
+        assert_eq!(vcx.update(gpui::Window::simulate_next_frame), 0);
+        for _ in 0..30 {
+            vcx.executor().advance_clock(Duration::from_millis(100));
+            vcx.run_until_parked();
+            assert_eq!(vcx.update(gpui::Window::simulate_next_frame), 0);
+        }
     }
 
     #[gpui::test]

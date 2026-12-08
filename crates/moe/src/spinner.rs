@@ -28,7 +28,7 @@ pub fn ispinner(id: impl Into<ElementId>, size: f32, color: Hsla) -> impl IntoEl
             .left_0()
             .size(px(size))
             .text_color(color)
-            .with_animation(ElementId::NamedChild(std::sync::Arc::new(id.clone()), format!("blade-{i}").into()), Animation::new(Duration::from_secs(1)).repeat(), move |el, v| {
+            .with_animation(ElementId::NamedChild(std::sync::Arc::new(id.clone()), format!("blade-{i}").into()), Animation::new(Duration::from_secs(1)).repeat().with_steps(12), move |el, v| {
                 el.opacity(blade_opacity((v + phase).rem_euclid(1.)))
             })
     }))
