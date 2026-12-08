@@ -497,11 +497,8 @@ impl Moe {
             .overflow_hidden()
             .children(tabs.into_iter().map(|(key, ic, label, is_on, view, busy, badge, pane)| {
                 let color = if is_on { p.text } else { p.muted };
-                let leading: AnyElement = if busy {
-                    crate::spinner::ispinner(SharedString::from(format!("dock-tab-sp-{key}")), crate::view::IC_SM, color).into_any_element()
-                } else {
-                    crate::view::icon(ic, crate::view::IC_SM, color).into_any_element()
-                };
+                let leading: AnyElement =
+                    crate::view::icon_busy(SharedString::from(format!("dock-tab-sp-{key}")), ic, crate::view::IC_SM, color, busy, p.chrome).into_any_element();
                 let open = view.clone();
                 let (menu_entity, menu_tr, menu_view) = (tab_entity.clone(), tab_tr.clone(), view.clone());
                 h_flex()
@@ -608,11 +605,15 @@ impl Moe {
                         let is_busy = busy_plugins.contains(pl);
                         let (pl_c, id_c) = (pl.clone(), id.clone());
                         let ic_color = if is_active { p.text } else { p.muted };
-                        let leading: AnyElement = if is_busy {
-                            crate::spinner::ispinner(SharedString::from(format!("pv-tab-sp-{idx}-{pl}-{id}")), crate::view::IC_SM, ic_color).into_any_element()
-                        } else {
-                            crate::view::icon(plugin_icon_path(v.icon.as_deref()), crate::view::IC_SM, ic_color).into_any_element()
-                        };
+                        let leading: AnyElement = crate::view::icon_busy(
+                            SharedString::from(format!("pv-tab-sp-{idx}-{pl}-{id}")),
+                            plugin_icon_path(v.icon.as_deref()),
+                            crate::view::IC_SM,
+                            ic_color,
+                            is_busy,
+                            p.chrome,
+                        )
+                        .into_any_element();
                         h_flex()
                             .id(SharedString::from(format!("pv-tab-{idx}-{pl}-{id}")))
                             .h(z(24.))
@@ -633,11 +634,8 @@ impl Moe {
                     .into_any_element()
             } else if let Some(((pl, id), v)) = &active_pv {
                 let is_busy = busy_plugins.contains(pl);
-                let leading: AnyElement = if is_busy {
-                    crate::spinner::ispinner(SharedString::from(format!("pv-hdr-sp-{pl}-{id}")), crate::view::IC_SM, p.text).into_any_element()
-                } else {
-                    crate::view::icon(header_icon, crate::view::IC_SM, p.text).into_any_element()
-                };
+                let leading: AnyElement =
+                    crate::view::icon_busy(SharedString::from(format!("pv-hdr-sp-{pl}-{id}")), header_icon, crate::view::IC_SM, p.text, is_busy, p.chrome).into_any_element();
                 h_flex()
                     .flex_1()
                     .min_w_0()

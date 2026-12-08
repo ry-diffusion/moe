@@ -224,24 +224,22 @@ impl Moe {
                             h_flex().flex_none().gap(z(2.))
                                 .children(plugin_buttons.into_iter().map(|(pl, id, label, ic, dot, on, busy)| {
                                     let btn_id = SharedString::from(format!("tb-pl-{pl}-{id}"));
-                                    let mut btn = if busy {
-                                        div()
-                                            .id(btn_id)
-                                            .size(z(28.))
-                                            .flex()
-                                            .items_center()
-                                            .justify_center()
-                                            .rounded(z(6.))
-                                            .cursor_pointer()
-                                            .when(on, |d| d.bg(p.fill))
-                                            .hover(move |st| st.bg(p.hover))
-                                            .tooltip(move |w, cx| gpui_component::tooltip::Tooltip::new(label.clone()).build(w, cx))
-                                            .child(crate::spinner::ispinner(SharedString::from(format!("tb-pl-sp-{pl}-{id}")), IC_MD, if on { p.text } else { p.muted }))
-                                            .relative()
-                                    } else {
-                                        cds_icon_btn(btn_id, ic, IC_MD, on, true, label, p).relative()
-                                    };
-                                    if !busy && let Some(dot_c) = dot {
+                                    let fg = if on { p.text } else { p.muted };
+                                    let mut btn = div()
+                                        .id(btn_id)
+                                        .size(z(27.))
+                                        .flex_none()
+                                        .rounded(z(7.))
+                                        .flex()
+                                        .items_center()
+                                        .justify_center()
+                                        .cursor_pointer()
+                                        .when(on, |d| d.bg(p.fill))
+                                        .hover(move |st| st.bg(p.hover).text_color(p.text))
+                                        .tooltip(move |w, cx| gpui_component::tooltip::Tooltip::new(label.clone()).build(w, cx))
+                                        .child(crate::view::icon_busy(SharedString::from(format!("tb-pl-sp-{pl}-{id}")), ic, IC_MD, fg, busy, p.chrome))
+                                        .relative();
+                                    if let Some(dot_c) = dot {
                                         btn = btn.child(
                                             div()
                                                 .absolute()
