@@ -466,6 +466,12 @@ impl Moe {
         };
         s.failed = !was_idle_compact && r.is_err();
         let secs = s.turn_started.take().map_or(0, |t| t.elapsed().as_secs());
+        // The card's active agent time: worker and reviewer turns only (failed ones too: the agent worked).
+        if !was_idle_compact && matches!(s.role.as_str(), "worker" | "reviewer") {
+            if let Some(card) = s.card_id {
+                crate::store::with("agent_secs", |db| db.add_agent_secs(card, secs as i64));
+            }
+        }
         if was_idle_compact {
             // Drop any dangling in-progress idle compaction spinner if compact_boundary never came.
             s.t.items.retain(|it| !matches!(it, Item::Compact { done: false, idle: true, .. }));

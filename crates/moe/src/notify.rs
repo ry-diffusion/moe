@@ -269,6 +269,7 @@ mod native {
         let Some(mtm) = MainThreadMarker::new() else { return };
         let delegate = setup(mtm);
         let (mut st, mut shown) = (State::default(), 0usize);
+        let mut push = crate::push::State::default();
         cx.spawn(async move |cx| loop {
             cx.background_executor().timer(Duration::from_millis(500)).await;
             let clicks = std::mem::take(&mut *CLICKS.lock().unwrap());
@@ -278,6 +279,7 @@ mod native {
             });
             let Some(input) = input else { continue };
             let (notes, badge) = step(&mut st, &input);
+            crate::push::tick(&mut push, &input.needs_you.iter().map(|c| (c.id, c.title.clone())).collect::<Vec<_>>());
             if delegate.is_some() {
                 notes.iter().for_each(send);
             }
@@ -321,6 +323,7 @@ mod windows_notify {
     /// Polls Moe twice a second: raises Windows tray notifications on changes and routes clicks.
     pub fn install(cx: &mut App) {
         let mut st = State::default();
+        let mut push = crate::push::State::default();
         cx.spawn(async move |cx| loop {
             cx.background_executor().timer(Duration::from_millis(500)).await;
             let clicks = windows_tray::take_notification_clicks();
@@ -332,6 +335,7 @@ mod windows_notify {
             });
             if let Some(input) = input {
                 let (notes, _badge) = step(&mut st, &input);
+                crate::push::tick(&mut push, &input.needs_you.iter().map(|c| (c.id, c.title.clone())).collect::<Vec<_>>());
                 for n in &notes {
                     windows_tray::show_balloon(&n.title, &n.body, &n.target.id());
                 }

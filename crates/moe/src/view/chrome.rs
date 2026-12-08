@@ -82,6 +82,12 @@ impl Moe {
                 }
             })
         };
+        // Orchestrator ↔ Board: shown on a project's board and on its orchestrator chat.
+        let orch_switch: Option<(PathBuf, bool)> = match (&self.board, self.cur()) {
+            (Some(b), _) => Some((b.clone(), true)),
+            (None, Some(s)) if s.role == "coordinator" => Some((s.cwd.clone(), false)),
+            _ => None,
+        };
         let entity = cx.entity();
         let awake = self.keep_awake.is_some();
         let view_mode = self.view_mode;
@@ -220,6 +226,28 @@ impl Moe {
                 .child(
                     h_flex().flex_1().min_w_0().h_full().pl(z(12.)).pr(z(10.)).gap(z(8.))
                         .child(div().flex_1().min_w_0().child(title_el))
+                        .when_some(orch_switch, |d, (proj, on_board)| {
+                            let seg = |id: &'static str, label: String, on: bool| {
+                                div().id(id).flex_none().h(z(22.)).px(z(10.)).flex().items_center().rounded(z(6.)).text_size(z(12.)).cursor_pointer()
+                                    .when(on, |d| d.bg(p.fill).text_color(p.text).font_weight(FontWeight::SEMIBOLD))
+                                    .when(!on, |d| d.text_color(p.muted).hover(move |st| st.text_color(p.text)))
+                                    .child(label)
+                            };
+                            let (pa, pb) = (proj.clone(), proj);
+                            d.child(
+                                h_flex().flex_none().gap(z(2.)).p(z(2.)).rounded(z(8.)).border_1().border_color(p.line)
+                                    .child(seg("sw-orch", i.t("view-orch"), !on_board).on_click(cx.listener(move |this, _, _, cx| {
+                                        if on_board {
+                                            this.start_orchestrator(pa.clone(), cx);
+                                        }
+                                    })))
+                                    .child(seg("sw-board", i.t("view-board"), on_board).on_click(cx.listener(move |this, _, _, cx| {
+                                        if !on_board {
+                                            this.open_board(pb.clone(), cx);
+                                        }
+                                    }))),
+                            )
+                        })
                         .when(has_session, |d| d.child(
                             h_flex().flex_none().gap(z(2.))
                                 .children(plugin_buttons.into_iter().map(|(pl, id, label, ic, dot, on, busy)| {
