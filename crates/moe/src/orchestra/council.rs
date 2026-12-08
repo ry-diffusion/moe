@@ -282,6 +282,11 @@ struct Job {
     adrs: Vec<String>,
 }
 
+/// Who moved the card on: the latest move or lease event in its log (text only, newest last).
+fn moved_by<'a>(events: impl DoubleEndedIterator<Item = (&'a str, &'a str)>) -> String {
+    events.rev().find(|(k, _)| matches!(*k, "move" | "lease")).map_or_else(|| "unknown".into(), |(_, t)| short(t, 160))
+}
+
 /// A council outcome is valid only for the state it saw (#277's idea): it may act on a card only
 /// while the card is still where the council started (waiting for the user) and nobody took the
 /// lease since (a new lease bumps the epoch). `None` for the lane means the card is gone.
@@ -403,7 +408,8 @@ impl Moe {
         if moved_on {
             let now = fresh.as_ref().map_or("gone", |c| c.lane.as_str());
             tracing::info!(card = id, lane = now, "council: outcome ignored, card moved on");
-            let text = format!("council decided {choice}, but the card had already moved on (now in {now}, lease changed or card left needs_you); not applied");
+            let by = store::read("council events", |db| db.events(id)).map_or_else(|| "unknown".into(), |ev| moved_by(ev.iter().map(|e| (e.kind.as_str(), e.text.as_str()))));
+            let text = format!("council decided {choice}, but the card had already moved on (now in {now}, by {by}); not applied");
             store::with("council note", |db| db.log(id, "note", &text));
             self.board_changed(cx);
             return;
@@ -512,6 +518,21 @@ mod tests {
     }
 
     use super::*;
+
+    #[test]
+    fn a_gate_council_started_after_the_move_to_needs_you_applies() {
+        // The Gate path hands the council the card returned by move_card: lane needs_you, current epoch.
+        let held = moe_db::Card { lane: "needs_you".into(), lease_epoch: 0, ..Default::default() };
+        let now = held.clone();
+        assert!(outcome_applies(&held.lane, Some(&now.lane), held.lease_epoch, now.lease_epoch));
+    }
+
+    #[test]
+    fn moved_by_names_the_latest_move_or_lease() {
+        let ev = [("move", "needs_you → building"), ("lease", "leased to k (epoch 2, attempt 1)"), ("note", "x")];
+        assert_eq!(moved_by(ev.iter().copied()), "leased to k (epoch 2, attempt 1)");
+        assert_eq!(moved_by([("note", "x")].into_iter()), "unknown");
+    }
 
     #[test]
     fn a_council_outcome_only_acts_on_a_card_still_in_needs_you() {
