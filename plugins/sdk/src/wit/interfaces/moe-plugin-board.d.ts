@@ -43,6 +43,14 @@ declare module 'moe:plugin/board@0.1.0' {
      */
     externalId?: string,
     note?: string,
+    /**
+     * Tokens the card's worker has spent so far.
+     */
+    spentTokens: bigint,
+    /**
+     * Seconds the card's worker and reviewer agents spent in turns (idle time excluded).
+     */
+    agentSecs: bigint,
   }
   export interface NewCard {
     project: string,
