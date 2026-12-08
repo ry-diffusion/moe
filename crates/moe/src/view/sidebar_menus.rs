@@ -3,6 +3,7 @@ use gpui_component::menu::{PopupMenu, PopupMenuItem};
 use moe_acp::AgentKind;
 
 use crate::app::Moe;
+use crate::board_view::{EngineModel, ModelClick, PickSpec, pick_menu};
 use crate::session::Session;
 use crate::theme::z;
 use super::*;
@@ -146,60 +147,19 @@ impl Moe {
         });
         // The project's main agent & model (applies when the orchestrator next starts).
         let (e7, p7, tr7, omodels7, om7) = (entity.clone(), proj.clone(), tr2.3.clone(), orch_models.clone(), orch_model.clone());
-        let asub = PopupMenu::build(window, cx, move |mut m, _, _| {
-            for a in AgentKind::ALL {
-                let (e, p) = (e7.clone(), p7.clone());
-                m = m.item(PopupMenuItem::new(a.name()).checked(a == orch_agent).on_click(move |_, _, cx| {
-                    crate::orchestra::set_project_pick(&p, "orch_agent", Some(a.code()));
-                    crate::orchestra::set_project_pick(&p, "orch_model", None);
-                    e.update(cx, crate::app::Moe::board_changed);
-                }));
-            }
-            if !omodels7.is_empty() {
-                m = m.separator();
-                for md in &omodels7 {
-                    let (e, p, id) = (e7.clone(), p7.clone(), md.id.clone());
-                    let on = om7.as_deref() == Some(md.id.as_str());
-                    m = m.item(PopupMenuItem::new(md.name.clone()).checked(on).on_click(move |_, _, cx| {
-                        // Re-clicking the picked model keeps it, like the reviewer menu.
-                        crate::orchestra::set_project_pick(&p, "orch_model", Some(&id));
-                        e.update(cx, crate::app::Moe::board_changed);
-                    }));
-                }
-            }
-            m.separator().item(PopupMenuItem::new(tr7.clone()).disabled(true))
+        let asub = PopupMenu::build(window, cx, move |m, _, _| {
+            let spec = PickSpec::new("orch", &AgentKind::ALL, Some(orch_agent), (orch_agent, om7.clone()), omodels7.clone());
+            pick_menu(m, &e7, &p7, spec).separator().item(PopupMenuItem::new(tr7.clone()).disabled(true))
         });
         // Workers: agent (or the orchestrator's choice) and that agent's model.
         let (e8, p8, def8, models8, wm8, fba8) = (entity.clone(), proj.clone(), tr2.2.clone(), worker_models.clone(), worker_model.clone(), first_by_agent.clone());
-        let wsub = PopupMenu::build(window, cx, move |mut m, _, _| {
-            let (e, p) = (e8.clone(), p8.clone());
-            m = m.item(PopupMenuItem::new(def8.clone()).checked(worker_agent.is_none()).on_click(move |_, _, cx| {
-                crate::orchestra::set_project_pick(&p, "worker_agent", None);
-                crate::orchestra::set_project_pick(&p, "worker_model", None);
-                e.update(cx, crate::app::Moe::board_changed);
-            }));
-            for a in AgentKind::ALL {
-                let (e, p) = (e8.clone(), p8.clone());
-                let def_m = crate::orchestra::picks::worker_default_model(orch_agent, Some(a), &fba8);
-                m = m.item(PopupMenuItem::new(a.name()).checked(worker_agent == Some(a)).on_click(move |_, _, cx| {
-                    crate::orchestra::set_project_pick(&p, "worker_agent", Some(a.code()));
-                    crate::orchestra::set_project_pick(&p, "worker_model", def_m.as_deref());
-                    e.update(cx, crate::app::Moe::board_changed);
-                }));
-            }
-            if !models8.is_empty() {
-                m = m.separator();
-                for md in &models8 {
-                    let (e, p, id) = (e8.clone(), p8.clone(), md.id.clone());
-                    let on = wm8.as_deref() == Some(md.id.as_str());
-                    m = m.item(PopupMenuItem::new(md.name.clone()).checked(on).on_click(move |_, _, cx| {
-                        let next = if on && worker_same_agent { None } else { Some(id.as_str()) };
-                        crate::orchestra::set_project_pick(&p, "worker_model", next);
-                        e.update(cx, crate::app::Moe::board_changed);
-                    }));
-                }
-            }
-            m.max_h(z(420.)).scrollable(true)
+        let wsub = PopupMenu::build(window, cx, move |m, _, _| {
+            let click = if worker_same_agent { ModelClick::ToggleOff } else { ModelClick::ModelOnly };
+            let spec = PickSpec::new("worker", &AgentKind::ALL, worker_agent, (orch_agent, wm8.clone()), models8.clone())
+                .auto(def8.clone())
+                .engine_model(EngineModel::WorkerDefault(orch_agent, fba8.clone()))
+                .click(click);
+            pick_menu(m, &e8, &p8, spec).max_h(z(420.)).scrollable(true)
         });
         let rsub = {
             let (e, p, models, rm, auto) = (entity.clone(), proj.clone(), rev_models.clone(), rev_model.clone(), rev_auto.clone());
