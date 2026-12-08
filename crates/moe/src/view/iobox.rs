@@ -180,6 +180,7 @@ pub(super) fn open_image_dialog(
                 let (w, h) = super::morph::fit_size(nat, (probe.avail_w(780.), max_h));
                 div()
                     .relative()
+                    .debug_selector(|| "morph-picture".to_string())
                     .w(gpui::px(w))
                     .h(gpui::px(h))
                     .rounded(z(8.))
@@ -191,6 +192,7 @@ pub(super) fn open_image_dialog(
             }
             None => div()
                 .relative()
+                .debug_selector(|| "morph-picture".to_string())
                 .max_h(gpui::px(max_h))
                 .rounded(z(8.))
                 .overflow_hidden()
@@ -356,5 +358,43 @@ mod tests {
         assert_eq!(suggested_image_name("image/png", 0), "moe-19700101-000000.png");
         assert_eq!(suggested_image_name("image/jpeg", 1_764_460_800), "moe-20251130-000000.jpg");
         assert_eq!(suggested_image_name("image/webp", 1_764_464_461), "moe-20251130-010101.webp");
+    }
+}
+
+#[cfg(test)]
+mod morph_tests {
+    use super::*;
+    use crate::view::morph::testkit;
+    use gpui::{TestAppContext, px, size};
+
+    /// A PNG header declaring `w`x`h` (enough for `imagesize`; the pixels never decode).
+    fn png(w: u32, h: u32) -> Vec<u8> {
+        let mut b = vec![0x89, b'P', b'N', b'G', 0x0d, 0x0a, 0x1a, 0x0a, 0, 0, 0, 13, b'I', b'H', b'D', b'R'];
+        b.extend(w.to_be_bytes());
+        b.extend(h.to_be_bytes());
+        b.extend([8, 6, 0, 0, 0, 0, 0, 0, 0]);
+        b
+    }
+
+    /// The lightbox's morph ends exactly on the picture the dialog paints, at several window
+    /// sizes and aspects (landscape, portrait, small, window shorter than the picture).
+    #[gpui::test]
+    fn image_morph_lands_on_the_painted_picture(cx: &mut TestAppContext) {
+        for (win, (iw, ih)) in [
+            (size(px(1200.), px(800.)), (2000, 1000)),
+            (size(px(1000.), px(700.)), (600, 1200)),
+            (size(px(900.), px(600.)), (120, 80)),
+            (size(px(700.), px(420.)), (2000, 1400)),
+        ] {
+            let bytes = png(iw, ih);
+            let vcx = testkit::host(cx, win);
+            testkit::open(vcx, |w, cx| {
+                let tex = std::sync::Arc::new(gpui::Image::from_bytes(gpui::ImageFormat::Png, bytes.clone()));
+                open_image_dialog(w, cx, testkit::TRIGGER, tex, moe_core::Img::new("image/png", bytes.clone()), "t".into(), "o".into(), "d".into());
+            });
+            let to = testkit::land(vcx).expect("morph target");
+            let painted = vcx.debug_bounds("morph-picture").expect("picture painted");
+            testkit::assert_close(to, painted, &format!("{win:?} {iw}x{ih}"));
+        }
     }
 }
