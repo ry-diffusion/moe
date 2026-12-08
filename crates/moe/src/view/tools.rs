@@ -189,7 +189,7 @@ impl Moe {
         // A running subagent: "<latest tool> · <count>", or finished step count when collapsed.
         let activity = if live {
             t.activity.as_ref().map(|(name, n)| {
-                let name = if name.chars().count() > 24 { name.chars().take(23).collect::<String>() + "…" } else { name.clone() };
+                let name = crate::text::ellipsize(name, 24);
                 format!("{name} · {n}")
             })
         } else if !t.subagent_steps.is_empty() {

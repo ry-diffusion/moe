@@ -473,13 +473,7 @@ impl Moe {
 /// so GPUI never clips a line in half.
 fn truncate_popover_text(text: &str, max_chars: usize) -> String {
     let flat: String = text.split_whitespace().collect::<Vec<_>>().join(" ");
-    let mut chars = flat.chars();
-    let head: String = chars.by_ref().take(max_chars).collect();
-    if chars.next().is_none() {
-        head
-    } else {
-        format!("{}…", head.trim_end())
-    }
+    crate::text::cut_chars(&flat, max_chars)
 }
 
 #[cfg(test)]
