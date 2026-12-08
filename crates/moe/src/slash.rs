@@ -64,6 +64,32 @@ pub fn with_builtin(own: Vec<Cmd>, agent: &[Cmd]) -> Vec<Cmd> {
     all
 }
 
+/// Moe's own slash commands: they never reach the agent. One table feeds both the popup and
+/// `moe_command`, so a new command is one row here and one `MoeCmd` arm in `submit_message`.
+pub const MOE_COMMANDS: [(&str, &str, &str); 3] = [
+    ("clear", "cmd-clear", ""),
+    ("remember", "cmd-remember", "[rule]"),
+    ("map", "cmd-map", ""),
+];
+
+#[derive(Debug, PartialEq, Eq)]
+pub enum MoeCmd {
+    Clear,
+    /// The rule text after `/remember`, trimmed (empty = usage hint).
+    Remember(String),
+    Map,
+}
+
+/// `Some` when the (trimmed) composer text is one of Moe's own commands.
+pub fn moe_command(text: &str) -> Option<MoeCmd> {
+    match text {
+        "/clear" => Some(MoeCmd::Clear),
+        "/map" => Some(MoeCmd::Map),
+        "/remember" => Some(MoeCmd::Remember(String::new())),
+        _ => text.strip_prefix("/remember ").map(|r| MoeCmd::Remember(r.trim().to_string())),
+    }
+}
+
 impl Moe {
     /// What the popup lists now; empty when it is closed.
     pub fn slash_items(&self, cx: &gpui::App) -> Vec<Cmd> {
@@ -78,11 +104,10 @@ impl Moe {
         }
         // /clear, /remember, and /map work on the whole composer input, so they are offered when "/" starts it.
         let own = if text.starts_with('/') {
-            vec![
-                Cmd { name: "clear".into(), description: self.i18n.t("cmd-clear"), hint: String::new() },
-                Cmd { name: "remember".into(), description: self.i18n.t("cmd-remember"), hint: "[rule]".into() },
-                Cmd { name: "map".into(), description: self.i18n.t("cmd-map"), hint: String::new() },
-            ]
+            MOE_COMMANDS
+                .iter()
+                .map(|&(name, key, hint)| Cmd { name: name.into(), description: self.i18n.t(key), hint: hint.into() })
+                .collect()
         } else {
             vec![]
         };
@@ -128,6 +153,22 @@ mod tests {
 
     fn cmd(n: &str) -> Cmd {
         Cmd { name: n.into(), ..Cmd::default() }
+    }
+
+    #[test]
+    fn moe_command_covers_every_own_command() {
+        assert_eq!(moe_command("/clear"), Some(MoeCmd::Clear));
+        assert_eq!(moe_command("/map"), Some(MoeCmd::Map));
+        assert_eq!(moe_command("/remember"), Some(MoeCmd::Remember(String::new())));
+        assert_eq!(moe_command("/remember  use tabs "), Some(MoeCmd::Remember("use tabs".into())));
+        // Not Moe's: they go to the agent.
+        for t in ["/clearx", "/clear now", "/maps", "/map x", "/rememberx", "/compact", "clear", "hello /clear", ""] {
+            assert_eq!(moe_command(t), None, "{t:?}");
+        }
+        // Every command the popup lists is recognised by the parser.
+        for (name, _, _) in MOE_COMMANDS {
+            assert!(moe_command(&format!("/{name}")).is_some(), "/{name} is listed but not parsed");
+        }
     }
 
     #[test]
