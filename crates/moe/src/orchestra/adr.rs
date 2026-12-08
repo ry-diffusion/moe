@@ -120,7 +120,7 @@ pub(crate) fn spawn_adr_commit(project: PathBuf, card: Option<i64>, commit: AdrC
             if let Err(e) = commit_adr_retrying(&project, &commit) {
                 tracing::warn!(error = %e, "ADR commit failed");
                 if let Some(c) = card {
-                    crate::store::with("adr note", |db| db.log(c, "note", &format!("ADR commit failed, commit it by hand: {e}")));
+                    crate::store::log_card("adr note", c, "note", &format!("ADR commit failed, commit it by hand: {e}"));
                 }
             }
         })

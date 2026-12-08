@@ -161,7 +161,7 @@ impl Moe {
 
     /// The tools whose answer needs git, `df` or file reads: they reply through [`McpStep::Background`].
     fn is_deferred_tool(tool: &str) -> bool {
-        matches!(tool, "board_list" | "set_base_branch" | "adr" | "spawn_worker")
+        matches!(tool, "board_list" | "board_move" | "set_base_branch" | "adr" | "spawn_worker")
     }
 
     /// Entry of the sessions MCP: the slow tools hand their reads to the background executor,
@@ -312,8 +312,8 @@ impl Moe {
                 }
                 self.save(id);
                 if let Some(c) = card.and_then(|c| crate::store::read("card", |db| db.card(c))).filter(|c| !matches!(c.lane.as_str(), "ready" | "done")) {
-                    crate::store::with("release", |db| db.release(c.id));
-                    let _ = self.move_card(c.id, "inbox", None, Some(&format!("worker ended: {reason}")), cx);
+                    crate::store::send("release", move |db| db.release(c.id));
+                    let _ = self.move_card(c.id, "inbox", Some(&format!("worker ended: {reason}")), cx);
                 }
                 cx.notify();
                 Ok(format!("ended: session {id} stopped and archived{}", card.map_or(String::new(), |c| format!("; card #{c} back to the inbox"))))
@@ -375,7 +375,7 @@ impl Moe {
                 .detach();
                 Ok("Moe restarts in a moment; you keep running and it reattaches.".into())
             }
-            "board_add" | "board_link_design" | "board_design_reply" | "board_move" | "board_decide" | "integrate" => self.board_tool(&req.tool, a, from, cx),
+            "board_add" | "board_link_design" | "board_design_reply" | "board_decide" | "integrate" => self.board_tool(&req.tool, a, from, cx),
             "run_in_terminal" | "read_terminal" | "open_terminal_tab" | "list_terminal_tabs" | "stop_terminal_tab" => self.terminal_tool(&req.tool, a, from, cx),
             other => Err(format!("unknown tool {other}")),
         }
@@ -465,10 +465,10 @@ mod tests {
     /// The tools that answer after a background read, and only them.
     #[test]
     fn only_the_git_and_disk_tools_are_deferred() {
-        for t in ["board_list", "set_base_branch", "adr", "spawn_worker"] {
+        for t in ["board_list", "board_move", "set_base_branch", "adr", "spawn_worker"] {
             assert!(Moe::is_deferred_tool(t), "{t}");
         }
-        for t in ["board_move", "board_add", "integrate", "send_message", "list_sessions"] {
+        for t in ["board_add", "integrate", "send_message", "list_sessions"] {
             assert!(!Moe::is_deferred_tool(t), "{t}");
         }
     }

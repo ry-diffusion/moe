@@ -1,7 +1,10 @@
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
+use std::sync::Arc;
+
 use gpui::Context;
+use moe_db::Card;
 use moe_core::Item;
 
 use crate::app::Moe;
@@ -212,16 +215,61 @@ impl Moe {
         let _g = crate::slow::guard("board_changed");
         self.board_version += 1;
         self.refresh_settings(cx);
-        let (cards, revs) = {
-            let _g = crate::slow::guard("refresh_cards_cache");
-            self.refresh_board()
-        };
-        self.ensure_consequences(&cards, &revs, cx);
-        {
-            let _g = crate::slow::guard("autopilot_soon");
-            self.autopilot_soon(cx);
-        }
+        self.refresh_board_async(cx);
         cx.notify();
+    }
+
+    /// Re-reads the board on moe-io, in order after every queued write (a plain read connection could miss a
+    /// `send` that has not landed and put the old lane back), off the UI thread. Bursts coalesce into one more
+    /// read. A snapshot read before an in-place edit of the cards cache is dropped and read again.
+    fn refresh_board_async(&mut self, cx: &mut Context<Self>) {
+        if self.board_inflight {
+            self.board_again = true;
+            return;
+        }
+        self.board_inflight = true;
+        cx.spawn(async move |this, cx| {
+            loop {
+                let Ok(edits) = this.update(cx, |this, _| this.card_edits) else { return };
+                let snap = crate::store::call("board snapshot", |db| crate::app::build_board_snapshot(db)).await;
+                let again = this.update(cx, |this, cx| {
+                    let mut again = std::mem::take(&mut this.board_again);
+                    match snap {
+                        Some(snap) if edits == this.card_edits => {
+                            let (cards, revs) = this.apply_board_snapshot(snap);
+                            this.ensure_consequences(&cards, &revs, cx);
+                            this.autopilot_soon(cx);
+                        }
+                        Some(_) => again = true,
+                        None => {}
+                    }
+                    if !again {
+                        this.board_inflight = false;
+                    }
+                    cx.notify();
+                    again
+                });
+                if !again.unwrap_or(false) {
+                    return;
+                }
+            }
+        })
+        .detach();
+    }
+
+    /// Puts a card the UI just changed into the cards caches, in place (same position: a move changes no sort key).
+    pub(crate) fn put_card_in_cache(&mut self, card: &Card) {
+        self.card_edits += 1;
+        Arc::make_mut(&mut self.cards_by_id).insert(card.id, card.clone());
+        let sorted = Arc::make_mut(&mut self.cards_sorted);
+        if let Some(slot) = sorted.iter_mut().find(|c| c.id == card.id) {
+            *slot = card.clone();
+        }
+    }
+
+    /// A card from the in-memory cache; the database only when the cache has not seen it yet.
+    pub(crate) fn cached_card(&self, id: i64) -> Option<Card> {
+        self.cards_by_id.get(&id).cloned().or_else(|| self.cached_card(id))
     }
 
     /// An idle compaction ended: flush notices that waited in the queue meanwhile and stop
@@ -248,28 +296,47 @@ impl Moe {
             }
             "worker" => {
                 let (key, tokens, last, sleep_cut) = (s.key.clone(), s.t.usage.tokens, s.t.last_agent_text().unwrap_or_default().to_string(), s.sleep_cut);
-                let Some(c) = s.card_id.and_then(|c| store::read("card", |db| db.card(c))) else { return };
-                let mut c = c;
-                if c.session_key.as_deref() == Some(key.as_str()) {
-                    store::with("heartbeat", |db| db.heartbeat(c.id, c.lease_epoch, LEASE));
-                    if let Some(spent) = store::with("spent", |db| db.add_spent_session(c.id, &key, tokens as i64)) {
-                        c.spent_tokens = spent;
-                    }
-                    if budget_stops_worker(&c.lane, c.spent_tokens, c.budget_tokens) {
-                        tracing::warn!(card = c.id, spent = c.spent_tokens, budget = ?c.budget_tokens, "token budget spent at turn end; stopping the worker");
-                        let note = format!("the card's token budget is spent ({} / {}); a person decides whether to raise it or take over", c.spent_tokens, c.budget_tokens.unwrap_or_default());
-                        let _ = self.move_card(c.id, "needs_you", None, Some(&note), cx);
-                    }
+                let Some(c) = s.card_id.and_then(|c| self.cached_card(c)) else { return };
+                if c.session_key.as_deref() != Some(key.as_str()) {
+                    self.worker_turn_tail(c, sid, sleep_cut, &last, cx);
+                    return;
                 }
-                if !sleep_cut || self.sleeping_until(sid).is_none() {
-                    let full = format!("worker of card #{} \"{}\" ended a turn (card in {}): {}", c.id, c.title, c.lane, short(&last, 500));
-                    self.note_routine(&PathBuf::from(&c.project), format!("turn #{}", c.id), format!("#{} worker ended a turn in {}: {}", c.id, c.lane, short(&last, 200)), full, cx);
-                }
-                self.stop_finished_agents(Some(c.id), cx);
-                self.board_changed(cx);
+                // Lease renewal and the spent-token total are one awaited write on moe-io (the budget decision
+                // reads its result); the UI thread continues when it lands.
+                cx.spawn(async move |this, cx| {
+                    let (cid, epoch, k) = (c.id, c.lease_epoch, key.clone());
+                    let spent = store::call("turn end lease", move |db| {
+                        let _ = db.heartbeat(cid, epoch, LEASE);
+                        db.add_spent_session(cid, &k, tokens as i64)
+                    })
+                    .await;
+                    let _ = this.update(cx, move |this, cx| {
+                        let mut c = c;
+                        if let Some(spent) = spent {
+                            c.spent_tokens = spent;
+                        }
+                        if budget_stops_worker(&c.lane, c.spent_tokens, c.budget_tokens) {
+                            tracing::warn!(card = c.id, spent = c.spent_tokens, budget = ?c.budget_tokens, "token budget spent at turn end; stopping the worker");
+                            let note = format!("the card's token budget is spent ({} / {}); a person decides whether to raise it or take over", c.spent_tokens, c.budget_tokens.unwrap_or_default());
+                            let _ = this.move_card(c.id, "needs_you", Some(&note), cx);
+                        }
+                        this.worker_turn_tail(c, sid, sleep_cut, &last, cx);
+                    });
+                })
+                .detach();
             }
             _ => {}
         }
+    }
+
+    /// The notice and cleanup after a worker's turn on `c`.
+    fn worker_turn_tail(&mut self, c: Card, sid: u64, sleep_cut: bool, last: &str, cx: &mut Context<Self>) {
+        if !sleep_cut || self.sleeping_until(sid).is_none() {
+            let full = format!("worker of card #{} \"{}\" ended a turn (card in {}): {}", c.id, c.title, c.lane, short(last, 500));
+            self.note_routine(&PathBuf::from(&c.project), format!("turn #{}", c.id), format!("#{} worker ended a turn in {}: {}", c.id, c.lane, short(last, 200)), full, cx);
+        }
+        self.stop_finished_agents(Some(c.id), cx);
+        self.board_changed(cx);
     }
 }
 

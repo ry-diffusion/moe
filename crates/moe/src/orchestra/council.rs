@@ -80,7 +80,7 @@ impl Moe {
 }
 
 fn budget(project: &Path) -> i64 {
-    store::read("fsd budget", |db| db.setting(&format!("fsd_budget:{}", project_key(project)))).flatten().and_then(|v| v.parse().ok()).unwrap_or(cn::DEFAULT_BUDGET)
+    store::setting(&format!("fsd_budget:{}", project_key(project))).and_then(|v| v.parse().ok()).unwrap_or(cn::DEFAULT_BUDGET)
 }
 
 fn spent_key(project: &Path) -> String {
@@ -88,12 +88,12 @@ fn spent_key(project: &Path) -> String {
 }
 
 fn spent_today(project: &Path) -> i64 {
-    store::read("fsd spent", |db| db.setting(&spent_key(project))).flatten().and_then(|v| v.parse().ok()).unwrap_or(0)
+    store::setting(&spent_key(project)).and_then(|v| v.parse().ok()).unwrap_or(0)
 }
 
 fn add_spent(project: &Path, tokens: i64) {
     // One SQL UPDATE: councils finishing in parallel must not overwrite each other's total.
-    store::with("fsd spent", |db| db.add_to_setting(&spent_key(project), tokens));
+    store::add_to_setting("fsd spent", &spent_key(project), tokens);
 }
 
 // ---- the model calls ---------------------------------------------------------------------
@@ -312,7 +312,7 @@ impl Moe {
             return;
         }
         let question = format!("{PERMISSION_QUESTION} to run the tool {} on: {}", p.tool.as_deref().unwrap_or(&p.title), p.command.as_deref().or(p.target.as_deref()).unwrap_or(&p.title));
-        let card = s.card_id.and_then(|id| store::read("card", |db| db.card(id)));
+        let card = s.card_id.and_then(|id| self.cached_card(id));
         self.council_start(&project, card, Subject::Permission { sid, idx }, question, cx);
     }
 
@@ -324,7 +324,7 @@ impl Moe {
         let note = |text: &str| {
             tracing::info!(card = id, why = text, "council: question stays with the user");
             if let Some(c) = &card {
-                store::with("council note", |db| db.log(c.id, "note", &format!("Council not used: {text}")));
+                crate::store::log_card("council note", c.id, "note", &format!("Council not used: {text}"));
             }
         };
         // The card's own text counts too: a spec about publishing is not the council's to approve.
@@ -348,7 +348,7 @@ impl Moe {
         self.council.inflight += 1;
         // Persisted before it starts: a restart finds a pending council with no end and tells the user.
         if id != 0 {
-            store::with("council pending", |db| db.log(id, "council", &format!("{COUNCIL_PENDING}: {:?}", job.subject)));
+            crate::store::log_card("council pending", id, "council", &format!("{COUNCIL_PENDING}: {:?}", job.subject));
         }
         tracing::info!(card = id, subject = ?job.subject, "council: deliberating");
         cx.spawn(async move |this, cx| {
@@ -376,7 +376,7 @@ impl Moe {
         let _g = crate::slow::guard("council_done");
         let id = job.card.as_ref().map_or(0, |c| c.id);
         if id != 0 {
-            store::with("council finished", |db| db.log(id, "council", COUNCIL_FINISHED));
+            crate::store::log_card("council finished", id, "council", COUNCIL_FINISHED);
         }
         let project = job.project.display().to_string();
         let o = match r {
@@ -384,7 +384,7 @@ impl Moe {
             Err(e) => {
                 tracing::warn!(card = id, error = %e, "council: no decision; the user decides");
                 if id != 0 {
-                    store::with("council note", |db| db.log(id, "note", &format!("Council could not decide: {}", short(&e, 300))));
+                    crate::store::log_card("council note", id, "note", &format!("Council could not decide: {}", short(&e, 300)));
                 }
                 return;
             }
@@ -395,14 +395,17 @@ impl Moe {
         let record = cn::record(&q, &o.framing, &o.votes, &o.verdict);
         let choice = format!("{}) {}", o.verdict.choice, o.framing.text(o.verdict.choice));
         tracing::info!(card = id, %choice, basis = o.verdict.basis, "council: decided");
-        store::with("council decision", |db| db.add_council_decision(id, &project, &job.question, &choice, &record));
+        {
+            let (p, q, ch, rec) = (project.clone(), job.question.clone(), choice.clone(), record.clone());
+            store::send("council decision", move |db| db.add_council_decision(id, &p, &q, &ch, &rec).map(|_| ()));
+        }
         if id != 0 {
             // A note, not a decision: the decision log feeds the consequences hold.
-            store::with("council note", |db| db.log(id, "note", &record));
+            crate::store::log_card("council note", id, "note", &record);
         }
         let yes = o.verdict.choice == 'B';
         // The council can take minutes: act on the card as it is now, not as it was when asked.
-        let fresh = job.card.as_ref().and_then(|c| store::read("council card", |db| db.card(c.id)));
+        let fresh = job.card.as_ref().and_then(|c| self.cached_card(c.id));
         let moved_on = matches!(job.subject, Subject::Gate | Subject::Escalation)
             && job.card.as_ref().is_some_and(|c0| !outcome_applies(&c0.lane, fresh.as_ref().map(|c| c.lane.as_str()), c0.lease_epoch, fresh.as_ref().map_or(-1, |c| c.lease_epoch)));
         if moved_on {
@@ -410,7 +413,7 @@ impl Moe {
             tracing::info!(card = id, lane = now, "council: outcome ignored, card moved on");
             let by = store::read("council events", |db| db.events(id)).map_or_else(|| "unknown".into(), |ev| moved_by(ev.iter().map(|e| (e.kind.as_str(), e.text.as_str()))));
             let text = format!("council decided {choice}, but the card had already moved on (now in {now}, by {by}); not applied");
-            store::with("council note", |db| db.log(id, "note", &text));
+            crate::store::log_card("council note", id, "note", &text);
             self.board_changed(cx);
             return;
         }
@@ -426,9 +429,9 @@ impl Moe {
             }
             Subject::Gate => {
                 if let Some(c) = job.card.as_ref().filter(|_| yes) {
-                    store::with("ack", |db| db.log(c.id, "decision", &super::consequences::ack_mark(c)));
+                    crate::store::log_card("ack", c.id, "decision", &super::consequences::ack_mark(c));
                     // Back to the inbox: Autopilot starts it and the gate finds the acknowledgement.
-                    let _ = self.move_card(c.id, "inbox", None, Some("Decided by council: start despite the consequences"), cx);
+                    let _ = self.move_card(c.id, "inbox", Some("Decided by council: start despite the consequences"), cx);
                 }
             }
             Subject::Escalation => {
@@ -445,7 +448,7 @@ impl Moe {
     fn council_resume(&mut self, card: &Card, record: &str, cx: &mut Context<Self>) {
         let worker = card.session_key.as_ref().and_then(|k| self.sessions.iter().find(|s| &s.key == k && s.role == "worker" && !s.archived)).map(|s| s.id);
         let lane = if worker.is_some() { "building" } else { "inbox" };
-        if self.move_card(card.id, lane, None, None, cx).is_err() {
+        if self.move_card(card.id, lane, None, cx).is_err() {
             return;
         }
         if let Some(wid) = worker {
@@ -461,12 +464,13 @@ impl Moe {
         }
         tracing::info!(decision = id, card = d.card_id, "council: decision overturned");
         if d.card_id != 0 {
-            if let Some(c) = store::read("card", |db| db.card(d.card_id)) {
-                store::with("unack", |db| db.delete_events(c.id, "decision", &super::consequences::ack_mark(&c)));
+            if let Some(c) = self.cached_card(d.card_id) {
+                let (cid, mark) = (c.id, super::consequences::ack_mark(&c));
+                store::send("unack", move |db| db.delete_events(cid, "decision", &mark));
                 self.council.asked.retain(|(card, _)| *card != c.id);
                 let was_permission = d.question.starts_with(PERMISSION_QUESTION);
                 let note = format!("The user overturned the council's decision ({}). Question: {}{}", d.choice, short(&d.question, 400), if was_permission { ". The tool call was already allowed or rejected; overturning cannot undo it" } else { "" });
-                let _ = self.move_card(c.id, "needs_you", None, Some(&note), cx);
+                let _ = self.move_card(c.id, "needs_you", Some(&note), cx);
                 if let Some(wid) = c.session_key.as_ref().and_then(|k| self.sessions.iter().find(|s| &s.key == k && s.role == "worker" && !s.archived)).map(|s| s.id) {
                     self.send_system(wid, format!("[moe] The user overturned the council's decision ({}). Stop and wait: the user will answer this question: {}", d.choice, short(&d.question, 600)), "note", cx);
                 }

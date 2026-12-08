@@ -533,7 +533,7 @@ impl Moe {
         // The card's active agent time: worker and reviewer turns only (failed ones too: the agent worked).
         if !was_idle_compact && matches!(s.role.as_str(), "worker" | "reviewer") {
             if let Some(card) = s.card_id {
-                crate::store::with("agent_secs", |db| db.add_agent_secs(card, secs as i64));
+                crate::store::send("agent_secs", move |db| db.add_agent_secs(card, secs as i64));
             }
         }
         if was_idle_compact {
