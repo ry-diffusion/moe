@@ -269,11 +269,57 @@ fn last_saved(key: &str) -> Option<u64> {
 /// Hash of what a save would write besides the items: the row columns plus `rest` (the transcript
 /// without items) when the session is loaded.
 fn fingerprint(row: &SessionRow, rest: Option<&Transcript>) -> u64 {
+    hash_of(&fingerprint_text(row, rest.map(rest_json).as_deref()))
+}
+
+fn rest_json(t: &Transcript) -> String {
+    serde_json::to_string(&t.clone_without_items()).unwrap_or_default()
+}
+
+fn fingerprint_text(row: &SessionRow, rest_json: Option<&str>) -> String {
     let mut text = format!("{row:?}");
-    if let Some(t) = rest {
-        text.push_str(&serde_json::to_string(&t.clone_without_items()).unwrap_or_default());
+    if let Some(j) = rest_json {
+        text.push_str(j);
     }
-    hash_of(&text)
+    text
+}
+
+/// The row text of each session as `load_rows` read it (card #336). A loaded transcript is seeded as
+/// "already saved" only against this text, never against the session as it is by then, so a change
+/// made between load and quit still shows as dirty.
+static LOADED_ROW: LazyLock<Mutex<std::collections::HashMap<String, String>>> = LazyLock::new(Default::default);
+
+/// What the background load saw of one transcript, to seed the bookkeeping once it is applied.
+pub struct Seed {
+    rest_json: String,
+    /// Per slice, the hash of the stored body when re-encoding the loaded items gives exactly that
+    /// body; None where it does not (a load-time fix-up changed the slice), so it stays dirty.
+    slices: Vec<Option<u64>>,
+}
+
+/// Slice hashes the writer has no state for yet, from the load. Taken by the writer at its first
+/// save of the session, so a partial save that leans on an unchanged slice finds its hash.
+static SEEDED: LazyLock<Mutex<std::collections::HashMap<String, Vec<u64>>>> = LazyLock::new(Default::default);
+
+/// Records a freshly applied transcript as already saved (card #336): its fingerprint in `LAST`, its
+/// slices in `SENT` and their hashes for the writer. Only what matched the stored bytes at load is
+/// trusted; the rest, or a session whose row changed since `load_rows`, stays dirty.
+pub fn seed_loaded(key: &str, t: &Transcript, seed: Seed) {
+    let Some(row_text) = LOADED_ROW.lock().unwrap_or_else(std::sync::PoisonError::into_inner).remove(key) else { return };
+    if seed.slices.len() != t.items.chunks(CHUNK).count() {
+        return;
+    }
+    let mut sent = vec![];
+    let mut hashes = vec![];
+    for (c, h) in t.items.chunks(CHUNK).zip(&seed.slices) {
+        // A slice the load does not vouch for must not look "unchanged": an empty entry never equals a real one,
+        // and hash 0 never equals a real hash, so the writer rewrites it.
+        sent.push(if h.is_some() { c.to_vec() } else { vec![] });
+        hashes.push(h.unwrap_or(0));
+    }
+    note_saved(key, hash_of(&format!("{row_text}{}", seed.rest_json)));
+    SENT.lock().unwrap_or_else(std::sync::PoisonError::into_inner).insert(key.to_string(), sent);
+    SEEDED.lock().unwrap_or_else(std::sync::PoisonError::into_inner).insert(key.to_string(), hashes);
 }
 
 /// Whether the writer was already sent exactly these items (nothing changed since the last save).
@@ -423,6 +469,7 @@ static SENT: LazyLock<Mutex<std::collections::HashMap<String, Vec<Vec<moe_core::
 
 fn forget(key: &str) {
     SENT.lock().unwrap_or_else(std::sync::PoisonError::into_inner).remove(key);
+    SEEDED.lock().unwrap_or_else(std::sync::PoisonError::into_inner).remove(key);
 }
 
 /// Drops the main thread's copy of an archived session's slices; the next save sends them all again.
@@ -827,6 +874,12 @@ type Written = std::collections::HashMap<String, Vec<u64>>;
 /// slices. A slice the main thread did not send keeps the hash of the last write; with none to
 /// keep (state lost) the save fails and the next one is a full rewrite.
 fn write_snapshot(db: &mut Db, written: &mut Written, chunked: bool, row: &mut SessionRow, snap: &mut Snapshot) -> moe_db::Result<usize> {
+    // Hashes from the load stand in for a first save's missing state (card #336); a seed for a
+    // mismatching slice is 0, which never equals a real hash, so that slice is always rewritten.
+    let seeded = SEEDED.lock().unwrap_or_else(std::sync::PoisonError::into_inner).remove(&row.key);
+    if let Some(h) = seeded {
+        written.entry(row.key.clone()).or_insert(h);
+    }
     let (rest, total, slices) = match snap {
         Snapshot::Full(t) => return write_save(db, written, chunked, row, t),
         Snapshot::Hinted(t, dirty) => return write_save_hinted(db, written, chunked, row, t, Some(dirty)),
@@ -1083,6 +1136,35 @@ fn import_json() {
     tracing::info!(count = n, from = %dir.display(), "old JSON sessions imported into SQLite");
 }
 
+/// An unloaded session from its stored row, with its bookkeeping seeded as saved (card #336).
+fn session_from_row(r: SessionRow, next_id: &mut impl FnMut() -> u64) -> Option<(Session, Option<String>)> {
+    let agent = AgentKind::from_code(&r.agent)?;
+    let level = r.level.as_deref().and_then(|l| Level::ALL.into_iter().find(|x| x.code() == l)).unwrap_or_default();
+    let mut s = Session::new(next_id(), agent, PathBuf::from(&r.cwd), level);
+    s.key = r.key;
+    s.title = r.title;
+    s.model = r.model;
+    s.effort = r.effort;
+    // A row without a branch gets it from git in the launch probe (card #285), not here.
+    s.branch_name = r.branch;
+    s.archived = r.archived;
+    s.perm_mode = r.perm_mode;
+    s.role = r.role;
+    s.card_id = r.card_id;
+    s.worktree = r.worktree.map(PathBuf::from);
+    s.acp_id = r.acp_id;
+    s.last_seq = r.last_seq.max(0) as u64;
+    s.profile_id = r.profile_id;
+    s.last_activity = UNIX_EPOCH + std::time::Duration::from_secs(r.last_activity.max(0) as u64);
+    s.transcript_loaded = false;
+    // On disk as read: what a quit compares against until something changes it. A later load
+    // seeds the transcript part against this same text, never against the session as it is by then.
+    let fp_row = row_fields(&s, r.parent.as_deref());
+    note_saved(&s.key, fingerprint(&fp_row, None));
+    LOADED_ROW.lock().unwrap_or_else(std::sync::PoisonError::into_inner).insert(s.key.clone(), fingerprint_text(&fp_row, None));
+    Some((s, r.parent))
+}
+
 /// Saved sessions in sidebar order, with ids from `next_id` on, parents linked by key. Only the
 /// rows: titles and metadata, no transcripts. Each session is `transcript_loaded == false` until
 /// `load_transcripts` fills it in (card #285), and is not saved before that.
@@ -1093,26 +1175,9 @@ pub fn load_rows(mut next_id: impl FnMut() -> u64) -> Vec<Session> {
     let rows = read("load sessions", Db::session_rows).unwrap_or_default();
     let mut out: Vec<(Session, Option<String>)> = vec![];
     for r in rows {
-        let Some(agent) = AgentKind::from_code(&r.agent) else { continue };
-        let level = r.level.as_deref().and_then(|l| Level::ALL.into_iter().find(|x| x.code() == l)).unwrap_or_default();
-        let mut s = Session::new(next_id(), agent, PathBuf::from(&r.cwd), level);
-        s.key = r.key;
-        s.title = r.title;
-        s.model = r.model;
-        s.effort = r.effort;
-        // A row without a branch gets it from git in the launch probe (card #285), not here.
-        s.branch_name = r.branch;
-        s.archived = r.archived;
-        s.perm_mode = r.perm_mode;
-        s.role = r.role;
-        s.card_id = r.card_id;
-        s.worktree = r.worktree.map(PathBuf::from);
-        s.acp_id = r.acp_id;
-        s.last_seq = r.last_seq.max(0) as u64;
-        s.profile_id = r.profile_id;
-        s.last_activity = UNIX_EPOCH + std::time::Duration::from_secs(r.last_activity.max(0) as u64);
-        s.transcript_loaded = false;
-        out.push((s, r.parent));
+        if let Some(entry) = session_from_row(r, &mut next_id) {
+            out.push(entry);
+        }
     }
     let keys: Vec<(String, u64)> = out.iter().map(|(s, _)| (s.key.clone(), s.id)).collect();
     tracing::info!(count = out.len(), "session rows loaded; transcripts follow");
@@ -1129,16 +1194,22 @@ pub struct LoadedTranscript {
     pub key: String,
     /// Err(the stored text, row and slices) when it could not be parsed.
     pub t: Result<Transcript, (String, String)>,
+    /// What to treat as already saved once `t` is applied (card #336); None when nothing can be trusted.
+    pub seed: Option<Seed>,
 }
 
 /// Reads and parses the transcripts of `keys` (row part, slices, image blobs), off the UI thread.
 pub fn load_transcripts(db: &Db, keys: &[String]) -> moe_db::Result<Vec<LoadedTranscript>> {
     let started = std::time::Instant::now();
     let parts = db.transcript_parts(keys)?;
+    // Per key: the stored slice bodies, kept for the seed after the fix-ups below (card #336).
+    let mut bodies: std::collections::HashMap<String, (bool, Vec<String>)> = std::collections::HashMap::new();
     let mut out: Vec<LoadedTranscript> = parts
         .into_iter()
         .map(|(key, row, slices)| {
+            let mut inline_empty = false;
             let parsed = serde_json::from_str::<Transcript>(&row).and_then(|mut t| {
+                inline_empty = t.items.is_empty();
                 t.items = merge_items(std::mem::take(&mut t.items), &slices)?;
                 Ok(t)
             });
@@ -1150,11 +1221,12 @@ pub fn load_transcripts(db: &Db, keys: &[String]) -> moe_db::Result<Vec<LoadedTr
                         t.items.retain(|it| !matches!(it, moe_core::Item::Permission(p) if p.answer.is_none()));
                     }
                     mark_moe_messages(&mut t);
+                    bodies.insert(key.clone(), (inline_empty, slices));
                     Ok(t)
                 }
                 Err(e) => Err((e.to_string(), [row.as_str()].into_iter().chain(slices.iter().map(String::as_str)).collect::<Vec<_>>().join("\n"))),
             };
-            LoadedTranscript { key, t }
+            LoadedTranscript { key, t, seed: None }
         })
         .collect();
     for l in &mut out {
@@ -1175,6 +1247,17 @@ pub fn load_transcripts(db: &Db, keys: &[String]) -> moe_db::Result<Vec<LoadedTr
                 }
             }
             Err(e) => tracing::warn!(error = %e, "load image blobs failed; images stay unresolved"),
+        }
+    }
+    // Seeds last, from the transcripts exactly as they will be applied. A slice is trusted only when
+    // encoding it again gives the stored bytes (items resolved by hash serialize as saved), so
+    // every fix-up above shows as a dirty slice instead of being hidden (card #336).
+    for l in &mut out {
+        let (Ok(t), Some((true, stored))) = (&l.t, bodies.get(&l.key)) else { continue };
+        let slices: Vec<Option<u64>> = t.items.chunks(CHUNK).enumerate().map(|(i, c)| stored.get(i).filter(|b| serde_json::to_string(c).is_ok_and(|e| e == **b)).map(|b| hash_of(b))).collect();
+        // Slices on disk that the items no longer fill (a fix-up removed some) are not a clean state.
+        if stored.len() == slices.len() {
+            l.seed = Some(Seed { rest_json: rest_json(t), slices });
         }
     }
     tracing::info!(count = out.len(), ms = started.elapsed().as_millis() as u64, "transcripts loaded");
@@ -1566,6 +1649,127 @@ mod tests {
         assert_eq!(plan_quit(&list).1.len(), 0, "clean");
         s.t.push_user("hello".into(), vec![]);
         assert_eq!(plan_quit(&[(&s, None)]).1.len(), 1, "new item");
+    }
+
+    /// What `load_rows` + the background load + `apply_loaded` do at launch, on a database file.
+    fn launch(path: &std::path::Path, loaded_keys: &[String]) -> Vec<Session> {
+        let db = Db::open(path).unwrap();
+        let mut n = 0;
+        let mut sessions: Vec<Session> = db.session_rows().unwrap().into_iter().filter_map(|r| session_from_row(r, &mut || { n += 1; n })).map(|(s, _)| s).collect();
+        for l in load_transcripts(&db, loaded_keys).unwrap() {
+            let s = sessions.iter_mut().find(|s| s.key == l.key).unwrap();
+            if s.apply_transcript(l.t) && let Some(seed) = l.seed {
+                seed_loaded(&s.key, &s.t, seed);
+            }
+        }
+        sessions
+    }
+
+    /// A database with `n_loaded` sessions of 120 items (3 slices) and `n_rows` rows without a transcript.
+    fn launch_db(name: &str, n_loaded: usize, n_rows: usize) -> (moe_tmp::TempPath, std::path::PathBuf, Vec<String>) {
+        let (mut db, p) = temp_db(name);
+        let path = p.path().join("moe.db");
+        // The slice format is on for this database: no backup copy into the real data directory.
+        db.set_setting("chunks_backup", "test").unwrap();
+        let mut loaded = vec![];
+        for i in 0..n_loaded {
+            let key = format!("{name}-loaded-{i}");
+            let mut s = unloaded(&key, "t");
+            s.transcript_loaded = true;
+            for j in 0..120 {
+                s.t.push_user(format!("message {j}"), vec![]);
+            }
+            let mut row = row_fields(&s, None);
+            let mut t = s.t.clone();
+            write_save(&mut db, &mut Written::new(), true, &mut row, &mut t).unwrap();
+            loaded.push(key);
+        }
+        seed_rows(&mut db, &(0..n_rows).map(|i| format!("{name}-row-{i}")).collect::<Vec<_>>());
+        (p, path, loaded)
+    }
+
+    #[test]
+    fn a_restart_right_after_launch_with_no_activity_writes_nothing() {
+        let (_p, path, loaded) = launch_db("quit-seeded", 3, 10);
+        let sessions = launch(&path, &loaded);
+        assert_eq!(sessions.len(), 13);
+        let stats = quit_through_writer(&path, &sessions);
+        assert_eq!(stats, QuitStats { sessions: 13, row_writes: 0, full_saves: 0 });
+    }
+
+    #[test]
+    fn an_edit_after_load_is_written_and_only_the_edit() {
+        let (_p, path, loaded) = launch_db("quit-seeded-edit", 2, 3);
+        let mut sessions = launch(&path, &loaded);
+        sessions[0].t.push_user("after load".into(), vec![]);
+        sessions.iter_mut().find(|s| s.key.ends_with("row-0")).unwrap().title = "renamed row".into();
+        let stats = quit_through_writer(&path, &sessions);
+        assert_eq!((stats.row_writes, stats.full_saves), (1, 1), "the edited transcript and the renamed row only");
+        let db = Db::open(&path).unwrap();
+        assert_eq!(load(&db, &sessions[0].key).items.len(), 121);
+        assert_eq!(load(&db, &loaded[1]).items.len(), 120);
+        assert!(db.session_rows().unwrap().iter().any(|r| r.title == "renamed row"));
+    }
+
+    /// The seeded SENT has to come with the writer's hashes: a normal per-turn save of a seeded session
+    /// sends only the changed slice and must not fail on "unchanged but never written".
+    #[test]
+    fn a_partial_save_of_a_seeded_session_keeps_the_untouched_slices() {
+        let (_p, path, loaded) = launch_db("quit-seeded-partial", 1, 0);
+        let mut sessions = launch(&path, &loaded);
+        let s = &mut sessions[0];
+        s.t.push_user("one more".into(), vec![]);
+        let row = row_of(s, None).unwrap();
+        CHUNKED.store(1, std::sync::atomic::Ordering::SeqCst);
+        let job = Job::Save(Box::new(row), Box::new(snapshot(&s.key, &s.t)));
+        run_writer(&path, vec![job]);
+        let db = Db::open(&path).unwrap();
+        assert_eq!(load(&db, &loaded[0]).items.len(), 121);
+    }
+
+    /// A load-time fix-up (here: a prompt nobody can answer is dropped) is not on disk, so the session is not "saved".
+    #[test]
+    fn a_load_time_fixup_leaves_the_session_dirty() {
+        let (mut db, p) = temp_db("quit-seeded-fixup");
+        let path = p.path().join("moe.db");
+        let key = "quit-seeded-fixup-a".to_string();
+        let mut s = unloaded(&key, "t");
+        s.transcript_loaded = true;
+        s.t.push_user("hi".into(), vec![]);
+        let perm: moe_core::Permission = serde_json::from_value(serde_json::json!({"rpc_id": 1, "title": "Run", "command": "ls", "options": [], "answer": null})).expect("permission json");
+        s.t.items.push(moe_core::Item::Permission(perm));
+        let mut row = row_fields(&s, None);
+        let mut t = s.t.clone();
+        write_save(&mut db, &mut Written::new(), true, &mut row, &mut t).unwrap();
+        drop(db);
+        let sessions = launch(&path, &[key]);
+        assert_eq!(sessions[0].t.items.len(), 1, "the unanswerable prompt was dropped at load");
+        assert_eq!(plan_quit(&[(&sessions[0], None)]).1.len(), 1, "so it still has something to save");
+    }
+
+    /// Launch → quit on a COPY of moe.db: `MOE_BENCH_DB=/copy/moe.db cargo test -p moe bench_launch_then_quit -- --ignored --nocapture`.
+    /// Loads every non-archived transcript like the app does and prints what a quit with no activity plans.
+    #[test]
+    #[ignore = "needs MOE_BENCH_DB, a copy of a real moe.db"]
+    fn bench_launch_then_quit() {
+        let Ok(path) = std::env::var("MOE_BENCH_DB") else { return };
+        let db = Db::open(std::path::Path::new(&path)).unwrap();
+        let mut n = 0;
+        let (mut sessions, parents): (Vec<Session>, Vec<Option<String>>) = db.session_rows().unwrap().into_iter().filter_map(|r| session_from_row(r, &mut || { n += 1; n })).unzip();
+        let keys: Vec<String> = sessions.iter().filter(|s| !s.archived).map(|s| s.key.clone()).collect();
+        let t = std::time::Instant::now();
+        let loaded = load_transcripts(&db, &keys).unwrap();
+        println!("load + seed of {} transcripts: {:?}", loaded.len(), t.elapsed());
+        let seeded = loaded.iter().filter(|l| l.seed.is_some()).count();
+        for l in loaded {
+            let s = sessions.iter_mut().find(|s| s.key == l.key).unwrap();
+            if s.apply_transcript(l.t) && let Some(seed) = l.seed {
+                seed_loaded(&s.key, &s.t, seed);
+            }
+        }
+        let list: Vec<(&Session, Option<&str>)> = sessions.iter().zip(&parents).map(|(s, p)| (s, p.as_deref())).collect();
+        let (rows, fulls) = plan_quit(&list);
+        println!("seeded {seeded}; stats = sessions {}, row_writes {}, full_saves {}", list.len(), rows.len(), fulls.len());
     }
 
     fn snapshot_for_test(key: &str, t: &Transcript) {

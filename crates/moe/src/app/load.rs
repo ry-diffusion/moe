@@ -47,12 +47,14 @@ impl Session {
     }
 
     /// Puts a loaded transcript in. A transcript that could not be parsed is backed up, and the
-    /// session carries on empty (never saved over the row if even the backup failed).
-    pub fn apply_transcript(&mut self, loaded: Result<moe_core::Transcript, (String, String)>) {
+    /// session carries on empty (never saved over the row if even the backup failed). True when a
+    /// parsed transcript was put in.
+    pub fn apply_transcript(&mut self, loaded: Result<moe_core::Transcript, (String, String)>) -> bool {
         self.transcript_loading = false;
         if self.transcript_loaded {
-            return;
+            return false;
         }
+        let ok = loaded.is_ok();
         match loaded {
             Ok(t) => self.t = t,
             Err((error, raw)) => {
@@ -62,6 +64,7 @@ impl Session {
             }
         }
         self.transcript_loaded = true;
+        ok
     }
 }
 
@@ -108,7 +111,12 @@ impl Moe {
         let mut ids = vec![];
         for l in loaded {
             if let Some(s) = self.sessions.iter_mut().find(|s| s.key == l.key) {
-                s.apply_transcript(l.t);
+                // What the load read is on disk as it is: a restart need not save it again (card #336).
+                if s.apply_transcript(l.t)
+                    && let Some(seed) = l.seed
+                {
+                    crate::store::seed_loaded(&s.key, &s.t, seed);
+                }
                 ids.push(s.id);
             }
         }
