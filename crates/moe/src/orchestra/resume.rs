@@ -62,7 +62,7 @@ pub(super) fn plan_validating(lane: &str, events: &[Ev], head: Option<&str>, rev
     if over_budget {
         return ValidatingPlan::NeedsYou("Moe restarted while this card was in validating and its token budget is spent; it was not re-run. A person decides.".into());
     }
-    let resumes = recent.iter().filter(|(k, t)| k == "gate" && t.starts_with(RESUMED)).count();
+    let resumes = recent.iter().filter(|(k, t)| k == "gate" && t.contains(RESUMED)).count();
     if resumes >= MAX_RESUMES {
         return ValidatingPlan::NeedsYou(format!("Moe restarted {resumes} times with this card in validating and it never finished; a person needs to look."));
     }
@@ -212,6 +212,15 @@ mod tests {
         assert!(matches!(plan_validating("validating", &e, None, false, false), ValidatingPlan::NeedsYou(_)));
         let one = [ev("move", "→ validating"), ev("gate", RESUMED)];
         assert_eq!(plan_validating("validating", &one, None, false, false), ValidatingPlan::Regate);
+    }
+
+    /// The cap must count the text cards.rs really logs, where the marker is at the end.
+    #[test]
+    fn the_resume_cap_counts_the_real_log_text() {
+        let regate = format!("Moe restarted while this card was in validating: running the gates again ({RESUMED})");
+        let e = [ev("move", "→ validating"), ev("gate", &regate), ev("gate", &regate)];
+        assert!(matches!(plan_validating("validating", &e, None, false, false), ValidatingPlan::NeedsYou(_)));
+        assert_eq!(plan_validating("validating", &e[..2], None, false, false), ValidatingPlan::Regate);
     }
 
     /// Kill the app after each step of validating: every prefix resumes in a defined way.
