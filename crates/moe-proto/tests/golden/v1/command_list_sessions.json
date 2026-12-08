@@ -1,0 +1,11 @@
+{
+  "data": {
+    "all": true,
+    "project": "demo",
+    "session_id": "a1b2c3",
+    "status": "idle"
+  },
+  "id": "c-1",
+  "type": "list_sessions",
+  "v": 1
+}

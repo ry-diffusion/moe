@@ -1,0 +1,19 @@
+[package]
+name = "moe-proto"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+description = "The versioned wire contract between a Moe daemon and its clients (ADR 0049). No I/O; builds for native and wasm32."
+
+[dependencies]
+moe-core.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+
+[dev-dependencies]
+# Only the sync test reads the sessions MCP tool definitions; never part of the wasm build.
+moe-mcp.workspace = true
+
+[lints]
+workspace = true

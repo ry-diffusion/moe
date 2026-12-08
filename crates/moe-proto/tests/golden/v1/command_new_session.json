@@ -1,0 +1,14 @@
+{
+  "data": {
+    "agent": "codex",
+    "cwd": "/work/demo",
+    "effort": "high",
+    "model": "some-model",
+    "perm_mode": "default",
+    "prompt": "Look at the parser.",
+    "title": "Try it"
+  },
+  "id": "c-1",
+  "type": "new_session",
+  "v": 1
+}

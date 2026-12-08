@@ -1,0 +1,258 @@
+//! Golden JSON for protocol v1: one fixture per frame kind under `tests/golden/v1/`.
+//!
+//! The fixture is the contract. If a change to a type alters its JSON, this test fails and the
+//! diff of the fixture is what a reviewer reads: an additive change is a new optional field or
+//! a new kind; anything else is breaking and needs a new major (`golden/v2`).
+//! After an intended change, regenerate with `MOE_PROTO_BLESS=1 cargo test -p moe-proto --test golden`.
+//! Fixtures are public: no hostnames, company names or real paths.
+
+use std::collections::BTreeSet;
+use std::fs;
+use std::path::PathBuf;
+
+use moe_proto::*;
+use serde::Serialize;
+use serde::de::DeserializeOwned;
+use serde_json::{Value, json};
+
+fn dir() -> PathBuf {
+    PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/golden/v1")
+}
+
+/// Compares `value`'s JSON with the fixture `name`, and checks the fixture parses back to `value`.
+fn golden<T: Serialize + DeserializeOwned + PartialEq + std::fmt::Debug>(name: &str, value: &T) {
+    let path = dir().join(format!("{name}.json"));
+    let got = serde_json::to_value(value).unwrap();
+    if std::env::var_os("MOE_PROTO_BLESS").is_some() {
+        fs::write(&path, serde_json::to_string_pretty(&got).unwrap() + "\n").unwrap();
+    }
+    let text = fs::read_to_string(&path).unwrap_or_else(|e| panic!("missing fixture {}: {e} (run with MOE_PROTO_BLESS=1)", path.display()));
+    let want: Value = serde_json::from_str(&text).unwrap();
+    assert_eq!(got, want, "wire shape of {name} changed: review the fixture diff, bump the protocol if it is breaking");
+    let back: T = serde_json::from_value(want).unwrap();
+    assert_eq!(&back, value, "{name} does not parse back to its value");
+}
+
+fn s(x: &str) -> String {
+    x.to_string()
+}
+
+fn cmd(c: Command) -> CommandFrame {
+    CommandFrame { v: PROTOCOL, id: s("c-1"), command: c }
+}
+
+fn ev(e: Event) -> Envelope {
+    Envelope { v: PROTOCOL, seq: 42, ts: 1_780_000_000_000, event: e }
+}
+
+fn session() -> SessionInfo {
+    SessionInfo {
+        session_id: s("a1b2c3"),
+        title: s("Fix the parser"),
+        agent: s("claude"),
+        cwd: s("/work/demo"),
+        status: SessionStatus::Running,
+        parent: Some(s("d4e5f6")),
+        plan: vec![PlanStep { content: s("Read the tests"), status: PlanStatus::Done }, PlanStep { content: s("Fix it"), status: PlanStatus::Running }],
+        last_message: Some(s("Working on it.")),
+        turns: 3,
+        tokens: 12_345,
+    }
+}
+
+fn card() -> CardView {
+    CardView {
+        id: 7,
+        title: s("Add the thing"),
+        lane: Lane::NeedsYou,
+        urgent: true,
+        spec: s("Done when the thing works."),
+        note: s("Waiting on a decision."),
+        worker: Some(s("a1b2c3")),
+        branch: Some(s("moe/card-7")),
+        attempts: 2,
+        tokens: 900,
+        depends_on: vec![3, 5],
+        consequences: Some(Consequences {
+            affected: vec![moe_core::consequences::Affected { who: s("users"), how: s("see a new button") }],
+            axes: std::array::from_fn(|i| moe_core::consequences::Axis { score: u8::try_from(i).unwrap(), reason: format!("axis {i}") }),
+            mitigations: vec![s("ship behind a flag")],
+            irreversible: false,
+        }),
+    }
+}
+
+fn permission() -> Permission {
+    Permission {
+        rpc_id: json!(9),
+        title: s("Run a command"),
+        command: Some(s("cargo test")),
+        tool: Some(s("Bash")),
+        target: Some(s("cargo test")),
+        session_always: false,
+        options: vec![
+            moe_core::PermOption { id: s("allow"), name: s("Allow"), kind: s("allow_once") },
+            moe_core::PermOption { id: s("reject"), name: s("Reject"), kind: s("reject_once") },
+        ],
+        answer: None,
+        questions: vec![],
+        picked: vec![],
+        page: 0,
+        other: vec![],
+        skipped: vec![],
+        cursor: 0,
+    }
+}
+
+fn commands() -> Vec<Command> {
+    let image = ImageRef { mime: s("image/png"), sha256: s("0f0e0d0c0b0a09080706050403020100ffeeddccbbaa99887766554433221100") };
+    vec![
+        Command::ListProjects,
+        Command::ListSessions { all: Some(true), status: Some(SessionStatus::Idle), project: Some(s("demo")), session_id: Some(s("a1b2c3")) },
+        Command::GetSession { session_id: s("a1b2c3"), since_item: Some(10) },
+        Command::GetTranscriptPage { session_id: s("a1b2c3"), before: Some(50), limit: 25 },
+        Command::BoardSnapshot { project: Some(s("/work/demo")), card: Some(7), lanes: vec![Lane::Building, Lane::Ready], all: Some(false) },
+        Command::GetCard { card: 7, project: Some(s("/work/demo")) },
+        Command::GetBlob { sha256: image.sha256.clone() },
+        Command::ListDir { path: s("/work/demo/src") },
+        Command::NewSession {
+            title: Some(s("Try it")),
+            prompt: Some(s("Look at the parser.")),
+            agent: Some(s("codex")),
+            cwd: s("/work/demo"),
+            model: Some(s("some-model")),
+            effort: Some(s("high")),
+            perm_mode: Some(s("default")),
+        },
+        Command::Send { session_id: s("a1b2c3"), message: s("Also run the lints."), priority: Some(Delivery::Later), images: vec![image] },
+        Command::Steer { session_id: s("a1b2c3"), message: s("Use the other approach.") },
+        Command::Cancel { session_id: s("a1b2c3") },
+        Command::AnswerPermission { session_id: s("a1b2c3"), index: 12, option_id: s("allow") },
+        Command::Stop { session_id: s("a1b2c3"), end: Some(true), reason: Some(s("No longer needed")) },
+        Command::Archive { session_id: s("a1b2c3") },
+        Command::UploadBlob { mime: s("image/png"), data: s("iVBORw0KGgo=") },
+        Command::MoveCard { card: 7, lane: Lane::Ready, note: Some(s("Verified.")), depends_on: Some(vec![3]), project: Some(s("/work/demo")) },
+        Command::DecideCard { card: 7, text: s("Use a flag."), project: Some(s("/work/demo")) },
+        Command::AcknowledgeConsequences { card: 7, project: Some(s("/work/demo")) },
+        Command::TermOpen { cwd: Some(s("/work/demo")), title: Some(s("dev server")) },
+        Command::TermInput { tab: s("t-1"), data: s("bHMK") },
+        Command::TermResize { tab: s("t-1"), cols: 120, rows: 40 },
+        Command::TermClose { tab: s("t-1") },
+        Command::OpenStream { port: 3000 },
+        Command::ForwardPort { port: 3000 },
+        Command::UnforwardPort { port: 3000 },
+        Command::ListDevices,
+        Command::RevokeDevice { device_id: s("dev-1") },
+        Command::GrantScope { device_id: s("dev-1"), scope: s("control") },
+        Command::Ping,
+    ]
+}
+
+fn events() -> Vec<Event> {
+    vec![
+        Event::SessionUpserted { session: session() },
+        Event::ItemAppended { session_id: s("a1b2c3"), index: 4, item: Item::Agent { text: s("Done."), images: vec![] } },
+        Event::ItemUpdated { session_id: s("a1b2c3"), index: 4, item: Item::Thought { text: s("Hmm.") } },
+        Event::StatusChanged { session_id: s("a1b2c3"), status: SessionStatus::Idle },
+        Event::PermissionRequested { session_id: s("a1b2c3"), index: 5, permission: permission() },
+        Event::CardChanged { card: card() },
+        Event::BoardVersion { version: 88 },
+        Event::Notice { level: NoticeLevel::Warn, title: s("Disk is low"), body: Some(s("2 GB left.")), session_id: Some(s("a1b2c3")) },
+        Event::ResourceSample { cpu_percent: 12.5, mem_bytes: 1_073_741_824, processes: 214 },
+        Event::TermOutput { tab: s("t-1"), data: s("aGkK") },
+        Event::PortDetected { port: 3000, process: Some(s("node")) },
+        Event::StreamData { stream: 1, data: s("aGkK") },
+        Event::StreamClosed { stream: 1, reason: Some(s("peer closed")) },
+        Event::Resync { head_seq: 4000 },
+        Event::Reply { id: s("c-1"), data: json!({"ok": true}) },
+        Event::Error { id: Some(s("c-1")), code: ErrorCode::Forbidden, message: s("scope read-only") },
+    ]
+}
+
+#[test]
+fn handshake() {
+    golden("hello", &HelloFrame { hello: Hello { protocol: PROTOCOL, client: ClientKind::Desktop, resume_from: Some(41) } });
+    golden("hello_fresh", &HelloFrame { hello: Hello { protocol: PROTOCOL, client: ClientKind::Web, resume_from: None } });
+    golden("welcome", &WelcomeFrame { welcome: Welcome { protocol_min: ProtoVersion(1), protocol_max: PROTOCOL, head_seq: 4000 } });
+}
+
+#[test]
+fn commands_match_their_fixtures() {
+    for c in commands() {
+        let name = format!("command_{}", c.kind());
+        golden(&name, &cmd(c));
+    }
+}
+
+#[test]
+fn events_match_their_fixtures() {
+    for e in events() {
+        let name = format!("event_{}", e.kind());
+        golden(&name, &ev(e));
+    }
+}
+
+#[test]
+fn error_codes() {
+    let all = [
+        ErrorCode::UnsupportedProtocol,
+        ErrorCode::BadRequest,
+        ErrorCode::UnknownCommand,
+        ErrorCode::Unauthorized,
+        ErrorCode::Forbidden,
+        ErrorCode::NotFound,
+        ErrorCode::Conflict,
+        ErrorCode::RateLimited,
+        ErrorCode::Busy,
+        ErrorCode::Internal,
+    ];
+    golden("error_codes", &all.to_vec());
+}
+
+#[test]
+fn every_kind_has_a_fixture_and_every_fixture_a_kind() {
+    let kinds: Vec<_> = commands().iter().map(Command::kind).collect();
+    assert_eq!(kinds, Command::KINDS, "Command::KINDS and the command samples disagree");
+    let kinds: Vec<_> = events().iter().map(Event::kind).collect();
+    assert_eq!(kinds, Event::KINDS, "Event::KINDS and the event samples disagree");
+
+    let mut want: BTreeSet<String> = ["hello", "hello_fresh", "welcome", "error_codes", "event_unknown_kind", "event_unknown_error_code"].map(s).into();
+    want.extend(Command::KINDS.iter().map(|k| format!("command_{k}")));
+    want.extend(Event::KINDS.iter().map(|k| format!("event_{k}")));
+    let have: BTreeSet<String> = fs::read_dir(dir())
+        .unwrap()
+        .map(|e| e.unwrap().path())
+        .filter(|p| p.extension().is_some_and(|x| x == "json"))
+        .map(|p| p.file_stem().unwrap().to_string_lossy().into_owned())
+        .collect();
+    assert_eq!(have, want, "fixtures and kinds differ (left: on disk, right: expected)");
+}
+
+/// Forward compatibility, locked with hand-written input a newer daemon could send.
+#[test]
+fn a_client_survives_a_newer_daemon() {
+    let read = |name: &str| fs::read_to_string(dir().join(format!("{name}.json"))).unwrap();
+    let e: Envelope = serde_json::from_str(&read("event_unknown_kind")).unwrap();
+    assert_eq!(e.event, Event::Unknown);
+    assert_eq!(e.seq, 43);
+    let e: Envelope = serde_json::from_str(&read("event_unknown_error_code")).unwrap();
+    assert!(matches!(e.event, Event::Error { code: ErrorCode::Unknown, .. }));
+}
+
+/// Unknown extra fields are ignored in both directions.
+#[test]
+fn unknown_fields_are_ignored() {
+    let c: CommandFrame = serde_json::from_str(r#"{"v":1,"id":"x","type":"cancel","data":{"session_id":"a","future":1},"extra":true}"#).unwrap();
+    assert_eq!(c.command, Command::Cancel { session_id: s("a") });
+}
+
+/// Images are stored and sent as `{mime, sha256}`; the bytes travel through blobs.
+#[test]
+fn an_item_with_an_image_goes_by_hash() {
+    let item = Item::User { text: s("look"), images: vec![moe_core::Img::new("image/png", vec![1, 2, 3])], at: 5, system: None };
+    let v = serde_json::to_value(ev(Event::ItemAppended { session_id: s("a"), index: 0, item })).unwrap();
+    let img = &v["data"]["item"]["User"]["images"][0];
+    assert_eq!(img["mime"], "image/png");
+    assert_eq!(img["sha256"].as_str().unwrap().len(), 64);
+    assert!(img.get("data").is_none(), "bytes must not ride in the item");
+}
