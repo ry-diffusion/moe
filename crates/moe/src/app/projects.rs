@@ -98,12 +98,17 @@ pub enum NewProjectAction {
     Refuse,
 }
 
+/// Same folder through a trailing slash, `..` or a symlink (falls back to path equality).
+pub fn same_folder(a: &std::path::Path, b: &std::path::Path) -> bool {
+    a == b || matches!((std::fs::canonicalize(a), std::fs::canonicalize(b)), (Ok(x), Ok(y)) if x == y)
+}
+
 /// Pure decision: workers' worktrees are refused, known projects just open their
 /// orchestrator, new folders (git or not) are added first.
 pub fn new_project_action(picked: &std::path::Path, projects: &[PathBuf], is_worker_worktree: bool) -> NewProjectAction {
     if is_worker_worktree {
         NewProjectAction::Refuse
-    } else if projects.iter().any(|p| p == picked) {
+    } else if projects.iter().any(|p| same_folder(p, picked)) {
         NewProjectAction::StartOrchestrator
     } else {
         NewProjectAction::AddAndStartOrchestrator
@@ -114,7 +119,7 @@ impl Moe {
     /// Adds a project folder (no-op when known, or a worker's worktree), remembers it, and finds
     /// its icon and worktrees right away (startup only does that for the projects it loaded).
     pub fn add_project(&mut self, p: PathBuf, cx: &mut Context<Self>) {
-        if !self.projects.contains(&p) && !crate::orchestra::is_worker_worktree(&p) {
+        if !self.projects.iter().any(|k| same_folder(k, &p)) && !crate::orchestra::is_worker_worktree(&p) {
             tracing::info!(project = %p.display(), "project added");
             self.projects.push(p.clone());
             self.save_settings();
@@ -375,7 +380,9 @@ impl Moe {
         .detach();
     }
 
-    fn apply_new_project(&mut self, p: PathBuf, cx: &mut Context<Self>) {
+    fn apply_new_project(&mut self, picked: PathBuf, cx: &mut Context<Self>) {
+        // A known project keeps its stored form, so its orchestrator is found, not duplicated.
+        let p = self.projects.iter().find(|k| same_folder(k, &picked)).cloned().unwrap_or(picked);
         let action = new_project_action(&p, &self.projects, crate::orchestra::is_worker_worktree(&p));
         tracing::info!(folder = %p.display(), ?action, "new project picked");
         match action {
@@ -427,8 +434,21 @@ mod tests {
         assert_eq!(new_project_action(Path::new("/w"), &known, true), NewProjectAction::Refuse);
         // A worker worktree is refused even when it is somehow already listed.
         assert_eq!(new_project_action(Path::new("/a"), &known, true), NewProjectAction::Refuse);
+        // Another spelling of a known folder (trailing slash, `..`) is the same project.
+        assert_eq!(new_project_action(Path::new("/a/"), &known, false), NewProjectAction::StartOrchestrator);
         // Not being a git repo does not matter here: it is still added.
         assert_eq!(new_project_action(Path::new("/not-git"), &[], false), NewProjectAction::AddAndStartOrchestrator);
+    }
+
+    #[test]
+    fn a_symlinked_spelling_is_the_same_folder() {
+        let d = std::env::temp_dir().join(format!("moe-321-{}", std::process::id()));
+        let real = d.join("real");
+        std::fs::create_dir_all(&real).unwrap();
+        let link = d.join("link");
+        std::os::unix::fs::symlink(&real, &link).unwrap();
+        assert_eq!(new_project_action(&link, &[real], false), NewProjectAction::StartOrchestrator);
+        std::fs::remove_dir_all(&d).ok();
     }
 
     #[test]
