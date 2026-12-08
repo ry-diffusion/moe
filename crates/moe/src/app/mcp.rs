@@ -109,8 +109,24 @@ impl Moe {
                     .detach();
                     continue;
                 }
-                let r = this.update(cx, |this, cx| this.handle_mcp(&call.req, cx));
-                let _ = call.reply.send(r.unwrap_or_else(|_| Err("moe is closing".into())));
+                match this.update(cx, |this, cx| this.handle_mcp_step(&call.req, cx)) {
+                    Ok(McpStep::Now(r)) => {
+                        let _ = call.reply.send(r);
+                    }
+                    // Slow reads run off the main thread; the reply goes out when the main-thread half is done.
+                    Ok(McpStep::Background(work)) => {
+                        let this = this.clone();
+                        cx.spawn(async move |cx| {
+                            let finish = cx.background_executor().spawn(async move { work() }).await;
+                            let r = this.update(cx, |this, cx| finish(this, cx)).unwrap_or_else(|_| Err("moe is closing".into()));
+                            let _ = call.reply.send(r);
+                        })
+                        .detach();
+                    }
+                    Err(_) => {
+                        let _ = call.reply.send(Err("moe is closing".into()));
+                    }
+                }
             }
         })
         .detach();
@@ -143,6 +159,32 @@ impl Moe {
         self.authenticate_call(req).session
     }
 
+    /// The tools whose answer needs git, `df` or file reads: they reply through [`McpStep::Background`].
+    fn is_deferred_tool(tool: &str) -> bool {
+        matches!(tool, "board_list" | "set_base_branch" | "adr" | "spawn_worker")
+    }
+
+    /// Entry of the sessions MCP: the slow tools hand their reads to the background executor,
+    /// every other tool answers at once.
+    fn handle_mcp_step(&mut self, req: &moe_mcp::Request, cx: &mut Context<Self>) -> McpStep {
+        if !Self::is_deferred_tool(&req.tool) {
+            return McpStep::Now(self.handle_mcp(req, cx));
+        }
+        tracing::info!(tool = %req.tool, from = ?req.from, "sessions MCP call (answered after a background read)");
+        let auth = self.authenticate_call(req);
+        let step = Self::check_mcp_role(req, &auth).and_then(|()| self.board_deferred(&req.tool, &req.args, auth.session));
+        step.unwrap_or_else(|e| McpStep::Now(Err(e)))
+    }
+
+    /// The one role guard of the sessions MCP; `board_tool` keeps only the own-card/epoch check.
+    fn check_mcp_role(req: &moe_mcp::Request, auth: &Caller) -> Result<(), String> {
+        let a = &req.args;
+        let role = auth.role.as_str();
+        let card = a["card"].as_i64().or_else(|| a["card"].as_str().and_then(|s| s.trim_start_matches('#').parse().ok()));
+        let from_lane = card.filter(|_| req.tool == "board_move").and_then(|c| crate::store::read("card", |db| db.card(c))).map(|c| c.lane);
+        crate::orchestra::tool_allowed(role, &req.tool, from_lane.as_deref(), a["lane"].as_str())
+    }
+
     fn handle_mcp(&mut self, req: &moe_mcp::Request, cx: &mut Context<Self>) -> Result<String, String> {
         tracing::info!(tool = %req.tool, from = ?req.from, "sessions MCP call");
         let a = &req.args;
@@ -160,13 +202,7 @@ impl Moe {
             resolve_target(v, &live, &orchestrators, me.and_then(|m| m.parent))
         };
         let from = auth.session;
-        {
-            // The one role guard of this entry point; board_tool keeps only the own-card/epoch check.
-            let role = auth.role.as_str();
-            let card = a["card"].as_i64().or_else(|| a["card"].as_str().and_then(|s| s.trim_start_matches('#').parse().ok()));
-            let from_lane = card.filter(|_| req.tool == "board_move").and_then(|c| crate::store::read("card", |db| db.card(c))).map(|c| c.lane);
-            crate::orchestra::tool_allowed(role, &req.tool, from_lane.as_deref(), a["lane"].as_str())?;
-        }
+        Self::check_mcp_role(req, &auth)?;
         match req.tool.as_str() {
             "list_sessions" => {
                 // One entry in full when asked by session_id; otherwise the lean default (live + own children).
@@ -339,7 +375,7 @@ impl Moe {
                 .detach();
                 Ok("Moe restarts in a moment; you keep running and it reattaches.".into())
             }
-            "board_list" | "board_add" | "board_link_design" | "board_design_reply" | "board_move" | "board_decide" | "spawn_worker" | "integrate" | "set_base_branch" | "adr" => self.board_tool(&req.tool, a, from, cx),
+            "board_add" | "board_link_design" | "board_design_reply" | "board_move" | "board_decide" | "integrate" => self.board_tool(&req.tool, a, from, cx),
             "run_in_terminal" | "read_terminal" | "open_terminal_tab" | "list_terminal_tabs" | "stop_terminal_tab" => self.terminal_tool(&req.tool, a, from, cx),
             other => Err(format!("unknown tool {other}")),
         }
@@ -424,7 +460,19 @@ pub fn authenticate_checked(sessions: &[(u64, &str, &str)], tokens: Option<&[(St
 
 #[cfg(test)]
 mod tests {
-    use super::authenticate;
+    use super::{Moe, authenticate};
+
+    /// The tools that answer after a background read, and only them.
+    #[test]
+    fn only_the_git_and_disk_tools_are_deferred() {
+        for t in ["board_list", "set_base_branch", "adr", "spawn_worker"] {
+            assert!(Moe::is_deferred_tool(t), "{t}");
+        }
+        for t in ["board_move", "board_add", "integrate", "send_message", "list_sessions"] {
+            assert!(!Moe::is_deferred_tool(t), "{t}");
+        }
+    }
+
     use crate::orchestra::{UNTRUSTED, tool_allowed};
 
     const SESSIONS: [(u64, &str, &str); 3] = [(1, "coord", "coordinator"), (2, "work", "worker"), (3, "old", "coordinator")];
