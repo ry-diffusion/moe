@@ -21,7 +21,7 @@ use serde_json::{Value, json};
 pub use platform::{configure_background_command, home_dir, search_path, which};
 #[cfg(target_os = "macos")]
 pub use platform::macos as launchd;
-pub use platform::logs_dir;
+pub use moe_db::logs_dir;
 
 #[derive(Debug, thiserror::Error)]
 pub enum AcpError {
@@ -194,12 +194,8 @@ pub(crate) fn start_child_with_env(bin: &str, args: &[String], cwd: &Path, own_g
 }
 
 impl Client {
-    /// Starts the agent in `cwd`; updates and permission requests go to `events`.
-    pub fn spawn(kind: AgentKind, cwd: &Path, events: mpsc::UnboundedSender<Event>) -> Result<Arc<Self>> {
-        Self::spawn_with_env(kind, cwd, events, &[])
-    }
-
-    /// Starts the agent in `cwd` with extra environment variables (e.g. profile config dirs).
+    /// Starts the agent in `cwd` with extra environment variables (e.g. profile config dirs); updates
+    /// and permission requests go to `events`.
     pub fn spawn_with_env(kind: AgentKind, cwd: &Path, events: mpsc::UnboundedSender<Event>, extra_env: &[(String, String)]) -> Result<Arc<Self>> {
         let (bin, args) = kind.command();
         tracing::info!(agent = kind.code(), "spawning agent");
@@ -218,11 +214,6 @@ impl Client {
             }
         });
         client
-    }
-
-    /// Starts any ACP agent program.
-    pub fn spawn_command(bin: &str, args: &[String], cwd: &Path, events: mpsc::UnboundedSender<Event>) -> Result<Arc<Self>> {
-        Self::spawn_command_with_env(bin, args, cwd, events, &[])
     }
 
     /// Starts any ACP agent program with extra environment variables.
@@ -640,7 +631,7 @@ read l; echo '{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"
 echo '{"jsonrpc":"2.0","id":3,"result":{"stopReason":"end_turn"}}'"#;
             let file = dir.join("agent.sh");
             std::fs::write(&file, script).unwrap();
-            Client::spawn_command("/bin/sh", &[file.display().to_string()], &dir, tx).unwrap()
+            Client::spawn_command_with_env("/bin/sh", &[file.display().to_string()], &dir, tx, &[]).unwrap()
         };
         #[cfg(windows)]
         let c = {
@@ -653,7 +644,7 @@ $null = [Console]::In.ReadLine()
 [Console]::Out.WriteLine('{"jsonrpc":"2.0","id":3,"result":{"stopReason":"end_turn"}}')"#;
             let file = dir.join("agent.ps1");
             std::fs::write(&file, script).unwrap();
-            Client::spawn_command("powershell.exe", &["-NoProfile".into(), "-ExecutionPolicy".into(), "Bypass".into(), "-File".into(), file.display().to_string()], &dir, tx).unwrap()
+            Client::spawn_command_with_env("powershell.exe", &["-NoProfile".into(), "-ExecutionPolicy".into(), "Bypass".into(), "-File".into(), file.display().to_string()], &dir, tx, &[]).unwrap()
         };
         let (sid, _) = futures::executor::block_on(c.open_session(&dir, vec![], json!({}))).unwrap();
         assert_eq!(sid, "s1");
