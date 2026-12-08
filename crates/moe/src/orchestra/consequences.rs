@@ -286,7 +286,24 @@ fn compute(j: &Job) -> Result<Computed, String> {
         input.blast = Some(moe_core::blast_radius::analyze_blast_radius(&dir, &files, &diff).audit_prompt());
         input.diff = Some(short(&diff, DIFF_CHARS));
     }
-    let r = run_model(&cq::build_prompt(&input)).and_then(|t| cq::parse(&t).ok_or_else(|| format!("not a consequences report: {}", short(&t, 200))));
+    let prompt = cq::build_prompt(&input);
+    let r = run_model(&prompt).and_then(|t| {
+        if let Some(rep) = cq::parse(&t) {
+            Ok(rep)
+        } else {
+            tracing::warn!(card = j.card.id, missing = ?cq::missing_key_in(&t), "consequences: reply rejected, retrying once");
+            tracing::debug!(card = j.card.id, reply = %t, "consequences: rejected reply");
+            // Exactly one extra call: same prompt (same schema) plus a note about the rejection.
+            let retry = format!("{prompt}\n\nYour previous reply was rejected. Answer with ONE JSON object containing all keys: affected, friction (breaking, ux, coordination, review, rollback, each with score and reason), mitigations, irreversible.");
+            run_model(&retry).and_then(|t2| {
+                cq::parse(&t2).ok_or_else(|| {
+                    tracing::warn!(card = j.card.id, missing = ?cq::missing_key_in(&t2), "consequences: retry rejected too");
+                    tracing::debug!(card = j.card.id, reply = %t2, "consequences: rejected retry reply");
+                    format!("not a consequences report: {}", short(&t2, 200))
+                })
+            })
+        }
+    });
     r.and_then(|rep| {
         let json = serde_json::to_string(&rep).map_err(|e| e.to_string())?;
         store::with("consequences", |db| db.set_consequences(j.card.id, j.kind, &j.rev, &json)).ok_or("could not store the report")?;

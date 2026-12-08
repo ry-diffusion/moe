@@ -140,7 +140,7 @@ impl Moe {
         let name = |p: &str| Path::new(p).file_name().map_or_else(|| p.to_string(), |n| n.to_string_lossy().into_owned());
         let mut sessions = vec![];
         for s in self.sessions.iter().filter(|s| !s.archived) {
-            let active = s.running || s.connecting || s.t.awake.is_some();
+            let active = s.working();
             let waiting = s.t.items.iter().any(|it| matches!(it, moe_core::Item::Permission(p) if p.answer.is_none()));
             if !(active || waiting) {
                 continue;

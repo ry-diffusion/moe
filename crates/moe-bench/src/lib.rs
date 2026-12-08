@@ -173,7 +173,7 @@ struct Outcome {
 fn run_agent(setup: &Setup, dir: &Path, prompt: &str, timeout: Duration) -> Outcome {
     let started = Instant::now();
     let (tx, mut rx) = futures::channel::mpsc::unbounded::<Event>();
-    let client = match Client::spawn(setup.kind, dir, tx) {
+    let client = match Client::spawn_with_env(setup.kind, dir, tx, &[]) {
         Ok(c) => c,
         Err(e) => return Outcome { secs: 0., tokens: 0, cost: None, turns: 0, error: Some(format!("spawn: {e}")) },
     };

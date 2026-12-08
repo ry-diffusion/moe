@@ -13,6 +13,15 @@ use serde_json::{Value, json};
 use crate::session::parse_models;
 use super::*;
 
+/// How long an agent gets to answer `initialize`/`session/new` before the session fails and offers a retry.
+const CONNECT_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(60);
+/// Agy may wait on a browser sign-in before it answers, so it gets longer.
+const CONNECT_TIMEOUT_AUTH: std::time::Duration = std::time::Duration::from_secs(180);
+
+fn connect_timeout(agent: AgentKind) -> std::time::Duration {
+    if agent == AgentKind::Agy { CONNECT_TIMEOUT_AUTH } else { CONNECT_TIMEOUT }
+}
+
 pub(super) fn is_current_connection(sessions: &[Session], sid: u64, generation: u64) -> bool {
     sessions.iter().any(|s| s.id == sid && s.connection.is_current(generation))
 }
@@ -44,7 +53,16 @@ impl Moe {
     fn mcp_servers(&self, sid: u64) -> Vec<Value> {
         let mut v = self.plugins.mcp_servers();
         match std::env::current_exe() {
-            Ok(exe) => v.push(moe_mcp::server_entry(&exe, &self.sessions.iter().find(|s| s.id == sid).map(|s| s.key.clone()).unwrap_or_default())),
+            Ok(exe) => {
+                let key = self.sessions.iter().find(|s| s.id == sid).map(|s| s.key.clone()).unwrap_or_default();
+                // Minted at the first connect and kept: a reattached agent still holds the one it started with.
+                let token = crate::store::with("session token", |db| db.ensure_session_token(&key, &moe_mcp::new_token()));
+                if let Some(token) = token {
+                    v.push(moe_mcp::server_entry(&exe, &key, &token));
+                } else {
+                    tracing::warn!(sid, "no session token; sessions MCP not offered to this agent");
+                }
+            }
             Err(e) => tracing::warn!(error = %e, "no current exe; sessions MCP not offered"),
         }
         v
@@ -113,14 +131,16 @@ impl Moe {
                 }
                 Err(e) => {
                     tracing::warn!(sid, error = %e, "agent holder unavailable; running the agent inside Moe (it stops when Moe quits)");
-                    Client::spawn_with_env(agent, &cwd, tx, &extra_env)
+                    // Spawning a process blocks: do it on the background executor.
+                    let cwd = cwd.clone();
+                    cx.background_executor().spawn(async move { Client::spawn_with_env(agent, &cwd, tx, &extra_env) }).await
                 }
             };
             let opened = cx
                 .background_executor()
                 .spawn(async move {
                     let c = client?;
-                    let (id, result) = c.open_session(&cwd, mcp, meta).await?;
+                    let (id, result) = c.open_session_within(connect_timeout(agent), &cwd, mcp, meta).await?;
                     let _ = loaded.unbounded_send(Event::Loaded);
                     Ok::<_, moe_acp::AcpError>((c, id, result))
                 })
@@ -264,9 +284,6 @@ impl Moe {
             let val = serde_json::Value::Object(rl.clone());
             let (s_agent, s_profile) = self.sessions.iter().find(|s| s.id == sid).map_or((AgentKind::Claude, None), |s| (s.agent, s.profile_id.clone()));
             self.profile_limits.entry((s_agent, s_profile.clone())).or_default().apply_event(&val);
-            if s_agent == AgentKind::Claude && s_profile.is_none() {
-                self.claude_limits.get_or_insert_default().apply_event(&val);
-            }
             if val["status"] == "rejected" {
                 self.quota_hit(s_agent, s_profile.as_deref(), cx);
             }
@@ -352,7 +369,7 @@ impl Moe {
                 tracing::warn!(sid, "agent process exited");
                 let was_connecting = s.connecting;
                 s.t.agent_exited();
-                if s.running || s.connecting || !tail.is_empty() && s.client.is_some() {
+                if s.turn_active() || !tail.is_empty() && s.client.is_some() {
                     let last = tail.lines().rev().find(|l| !l.trim().is_empty()).unwrap_or_default().to_string();
                     s.t.items.push(Item::Error { text: format!("agent exited. {last}") });
                 }

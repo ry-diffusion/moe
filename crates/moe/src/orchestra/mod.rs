@@ -31,7 +31,7 @@ mod resume;
 pub(crate) mod tmp_sweep;
 mod worktree;
 
-pub use cards::{reviewer_pick, tool_allowed};
+pub use cards::{reviewer_pick, tool_allowed, UNTRUSTED};
 use integrate::integrate_branch;
 
 pub use adr::*;

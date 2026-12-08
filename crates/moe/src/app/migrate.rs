@@ -267,7 +267,7 @@ impl Moe {
                         role: &s.role,
                         has_parent: is_worker_child,
                         card_lane,
-                        was_running: s.running || s.connecting,
+                        was_running: s.turn_active(),
                         sleep_cut: s.sleep_cut,
                         last_failed: s.failed,
                         buffered: false,
@@ -282,7 +282,7 @@ impl Moe {
                     agent: s.agent.code().to_string(),
                     model: s.model.clone(),
                     archived: s.archived,
-                    running: s.running || s.connecting,
+                    running: s.turn_active(),
                     is_worker_child,
                     active_work,
                 }
