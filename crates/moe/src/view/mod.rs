@@ -247,7 +247,7 @@ mod glyph_tests {
         let (_, vcx) = cx.add_window_view(move |_, _| Host { renders: r, glyph: true });
         let base = renders.get();
         // No display-link frame is pending: nothing for a 60-120 Hz loop to run.
-        let pending = vcx.update(|window, cx| window.simulate_next_frame(cx));
+        let pending = vcx.update(gpui::Window::simulate_next_frame);
         assert_eq!(pending, 0);
         for _ in 0..10 {
             vcx.executor().advance_clock(Duration::from_millis(120));
