@@ -17,6 +17,7 @@ mod assets;
 mod design_link;
 mod design_ref;
 mod board_view;
+mod client;
 mod limits;
 mod memory;
 mod mention;

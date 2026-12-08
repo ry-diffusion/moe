@@ -256,6 +256,7 @@ impl Moe {
     /// Puts a card the UI just changed into the cards caches, in place (same position: a move changes no sort key).
     pub(crate) fn put_card_in_cache(&mut self, card: &Card) {
         self.card_edits += 1;
+        self.publish_card(card);
         Arc::make_mut(&mut self.cards_by_id).insert(card.id, card.clone());
         let sorted = Arc::make_mut(&mut self.cards_sorted);
         if let Some(slot) = sorted.iter_mut().find(|c| c.id == card.id) {

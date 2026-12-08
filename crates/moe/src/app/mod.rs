@@ -27,6 +27,7 @@ pub(crate) mod perm;
 pub mod plugins;
 mod projects;
 mod queue;
+mod read;
 mod send;
 mod sessions;
 mod settings;
@@ -177,6 +178,10 @@ pub struct Moe {
     /// The project whose kanban board fills the main area (orchestrator mode).
     pub board: Option<PathBuf>,
     pub board_version: u64,
+    /// The in-process protocol host (ADR 0049, phase 1.3): clients attach to it, the places that change cards record into it.
+    pub hub: crate::client::Hub,
+    /// The board view's client and the mirror its events keep. Built on first use.
+    board_client: Option<(crate::client::Transport, crate::client::BoardMirror)>,
     /// Cards whose linked frame moved past its linked fingerprint: the frame to compare (doc, frame).
     pub design_changed: std::collections::HashMap<i64, (String, i64)>,
     /// The "Link design" popup: the card being linked and what the design tool offered (ADR 0028).
@@ -517,6 +522,8 @@ impl Moe {
             design_changed: std::collections::HashMap::new(),
             design_pick: None,
             board_version: 0,
+            hub: crate::client::Hub::default(),
+            board_client: None,
             board_lanes_scroll: gpui::ScrollHandle::new(),
             cards_by_id: Arc::new(boot.cards.iter().map(|c| (c.id, c.clone())).collect()),
             personas_by_card: Arc::default(),

@@ -10,7 +10,8 @@ use gpui::component::menu::{ContextMenuExt as _, DropdownMenu as _, PopupMenu, P
 use gpui::component::{Sizable as _, h_flex, v_flex};
 use moe_acp::AgentKind;
 use moe_core::Item;
-use moe_db::{Card, LANES};
+use moe_db::LANES;
+use moe_proto::CardView as Card;
 
 /// Most cards drawn in the done lane (#326).
 const DONE_LANE_MAX: usize = 30;
@@ -299,15 +300,16 @@ impl Moe {
 
     pub fn board_view(&mut self, project: &Path, p: &Pal, cx: &mut Context<Self>) -> AnyElement {
         let p = *p;
+        // Read through the in-process client (ADR 0049, phase 1.3), before anything borrows `self`.
+        let cards = self.board_cards_via_client(project);
         let i = &self.i18n;
         let mono = cx.theme().mono_font_family.clone();
-        let cards = self.project_cards(project);
         let name = self.project_name(project);
         let icon_file = self.project_icon_file(project);
         let wip = cards.iter().filter(|c| c.in_wip()).count();
         let prefs = self.board_prefs(project);
         let wip_max = prefs.wip_max;
-        let waiting = cards.iter().filter(|c| c.in_wip() && c.lane == "needs_you").count();
+        let waiting = cards.iter().filter(|c| c.in_wip() && c.lane == moe_proto::Lane::NeedsYou).count();
         let gates = crate::orchestra::gates_running();
         let coord = self.coordinator(project).and_then(|c| self.sessions.iter().find(|s| s.id == c));
         let (coord_id, coord_busy) = (coord.map(|c| c.id), coord.is_some_and(crate::session::Session::working));
@@ -770,7 +772,7 @@ impl Moe {
         let lanes_scroll = self.board_lanes_scroll.clone();
         let mut lanes = h_flex().id("lanes").items_stretch().gap(z(10.)).w_full().flex_1().min_h_0().overflow_x_scroll().restrict_scroll_to_axis().track_scroll(&lanes_scroll);
         for lane in LANES {
-            let mut in_lane: Vec<&Card> = cards.iter().filter(|c| c.lane == lane).collect();
+            let mut in_lane: Vec<&Card> = cards.iter().filter(|c| c.lane.code() == lane).collect();
             let count = in_lane.len();
             // The done lane only grows: draw the newest cards, not all of them (#326).
             let older = if lane == "done" { lane_older(count) } else { 0 };
@@ -919,7 +921,7 @@ impl Moe {
         let p = *p;
         let i = &self.i18n;
         let mono = cx.theme().mono_font_family.clone();
-        let worker = c.session_key.as_ref().and_then(|k| self.sessions.iter().find(|s| &s.key == k));
+        let worker = c.worker.as_ref().and_then(|k| self.sessions.iter().find(|s| &s.key == k));
         let wid = worker.map(|w| w.id);
         let (id, title) = (c.id, c.title.clone());
 
@@ -947,7 +949,7 @@ impl Moe {
         }
         let meta = self.card_meta.get(&id).cloned().unwrap_or_default();
         let blockers = meta.blockers;
-        if !blockers.is_empty() && c.lane != "done" {
+        if !blockers.is_empty() && c.lane != moe_proto::Lane::Done {
             let refs = blockers.iter().map(|(bid, _)| format!("#{bid}")).collect::<Vec<_>>().join(", ");
             top_meta = top_meta.child(
                 div()
@@ -961,7 +963,7 @@ impl Moe {
                     .child(i.ta("card-waits-for", &[("deps", refs.into())])),
             );
         }
-        let report = crate::orchestra::shown_report(c).map(|(_, r)| r);
+        let report = self.cards_by_id.get(&c.id).and_then(|full| crate::orchestra::shown_report(full)).map(|(_, r)| r);
         let open = self.consequences.open.contains(&id);
         if let Some(r) = &report {
             let color = match r.badge() {
@@ -1196,7 +1198,7 @@ impl Moe {
                     .line_clamp(3)
                     .child(title.clone()),
             )
-            .when_some(c.note.clone().filter(|n| !n.is_empty()), |d, n| {
+            .when_some(Some(c.note.clone()).filter(|n| !n.is_empty()), |d, n| {
                 d.child(
                     div()
                         .w_full()

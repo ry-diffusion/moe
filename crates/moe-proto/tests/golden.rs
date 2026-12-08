@@ -79,6 +79,9 @@ fn card() -> CardView {
             mitigations: vec![s("ship behind a flag")],
             irreversible: false,
         }),
+        project: String::new(),
+        created_at: 0,
+        external_id: None,
     }
 }
 
