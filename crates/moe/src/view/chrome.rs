@@ -73,9 +73,7 @@ impl Moe {
                 let raw = s.display_title();
                 if raw.is_empty() {
                     i.t("untitled")
-                } else if s.role == "coordinator"
-                    && (raw.starts_with("Orquestrador · ") || raw.starts_with("Orchestrator · "))
-                {
+                } else if s.role == "coordinator" && is_orchestrator_title(raw) {
                     i.t("orchestrator")
                 } else {
                     raw.to_string()
@@ -331,5 +329,39 @@ impl Moe {
                         )),
                 ),
         )
+    }
+}
+
+/// The `orch-session` prefix ("Orchestrator · ") of every language: a title saved in either one
+/// still counts after the language is switched.
+fn orchestrator_prefixes() -> &'static [String] {
+    static PREFIXES: std::sync::OnceLock<Vec<String>> = std::sync::OnceLock::new();
+    PREFIXES.get_or_init(|| {
+        [moe_i18n::Lang::En, moe_i18n::Lang::PtBr]
+            .into_iter()
+            .map(|l| moe_i18n::I18n::new(l).ta("orch-session", &[("name", String::new().into())]))
+            .collect()
+    })
+}
+
+/// Whether `title` is an orchestrator session title (the key `orch-session` filled with a project name).
+fn is_orchestrator_title(title: &str) -> bool {
+    orchestrator_prefixes().iter().any(|p| title.starts_with(p.as_str()))
+}
+
+#[cfg(test)]
+mod orchestrator_title_tests {
+    use super::*;
+
+    #[test]
+    fn recognises_the_orchestrator_title_in_both_languages() {
+        for lang in [moe_i18n::Lang::En, moe_i18n::Lang::PtBr] {
+            let t = moe_i18n::I18n::new(lang).ta("orch-session", &[("name", "moe".to_string().into())]);
+            assert!(is_orchestrator_title(&t), "{t}");
+        }
+        assert!(is_orchestrator_title("Orquestrador · moe"));
+        assert!(is_orchestrator_title("Orchestrator · moe"));
+        assert!(!is_orchestrator_title("Fix the orchestrator"));
+        assert!(!is_orchestrator_title("Orchestrator"));
     }
 }
