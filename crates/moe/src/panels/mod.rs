@@ -20,6 +20,7 @@ use crate::app::Moe;
 use crate::tiles::Pane;
 
 mod browser;
+mod blast;
 mod changes;
 mod design;
 mod diff;
