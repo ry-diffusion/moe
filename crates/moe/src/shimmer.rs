@@ -3,7 +3,7 @@
 //! gpui-component's `ShimmerText` re-renders every display frame (60-120 Hz), which relays out the whole
 //! window while an agent works. This is the same effect with `Animation::with_steps`, so the owning view
 //! re-renders about 10 times a second. The painting code below is adapted from gpui-component 0.13
-//! `shimmer.rs` (Apache-2.0, https://github.com/longbridge/gpui-component): spread is fixed to the
+//! `shimmer.rs` (Apache-2.0, <https://github.com/longbridge/gpui-component>): spread is fixed to the
 //! default 0.3 and only the options Moe uses (`id`, `highlight_color`, `duration`) are kept.
 
 use std::time::Duration;
@@ -318,9 +318,7 @@ fn shimmer_aligned_origin_x(
     layout: &LineLayout,
     next_wrap: Option<&WrapBoundary>,
 ) -> Pixels {
-    let line_end = next_wrap
-        .map(|wrap| layout.runs[wrap.run_ix].glyphs[wrap.glyph_ix].position.x)
-        .unwrap_or(layout.width);
+    let line_end = next_wrap.map_or(layout.width, |wrap| layout.runs[wrap.run_ix].glyphs[wrap.glyph_ix].position.x);
     let line_width = line_end - previous_glyph_x;
 
     match align {
