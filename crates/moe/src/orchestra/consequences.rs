@@ -92,6 +92,11 @@ impl Consequences {
     }
 }
 
+/// Mitigations of the spec report the card started under; the reviewer's checklist (empty without a report).
+pub fn spec_mitigations(c: &Card) -> Vec<String> {
+    spec_report(c).map(|r| r.mitigations).unwrap_or_default()
+}
+
 fn diff_report(c: &Card) -> Option<Report> {
     load(c.id, "diff").map(|(_, r)| r)
 }
