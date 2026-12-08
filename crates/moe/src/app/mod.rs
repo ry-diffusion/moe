@@ -83,6 +83,8 @@ pub struct Moe {
     pub worktrees: HashMap<PathBuf, Vec<Worktree>>,
     /// Projects whose discovered worktrees are expanded.
     pub show_worktrees: HashSet<PathBuf>,
+    /// Sidebar rows with hover-only actions: last hover state per (kind, id). Absent = never hovered (no slide on first paint).
+    pub row_hover: HashMap<(&'static str, u64), bool>,
     pub inspector_open: bool,
     pub inspector_anim: u64,
     /// Show thinking expanded (Claude's "thinking" transcript view), not just while streaming.
@@ -390,6 +392,7 @@ impl Moe {
             collapsed: s.collapsed.iter().cloned().collect(),
             worktrees: HashMap::new(),
             show_worktrees: HashSet::new(),
+            row_hover: HashMap::new(),
             inspector_open: s.inspector.unwrap_or(true),
             inspector_anim: 0,
             thinking_expanded: s.thinking.unwrap_or(false),
