@@ -13,7 +13,7 @@ use gpui_component::{Sizable as _, h_flex, v_flex};
 use moe_acp::AgentKind;
 
 use crate::app::Moe;
-use crate::board_view::pick_menu;
+use crate::board_view::{ModelClick, PickSpec, pick_menu};
 use crate::theme::{Pal, z};
 
 pub(crate) struct AutopilotDialog {
@@ -112,7 +112,7 @@ impl Render for AutopilotDialog {
                 .child(div().text_size(z(13.)).text_color(p.text).child(role_name))
                 .child(Button::new(id).outline().small().label(label).dropdown_menu(move |menu, _, cx| {
                     let models = e.read(cx).models_for(engine);
-                    pick_menu(menu.min_w(z(220.)), &e, &proj, &key, &[AgentKind::Claude, AgentKind::Codex], cur, (engine, model.clone()), models, auto.clone())
+                    pick_menu(menu.min_w(z(220.)), &e, &proj, PickSpec::new(&key, &[AgentKind::Claude, AgentKind::Codex], cur, (engine, model.clone()), models).auto(auto.clone()).click(ModelClick::PinEngine))
                 }))
         });
 
