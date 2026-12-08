@@ -567,6 +567,19 @@ impl Db {
         Ok(out)
     }
 
+    /// For each of `keys` that exists: the row's part of the transcript and its item slices in order.
+    pub fn transcript_parts(&self, keys: &[String]) -> Result<Vec<(String, String, Vec<String>)>> {
+        let mut row = self.conn.prepare("SELECT transcript FROM sessions WHERE key = ?1")?;
+        let mut slices = self.conn.prepare("SELECT body FROM session_chunks WHERE key = ?1 ORDER BY idx")?;
+        let mut out = vec![];
+        for k in keys {
+            let Some(t) = row.query_row([k], |r| r.get::<_, String>(0)).optional()? else { continue };
+            let bodies = slices.query_map([k], |r| r.get::<_, String>(0))?.collect::<rusqlite::Result<Vec<_>>>()?;
+            out.push((k.clone(), t, bodies));
+        }
+        Ok(out)
+    }
+
     pub fn put_blob(&self, hash: &str, mime: &str, bytes: &[u8]) -> Result<()> {
         self.conn.execute("INSERT OR IGNORE INTO blobs(hash, mime, bytes, created_at) VALUES(?1, ?2, ?3, ?4)", params![hash, mime, bytes, now()])?;
         Ok(())
@@ -627,10 +640,20 @@ impl Db {
 
     /// Sessions in the user's order (`ord`), then newest first.
     pub fn sessions(&self) -> Result<Vec<SessionRow>> {
-        let mut st = self.conn.prepare(
-            "SELECT key, agent, cwd, title, level, model, effort, branch, parent, archived, perm_mode, last_activity, role, card_id, worktree, acp_id, last_seq, profile_id, transcript
-             FROM sessions ORDER BY ord ASC, last_activity DESC",
-        )?;
+        self.sessions_with("transcript")
+    }
+
+    /// Like `sessions`, but every `transcript` is empty: the rows are cheap to read and the
+    /// transcripts come later, per session, from `transcript_parts` (card #285).
+    pub fn session_rows(&self) -> Result<Vec<SessionRow>> {
+        self.sessions_with("''")
+    }
+
+    fn sessions_with(&self, transcript_column: &str) -> Result<Vec<SessionRow>> {
+        let mut st = self.conn.prepare(&format!(
+            "SELECT key, agent, cwd, title, level, model, effort, branch, parent, archived, perm_mode, last_activity, role, card_id, worktree, acp_id, last_seq, profile_id, {transcript_column}
+             FROM sessions ORDER BY ord ASC, last_activity DESC"
+        ))?;
         let rows = st.query_map([], |r| {
             Ok(SessionRow {
                 key: r.get(0)?,

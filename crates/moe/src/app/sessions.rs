@@ -483,6 +483,7 @@ impl Moe {
     fn show(&mut self, id: u64, cx: &mut Context<Self>) {
         self.board = None;
         self.current = Some(id);
+        self.ensure_loaded(id, cx);
         if let Some(cwd) = self.sessions.iter().find(|s| s.id == id).map(|s| s.cwd.clone()) {
             self.refresh_git(cwd, cx);
         }
