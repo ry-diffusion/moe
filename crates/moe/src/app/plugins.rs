@@ -102,10 +102,18 @@ impl Moe {
             self.booting = false;
             cx.notify();
         }
-        let v = self.plugins.shared.lock().unwrap().version;
+        let (v, cv) = {
+            let s = self.plugins.shared.lock().unwrap();
+            (s.version, s.cards_version)
+        };
+        // Busy toggles and band changes only repaint; the cards cache reloads when a plugin changed cards.
+        if cv != self.plugin_cards_version {
+            self.plugin_cards_version = cv;
+            self.refresh_cards_cache();
+            cx.notify();
+        }
         if v != self.plugin_version {
             self.plugin_version = v;
-            self.refresh_cards_cache();
             cx.notify();
         }
         // Poll Claude plan usage limits on startup and every 3 minutes in the background.
@@ -279,6 +287,7 @@ impl Moe {
         self.plugins = moe_plugins::Host::start(&builtin_plugins_dir(), &moe_plugins::plugins_dir(), &self.plugin_overrides, &self.plugin_approved, self.i18n.lang.code());
         self.toasts.retain_app();
         self.plugin_version = u64::MAX;
+        self.plugin_cards_version = u64::MAX;
         cx.notify();
     }
 }
