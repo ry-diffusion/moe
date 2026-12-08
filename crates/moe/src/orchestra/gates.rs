@@ -359,6 +359,63 @@ fn warm_integrate_target(from: &Path, to: &Path) {
     }
 }
 
+/// How the gates shell ended (a plain exit code where signals do not exist).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum GateExit {
+    Code(i32),
+    Signal(i32),
+    Unknown,
+}
+
+impl GateExit {
+    fn of(s: std::process::ExitStatus) -> Self {
+        #[cfg(unix)]
+        {
+            use std::os::unix::process::ExitStatusExt;
+            if let Some(sig) = s.signal() {
+                return Self::Signal(sig);
+            }
+        }
+        s.code().map_or(Self::Unknown, Self::Code)
+    }
+}
+
+impl std::fmt::Display for GateExit {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::Code(c) => write!(f, "exit code {c}"),
+            Self::Signal(s) => write!(f, "killed by signal {s}{}", signal_name(*s).map_or_else(String::new, |n| format!(" ({n})"))),
+            Self::Unknown => write!(f, "unknown exit status"),
+        }
+    }
+}
+
+fn signal_name(sig: i32) -> Option<&'static str> {
+    Some(match sig {
+        1 => "SIGHUP",
+        2 => "SIGINT",
+        6 => "SIGABRT",
+        9 => "SIGKILL",
+        11 => "SIGSEGV",
+        15 => "SIGTERM",
+        _ => return None,
+    })
+}
+
+/// Summary of a failed gate run. The extracted failure comes first (existing format), then the raw status line.
+/// With no output, says so and hints at the likely cause; `resources` (free RAM GB, load) is only called then.
+fn failure_summary(out: &str, exit: GateExit, resources: impl FnOnce() -> (f64, f64)) -> String {
+    if crate::ansi::strip_ansi(out).trim().is_empty() {
+        let (free, load) = resources();
+        let hint = match exit {
+            GateExit::Signal(_) => "likely killed (memory/OOM?)",
+            _ => "it may have exited before printing anything (killed?)",
+        };
+        return format!("gates failed with no output: {exit}; {hint} — free RAM {free:.1} GB, load {load:.1}");
+    }
+    format!("{}\n[gates status: {exit}]", extract_gate_failure(out, 4_000))
+}
+
 fn run_gates_within(dir: &Path, config: &GateConfig) -> (bool, String) {
     run_gates_with(dir, config, cargo_worker_env(dir))
 }
@@ -368,15 +425,22 @@ fn run_gates_with(dir: &Path, config: &GateConfig, env: Vec<(&'static str, Strin
     let Some(cmd) = config.cmd.clone() else { return (true, "no gates detected for this project (no Cargo.toml / package.json test / go.mod / mix.exs)".into()) };
     tracing::info!(dir = %dir.display(), %cmd, "gates running");
     let started = std::time::Instant::now();
-    let mut command = crate::platform::shell_command(&format!("{cmd} 2>&1"), true);
+    let mut command = crate::platform::shell_command(&format!("({cmd}) 2>&1"), true);
     command.current_dir(dir).env("PATH", moe_acp::search_path());
     for (k, v) in env {
         command.env(k, v);
     }
-    let r = run_process(command, "gates", timeout);
+    // `({cmd}) 2>&1` groups the chain: unparenthesised, `2>&1` binds to the last command only, so an earlier
+    // step's stderr (cargo's compile errors) used to land in `err` and be dropped. Anything still on stderr is
+    // appended to the output as a safety net.
+    let r = run_process(command, "gates", timeout).map(|(s, out, err)| {
+        let out = if err.trim().is_empty() { out } else if out.is_empty() { err } else { format!("{out}\n{err}") };
+        (s, out, String::new())
+    });
     let tail = |text: &str| text.lines().rev().take(40).collect::<Vec<_>>().into_iter().rev().collect::<Vec<_>>().join("\n");
     let ok = r.as_ref().is_ok_and(|(s, ..)| s.success());
-    tracing::info!(dir = %dir.display(), ok, secs = started.elapsed().as_secs(), "gates finished");
+    let exit = r.as_ref().ok().map(|(s, ..)| GateExit::of(*s));
+    tracing::info!(dir = %dir.display(), ok, secs = started.elapsed().as_secs(), status = %exit.map_or_else(|| "none (timeout or did not start)".to_string(), |e| e.to_string()), "gates finished");
     // Gate output goes to moe.log so a failure is visible there (the card note only keeps a summary).
     if let Ok((_, out, _)) = &r {
         let out = tail(out);
@@ -387,9 +451,16 @@ fn run_gates_with(dir: &Path, config: &GateConfig, env: Vec<(&'static str, Strin
             let free = super::autopilot::free_bytes(dir).map_or_else(|| "?".into(), |f| format!("{:.1}", f as f64 / (1u64 << 30) as f64));
             (false, format!("{NO_SPACE}: {free} GB livres (gates: {cmd})"))
         }
+        Ok((_, out, _)) if ok => (true, format!("$ {cmd}\n{}", tail(&out))),
         Ok((_, out, _)) => {
-            let summary = if ok { tail(&out) } else { extract_gate_failure(&out, 4_000) };
-            (ok, format!("$ {cmd}\n{summary}"))
+            // Failure path only: sysinfo is sampled here so successful runs pay nothing.
+            let exit = exit.unwrap_or(GateExit::Unknown);
+            let summary = failure_summary(&out, exit, || {
+                let mut sys = sysinfo::System::new();
+                sys.refresh_memory();
+                (sys.available_memory() as f64 / (1u64 << 30) as f64, sysinfo::System::load_average().one)
+            });
+            (false, format!("$ {cmd}\n{summary}"))
         }
         Err(e) => (false, format!("gates timed out or failed to run: {e}")),
     }
@@ -398,6 +469,40 @@ fn run_gates_with(dir: &Path, config: &GateConfig, env: Vec<(&'static str, Strin
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_failing_first_step_reports_its_stderr() {
+        let dir = std::env::temp_dir();
+        let config = GateConfig { cmd: Some("sh -c 'echo boom >&2; exit 1' && true".into()), timeout: Duration::from_secs(30) };
+        let (ok, summary) = run_gates_with(&dir, &config, vec![]);
+        assert!(!ok);
+        assert!(summary.contains("boom"), "{summary}");
+        assert!(!summary.contains("no output"), "{summary}");
+    }
+
+    #[test]
+    fn empty_output_failure_names_the_status() {
+        let sig = failure_summary("  \n", GateExit::Signal(9), || (1.5, 7.0));
+        assert_eq!(sig, "gates failed with no output: killed by signal 9 (SIGKILL); likely killed (memory/OOM?) — free RAM 1.5 GB, load 7.0");
+        let code = failure_summary("", GateExit::Code(101), || (2.0, 0.5));
+        assert!(code.starts_with("gates failed with no output: exit code 101;"), "{code}");
+        assert!(code.contains("free RAM 2.0 GB, load 0.5"), "{code}");
+    }
+
+    #[test]
+    fn output_failure_keeps_the_extract_and_appends_status() {
+        let s = failure_summary("error[E0308]: mismatched types\n", GateExit::Code(101), || unreachable!("no sysinfo when there is output"));
+        assert!(s.starts_with("error[E0308]"), "{s}");
+        assert!(s.ends_with("[gates status: exit code 101]"), "{s}");
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn exit_status_maps_signal_and_code() {
+        use std::os::unix::process::ExitStatusExt;
+        assert_eq!(GateExit::of(std::process::ExitStatus::from_raw(9)), GateExit::Signal(9));
+        assert_eq!(GateExit::of(std::process::ExitStatus::from_raw(101 << 8)), GateExit::Code(101));
+    }
 
     #[test]
     fn queue_admits_in_order_up_to_the_cap() {
