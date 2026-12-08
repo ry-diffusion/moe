@@ -2136,6 +2136,22 @@ mod tests {
         assert!(Db::open(&path).is_ok());
     }
 
+    /// Manual check on a real database: `MOE_REAL_DB_COPY=/path/to/copy/moe.db cargo test -p moe-db real_database_copy -- --ignored`.
+    /// Point it at a COPY (a `sqlite3 .backup`), never the live file.
+    #[test]
+    #[ignore = "needs MOE_REAL_DB_COPY, a copy of a real moe.db"]
+    fn real_database_copy_migrates_with_a_backup_and_keeps_its_rows() {
+        let path = std::path::PathBuf::from(std::env::var("MOE_REAL_DB_COPY").expect("MOE_REAL_DB_COPY"));
+        let count = |p: &Path, t: &str| Connection::open(p).unwrap().query_row(&format!("SELECT count(*) FROM {t}"), [], |r| r.get::<_, i64>(0)).unwrap();
+        let (cards, sessions) = (count(&path, "cards"), count(&path, "sessions"));
+        let db = Db::open(&path).unwrap();
+        assert_eq!(user_version(&db), SCHEMA_VERSION);
+        assert_eq!(db.cards(None).unwrap().len() as i64, cards);
+        assert_eq!(count(&path, "sessions"), sessions);
+        assert!(db.personas(None).unwrap().is_empty());
+        assert!(path.parent().unwrap().join("backups").read_dir().unwrap().count() >= 1, "ADR 0040 backup");
+    }
+
     #[test]
     fn only_the_steps_after_the_stamp_run_and_in_order() {
         use std::sync::Mutex;
