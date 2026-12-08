@@ -509,7 +509,7 @@ set-perm-copy = Clipboard
 set-perm-read = Read
 set-perm-mcp = MCP
 set-perm-open = Open
-set-perm-exec = Exec
+set-perm-exec = Runs programs as you (full access)
 
 toast-more = +{ $n } more
 # Moe's own tools as cards in the conversation
