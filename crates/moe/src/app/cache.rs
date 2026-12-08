@@ -133,6 +133,13 @@ pub fn review_files(t: &moe_core::Transcript, cwd: &std::path::Path) -> Vec<(Str
     files
 }
 
+/// Cards in the board's order: urgent first, then oldest first (the order `Db::cards` returns).
+pub fn sorted_cards(cards: impl IntoIterator<Item = moe_db::Card>) -> Vec<moe_db::Card> {
+    let mut v: Vec<_> = cards.into_iter().collect();
+    v.sort_by_key(|c| (std::cmp::Reverse(c.urgent), c.created_at, c.id));
+    v
+}
+
 /// A project's orchestrator settings (WIP limit, agent/model picks, base branch).
 #[derive(Clone, Default)]
 pub struct BoardPrefs {
@@ -172,19 +179,39 @@ impl Moe {
         p
     }
 
+    /// Refreshes the settings cache from the database on the moe-io-read thread (never blocks the UI). Runs on
+    /// every board change and every `SETTING_TTL`; one at a time.
+    pub(crate) fn refresh_settings(&mut self, cx: &mut Context<Self>) {
+        if self.settings_inflight {
+            return;
+        }
+        self.settings_inflight = true;
+        self.settings_refreshed = Instant::now();
+        let started = crate::store::settings_generation();
+        cx.spawn(async move |this, cx| {
+            let rows = crate::store::load_settings().await;
+            let _ = this.update(cx, |this, cx| {
+                this.settings_inflight = false;
+                if let Some(rows) = rows {
+                    crate::store::apply_settings(rows, started);
+                    // Picks or toggles changed by another process show on the next frame.
+                    this.board_version += 1;
+                    cx.notify();
+                }
+            });
+        })
+        .detach();
+    }
+
     /// The project's cards from the in-memory cache (refreshed on every card change), in the board's order.
     /// Every cached card, urgent first, then oldest first (the order `Db::cards` returns).
-    pub fn cards_in_order(&self) -> Vec<moe_db::Card> {
-        let mut v: Vec<_> = self.cards_by_id.values().cloned().collect();
-        v.sort_by_key(|c| (std::cmp::Reverse(c.urgent), c.created_at, c.id));
-        v
+    pub fn cards_in_order(&self) -> Arc<Vec<moe_db::Card>> {
+        self.cards_sorted.clone()
     }
 
     pub fn project_cards(&self, project: &std::path::Path) -> Vec<moe_db::Card> {
         let key = crate::orchestra::project_key(project);
-        let mut v: Vec<_> = self.cards_by_id.values().filter(|c| c.project == key).cloned().collect();
-        v.sort_by_key(|c| (std::cmp::Reverse(c.urgent), c.created_at, c.id));
-        v
+        self.cards_sorted.iter().filter(|c| c.project == key).cloned().collect()
     }
 
     pub fn review(&self, s: &crate::session::Session) -> std::rc::Rc<Vec<(String, usize, usize)>> {
@@ -230,5 +257,17 @@ mod tests {
         t.apply(&serde_json::json!({"sessionId": "s", "update": {"sessionUpdate": "tool_call", "toolCallId": "1", "title": "x", "kind": "edit", "status": "completed", "content": [{"type": "diff", "path": "/w/a.rs", "oldText": "1", "newText": "2"}]}}));
         assert_ne!(review_key(&t), k0);
         assert_eq!(review_files(&t, std::path::Path::new("/w")), vec![("a.rs".to_string(), 1, 1)]);
+    }
+}
+
+#[cfg(test)]
+mod sorted_tests {
+    use super::sorted_cards;
+
+    #[test]
+    fn cards_sort_urgent_first_then_oldest() {
+        let card = |id: i64, urgent: bool, created_at: i64| moe_db::Card { id, urgent, created_at, ..Default::default() };
+        let ids: Vec<i64> = sorted_cards([card(1, false, 10), card(2, true, 30), card(3, false, 5), card(4, true, 20)]).iter().map(|c| c.id).collect();
+        assert_eq!(ids, [4, 2, 3, 1]);
     }
 }

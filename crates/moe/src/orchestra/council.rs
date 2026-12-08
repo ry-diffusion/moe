@@ -56,12 +56,12 @@ fn live_count(decisions: &[moe_db::CouncilDecision], card: i64) -> usize {
 
 /// FSD is off by default and needs Autopilot.
 pub fn fsd_enabled(project: &Path, has_orchestrator: bool) -> bool {
-    store::read("fsd", |db| db.setting(&format!("fsd:{}", project_key(project)))).flatten().as_deref() == Some("1") && autopilot_enabled(project, has_orchestrator)
+    store::setting(&format!("fsd:{}", project_key(project))).as_deref() == Some("1") && autopilot_enabled(project, has_orchestrator)
 }
 
 pub fn set_fsd(project: &Path, on: bool) {
     tracing::info!(project = %project.display(), on, "fsd toggled");
-    store::with("fsd", |db| db.set_setting(&format!("fsd:{}", project_key(project)), if on { "1" } else { "0" }));
+    store::set_setting("fsd", &format!("fsd:{}", project_key(project)), if on { "1" } else { "0" });
 }
 
 impl Moe {
