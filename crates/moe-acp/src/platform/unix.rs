@@ -160,18 +160,59 @@ pub mod macos {
         }
     }
 
+    /// What `launchctl print` told us about a job.
+    #[derive(Debug, PartialEq, Eq)]
+    pub enum Lookup {
+        Found(PrintInfo),
+        /// launchd has no such service (exit 113, "Could not find service"): the only proof of "gone".
+        NotFound,
+        /// Any other failure (busy, timeout, spawn error): we do not know.
+        Unknown(String),
+    }
+
+    /// Classifies a finished `launchctl print`.
+    pub fn classify_print(code: Option<i32>, stdout: &str, stderr: &str) -> Lookup {
+        if code == Some(0) {
+            Lookup::Found(parse_print(stdout))
+        } else if code == Some(113) || stderr.contains("Could not find service") {
+            Lookup::NotFound
+        } else {
+            Lookup::Unknown(format!("exit {code:?}: {}", stderr.trim()))
+        }
+    }
+
+    fn lookup_job(label: &str) -> Lookup {
+        let target = format!("gui/{}/{label}", uid());
+        match Command::new("/bin/launchctl").args(["print", &target]).stdin(Stdio::null()).output() {
+            Ok(o) => classify_print(o.status.code(), &String::from_utf8_lossy(&o.stdout), &String::from_utf8_lossy(&o.stderr)),
+            Err(e) => Lookup::Unknown(e.to_string()),
+        }
+    }
+
+    /// `Some` only when launchd answered; an unknown outcome is logged and yields `None`.
     fn print_job(label: &str) -> Option<PrintInfo> {
-        launchctl(&["print", &format!("gui/{}/{label}", uid())]).ok().map(|o| parse_print(&o))
+        match lookup_job(label) {
+            Lookup::Found(i) => Some(i),
+            Lookup::NotFound => None,
+            Lookup::Unknown(why) => {
+                tracing::warn!(label, %why, "launchctl print failed; job state unknown");
+                None
+            }
+        }
     }
 
     impl Job {
         /// `Some(status)` once the job is no longer running our pid: launchd forgot it, or it runs another
         /// pid, or it is not running. A reused pid therefore does not hide the exit (kill(pid, 0) would).
         pub fn exit_status(&self) -> Option<std::process::ExitStatus> {
-            match print_job(&self.label) {
-                None => Some(exit_status_of(&PrintInfo::default())),
-                Some(info) if info.pid == Some(self.pid) => None,
-                Some(info) => Some(exit_status_of(&info)),
+            match lookup_job(&self.label) {
+                Lookup::NotFound => Some(exit_status_of(&PrintInfo::default())),
+                Lookup::Unknown(why) => {
+                    tracing::warn!(label = %self.label, %why, "launchctl print failed; treating the holder as still running");
+                    None
+                }
+                Lookup::Found(info) if info.pid == Some(self.pid) => None,
+                Lookup::Found(info) => Some(exit_status_of(&info)),
             }
         }
 
@@ -228,7 +269,10 @@ pub mod macos {
     /// At app startup: sweep leftover plists and drop the finished relauncher job.
     pub fn startup_cleanup() {
         sweep_plists(&launchd_dir(), PLIST_MAX_AGE);
-        bootout(RELAUNCH_LABEL);
+        // Only when launchd answered and the job is not running (an unknown state leaves it alone).
+        if matches!(lookup_job(RELAUNCH_LABEL), Lookup::Found(i) if i.pid.is_none()) {
+            bootout(RELAUNCH_LABEL);
+        }
     }
 
     /// Writes the plist as a new 0600 file (never a wider mode, even briefly).
@@ -498,6 +542,16 @@ mod tests {
         assert_eq!(macos::sweep_plists(&dir, std::time::Duration::ZERO), 1);
         assert!(!p.exists() && dir.join("keep.txt").exists());
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn only_a_missing_service_counts_as_gone() {
+        use macos::{classify_print, Lookup};
+        assert_eq!(classify_print(Some(113), "", "Could not find service \"x\" in domain for user gui: 501"), Lookup::NotFound);
+        assert_eq!(classify_print(Some(1), "", "Could not find service \"x\""), Lookup::NotFound);
+        assert!(matches!(classify_print(Some(1), "", "Operation not permitted"), Lookup::Unknown(_)));
+        assert!(matches!(classify_print(None, "", ""), Lookup::Unknown(_)), "killed by a signal is unknown, not gone");
+        assert!(matches!(classify_print(Some(0), "\tpid = 7\n", ""), Lookup::Found(i) if i.pid == Some(7)));
     }
 
     #[test]
