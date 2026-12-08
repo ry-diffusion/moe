@@ -103,17 +103,19 @@ impl Moe {
         (AgentKind::Codex, first(AgentKind::Codex), first(AgentKind::Codex)),
     ];
     let mig_models: Vec<(AgentKind, Vec<crate::session::ModelOpt>)> = AgentKind::ALL.into_iter().map(|a| (a, self.models_for(a))).collect();
-    let orch_agent = prefs.orch_agent.as_deref().and_then(AgentKind::from_code).unwrap_or(self.agent);
-    let orch_model = prefs.orch_model.clone();
-    let worker_agent = prefs.worker_agent.as_deref().and_then(AgentKind::from_code);
-    let worker_same_agent = crate::session::allow_orch_choice_for_worker_model(orch_agent, worker_agent);
+    let first_by_agent = self.first_model_by_agent();
+    let crate::orchestra::picks::RoleState { orch_agent, orch_model, worker_agent, worker_same_agent, worker_model } = crate::orchestra::picks::role_pick_state(
+        crate::orchestra::picks::RawPicks {
+            orch_agent: prefs.orch_agent.as_deref(),
+            orch_model: prefs.orch_model.as_deref(),
+            worker_agent: prefs.worker_agent.as_deref(),
+            worker_model: prefs.worker_model.as_deref(),
+        },
+        self.agent,
+        &first_by_agent,
+    );
     let orch_models = self.models_for(orch_agent);
     let worker_models = worker_agent.map_or_default(|a| self.models_for(a));
-    let worker_model = prefs.worker_model.clone().or_else(|| (!worker_same_agent).then(|| worker_models.first().map(|m| m.id.clone())).flatten());
-    let first_by_agent: std::collections::HashMap<AgentKind, String> = AgentKind::ALL
-        .into_iter()
-        .filter_map(|a| self.models_for(a).into_iter().next().map(|m| (a, m.id)))
-        .collect();
     let (rev_agent, rev_model) = crate::orchestra::reviewer_pick(prefs.reviewer_agent.as_deref(), prefs.reviewer_model.clone(), orch_agent);
     let rev_cur = prefs.reviewer_agent.as_deref().and_then(AgentKind::from_code);
     let rev_models = self.models_for(rev_agent);
@@ -159,7 +161,8 @@ impl Moe {
                     let (e, p, id) = (e7.clone(), p7.clone(), md.id.clone());
                     let on = om7.as_deref() == Some(md.id.as_str());
                     m = m.item(PopupMenuItem::new(md.name.clone()).checked(on).on_click(move |_, _, cx| {
-                        crate::orchestra::set_project_pick(&p, "orch_model", if on { None } else { Some(&id) });
+                        // Re-clicking the picked model keeps it, like the reviewer menu.
+                        crate::orchestra::set_project_pick(&p, "orch_model", Some(&id));
                         e.update(cx, crate::app::Moe::board_changed);
                     }));
                 }
@@ -177,7 +180,7 @@ impl Moe {
             }));
             for a in AgentKind::ALL {
                 let (e, p) = (e8.clone(), p8.clone());
-                let def_m = (a != orch_agent).then(|| fba8.get(&a).cloned()).flatten();
+                let def_m = crate::orchestra::picks::worker_default_model(orch_agent, Some(a), &fba8);
                 m = m.item(PopupMenuItem::new(a.name()).checked(worker_agent == Some(a)).on_click(move |_, _, cx| {
                     crate::orchestra::set_project_pick(&p, "worker_agent", Some(a.code()));
                     crate::orchestra::set_project_pick(&p, "worker_model", def_m.as_deref());
