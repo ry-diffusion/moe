@@ -1,0 +1,543 @@
+//! Shared-element "morph" transitions (card #311).
+//!
+//! A trigger (a button, an image thumbnail) grows into the dialog it opens, and shrinks back on
+//! close. `gpui_component`'s `Dialog` has only its own entrance (`DialogEntrance`) and does not
+//! expose its progress, so we wrap it instead of driving it:
+//!
+//! * **Open**: the real dialog opens at once (so focus, Esc and the focus trap are the real
+//!   ones) but hidden (`opacity` 0, no backdrop). A [`MorphLayer`] on top draws the moving
+//!   element from the trigger's rect to the dialog's rect, plus a fading backdrop. After 60% of
+//!   the motion the dialog fades in under the moving element; when it lands the dialog gets its
+//!   own backdrop and the layer clears.
+//! * **Close**: the dialog is removed in one frame (`DialogEntrance::None`). A drop guard on the
+//!   dialog's builder tells the layer, which reverses the morph from wherever it was (so closing
+//!   mid-open does not jump). Esc, ×, click-outside all go through the library, unchanged.
+//! * **Reduce motion** (`cx.reduce_motion()`, read once per open): no morph, the real dialog
+//!   opens immediately.
+//! * If the trigger no longer exists or is off screen at close, the panel fades out in place.
+//!
+//! Known limit: a trigger's rect is remembered from its last paint; an element that was removed
+//! without ever being painted again is detected only if its last rect is off screen.
+
+use std::cell::{Cell, RefCell};
+use std::collections::HashMap;
+use std::rc::Rc;
+use std::sync::Arc;
+use std::time::Instant;
+
+use gpui::{
+    AnyElement, AnyView, App, AppContext as _, AsyncApp, Bounds, Context, Entity, Global, Hsla, IntoElement, Pixels, Render,
+    SharedString, Window, canvas, deferred, div, ease_out_quint, img, point, prelude::*, px, size,
+};
+use gpui_component::{ActiveTheme as _, WindowExt as _, dialog::{Dialog, DialogEntrance}};
+
+pub(crate) const OPEN_MS: u64 = 280;
+pub(crate) const CLOSE_MS: u64 = 220;
+/// The dialog content starts to fade in once the motion is this far along.
+const CONTENT_AT: f32 = 0.6;
+/// Corner radius of a trigger (buttons, thumbnails) and of a dialog frame.
+const FROM_RADIUS: f32 = 8.;
+const TO_RADIUS: f32 = 10.;
+/// The dialog frame's own bottom padding (`gpui_component`'s default).
+const DIALOG_PAD: f32 = 16.;
+
+fn lerp(a: f32, b: f32, t: f32) -> f32 {
+    a + (b - a) * t
+}
+
+/// The moving element's rect and corner radius at progress `t` (clamped to 0..=1; linear: easing
+/// is the [`Timeline`]'s job so this stays monotonic and testable).
+pub(crate) fn morph_frame(from: Bounds<Pixels>, to: Bounds<Pixels>, t: f32) -> (Bounds<Pixels>, Pixels) {
+    let t = if t.is_nan() { 0. } else { t.clamp(0., 1.) };
+    let l = |a: Pixels, b: Pixels| px(lerp(f32::from(a), f32::from(b), t));
+    let b = Bounds::new(point(l(from.origin.x, to.origin.x), l(from.origin.y, to.origin.y)), size(l(from.size.width, to.size.width), l(from.size.height, to.size.height)));
+    let max_r = f32::from(b.size.width.min(b.size.height)) / 2.;
+    (b, px(lerp(FROM_RADIUS, TO_RADIUS, t).min(max_r.max(0.))))
+}
+
+/// Eased progress between two values over a duration. A reversal starts at the current value,
+/// so the element never jumps.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(crate) struct Timeline {
+    from: f32,
+    to: f32,
+    secs: f32,
+}
+
+impl Timeline {
+    pub(crate) fn open() -> Self {
+        Self { from: 0., to: 1., secs: OPEN_MS as f32 / 1000. }
+    }
+    /// A close starting at `from` (1.0 for a landed dialog, less when interrupted mid-open).
+    pub(crate) fn close_from(from: f32) -> Self {
+        let from = from.clamp(0., 1.);
+        Self { from, to: 0., secs: CLOSE_MS as f32 / 1000. * from.max(0.3) }
+    }
+    pub(crate) fn at(&self, elapsed: f32) -> f32 {
+        let u = (elapsed / self.secs).clamp(0., 1.);
+        lerp(self.from, self.to, ease_out_quint()(u))
+    }
+    pub(crate) fn done(&self, elapsed: f32) -> bool {
+        elapsed >= self.secs
+    }
+}
+
+/// Opacity of the dialog's own content for a motion progress: 0 until [`CONTENT_AT`], then ramps.
+fn content_alpha(t: f32) -> f32 {
+    ((t - CONTENT_AT) / (1. - CONTENT_AT)).clamp(0., 1.)
+}
+
+/// Where the dialog frame lands: the 1/10-of-height top and centred x `gpui_component` uses, with
+/// the height read from where its content ends.
+fn panel_rect(viewport: gpui::Size<Pixels>, width: f32, content_bottom: Pixels) -> Bounds<Pixels> {
+    let w = px(width).min(viewport.width - px(32.)).max(px(0.));
+    let y = viewport.height / 10.;
+    Bounds::new(point((viewport.width - w) / 2., y), size(w, (content_bottom + px(DIALOG_PAD) - y).max(px(0.))))
+}
+
+/// The largest rect of aspect `(w, h)` centred in `container` (what `ObjectFit::Contain` paints).
+fn contain_rect(container: Bounds<Pixels>, aspect: Option<(f32, f32)>) -> Bounds<Pixels> {
+    let Some((w, h)) = aspect.filter(|(w, h)| *w > 0. && *h > 0.) else { return container };
+    let (cw, ch) = (f32::from(container.size.width), f32::from(container.size.height));
+    let k = (cw / w).min(ch / h);
+    let (nw, nh) = (w * k, h * k);
+    Bounds::new(
+        point(container.origin.x + px((cw - nw) / 2.), container.origin.y + px((ch - nh) / 2.)),
+        size(px(nw), px(nh)),
+    )
+}
+
+// ---- trigger rects -----------------------------------------------------------------------
+
+thread_local! {
+    static RECTS: RefCell<HashMap<SharedString, Bounds<Pixels>>> = RefCell::new(HashMap::new());
+}
+
+/// An invisible child that records its parent's window bounds under `key` on every paint. The
+/// parent must be `.relative()` (the probe is absolute and fills it).
+pub(crate) fn tracker(key: impl Into<SharedString>) -> impl IntoElement {
+    let key: SharedString = key.into();
+    canvas(
+        move |b, _, _| {
+            RECTS.with(|r| {
+                let mut r = r.borrow_mut();
+                if r.len() > 512 {
+                    r.clear();
+                }
+                r.insert(key.clone(), b);
+            });
+        },
+        |_, (), _, _| {},
+    )
+    .absolute()
+    .size_full()
+}
+
+fn tracked(key: &str) -> Option<Bounds<Pixels>> {
+    RECTS.with(|r| r.borrow().get(key).copied())
+}
+
+fn on_screen(b: Bounds<Pixels>, window: &Window) -> bool {
+    let v = Bounds::new(point(px(0.), px(0.)), window.viewport_size());
+    b.size.width > px(0.) && b.size.height > px(0.) && v.intersects(&b)
+}
+
+// ---- the layer ---------------------------------------------------------------------------
+
+/// What moves.
+#[derive(Clone)]
+pub(crate) enum Kind {
+    /// A dialog frame of this width, filled with `bg`.
+    Panel { width: f32, bg: Hsla },
+    /// The picture itself; `aspect` is its natural size, used to fit it in the lightbox.
+    Image { texture: Arc<gpui::Image>, aspect: Option<(f32, f32)> },
+}
+
+/// State shared between the layer and the dialog's builder.
+#[derive(Default)]
+struct Shared {
+    /// True while the morph runs: the dialog stays hidden and backdrop-less.
+    animating: Cell<bool>,
+    /// The dialog's content opacity for the current frame.
+    alpha: Cell<f32>,
+    /// Where the content ends (panel) or the picture box (image), window coordinates.
+    probe: Cell<Option<Bounds<Pixels>>>,
+}
+
+/// Passed to the dialog builder so an image lightbox can mark its picture box.
+pub(crate) struct Probe(Rc<Shared>);
+
+impl Probe {
+    /// An absolute child that records its parent's bounds as the morph target (image kind).
+    pub(crate) fn mark_box(&self) -> impl IntoElement + use<> {
+        let s = self.0.clone();
+        canvas(move |b, _, _| s.probe.set(Some(b)), |_, (), _, _| {}).absolute().size_full()
+    }
+}
+
+#[derive(Clone, Copy, PartialEq)]
+enum Phase {
+    Opening,
+    /// The open finished: the real dialog is showing, the layer is idle but remembers the
+    /// rects so a close can reverse from the landed state.
+    Landed,
+    Closing,
+}
+
+struct Active {
+    kind: Kind,
+    shared: Rc<Shared>,
+    trigger_key: SharedString,
+    from: Bounds<Pixels>,
+    to: Option<Bounds<Pixels>>,
+    phase: Phase,
+    timeline: Timeline,
+    started: Option<Instant>,
+    /// The trigger is gone: fade in place instead of travelling.
+    fade_only: bool,
+    /// The close-time trigger check has run.
+    checked: bool,
+}
+
+pub(crate) struct MorphLayer {
+    active: Option<Active>,
+}
+
+struct LayerGlobal(Entity<MorphLayer>);
+impl Global for LayerGlobal {}
+
+/// The layer entity (created on first use); `Moe::render` mounts it.
+pub(crate) fn layer(cx: &mut App) -> AnyView {
+    if let Some(g) = cx.try_global::<LayerGlobal>() {
+        return g.0.clone().into();
+    }
+    let e = cx.new(|_| MorphLayer { active: None });
+    cx.set_global(LayerGlobal(e.clone()));
+    e.into()
+}
+
+/// Tells the layer the dialog is gone, from the builder's drop (no `App` there: deferred).
+struct CloseGuard {
+    app: AsyncApp,
+    layer: Entity<MorphLayer>,
+    id: u64,
+}
+
+impl Drop for CloseGuard {
+    fn drop(&mut self) {
+        let (layer, id) = (self.layer.clone(), self.id);
+        self.app
+            .spawn(async move |cx| {
+                layer.update(cx, |l, cx| l.dialog_closed(id, cx));
+            })
+            .detach();
+    }
+}
+
+thread_local! {
+    static NEXT_ID: Cell<u64> = const { Cell::new(1) };
+    static CURRENT_ID: Cell<u64> = const { Cell::new(0) };
+}
+
+/// Opens a dialog that morphs out of the element tracked under `trigger` (see [`tracker`]).
+/// `build` is the same builder `open_dialog` takes, plus the [`Probe`]. Falls back to a plain
+/// `open_dialog` with Reduce motion on or when the trigger's rect is unknown.
+pub(crate) fn open<F>(window: &mut Window, cx: &mut App, trigger: &str, kind: Kind, build: F)
+where
+    F: Fn(Dialog, &mut Window, &mut App, &Probe) -> Dialog + 'static,
+{
+    let from = tracked(trigger).filter(|b| on_screen(*b, window));
+    let reduced = cx.reduce_motion();
+    let Some(from) = from.filter(|_| !reduced) else {
+        tracing::debug!(trigger, reduced, "morph skipped, plain dialog");
+        let probe = Probe(Rc::new(Shared::default()));
+        window.open_dialog(cx, move |d, w, cx| build(d, w, cx, &probe));
+        return;
+    };
+    let Ok(layer_e) = layer(cx).downcast::<MorphLayer>() else { return };
+    let id = NEXT_ID.with(|n| {
+        let v = n.get();
+        n.set(v + 1);
+        v
+    });
+    CURRENT_ID.with(|c| c.set(id));
+    let shared = Rc::new(Shared::default());
+    shared.animating.set(true);
+    let panel = matches!(kind, Kind::Panel { .. });
+    layer_e.update(cx, |l, cx| {
+        l.active = Some(Active {
+            kind,
+            shared: shared.clone(),
+            trigger_key: trigger.to_string().into(),
+            from,
+            to: None,
+            phase: Phase::Opening,
+            timeline: Timeline::open(),
+            started: None,
+            fade_only: false,
+            checked: false,
+        });
+        cx.notify();
+    });
+    tracing::info!(trigger, panel, "morph open");
+    let guard = Rc::new(CloseGuard { app: cx.to_async(), layer: layer_e, id });
+    let probe = Probe(shared.clone());
+    window.open_dialog(cx, move |d, w, cx| {
+        let _keep = &guard;
+        let mut d = build(d, w, cx, &probe).entrance(DialogEntrance::None);
+        if panel {
+            // Zero-height tail: its bottom is where the content ends.
+            let s = probe.0.clone();
+            d = d.child(canvas(move |b, _, _| s.probe.set(Some(b)), |_, (), _, _| {}).w_full().h(px(0.)));
+        }
+        if probe.0.animating.get() {
+            d = d.overlay(false).opacity(probe.0.alpha.get());
+        }
+        d
+    });
+}
+
+/// Progress a close starts from, or `None` when there is nothing to reverse: mid-open it is the
+/// open's current frame (so no jump), landed it is 1.0, and it needs a measured target.
+fn close_start(phase: Phase, timeline: Timeline, elapsed: f32, has_target: bool) -> Option<f32> {
+    if !has_target {
+        return None;
+    }
+    match phase {
+        Phase::Opening => Some(timeline.at(elapsed)),
+        Phase::Landed => Some(1.),
+        Phase::Closing => None,
+    }
+}
+
+impl MorphLayer {
+    fn dialog_closed(&mut self, id: u64, cx: &mut Context<Self>) {
+        // A newer dialog replaced the one that just closed: nothing to reverse.
+        if CURRENT_ID.with(Cell::get) != id {
+            return;
+        }
+        let Some(a) = self.active.as_mut() else {
+            return;
+        };
+        let now = Instant::now();
+        let elapsed = a.started.map_or(0., |s| now.duration_since(s).as_secs_f32());
+        let Some(p) = close_start(a.phase, a.timeline, elapsed, a.to.is_some()) else {
+            // Closed before the target was ever measured, or twice: drop it.
+            self.active = None;
+            cx.notify();
+            return;
+        };
+        let Some(to) = a.to else { return };
+        a.phase = Phase::Closing;
+        a.timeline = Timeline::close_from(p);
+        a.started = Some(now);
+        a.shared.animating.set(false);
+        a.to = Some(to);
+        tracing::info!(from_progress = p, "morph close");
+        cx.notify();
+    }
+}
+
+impl Render for MorphLayer {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let Some(a) = self.active.as_mut() else {
+            return div().into_any_element();
+        };
+        if a.phase == Phase::Landed {
+            return div().into_any_element();
+        }
+        // Resolve the target once the dialog has been laid out.
+        if a.to.is_none()
+            && let Some(p) = a.shared.probe.get()
+        {
+            a.to = Some(match &a.kind {
+                Kind::Panel { width, .. } => panel_rect(window.viewport_size(), *width, p.bottom()),
+                Kind::Image { aspect, .. } => contain_rect(p, *aspect),
+            });
+        }
+        // The panel's height can still change while it is hidden (content measured late).
+        if let (Kind::Panel { width, .. }, Some(p), Phase::Opening) = (&a.kind, a.shared.probe.get(), a.phase) {
+            a.to = Some(panel_rect(window.viewport_size(), *width, p.bottom()));
+        }
+        let Some(to) = a.to else {
+            // Waiting for the first layout of the hidden dialog.
+            window.on_next_frame(|w, _| w.refresh());
+            return div().into_any_element();
+        };
+        let started = *a.started.get_or_insert_with(Instant::now);
+        let elapsed = Instant::now().duration_since(started).as_secs_f32();
+        let t = a.timeline.at(elapsed);
+        let finished = a.timeline.done(elapsed);
+
+        if a.phase == Phase::Closing && !a.checked {
+            a.checked = true;
+            // Does the trigger still exist and show? If not, fade in place.
+            a.fade_only = !tracked(&a.trigger_key).is_some_and(|b| on_screen(b, window));
+            if let Some(b) = tracked(&a.trigger_key).filter(|b| on_screen(*b, window)) {
+                a.from = b;
+            }
+        }
+
+        if a.phase == Phase::Opening {
+            a.shared.alpha.set(if a.fade_only { 1. } else { content_alpha(t) });
+        }
+
+        let (rect, radius) = if a.fade_only { (to, px(TO_RADIUS)) } else { morph_frame(a.from, to, t) };
+        let backdrop = cx.theme().overlay;
+        let theme_border = cx.theme().border;
+        let dialog_alpha = if a.phase == Phase::Opening { content_alpha(t) } else { 0. };
+        // The moving element: opaque, then crossfading to the real dialog under it (open only).
+        let moving_alpha = if a.phase == Phase::Opening { 1. - dialog_alpha } else if a.fade_only { t } else { 1. };
+        let moving: AnyElement = match &a.kind {
+            Kind::Panel { bg, .. } => div().absolute().left(rect.origin.x).top(rect.origin.y).w(rect.size.width).h(rect.size.height).rounded(radius).bg(*bg).border_1().border_color(theme_border).opacity(moving_alpha).into_any_element(),
+            Kind::Image { texture, .. } => img(texture.clone()).absolute().left(rect.origin.x).top(rect.origin.y).w(rect.size.width).h(rect.size.height).rounded(radius).object_fit(gpui::ObjectFit::Cover).opacity(moving_alpha).into_any_element(),
+        };
+        let blocking = a.phase == Phase::Opening;
+        let phase = a.phase;
+
+        if finished {
+            match phase {
+                Phase::Opening => {
+                    a.shared.animating.set(false);
+                    a.phase = Phase::Landed;
+                }
+                Phase::Closing | Phase::Landed => self.active = None,
+            }
+            window.refresh();
+        } else {
+            window.on_next_frame(|w, _| w.refresh());
+        }
+        deferred(
+            div()
+                .absolute()
+                .size_full()
+                .when(blocking, gpui::InteractiveElement::occlude)
+                .child(div().absolute().size_full().bg(backdrop.opacity(t)))
+                .child(moving),
+        )
+        .with_priority(100)
+        .into_any_element()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn b(x: f32, y: f32, w: f32, h: f32) -> Bounds<Pixels> {
+        Bounds::new(point(px(x), px(y)), size(px(w), px(h)))
+    }
+
+    #[test]
+    fn frame_endpoints() {
+        let (from, to) = (b(10., 20., 100., 30.), b(200., 80., 560., 400.));
+        let (f0, r0) = morph_frame(from, to, 0.);
+        let (f1, r1) = morph_frame(from, to, 1.);
+        assert_eq!(f0, from);
+        assert_eq!(f1, to);
+        assert_eq!(r0, px(FROM_RADIUS));
+        assert_eq!(r1, px(TO_RADIUS));
+    }
+
+    #[test]
+    fn frame_is_clamped() {
+        let (from, to) = (b(0., 0., 50., 50.), b(100., 100., 300., 300.));
+        assert_eq!(morph_frame(from, to, -3.), morph_frame(from, to, 0.));
+        assert_eq!(morph_frame(from, to, 7.), morph_frame(from, to, 1.));
+        assert_eq!(morph_frame(from, to, f32::NAN), morph_frame(from, to, 0.));
+    }
+
+    #[test]
+    fn frame_is_monotonic() {
+        let (from, to) = (b(10., 20., 100., 30.), b(200., 80., 560., 400.));
+        let mut last = morph_frame(from, to, 0.);
+        for i in 1..=100 {
+            let cur = morph_frame(from, to, i as f32 / 100.);
+            assert!(cur.0.origin.x >= last.0.origin.x && cur.0.origin.y >= last.0.origin.y);
+            assert!(cur.0.size.width >= last.0.size.width && cur.0.size.height >= last.0.size.height);
+            assert!(cur.1 >= last.1);
+            last = cur;
+        }
+    }
+
+    #[test]
+    fn radius_never_exceeds_half_the_short_side() {
+        let (_, r) = morph_frame(b(0., 0., 10., 6.), b(0., 0., 10., 6.), 0.5);
+        assert!(r <= px(3.));
+    }
+
+    #[test]
+    fn timeline_runs_zero_to_one_and_is_monotonic() {
+        let t = Timeline::open();
+        assert_eq!(t.at(0.), 0.);
+        assert_eq!(t.at(10.), 1.);
+        assert!(t.done(10.) && !t.done(0.));
+        let mut last = 0.;
+        for i in 0..=100 {
+            let v = t.at(i as f32 * 0.003);
+            assert!(v >= last);
+            last = v;
+        }
+    }
+
+    #[test]
+    fn reverse_from_the_middle_starts_where_the_open_was() {
+        let open = Timeline::open();
+        let mid = open.at(0.08);
+        assert!(mid > 0. && mid < 1.);
+        let close = Timeline::close_from(mid);
+        // No jump: the first closing frame is the last opening frame.
+        assert_eq!(close.at(0.), mid);
+        assert_eq!(close.at(100.), 0.);
+        let (from, to) = (b(10., 20., 100., 30.), b(200., 80., 560., 400.));
+        assert_eq!(morph_frame(from, to, close.at(0.)), morph_frame(from, to, mid));
+        // And it only goes down.
+        let mut last = mid;
+        for i in 0..=100 {
+            let v = close.at(i as f32 * 0.003);
+            assert!(v <= last);
+            last = v;
+        }
+    }
+
+    #[test]
+    fn closing_a_landed_dialog_reverses_from_one() {
+        let t = Timeline::open();
+        assert_eq!(close_start(Phase::Landed, t, 99., true), Some(1.));
+        let close = Timeline::close_from(1.);
+        assert_eq!(close.at(0.), 1.);
+        assert_eq!(close.at(1.), 0.);
+    }
+
+    #[test]
+    fn close_start_covers_the_other_phases() {
+        let t = Timeline::open();
+        let mid = close_start(Phase::Opening, t, 0.08, true).unwrap();
+        assert_eq!(mid, t.at(0.08));
+        assert_eq!(close_start(Phase::Opening, t, 0.08, false), None);
+        assert_eq!(close_start(Phase::Landed, t, 0., false), None);
+        assert_eq!(close_start(Phase::Closing, t, 0., true), None);
+    }
+
+    #[test]
+    fn content_fades_in_after_sixty_percent() {
+        assert_eq!(content_alpha(0.), 0.);
+        assert_eq!(content_alpha(0.6), 0.);
+        assert!(content_alpha(0.8) > 0. && content_alpha(0.8) < 1.);
+        assert_eq!(content_alpha(1.), 1.);
+    }
+
+    #[test]
+    fn panel_rect_is_centred_a_tenth_down() {
+        let r = panel_rect(size(px(1000.), px(800.)), 560., px(300.));
+        assert_eq!((r.origin.x, r.origin.y, r.size.width), (px(220.), px(80.), px(560.)));
+        assert_eq!(r.size.height, px(300. + DIALOG_PAD - 80.));
+    }
+
+    #[test]
+    fn contain_fits_the_aspect() {
+        let r = contain_rect(b(0., 0., 400., 200.), Some((100., 100.)));
+        assert_eq!((r.size.width, r.size.height, r.origin.x), (px(200.), px(200.), px(100.)));
+        assert_eq!(contain_rect(b(0., 0., 4., 2.), None), b(0., 0., 4., 2.));
+    }
+}

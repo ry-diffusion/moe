@@ -455,8 +455,11 @@ impl Moe {
         };
         let (preview, dlg_tex, pal, file) = (t.clone(), t.clone(), *p, image.clone());
         let (dlg_title, open_l, dl_l) = (self.i18n.t("img-dialog-title"), self.i18n.t("img-open"), self.i18n.t("img-download"));
-        div().id(eid("thumb", (Arc::as_ptr(&image.bytes).cast::<u8>() as u64).wrapping_mul(31).wrapping_add(max as u64)))
-            .flex_none().rounded(z(8.)).overflow_hidden().border_1().border_color(p.border).cursor_pointer()
+        let key = (Arc::as_ptr(&image.bytes).cast::<u8>() as u64).wrapping_mul(31).wrapping_add(max as u64);
+        let trigger = format!("thumb-{key}");
+        let tracker = super::morph::tracker(trigger.clone());
+        div().id(eid("thumb", key))
+            .relative().flex_none().rounded(z(8.)).overflow_hidden().border_1().border_color(p.border).cursor_pointer()
             .child(match imagesize::blob_size(&image.bytes) {
                 // The box takes the image's own proportions, so the border hugs it.
                 Ok(sz) if sz.width > 0 && sz.height > 0 => {
@@ -465,9 +468,10 @@ impl Moe {
                 }
                 _ => img(t).max_w(z(max)).max_h(z(max)).object_fit(ObjectFit::Contain),
             })
+            .child(tracker)
             .tooltip(move |_, cx| cx.new(|_| ImgPreview(preview.clone(), pal)).into())
             .on_click(move |_, window, cx| {
-                super::iobox::open_image_dialog(window, cx, dlg_tex.clone(), file.clone(), dlg_title.clone(), open_l.clone(), dl_l.clone());
+                super::iobox::open_image_dialog(window, cx, &trigger, dlg_tex.clone(), file.clone(), dlg_title.clone(), open_l.clone(), dl_l.clone());
             })
             .into_any_element()
     }

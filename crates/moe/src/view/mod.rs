@@ -32,6 +32,7 @@ pub(crate) use iobox::open_dialog;
 pub(crate) use iobox::open_preview_dialog;
 mod items;
 mod markdown;
+pub(crate) mod morph;
 mod popovers;
 mod sidebar;
 mod sidebar_menus;
@@ -297,6 +298,7 @@ impl Render for Moe {
             )
             .child(div().absolute().top_0().left_0().right_0().child(self.title_bar(&p, cx)))
             .child(self.toast_stack(&p, cx))
+            .child(morph::layer(cx))
             .when(booting, |d| d.child(self.splash(&p)))
     }
 }
