@@ -145,6 +145,8 @@ pub struct Card {
     pub heartbeat_at: Option<i64>,
     pub attempts: i64,
     pub heal_attempts: i64,
+    /// Seconds the card's worker and reviewer agents spent in turns (turn start to turn end, idle time excluded).
+    pub agent_secs: i64,
     pub budget_tokens: Option<i64>,
     pub spent_tokens: i64,
     /// Id in an outside tracker (e.g. `backboard:42`), unique.
@@ -225,7 +227,7 @@ CREATE TABLE IF NOT EXISTS cards(
   spec TEXT NOT NULL DEFAULT '', lane TEXT NOT NULL DEFAULT 'inbox', urgent INTEGER NOT NULL DEFAULT 0,
   session_key TEXT, branch TEXT, worktree TEXT,
   lease_epoch INTEGER NOT NULL DEFAULT 0, lease_until INTEGER, heartbeat_at INTEGER,
-  attempts INTEGER NOT NULL DEFAULT 0, heal_attempts INTEGER NOT NULL DEFAULT 0, budget_tokens INTEGER, spent_tokens INTEGER NOT NULL DEFAULT 0,
+  attempts INTEGER NOT NULL DEFAULT 0, heal_attempts INTEGER NOT NULL DEFAULT 0, budget_tokens INTEGER, spent_tokens INTEGER NOT NULL DEFAULT 0, agent_secs INTEGER NOT NULL DEFAULT 0,
   external_id TEXT UNIQUE, note TEXT, created_at INTEGER NOT NULL, updated_at INTEGER NOT NULL);
 CREATE INDEX IF NOT EXISTS cards_project ON cards(project, lane);
 CREATE TABLE IF NOT EXISTS card_events(
@@ -259,10 +261,19 @@ CREATE INDEX IF NOT EXISTS bench_task ON bench_runs(task, agent, at);
 ";
 
 /// 1: schema + `profile_id` + `heal_attempts` applied once (before it, every open re-ran them).
-const SCHEMA_VERSION: i64 = 1;
+/// 2: `cards.agent_secs`.
+/// 3: `spent_session_key` + `spent_session_tokens` (per-session baseline of the card's token spend).
+const SCHEMA_VERSION: i64 = 3;
 
 /// Ids per `IN (...)` query: under SQLite's bound-variable limit on every build.
 const IN_CHUNK: usize = 500;
+
+/// Tokens to add for a session report: same session → growth since the last report; a new session
+/// → everything it used so far (it started from 0 on this card). Never negative.
+fn session_delta(prev_key: Option<&str>, prev_tokens: i64, key: &str, tokens: i64) -> i64 {
+    let base = if prev_key == Some(key) { prev_tokens } else { 0 };
+    (tokens - base).max(0)
+}
 
 fn placeholders(n: usize) -> String {
     vec!["?"; n].join(",")
@@ -287,7 +298,7 @@ fn backup_before_gating(conn: &Connection, path: &Path) {
     }
 }
 
-const CARD_COLS: &str = "id, project, title, spec, lane, urgent, session_key, branch, worktree, lease_epoch, lease_until, heartbeat_at, attempts, budget_tokens, spent_tokens, external_id, note, created_at, updated_at, heal_attempts";
+const CARD_COLS: &str = "id, project, title, spec, lane, urgent, session_key, branch, worktree, lease_epoch, lease_until, heartbeat_at, attempts, budget_tokens, spent_tokens, external_id, note, created_at, updated_at, heal_attempts, agent_secs";
 
 fn card_row(r: &rusqlite::Row<'_>) -> rusqlite::Result<Card> {
     Ok(Card {
@@ -311,6 +322,7 @@ fn card_row(r: &rusqlite::Row<'_>) -> rusqlite::Result<Card> {
         created_at: r.get(17)?,
         updated_at: r.get(18)?,
         heal_attempts: r.get(19)?,
+        agent_secs: r.get(20)?,
     })
 }
 
@@ -392,6 +404,12 @@ impl Db {
             add_column(conn, "sessions", "profile_id", "TEXT")?;
             // Existing moe.db files created before `heal_attempts`.
             add_column(conn, "cards", "heal_attempts", "INTEGER NOT NULL DEFAULT 0")?;
+            add_column(conn, "cards", "agent_secs", "INTEGER NOT NULL DEFAULT 0")?;
+            add_column(conn, "cards", "spent_session_key", "TEXT")?;
+            add_column(conn, "cards", "spent_session_tokens", "INTEGER NOT NULL DEFAULT 0")?;
+            // Once, on upgrade: before this, `spent_tokens` held the holder session's cumulative usage,
+            // so that session's baseline is the current spend (else its next report is added twice).
+            conn.execute("UPDATE cards SET spent_session_key = session_key, spent_session_tokens = spent_tokens WHERE session_key IS NOT NULL AND spent_session_key IS NULL", [])?;
             conn.pragma_update(None, "user_version", SCHEMA_VERSION)?;
             tracing::info!(version = SCHEMA_VERSION, "database schema applied");
             Ok(())
@@ -438,6 +456,15 @@ impl Db {
 
     pub fn set_setting(&self, k: &str, v: &str) -> Result<()> {
         self.conn.execute("INSERT INTO settings(k, v) VALUES(?1, ?2) ON CONFLICT(k) DO UPDATE SET v = excluded.v", params![k, v])?;
+        Ok(())
+    }
+
+    /// Adds `delta` to an integer setting in one statement, so parallel writers never lose an update.
+    pub fn add_to_setting(&self, k: &str, delta: i64) -> Result<()> {
+        self.conn.execute(
+            "INSERT INTO settings(k, v) VALUES(?1, CAST(?2 AS TEXT)) ON CONFLICT(k) DO UPDATE SET v = CAST(CAST(v AS INTEGER) + ?2 AS TEXT)",
+            params![k, delta],
+        )?;
         Ok(())
     }
 
@@ -723,6 +750,26 @@ impl Db {
 
     pub fn add_spent(&self, id: i64, tokens: i64) -> Result<()> {
         self.conn.execute("UPDATE cards SET spent_tokens = spent_tokens + ?2 WHERE id = ?1", params![id, tokens])?;
+        Ok(())
+    }
+
+    /// Adds what a worker session spent since its last report. `tokens` is that session's cumulative
+    /// usage: the baseline (session key + last seen total) lives in the row, so a new session taking
+    /// the card starts from 0 instead of dragging `spent_tokens` down, and a restart keeps it.
+    /// Deltas are clamped at 0. Returns the card's new `spent_tokens`.
+    pub fn add_spent_session(&self, id: i64, session_key: &str, tokens: i64) -> Result<i64> {
+        let (key, last): (Option<String>, i64) = self.conn.query_row("SELECT spent_session_key, spent_session_tokens FROM cards WHERE id = ?1", [id], |r| Ok((r.get(0)?, r.get(1)?)))?;
+        let delta = session_delta(key.as_deref(), last, session_key, tokens);
+        self.conn.execute(
+            "UPDATE cards SET spent_tokens = spent_tokens + ?2, spent_session_key = ?3, spent_session_tokens = ?4 WHERE id = ?1",
+            params![id, delta, session_key, tokens.max(0)],
+        )?;
+        Ok(self.conn.query_row("SELECT spent_tokens FROM cards WHERE id = ?1", [id], |r| r.get(0))?)
+    }
+
+    /// Adds the seconds of one worker or reviewer turn to the card's active agent time.
+    pub fn add_agent_secs(&self, id: i64, secs: i64) -> Result<()> {
+        self.conn.execute("UPDATE cards SET agent_secs = agent_secs + ?2 WHERE id = ?1", params![id, secs.max(0)])?;
         Ok(())
     }
 
@@ -1342,6 +1389,39 @@ mod tests {
     }
 
     #[test]
+    fn agent_secs_accumulate_per_card_and_ignore_negatives() {
+        let db = Db::memory().unwrap();
+        let a = card(&db, "inbox", false);
+        let b = card(&db, "inbox", false);
+        assert_eq!(db.card(a).unwrap().agent_secs, 0);
+        db.add_agent_secs(a, 90).unwrap();
+        db.add_agent_secs(a, 30).unwrap();
+        db.add_agent_secs(a, -5).unwrap();
+        assert_eq!(db.card(a).unwrap().agent_secs, 120);
+        assert_eq!(db.card(b).unwrap().agent_secs, 0);
+    }
+
+    #[test]
+    fn a_version_1_database_gets_agent_secs_with_a_backup() {
+        let dir = temp_dir("agentsecs");
+        let path = dir.join("moe.db");
+        let id = {
+            let old = Db::open(&path).unwrap();
+            let id = old.add_card(&NewCard { project: "p".into(), title: "kept".into(), ..Default::default() }).unwrap();
+            old.conn.execute_batch("ALTER TABLE cards DROP COLUMN agent_secs; PRAGMA user_version = 1").unwrap();
+            id
+        };
+        let db = Db::open(&path).unwrap();
+        assert_eq!(user_version(&db), SCHEMA_VERSION);
+        assert_eq!(db.card(id).unwrap().agent_secs, 0);
+        db.add_agent_secs(id, 7).unwrap();
+        assert_eq!(db.card(id).unwrap().agent_secs, 7);
+        assert_eq!(std::fs::read_dir(dir.join("backups")).unwrap().count(), 1);
+        drop(db);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
     fn heal_attempts_bump_and_reset() {
         let db = Db::memory().unwrap();
         let id = card(&db, "heal", false);
@@ -1379,6 +1459,44 @@ mod tests {
         assert_eq!(cards.len(), 1);
         assert_eq!(cards[0].heal_attempts, 0);
         assert_eq!(db.bump_heal_attempts(cards[0].id).unwrap(), 1);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_new_session_taking_the_card_does_not_lower_spent_tokens() {
+        let dir = temp_dir("spent-session");
+        let path = dir.join("moe.db");
+        let db = Db::open(&path).unwrap();
+        let id = db.add_card(&NewCard { project: "p".into(), title: "t".into(), ..Default::default() }).unwrap();
+        assert_eq!(db.add_spent_session(id, "a", 300_000).unwrap(), 300_000);
+        assert_eq!(db.add_spent_session(id, "a", 480_000).unwrap(), 480_000);
+        // Same total reported twice, or a lower one: nothing is added or removed.
+        assert_eq!(db.add_spent_session(id, "a", 480_000).unwrap(), 480_000);
+        assert_eq!(db.add_spent_session(id, "a", 100).unwrap(), 480_000);
+        // A new worker session starts near 0: the spend only grows.
+        assert_eq!(db.add_spent_session(id, "b", 5_000).unwrap(), 485_000);
+        assert_eq!(db.add_spent_session(id, "b", 7_000).unwrap(), 487_000);
+        // The baseline survives a restart (it is in the DB).
+        drop(db);
+        let db = Db::open(&path).unwrap();
+        assert_eq!(db.add_spent_session(id, "b", 8_000).unwrap(), 488_000);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn upgrading_seeds_the_session_baseline_so_spend_is_not_counted_twice() {
+        let dir = temp_dir("spent-seed");
+        let path = dir.join("moe.db");
+        {
+            let db = Db::open(&path).unwrap();
+            let id = db.add_card(&NewCard { project: "p".into(), title: "t".into(), ..Default::default() }).unwrap();
+            // Back to a v1 database: no baseline columns, spend = the holder's cumulative usage.
+            db.conn.execute_batch("ALTER TABLE cards DROP COLUMN spent_session_key; ALTER TABLE cards DROP COLUMN spent_session_tokens; PRAGMA user_version = 1;").unwrap();
+            db.conn.execute("UPDATE cards SET session_key = 'a', spent_tokens = 300000 WHERE id = ?1", [id]).unwrap();
+        }
+        let db = Db::open(&path).unwrap();
+        let id = db.cards(Some("p")).unwrap()[0].id;
+        assert_eq!(db.add_spent_session(id, "a", 320_000).unwrap(), 320_000, "not 620_000");
         let _ = std::fs::remove_dir_all(&dir);
     }
 

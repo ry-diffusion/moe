@@ -45,7 +45,7 @@ pub(crate) fn should_auto_archive(enabled: bool, role: &str, card_lane: Option<&
         return false;
     }
     match role {
-        "worker" => matches!(card_lane, Some("ready" | "done" | "archived")),
+        "worker" => matches!(card_lane, Some("ready" | "done")),
         "reviewer" => card_lane.is_some_and(|l| l != "validating"),
         _ => false,
     }
@@ -194,7 +194,15 @@ impl Moe {
             for wid in workers {
                 self.stop_fenced_worker(wid, cx);
             }
+            // building → inbox, made by the store: plugins hear it like any move.
+            self.card_lane_changed(id, "building");
             if let Some(c) = store::read("card", |db| db.card(id)) {
+                // The worker is fenced above, so the target is idle: free it as a move to the inbox does (ADR 0036).
+                if super::cards::frees_target("building", &c.lane)
+                    && let Some(w) = c.worktree.clone().map(PathBuf::from)
+                {
+                    cx.background_executor().spawn(async move { super::clean_target(&w) }).detach();
+                }
                 self.notify_coordinator(&PathBuf::from(&c.project), format!("card #{id} \"{}\": its worker went silent and lost the lease; it is back in the inbox", c.title), c.urgent, cx);
             }
             self.board_changed(cx);
@@ -284,7 +292,7 @@ mod tests {
     fn finished_worker_and_reviewer_stop_rule() {
         // Worker stops once its card leaves building and nothing is active.
         assert!(!should_stop_finished_agent("worker", Some("building"), false, false, false, false, false));
-        for lane in ["validating", "ready", "needs_you", "done", "archived"] {
+        for lane in ["validating", "ready", "needs_you", "done"] {
             assert!(should_stop_finished_agent("worker", Some(lane), false, false, false, false, false), "worker should stop in {lane}");
         }
         assert!(should_stop_finished_agent("worker", None, false, false, false, false, false));
