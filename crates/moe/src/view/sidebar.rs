@@ -735,7 +735,7 @@ impl Moe {
                         let tip = format!("{} (⌘N)", i.t("new-session"));
                         move |window, cx| gpui_component::tooltip::Tooltip::new(tip.clone()).build(window, cx)
                     })
-                    .child(icon_slot(icon(ph!("plus"), IC_MD, p.text)))
+                    .child(icon_slot(icon(ph!("plus"), IC_MD, p.muted)))
                     .child(i.t("new-session"))
                     .on_click(cx.listener(|this, _, window, cx| this.new_session(window, cx))),
             )
@@ -755,6 +755,7 @@ impl Moe {
                     .border_color(gpui::transparent_black())
                     .hover(move |st| st.bg(p.hover))
                     .in_focus(move |st| st.bg(p.fill).border_color(p.acc))
+                    .child(icon_slot(icon(ph!("magnifying-glass"), IC_MD, p.muted)))
                     .child(div().flex_1().min_w_0().child(gpui_component::input::Input::new(&self.sidebar_search).small().appearance(false)))
                     .when(!q_now.is_empty(), |d| {
                         d.child(
