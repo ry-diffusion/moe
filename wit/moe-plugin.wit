@@ -323,6 +323,10 @@ interface board {
         /// Id in an outside tracker, e.g. "backboard:42"; unique.
         external-id: option<string>,
         note: option<string>,
+        /// Tokens the card's worker has spent so far.
+        spent-tokens: s64,
+        /// Seconds the card's worker and reviewer agents spent in turns (idle time excluded).
+        agent-secs: s64,
     }
 
     record new-card {
