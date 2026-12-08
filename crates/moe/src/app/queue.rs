@@ -65,7 +65,7 @@ impl Moe {
             return;
         }
         let Some(s) = self.session_mut(sid) else { return };
-        if s.running || s.connecting || s.queued.iter().any(|m| m.steering) {
+        if s.turn_active() || s.queued.iter().any(|m| m.steering) {
             return;
         }
         let handoff = s.queued.first().is_some_and(|m| m.system.as_deref() == Some("migrate"));
