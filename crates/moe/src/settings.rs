@@ -38,6 +38,8 @@ pub struct Settings {
     pub limit_mode: Option<String>,
     /// Archive finished workers/reviewers by themselves and bring them back when needed (on unless turned off).
     pub auto_archive: Option<bool>,
+    /// The title bar's "Slow I/O" warning (card #302); off until its thresholds are checked on slow disks.
+    pub io_warning: Option<bool>,
     /// Projects whose sidebar group is folded.
     pub collapsed: Vec<PathBuf>,
     /// "system" (default), "light" or "dark".
@@ -104,6 +106,7 @@ impl Settings {
             limit_mode: s("limit_mode"),
             appearance: s("appearance"),
             auto_archive: v["auto_archive"].as_bool(),
+            io_warning: v["io_warning"].as_bool(),
             collapsed: parse_collapsed(&v),
             push_url: s("push_url"),
             keep_awake: Some(crate::keep_awake::KeepAwakeMode::from_settings(&v)),
@@ -114,7 +117,7 @@ impl Settings {
         let v = json!({
             "lang": self.lang, "agent": self.agent, "cwd": self.cwd, "level": self.level, "projects": self.projects, "plugins": self.plugins, "plugin_approved": self.plugin_approved,
             "thinking": self.thinking, "thinking_display": self.thinking_display, "perm_mode": self.perm_mode, "inspector": self.inspector, "sidebar": self.sidebar, "notifications": self.notifications, "names": self.names, "icons": self.icons,
-            "feat_blast_radius": self.feat_blast_radius, "start_figcraft": self.start_figcraft, "design_thumb_h": self.design_thumb_h, "limit_mode": self.limit_mode, "appearance": self.appearance, "auto_archive": self.auto_archive, "push_url": self.push_url, "collapsed": self.collapsed, "keep_awake": self.keep_awake.map(crate::keep_awake::KeepAwakeMode::code),
+            "feat_blast_radius": self.feat_blast_radius, "start_figcraft": self.start_figcraft, "design_thumb_h": self.design_thumb_h, "limit_mode": self.limit_mode, "appearance": self.appearance, "auto_archive": self.auto_archive, "io_warning": self.io_warning, "push_url": self.push_url, "collapsed": self.collapsed, "keep_awake": self.keep_awake.map(crate::keep_awake::KeepAwakeMode::code),
         });
         crate::store::with("save settings", |db| db.set_setting("app", &v.to_string()));
     }

@@ -27,6 +27,25 @@ fn engine_label(agent: AgentKind, profile_label: Option<&str>, model: Option<&st
     }
 }
 
+/// What a cross-engine migration carries from the moment it starts to the moment its `git status` is back.
+struct CrossMigration {
+    sid: u64,
+    role: String,
+    has_parent: bool,
+    was_active: bool,
+    was_sleep_cut: bool,
+    last_failed: bool,
+    from_label: String,
+    to_label: String,
+    target_agent: AgentKind,
+    target_profile: Option<String>,
+    target_models: Vec<crate::session::ModelOpt>,
+    target_model: Option<String>,
+    card_lane: Option<String>,
+    card_ctx: Option<CardContext>,
+    cwd: std::path::PathBuf,
+}
+
 /// Short `git status --short --branch` snapshot for handoff context.
 fn git_state_summary(dir: &Path) -> Option<String> {
     let out = std::process::Command::new("git").args(["status", "--short", "--branch"]).current_dir(dir).output().ok()?;
@@ -179,8 +198,18 @@ impl Moe {
         let card = card_id.and_then(|cid| store::read("card", |db| db.card(cid)));
         let card_lane = card.as_ref().map(|c| c.lane.clone());
         let card_ctx = card.map(|c| CardContext { id: c.id, title: c.title, spec: c.spec, note: c.note, branch: c.branch });
-        let git_summary = git_state_summary(&cwd);
+        // `git status` runs in the background; the handoff is built and sent when it returns.
+        let m = CrossMigration { sid, role, has_parent, was_active, was_sleep_cut, last_failed, from_label, to_label, target_agent, target_profile, target_models, target_model, card_lane, card_ctx, cwd: cwd.clone() };
+        cx.spawn(async move |this, cx| {
+            let git_summary = cx.background_executor().spawn(async move { git_state_summary(&cwd) }).await;
+            this.update(cx, |this, cx| this.finish_migration(m, git_summary, cx)).ok();
+        })
+        .detach();
+    }
 
+    /// The second half of a cross-engine migration: swaps the engine and sends the handoff.
+    fn finish_migration(&mut self, m: CrossMigration, git_summary: Option<String>, cx: &mut Context<Self>) {
+        let CrossMigration { sid, role, has_parent, was_active, was_sleep_cut, last_failed, from_label, to_label, target_agent, target_profile, target_models, target_model, card_lane, card_ctx, cwd } = m;
         let instructions = if role == "coordinator" {
             let board = crate::orchestra::cards_json(&Self::board_cards(&cwd), &self.sessions);
             Some(crate::orchestra::coordinator_prompt(&cwd, &board))
