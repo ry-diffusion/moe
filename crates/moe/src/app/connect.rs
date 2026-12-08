@@ -264,9 +264,6 @@ impl Moe {
             let val = serde_json::Value::Object(rl.clone());
             let (s_agent, s_profile) = self.sessions.iter().find(|s| s.id == sid).map_or((AgentKind::Claude, None), |s| (s.agent, s.profile_id.clone()));
             self.profile_limits.entry((s_agent, s_profile.clone())).or_default().apply_event(&val);
-            if s_agent == AgentKind::Claude && s_profile.is_none() {
-                self.claude_limits.get_or_insert_default().apply_event(&val);
-            }
             if val["status"] == "rejected" {
                 self.quota_hit(s_agent, s_profile.as_deref(), cx);
             }
@@ -352,7 +349,7 @@ impl Moe {
                 tracing::warn!(sid, "agent process exited");
                 let was_connecting = s.connecting;
                 s.t.agent_exited();
-                if s.running || s.connecting || !tail.is_empty() && s.client.is_some() {
+                if s.turn_active() || !tail.is_empty() && s.client.is_some() {
                     let last = tail.lines().rev().find(|l| !l.trim().is_empty()).unwrap_or_default().to_string();
                     s.t.items.push(Item::Error { text: format!("agent exited. {last}") });
                 }

@@ -81,7 +81,7 @@ impl Moe {
                 remove.push(w.id);
                 continue;
             };
-            if w.result.is_none() || s.running || s.connecting || !s.queued.is_empty() { continue; }
+            if w.result.is_none() || s.turn_active() || !s.queued.is_empty() { continue; }
             let sid = s.id;
             let marker = format!("[moe] GitHub checks monitor {}:", w.id);
             // A saved completion can outlive removal of its wait if Moe exits between saves.

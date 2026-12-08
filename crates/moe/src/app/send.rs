@@ -87,7 +87,7 @@ impl Moe {
     }
 
     pub(super) fn is_busy(&self, sid: u64) -> bool {
-        self.sessions.iter().find(|s| s.id == sid).is_some_and(|s| s.running || s.connecting)
+        self.sessions.iter().find(|s| s.id == sid).is_some_and(crate::session::Session::turn_active)
     }
 
     /// Busy session: the message joins the running turn (steer, ADR 0012); agy can't steer,
@@ -570,7 +570,7 @@ impl Moe {
             // A busy parent reads it when its turn ends (send_queued), instead of a second concurrent prompt.
             Some(p) => {
                 let text = format!("[moe] {text}");
-                if self.sessions.iter().any(|s| s.id == p && (s.running || s.connecting || !s.queued.is_empty())) {
+                if self.sessions.iter().any(|s| s.id == p && (s.turn_active() || !s.queued.is_empty())) {
                     if let Some(s) = self.session_mut(p) {
                         s.queued.push(PendingMessage::new(text, vec![], Some("note")));
                     }
