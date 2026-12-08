@@ -756,7 +756,7 @@ mod tests {
         let min = FREE_MARGIN_BYTES + WORKER_COST_BYTES;
         assert!(!disk_ok(min - 1, min));
         assert!(disk_ok(min, min));
-        let d = std::env::temp_dir().join(format!("moe-minfree-{}", std::process::id()));
+        let d = moe_tmp::TempPath::new("moe-minfree", "");
         let _ = std::fs::remove_dir_all(&d);
         std::fs::create_dir_all(d.join(".moe")).unwrap();
         assert_eq!(min_free_bytes(&d), min, "default: the worker cost plus 2 GB");
@@ -811,7 +811,7 @@ mod tests {
 
     #[test]
     fn the_moe_project_is_the_one_with_crates_moe_and_bundle_sh() {
-        let d = std::env::temp_dir().join(format!("moe-selfupdate-{}", std::process::id()));
+        let d = moe_tmp::TempPath::new("moe-selfupdate", "");
         let _ = std::fs::remove_dir_all(&d);
         std::fs::create_dir_all(d.join("crates/moe")).unwrap();
         assert!(!is_moe_project(&d));

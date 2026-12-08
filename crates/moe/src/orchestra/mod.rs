@@ -186,7 +186,7 @@ mod lean_tests {
 
     #[test]
     fn lean_keep_reads_the_project_file_and_tolerates_none() {
-        let d = std::env::temp_dir().join(format!("moe-lean-keep-{}", std::process::id()));
+        let d = moe_tmp::TempPath::new("moe-lean-keep", "");
         std::fs::create_dir_all(d.join(".moe")).unwrap();
         std::fs::write(d.join(".moe/lean-keep"), "figcraft\n").unwrap();
         assert_eq!(lean_keep(&d), ["figcraft"]);

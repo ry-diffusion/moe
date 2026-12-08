@@ -14,5 +14,8 @@ serde_json.workspace = true
 [target.'cfg(windows)'.dependencies]
 uds_windows = "1.2"
 
+[dev-dependencies]
+moe-tmp = { path = "../moe-tmp" }
+
 [lints]
 workspace = true

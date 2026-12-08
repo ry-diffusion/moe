@@ -291,7 +291,7 @@ mod tests {
     /// Crash injection against a real checkout: kill after the merge commit and mid-merge.
     #[test]
     fn crash_injection_on_a_real_checkout() {
-        let d = std::env::temp_dir().join(format!("moe-resume-{}", std::process::id()));
+        let d = moe_tmp::TempPath::new("moe-resume", "");
         let _ = std::fs::remove_dir_all(&d);
         std::fs::create_dir_all(&d).unwrap();
         sh(&d, &["init", "-q", "-b", "main"]);

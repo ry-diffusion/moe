@@ -356,7 +356,7 @@ mod tests {
 
     #[test]
     fn launchd_spawn_runs_the_command_with_env_and_log() {
-        let dir = std::env::temp_dir().join(format!("moe-detach-{}", std::process::id()));
+        let dir = moe_tmp::TempPath::new("moe-detach", "");
         std::fs::create_dir_all(&dir).unwrap();
         let log = dir.join("out.log");
         let key = format!("probe-{}", std::process::id());

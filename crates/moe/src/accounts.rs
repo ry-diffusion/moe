@@ -321,7 +321,7 @@ mod tests {
             Some(AgentAccount { label: "carol@example.com".into(), detail: Some("Enterprise".into()) })
         );
 
-        let dir = std::env::temp_dir().join(format!("moe-accounts-tail-{}", std::process::id()));
+        let dir = moe_tmp::TempPath::new("moe-accounts-tail", "");
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).unwrap();
         let big = dir.join("cli.log");
@@ -340,7 +340,7 @@ mod tests {
 
     #[test]
     fn profiles_generate_env_and_read_isolated_dirs() {
-        let base = std::env::temp_dir().join(format!("moe-profiles-test-{}", std::process::id()));
+        let base = moe_tmp::TempPath::new("moe-profiles-test", "");
         let _ = std::fs::remove_dir_all(&base);
         let p2 = next_profile_in(&base, AgentKind::Claude, &[], None).unwrap();
         assert_eq!(p2.id, "claude-2");

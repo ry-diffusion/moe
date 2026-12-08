@@ -5360,6 +5360,7 @@ dependencies = [
  "moe-mcp",
  "moe-plugins",
  "moe-term",
+ "moe-tmp",
  "moe-web",
  "objc2 0.6.5",
  "objc2-app-kit 0.3.2",
@@ -5384,6 +5385,7 @@ dependencies = [
  "dirs 6.0.0",
  "futures",
  "libc",
+ "moe-tmp",
  "serde_json",
  "thiserror 2.0.21",
  "tracing",
@@ -5397,6 +5399,7 @@ version = "2026.11.1"
 dependencies = [
  "base64 0.22.1",
  "moe-acp",
+ "moe-tmp",
  "serde_json",
  "thiserror 2.0.21",
  "tracing",
@@ -5422,6 +5425,7 @@ version = "2026.11.1"
 dependencies = [
  "base64 0.22.1",
  "jiff",
+ "moe-tmp",
  "serde",
  "serde_json",
  "sha2 0.10.9",
@@ -5433,6 +5437,7 @@ name = "moe-db"
 version = "2026.11.1"
 dependencies = [
  "dirs 6.0.0",
+ "moe-tmp",
  "rusqlite",
  "serde",
  "thiserror 2.0.21",
@@ -5451,6 +5456,7 @@ dependencies = [
  "figcraft-render",
  "figcraft-text",
  "libc",
+ "moe-tmp",
  "png 0.18.1",
  "serde_json",
  "thiserror 2.0.21",
@@ -5472,6 +5478,7 @@ name = "moe-mcp"
 version = "2026.11.1"
 dependencies = [
  "dirs 6.0.0",
+ "moe-tmp",
  "serde_json",
  "thiserror 2.0.21",
  "tracing",
@@ -5484,6 +5491,7 @@ version = "2026.11.1"
 dependencies = [
  "fluent-bundle",
  "moe-db",
+ "moe-tmp",
  "rusqlite",
  "serde_json",
  "thiserror 2.0.21",
@@ -5502,6 +5510,10 @@ dependencies = [
  "thiserror 2.0.21",
  "tracing",
 ]
+
+[[package]]
+name = "moe-tmp"
+version = "2026.11.1"
 
 [[package]]
 name = "moe-web"
