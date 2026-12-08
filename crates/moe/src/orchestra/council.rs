@@ -282,6 +282,11 @@ struct Job {
     adrs: Vec<String>,
 }
 
+/// A council outcome may act on a card only while it still waits for the user.
+fn still_waiting(lane: Option<&str>) -> bool {
+    lane == Some("needs_you")
+}
+
 impl Moe {
     /// Sends a question that is waiting for the user to the council, when FSD is on and the
     /// guardrails, the budget and the per-card limit allow. Otherwise nothing changes.
@@ -389,6 +394,16 @@ impl Moe {
             store::with("council note", |db| db.log(id, "note", &record));
         }
         let yes = o.verdict.choice == 'B';
+        // The council can take minutes: act on the card as it is now, not as it was when asked.
+        let fresh = job.card.as_ref().and_then(|c| store::read("council card", |db| db.card(c.id)));
+        let moved_on = matches!(job.subject, Subject::Gate | Subject::Escalation) && job.card.is_some() && !still_waiting(fresh.as_ref().map(|c| c.lane.as_str()));
+        if moved_on {
+            tracing::info!(card = id, "council: outcome ignored, card moved on");
+            store::with("council note", |db| db.log(id, "note", "council outcome ignored: card moved on"));
+            self.board_changed(cx);
+            return;
+        }
+        let job = Job { card: fresh.or(job.card), ..job };
         match &job.subject {
             Subject::Permission { sid, idx } => {
                 let note = self.i18n.ta(if yes { "council-allowed" } else { "council-rejected" }, &[("choice", choice.into())]);
@@ -480,6 +495,15 @@ mod tests {
     }
 
     use super::*;
+
+    #[test]
+    fn a_council_outcome_only_acts_on_a_card_still_in_needs_you() {
+        assert!(still_waiting(Some("needs_you")));
+        for lane in ["inbox", "building", "validating", "ready", "done"] {
+            assert!(!still_waiting(Some(lane)), "{lane}");
+        }
+        assert!(!still_waiting(None), "a card that vanished is not acted on");
+    }
 
     #[test]
     fn overturned_decisions_do_not_count_against_a_card() {

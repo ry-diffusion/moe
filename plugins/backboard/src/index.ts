@@ -1,7 +1,7 @@
 // Backboard as a Moe plugin: Moe's kanban cards <-> Backboard tasks. Plain chats never
 // create tasks. plugin.json grants the board, Backboard's app and its data file, and the UI.
 import { app, board, definePlugin, fs, log, mcp, ui, type Card, type CardMoved, type Session, type TurnEnd } from "@moe/plugin-sdk";
-import { STATUS, addedId, fitTitle, importable, isWorkerBranch, route, taskId, type BackboardTask, type Config } from "./logic.ts";
+import { STATUS, StatsGate, addedId, fitTitle, importable, isTaskNotFound, isUnknownField, isWorkerBranch, route, taskId, workStats, type BackboardTask, type Config } from "./logic.ts";
 
 const BINS = [
   "/Applications/Backboard.app/Contents/MacOS/Backboard",
@@ -27,6 +27,17 @@ const seen = (s: Session) => {
   if (s.acpId && isWorkerBranch(s.branch)) workerSessions.add(s.acpId);
 };
 
+/** Whether Backboard takes agent_minutes/tokens: cleared once an older one rejects them. */
+let statsSupported = true;
+const gate = new StatsGate();
+/** Tasks deleted in Backboard: their cards stop calling it (the link is dropped once, in memory). */
+const gone = new Set<number>();
+const live = (externalId: string | null | undefined) => {
+  const id = taskId(externalId);
+  return id !== undefined && !gone.has(id) ? id : undefined;
+};
+const nowSecs = () => Math.floor(Date.now() / 1000);
+
 const call = (tool: string, input: Record<string, unknown>) => mcp.call(bin!, ["mcp"], tool, input);
 const where = (project: string) => route(project, fs.readJson<Config>(CONFIG_FILE));
 
@@ -35,10 +46,44 @@ function withStatus(status: string, note: string | undefined, f: (status: string
   try {
     return f(status, note);
   } catch (e) {
-    if (status !== "now") throw e;
+    if (status !== "now" || isTaskNotFound(e instanceof Error ? e.message : String(e))) throw e;
     log.warn(`Backboard refused "now" (${e instanceof Error ? e.message : e}); leaving the task in inbox`);
     const full = app.t({ en: "Backboard 'now' is full (3); waiting in inbox", "pt-BR": "'agora' do Backboard está cheio (3); fica no inbox" });
     return f("inbox", note ? `${note} · ${full}` : full);
+  }
+}
+
+/** The card's work stats, or none when the host cannot tell. */
+function statsOf(c: Card | undefined) {
+  if (!c) return undefined;
+  try {
+    return workStats(board.work(c.id));
+  } catch (e) {
+    log.debug(`card ${c.id}: no work stats (${e instanceof Error ? e.message : e})`);
+    return undefined;
+  }
+}
+
+/** update_task with the card's work stats; an older Backboard rejects them once, then they are left out. */
+function updateTask(id: number, c: Card | undefined, fields: Record<string, unknown>, force: boolean): string {
+  const stats = statsSupported ? statsOf(c) : undefined;
+  const withStats = stats && gate.due(id, stats, nowSecs(), force);
+  try {
+    const out = call("update_task", { id, ...fields, ...(withStats ? stats : {}) });
+    if (withStats) gate.sent(id, stats, nowSecs());
+    return out;
+  } catch (e) {
+    const msg = e instanceof Error ? e.message : String(e);
+    if (withStats && isUnknownField(msg)) {
+      statsSupported = false;
+      log.debug(`Backboard does not take agent_minutes/tokens yet (${msg}); not sending them`);
+      return call("update_task", { id, ...fields });
+    }
+    if (isTaskNotFound(msg)) {
+      gone.add(id);
+      log.warn(`task ${id} no longer exists in Backboard; card ${c?.id ?? "?"} stops syncing with it`);
+    }
+    throw e;
   }
 }
 
@@ -73,6 +118,22 @@ function pull(project: string, cards: Card[]) {
   }
 }
 
+/** After a turn of a worker or reviewer: the card's agent time and tokens go to its task (at most once a minute). */
+function pushWork(s: Session) {
+  if (!bin || !statsSupported || !s.branch) return;
+  const c = board.list(s.project).find((c) => live(c.externalId) !== undefined && c.branch && s.branch!.endsWith(`:${c.branch}`));
+  const id = c && live(c.externalId);
+  if (!c || id === undefined) return;
+  const stats = statsOf(c);
+  if (!stats || !gate.due(id, stats, nowSecs())) return;
+  try {
+    updateTask(id, c, {}, false);
+    log.debug(`task ${id}: ${stats.agent_minutes} min, ${stats.tokens} tokens`);
+  } catch (e) {
+    log.warn(`task ${id}: could not send work stats: ${e instanceof Error ? e.message : e}`);
+  }
+}
+
 /** Both directions for one project. */
 function sync(project: string) {
   if (!bin) return;
@@ -87,7 +148,7 @@ function sync(project: string) {
 function showLinked() {
   const s = focused;
   if (!s) return;
-  const linked = board.list(s.project).filter((c) => taskId(c.externalId) !== undefined && ACTIVE.includes(c.lane));
+  const linked = board.list(s.project).filter((c) => live(c.externalId) !== undefined && ACTIVE.includes(c.lane));
   const mine = linked.find((c) => c.branch && s.branch?.endsWith(`:${c.branch}`)) ?? (linked.length === 1 ? linked[0] : undefined);
   if (!mine) return ui.clearBand("task");
   ui.band("task", { chips: [{ label: `Backboard #${taskId(mine.externalId)} · ${STATUS[mine.lane]} · ${mine.title}`, on: true, action: "open" }] });
@@ -124,6 +185,7 @@ export default definePlugin({
     seen(session);
     focused ??= session;
     sync(session.project);
+    pushWork(session);
   },
 
   /** Moe → Backboard: a moved card updates its task, or gets one. */
@@ -132,8 +194,15 @@ export default definePlugin({
     projects.add(ev.project);
     const id = taskId(ev.externalId);
     if (id === undefined) return sync(ev.project);
-    const note = board.list(ev.project).find((c) => c.id === ev.id)?.note ?? undefined;
-    withStatus(STATUS[ev.toLane] ?? "inbox", note, (status, n) => call("update_task", { id, status, ...(n ? { note: n } : {}) }));
+    if (gone.has(id)) return;
+    const card = board.list(ev.project).find((c) => c.id === ev.id);
+    const note = card?.note ?? undefined;
+    try {
+      withStatus(STATUS[ev.toLane] ?? "inbox", note, (status, n) => updateTask(id, card, { status, ...(n ? { note: n } : {}) }, true));
+    } catch (e) {
+      if (gone.has(id)) return;
+      throw e;
+    }
     log.info(`card ${ev.id}: ${ev.fromLane} → ${ev.toLane}, task ${id} → ${STATUS[ev.toLane]}`);
     showLinked();
   },
