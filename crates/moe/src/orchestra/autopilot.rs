@@ -417,17 +417,12 @@ impl Moe {
                     held: self.autopilot.spawn_failed.contains(&c.id) || report_pending(c) || crate::design_link::awaiting_start(&decisions(c.id)),
                 })
                 .collect();
-            // A card without its report or with a high consequences decision waits for the orchestrator; it is told once.
-            let held: Vec<i64> = cands.iter().filter(|c| c.held && !c.blocked && !self.autopilot.spawn_failed.contains(&c.id) && !crate::design_link::awaiting_start(&decisions(c.id))).map(|c| c.id).collect();
+            // A card without its report waits for the orchestrator; it is told once.
+            let held: Vec<i64> = fresh.iter().filter(|c| c.lane == "inbox" && c.session_key.is_none() && report_pending(c)).map(|c| c.id).filter(|id| cands.iter().any(|k| k.id == *id && !k.blocked) && !self.autopilot.spawn_failed.contains(id) && !crate::design_link::awaiting_start(&decisions(*id))).collect();
             for id in held {
                 if self.autopilot.held_told.insert(id) {
-                    tracing::info!(card = id, "autopilot: held by its consequences note");
-                    let pending = fresh.iter().find(|c| c.id == id).is_some_and(report_pending);
-                    let why = if pending {
-                        "its report is not ready. Moe will not start it without a report; retry spawn_worker once it appears, or disable the consequences gate."
-                    } else {
-                        "its consequences decision is high or says needs_you. Check board_list and ask the user before retrying spawn_worker."
-                    };
+                    tracing::info!(card = id, "autopilot: held until its consequences report is ready");
+                    let why = "its report is not ready. Moe will not start it without a report; retry spawn_worker once it appears, or disable the consequences gate.";
                     self.notify_coordinator(project, format!("Autopilot: card #{id} is held: {why}"), false, cx);
                 }
             }
