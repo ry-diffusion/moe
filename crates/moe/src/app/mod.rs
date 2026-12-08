@@ -31,6 +31,8 @@ mod send;
 mod sessions;
 mod settings;
 mod sleep;
+#[cfg(test)]
+mod characterization;
 
 use send::auto_answer;
 
@@ -431,7 +433,12 @@ impl Moe {
         let sb_search_ph = i18n.t("search-sidebar-ph");
         let arch_search_ph = i18n.t("search-archived-ph");
         let chat_find_ph = i18n.t("search-chat-ph");
-        let plugins = moe_plugins::Host::start(&builtin_plugins_dir(), &moe_plugins::plugins_dir(), &s.plugins, &s.plugin_approved, lang.code());
+        // Tests load no plugins: they would open the user's database (card #343).
+        #[cfg(test)]
+        let (builtin_dir, user_dir) = (PathBuf::from("/nonexistent/moe-test-plugins"), PathBuf::from("/nonexistent/moe-test-plugins"));
+        #[cfg(not(test))]
+        let (builtin_dir, user_dir) = (builtin_plugins_dir(), moe_plugins::plugins_dir());
+        let plugins = moe_plugins::Host::start(&builtin_dir, &user_dir, &s.plugins, &s.plugin_approved, lang.code());
         let cwd = s.cwd.clone().filter(|p| p.is_dir()).unwrap_or_else(moe_db::home_dir);
         let mut me = Moe {
             i18n,
