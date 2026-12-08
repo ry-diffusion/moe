@@ -185,6 +185,9 @@ pub struct Moe {
     /// Usage limits keyed by `(agent, profile_id)` (`None` = default CLI profile).
     pub profile_limits: HashMap<(AgentKind, Option<String>), crate::limits::PlanLimits>,
     limits_fetched: Option<Instant>,
+    /// A settings refresh is running on moe-io-read / when the last one was started.
+    settings_inflight: bool,
+    settings_refreshed: Instant,
     limits_in_flight: bool,
     /// [moe] notes waiting for a busy coordinator, per coordinator session.
     pub coord_queue: HashMap<u64, Vec<String>>,
@@ -339,6 +342,8 @@ fn build_board_snapshot(db: &moe_db::Db) -> Result<BoardSnapshot, moe_db::DbErro
 
 impl Moe {
     pub fn new(window: &mut Window, cx: &mut Context<Self>) -> Self {
+        // Before the first frame, like the board snapshot: later reads of settings are memory-only (ADR 0044).
+        crate::store::prefill_settings();
         let boot = load_board_snapshot();
         let s = Settings::load();
         crate::push::configure(s.push_url.as_deref());
@@ -458,6 +463,8 @@ impl Moe {
             agent_profiles: crate::accounts::load_profiles(),
             profile_limits: HashMap::new(),
             limits_fetched: None,
+            settings_inflight: false,
+            settings_refreshed: Instant::now(),
             limits_in_flight: false,
             coord_queue: HashMap::new(),
             coord_later: HashMap::new(),
