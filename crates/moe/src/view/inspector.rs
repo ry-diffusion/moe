@@ -202,7 +202,7 @@ impl Moe {
                 .rev()
                 .map(|t| SubEntry { key: SubKey::Own(t.id.clone()), running: s.running && matches!(t.status, moe_core::ToolStatus::Running | moe_core::ToolStatus::Pending), at: s.last_activity })
                 .collect();
-            entries.extend(children.iter().map(|c| SubEntry { key: SubKey::Session(c.id), running: c.running || c.connecting || c.t.awake.is_some(), at: c.last_activity }));
+            entries.extend(children.iter().map(|c| SubEntry { key: SubKey::Session(c.id), running: c.working(), at: c.last_activity }));
             let total = entries.len();
             let open = self.panels.subs_open.contains(&s.id);
             let (rows, hidden) = fold_subs(entries, open);

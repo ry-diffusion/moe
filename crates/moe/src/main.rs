@@ -133,9 +133,11 @@ pub fn save_sessions(cx: &mut App) {
 /// this process is gone. Agents survive because each runs under its own `moe hold`.
 pub fn restart(cx: &mut App) {
     let exe = std::env::current_exe().unwrap_or_default();
+    // Save (and drain the writer, bounded at 30 s) BEFORE the relauncher starts: it reopens
+    // Moe after ~1 s, and a new instance must not read the DB while this one is still writing.
+    save_sessions(cx);
     match platform::relaunch(&exe) {
         Ok(()) => {
-            save_sessions(cx);
             platform::shutdown_tray();
             cx.quit();
         }
@@ -193,14 +195,19 @@ fn open_main_window(cx: &mut App) {
     cx.activate(true);
 }
 
-fn main() -> Result<()> {
-    // Opened from the Dock, Moe gets a minimal PATH: every child (git and the gpg it signs with,
-    // cargo in gates, agents) needs the user's login-shell one.
-    // SAFETY: first thing in main, before any thread exists, so nothing reads the env concurrently.
+/// Opened from the Dock, Moe gets a minimal PATH: every child (git and the gpg it signs with,
+/// cargo in gates, agents) needs the user's login-shell one. Resolving it runs that shell (up to 3 s),
+/// so only the paths that spawn such children call this; `mcp`, `acp` and `hold` do not (the agent
+/// spawns and `which` pass `moe_acp::search_path()` themselves), which keeps holders quick to start.
+fn use_login_path() {
+    // SAFETY: called from main before any thread exists, so nothing reads the env concurrently.
     #[allow(unsafe_code)]
     unsafe {
         std::env::set_var("PATH", moe_acp::search_path());
     }
+}
+
+fn main() -> Result<()> {
     color_eyre::install()?;
     let args: Vec<String> = std::env::args().collect();
     match args.get(1).map(String::as_str) {
@@ -214,6 +221,7 @@ fn main() -> Result<()> {
         }
         // Benchmark of agent setups on real tasks (bench/tasks); see crates/moe-bench.
         Some("bench") => {
+            use_login_path();
             init_tracing(false);
             return moe_bench::run(&args[2..]).wrap_err("benchmark failed");
         }
@@ -229,7 +237,11 @@ fn main() -> Result<()> {
         Some(other) if !other.starts_with('-') => return Err(eyre!("unknown subcommand {other} (expected mcp, acp or hold)")),
         _ => {}
     }
+    use_login_path();
     init_tracing(true);
+    // Leftover launchd plists (they can carry tokens) and the finished relauncher job.
+    #[cfg(target_os = "macos")]
+    moe_acp::launchd::startup_cleanup();
     // A panic in the UI (or across a native callback) must leave a trace in moe.log.
     let previous = std::panic::take_hook();
     std::panic::set_hook(Box::new(move |info| {

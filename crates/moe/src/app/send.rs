@@ -87,7 +87,7 @@ impl Moe {
     }
 
     pub(super) fn is_busy(&self, sid: u64) -> bool {
-        self.sessions.iter().find(|s| s.id == sid).is_some_and(|s| s.running || s.connecting)
+        self.sessions.iter().find(|s| s.id == sid).is_some_and(crate::session::Session::turn_active)
     }
 
     /// Busy session: the message joins the running turn (steer, ADR 0012); agy can't steer,
@@ -271,7 +271,7 @@ impl Moe {
             s.title = text.lines().next().unwrap_or_default().chars().take(70).collect();
         }
         s.rounds = 0;
-        let mut blocks: Vec<Value> = images.iter().map(Img::to_block).collect();
+        let mut blocks: Vec<Value> = vec![];
         let text_sent = crate::design_ref::prompt_text_with_designs(&text, &images);
         // A fork's first message carries the conversation it came from.
         let forked = std::mem::take(&mut s.fork_context);
@@ -293,6 +293,7 @@ impl Moe {
         s.idle_compacted_at = None;
         let msg_idx = s.t.items.len();
         let (ckpt_dir, ckpt_key) = (s.cwd.clone(), s.key.clone());
+        let encode = (!images.is_empty()).then(|| (images.clone(), s.reserve_slot()));
         s.t.push_user(text, images);
         if let Some(kind) = system
             && let Some(Item::User { system, .. }) = s.t.items.last_mut()
@@ -309,7 +310,25 @@ impl Moe {
                 })
                 .detach();
         }
-        self.send_blocks_next(sid, blocks, handoff, cx);
+        let Some((images, slot)) = encode else {
+            self.send_blocks_next(sid, blocks, handoff, cx);
+            return;
+        };
+        // Base64 of big images is slow: encode off the main thread. The slot keeps the send order.
+        cx.spawn(async move |this, cx| {
+            let encoded = cx.background_executor().spawn(async move { images.iter().map(Img::to_block).collect::<Vec<_>>() }).await;
+            blocks.extend(encoded);
+            let _ = this.update(cx, |this, cx| this.slot_ready(sid, slot, blocks, handoff, cx));
+        })
+        .detach();
+    }
+
+    /// An image prompt finished encoding: sends it, and any later prompts that were waiting behind it.
+    fn slot_ready(&mut self, sid: u64, slot: u64, blocks: Vec<Value>, first: bool, cx: &mut Context<Self>) {
+        let Some(s) = self.session_mut(sid) else { return };
+        for (blocks, first) in s.fill_slot(slot, blocks, first) {
+            self.deliver_blocks(sid, blocks, first, cx);
+        }
     }
 
     /// A message Moe writes to an agent (instructions, briefs, [moe] notes): sent like a
@@ -323,6 +342,18 @@ impl Moe {
     }
 
     pub(super) fn send_blocks_next(&mut self, sid: u64, blocks: Vec<Value>, first: bool, cx: &mut Context<Self>) {
+        let Some(s) = self.session_mut(sid) else { return };
+        // An earlier prompt is still encoding: this one goes out right after it.
+        if !s.send_slots.is_empty() {
+            let slot = s.reserve_slot();
+            // Never ready yet: an earlier slot is still in front of it.
+            let _ = s.fill_slot(slot, blocks, first);
+            return;
+        }
+        self.deliver_blocks(sid, blocks, first, cx);
+    }
+
+    fn deliver_blocks(&mut self, sid: u64, blocks: Vec<Value>, first: bool, cx: &mut Context<Self>) {
         let Some(s) = self.session_mut(sid) else { return };
         let (Some(client), Some(acp)) = (s.client.clone(), s.acp_id.clone()) else {
             s.buffer_prompt(blocks, first);
@@ -570,7 +601,7 @@ impl Moe {
             // A busy parent reads it when its turn ends (send_queued), instead of a second concurrent prompt.
             Some(p) => {
                 let text = format!("[moe] {text}");
-                if self.sessions.iter().any(|s| s.id == p && (s.running || s.connecting || !s.queued.is_empty())) {
+                if self.sessions.iter().any(|s| s.id == p && (s.turn_active() || !s.queued.is_empty())) {
                     if let Some(s) = self.session_mut(p) {
                         s.queued.push(PendingMessage::new(text, vec![], Some("note")));
                     }

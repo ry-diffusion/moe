@@ -159,12 +159,11 @@ impl Moe {
                     if lim.confirms_free(true, now) {
                         free_profiles.push((AgentKind::Codex, None));
                     }
-                    this.profile_limits.insert((AgentKind::Codex, None), lim.clone());
-                    this.codex_limits = Some(lim);
+                    this.profile_limits.insert((AgentKind::Codex, None), lim);
                     changed = true;
                 }
                 if let Some(lim) = fetched_agy {
-                    let hit_5h = lim.five_hour.as_ref().is_some_and(|w| w.utilization >= 0.99 || w.status.as_deref() == Some("rejected"));
+                    let hit_5h = lim.five_hour_hit();
                     this.profile_limits.insert((AgentKind::Agy, None), lim);
                     if hit_5h {
                         hit_profiles.push((AgentKind::Agy, None));
@@ -172,12 +171,11 @@ impl Moe {
                     changed = true;
                 }
                 if let Some(lim) = fetched_claude {
-                    let hit_5h = lim.five_hour.as_ref().is_some_and(|w| w.utilization >= 0.99 || w.status.as_deref() == Some("rejected"));
+                    let hit_5h = lim.five_hour_hit();
                     if lim.confirms_free(false, now) {
                         free_profiles.push((AgentKind::Claude, None));
                     }
-                    this.profile_limits.insert((AgentKind::Claude, None), lim.clone());
-                    this.claude_limits = Some(lim);
+                    this.profile_limits.insert((AgentKind::Claude, None), lim);
                     if hit_5h {
                         hit_profiles.push((AgentKind::Claude, None));
                     }
@@ -188,7 +186,7 @@ impl Moe {
                         continue;
                     }
                     let hit_5h = kind == AgentKind::Claude
-                        && lim.five_hour.as_ref().is_some_and(|w| w.utilization >= 0.99 || w.status.as_deref() == Some("rejected"));
+                        && lim.five_hour_hit();
                     if kind != AgentKind::Agy && lim.confirms_free(kind == AgentKind::Codex, now) {
                         free_profiles.push((kind, pid.clone()));
                     }

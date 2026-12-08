@@ -6,10 +6,21 @@ use serde_json::Value;
 use super::{run_process, worktree_scripts};
 
 /// The project's own checks, guessed from what it is built with.
+#[cfg(test)]
 pub fn gates_cmd(dir: &Path) -> Option<String> {
-    if let Some(g) = worktree_scripts(dir).and_then(|s| s.gates) {
+    gates_cmd_from(dir, dir)
+}
+
+/// The gates command: the `gates` key of `root`'s `.moe/worktree.toml` (the base branch's file, which a worker cannot
+/// edit to weaken its own gate), else the guess from what `dir` is built with.
+pub fn gates_cmd_from(root: &Path, dir: &Path) -> Option<String> {
+    if let Some(g) = worktree_scripts(root).and_then(|s| s.gates) {
         return Some(g);
     }
+    detect_gates(dir)
+}
+
+fn detect_gates(dir: &Path) -> Option<String> {
     if dir.join("Cargo.toml").exists() {
         return Some("cargo build --workspace --quiet && cargo test --workspace --quiet".into());
     }
@@ -142,6 +153,21 @@ pub fn gates_timeout(dir: &Path) -> Duration {
     Duration::from_secs(worktree_scripts(dir).and_then(|s| s.gates_timeout).unwrap_or(20 * 60))
 }
 
+/// The gate command and timeout as the base branch declares them, read once from the project checkout. An integrate
+/// takes it before the merge so the merged `.moe/worktree.toml` cannot weaken the gate that checks the merge.
+#[derive(Clone, Debug)]
+pub struct GateConfig {
+    pub cmd: Option<String>,
+    pub timeout: Duration,
+}
+
+impl GateConfig {
+    /// `root` is the project checkout; `dir` is where the gates will run (the guess uses its manifests).
+    pub fn read(root: &Path, dir: &Path) -> Self {
+        Self { cmd: gates_cmd_from(root, dir), timeout: gates_timeout(root) }
+    }
+}
+
 /// How many gate runs (cargo builds) may run at once. Others wait their turn in validating.
 pub const MAX_CONCURRENT_GATES: usize = 2;
 
@@ -258,8 +284,9 @@ pub fn run_in_gate_slot<T: Send + 'static>(on_wait: impl FnOnce() + Send + 'stat
 
 /// Runs the gates (blocking; call off the UI thread, and through `run_in_gate_slot` to respect the cap).
 /// (passed, last lines of output)
-pub fn run_gates(dir: &Path) -> (bool, String) {
-    run_gates_within(dir, gates_timeout(dir))
+/// The command and timeout come from the project root `root`; the run happens in `dir` (the card's worktree).
+pub fn run_gates(root: &Path, dir: &Path) -> (bool, String) {
+    run_gates_within(dir, &GateConfig::read(root, dir))
 }
 
 /// Lightweight Cargo env for disposable worker worktrees and gates: disables incremental
@@ -296,9 +323,9 @@ fn ran_out_of_space(output: &str) -> bool {
 
 /// The gates of an integrate: run in the project checkout, but with a Moe-private `CARGO_TARGET_DIR` so they never
 /// block on (or block) bundle.sh and the user's own cargo sharing `target/` (ADR 0041).
-pub fn run_integrate_gates(project: &Path) -> (bool, String) {
-    let timeout = gates_timeout(project);
-    run_gates_with(project, timeout, integrate_env(project))
+/// `config` was read before the merge (see `GateConfig`).
+pub fn run_integrate_gates(project: &Path, config: &GateConfig) -> (bool, String) {
+    run_gates_with(project, config, integrate_env(project))
 }
 
 /// Worker env plus `CARGO_TARGET_DIR` pointing at the project's private integrate target. Cargo projects only.
@@ -332,12 +359,13 @@ fn warm_integrate_target(from: &Path, to: &Path) {
     }
 }
 
-fn run_gates_within(dir: &Path, timeout: Duration) -> (bool, String) {
-    run_gates_with(dir, timeout, cargo_worker_env(dir))
+fn run_gates_within(dir: &Path, config: &GateConfig) -> (bool, String) {
+    run_gates_with(dir, config, cargo_worker_env(dir))
 }
 
-fn run_gates_with(dir: &Path, timeout: Duration, env: Vec<(&'static str, String)>) -> (bool, String) {
-    let Some(cmd) = gates_cmd(dir) else { return (true, "no gates detected for this project (no Cargo.toml / package.json test / go.mod / mix.exs)".into()) };
+fn run_gates_with(dir: &Path, config: &GateConfig, env: Vec<(&'static str, String)>) -> (bool, String) {
+    let timeout = config.timeout;
+    let Some(cmd) = config.cmd.clone() else { return (true, "no gates detected for this project (no Cargo.toml / package.json test / go.mod / mix.exs)".into()) };
     tracing::info!(dir = %dir.display(), %cmd, "gates running");
     let started = std::time::Instant::now();
     let mut command = crate::platform::shell_command(&format!("{cmd} 2>&1"), true);
@@ -464,7 +492,7 @@ mod tests {
         let cfg = "gates = 'start /B ping.exe -n 30 127.0.0.1 & ping.exe -n 30 127.0.0.1'";
         std::fs::write(d.join(".moe/worktree.toml"), cfg).unwrap();
         let t = std::time::Instant::now();
-        let (ok, out) = run_gates_within(&d, Duration::from_secs(1));
+        let (ok, out) = run_gates_within(&d, &GateConfig { cmd: gates_cmd(&d), timeout: Duration::from_secs(1) });
         assert!(!ok && out.contains("timed out"), "{out}");
         assert!(t.elapsed() < Duration::from_secs(10), "the join must not wait for the grandchild");
         let _ = std::fs::remove_dir_all(&d);
@@ -536,7 +564,7 @@ mod tests {
         let _ = std::fs::remove_dir_all(&d);
         std::fs::create_dir_all(d.join(".moe")).unwrap();
         std::fs::write(d.join(".moe/worktree.toml"), "gates = 'echo No space left on device; exit 1'").unwrap();
-        let (ok, out) = run_gates_within(&d, Duration::from_secs(10));
+        let (ok, out) = run_gates_within(&d, &GateConfig { cmd: gates_cmd(&d), timeout: Duration::from_secs(10) });
         assert!(!ok && out.starts_with(NO_SPACE) && out.contains("GB livres"), "{out}");
         let _ = std::fs::remove_dir_all(&d);
     }
@@ -580,5 +608,34 @@ mod tests {
         std::fs::write(d.join(".moe/worktree.toml"), "max_heal_attempts = 0\n").unwrap();
         assert_eq!(max_heal_attempts(&d), 0);
         let _ = std::fs::remove_dir_all(&d);
+    }
+
+    fn tmp(name: &str) -> moe_tmp::TempPath {
+        moe_tmp::TempPath::dir(&format!("moe-{name}"))
+    }
+
+    #[test]
+    fn gates_come_from_the_root_even_when_the_worktree_file_differs() {
+        let root = tmp("gates-root");
+        let wt = tmp("gates-wt");
+        std::fs::create_dir_all(root.join(".moe")).unwrap();
+        std::fs::create_dir_all(wt.join(".moe")).unwrap();
+        std::fs::write(root.join(".moe/worktree.toml"), "gates = \"make check\"\ngates_timeout = 90\n").unwrap();
+        std::fs::write(wt.join(".moe/worktree.toml"), "gates = \"true\"\ngates_timeout = 1\n").unwrap();
+        let cfg = GateConfig::read(&root, &wt);
+        assert_eq!(cfg.cmd.as_deref(), Some("make check"));
+        assert_eq!(cfg.timeout, Duration::from_secs(90));
+    }
+
+    #[test]
+    fn without_a_root_toml_the_worktree_toml_is_ignored_and_the_guess_is_used() {
+        let root = tmp("gates-root-bare");
+        let wt = tmp("gates-wt-bare");
+        std::fs::create_dir_all(wt.join(".moe")).unwrap();
+        std::fs::write(wt.join(".moe/worktree.toml"), "gates = \"true\"\ngates_timeout = 1\n").unwrap();
+        std::fs::write(wt.join("go.mod"), "module x").unwrap();
+        let cfg = GateConfig::read(&root, &wt);
+        assert_eq!(cfg.cmd.as_deref(), Some("go build ./... && go test ./..."));
+        assert_eq!(cfg.timeout, Duration::from_secs(20 * 60));
     }
 }

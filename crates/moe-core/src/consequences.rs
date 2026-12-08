@@ -179,6 +179,36 @@ pub fn parse(text: &str) -> Option<Report> {
     objects(text).iter().find_map(report)
 }
 
+const SCORE_KEYS: [&str; 5] = ["friction.breaking.score", "friction.ux.score", "friction.coordination.score", "friction.review.score", "friction.rollback.score"];
+const REASON_KEYS: [&str; 5] = ["friction.breaking.reason", "friction.ux.reason", "friction.coordination.reason", "friction.review.reason", "friction.rollback.reason"];
+
+/// The first key a rejected reply lacks (for logs); `None` when every key is present, so a
+/// rejection then came from a bad value rather than a missing key.
+pub fn missing_key(v: &Value) -> Option<&'static str> {
+    if v.get("affected").is_none() {
+        return Some("affected");
+    }
+    let Some(f) = v.get("friction") else { return Some("friction") };
+    for (i, name) in AXES.iter().enumerate() {
+        let Some(a) = f.get(name) else { return Some(name) };
+        if a.get("score").is_none() {
+            return Some(SCORE_KEYS[i]);
+        }
+        if a.get("reason").is_none() {
+            return Some(REASON_KEYS[i]);
+        }
+    }
+    if v.get("mitigations").is_none() {
+        return Some("mitigations");
+    }
+    v.get("irreversible").is_none().then_some("irreversible")
+}
+
+/// `missing_key` for raw model text: the first JSON object in it that lacks a key.
+pub fn missing_key_in(text: &str) -> Option<&'static str> {
+    objects(text).first().and_then(missing_key)
+}
+
 fn report(v: &Value) -> Option<Report> {
     let f = v.get("friction")?;
     let mut axes: [Axis; 5] = Default::default();
@@ -251,6 +281,19 @@ mod tests {
         }
         r.irreversible = irreversible;
         r
+    }
+
+    #[test]
+    fn missing_key_names_the_absent_key() {
+        let mut v: Value = serde_json::from_str(GOOD).unwrap();
+        assert_eq!(missing_key(&v), None);
+        v["friction"]["ux"].as_object_mut().unwrap().remove("reason");
+        assert_eq!(missing_key(&v), Some("friction.ux.reason"));
+        v.as_object_mut().unwrap().remove("irreversible");
+        assert_eq!(missing_key(&v), Some("friction.ux.reason"));
+        let v: Value = serde_json::from_str(GOOD.replace(",\"irreversible\":false", "").as_str()).unwrap();
+        assert_eq!(missing_key(&v), Some("irreversible"));
+        assert_eq!(missing_key_in(r#"{"affected":[]"#), None);
     }
 
     #[test]

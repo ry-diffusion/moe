@@ -5,7 +5,7 @@ use gpui::Context;
 use crate::app::Moe;
 use crate::store;
 use super::consequences::DiffRevision;
-use super::{base_branch, git, run_integrate_gates, short, clean_integrate_target, remove_worktree, NO_SPACE};
+use super::{base_branch, git, run_integrate_gates, GateConfig, short, clean_integrate_target, remove_worktree, NO_SPACE};
 
 const REFRESH_CONSEQUENCES: &str = "the base or card branch changed; recomputing the pre-integrate consequences report";
 
@@ -13,7 +13,9 @@ const REFRESH_CONSEQUENCES: &str = "the base or card branch changed; recomputing
 /// checkout or a changed revision.
 pub(super) fn integrate_branch(project: &Path, branch: &str, worktree: Option<&Path>, revision: &DiffRevision) -> Result<String, String> {
     let base = base_branch(project);
-    let r = integrate_with(project, branch, base.clone(), Some(revision), run_integrate_gates);
+    // Read the gate config from the base checkout now: after the merge the toml is the card's.
+    let config = GateConfig::read(project, project);
+    let r = integrate_with(project, branch, base.clone(), Some(revision), |p| run_integrate_gates(p, &config));
     // Resolve trivial conflicts as before, then assess the updated branch before retrying.
     match (&r, worktree, base) {
         (Err(e), Some(wt), Some(base)) if e.starts_with("merge conflict") && wt.is_dir() => match update_branch(wt, &base) {

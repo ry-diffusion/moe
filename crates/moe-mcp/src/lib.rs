@@ -32,6 +32,8 @@ pub struct Request {
     pub args: Value,
     /// The calling session's key (stable across Moe restarts); older agents send its numeric id.
     pub from: Option<String>,
+    /// The secret of the calling session (`MOE_TOKEN`). `from` is only a claim; the token is the proof.
+    pub token: Option<String>,
 }
 
 /// Where the app sends the tool's text result (or error).
@@ -41,11 +43,35 @@ pub fn socket_path() -> PathBuf {
     std::env::var_os("MOE_SOCK").map_or_else(platform::default_socket_path, PathBuf::from)
 }
 
+/// A fresh session secret: 16 random bytes as 32 hex digits. `/dev/urandom` is the source; where it
+/// is missing (Windows) the bytes come from hashing the clock, the pid and a counter, which the
+/// agents of a user's own machine cannot guess from outside but is weaker, so it is logged.
+pub fn new_token() -> String {
+    use std::fmt::Write as _;
+    use std::io::Read;
+    let mut b = [0u8; 16];
+    if std::fs::File::open("/dev/urandom").and_then(|mut f| f.read_exact(&mut b)).is_err() {
+        use sha2::{Digest, Sha256};
+        static N: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+        tracing::warn!("no /dev/urandom; session token from a hashed clock and pid");
+        let t = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_nanos());
+        let h = Sha256::digest(format!("{t}/{}/{}", std::process::id(), N.fetch_add(1, std::sync::atomic::Ordering::Relaxed)));
+        b.copy_from_slice(&h[..16]);
+    }
+    b.iter().fold(String::new(), |mut out, x| {
+        let _ = write!(out, "{x:02x}");
+        out
+    })
+}
+
 /// ACP `McpServer` entry that runs this binary as the sessions MCP for the session with
 /// `key` (its database key: ids change when Moe restarts, keys do not).
-pub fn server_entry(exe: &Path, key: &str) -> Value {
+/// `token` is that session's secret: the app maps it back to the session, so a caller cannot
+/// pass for another one by naming its key.
+pub fn server_entry(exe: &Path, key: &str, token: &str) -> Value {
     json!({"name": "moe", "command": exe, "args": ["mcp"], "env": [
         {"name": "MOE_SESSION", "value": key},
+        {"name": "MOE_TOKEN", "value": token},
         {"name": "MOE_SOCK", "value": socket_path()}
     ]})
 }
@@ -79,7 +105,7 @@ fn serve_conn(conn: UnixStream, on: &(dyn Fn(Request, Reply) + Send + Sync)) -> 
     for line in BufReader::new(conn).lines() {
         let v: Value = serde_json::from_str(&line?)?;
         let (tx, rx) = std::sync::mpsc::channel();
-        on(Request { tool: v["tool"].as_str().unwrap_or_default().into(), args: v["args"].clone(), from: v["from"].as_str().map(str::to_string).or_else(|| v["from"].as_u64().map(|n| n.to_string())) }, tx);
+        on(Request { tool: v["tool"].as_str().unwrap_or_default().into(), args: v["args"].clone(), from: v["from"].as_str().map(str::to_string).or_else(|| v["from"].as_u64().map(|n| n.to_string())), token: v["token"].as_str().filter(|t| !t.is_empty()).map(str::to_string) }, tx);
         let r = rx.recv().unwrap_or_else(|_| Err("moe dropped the request".into()));
         let out = match r {
             Ok(text) => json!({"ok": text}),
@@ -181,53 +207,64 @@ pub fn tools() -> Value {
     ])
 }
 
+/// One JSON-RPC message of the stdio server → the line to answer with (`None` for a notification,
+/// which has no id). `call(tool, args)` forwards a tool call to the app: `Ok(text)` or `Err(text)`
+/// (shown as an `isError` result). `from` is what `session_id: "self"` stands for.
+pub fn handle_rpc(msg: &Value, from: Option<&str>, call: &mut dyn FnMut(&str, Value) -> std::result::Result<String, String>) -> Option<Value> {
+    let id = msg.get("id").cloned()?;
+    let result = match msg["method"].as_str().unwrap_or_default() {
+        "initialize" => json!({
+            "protocolVersion": msg["params"]["protocolVersion"].as_str().unwrap_or("2025-06-18"),
+            "capabilities": {"tools": {}},
+            "serverInfo": {"name": "moe", "version": env!("CARGO_PKG_VERSION")},
+            "instructions": "Moe sessions: start workers for separable tasks with start_session (complete brief, one writer per set of files), check them with get_session instead of polling in a loop, keep your plan current with update_plan, and close substantial turns with wrap_up (say what is not verified). For GitHub CI waits, call watch_pr once and END YOUR TURN; Moe notifies you when it ends. Do not spend agent turns polling."
+        }),
+        "ping" => json!({}),
+        "tools/list" => json!({"tools": tools()}),
+        "tools/call" => {
+            let name = msg["params"]["name"].as_str().unwrap_or_default();
+            let mut args = msg["params"]["arguments"].clone();
+            if args["session_id"] == "self"
+                && let Some(f) = from
+            {
+                args["session_id"] = json!(f);
+            }
+            let (text, err) = match call(name, args) {
+                Ok(t) => (t, false),
+                Err(e) => (e, true),
+            };
+            json!({"content": [{"type": "text", "text": text}], "isError": err})
+        }
+        m => return Some(json!({"jsonrpc": "2.0", "id": id, "error": {"code": -32601, "message": format!("unknown method {m}")}})),
+    };
+    Some(json!({"jsonrpc": "2.0", "id": id, "result": result}))
+}
+
 /// `moe mcp`: stdio MCP server that forwards tool calls to the app.
 pub fn serve_stdio() -> Result<()> {
     let from: Option<String> = std::env::var("MOE_SESSION").ok().filter(|s| !s.is_empty());
+    let token: Option<String> = std::env::var("MOE_TOKEN").ok().filter(|s| !s.is_empty());
     let path = socket_path();
     let mut conn: Option<(UnixStream, BufReader<UnixStream>)> = None;
     let mut out = std::io::stdout();
-    tracing::info!(?from, sock = %path.display(), "sessions MCP (stdio) started");
+    tracing::info!(?from, has_token = token.is_some(), sock = %path.display(), "sessions MCP (stdio) started");
     for line in std::io::stdin().lock().lines() {
         let line = line?;
         let Ok(msg) = serde_json::from_str::<Value>(line.trim()) else { continue };
-        let Some(id) = msg.get("id").cloned() else { continue };
-        let result = match msg["method"].as_str().unwrap_or_default() {
-            "initialize" => json!({
-                "protocolVersion": msg["params"]["protocolVersion"].as_str().unwrap_or("2025-06-18"),
-                "capabilities": {"tools": {}},
-                "serverInfo": {"name": "moe", "version": env!("CARGO_PKG_VERSION")},
-                "instructions": "Moe sessions: start workers for separable tasks with start_session (complete brief, one writer per set of files), check them with get_session instead of polling in a loop, keep your plan current with update_plan, and close substantial turns with wrap_up (say what is not verified). For GitHub CI waits, call watch_pr once and END YOUR TURN; Moe notifies you when it ends. Do not spend agent turns polling."
-            }),
-            "ping" => json!({}),
-            "tools/list" => json!({"tools": tools()}),
-            "tools/call" => {
-                let name = msg["params"]["name"].as_str().unwrap_or_default();
-                let mut args = msg["params"]["arguments"].clone();
-                if args["session_id"] == "self"
-                    && let Some(f) = &from
-                {
-                    args["session_id"] = json!(f);
+        let mut call = |name: &str, args: Value| -> std::result::Result<String, String> {
+            match forward(&path, &mut conn, &json!({"tool": name, "args": args, "from": from, "token": token})) {
+                Ok(v) if v.get("ok").is_some() => Ok(v["ok"].as_str().unwrap_or_default().to_string()),
+                Ok(v) => Err(v["err"].as_str().unwrap_or("error").to_string()),
+                Err(e) => {
+                    conn = None;
+                    Err(format!("Moe is not reachable ({e}). Is the app running?"))
                 }
-                let r = forward(&path, &mut conn, &json!({"tool": name, "args": args, "from": from}));
-                let (text, err) = match r {
-                    Ok(v) if v.get("ok").is_some() => (v["ok"].as_str().unwrap_or_default().to_string(), false),
-                    Ok(v) => (v["err"].as_str().unwrap_or("error").to_string(), true),
-                    Err(e) => {
-                        conn = None;
-                        (format!("Moe is not reachable ({e}). Is the app running?"), true)
-                    }
-                };
-                json!({"content": [{"type": "text", "text": text}], "isError": err})
-            }
-            m => {
-                writeln!(out, "{}", json!({"jsonrpc": "2.0", "id": id, "error": {"code": -32601, "message": format!("unknown method {m}")}}))?;
-                out.flush()?;
-                continue;
             }
         };
-        writeln!(out, "{}", json!({"jsonrpc": "2.0", "id": id, "result": result}))?;
-        out.flush()?;
+        if let Some(reply) = handle_rpc(&msg, from.as_deref(), &mut call) {
+            writeln!(out, "{reply}")?;
+            out.flush()?;
+        }
     }
     Ok(())
 }
@@ -259,6 +296,14 @@ fn send(path: &Path, conn: &mut Option<(UnixStream, BufReader<UnixStream>)>, req
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn tokens_are_32_hex_digits_and_differ() {
+        let (a, b) = (new_token(), new_token());
+        assert_eq!(a.len(), 32);
+        assert!(a.bytes().all(|c| c.is_ascii_hexdigit()));
+        assert_ne!(a, b);
+    }
 
     #[test]
     fn socket_round_trip() {
@@ -296,6 +341,57 @@ mod tests {
         .unwrap();
         let ok = forward(&path, &mut conn, &json!({"tool": "list_sessions", "args": {}})).unwrap();
         assert_eq!(ok["ok"], "new moe");
+        let _ = std::fs::remove_file(&path);
+    }
+
+    #[test]
+    fn handle_rpc_rewrites_self_and_maps_errors() {
+        let mut seen = vec![];
+        let mut call = |name: &str, args: Value| {
+            seen.push((name.to_string(), args.clone()));
+            if name == "boom" { Err("nope".to_string()) } else { Ok("fine".to_string()) }
+        };
+        let msg = json!({"jsonrpc": "2.0", "id": 7, "method": "tools/call", "params": {"name": "get_session", "arguments": {"session_id": "self"}}});
+        let r = handle_rpc(&msg, Some("abc"), &mut call).unwrap();
+        assert_eq!(r["id"], 7);
+        assert_eq!(r["result"]["content"][0]["text"], "fine");
+        assert_eq!(r["result"]["isError"], false);
+        // Without a session of its own, "self" is left for the app to refuse.
+        let r = handle_rpc(&msg, None, &mut call).unwrap();
+        assert_eq!(r["result"]["isError"], false);
+        let bad = json!({"id": 8, "method": "tools/call", "params": {"name": "boom", "arguments": {}}});
+        let r = handle_rpc(&bad, Some("abc"), &mut call).unwrap();
+        assert_eq!(r["result"]["isError"], true);
+        assert_eq!(r["result"]["content"][0]["text"], "nope");
+        assert_eq!(seen[0].1["session_id"], "abc");
+        assert_eq!(seen[1].1["session_id"], "self");
+    }
+
+    #[test]
+    fn handle_rpc_unknown_method_and_notification() {
+        let mut call = |_: &str, _: Value| -> std::result::Result<String, String> { panic!("no tool call expected") };
+        let r = handle_rpc(&json!({"id": 1, "method": "resources/list"}), None, &mut call).unwrap();
+        assert_eq!(r["error"]["code"], -32601);
+        assert_eq!(r["id"], 1);
+        assert!(handle_rpc(&json!({"jsonrpc": "2.0", "method": "notifications/initialized"}), None, &mut call).is_none());
+        assert!(handle_rpc(&json!({"method": "bogus"}), None, &mut call).is_none(), "no id: never answered");
+        let init = handle_rpc(&json!({"id": 2, "method": "initialize", "params": {"protocolVersion": "x"}}), None, &mut call).unwrap();
+        assert_eq!(init["result"]["protocolVersion"], "x");
+        assert_eq!(handle_rpc(&json!({"id": 3, "method": "ping"}), None, &mut call).unwrap()["result"], json!({}));
+    }
+
+    #[test]
+    fn the_token_travels_with_the_call() {
+        let path = moe_tmp::TempPath::new("moe-test-token", ".sock");
+        listen(&path, |req, reply| {
+            let _ = reply.send(Ok(format!("{:?}/{:?}", req.from, req.token)));
+        })
+        .unwrap();
+        let mut conn = None;
+        let ok = forward(&path, &mut conn, &json!({"tool": "t", "args": {}, "from": "k", "token": "secret"})).unwrap();
+        assert_eq!(ok["ok"], "Some(\"k\")/Some(\"secret\")");
+        let ok = forward(&path, &mut conn, &json!({"tool": "t", "args": {}, "from": "k", "token": null})).unwrap();
+        assert_eq!(ok["ok"], "Some(\"k\")/None");
         let _ = std::fs::remove_file(&path);
     }
 }
