@@ -24,6 +24,7 @@ mod council;
 mod coordinator;
 mod gates;
 mod integrate;
+pub(crate) mod picks;
 pub(crate) mod notices;
 pub(crate) mod leases;
 pub(crate) mod personas;

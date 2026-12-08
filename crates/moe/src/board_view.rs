@@ -35,37 +35,124 @@ pub(crate) fn reviewer_label(a: AgentKind, m: Option<&str>, models: &[crate::ses
 
 /// Menu items to pick a project's reviewer engine and model (shared by the board header and the sidebar).
 pub(crate) fn reviewer_menu(menu: PopupMenu, entity: &gpui::Entity<Moe>, proj: &Path, cur_agent: Option<AgentKind>, eff: (AgentKind, Option<String>), models: Vec<crate::session::ModelOpt>, auto: String) -> PopupMenu {
-    pick_menu(menu, entity, proj, "reviewer", &AgentKind::ALL, cur_agent, eff, models, auto)
+    pick_menu(menu, entity, proj, PickSpec::new("reviewer", &AgentKind::ALL, cur_agent, eff, models).auto(auto).click(ModelClick::PinEngine))
 }
 
-/// Auto, then one item per engine, then the effective engine's models; stored as `<key>_agent` / `<key>_model`.
-#[allow(clippy::too_many_arguments)]
-pub(crate) fn pick_menu(mut menu: PopupMenu, entity: &gpui::Entity<Moe>, proj: &Path, key: &str, engines: &[AgentKind], cur_agent: Option<AgentKind>, eff: (AgentKind, Option<String>), models: Vec<crate::session::ModelOpt>, auto: String) -> PopupMenu {
+/// What choosing an engine stores as the role's model.
+#[derive(Clone, Default)]
+pub(crate) enum EngineModel {
+    /// Cleared: the new engine starts on its default model.
+    #[default]
+    Clear,
+    /// Workers: the new engine's first model unless it is the orchestrator's engine (`worker_default_model`).
+    WorkerDefault(AgentKind, std::collections::HashMap<AgentKind, String>),
+}
+
+/// What clicking a model stores.
+#[derive(Clone, Copy, Default, PartialEq, Eq)]
+pub(crate) enum ModelClick {
+    /// Only the model; re-clicking the picked one keeps it.
+    #[default]
+    ModelOnly,
+    /// The model, and the engine too: a model id means nothing on another engine if the default moves.
+    PinEngine,
+    /// Only the model, but re-clicking the picked one clears it (workers on the orchestrator's engine, where "default" exists).
+    ToggleOff,
+}
+
+/// One engine/model role menu, stored as `<key>_agent` / `<key>_model`.
+pub(crate) struct PickSpec<'a> {
+    key: &'a str,
+    engines: &'a [AgentKind],
+    /// The engine shown ticked.
+    ticked: Option<AgentKind>,
+    /// Effective engine and model: the model ticked, and the engine a pinning click stores.
+    eff: (AgentKind, Option<String>),
+    models: Vec<crate::session::ModelOpt>,
+    /// Label of the item that clears both engine and model (none: no such item).
+    auto: Option<String>,
+    /// Heading above the models, and an item clearing only the model.
+    model_label: Option<String>,
+    default_item: Option<String>,
+    on_engine: EngineModel,
+    on_model: ModelClick,
+}
+
+impl<'a> PickSpec<'a> {
+    pub(crate) fn new(key: &'a str, engines: &'a [AgentKind], ticked: Option<AgentKind>, eff: (AgentKind, Option<String>), models: Vec<crate::session::ModelOpt>) -> Self {
+        Self { key, engines, ticked, eff, models, auto: None, model_label: None, default_item: None, on_engine: EngineModel::Clear, on_model: ModelClick::ModelOnly }
+    }
+    pub(crate) fn auto(mut self, label: String) -> Self {
+        self.auto = Some(label);
+        self
+    }
+    pub(crate) fn model_label(mut self, label: String) -> Self {
+        self.model_label = Some(label);
+        self
+    }
+    pub(crate) fn default_item(mut self, label: String) -> Self {
+        self.default_item = Some(label);
+        self
+    }
+    pub(crate) fn engine_model(mut self, m: EngineModel) -> Self {
+        self.on_engine = m;
+        self
+    }
+    pub(crate) fn click(mut self, c: ModelClick) -> Self {
+        self.on_model = c;
+        self
+    }
+}
+
+/// Optional auto item, one item per engine, then the models.
+pub(crate) fn pick_menu(mut menu: PopupMenu, entity: &gpui::Entity<Moe>, proj: &Path, spec: PickSpec<'_>) -> PopupMenu {
+    let PickSpec { key, engines, ticked, eff, models, auto, model_label, default_item, on_engine, on_model } = spec;
     let (ka, km) = (format!("{key}_agent"), format!("{key}_model"));
-    let (e0, p0, ka0, km0) = (entity.clone(), proj.to_path_buf(), ka.clone(), km.clone());
-    menu = menu.item(PopupMenuItem::new(auto).checked(cur_agent.is_none()).on_click(move |_, _, cx| {
-        crate::orchestra::set_project_pick(&p0, &ka0, None);
-        crate::orchestra::set_project_pick(&p0, &km0, None);
-        e0.update(cx, Moe::board_changed);
-    }));
+    if let Some(auto) = auto {
+        let (e0, p0, ka0, km0) = (entity.clone(), proj.to_path_buf(), ka.clone(), km.clone());
+        menu = menu.item(PopupMenuItem::new(auto).checked(ticked.is_none()).on_click(move |_, _, cx| {
+            crate::orchestra::set_project_pick(&p0, &ka0, None);
+            crate::orchestra::set_project_pick(&p0, &km0, None);
+            e0.update(cx, Moe::board_changed);
+        }));
+    }
     for &a in engines {
         let (e, p, ka, km) = (entity.clone(), proj.to_path_buf(), ka.clone(), km.clone());
-        menu = menu.item(PopupMenuItem::new(a.name()).checked(cur_agent == Some(a)).on_click(move |_, _, cx| {
+        let def_m = match &on_engine {
+            EngineModel::Clear => None,
+            EngineModel::WorkerDefault(orch, first) => crate::orchestra::picks::worker_default_model(*orch, Some(a), first),
+        };
+        menu = menu.item(PopupMenuItem::new(a.name()).checked(ticked == Some(a)).on_click(move |_, _, cx| {
             crate::orchestra::set_project_pick(&p, &ka, Some(a.code()));
-            crate::orchestra::set_project_pick(&p, &km, None);
+            crate::orchestra::set_project_pick(&p, &km, def_m.as_deref());
             e.update(cx, Moe::board_changed);
         }));
     }
     if !models.is_empty() {
         menu = menu.separator();
+        if let Some(l) = model_label {
+            menu = menu.label(l);
+        }
+        if let Some(l) = default_item {
+            let (e, p, km) = (entity.clone(), proj.to_path_buf(), km.clone());
+            menu = menu.item(PopupMenuItem::new(l).checked(eff.1.is_none()).on_click(move |_, _, cx| {
+                crate::orchestra::set_project_pick(&p, &km, None);
+                e.update(cx, Moe::board_changed);
+            }));
+        }
         for md in models {
             let (e, p, id, ka, km) = (entity.clone(), proj.to_path_buf(), md.id.clone(), ka.clone(), km.clone());
             let on = eff.1.as_deref() == Some(md.id.as_str());
             let agent = eff.0;
             menu = menu.item(PopupMenuItem::new(md.name).checked(on).on_click(move |_, _, cx| {
-                // Pin the engine too: a model id is meaningless on another engine if the orchestrator moves.
-                crate::orchestra::set_project_pick(&p, &ka, Some(agent.code()));
-                crate::orchestra::set_project_pick(&p, &km, Some(&id));
+                match on_model {
+                    ModelClick::PinEngine => {
+                        crate::orchestra::set_project_pick(&p, &ka, Some(agent.code()));
+                        crate::orchestra::set_project_pick(&p, &km, Some(&id));
+                    }
+                    ModelClick::ModelOnly => crate::orchestra::set_project_pick(&p, &km, Some(&id)),
+                    ModelClick::ToggleOff => crate::orchestra::set_project_pick(&p, &km, if on { None } else { Some(&id) }),
+                }
                 e.update(cx, Moe::board_changed);
             }));
         }
@@ -255,8 +342,17 @@ impl Moe {
         let orch_cta_label = if coord.is_some() { i.t("orch-open") } else { i.t("orch-start") };
 
         // ---- Per-project Engine & Model pickers (Orchestrator + Workers) ----------------
-        let orch_agent = prefs.orch_agent.as_deref().and_then(AgentKind::from_code).unwrap_or(self.agent);
-        let orch_model = prefs.orch_model.clone();
+        let first_model_by_agent = self.first_model_by_agent();
+        let crate::orchestra::picks::RoleState { orch_agent, orch_model, worker_agent, worker_same_agent, worker_model } = crate::orchestra::picks::role_pick_state(
+            crate::orchestra::picks::RawPicks {
+                orch_agent: prefs.orch_agent.as_deref(),
+                orch_model: prefs.orch_model.as_deref(),
+                worker_agent: prefs.worker_agent.as_deref(),
+                worker_model: prefs.worker_model.as_deref(),
+            },
+            self.agent,
+            &first_model_by_agent,
+        );
         let orch_models = self.models_for(orch_agent);
         let orch_model_name = orch_model
             .as_deref()
@@ -267,10 +363,7 @@ impl Moe {
             None => orch_agent.name().to_string(),
         };
 
-        let worker_agent = prefs.worker_agent.as_deref().and_then(AgentKind::from_code);
-        let worker_same_agent = crate::session::allow_orch_choice_for_worker_model(orch_agent, worker_agent);
         let worker_models = worker_agent.map_or_default(|a| self.models_for(a));
-        let worker_model = prefs.worker_model.clone().or_else(|| (!worker_same_agent).then(|| worker_models.first().map(|m| m.id.clone())).flatten());
         let worker_model_name = worker_model
             .as_deref()
             .and_then(|id| worker_models.iter().find(|m| m.id == id))
@@ -283,10 +376,6 @@ impl Moe {
         let (rev_agent, rev_model) = crate::orchestra::reviewer_pick(prefs.reviewer_agent.as_deref(), prefs.reviewer_model.clone(), orch_agent);
         let rev_models = self.models_for(rev_agent);
         let reviewer_label_s = reviewer_label(rev_agent, rev_model.as_deref(), &rev_models, &i.t("orch-reviewers"));
-        let first_model_by_agent: std::collections::HashMap<AgentKind, String> = AgentKind::ALL
-            .into_iter()
-            .filter_map(|a| self.models_for(a).into_iter().next().map(|m| (a, m.id)))
-            .collect();
 
         let entity = cx.entity();
         let proj_o = project.to_path_buf();
@@ -326,30 +415,8 @@ impl Moe {
                 );
                 move |mut menu, _, _| {
                     menu = menu.min_w(z(230.)).label(tr_a.clone());
-                    for a in AgentKind::ALL {
-                        let (e, proj) = (e.clone(), proj.clone());
-                        menu = menu.item(PopupMenuItem::new(a.name()).checked(a == orch_agent).on_click(move |_, _, cx| {
-                            crate::orchestra::set_project_pick(&proj, "orch_agent", Some(a.code()));
-                            crate::orchestra::set_project_pick(&proj, "orch_model", None);
-                            e.update(cx, super::app::Moe::board_changed);
-                        }));
-                    }
-                    if !models.is_empty() {
-                        menu = menu.separator().label(tr_m.clone());
-                        let (e0, p0) = (e.clone(), proj.clone());
-                        menu = menu.item(PopupMenuItem::new(tr_d.clone()).checked(cur_m.is_none()).on_click(move |_, _, cx| {
-                            crate::orchestra::set_project_pick(&p0, "orch_model", None);
-                            e0.update(cx, super::app::Moe::board_changed);
-                        }));
-                        for md in &models {
-                            let (e, proj, id) = (e.clone(), proj.clone(), md.id.clone());
-                            let on = cur_m.as_deref() == Some(md.id.as_str());
-                            menu = menu.item(PopupMenuItem::new(md.name.clone()).checked(on).on_click(move |_, _, cx| {
-                                crate::orchestra::set_project_pick(&proj, "orch_model", if on { None } else { Some(&id) });
-                                e.update(cx, super::app::Moe::board_changed);
-                            }));
-                        }
-                    }
+                    let spec = PickSpec::new("orch", &AgentKind::ALL, Some(orch_agent), (orch_agent, cur_m.clone()), models.clone()).model_label(tr_m.clone()).default_item(tr_d.clone());
+                    menu = pick_menu(menu, &e, &proj, spec);
                     if coord_running {
                         let (e, proj) = (e.clone(), proj.clone());
                         menu = menu
@@ -410,40 +477,14 @@ impl Moe {
                 );
                 move |mut menu, _, _| {
                     menu = menu.min_w(z(230.)).label(tr_w.clone());
-                    let (e0, p0) = (e.clone(), proj.clone());
-                    menu = menu.item(PopupMenuItem::new(tr_au.clone()).checked(worker_agent.is_none()).on_click(move |_, _, cx| {
-                        crate::orchestra::set_project_pick(&p0, "worker_agent", None);
-                        crate::orchestra::set_project_pick(&p0, "worker_model", None);
-                        e0.update(cx, super::app::Moe::board_changed);
-                    }));
-                    for a in AgentKind::ALL {
-                        let (e, proj) = (e.clone(), proj.clone());
-                        let def_m = (a != orch_agent).then(|| first_by_agent.get(&a).cloned()).flatten();
-                        menu = menu.item(PopupMenuItem::new(a.name()).checked(worker_agent == Some(a)).on_click(move |_, _, cx| {
-                            crate::orchestra::set_project_pick(&proj, "worker_agent", Some(a.code()));
-                            crate::orchestra::set_project_pick(&proj, "worker_model", def_m.as_deref());
-                            e.update(cx, super::app::Moe::board_changed);
-                        }));
+                    let mut spec = PickSpec::new("worker", &AgentKind::ALL, worker_agent, (orch_agent, cur_m.clone()), models.clone())
+                        .auto(tr_au.clone())
+                        .model_label(tr_m.clone())
+                        .engine_model(EngineModel::WorkerDefault(orch_agent, first_by_agent.clone()));
+                    if worker_same_agent {
+                        spec = spec.default_item(tr_d.clone()).click(ModelClick::ToggleOff);
                     }
-                    if !models.is_empty() {
-                        menu = menu.separator().label(tr_m.clone());
-                        if worker_same_agent {
-                            let (e0, p0) = (e.clone(), proj.clone());
-                            menu = menu.item(PopupMenuItem::new(tr_d.clone()).checked(cur_m.is_none()).on_click(move |_, _, cx| {
-                                crate::orchestra::set_project_pick(&p0, "worker_model", None);
-                                e0.update(cx, super::app::Moe::board_changed);
-                            }));
-                        }
-                        for md in &models {
-                            let (e, proj, id) = (e.clone(), proj.clone(), md.id.clone());
-                            let on = cur_m.as_deref() == Some(md.id.as_str());
-                            menu = menu.item(PopupMenuItem::new(md.name.clone()).checked(on).on_click(move |_, _, cx| {
-                                let next = if on && worker_same_agent { None } else { Some(id.as_str()) };
-                                crate::orchestra::set_project_pick(&proj, "worker_model", next);
-                                e.update(cx, super::app::Moe::board_changed);
-                            }));
-                        }
-                    }
+                    menu = pick_menu(menu, &e, &proj, spec);
                     let lean = crate::orchestra::lean_agents(&proj);
                     let (e_l, p_l) = (e.clone(), proj.clone());
                     menu = menu.separator().item(PopupMenuItem::new(tr_lean.clone()).checked(lean).on_click(move |_, _, cx| {
