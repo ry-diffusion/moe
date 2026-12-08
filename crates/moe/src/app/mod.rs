@@ -514,15 +514,6 @@ impl Moe {
         me.next_id = n;
         // Already in the user's drag order, newest first among the rest.
         me.sessions = saved;
-        // Sessions whose agent is not running get their token now, so a bare key stops proving them
-        // (card #287). A session whose holder kept running across the upgrade still has the old
-        // MOE_SESSION env and no MOE_TOKEN: it stays tokenless, and keeps its real role by key, until
-        // its next connect mints one and restarts the holder with it.
-        let rows: Vec<(&str, bool, bool)> = me.sessions.iter().map(|s| (s.key.as_str(), s.archived, moe_acp::hold::alive(&s.key))).collect();
-        let keys = startup_token_keys(&rows);
-        if let Some(n) = crate::store::with("session tokens at startup", |db| db.ensure_session_tokens(&keys, moe_mcp::new_token)) {
-            tracing::info!(minted = n, "session tokens ensured at startup");
-        }
         me.restore_cuts();
         me.restore_pending();
         // Transcripts load in the background; when they are in, agents that kept running under
@@ -812,7 +803,11 @@ impl Moe {
 
 /// Keys that get a token at launch: `(key, archived, holder_alive)`, excluding archived sessions and
 /// agents still running under a holder started before tokens (they keep the by-key fallback).
-fn startup_token_keys<'a>(rows: &[(&'a str, bool, bool)]) -> Vec<&'a str> {
+/// Sessions whose agent is not running get their token at launch, so a bare key stops proving them
+/// (card #287). A session whose holder kept running across the upgrade still has the old
+/// `MOE_SESSION` env and no `MOE_TOKEN`: it stays tokenless, and keeps its real role by key, until
+/// its next connect mints one and restarts the holder with it.
+pub(crate) fn startup_token_keys<'a>(rows: &[(&'a str, bool, bool)]) -> Vec<&'a str> {
     rows.iter().filter(|(_, archived, alive)| !archived && !alive).map(|(k, _, _)| *k).collect()
 }
 

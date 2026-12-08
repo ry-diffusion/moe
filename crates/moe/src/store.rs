@@ -695,7 +695,8 @@ pub fn load_rows(mut next_id: impl FnMut() -> u64) -> Vec<Session> {
         s.title = r.title;
         s.model = r.model;
         s.effort = r.effort;
-        s.branch_name = r.branch.or_else(|| crate::session::git_branch(&s.cwd));
+        // A row without a branch gets it from git in the launch probe (card #285), not here.
+        s.branch_name = r.branch;
         s.archived = r.archived;
         s.perm_mode = r.perm_mode;
         s.role = r.role;
