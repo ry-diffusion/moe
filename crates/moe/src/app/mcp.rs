@@ -127,23 +127,31 @@ impl Moe {
         })
     }
 
-    /// The session that made an MCP call (by key, or the numeric id older agents send).
+    /// Who made an MCP call, proven by its token (see [`authenticate`]).
+    fn authenticate_call(&self, req: &moe_mcp::Request) -> Caller {
+        let sessions: Vec<(u64, &str, &str)> = self.sessions.iter().map(|s| (s.id, s.key.as_str(), s.role.as_str())).collect();
+        let tokens = crate::store::read("session tokens", moe_db::Db::session_tokens).unwrap_or_default();
+        let c = authenticate(&sessions, &tokens, req.from.as_deref(), req.token.as_deref());
+        if c.session.is_none() {
+            tracing::warn!(tool = %req.tool, from = ?req.from, has_token = req.token.is_some(), "sessions MCP caller is not a proven session; limited to the untrusted role");
+        }
+        c
+    }
+
+    /// The session that made an MCP call, if it proved which one it is.
     pub fn caller(&self, req: &moe_mcp::Request) -> Option<u64> {
-        let v = req.from.as_deref()?;
-        self.sessions.iter().find(|s| s.key == v).map(|s| s.id).or_else(|| v.parse().ok())
+        self.authenticate_call(req).session
     }
 
     fn handle_mcp(&mut self, req: &moe_mcp::Request, cx: &mut Context<Self>) -> Result<String, String> {
         tracing::info!(tool = %req.tool, from = ?req.from, "sessions MCP call");
         let a = &req.args;
-        // A session is named by its key (stable) or, from older agents, its numeric id.
-        let resolve = |v: &str| self.sessions.iter().find(|s| s.key == v).map(|s| s.id).or_else(|| v.parse().ok());
+        let auth = self.authenticate_call(req);
         // Targets by key or alias only: a numeric id from before a restart would silently name another session.
         let target = |key: &str| -> Result<u64, String> {
             let v = a[key].as_str().ok_or_else(|| format!("{key} is required"))?;
-            let caller = req.from.as_deref().and_then(resolve);
-            let me = caller.and_then(|c| self.sessions.iter().find(|s| s.id == c));
-            let orchestrators: Vec<u64> = caller
+            let me = auth.session.and_then(|c| self.sessions.iter().find(|s| s.id == c));
+            let orchestrators: Vec<u64> = auth.session
                 .and_then(|c| self.project_of(c))
                 .map(|p| self.sessions.iter().filter(|s| s.role == "coordinator" && s.cwd == p && !s.archived).map(|s| s.id).collect())
                 .unwrap_or_default();
@@ -151,10 +159,10 @@ impl Moe {
             let live: Vec<(u64, &str, &str)> = live.iter().map(|(i, k, t)| (*i, *k, t.as_str())).collect();
             resolve_target(v, &live, &orchestrators, me.and_then(|m| m.parent))
         };
-        let from = req.from.as_deref().and_then(resolve);
+        let from = auth.session;
         {
             // The one role guard of this entry point; board_tool keeps only the own-card/epoch check.
-            let role = from.and_then(|f| self.sessions.iter().find(|s| s.id == f)).map_or("", |s| s.role.as_str());
+            let role = auth.role.as_str();
             let card = a["card"].as_i64().or_else(|| a["card"].as_str().and_then(|s| s.trim_start_matches('#').parse().ok()));
             let from_lane = card.filter(|_| req.tool == "board_move").and_then(|c| crate::store::read("card", |db| db.card(c))).map(|c| c.lane);
             crate::orchestra::tool_allowed(role, &req.tool, from_lane.as_deref(), a["lane"].as_str())?;
@@ -378,8 +386,86 @@ fn select_sessions(rows: &[ListRow], caller: Option<u64>, q: &ListQuery) -> Vec<
         .collect()
 }
 
+/// Who a sessions-MCP call is: the proven session (if any) and the role its tools are limited by.
+#[derive(Debug, PartialEq, Eq)]
+pub struct Caller {
+    pub session: Option<u64>,
+    pub role: String,
+}
+
+fn same_secret(a: &str, b: &str) -> bool {
+    a.len() == b.len() && a.bytes().zip(b.bytes()).fold(0u8, |acc, (x, y)| acc | (x ^ y)) == 0
+}
+
+/// `sessions` are `(id, key, role)`, `tokens` `(key, token)`. `from` is only a claim:
+/// - a valid token names its session, whatever `from` says, and gives that session's role;
+/// - a wrong token, or no token and no session under that key, or a numeric id: no session, role
+///   `untrusted`, never the empty role that allows everything;
+/// - no token but a key of a session that has none yet (it was started before tokens existed and
+///   its agent still holds the old `MOE_SESSION` environment): that session, with the role it really
+///   has. Once a session connects it gets a token, and the key alone stops working for it.
+pub fn authenticate(sessions: &[(u64, &str, &str)], tokens: &[(String, String)], from: Option<&str>, token: Option<&str>) -> Caller {
+    let untrusted = || Caller { session: None, role: crate::orchestra::UNTRUSTED.into() };
+    let as_session = |key: &str| sessions.iter().find(|s| s.1 == key).map(|s| Caller { session: Some(s.0), role: s.2.into() });
+    match token {
+        Some(t) => tokens.iter().find(|(_, k)| same_secret(k, t)).and_then(|(key, _)| as_session(key)).unwrap_or_else(untrusted),
+        None => from.filter(|f| !tokens.iter().any(|(k, _)| k == f)).and_then(as_session).unwrap_or_else(untrusted),
+    }
+}
+
 #[cfg(test)]
 mod tests {
+    use super::authenticate;
+    use crate::orchestra::{UNTRUSTED, tool_allowed};
+
+    const SESSIONS: [(u64, &str, &str); 3] = [(1, "coord", "coordinator"), (2, "work", "worker"), (3, "old", "coordinator")];
+
+    fn tokens() -> Vec<(String, String)> {
+        vec![("coord".into(), "tc".into()), ("work".into(), "tw".into())]
+    }
+
+    /// The tools a forged caller must never reach.
+    fn privileged(role: &str) -> bool {
+        ["spawn_worker", "integrate", "restart_app"].iter().all(|t| tool_allowed(role, t, None, None).is_err())
+    }
+
+    #[test]
+    fn a_forged_from_without_or_with_a_wrong_token_cannot_orchestrate() {
+        // A worker names the coordinator's key, with no token or with its own token or a guessed one.
+        for token in [None, Some("guess"), Some(""), Some("tc ")] {
+            let c = authenticate(&SESSIONS, &tokens(), Some("coord"), token);
+            assert_eq!(c, super::Caller { session: None, role: UNTRUSTED.into() }, "{token:?}");
+            assert!(privileged(&c.role));
+        }
+        // Numeric ids (older agents) are refused too, even of an existing session id.
+        let c = authenticate(&SESSIONS, &tokens(), Some("1"), None);
+        assert_eq!((c.session, privileged(&c.role)), (None, true));
+        assert!(privileged(&authenticate(&SESSIONS, &tokens(), None, None).role));
+        // The worker's own token is the worker, whoever it says it is.
+        let c = authenticate(&SESSIONS, &tokens(), Some("coord"), Some("tw"));
+        assert_eq!((c.session, c.role.as_str()), (Some(2), "worker"));
+        assert!(privileged(&c.role));
+    }
+
+    #[test]
+    fn a_valid_token_gets_its_sessions_role() {
+        let c = authenticate(&SESSIONS, &tokens(), Some("whatever"), Some("tc"));
+        assert_eq!((c.session, c.role.as_str()), (Some(1), "coordinator"));
+        for t in ["spawn_worker", "integrate", "restart_app"] {
+            assert!(tool_allowed(&c.role, t, None, None).is_ok());
+        }
+        // A token whose session is gone proves nothing.
+        assert_eq!(authenticate(&SESSIONS[..1], &tokens(), None, Some("tw")).session, None);
+    }
+
+    #[test]
+    fn a_session_without_a_token_yet_keeps_its_real_role_by_key() {
+        let c = authenticate(&SESSIONS, &tokens(), Some("old"), None);
+        assert_eq!((c.session, c.role.as_str()), (Some(3), "coordinator"));
+        // Not an escalation to a role it lacks, and unknown keys get nothing.
+        assert_eq!(authenticate(&SESSIONS, &tokens(), Some("nope"), None).session, None);
+    }
+
     #[test]
     fn target_resolution() {
         use super::resolve_target as r;

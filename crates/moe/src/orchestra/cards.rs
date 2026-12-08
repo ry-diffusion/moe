@@ -9,13 +9,18 @@ use crate::app::Moe;
 use crate::store;
 use super::{short, run_gates, run_in_gate_slot, waiting_for_slot_note, base_branch, reviewer_prompt, project_key, git, wip_limit, list_adrs, write_adr, adr_decision, AdrDecision, spawn_adr_commit, adr_on_base, set_base_branch, ensure_worktree, project_pick, global_pick, effective_pick, LEASE, worker_prompt, setup_worktree, clean_target, worktree_dir, is_no_space, integrate_branch, max_heal_attempts, extract_gate_failure};
 
+/// The role of an MCP caller that did not prove which session it is.
+pub const UNTRUSTED: &str = "untrusted";
+
 /// The role rules of the sessions MCP: what a session of `role` may call. `from_lane`/`to_lane`
-/// matter only for `board_move`. Coordinators, chats and outside callers (empty role) may do all.
+/// matter only for `board_move`. Coordinators and chats may do all; a caller that proved no session
+/// (role `untrusted`, or anything unknown, never "all") is held to the worker's limits.
 pub fn tool_allowed(role: &str, tool: &str, from_lane: Option<&str>, to_lane: Option<&str>) -> Result<(), String> {
+    let role = if matches!(role, "coordinator" | "chat" | "side" | "worker" | "reviewer") { role } else { UNTRUSTED };
     let r = match role {
-        "worker" | "reviewer" if matches!(tool, "spawn_worker" | "integrate" | "set_base_branch" | "board_add" | "board_link_design" | "start_session" | "spawn_task" | "restart_app") => Err(format!("a {role} cannot call {tool}; ask the orchestrator with a note on your card")),
+        "worker" | "reviewer" | UNTRUSTED if matches!(tool, "spawn_worker" | "integrate" | "set_base_branch" | "board_add" | "board_link_design" | "start_session" | "spawn_task" | "restart_app") => Err(format!("a {role} cannot call {tool}; ask the orchestrator with a note on your card")),
         "worker" | "reviewer" if tool == "board_move" && from_lane == Some("done") => Err("this card was already integrated and is done; nothing to do, end your turn".into()),
-        "worker" if tool == "board_move" && !matches!(to_lane, Some("building" | "validating" | "needs_you")) => Err("a worker moves its card only to building, validating or needs_you".into()),
+        "worker" | UNTRUSTED if tool == "board_move" && !matches!(to_lane, Some("building" | "validating" | "needs_you")) => Err("a worker moves its card only to building, validating or needs_you".into()),
         "reviewer" if tool == "board_move" && !(from_lane == Some("validating") && matches!(to_lane, Some("ready" | "building"))) => Err("a reviewer moves a card only out of validating, to ready or building".into()),
         _ => Ok(()),
     };
@@ -27,7 +32,7 @@ pub fn tool_allowed(role: &str, tool: &str, from_lane: Option<&str>, to_lane: Op
 
 /// A worker or reviewer acts only on the card it works on; the orchestrator and outside callers on any.
 fn own_card_only(role: &str, caller_card: Option<i64>, card: i64) -> Result<(), String> {
-    if matches!(role, "worker" | "reviewer") && caller_card != Some(card) {
+    if matches!(role, "worker" | "reviewer" | UNTRUSTED) && caller_card != Some(card) {
         return Err(format!("you work on card #{}; you can only reply on that card's designs", caller_card.unwrap_or_default()));
     }
     Ok(())
@@ -461,7 +466,7 @@ impl Moe {
     /// The sessions MCP's kanban tools.
     pub fn board_tool(&mut self, tool: &str, a: &Value, from: Option<u64>, cx: &mut Context<Self>) -> Result<String, String> {
         let caller = from.and_then(|f| self.sessions.iter().find(|s| s.id == f));
-        let caller_role = caller.map_or_else(String::new, |s| s.role.clone());
+        let caller_role = caller.map_or_else(|| UNTRUSTED.to_string(), |s| s.role.clone());
         let caller_card = caller.and_then(|s| s.card_id);
         let project = a["project"].as_str().map(PathBuf::from).or_else(|| from.and_then(|f| self.project_of(f))).ok_or("project is required (absolute path)")?;
         let card_arg = || a["card"].as_i64().or_else(|| a["card"].as_str().and_then(|s| s.trim_start_matches('#').parse().ok())).ok_or_else(|| "card is required".to_string());
@@ -516,7 +521,7 @@ impl Moe {
                 let thread = a["thread"].as_i64().ok_or("thread (the comment thread id) is required")?;
                 let text = a["text"].as_str().map(str::trim).filter(|t| !t.is_empty()).ok_or("text is required")?.to_string();
                 store::read("card", |db| db.card(id)).ok_or("no such card")?;
-                let agent = if caller_role.is_empty() || caller_role == "coordinator" { "Moe orchestrator".to_string() } else { format!("Moe {caller_role} #{id}") };
+                let agent = if caller_role == "coordinator" { "Moe orchestrator".to_string() } else { format!("Moe {caller_role} #{id}") };
                 cx.spawn(async move |this, cx| {
                     let r = cx.background_executor().spawn(async move { crate::design_link::reply_as_agent(id, thread, &text, &agent) }).await;
                     if let Err(e) = &r {
@@ -532,7 +537,7 @@ impl Moe {
                 let id = card_arg()?;
                 let lane = a["lane"].as_str().ok_or("lane is required")?;
                 let epoch = a["epoch"].as_i64();
-                if caller_role == "worker" || caller_role == "reviewer" {
+                if matches!(caller_role.as_str(), "worker" | "reviewer" | UNTRUSTED) {
                     if caller_card != Some(id) {
                         return Err(format!("you work on card #{}; you can only move that card", caller_card.unwrap_or_default()));
                     }
@@ -797,7 +802,14 @@ mod tests {
             }
             assert!(tool_allowed(role, "board_list", None, None).is_ok());
         }
-        assert!(tool_allowed("", "integrate", None, None).is_ok(), "outside callers");
+        for role in ["", UNTRUSTED, "made-up"] {
+            for t in ["spawn_worker", "integrate", "restart_app", "start_session", "board_add"] {
+                assert!(tool_allowed(role, t, None, None).is_err(), "{role:?} {t}");
+            }
+            assert!(tool_allowed(role, "board_list", None, None).is_ok());
+            assert!(tool_allowed(role, "board_move", Some("building"), Some("ready")).is_err(), "{role:?} cannot ready a card");
+        }
+        assert!(tool_allowed("chat", "start_session", None, None).is_ok());
         for to in ["building", "validating", "needs_you"] {
             assert!(tool_allowed("worker", "board_move", Some("building"), Some(to)).is_ok(), "{to}");
         }
@@ -828,7 +840,8 @@ mod tests {
             assert!(own_card_only(role, None, 6).is_err());
         }
         assert!(own_card_only("coordinator", None, 6).is_ok());
-        assert!(own_card_only("", None, 6).is_ok());
+        assert!(own_card_only(UNTRUSTED, None, 6).is_err());
+        assert!(own_card_only("chat", None, 6).is_ok());
     }
 
     #[test]
