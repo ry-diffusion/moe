@@ -5,10 +5,11 @@
 //! expose its progress, so we wrap it instead of driving it:
 //!
 //! * **Open**: the real dialog opens at once (so focus, Esc and the focus trap are the real
-//!   ones) but hidden (`opacity` 0, no backdrop). A [`MorphLayer`] on top draws the moving
-//!   element from the trigger's rect to the dialog's rect, plus a fading backdrop. After 60% of
-//!   the motion the dialog fades in under the moving element; when it lands the dialog gets its
-//!   own backdrop and the layer clears.
+//!   ones) but hidden (`Visibility::Hidden`, no backdrop: it is still laid out, so we can measure
+//!   it). A [`MorphLayer`] on top draws the moving element from the trigger's rect to the
+//!   dialog's rect, plus a fading backdrop. When it lands the dialog becomes visible with its own
+//!   backdrop and the layer clears in the same step: exactly one of the two is ever visible.
+//!   (`Dialog::opacity` cannot hide it: the library's surface applies its own opacity after ours.)
 //! * **Close**: the dialog is removed in one frame (`DialogEntrance::None`). A drop guard on the
 //!   dialog's builder tells the layer, which reverses the morph from wherever it was (so closing
 //!   mid-open does not jump). Esc, ×, click-outside all go through the library, unchanged.
@@ -33,8 +34,6 @@ use gpui_component::{ActiveTheme as _, WindowExt as _, dialog::{Dialog, DialogEn
 
 pub(crate) const OPEN_MS: u64 = 280;
 pub(crate) const CLOSE_MS: u64 = 220;
-/// The dialog content starts to fade in once the motion is this far along.
-const CONTENT_AT: f32 = 0.6;
 /// Corner radius of a trigger (buttons, thumbnails) and of a dialog frame.
 const FROM_RADIUS: f32 = 8.;
 const TO_RADIUS: f32 = 10.;
@@ -82,17 +81,23 @@ impl Timeline {
     }
 }
 
-/// Opacity of the dialog's own content for a motion progress: 0 until [`CONTENT_AT`], then ramps.
-fn content_alpha(t: f32) -> f32 {
-    ((t - CONTENT_AT) / (1. - CONTENT_AT)).clamp(0., 1.)
-}
-
 /// Where the dialog frame lands: the 1/10-of-height top and centred x `gpui_component` uses, with
 /// the height read from where its content ends.
 fn panel_rect(viewport: gpui::Size<Pixels>, width: f32, content_bottom: Pixels) -> Bounds<Pixels> {
     let w = px(width).min(viewport.width - px(32.)).max(px(0.));
     let y = viewport.height / 10.;
     Bounds::new(point((viewport.width - w) / 2., y), size(w, (content_bottom + px(DIALOG_PAD) - y).max(px(0.))))
+}
+
+/// The size a picture of `natural` pixels takes in a box of at most `max` (w, h): aspect kept,
+/// never enlarged past its natural size (object-fit: contain, scale-down).
+pub(crate) fn fit_size(natural: (f32, f32), max: (f32, f32)) -> (f32, f32) {
+    let (w, h) = natural;
+    if w <= 0. || h <= 0. || max.0 <= 0. || max.1 <= 0. {
+        return (w.max(0.), h.max(0.));
+    }
+    let k = (max.0 / w).min(max.1 / h).min(1.);
+    (w * k, h * k)
 }
 
 /// The largest rect of aspect `(w, h)` centred in `container` (what `ObjectFit::Contain` paints).
@@ -158,8 +163,8 @@ pub(crate) enum Kind {
 struct Shared {
     /// True while the morph runs: the dialog stays hidden and backdrop-less.
     animating: Cell<bool>,
-    /// The dialog's content opacity for the current frame.
-    alpha: Cell<f32>,
+    /// Width the dialog's content area measured at its last layout (0 = not yet).
+    avail_w: Cell<f32>,
     /// Where the content ends (panel) or the picture box (image), window coordinates.
     probe: Cell<Option<Bounds<Pixels>>>,
 }
@@ -168,6 +173,18 @@ struct Shared {
 pub(crate) struct Probe(Rc<Shared>);
 
 impl Probe {
+    /// The content width measured at the last layout, or `fallback` before the first one.
+    pub(crate) fn avail_w(&self, fallback: f32) -> f32 {
+        let w = self.0.avail_w.get();
+        if w > 0. { w } else { fallback }
+    }
+
+    /// An absolute child that records its parent's width: the room the picture can take.
+    pub(crate) fn mark_avail(&self) -> impl IntoElement + use<> {
+        let s = self.0.clone();
+        canvas(move |b, _, _| s.avail_w.set(f32::from(b.size.width)), |_, (), _, _| {}).absolute().size_full()
+    }
+
     /// An absolute child that records its parent's bounds as the morph target (image kind).
     pub(crate) fn mark_box(&self) -> impl IntoElement + use<> {
         let s = self.0.clone();
@@ -175,13 +192,33 @@ impl Probe {
     }
 }
 
-#[derive(Clone, Copy, PartialEq)]
+#[derive(Clone, Copy, Debug, PartialEq)]
 enum Phase {
     Opening,
     /// The open finished: the real dialog is showing, the layer is idle but remembers the
     /// rects so a close can reverse from the landed state.
     Landed,
     Closing,
+    /// Everything finished and the layer was cleared: nothing is drawn.
+    Done,
+}
+
+impl Phase {
+    /// The moving element is drawn.
+    fn overlay_visible(self) -> bool {
+        matches!(self, Phase::Opening | Phase::Closing)
+    }
+    /// The real dialog is shown (hidden while the morph opens; gone as soon as a close starts).
+    fn dialog_visible(self) -> bool {
+        self == Phase::Landed
+    }
+    /// The phase after the running motion finished.
+    fn finished(self) -> Phase {
+        match self {
+            Phase::Opening => Phase::Landed,
+            Phase::Landed | Phase::Closing | Phase::Done => Phase::Done,
+        }
+    }
 }
 
 struct Active {
@@ -291,7 +328,8 @@ where
             d = d.child(canvas(move |b, _, _| s.probe.set(Some(b)), |_, (), _, _| {}).w_full().h(px(0.)));
         }
         if probe.0.animating.get() {
-            d = d.overlay(false).opacity(probe.0.alpha.get());
+            d = d.overlay(false);
+            d.style().visibility = Some(gpui::Visibility::Hidden);
         }
         d
     });
@@ -306,7 +344,7 @@ fn close_start(phase: Phase, timeline: Timeline, elapsed: f32, has_target: bool)
     match phase {
         Phase::Opening => Some(timeline.at(elapsed)),
         Phase::Landed => Some(1.),
-        Phase::Closing => None,
+        Phase::Closing | Phase::Done => None,
     }
 }
 
@@ -343,7 +381,7 @@ impl Render for MorphLayer {
         let Some(a) = self.active.as_mut() else {
             return div().into_any_element();
         };
-        if a.phase == Phase::Landed {
+        if !a.phase.overlay_visible() {
             return div().into_any_element();
         }
         // Resolve the target once the dialog has been laid out.
@@ -355,9 +393,13 @@ impl Render for MorphLayer {
                 Kind::Image { aspect, .. } => contain_rect(p, *aspect),
             });
         }
-        // The panel's height can still change while it is hidden (content measured late).
-        if let (Kind::Panel { width, .. }, Some(p), Phase::Opening) = (&a.kind, a.shared.probe.get(), a.phase) {
-            a.to = Some(panel_rect(window.viewport_size(), *width, p.bottom()));
+        // The target can still change while the dialog is hidden (content measured late, the
+        // picture resized once the content width is known): follow the last layout.
+        if let (Some(p), Phase::Opening) = (a.shared.probe.get(), a.phase) {
+            a.to = Some(match &a.kind {
+                Kind::Panel { width, .. } => panel_rect(window.viewport_size(), *width, p.bottom()),
+                Kind::Image { aspect, .. } => contain_rect(p, *aspect),
+            });
         }
         let Some(to) = a.to else {
             // Waiting for the first layout of the hidden dialog.
@@ -378,16 +420,12 @@ impl Render for MorphLayer {
             }
         }
 
-        if a.phase == Phase::Opening {
-            a.shared.alpha.set(if a.fade_only { 1. } else { content_alpha(t) });
-        }
-
         let (rect, radius) = if a.fade_only { (to, px(TO_RADIUS)) } else { morph_frame(a.from, to, t) };
+        let rect = if a.phase == Phase::Opening && a.fade_only { to } else { rect };
         let backdrop = cx.theme().overlay;
         let theme_border = cx.theme().border;
-        let dialog_alpha = if a.phase == Phase::Opening { content_alpha(t) } else { 0. };
-        // The moving element: opaque, then crossfading to the real dialog under it (open only).
-        let moving_alpha = if a.phase == Phase::Opening { 1. - dialog_alpha } else if a.fade_only { t } else { 1. };
+        // The moving element is opaque; it only fades when the trigger is gone (close in place).
+        let moving_alpha = if a.phase == Phase::Closing && a.fade_only { t } else { 1. };
         let moving: AnyElement = match &a.kind {
             Kind::Panel { bg, .. } => div().absolute().left(rect.origin.x).top(rect.origin.y).w(rect.size.width).h(rect.size.height).rounded(radius).bg(*bg).border_1().border_color(theme_border).opacity(moving_alpha).into_any_element(),
             Kind::Image { texture, .. } => img(texture.clone()).absolute().left(rect.origin.x).top(rect.origin.y).w(rect.size.width).h(rect.size.height).rounded(radius).object_fit(gpui::ObjectFit::Cover).opacity(moving_alpha).into_any_element(),
@@ -396,12 +434,14 @@ impl Render for MorphLayer {
         let phase = a.phase;
 
         if finished {
-            match phase {
-                Phase::Opening => {
-                    a.shared.animating.set(false);
-                    a.phase = Phase::Landed;
-                }
-                Phase::Closing | Phase::Landed => self.active = None,
+            let next = phase.finished();
+            if next.dialog_visible() {
+                a.shared.animating.set(false);
+            }
+            if next == Phase::Done {
+                self.active = None;
+            } else {
+                a.phase = next;
             }
             window.refresh();
         } else {
@@ -520,11 +560,61 @@ mod tests {
     }
 
     #[test]
-    fn content_fades_in_after_sixty_percent() {
-        assert_eq!(content_alpha(0.), 0.);
-        assert_eq!(content_alpha(0.6), 0.);
-        assert!(content_alpha(0.8) > 0. && content_alpha(0.8) < 1.);
-        assert_eq!(content_alpha(1.), 1.);
+    fn landed_shows_only_the_dialog() {
+        assert!(Phase::Opening.overlay_visible() && !Phase::Opening.dialog_visible());
+        let landed = Phase::Opening.finished();
+        assert_eq!(landed, Phase::Landed);
+        assert!(!landed.overlay_visible() && landed.dialog_visible());
+        for p in [Phase::Opening, Phase::Landed, Phase::Closing, Phase::Done] {
+            assert!(!(p.overlay_visible() && p.dialog_visible()), "never both: {p:?}");
+        }
+    }
+
+    #[test]
+    fn closing_during_opening_reverses_and_ends_with_neither_visible() {
+        let open = Timeline::open();
+        let mid = close_start(Phase::Opening, open, 0.05, true).expect("reverses");
+        assert!(mid > 0. && mid < 1.);
+        // Closing: the moving element only, the dialog is already gone.
+        let closing = Phase::Closing;
+        assert!(closing.overlay_visible() && !closing.dialog_visible());
+        let done = closing.finished();
+        assert_eq!(done, Phase::Done);
+        assert!(!done.overlay_visible() && !done.dialog_visible());
+        assert_eq!(Phase::Done.finished(), Phase::Done);
+    }
+
+    #[test]
+    fn morph_target_is_the_measured_image_rect() {
+        // The dialog's laid-out image box is the target of the last frame, exactly.
+        let thumb = b(900., 300., 120., 80.);
+        let measured = b(120., 90., 600., 400.);
+        let target = contain_rect(measured, Some((3., 2.)));
+        assert_eq!(target, measured);
+        assert_eq!(morph_frame(thumb, target, 1.).0, measured);
+        assert_eq!(morph_frame(thumb, target, 0.).0, thumb);
+    }
+
+    #[test]
+    fn fit_size_landscape_portrait_and_small() {
+        // Landscape wider than the room: width-limited, aspect kept.
+        let (w, h) = fit_size((2000., 1000.), (800., 560.));
+        assert_eq!((w, h), (800., 400.));
+        // Portrait taller than the room: height-limited.
+        let (w, h) = fit_size((1000., 2000.), (800., 560.));
+        assert_eq!((w, h), (280., 560.));
+        // Small: natural size, never enlarged.
+        assert_eq!(fit_size((120., 80.), (800., 560.)), (120., 80.));
+        // Degenerate inputs do not panic or go negative.
+        assert_eq!(fit_size((0., 10.), (800., 560.)), (0., 10.));
+    }
+
+    #[test]
+    fn contain_rect_centres_portrait_and_small() {
+        let r = contain_rect(b(0., 0., 400., 200.), Some((50., 100.)));
+        assert_eq!((r.size.width, r.size.height, r.origin.x), (px(100.), px(200.), px(150.)));
+        let r = contain_rect(b(10., 10., 300., 300.), Some((600., 300.)));
+        assert_eq!((r.size.width, r.size.height, r.origin.y), (px(300.), px(150.), px(85.)));
     }
 
     #[test]
