@@ -156,7 +156,9 @@ impl Moe {
     /// The project a session works for: its card's, or its folder.
     pub(crate) fn project_of(&self, sid: u64) -> Option<PathBuf> {
         let s = self.sessions.iter().find(|s| s.id == sid)?;
-        match s.card_id.and_then(|c| store::read("card", |db| db.card(c))) {
+        // The cards cache is rebuilt on every board change; the database is only asked for a card it lacks.
+        let card = s.card_id.and_then(|id| self.cards_by_id.get(&id).cloned().or_else(|| store::read("card", |db| db.card(id))));
+        match card {
             Some(c) => Some(PathBuf::from(c.project)),
             None => Some(s.cwd.clone()),
         }

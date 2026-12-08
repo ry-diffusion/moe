@@ -83,6 +83,9 @@ pub struct State {
     unseen: BTreeSet<u64>,
 }
 
+/// How much of an agent's last message a notification input keeps.
+const LAST_CHARS: usize = 1000;
+
 fn short(s: &str) -> String {
     let s = s.split_whitespace().collect::<Vec<_>>().join(" ");
     match s.char_indices().nth(140) {
@@ -160,7 +163,8 @@ impl Moe {
                         _ => None,
                     })
                     .collect(),
-                last: s.t.items.iter().rev().find_map(|it| if let Item::Agent { text, .. } = it { Some(text.clone()) } else { None }).unwrap_or_default(),
+                // Only the start is ever shown (`short`), so a long answer is not cloned in full every tick.
+                last: s.t.items.iter().rev().find_map(|it| if let Item::Agent { text, .. } = it { Some(text.chars().take(LAST_CHARS).collect()) } else { None }).unwrap_or_default(),
             })
             .collect();
         let needs_you = cards

@@ -861,24 +861,24 @@ mod tests {
     fn settings_cache_serves_memory_until_ttl_and_a_write_invalidates() {
         let mut c = SettingsCache::default();
         let t0 = std::time::Instant::now();
-        let mut loads = 0;
-        let mut get = |c: &mut SettingsCache, now, v: &str| {
+        let loads = std::cell::Cell::new(0);
+        let get = |c: &mut SettingsCache, now, v: &str| {
             c.get("k", now, || {
-                loads += 1;
+                loads.set(loads.get() + 1);
                 Some(v.to_string())
             })
         };
         assert_eq!(get(&mut c, t0, "a").as_deref(), Some("a"));
         // Within the TTL the database is not read again, even if it changed under us.
         assert_eq!(get(&mut c, t0 + SETTING_TTL / 2, "b").as_deref(), Some("a"));
-        assert_eq!(loads, 1);
+        assert_eq!(loads.get(), 1);
         // A write from this process shows at once.
         c.put("k", "w", t0 + SETTING_TTL / 2);
         assert_eq!(get(&mut c, t0 + SETTING_TTL / 2, "b").as_deref(), Some("w"));
-        assert_eq!(loads, 1);
+        assert_eq!(loads.get(), 1);
         // Another process's write shows after the TTL.
         assert_eq!(get(&mut c, t0 + SETTING_TTL / 2 + SETTING_TTL, "b").as_deref(), Some("b"));
-        assert_eq!(loads, 2);
+        assert_eq!(loads.get(), 2);
     }
 
     #[test]

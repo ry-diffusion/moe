@@ -172,6 +172,8 @@ pub struct Moe {
     pub board_lanes_scroll: gpui::ScrollHandle,
     /// Cached board cards by id (refreshed on startup and board changes) for `#<id>` hover previews.
     pub cards_by_id: Arc<HashMap<i64, moe_db::Card>>,
+    /// The same cards, urgent first then oldest first, sorted once when the cache is built (pollers read it every 500 ms).
+    pub cards_sorted: Arc<Vec<moe_db::Card>>,
     /// Per card, rebuilt with the cache: (sent back to building, a reviewer is open). Feeds the sidebar badges.
     pub card_flags: Arc<HashMap<i64, (bool, bool)>>,
     /// Per card, rebuilt with the cache: blockers, frames and design check the board draws (no DB read per repaint).
@@ -449,6 +451,7 @@ impl Moe {
             board_version: 0,
             board_lanes_scroll: gpui::ScrollHandle::new(),
             cards_by_id: Arc::new(boot.cards.iter().map(|c| (c.id, c.clone())).collect()),
+            cards_sorted: Arc::new(cache::sorted_cards(boot.cards.iter().cloned())),
             card_flags: Arc::default(),
             card_meta: Arc::new(boot.meta),
             council_cache: Arc::new(boot.council),
