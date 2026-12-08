@@ -360,6 +360,65 @@ fn backup_before_gating(conn: &Connection, path: &Path) -> Option<PathBuf> {
     }
 }
 
+/// How many `moe-pre-user-version-<ts>.db` copies stay in `backups/` (card #317).
+const KEEP_BACKUPS: usize = 2;
+
+/// The timestamp of a file named exactly `moe-pre-user-version-<digits>.db`.
+fn backup_timestamp(name: &str) -> Option<i64> {
+    let ts = name.strip_prefix("moe-pre-user-version-")?.strip_suffix(".db")?;
+    if ts.is_empty() || !ts.bytes().all(|b| b.is_ascii_digit()) {
+        return None;
+    }
+    ts.parse().ok()
+}
+
+/// Deletes the older `moe-pre-user-version-<ts>.db` copies next to `current`, keeping `keep` files:
+/// `current` (never deleted, whatever its name sorts as) and the newest others by the timestamp in
+/// the name. Other files, directories and symlinks are never touched. A failure is logged, never
+/// returned. With `dry_run` it only logs what it would remove.
+fn prune_backups(current: &Path, keep: usize, dry_run: bool) {
+    let Some(dir) = current.parent() else { return };
+    let entries = match std::fs::read_dir(dir) {
+        Ok(e) => e,
+        Err(e) => {
+            tracing::warn!(error = %e, dir = %dir.display(), "backup prune: cannot list the backups dir");
+            return;
+        }
+    };
+    let mut others: Vec<(i64, PathBuf, u64)> = Vec::new();
+    for entry in entries.flatten() {
+        let path = entry.path();
+        if path == current {
+            continue;
+        }
+        let Some(ts) = path.file_name().and_then(|n| n.to_str()).and_then(backup_timestamp) else { continue };
+        // symlink_metadata: a symlink reports as a symlink, so it is skipped, never followed.
+        let Ok(meta) = std::fs::symlink_metadata(&path) else { continue };
+        if meta.is_file() {
+            others.push((ts, path, meta.len()));
+        }
+    }
+    others.sort_by(|a, b| b.0.cmp(&a.0).then_with(|| b.1.cmp(&a.1)));
+    let (mut freed, mut removed) = (0u64, 0usize);
+    for (_, path, len) in others.into_iter().skip(keep.saturating_sub(1)) {
+        if dry_run {
+            tracing::info!(path = %path.display(), bytes = len, "backup prune (dry run): would remove");
+            continue;
+        }
+        match std::fs::remove_file(&path) {
+            Ok(()) => {
+                tracing::info!(path = %path.display(), bytes = len, "old pre-migration backup removed");
+                freed += len;
+                removed += 1;
+            }
+            Err(e) => tracing::warn!(error = %e, path = %path.display(), "backup prune: could not remove; continuing"),
+        }
+    }
+    if removed > 0 {
+        tracing::info!(removed, bytes_freed = freed, "old pre-migration backups pruned");
+    }
+}
+
 const CARD_COLS: &str = "id, project, title, spec, lane, urgent, session_key, branch, worktree, lease_epoch, lease_until, heartbeat_at, attempts, budget_tokens, spent_tokens, external_id, note, created_at, updated_at, heal_attempts, agent_secs";
 
 fn card_row(r: &rusqlite::Row<'_>) -> rusqlite::Result<Card> {
@@ -451,10 +510,14 @@ impl Db {
         conn.pragma_update(None, "synchronous", "NORMAL")?;
         // The WAL file shrinks back to ~16 MB after a checkpoint that follows a big save.
         conn.pragma_update(None, "journal_size_limit", 16 * 1024 * 1024)?;
-        Self::migrate(&conn, path)?;
+        let backup = Self::migrate(&conn, path)?;
         tracing::debug!(path = %path.display(), "db open");
         let db = Db { conn, objects: objects_beside(path), blob_cursor: String::new() };
         db.migrate_frame_fingerprints()?;
+        // Only now, with the migration committed and the open complete (card #317).
+        if let Some(file) = backup {
+            prune_backups(&file, KEEP_BACKUPS, std::env::var_os("MOE_BACKUP_PRUNE_DRY_RUN").is_some());
+        }
         Ok(db)
     }
 
@@ -475,10 +538,11 @@ impl Db {
     /// Runs the pending `MIGRATIONS` once per database: `user_version` records it, so the
     /// next opens (one per plugin host, per writer thread) skip it. A database that already holds
     /// data is copied to `backups/` before its first gated open.
-    fn migrate(conn: &Connection, path: &Path) -> Result<()> {
+    /// Returns the backup this run wrote, if any.
+    fn migrate(conn: &Connection, path: &Path) -> Result<Option<PathBuf>> {
         let version = |c: &Connection| c.query_row("PRAGMA user_version", [], |r| r.get::<_, i64>(0));
         if version(conn)? >= SCHEMA_VERSION {
-            return Ok(());
+            return Ok(None);
         }
         let has_data = conn.query_row("SELECT count(*) FROM sqlite_master WHERE name = 'sessions'", [], |r| r.get::<_, i64>(0))? > 0;
         let backup = if has_data { backup_before_gating(conn, path) } else { None };
@@ -504,7 +568,7 @@ impl Db {
                 return Err(e);
             }
         }
-        Ok(())
+        Ok(backup)
     }
 
     /// Once: links made before per-frame fingerprints hold the document hash in `revision`. Zero
@@ -1622,6 +1686,47 @@ mod tests {
         db.add_agent_secs(a, -5).unwrap();
         assert_eq!(db.card(a).unwrap().agent_secs, 120);
         assert_eq!(db.card(b).unwrap().agent_secs, 0);
+    }
+
+    #[test]
+    fn pruning_keeps_the_current_backup_and_the_newest_other_and_touches_nothing_else() {
+        let dir = temp_dir("prune");
+        let mk = |n: &str| std::fs::write(dir.join(n), n.as_bytes()).unwrap();
+        for ts in [100, 200, 300, 400, 500] {
+            mk(&format!("moe-pre-user-version-{ts}.db"));
+        }
+        for other in ["moe-pre-chunks-900.db", "moe-pre-user-version-abc.db", "moe-pre-user-version-1.db.bak", "notes.txt"] {
+            mk(other);
+        }
+        // The current run's file is not the newest by name (clock skew).
+        let current = dir.join("moe-pre-user-version-300.db");
+        prune_backups(&current, 2, true);
+        assert_eq!(std::fs::read_dir(&dir).unwrap().count(), 9, "dry run removes nothing");
+        prune_backups(&current, 2, false);
+        let mut left: Vec<_> = std::fs::read_dir(&dir).unwrap().map(|e| e.unwrap().file_name().into_string().unwrap()).collect();
+        left.sort();
+        assert_eq!(
+            left,
+            ["moe-pre-chunks-900.db", "moe-pre-user-version-1.db.bak", "moe-pre-user-version-300.db", "moe-pre-user-version-500.db", "moe-pre-user-version-abc.db", "notes.txt"]
+        );
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn pruning_never_follows_or_removes_symlinks() {
+        let dir = temp_dir("prune-link");
+        let target = dir.join("precious.txt");
+        std::fs::write(&target, b"x").unwrap();
+        for ts in [1, 2, 3] {
+            std::fs::write(dir.join(format!("moe-pre-user-version-{ts}.db")), b"b").unwrap();
+        }
+        std::os::unix::fs::symlink(&target, dir.join("moe-pre-user-version-0.db")).unwrap();
+        prune_backups(&dir.join("moe-pre-user-version-3.db"), 2, false);
+        assert!(dir.join("moe-pre-user-version-0.db").symlink_metadata().is_ok());
+        assert!(target.exists());
+        assert!(dir.join("moe-pre-user-version-2.db").exists() && !dir.join("moe-pre-user-version-1.db").exists());
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]
