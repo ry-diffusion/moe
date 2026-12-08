@@ -51,7 +51,7 @@ pub fn kill(key: &str) {
 }
 
 pub(crate) fn kill_at(sock: &Path) {
-    let Ok((c, _rx)) = crate::Client::attach(sock, u64::MAX) else { return };
+    let Ok((c, _rx)) = crate::Client::attach_no_replay(sock) else { return };
     c.terminate();
     let t = Instant::now();
     while alive_at(sock) && t.elapsed() < Duration::from_secs(3) {
