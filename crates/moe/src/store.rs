@@ -69,6 +69,96 @@ pub fn with<T>(what: &str, f: impl FnOnce(&mut Db) -> moe_db::Result<T>) -> Opti
     }
 }
 
+// ---- settings cache ------------------------------------------------------------------
+//
+// Pollers (notifications, tray) and the board's render read project settings (autopilot, fsd, gate, wip limit,
+// picks, base branch) several times a second on the UI thread. `setting` is memory-only there (ADR 0044): it
+// never touches the database, a key the cache does not hold is "not set" (the caller's default).
+// The cache is filled once at boot (before the first frame) and refreshed by `load_settings` on the moe-io-read
+// thread: on every board change and every `SETTING_TTL`. Every write from this process goes through
+// `set_setting`, which updates the cache at once and queues the write on moe-io, so a refresh that raced with
+// it is dropped (see `SettingsCache::apply`). A write by another process (a plugin's own connection) shows
+// after at most one `SETTING_TTL`: the explicit staleness bound.
+
+/// How often the app refreshes the cache from the database (covers writes by other processes).
+pub const SETTING_TTL: std::time::Duration = std::time::Duration::from_secs(5);
+
+/// Settings values longer than this are not cached (the cache holds flags, picks and branch names, not blobs).
+const SETTING_MAX_LEN: i64 = 256;
+
+#[derive(Default)]
+pub struct SettingsCache {
+    map: std::collections::HashMap<String, String>,
+    /// Bumped by every local write, so a load that started before it is not applied over it.
+    generation: u64,
+}
+
+impl SettingsCache {
+    /// The value held for `key`; None when unset or not loaded. Never reads the database.
+    pub fn get(&self, key: &str) -> Option<String> {
+        self.map.get(key).cloned()
+    }
+
+    /// Records a value just written by this process.
+    pub fn put(&mut self, key: &str, value: &str) {
+        self.generation += 1;
+        self.map.insert(key.to_string(), value.to_string());
+    }
+
+    /// Installs rows read when the cache was at `started` generation. False (and nothing changes) if a local
+    /// write happened since: that write is newer than the rows.
+    pub fn apply(&mut self, rows: Vec<(String, String)>, started: u64) -> bool {
+        if started != self.generation {
+            return false;
+        }
+        self.map = rows.into_iter().collect();
+        true
+    }
+}
+
+static SETTINGS: LazyLock<Mutex<SettingsCache>> = LazyLock::new(|| Mutex::new(SettingsCache::default()));
+
+fn settings() -> std::sync::MutexGuard<'static, SettingsCache> {
+    SETTINGS.lock().unwrap_or_else(std::sync::PoisonError::into_inner)
+}
+
+/// A setting's value from memory only; None when unset (or before the first load).
+pub fn setting(key: &str) -> Option<String> {
+    settings().get(key)
+}
+
+/// Writes a setting: the cache changes now and the write is queued on moe-io (ordered after earlier saves).
+pub fn set_setting(what: &'static str, key: &str, value: &str) {
+    settings().put(key, value);
+    let (k, v) = (key.to_string(), value.to_string());
+    send(what, move |db| db.set_setting(&k, &v));
+}
+
+/// The cache generation to hand to `apply_settings` with the rows `load_settings` reads next.
+pub fn settings_generation() -> u64 {
+    settings().generation
+}
+
+/// Reads the cacheable settings on the moe-io-read thread.
+pub fn load_settings() -> impl std::future::Future<Output = Option<Vec<(String, String)>>> {
+    read_async("settings", |db| db.settings_small(SETTING_MAX_LEN))
+}
+
+/// Installs what `load_settings` read, unless a local write got ahead of it.
+pub fn apply_settings(rows: Vec<(String, String)>, started: u64) {
+    if !settings().apply(rows, started) {
+        tracing::debug!("settings refresh dropped: a local write is newer");
+    }
+}
+
+/// Fills the cache before the first frame (boot only; steady state uses `load_settings`).
+pub fn prefill_settings() {
+    let started = settings_generation();
+    if let Some(rows) = read("settings", |db| db.settings_small(SETTING_MAX_LEN)) {
+        apply_settings(rows, started);
+    }
+}
+
 /// Runs a sync op under a `db_op` span. On the io threads (the shared-connection fallback) the job is
 /// already traced by its own span, so it just runs.
 fn traced<R>(thread: &'static str, what: &str, queued: std::time::Instant, f: impl FnOnce() -> R) -> R {
@@ -908,6 +998,37 @@ pub fn load_pending() -> crate::pending::Snapshot {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_cold_key_is_unset_and_never_read() {
+        // `get` has no loader: a key that was never loaded or written is None, not a database read.
+        let c = SettingsCache::default();
+        assert_eq!(c.get("autopilot:/p"), None);
+        assert_eq!(setting("a-key-nobody-ever-wrote"), None);
+    }
+
+    #[test]
+    fn settings_cache_write_shows_at_once_and_invalidates_a_racing_load() {
+        let mut c = SettingsCache::default();
+        assert!(c.apply(vec![("k".into(), "a".into())], 0));
+        assert_eq!(c.get("k").as_deref(), Some("a"));
+        // A load starts (generation 0), then this process writes: the load's rows are older and dropped.
+        let started = c.generation;
+        c.put("k", "w");
+        assert!(!c.apply(vec![("k".into(), "old".into())], started));
+        assert_eq!(c.get("k").as_deref(), Some("w"));
+        // The next load, started after the write, wins and carries other processes' writes.
+        assert!(c.apply(vec![("k".into(), "other".into())], c.generation));
+        assert_eq!(c.get("k").as_deref(), Some("other"));
+    }
+
+    #[test]
+    fn a_load_replaces_the_cache_so_removed_keys_go_unset() {
+        let mut c = SettingsCache::default();
+        c.put("gone", "1");
+        assert!(c.apply(vec![("k".into(), "v".into())], c.generation));
+        assert_eq!(c.get("gone"), None);
+    }
 
     #[test]
     fn a_session_with_an_unreadable_transcript_is_never_saved() {
