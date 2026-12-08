@@ -265,6 +265,8 @@ impl Moe {
         vis_ids.extend(archived_ids.iter().take(archived_shown));
         let visible = Arc::new(vis_ids);
         let mut list = v_flex().gap(z(1.));
+        // Once per render, not per worktree × session: that scan was ~25% of the main thread while agents animate.
+        let live = live_cwds(self.sessions.iter().map(|s| (s.cwd.as_path(), s.archived)));
         for (n, proj) in self.projects.iter().enumerate() {
             let name = self.project_name(proj);
             let folded = self.collapsed.contains(proj);
@@ -461,7 +463,7 @@ impl Moe {
             }
             // Worktrees nobody opened a session in yet stay folded, like Claude's "Hiding N worktrees".
             let wts = self.worktrees.get(proj).cloned().unwrap_or_default();
-            let unused: Vec<_> = wts.iter().filter(|w| worktree_unused(&w.path, self.sessions.iter().map(|s| (s.cwd.as_path(), s.archived)))).cloned().collect();
+            let unused: Vec<_> = wts.iter().filter(|w| !live.contains(w.path.as_path())).cloned().collect();
             if !unused.is_empty() {
                 let shown = self.show_worktrees.contains(proj);
                 let pc = proj.clone();
@@ -595,7 +597,9 @@ impl Moe {
                                         .on_click(cx.listener(|this, _, _, cx| this.new_project(cx))),
                                 ),
                         )
-                        .child(div().id("projects").track_scroll(&self.projects_scroll).flex_1().min_h_0().overflow_y_scroll().pb(z(12.)).child(list).when(self.show_archived, |d| {
+                        .child(div().id("projects").track_scroll(&self.projects_scroll).flex_1().min_h_0().overflow_y_scroll().pb(z(12.))
+                        // Archived replaces the project list: appended below it, it opened off-screen and the click looked dead.
+                        .when(!self.show_archived, |d| d.child(list)).when(self.show_archived, |d| {
                             let ids = &archived_ids;
                             let shown = archived_shown;
                             // Lazy load: near the end of the scroll the next page is appended, no button.
@@ -769,12 +773,14 @@ impl Moe {
                                 .text_size(z(14.))
                                 .text_color(p.muted)
                                 .hover(move |st| st.bg(p.hover))
+                                .when(self.show_archived, |d| d.bg(p.sel).text_color(p.text))
                                 .child(icon_slot(icon(ph!("bookmark-simple"), IC_MD, p.muted)))
                                 .child(i.ta("archived-n", &[("n", n.into())]))
                                 .on_click(cx.listener(|this, _, _, cx| {
                                     this.show_archived = !this.show_archived;
                                     this.archived_pages = 1;
                                     this.archived_load_guard = 0.;
+                                    this.projects_scroll.set_offset(gpui::point(gpui::px(0.), gpui::px(0.)));
                                     cx.notify();
                                 })),
                         )
@@ -867,9 +873,9 @@ fn is_top_chat(s: &Session) -> bool {
     s.parent.is_none() && !s.archived && s.role == "chat"
 }
 
-/// A discovered worktree gets its own row only while no live (unarchived) session sits in it.
-fn worktree_unused<'a>(path: &std::path::Path, sessions: impl IntoIterator<Item = (&'a std::path::Path, bool)>) -> bool {
-    !sessions.into_iter().any(|(cwd, archived)| cwd == path && !archived)
+/// Folders with a live (unarchived) session: a discovered worktree gets its own row only while it is in here.
+fn live_cwds<'a>(sessions: impl IntoIterator<Item = (&'a std::path::Path, bool)>) -> std::collections::HashSet<&'a std::path::Path> {
+    sessions.into_iter().filter(|(_, archived)| !archived).map(|(cwd, _)| cwd).collect()
 }
 
 /// Groups agents by card and sorts each card's sessions worker → reviewer → other.
@@ -1021,10 +1027,10 @@ mod tests {
     fn worktree_with_only_an_archived_session_still_gets_a_row() {
         let wt = std::path::Path::new("/wt/a");
         let other = std::path::Path::new("/wt/b");
-        assert!(worktree_unused(wt, [(wt, true)]));
-        assert!(worktree_unused(wt, [(other, false)]));
-        assert!(!worktree_unused(wt, [(wt, true), (wt, false)]));
-        assert!(worktree_unused(wt, []));
+        assert!(!live_cwds([(wt, true)]).contains(wt));
+        assert!(!live_cwds([(other, false)]).contains(wt));
+        assert!(live_cwds([(wt, true), (wt, false)]).contains(wt));
+        assert!(!live_cwds([]).contains(wt));
     }
 
     /// Element count for the archived section (#326): one `session_row` per id drawn, so the rows built
