@@ -543,9 +543,10 @@ impl Moe {
         let Gate::Ask(question) = cq::gate(&report, true, acked) else { return Ok(None) };
         // With FSD on, the council answers it unless the impact is irreversible (ADR 0029).
         tracing::info!(card = card.id, max = report.max_axis(), irreversible = report.irreversible, "consequences gate: card goes to needs_you");
-        self.move_card(card.id, "needs_you", None, Some(&question), cx)?;
+        // The council sees the card as it is after this move (lane needs_you, current lease epoch).
+        let held = self.move_card(card.id, "needs_you", None, Some(&question), cx)?;
         if !report.irreversible {
-            self.council_consider(card, super::council::Subject::Gate, question, cx);
+            self.council_consider(&held, super::council::Subject::Gate, question, cx);
         }
         Ok(Some(format!("card #{} was not started: its consequences are high (max friction {}/5{}), so it waits in needs_you for the user. If the user says to go ahead, call spawn_worker again with acknowledged=true.", card.id, report.max_axis(), if report.irreversible { ", irreversible" } else { "" })))
     }
