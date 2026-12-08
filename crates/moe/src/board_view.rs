@@ -1041,6 +1041,10 @@ impl Moe {
             } else {
                 i.t("worker-idle")
             };
+            // The worker's persona (ADR 0046): its name leads the state, its character and lesson count are the tooltip.
+            let persona = self.personas_by_card.get(&id).cloned();
+            let persona_tip = persona.as_ref().map(|pv| i.ta("persona-tip", &[("name", pv.name.clone().into()), ("character", pv.character.clone().into()), ("n", pv.lessons.into())]));
+            let state = persona.as_ref().map_or_else(|| state.clone(), |pv| format!("{} · {state}", pv.name));
             let plan = w.t.plan().map(|pl| (pl.iter().filter(|s| matches!(s.status, moe_core::StepStatus::Done)).count(), pl.len()));
             let raw_last = w.t.last_agent_text().unwrap_or_default();
             let (last, last_err) = clean_status_line(raw_last);
@@ -1063,7 +1067,15 @@ impl Moe {
                         .child(img(format!("agents/{}.svg", w.agent.code())).size(z(13.)).flex_none())
                         .when(active, |d| d.child(div().flex_none().size(z(6.)).rounded_full().bg(p.acc)))
                         .when(asleep.is_some(), |d| d.child(crate::view::icon(ph!("clock"), 12., p.amber)))
-                        .child(div().flex_1().min_w_0().truncate().child(state))
+                        .child(
+                            div()
+                                .id(eid("card-persona", id))
+                                .flex_1()
+                                .min_w_0()
+                                .truncate()
+                                .child(state)
+                                .when_some(persona_tip, |d, tip| d.tooltip(move |window, cx| gpui_component::tooltip::Tooltip::new(tip.clone()).build(window, cx))),
+                        )
                         .when_some(plan.filter(|(_, n)| *n > 0), |d, (done, n)| {
                             let ratio = (done as f32 / n as f32).clamp(0., 1.);
                             d.child(

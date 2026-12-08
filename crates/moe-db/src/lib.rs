@@ -106,6 +106,20 @@ pub fn default_path() -> PathBuf {
     data_dir().join("moe.db")
 }
 
+/// A worker persona as stored: `lessons` is a JSON array of strings, `areas` a JSON object of counts.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct PersonaRow {
+    pub id: i64,
+    pub project: String,
+    pub name: String,
+    pub character: String,
+    pub created_at: i64,
+    pub last_used: i64,
+    pub card_id: Option<i64>,
+    pub lessons: String,
+    pub areas: String,
+}
+
 /// A saved session. `transcript` is the serialized transcript (JSON), kept opaque here.
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 pub struct SessionRow {
@@ -264,6 +278,11 @@ CREATE TABLE IF NOT EXISTS bench_runs(
   moe_commit TEXT, note TEXT);
 CREATE INDEX IF NOT EXISTS bench_task ON bench_runs(task, agent, at);
 CREATE TABLE IF NOT EXISTS session_tokens (key TEXT PRIMARY KEY, token TEXT NOT NULL);
+CREATE TABLE IF NOT EXISTS personas(
+  id INTEGER PRIMARY KEY AUTOINCREMENT, project TEXT NOT NULL, name TEXT NOT NULL, character TEXT NOT NULL,
+  created_at INTEGER NOT NULL, last_used INTEGER NOT NULL DEFAULT 0, card_id INTEGER,
+  lessons TEXT NOT NULL DEFAULT '[]', areas TEXT NOT NULL DEFAULT '{}', UNIQUE(project, name));
+CREATE INDEX IF NOT EXISTS personas_card ON personas(card_id);
 ";
 
 /// One step of the schema history. `MIGRATIONS[i]` takes a database from `user_version` i to i+1, so
@@ -301,6 +320,17 @@ const MIGRATIONS: &[Migration] = &[
     // migration is pending, inside the transaction that follows the backup.
     |conn| {
         conn.execute("INSERT OR IGNORE INTO settings(k, v) VALUES('zstd_migration', 'pending')", [])?;
+        Ok(())
+    },
+    // 5 -> 6: `personas`, the per-project worker characters and what they learned (card #293, ADR 0046). Additive.
+    |conn| {
+        conn.execute_batch(
+            "CREATE TABLE IF NOT EXISTS personas(
+               id INTEGER PRIMARY KEY AUTOINCREMENT, project TEXT NOT NULL, name TEXT NOT NULL, character TEXT NOT NULL,
+               created_at INTEGER NOT NULL, last_used INTEGER NOT NULL DEFAULT 0, card_id INTEGER,
+               lessons TEXT NOT NULL DEFAULT '[]', areas TEXT NOT NULL DEFAULT '{}', UNIQUE(project, name));
+             CREATE INDEX IF NOT EXISTS personas_card ON personas(card_id);",
+        )?;
         Ok(())
     },
 ];
@@ -824,6 +854,40 @@ impl Db {
         let mut st = self.conn.prepare("SELECT key, token FROM session_tokens")?;
         let rows = st.query_map([], |r| Ok((r.get(0)?, r.get(1)?)))?;
         Ok(rows.collect::<rusqlite::Result<_>>()?)
+    }
+
+    /// Personas of a project (every project when `None`), oldest first.
+    pub fn personas(&self, project: Option<&str>) -> Result<Vec<PersonaRow>> {
+        let mut st = self.conn.prepare("SELECT id, project, name, character, created_at, last_used, card_id, lessons, areas FROM personas WHERE ?1 IS NULL OR project = ?1 ORDER BY id")?;
+        let rows = st.query_map([project], |r| {
+            Ok(PersonaRow { id: r.get(0)?, project: r.get(1)?, name: r.get(2)?, character: r.get(3)?, created_at: r.get(4)?, last_used: r.get(5)?, card_id: r.get(6)?, lessons: r.get(7)?, areas: r.get(8)? })
+        })?;
+        Ok(rows.collect::<rusqlite::Result<_>>()?)
+    }
+
+    /// Adds the seeds a project does not have yet (by name); safe to call on every spawn.
+    pub fn seed_personas(&self, project: &str, seeds: &[(&str, &str)]) -> Result<()> {
+        for (name, character) in seeds {
+            self.conn.execute("INSERT OR IGNORE INTO personas(project, name, character, created_at) VALUES(?1, ?2, ?3, ?4)", params![project, name, character, now()])?;
+        }
+        Ok(())
+    }
+
+    /// Gives the persona to the card (one card at a time: false when another card holds it).
+    pub fn claim_persona(&self, id: i64, card: i64) -> Result<bool> {
+        let n = self.conn.execute("UPDATE personas SET card_id = ?2, last_used = ?3 WHERE id = ?1 AND (card_id IS NULL OR card_id = ?2)", params![id, card, now()])?;
+        Ok(n == 1)
+    }
+
+    /// The card no longer holds a persona (done, back to inbox or ready).
+    pub fn release_persona(&self, card: i64) -> Result<()> {
+        self.conn.execute("UPDATE personas SET card_id = NULL WHERE card_id = ?1", [card])?;
+        Ok(())
+    }
+
+    pub fn save_persona_experience(&self, id: i64, lessons: &str, areas: &str) -> Result<()> {
+        self.conn.execute("UPDATE personas SET lessons = ?2, areas = ?3 WHERE id = ?1", params![id, lessons, areas])?;
+        Ok(())
     }
 
     pub fn delete_session(&self, key: &str) -> Result<()> {
@@ -1967,6 +2031,9 @@ mod tests {
 
     /// What a database stamped at `v` looks like: the effects of the steps after `v` are missing.
     fn rewind_to(conn: &Connection, v: i64) {
+        if v < 6 {
+            conn.execute_batch("DROP TABLE personas").unwrap();
+        }
         if v < 4 {
             conn.execute_batch("DROP TABLE session_tokens").unwrap();
         }
@@ -1986,7 +2053,7 @@ mod tests {
     #[test]
     fn the_version_numbers_are_pinned_to_the_steps_they_always_meant() {
         assert_eq!(SCHEMA_VERSION, MIGRATIONS.len() as i64);
-        assert_eq!(SCHEMA_VERSION, 5, "append a step, then update this and the rewind helper");
+        assert_eq!(SCHEMA_VERSION, 6, "append a step, then update this and the rewind helper");
     }
 
     #[test]
@@ -2023,9 +2090,66 @@ mod tests {
             }
             assert_eq!(db.card(id).unwrap().title, "kept");
             assert_eq!(db.session_tokens().unwrap().len(), 0, "table exists");
+            assert!(db.personas(None).unwrap().is_empty(), "personas table exists from v{v}");
             assert_eq!(std::fs::read_dir(dir.join("backups")).unwrap().count(), 1, "ADR 0040 backup from v{v}");
             let _ = std::fs::remove_dir_all(&dir);
         }
+    }
+
+    #[test]
+    fn personas_seed_once_are_claimed_one_card_at_a_time_and_keep_experience() {
+        let dir = temp_dir("personas");
+        let db = Db::open(&dir.join("moe.db")).unwrap();
+        let seeds = [("A", "calm"), ("B", "quick")];
+        db.seed_personas("/p", &seeds).unwrap();
+        db.seed_personas("/p", &seeds).unwrap();
+        db.seed_personas("/q", &seeds).unwrap();
+        let ps = db.personas(Some("/p")).unwrap();
+        assert_eq!(ps.len(), 2, "seeding twice adds nothing");
+        assert_eq!((ps[0].lessons.as_str(), ps[0].areas.as_str(), ps[0].card_id), ("[]", "{}", None));
+        assert!(db.claim_persona(ps[0].id, 7).unwrap());
+        assert!(db.claim_persona(ps[0].id, 7).unwrap(), "the holder may claim again");
+        assert!(!db.claim_persona(ps[0].id, 8).unwrap(), "busy with another card");
+        db.save_persona_experience(ps[0].id, r#"["x"]"#, r#"{"crates/a":1}"#).unwrap();
+        db.release_persona(7).unwrap();
+        let again = db.personas(Some("/p")).unwrap();
+        assert_eq!((again[0].card_id, again[0].lessons.as_str()), (None, r#"["x"]"#));
+        assert!(db.claim_persona(ps[0].id, 8).unwrap());
+        assert_eq!(db.personas(None).unwrap().len(), 4);
+    }
+
+    #[test]
+    fn a_copy_of_a_populated_database_keeps_every_row_through_the_personas_step() {
+        let dir = temp_dir("personas-copy");
+        let path = dir.join("moe.db");
+        {
+            let old = Db::open(&path).unwrap();
+            old.add_card(&NewCard { project: "p".into(), title: "kept".into(), ..Default::default() }).unwrap();
+            rewind_to(&old.conn, 5);
+        }
+        let db = Db::open(&path).unwrap();
+        assert_eq!(user_version(&db), SCHEMA_VERSION);
+        assert_eq!(db.cards(None).unwrap().len(), 1);
+        assert_eq!(std::fs::read_dir(dir.join("backups")).unwrap().count(), 1);
+        // Idempotent: reopening does not run the step again.
+        drop(db);
+        assert!(Db::open(&path).is_ok());
+    }
+
+    /// Manual check on a real database: `MOE_REAL_DB_COPY=/path/to/copy/moe.db cargo test -p moe-db real_database_copy -- --ignored`.
+    /// Point it at a COPY (a `sqlite3 .backup`), never the live file.
+    #[test]
+    #[ignore = "needs MOE_REAL_DB_COPY, a copy of a real moe.db"]
+    fn real_database_copy_migrates_with_a_backup_and_keeps_its_rows() {
+        let path = std::path::PathBuf::from(std::env::var("MOE_REAL_DB_COPY").expect("MOE_REAL_DB_COPY"));
+        let count = |p: &Path, t: &str| Connection::open(p).unwrap().query_row(&format!("SELECT count(*) FROM {t}"), [], |r| r.get::<_, i64>(0)).unwrap();
+        let (cards, sessions) = (count(&path, "cards"), count(&path, "sessions"));
+        let db = Db::open(&path).unwrap();
+        assert_eq!(user_version(&db), SCHEMA_VERSION);
+        assert_eq!(db.cards(None).unwrap().len() as i64, cards);
+        assert_eq!(count(&path, "sessions"), sessions);
+        assert_eq!(db.personas(None).unwrap().len(), 0);
+        assert!(path.parent().unwrap().join("backups").read_dir().unwrap().count() >= 1, "ADR 0040 backup");
     }
 
     #[test]
