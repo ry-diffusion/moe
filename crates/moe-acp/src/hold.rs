@@ -100,10 +100,15 @@ pub fn spawn_with_env(key: &str, kind: AgentKind, cwd: &Path, extra_env: &[(Stri
     let deadline = Instant::now() + Duration::from_secs(10);
     loop {
         if alive_at(&sock) {
-            std::thread::spawn(move || drop(child.wait())); // reap it when it ends, without ever killing it
+            // Reap it when it ends, without ever killing it, and release its launchd job entry.
+            std::thread::spawn(move || {
+                drop(child.wait());
+                child.cleanup();
+            });
             return Ok(sock);
         }
         if let Some(status) = child.try_wait()? {
+            child.cleanup();
             return Err(AcpError::Hold(format!("holder exited early ({status}); see hold-{key}.log")));
         }
         if Instant::now() > deadline {
@@ -124,7 +129,15 @@ pub fn run_cli(args: &[String]) -> Result<()> {
             "--" => {
                 let rest: Vec<String> = it.cloned().collect();
                 let (program, args) = rest.split_first().ok_or_else(usage)?;
-                return serve(key.ok_or_else(usage)?, Path::new(cwd.ok_or_else(usage)?), program, args);
+                let key = key.ok_or_else(usage)?;
+                let served = serve(key, Path::new(cwd.ok_or_else(usage)?), program, args);
+                // The agent has exited and serve returned: drop our own finished launchd job. A failed serve keeps
+                // the job so the app can read its exit status (it boots the job out itself).
+                #[cfg(target_os = "macos")]
+                if served.is_ok() {
+                    platform::macos::bootout_self(key);
+                }
+                return served;
             }
             _ => return Err(usage()),
         }
