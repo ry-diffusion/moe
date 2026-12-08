@@ -146,7 +146,7 @@ impl Moe {
         let mut n = 0;
         for s in self.sessions.iter_mut().filter(|s| !s.archived && s.role != "side" && s.agent == agent && s.profile_id.as_deref() == profile) {
             n += 1;
-            s.sleep_cut |= s.running || s.connecting;
+            s.sleep_cut |= s.turn_active();
             if let Some(c) = s.card_id.and_then(|c| store::read("card", |db| db.card(c)))
                 && matches!(s.role.as_str(), "worker" | "reviewer")
             {

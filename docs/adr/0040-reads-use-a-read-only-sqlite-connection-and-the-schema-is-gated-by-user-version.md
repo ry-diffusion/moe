@@ -22,3 +22,5 @@ Reads never wait for writes. A read sees only committed data, which is all the c
 `synchronous=NORMAL` with WAL: commits are not fsynced one by one. A crash of the app loses nothing; a power loss or OS crash may lose the last few seconds of commits but cannot corrupt the file. Sessions are saved at each turn end, so this loses at most the last turn's save.
 
 Future schema changes bump `SCHEMA_VERSION` and add their step in `Db::migrate`.
+
+Schema 2 adds `cards.agent_secs` (card #273): the seconds of the card's worker and reviewer turns, summed at each turn end and exposed to plugins by `board.work`. It went through this gate (backup, then `add_column`).

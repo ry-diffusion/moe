@@ -168,10 +168,6 @@ pub struct Moe {
     pub card_meta: Arc<HashMap<i64, CardMeta>>,
     /// Council decisions per project key, rebuilt with the cache.
     pub council_cache: Arc<HashMap<String, Vec<moe_db::CouncilDecision>>>,
-    /// Claude plan rate limits (5h session, 7d weekly) from `/api/oauth/usage` and `rate_limit_event`.
-    pub claude_limits: Option<crate::limits::PlanLimits>,
-    /// Codex plan rate limits (5h primary, 7d secondary) from `~/.codex/sessions`.
-    pub codex_limits: Option<crate::limits::PlanLimits>,
     /// Extra isolated agent account profiles (`CLAUDE_CONFIG_DIR` / `CODEX_HOME`, ADR 0018).
     pub agent_profiles: Vec<crate::accounts::AgentProfile>,
     /// Usage limits keyed by `(agent, profile_id)` (`None` = default CLI profile).
@@ -219,6 +215,8 @@ pub struct Moe {
     pub sidebar_search: Entity<gpui_component::input::InputState>,
     /// In-chat ⌘F search bar state (#68).
     pub chat_find_open: bool,
+    /// Cached sidebar search hits for `sb_search.query` (#284); recomputed only when the query changes.
+    pub sb_search: crate::search::SbSearch,
     pub chat_find: Entity<gpui_component::input::InputState>,
     pub chat_find_matches: Vec<usize>,
     pub chat_find_idx: usize,
@@ -280,6 +278,15 @@ pub struct BoardSnapshot {
 /// One `cards` read plus three `IN` queries (events, frames, blockers) and one query per project with council decisions.
 pub(super) fn load_board_snapshot() -> BoardSnapshot {
     crate::store::read("board snapshot", build_board_snapshot).unwrap_or_default()
+}
+
+/// The limits recorded for `(agent, profile_id)`; `None` profile = the default CLI account.
+fn pick_limits<'a>(
+    map: &'a HashMap<(AgentKind, Option<String>), crate::limits::PlanLimits>,
+    agent: AgentKind,
+    profile_id: Option<&str>,
+) -> Option<&'a crate::limits::PlanLimits> {
+    map.get(&(agent, profile_id.map(str::to_string)))
 }
 
 fn build_board_snapshot(db: &moe_db::Db) -> Result<BoardSnapshot, moe_db::DbError> {
@@ -373,7 +380,7 @@ impl Moe {
             sidebar_open: s.sidebar.unwrap_or(true),
             sidebar_anim: 0,
             projects: s.projects.clone(),
-            collapsed: HashSet::new(),
+            collapsed: s.collapsed.iter().cloned().collect(),
             worktrees: HashMap::new(),
             show_worktrees: HashSet::new(),
             inspector_open: s.inspector.unwrap_or(true),
@@ -429,8 +436,6 @@ impl Moe {
             card_flags: Arc::default(),
             card_meta: Arc::new(boot.meta),
             council_cache: Arc::new(boot.council),
-            claude_limits: None,
-            codex_limits: None,
             agent_profiles: crate::accounts::load_profiles(),
             profile_limits: HashMap::new(),
             limits_fetched: None,
@@ -460,6 +465,7 @@ impl Moe {
             chat_find_open: false,
             chat_find: cx.new(|cx| gpui_component::input::InputState::new(window, cx).placeholder(chat_find_ph)),
             chat_find_matches: vec![],
+            sb_search: crate::search::SbSearch::default(),
             chat_find_idx: 0,
             feat_blast_radius: s.feat_blast_radius.unwrap_or(true),
             start_figcraft: s.start_figcraft.unwrap_or(false),
@@ -490,6 +496,15 @@ impl Moe {
         me.next_id = n;
         // Already in the user's drag order, newest first among the rest.
         me.sessions = saved;
+        // Sessions whose agent is not running get their token now, so a bare key stops proving them
+        // (card #287). A session whose holder kept running across the upgrade still has the old
+        // MOE_SESSION env and no MOE_TOKEN: it stays tokenless, and keeps its real role by key, until
+        // its next connect mints one and restarts the holder with it.
+        let rows: Vec<(&str, bool, bool)> = me.sessions.iter().map(|s| (s.key.as_str(), s.archived, moe_acp::hold::alive(&s.key))).collect();
+        let keys = startup_token_keys(&rows);
+        if let Some(n) = crate::store::with("session tokens at startup", |db| db.ensure_session_tokens(&keys, moe_mcp::new_token)) {
+            tracing::info!(minted = n, "session tokens ensured at startup");
+        }
         me.restore_cuts();
         me.restore_pending();
         // Agents that kept running under their holders while Moe was closed.
@@ -553,9 +568,9 @@ impl Moe {
             }
         }));
         let sb_search = me.sidebar_search.clone();
-        me._subs.push(cx.subscribe_in(&sb_search, window, |_, _, ev: &InputEvent, _, cx| {
+        me._subs.push(cx.subscribe_in(&sb_search, window, |this, _, ev: &InputEvent, _, cx| {
             if matches!(ev, InputEvent::Change) {
-                cx.notify();
+                this.sidebar_search_changed(cx);
             }
         }));
         let cf_in = me.chat_find.clone();
@@ -636,17 +651,7 @@ impl Moe {
 
     /// Returns the known usage limits for `(agent, profile_id)`.
     pub fn limits_for(&self, agent: AgentKind, profile_id: Option<&str>) -> Option<&crate::limits::PlanLimits> {
-        if let Some(lim) = self.profile_limits.get(&(agent, profile_id.map(str::to_string))) {
-            return Some(lim);
-        }
-        if profile_id.is_none() {
-            return match agent {
-                AgentKind::Claude => self.claude_limits.as_ref(),
-                AgentKind::Codex => self.codex_limits.as_ref(),
-                AgentKind::Agy => None,
-            };
-        }
-        None
+        pick_limits(&self.profile_limits, agent, profile_id)
     }
 
     /// Adds a new isolated account profile for `agent`, saves it, and launches the CLI login flow.
@@ -685,6 +690,48 @@ impl Moe {
         self.chat_find_matches.clear();
         self.chat_find_idx = 0;
         self.composer.update(cx, |s, cx| s.focus(window, cx));
+        cx.notify();
+    }
+
+    /// The sidebar query changed: drop stale hits at once when it empties (frees the memory), otherwise
+    /// debounce 150 ms and search once. A generation id discards results of superseded queries.
+    pub fn sidebar_search_changed(&mut self, cx: &mut Context<Self>) {
+        let query = self.sidebar_search.read(cx).value().trim().to_string();
+        let Some(generation) = self.sb_search.begin(&query) else {
+            cx.notify();
+            return;
+        };
+        cx.spawn(async move |this, cx| {
+            cx.background_executor().timer(Duration::from_millis(150)).await;
+            // UI thread: refresh only the changed session snapshots (Arc'd texts), then hand them off.
+            let Ok(Some(snaps)) = this.update(cx, |this, _| {
+                if this.sb_search.generation != generation {
+                    return None;
+                }
+                let mut snaps = std::mem::take(&mut this.sb_search.snaps);
+                crate::search::refresh_snapshots(&mut snaps, &this.sessions);
+                Some(snaps)
+            }) else {
+                return;
+            };
+            let q = query.clone();
+            let (hits, snaps) = cx
+                .background_spawn(async move {
+                    let hits = crate::search::search_snapshots(&snaps, &q, 40);
+                    (hits, snaps)
+                })
+                .await;
+            let _ = this.update(cx, |this, cx| {
+                // Keep the snapshot only while the search is still open.
+                if this.sb_search.generation == generation || !this.sidebar_search.read(cx).value().trim().is_empty() {
+                    this.sb_search.snaps = snaps;
+                }
+                if this.sb_search.apply(generation, query, hits) {
+                    cx.notify();
+                }
+            });
+        })
+        .detach();
         cx.notify();
     }
 
@@ -749,6 +796,12 @@ impl Moe {
         }
         crate::session::default_models(agent)
     }
+}
+
+/// Keys that get a token at launch: `(key, archived, holder_alive)`, excluding archived sessions and
+/// agents still running under a holder started before tokens (they keep the by-key fallback).
+fn startup_token_keys<'a>(rows: &[(&'a str, bool, bool)]) -> Vec<&'a str> {
+    rows.iter().filter(|(_, archived, alive)| !archived && !alive).map(|(k, _, _)| *k).collect()
 }
 
 #[cfg(test)]
@@ -836,5 +889,26 @@ mod snapshot_tests {
             let snap = build_board_snapshot(&db).unwrap();
             println!("round {round}: old events read {old:?} ({} cards, {} events); new snapshot {:?} ({} cards)", ids.len(), all.values().map(Vec::len).sum::<usize>(), t.elapsed(), snap.cards.len());
         }
+    }
+}
+
+#[cfg(test)]
+mod limits_pick_tests {
+    use super::*;
+    use crate::limits::{LimitWindow, PlanLimits};
+
+    fn hot() -> PlanLimits {
+        PlanLimits { five_hour: Some(LimitWindow { utilization: 0.95, resets_at: None, status: None }), ..Default::default() }
+    }
+
+    /// A profile-B session near its cap is judged by profile B's limits, not the default account's (card #295).
+    #[test]
+    fn idle_compaction_uses_the_sessions_own_profile_limits() {
+        let mut map = HashMap::new();
+        map.insert((AgentKind::Claude, None), PlanLimits::default());
+        map.insert((AgentKind::Claude, Some("b".to_string())), hot());
+        assert!(pick_limits(&map, AgentKind::Claude, None).is_some_and(|l| !l.near_limit()));
+        assert!(pick_limits(&map, AgentKind::Claude, Some("b")).is_some_and(PlanLimits::near_limit));
+        assert!(pick_limits(&map, AgentKind::Claude, Some("c")).is_none());
     }
 }

@@ -53,7 +53,7 @@ impl Moe {
         let multi_on = self.selected_sessions.contains(&s.id);
         let id = s.id;
         let title = title_override.unwrap_or_else(|| if s.display_title().is_empty() { self.i18n.t("untitled") } else { s.display_title().to_string() });
-        let running = s.running || s.connecting || s.t.awake.is_some();
+        let running = s.working();
         let status = if running { p.acc } else if s.failed { p.red } else if s.t.usage.turns > 0 { p.green } else { p.subtle };
         let indicator = div().size(z(5.)).flex_none().rounded_full().bg(status);
         let indicator = if running {
@@ -274,115 +274,14 @@ impl Moe {
         for (n, proj) in self.projects.iter().enumerate() {
             let name = self.project_name(proj);
             let folded = self.collapsed.contains(proj);
-            let (pa, pb) = (proj.clone(), proj.clone());
-            list = list.child(
-                h_flex()
-                    .id(eid("proj", n as u64))
-                    .group("proj")
-                    .w_full()
-                    .h(z(ROW_H))
-                    .mt(z(if n == 0 { 0. } else { 12. }))
-                    .px(z(8.))
-                    .gap(z(8.))
-                    .rounded(z(8.))
-                    .cursor_pointer()
-                    .text_size(z(14.))
-                    .font_weight(FontWeight::SEMIBOLD)
-                    .hover(move |st| st.bg(p.hover))
-                    .child(project_icon(proj, self.project_icon_file(proj).as_ref(), &p))
-                    .child(div().flex_1().min_w_0().truncate().child(name))
-                    .child({
-                        let pc = proj.clone();
-                        div()
-                            .id(eid("proj-board", n as u64))
-                            .tooltip({
-                                let t = format!("{} (⌘B)", i.t("m-board"));
-                                move |window, cx| gpui_component::tooltip::Tooltip::new(t.clone()).build(window, cx)
-                            })
-                            .invisible()
-                            .group_hover("proj", gpui::Styled::visible)
-                            .child(icon(ph!("columns"), IC_MD, p.muted))
-                            .on_click(cx.listener(move |this, _, _, cx| {
-                                cx.stop_propagation();
-                                this.open_board(pc.clone(), cx);
-                            }))
-                    })
-                    .child(
-                        div()
-                            .id(eid("proj-new", n as u64))
-                            .tooltip({
-                                let t = i.t("new-session");
-                                move |window, cx| gpui_component::tooltip::Tooltip::new(t.clone()).build(window, cx)
-                            })
-                            .invisible()
-                            .group_hover("proj", gpui::Styled::visible)
-                            .child(icon(ph!("plus"), IC_MD, p.muted))
-                            .on_click(cx.listener(move |this, _, window, cx| {
-                                cx.stop_propagation();
-                                this.select_project(pa.clone(), window, cx);
-                            })),
-                    )
-                    .on_click(cx.listener(move |this, _, _, cx| this.toggle_project(pb.clone(), cx)))
-                    .context_menu({
-                        let (entity, proj) = (cx.entity(), proj.clone());
-                        let tr = (i.t("proj-branch"), i.t("finder"), i.t("proj-remove"), i.t("m-board"), i.t("proj-edit-menu"));
-                        move |menu, window, cx| {
-                            // Branches are read when the menu opens, so the list is current.
-                            let branches = crate::app::local_branches(&proj);
-                            let (e1, p1) = (entity.clone(), proj.clone());
-                            let sub = PopupMenu::build(window, cx, move |mut m, _, _| {
-                                for (b, current) in &branches {
-                                    let (e, p, b) = (e1.clone(), p1.clone(), b.clone());
-                                    m = m.item(PopupMenuItem::new(b.clone()).checked(*current).on_click(move |_, window, cx| {
-                                        let (p, b) = (p.clone(), b.clone());
-                                        e.update(cx, |m, cx| m.switch_branch(p, b, window, cx));
-                                    }));
-                                }
-                                m.max_h(z(420.)).scrollable(true)
-                            });
-                            let (e2, p2, e3, p3, e4, p4) = (entity.clone(), proj.clone(), entity.clone(), proj.clone(), entity.clone(), proj.clone());
-                            let (e5, p5) = (entity.clone(), proj.clone());
-                            menu.item(PopupMenuItem::new(tr.4.clone()).on_click(move |_, window, cx| e5.update(cx, |m, cx| m.edit_project(p5.clone(), window, cx))))
-                                .item(PopupMenuItem::submenu(tr.0.clone(), sub))
-                                .item(PopupMenuItem::new(tr.3.clone()).on_click(move |_, _, cx| e4.update(cx, |m, cx| m.open_board(p4.clone(), cx))))
-                                .item(PopupMenuItem::new(tr.1.clone()).on_click(move |_, _, _| {
-                                    let _ = crate::platform::open_in_app(&p2, None);
-                                    let _ = &e2;
-                                }))
-                                .separator()
-                                .item(PopupMenuItem::new(tr.2.clone()).on_click(move |_, _, cx| e3.update(cx, |m, cx| m.remove_project(&p3, cx))))
-                        }
-                    }),
-            );
-            if folded {
-                continue;
-            }
-            // The orchestrator is the project's main agent: its own row under the project,
-            // outside any branch, with its workers beneath it.
-            {
-                let coord = self.coordinator(proj).and_then(|c| self.sessions.iter().find(|s| s.id == c));
-                let busy = coord.is_some_and(|c| c.running || c.connecting);
-                let on = coord.is_some_and(|c| self.current == Some(c.id));
-                let pc = proj.clone();
-                list = list.child(
-                    h_flex()
-                        .id(eid("orch-row", n as u64))
-                        .w_full()
-                        .h(z(ROW_H))
-                        .px(z(8.))
-                        .gap(z(8.))
-                        .rounded(z(8.))
-                        .cursor_pointer()
-                        .text_size(z(14.))
-                        .when(on, |d| d.bg(p.sel))
-                        .when(!on, |d| d.hover(move |st| st.bg(p.hover)))
-                        .child(icon_slot(if busy { glyph_n("orch-row-glyph", n as u64, p.acc).into_any_element() } else { icon(ph!("tree-structure"), IC_MD, if coord.is_some() { p.muted } else { p.subtle }).into_any_element() }))
-                        .child(div().flex_1().min_w_0().truncate().text_color(if coord.is_some() { p.text } else { p.muted }).child(i.t("orchestrator")))
-                        .when_some(coord.filter(|c| c.has_activity()).map(|c| c.last_activity), |d, t| d.child(div().text_size(z(12.)).text_color(p.subtle).child(ago(t))))
-                        .on_click(cx.listener(move |this, _, _, cx| {
-                            this.start_orchestrator(pc.clone(), cx);
-                        }))
-                        .context_menu({
+            let (busy, on) = {
+                let c = self.coordinator(proj).and_then(|c| self.sessions.iter().find(|s| s.id == c));
+                (c.is_some_and(crate::session::Session::working), c.is_some_and(|c| self.current == Some(c.id)))
+            };
+            let (pa, pb, pcb) = (proj.clone(), proj.clone(), proj.clone());
+            let coord = self.coordinator(proj).and_then(|c| self.sessions.iter().find(|s| s.id == c));
+            // The project row is the orchestrator: its context menu continues with the orchestrator's items.
+            let orch_menu = {
                             let (entity, proj) = (cx.entity(), proj.clone());
                             let prefs = self.board_prefs(&proj);
                             let limit = prefs.wip_max;
@@ -414,7 +313,7 @@ impl Moe {
                             let (rev_t, rev_auto) = (i.t("orch-reviewers"), i.t("orch-reviewers-auto"));
                             let base = prefs.base.clone();
                             let running = coord.is_some();
-                            move |menu, window, cx| {
+                            move |menu: PopupMenu, window: &mut Window, cx: &mut gpui::App| {
                                 let (e1, p1) = (entity.clone(), proj.clone());
                                 let sub = PopupMenu::build(window, cx, move |mut m, _, _| {
                                     for n in 1..=6_i64 {
@@ -426,7 +325,7 @@ impl Moe {
                                     }
                                     m
                                 });
-                                let (e2, p2, e3, p3, e4, p4) = (entity.clone(), proj.clone(), entity.clone(), proj.clone(), entity.clone(), proj.clone());
+                                let (e2, p2, e3, p3) = (entity.clone(), proj.clone(), entity.clone(), proj.clone());
                                 let (e6, p6, base6) = (entity.clone(), proj.clone(), base.clone());
                                 let bsub = PopupMenu::build(window, cx, move |mut m, _, _| {
                                     for (b, _) in crate::app::local_branches(&p6) {
@@ -535,8 +434,7 @@ impl Moe {
                                         .item(PopupMenuItem::submenu(mw_l.clone(), mig_workers.clone()))
                                         .item(PopupMenuItem::submenu(ma_l.clone(), mig_all.clone()))
                                 });
-                                menu.item(PopupMenuItem::new(tr.3.clone()).on_click(move |_, _, cx| e4.update(cx, |m, cx| m.open_board(p4.clone(), cx))))
-                                    .item(PopupMenuItem::new(tr.1.clone()).disabled(!running).on_click(move |_, _, cx| {
+                                menu.item(PopupMenuItem::new(tr.1.clone()).disabled(!running).on_click(move |_, _, cx| {
                                         e2.update(cx, |m, cx| {
                                             m.start_orchestrator(p2.clone(), cx);
                                         });
@@ -558,8 +456,129 @@ impl Moe {
                                         });
                                     }))
                             }
-                        }),
-                );
+            };
+            list = list.child(
+                h_flex()
+                    .id(eid("proj", n as u64))
+                    .group("proj")
+                    .w_full()
+                    .h(z(ROW_H))
+                    .mt(z(if n == 0 { 0. } else { 12. }))
+                    .px(z(8.))
+                    .gap(z(8.))
+                    .rounded(z(8.))
+                    .cursor_pointer()
+                    .text_size(z(14.))
+                    .font_weight(FontWeight::SEMIBOLD)
+                    .when(on, |d| d.bg(p.sel))
+                    .when(!on, |d| d.hover(move |st| st.bg(p.hover)))
+                    .child(
+                        div()
+                            .id(eid("proj-fold", n as u64))
+                            .flex_none()
+                            .w(z(10.))
+                            .flex()
+                            .items_center()
+                            .justify_center()
+                            .tooltip({
+                                let t = i.t(if folded { "proj-expand" } else { "proj-collapse" });
+                                move |window, cx| gpui_component::tooltip::Tooltip::new(t.clone()).build(window, cx)
+                            })
+                            .child(icon(if folded { ph!("caret-right") } else { ph!("caret-down") }, 10., p.subtle))
+                            .on_click(cx.listener(move |this, _, _, cx| {
+                                cx.stop_propagation();
+                                this.toggle_project(pcb.clone(), cx);
+                            })),
+                    )
+                    .child(
+                        div()
+                            .relative()
+                            .size(z(18.))
+                            .flex_none()
+                            .child(project_icon(proj, self.project_icon_file(proj).as_ref(), &p))
+                            .when(busy, |d| d.child(busy_badge(eid("proj-busy", n as u64), 18., p.acc, p.chrome))),
+                    )
+                    .child(div().flex_1().min_w_0().truncate().child(name))
+                    .when_some(self.sleeping_until(coord.map_or(0, |c| c.id)).filter(|_| coord.is_some()), |d, until| {
+                        d.child(h_flex().flex_none().gap(z(3.)).items_center().text_size(z(11.)).font_weight(FontWeight::NORMAL).text_color(p.amber).child(icon(ph!("clock"), 11., p.amber)).child(Self::sleep_clock(until)))
+                    })
+                    .when(coord.is_some_and(|c| c.failed && !busy), |d| d.child(div().size(z(5.)).flex_none().rounded_full().bg(p.red)))
+                    .when_some(coord.filter(|c| c.has_activity()).map(|c| c.last_activity), |d, t| {
+                        d.child(div().flex_none().text_size(z(12.)).font_weight(FontWeight::NORMAL).text_color(p.subtle).child(ago(t)))
+                    })
+                    .child({
+                        let pc = proj.clone();
+                        div()
+                            .id(eid("proj-board", n as u64))
+                            .tooltip({
+                                let t = format!("{} (⌘B)", i.t("m-board"));
+                                move |window, cx| gpui_component::tooltip::Tooltip::new(t.clone()).build(window, cx)
+                            })
+                            .invisible()
+                            .group_hover("proj", gpui::Styled::visible)
+                            .child(icon(ph!("columns"), IC_MD, p.muted))
+                            .on_click(cx.listener(move |this, _, _, cx| {
+                                cx.stop_propagation();
+                                this.open_board(pc.clone(), cx);
+                            }))
+                    })
+                    .child(
+                        div()
+                            .id(eid("proj-new", n as u64))
+                            .tooltip({
+                                let t = i.t("new-session");
+                                move |window, cx| gpui_component::tooltip::Tooltip::new(t.clone()).build(window, cx)
+                            })
+                            .invisible()
+                            .group_hover("proj", gpui::Styled::visible)
+                            .child(icon(ph!("plus"), IC_MD, p.muted))
+                            .on_click(cx.listener(move |this, _, window, cx| {
+                                cx.stop_propagation();
+                                this.select_project(pa.clone(), window, cx);
+                            })),
+                    )
+                    .on_click(cx.listener(move |this, _, _, cx| {
+                        // The project row is its orchestrator: open it (or start one), like the old "Orchestrator" row.
+                        this.start_orchestrator(pb.clone(), cx);
+                    }))
+                    .context_menu({
+                        let (entity, proj) = (cx.entity(), proj.clone());
+                        let tr = (i.t("proj-branch"), i.t("finder"), i.t("proj-remove"), i.t("m-board"), i.t("proj-edit-menu"));
+                        move |menu, window, cx| {
+                            // Branches are read when the menu opens, so the list is current.
+                            let branches = crate::app::local_branches(&proj);
+                            let (e1, p1) = (entity.clone(), proj.clone());
+                            let sub = PopupMenu::build(window, cx, move |mut m, _, _| {
+                                for (b, current) in &branches {
+                                    let (e, p, b) = (e1.clone(), p1.clone(), b.clone());
+                                    m = m.item(PopupMenuItem::new(b.clone()).checked(*current).on_click(move |_, window, cx| {
+                                        let (p, b) = (p.clone(), b.clone());
+                                        e.update(cx, |m, cx| m.switch_branch(p, b, window, cx));
+                                    }));
+                                }
+                                m.max_h(z(420.)).scrollable(true)
+                            });
+                            let (e2, p2, e3, p3, e4, p4) = (entity.clone(), proj.clone(), entity.clone(), proj.clone(), entity.clone(), proj.clone());
+                            let (e5, p5) = (entity.clone(), proj.clone());
+                            let menu = menu.item(PopupMenuItem::new(tr.4.clone()).on_click(move |_, window, cx| e5.update(cx, |m, cx| m.edit_project(p5.clone(), window, cx))))
+                                .item(PopupMenuItem::submenu(tr.0.clone(), sub))
+                                .item(PopupMenuItem::new(tr.3.clone()).on_click(move |_, _, cx| e4.update(cx, |m, cx| m.open_board(p4.clone(), cx))))
+                                .item(PopupMenuItem::new(tr.1.clone()).on_click(move |_, _, _| {
+                                    let _ = crate::platform::open_in_app(&p2, None);
+                                    let _ = &e2;
+                                }))
+                                .separator();
+                            orch_menu(menu, window, cx)
+                                .separator()
+                                .item(PopupMenuItem::new(tr.2.clone()).on_click(move |_, _, cx| e3.update(cx, |m, cx| m.remove_project(&p3, cx))))
+                        }
+                    }),
+            );
+            if folded {
+                continue;
+            }
+            // The project's agents (workers, reviewers) sit under its row, outside any branch.
+            {
                 if let Some(c) = coord {
                     let cid = c.id;
                     let (shown, hidden) = self.shown_agents(cid);
@@ -805,12 +824,15 @@ impl Moe {
                         }))
                         .into_any_element()
                 } else {
-                    let hits = crate::search::search_sessions(&self.sessions, &q, 40);
+                    // Cached by `sidebar_search_changed` (debounced); render never searches (#284).
+                    let (hits, searching) = self.sb_search.view(&q);
                     let mut res = v_flex().id("sb-search-results").flex_1().min_h_0().overflow_y_scroll().gap(z(4.)).pb(z(12.));
-                    if hits.is_empty() {
+                    if hits.is_empty() && searching {
+                        // Debounce window: nothing to show yet.
+                    } else if hits.is_empty() {
                         res = res.child(div().px(z(10.)).py(z(16.)).text_size(z(12.5)).text_color(p.subtle).child(i.t("search-no-results")));
                     } else {
-                        for h in hits {
+                        for h in hits.iter().cloned() {
                             let (hit_sid, hit_q) = (h.sid, q.clone());
                             let active = self.current == Some(h.sid) && self.board.is_none();
                             res = res.child(
@@ -950,7 +972,7 @@ impl Moe {
             .sessions
             .iter()
             .filter(|w| w.parent == Some(cid) && !w.archived && w.role != "side")
-            .map(|w| SubEntry { key: SubKey::Session(w.id), running: w.running || w.connecting || w.t.awake.is_some(), at: w.last_activity })
+            .map(|w| SubEntry { key: SubKey::Session(w.id), running: w.working(), at: w.last_activity })
             .collect();
         let (rows, hidden) = fold_subs(all, self.panels.agents_open.contains(&cid));
         (rows.into_iter().filter_map(|e| if let SubKey::Session(id) = e.key { Some(id) } else { None }).collect(), hidden)

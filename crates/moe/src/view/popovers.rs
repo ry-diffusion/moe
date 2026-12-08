@@ -445,7 +445,7 @@ impl Moe {
                 } else {
                     i.t("worker-idle")
                 };
-                (w.agent.code().to_string(), st, w.running || w.connecting)
+                (w.agent.code().to_string(), st, w.working())
             });
         Some(CardPopover {
             id: card.id,
