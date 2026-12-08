@@ -64,9 +64,16 @@ impl Moe {
                 Ok(guard) => {
                     tracing::info!(mode = self.keep_awake_mode.code(), working, "keep awake on");
                     self.keep_awake = Some(guard);
+                    self.keep_awake_failed = false;
                 }
-                Err(e) => tracing::warn!(error = %e, "keep awake failed"),
+                Err(e) => {
+                    if !self.keep_awake_failed {
+                        tracing::warn!(error = %e, "keep awake failed");
+                    }
+                    self.keep_awake_failed = true;
+                }
             },
+            (false, false) => self.keep_awake_failed = false,
             (false, true) => {
                 tracing::info!(mode = self.keep_awake_mode.code(), working, "keep awake off");
                 self.keep_awake = None;
