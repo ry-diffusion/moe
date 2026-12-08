@@ -136,7 +136,7 @@ pub fn project_key(p: &Path) -> String {
     p.display().to_string()
 }
 
-fn short(s: &str, n: usize) -> String {
+pub(crate) fn short(s: &str, n: usize) -> String {
     let t: String = s.chars().take(n).collect();
     if t.len() < s.len() { format!("{t}…") } else { t }
 }

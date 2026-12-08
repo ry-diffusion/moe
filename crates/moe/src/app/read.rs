@@ -1,0 +1,306 @@
+//! The host half of the in-process client (ADR 0049, phase 1.3): the READ commands of the protocol,
+//! answered from the same functions the sessions MCP uses (`list_sessions_data`, `session_data`,
+//! `resolve_session`, `select_cards`), and the pump that moves commands and events between the
+//! host and its [`crate::client`] clients.
+//!
+//! Nothing here runs per frame unless a view asked: `pump_in_process` returns at once when no
+//! command or change is queued.
+
+use std::path::Path;
+use std::sync::Arc;
+
+use moe_proto::{CardView, Command, ErrorCode, Lane, SessionStatus};
+use serde_json::{Value, json};
+
+use super::mcp::ListArgs;
+use super::*;
+use crate::client::{BoardMirror, Client, Transport};
+use crate::orchestra::{BoardQuery, Shown, select_cards, short};
+
+/// The most transcript items one `GetTranscriptPage` returns.
+const PAGE_MAX: usize = 200;
+/// How much of a lean card's spec and note a snapshot keeps (the same cut `board_list` uses).
+const LEAN_CUT: usize = 300;
+
+/// A card as the protocol shows it. `shown` is the `board_list` rule: a stub keeps id, title and lane.
+pub(crate) fn card_view_of(c: &moe_db::Card, shown: &Shown) -> CardView {
+    let cut = |s: &str| if *shown == Shown::Full { s.to_string() } else { short(s, LEAN_CUT) };
+    let stub = *shown == Shown::Stub;
+    CardView {
+        id: c.id,
+        title: c.title.clone(),
+        lane: Lane::from_code(&c.lane).unwrap_or(Lane::Inbox),
+        urgent: c.urgent,
+        spec: if stub { String::new() } else { cut(&c.spec) },
+        note: if stub { String::new() } else { c.note.as_deref().map(cut).unwrap_or_default() },
+        worker: c.session_key.clone(),
+        branch: c.branch.clone(),
+        attempts: u32::try_from(c.attempts).unwrap_or(0),
+        tokens: u64::try_from(c.spent_tokens).unwrap_or(0),
+        depends_on: vec![],
+        consequences: None,
+        project: c.project.clone(),
+        created_at: c.created_at,
+        external_id: c.external_id.clone(),
+    }
+}
+
+fn status_code(s: SessionStatus) -> Option<&'static str> {
+    match s {
+        SessionStatus::Running => Some("running"),
+        SessionStatus::Idle => Some("idle"),
+        SessionStatus::Connecting => Some("connecting"),
+        SessionStatus::Closed => Some("closed"),
+        SessionStatus::Unknown => None,
+    }
+}
+
+type Failure = (ErrorCode, String);
+
+fn not_found(e: String) -> Failure {
+    (ErrorCode::NotFound, e)
+}
+
+impl Moe {
+    /// Serves one read command. `caller` is the session on whose behalf it runs (`None` for the user's own UI).
+    pub fn read_command(&self, cmd: &Command, caller: Option<u64>) -> Result<Value, Failure> {
+        match cmd {
+            Command::ListProjects => Ok(json!({"projects": self.projects})),
+            Command::ListSessions { all, status, project, session_id } => {
+                let status = match status {
+                    Some(s) => Some(status_code(*s).ok_or((ErrorCode::BadRequest, "unknown status".to_string()))?),
+                    None => None,
+                };
+                let a = ListArgs { all: *all, status, project: project.as_deref(), session_id: session_id.as_deref() };
+                let (note, sessions) = self.list_sessions_data(caller, &a).map_err(not_found)?;
+                Ok(json!({"note": note, "sessions": sessions}))
+            }
+            Command::GetSession { session_id, since_item } => {
+                let id = self.resolve_session(session_id, caller).map_err(not_found)?;
+                let session = self.session_data(id).map_err(not_found)?;
+                // Items only when asked: a transcript can be huge.
+                let items: Vec<Value> = match (since_item, self.sessions.iter().find(|s| s.id == id)) {
+                    (Some(since), Some(s)) => s.t.items.iter().enumerate().skip(*since).map(|(index, item)| json!({"index": index, "item": item})).collect(),
+                    _ => Vec::new(),
+                };
+                Ok(json!({"session": session, "items": items}))
+            }
+            Command::GetTranscriptPage { session_id, before, limit } => {
+                let id = self.resolve_session(session_id, caller).map_err(not_found)?;
+                let s = self.sessions.iter().find(|s| s.id == id).ok_or_else(|| not_found("no such session".into()))?;
+                let total = s.t.items.len();
+                let end = before.unwrap_or(total).min(total);
+                let start = end.saturating_sub((*limit).min(PAGE_MAX));
+                let items: Vec<Value> = s.t.items[start..end].iter().enumerate().map(|(i, item)| json!({"index": start + i, "item": item})).collect();
+                Ok(json!({"items": items, "total": total, "has_more": start > 0}))
+            }
+            Command::BoardSnapshot { project, card, lanes, all } => {
+                let q = BoardQuery { all: all.unwrap_or(false), card: *card, lanes: (!lanes.is_empty()).then(|| lanes.iter().map(|l| l.code().to_string()).collect()) };
+                Ok(json!({"version": self.hub.board_version(), "cards": self.card_views(project.as_deref(), &q)}))
+            }
+            Command::GetCard { card, project } => {
+                let q = BoardQuery { card: Some(*card), ..BoardQuery::default() };
+                let mut v = self.card_views(project.as_deref(), &q);
+                let mut found = v.pop().ok_or_else(|| not_found(format!("no card #{card}")))?;
+                found.depends_on = crate::store::read("card deps", |db| db.card_deps(found.id)).unwrap_or_default();
+                Ok(serde_json::to_value(found).unwrap_or(Value::Null))
+            }
+            other => Err((ErrorCode::UnknownCommand, format!("{} is not served in-process yet", other.kind()))),
+        }
+    }
+
+    /// The cards `board_list` would pick (`select_cards`) in the cache, as protocol cards; `project` filters.
+    fn card_views(&self, project: Option<&str>, q: &BoardQuery) -> Vec<CardView> {
+        let cards: Vec<moe_db::Card> = match project {
+            Some(p) => self.project_cards(Path::new(p)),
+            None => self.cards_sorted.iter().cloned().collect(),
+        };
+        select_cards(&cards, q, moe_db::now()).into_iter().map(|(c, shown)| card_view_of(c, &shown)).collect()
+    }
+
+    /// Moves queued work between the host and its in-process clients: answers the commands, then
+    /// delivers the recorded changes as one batch. Returns at once when there is none.
+    pub fn pump_in_process(&mut self) {
+        if self.hub.idle() {
+            return;
+        }
+        let ts = u64::try_from(moe_db::now()).unwrap_or(0) * 1000;
+        for (id, cmd) in self.hub.take_commands() {
+            tracing::debug!(%id, kind = cmd.kind(), "in-process command");
+            let r = self.read_command(&cmd, None);
+            self.hub.reply(id, r, ts);
+        }
+        self.hub.flush(ts);
+    }
+
+    /// The board view's cards of `project`, read through the in-process client and kept current by
+    /// its events (ADR 0049, phase 1.3). The mirror is built on first use.
+    pub fn board_cards_via_client(&mut self, project: &Path) -> Arc<Vec<CardView>> {
+        let mut bc = self.board_client.take().unwrap_or_else(|| {
+            let mut t = self.hub.connect();
+            let Transport::InProcess(ip) = &mut t;
+            ip.follow_board();
+            (t, BoardMirror::default())
+        });
+        // The first pull (and a resync) fetches a snapshot; the rest is events. Two rounds at most.
+        for _ in 0..2 {
+            if bc.1.needs_fetch() {
+                let id = bc.0.send(Command::BoardSnapshot { project: None, card: None, lanes: vec![], all: Some(true) });
+                bc.1.fetch_sent(id);
+            }
+            self.pump_in_process();
+            for env in bc.0.poll() {
+                bc.1.apply(env);
+            }
+            if bc.1.loaded() {
+                break;
+            }
+        }
+        let cards = bc.1.project(&crate::orchestra::project_key(project));
+        self.board_client = Some(bc);
+        cards
+    }
+
+    /// Records a card change for the clients following the board; free when none does.
+    pub(crate) fn publish_card(&self, c: &moe_db::Card) {
+        if self.hub.board_watched() {
+            self.hub.card_changed(card_view_of(c, &Shown::Lean));
+        }
+    }
+}
+
+/// The in-process client and the sessions MCP answer from the same functions; these tests hold them to it
+/// (card #345): same session, same data, whichever door it comes through.
+#[cfg(test)]
+mod tests {
+    use gpui::TestAppContext;
+    use moe_proto::{Command, Lane};
+    use serde_json::{Value, json};
+
+    use super::*;
+    use crate::app::characterization::{add_session, adopt_card, mcp_call, moe, new_card};
+
+    fn ask(m: &gpui::Entity<Moe>, vcx: &mut gpui::VisualTestContext, cmd: Command, caller: Option<u64>) -> Value {
+        m.update(vcx, |m, _| m.read_command(&cmd, caller)).expect("read command")
+    }
+
+    fn give_history(m: &gpui::Entity<Moe>, vcx: &mut gpui::VisualTestContext, id: u64, parent: u64) {
+        m.update(vcx, |m, _| {
+            let s = m.session_mut(id).unwrap();
+            s.parent = Some(parent);
+            s.title = "Kid".into();
+            s.t.apply(&json!({"update": {"sessionUpdate": "plan", "entries": [{"content": "a", "status": "completed"}, {"content": "b", "status": "in_progress"}]}}));
+            s.t.apply(&json!({"update": {"sessionUpdate": "agent_message_chunk", "content": {"type": "text", "text": "z".repeat(450)}}}));
+            s.t.end_turn(&json!({"stopReason": "end_turn", "usage": {"totalTokens": 7}}), 2);
+        });
+    }
+
+    #[gpui::test]
+    fn get_session_is_the_same_through_both_doors(cx: &mut TestAppContext) {
+        let (m, vcx) = moe(cx);
+        let boss = add_session(&m, vcx, "par-boss", "coordinator", "/tmp/par");
+        let kid = add_session(&m, vcx, "par-kid", "worker", "/tmp/par");
+        give_history(&m, vcx, kid, boss);
+        let mcp: Value = serde_json::from_str(&mcp_call(&m, vcx, "get_session", json!({"session_id": "par-kid"}), "par-boss").unwrap()).unwrap();
+        let ours = ask(&m, vcx, Command::GetSession { session_id: "par-kid".into(), since_item: None }, Some(boss));
+        assert_eq!(ours["session"], mcp);
+        assert_eq!(mcp["last_message"].as_str().map(str::len), Some(450), "whole, never cut");
+        // The item pages are the same transcript, newest page first.
+        let page = ask(&m, vcx, Command::GetTranscriptPage { session_id: "par-kid".into(), before: None, limit: 1 }, Some(boss));
+        let total = m.update(vcx, |m, _| m.sessions.iter().find(|s| s.id == kid).unwrap().t.items.len());
+        assert_eq!(page["total"], total);
+        assert_eq!(page["items"].as_array().unwrap().len(), 1);
+        assert_eq!(page["items"][0]["index"], total - 1);
+        let since = ask(&m, vcx, Command::GetSession { session_id: "par-kid".into(), since_item: Some(0) }, Some(boss));
+        assert_eq!(since["items"].as_array().unwrap().len(), total);
+    }
+
+    #[gpui::test]
+    fn list_sessions_is_the_same_through_both_doors(cx: &mut TestAppContext) {
+        let (m, vcx) = moe(cx);
+        let boss = add_session(&m, vcx, "pl-boss", "coordinator", "/tmp/pl");
+        let kid = add_session(&m, vcx, "pl-kid", "worker", "/tmp/pl");
+        let _stranger = add_session(&m, vcx, "pl-other", "chat", "/tmp/pl");
+        give_history(&m, vcx, kid, boss);
+        m.update(vcx, |m, _| m.session_mut(boss).unwrap().running = true);
+        for (args, cmd) in [
+            (json!({}), Command::ListSessions { all: None, status: None, project: None, session_id: None }),
+            (json!({"all": true}), Command::ListSessions { all: Some(true), status: None, project: None, session_id: None }),
+            (json!({"status": "closed", "project": "pl"}), Command::ListSessions { all: None, status: Some(moe_proto::SessionStatus::Closed), project: Some("pl".into()), session_id: None }),
+            (json!({"session_id": "pl-kid"}), Command::ListSessions { all: None, status: None, project: None, session_id: Some("pl-kid".into()) }),
+        ] {
+            let out = mcp_call(&m, vcx, "list_sessions", args.clone(), "pl-boss").unwrap();
+            let (note, body) = match out.split_once('\n') {
+                Some((n, b)) if !n.starts_with('[') => (Some(n.to_string()), b),
+                _ => (None, out.as_str()),
+            };
+            let mcp_list: Value = serde_json::from_str(body).unwrap();
+            let ours = ask(&m, vcx, cmd, Some(boss));
+            assert_eq!(ours["sessions"], mcp_list, "{args}");
+            assert_eq!(ours["note"].as_str().map(str::to_string), note, "{args}");
+        }
+    }
+
+    #[gpui::test]
+    fn the_board_snapshot_matches_board_list(cx: &mut TestAppContext) {
+        let (m, vcx) = moe(cx);
+        let _boss = add_session(&m, vcx, "pb-boss", "coordinator", "/tmp/pb");
+        let a = new_card("/tmp/pb", "First");
+        let b = new_card("/tmp/pb", "Second");
+        let other = new_card("/tmp/pb-elsewhere", "Not here");
+        for id in [a, b, other] {
+            adopt_card(&m, vcx, id);
+        }
+        let mcp: Value = serde_json::from_str(&mcp_call(&m, vcx, "board_list", json!({"project": "/tmp/pb", "all": true}), "pb-boss").unwrap()).unwrap();
+        let ours = ask(&m, vcx, Command::BoardSnapshot { project: Some("/tmp/pb".into()), card: None, lanes: vec![], all: Some(true) }, None);
+        let ours: Vec<CardView> = serde_json::from_value(ours["cards"].clone()).unwrap();
+        let theirs = mcp["cards"].as_array().unwrap();
+        assert_eq!(ours.len(), theirs.len());
+        assert!(ours.len() >= 2 && ours.iter().all(|c| c.project == "/tmp/pb"));
+        for (o, t) in ours.iter().zip(theirs) {
+            assert_eq!(Some(o.id), t["card"].as_i64());
+            assert_eq!(o.title, t["title"].as_str().unwrap());
+            assert_eq!(o.lane.code(), t["lane"].as_str().unwrap());
+            assert_eq!(o.urgent, t["urgent"].as_bool().unwrap());
+            assert_eq!(o.spec, t["spec"].as_str().unwrap());
+            assert_eq!(o.branch.as_deref(), t["branch"].as_str());
+            assert_eq!(o.note, t["note"].as_str().unwrap_or_default());
+            assert_eq!(o.worker.as_deref(), t["worker"]["session_id"].as_str());
+        }
+        let one = ask(&m, vcx, Command::GetCard { card: a, project: None }, None);
+        assert_eq!(one["id"], a);
+        assert_eq!(one["lane"], "inbox");
+    }
+
+    /// The migrated board view: it reads the mirror, which events keep current, and records nothing
+    /// until something reads it.
+    #[gpui::test]
+    fn the_board_mirror_follows_card_changes(cx: &mut TestAppContext) {
+        let (m, vcx) = moe(cx);
+        let id = new_card("/tmp/pm", "Mirror me");
+        let card = adopt_card(&m, vcx, id);
+        // Nobody follows the board yet: an edit records nothing.
+        m.update(vcx, |m, _| {
+            m.put_card_in_cache(&card);
+            assert!(m.hub.idle(), "no subscriber, no change record");
+        });
+        let first = m.update(vcx, |m, _| m.board_cards_via_client(Path::new("/tmp/pm")));
+        assert!(first.iter().any(|c| c.id == id && c.lane == Lane::Inbox));
+        // A move in the cache reaches the next read as an event, not as a refetch.
+        let moved = card.moved("building", Some("go"), moe_db::now()).unwrap();
+        let (cards, queued) = m.update(vcx, |m, _| {
+            m.put_card_in_cache(&moved);
+            let queued = !m.hub.idle();
+            (m.board_cards_via_client(Path::new("/tmp/pm")), queued)
+        });
+        assert!(queued, "the change was recorded for the follower");
+        let c = cards.iter().find(|c| c.id == id).unwrap();
+        assert_eq!((c.lane, c.note.as_str()), (Lane::Building, "go"));
+        // Quiet frames cost a check: nothing queued, the same Arc comes back.
+        let again = m.update(vcx, |m, _| {
+            assert!(m.hub.idle());
+            m.board_cards_via_client(Path::new("/tmp/pm"))
+        });
+        assert!(Arc::ptr_eq(&cards, &again));
+    }
+}

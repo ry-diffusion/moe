@@ -242,6 +242,16 @@ impl Moe {
     /// Installs `snap` in the caches; the card list comes back so callers need not read it again.
     pub(crate) fn apply_board_snapshot(&mut self, snap: super::BoardSnapshot) -> (Vec<moe_db::Card>, crate::orchestra::Revs) {
         let super::BoardSnapshot { cards, meta, council, revs, personas } = snap;
+        // One change set: the cards that differ from the cache go to the board's followers, a vanished card asks them to resync.
+        if self.hub.board_watched() {
+            for c in cards.iter().filter(|c| self.cards_by_id.get(&c.id) != Some(c)) {
+                self.publish_card(c);
+            }
+            let ids: std::collections::HashSet<i64> = cards.iter().map(|c| c.id).collect();
+            if self.cards_by_id.keys().any(|id| !ids.contains(id)) {
+                self.hub.board_resync();
+            }
+        }
         self.personas_by_card = Arc::new(personas);
         self.cards_by_id = Arc::new(cards.iter().map(|c| (c.id, c.clone())).collect());
         self.cards_sorted = Arc::new(super::cache::sorted_cards(cards.iter().cloned()));
