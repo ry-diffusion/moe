@@ -362,7 +362,21 @@ impl Moe {
     pub(super) fn bands(&self, p: &Pal, gutter: gpui::Pixels, cx: &mut Context<Self>) -> AnyElement {
         let bands: Vec<((String, String), moe_plugins::wit_ui::Band)> = self.plugins.shared.lock().unwrap().bands.iter().map(|(k, v)| (k.clone(), v.clone())).collect();
         if bands.is_empty() {
-            return div().into_any_element();
+            // Plugins load in the background: say so while they do, so the missing bands read as "not yet".
+            let loading = {
+                let sh = self.plugins.shared.lock().unwrap();
+                (!sh.ready).then(|| sh.loading.clone())
+            };
+            return match loading {
+                Some(name) => {
+                    let text = match name {
+                        Some(name) => self.i18n.ta("boot-plugin", &[("name", name.into())]),
+                        None => self.i18n.t("plugins-loading"),
+                    };
+                    h_flex().w_full().max_w(z(COLUMN) + gutter * 2.).mx_auto().px(gutter).gap(z(8.)).items_center().text_size(z(12.)).text_color(p.subtle).child(crate::spinner::ispinner("plugins-loading-spinner", 12., p.subtle)).child(text).into_any_element()
+                }
+                None => div().into_any_element(),
+            };
         }
         let p = *p;
         let mono = cx.theme().mono_font_family.clone();

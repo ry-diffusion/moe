@@ -228,6 +228,13 @@ fn main() -> Result<()> {
             init_tracing(false);
             return moe_bench::run(&args[2..]).wrap_err("benchmark failed");
         }
+        // bundle.sh: compile the bundled plugins into the wasm cache so the first launch of this build starts fast.
+        Some("warm-plugins") => {
+            init_tracing(false);
+            let n = moe_plugins::warm_compile_cache(&app::plugins::builtin_plugins_dir());
+            println!("warmed {n} plugin(s)");
+            return Ok(());
+        }
         Some("acp") => {
             init_tracing(true);
             let kind = args.get(2).ok_or_else(|| eyre!("usage: moe acp <claude|codex>"))?;
@@ -237,7 +244,7 @@ fn main() -> Result<()> {
             init_tracing(true);
             return moe_acp::hold::run_cli(&args[2..]).wrap_err("agent holder failed");
         }
-        Some(other) if !other.starts_with('-') => return Err(eyre!("unknown subcommand {other} (expected mcp, acp or hold)")),
+        Some(other) if !other.starts_with('-') => return Err(eyre!("unknown subcommand {other} (expected mcp, acp, hold or warm-plugins)")),
         _ => {}
     }
     use_login_path();
