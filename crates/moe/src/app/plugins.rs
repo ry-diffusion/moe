@@ -102,7 +102,9 @@ impl Moe {
                 }
             }
         }
-        if self.booting && self.plugins.ready() && self.boot_started.elapsed() > Duration::from_millis(900) {
+        // The session rows are read before the first frame (`Moe::new`) and plugins load in the background (card #319):
+        // the splash only holds for a beat, never for wasm compilation. Bands, panels and menus appear when a plugin is up.
+        if self.booting && self.boot_started.elapsed() > Duration::from_millis(900) {
             tracing::info!(ms = self.boot_started.elapsed().as_millis() as u64, "startup screen done");
             self.booting = false;
             cx.notify();

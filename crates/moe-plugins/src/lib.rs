@@ -657,12 +657,19 @@ impl Drop for StopOnDrop {
 }
 
 fn engine() -> wasmtime::Result<Engine> {
+    engine_with_cache(&moe_db::cache_dir().join("wasmtime"))
+}
+
+/// The engine with wasmtime's own compilation cache in `dir` (no `unsafe` deserialize of our own).
+/// The cache key is a hash of the wasm bytes, the wasmtime version and the compiler settings, so a rebuilt
+/// plugin or an upgraded wasmtime compiles again; an unreadable or corrupt entry is ignored and compiled over.
+fn engine_with_cache(dir: &Path) -> wasmtime::Result<Engine> {
     let mut c = Config::new();
     c.wasm_component_model(true);
     // TypeScript plugins carry a JS engine (~12 MB); compiling it takes seconds, so the
     // machine code is cached on disk and later launches load it in milliseconds.
     let mut cache = CacheConfig::new();
-    cache.with_directory(moe_db::cache_dir().join("wasmtime"));
+    cache.with_directory(dir);
     match Cache::new(cache) {
         Ok(cache) => drop(c.cache(Some(cache))),
         Err(e) => tracing::warn!(error = %e, "wasm compile cache unavailable; plugins compile on every launch"),
@@ -670,6 +677,42 @@ fn engine() -> wasmtime::Result<Engine> {
     // A runaway plugin is interrupted instead of freezing the plugin thread.
     c.epoch_interruption(true);
     Engine::new(&c)
+}
+
+/// Compiles every `*.wasm` in `dir` into the on-disk compile cache without running anything, in parallel.
+/// `bundle.sh` calls this (`moe warm-plugins`) so the first launch of a fresh build loads plugins from the
+/// cache instead of compiling for several seconds. Returns how many components compiled.
+pub fn warm_compile_cache(dir: &Path) -> usize {
+    let engine = match engine() {
+        Ok(e) => e,
+        Err(e) => {
+            tracing::warn!(error = %e, "warm: wasm engine failed");
+            return 0;
+        }
+    };
+    let files: Vec<PathBuf> = std::fs::read_dir(dir).into_iter().flatten().flatten().map(|e| e.path()).filter(|p| p.extension().is_some_and(|x| x == "wasm")).collect();
+    let workers: Vec<_> = files
+        .into_iter()
+        .filter_map(|f| {
+            let engine = engine.clone();
+            std::thread::Builder::new()
+                .name("moe-plugin-warm".into())
+                .spawn(move || {
+                    let started = Instant::now();
+                    let r = std::fs::read(&f).map_err(wasmtime::Error::from).and_then(|b| Component::new(&engine, b));
+                    match &r {
+                        Ok(_) => tracing::info!(file = %f.display(), ms = started.elapsed().as_millis() as u64, "plugin warmed"),
+                        Err(e) => tracing::warn!(file = %f.display(), error = %e, "plugin warm failed"),
+                    }
+                    r.is_ok()
+                })
+                .ok()
+        })
+        .collect();
+    let n = workers.into_iter().filter_map(|w| w.join().ok()).filter(|ok| *ok).count();
+    // The cache writes entries from its own worker thread; give it a moment to flush before the process exits.
+    std::thread::sleep(Duration::from_millis(500));
+    n
 }
 
 fn instantiate(engine: &Engine, m: &Manifest, wasm: &[u8], shared: &Arc<Mutex<Shared>>) -> wasmtime::Result<Live> {
@@ -1306,6 +1349,72 @@ mod tests {
         for ext in ["", "-wal", "-shm"] {
             let _ = std::fs::remove_file(format!("{}{ext}", path.display()));
         }
+    }
+
+    /// An empty component whose bytes differ by `tag` (a custom section).
+    fn component_bytes(tag: &str) -> Vec<u8> {
+        let mut v = b"\0asm\x0d\0\x01\0".to_vec();
+        let mut body = vec![tag.len() as u8];
+        body.extend(tag.as_bytes());
+        v.push(0);
+        v.push(body.len() as u8);
+        v.extend(body);
+        v
+    }
+
+    fn cache_entries(dir: &Path) -> Vec<PathBuf> {
+        let mut out = vec![];
+        let mut stack = vec![dir.to_path_buf()];
+        while let Some(d) = stack.pop() {
+            for e in std::fs::read_dir(&d).into_iter().flatten().flatten() {
+                let p = e.path();
+                if p.is_dir() {
+                    stack.push(p);
+                } else if p.extension().is_none() && !p.file_name().is_some_and(|n| n.to_string_lossy().starts_with('.')) {
+                    out.push(p);
+                }
+            }
+        }
+        out
+    }
+
+    fn wait_for_entries(dir: &Path, n: usize) -> Vec<PathBuf> {
+        let deadline = Instant::now() + Duration::from_secs(30);
+        loop {
+            let e = cache_entries(dir);
+            if e.len() >= n || Instant::now() > deadline {
+                return e;
+            }
+            std::thread::sleep(Duration::from_millis(50));
+        }
+    }
+
+    #[test]
+    fn compile_cache_key_follows_the_wasm_bytes() {
+        let dir = std::env::temp_dir().join(format!("moe-wasm-cache-{}-key", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let engine = engine_with_cache(&dir).unwrap();
+        Component::new(&engine, component_bytes("a")).unwrap();
+        assert_eq!(wait_for_entries(&dir, 1).len(), 1);
+        // Same bytes: the same entry. Different bytes: a new one.
+        Component::new(&engine, component_bytes("a")).unwrap();
+        Component::new(&engine, component_bytes("b")).unwrap();
+        assert_eq!(wait_for_entries(&dir, 2).len(), 2);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn corrupt_compile_cache_entry_falls_back_to_compiling() {
+        let dir = std::env::temp_dir().join(format!("moe-wasm-cache-{}-corrupt", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let bytes = component_bytes("c");
+        Component::new(&engine_with_cache(&dir).unwrap(), &bytes).unwrap();
+        let entries = wait_for_entries(&dir, 1);
+        assert_eq!(entries.len(), 1);
+        std::fs::write(&entries[0], b"not a compiled component").unwrap();
+        // A fresh engine reads the damaged entry: it must compile again instead of failing.
+        Component::new(&engine_with_cache(&dir).unwrap(), &bytes).expect("corrupt entry falls back to compiling");
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]
