@@ -178,6 +178,9 @@ impl Probe {
 #[derive(Clone, Copy, PartialEq)]
 enum Phase {
     Opening,
+    /// The open finished: the real dialog is showing, the layer is idle but remembers the
+    /// rects so a close can reverse from the landed state.
+    Landed,
     Closing,
 }
 
@@ -294,6 +297,19 @@ where
     });
 }
 
+/// Progress a close starts from, or `None` when there is nothing to reverse: mid-open it is the
+/// open's current frame (so no jump), landed it is 1.0, and it needs a measured target.
+fn close_start(phase: Phase, timeline: Timeline, elapsed: f32, has_target: bool) -> Option<f32> {
+    if !has_target {
+        return None;
+    }
+    match phase {
+        Phase::Opening => Some(timeline.at(elapsed)),
+        Phase::Landed => Some(1.),
+        Phase::Closing => None,
+    }
+}
+
 impl MorphLayer {
     fn dialog_closed(&mut self, id: u64, cx: &mut Context<Self>) {
         // A newer dialog replaced the one that just closed: nothing to reverse.
@@ -305,13 +321,13 @@ impl MorphLayer {
         };
         let now = Instant::now();
         let elapsed = a.started.map_or(0., |s| now.duration_since(s).as_secs_f32());
-        let p = if a.phase == Phase::Opening { a.timeline.at(elapsed) } else { 0. };
-        let (Phase::Opening, Some(to)) = (a.phase, a.to) else {
+        let Some(p) = close_start(a.phase, a.timeline, elapsed, a.to.is_some()) else {
             // Closed before the target was ever measured, or twice: drop it.
             self.active = None;
             cx.notify();
             return;
         };
+        let Some(to) = a.to else { return };
         a.phase = Phase::Closing;
         a.timeline = Timeline::close_from(p);
         a.started = Some(now);
@@ -327,6 +343,9 @@ impl Render for MorphLayer {
         let Some(a) = self.active.as_mut() else {
             return div().into_any_element();
         };
+        if a.phase == Phase::Landed {
+            return div().into_any_element();
+        }
         // Resolve the target once the dialog has been laid out.
         if a.to.is_none()
             && let Some(p) = a.shared.probe.get()
@@ -380,9 +399,9 @@ impl Render for MorphLayer {
             match phase {
                 Phase::Opening => {
                     a.shared.animating.set(false);
-                    self.active = None;
+                    a.phase = Phase::Landed;
                 }
-                Phase::Closing => self.active = None,
+                Phase::Closing | Phase::Landed => self.active = None,
             }
             window.refresh();
         } else {
@@ -479,6 +498,25 @@ mod tests {
             assert!(v <= last);
             last = v;
         }
+    }
+
+    #[test]
+    fn closing_a_landed_dialog_reverses_from_one() {
+        let t = Timeline::open();
+        assert_eq!(close_start(Phase::Landed, t, 99., true), Some(1.));
+        let close = Timeline::close_from(1.);
+        assert_eq!(close.at(0.), 1.);
+        assert_eq!(close.at(1.), 0.);
+    }
+
+    #[test]
+    fn close_start_covers_the_other_phases() {
+        let t = Timeline::open();
+        let mid = close_start(Phase::Opening, t, 0.08, true).unwrap();
+        assert_eq!(mid, t.at(0.08));
+        assert_eq!(close_start(Phase::Opening, t, 0.08, false), None);
+        assert_eq!(close_start(Phase::Landed, t, 0., false), None);
+        assert_eq!(close_start(Phase::Closing, t, 0., true), None);
     }
 
     #[test]
