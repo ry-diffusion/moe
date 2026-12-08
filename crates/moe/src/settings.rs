@@ -119,6 +119,7 @@ fn de_keep_awake<'de, D: Deserializer<'de>>(d: D) -> Result<Option<KeepAwakeMode
     Ok(Some(KeepAwakeMode::from_value(&Value::deserialize(d)?)))
 }
 
+#[allow(clippy::ref_option, clippy::trivially_copy_pass_by_ref)] // serde's serialize_with signature
 fn ser_keep_awake<S: Serializer>(m: &Option<KeepAwakeMode>, s: S) -> Result<S::Ok, S::Error> {
     m.map(KeepAwakeMode::code).serialize(s)
 }
@@ -239,7 +240,7 @@ mod format_tests {
         assert_eq!(s.keep_awake, Some(KeepAwakeMode::Always));
         assert_eq!(s.plugins, BTreeMap::from([("p".to_string(), true)]));
         assert_eq!(s.agent, None);
-        assert!(s.collapsed.is_empty());
+        assert_eq!(s.collapsed, Vec::<PathBuf>::new());
         // Garbage or empty: defaults (keep_awake gets its default mode, as before).
         let d = Settings::from_json("not json");
         assert_eq!(d, Settings { keep_awake: Some(KeepAwakeMode::default()), ..Settings::default() });
