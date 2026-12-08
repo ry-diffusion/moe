@@ -55,7 +55,7 @@ use gpui_component::{Root, TitleBar, input};
 use moe_i18n::I18n;
 use tracing_subscriber::prelude::*;
 
-use app::{OpenSettings, RestartMoe, Hide, HideOthers, ShowAll, Quit, NewSession, OpenFolder, AttachImage, Stop, CopyLast, GoBack, GoForward, OpenBoard, ToggleSidebar, ToggleInspector, ShowChanges, ShowDesign, ShowResources, ShowTerminal, ShowBrowser, ShowSide, FocusComposer, ToggleLang, Minimize, Zoom, OpenLogs, OpenPluginsDir, Moe, ClearSelection, AskPick, AskUp, AskDown, AskEnter, AskSubmit};
+use app::{OpenSettings, RestartMoe, Hide, HideOthers, ShowAll, Quit, NewSession, NewProject, OpenFolder, AttachImage, Stop, CopyLast, GoBack, GoForward, OpenBoard, ToggleSidebar, ToggleInspector, ShowChanges, ShowDesign, ShowResources, ShowTerminal, ShowBrowser, ShowSide, FocusComposer, ToggleLang, Minimize, Zoom, OpenLogs, OpenPluginsDir, Moe, ClearSelection, AskPick, AskUp, AskDown, AskEnter, AskSubmit};
 
 fn init_tracing(to_stderr: bool) {
     let filter = tracing_subscriber::EnvFilter::try_from_env("MOE_LOG").unwrap_or_else(|_| "info,gpui=warn,gpui_component=warn".into());
@@ -83,6 +83,7 @@ pub fn menus(i: &I18n) -> Vec<Menu> {
         ]),
         m(i.t("m-file"), vec![
             MenuItem::action(i.t("m-new"), NewSession),
+            MenuItem::action(i.t("m-new-project"), NewProject),
             MenuItem::action(i.t("m-open-folder"), OpenFolder),
             MenuItem::action(i.t("m-attach"), AttachImage),
             MenuItem::separator(),
@@ -267,6 +268,7 @@ fn main() -> Result<()> {
         #[cfg(target_os = "macos")]
         cx.bind_keys([
             KeyBinding::new("cmd-n", NewSession, None),
+            KeyBinding::new("shift-cmd-n", NewProject, None),
             KeyBinding::new("cmd-.", Stop, None),
             KeyBinding::new("escape", Stop, Some("Composer > Input")),
             KeyBinding::new("escape", ClearSelection, Some("Moe && !Input")),
@@ -297,6 +299,7 @@ fn main() -> Result<()> {
         #[cfg(not(target_os = "macos"))]
         cx.bind_keys([
             KeyBinding::new("ctrl-n", NewSession, None),
+            KeyBinding::new("ctrl-shift-n", NewProject, None),
             KeyBinding::new("ctrl-.", Stop, None),
             KeyBinding::new("escape", Stop, Some("Composer > Input")),
             KeyBinding::new("escape", ClearSelection, Some("Moe && !Input")),

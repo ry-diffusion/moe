@@ -16,6 +16,7 @@ impl AssetSource for Assets {
             "phosphor/arrows-left-right.svg" => Some(include_bytes!("../../../assets/icons/phosphor/arrows-left-right.svg")),
             "phosphor/download-simple.svg" => Some(include_bytes!("../../../assets/icons/phosphor/download-simple.svg")),
             "phosphor/floppy-disk.svg" => Some(include_bytes!("../../../assets/icons/phosphor/floppy-disk.svg")),
+            "phosphor/folder-plus.svg" => Some(include_bytes!("../../../assets/icons/phosphor/folder-plus.svg")),
             "phosphor/arrow-up.svg" => Some(include_bytes!("../../../assets/icons/phosphor/arrow-up.svg")),
             "phosphor/bookmark-simple.svg" => Some(include_bytes!("../../../assets/icons/phosphor/bookmark-simple.svg")),
             "phosphor/magnifying-glass.svg" => Some(include_bytes!("../../../assets/icons/phosphor/magnifying-glass.svg")),

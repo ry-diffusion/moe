@@ -90,6 +90,26 @@ fn parse_worktrees(text: &str, project: &std::path::Path) -> Vec<Worktree> {
     v
 }
 
+/// What "New project" does with a picked folder.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum NewProjectAction {
+    AddAndStartOrchestrator,
+    StartOrchestrator,
+    Refuse,
+}
+
+/// Pure decision: workers' worktrees are refused, known projects just open their
+/// orchestrator, new folders (git or not) are added first.
+pub fn new_project_action(picked: &std::path::Path, projects: &[PathBuf], is_worker_worktree: bool) -> NewProjectAction {
+    if is_worker_worktree {
+        NewProjectAction::Refuse
+    } else if projects.iter().any(|p| p == picked) {
+        NewProjectAction::StartOrchestrator
+    } else {
+        NewProjectAction::AddAndStartOrchestrator
+    }
+}
+
 impl Moe {
     /// Adds a project folder (no-op when known, or a worker's worktree), remembers it, and finds
     /// its icon and worktrees right away (startup only does that for the projects it loaded).
@@ -341,6 +361,38 @@ impl Moe {
         cx.notify();
     }
 
+    /// "New project": pick a folder, add it when new and open (or start) its orchestrator.
+    /// Cancelling the picker does nothing.
+    pub fn new_project(&mut self, cx: &mut Context<Self>) {
+        let rx = cx.prompt_for_paths(gpui::PathPromptOptions { files: false, directories: true, multiple: false, prompt: Some(self.i18n.t("pick-folder").into()) });
+        cx.spawn(async move |this, cx| {
+            if let Ok(Ok(Some(paths))) = rx.await
+                && let Some(p) = paths.into_iter().next()
+            {
+                this.update(cx, |this, cx| this.apply_new_project(p, cx)).ok();
+            }
+        })
+        .detach();
+    }
+
+    fn apply_new_project(&mut self, p: PathBuf, cx: &mut Context<Self>) {
+        let action = new_project_action(&p, &self.projects, crate::orchestra::is_worker_worktree(&p));
+        tracing::info!(folder = %p.display(), ?action, "new project picked");
+        match action {
+            NewProjectAction::Refuse => {}
+            NewProjectAction::StartOrchestrator | NewProjectAction::AddAndStartOrchestrator => {
+                if action == NewProjectAction::AddAndStartOrchestrator {
+                    self.add_project(p.clone(), cx);
+                }
+                self.collapsed.remove(&p);
+                self.cwd.clone_from(&p);
+                self.save_settings();
+                self.start_orchestrator(p, cx);
+                cx.notify();
+            }
+        }
+    }
+
     pub fn pick_folder(&mut self, cx: &mut Context<Self>) {
         let rx = cx.prompt_for_paths(gpui::PathPromptOptions { files: false, directories: true, multiple: false, prompt: Some(self.i18n.t("pick-folder").into()) });
         cx.spawn(async move |this, cx| {
@@ -365,6 +417,19 @@ impl Moe {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn new_project_action_maps_the_pick() {
+        use std::path::Path;
+        let known = vec![PathBuf::from("/a")];
+        assert_eq!(new_project_action(Path::new("/b"), &known, false), NewProjectAction::AddAndStartOrchestrator);
+        assert_eq!(new_project_action(Path::new("/a"), &known, false), NewProjectAction::StartOrchestrator);
+        assert_eq!(new_project_action(Path::new("/w"), &known, true), NewProjectAction::Refuse);
+        // A worker worktree is refused even when it is somehow already listed.
+        assert_eq!(new_project_action(Path::new("/a"), &known, true), NewProjectAction::Refuse);
+        // Not being a git repo does not matter here: it is still added.
+        assert_eq!(new_project_action(Path::new("/not-git"), &[], false), NewProjectAction::AddAndStartOrchestrator);
+    }
 
     #[test]
     fn worktrees_skip_the_main_checkout() {
