@@ -52,7 +52,7 @@ pub(crate) enum GateFailureAction {
 
 /// Pure rule for a failed gate run: `attempt` is the consecutive failure count (already bumped).
 pub(crate) fn decide_gate_failure(attempt: i64, limit: u32, spent: i64, budget: Option<i64>) -> GateFailureAction {
-    if budget.is_some_and(|b| b > 0 && spent >= b) {
+    if moe_core::budget::over_budget(spent, budget) {
         return GateFailureAction::EscalateBudget;
     }
     if attempt > i64::from(limit) {
@@ -228,7 +228,7 @@ impl Moe {
         use super::resume as r;
         let reviewer_live = self.sessions.iter().any(|s| s.role == "reviewer" && s.card_id == Some(card.id) && !s.archived && s.client.is_some());
         let head = card.worktree.as_deref().and_then(|w| git(std::path::Path::new(w), &["rev-parse", "HEAD"]).ok());
-        let over_budget = card.budget_tokens.is_some_and(|b| b > 0 && card.spent_tokens >= b);
+        let over_budget = moe_core::budget::over_budget(card.spent_tokens, card.budget_tokens);
         let plan = r::plan_validating(&card.lane, events, head.as_deref(), reviewer_live, over_budget);
         tracing::info!(card = card.id, dry, ?plan, "resume: card left in validating by the last run");
         if dry {
