@@ -115,12 +115,33 @@ fn run_member(m: &Member, prompt: &str) -> Result<String, String> {
             if !m.model.is_empty() {
                 command.args(["-m", &m.model]);
             }
-            let (status, _, stderr) = crate::platform::run_in_process_group_with_input(command, "codex", TIMEOUT, Some(prompt.to_owned()))?;
+            let (status, stdout, stderr) = crate::platform::run_in_process_group_with_input(command, "codex", TIMEOUT, Some(prompt.to_owned()))?;
             let text = std::fs::read_to_string(&out);
             let _ = std::fs::remove_file(&out);
-            if status.success() { text.map_err(|e| e.to_string()) } else { Err(short(&stderr, 300)) }
+            if status.success() { text.map_err(|e| e.to_string()) } else { Err(failure_reason(&status.to_string(), &stdout, &stderr)) }
         }
     }
+}
+
+/// Why a CLI member failed, in one line: the exit status and the last meaningful lines of its output.
+/// The head of codex's output is its banner and the echoed prompt, which say nothing about the cause.
+pub(super) fn failure_reason(status: &str, stdout: &str, stderr: &str) -> String {
+    let lines: Vec<&str> = stderr.lines().chain(stdout.lines()).map(str::trim).filter(|l| !l.is_empty()).collect();
+    let is_error = |l: &&str| {
+        let l = l.to_ascii_lowercase();
+        l.starts_with("error") || l.starts_with("fatal") || l.starts_with("warning: ") || l.contains("rate limit") || l.contains("unauthorized") || l.contains("timed out")
+    };
+    let mut picked: Vec<&str> = lines.iter().rev().copied().filter(is_error).take(2).collect();
+    picked.reverse();
+    if picked.is_empty() {
+        // No error line: the tail, unless it is still the echoed prompt (a "user" marker with nothing after it) or banner.
+        let after_prompt = lines.iter().rposition(|l| *l == "user").map_or(&lines[..], |_| &lines[..0]);
+        let banner = |l: &&str| l.starts_with("OpenAI Codex") || l.starts_with("-----") || l.split_once(": ").is_some_and(|(k, _)| matches!(k, "workdir" | "model" | "provider" | "approval" | "sandbox" | "reasoning effort" | "reasoning summaries" | "session id"));
+        picked = after_prompt.iter().rev().copied().filter(|l| !banner(l)).take(3).collect();
+        picked.reverse();
+    }
+    let detail = short(&picked.join(" | "), 300);
+    if detail.is_empty() { status.to_owned() } else { format!("{status}: {detail}") }
 }
 
 /// Built once per launch: parallel members would otherwise rewrite the same config.toml at once.
@@ -419,6 +440,19 @@ impl Moe {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn failure_reason_skips_the_codex_banner_and_the_echoed_prompt() {
+        let banner = "OpenAI Codex v0.172.0\n--------\nworkdir: /tmp\nmodel: gpt-5\nprovider: openai\napproval: never\nsandbox: read-only\n--------\nuser\nYou are the engineering member of a council.\nAnswer with A) or B).\n";
+        let err = format!("{banner}mcp startup: no servers\nERROR: unexpected status 401 Unauthorized: token expired\n");
+        let r = super::failure_reason("exit status: 1", "", &err);
+        assert_eq!(r, "exit status: 1: ERROR: unexpected status 401 Unauthorized: token expired");
+        // Nothing after the prompt: only the status, never the banner or prompt.
+        assert_eq!(super::failure_reason("exit status: 1", "", banner), "exit status: 1");
+        // Plain stdout message from another CLI.
+        assert_eq!(super::failure_reason("exit status: 1", "Credit balance is too low\n", ""), "exit status: 1: Credit balance is too low");
+        assert!(super::failure_reason("s", "", &format!("ERROR: {}", "x".repeat(900))).len() < 320);
+    }
+
     #[test]
     fn council_codex_config_keeps_only_the_model_choice() {
         let user = "model = \"m1\"\nmodel_reasoning_effort = \"xhigh\"\nnotify = [\"x\"]\nmodel_provider = \"p\"\n[model_providers.p]\nbase_url = \"http://h\"\n[mcp_servers.a]\ncommand = \"a\"\n";
