@@ -135,13 +135,13 @@ pub fn summary_due(now: u64, last: Option<u64>) -> bool {
 pub fn push(title: &str, body: &str) -> bool {
     let Some(url) = URL.lock().unwrap_or_else(std::sync::PoisonError::into_inner).clone() else { return false };
     let payload = payload(&url, title, body);
-    std::thread::spawn(move || {
+    std::thread::Builder::new().name("moe-push".into()).spawn(move || {
         let (url, json) = payload;
         match post(&url, &json) {
             Ok(()) => tracing::info!("push sent"),
             Err(why) => tracing::warn!(why, "push not delivered"),
         }
-    });
+    }).expect("thread spawn");
     true
 }
 
@@ -192,7 +192,7 @@ pub fn tick(st: &mut State, needs: &[(i64, String)]) {
     }
     if daily_gate(now) {
         // Database reads and the POST stay off the UI thread.
-        std::thread::spawn(move || daily(now));
+        std::thread::Builder::new().name("moe-push-daily".into()).spawn(move || daily(now)).expect("thread spawn");
     }
 }
 

@@ -77,9 +77,9 @@ impl Moe {
         let key = self.sessions.iter().find(|s| s.id == sid).map(|s| s.key.clone()).unwrap_or_default();
         if let Some(l) = self.layouts.get(&sid) {
             let json = serde_json::to_string(l).unwrap_or_default();
-            crate::store::with("tiles", |db| db.set_setting(&format!("tiles:{key}"), &json));
+            crate::store::send("tiles", move |db| db.set_setting(&format!("tiles:{key}"), &json));
             if let Some(f) = l.side_flex() {
-                crate::store::with("pane flex", |db| db.set_setting("pane_flex", &f.to_string()));
+                crate::store::send("pane flex", move |db| db.set_setting("pane_flex", &f.to_string()));
                 self.pane_flex = f;
             }
         }

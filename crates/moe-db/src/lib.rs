@@ -537,6 +537,13 @@ impl Db {
         Ok(self.conn.query_row("SELECT v FROM settings WHERE k = ?1", [k], |r| r.get(0)).optional()?)
     }
 
+    /// Every setting whose value is at most `max_len` bytes (flags, picks, names; not blobs such as queues).
+    pub fn settings_small(&self, max_len: i64) -> Result<Vec<(String, String)>> {
+        let mut st = self.conn.prepare("SELECT k, v FROM settings WHERE length(v) <= ?1")?;
+        let rows = st.query_map([max_len], |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?)))?;
+        Ok(rows.collect::<std::result::Result<Vec<_>, _>>()?)
+    }
+
     pub fn set_setting(&self, k: &str, v: &str) -> Result<()> {
         self.conn.execute("INSERT INTO settings(k, v) VALUES(?1, ?2) ON CONFLICT(k) DO UPDATE SET v = excluded.v", params![k, v])?;
         Ok(())

@@ -191,7 +191,7 @@ impl Drain {
     fn start(r: Option<Box<dyn Read + Send>>) -> Self {
         let buf = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
         let shared = buf.clone();
-        let handle = std::thread::spawn(move || {
+        let handle = std::thread::Builder::new().name("moe-drain".into()).spawn(move || {
             let Some(mut r) = r else { return };
             let mut chunk = [0u8; 8192];
             loop {
@@ -200,7 +200,7 @@ impl Drain {
                     Ok(n) => shared.lock().unwrap_or_else(std::sync::PoisonError::into_inner).extend_from_slice(&chunk[..n]),
                 }
             }
-        });
+        }).expect("thread spawn");
         Self { buf, handle }
     }
 
