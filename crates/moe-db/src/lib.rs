@@ -446,6 +446,15 @@ impl Db {
         Ok(())
     }
 
+    /// Adds `delta` to an integer setting in one statement, so parallel writers never lose an update.
+    pub fn add_to_setting(&self, k: &str, delta: i64) -> Result<()> {
+        self.conn.execute(
+            "INSERT INTO settings(k, v) VALUES(?1, CAST(?2 AS TEXT)) ON CONFLICT(k) DO UPDATE SET v = CAST(CAST(v AS INTEGER) + ?2 AS TEXT)",
+            params![k, delta],
+        )?;
+        Ok(())
+    }
+
     // ---- sessions -------------------------------------------------------------
 
     /// Stores `s` with its items inline in `transcript`; any chunked items of the key are dropped.
