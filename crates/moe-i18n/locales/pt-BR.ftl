@@ -144,6 +144,13 @@ set-thinking = Mostrar o pensamento expandido
 set-thinking-hint = O pensamento sempre aparece aberto enquanto chega; isto mantém aberto depois do turno também.
 set-notifications = Notificações
 set-notifications-hint = Uma notificação do macOS e um selo no Dock quando um turno termina, um card precisa de você ou um agente pergunta algo, a menos que você esteja olhando.
+set-push = Push no celular (ntfy)
+set-push-hint = Desligado enquanto vazio. Envia só "#número título curto — precisa de você" quando um card precisa de você, e uma linha por dia com quantos foram entregues; nunca spec, código ou notas.
+set-push-placeholder = https://ntfy.sh/seu-topico-longo-e-aleatorio
+set-push-warning = Quem souber o tópico de um ntfy.sh público consegue ler: use um tópico longo e aleatório ou o seu próprio servidor ntfy. Este endereço é guardado como segredo e nunca vai para o log.
+set-push-saved = Salvo.
+set-push-bad-shape = Use um endereço como https://ntfy.sh/seu-topico.
+set-push-bad-http = Use https; http puro só para um servidor na sua rede (localhost, 192.168.x.x, 10.x.x.x, .local).
 set-plugins = Plugins
 set-plugins-hint = Plugins WebAssembly em sandbox. Cada um só faz o que as permissões dele deixam. Ligar ou desligar recarrega os plugins.
 set-builtin = embutido
@@ -302,6 +309,9 @@ board-title = Quadro · { $name }
 board-wip = { $n }/{ $max } trabalhando{ $waiting ->
         [0] {""}
        *[other] {" · "}{ $waiting } esperando você
+    }{ $gates ->
+        [0] {""}
+       *[other] {" · "}{ $gates } gates rodando
     }
 board-add = Nova demanda (comece com ! se for urgente)
 orch-start = Ligar orquestrador
@@ -335,7 +345,7 @@ consequences-axis-review = Revisão
 consequences-axis-rollback = Reversão
 consequences-gate-on = Trava de consequências
 consequences-gate-off = Trava desligada
-consequences-gate-tip = Um card cujas consequências pontuam 4 ou 5 em algum eixo, ou que não dá para desfazer, espera em Precisa de você antes de um worker começar. Clique para desligar.
+consequences-gate-tip = Um card cujas consequências pontuam 4 ou 5 em algum eixo, ou que não dá para desfazer, espera em Precisa de você antes de um worker começar.
 card-move = Mover para
 card-click-open = Clique para abrir
 m-board = Quadro do Projeto
@@ -556,7 +566,10 @@ mc-how-interrupted = (interrompendo)
 tray-header = { $n ->
     [one] 1 sessão rodando
    *[other] { $n } sessões rodando
-} · { $w }/{ $l } workers
+} · { $w }/{ $l } workers{ $g ->
+    [0] {""}
+   *[other] {" · "}{ $g } gates rodando
+}
 tray-idle = Nenhuma sessão rodando
 tray-needs = Precisa de você: #{ $id } { $title }
 tray-session-needs = Esperando você: { $title }
@@ -754,6 +767,11 @@ design-comment-show-resolved = Resolvidos
 design-zoom-fit-label = Ajustar
 
 # Autopilot (card #149)
+autopilot-settings-title = Configurações do Autopilot
+autopilot-section-autopilot = Autopilot
+autopilot-section-gate = Trava de consequências
+autopilot-section-council = Conselho de agentes
+autopilot-extras = Conselho de agentes ou portão de consequências ligado
 autopilot-on = Autopilot
 autopilot-off = Autopilot desligado
 autopilot-tip = Autopilot: o Moe integra cards prontos, inicia o próximo card da caixa de entrada quando um worker fica livre e, no projeto do próprio Moe, recompila e reinicia o app num momento calmo. Só chama você quando algo precisa de você. Cards com muito atrito ou impacto irreversível esperam por você antes de um worker começar.
@@ -784,14 +802,14 @@ needs-you-toast = Precisa de você
 
 council-allowed = O conselho permitiu desta vez: { $choice }
 council-rejected = O conselho recusou: { $choice }
-fsd-on = FSD
-fsd-off = FSD desligado
-fsd-tip = Full Self Developing: um conselho de três agentes (produto, engenharia, risco) responde às perguntas que esperariam por você, dentro de um orçamento diário de tokens. Ações irreversíveis ou que atingem o mundo externo ficam sempre com você. Precisa do Autopilot. Clique para ligar ou desligar.
-fsd-toast-on = FSD ligado
+fsd-on = Conselho de agentes
+fsd-off = Conselho desligado
+fsd-tip = Conselho de agentes: três agentes (produto, engenharia, risco) responde às perguntas que esperariam por você, dentro de um orçamento diário de tokens. Ações irreversíveis ou que atingem o mundo externo ficam sempre com você. Precisa do Autopilot.
+fsd-toast-on = Conselho de agentes ligado
 fsd-toast-on-body = A partir de agora o conselho responde às perguntas e pedidos de permissão dos workers, inclusive os que já estão rodando, até { $k } mil tokens por dia. Shell, rede, MCP e ações irreversíveis continuam com você.
-fsd-toast-off = FSD desligado
+fsd-toast-off = Conselho de agentes desligado
 fsd-toast-off-body = As perguntas e pedidos de permissão dos workers voltam a chegar para você.
-fsd-toast-needs-autopilot = Ligue o Autopilot também: o FSD só funciona com ele.
+fsd-toast-needs-autopilot = Ligue o Autopilot também: o conselho de agentes só funciona com ele.
 council-decisions = Decisões do conselho
 council-overturn = Reverter
 council-empty = Nenhuma decisão ainda
@@ -799,3 +817,7 @@ council-members = Membros do conselho
 council-role-product = Produto
 council-role-engineering = Engenharia
 council-role-risk = Risco
+proj-collapse = Recolher
+proj-expand = Expandir
+view-orch = Orquestrador
+view-board = Board

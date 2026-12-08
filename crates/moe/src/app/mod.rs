@@ -89,6 +89,8 @@ pub struct Moe {
     pub thinking_expanded: bool,
     /// macOS notifications and the Dock badge.
     pub notifications: bool,
+    /// ntfy topic URL for phone pushes (secret, never logged); `None` = off.
+    pub push_url: Option<String>,
     /// Claude's --thinking-display: summarized, highlights or omitted.
     pub thinking_display: String,
     /// Permission mode for the next new session.
@@ -320,6 +322,7 @@ impl Moe {
     pub fn new(window: &mut Window, cx: &mut Context<Self>) -> Self {
         let boot = load_board_snapshot();
         let s = Settings::load();
+        crate::push::configure(s.push_url.as_deref());
         let lang = s.lang.as_deref().and_then(Lang::from_code).unwrap_or_else(Lang::detect);
         let i18n = I18n::new(lang);
         let composer = cx.new(|cx| TextareaState::new(window, cx).auto_grow(1, 12).submit_on_enter(true).placeholder(i18n.t("composer-placeholder")));
@@ -370,13 +373,14 @@ impl Moe {
             sidebar_open: s.sidebar.unwrap_or(true),
             sidebar_anim: 0,
             projects: s.projects.clone(),
-            collapsed: HashSet::new(),
+            collapsed: s.collapsed.iter().cloned().collect(),
             worktrees: HashMap::new(),
             show_worktrees: HashSet::new(),
             inspector_open: s.inspector.unwrap_or(true),
             inspector_anim: 0,
             thinking_expanded: s.thinking.unwrap_or(false),
             notifications: s.notifications.unwrap_or(true),
+            push_url: s.push_url.clone().filter(|u| crate::push::valid_url(u).is_ok()),
             thinking_display: s.thinking_display.clone().unwrap_or_else(|| "summarized".into()),
             new_model: None,
             new_perm_mode: s.perm_mode.clone().unwrap_or_else(|| "default".into()),

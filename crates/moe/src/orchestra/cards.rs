@@ -1,4 +1,4 @@
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 use gpui::Context;
 use moe_acp::AgentKind;
@@ -175,6 +175,16 @@ impl Moe {
         self.plugins.card_moved(card, from);
     }
 
+    /// For lane changes the store makes itself (a lease takes inbox → building, an expiry building →
+    /// inbox): re-reads the card and tells the plugins if its lane really differs from `from`.
+    pub(crate) fn card_lane_changed(&self, id: i64, from: &str) {
+        if let Some(card) = store::read("card", |db| db.card(id))
+            && let Some(from) = moved_from(from, &card)
+        {
+            self.plugins_card_moved(&card, from);
+        }
+    }
+
     /// On launch, after sessions are restored: picks up what the last run left in memory only
     /// (card #253): validating cards (gates or reviewer), an interrupted integrate, councils
     /// in flight, and workers whose last call may have hit the closed socket. The decisions are
@@ -312,7 +322,7 @@ impl Moe {
         self.save(sid);
         tracing::info!(card = card.id, sid, "clean-context reviewer started");
         let frames = store::read("card frames", |db| db.card_frames(card.id)).unwrap_or_default();
-        let prompt = reviewer_prompt(card, &base, card.lease_epoch) + &crate::design_link::review_instructions(&frames);
+        let prompt = reviewer_prompt(card, &base, card.lease_epoch, &super::spec_mitigations(card)) + &crate::design_link::review_instructions(&frames);
         self.send_system(sid, prompt, "worker", cx);
         self.board_changed(cx);
     }
@@ -470,10 +480,13 @@ impl Moe {
             "board_list" => {
                 let cards = Self::board_cards(&project);
                 let wip = store::read("wip", |db| db.wip(&project_key(&project))).unwrap_or(0);
-                Ok(serde_json::to_string_pretty(&json!({"project": project, "base_branch": base_branch(&project), "checked_out": git(&project, &["symbolic-ref", "--short", "HEAD"]).ok(), "wip": wip, "wip_limit": wip_limit(&project), "adrs": list_adrs(&project).iter().map(|(n, t, s, f)| json!({"n": n, "title": t, "status": s, "file": f})).collect::<Vec<_>>(), "cards": super::cards_view(&cards, &self.sessions, &super::BoardQuery::from_args(a))})).unwrap_or_default())
+                Ok(serde_json::to_string_pretty(&json!({"project": project, "base_branch": base_branch(&project), "checked_out": git(&project, &["symbolic-ref", "--short", "HEAD"]).ok(), "wip": wip, "wip_limit": wip_limit(&project), "projects": self.projects, "adrs": list_adrs(&project).iter().map(|(n, t, s, f)| json!({"n": n, "title": t, "status": s, "file": f})).collect::<Vec<_>>(), "cards": super::cards_view(&cards, &self.sessions, &super::BoardQuery::from_args(a))})).unwrap_or_default())
             }
             "board_add" => {
                 let title = a["title"].as_str().ok_or("title is required")?;
+                if a["project"].as_str().is_some() {
+                    check_registered_project(&project, &self.projects)?;
+                }
                 let new = NewCard {
                     project: project_key(&project),
                     title: title.into(),
@@ -551,7 +564,11 @@ impl Moe {
                     }
                 }
                 let c = self.move_card(id, lane, epoch, a["note"].as_str(), cx)?;
-                if c.lane == "needs_you" && caller_role == "worker" && let Some(q) = a["note"].as_str() {
+                let wrong_repo = c.lane == "needs_you" && caller_role == "worker" && a["note"].as_str().is_some_and(is_wrong_repo_note);
+                if wrong_repo {
+                    store::with("re-route note", |db| db.log(id, "note", "worker asked to re-file this card in another repo; the orchestrator re-creates it there"));
+                }
+                if c.lane == "needs_you" && caller_role == "worker" && !wrong_repo && let Some(q) = a["note"].as_str() {
                     self.council_consider(&c, super::council::Subject::Escalation, q.to_owned(), cx);
                 }
                 Ok(format!("card #{} is now in {}{}", c.id, c.lane, if c.lane == "validating" { "; Moe is running the gates" } else { "" }))
@@ -591,8 +608,11 @@ impl Moe {
                 }
                 let id = card_arg()?;
                 let brief = a["brief"].as_str().or(a["prompt"].as_str()).ok_or("brief is required")?.to_string();
-                // Kept so Autopilot can re-spawn the card with its last brief.
-                store::with("brief", |db| db.log(id, "brief", &brief));
+                let card = store::read("card", |db| db.card(id)).ok_or("no such card")?;
+                if let Some(e) = spawn_lane_refusal(id, &card.lane) {
+                    store::with("spawn refused", |db| db.log(id, "note", &format!("spawn_worker refused: {e}")));
+                    return Err(e);
+                }
                 let min = super::autopilot::min_free_bytes(&project);
                 if let Some(free) = super::autopilot::free_bytes(&moe_db::data_dir()).filter(|f| !super::autopilot::disk_ok(*f, min)) {
                     tracing::warn!(free, card = id, "spawn_worker refused: low disk");
@@ -601,10 +621,9 @@ impl Moe {
                 let key = project_key(&project);
                 let wip = store::read("wip", |db| db.wip(&key)).unwrap_or(0);
                 let limit = wip_limit(&project);
-                if let Some(e) = wip_refusal(wip, limit) {
+                if let Some(e) = wip_refusal(wip, super::gates_running() as i64, limit) {
                     return Err(e);
                 }
-                let card = store::read("card", |db| db.card(id)).ok_or("no such card")?;
                 let blockers = store::read("open blockers", |db| db.open_blockers(id)).unwrap_or_default();
                 if !blockers.is_empty() {
                     let list = blockers.iter().map(|(bid, lane)| format!("#{bid} ({lane})")).collect::<Vec<_>>().join(", ");
@@ -613,6 +632,9 @@ impl Moe {
                 if holds_session(card.session_key.as_deref(), self.sessions.iter().map(|s| (s.key.as_str(), s.archived))) {
                     return Err(format!("card #{id} already has a worker session; call stop_session(end) on it first, then spawn again"));
                 }
+                // Every refusal is behind us. Kept so Autopilot can re-spawn the card with its last
+                // brief, including after the consequences gate below holds it for an answer.
+                store::with("brief", |db| db.log(id, "brief", &brief));
                 let caller_agent = caller.map(|c| c.agent);
                 if let Some(held) = self.consequences_gate(&card, a["acknowledged"].as_bool().unwrap_or(false), cx)? {
                     return Ok(held);
@@ -647,6 +669,8 @@ impl Moe {
                     s.title = format!("#{id} {}", card.title);
                 }
                 self.save(sid);
+                // The lease moved the card inbox → building behind move_card's back: plugins hear it too.
+                self.card_lane_changed(id, &card.lane);
                 self.start_worker_brief(sid, id, project.clone(), base, epoch, brief, cx);
                 self.board_changed(cx);
                 tracing::info!(card = id, sid, %branch, epoch, "worker spawned");
@@ -700,7 +724,12 @@ impl Moe {
 
 /// An archived worker was put away on purpose: it is never revived.
 /// A card that left building/validating needs no target (ADR 0036).
-fn frees_target(before: &str, after: &str) -> bool {
+/// The lane a card left, when `card` (read after a change) sits in another one.
+pub(crate) fn moved_from<'a>(before: &'a str, card: &Card) -> Option<&'a str> {
+    (before != card.lane).then_some(before)
+}
+
+pub(crate) fn frees_target(before: &str, after: &str) -> bool {
     matches!(before, "building" | "validating") && matches!(after, "ready" | "done" | "inbox")
 }
 
@@ -721,13 +750,55 @@ pub fn reviewer_pick(agent_code: Option<&str>, model: Option<String>, orch: Agen
     (agent, model)
 }
 
-/// The spawn refusal when every worker slot is busy. Cards in validating/ready do not count.
-fn wip_refusal(wip: i64, limit: i64) -> Option<String> {
-    (wip >= limit).then(|| format!("WIP limit reached ({wip}/{limit} workers busy). Wait for one to finish, or do it yourself."))
+/// The spawn refusal when every worker slot is busy. Cards in validating/ready do not count as workers, but
+/// the gate runs holding a gate slot do count as busy: each is a heavy cargo build next to the workers.
+/// (A card bounced from validating back to building never goes through this check, as #239 decided.)
+fn wip_refusal(wip: i64, gates: i64, limit: i64) -> Option<String> {
+    (wip + gates >= limit).then(|| format!("WIP limit reached ({wip} workers + {gates} gate runs busy, limit {limit}). Wait for one to finish, or do it yourself."))
+}
+
+/// `spawn_worker` starts a card that is waiting or between workers. A card in validating, ready or
+/// done has a live reviewer or is finished: leasing it would fence the reviewer and start a second
+/// worker.
+fn spawn_lane_refusal(id: i64, lane: &str) -> Option<String> {
+    (!matches!(lane, "inbox" | "building" | "needs_you")).then(|| format!("card #{id} is in {lane}: spawn_worker only starts cards in inbox, building or needs_you"))
 }
 
 #[cfg(test)]
 mod tests {
+    /// Lane changes the store makes itself (lease, expiry) must be seen as moves, so plugins hear them.
+    #[test]
+    fn lease_and_expiry_lane_changes_are_reported_as_moves() {
+        use moe_db::{Db, NewCard};
+        let db = Db::memory().unwrap();
+        let id = db.add_card(&NewCard { project: "p".into(), title: "c".into(), ..Default::default() }).unwrap();
+        let mut events: Vec<(String, String)> = vec![];
+        let mut record = |before: &str, db: &Db| {
+            let card = db.card(id).unwrap();
+            if let Some(from) = super::moved_from(before, &card) {
+                events.push((from.into(), card.lane));
+            }
+        };
+        db.lease(id, "w1", None, None, std::time::Duration::from_secs(60)).unwrap();
+        record("inbox", &db);
+        record("building", &db); // nothing moved: no event
+        assert_eq!(db.expire_leases(moe_db::now() + 3600).unwrap(), vec![id]);
+        record("building", &db);
+        assert_eq!(events, vec![("inbox".into(), "building".into()), ("building".into(), "inbox".into())]);
+        assert!(super::frees_target("building", "inbox"), "expiry frees the idle target like a move to the inbox");
+    }
+
+    #[test]
+    fn spawn_only_starts_cards_in_inbox_building_or_needs_you() {
+        for lane in ["inbox", "building", "needs_you"] {
+            assert_eq!(super::spawn_lane_refusal(1, lane), None, "{lane}");
+        }
+        for lane in ["validating", "ready", "done"] {
+            let e = super::spawn_lane_refusal(1, lane).unwrap();
+            assert!(e.contains(lane), "{e}");
+        }
+    }
+
     #[test]
     fn spawn_is_refused_only_when_working_cards_fill_the_limit() {
         use moe_db::{Db, NewCard};
@@ -739,9 +810,15 @@ mod tests {
             let e = db.lease(id, &format!("s{n}"), None, None, ttl).unwrap();
             ids.push((id, e));
         }
-        assert!(super::wip_refusal(db.wip("p").unwrap(), 3).is_some());
+        assert!(super::wip_refusal(db.wip("p").unwrap(), 0, 3).is_some());
         db.move_card(ids[0].0, "validating", Some(ids[0].1), None).unwrap();
-        assert!(super::wip_refusal(db.wip("p").unwrap(), 3).is_none(), "a validating card frees its slot");
+        assert!(super::wip_refusal(db.wip("p").unwrap(), 0, 3).is_none(), "a validating card frees its slot");
+    }
+
+    #[test]
+    fn running_gates_count_as_busy_for_the_spawn_check() {
+        assert!(super::wip_refusal(2, 1, 3).is_some(), "2 workers + 1 gate at limit 3");
+        assert!(super::wip_refusal(2, 0, 3).is_none(), "2 workers + 0 gates at limit 3");
     }
 
     #[test]
@@ -861,5 +938,40 @@ mod fence_tests {
         assert!(!is_fenced("worker", 2, Some(2)));
         assert!(!is_fenced("orchestrator", 1, Some(2)), "the orchestrator has no lease");
         assert!(!is_fenced("worker", 1, None));
+    }
+}
+
+/// A worker's "the change is in another repo" hand-off: not a question for the council or the user.
+pub(super) fn is_wrong_repo_note(note: &str) -> bool {
+    note.trim_start().starts_with("WRONG REPO:")
+}
+
+/// `board_add` into an explicit `project` only works for a registered Moe project; the error lists them so the caller can retry.
+pub(super) fn check_registered_project(project: &Path, registered: &[PathBuf]) -> Result<(), String> {
+    let norm = |p: &Path| p.components().collect::<PathBuf>();
+    if registered.iter().any(|r| norm(r) == norm(project)) {
+        return Ok(());
+    }
+    let list = if registered.is_empty() { "none".to_string() } else { registered.iter().map(|r| r.display().to_string()).collect::<Vec<_>>().join(", ") };
+    Err(format!("{} is not a registered Moe project, so no card was added. Registered projects: {list}. If the repo is not a Moe project, ask the user to add it instead of guessing.", project.display()))
+}
+
+#[cfg(test)]
+mod multi_repo_tests {
+    use super::*;
+
+    #[test]
+    fn wrong_repo_note_is_recognised() {
+        assert!(is_wrong_repo_note("  WRONG REPO: /git/knot\nfound it"));
+        assert!(!is_wrong_repo_note("which repo?"));
+    }
+
+    #[test]
+    fn unknown_project_lists_registered_ones() {
+        let reg = vec![PathBuf::from("/git/knot"), PathBuf::from("/git/universo")];
+        assert!(check_registered_project(Path::new("/git/knot/"), &reg).is_ok());
+        let e = check_registered_project(Path::new("/git/other"), &reg).unwrap_err();
+        assert!(e.contains("/git/other is not a registered Moe project"), "{e}");
+        assert!(e.contains("/git/knot") && e.contains("/git/universo"), "{e}");
     }
 }
