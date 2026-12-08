@@ -906,6 +906,11 @@ impl Moe {
         cx.notify();
     }
 
+    /// Each engine's first listed model (the default a worker gets on that engine).
+    pub fn first_model_by_agent(&self) -> std::collections::HashMap<AgentKind, String> {
+        AgentKind::ALL.into_iter().filter_map(|a| self.models_for(a).into_iter().next().map(|m| (a, m.id))).collect()
+    }
+
     /// Best known model list for `agent`: live/discovered models first, built-in fallback last.
     pub fn models_for(&self, agent: AgentKind) -> Vec<crate::session::ModelOpt> {
         if let Some(m) = self.discovered_models.get(&agent)

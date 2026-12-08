@@ -677,17 +677,18 @@ impl Render for SettingsWindow {
         let (oa_set, om_set, wa_set, wm_set) = (self.main.clone(), self.main.clone(), self.main.clone(), self.main.clone());
         let this_entity = cx.entity();
         let picks = &self.role_picks;
-        let eff_orch_agent = picks
-            .orch_agent
-            .as_deref()
-            .and_then(AgentKind::from_code)
-            .unwrap_or(m.agent);
-        let eff_worker_agent = picks.worker_agent.as_deref().and_then(AgentKind::from_code);
-        let worker_same_agent = crate::session::allow_orch_choice_for_worker_model(eff_orch_agent, eff_worker_agent);
-        let first_by_agent: HashMap<AgentKind, String> = AgentKind::ALL
-            .into_iter()
-            .filter_map(|a| m.models_for(a).into_iter().next().map(|md| (a, md.id)))
-            .collect();
+        let first_by_agent = m.first_model_by_agent();
+        let crate::orchestra::picks::RoleState { orch_agent: eff_orch_agent, worker_agent: eff_worker_agent, worker_same_agent, worker_model: eff_worker_model, .. } =
+            crate::orchestra::picks::role_pick_state(
+                crate::orchestra::picks::RawPicks {
+                    orch_agent: picks.orch_agent.as_deref(),
+                    orch_model: picks.orch_model.as_deref(),
+                    worker_agent: picks.worker_agent.as_deref(),
+                    worker_model: picks.worker_model.as_deref(),
+                },
+                m.agent,
+                &first_by_agent,
+            );
         let engine_opts: Vec<(SharedString, SharedString)> = AgentKind::ALL
             .iter()
             .map(|a| (SharedString::from(a.code()), SharedString::from(a.name())))
@@ -705,14 +706,9 @@ impl Render for SettingsWindow {
         if let Some(wa) = eff_worker_agent {
             worker_model_opts.extend(m.models_for(wa).into_iter().map(|md| (SharedString::from(md.id), SharedString::from(md.name))));
         }
-        let fallback_worker_model = eff_worker_agent
-            .filter(|_| !worker_same_agent)
-            .and_then(|wa| first_by_agent.get(&wa).cloned())
-            .unwrap_or_default();
-
         // Getters read this snapshot, never the entity: they may run while it is leased for render.
         let picks = &self.role_picks;
-        let (oa_get, om_get, wa_get, wm_get) = (picks.orch_agent.clone(), picks.orch_model.clone(), picks.worker_agent.clone(), picks.worker_model.clone());
+        let (oa_get, om_get, wa_get) = (picks.orch_agent.clone(), picks.orch_model.clone(), picks.worker_agent.clone());
         let (oa_e_set, om_e_set, wa_e_set, wm_e_set) = (this_entity.clone(), this_entity.clone(), this_entity.clone(), this_entity);
         let mut roles_group = SettingGroup::new()
             .title(i.t("set-role-engines"))
@@ -773,11 +769,7 @@ impl Render for SettingsWindow {
                     move |_| SharedString::from(wa_get.clone().unwrap_or_default()),
                     move |v, cx| {
                         let picked = (!v.is_empty()).then(|| v.to_string());
-                        let def_m = picked
-                            .as_deref()
-                            .and_then(AgentKind::from_code)
-                            .filter(|a| *a != eff_orch_agent)
-                            .and_then(|a| first_by_agent.get(&a).cloned());
+                        let def_m = crate::orchestra::picks::worker_default_model(eff_orch_agent, picked.as_deref().and_then(AgentKind::from_code), &first_by_agent);
                         crate::orchestra::set_global_pick("worker_agent", picked.as_deref());
                         crate::orchestra::set_global_pick("worker_model", def_m.as_deref());
                         wa_e_set.update(cx, |w, cx| {
@@ -794,10 +786,7 @@ impl Render for SettingsWindow {
                 format!("{} · {}", i.t("orch-workers"), i.t("pick-model")),
                 SettingField::dropdown(
                     worker_model_opts,
-                    move |_| {
-                        let cur = wm_get.clone().unwrap_or_default();
-                        SharedString::from(if cur.is_empty() && !worker_same_agent { fallback_worker_model.clone() } else { cur })
-                    },
+                    move |_| SharedString::from(eff_worker_model.clone().unwrap_or_default()),
                     move |v, cx| {
                         let picked = (!v.is_empty()).then(|| v.to_string());
                         crate::orchestra::set_global_pick("worker_model", picked.as_deref());
