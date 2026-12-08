@@ -425,7 +425,7 @@ fn run_gates_with(dir: &Path, config: &GateConfig, env: Vec<(&'static str, Strin
     let Some(cmd) = config.cmd.clone() else { return (true, "no gates detected for this project (no Cargo.toml / package.json test / go.mod / mix.exs)".into()) };
     tracing::info!(dir = %dir.display(), %cmd, "gates running");
     let started = std::time::Instant::now();
-    let mut command = crate::platform::shell_command(&format!("({cmd}) 2>&1"), true);
+    let mut command = crate::platform::shell_command(&format!("({cmd}) 2>&1{}", crate::resources::gate_marker(dir)), true);
     command.current_dir(dir).env("PATH", moe_acp::search_path());
     for (k, v) in env {
         command.env(k, v);

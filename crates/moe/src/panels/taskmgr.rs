@@ -127,6 +127,7 @@ impl Moe {
                 }
             }
         }
+        t.tags = moe_plugins::exec_live().into_iter().map(|(pid, plugin)| (pid, format!("Plugin exec: {plugin}"))).collect();
         t.figcraft = moe_figcraft::control_dir().map_or_default(|d| moe_figcraft::control_pids(&d));
         let sessions: Vec<SessMeta> = self
             .sessions
@@ -295,7 +296,8 @@ impl Moe {
                     }))
                 });
                 let (step, hint) = indent_of(*depth);
-                let cmd = if pr.cmd.is_empty() { pr.name.clone() } else { pr.cmd.clone() };
+                let cmd = if pr.argv.is_empty() { pr.name.clone() } else { pr.argv.join(" ") };
+                let shown = if pr.label.is_empty() { pr.name.clone() } else { pr.label.clone() };
                 let mono = cx.theme().mono_font_family.clone();
                 out = out.child(
                     h_flex()
@@ -315,7 +317,7 @@ impl Moe {
                                 .gap(z(6.))
                                 .tooltip(move |window, cx| gpui_component::tooltip::Tooltip::new(cmd.clone()).build(window, cx))
                                 .when_some(hint, |d, n| d.child(div().flex_none().child(format!("↳ {n}"))))
-                                .child(div().flex_shrink(1.).min_w_0().truncate().child(pr.name.clone()))
+                                .child(div().flex_shrink(1.).min_w_0().truncate().child(shown))
                                 // The pid is the first thing to go when the row is short.
                                 .child(div().flex_shrink(100.).min_w_0().overflow_hidden().whitespace_nowrap().font_family(mono).text_size(z(11.)).text_color(p.subtle.opacity(0.7)).child(pr.pid.to_string())),
                         )
@@ -396,6 +398,9 @@ impl Moe {
         // Moe itself.
         if let Some(e) = find(&Owner::Moe) {
             body = body.child(self.res_row(e, i.t("res-moe"), None, vec![], 0., &p, cx));
+        }
+        if let Some(e) = find(&Owner::Jobs) {
+            body = body.child(self.res_row(e, i.t("res-jobs"), None, vec![], 0., &p, cx));
         }
 
         // Sessions, by project; a project's place follows the sort too.
