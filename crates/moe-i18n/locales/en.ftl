@@ -144,6 +144,13 @@ set-thinking = Show thinking expanded
 set-thinking-hint = Thinking always streams open; this keeps it open after the turn too.
 set-notifications = Notifications
 set-notifications-hint = A macOS notification and a Dock badge when a turn ends, a card needs you or an agent asks something, unless you are looking at it.
+set-push = Phone push (ntfy)
+set-push-hint = Off while empty. Sends only "#number short title — needs you" for cards that need you, and one line a day on how many landed; never spec, code or notes.
+set-push-placeholder = https://ntfy.sh/your-long-random-topic
+set-push-warning = Anyone who knows a public ntfy.sh topic can read it: use a long random topic or your own ntfy server. This address is kept like a secret and never logged.
+set-push-saved = Saved.
+set-push-bad-shape = Use an address like https://ntfy.sh/your-topic.
+set-push-bad-http = Use https; plain http only for a server on your own network (localhost, 192.168.x.x, 10.x.x.x, .local).
 set-plugins = Plugins
 set-plugins-hint = Sandboxed WebAssembly plugins. Each one can only do what its permissions allow. Toggling one reloads plugins.
 set-builtin = built-in
@@ -302,6 +309,9 @@ board-title = Board · { $name }
 board-wip = { $n }/{ $max } working{ $waiting ->
         [0] {""}
        *[other] {" · "}{ $waiting } waiting on you
+    }{ $gates ->
+        [0] {""}
+       *[other] {" · "}{ $gates } gate runs
     }
 board-add = New demand (start with ! if urgent)
 orch-start = Start orchestrator
@@ -556,7 +566,10 @@ mc-how-interrupted = (interrupting)
 tray-header = { $n ->
     [one] 1 session running
    *[other] { $n } sessions running
-} · { $w }/{ $l } workers
+} · { $w }/{ $l } workers{ $g ->
+    [0] {""}
+   *[other] {" · "}{ $g } gate runs
+}
 tray-idle = No sessions running
 tray-needs = Needs you: #{ $id } { $title }
 tray-session-needs = Waiting for you: { $title }

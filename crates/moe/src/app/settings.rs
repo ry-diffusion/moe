@@ -9,6 +9,7 @@ use super::*;
 
 impl Moe {
     pub fn save_settings(&self) {
+        crate::push::configure(self.push_url.as_deref());
         Settings {
             lang: Some(self.i18n.lang.code().into()),
             agent: Some(self.agent.code().into()),
@@ -32,6 +33,7 @@ impl Moe {
             auto_archive: Some(self.auto_archive),
             appearance: Some(self.appearance.clone()),
             collapsed: { let mut c: Vec<_> = self.collapsed.iter().cloned().collect(); c.sort(); c },
+            push_url: self.push_url.clone(),
         }
         .save();
     }

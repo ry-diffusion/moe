@@ -144,6 +144,13 @@ set-thinking = Mostrar o pensamento expandido
 set-thinking-hint = O pensamento sempre aparece aberto enquanto chega; isto mantém aberto depois do turno também.
 set-notifications = Notificações
 set-notifications-hint = Uma notificação do macOS e um selo no Dock quando um turno termina, um card precisa de você ou um agente pergunta algo, a menos que você esteja olhando.
+set-push = Push no celular (ntfy)
+set-push-hint = Desligado enquanto vazio. Envia só "#número título curto — precisa de você" quando um card precisa de você, e uma linha por dia com quantos foram entregues; nunca spec, código ou notas.
+set-push-placeholder = https://ntfy.sh/seu-topico-longo-e-aleatorio
+set-push-warning = Quem souber o tópico de um ntfy.sh público consegue ler: use um tópico longo e aleatório ou o seu próprio servidor ntfy. Este endereço é guardado como segredo e nunca vai para o log.
+set-push-saved = Salvo.
+set-push-bad-shape = Use um endereço como https://ntfy.sh/seu-topico.
+set-push-bad-http = Use https; http puro só para um servidor na sua rede (localhost, 192.168.x.x, 10.x.x.x, .local).
 set-plugins = Plugins
 set-plugins-hint = Plugins WebAssembly em sandbox. Cada um só faz o que as permissões dele deixam. Ligar ou desligar recarrega os plugins.
 set-builtin = embutido
@@ -302,6 +309,9 @@ board-title = Quadro · { $name }
 board-wip = { $n }/{ $max } trabalhando{ $waiting ->
         [0] {""}
        *[other] {" · "}{ $waiting } esperando você
+    }{ $gates ->
+        [0] {""}
+       *[other] {" · "}{ $gates } gates rodando
     }
 board-add = Nova demanda (comece com ! se for urgente)
 orch-start = Ligar orquestrador
@@ -556,7 +566,10 @@ mc-how-interrupted = (interrompendo)
 tray-header = { $n ->
     [one] 1 sessão rodando
    *[other] { $n } sessões rodando
-} · { $w }/{ $l } workers
+} · { $w }/{ $l } workers{ $g ->
+    [0] {""}
+   *[other] {" · "}{ $g } gates rodando
+}
 tray-idle = Nenhuma sessão rodando
 tray-needs = Precisa de você: #{ $id } { $title }
 tray-session-needs = Esperando você: { $title }
