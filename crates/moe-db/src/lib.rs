@@ -259,10 +259,18 @@ CREATE INDEX IF NOT EXISTS bench_task ON bench_runs(task, agent, at);
 ";
 
 /// 1: schema + `profile_id` + `heal_attempts` applied once (before it, every open re-ran them).
-const SCHEMA_VERSION: i64 = 1;
+/// 2: `spent_session_key` + `spent_session_tokens` (per-session baseline of the card's token spend).
+const SCHEMA_VERSION: i64 = 2;
 
 /// Ids per `IN (...)` query: under SQLite's bound-variable limit on every build.
 const IN_CHUNK: usize = 500;
+
+/// Tokens to add for a session report: same session → growth since the last report; a new session
+/// → everything it used so far (it started from 0 on this card). Never negative.
+fn session_delta(prev_key: Option<&str>, prev_tokens: i64, key: &str, tokens: i64) -> i64 {
+    let base = if prev_key == Some(key) { prev_tokens } else { 0 };
+    (tokens - base).max(0)
+}
 
 fn placeholders(n: usize) -> String {
     vec!["?"; n].join(",")
@@ -392,6 +400,8 @@ impl Db {
             add_column(conn, "sessions", "profile_id", "TEXT")?;
             // Existing moe.db files created before `heal_attempts`.
             add_column(conn, "cards", "heal_attempts", "INTEGER NOT NULL DEFAULT 0")?;
+            add_column(conn, "cards", "spent_session_key", "TEXT")?;
+            add_column(conn, "cards", "spent_session_tokens", "INTEGER NOT NULL DEFAULT 0")?;
             conn.pragma_update(None, "user_version", SCHEMA_VERSION)?;
             tracing::info!(version = SCHEMA_VERSION, "database schema applied");
             Ok(())
@@ -724,6 +734,20 @@ impl Db {
     pub fn add_spent(&self, id: i64, tokens: i64) -> Result<()> {
         self.conn.execute("UPDATE cards SET spent_tokens = spent_tokens + ?2 WHERE id = ?1", params![id, tokens])?;
         Ok(())
+    }
+
+    /// Adds what a worker session spent since its last report. `tokens` is that session's cumulative
+    /// usage: the baseline (session key + last seen total) lives in the row, so a new session taking
+    /// the card starts from 0 instead of dragging `spent_tokens` down, and a restart keeps it.
+    /// Deltas are clamped at 0. Returns the card's new `spent_tokens`.
+    pub fn add_spent_session(&self, id: i64, session_key: &str, tokens: i64) -> Result<i64> {
+        let (key, last): (Option<String>, i64) = self.conn.query_row("SELECT spent_session_key, spent_session_tokens FROM cards WHERE id = ?1", [id], |r| Ok((r.get(0)?, r.get(1)?)))?;
+        let delta = session_delta(key.as_deref(), last, session_key, tokens);
+        self.conn.execute(
+            "UPDATE cards SET spent_tokens = spent_tokens + ?2, spent_session_key = ?3, spent_session_tokens = ?4 WHERE id = ?1",
+            params![id, delta, session_key, tokens.max(0)],
+        )?;
+        Ok(self.conn.query_row("SELECT spent_tokens FROM cards WHERE id = ?1", [id], |r| r.get(0))?)
     }
 
     /// Increments consecutive auto-heal attempts after a failed gate check and returns the updated count.
@@ -1379,6 +1403,27 @@ mod tests {
         assert_eq!(cards.len(), 1);
         assert_eq!(cards[0].heal_attempts, 0);
         assert_eq!(db.bump_heal_attempts(cards[0].id).unwrap(), 1);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_new_session_taking_the_card_does_not_lower_spent_tokens() {
+        let dir = temp_dir("spent-session");
+        let path = dir.join("moe.db");
+        let db = Db::open(&path).unwrap();
+        let id = db.add_card(&NewCard { project: "p".into(), title: "t".into(), ..Default::default() }).unwrap();
+        assert_eq!(db.add_spent_session(id, "a", 300_000).unwrap(), 300_000);
+        assert_eq!(db.add_spent_session(id, "a", 480_000).unwrap(), 480_000);
+        // Same total reported twice, or a lower one: nothing is added or removed.
+        assert_eq!(db.add_spent_session(id, "a", 480_000).unwrap(), 480_000);
+        assert_eq!(db.add_spent_session(id, "a", 100).unwrap(), 480_000);
+        // A new worker session starts near 0: the spend only grows.
+        assert_eq!(db.add_spent_session(id, "b", 5_000).unwrap(), 485_000);
+        assert_eq!(db.add_spent_session(id, "b", 7_000).unwrap(), 487_000);
+        // The baseline survives a restart (it is in the DB).
+        drop(db);
+        let db = Db::open(&path).unwrap();
+        assert_eq!(db.add_spent_session(id, "b", 8_000).unwrap(), 488_000);
         let _ = std::fs::remove_dir_all(&dir);
     }
 
