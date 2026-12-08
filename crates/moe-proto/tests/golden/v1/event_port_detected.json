@@ -1,0 +1,10 @@
+{
+  "data": {
+    "port": 3000,
+    "process": "node"
+  },
+  "seq": 42,
+  "ts": 1780000000000,
+  "type": "port_detected",
+  "v": 1
+}

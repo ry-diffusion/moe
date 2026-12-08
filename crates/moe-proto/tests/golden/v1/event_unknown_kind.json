@@ -1,0 +1,7 @@
+{
+  "v": 1,
+  "seq": 43,
+  "ts": 1780000000100,
+  "type": "from_the_future",
+  "data": { "anything": [1, 2, 3] }
+}

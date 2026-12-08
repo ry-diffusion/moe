@@ -1,0 +1,32 @@
+{
+  "data": {
+    "index": 5,
+    "permission": {
+      "answer": null,
+      "command": "cargo test",
+      "cursor": 0,
+      "options": [
+        {
+          "id": "allow",
+          "kind": "allow_once",
+          "name": "Allow"
+        },
+        {
+          "id": "reject",
+          "kind": "reject_once",
+          "name": "Reject"
+        }
+      ],
+      "page": 0,
+      "rpc_id": 9,
+      "target": "cargo test",
+      "title": "Run a command",
+      "tool": "Bash"
+    },
+    "session_id": "a1b2c3"
+  },
+  "seq": 42,
+  "ts": 1780000000000,
+  "type": "permission_requested",
+  "v": 1
+}

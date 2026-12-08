@@ -1,0 +1,10 @@
+{
+  "data": {
+    "end": true,
+    "reason": "No longer needed",
+    "session_id": "a1b2c3"
+  },
+  "id": "c-1",
+  "type": "stop",
+  "v": 1
+}

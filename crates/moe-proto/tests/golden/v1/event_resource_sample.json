@@ -1,0 +1,11 @@
+{
+  "data": {
+    "cpu_percent": 12.5,
+    "mem_bytes": 1073741824,
+    "processes": 214
+  },
+  "seq": 42,
+  "ts": 1780000000000,
+  "type": "resource_sample",
+  "v": 1
+}
