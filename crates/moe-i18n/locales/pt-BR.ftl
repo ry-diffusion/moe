@@ -166,7 +166,6 @@ m-settings = Configurações…
 thought = Pensou
 sidebar = Barra lateral
 context-title = Contexto
-}
 effort-low = Baixo
 effort-medium = Médio
 effort-high = Alto
@@ -179,7 +178,6 @@ set-thinking-display-hint = Quanto do pensamento o Claude envia. Vale para novas
 thinking-summarized = Resumido
 thinking-highlights = Destaques
 thinking-omitted = Oculto
-}
 m-open-in = Abrir em
 m-rename = Mudar o nome
 m-fork = Bifurcar

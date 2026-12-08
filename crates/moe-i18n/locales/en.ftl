@@ -166,7 +166,6 @@ m-settings = Settings…
 thought = Thought
 sidebar = Sidebar
 context-title = Context
-}
 effort-low = Low
 effort-medium = Medium
 effort-high = High
@@ -179,7 +178,6 @@ set-thinking-display-hint = How much of Claude's thinking it sends. Applies to n
 thinking-summarized = Summarized
 thinking-highlights = Highlights
 thinking-omitted = Hidden
-}
 m-open-in = Open in
 m-rename = Rename
 m-fork = Fork
