@@ -232,6 +232,9 @@ fn main() -> Result<()> {
         _ => {}
     }
     init_tracing(true);
+    // Leftover launchd plists (they can carry tokens) and the finished relauncher job.
+    #[cfg(target_os = "macos")]
+    moe_acp::launchd::startup_cleanup();
     // A panic in the UI (or across a native callback) must leave a trace in moe.log.
     let previous = std::panic::take_hook();
     std::panic::set_hook(Box::new(move |info| {
