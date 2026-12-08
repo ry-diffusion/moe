@@ -31,14 +31,9 @@ impl KeepAwakeMode {
         Self::ALL.into_iter().find(|m| m.code() == code)
     }
 
-    /// The mode saved in the settings JSON. A missing value gets the default. The old manual toggle
+    /// The mode for a saved `keep_awake` value. A missing value gets the default. The old manual toggle
     /// (a boolean under the same key, which Moe never wrote itself) is read as a fallback: on means
     /// Always, off stays Off, so only users with no earlier choice get the new default.
-    pub fn from_settings(v: &Value) -> Self {
-        Self::from_value(&v["keep_awake"])
-    }
-
-    /// The mode for a saved `keep_awake` value (see `from_settings`).
     pub fn from_value(v: &Value) -> Self {
         match v {
             Value::String(s) => Self::from_code(s).unwrap_or_default(),
@@ -87,12 +82,12 @@ mod tests {
 
     #[test]
     fn migration_keeps_an_earlier_choice() {
-        assert_eq!(KeepAwakeMode::from_settings(&json!({})), KeepAwakeMode::WhileAgentsRun);
-        assert_eq!(KeepAwakeMode::from_settings(&json!({"keep_awake": false})), KeepAwakeMode::Off);
-        assert_eq!(KeepAwakeMode::from_settings(&json!({"keep_awake": true})), KeepAwakeMode::Always);
-        assert_eq!(KeepAwakeMode::from_settings(&json!({"keep_awake": "off"})), KeepAwakeMode::Off);
-        assert_eq!(KeepAwakeMode::from_settings(&json!({"keep_awake": "always"})), KeepAwakeMode::Always);
-        assert_eq!(KeepAwakeMode::from_settings(&json!({"keep_awake": "bogus"})), KeepAwakeMode::WhileAgentsRun);
+        assert_eq!(KeepAwakeMode::from_value(&Value::Null), KeepAwakeMode::WhileAgentsRun);
+        assert_eq!(KeepAwakeMode::from_value(&json!(false)), KeepAwakeMode::Off);
+        assert_eq!(KeepAwakeMode::from_value(&json!(true)), KeepAwakeMode::Always);
+        assert_eq!(KeepAwakeMode::from_value(&json!("off")), KeepAwakeMode::Off);
+        assert_eq!(KeepAwakeMode::from_value(&json!("always")), KeepAwakeMode::Always);
+        assert_eq!(KeepAwakeMode::from_value(&json!("bogus")), KeepAwakeMode::WhileAgentsRun);
         for m in KeepAwakeMode::ALL {
             assert_eq!(KeepAwakeMode::from_code(m.code()), Some(m));
         }
