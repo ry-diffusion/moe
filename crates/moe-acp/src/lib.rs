@@ -199,6 +199,9 @@ pub(crate) fn start_child_with_env(bin: &str, args: &[String], cwd: &Path, own_g
     Ok(child)
 }
 
+/// Reserved `from_seq`: no replay.
+const NO_REPLAY: u64 = u64::MAX;
+
 impl Client {
     /// Starts the agent in `cwd` with extra environment variables (e.g. profile config dirs); updates
     /// and permission requests go to `events`.
@@ -241,7 +244,23 @@ impl Client {
 
     /// Connects to a holder (see [`hold`]) and gets every agent line after `from_seq`
     /// replayed, then the live ones. Pass the last [`Client::seq`] you persisted (0 for all).
+    ///
+    /// `u64::MAX` is refused: it is the "skip the replay" marker only [`Client::attach_no_replay`]
+    /// (used to stop a holder) may send, so a stray sequence can never attach a live session blind (card #318).
     pub fn attach(sock: &Path, from_seq: u64) -> Result<(Arc<Self>, mpsc::UnboundedReceiver<Event>)> {
+        if from_seq == NO_REPLAY {
+            tracing::warn!(sock = %sock.display(), "refusing attach with the no-replay sequence");
+            return Err(AcpError::Hold("attach from_seq u64::MAX is reserved".into()));
+        }
+        Self::attach_from(sock, from_seq)
+    }
+
+    /// Attach that replays nothing; only for sending a terminate to a holder.
+    pub(crate) fn attach_no_replay(sock: &Path) -> Result<(Arc<Self>, mpsc::UnboundedReceiver<Event>)> {
+        Self::attach_from(sock, NO_REPLAY)
+    }
+
+    fn attach_from(sock: &Path, from_seq: u64) -> Result<(Arc<Self>, mpsc::UnboundedReceiver<Event>)> {
         let stream = UnixStream::connect(sock)?;
         let mut writer = stream.try_clone()?;
         writeln!(writer, "{}", json!({"moe_hold": "attach", "from": from_seq}))?;
@@ -533,6 +552,11 @@ pub fn permission_answered(answers: &Value) -> Value {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn attach_refuses_the_no_replay_sequence() {
+        assert!(crate::Client::attach(std::path::Path::new("/nonexistent.sock"), u64::MAX).is_err());
+    }
+
 
     #[test]
     fn search_path_includes_the_login_shell_path() {
