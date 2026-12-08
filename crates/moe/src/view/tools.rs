@@ -1,7 +1,7 @@
 use std::time::Duration;
 
 use gpui::{AnyElement, Context, ElementId, FontWeight, IntoElement, div};
-use gpui_component::shimmer::ShimmerText;
+use crate::shimmer::ShimmerText;
 use gpui_component::{h_flex, v_flex};
 use moe_core::{Diff, Tool, ToolStatus, one_line};
 

@@ -5,7 +5,7 @@ use std::time::Duration;
 use gpui::{
     Animation, AnyElement, Context, ElementId, FontWeight, Hsla, IntoElement, ObjectFit, SharedString, div,
     ease_out_quint, img, relative};
-use gpui_component::shimmer::ShimmerText;
+use crate::shimmer::ShimmerText;
 use gpui_component::{h_flex, v_flex};
 use moe_core::{Img, Item, ToolStatus};
 
