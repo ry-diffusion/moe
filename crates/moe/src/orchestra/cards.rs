@@ -180,11 +180,7 @@ impl Moe {
             self.cancel_turn(wid, cx);
         }
         if let Some(s) = self.session_mut(wid) {
-            crate::app::stop_agent(s);
-            s.client = None;
-            s.acp_id = None;
-            s.running = false;
-            s.turn_started = None;
+            s.halt_agent();
         }
         self.save(wid);
     }

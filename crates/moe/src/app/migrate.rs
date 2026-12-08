@@ -73,9 +73,7 @@ fn role_instructions(role: &str, transcript: &moe_core::Transcript) -> Option<St
 /// Retire the outgoing connection before its queued callbacks can reach the new agent.
 fn reset_agent_for_migration(s: &mut Session, expired: &str) {
     s.connection.advance();
-    crate::app::stop_agent(s);
-    s.reset_agent_link();
-    s.turn_started = None;
+    s.halt_agent();
     s.applying_model = false;
     s.last_seq = 0;
     s.idle_compacting = false;

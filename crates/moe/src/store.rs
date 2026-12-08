@@ -1989,6 +1989,26 @@ mod tests {
         let _ = std::fs::remove_file(p);
     }
 
+    /// Card #294: deleting a session forgets everything the save path remembers about it, so a
+    /// later save or the quit path can neither re-seed nor resurrect it. Archiving forgets the
+    /// slices through `release_memory`.
+    #[test]
+    fn delete_and_release_memory_forget_the_save_bookkeeping() {
+        let remember = |key: &str| {
+            SENT.lock().unwrap().insert(key.into(), vec![vec![]]);
+            SEEDED.lock().unwrap().insert(key.into(), vec![1]);
+            LAST.lock().unwrap().insert(key.into(), 7);
+        };
+        let known = |key: &str| SENT.lock().unwrap().contains_key(key) || SEEDED.lock().unwrap().contains_key(key);
+        remember("deleted-294");
+        delete("deleted-294");
+        assert!(!known("deleted-294"));
+        assert!(!LAST.lock().unwrap().contains_key("deleted-294"));
+        remember("archived-294");
+        release_memory("archived-294");
+        assert!(!known("archived-294"));
+    }
+
     /// A save superseded in the same batch hands its slices to the later one.
     #[test]
     fn a_superseded_partial_save_hands_its_slices_to_the_next() {

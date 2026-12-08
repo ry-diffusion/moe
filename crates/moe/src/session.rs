@@ -408,6 +408,16 @@ impl Session {
 
     /// Drops the agent link after a stop, rewind, migration or exit: nothing is in flight any more,
     /// including a reattach (a stuck `reattaching` would block every later connect, card #318).
+    /// The one "stop the agent and drop its client": kills the agent (through the connection's
+    /// generation lock, ADR 0031/0033) and clears every flag that says it is alive or busy.
+    /// Callers add their own extras after it (archived, migration resets, ...). It never touches
+    /// `connection.advance()`: only a handoff retires the generation.
+    pub fn halt_agent(&mut self) {
+        crate::app::stop_agent(self);
+        self.reset_agent_link();
+        self.turn_started = None;
+    }
+
     pub fn reset_agent_link(&mut self) {
         self.client = None;
         self.acp_id = None;
@@ -571,6 +581,27 @@ impl Session {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Card #294: every old stop copy cleared a subset of these; `halt_agent` clears all of them
+    /// and leaves what callers add themselves (archived, the transcript, the queue) alone.
+    #[test]
+    fn halt_agent_clears_every_alive_and_busy_flag_and_nothing_else() {
+        let mut s = Session::new(1, AgentKind::Claude, ".".into(), Level::Off);
+        s.acp_id = Some("acp".into());
+        s.running = true;
+        s.connecting = true;
+        s.reattaching = true;
+        s.turn_started = Some(std::time::Instant::now());
+        s.queued.push(PendingMessage::new("keep me".into(), vec![], None));
+        let generation = s.connection.generation();
+        s.halt_agent();
+        assert!(s.client.is_none() && s.acp_id.is_none());
+        assert!(!s.running && !s.connecting && !s.reattaching);
+        assert!(s.turn_started.is_none());
+        assert!(!s.archived, "archiving is the caller's extra");
+        assert_eq!(s.queued.len(), 1, "queued messages survive a stop");
+        assert_eq!(s.connection.generation(), generation, "only a handoff advances the generation (ADR 0031)");
+    }
 
     #[test]
     fn steer_receipts_match_by_id_and_preserve_attachments() {
