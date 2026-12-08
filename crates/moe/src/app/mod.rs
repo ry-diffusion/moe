@@ -236,6 +236,10 @@ pub struct Moe {
     pub start_figcraft: bool,
     /// Finished workers/reviewers archive themselves and come back when needed.
     pub auto_archive: bool,
+    /// Show the title bar's "Slow I/O" warning when the database is slow (card #302).
+    pub io_warning: bool,
+    /// Whether that warning is showing now (set on the plugin tick from `iostats`).
+    pub io_slow: bool,
     /// Design tab thumbnail height; None = the default.
     pub design_thumb_h: Option<f32>,
     /// Bumped on each thumbnail resize; the delayed save only runs for the latest.
@@ -250,6 +254,19 @@ pub struct Moe {
     /// When each sleeping key was first seen asleep in this run (guard for the free-quota wake).
     pub sleep_started: std::collections::BTreeMap<String, i64>,
 }
+
+/// How the main thread answers a sessions-MCP call: now, or after work done off it.
+pub enum McpStep {
+    /// The reply is ready.
+    Now(Result<String, String>),
+    /// Slow reads (git, `df`, files) to run on the background executor. They return the closure that
+    /// finishes the call back on the main thread; the reply goes out when it returns, so the caller
+    /// simply waits a little longer for it.
+    Background(Box<dyn FnOnce() -> McpFinish + Send>),
+}
+
+/// The main-thread half of a [`McpStep::Background`] call.
+pub type McpFinish = Box<dyn FnOnce(&mut Moe, &mut gpui::Context<Moe>) -> Result<String, String> + Send>;
 
 /// What a sessions-MCP call wants from the UI thread.
 pub struct McpCall {
@@ -488,6 +505,8 @@ impl Moe {
             feat_blast_radius: s.feat_blast_radius.unwrap_or(true),
             start_figcraft: s.start_figcraft.unwrap_or(false),
             auto_archive: s.auto_archive.unwrap_or(true),
+            io_warning: s.io_warning.unwrap_or(false),
+            io_slow: false,
             design_thumb_h: s.design_thumb_h,
             design_thumb_gen: 0,
             sleeps: crate::store::read("load sleeps", |db| db.setting("sleeps")).flatten().map(|t| moe_core::sleep::Sleeps::from_json(&t)).unwrap_or_default(),

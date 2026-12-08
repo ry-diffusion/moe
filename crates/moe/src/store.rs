@@ -29,11 +29,8 @@ pub fn with<T>(what: &str, f: impl FnOnce(&mut Db) -> moe_db::Result<T>) -> Opti
     let started = std::time::Instant::now();
     let mut g = DB.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
     let db = g.as_mut()?;
-    let r = f(db);
-    // A write waits on the writer thread's transaction (SQLite allows one writer): name it when it shows.
-    if started.elapsed() > std::time::Duration::from_millis(100) {
-        tracing::warn!(what, ms = started.elapsed().as_millis() as u64, "slow database operation (lock or busy wait)");
-    }
+    // A write waits on the writer thread's transaction (SQLite allows one writer): the lock wait counts as queue time.
+    let r = traced("sync", what, started, || f(db));
     match r {
         Ok(v) => Some(v),
         Err(e) => {
@@ -41,6 +38,15 @@ pub fn with<T>(what: &str, f: impl FnOnce(&mut Db) -> moe_db::Result<T>) -> Opti
             None
         }
     }
+}
+
+/// Runs a sync op under a `db_op` span. On the io threads (the shared-connection fallback) the job is
+/// already traced by its own span, so it just runs.
+fn traced<R>(thread: &'static str, what: &str, queued: std::time::Instant, f: impl FnOnce() -> R) -> R {
+    if std::thread::current().name().is_some_and(|n| n.starts_with("moe-io")) {
+        return f();
+    }
+    crate::iostats::run(thread, what, queued, |_| f())
 }
 
 /// The app's read-only connection: in WAL a reader never waits for a writer, so reads (cards, events,
@@ -66,11 +72,8 @@ pub fn read<T>(what: &str, f: impl FnOnce(&Db) -> moe_db::Result<T>) -> Option<T
         drop(g);
         return with(what, |db| f(db));
     };
-    let r = f(db);
+    let r = traced("sync", what, started, || f(db));
     drop(g);
-    if started.elapsed() > std::time::Duration::from_millis(100) {
-        tracing::warn!(what, ms = started.elapsed().as_millis() as u64, "slow database read");
-    }
     match r {
         Ok(v) => Some(v),
         Err(e) => {
@@ -244,10 +247,9 @@ enum Job {
     Run(Run),
 }
 
-/// A request for the io thread: what it is (for the log), when it was queued, and the work.
+/// A request for the io thread: what it is (for the log) and the work.
 struct Run {
     what: &'static str,
-    queued: std::time::Instant,
     work: Box<dyn FnOnce(&mut Db) + Send>,
 }
 
@@ -288,9 +290,16 @@ fn writer_loop(rx: std::sync::mpsc::Receiver<Job>, mut own: Option<Db>) {
     while let Ok(first) = rx.recv() {
         let mut batch = vec![first];
         batch.extend(rx.try_iter());
-        for job in coalesce(batch) {
+        let sent = batch.len();
+        let jobs = coalesce(batch);
+        // Jobs coalesced away never run: they leave the queue now.
+        for _ in jobs.len()..sent {
+            crate::iostats::dequeued(false);
+        }
+        for job in jobs {
+            let queued = crate::iostats::dequeued(false).unwrap_or_else(std::time::Instant::now);
             match job {
-                Job::Save(mut row, mut t) => {
+                Job::Save(mut row, mut t) => crate::iostats::run("moe-io", "save session", queued, |x| {
                     let started = std::time::Instant::now();
                     let chunked = *chunked.get_or_insert_with(|| match own.as_ref() {
                         Some(db) => backup_once(db),
@@ -301,16 +310,16 @@ fn writer_loop(rx: std::sync::mpsc::Receiver<Job>, mut own: Option<Db>) {
                         Some(db) => write_snapshot(db, &mut written, chunked, &mut row, &mut t).map_err(|e| tracing::warn!(key = %row.key, error = %e, "saving session failed")).ok(),
                         None => with("save session", |db| write_snapshot(db, &mut written, chunked, &mut row, &mut t)),
                     };
-                    let took = started.elapsed();
                     match r {
-                        Some(bytes) => tracing::info!(key = %row.key, bytes, ms = took.as_millis() as u64, "session saved"),
+                        Some(bytes) => {
+                            x.bytes = Some(bytes as u64);
+                            tracing::info!(key = %row.key, bytes, ms = started.elapsed().as_millis() as u64, "session saved");
+                        }
                         // Slices the main thread counted as sent may not be on disk: next save rewrites all.
                         None => after_failed_save(&mut written, &row.key),
                     }
-                    note_io("save session", std::time::Duration::ZERO, took);
-                }
-                Job::Delete(key) => {
-                    let started = std::time::Instant::now();
+                }),
+                Job::Delete(key) => crate::iostats::run("moe-io", "delete session", queued, |_| {
                     written.remove(&key);
                     forget(&key);
                     if let Some(db) = own.as_mut() {
@@ -320,68 +329,32 @@ fn writer_loop(rx: std::sync::mpsc::Receiver<Job>, mut own: Option<Db>) {
                     } else {
                         with("delete session", |db| db.delete_session(&key));
                     }
-                    note_io("delete session", std::time::Duration::ZERO, started.elapsed());
-                }
-                Job::Gc => {
-                    let started = std::time::Instant::now();
+                }),
+                Job::Gc => crate::iostats::run("moe-io", "blob gc", queued, |x| {
                     let r = match own.as_ref() {
                         Some(db) => db.gc_blobs().map_err(|e| tracing::warn!(error = %e, "blob gc failed")).ok(),
                         None => with("blob gc", |db| db.gc_blobs()),
                     };
                     if let Some(n) = r {
+                        x.rows = Some(n as u64);
                         tracing::info!(removed = n, "unreferenced image blobs deleted");
                     }
-                    note_io("blob gc", std::time::Duration::ZERO, started.elapsed());
-                }
+                }),
                 Job::Flush(done) => {
                     let _ = done.send(());
                 }
-                Job::Run(Run { what, queued, work }) => {
-                    let started = std::time::Instant::now();
-                    let wait = started.duration_since(queued);
-                    match own.as_mut() {
-                        Some(db) => work(db),
-                        None => {
-                            with(what, |db| {
-                                work(db);
-                                Ok(())
-                            });
-                        }
+                Job::Run(Run { what, work }) => crate::iostats::run("moe-io", what, queued, |_| match own.as_mut() {
+                    Some(db) => work(db),
+                    None => {
+                        with(what, |db| {
+                            work(db);
+                            Ok(())
+                        });
                     }
-                    note_io(what, wait, started.elapsed());
-                }
+                }),
             }
         }
     }
-}
-
-/// Past this, an op (or its wait in the queue) makes the UI warn that IO is slow.
-const SLOW_IO: std::time::Duration = std::time::Duration::from_millis(250);
-/// How long the warning stays after the last slow op.
-const SLOW_IO_HOLD: std::time::Duration = std::time::Duration::from_secs(10);
-
-/// Milliseconds since the first IO note, plus 1 (0 means "never"), of the last slow op.
-static LAST_SLOW: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
-static IO_EPOCH: LazyLock<std::time::Instant> = LazyLock::new(std::time::Instant::now);
-
-/// Logs one database op (what, ms, queue wait) and raises the slow-IO state when either passes `SLOW_IO`.
-fn note_io(what: &str, wait: std::time::Duration, took: std::time::Duration) {
-    let (wait_ms, ms) = (wait.as_millis() as u64, took.as_millis() as u64);
-    if wait > SLOW_IO || took > SLOW_IO {
-        tracing::warn!(what, ms, wait_ms, "slow IO");
-        LAST_SLOW.store(IO_EPOCH.elapsed().as_millis() as u64 + 1, std::sync::atomic::Ordering::Relaxed);
-    } else {
-        tracing::debug!(what, ms, wait_ms, "database op");
-    }
-}
-
-/// True from a slow op until 10 s pass without another: the UI shows "slow IO" meanwhile.
-pub fn slow_io() -> bool {
-    still_slow(LAST_SLOW.load(std::sync::atomic::Ordering::Relaxed), IO_EPOCH.elapsed().as_millis() as u64)
-}
-
-fn still_slow(last: u64, now_ms: u64) -> bool {
-    last != 0 && now_ms + 1 < last + SLOW_IO_HOLD.as_millis() as u64
 }
 
 /// Runs `f` on the io thread's writer connection, in order after every save, delete and call queued
@@ -394,7 +367,7 @@ pub fn call<T: Send + 'static>(what: &'static str, f: impl FnOnce(&mut Db) -> mo
         let r = f(db).map_err(|e| tracing::warn!(what, error = %e, "database operation failed")).ok();
         let _ = tx.send(r);
     });
-    send(Job::Run(Run { what, queued: std::time::Instant::now(), work }));
+    send(Job::Run(Run { what, work }));
     async move { rx.await.ok().flatten() }
 }
 
@@ -409,9 +382,8 @@ static READER: LazyLock<Mutex<std::sync::mpsc::Sender<(&'static str, std::time::
         LazyLock::force(&DB);
         let own = Db::open_read_only_default().map_err(|e| tracing::warn!(error = %e, "read-only connection unavailable; async reads use the shared one")).ok();
         for (what, queued, work) in rx {
-            let started = std::time::Instant::now();
-            let wait = started.duration_since(queued);
-            match own.as_ref() {
+            crate::iostats::dequeued(true);
+            crate::iostats::run("moe-io-read", what, queued, |_| match own.as_ref() {
                 Some(db) => work(db),
                 None => {
                     with(what, |db| {
@@ -419,8 +391,7 @@ static READER: LazyLock<Mutex<std::sync::mpsc::Sender<(&'static str, std::time::
                         Ok(())
                     });
                 }
-            }
-            note_io(what, wait, started.elapsed());
+            });
         }
     });
     if let Err(e) = spawned {
@@ -439,7 +410,9 @@ pub fn read_async<T: Send + 'static>(what: &'static str, f: impl FnOnce(&Db) -> 
         let _ = tx.send(r);
     });
     let q = READER.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+    crate::iostats::enqueued(true);
     if q.send((what, std::time::Instant::now(), work)).is_err() {
+        crate::iostats::dequeued(true);
         tracing::error!(what, "moe-io-read is gone; read dropped");
     }
     async move { rx.await.ok().flatten() }
@@ -571,7 +544,9 @@ fn write_save(db: &mut Db, written: &mut Written, chunked: bool, row: &mut Sessi
 
 fn send(job: Job) {
     let tx = WRITER.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+    crate::iostats::enqueued(false);
     if tx.send(job).is_err() {
+        crate::iostats::dequeued(false);
         tracing::error!("store writer is gone; change not saved");
     }
 }
@@ -1325,14 +1300,6 @@ mod tests {
     }
 
     #[test]
-    fn slow_io_holds_for_ten_seconds_after_the_last_slow_op() {
-        assert!(!still_slow(0, 100));
-        assert!(still_slow(1_001, 1_000));
-        assert!(still_slow(1_001, 10_999));
-        assert!(!still_slow(1_001, 11_001));
-    }
-
-    #[test]
     fn calls_run_in_queue_order_and_a_write_before_flush_is_on_disk() {
         let (_db, path) = temp_db("io-order");
         let (tx, rx) = std::sync::mpsc::channel::<Job>();
@@ -1345,7 +1312,7 @@ mod tests {
                 db.set_setting("order", &i.to_string()).unwrap();
                 rtx.send(i).unwrap();
             });
-            tx.send(Job::Run(Run { what: "test write", queued: std::time::Instant::now(), work })).unwrap();
+            tx.send(Job::Run(Run { what: "test write", work })).unwrap();
         }
         // Quit: flush, then the file holds the last write.
         let (ftx, frx) = std::sync::mpsc::channel();
@@ -1367,7 +1334,7 @@ mod tests {
             db.set_setting("k", "v").unwrap();
             std::thread::sleep(std::time::Duration::from_millis(800));
         });
-        tx.send(Job::Run(Run { what: "long write", queued: std::time::Instant::now(), work })).unwrap();
+        tx.send(Job::Run(Run { what: "long write", work })).unwrap();
         std::thread::sleep(std::time::Duration::from_millis(100));
         let started = std::time::Instant::now();
         let ro = Db::open_read_only(&path).unwrap();

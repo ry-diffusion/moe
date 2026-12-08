@@ -508,7 +508,8 @@ impl Moe {
     }
 
     pub fn create_session(&mut self, agent: AgentKind, cwd: PathBuf, parent: Option<u64>, cx: &mut Context<Self>) -> u64 {
-        let id = self.create_background_session(agent, cwd, parent, cx);
+        let branch = git_branch(&cwd);
+        let id = self.create_background_session(agent, cwd, parent, branch, cx);
         if parent.is_none() {
             let (model, effort) = (self.new_model.take(), self.new_effort.take());
             if let Some(s) = self.session_mut(id) {
@@ -522,7 +523,9 @@ impl Moe {
 
     /// A session Moe starts on its own (worker, reviewer): it neither takes the screen nor the
     /// model the user is picking in the composer.
-    pub fn create_background_session(&mut self, agent: AgentKind, cwd: PathBuf, parent: Option<u64>, cx: &mut Context<Self>) -> u64 {
+    /// `branch` is the branch the session works on, known by the caller (a card's branch): reading it
+    /// here would run git on the main thread.
+    pub fn create_background_session(&mut self, agent: AgentKind, cwd: PathBuf, parent: Option<u64>, branch: Option<String>, cx: &mut Context<Self>) -> u64 {
         let id = self.next_id;
         self.next_id += 1;
         // The user's worktrees are listed under their project, not as projects of their own
@@ -533,7 +536,7 @@ impl Moe {
         }
         let mut s = Session::new(id, agent, cwd, self.level);
         s.parent = parent;
-        s.branch_name = git_branch(&s.cwd);
+        s.branch_name = branch;
         // Workers and reviewers too: an agent Moe starts works in the mode the user chose.
         s.perm_mode.clone_from(&self.new_perm_mode);
         tracing::info!(id, agent = agent.code(), cwd = %s.cwd.display(), ?parent, "session created");

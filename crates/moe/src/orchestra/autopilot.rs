@@ -254,6 +254,25 @@ pub struct Autopilot {
     pub last_input: Option<Instant>,
     /// What the last tick read off the main thread, per project.
     probes: std::collections::HashMap<PathBuf, ProjectProbe>,
+    /// Free bytes of Moe's data volume at the last tick, with the moment it was read.
+    data_free: Option<(Option<u64>, Instant)>,
+    probed_at: Option<Instant>,
+}
+
+/// How old a tick's reading may be for MCP tools to reuse it instead of reading again.
+const PROBE_MAX_AGE: Duration = Duration::from_secs(30);
+
+impl Autopilot {
+    /// The branch checked out in `project`, if the last tick read it recently (a tick reads it only when a card is ready).
+    pub(super) fn recent_head(&self, project: &Path) -> Option<String> {
+        let fresh = self.probed_at.is_some_and(|t| t.elapsed() < PROBE_MAX_AGE);
+        self.probes.get(project).filter(|p| fresh && p.checked && !p.head.is_empty()).map(|p| p.head.clone())
+    }
+
+    /// Free bytes of Moe's data volume, if the last tick read it recently. `None`: read it again.
+    pub(super) fn recent_data_free(&self) -> Option<u64> {
+        self.data_free.filter(|(_, t)| t.elapsed() < PROBE_MAX_AGE).and_then(|(f, _)| f)
+    }
 }
 
 impl Moe {
@@ -334,6 +353,8 @@ impl Moe {
     fn autopilot_decide(&mut self, snapshot: Snapshot, cx: &mut Context<Self>) {
         let Snapshot { probes, data_free } = snapshot;
         self.autopilot.probes = probes;
+        self.autopilot.probed_at = Some(Instant::now());
+        self.autopilot.data_free = Some((data_free, Instant::now()));
         let projects: Vec<PathBuf> = self.autopilot.probes.keys().cloned().collect();
         for project in projects {
             // The project may have switched autopilot off while the snapshot was gathered.
@@ -440,7 +461,7 @@ impl Moe {
                 cands.retain(|c| c.id != id);
             };
             let brief = brief_of(&cards, id).unwrap_or_default();
-            match self.board_tool("spawn_worker", &json!({"project": project, "card": id, "brief": brief}), None, cx) {
+            match self.spawn_worker_now(project, &json!({"project": project, "card": id, "brief": brief}), None, data_free, cx) {
                 Ok(_) => tracing::info!(card = id, "autopilot: worker spawned from the stored brief"),
                 Err(e) => return self.skip(project, &format!("spawn #{id}: {}", short(&e, 160))),
             }
@@ -659,6 +680,25 @@ pub(super) fn last_brief(card: i64) -> Option<String> {
 
 #[cfg(test)]
 mod tests {
+    /// MCP tools reuse a tick's readings only while they are recent, and only when the tick really read them.
+    #[test]
+    fn recent_readings_are_reused_only_when_fresh_and_read() {
+        use super::*;
+        let mut a = Autopilot::default();
+        let p = PathBuf::from("/p");
+        a.probes.insert(p.clone(), ProjectProbe { checked: true, head: "develop".into(), ..ProjectProbe::default() });
+        assert_eq!(a.recent_head(&p), None, "no tick has finished");
+        a.probed_at = Some(Instant::now());
+        assert_eq!(a.recent_head(&p).as_deref(), Some("develop"));
+        a.probes.insert(p.clone(), ProjectProbe::default());
+        assert_eq!(a.recent_head(&p), None, "git was not read at that tick");
+        assert_eq!(a.recent_data_free(), None);
+        a.data_free = Some((Some(5 << 30), Instant::now()));
+        assert_eq!(a.recent_data_free(), Some(5 << 30));
+        a.data_free = Some((Some(5 << 30), Instant::now().checked_sub(PROBE_MAX_AGE * 2).unwrap()));
+        assert_eq!(a.recent_data_free(), None, "stale: read again");
+    }
+
     use super::*;
 
     fn cand(id: i64, urgent: bool, at: i64) -> Candidate {
