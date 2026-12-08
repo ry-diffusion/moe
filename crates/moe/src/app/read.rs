@@ -14,7 +14,7 @@ use serde_json::{Value, json};
 
 use super::mcp::ListArgs;
 use super::*;
-use crate::client::{BoardMirror, Client, Transport};
+use crate::client::{BoardMirror, Client, SeenSession, Transport};
 use crate::orchestra::{BoardQuery, Shown, select_cards, short};
 
 /// The most transcript items one `GetTranscriptPage` returns.
@@ -32,7 +32,7 @@ pub(crate) fn card_view_of(c: &moe_db::Card, shown: &Shown) -> CardView {
         lane: Lane::from_code(&c.lane).unwrap_or(Lane::Inbox),
         urgent: c.urgent,
         spec: if stub { String::new() } else { cut(&c.spec) },
-        note: if stub { String::new() } else { c.note.as_deref().map(cut).unwrap_or_default() },
+        note: if stub { String::new() } else { c.note.as_deref().map_or_default(cut) },
         worker: c.session_key.clone(),
         branch: c.branch.clone(),
         attempts: u32::try_from(c.attempts).unwrap_or(0),
@@ -130,7 +130,48 @@ impl Moe {
             let r = self.read_command(&cmd, None);
             self.hub.reply(id, r, ts);
         }
+        if self.hub.sessions_watched() {
+            self.hub.diff_sessions(ts, |seen| self.diff_sessions(seen));
+        }
         self.hub.flush(ts);
+    }
+
+    /// The events for what changed in the sessions since the followers were last told (see [`SeenSession`]):
+    /// a new or changed session is `SessionUpserted`, a new status `StatusChanged`, each new transcript item
+    /// `ItemAppended`, a changed last item `ItemUpdated`. A session seen for the first time gets only its
+    /// `SessionUpserted`: the transcript comes by `GetSession`/`GetTranscriptPage`.
+    fn diff_sessions(&self, seen: &mut std::collections::HashMap<String, SeenSession>) -> Vec<moe_proto::Event> {
+        use moe_proto::Event;
+        let mut out = Vec::new();
+        for s in &self.sessions {
+            let info = self.session_info(s, Some(mcp::LAST_MESSAGE_CUT));
+            let (items, key) = (&s.t.items, info.session_id.clone());
+            let Some(old) = seen.get_mut(&key) else {
+                out.push(Event::SessionUpserted { session: info.clone() });
+                seen.insert(key, SeenSession { info, items: items.len(), last_item: items.last().cloned() });
+                continue;
+            };
+            if old.info.status != info.status {
+                out.push(Event::StatusChanged { session_id: key.clone(), status: info.status });
+            }
+            if old.info != info {
+                out.push(Event::SessionUpserted { session: info.clone() });
+            }
+            if items.len() > old.items {
+                out.extend(items.iter().enumerate().skip(old.items).map(|(index, item)| Event::ItemAppended { session_id: key.clone(), index, item: item.clone() }));
+            } else if let (Some(last), true) = (items.last(), items.len() == old.items)
+                && old.last_item.as_ref() != Some(last)
+            {
+                out.push(Event::ItemUpdated { session_id: key.clone(), index: items.len() - 1, item: last.clone() });
+            }
+            if items.len() != old.items || old.last_item.as_ref() != items.last() {
+                old.last_item = items.last().cloned();
+            }
+            old.items = items.len();
+            old.info = info;
+        }
+        seen.retain(|k, _| self.sessions.iter().any(|s| &s.key == k));
+        out
     }
 
     /// The board view's cards of `project`, read through the in-process client and kept current by
@@ -302,5 +343,40 @@ mod tests {
             m.board_cards_via_client(Path::new("/tmp/pm"))
         });
         assert!(Arc::ptr_eq(&cards, &again));
+    }
+
+    /// Session followers get one batch per pull: a new session, then its status, items and last-item edits.
+    #[gpui::test]
+    fn session_followers_get_the_changes_as_events(cx: &mut TestAppContext) {
+        let (m, vcx) = moe(cx);
+        let id = add_session(&m, vcx, "ev-s", "chat", "/tmp/ev");
+        let mut client = m.update(vcx, |m, _| {
+            let mut t = m.hub.connect();
+            let crate::client::Transport::InProcess(ip) = &mut t;
+            ip.follow_sessions();
+            t
+        });
+        let mut pull = |m: &gpui::Entity<Moe>, vcx: &mut gpui::VisualTestContext| {
+            m.update(vcx, |m, _| m.pump_in_process());
+            client.poll().into_iter().map(|e| e.event).collect::<Vec<_>>()
+        };
+        let first = pull(&m, vcx);
+        assert!(first.iter().any(|e| matches!(e, moe_proto::Event::SessionUpserted { session } if session.session_id == "ev-s")));
+        assert!(pull(&m, vcx).is_empty(), "nothing changed, nothing sent");
+        m.update(vcx, |m, _| {
+            let s = m.session_mut(id).unwrap();
+            s.running = true;
+            s.t.items.push(moe_core::Item::Chapter { title: "one".into() });
+            s.t.items.push(moe_core::Item::Chapter { title: "two".into() });
+        });
+        let kinds: Vec<_> = pull(&m, vcx).iter().map(moe_proto::Event::kind).collect();
+        assert_eq!(kinds, ["status_changed", "session_upserted", "item_appended", "item_appended"]);
+        m.update(vcx, |m, _| {
+            if let Some(moe_core::Item::Chapter { title }) = m.session_mut(id).unwrap().t.items.last_mut() {
+                title.push('!');
+            }
+        });
+        let got = pull(&m, vcx);
+        assert!(matches!(got.as_slice(), [moe_proto::Event::ItemUpdated { index: 1, .. }]), "{got:?}");
     }
 }

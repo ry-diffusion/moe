@@ -140,6 +140,7 @@ pub struct ImageRef {
     pub sha256: String,
 }
 
+#[allow(clippy::trivially_copy_pass_by_ref)] // serde's skip_serializing_if hands a reference
 fn is_zero(n: &i64) -> bool {
     *n == 0
 }
