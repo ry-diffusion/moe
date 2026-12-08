@@ -1,0 +1,9 @@
+{
+  "data": {
+    "message": "Use the other approach.",
+    "session_id": "a1b2c3"
+  },
+  "id": "c-1",
+  "type": "steer",
+  "v": 1
+}

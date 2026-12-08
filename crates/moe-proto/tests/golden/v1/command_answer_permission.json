@@ -1,0 +1,10 @@
+{
+  "data": {
+    "index": 12,
+    "option_id": "allow",
+    "session_id": "a1b2c3"
+  },
+  "id": "c-1",
+  "type": "answer_permission",
+  "v": 1
+}

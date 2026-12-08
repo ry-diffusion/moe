@@ -1,0 +1,35 @@
+//! The wire contract between a Moe daemon and its clients (ADR 0049, section 3).
+//!
+//! No I/O and no async: only data types, their serde shape and a few pure helpers, so the
+//! crate builds for native and `wasm32-unknown-unknown`. Everything on the wire is JSON.
+//!
+//! * Handshake: [`HelloFrame`] from the client, [`WelcomeFrame`] from the daemon.
+//! * Client to daemon: [`CommandFrame`] `{v, id, type, data}` carrying a [`Command`].
+//! * Daemon to client: [`Envelope`] `{v, seq, ts, type, data}` carrying an [`Event`].
+//!
+//! Compatibility rules (the golden fixtures under `tests/golden/v1/` make a change visible in
+//! review): new optional fields and new event or command kinds are additive and do not bump
+//! [`PROTOCOL`]; clients ignore unknown fields and decode unknown event kinds as
+//! [`Event::Unknown`]. Renaming or removing anything, or changing a field's meaning, is a
+//! breaking change: bump the major and add a `golden/v2` set.
+//!
+//! The session and board commands mirror the sessions MCP tools (`moe_mcp::tools()`) so one
+//! handler can serve both transports; `tests/mcp_sync.rs` keeps them in step.
+
+mod command;
+mod envelope;
+mod error;
+mod event;
+mod model;
+mod version;
+
+pub use command::Command;
+pub use envelope::{CommandFrame, Envelope};
+pub use error::ErrorCode;
+pub use event::{Event, NoticeLevel};
+pub use model::{CardView, Delivery, ImageRef, Lane, PlanStatus, PlanStep, SessionInfo, SessionStatus};
+pub use version::{ClientKind, Hello, HelloFrame, PROTOCOL, ProtoVersion, Welcome, WelcomeFrame};
+
+// The moe-core types the protocol carries, so a client depends on one crate for the contract.
+pub use moe_core::consequences::Report as Consequences;
+pub use moe_core::{Item, Permission, Usage};

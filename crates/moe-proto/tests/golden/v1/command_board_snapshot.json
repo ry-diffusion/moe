@@ -1,0 +1,14 @@
+{
+  "data": {
+    "all": false,
+    "card": 7,
+    "lanes": [
+      "building",
+      "ready"
+    ],
+    "project": "/work/demo"
+  },
+  "id": "c-1",
+  "type": "board_snapshot",
+  "v": 1
+}
