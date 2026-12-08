@@ -198,3 +198,25 @@ fn join_within(h: std::thread::JoinHandle<String>, grace: Duration) -> String {
     }
     if h.is_finished() { h.join().unwrap_or_default() } else { String::new() }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::shell_quote;
+
+    #[test]
+    fn quotes_single_quote() {
+        assert_eq!(shell_quote("a'b"), "'a'\\''b'");
+    }
+
+    #[test]
+    fn round_trips_through_sh() {
+        for s in ["/Applications/My App/Moe.app", "it's a \"path\" $HOME `x` \\ ok", "''"] {
+            let out = std::process::Command::new("/bin/sh")
+                .arg("-c")
+                .arg(format!("printf %s {}", shell_quote(s)))
+                .output()
+                .unwrap();
+            assert_eq!(String::from_utf8_lossy(&out.stdout), s);
+        }
+    }
+}

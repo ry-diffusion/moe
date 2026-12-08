@@ -7,7 +7,7 @@ use serde_json::{Value, json};
 
 use crate::app::Moe;
 use crate::store;
-use super::{short, run_gates, run_in_gate_slot, waiting_for_slot_note, base_branch, reviewer_prompt, project_key, git, wip_limit, list_adrs, write_adr, adr_decision, AdrDecision, spawn_adr_commit, adr_on_base, set_base_branch, ensure_worktree, project_pick, global_pick, effective_pick, LEASE, worker_prompt, setup_worktree, clean_target, worktree_dir, is_no_space, integrate_branch, max_heal_attempts, extract_gate_failure};
+use super::{short, run_gates, run_in_gate_slot, waiting_for_slot_note, base_branch, reviewer_prompt, project_key, git, wip_limit, list_adrs, write_adr, adr_decision, AdrDecision, spawn_adr_commit, adr_on_base, set_base_branch, ensure_worktree, project_pick, role_pick, blockers_list, LEASE, worker_prompt, setup_worktree, clean_target, worktree_dir, is_no_space, integrate_branch, max_heal_attempts, extract_gate_failure};
 
 /// The role rules of the sessions MCP: what a session of `role` may call. `from_lane`/`to_lane`
 /// matter only for `board_move`. Coordinators, chats and outside callers (empty role) may do all.
@@ -52,7 +52,7 @@ pub(crate) enum GateFailureAction {
 
 /// Pure rule for a failed gate run: `attempt` is the consecutive failure count (already bumped).
 pub(crate) fn decide_gate_failure(attempt: i64, limit: u32, spent: i64, budget: Option<i64>) -> GateFailureAction {
-    if budget.is_some_and(|b| b > 0 && spent >= b) {
+    if moe_core::budget::over_budget(spent, budget) {
         return GateFailureAction::EscalateBudget;
     }
     if attempt > i64::from(limit) {
@@ -238,7 +238,7 @@ impl Moe {
         use super::resume as r;
         let reviewer_live = self.sessions.iter().any(|s| s.role == "reviewer" && s.card_id == Some(card.id) && !s.archived && s.client.is_some());
         let head = card.worktree.as_deref().and_then(|w| git(std::path::Path::new(w), &["rev-parse", "HEAD"]).ok());
-        let over_budget = card.budget_tokens.is_some_and(|b| b > 0 && card.spent_tokens >= b);
+        let over_budget = moe_core::budget::over_budget(card.spent_tokens, card.budget_tokens);
         let plan = r::plan_validating(&card.lane, events, head.as_deref(), reviewer_live, over_budget);
         tracing::info!(card = card.id, dry, ?plan, "resume: card left in validating by the last run");
         if dry {
@@ -282,9 +282,16 @@ impl Moe {
     }
 
     fn run_card_gates(&mut self, card: Card, cx: &mut Context<Self>) {
-        let dir = card.worktree.clone().map_or_else(|| PathBuf::from(&card.project), PathBuf::from);
+        let dir = card_dir(&card);
         let root = PathBuf::from(&card.project);
         let id = card.id;
+        // One run per card: a bounce validating -> building -> validating must not start a second thread (two slots, up to 20 min).
+        // The run in flight is re-checked against HEAD when it ends and restarted if the code moved (ADR 0043).
+        if !gates_in_flight().lock().map_or(true, |mut s| s.insert(id)) {
+            store::with("gate log", |db| db.log(id, "gate", "gates already running for this card; waiting for that run"));
+            return;
+        }
+        let head = head_of(&dir);
         let rx = run_in_gate_slot(
             move || {
                 let note = waiting_for_slot_note();
@@ -294,7 +301,10 @@ impl Moe {
         );
         cx.spawn(async move |this, cx| {
             let (ok, out) = rx.await.unwrap_or_else(|_| (false, "gates thread died before finishing".into()));
-            this.update(cx, |this, cx| this.gates_done(card.id, ok, &out, cx)).ok();
+            if let Ok(mut s) = gates_in_flight().lock() {
+                s.remove(&card.id);
+            }
+            this.update(cx, |this, cx| this.gates_done(card.id, ok, &out, head.as_deref(), cx)).ok();
         })
         .detach();
     }
@@ -327,8 +337,17 @@ impl Moe {
         self.board_changed(cx);
     }
 
-    fn gates_done(&mut self, id: i64, ok: bool, out: &str, cx: &mut Context<Self>) {
+    fn gates_done(&mut self, id: i64, ok: bool, out: &str, started_at: Option<&str>, cx: &mut Context<Self>) {
         let _g = crate::slow::guard("gates_done");
+        // The result is for the code the gates ran on; if the worktree moved since, it says nothing about the new code.
+        let now = store::read("card", |db| db.card(id)).and_then(|c| head_of(&card_dir(&c)));
+        if !result_is_current(started_at, now.as_deref()) {
+            store::with("gate log", |db| db.log(id, "gate", "gate result dropped: the code changed while the gates ran"));
+            if let Some(card) = store::read("card", |db| db.card(id)).filter(|c| c.lane == "validating") {
+                self.run_card_gates(card, cx);
+            }
+            return;
+        }
         store::with("gate log", |db| db.log(id, "gate", &format!("{} {}", if ok { "pass" } else { "FAIL" }, short(out, 2000))));
         let Some(card) = store::read("card", |db| db.card(id)) else { return };
         if card.lane != "validating" {
@@ -621,9 +640,7 @@ impl Moe {
                 if let Some(e) = wip_refusal(wip, super::gates_running() as i64, limit) {
                     return Err(e);
                 }
-                let blockers = store::read("open blockers", |db| db.open_blockers(id)).unwrap_or_default();
-                if !blockers.is_empty() {
-                    let list = blockers.iter().map(|(bid, lane)| format!("#{bid} ({lane})")).collect::<Vec<_>>().join(", ");
+                if let Some(list) = blockers_list(id) {
                     return Err(format!("card #{id} is blocked by {list}; finish dependencies first"));
                 }
                 if holds_session(card.session_key.as_deref(), self.sessions.iter().map(|s| (s.key.as_str(), s.archived))) {
@@ -640,14 +657,8 @@ impl Moe {
                 // Paths are known up front; the git work (worktree add) runs in the background below.
                 let (dir, branch) = (worktree_dir(&project, id), format!("moe/card-{id}"));
                 // The user's pick for workers (project override, else global) wins over the orchestrator's.
-                let proj_worker = project_pick(&project, "worker_agent").and_then(|c| AgentKind::from_code(&c));
-                let picked = proj_worker.or_else(|| global_pick("worker_agent").and_then(|c| AgentKind::from_code(&c)));
+                let (picked, raw_model) = role_pick(&project, "worker");
                 let agent = picked.or_else(|| a["agent"].as_str().and_then(AgentKind::from_code)).or(caller_agent).unwrap_or(self.agent);
-                let raw_model = if proj_worker.is_some() {
-                    project_pick(&project, "worker_model")
-                } else {
-                    effective_pick(&project, "worker_model")
-                };
                 let model = raw_model.filter(|_| picked.is_some_and(|p| p == agent));
                 // Autopilot spawns with no caller; the worker still nests under the orchestrator in the sidebar.
                 let parent = from.or_else(|| self.coordinator(&project));
@@ -680,9 +691,7 @@ impl Moe {
                 if card.lane != "ready" {
                     return Err(format!("card #{id} is in {}, not ready: only ready cards are integrated", card.lane));
                 }
-                let blockers = store::read("open blockers", |db| db.open_blockers(id)).unwrap_or_default();
-                if !blockers.is_empty() {
-                    let list = blockers.iter().map(|(bid, lane)| format!("#{bid} ({lane})")).collect::<Vec<_>>().join(", ");
+                if let Some(list) = blockers_list(id) {
                     return Err(format!("card #{id} cannot be integrated while blocked by {list}"));
                 }
                 if self.integrating.is_some() {
@@ -754,6 +763,26 @@ fn wip_refusal(wip: i64, gates: i64, limit: i64) -> Option<String> {
     (wip + gates >= limit).then(|| format!("WIP limit reached ({wip} workers + {gates} gate runs busy, limit {limit}). Wait for one to finish, or do it yourself."))
 }
 
+/// Cards whose gates are running now (in memory: a restart re-runs them anyway).
+fn gates_in_flight() -> &'static std::sync::Mutex<std::collections::HashSet<i64>> {
+    static S: std::sync::OnceLock<std::sync::Mutex<std::collections::HashSet<i64>>> = std::sync::OnceLock::new();
+    S.get_or_init(Default::default)
+}
+
+/// Where a card's gates run: its worktree, or the project root when it has none.
+fn card_dir(card: &Card) -> PathBuf {
+    card.worktree.clone().map_or_else(|| PathBuf::from(&card.project), PathBuf::from)
+}
+
+fn head_of(dir: &std::path::Path) -> Option<String> {
+    git(dir, &["rev-parse", "HEAD"]).ok()
+}
+
+/// A gate result applies only if the worktree is still at the commit the run started on.
+fn result_is_current(started_at: Option<&str>, now: Option<&str>) -> bool {
+    started_at == now
+}
+
 /// `spawn_worker` starts a card that is waiting or between workers. A card in validating, ready or
 /// done has a live reviewer or is finished: leasing it would fence the reviewer and start a second
 /// worker.
@@ -794,6 +823,34 @@ mod tests {
             let e = super::spawn_lane_refusal(1, lane).unwrap();
             assert!(e.contains(lane), "{e}");
         }
+    }
+
+    #[test]
+    fn a_card_without_a_worktree_uses_the_project_for_start_and_end_heads() {
+        use moe_db::{Db, NewCard};
+        let db = Db::memory().unwrap();
+        let id = db.add_card(&NewCard { project: "/some/project".into(), title: "t".into(), ..Default::default() }).unwrap();
+        let card = db.card(id).unwrap();
+        assert!(card.worktree.is_none());
+        assert_eq!(super::card_dir(&card), std::path::PathBuf::from("/some/project"));
+        let here = std::path::Path::new(env!("CARGO_MANIFEST_DIR"));
+        let (a, b) = (super::head_of(here), super::head_of(&super::card_dir(&card_with_dir(here))));
+        assert!(super::result_is_current(a.as_deref(), b.as_deref()), "same dir, same HEAD: result applies");
+    }
+
+    fn card_with_dir(dir: &std::path::Path) -> moe_db::Card {
+        use moe_db::{Db, NewCard};
+        let db = Db::memory().unwrap();
+        let id = db.add_card(&NewCard { project: dir.display().to_string(), title: "t".into(), ..Default::default() }).unwrap();
+        db.card(id).unwrap()
+    }
+
+    #[test]
+    fn a_gate_result_for_other_code_is_ignored() {
+        use super::result_is_current;
+        assert!(result_is_current(Some("abc"), Some("abc")));
+        assert!(!result_is_current(Some("abc"), Some("def")), "HEAD moved: stale result");
+        assert!(!result_is_current(Some("abc"), None));
     }
 
     #[test]

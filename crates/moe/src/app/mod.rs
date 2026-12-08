@@ -219,6 +219,8 @@ pub struct Moe {
     pub sidebar_search: Entity<gpui_component::input::InputState>,
     /// In-chat ⌘F search bar state (#68).
     pub chat_find_open: bool,
+    /// Cached sidebar search hits for `sb_search.query` (#284); recomputed only when the query changes.
+    pub sb_search: crate::search::SbSearch,
     pub chat_find: Entity<gpui_component::input::InputState>,
     pub chat_find_matches: Vec<usize>,
     pub chat_find_idx: usize,
@@ -460,6 +462,7 @@ impl Moe {
             chat_find_open: false,
             chat_find: cx.new(|cx| gpui_component::input::InputState::new(window, cx).placeholder(chat_find_ph)),
             chat_find_matches: vec![],
+            sb_search: crate::search::SbSearch::default(),
             chat_find_idx: 0,
             feat_blast_radius: s.feat_blast_radius.unwrap_or(true),
             start_figcraft: s.start_figcraft.unwrap_or(false),
@@ -553,9 +556,9 @@ impl Moe {
             }
         }));
         let sb_search = me.sidebar_search.clone();
-        me._subs.push(cx.subscribe_in(&sb_search, window, |_, _, ev: &InputEvent, _, cx| {
+        me._subs.push(cx.subscribe_in(&sb_search, window, |this, _, ev: &InputEvent, _, cx| {
             if matches!(ev, InputEvent::Change) {
-                cx.notify();
+                this.sidebar_search_changed(cx);
             }
         }));
         let cf_in = me.chat_find.clone();
@@ -685,6 +688,48 @@ impl Moe {
         self.chat_find_matches.clear();
         self.chat_find_idx = 0;
         self.composer.update(cx, |s, cx| s.focus(window, cx));
+        cx.notify();
+    }
+
+    /// The sidebar query changed: drop stale hits at once when it empties (frees the memory), otherwise
+    /// debounce 150 ms and search once. A generation id discards results of superseded queries.
+    pub fn sidebar_search_changed(&mut self, cx: &mut Context<Self>) {
+        let query = self.sidebar_search.read(cx).value().trim().to_string();
+        let Some(generation) = self.sb_search.begin(&query) else {
+            cx.notify();
+            return;
+        };
+        cx.spawn(async move |this, cx| {
+            cx.background_executor().timer(Duration::from_millis(150)).await;
+            // UI thread: refresh only the changed session snapshots (Arc'd texts), then hand them off.
+            let Ok(Some(snaps)) = this.update(cx, |this, _| {
+                if this.sb_search.generation != generation {
+                    return None;
+                }
+                let mut snaps = std::mem::take(&mut this.sb_search.snaps);
+                crate::search::refresh_snapshots(&mut snaps, &this.sessions);
+                Some(snaps)
+            }) else {
+                return;
+            };
+            let q = query.clone();
+            let (hits, snaps) = cx
+                .background_spawn(async move {
+                    let hits = crate::search::search_snapshots(&snaps, &q, 40);
+                    (hits, snaps)
+                })
+                .await;
+            let _ = this.update(cx, |this, cx| {
+                // Keep the snapshot only while the search is still open.
+                if this.sb_search.generation == generation || !this.sidebar_search.read(cx).value().trim().is_empty() {
+                    this.sb_search.snaps = snaps;
+                }
+                if this.sb_search.apply(generation, query, hits) {
+                    cx.notify();
+                }
+            });
+        })
+        .detach();
         cx.notify();
     }
 
