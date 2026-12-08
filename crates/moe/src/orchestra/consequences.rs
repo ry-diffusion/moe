@@ -131,7 +131,7 @@ pub(super) fn run_claude(model: &str, prompt: &str, timeout: Duration) -> Result
     if status.success() {
         Ok(stdout)
     } else {
-        Err(short(&stderr, 300))
+        Err(super::council::failure_reason(&status.to_string(), &stdout, &stderr))
     }
 }
 
