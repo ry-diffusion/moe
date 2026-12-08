@@ -654,7 +654,7 @@ impl Moe {
         // Only what the build contained is applied; later landings stay for the next build.
         let n = self.autopilot.built.take().unwrap_or_default();
         drain_built(&mut self.autopilot.landed, n);
-        self.save_all();
+        // `restart` saves once (card #335).
         cx.defer(crate::restart);
     }
 

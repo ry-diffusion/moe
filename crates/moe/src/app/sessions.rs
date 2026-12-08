@@ -76,17 +76,14 @@ impl Moe {
         }
     }
 
-    /// Every changed session to the database (before a restart): rows in one transaction, loaded
-    /// transcripts after them (card #333). Returns what was queued.
+    /// Every changed session to the database on quit or restart: rows in one transaction, loaded
+    /// transcripts after them (card #333). Returns what was queued. Called once per quit by
+    /// `save_sessions`: a restart tool or autopilot must not save first (card #335), or a session
+    /// that changed in between is saved twice.
     pub fn save_all(&self) -> crate::store::QuitStats {
         let parents: Vec<Option<String>> = self.sessions.iter().map(|s| s.parent.and_then(|p| self.sessions.iter().find(|x| x.id == p)).map(|p| p.key.clone())).collect();
         let list: Vec<(&crate::session::Session, Option<&str>)> = self.sessions.iter().zip(&parents).map(|(s, p)| (s, p.as_deref())).collect();
         crate::store::save_dirty(&list)
-    }
-
-    /// Quit path: the same, independent of earlier partial saves (a changed loaded session goes whole).
-    pub fn save_all_full(&self) -> crate::store::QuitStats {
-        self.save_all()
     }
 
     pub fn save(&self, sid: u64) {
