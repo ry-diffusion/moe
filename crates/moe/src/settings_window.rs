@@ -101,8 +101,8 @@ impl SettingsFingerprint {
             notifications: m.notifications,
             agent: m.agent,
             projects_len: m.projects.len(),
-            perm_rules_len: m.perm_rules.len(),
-            plugins_state: m.plugins.plugins().into_iter().map(|p| (p.name, p.enabled, p.error)).collect(),
+            perm_rules_len: m.host.perm_rules.len(),
+            plugins_state: m.host.plugins.plugins().into_iter().map(|p| (p.name, p.enabled, p.error)).collect(),
             profiles: m.agent_profiles.iter().map(|p| (p.id.clone(), p.agent.clone(), p.label.clone())).collect(),
             models_counts: AgentKind::ALL.into_iter().map(|a| (a, m.models_for(a).len())).collect(),
         }
@@ -210,7 +210,7 @@ impl SettingsWindow {
         &mut self.perms
     }
     pub fn main_rules(&self, cx: &gpui::App) -> Vec<moe_core::permrules::PermRule> {
-        self.main.read(cx).perm_rules.clone()
+        self.main.read(cx).host.perm_rules.clone()
     }
     pub fn main_handle(&self) -> Entity<Moe> {
         self.main.clone()
@@ -506,7 +506,7 @@ impl Render for SettingsWindow {
         );
 
         // Plugins: clean cards with semantic icons, deduplicated capability pills (hover for full paths), and toggle.
-        let plugins = m.plugins.plugins();
+        let plugins = m.host.plugins.plugins();
         let mono = cx.theme().mono_font_family.clone();
         let mut group = SettingGroup::new().description(i.t("set-plugins-hint"));
         for pl in plugins {

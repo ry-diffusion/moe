@@ -157,11 +157,6 @@ pub struct Moe {
     pub follow: bool,
     /// Expanded cards: (session id, item index).
     pub open: HashSet<(u64, usize)>,
-    pub plugins: moe_plugins::Host,
-    pub plugin_overrides: BTreeMap<String, bool>,
-    plugin_approved: BTreeMap<String, Vec<String>>,
-    plugin_version: u64,
-    plugin_cards_version: u64,
     pub(crate) toasts: crate::toast::Toasts,
     /// Texture per image address. The `Arc<[u8]>` is kept so the address can't be reused while cached.
     textures: HashMap<usize, (Arc<[u8]>, Arc<gpui::Image>)>,
@@ -170,8 +165,6 @@ pub struct Moe {
     /// Inspector "Review" totals per session, keyed by a cheap transcript fingerprint.
     review_cache: std::cell::RefCell<HashMap<u64, (cache::ReviewKey, std::rc::Rc<Vec<(String, usize, usize)>>)>>,
     segments_cache: HashMap<(u64, usize), (usize, Arc<Vec<moe_core::Segment>>)>,
-    /// Persistent permission rules, global and per project (card #66).
-    pub perm_rules: Vec<moe_core::permrules::PermRule>,
     composer_empty: bool,
     notify_scheduled: bool,
     pub selected_sessions: HashSet<u64>,
@@ -414,7 +407,10 @@ impl Moe {
         let mut me = Moe {
             i18n,
             host: {
-                let mut h = moe_host::host::Host::new();
+                let mut h = moe_host::host::Host::with_plugins(plugins);
+                h.plugin_overrides = s.plugins.clone();
+                h.plugin_approved = s.plugin_approved.clone();
+                h.perm_rules = perm::load_rules();
                 h.cards_by_id = Arc::new(boot.cards.iter().map(|c| (c.id, c.clone())).collect());
                 h.cards_sorted = Arc::new(cache::sorted_cards(boot.cards.iter().cloned()));
                 h.card_meta = Arc::new(boot.meta);
@@ -471,17 +467,11 @@ impl Moe {
             list_key: None,
             follow: true,
             open: HashSet::new(),
-            plugins,
-            plugin_overrides: s.plugins.clone(),
-            plugin_approved: s.plugin_approved.clone(),
-            plugin_version: 0,
-            plugin_cards_version: 0,
             toasts: crate::toast::Toasts::default(),
             textures: HashMap::new(),
             review_cache: std::cell::RefCell::default(),
             board_prefs: std::cell::RefCell::default(),
             segments_cache: HashMap::new(),
-            perm_rules: perm::load_rules(),
             composer_empty: true,
             notify_scheduled: false,
             selected_sessions: HashSet::new(),

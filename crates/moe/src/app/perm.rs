@@ -75,16 +75,16 @@ impl Moe {
         if let Some(s) = self.session_mut(sid) {
             answer_verdict(s, idx, verdict, || note);
         }
-        if !self.perm_rules.contains(&rule) {
-            self.perm_rules.push(rule);
-            save_rules(&self.perm_rules);
+        if !self.host.perm_rules.contains(&rule) {
+            self.host.perm_rules.push(rule);
+            save_rules(&self.host.perm_rules);
         }
         cx.notify();
     }
 
     pub fn set_perm_rules(&mut self, rules: Vec<PermRule>, cx: &mut Context<Self>) {
-        self.perm_rules = rules;
-        save_rules(&self.perm_rules);
+        self.host.perm_rules = rules;
+        save_rules(&self.host.perm_rules);
         cx.notify();
     }
 
@@ -112,6 +112,6 @@ mod tests {
         assert_eq!(load_rules(), rules);
         save_rules(&[]);
         crate::store::flush();
-        assert!(load_rules().is_empty());
+        assert_eq!(load_rules(), Vec::<PermRule>::new());
     }
 }

@@ -202,7 +202,7 @@ impl Moe {
 
     /// Plugins with the "board" permission (Backboard) hear every move made in Moe.
     fn plugins_card_moved(&self, card: &Card, from: &str) {
-        self.plugins.card_moved(card, from);
+        self.host.plugins.card_moved(card, from);
     }
 
     /// For lane changes the store makes itself (a lease takes inbox → building, an expiry building →
