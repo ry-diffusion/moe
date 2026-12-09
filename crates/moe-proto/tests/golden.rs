@@ -137,6 +137,11 @@ fn commands() -> Vec<Command> {
         Command::MoveCard { card: 7, lane: Lane::Ready, note: Some(s("Verified.")), depends_on: Some(vec![3]), project: Some(s("/work/demo")) },
         Command::DecideCard { card: 7, text: s("Use a flag."), project: Some(s("/work/demo")) },
         Command::AcknowledgeConsequences { card: 7, project: Some(s("/work/demo")) },
+        Command::SetAutopilot { project: s("/work/demo"), on: true },
+        Command::SetGate { on: false },
+        Command::SetFsd { project: s("/work/demo"), on: true },
+        Command::SetCouncilPick { project: s("/work/demo"), role: s("risk"), agent: Some(s("codex")), model: Some(s("some-model")) },
+        Command::CouncilOverturn { decision: 12 },
         Command::TermOpen { cwd: Some(s("/work/demo")), title: Some(s("dev server")) },
         Command::TermInput { tab: s("t-1"), data: s("bHMK") },
         Command::TermResize { tab: s("t-1"), cols: 120, rows: 40 },
@@ -160,6 +165,7 @@ fn events() -> Vec<Event> {
         Event::PermissionRequested { session_id: s("a1b2c3"), index: 5, permission: permission() },
         Event::CardChanged { card: card() },
         Event::BoardVersion { version: 88 },
+        Event::SettingsChanged { project: Some(s("/work/demo")), values: serde_json::from_value(json!({"autopilot": true, "fsd": true})).unwrap() },
         Event::Notice { level: NoticeLevel::Warn, title: s("Disk is low"), body: Some(s("2 GB left.")), session_id: Some(s("a1b2c3")) },
         Event::ResourceSample { cpu_percent: 12.5, mem_bytes: 1_073_741_824, processes: 214 },
         Event::TermOutput { tab: s("t-1"), data: s("aGkK") },
@@ -199,6 +205,14 @@ fn extended_commands_match_their_fixtures() {
     golden("command_archive_bulk", &cmd(Command::Archive { session_id: s("a1b2c3"), session_ids: vec![s("d4e5f6"), s("0a1b2c")] }));
 }
 
+/// The cleared forms of the settings commands (card #351): the `auto` item of a council role, and a model-only pick.
+#[test]
+fn settings_commands_match_their_cleared_fixtures() {
+    golden("command_set_council_pick_auto", &cmd(Command::SetCouncilPick { project: s("/work/demo"), role: s("risk"), agent: None, model: None }));
+    golden("command_set_council_pick_engine", &cmd(Command::SetCouncilPick { project: s("/work/demo"), role: s("risk"), agent: Some(s("claude")), model: None }));
+    golden("event_settings_changed_global", &ev(Event::SettingsChanged { project: None, values: serde_json::from_value(json!({"gate": false})).unwrap() }));
+}
+
 #[test]
 fn events_match_their_fixtures() {
     for e in events() {
@@ -231,7 +245,7 @@ fn every_kind_has_a_fixture_and_every_fixture_a_kind() {
     let kinds: Vec<_> = events().iter().map(Event::kind).collect();
     assert_eq!(kinds, Event::KINDS, "Event::KINDS and the event samples disagree");
 
-    let mut want: BTreeSet<String> = ["hello", "hello_fresh", "welcome", "error_codes", "event_unknown_kind", "event_unknown_error_code", "command_answer_permission_answers", "command_answer_permission_remember", "command_answer_permission_remember_never", "command_archive_bulk"].map(s).into();
+    let mut want: BTreeSet<String> = ["hello", "hello_fresh", "welcome", "error_codes", "event_unknown_kind", "event_unknown_error_code", "command_answer_permission_answers", "command_answer_permission_remember", "command_answer_permission_remember_never", "command_archive_bulk", "command_set_council_pick_auto", "command_set_council_pick_engine", "event_settings_changed_global"].map(s).into();
     want.extend(Command::KINDS.iter().map(|k| format!("command_{k}")));
     want.extend(Event::KINDS.iter().map(|k| format!("event_{k}")));
     let have: BTreeSet<String> = fs::read_dir(dir())

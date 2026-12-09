@@ -105,6 +105,20 @@ impl<'a> PickSpec<'a> {
     }
 }
 
+/// Sets a role's `<key>_agent` and `<key>_model` together. A council role (`council_<role>_...`) goes through the
+/// protocol as `SetCouncilPick` (card #351); the orchestrator and worker roles still write the settings directly.
+fn set_pick(entity: &gpui::Entity<Moe>, cx: &mut gpui::App, proj: &Path, (ka, km): (&str, &str), agent: Option<&str>, model: Option<&str>) {
+    let role = ka.strip_prefix("council_").and_then(|r| r.strip_suffix("_agent")).filter(|r| moe_core::council::ROLES.contains(r));
+    if let Some(role) = role {
+        let cmd = moe_proto::Command::SetCouncilPick { project: proj.display().to_string(), role: role.to_string(), agent: agent.map(str::to_string), model: model.map(str::to_string) };
+        entity.update(cx, |this, cx| this.set_setting_via_client(cmd, cx));
+        return;
+    }
+    crate::orchestra::set_project_pick(proj, ka, agent);
+    crate::orchestra::set_project_pick(proj, km, model);
+    entity.update(cx, Moe::board_changed);
+}
+
 /// Optional auto item, one item per engine, then the models.
 pub(crate) fn pick_menu(mut menu: PopupMenu, entity: &gpui::Entity<Moe>, proj: &Path, spec: PickSpec<'_>) -> PopupMenu {
     let PickSpec { key, engines, ticked, eff, models, auto, model_label, default_item, on_engine, on_model } = spec;
@@ -112,9 +126,7 @@ pub(crate) fn pick_menu(mut menu: PopupMenu, entity: &gpui::Entity<Moe>, proj: &
     if let Some(auto) = auto {
         let (e0, p0, ka0, km0) = (entity.clone(), proj.to_path_buf(), ka.clone(), km.clone());
         menu = menu.item(PopupMenuItem::new(auto).checked(ticked.is_none()).on_click(move |_, _, cx| {
-            crate::orchestra::set_project_pick(&p0, &ka0, None);
-            crate::orchestra::set_project_pick(&p0, &km0, None);
-            e0.update(cx, Moe::board_changed);
+            set_pick(&e0, cx, &p0, (&ka0, &km0), None, None);
         }));
     }
     for &a in engines {
@@ -124,9 +136,7 @@ pub(crate) fn pick_menu(mut menu: PopupMenu, entity: &gpui::Entity<Moe>, proj: &
             EngineModel::WorkerDefault(orch, first) => crate::orchestra::picks::worker_default_model(*orch, Some(a), first),
         };
         menu = menu.item(PopupMenuItem::new(a.name()).checked(ticked == Some(a)).on_click(move |_, _, cx| {
-            crate::orchestra::set_project_pick(&p, &ka, Some(a.code()));
-            crate::orchestra::set_project_pick(&p, &km, def_m.as_deref());
-            e.update(cx, Moe::board_changed);
+            set_pick(&e, cx, &p, (&ka, &km), Some(a.code()), def_m.as_deref());
         }));
     }
     if !models.is_empty() {
@@ -148,8 +158,8 @@ pub(crate) fn pick_menu(mut menu: PopupMenu, entity: &gpui::Entity<Moe>, proj: &
             menu = menu.item(PopupMenuItem::new(md.name).checked(on).on_click(move |_, _, cx| {
                 match on_model {
                     ModelClick::PinEngine => {
-                        crate::orchestra::set_project_pick(&p, &ka, Some(agent.code()));
-                        crate::orchestra::set_project_pick(&p, &km, Some(&id));
+                        set_pick(&e, cx, &p, (&ka, &km), Some(agent.code()), Some(&id));
+                        return;
                     }
                     ModelClick::ModelOnly => crate::orchestra::set_project_pick(&p, &km, Some(&id)),
                     ModelClick::ToggleOff => crate::orchestra::set_project_pick(&p, &km, if on { None } else { Some(&id) }),

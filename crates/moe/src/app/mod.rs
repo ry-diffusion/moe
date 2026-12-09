@@ -31,6 +31,7 @@ mod read;
 mod send;
 mod sessions;
 mod settings;
+mod settings_write;
 mod sleep;
 mod board_write;
 mod write;

@@ -1,0 +1,10 @@
+{
+  "data": {
+    "agent": "claude",
+    "project": "/work/demo",
+    "role": "risk"
+  },
+  "id": "c-1",
+  "type": "set_council_pick",
+  "v": 1
+}
