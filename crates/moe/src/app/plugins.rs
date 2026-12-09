@@ -244,32 +244,32 @@ impl Moe {
         let super::BoardSnapshot { cards, meta, council, revs, personas } = snap;
         // One change set: the cards that differ from the cache go to the board's followers, a vanished card asks them to resync.
         if self.hub.board_watched() {
-            for c in cards.iter().filter(|c| self.cards_by_id.get(&c.id) != Some(c)) {
+            for c in cards.iter().filter(|c| self.host.cards_by_id.get(&c.id) != Some(c)) {
                 self.publish_card(c);
             }
             let ids: std::collections::HashSet<i64> = cards.iter().map(|c| c.id).collect();
-            if self.cards_by_id.keys().any(|id| !ids.contains(id)) {
+            if self.host.cards_by_id.keys().any(|id| !ids.contains(id)) {
                 self.hub.board_resync();
             }
         }
-        self.personas_by_card = Arc::new(personas);
-        self.cards_by_id = Arc::new(cards.iter().map(|c| (c.id, c.clone())).collect());
-        self.cards_sorted = Arc::new(super::cache::sorted_cards(cards.iter().cloned()));
+        self.host.personas_by_card = Arc::new(personas);
+        self.host.cards_by_id = Arc::new(cards.iter().map(|c| (c.id, c.clone())).collect());
+        self.host.cards_sorted = Arc::new(super::cache::sorted_cards(cards.iter().cloned()));
         // Built here, not per row per frame.
         let flags = cards.iter().map(|c| {
             let back = meta.get(&c.id).is_some_and(|m| m.sent_back);
             let reviewing = self.host.sessions.iter().any(|r| r.role == "reviewer" && r.card_id == Some(c.id) && !r.archived);
             (c.id, (back, reviewing))
         });
-        self.card_flags = Arc::new(flags.collect());
-        self.card_meta = Arc::new(meta);
-        self.council_cache = Arc::new(council);
+        self.host.card_flags = Arc::new(flags.collect());
+        self.host.card_meta = Arc::new(meta);
+        self.host.council_cache = Arc::new(council);
         (cards, revs)
     }
 
     /// Opens the worker session for card `#id`, or its project board if no worker session exists.
     pub fn open_card_ref(&mut self, id: i64, cx: &mut Context<Self>) {
-        let Some(card) = self.cards_by_id.get(&id).cloned() else { return };
+        let Some(card) = self.host.cards_by_id.get(&id).cloned() else { return };
         if let Some(wid) = card
             .session_key
             .as_ref()

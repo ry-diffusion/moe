@@ -300,7 +300,7 @@ impl Moe {
 
     /// An idle worker whose card is still in building may have lost its last `board_move` to the closed socket.
     fn nudge_idle_workers(&mut self, dry: bool, cx: &mut Context<Self>) {
-        let cards = self.cards_by_id.clone();
+        let cards = self.host.cards_by_id.clone();
         let todo: Vec<u64> = self
             .host.sessions
             .iter()
@@ -623,7 +623,7 @@ impl Moe {
                 if let Some(list) = blockers_list(id) {
                     return Err(format!("card #{id} cannot be integrated while blocked by {list}"));
                 }
-                if self.integrating.is_some() {
+                if self.host.integrating.is_some() {
                     return Err("another card is being integrated; merges are serial. Try again when it is done.".into());
                 }
                 let branch = card.branch.clone().ok_or("this card has no branch to merge")?;
@@ -631,7 +631,7 @@ impl Moe {
                     self.consequences_before_integrate(&card, true, cx);
                     return Err(format!("card #{id} is waiting for its pre-integrate consequences report; Moe is computing it in the background. Try integrate again when it appears on the card."));
                 };
-                self.integrating = Some(id);
+                self.host.integrating = Some(id);
                 // Written before the merge: a crash mid-integrate is found from this marker and the checkout.
                 crate::store::log_card("gate log", id, "gate", &format!("{}base={} head={}", super::resume::INTEGRATE_STARTED, revision.base, revision.head));
                 let project2 = project.clone();
@@ -749,9 +749,9 @@ impl Moe {
                             return Ok(format!("ADR written: {} (not committed: the checkout is not on the base branch; commit it with the work)", file.display()));
                         }
                         let card = a["card"].as_i64();
-                        if adr_decision(this.integrating) == AdrDecision::Defer {
+                        if adr_decision(this.host.integrating) == AdrDecision::Defer {
                             // An integrate is mid-merge in this checkout (index.lock): commit once it ends.
-                            this.adr_deferred.push((project.clone(), card, commit));
+                            this.host.adr_deferred.push((project.clone(), card, commit));
                             return Ok(format!("ADR written: {} (an integrate is running; it is committed right after, a failure is logged as a note on the card)", file.display()));
                         }
                         spawn_adr_commit(project.clone(), card, commit, cx);

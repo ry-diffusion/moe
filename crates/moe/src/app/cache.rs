@@ -206,12 +206,12 @@ impl Moe {
     /// The project's cards from the in-memory cache (refreshed on every card change), in the board's order.
     /// Every cached card, urgent first, then oldest first (the order `Db::cards` returns).
     pub fn cards_in_order(&self) -> Arc<Vec<moe_db::Card>> {
-        self.cards_sorted.clone()
+        self.host.cards_sorted.clone()
     }
 
     pub fn project_cards(&self, project: &std::path::Path) -> Vec<moe_db::Card> {
         let key = crate::orchestra::project_key(project);
-        self.cards_sorted.iter().filter(|c| c.project == key).cloned().collect()
+        self.host.cards_sorted.iter().filter(|c| c.project == key).cloned().collect()
     }
 
     pub fn review(&self, s: &crate::session::Session) -> std::rc::Rc<Vec<(String, usize, usize)>> {

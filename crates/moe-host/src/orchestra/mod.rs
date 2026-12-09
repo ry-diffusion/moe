@@ -113,6 +113,12 @@ pub fn short(s: &str, n: usize) -> String {
     if t.len() < s.len() { format!("{t}…") } else { t }
 }
 
+/// The files of a written ADR and the message of the commit that records them.
+pub struct AdrCommit {
+    pub touched: Vec<std::path::PathBuf>,
+    pub msg: String,
+}
+
 #[cfg(test)]
 mod lean_tests {
     use super::*;

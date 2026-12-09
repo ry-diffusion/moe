@@ -219,19 +219,19 @@ impl Moe {
     /// `send` that has not landed and put the old lane back), off the UI thread. Bursts coalesce into one more
     /// read. A snapshot read before an in-place edit of the cards cache is dropped and read again.
     fn refresh_board_async(&mut self, cx: &mut Context<Self>) {
-        if self.board_inflight {
-            self.board_again = true;
+        if self.host.board_inflight {
+            self.host.board_again = true;
             return;
         }
-        self.board_inflight = true;
+        self.host.board_inflight = true;
         cx.spawn(async move |this, cx| {
             loop {
-                let Ok(edits) = this.update(cx, |this, _| this.card_edits) else { return };
+                let Ok(edits) = this.update(cx, |this, _| this.host.card_edits) else { return };
                 let snap = crate::store::call("board snapshot", |db| crate::app::build_board_snapshot(db)).await;
                 let again = this.update(cx, |this, cx| {
-                    let mut again = std::mem::take(&mut this.board_again);
+                    let mut again = std::mem::take(&mut this.host.board_again);
                     match snap {
-                        Some(snap) if edits == this.card_edits => {
+                        Some(snap) if edits == this.host.card_edits => {
                             let (cards, revs) = this.apply_board_snapshot(snap);
                             this.ensure_consequences(&cards, &revs, cx);
                             this.autopilot_soon(cx);
@@ -240,7 +240,7 @@ impl Moe {
                         None => {}
                     }
                     if !again {
-                        this.board_inflight = false;
+                        this.host.board_inflight = false;
                     }
                     cx.notify();
                     again
@@ -255,10 +255,10 @@ impl Moe {
 
     /// Puts a card the UI just changed into the cards caches, in place (same position: a move changes no sort key).
     pub(crate) fn put_card_in_cache(&mut self, card: &Card) {
-        self.card_edits += 1;
+        self.host.card_edits += 1;
         self.publish_card(card);
-        Arc::make_mut(&mut self.cards_by_id).insert(card.id, card.clone());
-        let sorted = Arc::make_mut(&mut self.cards_sorted);
+        Arc::make_mut(&mut self.host.cards_by_id).insert(card.id, card.clone());
+        let sorted = Arc::make_mut(&mut self.host.cards_sorted);
         if let Some(slot) = sorted.iter_mut().find(|c| c.id == card.id) {
             *slot = card.clone();
         }
@@ -267,7 +267,7 @@ impl Moe {
     /// A card from the in-memory cache; the database only when the cache has not seen it yet.
     pub(crate) fn cached_card(&self, id: i64) -> Option<Card> {
         // The fallback was `self.cached_card(id)` (#314), which recursed forever on a miss.
-        self.cards_by_id.get(&id).cloned().or_else(|| store::read("card", |db| db.card(id)))
+        self.host.cards_by_id.get(&id).cloned().or_else(|| store::read("card", |db| db.card(id)))
     }
 
     /// An idle compaction ended: flush notices that waited in the queue meanwhile and stop

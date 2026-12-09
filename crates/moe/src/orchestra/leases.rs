@@ -193,10 +193,10 @@ impl Moe {
     /// write is never a fire-and-forget `send`: its result decides who owns the card). The heartbeats go first
     /// in the same job, as they always did. The UI thread only reacts to the cards that expired.
     fn lease_tick(&mut self, beats: Vec<(i64, i64)>, cx: &mut Context<Self>) {
-        if self.lease_tick_inflight {
+        if self.host.lease_tick_inflight {
             return;
         }
-        self.lease_tick_inflight = true;
+        self.host.lease_tick_inflight = true;
         cx.spawn(async move |this, cx| {
             let expired = store::call("lease tick", move |db| {
                 for (id, epoch) in beats {
@@ -207,7 +207,7 @@ impl Moe {
             .await
             .unwrap_or_default();
             let _ = this.update(cx, |this, cx| {
-                this.lease_tick_inflight = false;
+                this.host.lease_tick_inflight = false;
                 this.leases_expired(expired, cx);
             });
         })
@@ -259,7 +259,7 @@ impl Moe {
         let watching: Vec<String> = self.check_watches.iter().map(|w| w.session.clone()).collect();
         let mut archived = vec![];
         // The lane comes from the cards cache (refreshed on every board change); only a card the cache lacks is read.
-        let cards = self.cards_by_id.clone();
+        let cards = self.host.cards_by_id.clone();
         for s in &mut self.host.sessions {
             if !matches!(s.role.as_str(), "worker" | "reviewer") {
                 continue;
