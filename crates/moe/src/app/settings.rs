@@ -16,8 +16,8 @@ impl Moe {
             cwd: Some(self.cwd.clone()),
             level: Some(self.level.code().into()),
             projects: self.projects.clone(),
-            plugins: self.plugin_overrides.clone(),
-            plugin_approved: self.plugin_approved.clone(),
+            plugins: self.host.plugin_overrides.clone(),
+            plugin_approved: self.host.plugin_approved.clone(),
             thinking: Some(self.thinking_expanded),
             thinking_display: Some(self.thinking_display.clone()),
             perm_mode: Some(self.new_perm_mode.clone()),
@@ -166,7 +166,7 @@ impl Moe {
 
     pub fn set_lang(&mut self, lang: Lang, _window: &mut Window, cx: &mut Context<Self>) {
         self.i18n = I18n::new(lang);
-        self.plugins.set_lang(lang.code());
+        self.host.plugins.set_lang(lang.code());
         cx.set_menus(crate::menus(&self.i18n));
         self.save_settings();
         cx.notify();

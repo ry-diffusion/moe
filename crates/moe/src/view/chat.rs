@@ -482,7 +482,7 @@ impl Moe {
     /// Startup screen while plugins compile/load.
     pub(super) fn splash(&self, p: &Pal) -> AnyElement {
         let p = *p;
-        let loading = self.plugins.shared.lock().unwrap().loading.clone();
+        let loading = self.host.plugins.shared.lock().unwrap().loading.clone();
         let text = match loading {
             Some(name) => self.i18n.ta("boot-plugin", &[("name", name.into())]),
             None => self.i18n.t("boot"),

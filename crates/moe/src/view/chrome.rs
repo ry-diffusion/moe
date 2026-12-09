@@ -207,7 +207,7 @@ impl Moe {
         let plugin_views = self.plugin_views_snapshot();
         let active_plugin_view = self.host.current.and_then(|s| self.shown_plugin_key(s, &plugin_views));
         let (plugin_buttons, pending_busy): (Vec<(String, String, String, &'static str, Option<Hsla>, bool, bool)>, bool) = {
-            let sh = self.plugins.shared.lock().unwrap();
+            let sh = self.host.plugins.shared.lock().unwrap();
             let btns: Vec<_> = sh
                 .views
                 .iter()

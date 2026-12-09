@@ -35,14 +35,14 @@ impl Moe {
         let files = self.review(s);
         let (add, rem) = files.iter().fold((0, 0), |acc, f| (acc.0 + f.1, acc.1 + f.2));
         let children: Vec<&Session> = self.host.sessions.iter().filter(|c| c.parent == Some(s.id) && c.role != "side").collect();
-        let panels: Vec<((String, String), moe_plugins::wit_ui::Panel)> = self.plugins.shared.lock().unwrap().panels.iter().map(|(k, v)| (k.clone(), v.clone())).collect();
+        let panels: Vec<((String, String), moe_plugins::wit_ui::Panel)> = self.host.plugins.shared.lock().unwrap().panels.iter().map(|(k, v)| (k.clone(), v.clone())).collect();
         let cost = u.cost.as_ref().map(|(a, c)| if c == "USD" { format!("{}{a:.2}", '$') } else { format!("{a:.2} {c}") });
         let home = moe_db::home_dir().display().to_string();
         let parent = s.cwd.parent().map_or_default(|p| {
             let s = p.display().to_string();
             if home.is_empty() { s } else { s.replace(&home, "~") }
         });
-        let connectors = if s.t.mcp.is_empty() { self.plugins.mcp_servers().len() + 1 } else { s.t.mcp.len() };
+        let connectors = if s.t.mcp.is_empty() { self.host.plugins.mcp_servers().len() + 1 } else { s.t.mcp.len() };
         let attention = s.t.mcp.iter().filter(|m| matches!(m.status.as_str(), "failed" | "needs-auth")).count();
         let sid = s.id;
         let (ctx_open, mcp_open) = (self.open.contains(&(sid, CTX_KEY)), self.open.contains(&(sid, MCP_KEY)));
@@ -310,7 +310,7 @@ impl Moe {
                 );
             }
         }
-        let busy_plugins = self.plugins.busy_plugins();
+        let busy_plugins = self.host.plugins.busy_plugins();
         for ((plugin, _), panel) in panels {
             let is_busy = busy_plugins.contains(&plugin);
             content = content.child({
@@ -428,7 +428,7 @@ impl Moe {
         let p = *p;
         let sid = s.id;
         let servers: Vec<moe_core::McpServer> = if s.t.mcp.is_empty() {
-            let mut v: Vec<moe_core::McpServer> = self.plugins.mcp_servers().iter().filter_map(|m| m["name"].as_str()).map(|n| moe_core::McpServer { name: n.into(), status: "pending".into(), error: None }).collect();
+            let mut v: Vec<moe_core::McpServer> = self.host.plugins.mcp_servers().iter().filter_map(|m| m["name"].as_str()).map(|n| moe_core::McpServer { name: n.into(), status: "pending".into(), error: None }).collect();
             v.push(moe_core::McpServer { name: "moe".into(), status: "pending".into(), error: None });
             v
         } else {

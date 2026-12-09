@@ -79,7 +79,7 @@ impl Moe {
         if self.pump_toasts() {
             cx.notify();
         }
-        for c in self.plugins.take_commands() {
+        for c in self.host.plugins.take_commands() {
             tracing::info!(?c, "plugin command");
             match c {
                 moe_plugins::Command::Send { session, text } => {
@@ -110,11 +110,11 @@ impl Moe {
             cx.notify();
         }
         let (v, cv) = {
-            let s = self.plugins.shared.lock().unwrap();
+            let s = self.host.plugins.shared.lock().unwrap();
             (s.version, s.cards_version)
         };
-        let (repaint, reload) = plugin_changes((self.plugin_version, self.plugin_cards_version), (v, cv));
-        (self.plugin_version, self.plugin_cards_version) = (v, cv);
+        let (repaint, reload) = plugin_changes((self.host.plugin_version, self.host.plugin_cards_version), (v, cv));
+        (self.host.plugin_version, self.host.plugin_cards_version) = (v, cv);
         // Busy toggles and band changes only repaint; the cards cache reloads when a plugin changed cards.
         if reload {
             self.refresh_cards_cache();
@@ -298,22 +298,22 @@ impl Moe {
     }
 
     pub fn plugin_action(&self, plugin: &str, action: String) {
-        self.plugins.action(plugin, action, self.cur().map(wit_session));
+        self.host.plugins.action(plugin, action, self.cur().map(wit_session));
     }
 
     /// Turns a plugin on/off and restarts the plugin host so it takes effect.
     pub fn set_plugin_enabled(&mut self, name: &str, on: bool, cx: &mut Context<Self>) {
         tracing::info!(plugin = name, on, "plugin toggled");
-        self.plugin_overrides.insert(name.to_string(), on);
+        self.host.plugin_overrides.insert(name.to_string(), on);
         // Turning a plugin on is the approval of the permissions its card lists.
-        if on && let Some(m) = self.plugins.plugins().into_iter().find(|m| m.name == name) {
-            self.plugin_approved.insert(name.to_string(), m.permissions);
+        if on && let Some(m) = self.host.plugins.plugins().into_iter().find(|m| m.name == name) {
+            self.host.plugin_approved.insert(name.to_string(), m.permissions);
         }
         self.save_settings();
-        self.plugins = moe_plugins::Host::start(&builtin_plugins_dir(), &moe_plugins::plugins_dir(), &self.plugin_overrides, &self.plugin_approved, self.i18n.lang.code());
+        self.host.plugins = moe_plugins::Host::start(&builtin_plugins_dir(), &moe_plugins::plugins_dir(), &self.host.plugin_overrides, &self.host.plugin_approved, self.i18n.lang.code());
         self.toasts.retain_app();
-        self.plugin_version = u64::MAX;
-        self.plugin_cards_version = u64::MAX;
+        self.host.plugin_version = u64::MAX;
+        self.host.plugin_cards_version = u64::MAX;
         cx.notify();
     }
 }

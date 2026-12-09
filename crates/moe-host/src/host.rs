@@ -6,7 +6,7 @@
 //! app the shell holds one `Host` inside the `Moe` entity and reaches it in-process; the views
 //! keep only view state. Domains move here one at a time (sessions first).
 
-use std::collections::HashMap;
+use std::collections::{BTreeMap, HashMap};
 use std::path::PathBuf;
 use std::future::Future;
 use std::sync::{Arc, Mutex};
@@ -147,6 +147,16 @@ pub struct Host {
     pub autopilot: crate::orchestra::state::Autopilot,
     pub consequences: crate::orchestra::state::Consequences,
     pub council: crate::orchestra::state::Council,
+    // ---- plugins and permissions (card #449, stage 3) ----
+    /// The plugin host (wasm components on their own thread, ADR 0005).
+    pub plugins: moe_plugins::Host,
+    /// Plugin name → on/off over the plugin's default, and what the user approved when enabling it (ADR 0015).
+    pub plugin_overrides: BTreeMap<String, bool>,
+    pub plugin_approved: BTreeMap<String, Vec<String>>,
+    pub plugin_version: u64,
+    pub plugin_cards_version: u64,
+    /// Persistent permission rules, global and per project (card #66).
+    pub perm_rules: Vec<moe_core::permrules::PermRule>,
     pub runtime: Runtime,
     pub changes: Changes,
 }
@@ -158,7 +168,13 @@ impl Default for Host {
 }
 
 impl Host {
+    /// A host with no plugins loaded (tests, and before the shell hands over the real one).
     pub fn new() -> Self {
+        let nowhere = std::path::Path::new("/nonexistent/moe-host-no-plugins");
+        Self::with_plugins(moe_plugins::Host::start(nowhere, nowhere, &BTreeMap::new(), &BTreeMap::new(), "en"))
+    }
+
+    pub fn with_plugins(plugins: moe_plugins::Host) -> Self {
         Self {
             sessions: vec![],
             current: None,
@@ -181,6 +197,12 @@ impl Host {
             autopilot: crate::orchestra::state::Autopilot::default(),
             consequences: crate::orchestra::state::Consequences::default(),
             council: crate::orchestra::state::Council::default(),
+            plugins,
+            plugin_overrides: BTreeMap::new(),
+            plugin_approved: BTreeMap::new(),
+            plugin_version: 0,
+            plugin_cards_version: 0,
+            perm_rules: Vec::new(),
             runtime: Runtime::start(),
             changes: Changes::default(),
         }
