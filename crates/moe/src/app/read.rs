@@ -129,6 +129,7 @@ impl Moe {
             tracing::debug!(%id, kind = cmd.kind(), "in-process command");
             let r = match cmd {
                 Command::NewSession { .. } | Command::Send { .. } | Command::Steer { .. } | Command::Cancel { .. } | Command::Stop { .. } | Command::AnswerPermission { .. } | Command::Archive { .. } | Command::UploadBlob { .. } => self.write_command(&cmd, None, cx),
+                Command::MoveCard { .. } | Command::DecideCard { .. } | Command::AcknowledgeConsequences { .. } => self.board_command(&cmd, None, None, cx),
                 _ => self.read_command(&cmd, None),
             };
             self.hub.reply(cid, id, r, ts);
