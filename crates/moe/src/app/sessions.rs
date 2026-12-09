@@ -330,7 +330,7 @@ impl Moe {
     /// The current session: archive it, or unarchive it when it already is.
     pub fn archive(&mut self, cx: &mut Context<Self>) {
         let Some(id) = self.current else { return };
-        self.archive_sessions(vec![id], cx);
+        self.archive_via_client(vec![id], cx);
     }
 
     pub fn delete_current(&mut self, cx: &mut Context<Self>) {

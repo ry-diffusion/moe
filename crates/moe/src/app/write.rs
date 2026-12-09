@@ -219,21 +219,42 @@ impl Moe {
                 let text = self.stop_session(caller, id, end.unwrap_or(false), reason.as_deref().unwrap_or("stopped by its orchestrator"), cx).map_err(refused)?;
                 Ok(json!({"message": text}))
             }
-            Command::AnswerPermission { session_id, index, option_id } => {
+            Command::AnswerPermission { session_id, index, option_id, answers, remember } => {
                 let id = id_of(self, session_id)?;
                 let s = self.sessions.iter().find(|s| s.id == id).ok_or_else(|| missing("no such session"))?;
                 let Some(Item::Permission(p)) = s.t.items.get(*index) else { return Err(missing(format!("item {index} is not a permission request"))) };
                 if p.answer.is_some() {
                     return Err((ErrorCode::Conflict, "already answered".into()));
                 }
-                let option = p.options.iter().position(|o| o.id == *option_id).ok_or_else(|| bad(format!("no option {option_id:?}")))?;
-                self.apply_permission_answer(id, *index, option, cx);
+                match (option_id, answers, remember) {
+                    (Some(option_id), None, None) => {
+                        let option = p.options.iter().position(|o| o.id == *option_id).ok_or_else(|| bad(format!("no option {option_id:?}")))?;
+                        self.apply_permission_answer(id, *index, option, cx);
+                    }
+                    (None, Some(answers), None) => {
+                        if p.questions.is_empty() {
+                            return Err(bad("this request has no questions"));
+                        }
+                        self.apply_answers(id, *index, answers.clone());
+                        cx.notify();
+                    }
+                    (None, None, Some(r)) => {
+                        let Some(tool) = &p.tool else { return Err(bad("this request names no tool, so no rule can be made")) };
+                        // An argument tool without its argument would make a rule for the whole tool.
+                        if p.target.is_none() && moe_core::permrules::takes_argument(tool) {
+                            return Err(bad("this request has no argument to make a rule from"));
+                        }
+                        let verdict = if *r == moe_proto::Remember::Always { moe_core::permrules::Verdict::Allow } else { moe_core::permrules::Verdict::Deny };
+                        self.apply_rule_answer(id, *index, verdict, cx);
+                    }
+                    _ => return Err(bad("answer with exactly one of option_id, answers or remember")),
+                }
                 Ok(json!({"answered": true}))
             }
-            Command::Archive { session_id } => {
-                let id = id_of(self, session_id)?;
-                self.archive_sessions(vec![id], cx);
-                let archived = self.sessions.iter().find(|s| s.id == id).is_some_and(|s| s.archived);
+            Command::Archive { session_id, session_ids } => {
+                let ids = std::iter::once(session_id).chain(session_ids).map(|k| id_of(self, k)).collect::<Result<Vec<_>, _>>()?;
+                self.archive_sessions(ids.clone(), cx);
+                let archived = self.sessions.iter().find(|s| s.id == ids[0]).is_some_and(|s| s.archived);
                 Ok(json!({"archived": archived}))
             }
             Command::UploadBlob { mime, data } => {
@@ -277,10 +298,29 @@ impl Moe {
         if let Some(Item::Permission(p)) = s.t.items.get(idx)
             && let Some(o) = p.options.get(option)
         {
-            let cmd = Command::AnswerPermission { session_id: s.key.clone(), index: idx, option_id: o.id.clone() };
+            let cmd = Command::AnswerPermission { session_id: s.key.clone(), index: idx, option_id: Some(o.id.clone()), answers: None, remember: None };
             let _ = self.ui_command(cmd, cx);
         }
         cx.notify();
+    }
+}
+
+impl Moe {
+    /// "Always in this project" / "Never" on a permission: through the client.
+    pub fn answer_with_rule(&mut self, sid: u64, idx: usize, verdict: moe_core::permrules::Verdict, cx: &mut Context<Self>) {
+        let Some(s) = self.sessions.iter().find(|s| s.id == sid) else { return };
+        let remember = Some(if verdict == moe_core::permrules::Verdict::Allow { moe_proto::Remember::Always } else { moe_proto::Remember::Never });
+        let cmd = Command::AnswerPermission { session_id: s.key.clone(), index: idx, option_id: None, answers: None, remember };
+        let _ = self.ui_command(cmd, cx);
+        cx.notify();
+    }
+
+    /// Archive (or unarchive) sessions from the UI, as one set: `Archive` through the client. The target is
+    /// [`archive_target`](super::sessions::archive_target)'s, applied by the host to the whole set.
+    pub fn archive_via_client(&mut self, ids: Vec<u64>, cx: &mut Context<Self>) {
+        let mut keys = ids.iter().filter_map(|id| self.sessions.iter().find(|s| s.id == *id)).map(|s| s.key.clone());
+        let Some(first) = keys.next() else { return };
+        let _ = self.ui_command(Command::Archive { session_id: first, session_ids: keys.collect() }, cx);
     }
 }
 
@@ -481,7 +521,7 @@ mod tests {
         assert_eq!((session_id.as_str(), *index, permission.options[0].id.as_str()), ("wr-k", 0, "yes"));
 
         // The answer is a command through the same client; newer items land in the same pull.
-        let cid = client.send(Command::AnswerPermission { session_id: "wr-k".into(), index: 0, option_id: "yes".into() });
+        let cid = client.send(Command::AnswerPermission { session_id: "wr-k".into(), index: 0, option_id: Some("yes".into()), answers: None, remember: None });
         set(&m, vcx, id, |s| s.t.items.push(moe_core::Item::Chapter { title: "later".into() }));
         let got = pull(&m, vcx, &mut client);
         let kinds: Vec<_> = got.iter().map(|e| e.event.kind()).collect();
@@ -491,11 +531,11 @@ mod tests {
         assert_eq!(p.answer.as_deref(), Some("Allow"));
         // Answered once: a second answer, an unknown option and a non-permission item are refused.
         for (index, option, code) in [(0, "yes", ErrorCode::Conflict), (1, "yes", ErrorCode::NotFound)] {
-            let e = run(&m, vcx, Command::AnswerPermission { session_id: "wr-k".into(), index, option_id: option.into() }, None).unwrap_err();
+            let e = run(&m, vcx, Command::AnswerPermission { session_id: "wr-k".into(), index, option_id: Some(option.into()), answers: None, remember: None }, None).unwrap_err();
             assert_eq!(e.0, code);
         }
         set(&m, vcx, id, |s| s.t.items.push(perm_item("Run rm")));
-        let e = run(&m, vcx, Command::AnswerPermission { session_id: "wr-k".into(), index: 2, option_id: "maybe".into() }, None).unwrap_err();
+        let e = run(&m, vcx, Command::AnswerPermission { session_id: "wr-k".into(), index: 2, option_id: Some("maybe".into()), answers: None, remember: None }, None).unwrap_err();
         assert_eq!(e.0, ErrorCode::BadRequest);
         // The permission button path (the UI) answers by option position through the client.
         m.update(vcx, |m, cx| m.answer_permission(id, 2, 1, cx));
@@ -504,6 +544,82 @@ mod tests {
             _ => None,
         });
         assert_eq!(answer.as_deref(), Some("Reject"));
+    }
+
+    fn ask_item() -> Item {
+        let p: Permission = serde_json::from_value(json!({
+            "rpc_id": 8, "title": "Questions", "command": null, "answer": null, "options": [],
+            "questions": [{"header": "db", "question": "Which database?", "multi": false, "options": [["Postgres", ""], ["SQLite", ""]]}],
+            "picked": [[0]]
+        }))
+        .unwrap();
+        Item::Permission(p)
+    }
+
+    fn bash_item() -> Item {
+        let Item::Permission(mut p) = perm_item("Run ls") else { unreachable!() };
+        p.tool = Some("Bash".into());
+        p.target = Some("ls".into());
+        Item::Permission(p)
+    }
+
+    fn answer_of(m: &gpui::Entity<Moe>, vcx: &mut gpui::VisualTestContext, id: u64, idx: usize) -> Option<String> {
+        m.update(vcx, |m, _| match &m.sessions.iter().find(|s| s.id == id).unwrap().t.items[idx] {
+            Item::Permission(p) => p.answer.clone(),
+            _ => None,
+        })
+    }
+
+    /// The `AskUserQuestion` form and the "Always"/"Never" buttons are commands too: one of `option_id`, `answers`, `remember`.
+    #[gpui::test]
+    fn answers_and_remember_are_answered_through_the_client(cx: &mut TestAppContext) {
+        let (m, vcx) = moe(cx);
+        let id = add_session(&m, vcx, "wa-k", "chat", "/tmp/w347");
+        set(&m, vcx, id, |s| {
+            s.t.items.push(ask_item());
+            s.t.items.push(bash_item());
+            s.t.items.push(bash_item());
+        });
+        let ans = |index, option_id: Option<&str>, answers: Option<serde_json::Map<String, Value>>, remember| Command::AnswerPermission { session_id: "wa-k".into(), index, option_id: option_id.map(Into::into), answers, remember };
+        let mut form = serde_json::Map::new();
+        form.insert("Which database?".into(), json!("Postgres"));
+        // Exactly one way to answer; a form needs questions.
+        assert_eq!(run(&m, vcx, ans(0, Some("yes"), Some(form.clone()), None), None).unwrap_err().0, ErrorCode::BadRequest);
+        assert_eq!(run(&m, vcx, ans(0, None, None, None), None).unwrap_err().0, ErrorCode::BadRequest);
+        assert_eq!(run(&m, vcx, ans(1, None, Some(form.clone()), None), None).unwrap_err().0, ErrorCode::BadRequest);
+        run(&m, vcx, ans(0, None, Some(form), None), None).unwrap();
+        assert_eq!(answer_of(&m, vcx, id, 0).as_deref(), Some("Postgres"));
+        // "Never" stores a deny rule for this project and rejects the request.
+        run(&m, vcx, ans(1, None, None, Some(moe_proto::Remember::Never)), None).unwrap();
+        assert_eq!(answer_of(&m, vcx, id, 1).as_deref().map(str::is_empty), Some(false));
+        let rules = m.update(vcx, |m, _| m.perm_rules.len());
+        assert_eq!(rules, 1);
+        // The button path (answer_with_rule) is the same command.
+        m.update(vcx, |m, cx| m.answer_with_rule(id, 2, moe_core::permrules::Verdict::Allow, cx));
+        assert!(answer_of(&m, vcx, id, 2).is_some());
+        m.update(vcx, |m, _| {
+            m.perm_rules.clear();
+            super::super::perm::save_rules(&m.perm_rules);
+        });
+    }
+
+    /// `Archive` through the client is the UI's archive, single and bulk: a mixed set archives all (#294), a set
+    /// that is all archived unarchives; the MCP-side `stop_session end` is a different thing and untouched.
+    #[gpui::test]
+    fn archive_through_the_client_keeps_the_bulk_semantics(cx: &mut TestAppContext) {
+        let (m, vcx) = moe(cx);
+        let ids: Vec<u64> = ["wz-a", "wz-b", "wz-c"].map(|k| add_session(&m, vcx, k, "chat", "/tmp/w347")).to_vec();
+        let archived = |m: &gpui::Entity<Moe>, vcx: &mut gpui::VisualTestContext| m.update(vcx, |m, _| ids.iter().map(|i| m.sessions.iter().find(|s| s.id == *i).unwrap().archived).collect::<Vec<_>>());
+        // Single: archive, then unarchive.
+        let r = run(&m, vcx, Command::Archive { session_id: "wz-a".into(), session_ids: vec![] }, None).unwrap();
+        assert_eq!((r["archived"].clone(), archived(&m, vcx)), (json!(true), vec![true, false, false]));
+        // Mixed set: all archived, the one that already was stays archived.
+        m.update(vcx, |m, cx| m.archive_via_client(ids.clone(), cx));
+        assert_eq!(archived(&m, vcx), [true, true, true]);
+        // Every one archived: the set unarchives.
+        m.update(vcx, |m, cx| m.archive_via_client(ids.clone(), cx));
+        assert_eq!(archived(&m, vcx), [false, false, false]);
+        assert_eq!(run(&m, vcx, Command::Archive { session_id: "nobody".into(), session_ids: vec![] }, None).unwrap_err().0, ErrorCode::NotFound);
     }
 
     /// The pump costs a check when nothing is queued and nobody follows: the composer's client adds no per-frame work.
