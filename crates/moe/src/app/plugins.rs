@@ -231,7 +231,6 @@ impl Moe {
             .or_else(|| self.host.sessions.iter().find(|s| s.card_id == Some(id) && !s.archived))
             .map(|s| s.id)
         {
-            self.board = None;
             self.select(wid, cx);
             return;
         }

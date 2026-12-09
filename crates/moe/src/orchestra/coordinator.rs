@@ -27,7 +27,7 @@ impl Moe {
 
     /// Creates the project's coordinator without leaving the current view.
     fn spawn_coordinator(&mut self, project: PathBuf, request: Option<&str>, cx: &mut Context<Self>) -> u64 {
-        let (current, board) = (self.host.current, self.board.clone());
+        let (current, board, nav) = (self.host.current, self.board.clone(), self.nav.clone());
         let board_now = cards_json(&Self::board_cards(&project), &self.host.sessions);
         // The project's (or global) main agent and model, if the user picked them.
         let (agent, model) = role_pick(&project, "orch");
@@ -67,6 +67,8 @@ impl Moe {
         // create_session selects the new session; stay where the user was.
         self.host.current = current;
         self.board = board;
+        self.nav = nav;
+        self.save_nav();
         cx.notify();
         id
     }
