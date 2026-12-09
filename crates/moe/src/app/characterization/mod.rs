@@ -7,7 +7,9 @@
 //! `mcp.rs` is a child of `app::mcp` (it calls the private `handle_mcp`); `send.rs` and `board.rs` are here.
 
 mod board;
+mod nav;
 mod send;
+mod sessions;
 
 use gpui::{Entity, TestAppContext, VisualTestContext};
 use moe_acp::AgentKind;
@@ -35,6 +37,7 @@ pub(crate) fn moe(cx: &mut TestAppContext) -> (Entity<Moe>, &mut VisualTestConte
     view.update(vcx, |m, _| {
         m.host.sessions.clear();
         m.host.current = None;
+        m.nav = moe_ui::nav::Nav::default();
     });
     vcx.run_until_parked();
     (view, vcx)

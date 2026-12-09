@@ -14,6 +14,7 @@ use moe_acp::AgentKind;
 use moe_core::{Img, Level};
 use moe_i18n::{I18n, Lang};
 
+#[cfg(test)]
 use crate::session::Session;
 use crate::settings::Settings;
 
@@ -34,6 +35,9 @@ mod sessions;
 mod settings;
 mod settings_write;
 mod sleep;
+/// The setting that holds the back/forward history across restarts.
+const NAV_KEY: &str = "nav_history";
+
 mod board_write;
 mod write;
 #[cfg(test)]
@@ -113,9 +117,8 @@ pub struct Moe {
     /// Startup screen until plugins are ready.
     pub booting: bool,
     pub boot_started: Instant,
-    /// Back/forward through visited sessions.
-    nav: Vec<u64>,
-    nav_pos: usize,
+    /// Back/forward through the screens visited: sessions, boards and the new chat (card #450).
+    pub(crate) nav: moe_ui::nav::Nav,
     pub view_mode: TranscriptView,
     /// Session whose title is being edited, and its input.
     pub renaming: Option<u64>,
@@ -250,13 +253,7 @@ pub struct McpCall {
     pub reply: moe_mcp::Reply,
 }
 
-#[derive(Clone, Copy, PartialEq, Eq)]
-pub enum QueueAction {
-    Edit,
-    TakeBack,
-    SendNow,
-    Remove,
-}
+pub use moe_host::queue::QueueAction;
 
 pub use moe_host::host::CardMeta;
 
@@ -419,8 +416,7 @@ impl Moe {
             discovered_models: HashMap::new(),
             booting: true,
             boot_started: Instant::now(),
-            nav: vec![],
-            nav_pos: 0,
+            nav: moe_ui::nav::Nav::decode(&crate::store::setting(NAV_KEY).unwrap_or_default()),
             view_mode: TranscriptView::Normal,
             renaming: None,
             rename_input: cx.new(|cx| gpui::component::input::InputState::new(window, cx)),
@@ -815,7 +811,6 @@ impl Moe {
 
     /// Opens a session from sidebar/global search and jumps straight to the first match (#68).
     pub fn open_search_hit(&mut self, sid: u64, query: String, window: &mut Window, cx: &mut Context<Self>) {
-        self.board = None;
         self.select(sid, cx);
         if !query.trim().is_empty() {
             self.chat_find_open = true;

@@ -1,10 +1,10 @@
 
 use gpui::{Context, Window};
-use moe_acp::AgentKind;
 use moe_core::Img;
 use serde_json::json;
 
 use crate::session::PendingMessage;
+use moe_host::queue::{ChangeDone, Next, QueuePlan, SteerDone};
 use super::*;
 
 impl Moe {
@@ -31,29 +31,22 @@ impl Moe {
         self.persist_pending();
     }
 
-    /// Sends the session's oldest local message once the agent is idle.
+    /// Sends the session's oldest local message once the agent is idle (the host decides which, see `Host::next_queued`).
     pub fn send_queued(&mut self, sid: u64, cx: &mut Context<Self>) {
-        if self.sleeping_until(sid).is_some() {
-            return;
+        let asleep = self.sleeping_until(sid).is_some();
+        match self.host.next_queued(sid, asleep) {
+            None => {}
+            Some(Next::Blocks(blocks)) => {
+                self.send_blocks_next(sid, blocks, true, cx);
+                self.persist_pending();
+            }
+            Some(Next::System { text, kind }) => self.sent_from_queue(sid, |this, cx| this.send_system(sid, text, &kind, cx), cx),
+            Some(Next::User { text, images }) => self.sent_from_queue(sid, |this, cx| this.send_user(sid, text, images, cx), cx),
         }
-        let Some(s) = self.session_mut(sid) else { return };
-        if s.flush_blocked() {
-            return;
-        }
-        let handoff = s.queued.first().is_some_and(|m| m.system.as_deref() == Some("migrate"));
-        if !handoff && let Some(blocks) = s.queue.pop_front() {
-            self.send_blocks_next(sid, blocks, true, cx);
-            self.persist_pending();
-            return;
-        }
-        if s.queued.is_empty() {
-            return;
-        }
-        let message = s.queued.remove(0);
-        match message.system {
-            Some(kind) => self.send_system(sid, message.text, &kind, cx),
-            None => self.send_user(sid, message.text, message.images, cx),
-        }
+    }
+
+    fn sent_from_queue(&mut self, sid: u64, send: impl FnOnce(&mut Self, &mut Context<Self>), cx: &mut Context<Self>) {
+        send(self, cx);
         // Cleared only now: the message is in the transcript (or back in the queue).
         self.save(sid);
         self.persist_pending();
@@ -61,89 +54,55 @@ impl Moe {
 
     pub(super) fn steer(&mut self, sid: u64, mid: u64, now: bool, cx: &mut Context<Self>) {
         self.auto_unarchive(sid, cx);
-        let Some(s) = self.session_mut(sid) else { return };
-        let (Some(client), Some(acp)) = (s.client.clone(), s.acp_id.clone()) else { return };
-        let Some(message) = s.queued.iter_mut().find(|m| m.id == mid) else { return };
-        message.steering = true;
-        let blocks = steer_blocks(&message.text, &message.images);
-        let generation = s.connection.generation();
-        let rx = client.steer(&acp, &blocks, mid, now);
+        let Some(req) = self.host.begin_steer(sid, mid, |m| steer_blocks(&m.text, &m.images)) else { return };
+        let rx = req.client.steer(&req.acp, &req.blocks, mid, now);
+        let generation = req.generation;
         cx.spawn(async move |this, cx| {
             let reply = moe_acp::flat(rx.await);
             this.update(cx, |this, cx| {
-                let Some(s) = this.session_mut(sid).filter(|s| s.connection.is_current(generation)) else { return };
-                match reply {
-                    Ok(v) if v["pending"] == true => return,
-                    Ok(_) => s.accept_steer(mid),
-                    Err(e) => {
-                        tracing::warn!(sid, error = %e, "steer refused; the message waits for the next turn");
-                        if let Some(m) = s.queued.iter_mut().find(|m| m.id == mid) {
-                            m.steering = false;
-                            m.changing = false;
-                        }
-                    }
+                if this.host.finish_steer(sid, generation, mid, reply) == SteerDone::Settled {
+                    this.send_queued(sid, cx);
+                    cx.notify();
                 }
-                this.send_queued(sid, cx);
-                cx.notify();
             })
             .ok();
         }).detach();
     }
 
     pub fn queue_action(&mut self, sid: u64, mid: u64, action: QueueAction, window: &mut Window, cx: &mut Context<Self>) {
-        let Some(s) = self.session_mut(sid) else { return };
-        let Some(idx) = s.queued.iter().position(|m| m.id == mid && !m.changing) else { return };
-        let restore = matches!(action, QueueAction::Edit | QueueAction::TakeBack);
-        if s.queued[idx].steering {
-            let (Some(c), Some(acp)) = (&s.client, &s.acp_id) else { return };
-            s.queued[idx].changing = true;
-            let generation = s.connection.generation();
-            let rx = c.change_steer(acp, mid, action == QueueAction::SendNow);
-            cx.spawn_in(window, async move |this, cx| {
-                let r = moe_acp::flat(rx.await);
-                this.update_in(cx, |this, window, cx| {
-                    let Some(s) = this.session_mut(sid).filter(|s| s.connection.is_current(generation)) else { return };
-                    let Some(idx) = s.queued.iter().position(|m| m.id == mid) else { return };
-                    s.queued[idx].changing = false;
-                    match r {
-                        Ok(v) if v["resendFailed"].is_string() => {
-                            s.queued[idx].steering = false;
-                            this.send_queued(sid, cx);
-                        }
-                        Ok(v) if v["applied"] == true => {
-                            if action != QueueAction::SendNow {
-                                let message = s.queued.remove(idx);
-                                if restore {
+        match self.host.plan_queue_action(sid, mid, action) {
+            QueuePlan::Nothing => return,
+            QueuePlan::ChangeSteer { client, acp, generation, now } => {
+                let rx = client.change_steer(&acp, mid, now);
+                cx.spawn_in(window, async move |this, cx| {
+                    let r = moe_acp::flat(rx.await);
+                    this.update_in(cx, |this, window, cx| {
+                        match this.host.finish_change(sid, generation, mid, action, r) {
+                            ChangeDone::Stale => return,
+                            ChangeDone::Resent => this.send_queued(sid, cx),
+                            ChangeDone::Applied { restore, flush } => {
+                                if let Some(message) = restore {
                                     this.restore_message(message, window, cx);
                                 }
-                                this.send_queued(sid, cx);
+                                if flush {
+                                    this.send_queued(sid, cx);
+                                }
+                            }
+                            ChangeDone::Failed { take_back } => {
+                                window.push_notification(this.i18n.t(if take_back { "queue-take-back-failed" } else { "queue-change-failed" }), cx);
                             }
                         }
-                        _ => {
-                            let take_back = action == QueueAction::TakeBack;
-                            s.queued[idx].take_back_failed = take_back;
-                            window.push_notification(this.i18n.t(if take_back { "queue-take-back-failed" } else { "queue-change-failed" }), cx);
-                        }
-                    }
-                    cx.notify();
-                }).ok();
-            }).detach();
-        } else if action == QueueAction::SendNow {
-            if s.running && s.agent == AgentKind::Claude {
-                self.steer(sid, mid, true, cx);
-            } else {
-                let message = s.queued.remove(idx);
-                s.queued.insert(0, message);
-                if s.running {
-                    self.cancel_turn(sid, cx);
-                } else {
-                    self.send_queued(sid, cx);
-                }
+                        cx.notify();
+                    }).ok();
+                }).detach();
             }
-        } else {
-            let message = s.queued.remove(idx);
-            if restore {
-                self.restore_message(message, window, cx);
+            QueuePlan::Steer => self.steer(sid, mid, true, cx),
+            QueuePlan::CancelTurn => self.cancel_turn(sid, cx),
+            QueuePlan::Flush => self.send_queued(sid, cx),
+            QueuePlan::Removed(restore) => {
+                if let Some(message) = restore {
+                    self.restore_message(message, window, cx);
+                }
             }
         }
         self.persist_pending();
@@ -243,6 +202,7 @@ mod tests {
 #[cfg(test)]
 mod pending_tests {
     use super::*;
+    use moe_acp::AgentKind;
     use moe_host::host::apply_pending;
     use moe_host::pending::*;
 

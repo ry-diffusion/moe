@@ -1,15 +1,15 @@
 use std::path::PathBuf;
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
 use futures::future::Either;
 use gpui::{ClipboardEntry, ClipboardItem, Context, Window};
-use moe_acp::AgentKind;
 use moe_core::orchestrator::Decision;
 use moe_core::{Img, Item};
 use serde_json::{Value, json};
 
 use crate::slash::MoeCmd;
 use crate::session::{PendingMessage, Session};
+use moe_host::send::{BuiltPrompt, Delivery, Hold, ModelStep, Outgoing};
 use super::*;
 
 /// Answers permission item `idx` when the session's mode allows it without asking:
@@ -258,17 +258,9 @@ impl Moe {
 
     fn send_user_inner(&mut self, sid: u64, text: String, images: Vec<Img>, system: Option<&str>, cx: &mut Context<Self>) {
         let _g = crate::slow::guard("send_user");
-        let handoff = system == Some("migrate");
         // Its transcript is still loading: the message waits in the queue and goes out once it is in.
-        if self.session_mut(sid).is_some_and(|s| !s.can_send()) {
-            if let Some(s) = self.session_mut(sid) {
-                let message = PendingMessage::new(text, images, system);
-                if handoff {
-                    s.queued.insert(0, message);
-                } else {
-                    s.queued.push(message);
-                }
-            }
+        if self.host.must_wait_for_load(sid) {
+            self.host.hold_message(sid, text, images, system);
             self.persist_pending();
             self.ensure_loaded(sid, cx);
             return;
@@ -276,54 +268,15 @@ impl Moe {
         self.auto_unarchive(sid, cx);
         // Its agent sleeps on a plan limit: the message waits in the queue until it wakes.
         if self.sleeping_until(sid).is_some() {
-            if let Some(s) = self.session_mut(sid) {
-                let message = PendingMessage::new(text, images, system);
-                if handoff {
-                    s.queued.insert(0, message);
-                } else {
-                    s.queued.push(message);
-                }
-            }
+            self.host.hold_message(sid, text, images, system);
             self.persist_pending();
             cx.notify();
             return;
         }
-        let Some(s) = self.session_mut(sid) else { return };
-        if s.title.is_empty() {
-            s.title = text.lines().next().unwrap_or_default().chars().take(70).collect();
-        }
-        s.rounds = 0;
-        let mut blocks: Vec<Value> = vec![];
-        let text_sent = crate::design_ref::prompt_text_with_designs(&text, &images);
-        // A fork's first message carries the conversation it came from.
-        let forked = std::mem::take(&mut s.fork_context);
-        let sent = if forked { format!("{}
-
----
-{text_sent}", fork_preamble(s)) } else { text_sent };
-        // Memory goes into a chat's first message, and into the first one after a fork, rewind or migration.
-        let fresh = s.t.items.is_empty() | forked | std::mem::take(&mut s.inject_memory);
-        let mem = (s.role == "chat" && fresh).then(|| crate::memory::context_block(&s.cwd)).flatten();
-        let sent = match (s.preamble.take(), mem) {
-            (Some(pre), _) => format!("{pre}\n\n---\n\n{sent}"),
-            (None, Some(m)) => format!("{m}\n\n---\n\n{sent}"),
-            (None, None) => sent,
-        };
-        if !sent.is_empty() {
-            blocks.insert(0, json!({"type": "text", "text": sent}));
-        }
-        s.idle_compacted_at = None;
-        let msg_idx = s.t.items.len();
-        let (ckpt_dir, ckpt_key) = (s.cwd.clone(), s.key.clone());
-        let encode = (!images.is_empty()).then(|| (images.clone(), s.reserve_slot()));
-        s.t.push_user(text, images);
-        if let Some(kind) = system
-            && let Some(Item::User { system, .. }) = s.t.items.last_mut()
-        {
-            *system = Some(kind.to_string());
-        }
-        if system.is_none() {
-            let ref_name = crate::checkpoint::ref_name(&ckpt_key, msg_idx);
+        let designs_text = crate::design_ref::prompt_text_with_designs(&text, &images);
+        let Some(built) = self.host.build_prompt(sid, text, images, system, designs_text) else { return };
+        let BuiltPrompt { mut blocks, handoff, encode, checkpoint } = built;
+        if let Some((ckpt_dir, ref_name)) = checkpoint {
             cx.background_executor()
                 .spawn(async move {
                     if let Err(e) = crate::checkpoint::capture(&ckpt_dir, &ref_name) {
@@ -364,48 +317,34 @@ impl Moe {
     }
 
     pub(super) fn send_blocks_next(&mut self, sid: u64, blocks: Vec<Value>, first: bool, cx: &mut Context<Self>) {
-        let Some(s) = self.session_mut(sid) else { return };
-        if !s.can_send() {
-            s.queue.push_back(blocks);
-            self.persist_pending();
-            self.ensure_loaded(sid, cx);
-            return;
+        match self.host.route_blocks(sid, blocks, first) {
+            Err(Hold::Loading) => {
+                self.persist_pending();
+                self.ensure_loaded(sid, cx);
+            }
+            Ok(Some(blocks)) => self.deliver_blocks(sid, blocks, first, cx),
+            Ok(None) => {}
         }
-        // An earlier prompt is still encoding: this one goes out right after it.
-        if !s.send_slots.is_empty() {
-            let slot = s.reserve_slot();
-            // Never ready yet: an earlier slot is still in front of it.
-            let _ = s.fill_slot(slot, blocks, first);
-            return;
-        }
-        self.deliver_blocks(sid, blocks, first, cx);
     }
 
     fn deliver_blocks(&mut self, sid: u64, blocks: Vec<Value>, first: bool, cx: &mut Context<Self>) {
-        let Some(s) = self.session_mut(sid) else { return };
-        let (Some(client), Some(acp)) = (s.client.clone(), s.acp_id.clone()) else {
-            s.buffer_prompt(blocks, first);
-            let connecting = s.connecting;
-            self.persist_pending();
-            if !connecting {
-                self.connect(sid, cx);
+        let out = match self.host.begin_delivery(sid, blocks, first) {
+            Delivery::Gone => return,
+            Delivery::Buffered { connecting } => {
+                self.persist_pending();
+                if !connecting {
+                    self.connect(sid, cx);
+                }
+                cx.notify();
+                return;
             }
-            cx.notify();
-            return;
+            Delivery::Send(out) => *out,
         };
-        s.running = true;
-        s.failed = false;
-        s.turn_started = Some(Instant::now());
-        s.last_activity = std::time::SystemTime::now();
-        let meta = if s.choice_dirty { json!({"model": s.model, "effort": s.effort, "permission_mode": s.perm_mode}) } else { json!({}) };
-        let configure_model = s.model.clone().filter(|_| s.agent == AgentKind::Agy && s.choice_dirty).map(|model| {
+        let Outgoing { client, acp, blocks, meta, configure_model, generation, started } = out;
+        let configure_model = configure_model.map(|model| {
             let (client, acp) = (client.clone(), acp.clone());
             async move { client.set_model_config(&acp, &model).await }
         });
-        s.applying_model = configure_model.is_some();
-        s.choice_dirty = false;
-        let generation = s.connection.generation();
-        let started = s.turn_started;
         let send = move || {
             tracing::info!(sid, "prompt sent");
             client.prompt(&acp, blocks, meta)
@@ -419,17 +358,13 @@ impl Moe {
                 Either::Right(rx) => rx,
                 Either::Left((configure, send)) => {
                     let result = configure.await;
-                    let rx = this.update(cx, |this, cx| {
-                        let s = this.session_mut(sid).filter(|s| s.connection.is_current(generation) && s.running && s.turn_started == started)?;
-                        if !std::mem::take(&mut s.applying_model) {
-                            this.turn_done(sid, Ok(json!({"stopReason": "cancelled"})), cx);
-                        } else if let Err(e) = result {
-                            s.choice_dirty = true;
-                            this.turn_done(sid, Err(e), cx);
-                        } else {
-                            return Some(send());
+                    let rx = this.update(cx, |this, cx| match this.host.after_model_config(sid, generation, started, result) {
+                        ModelStep::Stale => None,
+                        ModelStep::Send => Some(send()),
+                        ModelStep::End(r) => {
+                            this.turn_done(sid, r, cx);
+                            None
                         }
-                        None
                     });
                     let Ok(Some(rx)) = rx else { return };
                     rx
@@ -467,18 +402,11 @@ impl Moe {
     /// 5 s (dead or idle holder, a reply lost across a restart), the turn is closed locally so
     /// the session never stays "running" for good.
     pub fn cancel_turn(&mut self, sid: u64, cx: &mut Context<Self>) {
-        let Some(s) = self.session_mut(sid) else { return };
-        tracing::info!(sid, "cancel requested");
-        if std::mem::take(&mut s.applying_model) {
-            s.choice_dirty = true;
-        } else if let (Some(c), Some(a)) = (&s.client, &s.acp_id) {
-            c.cancel(a);
-        }
-        let started = s.turn_started;
+        let Some(started) = self.host.begin_cancel(sid) else { return };
         cx.spawn(async move |this, cx| {
             cx.background_executor().timer(Duration::from_secs(5)).await;
             this.update(cx, |this, cx| {
-                if this.host.sessions.iter().any(|s| s.id == sid && s.running && s.turn_started == started) {
+                if this.host.turn_is_stuck(sid, started) {
                     tracing::warn!(sid, "agent did not end the cancelled turn; closing it locally");
                     this.turn_done(sid, Ok(json!({"stopReason": "cancelled"})), cx);
                 }

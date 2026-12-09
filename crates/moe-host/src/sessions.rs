@@ -1,0 +1,277 @@
+//! The set of sessions, the host's half (card #450): creating, archiving, deleting, reordering, renaming, forking and
+//! rewinding act on `Host::sessions`. The shell keeps what only the screen knows: the selection, the history, the
+//! composer, the caches of rows, and the dialogs.
+
+use std::collections::HashSet;
+use std::path::PathBuf;
+
+use moe_acp::AgentKind;
+use moe_core::{Item, Level};
+
+use crate::host::Host;
+use crate::session::Session;
+
+/// The conversation of a forked session, as the context its first message carries.
+pub fn fork_preamble(s: &Session) -> String {
+    format!("This conversation continues an earlier one (forked). Here is that conversation for context:\n\n{}", transcript_markdown(s))
+}
+
+/// User and agent messages as Markdown (tools summarized by title).
+pub fn transcript_markdown(s: &Session) -> String {
+    let mut out = format!("# {}\n\n", s.display_title());
+    for it in &s.t.items {
+        match it {
+            Item::User { text, .. } => out.push_str(&format!("**You:** {text}\n\n")),
+            Item::Agent { text, .. } => out.push_str(&format!("{text}\n\n")),
+            Item::Tool(t) => out.push_str(&format!("- {}\n", t.title)),
+            _ => {}
+        }
+    }
+    out
+}
+
+/// What a bulk archive sets: archived, unless every session in the set already is (then it unarchives).
+pub fn archive_target(archived: impl Iterator<Item = bool>) -> bool {
+    !archived.fold(None, |all: Option<bool>, a| Some(all.unwrap_or(true) && a)).unwrap_or(false)
+}
+
+/// What a fork starts from: where, with which agent and the conversation so far.
+pub struct ForkSeed {
+    pub agent: AgentKind,
+    pub cwd: PathBuf,
+    pub title: String,
+    pub items: Vec<Item>,
+}
+
+/// What deleting sessions removed, for the shell to forget in its own state.
+pub struct Deleted {
+    pub ids: HashSet<u64>,
+    pub keys: Vec<String>,
+    /// The session on screen was one of them.
+    pub was_current: bool,
+}
+
+impl Host {
+    /// Writes one session (with its parent's key) to the store.
+    pub fn save(&self, sid: u64) {
+        if let Some(s) = self.session(sid) {
+            let parent = s.parent.and_then(|p| self.session(p)).map(|p| p.key.clone());
+            crate::store::save(s, parent.as_deref());
+        }
+    }
+
+    /// Every changed session to the database on quit or restart (card #333, #335): called once per quit.
+    pub fn save_all(&self) -> crate::store::QuitStats {
+        let parents: Vec<Option<String>> = self.sessions.iter().map(|s| s.parent.and_then(|p| self.session(p)).map(|p| p.key.clone())).collect();
+        let list: Vec<(&Session, Option<&str>)> = self.sessions.iter().zip(&parents).map(|(s, p)| (s, p.as_deref())).collect();
+        crate::store::save_dirty(&list)
+    }
+
+    /// A new session at the top of the list, in `mode` (the one the user chose: workers and reviewers too).
+    pub fn insert_session(&mut self, agent: AgentKind, cwd: PathBuf, parent: Option<u64>, branch: Option<String>, level: Level, mode: &str) -> u64 {
+        let id = self.next_id;
+        self.next_id += 1;
+        let mut s = Session::new(id, agent, cwd, level);
+        s.parent = parent;
+        s.branch_name = branch;
+        s.perm_mode = mode.to_string();
+        tracing::info!(id, agent = agent.code(), cwd = %s.cwd.display(), ?parent, "session created");
+        self.sessions.insert(0, s);
+        id
+    }
+
+    /// Archives every session in `ids`, or unarchives them all when each one already is archived. One target for the
+    /// whole set. An archived session needs no running agent; unarchiving resumes it on demand.
+    pub fn archive_sessions(&mut self, ids: &[u64]) {
+        let target = archive_target(self.sessions.iter().filter(|s| ids.contains(&s.id)).map(|s| s.archived));
+        for id in ids {
+            if let Some(s) = self.session_mut(*id) {
+                s.archived = target;
+                crate::orchestra::leases::note_manual_archive(&s.key, target);
+                if target {
+                    s.halt_agent();
+                }
+            }
+            self.save(*id);
+            // After the save: it refills the cache entry that an archived session no longer needs.
+            if let Some(s) = self.session(*id).filter(|s| s.archived) {
+                crate::store::release_memory(&s.key);
+            }
+            if self.current == Some(*id) {
+                self.current = None;
+            }
+        }
+    }
+
+    /// Deletes sessions for good: agent stopped, rows and slices dropped through `store::delete` (which forgets the save
+    /// bookkeeping, so nothing re-seeds or resurrects them) and the queues (ADR 0038) forgotten.
+    pub fn delete_sessions(&mut self, ids: Vec<u64>) -> Deleted {
+        for id in &ids {
+            if let Some(s) = self.session_mut(*id) {
+                if let (Some(c), Some(a)) = (&s.client, &s.acp_id) {
+                    c.cancel(a);
+                }
+                s.halt_agent();
+                crate::store::delete(&s.key);
+            }
+            tracing::info!(id, "session deleted");
+        }
+        let gone: HashSet<u64> = ids.into_iter().collect();
+        let keys = self.sessions.iter().filter(|s| gone.contains(&s.id)).map(|s| s.key.clone()).collect();
+        self.sessions.retain(|s| !gone.contains(&s.id));
+        self.coord_queue.retain(|id, _| !gone.contains(id));
+        self.coord_later.retain(|id, _| !gone.contains(id));
+        self.persist_pending();
+        let was_current = self.current.is_some_and(|c| gone.contains(&c));
+        if was_current {
+            self.current = None;
+        }
+        Deleted { ids: gone, keys, was_current }
+    }
+
+    /// Drag-reorder in the sidebar: puts `moved` right before `before`, and remembers it. False when nothing moved.
+    pub fn move_session(&mut self, moved: u64, before: u64) -> bool {
+        if moved == before {
+            return false;
+        }
+        let Some(from) = self.sessions.iter().position(|s| s.id == moved) else { return false };
+        let s = self.sessions.remove(from);
+        let to = self.sessions.iter().position(|s| s.id == before).unwrap_or(self.sessions.len());
+        self.sessions.insert(to, s);
+        tracing::info!(moved, before, "session reordered");
+        crate::store::set_order(&self.sessions.iter().map(|s| s.key.clone()).collect::<Vec<_>>());
+        true
+    }
+
+    /// The user named the session: the title is locked against the agent's own.
+    pub fn rename_session(&mut self, id: u64, title: &str) {
+        if let Some(s) = self.session_mut(id)
+            && !title.is_empty()
+        {
+            tracing::info!(id, title, "session renamed");
+            s.title = title.to_string();
+            s.t.title = None;
+            s.title_locked = true;
+        }
+        self.save(id);
+    }
+
+    /// The conversation of `sid` up to and including message `upto` (all of it when `None`), to start a fork from.
+    pub fn fork_seed(&self, sid: u64, upto: Option<usize>) -> Option<ForkSeed> {
+        let s = self.session(sid)?;
+        let items = match upto {
+            Some(idx) => s.t.items[..=idx.min(s.t.items.len().saturating_sub(1))].to_vec(),
+            None => s.t.items.clone(),
+        };
+        Some(ForkSeed { agent: s.agent, cwd: s.cwd.clone(), title: s.display_title().to_string(), items })
+    }
+
+    /// Puts the seed's conversation in the new session; its first message carries it as context.
+    pub fn plant_fork(&mut self, id: u64, seed: ForkSeed) {
+        if let Some(n) = self.session_mut(id) {
+            n.title = format!("{} (fork)", seed.title);
+            n.t.items = seed.items;
+            n.fork_context = true;
+        }
+    }
+
+    /// Rewinds the conversation to user message `idx` (ADR 0020): the agent stops, its resume token goes, the later
+    /// items go. Returns the message's text and images for the composer.
+    pub fn rewind_session(&mut self, sid: u64, idx: usize) -> Option<(String, Vec<moe_core::Img>)> {
+        let s = self.session_mut(sid)?;
+        let Item::User { text, images, .. } = s.t.items.get(idx)?.clone() else { return None };
+        s.halt_agent();
+        s.t.resume = None;
+        s.t.items.truncate(idx);
+        s.fork_context = !s.t.items.is_empty();
+        self.save(sid);
+        Some((text, images))
+    }
+
+    /// Stops a session's agent without archiving it: the next message resumes it.
+    pub fn halt_session(&mut self, sid: u64) {
+        if let Some(s) = self.session_mut(sid) {
+            s.halt_agent();
+        }
+        self.save(sid);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Holds the store lock and, on drop, waits for the writes the test queued (so the quit tests never see them).
+    struct Serial(#[allow(dead_code)] std::sync::MutexGuard<'static, ()>);
+    impl Drop for Serial {
+        fn drop(&mut self) {
+            crate::store::flush();
+        }
+    }
+
+    fn serial() -> Serial {
+        Serial(crate::store::STORE_TESTS.lock().unwrap_or_else(std::sync::PoisonError::into_inner))
+    }
+
+    fn host() -> Host {
+        let mut h = Host::new();
+        for (i, k) in ["a", "b", "c"].iter().enumerate() {
+            let mut s = Session::new(i as u64 + 1, AgentKind::Claude, "/tmp/h450".into(), Level::Off);
+            s.key = format!("sess450-{k}");
+            h.sessions.push(s);
+        }
+        h.next_id = 4;
+        h
+    }
+
+    /// Card #294: a shift-click range over archived and live rows archives all of them.
+    #[test]
+    fn a_mixed_selection_archives_everything_and_only_a_full_one_unarchives() {
+        assert!(archive_target([true, false, true].into_iter()));
+        assert!(archive_target([false, false].into_iter()));
+        assert!(!archive_target([true, true].into_iter()));
+        assert!(archive_target([false].into_iter()));
+    }
+
+    #[test]
+    fn a_new_session_goes_on_top_with_the_chosen_mode() {
+        let mut h = host();
+        let id = h.insert_session(AgentKind::Codex, "/tmp/x".into(), Some(2), Some("br".into()), Level::Off, "acceptEdits");
+        assert_eq!((id, h.next_id), (4, 5));
+        let s = &h.sessions[0];
+        assert_eq!((s.id, s.parent, s.branch_name.as_deref(), s.perm_mode.as_str()), (4, Some(2), Some("br"), "acceptEdits"));
+    }
+
+    #[test]
+    fn deleting_forgets_the_session_its_queues_and_the_screen() {
+        let _one = serial();
+        let mut h = host();
+        h.current = Some(2);
+        h.coord_queue.insert(2, vec!["n".into()]);
+        h.coord_queue.insert(3, vec!["m".into()]);
+        let d = h.delete_sessions(vec![2, 9]);
+        assert!(d.was_current && h.current.is_none());
+        assert_eq!(d.keys, ["sess450-b"]);
+        assert_eq!(h.sessions.iter().map(|s| s.id).collect::<Vec<_>>(), [1, 3]);
+        assert!(!h.coord_queue.contains_key(&2) && h.coord_queue.contains_key(&3));
+    }
+
+    #[test]
+    fn reordering_puts_a_session_before_another() {
+        let _one = serial();
+        let mut h = host();
+        assert!(h.move_session(3, 1));
+        assert_eq!(h.sessions.iter().map(|s| s.id).collect::<Vec<_>>(), [3, 1, 2]);
+        assert!(!h.move_session(2, 2));
+        assert!(!h.move_session(9, 1));
+    }
+
+    #[test]
+    fn the_markdown_of_a_transcript_lists_what_was_said() {
+        let mut h = host();
+        h.sessions[0].t.push_user("hello".into(), vec![]);
+        let md = transcript_markdown(&h.sessions[0]);
+        assert!(md.contains("**You:** hello"));
+        assert!(fork_preamble(&h.sessions[0]).contains("forked"));
+    }
+}
