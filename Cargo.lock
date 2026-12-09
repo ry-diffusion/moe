@@ -5560,16 +5560,21 @@ dependencies = [
 name = "moe-host"
 version = "2026.11.1"
 dependencies = [
+ "base64 0.22.1",
+ "futures",
  "jiff 1.0.3",
  "libc",
  "moe-acp",
  "moe-core",
  "moe-db",
+ "moe-figcraft",
  "moe-tmp",
+ "rusqlite",
  "serde",
  "serde_json",
  "sha2 0.10.9",
  "sysinfo",
+ "toml 0.8.23",
  "tracing",
  "windows-sys 0.61.2",
 ]

@@ -7,13 +7,11 @@
 //! - `moe acp claude|codex`: Moe's own ACP adapters for those CLIs.
 
 use moe_core::{ansi, ph, text};
-use moe_host::{checkpoint, iostats, keep_awake, limits, memory, moe_cards, resources};
-mod accounts;
+use moe_host::{accounts, checkpoint, checks, design_link, pending, session, settings, store, iostats, keep_awake, limits, memory, moe_cards, resources};
 mod shimmer;
 mod app;
 mod autopilot_dialog;
 mod assets;
-mod design_link;
 mod design_ref;
 mod board_view;
 mod client;
@@ -23,24 +21,19 @@ mod notify;
 mod orchestra;
 mod platform;
 mod panels;
-mod pending;
 mod push;
 mod tiles;
 mod toast;
 mod tray;
-mod checks;
 mod search;
-mod session;
 mod slow;
 mod slash;
 mod suggest;
-mod settings;
 mod settings_permissions;
 mod settings_push;
 mod settings_rules;
 mod settings_window;
 mod spinner;
-mod store;
 mod theme;
 mod view;
 
