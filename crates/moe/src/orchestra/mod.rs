@@ -19,14 +19,14 @@ mod autopilot;
 mod cards;
 mod consequences;
 mod council;
-mod coordinator;
 mod integrate;
+mod coordinator;
+
 pub(crate) mod leases;
 
 pub use moe_host::orchestra::consequences::acknowledge_consequences;
 
 pub use moe_host::orchestra::cards::{MoveArgs, moved_message, reviewer_pick, tool_allowed};
-use integrate::integrate_branch;
 
 pub use moe_host::orchestra::*;
 

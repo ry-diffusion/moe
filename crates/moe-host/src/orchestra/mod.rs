@@ -15,6 +15,7 @@ pub mod council;
 pub mod leases;
 pub mod consequences;
 pub mod gates;
+pub mod integrate;
 pub mod notices;
 pub mod personas;
 pub mod picks;
