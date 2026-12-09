@@ -6,6 +6,11 @@ use super::*;
 
 /// A project's icon as a local file (blocking).
 fn resolve_icon(project: &std::path::Path) -> Option<PathBuf> {
+    // The tests' `Moe` starts in the home directory (its saved cwd) and the icon walk of a home with a slow folder
+    // stalled every gpui test for minutes, so the gates timed out (card #349). No test looks at icons.
+    if cfg!(test) {
+        return None;
+    }
     match moe_core::discover_icon(project)? {
         moe_core::ProjectIcon::File(f) => Some(f),
         moe_core::ProjectIcon::Remote(url) => {

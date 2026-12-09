@@ -124,6 +124,12 @@ impl Moe {
         for s in &mut self.sessions {
             s.transcript_loading = false;
         }
+        // Reads parked for a transcript that just came in.
+        if super::read::host_sessions_enabled() {
+            self.sync_session_mirror(cx);
+        } else if !self.hub.idle() {
+            self.pump_in_process(cx);
+        }
         if !self.launched {
             return;
         }
@@ -151,6 +157,11 @@ impl Moe {
         self.resume_unbriefed_workers(cx);
         self.resume_in_flight(cx);
         self.deliver_restored(cx);
+        // Followers that attached before the launch finished refetch what they hold (ADR 0049: Resync).
+        if super::read::host_sessions_enabled() {
+            self.hub.resync_sessions(u64::try_from(moe_db::now()).unwrap_or(0) * 1000);
+            self.sync_session_mirror(cx);
+        }
         cx.notify();
     }
 }

@@ -36,6 +36,8 @@ mod board_write;
 mod write;
 #[cfg(test)]
 pub(crate) mod characterization;
+#[cfg(test)]
+mod host_sessions;
 
 use send::auto_answer;
 
@@ -184,6 +186,8 @@ pub struct Moe {
     pub hub: crate::client::Hub,
     /// The board view's client and the mirror its events keep. Built on first use.
     board_client: Option<(crate::client::Transport, crate::client::BoardMirror)>,
+    /// The session follower and the mirror its events keep (ADR 0049, phase 1.6). Built on first use, only with `MOE_HOST_SESSIONS`.
+    session_client: Option<(crate::client::Transport, crate::client::SessionMirror)>,
     /// The client the composer and the permission buttons issue commands through.
     ui_client: Option<crate::client::Transport>,
     /// Images uploaded (or attached in the composer) that a `Send` has not picked up yet.
@@ -530,6 +534,7 @@ impl Moe {
             board_version: 0,
             hub: crate::client::Hub::default(),
             board_client: None,
+            session_client: None,
             ui_client: None,
             blob_stash: Vec::new(),
             board_lanes_scroll: gpui::ScrollHandle::new(),
