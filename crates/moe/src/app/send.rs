@@ -94,15 +94,11 @@ impl Moe {
     /// Busy session: the message joins the running turn (steer, ADR 0012); agy can't steer,
     /// so it queues and goes out when the turn ends.
     pub(super) fn queue_message(&mut self, sid: u64, text: String, images: Vec<Img>, defer: bool, cx: &mut Context<Self>) {
-        let Some(s) = self.session_mut(sid) else { return };
-        let steers = s.running && s.agent != AgentKind::Agy && !defer;
-        let message = PendingMessage::new(text, images, None);
-        let mid = message.id;
-        s.queued.push(message);
-        self.persist_pending();
-        if steers {
-            self.steer(sid, mid, false, cx);
-        }
+        let Some(key) = self.sessions.iter().find(|s| s.id == sid).map(|s| s.key.clone()) else { return };
+        let images = images.into_iter().map(|i| self.stash_image(i)).collect();
+        // ⌘Enter defers (`later`); Enter joins the running turn (`next`).
+        let priority = Some(if defer { moe_proto::Delivery::Later } else { moe_proto::Delivery::Next });
+        let _ = self.ui_command(moe_proto::Command::Send { session_id: key, message: text, priority, images }, cx);
         self.jump_to_latest(cx);
     }
 
@@ -172,12 +168,16 @@ impl Moe {
             self.queue_message(id, text, images, defer, cx);
             return;
         }
-        let sid = match self.current {
-            Some(id) => id,
-            None => self.create_session(self.agent, self.cwd.clone(), None, cx),
+        let key = if let Some(key) = self.cur().map(|s| s.key.clone()) {
+            key
+        } else {
+            let cmd = moe_proto::Command::NewSession { title: None, prompt: None, agent: Some(self.agent.code().to_string()), cwd: self.cwd.display().to_string(), model: None, effort: None, perm_mode: None };
+            let Ok(reply) = self.ui_command(cmd, cx) else { return };
+            reply["session_id"].as_str().unwrap_or_default().to_string()
         };
         self.jump_to_latest(cx);
-        self.send_user(sid, text, images, cx);
+        let images = images.into_iter().map(|i| self.stash_image(i)).collect();
+        let _ = self.ui_command(moe_proto::Command::Send { session_id: key, message: text, priority: None, images }, cx);
     }
 
     pub(crate) fn notify_simple(&mut self, id: &str, title: String, body: Option<String>, color: moe_plugins::wit_ui::Color, cx: &mut Context<Self>) {
@@ -455,7 +455,10 @@ impl Moe {
         match pending {
             Some(m) if m.changing => {}
             Some(m) if !m.take_back_failed => self.queue_action(id, m.id, QueueAction::TakeBack, window, cx),
-            _ if s.running => self.cancel_turn(id, cx),
+            _ if s.running => {
+                let key = s.key.clone();
+                let _ = self.ui_command(moe_proto::Command::Cancel { session_id: key }, cx);
+            }
             _ => {}
         }
     }
@@ -486,7 +489,8 @@ impl Moe {
         cx.notify();
     }
 
-    pub fn answer_permission(&mut self, sid: u64, idx: usize, option: usize, cx: &mut Context<Self>) {
+    /// Host side of `AnswerPermission`: the permission buttons reach it through the client (see `write.rs`).
+    pub(super) fn apply_permission_answer(&mut self, sid: u64, idx: usize, option: usize, cx: &mut Context<Self>) {
         let Some(s) = self.session_mut(sid) else { return };
         let client = s.client.clone();
         if let Some(Item::Permission(p)) = s.t.items.get_mut(idx)

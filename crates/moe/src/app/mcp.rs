@@ -3,18 +3,17 @@ use std::time::Duration;
 
 use futures::channel::mpsc;
 use gpui::Context;
-use moe_acp::AgentKind;
 use moe_core::Item;
 use serde_json::{Value, json};
 
-use crate::session::{PendingMessage, Session};
+use crate::session::Session;
 use super::*;
 
 /// (added, removed, files) of uncommitted work, untracked files counted as added lines.
 /// Ends a session's agent for good (it would otherwise outlive Moe under its holder).
 /// `stop_session`'s rule: a session may stop itself or one it started; a worker only itself.
 /// A coordinator also stops the workers of its own project (Autopilot starts those, not it).
-fn may_stop(caller: u64, role: &str, target: u64, target_parent: Option<u64>, same_project_worker: bool) -> Result<(), String> {
+pub(super) fn may_stop(caller: u64, role: &str, target: u64, target_parent: Option<u64>, same_project_worker: bool) -> Result<(), String> {
     if caller == target || (role != "worker" && target_parent == Some(caller)) || (role == "coordinator" && same_project_worker) {
         Ok(())
     } else {
@@ -46,7 +45,7 @@ pub(super) fn resolve_target(v: &str, live: &[(u64, &str, &str)], orchestrators:
 
 /// How `send_message` delivers to a session.
 #[derive(Debug, PartialEq, Clone, Copy)]
-enum Delivery {
+pub(super) enum Delivery {
     /// Idle: a turn of its own.
     Send,
     /// Joins the running turn.
@@ -59,7 +58,7 @@ enum Delivery {
 
 /// `send_message`'s choice by the target's state and the caller's `priority` (Claude Code's
 /// `now`/`next`/`later`); `steers` is whether the agent can join a running turn.
-fn delivery(running: bool, priority: &str, steers: bool) -> Result<Delivery, String> {
+pub(super) fn delivery(running: bool, priority: &str, steers: bool) -> Result<Delivery, String> {
     Ok(match priority {
         "now" | "next" | "later" if !running => Delivery::Send,
         "now" => Delivery::Interrupt,
@@ -277,89 +276,18 @@ impl Moe {
                 let id = target("session_id")?;
                 let msg = a["message"].as_str().ok_or("message is required")?;
                 let priority = a["priority"].as_str().unwrap_or("next");
-                self.auto_unarchive(id, cx);
-                let s = self.sessions.iter().find(|s| s.id == id).ok_or("no such session")?;
-                // agy speaks plain ACP: no _moe/steer, so "next" waits for the turn's end.
-                let how = delivery(s.running, priority, s.agent != AgentKind::Agy)?;
-                let sender = from.and_then(|f| self.sessions.iter().find(|s| s.id == f)).map_or_else(|| "another session".to_string(), |f| format!("session {} ({})", f.id, f.display_title()));
-                if let Some(note) = self.guard_repeat(from, id, msg, cx) {
-                    return Ok(note);
-                }
-                let text = format!("[moe] Message from {sender}:\n{msg}");
-                tracing::info!(sid = id, priority, ?how, "send_message");
-                match how {
-                    Delivery::Send => self.send_system(id, text, "note", cx),
-                    Delivery::Steer => {
-                        let message = PendingMessage::new(text, vec![], Some("note"));
-                        let mid = message.id;
-                        self.session_mut(id).ok_or("no such session")?.queued.push(message);
-                        self.persist_pending();
-                        self.steer(id, mid, false, cx);
-                        cx.notify();
-                    }
-                    Delivery::Queue | Delivery::Interrupt => {
-                        let s = self.session_mut(id).ok_or("no such session")?;
-                        let message = PendingMessage::new(text, vec![], Some("note"));
-                        if how == Delivery::Queue {
-                            s.queued.push(message);
-                        } else {
-                            // Ahead of the queue: turn_done's send_queued runs it once the cancel lands.
-                            s.queued.insert(0, message);
-                            if let (Some(c), Some(a)) = (&s.client, &s.acp_id) {
-                                c.cancel(a);
-                            }
-                        }
-                        self.persist_pending();
-                        cx.notify();
-                    }
-                }
-                Ok(match how {
-                    Delivery::Send => format!("sent: session {id} starts a turn with it"),
-                    Delivery::Steer => format!("steered: session {id} reads it in its current turn"),
-                    Delivery::Queue => format!("queued: session {id} reads it when its turn ends"),
-                    Delivery::Interrupt => format!("interrupted: session {id}'s turn was stopped; it reads this next"),
-                })
+                self.deliver_message(from, false, id, msg.to_string(), vec![], priority, cx).map(|d| d.text)
             }
             "spawn_task" | "start_session" => {
                 let prompt = a["prompt"].as_str().ok_or("prompt is required")?.to_string();
-                let parent = from.and_then(|f| self.sessions.iter().find(|s| s.id == f));
-                let agent = a["agent"].as_str().and_then(AgentKind::from_code).or(parent.map(|p| p.agent)).unwrap_or(self.agent);
-                let cwd = a["cwd"].as_str().map(PathBuf::from).filter(|p| p.is_dir()).or(parent.map(|p| p.cwd.clone())).unwrap_or_else(|| self.cwd.clone());
-                let id = self.create_session(agent, cwd, from, cx);
-                if let Some(s) = self.session_mut(id) {
-                    s.title = a["title"].as_str().map_or_else(|| prompt.chars().take(70).collect(), str::to_string);
-                }
-                self.send_user(id, prompt, vec![], cx);
-                let key = self.sessions.iter().find(|s| s.id == id).map_or_default(|s| s.key.clone());
+                let key = self.start_session(from, a["title"].as_str(), Some(prompt), a["agent"].as_str(), a["cwd"].as_str().map(PathBuf::from), cx);
                 Ok(json!({"session_id": key, "status": "started"}).to_string())
             }
             "stop_session" => {
                 let id = target("session_id")?;
                 let end = a["end"].as_bool().unwrap_or(false);
                 let reason = a["reason"].as_str().unwrap_or("stopped by its orchestrator");
-                let s = self.sessions.iter().find(|s| s.id == id).ok_or("no such session")?;
-                if let Some(f) = from.and_then(|f| self.sessions.iter().find(|s| s.id == f)) {
-                    let mine = s.role == "worker" && s.card_id.is_some() && self.project_of(id) == self.project_of(f.id);
-                    may_stop(f.id, &f.role, id, s.parent, mine)?;
-                }
-                let (running, card) = (s.running, s.card_id.filter(|_| s.role == "worker"));
-                tracing::info!(sid = id, end, reason, from = ?from, "stop_session");
-                if running {
-                    self.cancel_turn(id, cx);
-                }
-                if !end {
-                    return Ok(if running { format!("cancelled: session {id}'s turn stops (closed locally in 5 s if the agent doesn't answer)") } else { format!("session {id} was not running") });
-                }
-                if let Some(s) = self.session_mut(id) {
-                    s.halt_and_archive();
-                }
-                self.save(id);
-                if let Some(c) = card.and_then(|c| crate::store::read("card", |db| db.card(c))).filter(|c| !matches!(c.lane.as_str(), "ready" | "done")) {
-                    crate::store::send("release", move |db| db.release(c.id));
-                    let _ = self.move_card(c.id, "inbox", Some(&format!("worker ended: {reason}")), cx);
-                }
-                cx.notify();
-                Ok(format!("ended: session {id} stopped and archived{}", card.map_or(String::new(), |c| format!("; card #{c} back to the inbox"))))
+                self.stop_session(from, id, end, reason, cx)
             }
             "dismiss_task" => {
                 let id = target("session_id")?;
