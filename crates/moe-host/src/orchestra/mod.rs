@@ -11,6 +11,7 @@ pub mod notices;
 pub mod personas;
 pub mod picks;
 pub mod resume;
+pub mod state;
 pub mod tmp_sweep;
 pub mod worktree;
 

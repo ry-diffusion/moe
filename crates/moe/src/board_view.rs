@@ -974,7 +974,7 @@ impl Moe {
             );
         }
         let report = self.host.cards_by_id.get(&c.id).and_then(|full| crate::orchestra::shown_report(full)).map(|(_, r)| r);
-        let open = self.consequences.open.contains(&id);
+        let open = self.host.consequences.open.contains(&id);
         if let Some(r) = &report {
             let color = match r.badge() {
                 moe_core::consequences::Badge::Low => p.green,
@@ -998,8 +998,8 @@ impl Moe {
                     })
                     .on_mouse_down(gpui::MouseButton::Left, |_, _, cx| cx.stop_propagation())
                     .on_click(cx.listener(move |this, _, _, cx| {
-                        if !this.consequences.open.remove(&id) {
-                            this.consequences.open.insert(id);
+                        if !this.host.consequences.open.remove(&id) {
+                            this.host.consequences.open.insert(id);
                         }
                         cx.stop_propagation();
                         cx.notify();
