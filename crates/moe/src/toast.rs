@@ -159,7 +159,8 @@ impl Moe {
                 Progress::Indeterminate => card.child(
                     bar(p.fill).child(div().absolute().top_0().h_full().w(relative(0.3)).rounded_full().bg(color).with_animation(
                         SharedString::from(format!("{key}-bar")),
-                        Animation::new(Duration::from_millis(1200)).repeat(),
+                        // Stepped (~20 Hz) like #332: an unstepped repeat redraws the whole window every display frame.
+                        Animation::new(Duration::from_millis(1200)).repeat().with_steps(24),
                         |el, v| el.left(relative(-0.3 + 1.3 * v)),
                     )),
                 ),
