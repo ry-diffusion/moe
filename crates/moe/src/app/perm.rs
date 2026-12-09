@@ -93,3 +93,25 @@ impl Moe {
         Path::new(project).file_name().map_or_else(|| project.to_string(), |n| n.to_string_lossy().into_owned())
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use moe_core::permrules::Verdict;
+
+    /// Handoff test (card #449, card #66): the saved permission rules reload identical, in order, with their scope.
+    #[test]
+    fn permission_rules_save_reload_compare() {
+        let rules = vec![
+            PermRule { verdict: Verdict::Allow, tool: "Bash".into(), pattern: Some("cargo test*".into()), project: Some("/p/a".into()) },
+            PermRule { verdict: Verdict::Deny, tool: "Bash".into(), pattern: Some("rm -rf*".into()), project: None },
+            PermRule { verdict: Verdict::Allow, tool: "Read".into(), pattern: None, project: None },
+        ];
+        save_rules(&rules);
+        crate::store::flush();
+        assert_eq!(load_rules(), rules);
+        save_rules(&[]);
+        crate::store::flush();
+        assert!(load_rules().is_empty());
+    }
+}

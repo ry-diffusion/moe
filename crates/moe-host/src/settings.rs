@@ -178,6 +178,28 @@ impl Settings {
 }
 
 #[cfg(test)]
+mod approval_tests {
+    use super::*;
+
+    /// Handoff test (card #449, ADR 0015): the plugin switches and what the user approved survive a save and reload.
+    #[test]
+    fn plugin_switches_and_approvals_round_trip() {
+        let saved = Settings {
+            plugins: BTreeMap::from([("tool".to_string(), true), ("core".to_string(), false)]),
+            plugin_approved: BTreeMap::from([("tool".to_string(), vec!["read:/".to_string(), "exec:/bin/sh".to_string()])]),
+            ..Settings::default()
+        };
+        let back = Settings::from_json(&saved.to_json());
+        assert_eq!(back.plugins, saved.plugins);
+        assert_eq!(back.plugin_approved, saved.plugin_approved, "order and content of the approved permissions");
+        // A wrong-typed approval reads as an empty grant (never as the string), and the others are kept.
+        let bad = Settings::from_json(r#"{"plugin_approved": {"tool": "read:/", "ok": ["read:/"]}}"#);
+        assert_eq!(bad.plugin_approved["tool"], Vec::<String>::new());
+        assert_eq!(bad.plugin_approved["ok"], ["read:/"]);
+    }
+}
+
+#[cfg(test)]
 mod collapsed_tests {
     use super::*;
 
