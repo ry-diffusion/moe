@@ -42,7 +42,7 @@ fn detect_gates(dir: &Path) -> Option<String> {
 /// Worktrees of one workspace must not share a target dir: cargo gives same-named path
 /// crates the same artifact hash, so checkouts overwrite each other's builds. Each keeps
 /// its own target and shares compiled crates through sccache when it is installed.
-pub(super) fn sccache() -> Option<PathBuf> {
+pub fn sccache() -> Option<PathBuf> {
     #[cfg(unix)]
     {
         ["/opt/homebrew/bin/sccache", "/usr/local/bin/sccache"]
@@ -104,7 +104,7 @@ fn truncate_chars(s: &str, max_chars: usize) -> String {
 /// Strips ANSI escapes and extracts concise high-signal failure blocks from gate output,
 /// falling back to the trailing 40 non-empty lines when no known failure markers appear.
 pub fn extract_gate_failure(raw: &str, max_chars: usize) -> String {
-    let clean = crate::ansi::strip_ansi(raw).replace('\r', "");
+    let clean = moe_core::ansi::strip_ansi(raw).replace('\r', "");
     let lines: Vec<&str> = clean.lines().collect();
     if lines.is_empty() {
         return String::new();
@@ -292,7 +292,7 @@ pub fn run_gates(root: &Path, dir: &Path) -> (bool, String) {
 /// Lightweight Cargo env for disposable worker worktrees and gates: disables incremental
 /// caches (saves GBs per worktree and allows sccache hits), drops debuginfo (ADR 0036),
 /// and caps sccache size when not overridden by the user.
-pub(super) fn cargo_worker_env(dir: &Path) -> Vec<(&'static str, String)> {
+pub fn cargo_worker_env(dir: &Path) -> Vec<(&'static str, String)> {
     if !dir.join("Cargo.toml").exists() {
         return vec![];
     }
@@ -329,7 +329,7 @@ pub fn run_integrate_gates(project: &Path, config: &GateConfig) -> (bool, String
 }
 
 /// Worker env plus `CARGO_TARGET_DIR` pointing at the project's private integrate target. Cargo projects only.
-pub(super) fn integrate_env(project: &Path) -> Vec<(&'static str, String)> {
+pub fn integrate_env(project: &Path) -> Vec<(&'static str, String)> {
     let mut env = cargo_worker_env(project);
     if project.join("Cargo.toml").exists() {
         let target = super::integrate_target_dir(project);
@@ -361,7 +361,7 @@ fn warm_integrate_target(from: &Path, to: &Path) {
 
 /// How the gates shell ended (a plain exit code where signals do not exist).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(super) enum GateExit {
+pub enum GateExit {
     Code(i32),
     Signal(i32),
     Unknown,
@@ -405,7 +405,7 @@ fn signal_name(sig: i32) -> Option<&'static str> {
 /// Summary of a failed gate run. The extracted failure comes first (existing format), then the raw status line.
 /// With no output, says so and hints at the likely cause; `resources` (free RAM GB, load) is only called then.
 fn failure_summary(out: &str, exit: GateExit, resources: impl FnOnce() -> (f64, f64)) -> String {
-    if crate::ansi::strip_ansi(out).trim().is_empty() {
+    if moe_core::ansi::strip_ansi(out).trim().is_empty() {
         let (free, load) = resources();
         let hint = match exit {
             GateExit::Signal(_) => "likely killed (memory/OOM?)",

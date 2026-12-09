@@ -518,7 +518,7 @@ impl Moe {
             if card.lane == "done" || card.session_key.as_deref() != self.host.sessions.iter().find(|s| s.id == sid).map(|s| s.key.as_str()) {
                 continue;
             }
-            let (Some(base), Some(brief)) = (base_branch(std::path::Path::new(&card.project)), super::autopilot::last_brief(id)) else { continue };
+            let (Some(base), Some(brief)) = (base_branch(std::path::Path::new(&card.project)), moe_host::orchestra::autopilot::last_brief(id)) else { continue };
             // The unsent brief is already in the transcript; sending it again must not show it twice.
             if let Some(s) = self.session_mut(sid)
                 && matches!(s.t.items.last(), Some(moe_core::Item::User { system: Some(k), .. }) if k == "worker")
@@ -627,7 +627,7 @@ impl Moe {
                     return Err("another card is being integrated; merges are serial. Try again when it is done.".into());
                 }
                 let branch = card.branch.clone().ok_or("this card has no branch to merge")?;
-                let Some(revision) = super::consequences::ready_diff_revision(&card, &self.host.consequences) else {
+                let Some(revision) = moe_host::orchestra::consequences::ready_diff_revision(&card, &self.host.consequences) else {
                     self.consequences_before_integrate(&card, true, cx);
                     return Err(format!("card #{id} is waiting for its pre-integrate consequences report; Moe is computing it in the background. Try integrate again when it appears on the card."));
                 };
@@ -768,7 +768,7 @@ impl Moe {
                 // else, including every refusal, runs after it in the original order, on the state of that moment.
                 let recent = self.host.autopilot.recent_data_free();
                 Ok(McpStep::Later(Box::new(move || {
-                    let free = recent.or_else(|| super::autopilot::free_bytes(&moe_db::data_dir()));
+                    let free = recent.or_else(|| moe_host::orchestra::autopilot::free_bytes(&moe_db::data_dir()));
                     Box::new(move |this, cx| this.spawn_worker_now(&project, &a, from, free, cx))
                 })))
             }
@@ -815,7 +815,7 @@ impl Moe {
                     store::log_card("re-route note", id, "note", "worker asked to re-file this card in another repo; the orchestrator re-creates it there");
                 }
                 if c.lane == "needs_you" && caller_role == "worker" && !wrong_repo && let Some(q) = note.clone() {
-                    this.council_consider(&c, super::council::Subject::Escalation, q, cx);
+                    this.council_consider(&c, moe_host::orchestra::council::Subject::Escalation, q, cx);
                 }
                 Ok(moved_message(&c))
             })
@@ -849,8 +849,8 @@ impl Moe {
             crate::store::log_card("spawn refused", id, "note", &format!("spawn_worker refused: {e}"));
             return Err(e);
         }
-        let min = super::autopilot::min_free_bytes(project);
-        if let Some(free) = free.filter(|f| !super::autopilot::disk_ok(*f, min)) {
+        let min = moe_host::orchestra::autopilot::min_free_bytes(project);
+        if let Some(free) = free.filter(|f| !moe_host::orchestra::autopilot::disk_ok(*f, min)) {
             tracing::warn!(free, card = id, "spawn_worker refused: low disk");
             return Err(format!("low disk: {} GB free, workers need at least {} GB. Free some space first; Autopilot resumes by itself.", free >> 30, min >> 30));
         }
