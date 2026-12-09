@@ -88,13 +88,13 @@ impl Moe {
     }
 
     pub(super) fn is_busy(&self, sid: u64) -> bool {
-        self.sessions.iter().find(|s| s.id == sid).is_some_and(crate::session::Session::turn_active)
+        self.host.sessions.iter().find(|s| s.id == sid).is_some_and(crate::session::Session::turn_active)
     }
 
     /// Busy session: the message joins the running turn (steer, ADR 0012); agy can't steer,
     /// so it queues and goes out when the turn ends.
     pub(super) fn queue_message(&mut self, sid: u64, text: String, images: Vec<Img>, defer: bool, cx: &mut Context<Self>) {
-        let Some(key) = self.sessions.iter().find(|s| s.id == sid).map(|s| s.key.clone()) else { return };
+        let Some(key) = self.host.sessions.iter().find(|s| s.id == sid).map(|s| s.key.clone()) else { return };
         let images = images.into_iter().map(|i| self.stash_image(i)).collect();
         // ⌘Enter defers (`later`); Enter joins the running turn (`next`).
         let priority = Some(if defer { moe_proto::Delivery::Later } else { moe_proto::Delivery::Next });
@@ -117,12 +117,12 @@ impl Moe {
             return;
         }
         // Typed into a session whose transcript has not loaded: keep the text, nothing goes out yet.
-        if self.current.and_then(|id| self.sessions.iter().find(|s| s.id == id)).is_some_and(|s| !s.can_send()) {
+        if self.host.current.and_then(|id| self.host.sessions.iter().find(|s| s.id == id)).is_some_and(|s| !s.can_send()) {
             return;
         }
         let own_cmd = crate::slash::moe_command(&text);
         if own_cmd.is_none() && self.design_refs.has_pending_no_preview() {
-            self.design_refs.defer_send(window.window_handle(), self.current, defer);
+            self.design_refs.defer_send(window.window_handle(), self.host.current, defer);
             cx.notify();
             return;
         }
@@ -130,7 +130,7 @@ impl Moe {
         // Moe's own commands (not sent to the agent).
         match own_cmd {
             Some(MoeCmd::Clear) => {
-                if let Some(id) = self.current {
+                if let Some(id) = self.host.current {
                     self.clear_session(id, cx);
                 }
                 return;
@@ -162,7 +162,7 @@ impl Moe {
         if text.is_empty() && images.is_empty() {
             return;
         }
-        if let Some(id) = self.current
+        if let Some(id) = self.host.current
             && self.is_busy(id)
         {
             self.queue_message(id, text, images, defer, cx);
@@ -478,7 +478,7 @@ impl Moe {
         cx.spawn(async move |this, cx| {
             cx.background_executor().timer(Duration::from_secs(5)).await;
             this.update(cx, |this, cx| {
-                if this.sessions.iter().any(|s| s.id == sid && s.running && s.turn_started == started) {
+                if this.host.sessions.iter().any(|s| s.id == sid && s.running && s.turn_started == started) {
                     tracing::warn!(sid, "agent did not end the cancelled turn; closing it locally");
                     this.turn_done(sid, Ok(json!({"stopReason": "cancelled"})), cx);
                 }
@@ -551,7 +551,7 @@ impl Moe {
 
     /// Sends `AskUserQuestion` item `idx`'s answers back to the agent once every question has one (through the client).
     pub fn submit_answers(&mut self, sid: u64, idx: usize, window: &mut Window, cx: &mut Context<Self>) {
-        let Some(s) = self.sessions.iter().find(|s| s.id == sid) else { return };
+        let Some(s) = self.host.sessions.iter().find(|s| s.id == sid) else { return };
         let Some(Item::Permission(p)) = s.t.items.get(idx) else { return };
         let Some(answers) = p.answers().filter(|_| p.answer.is_none()) else { return };
         let cmd = moe_proto::Command::AnswerPermission { session_id: s.key.clone(), index: idx, option_id: None, answers: Some(answers), remember: None };
@@ -602,19 +602,19 @@ impl Moe {
     /// message, returns the note for the sender; the fourth identical send also reaches the user.
     pub(crate) fn guard_repeat(&mut self, from: Option<u64>, to: u64, msg: &str, cx: &mut Context<Self>) -> Option<String> {
         use moe_core::loopguard::Verdict;
-        let key = from.and_then(|f| self.sessions.iter().find(|s| s.id == f)).map_or_else(|| "moe".to_string(), |s| s.key.clone());
+        let key = from.and_then(|f| self.host.sessions.iter().find(|s| s.id == f)).map_or_else(|| "moe".to_string(), |s| s.key.clone());
         let verdict = self.loop_guard.check(&key, to, msg);
         if verdict == Verdict::Deliver {
             return None;
         }
-        let r = self.sessions.iter().find(|s| s.id == to);
+        let r = self.host.sessions.iter().find(|s| s.id == to);
         let (title, card) = r.map_or_else(|| (to.to_string(), None), |r| (r.display_title().to_string(), r.card_id));
         let reply = r.and_then(|r| r.t.last_agent_text()).map_or_default(|t| crate::text::cut_chars(t, 300));
         tracing::warn!(from = %key, to, ?verdict, "repeated identical message not delivered");
         if verdict == Verdict::Escalate {
             let sent = crate::text::cut_chars(msg, 300);
             let text = self.i18n.ta("loop-needs-you", &[("from", key.clone().into()), ("to", title.clone().into()), ("sent", sent.into()), ("reply", reply.clone().into())]);
-            self.needs_user(card.or_else(|| from.and_then(|f| self.sessions.iter().find(|s| s.id == f)).and_then(|s| s.card_id)), text, cx);
+            self.needs_user(card.or_else(|| from.and_then(|f| self.host.sessions.iter().find(|s| s.id == f)).and_then(|s| s.card_id)), text, cx);
         }
         Some(self.i18n.ta("loop-blocked", &[("to", title.into()), ("reply", reply.into())]))
     }
@@ -636,17 +636,17 @@ impl Moe {
     /// Auto-continue stopped at its round limit: when the agent's last message waits for an
     /// answer, the parent orchestrator (or the card, or a toast) gets the question.
     pub(super) fn round_limit_question(&mut self, sid: u64, cx: &mut Context<Self>) {
-        let Some(s) = self.sessions.iter().find(|s| s.id == sid) else { return };
+        let Some(s) = self.host.sessions.iter().find(|s| s.id == sid) else { return };
         let Some(q) = s.t.last_agent_text().and_then(moe_core::loopguard::question) else { return };
         let (title, parent, card) = (s.display_title().to_string(), s.parent, s.card_id);
         let q = crate::text::cut_chars(&q, 600);
         tracing::info!(sid, "round limit stopped a session with a pending question");
         let text = self.i18n.ta("limit-asks", &[("title", title.into()), ("question", q.into())]);
-        match parent.filter(|p| self.sessions.iter().any(|s| s.id == *p)) {
+        match parent.filter(|p| self.host.sessions.iter().any(|s| s.id == *p)) {
             // A busy parent reads it when its turn ends (send_queued), instead of a second concurrent prompt.
             Some(p) => {
                 let text = format!("[moe] {text}");
-                if self.sessions.iter().any(|s| s.id == p && (s.turn_active() || !s.queued.is_empty())) {
+                if self.host.sessions.iter().any(|s| s.id == p && (s.turn_active() || !s.queued.is_empty())) {
                     if let Some(s) = self.session_mut(p) {
                         s.queued.push(PendingMessage::new(text, vec![], Some("note")));
                     }

@@ -110,7 +110,7 @@ fn cpu_text(c: f32) -> String {
 impl Moe {
     /// Rebuilds who is who and what to look for; `None` (and the loop ends) once the pane is hidden.
     fn res_targets(&mut self) -> Option<(Arc<Mutex<System>>, Targets)> {
-        let shown = self.current.and_then(|s| self.layout_of(s)).is_some_and(|l| l.shows(Pane::Resources));
+        let shown = self.host.current.and_then(|s| self.layout_of(s)).is_some_and(|l| l.shows(Pane::Resources));
         if !shown {
             self.panels.res.ticking = false;
             return None;
@@ -118,7 +118,7 @@ impl Moe {
         let mut t = Targets { me: std::process::id(), ..Targets::default() };
         let mut terms = vec![];
         for (sid, tabs) in &self.panels.terms {
-            let title = self.sessions.iter().find(|s| s.id == *sid).map_or("", |s| s.display_title());
+            let title = self.host.sessions.iter().find(|s| s.id == *sid).map_or("", |s| s.display_title());
             for tab in tabs {
                 if let Some(pid) = tab.term.pid() {
                     let owner = Owner::Term(*sid, tab.id);
@@ -130,13 +130,13 @@ impl Moe {
         t.tags = moe_plugins::exec_live().into_iter().map(|(pid, plugin)| (pid, format!("Plugin exec: {plugin}"))).collect();
         t.figcraft = moe_figcraft::control_dir().map_or_default(|d| moe_figcraft::control_pids(&d));
         let sessions: Vec<SessMeta> = self
-            .sessions
+            .host.sessions
             .iter()
             .filter(|s| !s.archived)
             .map(|s| SessMeta { sid: s.id, key: s.key.clone(), title: s.display_title().to_string(), project: self.project_of(s.id).unwrap_or_else(|| s.cwd.clone()), worktree: s.worktree.clone().filter(|w| w.is_dir()) })
             .collect();
         let mut wts: Vec<Wt> = vec![];
-        for s in self.sessions.iter().filter_map(|s| Some((s.worktree.clone().filter(|w| w.is_dir())?, s.card_id?))) {
+        for s in self.host.sessions.iter().filter_map(|s| Some((s.worktree.clone().filter(|w| w.is_dir())?, s.card_id?))) {
             let (dir, card) = s;
             if wts.iter().any(|w| w.dir == dir) {
                 continue;

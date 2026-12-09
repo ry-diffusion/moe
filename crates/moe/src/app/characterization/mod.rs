@@ -33,8 +33,8 @@ pub(crate) fn moe(cx: &mut TestAppContext) -> (Entity<Moe>, &mut VisualTestConte
     let (view, vcx) = cx.add_window_view(Moe::new);
     // Sessions other tests saved into the shared database are not this test's.
     view.update(vcx, |m, _| {
-        m.sessions.clear();
-        m.current = None;
+        m.host.sessions.clear();
+        m.host.current = None;
     });
     vcx.run_until_parked();
     (view, vcx)
@@ -43,12 +43,12 @@ pub(crate) fn moe(cx: &mut TestAppContext) -> (Entity<Moe>, &mut VisualTestConte
 /// Adds a session with `key` and `role` to the entity; returns its id.
 pub(crate) fn add_session(moe: &Entity<Moe>, vcx: &mut VisualTestContext, key: &str, role: &str, cwd: &str) -> u64 {
     moe.update(vcx, |m, _| {
-        let id = m.next_id;
-        m.next_id += 1;
+        let id = m.host.next_id;
+        m.host.next_id += 1;
         let mut s = Session::new(id, AgentKind::Claude, cwd.into(), Level::default());
         s.key = key.into();
         s.role = role.into();
-        m.sessions.push(s);
+        m.host.sessions.push(s);
         id
     })
 }

@@ -8,51 +8,23 @@ use crate::session::PendingMessage;
 use super::*;
 
 impl Moe {
-    /// Writes the queued messages and coordinator notices when they changed (ADR 0038). Call it
-    /// after the queues change, and after a delivery: a crash mid-delivery keeps the old rows.
+    /// Writes the queued messages and coordinator notices when they changed (ADR 0038); the host owns the rule.
     pub fn persist_pending(&mut self) {
-        let key_of = |this: &Self, id: u64| this.sessions.iter().find(|s| s.id == id).map(|s| s.key.clone());
-        let mut snap = crate::pending::Snapshot::default();
-        for s in self.sessions.iter().filter(|s| !s.queued.is_empty()) {
-            snap.queued.insert(s.key.clone(), s.queued.iter().map(crate::pending::store_message).collect());
-        }
-        for s in self.sessions.iter().filter(|s| !s.queue.is_empty()) {
-            snap.prompts.insert(s.key.clone(), s.queue.iter().cloned().collect());
-        }
-        for (id, notes) in self.coord_queue.iter().filter(|(_, n)| !n.is_empty()) {
-            if let Some(k) = key_of(self, *id) {
-                snap.coord_queue.insert(k, notes.clone());
-            }
-        }
-        for (id, (_, items)) in self.coord_later.iter().filter(|(_, (_, i))| !i.is_empty()) {
-            if let Some(k) = key_of(self, *id) {
-                snap.coord_later.insert(k, crate::pending::store_routines(items));
-            }
-        }
-        let json = snap.to_json();
-        if json == self.pending_saved {
-            return;
-        }
-        crate::store::save_pending(&json, snap.is_empty());
-        self.pending_saved = json;
+        self.host.persist_pending();
     }
 
-    /// Puts back what a previous run left pending (once, after the sessions load). The digest
-    /// held for the timer is folded into the coordinator's queue once, so it is not sent twice.
-    /// Delivery is kicked off by `deliver_restored`.
+    /// Puts back what a previous run left pending (once, after the sessions load); see `Host::restore_pending`.
     pub(super) fn restore_pending(&mut self) {
-        let snap = crate::store::load_pending();
-        self.pending_saved = snap.to_json();
-        apply_pending(&snap, &mut self.sessions, &mut self.coord_queue);
+        self.host.restore_pending();
     }
 
     /// Sends what `restore_pending` brought back to the sessions that are idle.
     pub(super) fn deliver_restored(&mut self, cx: &mut Context<Self>) {
-        let coords: Vec<u64> = self.coord_queue.keys().copied().collect();
+        let coords: Vec<u64> = self.host.coord_queue.keys().copied().collect();
         for cid in coords {
             self.flush_coordinator(cid, cx);
         }
-        let ids: Vec<u64> = self.sessions.iter().filter(|s| !s.queued.is_empty() || !s.queue.is_empty()).map(|s| s.id).collect();
+        let ids: Vec<u64> = self.host.sessions.iter().filter(|s| !s.queued.is_empty() || !s.queue.is_empty()).map(|s| s.id).collect();
         for sid in ids {
             self.send_queued(sid, cx);
         }
@@ -268,52 +240,11 @@ mod tests {
     }
 }
 
-/// Puts a stored snapshot back on the sessions. A digest becomes one note at the end of the
-/// coordinator's queue (no timer is re-armed, so it is not sent twice).
-fn apply_pending(snap: &crate::pending::Snapshot, sessions: &mut [crate::session::Session], coord_queue: &mut HashMap<u64, Vec<String>>) {
-    if snap.is_empty() {
-        return;
-    }
-    let id_of = |sessions: &[crate::session::Session], key: &str| sessions.iter().find(|s| s.key == key).map(|s| s.id);
-    for (key, msgs) in &snap.queued {
-        if let Some(s) = sessions.iter_mut().find(|s| &s.key == key) {
-            s.queued = msgs.iter().map(crate::pending::load_message).collect();
-        } else {
-            tracing::warn!(key, n = msgs.len(), "pending messages for a session that no longer exists; dropped");
-        }
-    }
-    for (key, blocks) in &snap.prompts {
-        if let Some(s) = sessions.iter_mut().find(|s| &s.key == key) {
-            s.queue = blocks.iter().cloned().collect();
-        }
-    }
-    for (key, notes) in &snap.coord_queue {
-        if let Some(id) = id_of(sessions, key) {
-            coord_queue.entry(id).or_default().extend(notes.iter().cloned());
-        } else {
-            tracing::warn!(key, "pending coordinator notices for a session that no longer exists; dropped");
-        }
-    }
-    for (key, items) in &snap.coord_later {
-        if let Some(id) = id_of(sessions, key) {
-            let digest = crate::orchestra::notices::digest(&crate::pending::load_routines(items));
-            coord_queue.entry(id).or_default().push(digest);
-        } else {
-            tracing::warn!(key, "pending digest for a session that no longer exists; dropped");
-        }
-    }
-    tracing::info!(queued = snap.queued.len(), notices = snap.coord_queue.len(), digests = snap.coord_later.len(), "pending queues restored");
-}
-
-#[cfg(test)]
-pub(super) fn apply_pending_for_test(snap: &crate::pending::Snapshot, sessions: &mut [crate::session::Session], coord_queue: &mut HashMap<u64, Vec<String>>) {
-    apply_pending(snap, sessions, coord_queue);
-}
-
 #[cfg(test)]
 mod pending_tests {
     use super::*;
-    use crate::pending::*;
+    use moe_host::host::apply_pending;
+    use moe_host::pending::*;
 
     #[test]
     fn restore_keeps_queue_order_and_folds_the_digest_into_the_notices() {

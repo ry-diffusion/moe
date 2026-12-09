@@ -94,7 +94,7 @@ pub(crate) fn ttl_expired(idle: std::time::Duration, has_pending: bool, asleep: 
 impl Moe {
     /// Brings an automatically archived session back (before a message reaches it).
     pub fn auto_unarchive(&mut self, sid: u64, cx: &mut Context<Self>) {
-        let Some(s) = self.sessions.iter_mut().find(|s| s.id == sid && s.archived) else { return };
+        let Some(s) = self.host.sessions.iter_mut().find(|s| s.id == sid && s.archived) else { return };
         if archive_flag(&s.key).as_deref() != Some("auto") {
             return;
         }
@@ -108,7 +108,7 @@ impl Moe {
     /// The card of a worker/reviewer moved: its automatically archived sessions come back if it needs them.
     pub fn auto_unarchive_for_card(&mut self, card_id: i64, lane: &str, cx: &mut Context<Self>) {
         let ids: Vec<u64> = self
-            .sessions
+            .host.sessions
             .iter()
             .filter(|s| s.card_id == Some(card_id) && s.archived && should_auto_unarchive(&s.role, Some(lane), archive_flag(&s.key).as_deref() == Some("auto")))
             .map(|s| s.id)
@@ -128,7 +128,7 @@ impl Moe {
         // sessions armed for idle compaction alive past AGENT_TTL until they compact.
         let mut to_compact: Vec<u64> = vec![];
         let mut any_scheduled = false;
-        for s in &self.sessions {
+        for s in &self.host.sessions {
             // Asleep (plan limit out): a /compact would spend rounds against the limit.
             if self.is_asleep(s) {
                 continue;
@@ -145,10 +145,10 @@ impl Moe {
         // Not while background tasks run (results come back to this agent) or while idle compaction is armed/running.
         let now_secs = moe_db::now();
         // Asleep only while the reset is still ahead: a stale or missing entry gets no shelter from the TTL.
-        let asleep_keys: Vec<bool> = self.sessions.iter().map(|s| self.sleep_until_of(s).is_some_and(|u| u > now_secs)).collect();
+        let asleep_keys: Vec<bool> = self.host.sessions.iter().map(|s| self.sleep_until_of(s).is_some_and(|u| u > now_secs)).collect();
         let limits_by_sid: std::collections::HashMap<u64, Option<crate::limits::PlanLimits>> =
-            self.sessions.iter().map(|s| (s.id, self.limits_for(s.agent, s.profile_id.as_deref()).cloned())).collect();
-        for (s, asleep) in self.sessions.iter_mut().zip(asleep_keys).filter(|(s, _)| {
+            self.host.sessions.iter().map(|s| (s.id, self.limits_for(s.agent, s.profile_id.as_deref()).cloned())).collect();
+        for (s, asleep) in self.host.sessions.iter_mut().zip(asleep_keys).filter(|(s, _)| {
             s.client.is_some()
                 && !s.working()
                 && !s.t.tasks_running()
@@ -177,7 +177,7 @@ impl Moe {
         // Waiting on its own background task counts, capped so a task that never ends still loses the card.
         let waits_on_task = |s: &crate::session::Session| s.client.is_some() && s.t.tasks_running() && now.duration_since(s.last_activity).is_ok_and(|d| d < 2 * LEASE);
         let mut beats: Vec<(i64, i64)> = vec![];
-        for s in self.sessions.iter().filter(|s| matches!(s.role.as_str(), "worker" | "reviewer") && moe_core::sleep::renews_lease(s.running, s.connecting, asleep(s), waits_on_task(s))) {
+        for s in self.host.sessions.iter().filter(|s| matches!(s.role.as_str(), "worker" | "reviewer") && moe_core::sleep::renews_lease(s.running, s.connecting, asleep(s), waits_on_task(s))) {
             if let Some(c) = s.card_id.and_then(|c| self.cached_card(c))
                 && keeps_lease(&s.role, &c.lane, c.session_key.as_deref(), &s.key)
             {
@@ -218,7 +218,7 @@ impl Moe {
         for id in expired {
             // Fencing: the old worker is stopped; its epoch can no longer write.
             // Every worker of the card, not the first session found: that can be its reviewer.
-            let workers: Vec<u64> = self.sessions.iter().filter(|s| s.card_id == Some(id) && s.role == "worker").map(|s| s.id).collect();
+            let workers: Vec<u64> = self.host.sessions.iter().filter(|s| s.card_id == Some(id) && s.role == "worker").map(|s| s.id).collect();
             for wid in workers {
                 self.stop_fenced_worker(wid, cx);
             }
@@ -254,13 +254,13 @@ impl Moe {
     /// lane (keeping the session, transcript and resume token intact so future messages resume it).
     pub fn stop_finished_agents(&mut self, card_id: Option<i64>, cx: &mut Context<Self>) {
         let mut stopped = false;
-        let (auto, current) = (self.auto_archive, self.current);
+        let (auto, current) = (self.auto_archive, self.host.current);
         // A pending GitHub check watch will resume its session: not finished yet.
         let watching: Vec<String> = self.check_watches.iter().map(|w| w.session.clone()).collect();
         let mut archived = vec![];
         // The lane comes from the cards cache (refreshed on every board change); only a card the cache lacks is read.
         let cards = self.cards_by_id.clone();
-        for s in &mut self.sessions {
+        for s in &mut self.host.sessions {
             if !matches!(s.role.as_str(), "worker" | "reviewer") {
                 continue;
             }
@@ -297,7 +297,7 @@ impl Moe {
     /// A worker whose card waits in `needs_you` starts a new turn: the card goes back to
     /// `building` (and the coordinator hears it through `move_card`).
     pub fn worker_resumed(&mut self, sid: u64, cx: &mut Context<Self>) {
-        let Some(s) = self.sessions.iter().find(|s| s.id == sid && s.role == "worker") else { return };
+        let Some(s) = self.host.sessions.iter().find(|s| s.id == sid && s.role == "worker") else { return };
         let Some(c) = s.card_id.and_then(|c| self.cached_card(c)) else { return };
         if c.lane == "needs_you" && c.session_key.as_deref() == Some(s.key.as_str()) {
             tracing::info!(sid, card = c.id, "worker resumed; card back to building");

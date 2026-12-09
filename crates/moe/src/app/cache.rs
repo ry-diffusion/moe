@@ -82,7 +82,7 @@ impl Moe {
                 let more = this
                     .update(cx, |this, cx| {
                         let mut more = false;
-                        for s in &mut this.sessions {
+                        for s in &mut this.host.sessions {
                             // A wake whose closing result never came: 10 min of silence ends it, so the
                             // tick and the idle-agent TTL don't wait on it forever.
                             if s.t.awake.is_some() && s.last_activity.elapsed().is_ok_and(|d| d > Duration::from_secs(600)) {

@@ -57,7 +57,7 @@ impl Moe {
         let i = &self.i18n;
         let p = *p;
         let open = self.sidebar_open;
-        let has_session = self.current.is_some() && self.board.is_none();
+        let has_session = self.host.current.is_some() && self.board.is_none();
         let iopen = self.inspector_open && has_session;
         let folder = self.cur().map_or(self.cwd.as_path(), |s| s.cwd.as_path());
         let project = self.board.as_deref().or_else(|| {
@@ -203,9 +203,9 @@ impl Moe {
                 .into_any_element()
         };
         let (back, fwd) = (self.can_go(true), self.can_go(false));
-        let side_on = self.current.and_then(|s| self.layout_of(s)).is_some_and(crate::tiles::Layout::side_open);
+        let side_on = self.host.current.and_then(|s| self.layout_of(s)).is_some_and(crate::tiles::Layout::side_open);
         let plugin_views = self.plugin_views_snapshot();
-        let active_plugin_view = self.current.and_then(|s| self.shown_plugin_key(s, &plugin_views));
+        let active_plugin_view = self.host.current.and_then(|s| self.shown_plugin_key(s, &plugin_views));
         let (plugin_buttons, pending_busy): (Vec<(String, String, String, &'static str, Option<Hsla>, bool, bool)>, bool) = {
             let sh = self.plugins.shared.lock().unwrap();
             let btns: Vec<_> = sh
@@ -221,7 +221,7 @@ impl Moe {
             let pending = sh.busy.iter().any(|pl| !sh.views.keys().any(|(vp, _)| vp == pl));
             (btns, pending)
         };
-        let cur_sid = self.current;
+        let cur_sid = self.host.current;
         #[cfg(target_os = "macos")]
         let left_pad = 82.;
         #[cfg(not(target_os = "macos"))]

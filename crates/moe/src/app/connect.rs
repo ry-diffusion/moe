@@ -77,7 +77,7 @@ impl Moe {
         let mut v = self.plugins.mcp_servers();
         match std::env::current_exe() {
             Ok(exe) => {
-                let key = self.sessions.iter().find(|s| s.id == sid).map_or_default(|s| s.key.clone());
+                let key = self.host.sessions.iter().find(|s| s.id == sid).map_or_default(|s| s.key.clone());
                 if let Some(token) = token {
                     v.push(moe_mcp::server_entry(&exe, &key, &token));
                 } else {
@@ -90,7 +90,7 @@ impl Moe {
     }
 
     pub(super) fn connect(&mut self, sid: u64, cx: &mut Context<Self>) {
-        let Some(key) = self.sessions.iter().find(|s| s.id == sid).map(|s| s.key.clone()) else { return };
+        let Some(key) = self.host.sessions.iter().find(|s| s.id == sid).map(|s| s.key.clone()) else { return };
         if !self.connect_allowed(sid) {
             return;
         }
@@ -109,7 +109,7 @@ impl Moe {
 
     /// The verdict of `decide` for a session that is about to connect; logs a refused reattach.
     fn connect_allowed(&self, sid: u64) -> bool {
-        if let Some(s) = self.sessions.iter().find(|s| s.id == sid) {
+        if let Some(s) = self.host.sessions.iter().find(|s| s.id == sid) {
             let verdict = decide(moe_acp::hold::alive(&s.key), s.reattaching, s.client.is_some());
             if verdict != Ensure::Spawn {
                 if s.reattaching {
@@ -123,7 +123,7 @@ impl Moe {
 
     fn connect_with_token(&mut self, sid: u64, token: Option<String>, cx: &mut Context<Self>) {
         // The token call was awaited: the session may be gone or already connected meanwhile.
-        if !self.sessions.iter().any(|s| s.id == sid) || !self.connect_allowed(sid) {
+        if !self.host.sessions.iter().any(|s| s.id == sid) || !self.connect_allowed(sid) {
             if let Some(s) = self.session_mut(sid) {
                 s.connecting = false;
             }
@@ -137,13 +137,13 @@ impl Moe {
         let connection = s.connection.clone();
         let (agent, cwd, profile_id) = (s.agent, s.cwd.clone(), s.profile_id.clone());
         let extra_env = self.profile_env(agent, profile_id.as_deref());
-        let worktree = self.sessions.iter().find(|s| s.id == sid)
+        let worktree = self.host.sessions.iter().find(|s| s.id == sid)
             .filter(|s| matches!(s.role.as_str(), "worker" | "reviewer") && s.worktree.as_ref() == Some(&s.cwd))
             .and_then(|s| s.card_id)
             .and_then(|id| crate::store::read("session card", |db| db.card(id)))
             .map(|c| (std::path::PathBuf::from(c.project), c.id));
         // Workers and reviewers of a card run lean unless the project opted out (ADR 0037); chat and coordinator keep the full config.
-        let lean_project = self.sessions.iter().find(|s| s.id == sid)
+        let lean_project = self.host.sessions.iter().find(|s| s.id == sid)
             .filter(|s| agent == AgentKind::Claude && matches!(s.role.as_str(), "worker" | "reviewer"))
             .and_then(|s| s.card_id)
             .and_then(|id| crate::store::read("session card", |db| db.card(id)))
@@ -293,7 +293,7 @@ impl Moe {
     }
 
     pub(super) fn is_current_connection(&self, sid: u64, generation: u64) -> bool {
-        is_current_connection(&self.sessions, sid, generation)
+        is_current_connection(&self.host.sessions, sid, generation)
     }
 
     fn connected(&mut self, sid: u64, opened: Result<(Arc<Client>, String, Value), moe_acp::AcpError>, cx: &mut Context<Self>) {
@@ -356,7 +356,7 @@ impl Moe {
             && let Some(rl) = params["update"]["_meta"]["moe"]["rateLimit"].as_object()
         {
             let val = serde_json::Value::Object(rl.clone());
-            let (s_agent, s_profile) = self.sessions.iter().find(|s| s.id == sid).map_or((AgentKind::Claude, None), |s| (s.agent, s.profile_id.clone()));
+            let (s_agent, s_profile) = self.host.sessions.iter().find(|s| s.id == sid).map_or((AgentKind::Claude, None), |s| (s.agent, s.profile_id.clone()));
             self.profile_limits.entry((s_agent, s_profile.clone())).or_default().apply_event(&val);
             if val["status"] == "rejected" {
                 self.quota_hit(s_agent, s_profile.as_deref(), cx);
@@ -365,7 +365,7 @@ impl Moe {
         if let Event::Update(params) = &ev
             && params["update"]["sessionUpdate"] == "session_info_update"
             && let Some(limits) = crate::limits::parse_codex_rate_limits(&params["update"]["_meta"]["moe"]["codexRateLimits"])
-            && let Some(s) = self.sessions.iter().find(|s| s.id == sid && s.agent == AgentKind::Codex)
+            && let Some(s) = self.host.sessions.iter().find(|s| s.id == sid && s.agent == AgentKind::Codex)
         {
             let profile = s.profile_id.clone();
             self.profile_limits.entry((AgentKind::Codex, profile)).or_default().apply_live_codex(limits);
@@ -373,7 +373,7 @@ impl Moe {
         // Persistent permission rules answer before the mode or the user does.
         let rule_ctx = matches!(ev, Event::Permission { .. }).then(|| (self.perm_rules.clone(), self.project_of(sid).map_or_default(|p| p.display().to_string()), I18n::new(self.i18n.lang)));
         let is_permission = matches!(ev, Event::Permission { .. });
-        let is_current = self.current == Some(sid);
+        let is_current = self.host.current == Some(sid);
         let is_stream_chunk = matches!(
             &ev,
             Event::Update(p) if matches!(p["update"]["sessionUpdate"].as_str(), Some("agent_message_chunk" | "agent_thought_chunk"))
@@ -469,7 +469,7 @@ impl Moe {
         }
         // FSD: a prompt still open after the rules and the mode went to the council (#152).
         if is_permission
-            && let Some(idx) = self.sessions.iter().find(|s| s.id == sid).and_then(|s| s.t.items.len().checked_sub(1))
+            && let Some(idx) = self.host.sessions.iter().find(|s| s.id == sid).and_then(|s| s.t.items.len().checked_sub(1))
         {
             self.council_permission(sid, idx, cx);
         }
@@ -516,7 +516,7 @@ impl Moe {
 
     pub(super) fn turn_done(&mut self, sid: u64, r: Result<Value, moe_acp::AcpError>, cx: &mut Context<Self>) {
         // The agent's late reply to a turn cancel_turn already closed locally.
-        if self.sessions.iter().any(|s| s.id == sid && !s.running && s.turn_started.is_none()) {
+        if self.host.sessions.iter().any(|s| s.id == sid && !s.running && s.turn_started.is_none()) {
             tracing::debug!(sid, "late end of a turn already closed");
             return;
         }
@@ -527,7 +527,7 @@ impl Moe {
             Some(error) => Err(error.to_string()),
             None => Ok(result),
         });
-        let was_idle_compact = self.sessions.iter().any(|s| s.id == sid && s.idle_compacting);
+        let was_idle_compact = self.host.sessions.iter().any(|s| s.id == sid && s.idle_compacting);
         // Coordinator/worker bookkeeping once this turn is fully recorded.
         let me = cx.entity();
         // The user's queued message first, then coordinator notes (they wait for an idle session).

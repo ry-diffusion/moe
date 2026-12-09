@@ -8,7 +8,7 @@
 
 use moe_core::{ansi, ph, text};
 use moe_ui::{shimmer, spinner, tiles};
-use moe_host::{accounts, checkpoint, checks, design_link, pending, session, settings, store, iostats, keep_awake, limits, memory, moe_cards, resources};
+use moe_host::{accounts, checkpoint, checks, design_link, session, settings, store, iostats, keep_awake, limits, memory, moe_cards, resources};
 mod app;
 mod autopilot_dialog;
 mod assets;

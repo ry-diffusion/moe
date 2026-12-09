@@ -37,7 +37,7 @@ impl Moe {
         let (bw, bh) = if b.size.width > px(0.) { (f32::from(b.size.width), f32::from(b.size.height)) } else { (f32::from(z(480.)), f32::from(window.viewport_size().height) * 0.6) };
         let cols = ((bw - f32::from(z(24.))) / cw).max(20.) as u16;
         let rows = ((bh - f32::from(z(24.))) / lh).max(5.) as u16;
-        let cwd = self.sessions.iter().find(|s| s.id == sid).map_or_else(|| self.cwd.clone(), |s| s.cwd.clone());
+        let cwd = self.host.sessions.iter().find(|s| s.id == sid).map_or_else(|| self.cwd.clone(), |s| s.cwd.clone());
         if self.panels.terms.get(&sid).is_none_or(Vec::is_empty)
             && let Err(e) = self.open_term_tab(sid, &cwd, None, false, rows, cols)
         {
@@ -199,7 +199,7 @@ impl Moe {
                 });
                 let id = if let Some(r) = existing { r? } else {
                     let cwd = a["cwd"].as_str().map(std::path::PathBuf::from).filter(|p| p.is_absolute() && p.is_dir())
-                        .or_else(|| self.sessions.iter().find(|s| s.id == sid).map(|s| s.cwd.clone()))
+                        .or_else(|| self.host.sessions.iter().find(|s| s.id == sid).map(|s| s.cwd.clone()))
                         .unwrap_or_else(|| self.cwd.clone());
                     self.open_term_tab(sid, &cwd, a["title"].as_str().map(str::to_string), true, 30, 110).map_err(|e| e.to_string())?
                 };
@@ -273,12 +273,12 @@ impl Moe {
             loop {
                 cx.background_executor().timer(Duration::from_millis(33)).await;
                 let go = this.update(cx, |this, cx| {
-                    let open = this.board.is_none() && this.current.and_then(|s| this.layout_of(s)).is_some_and(|l| l.shows(Pane::Terminal));
+                    let open = this.board.is_none() && this.host.current.and_then(|s| this.layout_of(s)).is_some_and(|l| l.shows(Pane::Terminal));
                     if !open {
                         this.panels.ticking = false;
                         return false;
                     }
-                    if this.current.and_then(|s| this.active_term(s)).is_some_and(moe_term::Term::changed) {
+                    if this.host.current.and_then(|s| this.active_term(s)).is_some_and(moe_term::Term::changed) {
                         cx.notify();
                     }
                     true
