@@ -1230,7 +1230,7 @@ impl Moe {
                     let (e, lane) = (entity.clone(), *lane);
                     menu = menu.item(PopupMenuItem::new(label.clone()).on_click(move |_, _, cx| {
                         e.update(cx, |m, cx| {
-                            let _ = m.move_card(id, lane, None, cx);
+                            let _ = m.move_card_via_client(id, lane, cx);
                         });
                     }));
                 }
