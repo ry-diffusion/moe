@@ -87,43 +87,12 @@ impl Moe {
     }
     }
 
-    /// The orchestrator items appended to the project row's menu.
-    pub(super) fn orch_menu(&self, proj: &std::path::Path, has_coord: bool, cx: &Context<Self>) -> impl Fn(PopupMenu, &mut Window, &mut gpui::App) -> PopupMenu + 'static + use<> {
-        let i = &self.i18n;
-    let (entity, proj) = (cx.entity(), proj.to_path_buf());
-    let prefs = self.board_prefs(&proj);
-    let limit = prefs.wip_max;
-    let tr = (i.t("orch-wip"), i.t("orch-open"), i.t(if has_coord { "orch-stop" } else { "orch-start" }), i.t("m-board"), i.t("orch-base"));
-    let tr2 = (i.t("orch-agent"), i.t("orch-workers"), i.t("orch-workers-auto"), i.t("orch-agent-next"));
-    let tr_mig = (i.t("m-migrate"), i.t("m-migrate-orch"), i.t("m-migrate-workers"), i.t("m-migrate-all"), i.t("m-migrate-preset-claude"), i.t("m-migrate-preset-codex"));
-    // (engine, orchestrator model, worker model): Claude uses Opus/Sonnet, Codex its first model.
-    let pick = |a: AgentKind, k: &str| self.models_for(a).into_iter().find(|m| m.id.contains(k)).map(|m| m.id);
-    let first = |a: AgentKind| self.models_for(a).into_iter().next().map(|m| m.id);
-    let presets = vec![
-        (AgentKind::Claude, pick(AgentKind::Claude, "opus"), pick(AgentKind::Claude, "sonnet")),
-        (AgentKind::Codex, first(AgentKind::Codex), first(AgentKind::Codex)),
-    ];
-    let mig_models: Vec<(AgentKind, Vec<crate::session::ModelOpt>)> = AgentKind::ALL.into_iter().map(|a| (a, self.models_for(a))).collect();
-    let first_by_agent = self.first_model_by_agent();
-    let crate::orchestra::picks::RoleState { orch_agent, orch_model, worker_agent, worker_same_agent, worker_model } = crate::orchestra::picks::role_pick_state(
-        crate::orchestra::picks::RawPicks {
-            orch_agent: prefs.orch_agent.as_deref(),
-            orch_model: prefs.orch_model.as_deref(),
-            worker_agent: prefs.worker_agent.as_deref(),
-            worker_model: prefs.worker_model.as_deref(),
-        },
-        self.agent,
-        &first_by_agent,
-    );
-    let orch_models = self.models_for(orch_agent);
-    let worker_models = worker_agent.map_or_default(|a| self.models_for(a));
-    let (rev_agent, rev_model) = crate::orchestra::reviewer_pick(prefs.reviewer_agent.as_deref(), prefs.reviewer_model.clone(), orch_agent);
-    let rev_cur = prefs.reviewer_agent.as_deref().and_then(AgentKind::from_code);
-    let rev_models = self.models_for(rev_agent);
-    let (rev_t, rev_auto) = (i.t("orch-reviewers"), i.t("orch-reviewers-auto"));
-    let base = prefs.base.clone();
-    let running = has_coord;
+    /// The orchestrator items appended to the project row's menu. Nothing is read from `Moe` at render:
+    /// the closure reads the entity when the menu opens (card #352), so a closed menu costs nothing.
+    pub(super) fn orch_menu(entity: gpui::Entity<Moe>, proj: &std::path::Path, has_coord: bool) -> impl Fn(PopupMenu, &mut Window, &mut gpui::App) -> PopupMenu + 'static + use<> {
+    let proj = proj.to_path_buf();
     move |menu: PopupMenu, window: &mut Window, cx: &mut gpui::App| {
+        let OrchMenuData { limit, tr, tr2, tr_mig, presets, mig_models, first_by_agent, orch_agent, orch_model, worker_agent, worker_same_agent, worker_model, orch_models, worker_models, rev_agent, rev_model, rev_cur, rev_models, rev_t, rev_auto, base, running } = entity.read(cx).orch_menu_data(&proj, has_coord);
         let (e1, p1) = (entity.clone(), proj.clone());
         let sub = PopupMenu::build(window, cx, move |mut m, _, _| {
             for n in 1..=6_i64 {
@@ -227,12 +196,14 @@ impl Moe {
     }
 
     /// Right-click menu of a project row: project items, then the orchestrator's, then Remove.
-    pub(super) fn project_menu(&self, proj: &std::path::Path, has_coord: bool, cx: &Context<Self>) -> impl Fn(PopupMenu, &mut Window, &mut Context<PopupMenu>) -> PopupMenu + 'static + use<> {
-    let (entity, proj) = (cx.entity(), proj.to_path_buf());
-    let orch_menu = self.orch_menu(&proj, has_coord, cx);
-    let i = &self.i18n;
-    let tr = (i.t("proj-branch"), i.t("finder"), i.t("proj-remove"), i.t("m-board"), i.t("proj-edit-menu"));
+    pub(super) fn project_menu(entity: gpui::Entity<Moe>, proj: &std::path::Path, has_coord: bool) -> impl Fn(PopupMenu, &mut Window, &mut Context<PopupMenu>) -> PopupMenu + 'static + use<> {
+    let proj = proj.to_path_buf();
+    let orch_menu = Self::orch_menu(entity.clone(), &proj, has_coord);
     move |menu, window, cx| {
+        let tr = {
+            let i = &entity.read(cx).i18n;
+            (i.t("proj-branch"), i.t("finder"), i.t("proj-remove"), i.t("m-board"), i.t("proj-edit-menu"))
+        };
         // Branches are read in the background when the menu opens (so the list is current) and fill the submenu once read.
         let (e1, p1) = (entity.clone(), proj.clone());
         let sub = lazy_branch_submenu(window, cx, proj.clone(), move |b, current| {
@@ -259,6 +230,70 @@ impl Moe {
     }
 }
 
+/// Everything the orchestrator submenus show, read from `Moe` when the menu opens.
+#[derive(Debug, Clone)]
+pub(super) struct OrchMenuData {
+    pub limit: i64,
+    pub tr: (String, String, String, String, String),
+    pub tr2: (String, String, String, String),
+    pub tr_mig: (String, String, String, String, String, String),
+    pub presets: Vec<(AgentKind, Option<String>, Option<String>)>,
+    pub mig_models: Vec<(AgentKind, Vec<crate::session::ModelOpt>)>,
+    pub first_by_agent: std::collections::HashMap<AgentKind, String>,
+    pub orch_agent: AgentKind,
+    pub orch_model: Option<String>,
+    pub worker_agent: Option<AgentKind>,
+    pub worker_same_agent: bool,
+    pub worker_model: Option<String>,
+    pub orch_models: Vec<crate::session::ModelOpt>,
+    pub worker_models: Vec<crate::session::ModelOpt>,
+    pub rev_agent: AgentKind,
+    pub rev_model: Option<String>,
+    pub rev_cur: Option<AgentKind>,
+    pub rev_models: Vec<crate::session::ModelOpt>,
+    pub rev_t: String,
+    pub rev_auto: String,
+    pub base: Option<String>,
+    pub running: bool,
+}
+
+impl Moe {
+    pub(super) fn orch_menu_data(&self, proj: &std::path::Path, has_coord: bool) -> OrchMenuData {
+        let i = &self.i18n;
+        let prefs = self.board_prefs(proj);
+        let limit = prefs.wip_max;
+        let tr = (i.t("orch-wip"), i.t("orch-open"), i.t(if has_coord { "orch-stop" } else { "orch-start" }), i.t("m-board"), i.t("orch-base"));
+        let tr2 = (i.t("orch-agent"), i.t("orch-workers"), i.t("orch-workers-auto"), i.t("orch-agent-next"));
+        let tr_mig = (i.t("m-migrate"), i.t("m-migrate-orch"), i.t("m-migrate-workers"), i.t("m-migrate-all"), i.t("m-migrate-preset-claude"), i.t("m-migrate-preset-codex"));
+        // (engine, orchestrator model, worker model): Claude uses Opus/Sonnet, Codex its first model.
+        let pick = |a: AgentKind, k: &str| self.models_for(a).into_iter().find(|m| m.id.contains(k)).map(|m| m.id);
+        let first = |a: AgentKind| self.models_for(a).into_iter().next().map(|m| m.id);
+        let presets = vec![
+            (AgentKind::Claude, pick(AgentKind::Claude, "opus"), pick(AgentKind::Claude, "sonnet")),
+            (AgentKind::Codex, first(AgentKind::Codex), first(AgentKind::Codex)),
+        ];
+        let mig_models: Vec<(AgentKind, Vec<crate::session::ModelOpt>)> = AgentKind::ALL.into_iter().map(|a| (a, self.models_for(a))).collect();
+        let first_by_agent = self.first_model_by_agent();
+        let crate::orchestra::picks::RoleState { orch_agent, orch_model, worker_agent, worker_same_agent, worker_model } = crate::orchestra::picks::role_pick_state(
+            crate::orchestra::picks::RawPicks {
+                orch_agent: prefs.orch_agent.as_deref(),
+                orch_model: prefs.orch_model.as_deref(),
+                worker_agent: prefs.worker_agent.as_deref(),
+                worker_model: prefs.worker_model.as_deref(),
+            },
+            self.agent,
+            &first_by_agent,
+        );
+        let orch_models = self.models_for(orch_agent);
+        let worker_models = worker_agent.map_or_default(|a| self.models_for(a));
+        let (rev_agent, rev_model) = crate::orchestra::reviewer_pick(prefs.reviewer_agent.as_deref(), prefs.reviewer_model.clone(), orch_agent);
+        let rev_cur = prefs.reviewer_agent.as_deref().and_then(AgentKind::from_code);
+        let rev_models = self.models_for(rev_agent);
+        let (rev_t, rev_auto) = (i.t("orch-reviewers"), i.t("orch-reviewers-auto"));
+        OrchMenuData { limit, tr, tr2, tr_mig, presets, mig_models, first_by_agent, orch_agent, orch_model, worker_agent, worker_same_agent, worker_model, orch_models, worker_models, rev_agent, rev_model, rev_cur, rev_models, rev_t, rev_auto, base: prefs.base.clone(), running: has_coord }
+    }
+}
+
 /// A submenu of `dir`'s local branches. It opens at once with a placeholder; `git branch` runs on the
 /// background executor and fills the items when it returns. `item(branch, is_current)` makes each entry.
 fn lazy_branch_submenu(window: &mut Window, cx: &mut gpui::App, dir: std::path::PathBuf, item: impl Fn(String, bool) -> PopupMenuItem + 'static) -> gpui::Entity<PopupMenu> {
@@ -273,4 +308,64 @@ fn lazy_branch_submenu(window: &mut Window, cx: &mut gpui::App, dir: std::path::
         })
         .detach();
     sub
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::app::MODELS_FOR_CALLS;
+    use crate::app::characterization::moe;
+
+    fn calls() -> usize {
+        MODELS_FOR_CALLS.with(std::cell::Cell::get)
+    }
+
+    /// Card #352: a closed project menu costs nothing. A render's `models_for` calls (the composer makes
+    /// one) must not grow with the number of project rows, and building the menu closures makes none;
+    /// opening the menu (reading its data) does.
+    #[gpui::test]
+    fn rendering_the_sidebar_does_not_compute_menu_models(cx: &mut gpui::TestAppContext) {
+        let (m, vcx) = moe(cx);
+        let render = |m: &gpui::Entity<Moe>, vcx: &mut gpui::VisualTestContext| {
+            let before = calls();
+            m.update(vcx, |_, cx| cx.notify());
+            vcx.run_until_parked();
+            calls() - before
+        };
+        m.update(vcx, |m, _| m.projects.clear());
+        let none = render(&m, vcx);
+        m.update(vcx, |m, _| m.projects = (0..5).map(|n| format!("/tmp/p352-{n}").into()).collect());
+        let five = render(&m, vcx);
+        assert_eq!(five, none, "five project rows must cost no more models_for calls than none");
+        let before = calls();
+        let _ = Moe::orch_menu(m.clone(), std::path::Path::new("/tmp/p352-0"), false);
+        let _ = Moe::project_menu(m.clone(), std::path::Path::new("/tmp/p352-0"), true);
+        assert_eq!(calls(), before, "building the menu closures reads nothing");
+        m.read_with(vcx, |m, _| m.orch_menu_data(std::path::Path::new("/tmp/p352-0"), false));
+        assert!(calls() > before, "opening the menu reads the models");
+    }
+
+    /// The data the submenus show, pinned against values worked out from the sources (not from the builder).
+    #[gpui::test]
+    fn orchestrator_menu_contents_are_pinned(cx: &mut gpui::TestAppContext) {
+        let (m, vcx) = moe(cx);
+        let proj = std::path::Path::new("/tmp/p352-pin");
+        let d = m.read_with(vcx, |m, _| (m.orch_menu_data(proj, true), m.orch_menu_data(proj, false)));
+        let (running, stopped) = d;
+        assert!(running.running && !stopped.running);
+        assert_eq!(running.tr.2, m.read_with(vcx, |m, _| m.i18n.t("orch-stop")));
+        assert_eq!(stopped.tr.2, m.read_with(vcx, |m, _| m.i18n.t("orch-start")));
+        assert_eq!(running.mig_models.iter().map(|(a, _)| *a).collect::<Vec<_>>(), AgentKind::ALL.to_vec());
+        for (a, models) in &running.mig_models {
+            assert_eq!(models, &m.read_with(vcx, |m, _| m.models_for(*a)));
+        }
+        assert_eq!(running.presets.len(), 2);
+        assert_eq!(running.presets[0].0, AgentKind::Claude);
+        let claude = crate::session::default_models(AgentKind::Claude);
+        assert_eq!(running.presets[0].1, claude.iter().find(|x| x.id.contains("opus")).map(|x| x.id.clone()));
+        assert_eq!(running.presets[0].2, claude.iter().find(|x| x.id.contains("sonnet")).map(|x| x.id.clone()));
+        assert_eq!(running.orch_models, m.read_with(vcx, |m, _| m.models_for(running.orch_agent)));
+        assert_eq!(running.rev_models, m.read_with(vcx, |m, _| m.models_for(running.rev_agent)));
+        assert!((1..=6).contains(&running.limit));
+    }
 }
