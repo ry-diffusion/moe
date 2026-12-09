@@ -7,6 +7,7 @@
 //! keep only view state. Domains move here one at a time (sessions first).
 
 use std::collections::HashMap;
+use std::path::PathBuf;
 use std::future::Future;
 use std::sync::{Arc, Mutex};
 use std::thread::JoinHandle;
@@ -94,7 +95,19 @@ impl Drop for Runtime {
     }
 }
 
-/// The host's state: the sessions domain. More domains join it as they move (card #353).
+/// What the board draws for a card besides the card itself, read once per board change
+/// (not per card per repaint): its open blockers, linked frames and whether the review
+/// checked the design.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct CardMeta {
+    pub blockers: Vec<(i64, String)>,
+    pub frames: Vec<moe_db::CardFrame>,
+    pub design_checked: bool,
+    /// The card's move log says it was sent back to building (see `view::sent_back`).
+    pub sent_back: bool,
+}
+
+/// The host's state: the sessions domain and the cards domain. More domains join it as they move (card #353).
 pub struct Host {
     pub sessions: Vec<Session>,
     /// The session the UI shows. The host keeps it because commands default to it.
@@ -106,6 +119,30 @@ pub struct Host {
     pub coord_later: HashMap<u64, (Instant, Vec<Routine>)>,
     /// The last `pending_queues` text written (ADR 0038), to skip identical writes.
     pub pending_saved: String,
+    // ---- cards (card #449, stage 2) ----
+    /// Cached board cards by id (refreshed on startup and board changes) for `#<id>` hover previews.
+    pub cards_by_id: Arc<HashMap<i64, moe_db::Card>>,
+    /// Persona of the worker on each card (name, character line, lesson count); refreshed with the board.
+    pub personas_by_card: Arc<HashMap<i64, crate::orchestra::personas::PersonaView>>,
+    /// The same cards, urgent first then oldest first, sorted once when the cache is built (pollers read it every 500 ms).
+    pub cards_sorted: Arc<Vec<moe_db::Card>>,
+    /// Per card, rebuilt with the cache: (sent back to building, a reviewer is open). Feeds the sidebar badges.
+    pub card_flags: Arc<HashMap<i64, (bool, bool)>>,
+    /// Per card, rebuilt with the cache: blockers, frames and design check the board draws (no DB read per repaint).
+    pub card_meta: Arc<HashMap<i64, CardMeta>>,
+    /// Council decisions per project key, rebuilt with the cache.
+    pub council_cache: Arc<HashMap<String, Vec<moe_db::CouncilDecision>>>,
+    /// A board snapshot is being read on moe-io (ordered after every queued write); `board_again` asks for one more.
+    pub board_inflight: bool,
+    pub board_again: bool,
+    /// A heartbeat + expiry job is queued on moe-io (the tick does not stack another behind it).
+    pub lease_tick_inflight: bool,
+    /// Bumped by every in-place edit of the cards cache, so a snapshot read before the edit is not applied over it.
+    pub card_edits: u64,
+    /// A card is being merged (merges are serial).
+    pub integrating: Option<i64>,
+    /// ADR commits waiting for the integrate to release the checkout (project, card, commit).
+    pub adr_deferred: Vec<(PathBuf, Option<i64>, crate::orchestra::AdrCommit)>,
     pub runtime: Runtime,
     pub changes: Changes,
 }
@@ -125,6 +162,18 @@ impl Host {
             coord_queue: HashMap::new(),
             coord_later: HashMap::new(),
             pending_saved: String::new(),
+            cards_by_id: Arc::default(),
+            personas_by_card: Arc::default(),
+            cards_sorted: Arc::default(),
+            card_flags: Arc::default(),
+            card_meta: Arc::default(),
+            council_cache: Arc::default(),
+            board_inflight: false,
+            board_again: false,
+            lease_tick_inflight: false,
+            card_edits: 0,
+            integrating: None,
+            adr_deferred: Vec::new(),
             runtime: Runtime::start(),
             changes: Changes::default(),
         }

@@ -197,18 +197,6 @@ pub struct Moe {
     /// The "Link design" popup: the card being linked and what the design tool offered (ADR 0028).
     pub design_pick: Option<(i64, Result<Vec<crate::design_link::PickItem>, String>)>,
     pub board_lanes_scroll: gpui::ScrollHandle,
-    /// Cached board cards by id (refreshed on startup and board changes) for `#<id>` hover previews.
-    pub cards_by_id: Arc<HashMap<i64, moe_db::Card>>,
-    /// Persona of the worker on each card (name, character line, lesson count); refreshed with the board.
-    pub personas_by_card: Arc<HashMap<i64, crate::orchestra::personas::PersonaView>>,
-    /// The same cards, urgent first then oldest first, sorted once when the cache is built (pollers read it every 500 ms).
-    pub cards_sorted: Arc<Vec<moe_db::Card>>,
-    /// Per card, rebuilt with the cache: (sent back to building, a reviewer is open). Feeds the sidebar badges.
-    pub card_flags: Arc<HashMap<i64, (bool, bool)>>,
-    /// Per card, rebuilt with the cache: blockers, frames and design check the board draws (no DB read per repaint).
-    pub card_meta: Arc<HashMap<i64, CardMeta>>,
-    /// Council decisions per project key, rebuilt with the cache.
-    pub council_cache: Arc<HashMap<String, Vec<moe_db::CouncilDecision>>>,
     /// Extra isolated agent account profiles (`CLAUDE_CONFIG_DIR` / `CODEX_HOME`, ADR 0018).
     pub agent_profiles: Vec<crate::accounts::AgentProfile>,
     /// Usage limits keyed by `(agent, profile_id)` (`None` = default CLI profile).
@@ -216,23 +204,12 @@ pub struct Moe {
     limits_fetched: Option<Instant>,
     /// A settings refresh is running on moe-io-read / when the last one was started.
     settings_inflight: bool,
-    /// A board snapshot is being read on moe-io (ordered after every queued write); `board_again` asks for one more.
-    pub(crate) board_inflight: bool,
-    pub(crate) board_again: bool,
-    /// A heartbeat + expiry job is queued on moe-io (the tick does not stack another behind it).
-    pub(crate) lease_tick_inflight: bool,
-    /// Bumped by every in-place edit of the cards cache, so a snapshot read before the edit is not applied over it.
-    pub(crate) card_edits: u64,
     settings_refreshed: Instant,
     limits_in_flight: bool,
     /// The launch load of transcripts finished and the sessions were reattached (card #285).
     pub(crate) launched: bool,
     /// Repeated identical messages between two sessions (card #160).
     pub loop_guard: moe_core::loopguard::LoopGuard,
-    /// A card is being merged (merges are serial).
-    pub integrating: Option<i64>,
-    /// ADR commits waiting for the integrate to release the checkout (project, card, commit).
-    pub(crate) adr_deferred: Vec<(std::path::PathBuf, Option<i64>, crate::orchestra::AdrCommit)>,
     /// Autopilot's state (orchestra/autopilot.rs).
     pub autopilot: crate::orchestra::Autopilot,
     /// Consequences reports in flight and which are expanded (orchestra/consequences.rs).
@@ -323,17 +300,7 @@ pub enum QueueAction {
     Remove,
 }
 
-/// What the board draws for a card besides the card itself, read once per board change
-/// (not per card per repaint): its open blockers, linked frames and whether the review
-/// checked the design.
-#[derive(Clone, Debug, Default, PartialEq)]
-pub struct CardMeta {
-    pub blockers: Vec<(i64, String)>,
-    pub frames: Vec<moe_db::CardFrame>,
-    pub design_checked: bool,
-    /// The card's move log says it was sent back to building (see `view::sent_back`).
-    pub sent_back: bool,
-}
+pub use moe_host::host::CardMeta;
 
 /// Everything one board change reads from the database, in one read-only pass:
 /// the cards (urgent first, oldest first) and the batched per-card data.
@@ -451,7 +418,14 @@ impl Moe {
         let cwd = s.cwd.clone().filter(|p| p.is_dir()).unwrap_or_else(moe_db::home_dir);
         let mut me = Moe {
             i18n,
-            host: moe_host::host::Host::new(),
+            host: {
+                let mut h = moe_host::host::Host::new();
+                h.cards_by_id = Arc::new(boot.cards.iter().map(|c| (c.id, c.clone())).collect());
+                h.cards_sorted = Arc::new(cache::sorted_cards(boot.cards.iter().cloned()));
+                h.card_meta = Arc::new(boot.meta);
+                h.council_cache = Arc::new(boot.council);
+                h
+            },
             check_watches: crate::checks::load(),
             composer,
             attachments: vec![],
@@ -530,26 +504,14 @@ impl Moe {
             ui_client: None,
             blob_stash: Vec::new(),
             board_lanes_scroll: gpui::ScrollHandle::new(),
-            cards_by_id: Arc::new(boot.cards.iter().map(|c| (c.id, c.clone())).collect()),
-            personas_by_card: Arc::default(),
-            cards_sorted: Arc::new(cache::sorted_cards(boot.cards.iter().cloned())),
-            card_flags: Arc::default(),
-            card_meta: Arc::new(boot.meta),
-            council_cache: Arc::new(boot.council),
             agent_profiles: crate::accounts::load_profiles(),
             profile_limits: HashMap::new(),
             limits_fetched: None,
             settings_inflight: false,
-            board_inflight: false,
-            board_again: false,
-            lease_tick_inflight: false,
-            card_edits: 0,
             settings_refreshed: Instant::now(),
             limits_in_flight: false,
             launched: false,
             loop_guard: moe_core::loopguard::LoopGuard::default(),
-            integrating: None,
-            adr_deferred: Vec::new(),
             autopilot: crate::orchestra::Autopilot::default(),
             consequences: crate::orchestra::Consequences::default(),
             council: crate::orchestra::Council::default(),

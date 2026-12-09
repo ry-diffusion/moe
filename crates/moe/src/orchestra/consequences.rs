@@ -462,7 +462,7 @@ impl Moe {
     fn request_consequences(&mut self, card: &Card, want_diff: bool, retry: bool, force: bool, revs: Option<&Revs>, cx: &mut Context<Self>) {
         let kind = if want_diff { "diff" } else { "spec" };
         let id = card.id;
-        if want_diff && skip_diff_report(id, self.integrating) {
+        if want_diff && skip_diff_report(id, self.host.integrating) {
             return;
         }
         let key = (id, kind);

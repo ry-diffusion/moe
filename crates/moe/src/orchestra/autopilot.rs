@@ -458,7 +458,7 @@ impl Moe {
         } else if low_disk && cards.iter().any(|c| c.lane == "ready") {
             // The gates would run out of space halfway: wait for room instead.
             self.skip(project, "low disk: integrate waits");
-        } else if self.integrating.is_none()
+        } else if self.host.integrating.is_none()
             && let Some(c) = cards.iter().find(|c| c.lane == "ready" && c.branch.is_some() && super::consequences::ready_diff_revision_in(c, &self.consequences, &reads.revs).is_some() && reads.blockers.get(&c.id).is_none_or(Vec::is_empty))
         {
             match self.board_tool("integrate", &json!({"project": project, "card": c.id}), None, cx) {
@@ -548,7 +548,7 @@ impl Moe {
     /// The batch toast, bundle.sh and the guarded restart (Moe's own project only).
     fn autopilot_restart(&mut self, cx: &mut Context<Self>) {
         // Other projects: one batch toast once nothing else is waiting to merge.
-        if self.integrating.is_none() && self.autopilot.landed.iter().any(|l| !l.2) && !self.integration_pending(None) {
+        if self.host.integrating.is_none() && self.autopilot.landed.iter().any(|l| !l.2) && !self.integration_pending(None) {
             let (rest, mine): (Vec<_>, Vec<_>) = std::mem::take(&mut self.autopilot.landed).into_iter().partition(|l| l.2);
             self.autopilot.landed = rest;
             self.landed_toast(&mine);
@@ -557,7 +557,7 @@ impl Moe {
             return;
         }
         let Some(project) = self.moe_project() else { return };
-        let quiet_board = self.integrating.is_none() && !self.integration_pending(Some(&project));
+        let quiet_board = self.host.integrating.is_none() && !self.integration_pending(Some(&project));
         if self.autopilot.built.is_none() && !self.autopilot.bundling && quiet_board {
             self.autopilot.bundling = true;
             let n = self.autopilot.landed.len();
@@ -664,7 +664,7 @@ impl Moe {
         // From the board caches (refreshed on every card change): this only decides whether to wait or to announce.
         self.cards_project_paths().into_iter().filter(|p| only.is_none_or(|o| o == p.as_path()) && p.is_dir() && self.autopilot_on(p)).any(|p| {
             let clean = ProjectProbe::clean_or_unknown(self.autopilot.probes.get(&p));
-            clean && ready_waiting(&self.project_cards(&p), |id| self.card_meta.get(&id).is_none_or(|m| !m.blockers.is_empty()))
+            clean && ready_waiting(&self.project_cards(&p), |id| self.host.card_meta.get(&id).is_none_or(|m| !m.blockers.is_empty()))
         })
     }
 
@@ -675,7 +675,7 @@ impl Moe {
 
     /// Every project with a card, sorted, from the cards cache.
     fn cards_project_paths(&self) -> Vec<PathBuf> {
-        let mut projects: Vec<&str> = self.cards_sorted.iter().map(|c| c.project.as_str()).collect();
+        let mut projects: Vec<&str> = self.host.cards_sorted.iter().map(|c| c.project.as_str()).collect();
         projects.sort_unstable();
         projects.dedup();
         projects.into_iter().map(PathBuf::from).collect()
@@ -697,8 +697,8 @@ impl Moe {
             typed_text: typed,
             popup_open: self.slash_open || self.chat_find_open || self.design_pick.is_some(),
             youngest_agent: youngest,
-            integrating: self.integrating.is_some(),
-            validating: if fresh_board { store::read("cards", |db| db.cards(None)).unwrap_or_default().iter().any(|c| c.lane == "validating") } else { self.cards_sorted.iter().any(|c| c.lane == "validating") },
+            integrating: self.host.integrating.is_some(),
+            validating: if fresh_board { store::read("cards", |db| db.cards(None)).unwrap_or_default().iter().any(|c| c.lane == "validating") } else { self.host.cards_sorted.iter().any(|c| c.lane == "validating") },
         }
     }
 

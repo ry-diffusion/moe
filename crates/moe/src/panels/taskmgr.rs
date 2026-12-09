@@ -141,7 +141,7 @@ impl Moe {
             if wts.iter().any(|w| w.dir == dir) {
                 continue;
             }
-            if let Some(c) = self.cards_by_id.get(&card) {
+            if let Some(c) = self.host.cards_by_id.get(&card) {
                 wts.push(Wt { dir, card, project: PathBuf::from(&c.project), branch: c.branch.clone().unwrap_or_default(), done: c.lane == "done" });
             }
         }
