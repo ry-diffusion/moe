@@ -162,6 +162,12 @@ impl Moe {
             let r = match cmd {
                 Command::NewSession { .. } | Command::Send { .. } | Command::Steer { .. } | Command::Cancel { .. } | Command::Stop { .. } | Command::AnswerPermission { .. } | Command::Archive { .. } | Command::UploadBlob { .. } => self.write_command(&cmd, None, cx),
                 Command::MoveCard { .. } | Command::DecideCard { .. } | Command::AcknowledgeConsequences { .. } => self.board_command(&cmd, None, None, cx),
+                Command::SetAutopilot { .. } | Command::SetGate { .. } | Command::SetFsd { .. } | Command::SetCouncilPick { .. } => self.settings_command(&cmd, cx),
+                // Answered by the awaited task, after the flip landed (see `council_overturn`).
+                Command::CouncilOverturn { decision } => {
+                    self.council_overturn(cid, id, decision, cx);
+                    continue;
+                }
                 _ => self.read_command(&cmd, None),
             };
             self.hub.reply(cid, id, r, ts);

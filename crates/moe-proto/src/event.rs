@@ -36,6 +36,13 @@ pub enum Event {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         session_id: Option<String>,
     },
+    /// A setting changed (card #351). `values` are the new effective values by name (`autopilot`, `gate`, `fsd`,
+    /// `council_<role>_agent`, `council_<role>_model`, `council_overturned`); `project` is absent for a global one.
+    SettingsChanged {
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        project: Option<String>,
+        values: serde_json::Map<String, Value>,
+    },
     /// The host's load, sent only while a client shows the Task Manager.
     ResourceSample { cpu_percent: f64, mem_bytes: u64, processes: u32 },
     TermOutput {
@@ -86,7 +93,7 @@ impl Event {
 
     /// Every `type` string a client of this version knows, in declaration order.
     pub const KINDS: &'static [&'static str] = &[
-        "session_upserted", "item_appended", "item_updated", "status_changed", "permission_requested", "card_changed", "board_version", "notice",
+        "session_upserted", "item_appended", "item_updated", "status_changed", "permission_requested", "card_changed", "board_version", "settings_changed", "notice",
         "resource_sample", "term_output", "port_detected", "stream_data", "stream_closed", "resync", "result", "error",
     ];
 
@@ -100,6 +107,7 @@ impl Event {
             Event::PermissionRequested { .. } => "permission_requested",
             Event::CardChanged { .. } => "card_changed",
             Event::BoardVersion { .. } => "board_version",
+            Event::SettingsChanged { .. } => "settings_changed",
             Event::Notice { .. } => "notice",
             Event::ResourceSample { .. } => "resource_sample",
             Event::TermOutput { .. } => "term_output",
