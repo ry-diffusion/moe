@@ -16,7 +16,7 @@ fn migrate_options(moe: &Moe) -> Vec<MigrateOpt> {
     let mut out: Vec<MigrateOpt> = vec![];
     for a in AgentKind::ALL {
         let models = moe.models_for(a);
-        let extras: Vec<&crate::accounts::AgentProfile> = moe.agent_profiles.iter().filter(|p| p.agent_kind() == Some(a)).collect();
+        let extras: Vec<&crate::accounts::AgentProfile> = moe.host.agent_profiles.iter().filter(|p| p.agent_kind() == Some(a)).collect();
         let def_header = if extras.is_empty() { a.name().to_string() } else { format!("{} ({default_lbl})", a.name()) };
         out.push((a, None, def_header, models.clone()));
         for prof in extras {

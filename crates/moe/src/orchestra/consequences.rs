@@ -17,31 +17,13 @@ use moe_db::Card;
 use crate::app::Moe;
 use crate::store;
 use super::{base_branch, git, list_adrs, short};
+pub use moe_host::orchestra::state::{Consequences, DiffRevision};
 
 const MODEL: &str = "haiku";
 const TIMEOUT: Duration = Duration::from_secs(120);
 /// At most this many model calls at once; the rest wait for the next board change.
 const MAX_INFLIGHT: usize = 2;
 const DIFF_CHARS: usize = 30_000;
-
-#[derive(Default)]
-pub struct Consequences {
-    /// Model calls running (they hold a slot).
-    inflight: HashSet<(i64, &'static str)>,
-    /// The diff revision each ready card's last background check resolved (none until a check ran).
-    /// Integrate re-verifies base and head, so an older entry is safe: it is rejected as stale.
-    resolved: HashMap<i64, DiffRevision>,
-    /// Cheap background checks running (no slot).
-    checking: HashSet<(i64, &'static str)>,
-    /// When each card's check last ran, to throttle git rechecks of ready cards.
-    checked: HashMap<(i64, &'static str), Instant>,
-    /// Revisions whose model call failed: held until a user retry or app restart.
-    failed: HashSet<(i64, String)>,
-    /// Cards already announced to the orchestrator as proceeding without a report.
-    told: HashSet<(i64, &'static str)>,
-    /// Cards whose report is expanded on the board.
-    pub open: HashSet<i64>,
-}
 
 // ---- the setting -------------------------------------------------------------------------
 
@@ -130,13 +112,18 @@ fn proceeds_unreported(gate_on: bool, cli: bool, failed: bool) -> bool {
     !gate_on || !cli || failed
 }
 
-impl Consequences {
+pub(super) trait ConsequencesExt {
+    fn unavailable(&self, id: i64, rev: &str) -> bool;
+    fn pending(&self, c: &Card, revs: &Revs) -> bool;
+}
+
+impl ConsequencesExt for Consequences {
     fn unavailable(&self, id: i64, rev: &str) -> bool {
         proceeds_unreported(gate_enabled(), moe_acp::which("claude").is_some(), self.failed.contains(&(id, rev.to_owned())))
     }
 
     /// A gated spawn waits only while a report can still arrive.
-    pub(super) fn pending(&self, c: &Card, revs: &Revs) -> bool {
+    fn pending(&self, c: &Card, revs: &Revs) -> bool {
         revs.get(c.id, "spec") != Some(spec_key(c).as_str()) && !self.unavailable(c.id, &spec_key(c))
     }
 }
@@ -225,27 +212,6 @@ impl ReportContext {
             .collect();
         work.sort_unstable_by_key(|c| c.id);
         Self { base, adrs, work }
-    }
-}
-
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub(super) struct DiffRevision {
-    pub base: String,
-    pub head: String,
-}
-
-impl DiffRevision {
-    pub(super) fn resolve(project: &Path, branch: &str) -> Option<Self> {
-        Self::for_branches(project, &base_branch(project)?, branch)
-    }
-
-    pub(super) fn for_branches(project: &Path, base: &str, branch: &str) -> Option<Self> {
-        let resolve = |name: &str| git(project, &["rev-parse", "--verify", &format!("refs/heads/{name}^{{commit}}")]).ok();
-        Some(Self { base: resolve(base)?, head: resolve(branch)? })
-    }
-
-    fn key(&self) -> String {
-        cq::diff_rev(&format!("{}:{}", self.base, self.head))
     }
 }
 
@@ -462,12 +428,12 @@ impl Moe {
     fn request_consequences(&mut self, card: &Card, want_diff: bool, retry: bool, force: bool, revs: Option<&Revs>, cx: &mut Context<Self>) {
         let kind = if want_diff { "diff" } else { "spec" };
         let id = card.id;
-        if want_diff && skip_diff_report(id, self.integrating) {
+        if want_diff && skip_diff_report(id, self.host.integrating) {
             return;
         }
         let key = (id, kind);
-        let busy = self.consequences.checking.contains(&key) || self.consequences.inflight.contains(&key);
-        let since = self.consequences.checked.get(&key).map(Instant::elapsed);
+        let busy = self.host.consequences.checking.contains(&key) || self.host.consequences.inflight.contains(&key);
+        let since = self.host.consequences.checked.get(&key).map(Instant::elapsed);
         if !should_check(busy, if want_diff { since } else { None }, force || retry) {
             return;
         }
@@ -478,24 +444,24 @@ impl Moe {
                 Some(r) => r.get(id, kind).map(str::to_owned),
                 None => load(id, kind).map(|(r, _)| r),
             };
-            if !needs_work(cached.as_deref(), &rev, self.consequences.failed.contains(&(id, rev.clone())), false) {
+            if !needs_work(cached.as_deref(), &rev, self.host.consequences.failed.contains(&(id, rev.clone())), false) {
                 return;
             }
         }
-        self.consequences.checking.insert(key);
-        self.consequences.checked.insert(key, Instant::now());
-        let failed: HashSet<String> = self.consequences.failed.iter().filter(|(c, _)| *c == id).map(|(_, r)| r.clone()).collect();
+        self.host.consequences.checking.insert(key);
+        self.host.consequences.checked.insert(key, Instant::now());
+        let failed: HashSet<String> = self.host.consequences.failed.iter().filter(|(c, _)| *c == id).map(|(_, r)| r.clone()).collect();
         let card = card.clone();
         let spec_at_start = spec_key(&card);
         cx.spawn(async move |this, cx| {
             let task_card = card.clone();
             let (check, resolved) = cx.background_executor().spawn(async move { check_request(&task_card, want_diff, &failed, retry) }).await;
             let _ = this.update(cx, |this, cx| {
-                this.consequences.checking.remove(&key);
+                this.host.consequences.checking.remove(&key);
                 if want_diff {
                     match resolved {
-                        Some(diff) => this.consequences.resolved.insert(id, diff),
-                        None => this.consequences.resolved.remove(&id),
+                        Some(diff) => this.host.consequences.resolved.insert(id, diff),
+                        None => this.host.consequences.resolved.remove(&id),
                     };
                 }
                 let current = store::read("card", |db| db.card(id));
@@ -508,12 +474,12 @@ impl Moe {
                         }
                     }
                     Check::Compute { kind, diff, rev } => {
-                        if stale || !slot_free(this.consequences.inflight.len()) {
+                        if stale || !slot_free(this.host.consequences.inflight.len()) {
                             // No slot (or the spec moved): forget the check so the next board change retries.
-                            this.consequences.checked.remove(&(id, kind));
+                            this.host.consequences.checked.remove(&(id, kind));
                             return;
                         }
-                        this.consequences.inflight.insert((id, kind));
+                        this.host.consequences.inflight.insert((id, kind));
                         this.spawn_compute(card, kind, diff, rev, spec_at_start, cx);
                     }
                 }
@@ -527,17 +493,17 @@ impl Moe {
         cx.spawn(async move |this, cx| {
             let outcome = cx.background_executor().spawn(async move { run_compute(card, kind, diff, rev) }).await;
             let _ = this.update(cx, |this, cx| {
-                this.consequences.inflight.remove(&(id, kind));
+                this.host.consequences.inflight.remove(&(id, kind));
                 // Stale: the spec changed while the report was computed; the next board change recomputes.
                 let current = store::read("card", |db| db.card(id));
                 let stale = current.as_ref().is_none_or(|c| spec_key(c) != spec_at_start);
                 let Outcome { kind, rev, result } = outcome;
                 if settles_revision(&result) && !(stale && result.is_err()) {
-                    this.consequences.failed.insert((id, rev.clone()));
+                    this.host.consequences.failed.insert((id, rev.clone()));
                 }
                 match result {
                     Ok(Computed::Stored) => {
-                        this.consequences.failed.remove(&(id, rev));
+                        this.host.consequences.failed.remove(&(id, rev));
                         tracing::info!(card = id, kind, "consequences: report stored");
                     }
                     Ok(Computed::AlreadyMerged) => {
@@ -558,7 +524,7 @@ impl Moe {
 
     /// Tell the orchestrator once that a card goes on without its report (never a permanent hold).
     pub(super) fn proceed_unreported(&mut self, card: &Card, kind: &'static str, why: &str, cx: &mut Context<Self>) {
-        if !gate_enabled() || !self.consequences.told.insert((card.id, kind)) {
+        if !gate_enabled() || !self.host.consequences.told.insert((card.id, kind)) {
             return;
         }
         tracing::warn!(card = card.id, kind, why, "consequences: no report; work proceeds without it");
@@ -592,7 +558,7 @@ impl Moe {
         }
         let stored_ack = ack_stored(card);
         let Some(report) = spec_report(card) else {
-            if self.consequences.unavailable(card.id, &spec_key(card)) {
+            if self.host.consequences.unavailable(card.id, &spec_key(card)) {
                 self.proceed_unreported(card, "spec", "analysis unavailable", cx);
                 return Ok(None);
             }

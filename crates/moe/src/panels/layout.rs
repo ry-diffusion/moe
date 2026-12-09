@@ -473,7 +473,7 @@ impl Moe {
         let active = layout.active_side_pane().unwrap_or(Pane::Picker);
         let plugin_views = self.plugin_views_snapshot();
         let split_tip = self.i18n.t("panel-dock-split");
-        let busy_plugins = self.plugins.busy_plugins();
+        let busy_plugins = self.host.plugins.busy_plugins();
         let active_view = self.active_plugin_view(sid, &plugin_views).map(|(k, _)| k.clone());
         // One tab per pane; the plugin pane gets one tab per plugin view, so there's a single bar.
         let mut tabs: Vec<(String, &'static str, String, bool, Option<(String, String)>, bool, Option<moe_plugins::wit_ui::Color>, Pane)> = vec![];
@@ -582,7 +582,7 @@ impl Moe {
                 (pl.clone(), id.clone(), v.title.clone(), on)
             })
             .collect();
-        let busy_plugins = self.plugins.busy_plugins();
+        let busy_plugins = self.host.plugins.busy_plugins();
         let (place_entity, place_tr) = (cx.entity(), self.placement_labels());
         let place_now = self.layout_of(sid).map_or(Placement::Dock, |l| l.placement(pane));
         let (dock_tabs, dock_split) = dock.unzip();

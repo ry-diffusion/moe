@@ -25,6 +25,7 @@ moe-figcraft.workspace = true
 rusqlite.workspace = true
 moe-acp.workspace = true
 moe-core.workspace = true
+moe-plugins.workspace = true
 moe-db.workspace = true
 # Already in the lockfile through GPUI; only the process table is needed here.
 sysinfo = { version = "0.31", default-features = false, features = ["system"] }

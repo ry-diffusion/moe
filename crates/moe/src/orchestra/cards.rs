@@ -202,7 +202,7 @@ impl Moe {
 
     /// Plugins with the "board" permission (Backboard) hear every move made in Moe.
     fn plugins_card_moved(&self, card: &Card, from: &str) {
-        self.plugins.card_moved(card, from);
+        self.host.plugins.card_moved(card, from);
     }
 
     /// For lane changes the store makes itself (a lease takes inbox → building, an expiry building →
@@ -300,7 +300,7 @@ impl Moe {
 
     /// An idle worker whose card is still in building may have lost its last `board_move` to the closed socket.
     fn nudge_idle_workers(&mut self, dry: bool, cx: &mut Context<Self>) {
-        let cards = self.cards_by_id.clone();
+        let cards = self.host.cards_by_id.clone();
         let todo: Vec<u64> = self
             .host.sessions
             .iter()
@@ -535,7 +535,7 @@ impl Moe {
     fn worker_not_started(&mut self, sid: u64, card: i64, err: &str, cx: &mut Context<Self>) {
         tracing::error!(sid, card, error = %err, "worker worktree failed; spawn undone");
         // Autopilot must not retry this card in a loop; the orchestrator hears it through the move below.
-        self.autopilot.spawn_failed.insert(card);
+        self.host.autopilot.spawn_failed.insert(card);
         if let Some(s) = self.host.sessions.iter().find(|s| s.id == sid) {
             store::delete(&s.key);
         }
@@ -623,15 +623,15 @@ impl Moe {
                 if let Some(list) = blockers_list(id) {
                     return Err(format!("card #{id} cannot be integrated while blocked by {list}"));
                 }
-                if self.integrating.is_some() {
+                if self.host.integrating.is_some() {
                     return Err("another card is being integrated; merges are serial. Try again when it is done.".into());
                 }
                 let branch = card.branch.clone().ok_or("this card has no branch to merge")?;
-                let Some(revision) = super::consequences::ready_diff_revision(&card, &self.consequences) else {
+                let Some(revision) = super::consequences::ready_diff_revision(&card, &self.host.consequences) else {
                     self.consequences_before_integrate(&card, true, cx);
                     return Err(format!("card #{id} is waiting for its pre-integrate consequences report; Moe is computing it in the background. Try integrate again when it appears on the card."));
                 };
-                self.integrating = Some(id);
+                self.host.integrating = Some(id);
                 // Written before the merge: a crash mid-integrate is found from this marker and the checkout.
                 crate::store::log_card("gate log", id, "gate", &format!("{}base={} head={}", super::resume::INTEGRATE_STARTED, revision.base, revision.head));
                 let project2 = project.clone();
@@ -672,7 +672,7 @@ impl Moe {
                     projects: self.projects.clone(),
                     cards: super::cards_view(&cards, &self.host.sessions, &super::BoardQuery::from_args(a)),
                 };
-                let recent_head = self.autopilot.recent_head(&project);
+                let recent_head = self.host.autopilot.recent_head(&project);
                 Ok(McpStep::Background(Box::new(move || {
                     let p = project.clone();
                     let reads = board_reads_job(recent_head, move || git(&project, &["symbolic-ref", "--short", "HEAD"]).ok(), move || list_adrs(&p))();
@@ -749,9 +749,9 @@ impl Moe {
                             return Ok(format!("ADR written: {} (not committed: the checkout is not on the base branch; commit it with the work)", file.display()));
                         }
                         let card = a["card"].as_i64();
-                        if adr_decision(this.integrating) == AdrDecision::Defer {
+                        if adr_decision(this.host.integrating) == AdrDecision::Defer {
                             // An integrate is mid-merge in this checkout (index.lock): commit once it ends.
-                            this.adr_deferred.push((project.clone(), card, commit));
+                            this.host.adr_deferred.push((project.clone(), card, commit));
                             return Ok(format!("ADR written: {} (an integrate is running; it is committed right after, a failure is logged as a note on the card)", file.display()));
                         }
                         spawn_adr_commit(project.clone(), card, commit, cx);
@@ -766,7 +766,7 @@ impl Moe {
                 let a = a.clone();
                 // The disk reading (`df`) is the only slow step before the session is made. Everything
                 // else, including every refusal, runs after it in the original order, on the state of that moment.
-                let recent = self.autopilot.recent_data_free();
+                let recent = self.host.autopilot.recent_data_free();
                 Ok(McpStep::Later(Box::new(move || {
                     let free = recent.or_else(|| super::autopilot::free_bytes(&moe_db::data_dir()));
                     Box::new(move |this, cx| this.spawn_worker_now(&project, &a, from, free, cx))

@@ -439,7 +439,7 @@ pub(super) fn context_ring(pct: f32, p: &Pal) -> AnyElement {
 
 impl Moe {
     pub(super) fn card_popover_for(&self, id: i64) -> Option<CardPopover> {
-        let card = self.cards_by_id.get(&id)?;
+        let card = self.host.cards_by_id.get(&id)?;
         let i = &self.i18n;
         let lane_label = i.t(&format!("lane-{}", card.lane));
         let project = std::path::Path::new(&card.project)
@@ -473,7 +473,7 @@ impl Moe {
             branch: card.branch.clone().filter(|b| !b.is_empty()),
             external_id: card.external_id.clone().filter(|e| !e.is_empty()),
             worker,
-            persona: self.personas_by_card.get(&id).map(|pv| i.ta("persona-tip", &[("name", pv.name.clone().into()), ("character", pv.character.clone().into()), ("n", pv.lessons.into())])),
+            persona: self.host.personas_by_card.get(&id).map(|pv| i.ta("persona-tip", &[("name", pv.name.clone().into()), ("character", pv.character.clone().into()), ("n", pv.lessons.into())])),
             click_hint: i.t("card-click-open"),
         })
     }

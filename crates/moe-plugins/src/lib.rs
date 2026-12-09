@@ -1179,6 +1179,33 @@ mod tests {
         assert!(!resolve_enabled(&more, Some(true), Some(&perms)), "changed permissions need re-approval");
     }
 
+    /// ADR 0015 through discovery (card #449): a user plugin on disk runs only when the user turned it on AND
+    /// approved exactly its current permissions; a built-in keeps its default; a bad approval changes nothing.
+    #[test]
+    fn discovery_enables_user_plugins_only_with_exact_approval() {
+        let root = moe_tmp::TempPath::dir("moe-plugins-approval");
+        let (builtin, user) = (root.path().join("builtin"), root.path().join("user"));
+        std::fs::create_dir_all(&builtin).unwrap();
+        std::fs::create_dir_all(user.join("tool")).unwrap();
+        std::fs::write(builtin.join("core.json"), r#"{"name":"core","permissions":["read:/"],"enabled_by_default":true}"#).unwrap();
+        std::fs::write(builtin.join("core.wasm"), b"\0asm").unwrap();
+        std::fs::write(user.join("tool/plugin.json"), r#"{"name":"tool","permissions":["exec:/bin/sh","read:/"],"enabled_by_default":true}"#).unwrap();
+        std::fs::write(user.join("tool/plugin.wasm"), b"\0asm").unwrap();
+        let enabled = |overrides: &[(&str, bool)], approved: &[(&str, &[&str])]| {
+            let o: BTreeMap<String, bool> = overrides.iter().map(|(k, v)| ((*k).into(), *v)).collect();
+            let a: BTreeMap<String, Vec<String>> = approved.iter().map(|(k, v)| ((*k).into(), v.iter().map(|x| (*x).to_string()).collect())).collect();
+            discover(&builtin, &user, &o, &a).into_iter().map(|(m, _)| (m.name, m.enabled)).collect::<BTreeMap<_, _>>()
+        };
+        let want = |core: bool, tool: bool| BTreeMap::from([("core".to_string(), core), ("tool".to_string(), tool)]);
+        assert_eq!(enabled(&[], &[]), want(true, false), "a dropped-in folder does not run; the built-in keeps its default");
+        assert_eq!(enabled(&[("tool", true)], &[]), want(true, false), "on without approval");
+        assert_eq!(enabled(&[("tool", true)], &[("tool", &["read:/"])]), want(true, false), "a partial approval");
+        assert_eq!(enabled(&[("tool", true)], &[("tool", &["read:/", "exec:/bin/sh", "exec:/bin/rm"])]), want(true, false), "an approval of more is not the manifest");
+        assert_eq!(enabled(&[("tool", true)], &[("tool", &["read:/", "exec:/bin/sh"])]), want(true, true), "exact approval, any order");
+        assert_eq!(enabled(&[("tool", false)], &[("tool", &["exec:/bin/sh", "read:/"])]), want(true, false), "approved but turned off");
+        assert_eq!(enabled(&[("core", false)], &[]), want(false, false), "a built-in can be turned off");
+    }
+
     #[test]
     fn only_a_leading_scheme_makes_a_url() {
         assert!(is_url("https://github.com/a") && is_url("vscode://file/x"));

@@ -16,33 +16,33 @@ impl Moe {
             cwd: Some(self.cwd.clone()),
             level: Some(self.level.code().into()),
             projects: self.projects.clone(),
-            plugins: self.plugin_overrides.clone(),
-            plugin_approved: self.plugin_approved.clone(),
+            plugins: self.host.plugin_overrides.clone(),
+            plugin_approved: self.host.plugin_approved.clone(),
             thinking: Some(self.thinking_expanded),
             thinking_display: Some(self.thinking_display.clone()),
             perm_mode: Some(self.new_perm_mode.clone()),
             inspector: Some(self.inspector_open),
             sidebar: Some(self.sidebar_open),
             notifications: Some(self.notifications),
-            names: self.project_names.clone(),
-            icons: self.custom_icons.clone(),
+            names: self.host.project_names.clone(),
+            icons: self.host.custom_icons.clone(),
             feat_blast_radius: Some(self.feat_blast_radius),
             start_figcraft: Some(self.start_figcraft),
             design_thumb_h: self.design_thumb_h,
-            limit_mode: Some(self.limit_mode.code().into()),
+            limit_mode: Some(self.host.limit_mode.code().into()),
             auto_archive: Some(self.auto_archive),
             io_warning: Some(self.io_warning),
             appearance: Some(self.appearance.clone()),
             collapsed: { let mut c: Vec<_> = self.collapsed.iter().cloned().collect(); c.sort(); c },
             push_url: self.push_url.clone(),
-            keep_awake: Some(self.keep_awake_mode),
+            keep_awake: Some(self.host.keep_awake_mode),
         }
         .save();
     }
 
     pub fn set_keep_awake_mode(&mut self, mode: crate::keep_awake::KeepAwakeMode, cx: &mut Context<Self>) {
         tracing::info!(mode = mode.code(), "keep awake mode");
-        self.keep_awake_mode = mode;
+        self.host.keep_awake_mode = mode;
         self.save_settings();
         self.keep_awake_tick();
         cx.notify();
@@ -54,30 +54,30 @@ impl Moe {
         let working = self.keep_awake_working();
         let now = std::time::Instant::now();
         if working > 0 {
-            self.keep_awake_quiet_since = None;
-        } else if self.keep_awake_quiet_since.is_none() {
-            self.keep_awake_quiet_since = Some(now);
+            self.host.keep_awake_quiet_since = None;
+        } else if self.host.keep_awake_quiet_since.is_none() {
+            self.host.keep_awake_quiet_since = Some(now);
         }
-        self.keep_awake_count = working;
-        let want = want_awake(self.keep_awake_mode, working, self.keep_awake_quiet_since, now);
-        match (want, self.keep_awake.is_some()) {
+        self.host.keep_awake_count = working;
+        let want = want_awake(self.host.keep_awake_mode, working, self.host.keep_awake_quiet_since, now);
+        match (want, self.host.keep_awake.is_some()) {
             (true, false) => match crate::platform::KeepAwake::start() {
                 Ok(guard) => {
-                    tracing::info!(mode = self.keep_awake_mode.code(), working, "keep awake on");
-                    self.keep_awake = Some(guard);
-                    self.keep_awake_failed = false;
+                    tracing::info!(mode = self.host.keep_awake_mode.code(), working, "keep awake on");
+                    self.host.keep_awake = Some(guard);
+                    self.host.keep_awake_failed = false;
                 }
                 Err(e) => {
-                    if !self.keep_awake_failed {
+                    if !self.host.keep_awake_failed {
                         tracing::warn!(error = %e, "keep awake failed");
                     }
-                    self.keep_awake_failed = true;
+                    self.host.keep_awake_failed = true;
                 }
             },
-            (false, false) => self.keep_awake_failed = false,
+            (false, false) => self.host.keep_awake_failed = false,
             (false, true) => {
-                tracing::info!(mode = self.keep_awake_mode.code(), working, "keep awake off");
-                self.keep_awake = None;
+                tracing::info!(mode = self.host.keep_awake_mode.code(), working, "keep awake off");
+                self.host.keep_awake = None;
             }
             _ => {}
         }
@@ -166,7 +166,7 @@ impl Moe {
 
     pub fn set_lang(&mut self, lang: Lang, _window: &mut Window, cx: &mut Context<Self>) {
         self.i18n = I18n::new(lang);
-        self.plugins.set_lang(lang.code());
+        self.host.plugins.set_lang(lang.code());
         cx.set_menus(crate::menus(&self.i18n));
         self.save_settings();
         cx.notify();

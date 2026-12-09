@@ -32,9 +32,9 @@ pub(crate) use consequences::acknowledge_consequences;
 use integrate::integrate_branch;
 
 pub use adr::*;
-pub use consequences::{Consequences, Revs, load_revs, gate_enabled, report_json, set_gate_enabled, shown_report, spec_mitigations};
-pub use council::{Council, Subject, council_roster, fsd_enabled};
-pub use autopilot::{Autopilot, autopilot_enabled, set_autopilot};
+pub use consequences::{Revs, load_revs, gate_enabled, report_json, set_gate_enabled, shown_report, spec_mitigations};
+pub use council::{Subject, council_roster, fsd_enabled};
+pub use autopilot::{autopilot_enabled, set_autopilot};
 pub use gates::*;
 pub use prompts::*;
 pub use moe_host::orchestra::*;
@@ -49,7 +49,7 @@ impl Moe {
     pub(crate) fn project_of(&self, sid: u64) -> Option<PathBuf> {
         let s = self.host.sessions.iter().find(|s| s.id == sid)?;
         // The cards cache is rebuilt on every board change; the database is only asked for a card it lacks.
-        let card = s.card_id.and_then(|id| self.cards_by_id.get(&id).cloned().or_else(|| store::read("card", |db| db.card(id))));
+        let card = s.card_id.and_then(|id| self.host.cards_by_id.get(&id).cloned().or_else(|| store::read("card", |db| db.card(id))));
         match card {
             Some(c) => Some(PathBuf::from(c.project)),
             None => Some(s.cwd.clone()),

@@ -469,7 +469,7 @@ impl Moe {
             self.refresh_git(cwd, cx);
         }
         if let Some(s) = self.host.sessions.iter().find(|s| s.id == id) {
-            self.plugins.emit(wit::Event::Focus(wit_session(s)));
+            self.host.plugins.emit(wit::Event::Focus(wit_session(s)));
         }
         self.jump_to_latest(cx);
     }

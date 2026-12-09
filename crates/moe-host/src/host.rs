@@ -6,7 +6,8 @@
 //! app the shell holds one `Host` inside the `Moe` entity and reaches it in-process; the views
 //! keep only view state. Domains move here one at a time (sessions first).
 
-use std::collections::HashMap;
+use std::collections::{BTreeMap, HashMap};
+use std::path::PathBuf;
 use std::future::Future;
 use std::sync::{Arc, Mutex};
 use std::thread::JoinHandle;
@@ -94,7 +95,32 @@ impl Drop for Runtime {
     }
 }
 
-/// The host's state: the sessions domain. More domains join it as they move (card #353).
+/// What the board draws for a card besides the card itself, read once per board change
+/// (not per card per repaint): its open blockers, linked frames and whether the review
+/// checked the design.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct CardMeta {
+    pub blockers: Vec<(i64, String)>,
+    pub frames: Vec<moe_db::CardFrame>,
+    pub design_checked: bool,
+    /// The card's move log says it was sent back to building (see `view::sent_back`).
+    pub sent_back: bool,
+}
+
+/// A project's orchestrator settings (WIP limit, agent/model picks, base branch).
+#[derive(Clone, Default)]
+pub struct BoardPrefs {
+    pub wip_max: i64,
+    pub orch_agent: Option<String>,
+    pub orch_model: Option<String>,
+    pub worker_agent: Option<String>,
+    pub worker_model: Option<String>,
+    pub reviewer_agent: Option<String>,
+    pub reviewer_model: Option<String>,
+    pub base: Option<String>,
+}
+
+/// The host's state: sessions, cards, plugins and permissions, profiles and project settings. More domains join it as they move (card #353).
 pub struct Host {
     pub sessions: Vec<Session>,
     /// The session the UI shows. The host keeps it because commands default to it.
@@ -106,6 +132,78 @@ pub struct Host {
     pub coord_later: HashMap<u64, (Instant, Vec<Routine>)>,
     /// The last `pending_queues` text written (ADR 0038), to skip identical writes.
     pub pending_saved: String,
+    // ---- cards (card #449, stage 2) ----
+    /// Cached board cards by id (refreshed on startup and board changes) for `#<id>` hover previews.
+    pub cards_by_id: Arc<HashMap<i64, moe_db::Card>>,
+    /// Persona of the worker on each card (name, character line, lesson count); refreshed with the board.
+    pub personas_by_card: Arc<HashMap<i64, crate::orchestra::personas::PersonaView>>,
+    /// The same cards, urgent first then oldest first, sorted once when the cache is built (pollers read it every 500 ms).
+    pub cards_sorted: Arc<Vec<moe_db::Card>>,
+    /// Per card, rebuilt with the cache: (sent back to building, a reviewer is open). Feeds the sidebar badges.
+    pub card_flags: Arc<HashMap<i64, (bool, bool)>>,
+    /// Per card, rebuilt with the cache: blockers, frames and design check the board draws (no DB read per repaint).
+    pub card_meta: Arc<HashMap<i64, CardMeta>>,
+    /// Council decisions per project key, rebuilt with the cache.
+    pub council_cache: Arc<HashMap<String, Vec<moe_db::CouncilDecision>>>,
+    /// A board snapshot is being read on moe-io (ordered after every queued write); `board_again` asks for one more.
+    pub board_inflight: bool,
+    pub board_again: bool,
+    /// A heartbeat + expiry job is queued on moe-io (the tick does not stack another behind it).
+    pub lease_tick_inflight: bool,
+    /// Bumped by every in-place edit of the cards cache, so a snapshot read before the edit is not applied over it.
+    pub card_edits: u64,
+    /// A card is being merged (merges are serial).
+    pub integrating: Option<i64>,
+    /// ADR commits waiting for the integrate to release the checkout (project, card, commit).
+    pub adr_deferred: Vec<(PathBuf, Option<i64>, crate::orchestra::AdrCommit)>,
+    /// Autopilot's state, the consequences gate and the council (orchestra/*).
+    pub autopilot: crate::orchestra::state::Autopilot,
+    pub consequences: crate::orchestra::state::Consequences,
+    pub council: crate::orchestra::state::Council,
+    // ---- plugins and permissions (card #449, stage 3) ----
+    /// The plugin host (wasm components on their own thread, ADR 0005).
+    pub plugins: moe_plugins::Host,
+    /// Plugin name → on/off over the plugin's default, and what the user approved when enabling it (ADR 0015).
+    pub plugin_overrides: BTreeMap<String, bool>,
+    pub plugin_approved: BTreeMap<String, Vec<String>>,
+    pub plugin_version: u64,
+    pub plugin_cards_version: u64,
+    /// Persistent permission rules, global and per project (card #66).
+    pub perm_rules: Vec<moe_core::permrules::PermRule>,
+    // ---- profiles, limits and project settings (card #449, stage 3) ----
+    /// Extra isolated agent account profiles (`CLAUDE_CONFIG_DIR` / `CODEX_HOME`, ADR 0018).
+    pub agent_profiles: Vec<crate::accounts::AgentProfile>,
+    /// Usage limits keyed by `(agent, profile_id)` (`None` = default CLI profile).
+    pub profile_limits: HashMap<(moe_acp::AgentKind, Option<String>), crate::limits::PlanLimits>,
+    pub limits_fetched: Option<Instant>,
+    /// A settings refresh is running on moe-io-read / when the last one was started.
+    pub settings_inflight: bool,
+    pub settings_refreshed: Instant,
+    pub limits_in_flight: bool,
+    /// The user's display names and icons for projects (Editar projeto).
+    pub project_names: BTreeMap<String, String>,
+    pub custom_icons: BTreeMap<String, String>,
+    /// Per-project orchestrator settings read from SQLite (version of the board it was read at, when, the values).
+    pub board_prefs: std::cell::RefCell<HashMap<PathBuf, (u64, Instant, BoardPrefs)>>,
+    // ---- sleeps, keep-awake and check watches (card #449, stage 3) ----
+    /// Agents asleep on a plan limit and until when (card #151); persisted in the db.
+    pub sleeps: moe_core::sleep::Sleeps,
+    pub limit_mode: moe_core::sleep::LimitMode,
+    /// Sleeping agents whose limits are being checked before they wake.
+    pub sleep_probing: std::collections::BTreeSet<String>,
+    /// When each sleeping key was first seen asleep in this run (guard for the free-quota wake).
+    pub sleep_started: BTreeMap<String, i64>,
+    /// Keeps the computer awake while sessions run (`caffeinate` on macOS, execution state on Windows).
+    pub keep_awake: Option<crate::platform::KeepAwake>,
+    pub keep_awake_mode: crate::keep_awake::KeepAwakeMode,
+    /// When the working count last dropped to zero (the guard is held 2 min past it).
+    pub keep_awake_quiet_since: Option<Instant>,
+    /// Working count at the last evaluation, for the menu line.
+    pub keep_awake_count: usize,
+    /// The last `KeepAwake::start` failed: warn once, not on every tick.
+    pub keep_awake_failed: bool,
+    /// GitHub check runs being watched for a session (ADR 0022).
+    pub check_watches: Vec<crate::checks::Watch>,
     pub runtime: Runtime,
     pub changes: Changes,
 }
@@ -117,7 +215,13 @@ impl Default for Host {
 }
 
 impl Host {
+    /// A host with no plugins loaded (tests, and before the shell hands over the real one).
     pub fn new() -> Self {
+        let nowhere = std::path::Path::new("/nonexistent/moe-host-no-plugins");
+        Self::with_plugins(moe_plugins::Host::start(nowhere, nowhere, &BTreeMap::new(), &BTreeMap::new(), "en"))
+    }
+
+    pub fn with_plugins(plugins: moe_plugins::Host) -> Self {
         Self {
             sessions: vec![],
             current: None,
@@ -125,6 +229,46 @@ impl Host {
             coord_queue: HashMap::new(),
             coord_later: HashMap::new(),
             pending_saved: String::new(),
+            cards_by_id: Arc::default(),
+            personas_by_card: Arc::default(),
+            cards_sorted: Arc::default(),
+            card_flags: Arc::default(),
+            card_meta: Arc::default(),
+            council_cache: Arc::default(),
+            board_inflight: false,
+            board_again: false,
+            lease_tick_inflight: false,
+            card_edits: 0,
+            integrating: None,
+            adr_deferred: Vec::new(),
+            autopilot: crate::orchestra::state::Autopilot::default(),
+            consequences: crate::orchestra::state::Consequences::default(),
+            council: crate::orchestra::state::Council::default(),
+            plugins,
+            plugin_overrides: BTreeMap::new(),
+            plugin_approved: BTreeMap::new(),
+            plugin_version: 0,
+            plugin_cards_version: 0,
+            perm_rules: Vec::new(),
+            agent_profiles: Vec::new(),
+            profile_limits: HashMap::new(),
+            limits_fetched: None,
+            settings_inflight: false,
+            settings_refreshed: Instant::now(),
+            limits_in_flight: false,
+            project_names: BTreeMap::new(),
+            custom_icons: BTreeMap::new(),
+            board_prefs: std::cell::RefCell::default(),
+            sleeps: moe_core::sleep::Sleeps::default(),
+            limit_mode: moe_core::sleep::LimitMode::default(),
+            sleep_probing: std::collections::BTreeSet::new(),
+            sleep_started: BTreeMap::new(),
+            keep_awake: None,
+            keep_awake_mode: crate::keep_awake::KeepAwakeMode::default(),
+            keep_awake_quiet_since: None,
+            keep_awake_count: 0,
+            keep_awake_failed: false,
+            check_watches: Vec::new(),
             runtime: Runtime::start(),
             changes: Changes::default(),
         }
@@ -269,6 +413,44 @@ mod tests {
         b.coord_queue.clear();
         b.persist_pending();
         assert!(pending::Snapshot::from_json(&b.pending_saved).is_empty());
+    }
+
+    /// Handoff test (card #449): lease and epoch writes are awaited check-and-sets on moe-io (#314). What one owner
+    /// writes (lease, heartbeat, fenced move, expiry), a fresh owner reloads and reads back identical.
+    #[test]
+    fn leases_save_reload_compare() {
+        use std::time::Duration as D;
+        let _one = ONE_AT_A_TIME.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+        let ttl = D::from_secs(600);
+        let new = moe_db::NewCard { project: "/tmp/leases-test".into(), title: "lease handoff".into(), ..Default::default() };
+        let id = smol::block_on(crate::store::call("test: add card", move |db| db.add_card(&new))).expect("card added");
+        // Leased: epoch 1 (bumped from 0), held by the worker, the inbox card moves to building.
+        let epoch = smol::block_on(crate::store::call("test: lease", move |db| db.lease(id, "worker-1", Some("moe/card"), None, ttl))).expect("leased");
+        // Reload with a read connection (a fresh owner after a restart sees what the writer saved).
+        crate::store::flush();
+        let saved = crate::store::read("test: card", |db| db.card(id)).expect("card reloaded");
+        assert_eq!((saved.lease_epoch, saved.session_key.as_deref(), saved.lane.as_str()), (epoch, Some("worker-1"), "building"));
+        assert!(saved.lease_until.is_some_and(|u| u > moe_db::now()));
+        // A heartbeat with the current epoch renews; a stale epoch is refused and changes nothing.
+        assert_eq!(smol::block_on(crate::store::call("test: beat", move |db| db.heartbeat(id, epoch, ttl))), Some(true));
+        assert_eq!(smol::block_on(crate::store::call("test: stale beat", move |db| db.heartbeat(id, epoch - 1, ttl))), Some(false));
+        let again = crate::store::read("test: card", |db| db.card(id)).expect("card reloaded");
+        assert_eq!((again.lease_epoch, again.session_key.clone()), (epoch, Some("worker-1".to_string())));
+        // A second owner leasing bumps the epoch: the first worker's move is fenced, the new one's passes.
+        let epoch2 = smol::block_on(crate::store::call("test: relet", move |db| db.lease(id, "worker-2", None, None, ttl))).expect("leased again");
+        assert_eq!(epoch2, epoch + 1);
+        let old = smol::block_on(crate::store::call("test: old move", move |db| db.move_card(id, "validating", Some(epoch), None)));
+        assert!(old.is_none(), "the stale epoch is fenced");
+        let moved = smol::block_on(crate::store::call("test: move", move |db| db.move_card(id, "validating", Some(epoch2), Some("done")))).expect("moved");
+        assert_eq!((moved.lane.as_str(), moved.lease_epoch), ("validating", epoch2));
+        // Expiry: a lease past its time goes back to the inbox with the epoch bumped, and reloads that way.
+        let id2 = smol::block_on(crate::store::call("test: add card", move |db| db.add_card(&moe_db::NewCard { project: "/tmp/leases-test".into(), title: "expiring".into(), ..Default::default() }))).expect("card added");
+        let e = smol::block_on(crate::store::call("test: lease", move |db| db.lease(id2, "worker-3", None, None, ttl))).expect("leased");
+        let expired = smol::block_on(crate::store::call("test: expire", move |db| db.expire_leases(moe_db::now() + 10_000))).expect("expired");
+        assert!(expired.contains(&id2));
+        crate::store::flush();
+        let c = crate::store::read("test: card", |db| db.card(id2)).expect("card reloaded");
+        assert_eq!((c.lane.as_str(), c.lease_epoch, c.session_key, c.lease_until), ("inbox", e + 1, None, None));
     }
 
     /// The host builds and runs with no gpui `App`: a task on its executor, a timer and a change notification.

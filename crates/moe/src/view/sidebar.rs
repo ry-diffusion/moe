@@ -172,9 +172,9 @@ impl Moe {
 
     fn badge_for_card(&self, card_id: i64, role: &str, p: &Pal) -> Option<AnyElement> {
         use super::card_badge::{Badge, badge_kind};
-        let card = self.cards_by_id.get(&card_id)?;
-        let (back, reviewing) = self.card_flags.get(&card.id).copied().unwrap_or_default();
-        let kind = badge_kind(role, &card.lane, back, self.integrating == Some(card.id), reviewing)?;
+        let card = self.host.cards_by_id.get(&card_id)?;
+        let (back, reviewing) = self.host.card_flags.get(&card.id).copied().unwrap_or_default();
+        let kind = badge_kind(role, &card.lane, back, self.host.integrating == Some(card.id), reviewing)?;
         let lane = |l: &str| (self.i18n.t(&format!("lane-{l}")), crate::board_view::lane_accent(l, p));
         let (ic, (label, color)) = match kind {
             Badge::Building => (ph!("wrench"), lane("building")),
@@ -391,7 +391,7 @@ impl Moe {
                             }
                             AgentGroup::Card { card_id, sessions } => {
                                 let card_title = self
-                                    .cards_by_id
+                                    .host.cards_by_id
                                     .get(&card_id)
                                     .map(|card| format!("#{card_id} {}", card.title))
                                     .or_else(|| sessions.first().and_then(|sid| self.host.sessions.iter().find(|s| s.id == *sid)).map(|s| s.display_title().to_string()))
@@ -426,7 +426,7 @@ impl Moe {
                                     if let Some(w) = self.host.sessions.iter().find(|s| s.id == sid) {
                                         let role_name = match w.role.as_str() {
                                             // A worker with a persona shows its name instead of "Worker" (ADR 0046).
-                                            "worker" => self.personas_by_card.get(&card_id).map_or_else(|| self.i18n.t("role-worker"), |pv| pv.name.clone()),
+                                            "worker" => self.host.personas_by_card.get(&card_id).map_or_else(|| self.i18n.t("role-worker"), |pv| pv.name.clone()),
                                             "reviewer" => self.i18n.t("role-reviewer"),
                                             other if !other.is_empty() => other.to_string(),
                                             _ => w.display_title().to_string(),

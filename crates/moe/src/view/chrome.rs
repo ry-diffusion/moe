@@ -87,10 +87,10 @@ impl Moe {
             _ => None,
         };
         let entity = cx.entity();
-        let awake_mode = self.keep_awake_mode;
+        let awake_mode = self.host.keep_awake_mode;
         let awake_names: Vec<(crate::keep_awake::KeepAwakeMode, String)> =
             crate::keep_awake::KeepAwakeMode::ALL.into_iter().map(|m| (m, i.t(&format!("keep-awake-{}", m.code())))).collect();
-        let awake_line = self.keep_awake.is_some().then(|| i.ta("m-keep-awake-on", &[("n", self.keep_awake_count.into())]));
+        let awake_line = self.host.keep_awake.is_some().then(|| i.ta("m-keep-awake-on", &[("n", self.host.keep_awake_count.into())]));
         let view_mode = self.view_mode;
         let editors: Vec<&'static str> = installed_editors(cx).to_vec();
         let tr: Vec<String> = [
@@ -207,7 +207,7 @@ impl Moe {
         let plugin_views = self.plugin_views_snapshot();
         let active_plugin_view = self.host.current.and_then(|s| self.shown_plugin_key(s, &plugin_views));
         let (plugin_buttons, pending_busy): (Vec<(String, String, String, &'static str, Option<Hsla>, bool, bool)>, bool) = {
-            let sh = self.plugins.shared.lock().unwrap();
+            let sh = self.host.plugins.shared.lock().unwrap();
             let btns: Vec<_> = sh
                 .views
                 .iter()

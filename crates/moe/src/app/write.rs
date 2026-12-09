@@ -592,14 +592,14 @@ mod tests {
         // "Never" stores a deny rule for this project and rejects the request.
         run(&m, vcx, ans(1, None, None, Some(moe_proto::Remember::Never)), None).unwrap();
         assert_eq!(answer_of(&m, vcx, id, 1).as_deref().map(str::is_empty), Some(false));
-        let rules = m.update(vcx, |m, _| m.perm_rules.len());
+        let rules = m.update(vcx, |m, _| m.host.perm_rules.len());
         assert_eq!(rules, 1);
         // The button path (answer_with_rule) is the same command.
         m.update(vcx, |m, cx| m.answer_with_rule(id, 2, moe_core::permrules::Verdict::Allow, cx));
         assert!(answer_of(&m, vcx, id, 2).is_some());
         m.update(vcx, |m, _| {
-            m.perm_rules.clear();
-            super::super::perm::save_rules(&m.perm_rules);
+            m.host.perm_rules.clear();
+            super::super::perm::save_rules(&m.host.perm_rules);
         });
     }
 
