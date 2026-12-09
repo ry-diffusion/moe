@@ -143,6 +143,10 @@ pub struct Host {
     pub integrating: Option<i64>,
     /// ADR commits waiting for the integrate to release the checkout (project, card, commit).
     pub adr_deferred: Vec<(PathBuf, Option<i64>, crate::orchestra::AdrCommit)>,
+    /// Autopilot's state, the consequences gate and the council (orchestra/*).
+    pub autopilot: crate::orchestra::state::Autopilot,
+    pub consequences: crate::orchestra::state::Consequences,
+    pub council: crate::orchestra::state::Council,
     pub runtime: Runtime,
     pub changes: Changes,
 }
@@ -174,6 +178,9 @@ impl Host {
             card_edits: 0,
             integrating: None,
             adr_deferred: Vec::new(),
+            autopilot: crate::orchestra::state::Autopilot::default(),
+            consequences: crate::orchestra::state::Consequences::default(),
+            council: crate::orchestra::state::Council::default(),
             runtime: Runtime::start(),
             changes: Changes::default(),
         }

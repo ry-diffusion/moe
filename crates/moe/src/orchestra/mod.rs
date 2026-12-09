@@ -32,9 +32,9 @@ pub(crate) use consequences::acknowledge_consequences;
 use integrate::integrate_branch;
 
 pub use adr::*;
-pub use consequences::{Consequences, Revs, load_revs, gate_enabled, report_json, set_gate_enabled, shown_report, spec_mitigations};
-pub use council::{Council, Subject, council_roster, fsd_enabled};
-pub use autopilot::{Autopilot, autopilot_enabled, set_autopilot};
+pub use consequences::{Revs, load_revs, gate_enabled, report_json, set_gate_enabled, shown_report, spec_mitigations};
+pub use council::{Subject, council_roster, fsd_enabled};
+pub use autopilot::{autopilot_enabled, set_autopilot};
 pub use gates::*;
 pub use prompts::*;
 pub use moe_host::orchestra::*;

@@ -210,11 +210,6 @@ pub struct Moe {
     pub(crate) launched: bool,
     /// Repeated identical messages between two sessions (card #160).
     pub loop_guard: moe_core::loopguard::LoopGuard,
-    /// Autopilot's state (orchestra/autopilot.rs).
-    pub autopilot: crate::orchestra::Autopilot,
-    /// Consequences reports in flight and which are expanded (orchestra/consequences.rs).
-    pub consequences: crate::orchestra::Consequences,
-    pub council: crate::orchestra::Council,
     /// The composer starts with "/": the command list is showing.
     pub slash_open: bool,
     /// The highlighted row of that list.
@@ -512,9 +507,6 @@ impl Moe {
             limits_in_flight: false,
             launched: false,
             loop_guard: moe_core::loopguard::LoopGuard::default(),
-            autopilot: crate::orchestra::Autopilot::default(),
-            consequences: crate::orchestra::Consequences::default(),
-            council: crate::orchestra::Council::default(),
             slash_open: false,
             slash_sel: 0,
             mention_cache: HashMap::new(),
@@ -640,7 +632,7 @@ impl Moe {
             _ => {}
         }));
         // Autopilot waits for a quiet window: note every keystroke.
-        me._subs.push(cx.observe_keystrokes(|this, _, _, _| this.autopilot.last_input = Some(std::time::Instant::now())));
+        me._subs.push(cx.observe_keystrokes(|this, _, _, _| this.host.autopilot.last_input = Some(std::time::Instant::now())));
         me.keep_awake_tick();
         // Orchestrator rails: renew active workers' leases, expire silent ones.
         cx.spawn(async move |this, cx| {
