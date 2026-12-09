@@ -7,15 +7,32 @@ use std::time::Duration;
 
 use crate::store;
 
+pub mod adr;
+pub mod autopilot;
+pub mod coordinator;
+pub mod council;
+pub mod leases;
+pub mod consequences;
+pub mod gates;
 pub mod notices;
 pub mod personas;
 pub mod picks;
+pub mod prompts;
 pub mod resume;
 pub mod state;
 pub mod tmp_sweep;
 pub mod worktree;
 
+pub use adr::*;
+pub use council::{Subject, council_roster, fsd_enabled};
+pub use autopilot::{autopilot_enabled, set_autopilot};
+pub use consequences::{Revs, load_revs, gate_enabled, report_json, set_gate_enabled, shown_report, spec_mitigations, acknowledge_consequences};
+pub use gates::*;
+pub use prompts::*;
 pub use worktree::*;
+
+/// The role of an MCP caller that did not prove which session it is.
+pub const UNTRUSTED: &str = "untrusted";
 
 /// Workers at once when the project has no limit of its own.
 pub const WIP_LIMIT: i64 = 3;
@@ -118,6 +135,11 @@ pub fn short(s: &str, n: usize) -> String {
 pub struct AdrCommit {
     pub touched: Vec<std::path::PathBuf>,
     pub msg: String,
+}
+
+/// The project's cards, read from the database.
+pub fn board_cards(project: &Path) -> Vec<moe_db::Card> {
+    store::read("cards", |db| db.cards(Some(&project_key(project)))).unwrap_or_default()
 }
 
 #[cfg(test)]

@@ -15,28 +15,20 @@ use moe_db::Card;
 use crate::app::Moe;
 use crate::store;
 
-mod adr;
 mod autopilot;
 mod cards;
 mod consequences;
 mod council;
 mod coordinator;
-mod gates;
 mod integrate;
 pub(crate) mod leases;
-mod prompts;
 
-pub use cards::{reviewer_pick, tool_allowed, UNTRUSTED};
+pub use moe_host::orchestra::consequences::acknowledge_consequences;
+
+pub use cards::{reviewer_pick, tool_allowed};
 pub(crate) use cards::{moved_message, MoveArgs};
-pub(crate) use consequences::acknowledge_consequences;
 use integrate::integrate_branch;
 
-pub use adr::*;
-pub use consequences::{Revs, load_revs, gate_enabled, report_json, set_gate_enabled, shown_report, spec_mitigations};
-pub use council::{Subject, council_roster, fsd_enabled};
-pub use autopilot::{autopilot_enabled, set_autopilot};
-pub use gates::*;
-pub use prompts::*;
 pub use moe_host::orchestra::*;
 
 impl Moe {
@@ -57,7 +49,21 @@ impl Moe {
     }
 
     pub fn board_cards(project: &Path) -> Vec<Card> {
-        store::read("cards", |db| db.cards(Some(&project_key(project)))).unwrap_or_default()
+        board_cards(project)
     }
 }
 
+
+/// Commits an ADR in the background (retrying once on a lock); a failure is a note on the card.
+pub(crate) fn spawn_adr_commit(project: PathBuf, card: Option<i64>, commit: AdrCommit, cx: &mut gpui::Context<Moe>) {
+    cx.background_executor()
+        .spawn(async move {
+            if let Err(e) = commit_adr_retrying(&project, &commit) {
+                tracing::warn!(error = %e, "ADR commit failed");
+                if let Some(c) = card {
+                    store::log_card("adr note", c, "note", &format!("ADR commit failed, commit it by hand: {e}"));
+                }
+            }
+        })
+        .detach();
+}

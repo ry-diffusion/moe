@@ -11,9 +11,9 @@ use crate::store::LoadedTranscript;
 /// What the launch asks the system about each session, off the UI thread.
 pub(super) struct LaunchProbe {
     /// Keys whose agent still runs under its holder.
-    alive: std::collections::HashSet<String>,
+    pub(super) alive: std::collections::HashSet<String>,
     /// Git branch of the working directory, for the rows saved without one.
-    branches: std::collections::HashMap<String, String>,
+    pub(super) branches: std::collections::HashMap<String, String>,
 }
 
 /// `(key, cwd, archived, needs_branch)` per session. Also mints the tokens of sessions whose agent
@@ -42,24 +42,14 @@ fn launch_probe(sessions: &[(String, std::path::PathBuf, bool, bool)]) -> Launch
 impl Moe {
     /// Launch: loads the transcripts of every session that is not archived (archived ones load when
     /// opened), then reattaches, resumes and delivers what was pending.
-    pub(super) fn load_transcripts_at_launch(&mut self, cx: &mut Context<Self>) {
+    pub(super) fn load_transcripts_at_launch(&mut self) {
         let keys: Vec<String> = self.host.sessions.iter().filter(|s| !s.archived && !s.transcript_loaded).map(|s| s.key.clone()).collect();
         for s in self.host.sessions.iter_mut().filter(|s| keys.contains(&s.key)) {
             s.transcript_loading = true;
         }
         // The probe (a socket connect per session, git for rows without a branch) runs beside the read.
         let probe_for: Vec<(String, std::path::PathBuf, bool, bool)> = self.host.sessions.iter().map(|s| (s.key.clone(), s.cwd.clone(), s.archived, s.branch_name.is_none())).collect();
-        cx.spawn(async move |this, cx| {
-            let probe = cx.background_executor().spawn(async move { launch_probe(&probe_for) });
-            let loaded = crate::store::read_async("load transcripts", move |db| crate::store::load_transcripts(db, &keys)).await;
-            let probe = probe.await;
-            this.update(cx, |this, cx| {
-                this.apply_loaded(loaded.unwrap_or_default(), cx);
-                this.finish_launch(probe, cx);
-            })
-            .ok();
-        })
-        .detach();
+        self.host.load_transcripts_bg("load transcripts", keys, Some(move || launch_probe(&probe_for)));
     }
 
     /// Opens a session whose transcript is not in yet: loads it now.
@@ -70,15 +60,11 @@ impl Moe {
         }
         s.transcript_loading = true;
         let keys = vec![s.key.clone()];
-        cx.spawn(async move |this, cx| {
-            let loaded = crate::store::read_async("load transcript", move |db| crate::store::load_transcripts(db, &keys)).await;
-            this.update(cx, |this, cx| this.apply_loaded(loaded.unwrap_or_default(), cx)).ok();
-        })
-        .detach();
+        self.host.load_transcripts_bg::<()>("load transcript", keys, None::<fn()>);
         cx.notify();
     }
 
-    fn apply_loaded(&mut self, loaded: Vec<LoadedTranscript>, cx: &mut Context<Self>) {
+    pub(super) fn apply_loaded(&mut self, loaded: Vec<LoadedTranscript>, cx: &mut Context<Self>) {
         let mut ids = vec![];
         for l in loaded {
             if let Some(s) = self.host.sessions.iter_mut().find(|s| s.key == l.key) {
@@ -113,7 +99,7 @@ impl Moe {
     }
 
     /// After the launch load: what used to run in `Moe::new` once the transcripts were in memory.
-    fn finish_launch(&mut self, probe: LaunchProbe, cx: &mut Context<Self>) {
+    pub(super) fn finish_launch(&mut self, probe: LaunchProbe, cx: &mut Context<Self>) {
         self.launched = true;
         for s in &mut self.host.sessions {
             if s.branch_name.is_none() {

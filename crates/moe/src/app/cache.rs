@@ -55,19 +55,12 @@ impl Moe {
     }
 
     /// Coalesces rapid streaming updates to at most one UI repaint per 16 ms frame (60 fps).
-    pub fn schedule_notify(&mut self, cx: &mut Context<Self>) {
+    pub fn schedule_notify(&mut self) {
         if self.notify_scheduled {
             return;
         }
         self.notify_scheduled = true;
-        cx.spawn(async move |this, cx| {
-            cx.background_executor().timer(Duration::from_millis(16)).await;
-            let _ = this.update(cx, |this, cx| {
-                this.notify_scheduled = false;
-                cx.notify();
-            });
-        })
-        .detach();
+        self.host.frame_after(Duration::from_millis(16));
     }
 
     /// Refresh elapsed times and expire stale background activity.
@@ -170,26 +163,14 @@ impl Moe {
 
     /// Refreshes the settings cache from the database on the moe-io-read thread (never blocks the UI). Runs on
     /// every board change and every `SETTING_TTL`; one at a time.
-    pub(crate) fn refresh_settings(&mut self, cx: &mut Context<Self>) {
+    pub(crate) fn refresh_settings(&mut self) {
         if self.host.settings_inflight {
             return;
         }
         self.host.settings_inflight = true;
         self.host.settings_refreshed = Instant::now();
         let started = crate::store::settings_generation();
-        cx.spawn(async move |this, cx| {
-            let rows = crate::store::load_settings().await;
-            let _ = this.update(cx, |this, cx| {
-                this.host.settings_inflight = false;
-                if let Some(rows) = rows {
-                    crate::store::apply_settings(rows, started);
-                    // Picks or toggles changed by another process show on the next frame.
-                    this.board_version += 1;
-                    cx.notify();
-                }
-            });
-        })
-        .detach();
+        self.host.load_settings_bg(started);
     }
 
     /// The project's cards from the in-memory cache (refreshed on every card change), in the board's order.

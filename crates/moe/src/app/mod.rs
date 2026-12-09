@@ -20,6 +20,7 @@ use crate::settings::Settings;
 mod cache;
 mod checks;
 mod connect;
+mod host_changes;
 mod load;
 mod mcp;
 mod migrate;
@@ -507,7 +508,7 @@ impl Moe {
         me.restore_pending();
         // Transcripts load in the background; when they are in, agents that kept running under
         // their holders are reattached, interrupted work resumes and the restored queues go out.
-        me.load_transcripts_at_launch(cx);
+        me.load_transcripts_at_launch();
         let subs2 = cx.subscribe_in(&me.rename_input, window, |this, _, ev: &InputEvent, _, cx| match ev {
             InputEvent::PressEnter { .. } => this.finish_rename(cx),
             InputEvent::Blur => this.finish_rename(cx),
@@ -533,7 +534,8 @@ impl Moe {
             me.discover_worktrees(p, cx);
         }
         me.start_mcp_listener(cx);
-        me.start_check_monitor(cx);
+        me.listen_to_host(cx);
+        me.start_check_monitor();
         // Plugins run on their own thread: pick up what they asked for and repaint when they drew.
         cx.spawn(async move |this, cx| {
             loop {

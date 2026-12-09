@@ -3,7 +3,7 @@ use std::time::Duration;
 
 use serde_json::Value;
 
-use super::git;
+use super::{AdrCommit, git};
 
 // ---- ADRs (docs/adr, MADR): the project's decision log, in the repo ----------------
 
@@ -42,7 +42,7 @@ pub fn list_adrs(project: &Path) -> Vec<(u32, String, String, PathBuf)> {
 
 /// Writes the next ADR (MADR layout); a superseded one is marked, never rewritten.
 /// Returns its path and what `commit_adr` needs; writing files only, so it is quick.
-pub(super) fn write_adr(project: &Path, a: &Value) -> Result<(PathBuf, AdrCommit), String> {
+pub fn write_adr(project: &Path, a: &Value) -> Result<(PathBuf, AdrCommit), String> {
     let title = a["title"].as_str().filter(|t| !t.trim().is_empty()).ok_or("title is required")?.trim();
     let decision = a["decision"].as_str().ok_or("decision is required")?;
     let existing = list_adrs(project);
@@ -78,27 +78,26 @@ pub(super) fn write_adr(project: &Path, a: &Value) -> Result<(PathBuf, AdrCommit
     Ok((file, AdrCommit { touched, msg: format!("docs(adr): {n:04} {title}") }))
 }
 
-pub(crate) use moe_host::orchestra::AdrCommit;
 
 /// Whether the checkout is on `base` (no base set: yes), the only place an ADR is committed. Runs git:
 /// call it off the main thread, with `base` read beforehand.
-pub(super) fn adr_on_base(project: &Path, base: Option<&str>) -> bool {
+pub fn adr_on_base(project: &Path, base: Option<&str>) -> bool {
     base.is_none_or(|b| git(project, &["symbolic-ref", "--short", "HEAD"]).is_ok_and(|cur| cur == b))
 }
 
 /// What to do with an ADR commit request: wait while an integrate holds the checkout.
 #[derive(Debug, PartialEq)]
-pub(super) enum AdrDecision {
+pub enum AdrDecision {
     Defer,
     CommitNow,
 }
 
-pub(super) fn adr_decision(integrating: Option<i64>) -> AdrDecision {
+pub fn adr_decision(integrating: Option<i64>) -> AdrDecision {
     if integrating.is_some() { AdrDecision::Defer } else { AdrDecision::CommitNow }
 }
 
 /// Commits, retrying once after a short wait when git reports a lock. Blocking.
-pub(super) fn commit_adr_retrying(project: &Path, c: &AdrCommit) -> Result<(), String> {
+pub fn commit_adr_retrying(project: &Path, c: &AdrCommit) -> Result<(), String> {
     match commit_adr(project, c) {
         Err(e) if super::worktree::should_retry(&e, 1, 2) => {
             tracing::warn!(error = %e, "ADR commit hit a lock; retrying once");
@@ -109,23 +108,10 @@ pub(super) fn commit_adr_retrying(project: &Path, c: &AdrCommit) -> Result<(), S
     }
 }
 
-/// Commits in the background (retrying once on a lock); a failure is a note on the card.
-pub(crate) fn spawn_adr_commit(project: PathBuf, card: Option<i64>, commit: AdrCommit, cx: &mut gpui::Context<crate::app::Moe>) {
-    cx.background_executor()
-        .spawn(async move {
-            if let Err(e) = commit_adr_retrying(&project, &commit) {
-                tracing::warn!(error = %e, "ADR commit failed");
-                if let Some(c) = card {
-                    crate::store::log_card("adr note", c, "note", &format!("ADR commit failed, commit it by hand: {e}"));
-                }
-            }
-        })
-        .detach();
-}
 
 /// Commits just the ADR files: never someone else's work. Blocking (git may wait on gpg's
 /// pinentry): call off the UI thread.
-pub(super) fn commit_adr(project: &Path, c: &AdrCommit) -> Result<(), String> {
+pub fn commit_adr(project: &Path, c: &AdrCommit) -> Result<(), String> {
     let paths: Vec<String> = c.touched.iter().map(|p| p.display().to_string()).collect();
     let mut args = vec!["add", "--"];
     args.extend(paths.iter().map(String::as_str));

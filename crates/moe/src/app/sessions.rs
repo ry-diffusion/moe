@@ -394,7 +394,7 @@ impl Moe {
         for id in &ids {
             if let Some(s) = self.session_mut(*id) {
                 s.archived = target;
-                crate::orchestra::leases::note_manual_archive(&s.key, target);
+                moe_host::orchestra::leases::note_manual_archive(&s.key, target);
                 // An archived session needs no running agent; unarchiving resumes it on demand.
                 if target {
                     s.halt_agent();
