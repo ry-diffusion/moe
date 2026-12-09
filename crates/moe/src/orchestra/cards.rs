@@ -8,8 +8,9 @@ use serde_json::{Value, json};
 use crate::app::{McpStep, Moe};
 use crate::store;
 use moe_host::orchestra::UNTRUSTED;
+use moe_host::orchestra::integrate::IntegrateRefusal;
 use moe_host::orchestra::cards::{moved_from, head_of_guarded, needs_brief, card_dir, gates_in_flight, reviewer_pick, result_is_current, decide_gate_failure, GateFailureAction, own_card_only, BoardListInputs, board_reads_job, board_list_body, MoveArgs, check_registered_project, is_wrong_repo_note, set_deps_fenced, moved_message};
-use super::{short, run_gates, run_in_gate_slot, waiting_for_slot_note, base_branch, reviewer_prompt, project_key, git, wip_limit, list_adrs, write_adr, adr_decision, AdrDecision, spawn_adr_commit, adr_on_base, set_base_branch, ensure_worktree, project_pick, role_pick, blockers_list, LEASE, worker_prompt, setup_worktree, clean_target, worktree_dir, is_no_space, integrate_branch, max_heal_attempts, extract_gate_failure};
+use super::{short, run_gates, run_in_gate_slot, waiting_for_slot_note, base_branch, reviewer_prompt, project_key, git, wip_limit, list_adrs, write_adr, adr_decision, AdrDecision, spawn_adr_commit, adr_on_base, set_base_branch, ensure_worktree, project_pick, role_pick, LEASE, worker_prompt, setup_worktree, clean_target, worktree_dir, is_no_space, max_heal_attempts, extract_gate_failure};
 
 
 
@@ -516,41 +517,23 @@ impl Moe {
             }
             "integrate" => {
                 let id = card_arg()?;
-                let card = self.cached_card(id).ok_or("no such card")?;
-                if card.lane != "ready" {
-                    return Err(format!("card #{id} is in {}, not ready: only ready cards are integrated", card.lane));
-                }
-                if let Some(list) = blockers_list(id) {
-                    return Err(format!("card #{id} cannot be integrated while blocked by {list}"));
-                }
-                if self.host.integrating.is_some() {
-                    return Err("another card is being integrated; merges are serial. Try again when it is done.".into());
-                }
-                let branch = card.branch.clone().ok_or("this card has no branch to merge")?;
-                let Some(revision) = moe_host::orchestra::consequences::ready_diff_revision(&card, &self.host.consequences) else {
-                    self.consequences_before_integrate(&card, true, cx);
-                    return Err(format!("card #{id} is waiting for its pre-integrate consequences report; Moe is computing it in the background. Try integrate again when it appears on the card."));
+                let job = match self.host.request_integrate(id, &project) {
+                    Ok(job) => job,
+                    Err(IntegrateRefusal::Said(e)) => return Err(e),
+                    Err(IntegrateRefusal::NeedsReport(card, msg)) => {
+                        self.consequences_before_integrate(&card, true, cx);
+                        return Err(msg);
+                    }
                 };
-                self.host.integrating = Some(id);
-                // Written before the merge: a crash mid-integrate is found from this marker and the checkout.
-                crate::store::log_card("gate log", id, "gate", &format!("{}base={} head={}", super::resume::INTEGRATE_STARTED, revision.base, revision.head));
-                let project2 = project.clone();
+                let branch = job.branch.clone();
+                let project2 = job.project.clone();
+                // Merge and gates run on a gate slot thread; the UI thread only waits on the result.
                 cx.spawn(async move |this, cx| {
-                    let p = project2.clone();
-                    let b = branch.clone();
-                    let wt = card.worktree.clone().map(PathBuf::from);
-                    let rx = run_in_gate_slot(
-                        move || {
-                            let note = waiting_for_slot_note();
-                            crate::store::log_card("gate log", id, "gate", &note);
-                        },
-                        move || integrate_branch(&p, &b, wt.as_deref(), &revision),
-                    );
-                    let r = rx.await.unwrap_or_else(|_| Err("integrate thread died before finishing".into()));
+                    let r = job.run().await;
                     this.update(cx, |this, cx| this.integrated(id, &project2, r, cx)).ok();
                 })
                 .detach();
-                Ok(format!("integrating card #{id}: merging {} and running the gates; you will get a [moe] note", card.branch.unwrap_or_default()))
+                Ok(format!("integrating card #{id}: merging {branch} and running the gates; you will get a [moe] note"))
             }
             other => Err(format!("unknown board tool {other}")),
         }
