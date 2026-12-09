@@ -162,7 +162,7 @@ impl Moe {
                 "idle" => moe_proto::SessionStatus::Idle,
                 _ => moe_proto::SessionStatus::Closed,
             },
-            parent: s.parent.and_then(|p| self.sessions.iter().find(|x| x.id == p)).map(|p| p.key.clone()),
+            parent: s.parent.and_then(|p| self.host.sessions.iter().find(|x| x.id == p)).map(|p| p.key.clone()),
             plan: s.t.plan().unwrap_or_default().iter().map(moe_proto::PlanStep::from).collect(),
             last_message: s.t.last_agent_text().map(|t| cut.map_or_else(|| t.to_string(), |n| cut_text(t, n))),
             turns: s.t.usage.turns,
@@ -177,11 +177,11 @@ impl Moe {
     /// Resolves a `session_id` (a key, or the aliases "orchestrator" and "parent" relative to `caller`) to a
     /// session. The one resolver of the sessions MCP and the in-process client.
     pub(super) fn resolve_session(&self, v: &str, caller: Option<u64>) -> Result<u64, String> {
-        let me = caller.and_then(|c| self.sessions.iter().find(|s| s.id == c));
+        let me = caller.and_then(|c| self.host.sessions.iter().find(|s| s.id == c));
         let orchestrators: Vec<u64> = caller
             .and_then(|c| self.project_of(c))
-            .map_or_default(|p| self.sessions.iter().filter(|s| s.role == "coordinator" && s.cwd == p && !s.archived).map(|s| s.id).collect());
-        let live: Vec<(u64, &str, String)> = self.sessions.iter().map(|s| (s.id, s.key.as_str(), s.display_title().to_string())).collect();
+            .map_or_default(|p| self.host.sessions.iter().filter(|s| s.role == "coordinator" && s.cwd == p && !s.archived).map(|s| s.id).collect());
+        let live: Vec<(u64, &str, String)> = self.host.sessions.iter().map(|s| (s.id, s.key.as_str(), s.display_title().to_string())).collect();
         let live: Vec<(u64, &str, &str)> = live.iter().map(|(i, k, t)| (*i, *k, t.as_str())).collect();
         resolve_target(v, &live, &orchestrators, me.and_then(|m| m.parent))
     }
@@ -193,24 +193,24 @@ impl Moe {
             let id = self.resolve_session(key, caller)?;
             return Ok((None, vec![self.session_data(id)?]));
         }
-        let rows: Vec<ListRow> = self.sessions.iter().map(|s| ListRow { status: s.status(), parent: s.parent, folder: s.folder(), cwd: s.cwd.display().to_string() }).collect();
+        let rows: Vec<ListRow> = self.host.sessions.iter().map(|s| ListRow { status: s.status(), parent: s.parent, folder: s.folder(), cwd: s.cwd.display().to_string() }).collect();
         let q = ListQuery { all: a.all.unwrap_or(false), status: a.status, project: a.project };
         let picked = select_sessions(&rows, caller, &q);
         let total = rows.len();
-        let list: Vec<Value> = picked.iter().map(|&i| self.session_json(&self.sessions[i], Some(LAST_MESSAGE_CUT))).collect();
+        let list: Vec<Value> = picked.iter().map(|&i| self.session_json(&self.host.sessions[i], Some(LAST_MESSAGE_CUT))).collect();
         let note = if picked.len() < total && !q.all { format!("{} of {total} sessions shown (live ones and your children, last_message cut to {LAST_MESSAGE_CUT} chars); all:true lists every one, session_id gives one in full", picked.len()) } else { format!("{} sessions", picked.len()) };
         Ok((Some(note), list))
     }
 
     /// `get_session`: one session in full.
     pub(super) fn session_data(&self, id: u64) -> Result<Value, String> {
-        let s = self.sessions.iter().find(|s| s.id == id).ok_or("no such session")?;
+        let s = self.host.sessions.iter().find(|s| s.id == id).ok_or("no such session")?;
         Ok(self.session_json(s, None))
     }
 
     /// Who made an MCP call, proven by its token (see [`authenticate`]).
     fn authenticate_call(&self, req: &moe_mcp::Request) -> Caller {
-        let sessions: Vec<(u64, &str, &str)> = self.sessions.iter().map(|s| (s.id, s.key.as_str(), s.role.as_str())).collect();
+        let sessions: Vec<(u64, &str, &str)> = self.host.sessions.iter().map(|s| (s.id, s.key.as_str(), s.role.as_str())).collect();
         let tokens = crate::store::read("session tokens", moe_db::Db::session_tokens);
         let c = authenticate_checked(&sessions, tokens.as_deref(), req.from.as_deref(), req.token.as_deref());
         if c.session.is_none() {
@@ -291,8 +291,8 @@ impl Moe {
             }
             "dismiss_task" => {
                 let id = target("session_id")?;
-                let s = self.sessions.iter().find(|s| s.id == id).ok_or("no such session")?;
-                if let Some(f) = from.and_then(|f| self.sessions.iter().find(|s| s.id == f)) {
+                let s = self.host.sessions.iter().find(|s| s.id == id).ok_or("no such session")?;
+                if let Some(f) = from.and_then(|f| self.host.sessions.iter().find(|s| s.id == f)) {
                     may_stop(f.id, &f.role, id, s.parent, false)?;
                 }
                 // Today's meaning, kept: dismissing deletes the session. Now through the one delete path.

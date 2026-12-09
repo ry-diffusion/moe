@@ -101,7 +101,7 @@ impl Moe {
         let project = PathBuf::from(&card.project);
         self.persona_learns(&before, &card, note, cx);
         // Read before the unarchive below: it reopens the worker a card sent back needs.
-        let worker_alive = before.session_key.as_ref().is_some_and(|k| self.sessions.iter().any(|s| &s.key == k && s.role == "worker" && !s.archived));
+        let worker_alive = before.session_key.as_ref().is_some_and(|k| self.host.sessions.iter().any(|s| &s.key == k && s.role == "worker" && !s.archived));
         // Before anything is sent: an archived worker/reviewer that is needed again comes back first.
         if before.lane != card.lane {
             self.auto_unarchive_for_card(id, &card.lane, cx);
@@ -119,7 +119,7 @@ impl Moe {
         // branch fixes it.
         if matches!(before.lane.as_str(), "validating" | "ready") && card.lane == "building"
             && let Some(n) = note
-            && let Some(wid) = card.session_key.as_ref().and_then(|k| self.sessions.iter().find(|s| &s.key == k && s.role == "worker" && !s.running)).map(|s| s.id)
+            && let Some(wid) = card.session_key.as_ref().and_then(|k| self.host.sessions.iter().find(|s| &s.key == k && s.role == "worker" && !s.running)).map(|s| s.id)
         {
             let msg = format!("[moe] Your card came back from validation. Fix this, then move it to validating again (epoch {}):\n{}", card.lease_epoch, short(n, 3000));
             // The target was cleaned when the card left validating (ADR 0036): warm it again before the worker builds.
@@ -151,7 +151,7 @@ impl Moe {
         // Sent back to the inbox: the old worker lost the lease; stop its agent (conversation kept).
         if moe_db::ends_lease_on_move(&before.lane, &card.lane)
             && let Some(k) = &before.session_key
-            && let Some(wid) = self.sessions.iter().find(|s| &s.key == k && s.role == "worker").map(|s| s.id)
+            && let Some(wid) = self.host.sessions.iter().find(|s| &s.key == k && s.role == "worker").map(|s| s.id)
         {
             tracing::info!(card = id, sid = wid, "card back to inbox: stopping the old worker's agent");
             self.stop_fenced_worker(wid, cx);
@@ -191,7 +191,7 @@ impl Moe {
 
     /// A worker that lost its card: stop its agent so it can't keep writing to the worktree (conversation kept).
     pub(crate) fn stop_fenced_worker(&mut self, wid: u64, cx: &mut Context<Self>) {
-        if self.sessions.iter().any(|s| s.id == wid && s.running) {
+        if self.host.sessions.iter().any(|s| s.id == wid && s.running) {
             self.cancel_turn(wid, cx);
         }
         if let Some(s) = self.session_mut(wid) {
@@ -275,7 +275,7 @@ impl Moe {
 
     fn resume_validating_with(&mut self, card: Card, events: &[super::resume::Ev], head: Option<String>, dry: bool, cx: &mut Context<Self>) {
         use super::resume as r;
-        let reviewer_live = self.sessions.iter().any(|s| s.role == "reviewer" && s.card_id == Some(card.id) && !s.archived && s.client.is_some());
+        let reviewer_live = self.host.sessions.iter().any(|s| s.role == "reviewer" && s.card_id == Some(card.id) && !s.archived && s.client.is_some());
         let over_budget = moe_core::budget::over_budget(card.spent_tokens, card.budget_tokens);
         let plan = r::plan_validating(&card.lane, events, head.as_deref(), reviewer_live, over_budget);
         tracing::info!(card = card.id, dry, ?plan, "resume: card left in validating by the last run");
@@ -302,7 +302,7 @@ impl Moe {
     fn nudge_idle_workers(&mut self, dry: bool, cx: &mut Context<Self>) {
         let cards = self.cards_by_id.clone();
         let todo: Vec<u64> = self
-            .sessions
+            .host.sessions
             .iter()
             .filter(|s| s.role == "worker")
             .filter_map(|s| {
@@ -363,7 +363,7 @@ impl Moe {
         let project = PathBuf::from(&card.project);
         let base = base_branch(&project).unwrap_or_else(|| "HEAD~1".into());
         let parent = self.coordinator(&project);
-        let orch = parent.and_then(|c| self.sessions.iter().find(|s| s.id == c)).map_or(self.agent, |s| s.agent);
+        let orch = parent.and_then(|c| self.host.sessions.iter().find(|s| s.id == c)).map_or(self.agent, |s| s.agent);
         let (agent, model) = reviewer_pick(project_pick(&project, "reviewer_agent").as_deref(), project_pick(&project, "reviewer_model"), orch);
         let sid = self.create_background_session(agent, dir, parent, card.branch.clone(), cx);
         if let Some(s) = self.session_mut(sid) {
@@ -512,10 +512,10 @@ impl Moe {
 
     /// On launch: a worker that never got its first turn (no holder, no ACP session, no agent output) gets its brief again.
     pub(crate) fn resume_unbriefed_workers(&mut self, cx: &mut Context<Self>) {
-        let todo: Vec<(u64, i64)> = self.sessions.iter().filter(|s| s.role == "worker" && s.acp_id.is_none() && s.queued.is_empty() && needs_brief(s.archived, &s.t.items) && !moe_acp::hold::alive(&s.key)).filter_map(|s| Some((s.id, s.card_id?))).collect();
+        let todo: Vec<(u64, i64)> = self.host.sessions.iter().filter(|s| s.role == "worker" && s.acp_id.is_none() && s.queued.is_empty() && needs_brief(s.archived, &s.t.items) && !moe_acp::hold::alive(&s.key)).filter_map(|s| Some((s.id, s.card_id?))).collect();
         for (sid, id) in todo {
             let Some(card) = self.cached_card(id) else { continue };
-            if card.lane == "done" || card.session_key.as_deref() != self.sessions.iter().find(|s| s.id == sid).map(|s| s.key.as_str()) {
+            if card.lane == "done" || card.session_key.as_deref() != self.host.sessions.iter().find(|s| s.id == sid).map(|s| s.key.as_str()) {
                 continue;
             }
             let (Some(base), Some(brief)) = (base_branch(std::path::Path::new(&card.project)), super::autopilot::last_brief(id)) else { continue };
@@ -536,10 +536,10 @@ impl Moe {
         tracing::error!(sid, card, error = %err, "worker worktree failed; spawn undone");
         // Autopilot must not retry this card in a loop; the orchestrator hears it through the move below.
         self.autopilot.spawn_failed.insert(card);
-        if let Some(s) = self.sessions.iter().find(|s| s.id == sid) {
+        if let Some(s) = self.host.sessions.iter().find(|s| s.id == sid) {
             store::delete(&s.key);
         }
-        self.sessions.retain(|s| s.id != sid);
+        self.host.sessions.retain(|s| s.id != sid);
         crate::store::send("release", move |db| db.release(card));
         let _ = self.move_card(card, "inbox", Some(&format!("worker could not start: {err}")), cx);
         cx.notify();
@@ -574,7 +574,7 @@ impl Moe {
 
     /// The sessions MCP's kanban tools.
     pub fn board_tool(&mut self, tool: &str, a: &Value, from: Option<u64>, cx: &mut Context<Self>) -> Result<String, String> {
-        let caller = from.and_then(|f| self.sessions.iter().find(|s| s.id == f));
+        let caller = from.and_then(|f| self.host.sessions.iter().find(|s| s.id == f));
         let caller_role = caller.map_or_else(|| UNTRUSTED.to_string(), |s| s.role.clone());
         let caller_card = caller.and_then(|s| s.card_id);
         let project = a["project"].as_str().map(PathBuf::from).or_else(|| from.and_then(|f| self.project_of(f))).ok_or("project is required (absolute path)")?;
@@ -670,7 +670,7 @@ impl Moe {
                     wip: store::read("wip", |db| db.wip(&project_key(&project))).unwrap_or(0),
                     wip_limit: wip_limit(&project),
                     projects: self.projects.clone(),
-                    cards: super::cards_view(&cards, &self.sessions, &super::BoardQuery::from_args(a)),
+                    cards: super::cards_view(&cards, &self.host.sessions, &super::BoardQuery::from_args(a)),
                 };
                 let recent_head = self.autopilot.recent_head(&project);
                 Ok(McpStep::Background(Box::new(move || {
@@ -783,7 +783,7 @@ impl Moe {
     pub(crate) fn move_step(&mut self, from: Option<u64>, user: bool, args: MoveArgs) -> Result<McpStep, String> {
         let MoveArgs { id, lane, epoch, note, deps } = args;
         let caller_role = if user { "user".to_string() } else { self.caller_role(from) };
-        let caller_card = from.and_then(|f| self.sessions.iter().find(|s| s.id == f)).and_then(|s| s.card_id);
+        let caller_card = from.and_then(|f| self.host.sessions.iter().find(|s| s.id == f)).and_then(|s| s.card_id);
         if matches!(caller_role.as_str(), "worker" | "reviewer" | UNTRUSTED) {
             if caller_card != Some(id) {
                 return Err(format!("you work on card #{}; you can only move that card", caller_card.unwrap_or_default()));
@@ -829,7 +829,7 @@ impl Moe {
     }
 
     pub(crate) fn caller_role(&self, from: Option<u64>) -> String {
-        from.and_then(|f| self.sessions.iter().find(|s| s.id == f)).map_or_else(|| UNTRUSTED.to_string(), |s| s.role.clone())
+        from.and_then(|f| self.host.sessions.iter().find(|s| s.id == f)).map_or_else(|| UNTRUSTED.to_string(), |s| s.role.clone())
     }
 
     /// `spawn_worker`, once the disk reading is in hand (`free`: free bytes of Moe's data volume).
@@ -837,7 +837,7 @@ impl Moe {
     /// consequences, base branch, session, lease. MCP gets `free` from a background read
     /// ([`Self::board_deferred`]); Autopilot passes the value its tick already read.
     pub(super) fn spawn_worker_now(&mut self, project: &Path, a: &Value, from: Option<u64>, free: Option<u64>, cx: &mut Context<Self>) -> Result<futures::channel::oneshot::Receiver<Result<String, String>>, String> {
-        let caller = from.and_then(|f| self.sessions.iter().find(|s| s.id == f));
+        let caller = from.and_then(|f| self.host.sessions.iter().find(|s| s.id == f));
         let caller_role = caller.map_or_else(|| UNTRUSTED.to_string(), |s| s.role.clone());
         if caller_role == "worker" {
             return Err("spawn depth is 1: a worker cannot spawn workers. Ask the orchestrator with a note on your card.".into());
@@ -862,7 +862,7 @@ impl Moe {
         if let Some(list) = blockers_list(id) {
             return Err(format!("card #{id} is blocked by {list}; finish dependencies first"));
         }
-        if holds_session(card.session_key.as_deref(), self.sessions.iter().map(|s| (s.key.as_str(), s.archived))) {
+        if holds_session(card.session_key.as_deref(), self.host.sessions.iter().map(|s| (s.key.as_str(), s.archived))) {
             return Err(format!("card #{id} already has a worker session; call stop_session(end) on it first, then spawn again"));
         }
         // Every refusal is behind us. Kept so Autopilot can re-spawn the card with its last
@@ -927,7 +927,7 @@ impl Moe {
                 this.start_worker_brief(sid, id, project, base, epoch, brief, cx);
                 this.board_changed(cx);
                 tracing::info!(card = id, sid, %branch, epoch, "worker spawned");
-                let key = this.sessions.iter().find(|s| s.id == sid).map_or_default(|s| s.key.clone());
+                let key = this.host.sessions.iter().find(|s| s.id == sid).map_or_default(|s| s.key.clone());
                 let _ = tx.send(Ok(json!({"session_id": key, "card": id, "branch": branch, "worktree": dir, "epoch": epoch}).to_string()));
             });
         })

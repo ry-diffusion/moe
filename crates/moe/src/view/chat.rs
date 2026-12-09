@@ -168,26 +168,26 @@ impl Moe {
     }
 
     pub(super) fn chat(&mut self, p: &Pal, gutter: gpui::Pixels, cx: &mut Context<Self>) -> AnyElement {
-        let Some(sid) = self.current else { return self.hero(p, cx) };
-        let Some(si) = self.sessions.iter().position(|s| s.id == sid) else { return self.hero(p, cx) };
-        if !self.sessions[si].transcript_loaded {
+        let Some(sid) = self.host.current else { return self.hero(p, cx) };
+        let Some(si) = self.host.sessions.iter().position(|s| s.id == sid) else { return self.hero(p, cx) };
+        if !self.host.sessions[si].transcript_loaded {
             return v_flex().flex_1().items_center().justify_center().child(div().text_color(p.muted).child(self.i18n.t("loading-conversation"))).into_any_element();
         }
-        if self.sessions[si].t.items.is_empty() && !self.sessions[si].connecting {
+        if self.host.sessions[si].t.items.is_empty() && !self.host.sessions[si].connecting {
             return self.hero(p, cx);
         }
         // An orchestrator nobody has talked to yet (or just /clear-ed): its own welcome.
-        if self.sessions[si].role == "coordinator"
-            && !self.sessions[si].running
-            && !self.sessions[si].connecting
-            && self.sessions[si].t.items.iter().all(|it| matches!(it, Item::User { system: Some(_), .. }))
+        if self.host.sessions[si].role == "coordinator"
+            && !self.host.sessions[si].running
+            && !self.host.sessions[si].connecting
+            && self.host.sessions[si].t.items.iter().all(|it| matches!(it, Item::User { system: Some(_), .. }))
         {
-            let cwd = self.sessions[si].cwd.clone();
+            let cwd = self.host.sessions[si].cwd.clone();
             return self.orchestrator_empty(cwd, p, cx);
         }
         let gutter_px = gutter;
         let p = *p;
-        let s = &self.sessions[si];
+        let s = &self.host.sessions[si];
         let _g = crate::slow::guard("chat render");
         let rows = std::rc::Rc::new({
             let _g = crate::slow::guard("transcript_rows");
@@ -211,7 +211,7 @@ impl Moe {
         let body = gpui::list(
             self.list.clone(),
             cx.processor(move |this, ix: usize, _window, cx| {
-                let Some(si) = this.sessions.iter().position(|s| s.id == sid) else { return div().into_any_element() };
+                let Some(si) = this.host.sessions.iter().position(|s| s.id == sid) else { return div().into_any_element() };
                 tracing::trace!(row = ix, of = rows.len(), "transcript row built");
                 let is_match = this.chat_find_open && this.chat_find_matches.contains(&ix);
                 let is_active_match = this.chat_find_open && this.chat_find_matches.get(this.chat_find_idx) == Some(&ix);
@@ -334,11 +334,11 @@ impl Moe {
 
     /// Builds one transcript row (an item, or a run of tool calls) after warming its images and markdown.
     fn chat_row(&mut self, si: usize, start: usize, end: usize, first: bool, p: &Pal, cx: &mut Context<Self>) -> AnyElement {
-        let sid = self.sessions[si].id;
+        let sid = self.host.sessions[si].id;
         // Lazily warm only this row's uncached images and Agent markdown segments.
         let mut imgs: Vec<Img> = vec![];
         let mut segs: Vec<(usize, String)> = vec![];
-        for (idx, it) in self.sessions[si].t.items.iter().enumerate().take(end).skip(start) {
+        for (idx, it) in self.host.sessions[si].t.items.iter().enumerate().take(end).skip(start) {
             match it {
                 Item::User { images, .. } => imgs.extend(images.iter().cloned()),
                 Item::Agent { text, images } => {
@@ -358,7 +358,7 @@ impl Moe {
         for (idx, text) in segs {
             self.cached_segments(sid, idx, &text);
         }
-        let s = &self.sessions[si];
+        let s = &self.host.sessions[si];
         let total = s.t.items.len();
         let animate_from = if s.running { total.saturating_sub(2) } else { total };
         let it = &s.t.items[start];
@@ -377,7 +377,7 @@ impl Moe {
 
     /// Last list row: the "thinking" indicator and queued messages.
     fn chat_footer(&self, si: usize, p: &Pal, cx: &mut Context<Self>) -> AnyElement {
-        let s = &self.sessions[si];
+        let s = &self.host.sessions[si];
         let sid = s.id;
         let mut col = v_flex().w_full().gap(z(9.)).pt(z(9.)).pb(z(14.));
 

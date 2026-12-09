@@ -47,7 +47,7 @@ fn queued_messages_keep_order_survive_a_restart_and_the_migrate_handoff_goes_fir
         m.send_system(id, "[moe] note".into(), "note", cx);
         m.send_system(id, "handoff".into(), "migrate", cx);
     });
-    let order = |m: &mut crate::app::Moe| m.sessions.iter().find(|s| s.id == id).unwrap().queued.iter().map(|q| (q.text.clone(), q.system.clone())).collect::<Vec<_>>();
+    let order = |m: &mut crate::app::Moe| m.host.sessions.iter().find(|s| s.id == id).unwrap().queued.iter().map(|q| (q.text.clone(), q.system.clone())).collect::<Vec<_>>();
     let want = vec![("handoff".to_string(), Some("migrate".to_string())), ("first".into(), None), ("second".into(), None), ("[moe] note".into(), Some("note".into()))];
     assert_eq!(m.update(vcx, |m, _| order(m)), want);
 
@@ -76,17 +76,17 @@ fn coordinator_notices_are_saved_and_restored(cx: &mut TestAppContext) {
     let (m, vcx) = moe(cx);
     let id = add_session(&m, vcx, "snd-c", "coordinator", "/tmp/snd");
     m.update(vcx, |m, _| {
-        m.coord_queue.insert(id, vec!["card #1 moved".into(), "card #2 moved".into()]);
+        m.host.coord_queue.insert(id, vec!["card #1 moved".into(), "card #2 moved".into()]);
         m.persist_pending();
     });
     assert_eq!(crate::store::load_pending().coord_queue["snd-c"], ["card #1 moved", "card #2 moved"]);
     m.update(vcx, |m, _| {
-        m.coord_queue.clear();
+        m.host.coord_queue.clear();
         m.restore_pending();
     });
-    assert_eq!(m.update(vcx, |m, _| m.coord_queue.get(&id).cloned()), Some(vec!["card #1 moved".to_string(), "card #2 moved".to_string()]));
+    assert_eq!(m.update(vcx, |m, _| m.host.coord_queue.get(&id).cloned()), Some(vec!["card #1 moved".to_string(), "card #2 moved".to_string()]));
     m.update(vcx, |m, _| {
-        m.coord_queue.clear();
+        m.host.coord_queue.clear();
         m.persist_pending();
     });
 }

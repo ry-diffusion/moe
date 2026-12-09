@@ -41,7 +41,7 @@ pub(crate) fn put_claude_to_sleep(m: &Entity<Moe>, vcx: &mut VisualTestContext) 
 }
 
 fn queued_texts(m: &Entity<Moe>, vcx: &mut VisualTestContext, id: u64) -> Vec<(String, Option<String>)> {
-    m.update(vcx, |m, _| m.sessions.iter().find(|s| s.id == id).map_or_default(|s| s.queued.iter().map(|q| (q.text.clone(), q.system.clone())).collect()))
+    m.update(vcx, |m, _| m.host.sessions.iter().find(|s| s.id == id).map_or_default(|s| s.queued.iter().map(|q| (q.text.clone(), q.system.clone())).collect()))
 }
 
 // ---- get_session / list_sessions -----------------------------------------------------------
@@ -260,7 +260,7 @@ fn start_session_creates_a_child_with_the_prompt(cx: &mut TestAppContext) {
     let key = v["session_id"].as_str().unwrap().to_string();
     assert_eq!(v.as_object().unwrap().len(), 2);
     let (parent, agent, title, queued, role) = m.update(vcx, |m, _| {
-        let s = m.sessions.iter().find(|s| s.key == key).expect("new session");
+        let s = m.host.sessions.iter().find(|s| s.key == key).expect("new session");
         (s.parent, s.agent, s.title.clone(), s.queued.iter().map(|q| q.text.clone()).collect::<Vec<_>>(), s.role.clone())
     });
     assert_eq!((parent, agent), (Some(boss), moe_acp::AgentKind::Claude));
@@ -288,9 +288,9 @@ fn stop_session_rules_and_replies(cx: &mut TestAppContext) {
     let r = stop(&m, vcx, "st-boss", "st-w1", false).unwrap();
     assert!(r.starts_with(&format!("cancelled: session {w1}'s turn stops")), "{r}");
     assert_eq!(stop(&m, vcx, "st-boss", "st-w1", true).unwrap(), format!("ended: session {w1} stopped and archived"));
-    let (archived, running) = m.update(vcx, |m, _| m.sessions.iter().find(|s| s.id == w1).map(|s| (s.archived, s.running)).unwrap());
+    let (archived, running) = m.update(vcx, |m, _| m.host.sessions.iter().find(|s| s.id == w1).map(|s| (s.archived, s.running)).unwrap());
     assert!(archived && !running);
-    assert!(!m.update(vcx, |m, _| m.sessions.iter().find(|s| s.id == w2).unwrap().archived), "the other worker is untouched");
+    assert!(!m.update(vcx, |m, _| m.host.sessions.iter().find(|s| s.id == w2).unwrap().archived), "the other worker is untouched");
 }
 
 // ---- board tools ---------------------------------------------------------------------------
