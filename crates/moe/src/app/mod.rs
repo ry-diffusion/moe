@@ -35,7 +35,7 @@ mod sleep;
 mod board_write;
 mod write;
 #[cfg(test)]
-mod characterization;
+pub(crate) mod characterization;
 
 use send::auto_answer;
 
@@ -935,6 +935,8 @@ impl Moe {
 
     /// Best known model list for `agent`: live/discovered models first, built-in fallback last.
     pub fn models_for(&self, agent: AgentKind) -> Vec<crate::session::ModelOpt> {
+        #[cfg(test)]
+        MODELS_FOR_CALLS.with(|c| c.set(c.get() + 1));
         if let Some(m) = self.discovered_models.get(&agent)
             && !crate::session::is_placeholder_models(m)
         {
@@ -945,6 +947,12 @@ impl Moe {
         }
         crate::session::default_models(agent)
     }
+}
+
+// Test-only: how many times `models_for` ran on this thread (card #352: rendering must not call it).
+#[cfg(test)]
+thread_local! {
+    pub(crate) static MODELS_FOR_CALLS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
 }
 
 /// Keys that get a token at launch: `(key, archived, holder_alive)`, excluding archived sessions and
