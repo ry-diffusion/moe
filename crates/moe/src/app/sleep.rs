@@ -218,7 +218,7 @@ impl Moe {
                 self.wake_agent(&key, cx);
                 continue;
             };
-            let dir = pid.as_deref().and_then(|p| self.agent_profiles.iter().find(|x| x.id == p)).map(|p| p.config_dir.clone());
+            let dir = pid.as_deref().and_then(|p| self.host.agent_profiles.iter().find(|x| x.id == p)).map(|p| p.config_dir.clone());
             let own = (agent, pid.clone());
             cx.spawn(async move |this, cx| {
                 let lim = cx
@@ -239,12 +239,12 @@ impl Moe {
                         return;
                     }
                     let now = now_secs();
-                    let live = this.profile_limits.get(&own).filter(|l| l.live_codex);
+                    let live = this.host.profile_limits.get(&own).filter(|l| l.live_codex);
                     let still = live.or(lim.as_ref()).and_then(|l| {
                         if agent == moe_acp::AgentKind::Codex { l.codex_blocking_reset(now) } else { l.blocking_reset(now) }
                     });
                     if live.is_none() && let Some(l) = lim {
-                        this.profile_limits.insert(own, l);
+                        this.host.profile_limits.insert(own, l);
                     }
                     match still {
                         Some(until) => {

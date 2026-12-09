@@ -122,22 +122,22 @@ impl Moe {
         if repaint || reload {
             cx.notify();
         }
-        if self.settings_refreshed.elapsed() >= crate::store::SETTING_TTL {
+        if self.host.settings_refreshed.elapsed() >= crate::store::SETTING_TTL {
             self.refresh_settings(cx);
         }
         // Poll Claude plan usage limits on startup and every 3 minutes in the background.
-        if self.limits_fetched.is_none_or(|t| t.elapsed() >= Duration::from_secs(180)) {
+        if self.host.limits_fetched.is_none_or(|t| t.elapsed() >= Duration::from_secs(180)) {
             self.refresh_claude_limits(cx);
         }
     }
 
     pub fn refresh_claude_limits(&mut self, cx: &mut Context<Self>) {
-        if self.limits_in_flight {
+        if self.host.limits_in_flight {
             return;
         }
-        self.limits_in_flight = true;
-        self.limits_fetched = Some(Instant::now());
-        let profiles = self.agent_profiles.clone();
+        self.host.limits_in_flight = true;
+        self.host.limits_fetched = Some(Instant::now());
+        let profiles = self.host.agent_profiles.clone();
         cx.spawn(async move |this, cx| {
             let (fetched_claude, fetched_codex, fetched_agy, extra_limits, idle_on) = cx
                 .background_executor()
@@ -164,7 +164,7 @@ impl Moe {
                 })
                 .await;
             let _ = this.update(cx, |this, cx| {
-                this.limits_in_flight = false;
+                this.host.limits_in_flight = false;
                 let mut changed = this.idle_compaction_enabled != idle_on;
                 this.idle_compaction_enabled = idle_on;
                 let mut hit_profiles: Vec<(AgentKind, Option<String>)> = vec![];
@@ -176,12 +176,12 @@ impl Moe {
                     if lim.confirms_free(true, now) {
                         free_profiles.push((AgentKind::Codex, None));
                     }
-                    this.profile_limits.insert((AgentKind::Codex, None), lim);
+                    this.host.profile_limits.insert((AgentKind::Codex, None), lim);
                     changed = true;
                 }
                 if let Some(lim) = fetched_agy {
                     let hit_5h = lim.five_hour_hit();
-                    this.profile_limits.insert((AgentKind::Agy, None), lim);
+                    this.host.profile_limits.insert((AgentKind::Agy, None), lim);
                     if hit_5h {
                         hit_profiles.push((AgentKind::Agy, None));
                     }
@@ -192,7 +192,7 @@ impl Moe {
                     if lim.confirms_free(false, now) {
                         free_profiles.push((AgentKind::Claude, None));
                     }
-                    this.profile_limits.insert((AgentKind::Claude, None), lim);
+                    this.host.profile_limits.insert((AgentKind::Claude, None), lim);
                     if hit_5h {
                         hit_profiles.push((AgentKind::Claude, None));
                     }
@@ -207,7 +207,7 @@ impl Moe {
                     if kind != AgentKind::Agy && lim.confirms_free(kind == AgentKind::Codex, now) {
                         free_profiles.push((kind, pid.clone()));
                     }
-                    this.profile_limits.insert((kind, pid.clone()), lim);
+                    this.host.profile_limits.insert((kind, pid.clone()), lim);
                     if hit_5h {
                         hit_profiles.push((kind, pid));
                     }

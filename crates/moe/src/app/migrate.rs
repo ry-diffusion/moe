@@ -368,7 +368,7 @@ impl Moe {
             alt_same_engine = Some((None, format!("{} ({})", from_agent.name(), self.i18n.t("set-account-default"))));
         }
         if alt_same_engine.is_none() {
-            for prof in &self.agent_profiles {
+            for prof in &self.host.agent_profiles {
                 if prof.agent_kind() != Some(from_agent) || from_profile == Some(prof.id.as_str()) {
                     continue;
                 }
