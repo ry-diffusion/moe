@@ -271,6 +271,44 @@ mod tests {
         assert!(pending::Snapshot::from_json(&b.pending_saved).is_empty());
     }
 
+    /// Handoff test (card #449): lease and epoch writes are awaited check-and-sets on moe-io (#314). What one owner
+    /// writes (lease, heartbeat, fenced move, expiry), a fresh owner reloads and reads back identical.
+    #[test]
+    fn leases_save_reload_compare() {
+        use std::time::Duration as D;
+        let _one = ONE_AT_A_TIME.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+        let ttl = D::from_secs(600);
+        let new = moe_db::NewCard { project: "/tmp/leases-test".into(), title: "lease handoff".into(), ..Default::default() };
+        let id = smol::block_on(crate::store::call("test: add card", move |db| db.add_card(&new))).expect("card added");
+        // Leased: epoch 1 (bumped from 0), held by the worker, the inbox card moves to building.
+        let epoch = smol::block_on(crate::store::call("test: lease", move |db| db.lease(id, "worker-1", Some("moe/card"), None, ttl))).expect("leased");
+        // Reload with a read connection (a fresh owner after a restart sees what the writer saved).
+        crate::store::flush();
+        let saved = crate::store::read("test: card", |db| db.card(id)).expect("card reloaded");
+        assert_eq!((saved.lease_epoch, saved.session_key.as_deref(), saved.lane.as_str()), (epoch, Some("worker-1"), "building"));
+        assert!(saved.lease_until.is_some_and(|u| u > moe_db::now()));
+        // A heartbeat with the current epoch renews; a stale epoch is refused and changes nothing.
+        assert_eq!(smol::block_on(crate::store::call("test: beat", move |db| db.heartbeat(id, epoch, ttl))), Some(true));
+        assert_eq!(smol::block_on(crate::store::call("test: stale beat", move |db| db.heartbeat(id, epoch - 1, ttl))), Some(false));
+        let again = crate::store::read("test: card", |db| db.card(id)).expect("card reloaded");
+        assert_eq!((again.lease_epoch, again.session_key.clone()), (epoch, Some("worker-1".to_string())));
+        // A second owner leasing bumps the epoch: the first worker's move is fenced, the new one's passes.
+        let epoch2 = smol::block_on(crate::store::call("test: relet", move |db| db.lease(id, "worker-2", None, None, ttl))).expect("leased again");
+        assert_eq!(epoch2, epoch + 1);
+        let old = smol::block_on(crate::store::call("test: old move", move |db| db.move_card(id, "validating", Some(epoch), None)));
+        assert!(old.is_none(), "the stale epoch is fenced");
+        let moved = smol::block_on(crate::store::call("test: move", move |db| db.move_card(id, "validating", Some(epoch2), Some("done")))).expect("moved");
+        assert_eq!((moved.lane.as_str(), moved.lease_epoch), ("validating", epoch2));
+        // Expiry: a lease past its time goes back to the inbox with the epoch bumped, and reloads that way.
+        let id2 = smol::block_on(crate::store::call("test: add card", move |db| db.add_card(&moe_db::NewCard { project: "/tmp/leases-test".into(), title: "expiring".into(), ..Default::default() }))).expect("card added");
+        let e = smol::block_on(crate::store::call("test: lease", move |db| db.lease(id2, "worker-3", None, None, ttl))).expect("leased");
+        let expired = smol::block_on(crate::store::call("test: expire", move |db| db.expire_leases(moe_db::now() + 10_000))).expect("expired");
+        assert!(expired.contains(&id2));
+        crate::store::flush();
+        let c = crate::store::read("test: card", |db| db.card(id2)).expect("card reloaded");
+        assert_eq!((c.lane.as_str(), c.lease_epoch, c.session_key, c.lease_until), ("inbox", e + 1, None, None));
+    }
+
     /// The host builds and runs with no gpui `App`: a task on its executor, a timer and a change notification.
     #[test]
     fn host_runs_without_gpui() {
