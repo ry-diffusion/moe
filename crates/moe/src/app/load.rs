@@ -6,7 +6,6 @@
 use gpui::Context;
 
 use super::*;
-use crate::session::Session;
 use crate::store::LoadedTranscript;
 
 /// What the launch asks the system about each session, off the UI thread.
@@ -38,34 +37,6 @@ fn launch_probe(sessions: &[(String, std::path::PathBuf, bool, bool)]) -> Launch
     }
     tracing::info!(alive = alive.len(), branches = branches.len(), ms = started.elapsed().as_millis() as u64, "launch probe done");
     LaunchProbe { alive, branches }
-}
-
-impl Session {
-    /// Whether a message may go to the agent now.
-    pub fn can_send(&self) -> bool {
-        self.transcript_loaded
-    }
-
-    /// Puts a loaded transcript in. A transcript that could not be parsed is backed up, and the
-    /// session carries on empty (never saved over the row if even the backup failed). True when a
-    /// parsed transcript was put in.
-    pub fn apply_transcript(&mut self, loaded: Result<moe_core::Transcript, (String, String)>) -> bool {
-        self.transcript_loading = false;
-        if self.transcript_loaded {
-            return false;
-        }
-        let ok = loaded.is_ok();
-        match loaded {
-            Ok(t) => self.t = t,
-            Err((error, raw)) => {
-                if !crate::store::back_up_unreadable(&self.key, &error, &raw) {
-                    self.transcript_unreadable = true;
-                }
-            }
-        }
-        self.transcript_loaded = true;
-        ok
-    }
 }
 
 impl Moe {

@@ -72,6 +72,15 @@ pub fn data_dir() -> PathBuf {
     }
 }
 
+/// Test safety net: panics when `path` is inside the user's real data directory, so a test can
+/// never open or write the live `moe.db` (a leak made once, in card #350: the in-memory switch is a
+/// `cfg(test)` and does not cross crates). A no-op unless this crate runs its own tests or a
+/// dependent turns on the `test-support` feature. Called by every `Db::open*`.
+pub fn forbid_real_data_dir(path: &Path) {
+    let forbidden = cfg!(any(test, feature = "test-support")) && path.starts_with(data_dir());
+    assert!(!forbidden, "a test tried to use the real data dir ({}): use Db::memory or a temp dir", path.display());
+}
+
 pub fn cache_dir() -> PathBuf {
     #[cfg(target_os = "macos")]
     {
@@ -549,6 +558,7 @@ fn objects_beside(path: &Path) -> Option<objects::Objects> {
 
 impl Db {
     pub fn open(path: &Path) -> Result<Self> {
+        forbid_real_data_dir(path);
         if let Some(dir) = path.parent() {
             std::fs::create_dir_all(dir)?;
         }
@@ -578,6 +588,7 @@ impl Db {
     /// already exist and be migrated (a `Db::open` came first).
     pub fn open_read_only(path: &Path) -> Result<Self> {
         use rusqlite::OpenFlags;
+        forbid_real_data_dir(path);
         let conn = Connection::open_with_flags(path, OpenFlags::SQLITE_OPEN_READ_ONLY | OpenFlags::SQLITE_OPEN_NO_MUTEX)?;
         conn.busy_timeout(Duration::from_secs(5))?;
         Ok(Db { conn, objects: objects_beside(path), blob_cursor: String::new() })
@@ -1488,6 +1499,18 @@ impl Db {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    #[should_panic(expected = "real data dir")]
+    fn open_refuses_the_real_data_dir_in_tests() {
+        let _ = Db::open(&data_dir().join("guard-test.db"));
+    }
+
+    #[test]
+    #[should_panic(expected = "real data dir")]
+    fn open_read_only_refuses_the_real_data_dir_in_tests() {
+        let _ = Db::open_read_only(&default_path());
+    }
+
     use super::*;
 
     fn card(db: &Db, title: &str, urgent: bool) -> i64 {

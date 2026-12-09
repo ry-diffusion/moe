@@ -10,7 +10,7 @@ use moe_db::{Card, PersonaRow};
 
 use crate::store;
 
-pub(crate) fn from_row(r: &PersonaRow) -> Persona {
+pub fn from_row(r: &PersonaRow) -> Persona {
     Persona {
         id: r.id,
         name: r.name.clone(),
@@ -31,7 +31,7 @@ pub struct PersonaView {
 }
 
 /// The persona working each card, for the board snapshot.
-pub(crate) fn views_by_card(db: &moe_db::Db) -> Result<HashMap<i64, PersonaView>, moe_db::DbError> {
+pub fn views_by_card(db: &moe_db::Db) -> Result<HashMap<i64, PersonaView>, moe_db::DbError> {
     Ok(db
         .personas(None)?
         .iter()
@@ -46,7 +46,7 @@ pub(crate) fn views_by_card(db: &moe_db::Db) -> Result<HashMap<i64, PersonaView>
 /// else the best match for the paths its spec names). `None` when every persona is busy: the worker then
 /// runs without one, as before.
 /// The assignment itself, for a caller that runs it on moe-io (`store::call`) instead of the UI thread.
-pub(crate) fn assign_in(db: &mut moe_db::Db, card: &Card) -> moe_db::Result<Option<Persona>> {
+pub fn assign_in(db: &mut moe_db::Db, card: &Card) -> moe_db::Result<Option<Persona>> {
     {
         db.seed_personas(&card.project, &persona::SEEDS)?;
         let all: Vec<Persona> = db.personas(Some(&card.project))?.iter().map(from_row).collect();
@@ -60,12 +60,12 @@ pub(crate) fn assign_in(db: &mut moe_db::Db, card: &Card) -> moe_db::Result<Opti
 }
 
 /// The persona holding the card, if any.
-pub(crate) fn for_card(card: i64) -> Option<Persona> {
+pub fn for_card(card: i64) -> Option<Persona> {
     store::read("persona", |db| Ok(db.personas(None)?.iter().find(|r| r.card_id == Some(card)).map(from_row))).flatten()
 }
 
 /// Which outcome a move out of validation is, or `None` when it teaches nothing.
-pub(crate) fn outcome_of(before: &str, after: &str, note: Option<&str>) -> Option<Outcome> {
+pub fn outcome_of(before: &str, after: &str, note: Option<&str>) -> Option<Outcome> {
     match (before, after) {
         ("validating" | "ready", "building") => {
             let n = note?;
@@ -78,7 +78,7 @@ pub(crate) fn outcome_of(before: &str, after: &str, note: Option<&str>) -> Optio
 
 /// Appends the lesson of `outcome` to the card's persona (areas from the spec, the note and, for a
 /// finished card, the files the branch touched), and frees the persona when the card is finished.
-pub(crate) fn learn(card: &Card, outcome: Outcome, detail: &str, touched: &[String]) {
+pub fn learn(card: &Card, outcome: Outcome, detail: &str, touched: &[String]) {
     let Some(mut p) = for_card(card.id) else { return };
     let mut areas = persona::areas_in(&format!("{}\n{detail}", card.spec));
     for t in touched {
@@ -94,12 +94,12 @@ pub(crate) fn learn(card: &Card, outcome: Outcome, detail: &str, touched: &[Stri
 }
 
 /// The files a card's branch changed against the base, as `git diff --name-only` lists them.
-pub(crate) fn touched_files(worktree: &Path, base: &str) -> Vec<String> {
+pub fn touched_files(worktree: &Path, base: &str) -> Vec<String> {
     super::worktree::git(worktree, &["diff", "--name-only", &format!("{base}...HEAD")]).map_or_default(|o| o.lines().map(str::to_string).collect())
 }
 
 /// Frees the persona of a card that is finished or went back to the inbox.
-pub(crate) fn release(card: i64) {
+pub fn release(card: i64) {
     store::send("persona release", move |db| db.release_persona(card));
 }
 

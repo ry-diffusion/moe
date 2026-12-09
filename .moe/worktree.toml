@@ -1,6 +1,6 @@
 # Warm worker worktrees with an APFS copy-on-write clone of target/ (ADR 0013).
 setup = "sh scripts/worktree-setup.sh"
 # Gates match CI. The last step checks the shared crates on wasm32 (ADR 0049); it needs `rustup target add wasm32-unknown-unknown`.
-gates = "cargo build --workspace --quiet && cargo test --workspace --quiet && cargo clippy --workspace --all-targets --quiet -- -D warnings && cargo check --target wasm32-unknown-unknown -p moe-core -p moe-proto -p moe-i18n --quiet"
+gates = "cargo build --workspace --quiet && cargo test --workspace --quiet && cargo clippy --workspace --all-targets --quiet -- -D warnings && cargo check --target wasm32-unknown-unknown -p moe-core -p moe-proto -p moe-i18n -p moe-ui --quiet"
 # Autopilot starts no worker and integrates nothing below this much free disk (GB). Default: cold worker build (4) + 2.
 min_free_gb = 6

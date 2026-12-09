@@ -411,7 +411,7 @@ impl Session {
     /// Callers add their own extras after it (archived, migration resets, ...). It never touches
     /// `connection.advance()`: only a handoff retires the generation.
     pub fn halt_agent(&mut self) {
-        crate::app::stop_agent(self);
+        stop_agent(self);
         self.reset_agent_link();
         self.turn_started = None;
     }
@@ -834,4 +834,49 @@ mod send_slot_tests {
         assert_eq!(out.iter().map(|(v, _)| v[0].as_u64().unwrap()).collect::<Vec<_>>(), [1, 2]);
         assert!(s.send_slots.is_empty());
     }
+}
+
+impl Session {
+    /// Whether a message may go to the agent now.
+    pub fn can_send(&self) -> bool {
+        self.transcript_loaded
+    }
+
+    /// Puts a loaded transcript in. A transcript that could not be parsed is backed up, and the
+    /// session carries on empty (never saved over the row if even the backup failed). True when a
+    /// parsed transcript was put in.
+    pub fn apply_transcript(&mut self, loaded: Result<moe_core::Transcript, (String, String)>) -> bool {
+        self.transcript_loading = false;
+        if self.transcript_loaded {
+            return false;
+        }
+        let ok = loaded.is_ok();
+        match loaded {
+            Ok(t) => self.t = t,
+            Err((error, raw)) => {
+                if !crate::store::back_up_unreadable(&self.key, &error, &raw) {
+                    self.transcript_unreadable = true;
+                }
+            }
+        }
+        self.transcript_loaded = true;
+        ok
+    }
+}
+
+/// Stops the session's agent: the live client, or the holder when the agent runs detached.
+pub fn stop_agent(s: &Session) {
+    match &s.client {
+        Some(c) => c.terminate(),
+        None if s.connecting || s.acp_id.is_some() || moe_acp::hold::alive(&s.key) => {
+            let key = s.key.clone();
+            let connection = s.connection.clone();
+            let generation = connection.generation();
+            std::thread::Builder::new().name("moe-holder-kill".into()).spawn(move || {
+                connection.with_holder(generation, || moe_acp::hold::kill(&key));
+            }).expect("thread spawn");
+        }
+        None => {}
+    }
+    tracing::info!(key = %s.key, "agent stopped");
 }

@@ -6,47 +6,32 @@
 //! - `moe mcp`: the sessions MCP server agents get (forwards to the running app).
 //! - `moe acp claude|codex`: Moe's own ACP adapters for those CLIs.
 
-mod accounts;
-mod iostats;
-mod shimmer;
-mod keep_awake;
-mod ansi;
+use moe_core::{ansi, ph, text};
+use moe_ui::{shimmer, spinner, tiles};
+use moe_host::{accounts, checkpoint, checks, design_link, pending, session, settings, store, iostats, keep_awake, limits, memory, moe_cards, resources};
 mod app;
 mod autopilot_dialog;
 mod assets;
-mod design_link;
 mod design_ref;
 mod board_view;
 mod client;
-mod limits;
-mod memory;
 mod mention;
-mod moe_cards;
+mod native_platform;
 mod notify;
 mod orchestra;
-mod panels;
-mod pending;
-mod push;
 mod platform;
-mod resources;
-mod tiles;
+mod panels;
+mod push;
 mod toast;
 mod tray;
-mod checkpoint;
-mod checks;
 mod search;
-mod session;
 mod slow;
 mod slash;
 mod suggest;
-mod settings;
 mod settings_permissions;
 mod settings_push;
 mod settings_rules;
 mod settings_window;
-mod spinner;
-mod store;
-mod text;
 mod theme;
 mod view;
 
@@ -273,6 +258,7 @@ fn main() -> Result<()> {
     tracing::info!(version = moe_core::version::full(), commit = env!("MOE_GIT"), "moe starting");
 
     gpui::application().with_assets(assets::Assets).run(|cx: &mut App| {
+        moe_ui::platform::install(cx, native_platform::Native);
         gpui::component::init(cx);
         cx.set_app_identity("br.com.zesmoi.moe", "Moe");
         load_fonts(cx);
@@ -366,4 +352,22 @@ fn main() -> Result<()> {
         notify::install(cx);
     });
     Ok(())
+}
+
+/// The shell's tests must never touch the user's real data dir (card #350: a leak made once).
+/// `cfg(test)` does not cross crates, so these prove the `test-support` wiring of moe-host and moe-db.
+#[cfg(test)]
+mod real_data_guard {
+    #[test]
+    fn the_host_data_dir_is_not_the_real_one() {
+        let dir = moe_host::settings::data_dir();
+        assert!(!dir.starts_with(moe_db::data_dir()), "{}", dir.display());
+        assert!(dir.starts_with(std::env::temp_dir()), "{}", dir.display());
+    }
+
+    #[test]
+    #[should_panic(expected = "real data dir")]
+    fn opening_the_real_database_panics() {
+        let _ = moe_db::Db::open_default();
+    }
 }
