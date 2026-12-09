@@ -2,6 +2,7 @@ use std::collections::HashSet;
 use std::path::PathBuf;
 
 use gpui::{ClipboardItem, Context, Window};
+use moe_ui::nav::Screen;
 use moe_acp::AgentKind;
 use moe_plugins::wit;
 use moe_core::Item;
@@ -51,12 +52,6 @@ pub fn archive_target(archived: impl Iterator<Item = bool>) -> bool {
     !archived.fold(None, |all: Option<bool>, a| Some(all.unwrap_or(true) && a)).unwrap_or(false)
 }
 
-/// Forgets deleted ids in the Back/Forward history and keeps the position on the last entry.
-pub fn drop_nav(nav: &mut Vec<u64>, pos: &mut usize, gone: &HashSet<u64>) {
-    nav.retain(|n| !gone.contains(n));
-    *pos = nav.len().saturating_sub(1);
-}
-
 /// Takes deleted ids out of the multi-selection and its shift-click anchor ("N selected").
 pub fn drop_selection(selected: &mut HashSet<u64>, anchor: &mut Option<u64>, gone: &HashSet<u64>) {
     selected.retain(|id| !gone.contains(id));
@@ -65,32 +60,65 @@ pub fn drop_selection(selected: &mut HashSet<u64>, anchor: &mut Option<u64>, gon
     }
 }
 
-/// The next Back/Forward position that holds a live session, skipping dead ids; `None` when there is none.
-pub fn step_nav(nav: &[u64], pos: usize, back: bool, live: &HashSet<u64>) -> Option<usize> {
-    let mut p = pos;
-    loop {
-        p = if back { p.checked_sub(1)? } else { p + 1 };
-        match nav.get(p) {
-            Some(id) if live.contains(id) => return Some(p),
-            Some(_) => {}
-            None => return None,
-        }
-    }
-}
-
 impl Moe {
-    pub fn can_go(&self, back: bool) -> bool {
-        if back { self.nav_pos > 0 } else { self.nav_pos + 1 < self.nav.len() }
+    /// What the main area shows now.
+    pub fn current_screen(&self) -> Screen {
+        match (&self.board, self.host.current.and_then(|id| self.host.session(id))) {
+            (Some(p), _) => Screen::Board(p.clone()),
+            (None, Some(s)) => Screen::Session(s.key.clone()),
+            (None, None) => Screen::NewChat,
+        }
     }
 
-    pub fn go(&mut self, back: bool, cx: &mut Context<Self>) {
-        if !self.can_go(back) {
-            return;
+    /// A history entry still worth going to: a session that exists, any board, the new chat.
+    fn screen_is_live(&self, screen: &Screen) -> bool {
+        match screen {
+            Screen::Session(key) => self.host.sessions.iter().any(|s| &s.key == key),
+            Screen::Board(_) | Screen::NewChat => true,
         }
-        let live: HashSet<u64> = self.host.sessions.iter().map(|s| s.id).collect();
-        let Some(pos) = step_nav(&self.nav, self.nav_pos, back, &live) else { return };
-        self.nav_pos = pos;
-        self.show(self.nav[pos], cx);
+    }
+
+    pub fn can_go(&self, back: bool) -> bool {
+        self.nav.can_go(back, |e| self.screen_is_live(e))
+    }
+
+    /// ⌘[ / ⌘] and the toolbar ‹ ›: moves along the history without adding to it.
+    pub fn go(&mut self, back: bool, cx: &mut Context<Self>) {
+        let live: HashSet<String> = self.host.sessions.iter().map(|s| s.key.clone()).collect();
+        let Some(screen) = self.nav.go(back, |e| !matches!(e, Screen::Session(k) if !live.contains(k))) else { return };
+        self.save_nav();
+        self.show_screen(&screen, cx);
+    }
+
+    /// The one way to change the screen (card #450): records it in the history, then shows it. Sidebar clicks,
+    /// search hits, card links, notifications, the board and "new chat" all come here.
+    pub fn navigate(&mut self, to: Screen, cx: &mut Context<Self>) {
+        let at = self.current_screen();
+        self.nav.record(&at, to.clone());
+        self.save_nav();
+        self.show_screen(&to, cx);
+    }
+
+    /// Writes the history to the settings (it is small: at most 100 lines).
+    pub(crate) fn save_nav(&self) {
+        crate::store::set_setting("nav history", NAV_KEY, &self.nav.encode());
+    }
+
+    /// Shows a screen without touching the history.
+    fn show_screen(&mut self, screen: &Screen, cx: &mut Context<Self>) {
+        match screen {
+            Screen::Session(key) => {
+                if let Some(id) = self.host.sessions.iter().find(|s| &s.key == key).map(|s| s.id) {
+                    self.show(id, cx);
+                }
+            }
+            Screen::Board(project) => self.show_board(project.clone(), cx),
+            Screen::NewChat => {
+                self.host.current = None;
+                self.board = None;
+                cx.notify();
+            }
+        }
     }
 
     /// Every changed session to the database on quit or restart: rows in one transaction, loaded
@@ -429,8 +457,11 @@ impl Moe {
             tracing::info!(id, "session deleted");
         }
         let drop_set: HashSet<u64> = ids.into_iter().collect();
+        let dropped_keys: Vec<String> = self.host.sessions.iter().filter(|s| drop_set.contains(&s.id)).map(|s| s.key.clone()).collect();
         self.host.sessions.retain(|s| !drop_set.contains(&s.id));
-        drop_nav(&mut self.nav, &mut self.nav_pos, &drop_set);
+        let gone_keys: HashSet<&str> = dropped_keys.iter().map(String::as_str).collect();
+        self.nav.forget(|e| matches!(e, Screen::Session(k) if gone_keys.contains(k.as_str())));
+        self.save_nav();
         self.forget_session_caches(&drop_set);
         self.host.coord_queue.retain(|id, _| !drop_set.contains(id));
         self.host.coord_later.retain(|id, _| !drop_set.contains(id));
@@ -445,19 +476,15 @@ impl Moe {
     // ---- user actions -------------------------------------------------------
 
     pub fn new_session(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        self.host.current = None;
-        self.board = None;
+        self.navigate(Screen::NewChat, cx);
         self.composer.update(cx, |s, cx| s.focus(window, cx));
         cx.notify();
     }
 
     pub fn select(&mut self, id: u64, cx: &mut Context<Self>) {
-        if self.host.current != Some(id) {
-            self.nav.truncate(self.nav_pos + usize::from(!self.nav.is_empty()));
-            self.nav.push(id);
-            self.nav_pos = self.nav.len() - 1;
+        if let Some(key) = self.host.session(id).map(|s| s.key.clone()) {
+            self.navigate(Screen::Session(key), cx);
         }
-        self.show(id, cx);
     }
 
     /// Opens a session without touching the back/forward history.
@@ -497,7 +524,13 @@ impl Moe {
                 s.model = model;
                 s.effort = effort;
             }
+            if let Some(key) = self.host.session(id).map(|s| s.key.clone()) {
+                let at = self.current_screen();
+                self.nav.record(&at, Screen::Session(key));
+                self.save_nav();
+            }
             self.host.current = Some(id);
+            self.board = None;
         }
         id
     }
@@ -575,17 +608,6 @@ mod tests {
     }
 
     #[test]
-    fn deleting_leaves_no_dead_id_in_the_history() {
-        let (mut nav, mut pos) = (vec![1, 2, 3, 2, 4], 1);
-        drop_nav(&mut nav, &mut pos, &set(&[2]));
-        assert_eq!(nav, [1, 3, 4]);
-        assert_eq!(pos, 2);
-        let (mut empty, mut p) = (vec![5], 0);
-        drop_nav(&mut empty, &mut p, &set(&[5]));
-        assert!(empty.is_empty() && p == 0);
-    }
-
-    #[test]
     fn deleting_takes_the_session_out_of_the_selection_and_the_anchor() {
         let mut sel = set(&[1, 2, 3]);
         let mut anchor = Some(2);
@@ -595,18 +617,5 @@ mod tests {
         let mut keep = Some(1);
         drop_selection(&mut sel, &mut keep, &set(&[3]));
         assert_eq!((sel, keep), (set(&[1]), Some(1)));
-    }
-
-    #[test]
-    fn back_and_forward_skip_ids_that_no_longer_exist() {
-        let nav = [1, 9, 3, 8, 4];
-        let live = set(&[1, 3, 4]);
-        assert_eq!(step_nav(&nav, 4, true, &live), Some(2), "back skips the dead 8");
-        assert_eq!(step_nav(&nav, 2, true, &live), Some(0), "back skips the dead 9");
-        assert_eq!(step_nav(&nav, 0, true, &live), None);
-        assert_eq!(step_nav(&nav, 0, false, &live), Some(2));
-        assert_eq!(step_nav(&nav, 2, false, &live), Some(4));
-        assert_eq!(step_nav(&nav, 4, false, &live), None);
-        assert_eq!(step_nav(&[1, 9], 0, false, &set(&[1])), None, "only dead ids ahead");
     }
 }

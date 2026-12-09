@@ -142,7 +142,6 @@ impl Moe {
             .on_click(cx.listener(move |this, _, _, cx| match &target {
                 Some(Target::Card(n)) => this.open_card_ref(*n, cx),
                 Some(Target::Session(s)) => {
-                    this.board = None;
                     this.select(*s, cx);
                 }
                 None => {}
