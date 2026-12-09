@@ -102,10 +102,6 @@ pub fn relaunch(exe: &Path) -> io::Result<()> {
         .map(|_| ())
 }
 
-pub fn shutdown_tray() {
-    super::windows_tray::shutdown();
-}
-
 #[allow(unsafe_code)]
 fn set_execution_state(flags: u32) -> u32 {
     // SAFETY: plain Win32 API call taking a bitmask of `EXECUTION_STATE` flags.

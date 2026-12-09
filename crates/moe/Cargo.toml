@@ -31,6 +31,7 @@ moe-i18n.workspace = true
 moe-mcp.workspace = true
 moe-proto.workspace = true
 moe-ui.workspace = true
+moe-host.workspace = true
 moe-adapters.workspace = true
 moe-plugins.workspace = true
 moe-db.workspace = true
