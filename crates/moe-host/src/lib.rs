@@ -21,6 +21,7 @@ pub mod memory;
 pub mod moe_cards;
 pub mod orchestra;
 pub mod pending;
+pub mod queue;
 pub mod platform;
 pub mod plugin_glue;
 pub mod resources;

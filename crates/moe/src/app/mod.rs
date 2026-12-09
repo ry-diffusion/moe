@@ -252,13 +252,7 @@ pub struct McpCall {
     pub reply: moe_mcp::Reply,
 }
 
-#[derive(Clone, Copy, PartialEq, Eq)]
-pub enum QueueAction {
-    Edit,
-    TakeBack,
-    SendNow,
-    Remove,
-}
+pub use moe_host::queue::QueueAction;
 
 pub use moe_host::host::CardMeta;
 
