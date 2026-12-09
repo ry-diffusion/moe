@@ -148,6 +148,28 @@ pub enum Command {
         project: Option<String>,
     },
 
+    // Settings writes (the Autopilot dialog, card #351). Keys and value formats are the ones older builds
+    // already store, so a downgrade reads them unchanged.
+    /// Autopilot on or off for a project (setting `autopilot:<project>`).
+    SetAutopilot { project: String, on: bool },
+    /// The consequences gate, global (setting `consequences_gate`).
+    SetGate { on: bool },
+    /// Full Self Developing, the council of agents, on or off for a project (setting `fsd:<project>`).
+    SetFsd { project: String, on: bool },
+    /// The engine and model of one council role. Both fields are set exactly as given: `agent: None` clears
+    /// both (the "auto" item), `model: None` clears only the model. A model needs an agent.
+    SetCouncilPick {
+        project: String,
+        role: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        agent: Option<String>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        model: Option<String>,
+    },
+    /// Overturns a council decision: an atomic flag flip on the host's writer, answered only after it landed.
+    /// Refused with `not_found` when there is no such decision and `conflict` when it was overturned already.
+    CouncilOverturn { decision: i64 },
+
     // Terminal.
     TermOpen {
         #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -182,6 +204,7 @@ impl Command {
         "list_projects", "list_sessions", "get_session", "get_transcript_page", "board_snapshot", "get_card", "get_blob", "list_dir",
         "new_session", "send", "steer", "cancel", "answer_permission", "stop", "archive", "upload_blob",
         "move_card", "decide_card", "acknowledge_consequences",
+        "set_autopilot", "set_gate", "set_fsd", "set_council_pick", "council_overturn",
         "term_open", "term_input", "term_resize", "term_close",
         "open_stream", "forward_port", "unforward_port",
         "list_devices", "revoke_device", "grant_scope", "ping",
@@ -210,6 +233,11 @@ impl Command {
             Command::MoveCard { .. } => "move_card",
             Command::DecideCard { .. } => "decide_card",
             Command::AcknowledgeConsequences { .. } => "acknowledge_consequences",
+            Command::SetAutopilot { .. } => "set_autopilot",
+            Command::SetGate { .. } => "set_gate",
+            Command::SetFsd { .. } => "set_fsd",
+            Command::SetCouncilPick { .. } => "set_council_pick",
+            Command::CouncilOverturn { .. } => "council_overturn",
             Command::TermOpen { .. } => "term_open",
             Command::TermInput { .. } => "term_input",
             Command::TermResize { .. } => "term_resize",

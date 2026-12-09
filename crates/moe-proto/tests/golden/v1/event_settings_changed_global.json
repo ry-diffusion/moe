@@ -1,0 +1,11 @@
+{
+  "data": {
+    "values": {
+      "gate": false
+    }
+  },
+  "seq": 42,
+  "ts": 1780000000000,
+  "type": "settings_changed",
+  "v": 1
+}

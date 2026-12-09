@@ -15,11 +15,17 @@ use std::time::Duration;
 use gpui::Context;
 use moe_core::council::{self as cn, Answer, Engine, Framing, Member, Opt, Question};
 use moe_db::Card;
+use moe_proto::ErrorCode;
 
 use crate::app::Moe;
 use crate::store;
 use super::resume::{COUNCIL_FINISHED, COUNCIL_PENDING};
 use super::{autopilot_enabled, list_adrs, project_key, short};
+
+/// Event timestamp (ms) of a reply sent from a task.
+fn ts() -> u64 {
+    u64::try_from(moe_db::now()).unwrap_or(0) * 1000
+}
 
 const PERMISSION_QUESTION: &str = "The worker asks to run the tool ";
 const TIMEOUT: Duration = Duration::from_secs(150);
@@ -456,14 +462,40 @@ impl Moe {
         }
     }
 
-    /// Overturn: the decision is marked, the card (if any) goes back to `needs_you` for the user.
-    pub fn council_overturn(&mut self, id: i64, cx: &mut Context<Self>) {
-        let Some((d, _)) = store::read("council decision", |db| db.council_decision(id)).flatten() else { return };
-        // The flag flips atomically on moe-io and the rest depends on whether it did: an awaited call.
+    /// Overturn (the `CouncilOverturn` command): the decision is marked, the card (if any) goes back to `needs_you` for
+    /// the user. Refused at once when there is no such decision (`NotFound`) or it was overturned already (`Conflict`).
+    /// The flag flips atomically on moe-io and everything after it depends on whether it did, so the flip is an awaited
+    /// `store::call`, never a `send`, and the reply of command `rid` (client `cid`) goes out only after it landed.
+    pub fn council_overturn(&mut self, cid: u64, rid: String, id: i64, cx: &mut Context<Self>) {
+        let refuse = |this: &Self, code, message: &str| {
+            this.hub.reply(cid, rid.clone(), Err((code, message.to_string())), ts());
+            this.hub.flush(ts());
+        };
+        let Some((d, project)) = store::read("council decision", |db| db.council_decision(id)).flatten() else {
+            tracing::info!(decision = id, "council: overturn refused, no such decision");
+            return refuse(self, ErrorCode::NotFound, "there is no such council decision");
+        };
+        if d.overturned {
+            return refuse(self, ErrorCode::Conflict, "the decision was overturned already");
+        }
         cx.spawn(async move |this, cx| {
-            if store::call("overturn", move |db| db.overturn_council_decision(id)).await.unwrap_or(false) {
-                let _ = this.update(cx, move |this, cx| this.council_overturned(d, id, cx));
-            }
+            let flipped = store::call("overturn", move |db| db.overturn_council_decision(id)).await;
+            let _ = this.update(cx, move |this, cx| {
+                let reply = match flipped {
+                    Some(true) => {
+                        this.council_overturned(d, id, cx);
+                        let mut values = serde_json::Map::new();
+                        values.insert("council_overturned".into(), id.into());
+                        this.hub.settings_changed(Some(project), values);
+                        Ok(serde_json::json!({"decision": id, "overturned": true}))
+                    }
+                    // Somebody else flipped it between the check and the write: the flip is the one atomic step.
+                    Some(false) => Err((ErrorCode::Conflict, "the decision was overturned already".to_string())),
+                    None => Err((ErrorCode::Internal, "the overturn could not be saved".to_string())),
+                };
+                this.hub.reply(cid, rid, reply, ts());
+                this.hub.flush(ts());
+            });
         })
         .detach();
     }

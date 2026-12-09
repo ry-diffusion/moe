@@ -11,6 +11,7 @@ use gpui::component::menu::DropdownMenu as _;
 use gpui::component::switch::Switch;
 use gpui::component::{Sizable as _, h_flex, v_flex};
 use moe_acp::AgentKind;
+use moe_proto::Command;
 
 use crate::app::Moe;
 use crate::board_view::{ModelClick, PickSpec, pick_menu};
@@ -71,24 +72,18 @@ impl Render for AutopilotDialog {
 
         let (m_a, p_a) = (main.clone(), project.clone());
         let auto_row = row(&p, t_auto, d_auto, Switch::new("ap-dlg-autopilot").checked(auto_on).on_click(move |checked: &bool, _, cx| {
-            crate::orchestra::set_autopilot(&p_a, *checked);
-            m_a.update(cx, |this, cx| {
-                this.autopilot_soon(cx);
-                cx.notify();
-            });
+            let cmd = Command::SetAutopilot { project: p_a.display().to_string(), on: *checked };
+            m_a.update(cx, |this, cx| this.set_setting_via_client(cmd, cx));
         }));
         let m_g = main.clone();
         let gate_row = row(&p, t_gate, d_gate, Switch::new("ap-dlg-gate").checked(gate_on).on_click(move |checked: &bool, _, cx| {
-            crate::orchestra::set_gate_enabled(*checked);
-            m_g.update(cx, |this, cx| {
-                this.autopilot_soon(cx);
-                cx.notify();
-            });
+            let cmd = Command::SetGate { on: *checked };
+            m_g.update(cx, |this, cx| this.set_setting_via_client(cmd, cx));
         }));
         let (m_c, p_c) = (main.clone(), project.clone());
         let council_row = row(&p, t_council, d_council, Switch::new("ap-dlg-council").checked(fsd_on).on_click(move |checked: &bool, _, cx| {
-            let on = *checked;
-            m_c.update(cx, |this, cx| this.toggle_fsd(&p_c, on, cx));
+            let cmd = Command::SetFsd { project: p_c.display().to_string(), on: *checked };
+            m_c.update(cx, |this, cx| this.set_setting_via_client(cmd, cx));
         }));
 
         // Who sits on the council, per role; read when the menu opens (it looks up the CLIs).
@@ -130,7 +125,7 @@ impl Render for AutopilotDialog {
                         .xsmall()
                         .label(t_undo.clone())
                         .disabled(d.overturned)
-                        .on_click(move |_, _, cx| e.update(cx, |this, cx| this.council_overturn(id, cx))),
+                        .on_click(move |_, _, cx| e.update(cx, |this, cx| this.overturn_via_client(id, cx))),
                 )
         });
         let section = |label: String| div().pt(z(4.)).text_size(z(12.)).font_weight(FontWeight::SEMIBOLD).text_color(p.subtle).child(label);
