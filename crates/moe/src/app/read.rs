@@ -120,15 +120,18 @@ impl Moe {
 
     /// Moves queued work between the host and its in-process clients: answers the commands, then
     /// delivers the recorded changes as one batch. Returns at once when there is none.
-    pub fn pump_in_process(&mut self) {
+    pub fn pump_in_process(&mut self, cx: &mut Context<Self>) {
         if self.hub.idle() {
             return;
         }
         let ts = u64::try_from(moe_db::now()).unwrap_or(0) * 1000;
-        for (id, cmd) in self.hub.take_commands() {
+        for (cid, id, cmd) in self.hub.take_commands() {
             tracing::debug!(%id, kind = cmd.kind(), "in-process command");
-            let r = self.read_command(&cmd, None);
-            self.hub.reply(id, r, ts);
+            let r = match cmd {
+                Command::NewSession { .. } | Command::Send { .. } | Command::Steer { .. } | Command::Cancel { .. } | Command::Stop { .. } | Command::AnswerPermission { .. } | Command::Archive { .. } | Command::UploadBlob { .. } => self.write_command(&cmd, None, cx),
+                _ => self.read_command(&cmd, None),
+            };
+            self.hub.reply(cid, id, r, ts);
         }
         if self.hub.sessions_watched() {
             self.hub.diff_sessions(ts, |seen| self.diff_sessions(seen));
@@ -148,7 +151,7 @@ impl Moe {
             let (items, key) = (&s.t.items, info.session_id.clone());
             let Some(old) = seen.get_mut(&key) else {
                 out.push(Event::SessionUpserted { session: info.clone() });
-                seen.insert(key, SeenSession { info, items: items.len(), last_item: items.last().cloned() });
+                seen.insert(key, SeenSession { info, items: items.len(), last_item: items.last().cloned(), open_permissions: Vec::new() });
                 continue;
             };
             if old.info.status != info.status {
@@ -158,11 +161,29 @@ impl Moe {
                 out.push(Event::SessionUpserted { session: info.clone() });
             }
             if items.len() > old.items {
-                out.extend(items.iter().enumerate().skip(old.items).map(|(index, item)| Event::ItemAppended { session_id: key.clone(), index, item: item.clone() }));
+                for (index, item) in items.iter().enumerate().skip(old.items) {
+                    out.push(Event::ItemAppended { session_id: key.clone(), index, item: item.clone() });
+                    // A request still waiting for an answer (the auto-answer rules have already had their say).
+                    if let moe_proto::Item::Permission(p) = item
+                        && p.answer.is_none()
+                    {
+                        out.push(Event::PermissionRequested { session_id: key.clone(), index, permission: p.clone() });
+                        old.open_permissions.push(index);
+                    }
+                }
             } else if let (Some(last), true) = (items.last(), items.len() == old.items)
                 && old.last_item.as_ref() != Some(last)
             {
                 out.push(Event::ItemUpdated { session_id: key.clone(), index: items.len() - 1, item: last.clone() });
+            }
+            // An answered request that is no longer the last item still changed: say so once.
+            let last = items.len().wrapping_sub(1);
+            let answered: Vec<usize> = old.open_permissions.iter().copied().filter(|i| !matches!(items.get(*i), Some(moe_proto::Item::Permission(p)) if p.answer.is_none())).collect();
+            for index in answered {
+                old.open_permissions.retain(|i| *i != index);
+                if index != last && let Some(item) = items.get(index) {
+                    out.push(Event::ItemUpdated { session_id: key.clone(), index, item: item.clone() });
+                }
             }
             if items.len() != old.items || old.last_item.as_ref() != items.last() {
                 old.last_item = items.last().cloned();
@@ -176,7 +197,7 @@ impl Moe {
 
     /// The board view's cards of `project`, read through the in-process client and kept current by
     /// its events (ADR 0049, phase 1.3). The mirror is built on first use.
-    pub fn board_cards_via_client(&mut self, project: &Path) -> Arc<Vec<CardView>> {
+    pub fn board_cards_via_client(&mut self, project: &Path, cx: &mut Context<Self>) -> Arc<Vec<CardView>> {
         let mut bc = self.board_client.take().unwrap_or_else(|| {
             let mut t = self.hub.connect();
             let Transport::InProcess(ip) = &mut t;
@@ -189,7 +210,7 @@ impl Moe {
                 let id = bc.0.send(Command::BoardSnapshot { project: None, card: None, lanes: vec![], all: Some(true) });
                 bc.1.fetch_sent(id);
             }
-            self.pump_in_process();
+            self.pump_in_process(cx);
             for env in bc.0.poll() {
                 bc.1.apply(env);
             }
@@ -325,22 +346,22 @@ mod tests {
             m.put_card_in_cache(&card);
             assert!(m.hub.idle(), "no subscriber, no change record");
         });
-        let first = m.update(vcx, |m, _| m.board_cards_via_client(Path::new("/tmp/pm")));
+        let first = m.update(vcx, |m, cx| m.board_cards_via_client(Path::new("/tmp/pm"), cx));
         assert!(first.iter().any(|c| c.id == id && c.lane == Lane::Inbox));
         // A move in the cache reaches the next read as an event, not as a refetch.
         let moved = card.moved("building", Some("go"), moe_db::now()).unwrap();
-        let (cards, queued) = m.update(vcx, |m, _| {
+        let (cards, queued) = m.update(vcx, |m, cx| {
             m.put_card_in_cache(&moved);
             let queued = !m.hub.idle();
-            (m.board_cards_via_client(Path::new("/tmp/pm")), queued)
+            (m.board_cards_via_client(Path::new("/tmp/pm"), cx), queued)
         });
         assert!(queued, "the change was recorded for the follower");
         let c = cards.iter().find(|c| c.id == id).unwrap();
         assert_eq!((c.lane, c.note.as_str()), (Lane::Building, "go"));
         // Quiet frames cost a check: nothing queued, the same Arc comes back.
-        let again = m.update(vcx, |m, _| {
+        let again = m.update(vcx, |m, cx| {
             assert!(m.hub.idle());
-            m.board_cards_via_client(Path::new("/tmp/pm"))
+            m.board_cards_via_client(Path::new("/tmp/pm"), cx)
         });
         assert!(Arc::ptr_eq(&cards, &again));
     }
@@ -357,7 +378,7 @@ mod tests {
             t
         });
         let mut pull = |m: &gpui::Entity<Moe>, vcx: &mut gpui::VisualTestContext| {
-            m.update(vcx, |m, _| m.pump_in_process());
+            m.update(vcx, Moe::pump_in_process);
             client.poll().into_iter().map(|e| e.event).collect::<Vec<_>>()
         };
         let first = pull(&m, vcx);

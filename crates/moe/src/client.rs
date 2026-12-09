@@ -48,8 +48,12 @@ impl Client for Transport {
 struct Shared {
     seq: u64,
     next_id: u64,
-    inbox: VecDeque<(String, Command)>,
-    outbox: VecDeque<Envelope>,
+    next_client: u64,
+    /// (client, command id, command): who asked, so the reply goes back to that client only.
+    inbox: VecDeque<(u64, String, Command)>,
+    /// Every connected client: what it follows and what waits for it. Events go to the followers
+    /// of their kind, a reply to the client that asked.
+    clients: HashMap<u64, ClientState>,
     /// Cards that changed since the last pump; the last change of a card wins.
     cards: Vec<CardView>,
     /// A card disappeared or the diff is unknown: clients refetch.
@@ -63,11 +67,40 @@ struct Shared {
     seen: HashMap<String, SeenSession>,
 }
 
+#[derive(Default)]
+struct ClientState {
+    board: bool,
+    sessions: bool,
+    out: VecDeque<Envelope>,
+}
+
+/// Who an event is for.
+#[derive(Clone, Copy)]
+enum Audience {
+    Board,
+    Sessions,
+}
+
+impl Shared {
+    fn emit(&mut self, ts: u64, event: Event, to: Audience) {
+        self.seq += 1;
+        let env = Envelope { v: PROTOCOL, seq: self.seq, ts, event };
+        for c in self.clients.values_mut().filter(|c| match to {
+            Audience::Board => c.board,
+            Audience::Sessions => c.sessions,
+        }) {
+            c.out.push_back(env.clone());
+        }
+    }
+}
+
 /// What a session's followers know: enough to tell what changed without keeping the transcript.
 pub struct SeenSession {
     pub info: moe_proto::SessionInfo,
     pub items: usize,
     pub last_item: Option<moe_proto::Item>,
+    /// Permission requests the followers saw and nobody answered yet (their transcript indices).
+    pub open_permissions: Vec<usize>,
 }
 
 /// The host's end: records changes and answers commands. Cheap to clone (a shared handle).
@@ -77,7 +110,11 @@ pub struct Hub(Rc<RefCell<Shared>>);
 impl Hub {
     /// A client wired to this host with no subscription.
     pub fn connect(&self) -> Transport {
-        Transport::InProcess(InProcess { hub: self.clone(), board: false, sessions: false })
+        let mut s = self.0.borrow_mut();
+        s.next_client += 1;
+        let cid = s.next_client;
+        s.clients.insert(cid, ClientState::default());
+        Transport::InProcess(InProcess { hub: self.clone(), cid, board: false, sessions: false })
     }
 
     /// True while a client follows the board; the host skips the change records otherwise.
@@ -123,27 +160,27 @@ impl Hub {
         s.board_version += 1;
         out.push(Event::BoardVersion { version: s.board_version });
         for event in out {
-            s.seq += 1;
-            let seq = s.seq;
-            s.outbox.push_back(Envelope { v: PROTOCOL, seq, ts, event });
+            s.emit(ts, event, Audience::Board);
         }
     }
 
     /// Commands waiting for the host, with their ids.
-    pub fn take_commands(&self) -> Vec<(String, Command)> {
+    pub fn take_commands(&self) -> Vec<(u64, String, Command)> {
         self.0.borrow_mut().inbox.drain(..).collect()
     }
 
-    /// Answers command `id`.
-    pub fn reply(&self, id: String, result: Result<serde_json::Value, (ErrorCode, String)>, ts: u64) {
+    /// Answers command `id` of client `cid`.
+    pub fn reply(&self, cid: u64, id: String, result: Result<serde_json::Value, (ErrorCode, String)>, ts: u64) {
         let event = match result {
             Ok(data) => Event::Reply { id, data },
             Err((code, message)) => Event::Error { id: Some(id), code, message },
         };
         let mut s = self.0.borrow_mut();
         s.seq += 1;
-        let seq = s.seq;
-        s.outbox.push_back(Envelope { v: PROTOCOL, seq, ts, event });
+        let env = Envelope { v: PROTOCOL, seq: s.seq, ts, event };
+        if let Some(c) = s.clients.get_mut(&cid) {
+            c.out.push_back(env);
+        }
     }
 
     /// The board version a snapshot is taken at.
@@ -168,9 +205,7 @@ impl Hub {
         let mut s = self.0.borrow_mut();
         let events = f(&mut s.seen);
         for event in events {
-            s.seq += 1;
-            let seq = s.seq;
-            s.outbox.push_back(Envelope { v: PROTOCOL, seq, ts, event });
+            s.emit(ts, event, Audience::Sessions);
         }
     }
 }
@@ -178,6 +213,7 @@ impl Hub {
 /// The client half of [`Transport::InProcess`].
 pub struct InProcess {
     hub: Hub,
+    cid: u64,
     board: bool,
     sessions: bool,
 }
@@ -187,7 +223,11 @@ impl InProcess {
     pub fn follow_board(&mut self) {
         if !self.board {
             self.board = true;
-            self.hub.0.borrow_mut().board_subs += 1;
+            let mut s = self.hub.0.borrow_mut();
+            s.board_subs += 1;
+            if let Some(c) = s.clients.get_mut(&self.cid) {
+                c.board = true;
+            }
         }
     }
 }
@@ -198,7 +238,11 @@ impl InProcess {
     pub fn follow_sessions(&mut self) {
         if !self.sessions {
             self.sessions = true;
-            self.hub.0.borrow_mut().session_subs += 1;
+            let mut s = self.hub.0.borrow_mut();
+            s.session_subs += 1;
+            if let Some(c) = s.clients.get_mut(&self.cid) {
+                c.sessions = true;
+            }
         }
     }
 }
@@ -206,6 +250,7 @@ impl InProcess {
 impl Drop for InProcess {
     fn drop(&mut self) {
         let mut s = self.hub.0.borrow_mut();
+        s.clients.remove(&self.cid);
         if self.board {
             s.board_subs = s.board_subs.saturating_sub(1);
         }
@@ -223,11 +268,11 @@ impl Client for InProcess {
         let mut s = self.hub.0.borrow_mut();
         s.next_id += 1;
         let id = format!("ip-{}", s.next_id);
-        s.inbox.push_back((id.clone(), cmd));
+        s.inbox.push_back((self.cid, id.clone(), cmd));
         id
     }
     fn poll(&mut self) -> Vec<Envelope> {
-        self.hub.0.borrow_mut().outbox.drain(..).collect()
+        self.hub.0.borrow_mut().clients.get_mut(&self.cid).map_or_default(|c| c.out.drain(..).collect())
     }
 }
 
