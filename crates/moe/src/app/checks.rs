@@ -11,29 +11,29 @@ impl Moe {
     pub(super) fn watch_pr(&mut self, sid: u64, args: &Value) -> Result<String, String> {
         let session = self.host.sessions.iter().find(|s| s.id == sid && !s.archived).ok_or("calling session is gone")?.key.clone();
         match args["action"].as_str().unwrap_or("start") {
-            "list" => Ok(json!(self.check_watches.iter().filter(|w| w.session == session).collect::<Vec<_>>()).to_string()),
+            "list" => Ok(json!(self.host.check_watches.iter().filter(|w| w.session == session).collect::<Vec<_>>()).to_string()),
             "stop" => {
                 let id = args["id"].as_str().ok_or("id is required to stop a monitor")?;
-                let mut next = self.check_watches.clone();
+                let mut next = self.host.check_watches.clone();
                 next.retain(|w| !(w.session == session && w.id == id));
-                if next.len() == self.check_watches.len() { return Err("no such monitor in this session".into()); }
+                if next.len() == self.host.check_watches.len() { return Err("no such monitor in this session".into()); }
                 checks::save(&next)?;
-                self.check_watches = next;
+                self.host.check_watches = next;
                 Ok(format!("Stopped check monitor {id}"))
             }
             "start" => {
                 let repo = args["repo"].as_str().ok_or("repo is required (owner/repository)")?;
                 let pr = args["pr"].as_u64().ok_or("pr is required (positive number)")?;
-                if let Some(w) = self.check_watches.iter().find(|w| w.session == session && w.repo == repo && w.pr == pr) {
+                if let Some(w) = self.host.check_watches.iter().find(|w| w.session == session && w.repo == repo && w.pr == pr) {
                     return Ok(format!("Monitor {} already watches {repo}#{pr}. End your turn; Moe will notify this session once. Do not poll.", w.id));
                 }
-                if self.check_watches.len() >= checks::LIMIT { return Err(format!("at most {} check monitors can run at once", checks::LIMIT)); }
+                if self.host.check_watches.len() >= checks::LIMIT { return Err(format!("at most {} check monitors can run at once", checks::LIMIT)); }
                 let watch = Watch::new(session, repo, pr, args["on_finish"].as_str().unwrap_or_default())?;
                 let id = watch.id.clone();
-                let mut next = self.check_watches.clone();
+                let mut next = self.host.check_watches.clone();
                 next.push(watch);
                 checks::save(&next)?;
-                self.check_watches = next;
+                self.host.check_watches = next;
                 tracing::info!(id, repo, pr, sid, "GitHub check monitor registered");
                 Ok(format!("Monitor {id} watches {repo}#{pr} every 30 seconds in Moe, survives restart, and expires after 24 hours. End your turn; Moe will notify this session once when checks pass/fail, the PR closes, or monitoring fails. Do not poll. Use watch_pr action=list or action=stop with this id."))
             }
@@ -46,7 +46,7 @@ impl Moe {
             loop {
                 cx.background_executor().timer(checks::INTERVAL).await;
                 let Ok(watches) = this.update(cx, |this, _| {
-                    this.check_watches.iter().filter(|w| w.result.is_none()).cloned().collect::<Vec<_>>()
+                    this.host.check_watches.iter().filter(|w| w.result.is_none()).cloned().collect::<Vec<_>>()
                 }) else { break };
                 let results = cx.background_executor().spawn(async move {
                     watches.into_iter().map(|w| { let result = checks::probe(&w); (w.id, result) }).collect::<Vec<_>>()
@@ -55,13 +55,13 @@ impl Moe {
                     let mut changed = false;
                     for (id, result) in results {
                         // A canceled/replaced wait must not receive an older in-flight query.
-                        if let Some(w) = this.check_watches.iter_mut().find(|w| w.id == id) {
+                        if let Some(w) = this.host.check_watches.iter_mut().find(|w| w.id == id) {
                             let before = w.clone();
                             w.apply(result);
                             changed |= *w != before;
                         }
                     }
-                    if changed && let Err(error) = checks::save(&this.check_watches) {
+                    if changed && let Err(error) = checks::save(&this.host.check_watches) {
                         tracing::error!(%error, "could not persist check result");
                         return;
                     }
@@ -73,7 +73,7 @@ impl Moe {
 
     fn deliver_check_results(&mut self, cx: &mut Context<Self>) {
         let mut remove = vec![];
-        for w in self.check_watches.clone() {
+        for w in self.host.check_watches.clone() {
             let exists = self.host.sessions.iter().any(|s| s.key == w.session);
             // A watch still waiting keeps its session as it is: an auto-archived worker must not
             // reappear on every poll, and the watch stays until the result arrives.
@@ -92,7 +92,7 @@ impl Moe {
             let marker = format!("[moe] GitHub checks monitor {}:", w.id);
             // A saved completion can outlive removal of its wait if Moe exits between saves.
             let delivered = s.t.items.iter().any(|item| matches!(item, Item::User { text, system: Some(kind), .. } if kind == "note" && text.starts_with(&marker)));
-            if let Err(error) = checks::save(&self.check_watches) {
+            if let Err(error) = checks::save(&self.host.check_watches) {
                 tracing::error!(%error, "could not persist completion before delivery");
                 return;
             }
@@ -104,8 +104,8 @@ impl Moe {
             remove.push(w.id);
         }
         if !remove.is_empty() {
-            self.check_watches.retain(|w| !remove.contains(&w.id));
-            if let Err(error) = checks::save(&self.check_watches) { tracing::error!(%error, "could not remove completed check monitors"); }
+            self.host.check_watches.retain(|w| !remove.contains(&w.id));
+            if let Err(error) = checks::save(&self.host.check_watches) { tracing::error!(%error, "could not remove completed check monitors"); }
             cx.notify();
         }
     }

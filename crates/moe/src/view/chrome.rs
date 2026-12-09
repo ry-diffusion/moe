@@ -87,10 +87,10 @@ impl Moe {
             _ => None,
         };
         let entity = cx.entity();
-        let awake_mode = self.keep_awake_mode;
+        let awake_mode = self.host.keep_awake_mode;
         let awake_names: Vec<(crate::keep_awake::KeepAwakeMode, String)> =
             crate::keep_awake::KeepAwakeMode::ALL.into_iter().map(|m| (m, i.t(&format!("keep-awake-{}", m.code())))).collect();
-        let awake_line = self.keep_awake.is_some().then(|| i.ta("m-keep-awake-on", &[("n", self.keep_awake_count.into())]));
+        let awake_line = self.host.keep_awake.is_some().then(|| i.ta("m-keep-awake-on", &[("n", self.host.keep_awake_count.into())]));
         let view_mode = self.view_mode;
         let editors: Vec<&'static str> = installed_editors(cx).to_vec();
         let tr: Vec<String> = [

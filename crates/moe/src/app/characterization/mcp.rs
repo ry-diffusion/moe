@@ -36,7 +36,7 @@ fn session_mut(m: &Entity<Moe>, vcx: &mut VisualTestContext, id: u64, f: impl Fn
 /// The agent account of every Claude session sleeps: a message to it waits in `queued` instead of connecting an agent.
 pub(crate) fn put_claude_to_sleep(m: &Entity<Moe>, vcx: &mut VisualTestContext) {
     m.update(vcx, |m, _| {
-        m.sleeps.put(&sleep::key("claude", None), i64::MAX / 2);
+        m.host.sleeps.put(&sleep::key("claude", None), i64::MAX / 2);
     });
 }
 

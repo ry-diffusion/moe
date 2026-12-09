@@ -74,7 +74,6 @@ pub struct Moe {
     pub i18n: I18n,
     /// The host's state and runtime (card #353): sessions, queues, notices. No GPUI inside.
     pub host: moe_host::host::Host,
-    pub(crate) check_watches: Vec<crate::checks::Watch>,
     pub composer: Entity<TextareaState>,
     pub attachments: Vec<Img>,
     /// Design frames/layers dragged into the composer (`design_ref.rs`).
@@ -126,15 +125,6 @@ pub struct Moe {
     pub ask_focus: FocusHandle,
     /// Session whose new question card takes focus on the next render, if the composer is empty.
     pub ask_autofocus: Option<u64>,
-    /// Keeps the computer awake while sessions run (`caffeinate` on macOS, execution state on Windows).
-    pub keep_awake: Option<crate::platform::KeepAwake>,
-    pub keep_awake_mode: crate::keep_awake::KeepAwakeMode,
-    /// When the working count last dropped to zero (the guard is held 2 min past it).
-    pub keep_awake_quiet_since: Option<std::time::Instant>,
-    /// Working count at the last evaluation, for the menu line.
-    pub keep_awake_count: usize,
-    /// The last `KeepAwake::start` failed: warn once, not on every tick.
-    pub keep_awake_failed: bool,
     pub show_archived: bool,
     /// Pages of 50 archived rows built in the sidebar (#326).
     pub archived_pages: usize,
@@ -230,15 +220,8 @@ pub struct Moe {
     pub design_thumb_h: Option<f32>,
     /// Bumped on each thumbnail resize; the delayed save only runs for the latest.
     pub design_thumb_gen: u64,
-    /// Agents asleep on a plan limit and until when (card #151); persisted in the db.
-    pub sleeps: moe_core::sleep::Sleeps,
-    pub limit_mode: moe_core::sleep::LimitMode,
     /// Appearance setting: "system", "light" or "dark".
     pub appearance: String,
-    /// Sleeping agents whose limits are being checked before they wake.
-    pub sleep_probing: std::collections::BTreeSet<String>,
-    /// When each sleeping key was first seen asleep in this run (guard for the free-quota wake).
-    pub sleep_started: std::collections::BTreeMap<String, i64>,
 }
 
 /// How the main thread answers a sessions-MCP call: now, or after work done off it.
@@ -397,6 +380,10 @@ impl Moe {
                 h.plugin_overrides = s.plugins.clone();
                 h.plugin_approved = s.plugin_approved.clone();
                 h.perm_rules = perm::load_rules();
+                h.check_watches = crate::checks::load();
+                h.keep_awake_mode = s.keep_awake.unwrap_or_default();
+                h.sleeps = crate::store::read("load sleeps", |db| db.setting("sleeps")).flatten().map_or_default(|t| moe_core::sleep::Sleeps::from_json(&t));
+                h.limit_mode = moe_core::sleep::LimitMode::from_code(s.limit_mode.as_deref());
                 h.agent_profiles = crate::accounts::load_profiles();
                 h.project_names = s.names.clone();
                 h.custom_icons = s.icons.clone();
@@ -406,7 +393,6 @@ impl Moe {
                 h.council_cache = Arc::new(boot.council);
                 h
             },
-            check_watches: crate::checks::load(),
             composer,
             attachments: vec![],
             design_refs: crate::design_ref::Refs::default(),
@@ -440,11 +426,6 @@ impl Moe {
             ask_other: cx.new(|cx| gpui::component::input::InputState::new(window, cx).placeholder(ask_placeholder)),
             ask_focus: cx.focus_handle(),
             ask_autofocus: None,
-            keep_awake: None,
-            keep_awake_mode: s.keep_awake.unwrap_or_default(),
-            keep_awake_quiet_since: None,
-            keep_awake_count: 0,
-            keep_awake_failed: false,
             show_archived: false,
             archived_pages: 1,
             archived_load_guard: 0.,
@@ -502,11 +483,7 @@ impl Moe {
             io_slow: false,
             design_thumb_h: s.design_thumb_h,
             design_thumb_gen: 0,
-            sleeps: crate::store::read("load sleeps", |db| db.setting("sleeps")).flatten().map_or_default(|t| moe_core::sleep::Sleeps::from_json(&t)),
-            limit_mode: moe_core::sleep::LimitMode::from_code(s.limit_mode.as_deref()),
             appearance: s.appearance.clone().unwrap_or_else(|| "system".into()),
-            sleep_probing: std::collections::BTreeSet::default(),
-            sleep_started: std::collections::BTreeMap::default(),
         };
         me.add_project(me.cwd.clone(), cx);
         me.start_design_watch(cx);

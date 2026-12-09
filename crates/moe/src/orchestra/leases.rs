@@ -256,7 +256,7 @@ impl Moe {
         let mut stopped = false;
         let (auto, current) = (self.auto_archive, self.host.current);
         // A pending GitHub check watch will resume its session: not finished yet.
-        let watching: Vec<String> = self.check_watches.iter().map(|w| w.session.clone()).collect();
+        let watching: Vec<String> = self.host.check_watches.iter().map(|w| w.session.clone()).collect();
         let mut archived = vec![];
         // The lane comes from the cards cache (refreshed on every board change); only a card the cache lacks is read.
         let cards = self.host.cards_by_id.clone();

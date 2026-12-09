@@ -347,7 +347,7 @@ impl Moe {
     /// before falling back to an alternate installed engine (ADR 0018).
     pub fn suggest_quota_migration_from(&mut self, from_agent: AgentKind, from_profile: Option<&str>, cx: &mut Context<Self>) {
         // In "Sleep and resume" mode a limit puts the agent to sleep instead of raising this toast.
-        if self.limit_mode != moe_core::sleep::LimitMode::Migrate {
+        if self.host.limit_mode != moe_core::sleep::LimitMode::Migrate {
             return;
         }
         let count = self

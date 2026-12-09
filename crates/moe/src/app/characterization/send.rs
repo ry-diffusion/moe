@@ -39,7 +39,7 @@ fn queued_messages_keep_order_survive_a_restart_and_the_migrate_handoff_goes_fir
     let (m, vcx) = moe(cx);
     let id = add_session(&m, vcx, "snd-k", "chat", "/tmp/snd");
     m.update(vcx, |m, _| {
-        m.sleeps.put(&moe_core::sleep::key("claude", None), i64::MAX / 2);
+        m.host.sleeps.put(&moe_core::sleep::key("claude", None), i64::MAX / 2);
     });
     m.update(vcx, |m, cx| {
         m.send_user(id, "first".into(), vec![], cx);

@@ -185,6 +185,25 @@ pub struct Host {
     pub custom_icons: BTreeMap<String, String>,
     /// Per-project orchestrator settings read from SQLite (version of the board it was read at, when, the values).
     pub board_prefs: std::cell::RefCell<HashMap<PathBuf, (u64, Instant, BoardPrefs)>>,
+    // ---- sleeps, keep-awake and check watches (card #449, stage 3) ----
+    /// Agents asleep on a plan limit and until when (card #151); persisted in the db.
+    pub sleeps: moe_core::sleep::Sleeps,
+    pub limit_mode: moe_core::sleep::LimitMode,
+    /// Sleeping agents whose limits are being checked before they wake.
+    pub sleep_probing: std::collections::BTreeSet<String>,
+    /// When each sleeping key was first seen asleep in this run (guard for the free-quota wake).
+    pub sleep_started: BTreeMap<String, i64>,
+    /// Keeps the computer awake while sessions run (`caffeinate` on macOS, execution state on Windows).
+    pub keep_awake: Option<crate::platform::KeepAwake>,
+    pub keep_awake_mode: crate::keep_awake::KeepAwakeMode,
+    /// When the working count last dropped to zero (the guard is held 2 min past it).
+    pub keep_awake_quiet_since: Option<Instant>,
+    /// Working count at the last evaluation, for the menu line.
+    pub keep_awake_count: usize,
+    /// The last `KeepAwake::start` failed: warn once, not on every tick.
+    pub keep_awake_failed: bool,
+    /// GitHub check runs being watched for a session (ADR 0022).
+    pub check_watches: Vec<crate::checks::Watch>,
     pub runtime: Runtime,
     pub changes: Changes,
 }
@@ -240,6 +259,16 @@ impl Host {
             project_names: BTreeMap::new(),
             custom_icons: BTreeMap::new(),
             board_prefs: std::cell::RefCell::default(),
+            sleeps: moe_core::sleep::Sleeps::default(),
+            limit_mode: moe_core::sleep::LimitMode::default(),
+            sleep_probing: std::collections::BTreeSet::new(),
+            sleep_started: BTreeMap::new(),
+            keep_awake: None,
+            keep_awake_mode: crate::keep_awake::KeepAwakeMode::default(),
+            keep_awake_quiet_since: None,
+            keep_awake_count: 0,
+            keep_awake_failed: false,
+            check_watches: Vec::new(),
             runtime: Runtime::start(),
             changes: Changes::default(),
         }
