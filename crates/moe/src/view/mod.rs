@@ -312,7 +312,7 @@ impl Render for Moe {
         let p = Pal::of(cx);
         self.sync_placeholder(window, cx);
         // A new question card takes the keyboard, unless the user is mid-message (Claude yields to a draft too).
-        if self.ask_autofocus.is_some() && self.ask_autofocus == self.current {
+        if self.ask_autofocus.is_some() && self.ask_autofocus == self.host.current {
             self.ask_autofocus = None;
             if self.composer.read(cx).value().trim().is_empty() {
                 window.focus(&self.ask_focus, cx);
@@ -327,7 +327,7 @@ impl Render for Moe {
         if self.sidebar_open {
             chat_width -= z(SIDEBAR_W);
         }
-        if let (Some(sid), None) = (self.current, &board) {
+        if let (Some(sid), None) = (self.host.current, &board) {
             if self.inspector_open {
                 chat_width -= Self::inspector_width(viewport);
             }
@@ -347,7 +347,7 @@ impl Render for Moe {
         let acc = p.acc;
         // A design element dragged from the Design tab lands in the composer wherever it is dropped on the chat.
         let chat_col = v_flex().size_full().min_w_0().overflow_hidden().bg(p.content).drag_over::<crate::design_ref::DesignDrag>(move |st, _, _, _| st.bg(acc.opacity(0.06))).on_drop(cx.listener(|this, d: &crate::design_ref::DesignDrag, _, cx| this.add_design_ref(d, cx))).child(chat).when(board.is_none(), |d| d.child(self.bands(&p, gutter, cx)).child(self.agent_band(&p, gutter, cx)).child(self.composer(&p, gutter, cx))).into_any_element();
-        let main_area = if let (Some(sid), None) = (self.current, &board) { div().flex_1().min_w_0().h_full().pt(z(BAR_H)).child(self.tiles_view(sid, chat_col, &p, window, cx)).into_any_element() } else {
+        let main_area = if let (Some(sid), None) = (self.host.current, &board) { div().flex_1().min_w_0().h_full().pt(z(BAR_H)).child(self.tiles_view(sid, chat_col, &p, window, cx)).into_any_element() } else {
             self.hide_browser();
             div().flex_1().min_w_0().h_full().pt(z(BAR_H)).child(chat_col).into_any_element()
         };
@@ -398,7 +398,7 @@ impl Render for Moe {
                     .min_h_0()
                     .child(self.sidebar(&p, cx))
                     .child(main_area)
-                    .when(self.current.is_some() && board.is_none(), |d| {
+                    .when(self.host.current.is_some() && board.is_none(), |d| {
                         d.child(div().h_full().pt(z(BAR_H)).child(div().h_full().bg(p.content).child(self.inspector(&p, viewport, cx))))
                     }),
             )

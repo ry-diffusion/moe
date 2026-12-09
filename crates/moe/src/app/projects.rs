@@ -194,14 +194,14 @@ impl Moe {
     }
 
     pub fn commit_changes(&mut self, cx: &mut Context<Self>) {
-        let Some(id) = self.current else { return };
+        let Some(id) = self.host.current else { return };
         self.send_user(id, "Commit the current changes: review the diff, group them sensibly, write clear commit messages, and commit. Do not push.".into(), vec![], cx);
     }
 
     /// Starts a session in a worktree folder (it becomes a project row's child).
     pub fn new_in(&mut self, dir: PathBuf, window: &mut Window, cx: &mut Context<Self>) {
         self.cwd = dir;
-        self.current = None;
+        self.host.current = None;
         self.board = None;
         self.composer.update(cx, |s, cx| s.focus(window, cx));
         cx.notify();
@@ -415,7 +415,7 @@ impl Moe {
                     tracing::info!(cwd = %p.display(), "folder picked");
                     this.add_project(p.clone(), cx);
                     this.cwd = p;
-                    this.current = None;
+                    this.host.current = None;
                     this.save_settings();
                     cx.notify();
                 })

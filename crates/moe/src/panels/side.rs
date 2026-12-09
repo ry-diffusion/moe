@@ -15,7 +15,7 @@ impl Moe {
     pub(super) fn side_panel(&mut self, sid: u64, p: &Pal, _cx: &mut Context<Self>) -> AnyElement {
         let p = *p;
         let i = &self.i18n;
-        let side = self.panels.side.get(&sid).and_then(|id| self.sessions.iter().find(|s| s.id == *id));
+        let side = self.panels.side.get(&sid).and_then(|id| self.host.sessions.iter().find(|s| s.id == *id));
         let mut col = v_flex().gap(z(10.)).p(z(14.));
         match side {
             None => {
@@ -54,14 +54,14 @@ impl Moe {
     /// main conversation as context and is told not to change anything unless asked.
     pub fn side_send(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let text = self.panels.side_input.read(cx).value().trim().to_string();
-        let Some(main) = self.current else { return };
+        let Some(main) = self.host.current else { return };
         if text.is_empty() {
             return;
         }
         self.panels.side_input.update(cx, |s, cx| s.set_value("", window, cx));
-        let existing = self.panels.side.get(&main).copied().filter(|id| self.sessions.iter().any(|s| s.id == *id));
+        let existing = self.panels.side.get(&main).copied().filter(|id| self.host.sessions.iter().any(|s| s.id == *id));
         let id = if let Some(id) = existing { id } else {
-            let Some(m) = self.sessions.iter().find(|s| s.id == main) else { return };
+            let Some(m) = self.host.sessions.iter().find(|s| s.id == main) else { return };
             let (agent, cwd, title, context) = (m.agent, m.cwd.clone(), m.display_title().to_string(), crate::app::transcript_markdown(m));
             let id = self.create_session(agent, cwd, Some(main), cx);
             if let Some(s) = self.session_mut(id) {
@@ -84,7 +84,7 @@ impl Moe {
             tracing::info!(main, side = id, "side chat started");
             id
         };
-        if self.sessions.iter().any(|s| s.id == id && s.running) {
+        if self.host.sessions.iter().any(|s| s.id == id && s.running) {
             return;
         }
         self.send_user(id, text, vec![], cx);

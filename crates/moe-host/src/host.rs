@@ -1,0 +1,304 @@
+//! The host's own state and runtime (card #353, ADR 0049 phase 2). No GPUI.
+//!
+//! `Host` owns what a daemon owns: the sessions, the queues waiting on them and the coordinator
+//! notices. It runs its background work and timers on its own executor thread ([`Runtime`]) and
+//! tells whoever listens about changes through [`Changes`], instead of `cx.notify`. In the native
+//! app the shell holds one `Host` inside the `Moe` entity and reaches it in-process; the views
+//! keep only view state. Domains move here one at a time (sessions first).
+
+use std::collections::HashMap;
+use std::future::Future;
+use std::sync::{Arc, Mutex};
+use std::thread::JoinHandle;
+use std::time::{Duration, Instant};
+
+use futures::channel::mpsc;
+
+use crate::orchestra::notices::Routine;
+use crate::pending;
+use crate::session::Session;
+
+/// What changed in the host. Coarse on purpose: a listener re-reads what it shows.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Change {
+    Sessions,
+    Pending,
+}
+
+/// Fan-out of [`Change`]s to subscribers. Cheap to clone; dead subscribers are dropped on the next send.
+#[derive(Clone, Default)]
+pub struct Changes {
+    subs: Arc<Mutex<Vec<mpsc::UnboundedSender<Change>>>>,
+}
+
+impl Changes {
+    pub fn subscribe(&self) -> mpsc::UnboundedReceiver<Change> {
+        let (tx, rx) = mpsc::unbounded();
+        self.subs.lock().unwrap_or_else(std::sync::PoisonError::into_inner).push(tx);
+        rx
+    }
+
+    pub fn notify(&self, change: Change) {
+        self.subs.lock().unwrap_or_else(std::sync::PoisonError::into_inner).retain(|tx| tx.unbounded_send(change).is_ok());
+    }
+}
+
+/// The host's executor: one named thread that runs futures and timers. Dropping it stops the
+/// thread (tasks still pending are dropped) and waits for it, so quit does not leave it behind.
+pub struct Runtime {
+    executor: Arc<smol::Executor<'static>>,
+    stop: Option<mpsc::UnboundedSender<()>>,
+    thread: Option<JoinHandle<()>>,
+}
+
+impl Runtime {
+    pub fn start() -> Self {
+        let executor = Arc::new(smol::Executor::new());
+        let (stop, mut stopped) = mpsc::unbounded::<()>();
+        let ex = executor.clone();
+        let thread = std::thread::Builder::new()
+            .name("moe-host".into())
+            .spawn(move || {
+                use futures::StreamExt as _;
+                smol::block_on(ex.run(async move {
+                    stopped.next().await;
+                }));
+            })
+            .map_err(|e| tracing::error!(error = %e, "host runtime thread did not start"))
+            .ok();
+        Self { executor, stop: Some(stop), thread }
+    }
+
+    /// Runs `fut` on the host thread. Dropping the task cancels it; `detach` lets it run on its own.
+    pub fn spawn<T: Send + 'static>(&self, fut: impl Future<Output = T> + Send + 'static) -> smol::Task<T> {
+        self.executor.spawn(fut)
+    }
+
+    /// Runs `f` on the host thread after `delay`.
+    pub fn after(&self, delay: Duration, f: impl FnOnce() + Send + 'static) -> smol::Task<()> {
+        self.executor.spawn(async move {
+            smol::Timer::after(delay).await;
+            f();
+        })
+    }
+}
+
+impl Drop for Runtime {
+    fn drop(&mut self) {
+        if let Some(stop) = self.stop.take() {
+            stop.unbounded_send(()).ok();
+        }
+        if let Some(t) = self.thread.take() {
+            t.join().ok();
+        }
+    }
+}
+
+/// The host's state: the sessions domain. More domains join it as they move (card #353).
+pub struct Host {
+    pub sessions: Vec<Session>,
+    /// The session the UI shows. The host keeps it because commands default to it.
+    pub current: Option<u64>,
+    pub next_id: u64,
+    /// [moe] notes waiting for a busy coordinator, per coordinator session.
+    pub coord_queue: HashMap<u64, Vec<String>>,
+    /// Routine notes held back for a digest (when the first one arrived, the notes), per coordinator (card #214).
+    pub coord_later: HashMap<u64, (Instant, Vec<Routine>)>,
+    /// The last `pending_queues` text written (ADR 0038), to skip identical writes.
+    pub pending_saved: String,
+    pub runtime: Runtime,
+    pub changes: Changes,
+}
+
+impl Default for Host {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+impl Host {
+    pub fn new() -> Self {
+        Self {
+            sessions: vec![],
+            current: None,
+            next_id: 1,
+            coord_queue: HashMap::new(),
+            coord_later: HashMap::new(),
+            pending_saved: String::new(),
+            runtime: Runtime::start(),
+            changes: Changes::default(),
+        }
+    }
+
+    pub fn session(&self, id: u64) -> Option<&Session> {
+        self.sessions.iter().find(|s| s.id == id)
+    }
+
+    pub fn session_mut(&mut self, id: u64) -> Option<&mut Session> {
+        self.sessions.iter_mut().find(|s| s.id == id)
+    }
+
+    /// Writes the queued messages and coordinator notices when they changed (ADR 0038). Call it
+    /// after the queues change, and after a delivery: a crash mid-delivery keeps the old rows.
+    pub fn persist_pending(&mut self) {
+        let key_of = |sessions: &[Session], id: u64| sessions.iter().find(|s| s.id == id).map(|s| s.key.clone());
+        let mut snap = pending::Snapshot::default();
+        for s in self.sessions.iter().filter(|s| !s.queued.is_empty()) {
+            snap.queued.insert(s.key.clone(), s.queued.iter().map(pending::store_message).collect());
+        }
+        for s in self.sessions.iter().filter(|s| !s.queue.is_empty()) {
+            snap.prompts.insert(s.key.clone(), s.queue.iter().cloned().collect());
+        }
+        for (id, notes) in self.coord_queue.iter().filter(|(_, n)| !n.is_empty()) {
+            if let Some(k) = key_of(&self.sessions, *id) {
+                snap.coord_queue.insert(k, notes.clone());
+            }
+        }
+        for (id, (_, items)) in self.coord_later.iter().filter(|(_, (_, i))| !i.is_empty()) {
+            if let Some(k) = key_of(&self.sessions, *id) {
+                snap.coord_later.insert(k, pending::store_routines(items));
+            }
+        }
+        let json = snap.to_json();
+        if json == self.pending_saved {
+            return;
+        }
+        crate::store::save_pending(&json, snap.is_empty());
+        self.pending_saved = json;
+        self.changes.notify(Change::Pending);
+    }
+
+    /// Puts back what a previous run left pending (once, after the sessions load). The digest
+    /// held for the timer is folded into the coordinator's queue once, so it is not sent twice.
+    pub fn restore_pending(&mut self) {
+        let snap = crate::store::load_pending();
+        self.pending_saved = snap.to_json();
+        apply_pending(&snap, &mut self.sessions, &mut self.coord_queue);
+    }
+}
+
+/// Puts a stored snapshot back on the sessions. A digest becomes one note at the end of the
+/// coordinator's queue (no timer is re-armed, so it is not sent twice).
+pub fn apply_pending(snap: &pending::Snapshot, sessions: &mut [Session], coord_queue: &mut HashMap<u64, Vec<String>>) {
+    if snap.is_empty() {
+        return;
+    }
+    let id_of = |sessions: &[Session], key: &str| sessions.iter().find(|s| s.key == key).map(|s| s.id);
+    for (key, msgs) in &snap.queued {
+        if let Some(s) = sessions.iter_mut().find(|s| &s.key == key) {
+            s.queued = msgs.iter().map(pending::load_message).collect();
+        } else {
+            tracing::warn!(key, n = msgs.len(), "pending messages for a session that no longer exists; dropped");
+        }
+    }
+    for (key, blocks) in &snap.prompts {
+        if let Some(s) = sessions.iter_mut().find(|s| &s.key == key) {
+            s.queue = blocks.iter().cloned().collect();
+        }
+    }
+    for (key, notes) in &snap.coord_queue {
+        if let Some(id) = id_of(sessions, key) {
+            coord_queue.entry(id).or_default().extend(notes.iter().cloned());
+        } else {
+            tracing::warn!(key, "pending coordinator notices for a session that no longer exists; dropped");
+        }
+    }
+    for (key, items) in &snap.coord_later {
+        if let Some(id) = id_of(sessions, key) {
+            let digest = crate::orchestra::notices::digest(&pending::load_routines(items));
+            coord_queue.entry(id).or_default().push(digest);
+        } else {
+            tracing::warn!(key, "pending digest for a session that no longer exists; dropped");
+        }
+    }
+    tracing::info!(queued = snap.queued.len(), notices = snap.coord_queue.len(), digests = snap.coord_later.len(), "pending queues restored");
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use moe_acp::AgentKind;
+    use moe_core::Level;
+
+    fn session(id: u64, key: &str) -> Session {
+        let mut s = Session::new(id, AgentKind::Claude, std::path::PathBuf::from("/tmp"), Level::default());
+        s.key = key.into();
+        s
+    }
+
+    // The store is one in-memory database per process (never the real moe.db), so tests that
+    // write `pending_queues` run one at a time.
+    static ONE_AT_A_TIME: Mutex<()> = Mutex::new(());
+
+    /// Handoff test (card #353): what the owner of `pending_queues` saves, a fresh owner reloads and gets the same.
+    #[test]
+    fn pending_queues_save_reload_compare() {
+        let _one = ONE_AT_A_TIME.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+        crate::store::with("test: no pending backup", |db| db.set_setting("pending_backup", "test"));
+        let mut a = Host::new();
+        a.sessions = vec![session(1, "worker"), session(2, "coord")];
+        a.sessions[0].queued = ["one", "two", "three"].iter().map(|t| crate::session::PendingMessage::new((*t).into(), vec![], (*t == "two").then_some("note"))).collect();
+        a.sessions[0].queue = [vec![serde_json::json!({"type":"text","text":"p"})]].into_iter().collect();
+        a.coord_queue.insert(2, vec!["n1".into(), "n2".into()]);
+        a.coord_later.insert(2, (Instant::now(), vec![Routine { key: "1".into(), line: "#1 → done".into() }]));
+        a.persist_pending();
+        crate::store::flush();
+        let saved = pending::Snapshot::from_json(&a.pending_saved);
+
+        // A restart: a new owner with the same sessions (ids differ, keys match) and nothing queued.
+        let mut b = Host::new();
+        b.sessions = vec![session(10, "worker"), session(20, "coord")];
+        b.restore_pending();
+        let q: Vec<_> = b.sessions[0].queued.iter().map(|m| (m.text.as_str(), m.system.as_deref())).collect();
+        assert_eq!(q, [("one", None), ("two", Some("note")), ("three", None)]);
+        assert_eq!(b.sessions[0].queue.len(), 1);
+        let notes = &b.coord_queue[&20];
+        assert_eq!(&notes[..2], ["n1", "n2"]);
+        assert!(notes[2].contains("#1"), "the digest is folded into the notices: {notes:?}");
+        // The reloaded owner saves back the same queued messages, prompts and notices (the digest is now a notice).
+        b.persist_pending();
+        let again = pending::Snapshot::from_json(&b.pending_saved);
+        assert_eq!(again.queued, saved.queued);
+        assert_eq!(again.prompts, saved.prompts);
+        assert_eq!(again.coord_queue["coord"].len(), 3);
+        // Nothing queued anywhere writes an empty snapshot, not a stale one.
+        b.sessions.iter_mut().for_each(|s| {
+            s.queued.clear();
+            s.queue.clear();
+        });
+        b.coord_queue.clear();
+        b.persist_pending();
+        assert!(pending::Snapshot::from_json(&b.pending_saved).is_empty());
+    }
+
+    /// The host builds and runs with no gpui `App`: a task on its executor, a timer and a change notification.
+    #[test]
+    fn host_runs_without_gpui() {
+        let _one = ONE_AT_A_TIME.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+        crate::store::with("test: no pending backup", |db| db.set_setting("pending_backup", "test"));
+        let mut host = Host::new();
+        let mut changes = host.changes.subscribe();
+        let (tx, rx) = std::sync::mpsc::channel();
+        let tx2 = tx.clone();
+        host.runtime.spawn(async move { tx.send("task").ok() }).detach();
+        host.runtime.after(Duration::from_millis(20), move || {
+            tx2.send("timer").ok();
+        })
+        .detach();
+        assert_eq!(rx.recv_timeout(Duration::from_secs(5)), Ok("task"));
+        assert_eq!(rx.recv_timeout(Duration::from_secs(5)), Ok("timer"));
+        // Driving state: a session queues a message, persisting tells the subscriber.
+        host.sessions.push(session(1, "k"));
+        host.sessions[0].queued.push(crate::session::PendingMessage::new("hi".into(), vec![], None));
+        host.persist_pending();
+        assert_eq!(changes.try_recv().ok(), Some(Change::Pending));
+        assert_eq!(host.session(1).map(|s| s.queued.len()), Some(1));
+        // A cancelled timer never fires, and dropping the host joins its thread.
+        let (tx3, rx3) = std::sync::mpsc::channel();
+        drop(host.runtime.after(Duration::from_millis(10), move || {
+            tx3.send(()).ok();
+        }));
+        drop(host);
+        assert!(rx3.recv_timeout(Duration::from_millis(100)).is_err());
+    }
+}

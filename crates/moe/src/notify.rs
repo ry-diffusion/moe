@@ -145,7 +145,7 @@ impl Moe {
     pub fn notify_input(&self, focused: bool) -> Input {
         let cards = self.cards_in_order();
         let sessions = self
-            .sessions
+            .host.sessions
             .iter()
             .filter(|s| listed(s.archived, &s.role))
             .map(|s| Sess {
@@ -170,9 +170,9 @@ impl Moe {
         let needs_you = cards
             .iter()
             .filter(|c| c.lane == "needs_you")
-            .map(|c| CardRow { id: c.id, title: c.title.clone(), session: self.sessions.iter().find(|s| c.session_key.as_deref() == Some(s.key.as_str())).map(|s| s.id) })
+            .map(|c| CardRow { id: c.id, title: c.title.clone(), session: self.host.sessions.iter().find(|s| c.session_key.as_deref() == Some(s.key.as_str())).map(|s| s.id) })
             .collect();
-        Input { enabled: self.notifications, focused, current: self.current.filter(|_| self.board.is_none()), sessions, needs_you }
+        Input { enabled: self.notifications, focused, current: self.host.current.filter(|_| self.board.is_none()), sessions, needs_you }
     }
 }
 

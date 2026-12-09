@@ -85,16 +85,16 @@ impl Moe {
                 let id = self.resolve_session(session_id, caller).map_err(not_found)?;
                 let session = self.session_data(id).map_err(not_found)?;
                 // Items only when asked: a transcript can be huge.
-                let items: Vec<Value> = match (since_item, self.sessions.iter().find(|s| s.id == id)) {
+                let items: Vec<Value> = match (since_item, self.host.sessions.iter().find(|s| s.id == id)) {
                     (Some(since), Some(s)) => s.t.items.iter().enumerate().skip(*since).map(|(index, item)| json!({"index": index, "item": item})).collect(),
                     _ => Vec::new(),
                 };
-                let loaded = self.sessions.iter().find(|s| s.id == id).is_none_or(|s| s.transcript_loaded);
+                let loaded = self.host.sessions.iter().find(|s| s.id == id).is_none_or(|s| s.transcript_loaded);
                 Ok(json!({"session": session, "items": items, "loaded": loaded}))
             }
             Command::GetTranscriptPage { session_id, before, limit } => {
                 let id = self.resolve_session(session_id, caller).map_err(not_found)?;
-                let s = self.sessions.iter().find(|s| s.id == id).ok_or_else(|| not_found("no such session".into()))?;
+                let s = self.host.sessions.iter().find(|s| s.id == id).ok_or_else(|| not_found("no such session".into()))?;
                 let total = s.t.items.len();
                 let end = before.unwrap_or(total).min(total);
                 let start = end.saturating_sub((*limit).min(PAGE_MAX));
@@ -134,7 +134,7 @@ impl Moe {
             _ => return None,
         };
         let id = self.resolve_session(key, None).ok()?;
-        self.sessions.iter().find(|s| s.id == id && !s.transcript_loaded).map(|s| s.id)
+        self.host.sessions.iter().find(|s| s.id == id && !s.transcript_loaded).map(|s| s.id)
     }
 
     /// Moves queued work between the host and its in-process clients: answers the commands, then
@@ -150,7 +150,7 @@ impl Moe {
             tracing::debug!(%id, kind = cmd.kind(), tries, "in-process command");
             // A read of a transcript that is not in memory (an archived session) starts its load and waits for it.
             if let Some(sid) = self.unloaded_target(&cmd) {
-                let gone = tries > 0 && self.sessions.iter().any(|s| s.id == sid && !s.transcript_loading && !s.transcript_loaded);
+                let gone = tries > 0 && self.host.sessions.iter().any(|s| s.id == sid && !s.transcript_loading && !s.transcript_loaded);
                 if gone {
                     self.hub.reply(cid, id, Err((ErrorCode::NotFound, "the stored transcript was not found".into())), ts);
                 } else {
@@ -185,7 +185,7 @@ impl Moe {
     fn diff_sessions(&self, seen: &mut std::collections::HashMap<String, SeenSession>) -> Vec<moe_proto::Event> {
         use moe_proto::Event;
         let mut out = Vec::new();
-        for s in &self.sessions {
+        for s in &self.host.sessions {
             let info = self.session_info(s, Some(mcp::LAST_MESSAGE_CUT));
             let (items, key) = (&s.t.items, info.session_id.clone());
             let Some(old) = seen.get_mut(&key) else {
@@ -237,7 +237,7 @@ impl Moe {
             old.items = items.len();
             old.info = info;
         }
-        seen.retain(|k, _| self.sessions.iter().any(|s| &s.key == k));
+        seen.retain(|k, _| self.host.sessions.iter().any(|s| &s.key == k));
         out
     }
 
@@ -352,7 +352,7 @@ mod tests {
         assert_eq!(mcp["last_message"].as_str().map(str::len), Some(450), "whole, never cut");
         // The item pages are the same transcript, newest page first.
         let page = ask(&m, vcx, Command::GetTranscriptPage { session_id: "par-kid".into(), before: None, limit: 1 }, Some(boss));
-        let total = m.update(vcx, |m, _| m.sessions.iter().find(|s| s.id == kid).unwrap().t.items.len());
+        let total = m.update(vcx, |m, _| m.host.sessions.iter().find(|s| s.id == kid).unwrap().t.items.len());
         assert_eq!(page["total"], total);
         assert_eq!(page["items"].as_array().unwrap().len(), 1);
         assert_eq!(page["items"][0]["index"], total - 1);

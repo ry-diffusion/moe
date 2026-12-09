@@ -1092,7 +1092,7 @@ impl Moe {
     /// Opens the lightbox on a card's linked frame: shows the Design tab, switches to the frame's
     /// document and waits for it to load (a few seconds at most).
     pub fn compare_design(&mut self, doc: String, frame: i64, window: &mut Window, cx: &mut Context<Self>) {
-        if let Some(sid) = self.current
+        if let Some(sid) = self.host.current
             && !self.design_visible(sid)
         {
             self.toggle_pane(Pane::Design, window, cx);
@@ -1201,7 +1201,7 @@ impl Moe {
 
     /// Open the Design pane on a chat reference, loading its document first when needed.
     pub fn design_open_ref(&mut self, m: &DesignMeta, window: &mut Window, cx: &mut Context<Self>) {
-        let Some(sid) = self.current else { return };
+        let Some(sid) = self.host.current else { return };
         let root = self.project_of(sid).unwrap_or_else(|| self.cwd.clone());
         let scope = (sid, root);
         if self.panels.design.scope.as_ref() != Some(&scope) {

@@ -182,7 +182,7 @@ impl Moe {
 
     /// The session artifact inside the same resizable dock as the other panes.
     pub(crate) fn artifact_panel(&self, sid: u64, p: &Pal, cx: &mut Context<Self>) -> Option<AnyElement> {
-        let s = self.sessions.iter().find(|s| s.id == sid)?;
+        let s = self.host.sessions.iter().find(|s| s.id == sid)?;
         let a = self.selected_artifact(s)?;
         let versions: Vec<u32> = s.t.artifacts.iter().filter(|x| x.id == a.id).map(|x| x.version).collect();
         let mut seen = std::collections::HashSet::new();

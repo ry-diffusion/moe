@@ -83,7 +83,7 @@ impl Moe {
             tracing::info!(?c, "plugin command");
             match c {
                 moe_plugins::Command::Send { session, text } => {
-                    if self.sessions.iter().any(|s| s.id == session && !s.running) {
+                    if self.host.sessions.iter().any(|s| s.id == session && !s.running) {
                         self.send_user(session, text, vec![], cx);
                     } else {
                         tracing::warn!(session, "plugin send dropped: no such idle session");
@@ -96,7 +96,7 @@ impl Moe {
                     }
                 }
                 moe_plugins::Command::OpenView { plugin, id } => {
-                    if let Some(sid) = self.current {
+                    if let Some(sid) = self.host.current {
                         self.show_plugin_view(sid, plugin, id, cx);
                     }
                 }
@@ -258,7 +258,7 @@ impl Moe {
         // Built here, not per row per frame.
         let flags = cards.iter().map(|c| {
             let back = meta.get(&c.id).is_some_and(|m| m.sent_back);
-            let reviewing = self.sessions.iter().any(|r| r.role == "reviewer" && r.card_id == Some(c.id) && !r.archived);
+            let reviewing = self.host.sessions.iter().any(|r| r.role == "reviewer" && r.card_id == Some(c.id) && !r.archived);
             (c.id, (back, reviewing))
         });
         self.card_flags = Arc::new(flags.collect());
@@ -273,8 +273,8 @@ impl Moe {
         if let Some(wid) = card
             .session_key
             .as_ref()
-            .and_then(|k| self.sessions.iter().find(|s| &s.key == k && !s.archived))
-            .or_else(|| self.sessions.iter().find(|s| s.card_id == Some(id) && !s.archived))
+            .and_then(|k| self.host.sessions.iter().find(|s| &s.key == k && !s.archived))
+            .or_else(|| self.host.sessions.iter().find(|s| s.card_id == Some(id) && !s.archived))
             .map(|s| s.id)
         {
             self.board = None;

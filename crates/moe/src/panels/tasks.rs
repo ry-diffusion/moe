@@ -60,12 +60,12 @@ impl Moe {
     pub(super) fn tasks_panel(&mut self, sid: u64, p: &Pal, cx: &mut Context<Self>) -> AnyElement {
         let p = *p;
         let kids: Vec<(u64, String, &'static str, bool)> = self
-            .sessions
+            .host.sessions
             .iter()
             .filter(|s| s.parent == Some(sid) && !s.archived && s.role != "side")
             .map(|s| (s.id, s.display_title().to_string(), s.status(), s.working()))
             .collect();
-        let tasks: Vec<BgTask> = self.sessions.iter().find(|s| s.id == sid).map_or_default(|s| s.t.tasks.clone());
+        let tasks: Vec<BgTask> = self.host.sessions.iter().find(|s| s.id == sid).map_or_default(|s| s.t.tasks.clone());
         let mut list = v_flex().gap(z(2.)).p(z(8.));
         if kids.is_empty() && tasks.is_empty() {
             list = list.child(div().p(z(12.)).text_size(z(13.)).text_color(p.subtle).child(self.i18n.t("tasks-none")));

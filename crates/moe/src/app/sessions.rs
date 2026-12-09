@@ -87,7 +87,7 @@ impl Moe {
         if !self.can_go(back) {
             return;
         }
-        let live: HashSet<u64> = self.sessions.iter().map(|s| s.id).collect();
+        let live: HashSet<u64> = self.host.sessions.iter().map(|s| s.id).collect();
         let Some(pos) = step_nav(&self.nav, self.nav_pos, back, &live) else { return };
         self.nav_pos = pos;
         self.show(self.nav[pos], cx);
@@ -98,15 +98,15 @@ impl Moe {
     /// `save_sessions`: a restart tool or autopilot must not save first (card #335), or a session
     /// that changed in between is saved twice.
     pub fn save_all(&self) -> crate::store::QuitStats {
-        let parents: Vec<Option<String>> = self.sessions.iter().map(|s| s.parent.and_then(|p| self.sessions.iter().find(|x| x.id == p)).map(|p| p.key.clone())).collect();
-        let list: Vec<(&crate::session::Session, Option<&str>)> = self.sessions.iter().zip(&parents).map(|(s, p)| (s, p.as_deref())).collect();
+        let parents: Vec<Option<String>> = self.host.sessions.iter().map(|s| s.parent.and_then(|p| self.host.sessions.iter().find(|x| x.id == p)).map(|p| p.key.clone())).collect();
+        let list: Vec<(&crate::session::Session, Option<&str>)> = self.host.sessions.iter().zip(&parents).map(|(s, p)| (s, p.as_deref())).collect();
         crate::store::save_dirty(&list)
     }
 
     pub fn save(&self, sid: u64) {
         let _g = crate::slow::guard("save");
-        if let Some(s) = self.sessions.iter().find(|s| s.id == sid) {
-            let parent = s.parent.and_then(|p| self.sessions.iter().find(|x| x.id == p)).map(|p| p.key.clone());
+        if let Some(s) = self.host.sessions.iter().find(|s| s.id == sid) {
+            let parent = s.parent.and_then(|p| self.host.sessions.iter().find(|x| x.id == p)).map(|p| p.key.clone());
             crate::store::save(s, parent.as_deref());
         }
     }
@@ -152,7 +152,7 @@ impl Moe {
 
     /// A new session with the conversation up to (and including) message `idx`.
     pub fn fork_at(&mut self, sid: u64, idx: usize, cx: &mut Context<Self>) {
-        let Some(s) = self.sessions.iter().find(|s| s.id == sid) else { return };
+        let Some(s) = self.host.sessions.iter().find(|s| s.id == sid) else { return };
         let (agent, cwd, title) = (s.agent, s.cwd.clone(), s.display_title().to_string());
         let items: Vec<Item> = s.t.items[..=idx.min(s.t.items.len().saturating_sub(1))].to_vec();
         let id = self.create_session(agent, cwd, None, cx);
@@ -167,8 +167,8 @@ impl Moe {
 
     /// Sends user message `idx` again as a new turn.
     pub fn retry(&mut self, sid: u64, idx: usize, cx: &mut Context<Self>) {
-        let Some(Item::User { text, images, .. }) = self.sessions.iter().find(|s| s.id == sid).and_then(|s| s.t.items.get(idx)).cloned() else { return };
-        if self.sessions.iter().any(|s| s.id == sid && s.running) {
+        let Some(Item::User { text, images, .. }) = self.host.sessions.iter().find(|s| s.id == sid).and_then(|s| s.t.items.get(idx)).cloned() else { return };
+        if self.host.sessions.iter().any(|s| s.id == sid && s.running) {
             return;
         }
         self.send_user(sid, text, images, cx);
@@ -176,7 +176,7 @@ impl Moe {
 
     /// Puts user message `idx` back in the composer to edit and resend.
     pub fn edit_message(&mut self, sid: u64, idx: usize, window: &mut Window, cx: &mut Context<Self>) {
-        let Some(Item::User { text, images, .. }) = self.sessions.iter().find(|s| s.id == sid).and_then(|s| s.t.items.get(idx)).cloned() else { return };
+        let Some(Item::User { text, images, .. }) = self.host.sessions.iter().find(|s| s.id == sid).and_then(|s| s.t.items.get(idx)).cloned() else { return };
         self.restore_attachments(images, true);
         self.composer.update(cx, |st, cx| {
             fill_composer(st, text, window, cx);
@@ -191,7 +191,7 @@ impl Moe {
         use gpui::component::button::{Button, ButtonVariants as _};
         use gpui::component::{Sizable as _, h_flex, v_flex};
 
-        let Some((cwd, key, excerpt)) = self.sessions.iter().find(|s| s.id == sid).and_then(|s| {
+        let Some((cwd, key, excerpt)) = self.host.sessions.iter().find(|s| s.id == sid).and_then(|s| {
             let Item::User { text, .. } = s.t.items.get(idx)? else { return None };
             let line = text.lines().next().unwrap_or_default().chars().take(90).collect::<String>();
             Some((s.cwd.clone(), s.key.clone(), line))
@@ -262,7 +262,7 @@ impl Moe {
     /// Rewinds session `sid` to user message `idx`, optionally restoring worktree files from its
     /// hidden checkpoint ref after saving a pre-rewind safety backup (ADR 0020).
     pub fn perform_rewind(&mut self, sid: u64, idx: usize, restore_files: bool, window: &mut Window, cx: &mut Context<Self>) {
-        let Some((cwd, key, text, images, was_running)) = self.sessions.iter().find(|s| s.id == sid).and_then(|s| {
+        let Some((cwd, key, text, images, was_running)) = self.host.sessions.iter().find(|s| s.id == sid).and_then(|s| {
             let Item::User { text, images, .. } = s.t.items.get(idx)? else { return None };
             Some((s.cwd.clone(), s.key.clone(), text.clone(), images.clone(), s.running))
         }) else {
@@ -315,21 +315,21 @@ impl Moe {
 
     /// The current session: archive it, or unarchive it when it already is.
     pub fn archive(&mut self, cx: &mut Context<Self>) {
-        let Some(id) = self.current else { return };
+        let Some(id) = self.host.current else { return };
         self.archive_via_client(vec![id], cx);
     }
 
     pub fn delete_current(&mut self, cx: &mut Context<Self>) {
-        let Some(id) = self.current else { return };
+        let Some(id) = self.host.current else { return };
         self.delete_sessions(vec![id], cx);
     }
 
     pub fn cur(&self) -> Option<&Session> {
-        self.current.and_then(|id| self.sessions.iter().find(|s| s.id == id))
+        self.host.current.and_then(|id| self.host.sessions.iter().find(|s| s.id == id))
     }
 
     pub fn session_mut(&mut self, id: u64) -> Option<&mut Session> {
-        self.sessions.iter_mut().find(|s| s.id == id)
+        self.host.sessions.iter_mut().find(|s| s.id == id)
     }
 
     pub fn toggle_open(&mut self, sid: u64, idx: usize, cx: &mut Context<Self>) {
@@ -337,7 +337,7 @@ impl Moe {
             self.open.insert((sid, idx));
         }
         // The chat list caches row heights: an expanded row drawn at its old height overlaps the next ones.
-        if self.current == Some(sid) {
+        if self.host.current == Some(sid) {
             self.list.remeasure();
         }
         cx.notify();
@@ -347,7 +347,7 @@ impl Moe {
     pub fn click_session(&mut self, id: u64, modifiers: gpui::Modifiers, visible: &[u64], cx: &mut Context<Self>) {
         if modifiers.platform || modifiers.control {
             if self.selected_sessions.is_empty()
-                && let Some(cur) = self.current
+                && let Some(cur) = self.host.current
                 && cur != id
                 && visible.contains(&cur)
             {
@@ -361,7 +361,7 @@ impl Moe {
             return;
         }
         if modifiers.shift {
-            let anchor = self.last_selected_session.or(self.current).unwrap_or(id);
+            let anchor = self.last_selected_session.or(self.host.current).unwrap_or(id);
             if let (Some(a), Some(b)) = (visible.iter().position(|&x| x == anchor), visible.iter().position(|&x| x == id)) {
                 let (lo, hi) = if a <= b { (a, b) } else { (b, a) };
                 for &sid in &visible[lo..=hi] {
@@ -390,7 +390,7 @@ impl Moe {
     /// One target for the whole set: a mixed selection (a shift-click range over archived rows)
     /// never un-archives the rows that were already archived.
     pub fn archive_sessions(&mut self, ids: Vec<u64>, cx: &mut Context<Self>) {
-        let target = archive_target(self.sessions.iter().filter(|s| ids.contains(&s.id)).map(|s| s.archived));
+        let target = archive_target(self.host.sessions.iter().filter(|s| ids.contains(&s.id)).map(|s| s.archived));
         for id in &ids {
             if let Some(s) = self.session_mut(*id) {
                 s.archived = target;
@@ -405,8 +405,8 @@ impl Moe {
             if let Some(s) = self.session_mut(*id).filter(|s| s.archived) {
                 crate::store::release_memory(&s.key);
             }
-            if self.current == Some(*id) {
-                self.current = None;
+            if self.host.current == Some(*id) {
+                self.host.current = None;
             }
         }
         self.selected_sessions.clear();
@@ -419,7 +419,7 @@ impl Moe {
     /// in-memory trace gone: selection, Back/Forward history, caches and pending queues (ADR 0038).
     pub fn delete_sessions(&mut self, ids: Vec<u64>, cx: &mut Context<Self>) {
         for id in &ids {
-            if let Some(s) = self.sessions.iter_mut().find(|s| s.id == *id) {
+            if let Some(s) = self.host.sessions.iter_mut().find(|s| s.id == *id) {
                 if let (Some(c), Some(a)) = (&s.client, &s.acp_id) {
                     c.cancel(a);
                 }
@@ -429,14 +429,14 @@ impl Moe {
             tracing::info!(id, "session deleted");
         }
         let drop_set: HashSet<u64> = ids.into_iter().collect();
-        self.sessions.retain(|s| !drop_set.contains(&s.id));
+        self.host.sessions.retain(|s| !drop_set.contains(&s.id));
         drop_nav(&mut self.nav, &mut self.nav_pos, &drop_set);
         self.forget_session_caches(&drop_set);
-        self.coord_queue.retain(|id, _| !drop_set.contains(id));
-        self.coord_later.retain(|id, _| !drop_set.contains(id));
+        self.host.coord_queue.retain(|id, _| !drop_set.contains(id));
+        self.host.coord_later.retain(|id, _| !drop_set.contains(id));
         self.persist_pending();
-        if self.current.is_some_and(|c| drop_set.contains(&c)) {
-            self.current = None;
+        if self.host.current.is_some_and(|c| drop_set.contains(&c)) {
+            self.host.current = None;
         }
         drop_selection(&mut self.selected_sessions, &mut self.last_selected_session, &drop_set);
         cx.notify();
@@ -445,14 +445,14 @@ impl Moe {
     // ---- user actions -------------------------------------------------------
 
     pub fn new_session(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        self.current = None;
+        self.host.current = None;
         self.board = None;
         self.composer.update(cx, |s, cx| s.focus(window, cx));
         cx.notify();
     }
 
     pub fn select(&mut self, id: u64, cx: &mut Context<Self>) {
-        if self.current != Some(id) {
+        if self.host.current != Some(id) {
             self.nav.truncate(self.nav_pos + usize::from(!self.nav.is_empty()));
             self.nav.push(id);
             self.nav_pos = self.nav.len() - 1;
@@ -463,12 +463,12 @@ impl Moe {
     /// Opens a session without touching the back/forward history.
     fn show(&mut self, id: u64, cx: &mut Context<Self>) {
         self.board = None;
-        self.current = Some(id);
+        self.host.current = Some(id);
         self.ensure_loaded(id, cx);
-        if let Some(cwd) = self.sessions.iter().find(|s| s.id == id).map(|s| s.cwd.clone()) {
+        if let Some(cwd) = self.host.sessions.iter().find(|s| s.id == id).map(|s| s.cwd.clone()) {
             self.refresh_git(cwd, cx);
         }
-        if let Some(s) = self.sessions.iter().find(|s| s.id == id) {
+        if let Some(s) = self.host.sessions.iter().find(|s| s.id == id) {
             self.plugins.emit(wit::Event::Focus(wit_session(s)));
         }
         self.jump_to_latest(cx);
@@ -479,12 +479,12 @@ impl Moe {
         if moved == before {
             return;
         }
-        let Some(from) = self.sessions.iter().position(|s| s.id == moved) else { return };
-        let s = self.sessions.remove(from);
-        let to = self.sessions.iter().position(|s| s.id == before).unwrap_or(self.sessions.len());
-        self.sessions.insert(to, s);
+        let Some(from) = self.host.sessions.iter().position(|s| s.id == moved) else { return };
+        let s = self.host.sessions.remove(from);
+        let to = self.host.sessions.iter().position(|s| s.id == before).unwrap_or(self.host.sessions.len());
+        self.host.sessions.insert(to, s);
         tracing::info!(moved, before, "session reordered");
-        crate::store::set_order(&self.sessions.iter().map(|s| s.key.clone()).collect::<Vec<_>>());
+        crate::store::set_order(&self.host.sessions.iter().map(|s| s.key.clone()).collect::<Vec<_>>());
         cx.notify();
     }
 
@@ -497,7 +497,7 @@ impl Moe {
                 s.model = model;
                 s.effort = effort;
             }
-            self.current = Some(id);
+            self.host.current = Some(id);
         }
         id
     }
@@ -507,8 +507,8 @@ impl Moe {
     /// `branch` is the branch the session works on, known by the caller (a card's branch): reading it
     /// here would run git on the main thread.
     pub fn create_background_session(&mut self, agent: AgentKind, cwd: PathBuf, parent: Option<u64>, branch: Option<String>, cx: &mut Context<Self>) -> u64 {
-        let id = self.next_id;
-        self.next_id += 1;
+        let id = self.host.next_id;
+        self.host.next_id += 1;
         // The user's worktrees are listed under their project, not as projects of their own
         // (add_project already skips workers' worktrees, which `worktrees` may not know yet).
         let in_worktree = self.worktrees.values().flatten().any(|w| w.path == cwd);
@@ -521,7 +521,7 @@ impl Moe {
         // Workers and reviewers too: an agent Moe starts works in the mode the user chose.
         s.perm_mode.clone_from(&self.new_perm_mode);
         tracing::info!(id, agent = agent.code(), cwd = %s.cwd.display(), ?parent, "session created");
-        self.sessions.insert(0, s);
+        self.host.sessions.insert(0, s);
         cx.notify();
         id
     }
@@ -529,10 +529,10 @@ impl Moe {
     /// /clear: empties the conversation and stops the agent. An orchestrator starts over
     /// with fresh instructions and the current board, sent with the next message.
     pub fn clear_session(&mut self, id: u64, cx: &mut Context<Self>) {
-        let coordinator = self.sessions.iter().find(|s| s.id == id).is_some_and(|s| s.role == "coordinator");
+        let coordinator = self.host.sessions.iter().find(|s| s.id == id).is_some_and(|s| s.role == "coordinator");
         let instructions = coordinator.then(|| {
-            let cwd = self.sessions.iter().find(|s| s.id == id).map_or_default(|s| s.cwd.clone());
-            crate::orchestra::coordinator_prompt(&cwd, &crate::orchestra::cards_json(&Self::board_cards(&cwd), &self.sessions))
+            let cwd = self.host.sessions.iter().find(|s| s.id == id).map_or_default(|s| s.cwd.clone());
+            crate::orchestra::coordinator_prompt(&cwd, &crate::orchestra::cards_json(&Self::board_cards(&cwd), &self.host.sessions))
         });
         let Some(s) = self.session_mut(id) else { return };
         s.halt_agent();
@@ -546,8 +546,8 @@ impl Moe {
             s.t.items.push(Item::User { text: text.clone(), images: vec![], at: moe_db::now() as u64, system: Some("orchestrator".into()) });
             s.preamble = Some(text);
         }
-        self.coord_queue.remove(&id);
-        self.coord_later.remove(&id);
+        self.host.coord_queue.remove(&id);
+        self.host.coord_later.remove(&id);
         self.persist_pending();
         self.open.retain(|(sid, _)| *sid != id);
         tracing::info!(id, coordinator, "session cleared");

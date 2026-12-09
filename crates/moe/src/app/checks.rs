@@ -9,7 +9,7 @@ use crate::checks::{self, Watch};
 
 impl Moe {
     pub(super) fn watch_pr(&mut self, sid: u64, args: &Value) -> Result<String, String> {
-        let session = self.sessions.iter().find(|s| s.id == sid && !s.archived).ok_or("calling session is gone")?.key.clone();
+        let session = self.host.sessions.iter().find(|s| s.id == sid && !s.archived).ok_or("calling session is gone")?.key.clone();
         match args["action"].as_str().unwrap_or("start") {
             "list" => Ok(json!(self.check_watches.iter().filter(|w| w.session == session).collect::<Vec<_>>()).to_string()),
             "stop" => {
@@ -74,16 +74,16 @@ impl Moe {
     fn deliver_check_results(&mut self, cx: &mut Context<Self>) {
         let mut remove = vec![];
         for w in self.check_watches.clone() {
-            let exists = self.sessions.iter().any(|s| s.key == w.session);
+            let exists = self.host.sessions.iter().any(|s| s.key == w.session);
             // A watch still waiting keeps its session as it is: an auto-archived worker must not
             // reappear on every poll, and the watch stays until the result arrives.
             if keeps_waiting(exists, w.result.is_some()) {
                 continue;
             }
-            if let Some(sid) = self.sessions.iter().find(|s| s.key == w.session).map(|s| s.id) {
+            if let Some(sid) = self.host.sessions.iter().find(|s| s.key == w.session).map(|s| s.id) {
                 self.auto_unarchive(sid, cx);
             }
-            let Some(s) = self.sessions.iter().find(|s| s.key == w.session && !s.archived) else {
+            let Some(s) = self.host.sessions.iter().find(|s| s.key == w.session && !s.archived) else {
                 remove.push(w.id);
                 continue;
             };
