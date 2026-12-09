@@ -190,7 +190,7 @@ impl Moe {
     pub fn board_changed(&mut self, cx: &mut Context<Self>) {
         let _g = crate::slow::guard("board_changed");
         self.board_version += 1;
-        self.refresh_settings(cx);
+        self.refresh_settings();
         self.refresh_board_async(cx);
         cx.notify();
     }

@@ -1,0 +1,118 @@
+//! The host's own background work (card #354): timers, probes and reads run on the [`Runtime`]
+//! thread, park their result in [`Done`] and tell the listener through [`Change`]. The shell applies
+//! the result on its side of the boundary; nothing here touches GPUI or the `Moe` entity.
+//!
+//! [`Runtime`]: crate::host::Runtime
+
+use std::time::Duration;
+
+use crate::checks::{self, Watch};
+use crate::host::{Change, Host};
+use crate::limits::PlanLimits;
+use crate::store::{self, LoadedTranscript};
+
+/// What an agent's quota probe found, for the sleep keyed `key` whose reset was `expected_reset`.
+pub struct SleepProbed {
+    pub key: String,
+    pub expected_reset: i64,
+    pub limits: Option<PlanLimits>,
+}
+
+/// A transcript read, with whatever the caller probed beside it (an opaque payload the shell downcasts).
+pub struct Loaded {
+    pub transcripts: Vec<LoadedTranscript>,
+    pub probe: Option<Box<dyn std::any::Any + Send>>,
+}
+
+/// Parked results, drained by the UI on [`Change::Done`].
+#[derive(Default)]
+pub struct Done {
+    pub checks: Vec<(String, Result<Option<String>, String>)>,
+    /// `Some(None)`: the read ran and failed; the in-flight flag must still clear.
+    pub settings: Option<(Option<Vec<(String, String)>>, u64)>,
+    pub sleeps: Vec<SleepProbed>,
+    pub loaded: Vec<Loaded>,
+}
+
+impl Host {
+    /// Takes everything parked so far.
+    pub fn take_done(&self) -> Done {
+        std::mem::take(&mut *self.done.lock().unwrap_or_else(std::sync::PoisonError::into_inner))
+    }
+
+    /// One repaint after `delay` (the 16 ms frame that coalesces streaming updates).
+    pub fn frame_after(&self, delay: Duration) {
+        let changes = self.changes.clone();
+        self.runtime.after(delay, move || changes.notify(Change::Frame)).detach();
+    }
+
+    /// Ticks [`Change::CheckTick`] every [`checks::INTERVAL`] for as long as the host lives.
+    pub fn start_check_timer(&self) {
+        let changes = self.changes.clone();
+        self.runtime
+            .spawn(async move {
+                loop {
+                    smol::Timer::after(checks::INTERVAL).await;
+                    changes.notify(Change::CheckTick);
+                }
+            })
+            .detach();
+    }
+
+    /// Probes the watches off every other thread and parks the outcomes.
+    pub fn probe_checks(&self, watches: Vec<Watch>) {
+        let done = self.done.clone();
+        let changes = self.changes.clone();
+        self.runtime
+            .spawn(async move {
+                let results = smol::unblock(move || watches.into_iter().map(|w| { let result = checks::probe(&w); (w.id, result) }).collect::<Vec<_>>()).await;
+                done.lock().unwrap_or_else(std::sync::PoisonError::into_inner).checks.extend(results);
+                changes.notify(Change::Done);
+            })
+            .detach();
+    }
+
+    /// Reads the settings rows from the database and parks them with the generation they started at.
+    pub fn load_settings_bg(&self, started: u64) {
+        let done = self.done.clone();
+        let changes = self.changes.clone();
+        self.runtime
+            .spawn(async move {
+                let rows = store::load_settings().await;
+                done.lock().unwrap_or_else(std::sync::PoisonError::into_inner).settings = Some((rows, started));
+                changes.notify(Change::Done);
+            })
+            .detach();
+    }
+
+    /// Asks the agent's account for its limits (blocking calls, run off the host thread) and parks the answer.
+    pub fn probe_sleep(&self, key: String, expected_reset: i64, fetch: impl FnOnce() -> Option<PlanLimits> + Send + 'static) {
+        let done = self.done.clone();
+        let changes = self.changes.clone();
+        self.runtime
+            .spawn(async move {
+                let limits = smol::unblock(fetch).await;
+                done.lock().unwrap_or_else(std::sync::PoisonError::into_inner).sleeps.push(SleepProbed { key, expected_reset, limits });
+                changes.notify(Change::Done);
+            })
+            .detach();
+    }
+
+    /// Reads the transcripts of `keys` from the database; `probe` runs beside the read, off the host thread.
+    pub fn load_transcripts_bg<P: Send + 'static>(&self, what: &'static str, keys: Vec<String>, probe: Option<impl FnOnce() -> P + Send + 'static>) {
+        let done = self.done.clone();
+        let changes = self.changes.clone();
+        self.runtime
+            .spawn(async move {
+                let probe = probe.map(|p| smol::unblock(p));
+                let transcripts = store::read_async(what, move |db| store::load_transcripts(db, &keys)).await.unwrap_or_default();
+                let probe = match probe {
+                    Some(p) => Some(Box::new(p.await) as Box<dyn std::any::Any + Send>),
+                    None => None,
+                };
+                done.lock().unwrap_or_else(std::sync::PoisonError::into_inner).loaded.push(Loaded { transcripts, probe });
+                changes.notify(Change::Done);
+            })
+            .detach();
+    }
+}

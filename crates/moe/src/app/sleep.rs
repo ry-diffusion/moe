@@ -219,46 +219,43 @@ impl Moe {
                 continue;
             };
             let dir = pid.as_deref().and_then(|p| self.host.agent_profiles.iter().find(|x| x.id == p)).map(|p| p.config_dir.clone());
-            let own = (agent, pid.clone());
-            cx.spawn(async move |this, cx| {
-                let lim = cx
-                    .background_executor()
-                    .spawn(async move {
-                        match (agent, dir) {
-                            (moe_acp::AgentKind::Claude, None) => crate::limits::fetch_claude_limits(),
-                            (moe_acp::AgentKind::Claude, Some(d)) => crate::limits::fetch_claude_limits_in(Some(&d)),
-                            (moe_acp::AgentKind::Codex, None) => crate::limits::fetch_codex_limits(),
-                            (moe_acp::AgentKind::Codex, Some(d)) => crate::limits::fetch_codex_limits_in(Some(&d)),
-                            (moe_acp::AgentKind::Agy, _) => crate::limits::fetch_agy_limits(),
-                        }
-                    })
-                    .await;
-                let _ = this.update(cx, |this, cx| {
-                    this.host.sleep_probing.remove(&key);
-                    if this.host.sleeps.until(&key) != Some(expected_reset) {
-                        return;
-                    }
-                    let now = now_secs();
-                    let live = this.host.profile_limits.get(&own).filter(|l| l.live_codex);
-                    let still = live.or(lim.as_ref()).and_then(|l| {
-                        if agent == moe_acp::AgentKind::Codex { l.codex_blocking_reset(now) } else { l.blocking_reset(now) }
-                    });
-                    if live.is_none() && let Some(l) = lim {
-                        this.host.profile_limits.insert(own, l);
-                    }
-                    match still {
-                        Some(until) => {
-                            tracing::info!(key, until, "quota still blocked at wake time; sleeping again");
-                            if this.host.sleeps.set(&key, until) != sleep::SleepChange::Same {
-                                this.save_sleeps();
-                            }
-                            cx.notify();
-                        }
-                        None => this.wake_agent(&key, cx),
-                    }
-                });
-            })
-            .detach();
+            self.host.probe_sleep(key, expected_reset, move || match (agent, dir) {
+                (moe_acp::AgentKind::Claude, None) => crate::limits::fetch_claude_limits(),
+                (moe_acp::AgentKind::Claude, Some(d)) => crate::limits::fetch_claude_limits_in(Some(&d)),
+                (moe_acp::AgentKind::Codex, None) => crate::limits::fetch_codex_limits(),
+                (moe_acp::AgentKind::Codex, Some(d)) => crate::limits::fetch_codex_limits_in(Some(&d)),
+                (moe_acp::AgentKind::Agy, _) => crate::limits::fetch_agy_limits(),
+            });
+        }
+    }
+
+    /// A quota probe came back: a window still blocked pushes the sleep back, otherwise the agent wakes.
+    pub(super) fn apply_sleep_probe(&mut self, p: moe_host::work::SleepProbed, cx: &mut Context<Self>) {
+        let moe_host::work::SleepProbed { key, expected_reset, limits: lim } = p;
+        self.host.sleep_probing.remove(&key);
+        if self.host.sleeps.until(&key) != Some(expected_reset) {
+            return;
+        }
+        let (code, pid) = key.split_once(':').map_or((key.as_str(), None), |(c, p)| (c, Some(p.to_string())));
+        let Some(agent) = moe_acp::AgentKind::from_code(code) else { return };
+        let own = (agent, pid);
+        let now = now_secs();
+        let live = self.host.profile_limits.get(&own).filter(|l| l.live_codex);
+        let still = live.or(lim.as_ref()).and_then(|l| {
+            if agent == moe_acp::AgentKind::Codex { l.codex_blocking_reset(now) } else { l.blocking_reset(now) }
+        });
+        if live.is_none() && let Some(l) = lim {
+            self.host.profile_limits.insert(own, l);
+        }
+        match still {
+            Some(until) => {
+                tracing::info!(key, until, "quota still blocked at wake time; sleeping again");
+                if self.host.sleeps.set(&key, until) != sleep::SleepChange::Same {
+                    self.save_sleeps();
+                }
+                cx.notify();
+            }
+            None => self.wake_agent(&key, cx),
         }
     }
 }
