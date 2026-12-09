@@ -42,7 +42,7 @@ impl Moe {
             return menu
                 .item(PopupMenuItem::new(format!("{} ({n})", tr[3])).on_click(move |_, _, cx| {
                     let ids = ids1.clone();
-                    e1.update(cx, |m, cx| m.archive_sessions(ids, cx));
+                    e1.update(cx, |m, cx| m.archive_via_client(ids, cx));
                 }))
                 .item(PopupMenuItem::new(format!("{} ({n})", tr[4])).on_click(move |_, _, cx| {
                     let ids = ids2.clone();

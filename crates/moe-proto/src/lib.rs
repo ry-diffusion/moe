@@ -27,7 +27,7 @@ pub use command::Command;
 pub use envelope::{CommandFrame, Envelope};
 pub use error::ErrorCode;
 pub use event::{Event, NoticeLevel};
-pub use model::{CardView, Delivery, ImageRef, Lane, PlanStatus, PlanStep, SessionInfo, SessionStatus};
+pub use model::{CardView, Delivery, ImageRef, Lane, PlanStatus, PlanStep, Remember, SessionInfo, SessionStatus};
 pub use version::{ClientKind, Hello, HelloFrame, PROTOCOL, ProtoVersion, Welcome, WelcomeFrame};
 
 // The moe-core types the protocol carries, so a client depends on one crate for the contract.

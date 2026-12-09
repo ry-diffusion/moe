@@ -301,7 +301,7 @@ impl Moe {
     pub fn board_view(&mut self, project: &Path, p: &Pal, cx: &mut Context<Self>) -> AnyElement {
         let p = *p;
         // Read through the in-process client (ADR 0049, phase 1.3), before anything borrows `self`.
-        let cards = self.board_cards_via_client(project);
+        let cards = self.board_cards_via_client(project, cx);
         let i = &self.i18n;
         let mono = cx.theme().mono_font_family.clone();
         let name = self.project_name(project);

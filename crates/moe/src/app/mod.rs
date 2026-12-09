@@ -32,6 +32,7 @@ mod send;
 mod sessions;
 mod settings;
 mod sleep;
+mod write;
 #[cfg(test)]
 mod characterization;
 
@@ -182,6 +183,10 @@ pub struct Moe {
     pub hub: crate::client::Hub,
     /// The board view's client and the mirror its events keep. Built on first use.
     board_client: Option<(crate::client::Transport, crate::client::BoardMirror)>,
+    /// The client the composer and the permission buttons issue commands through.
+    ui_client: Option<crate::client::Transport>,
+    /// Images uploaded (or attached in the composer) that a `Send` has not picked up yet.
+    blob_stash: Vec<moe_core::Img>,
     /// Cards whose linked frame moved past its linked fingerprint: the frame to compare (doc, frame).
     pub design_changed: std::collections::HashMap<i64, (String, i64)>,
     /// The "Link design" popup: the card being linked and what the design tool offered (ADR 0028).
@@ -524,6 +529,8 @@ impl Moe {
             board_version: 0,
             hub: crate::client::Hub::default(),
             board_client: None,
+            ui_client: None,
+            blob_stash: Vec::new(),
             board_lanes_scroll: gpui::ScrollHandle::new(),
             cards_by_id: Arc::new(boot.cards.iter().map(|c| (c.id, c.clone())).collect()),
             personas_by_card: Arc::default(),

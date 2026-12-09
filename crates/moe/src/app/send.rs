@@ -94,15 +94,11 @@ impl Moe {
     /// Busy session: the message joins the running turn (steer, ADR 0012); agy can't steer,
     /// so it queues and goes out when the turn ends.
     pub(super) fn queue_message(&mut self, sid: u64, text: String, images: Vec<Img>, defer: bool, cx: &mut Context<Self>) {
-        let Some(s) = self.session_mut(sid) else { return };
-        let steers = s.running && s.agent != AgentKind::Agy && !defer;
-        let message = PendingMessage::new(text, images, None);
-        let mid = message.id;
-        s.queued.push(message);
-        self.persist_pending();
-        if steers {
-            self.steer(sid, mid, false, cx);
-        }
+        let Some(key) = self.sessions.iter().find(|s| s.id == sid).map(|s| s.key.clone()) else { return };
+        let images = images.into_iter().map(|i| self.stash_image(i)).collect();
+        // ⌘Enter defers (`later`); Enter joins the running turn (`next`).
+        let priority = Some(if defer { moe_proto::Delivery::Later } else { moe_proto::Delivery::Next });
+        let _ = self.ui_command(moe_proto::Command::Send { session_id: key, message: text, priority, images }, cx);
         self.jump_to_latest(cx);
     }
 
@@ -172,12 +168,16 @@ impl Moe {
             self.queue_message(id, text, images, defer, cx);
             return;
         }
-        let sid = match self.current {
-            Some(id) => id,
-            None => self.create_session(self.agent, self.cwd.clone(), None, cx),
+        let key = if let Some(key) = self.cur().map(|s| s.key.clone()) {
+            key
+        } else {
+            let cmd = moe_proto::Command::NewSession { title: None, prompt: None, agent: Some(self.agent.code().to_string()), cwd: self.cwd.display().to_string(), model: None, effort: None, perm_mode: None };
+            let Ok(reply) = self.ui_command(cmd, cx) else { return };
+            reply["session_id"].as_str().unwrap_or_default().to_string()
         };
         self.jump_to_latest(cx);
-        self.send_user(sid, text, images, cx);
+        let images = images.into_iter().map(|i| self.stash_image(i)).collect();
+        let _ = self.ui_command(moe_proto::Command::Send { session_id: key, message: text, priority: None, images }, cx);
     }
 
     pub(crate) fn notify_simple(&mut self, id: &str, title: String, body: Option<String>, color: moe_plugins::wit_ui::Color, cx: &mut Context<Self>) {
@@ -455,7 +455,10 @@ impl Moe {
         match pending {
             Some(m) if m.changing => {}
             Some(m) if !m.take_back_failed => self.queue_action(id, m.id, QueueAction::TakeBack, window, cx),
-            _ if s.running => self.cancel_turn(id, cx),
+            _ if s.running => {
+                let key = s.key.clone();
+                let _ = self.ui_command(moe_proto::Command::Cancel { session_id: key }, cx);
+            }
             _ => {}
         }
     }
@@ -486,7 +489,8 @@ impl Moe {
         cx.notify();
     }
 
-    pub fn answer_permission(&mut self, sid: u64, idx: usize, option: usize, cx: &mut Context<Self>) {
+    /// Host side of `AnswerPermission`: the permission buttons reach it through the client (see `write.rs`).
+    pub(super) fn apply_permission_answer(&mut self, sid: u64, idx: usize, option: usize, cx: &mut Context<Self>) {
         let Some(s) = self.session_mut(sid) else { return };
         let client = s.client.clone();
         if let Some(Item::Permission(p)) = s.t.items.get_mut(idx)
@@ -545,17 +549,14 @@ impl Moe {
         }
     }
 
-    /// Sends `AskUserQuestion` item `idx`'s answers back to the agent once every question has one.
+    /// Sends `AskUserQuestion` item `idx`'s answers back to the agent once every question has one (through the client).
     pub fn submit_answers(&mut self, sid: u64, idx: usize, window: &mut Window, cx: &mut Context<Self>) {
-        let skipped = self.i18n.t("ask-skipped");
-        let Some(s) = self.session_mut(sid) else { return };
-        let client = s.client.clone();
-        let Some(Item::Permission(p)) = s.t.items.get_mut(idx) else { return };
+        let Some(s) = self.sessions.iter().find(|s| s.id == sid) else { return };
+        let Some(Item::Permission(p)) = s.t.items.get(idx) else { return };
         let Some(answers) = p.answers().filter(|_| p.answer.is_none()) else { return };
-        tracing::info!(sid, questions = answers.len(), "questions answered");
-        p.answer = Some(answers.values().filter_map(|v| v.as_str()).map(|a| if a == moe_core::NO_PREFERENCE { skipped.as_str() } else { a }).collect::<Vec<_>>().join(" · "));
-        if let Some(c) = client {
-            c.respond(p.rpc_id.clone(), moe_acp::permission_answered(&serde_json::Value::Object(answers)));
+        let cmd = moe_proto::Command::AnswerPermission { session_id: s.key.clone(), index: idx, option_id: None, answers: Some(answers), remember: None };
+        if self.ui_command(cmd, cx).is_err() {
+            return;
         }
         self.ask_other.update(cx, |st, cx| st.set_value("", window, cx));
         // The card turns into a line; the keyboard goes back to the composer.
@@ -563,6 +564,22 @@ impl Moe {
             self.composer.update(cx, |st, cx| st.focus(window, cx));
         }
         cx.notify();
+    }
+
+    /// Host side of `AnswerPermission { answers }`: the form's answers go back to the agent and the card shows them.
+    pub(super) fn apply_answers(&mut self, sid: u64, idx: usize, answers: serde_json::Map<String, Value>) {
+        let skipped = self.i18n.t("ask-skipped");
+        let Some(s) = self.session_mut(sid) else { return };
+        let client = s.client.clone();
+        let Some(Item::Permission(p)) = s.t.items.get_mut(idx) else { return };
+        if p.answer.is_some() {
+            return;
+        }
+        tracing::info!(sid, questions = answers.len(), "questions answered");
+        p.answer = Some(answers.values().filter_map(|v| v.as_str()).map(|a| if a == moe_core::NO_PREFERENCE { skipped.as_str() } else { a }).collect::<Vec<_>>().join(" · "));
+        if let Some(c) = client {
+            c.respond(p.rpc_id.clone(), moe_acp::permission_answered(&Value::Object(answers)));
+        }
     }
 
     /// Sends the orchestrator's pending suggestion (Lite mode, or after the round limit).
