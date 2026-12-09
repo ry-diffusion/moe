@@ -9,6 +9,7 @@
 mod board;
 mod nav;
 mod send;
+mod sessions;
 
 use gpui::{Entity, TestAppContext, VisualTestContext};
 use moe_acp::AgentKind;

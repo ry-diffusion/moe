@@ -3,15 +3,15 @@ use std::sync::Arc;
 use futures::channel::mpsc;
 use gpui::Context;
 use moe_acp::{AgentKind, Client, Event};
-use moe_core::orchestrator::{self, Decision};
 use moe_plugins::wit;
-use moe_core::{Item, Level};
+use moe_core::Item;
 use moe_i18n::I18n;
 use serde_json::{Value, json};
 
 use super::*;
 
-pub(super) use moe_host::connect::{Applied, Opened, ReattachPlan, auto_continue_allowed, connect_timeout, idle_compact_allowed, is_current_connection};
+pub(super) use moe_host::send::AfterTurn;
+pub(super) use moe_host::connect::{Applied, Opened, ReattachPlan, connect_timeout, idle_compact_allowed, is_current_connection};
 
 pub(super) async fn consume_agent_events(
     this: gpui::WeakEntity<Moe>,
@@ -345,7 +345,7 @@ impl Moe {
 
     pub(super) fn turn_done(&mut self, sid: u64, r: Result<Value, moe_acp::AcpError>, cx: &mut Context<Self>) {
         // The agent's late reply to a turn cancel_turn already closed locally.
-        if self.host.sessions.iter().any(|s| s.id == sid && !s.running && s.turn_started.is_none()) {
+        if self.host.turn_already_closed(sid) {
             tracing::debug!(sid, "late end of a turn already closed");
             return;
         }
@@ -356,7 +356,7 @@ impl Moe {
             Some(error) => Err(error.to_string()),
             None => Ok(result),
         });
-        let was_idle_compact = self.host.sessions.iter().any(|s| s.id == sid && s.idle_compacting);
+        let was_idle_compact = self.host.is_idle_compacting(sid);
         // Coordinator/worker bookkeeping once this turn is fully recorded.
         let me = cx.entity();
         // The user's queued message first, then coordinator notes (they wait for an idle session).
@@ -368,45 +368,10 @@ impl Moe {
         if !was_idle_compact {
             cx.defer(move |cx| me.update(cx, |this, cx| this.orchestra_turn_end(sid, cx)));
         }
-        let mut cancelled_steer = false;
-        let Some(s) = self.session_mut(sid) else { return };
-        s.running = false;
-        s.applying_model = false;
-        s.idle_compacting = false;
-        // The agent answered, so a later death earns a fresh retry.
-        s.connect_retried &= r.is_err();
-        if s.agent == AgentKind::Claude && r.as_ref().is_ok_and(|v| v["stopReason"] == "cancelled") {
-            s.queued.retain(|m| !m.steering);
-            cancelled_steer = true;
-        }
-        if !was_idle_compact {
-            s.last_activity = std::time::SystemTime::now();
-        }
-        let s = if cancelled_steer {
-            self.persist_pending();
-            let Some(s) = self.session_mut(sid) else { return };
-            s
-        } else {
-            s
-        };
-        s.failed = !was_idle_compact && r.is_err();
-        let secs = s.turn_started.take().map_or(0, |t| t.elapsed().as_secs());
-        // The card's active agent time: worker and reviewer turns only (failed ones too: the agent worked).
-        if !was_idle_compact && matches!(s.role.as_str(), "worker" | "reviewer")
-            && let Some(card) = s.card_id {
-                crate::store::send("agent_secs", move |db| db.add_agent_secs(card, secs as i64));
-            }
+        let cancelled = r.as_ref().is_ok_and(|v| v["stopReason"] == "cancelled");
+        let Some(secs) = self.host.end_turn_state(sid, cancelled, r.is_err(), was_idle_compact) else { return };
         if was_idle_compact {
-            // Drop any dangling in-progress idle compaction spinner if compact_boundary never came.
-            s.t.items.retain(|it| !matches!(it, Item::Compact { done: false, idle: true, .. }));
-            if let Err(e) = &r {
-                s.idle_compact_failures = s.idle_compact_failures.saturating_add(1);
-                s.idle_compact_failed_at = Some(std::time::SystemTime::now());
-                tracing::warn!(sid, error = %e, failures = s.idle_compact_failures, "idle compaction failed; one retry after the backoff");
-            } else {
-                s.idle_compact_failures = 0;
-                s.idle_compact_failed_at = None;
-            }
+            self.host.settle_idle_compaction(sid, r.as_ref().err().map(String::as_str));
             self.save(sid);
             // Notices that arrived during the compaction wait, and finished workers, are handled now.
             cx.defer(move |cx| me3.update(cx, |this, cx| this.orchestra_compaction_end(sid, cx)));
@@ -416,22 +381,14 @@ impl Moe {
         let resp = match r {
             Ok(v) => v,
             Err(msg) => {
-                tracing::error!(sid, error = %msg, "prompt failed");
-                s.t.items.push(Item::Error { text: msg.clone() });
+                self.host.push_turn_error(sid, &msg);
                 self.turn_failed(sid, &msg, quota_reported_at, cx);
                 self.save(sid);
                 cx.notify();
                 return;
             }
         };
-        // Claude reports "You've hit your 5-hour limit" as an error update on a turn that still ends Ok.
-        let limit_text = match s.t.items.last() {
-            Some(Item::Error { text }) if moe_core::sleep::is_plan_limit(text) => Some(text.clone()),
-            _ => None,
-        };
-        s.sleep_cut = false;
-        let stop = s.t.end_turn(&resp, secs);
-        let cwd = s.cwd.clone();
+        let Some((limit_text, stop, cwd)) = self.host.record_turn_end(sid, &resp, secs) else { return };
         if let Some(text) = limit_text {
             self.turn_failed(sid, &text, None, cx);
         } else if !self.host.sleeps.is_empty() {
@@ -439,39 +396,19 @@ impl Moe {
         }
         self.save(sid);
         self.refresh_git(cwd, cx);
-        let Some(s) = self.session_mut(sid) else { return };
-        if s.level == Level::Off {
-            let ev = wit::Event::TurnEnd(wit::TurnEnd { session: wit_session(s), decision: wit::Decision::Off, detail: None });
-            self.host.plugins.emit(ev);
-            cx.notify();
-            return;
-        }
-        let decision = orchestrator::decide(&s.t, &stop, s.level, s.rounds);
         let asleep = self.sleeping_until(sid).is_some();
-        let Some(s) = self.session_mut(sid) else { return };
-        // A message the user queued takes the next turn instead of an automatic continue.
-        let auto = auto_continue_allowed(matches!(decision, Decision::Continue(_)), s.level.max_rounds() > s.rounds, !s.queue.is_empty() || !s.queued.is_empty(), asleep);
-        let prompt = match &decision {
-            Decision::Continue(n) if auto => Some(n.prompt()),
-            _ => None,
-        };
-        let (kind, detail) = wit_decision(&decision);
-        let ev = wit::Event::TurnEnd(wit::TurnEnd { session: wit_session(s), decision: kind, detail });
-        self.host.plugins.emit(ev);
-        let Some(s) = self.session_mut(sid) else { return };
-        // "Done" adds nothing the agent's own last message doesn't already say.
-        let at_limit = matches!(decision, Decision::Stop { reason: orchestrator::StopWhy::RoundLimit });
-        if decision != Decision::Done {
-            s.t.items.push(Item::Orchestrator { decision, sent: prompt.is_some() });
+        match self.host.after_turn(sid, &stop, asleep) {
+            AfterTurn::Gone => {}
+            AfterTurn::Done => cx.notify(),
+            AfterTurn::Round { at_limit, prompt } => {
+                if at_limit {
+                    self.round_limit_question(sid, cx);
+                }
+                if let Some(p) = prompt {
+                    self.send_blocks(sid, vec![json!({"type": "text", "text": p})], cx);
+                }
+                cx.notify();
+            }
         }
-        if at_limit {
-            self.round_limit_question(sid, cx);
-        }
-        let Some(s) = self.session_mut(sid) else { return };
-        if let Some(p) = prompt {
-            s.rounds += 1;
-            self.send_blocks(sid, vec![json!({"type": "text", "text": p})], cx);
-        }
-        cx.notify();
     }
 }
