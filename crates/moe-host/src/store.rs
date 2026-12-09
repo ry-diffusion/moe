@@ -1345,6 +1345,10 @@ pub fn load_pending() -> crate::pending::Snapshot {
     read("load pending queues", |db| db.setting(PENDING_KEY)).flatten().map_or_default(|t| crate::pending::Snapshot::from_json(&t))
 }
 
+/// Tests that write sessions through the shared store take this, so they do not interleave with the quit tests.
+#[cfg(test)]
+pub(crate) static STORE_TESTS: Mutex<()> = Mutex::new(());
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1628,6 +1632,7 @@ mod tests {
 
     #[test]
     fn a_quit_whose_writes_fail_leaves_every_dirty_session_dirty_and_the_retry_makes_them_durable() {
+        let _one = super::STORE_TESTS.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
         let (mut db, p) = temp_db("quit-crash");
         let path = p.path().join("moe.db");
         let keys: Vec<String> = ["row-a", "row-b"].iter().map(|k| format!("quit-crash-{k}")).collect();
