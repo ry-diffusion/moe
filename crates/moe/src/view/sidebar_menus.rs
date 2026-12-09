@@ -31,10 +31,15 @@ impl Moe {
     pub(super) fn session_menu(&self, s: &Session, bulk_ids: Option<Vec<u64>>, cx: &Context<Self>) -> impl Fn(PopupMenu, &mut Window, &mut Context<PopupMenu>) -> PopupMenu + 'static + use<> {
         let id = s.id;
     let entity = cx.entity();
-    let tr = [self.i18n.t("m-rename"), self.i18n.t("m-fork"), self.i18n.t("m-share"), self.i18n.t(if s.archived { "m-unarchive" } else { "m-archive" }), self.i18n.t("m-delete"), self.i18n.t("m-migrate"), self.i18n.t("m-make-orch")];
+    let archived = s.archived;
     let can_promote = s.role == "chat" && !crate::orchestra::is_worker_worktree(&s.cwd);
     let (cur_agent, cur_profile, cur_model) = (s.agent, s.profile_id.clone(), s.model.clone());
     move |menu, window, cx| {
+        // Labels are read when the menu opens, not on every render of every session row.
+        let tr = {
+            let i = &entity.read(cx).i18n;
+            [i.t("m-rename"), i.t("m-fork"), i.t("m-share"), i.t(if archived { "m-unarchive" } else { "m-archive" }), i.t("m-delete"), i.t("m-migrate"), i.t("m-make-orch")]
+        };
         if let Some(ids) = &bulk_ids {
             let n = ids.len();
             let (e1, ids1) = (entity.clone(), ids.clone());
