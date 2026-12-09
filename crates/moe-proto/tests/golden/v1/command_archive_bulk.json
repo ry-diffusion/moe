@@ -1,0 +1,12 @@
+{
+  "data": {
+    "session_id": "a1b2c3",
+    "session_ids": [
+      "d4e5f6",
+      "0a1b2c"
+    ]
+  },
+  "id": "c-1",
+  "type": "archive",
+  "v": 1
+}

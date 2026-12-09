@@ -1,0 +1,12 @@
+{
+  "data": {
+    "answers": {
+      "Which database?": "Postgres"
+    },
+    "index": 12,
+    "session_id": "a1b2c3"
+  },
+  "id": "c-1",
+  "type": "answer_permission",
+  "v": 1
+}

@@ -729,7 +729,7 @@ impl Moe {
                         .child(
                             cds_icon_btn("bulk-archive", ph!("bookmark-simple"), IC_SM, false, true, i.t("m-archive"), p)
                                 .size(z(24.))
-                                .on_click(cx.listener(move |this, _, _, cx| this.archive_sessions(ids_arch.clone(), cx))),
+                                .on_click(cx.listener(move |this, _, _, cx| this.archive_via_client(ids_arch.clone(), cx))),
                         )
                         .child(
                             div()

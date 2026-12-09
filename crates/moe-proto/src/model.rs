@@ -19,6 +19,16 @@ impl Delivery {
     pub const ALL: [Delivery; 3] = [Delivery::Now, Delivery::Next, Delivery::Later];
 }
 
+/// What `AnswerPermission.remember` stores: a rule for the project, from the request's tool and argument.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Remember {
+    /// Allow it from now on, and answer this request.
+    Always,
+    /// Deny it from now on, and answer this request.
+    Never,
+}
+
 /// A session's state, as `list_sessions` reports it.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]

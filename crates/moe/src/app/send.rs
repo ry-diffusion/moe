@@ -549,17 +549,14 @@ impl Moe {
         }
     }
 
-    /// Sends `AskUserQuestion` item `idx`'s answers back to the agent once every question has one.
+    /// Sends `AskUserQuestion` item `idx`'s answers back to the agent once every question has one (through the client).
     pub fn submit_answers(&mut self, sid: u64, idx: usize, window: &mut Window, cx: &mut Context<Self>) {
-        let skipped = self.i18n.t("ask-skipped");
-        let Some(s) = self.session_mut(sid) else { return };
-        let client = s.client.clone();
-        let Some(Item::Permission(p)) = s.t.items.get_mut(idx) else { return };
+        let Some(s) = self.sessions.iter().find(|s| s.id == sid) else { return };
+        let Some(Item::Permission(p)) = s.t.items.get(idx) else { return };
         let Some(answers) = p.answers().filter(|_| p.answer.is_none()) else { return };
-        tracing::info!(sid, questions = answers.len(), "questions answered");
-        p.answer = Some(answers.values().filter_map(|v| v.as_str()).map(|a| if a == moe_core::NO_PREFERENCE { skipped.as_str() } else { a }).collect::<Vec<_>>().join(" · "));
-        if let Some(c) = client {
-            c.respond(p.rpc_id.clone(), moe_acp::permission_answered(&serde_json::Value::Object(answers)));
+        let cmd = moe_proto::Command::AnswerPermission { session_id: s.key.clone(), index: idx, option_id: None, answers: Some(answers), remember: None };
+        if self.ui_command(cmd, cx).is_err() {
+            return;
         }
         self.ask_other.update(cx, |st, cx| st.set_value("", window, cx));
         // The card turns into a line; the keyboard goes back to the composer.
@@ -567,6 +564,22 @@ impl Moe {
             self.composer.update(cx, |st, cx| st.focus(window, cx));
         }
         cx.notify();
+    }
+
+    /// Host side of `AnswerPermission { answers }`: the form's answers go back to the agent and the card shows them.
+    pub(super) fn apply_answers(&mut self, sid: u64, idx: usize, answers: serde_json::Map<String, Value>) {
+        let skipped = self.i18n.t("ask-skipped");
+        let Some(s) = self.session_mut(sid) else { return };
+        let client = s.client.clone();
+        let Some(Item::Permission(p)) = s.t.items.get_mut(idx) else { return };
+        if p.answer.is_some() {
+            return;
+        }
+        tracing::info!(sid, questions = answers.len(), "questions answered");
+        p.answer = Some(answers.values().filter_map(|v| v.as_str()).map(|a| if a == moe_core::NO_PREFERENCE { skipped.as_str() } else { a }).collect::<Vec<_>>().join(" · "));
+        if let Some(c) = client {
+            c.respond(p.rpc_id.clone(), moe_acp::permission_answered(&Value::Object(answers)));
+        }
     }
 
     /// Sends the orchestrator's pending suggestion (Lite mode, or after the round limit).

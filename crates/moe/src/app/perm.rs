@@ -58,8 +58,9 @@ pub(crate) fn answer_permission_by_council(s: &mut Session, idx: usize, allow: b
 }
 
 impl Moe {
-    /// "Always in this project" / "Never": stores the rule made from the request and answers it.
-    pub fn answer_with_rule(&mut self, sid: u64, idx: usize, verdict: Verdict, cx: &mut Context<Self>) {
+    /// Host side of `AnswerPermission { remember }`: stores the rule made from the request and answers it.
+    /// The buttons reach it through the client (`answer_with_rule` in `write.rs`).
+    pub(super) fn apply_rule_answer(&mut self, sid: u64, idx: usize, verdict: Verdict, cx: &mut Context<Self>) {
         let project = self.project_of(sid).map_or_default(|p| p.display().to_string());
         let key = if verdict == Verdict::Allow { "perm-by-rule-allow" } else { "perm-by-rule-deny" };
         let Some(s) = self.session_mut(sid) else { return };
