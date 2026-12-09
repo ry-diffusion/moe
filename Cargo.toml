@@ -41,6 +41,7 @@ moe-i18n = { path = "crates/moe-i18n" }
 moe-mcp = { path = "crates/moe-mcp" }
 moe-proto = { path = "crates/moe-proto" }
 moe-ui = { path = "crates/moe-ui" }
+moe-host = { path = "crates/moe-host" }
 moe-adapters = { path = "crates/moe-adapters" }
 moe-plugins = { path = "crates/moe-plugins" }
 moe-db = { path = "crates/moe-db" }

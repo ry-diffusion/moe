@@ -6,11 +6,10 @@
 //! - `moe mcp`: the sessions MCP server agents get (forwards to the running app).
 //! - `moe acp claude|codex`: Moe's own ACP adapters for those CLIs.
 
+use moe_core::{ansi, ph, text};
+use moe_host::{checkpoint, iostats, keep_awake, limits, memory, moe_cards, resources};
 mod accounts;
-mod iostats;
 mod shimmer;
-mod keep_awake;
-mod ansi;
 mod app;
 mod autopilot_dialog;
 mod assets;
@@ -18,22 +17,17 @@ mod design_link;
 mod design_ref;
 mod board_view;
 mod client;
-mod limits;
-mod memory;
 mod mention;
-mod moe_cards;
 mod native_platform;
 mod notify;
 mod orchestra;
+mod platform;
 mod panels;
 mod pending;
 mod push;
-mod platform;
-mod resources;
 mod tiles;
 mod toast;
 mod tray;
-mod checkpoint;
 mod checks;
 mod search;
 mod session;
@@ -47,7 +41,6 @@ mod settings_rules;
 mod settings_window;
 mod spinner;
 mod store;
-mod text;
 mod theme;
 mod view;
 

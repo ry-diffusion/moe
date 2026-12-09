@@ -86,14 +86,6 @@ impl AssetSource for Assets {
     }
 }
 
-/// Phosphor icon path for `Icon::empty().path(..)` / `svg().path(..)`.
-#[macro_export]
-macro_rules! ph {
-    ($name:literal) => {
-        concat!("phosphor/", $name, ".svg")
-    };
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -110,7 +102,9 @@ mod tests {
     fn every_used_phosphor_icon_is_bundled() {
         let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR"));
         let mut files = Vec::new();
-        rs_files(&root.join("src"), &mut files);
+        for krate in ["moe", "moe-host", "moe-ui", "moe-core"] {
+            rs_files(&root.join("..").join(krate).join("src"), &mut files);
+        }
         let mut used = std::collections::BTreeSet::new();
         for f in files {
             let src = std::fs::read_to_string(&f).unwrap();
