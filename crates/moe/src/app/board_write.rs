@@ -143,7 +143,7 @@ mod tests {
         let (code, msg) = run(&m, vcx, with_deps, Some(w), Some(epoch)).unwrap_err();
         assert_eq!(code, ErrorCode::Conflict);
         assert!(msg.contains("stale lease epoch"), "{msg}");
-        assert!(crate::store::with("test: deps", |db| db.card_deps(id)).unwrap().is_empty());
+        assert_eq!(crate::store::with("test: deps", |db| db.card_deps(id)).unwrap().len(), 0);
         // A worker with no epoch, and a worker on another card.
         let (code, _) = run(&m, vcx, mv(id, Lane::NeedsYou, None), Some(w), None).unwrap_err();
         assert_eq!(code, ErrorCode::Conflict);
@@ -244,11 +244,11 @@ mod tests {
         assert_eq!(marks(via_command).len(), 1);
         let r = run(&m, vcx, Command::AcknowledgeConsequences { card: calm, project: None }, None, None).unwrap();
         assert!(r["message"].as_str().unwrap().contains("needs no acknowledgement"));
-        assert!(marks(calm).is_empty());
+        assert_eq!(marks(calm).len(), 0);
         assert_eq!(run(&m, vcx, Command::AcknowledgeConsequences { card: nothing, project: None }, None, None).unwrap_err().0, ErrorCode::NotFound);
     }
 
-    /// WIP is what it was (#343): the leased cards in building and needs_you. Moves through the command change the
+    /// WIP is what it was (#343): the leased cards in building and `needs_you`. Moves through the command change the
     /// count exactly as the database rule says, and `in_wip` agrees.
     #[gpui::test]
     fn wip_counting_is_unchanged_through_the_command_path(cx: &mut TestAppContext) {
