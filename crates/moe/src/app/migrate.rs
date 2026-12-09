@@ -4,94 +4,14 @@ use std::path::Path;
 
 use gpui::Context;
 use moe_acp::AgentKind;
-use moe_core::Item;
-use moe_core::migrate::{BatchScope, CardContext, ContinuationContext, SessionCandidate, build_handoff, select_batch, should_continue_after_migration};
+use moe_core::migrate::{BatchScope, CardContext, ContinuationContext, SessionCandidate, select_batch, should_continue_after_migration};
 use moe_plugins::wit_ui::{Button, Color, Notification, Progress};
 
 use super::Moe;
-use crate::{session::{PendingMessage, Session}, store};
+use crate::store;
 use crate::toast::APP;
 
-/// Formats an engine + optional profile + optional model id for dividers and handoff headers.
-fn engine_label(agent: AgentKind, profile_label: Option<&str>, model: Option<&str>, models: &[crate::session::ModelOpt]) -> String {
-    let base = match profile_label {
-        Some(pl) if !pl.is_empty() => format!("{} ({pl})", agent.name()),
-        _ => agent.name().to_string(),
-    };
-    match model {
-        Some(id) if !id.is_empty() && id != "default" => {
-            let name = models.iter().find(|m| m.id == id).map_or(id, |m| m.name.as_str());
-            format!("{base} · {name}")
-        }
-        _ => base,
-    }
-}
-
-/// What a cross-engine migration carries from the moment it starts to the moment its `git status` is back.
-struct CrossMigration {
-    sid: u64,
-    role: String,
-    has_parent: bool,
-    was_active: bool,
-    was_sleep_cut: bool,
-    last_failed: bool,
-    from_label: String,
-    to_label: String,
-    target_agent: AgentKind,
-    target_profile: Option<String>,
-    target_models: Vec<crate::session::ModelOpt>,
-    target_model: Option<String>,
-    card_lane: Option<String>,
-    card_ctx: Option<CardContext>,
-    cwd: std::path::PathBuf,
-}
-
-/// Short `git status --short --branch` snapshot for handoff context.
-fn git_state_summary(dir: &Path) -> Option<String> {
-    let out = std::process::Command::new("git").args(["status", "--short", "--branch"]).current_dir(dir).output().ok()?;
-    if !out.status.success() {
-        return None;
-    }
-    let text = String::from_utf8_lossy(&out.stdout).trim().to_string();
-    (!text.is_empty()).then_some(text)
-}
-
-/// Role instructions are separate from the short conversation handoff and must survive engine changes.
-fn role_instructions(role: &str, transcript: &moe_core::Transcript) -> Option<String> {
-    let kind = match role {
-        "coordinator" => "orchestrator",
-        "worker" | "reviewer" => "worker",
-        "side" => "side",
-        _ => return None,
-    };
-    transcript.items.iter().rev().find_map(|item| match item {
-        Item::User { text, system: Some(k), .. } if k == kind => Some(text.clone()),
-        _ => None,
-    })
-}
-
-/// Retire the outgoing connection before its queued callbacks can reach the new agent.
-fn reset_agent_for_migration(s: &mut Session, expired: &str) {
-    s.connection.advance();
-    s.halt_agent();
-    s.applying_model = false;
-    s.last_seq = 0;
-    s.idle_compacting = false;
-    s.t.agent_exited();
-    s.t.above_prompt = None;
-    for item in &mut s.t.items {
-        if let Item::Permission(p) = item
-            && p.answer.is_none()
-        {
-            p.answer = Some(expired.to_string());
-        }
-    }
-    s.t.resume = None;
-    for message in &mut s.queued {
-        message.steering = false;
-        message.changing = false;
-    }
-}
+use moe_host::migrate::{CrossMigration, engine_label, git_state_summary};
 
 impl Moe {
     /// Migrates a single session to `(target_agent, target_model)` on the default profile.
@@ -110,29 +30,7 @@ impl Moe {
         cx: &mut Context<Self>,
     ) {
         let target_models = self.models_for(target_agent);
-        let Some((old_agent, old_profile, old_model, old_models, was_running, was_connecting, was_sleep_cut, last_failed, has_parent, cwd, card_id, role)) = self
-            .host.sessions
-            .iter()
-            .find(|s| s.id == sid)
-            .map(|s| {
-                (
-                    s.agent,
-                    s.profile_id.clone(),
-                    s.model.clone(),
-                    s.models.clone(),
-                    s.running,
-                    s.connecting,
-                    s.sleep_cut,
-                    s.failed,
-                    s.parent.is_some(),
-                    s.cwd.clone(),
-                    s.card_id,
-                    s.role.clone(),
-                )
-            })
-        else {
-            return;
-        };
+        let Some(moe_host::migrate::Before { agent: old_agent, profile: old_profile, model: old_model, models: old_models, running: was_running, connecting: was_connecting, sleep_cut: was_sleep_cut, failed: last_failed, has_parent, cwd, card_id, role }) = self.host.migration_before(sid) else { return };
         let was_active = was_running || was_connecting;
 
         let same_engine = old_agent == target_agent;
@@ -155,23 +53,7 @@ impl Moe {
 
         // Same engine AND same profile, and engine supports live model switch: update model immediately.
         if same_engine && same_profile && matches!(old_agent, AgentKind::Claude | AgentKind::Codex) {
-            if let Some(s) = self.session_mut(sid) {
-                let keep = s.display_title().to_string();
-                if !keep.is_empty() {
-                    s.title = keep;
-                }
-                s.t.title = None;
-                s.title_locked = true;
-                s.model = target_model;
-                s.choice_dirty = true;
-                s.t.items.push(Item::Migrated { from: from_label.clone(), to: to_label.clone() });
-                if was_running && s.queued.first().is_none_or(|m| m.system.as_deref() != Some("migrate")) {
-                    let msg = format!(
-                        "[moe] Model switched from {from_label} to {to_label} mid-turn. Resume immediately and continue seamlessly without redoing completed work."
-                    );
-                    s.queued.insert(0, PendingMessage::new(msg, vec![], Some("migrate")));
-                }
-            }
+            self.host.switch_model_in_place(sid, target_model, &from_label, &to_label, was_running);
             if was_running {
                 self.cancel_turn(sid, cx);
             }
@@ -204,60 +86,19 @@ impl Moe {
 
     /// The second half of a cross-engine migration: swaps the engine and sends the handoff.
     fn finish_migration(&mut self, m: CrossMigration, git_summary: Option<String>, cx: &mut Context<Self>) {
-        let CrossMigration { sid, role, has_parent, was_active, was_sleep_cut, last_failed, from_label, to_label, target_agent, target_profile, target_models, target_model, card_lane, card_ctx, cwd } = m;
+        let (sid, role, cwd, was_sleep_cut, from_label, to_label) = (m.sid, m.role.clone(), m.cwd.clone(), m.was_sleep_cut, m.from_label.clone(), m.to_label.clone());
         let instructions = if role == "coordinator" {
             let board = crate::orchestra::cards_json(&Self::board_cards(&cwd), &self.host.sessions);
             Some(crate::orchestra::coordinator_prompt(&cwd, &board))
         } else {
-            self.host.sessions.iter().find(|s| s.id == sid).and_then(|s| role_instructions(&role, &s.t))
+            self.host.role_instructions_of(sid, &role)
         };
 
         if self.ask_autofocus == Some(sid) {
             self.ask_autofocus = None;
         }
         let expired = self.i18n.t("migrate-permission-expired");
-        let handoff = {
-            let Some(s) = self.session_mut(sid) else { return };
-            let buffered = !s.queue.is_empty();
-            let keep = s.display_title().to_string();
-            if !keep.is_empty() {
-                s.title = keep;
-            }
-            s.t.title = None;
-            s.title_locked = true;
-            s.sleep_cut = false;
-            reset_agent_for_migration(s, &expired);
-            s.preamble = instructions;
-            s.inject_memory = true;
-            let should_continue = should_continue_after_migration(
-                &s.t,
-                &ContinuationContext {
-                    role: &role,
-                    has_parent,
-                    card_lane: card_lane.as_deref(),
-                    was_running: was_active,
-                    sleep_cut: was_sleep_cut,
-                    last_failed,
-                    buffered,
-                },
-            );
-            let mut h = build_handoff(&s.t, &from_label, &to_label, git_summary.as_deref(), card_ctx.as_ref(), should_continue);
-            if buffered {
-                h.push_str("\n\nMoe will send the buffered prompts and attachments in later turns. Wait for them before acting on their requests.");
-            }
-            s.agent = target_agent;
-            s.profile_id = target_profile;
-            s.models = target_models;
-            s.model = target_model;
-            s.effort = None;
-            s.choice_dirty = false;
-            // Clear the previous engine's context window stats until the new engine reports its own.
-            s.t.context = None;
-            s.t.usage.ctx_used = 0;
-            s.t.usage.ctx_size = 0;
-            s.t.items.push(Item::Migrated { from: from_label.clone(), to: to_label.clone() });
-            h
-        };
+        let Some(handoff) = self.host.swap_engine(m, instructions, git_summary.as_deref(), &expired) else { return };
         if was_sleep_cut {
             self.save_cuts();
         }
@@ -472,130 +313,5 @@ impl Moe {
             self.migrate_batch(BatchScope::EngineSessions { from_agent: from_code.to_string() }, target, target_model, cx);
         }
         cx.notify();
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    /// The migration copy of the stop: the halt plus its own resets (ADR 0017), the generation advanced first (ADR 0031).
-    #[test]
-    fn migration_reset_halts_then_applies_its_own_extras() {
-        let mut s = super::Session::new(1, moe_acp::AgentKind::Claude, ".".into(), moe_core::Level::Off);
-        s.acp_id = Some("acp".into());
-        s.running = true;
-        s.connecting = true;
-        s.applying_model = true;
-        s.last_seq = 9;
-        s.idle_compacting = true;
-        s.queued.push(crate::session::PendingMessage::new("q".into(), vec![], None));
-        s.queued[0].steering = true;
-        let before = s.connection.generation();
-        super::reset_agent_for_migration(&mut s, "expired");
-        assert!(s.client.is_none() && s.acp_id.is_none() && !s.running && !s.connecting && s.turn_started.is_none());
-        assert!(!s.applying_model && s.last_seq == 0 && !s.idle_compacting);
-        assert!(!s.queued[0].steering, "queued messages stay, no longer steering");
-        assert!(s.connection.generation() > before);
-        assert!(!s.archived);
-    }
-
-    use super::*;
-
-    #[test]
-    fn migration_clears_an_in_flight_reattach() {
-        let mut s = Session::new(1, moe_acp::AgentKind::Claude, ".".into(), moe_core::Level::Off);
-        s.reattaching = true;
-        let before = s.connection.generation();
-        reset_agent_for_migration(&mut s, "x");
-        assert!(!s.reattaching);
-        assert_ne!(s.connection.generation(), before);
-    }
-
-    #[test]
-    fn migration_retires_old_callbacks_before_starting_the_handoff() {
-        use crate::app::connect::is_current_connection;
-        use crate::session::PendingMessage;
-
-        let mut s = Session::new(4, AgentKind::Claude, std::env::temp_dir(), moe_core::Level::Off);
-        s.running = true;
-        s.turn_started = Some(std::time::Instant::now());
-        s.last_seq = 11_355;
-        s.t.resume = Some("claude-thread".into());
-        s.t.above_prompt = Some(serde_json::json!({"type": "Text", "props": {"text": "Ponytail stats"}}));
-        s.t.push_user("Original message".into(), vec![]);
-        s.t.push_permission(serde_json::json!(1), &serde_json::json!({"toolCall": {"title": "Old permission"}}));
-        s.t.push_permission(serde_json::json!(2), &serde_json::json!({"toolCall": {"title": "Answered permission"}}));
-        if let Item::Permission(permission) = &mut s.t.items[2] {
-            permission.answer = Some("Allow once".into());
-        }
-        let mut pending = PendingMessage::new("Queued message".into(), vec![], None);
-        pending.steering = true;
-        s.queued.push(pending);
-        let sid = s.id;
-        let old = s.connection.advance();
-        assert!(is_current_connection(std::slice::from_ref(&s), sid, old));
-
-        reset_agent_for_migration(&mut s, "Expired on migration");
-        assert!(!is_current_connection(std::slice::from_ref(&s), sid, old));
-        assert_eq!(s.last_seq, 0);
-        assert!(s.t.above_prompt.is_none());
-        assert!(s.t.resume.is_none() && s.turn_started.is_none());
-        assert_eq!(s.t.items.len(), 3);
-        assert!(matches!(&s.t.items[1], Item::Permission(p) if p.answer.as_deref() == Some("Expired on migration")));
-        assert!(matches!(&s.t.items[2], Item::Permission(p) if p.answer.as_deref() == Some("Allow once")));
-        assert_eq!(s.queued.len(), 1);
-        assert!(!s.queued[0].steering);
-
-        s.agent = AgentKind::Codex;
-        s.connecting = true;
-        let new = s.connection.advance();
-        let sessions = [s];
-        assert!(!is_current_connection(&sessions, sid, old));
-        assert!(is_current_connection(&sessions, sid, new));
-    }
-
-    #[test]
-    fn retired_lifecycle_operations_cannot_touch_replacement_holder() {
-        let s = Session::new(4, AgentKind::Claude, std::env::temp_dir(), moe_core::Level::Off);
-        let old_start = s.connection.advance();
-        let retired = s.connection.clone();
-        let old_stop = s.connection.advance();
-        let replacement = s.connection.advance();
-        let holder = std::sync::Mutex::new(None);
-
-        s.connection.with_holder(replacement, || *holder.lock().unwrap() = Some(AgentKind::Codex)).unwrap();
-        assert_eq!(retired.with_holder(old_start, || *holder.lock().unwrap() = Some(AgentKind::Claude)), None);
-        assert_eq!(retired.with_holder(old_stop, || *holder.lock().unwrap() = None), None);
-        assert_eq!(*holder.lock().unwrap(), Some(AgentKind::Codex));
-    }
-
-    #[test]
-    fn handoff_precedes_a_buffered_prompt_and_its_attachments() {
-        use serde_json::json;
-
-        let mut s = Session::new(4, AgentKind::Claude, std::env::temp_dir(), moe_core::Level::Off);
-        let original = vec![
-            json!({"type": "text", "text": "Describe this"}),
-            json!({"type": "image", "mimeType": "image/png", "data": "example"}),
-        ];
-        let handoff = vec![json!({"type": "text", "text": "Migration handoff"})];
-        s.buffer_prompt(original.clone(), false);
-        reset_agent_for_migration(&mut s, "Expired on migration");
-        s.buffer_prompt(handoff.clone(), true);
-
-        assert_eq!(s.queue.pop_front(), Some(handoff));
-        assert_eq!(s.queue.pop_front(), Some(original));
-        assert!(s.queue.is_empty());
-    }
-
-    #[test]
-    fn migration_restores_role_instructions_separately_from_recent_chat() {
-        let mut t = moe_core::Transcript::default();
-        t.items.push(Item::User { text: "orchestrator rules".into(), images: vec![], at: 0, system: Some("orchestrator".into()) });
-        t.items.push(Item::User { text: "worker contract".into(), images: vec![], at: 0, system: Some("worker".into()) });
-        t.items.push(Item::User { text: "recent handoff".into(), images: vec![], at: 0, system: Some("migrate".into()) });
-        assert_eq!(role_instructions("coordinator", &t).as_deref(), Some("orchestrator rules"));
-        assert_eq!(role_instructions("worker", &t).as_deref(), Some("worker contract"));
-        assert_eq!(role_instructions("reviewer", &t).as_deref(), Some("worker contract"));
-        assert!(role_instructions("chat", &t).is_none());
     }
 }

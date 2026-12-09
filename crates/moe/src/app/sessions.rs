@@ -2,6 +2,7 @@ use std::collections::HashSet;
 use std::path::PathBuf;
 
 use gpui::{ClipboardItem, Context, Window};
+use moe_ui::nav::Screen;
 use moe_acp::AgentKind;
 use moe_plugins::wit;
 use moe_core::Item;
@@ -9,32 +10,7 @@ use moe_core::Item;
 use crate::session::{Session, git_branch};
 use super::*;
 
-pub(super) fn fork_preamble(s: &Session) -> String {
-    format!("This conversation continues an earlier one (forked). Here is that conversation for context:
-
-{}", transcript_markdown(s))
-}
-
-/// User and agent messages as Markdown (tools summarized by title).
-pub fn transcript_markdown(s: &Session) -> String {
-    let mut out = format!("# {}
-
-", s.display_title());
-    for it in &s.t.items {
-        match it {
-            Item::User { text, .. } => out.push_str(&format!("**You:** {text}
-
-")),
-            Item::Agent { text, .. } => out.push_str(&format!("{text}
-
-")),
-            Item::Tool(t) => out.push_str(&format!("- {}
-", t.title)),
-            _ => {}
-        }
-    }
-    out
-}
+pub use moe_host::sessions::transcript_markdown;
 
 /// Fills the composer and leaves the caret after the text (multi-line `set_value` puts it at 0).
 pub fn fill_composer(st: &mut TextareaState, text: String, window: &mut Window, cx: &mut Context<TextareaState>) {
@@ -46,17 +22,6 @@ pub fn fill_composer(st: &mut TextareaState, text: String, window: &mut Window, 
 
 pub use crate::session::stop_agent;
 
-/// What a bulk archive sets: archived, unless every session in the set already is (then it unarchives).
-pub fn archive_target(archived: impl Iterator<Item = bool>) -> bool {
-    !archived.fold(None, |all: Option<bool>, a| Some(all.unwrap_or(true) && a)).unwrap_or(false)
-}
-
-/// Forgets deleted ids in the Back/Forward history and keeps the position on the last entry.
-pub fn drop_nav(nav: &mut Vec<u64>, pos: &mut usize, gone: &HashSet<u64>) {
-    nav.retain(|n| !gone.contains(n));
-    *pos = nav.len().saturating_sub(1);
-}
-
 /// Takes deleted ids out of the multi-selection and its shift-click anchor ("N selected").
 pub fn drop_selection(selected: &mut HashSet<u64>, anchor: &mut Option<u64>, gone: &HashSet<u64>) {
     selected.retain(|id| !gone.contains(id));
@@ -65,32 +30,65 @@ pub fn drop_selection(selected: &mut HashSet<u64>, anchor: &mut Option<u64>, gon
     }
 }
 
-/// The next Back/Forward position that holds a live session, skipping dead ids; `None` when there is none.
-pub fn step_nav(nav: &[u64], pos: usize, back: bool, live: &HashSet<u64>) -> Option<usize> {
-    let mut p = pos;
-    loop {
-        p = if back { p.checked_sub(1)? } else { p + 1 };
-        match nav.get(p) {
-            Some(id) if live.contains(id) => return Some(p),
-            Some(_) => {}
-            None => return None,
-        }
-    }
-}
-
 impl Moe {
-    pub fn can_go(&self, back: bool) -> bool {
-        if back { self.nav_pos > 0 } else { self.nav_pos + 1 < self.nav.len() }
+    /// What the main area shows now.
+    pub fn current_screen(&self) -> Screen {
+        match (&self.board, self.host.current.and_then(|id| self.host.session(id))) {
+            (Some(p), _) => Screen::Board(p.clone()),
+            (None, Some(s)) => Screen::Session(s.key.clone()),
+            (None, None) => Screen::NewChat,
+        }
     }
 
-    pub fn go(&mut self, back: bool, cx: &mut Context<Self>) {
-        if !self.can_go(back) {
-            return;
+    /// A history entry still worth going to: a session that exists, any board, the new chat.
+    fn screen_is_live(&self, screen: &Screen) -> bool {
+        match screen {
+            Screen::Session(key) => self.host.sessions.iter().any(|s| &s.key == key),
+            Screen::Board(_) | Screen::NewChat => true,
         }
-        let live: HashSet<u64> = self.host.sessions.iter().map(|s| s.id).collect();
-        let Some(pos) = step_nav(&self.nav, self.nav_pos, back, &live) else { return };
-        self.nav_pos = pos;
-        self.show(self.nav[pos], cx);
+    }
+
+    pub fn can_go(&self, back: bool) -> bool {
+        self.nav.can_go(back, |e| self.screen_is_live(e))
+    }
+
+    /// ⌘[ / ⌘] and the toolbar ‹ ›: moves along the history without adding to it.
+    pub fn go(&mut self, back: bool, cx: &mut Context<Self>) {
+        let live: HashSet<String> = self.host.sessions.iter().map(|s| s.key.clone()).collect();
+        let Some(screen) = self.nav.go(back, |e| !matches!(e, Screen::Session(k) if !live.contains(k))) else { return };
+        self.save_nav();
+        self.show_screen(&screen, cx);
+    }
+
+    /// The one way to change the screen (card #450): records it in the history, then shows it. Sidebar clicks,
+    /// search hits, card links, notifications, the board and "new chat" all come here.
+    pub fn navigate(&mut self, to: Screen, cx: &mut Context<Self>) {
+        let at = self.current_screen();
+        self.nav.record(&at, to.clone());
+        self.save_nav();
+        self.show_screen(&to, cx);
+    }
+
+    /// Writes the history to the settings (it is small: at most 100 lines).
+    pub(crate) fn save_nav(&self) {
+        crate::store::set_setting("nav history", NAV_KEY, &self.nav.encode());
+    }
+
+    /// Shows a screen without touching the history.
+    fn show_screen(&mut self, screen: &Screen, cx: &mut Context<Self>) {
+        match screen {
+            Screen::Session(key) => {
+                if let Some(id) = self.host.sessions.iter().find(|s| &s.key == key).map(|s| s.id) {
+                    self.show(id, cx);
+                }
+            }
+            Screen::Board(project) => self.show_board(project.clone(), cx),
+            Screen::NewChat => {
+                self.host.current = None;
+                self.board = None;
+                cx.notify();
+            }
+        }
     }
 
     /// Every changed session to the database on quit or restart: rows in one transaction, loaded
@@ -98,17 +96,12 @@ impl Moe {
     /// `save_sessions`: a restart tool or autopilot must not save first (card #335), or a session
     /// that changed in between is saved twice.
     pub fn save_all(&self) -> crate::store::QuitStats {
-        let parents: Vec<Option<String>> = self.host.sessions.iter().map(|s| s.parent.and_then(|p| self.host.sessions.iter().find(|x| x.id == p)).map(|p| p.key.clone())).collect();
-        let list: Vec<(&crate::session::Session, Option<&str>)> = self.host.sessions.iter().zip(&parents).map(|(s, p)| (s, p.as_deref())).collect();
-        crate::store::save_dirty(&list)
+        self.host.save_all()
     }
 
     pub fn save(&self, sid: u64) {
         let _g = crate::slow::guard("save");
-        if let Some(s) = self.host.sessions.iter().find(|s| s.id == sid) {
-            let parent = s.parent.and_then(|p| self.host.sessions.iter().find(|x| x.id == p)).map(|p| p.key.clone());
-            crate::store::save(s, parent.as_deref());
-        }
+        self.host.save(sid);
     }
 
     pub fn start_rename(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -125,43 +118,28 @@ impl Moe {
     pub(super) fn finish_rename(&mut self, cx: &mut Context<Self>) {
         let Some(id) = self.renaming.take() else { return };
         let v = self.rename_input.read(cx).value().trim().to_string();
-        if let Some(s) = self.session_mut(id)
-            && !v.is_empty()
-        {
-            tracing::info!(id, title = %v, "session renamed");
-            s.title = v;
-            s.t.title = None;
-            s.title_locked = true;
-        }
-        self.save(id);
+        self.host.rename_session(id, &v);
         cx.notify();
     }
 
     /// A new session in the same place with the conversation so far as its context.
     pub fn fork(&mut self, cx: &mut Context<Self>) {
-        let Some(s) = self.cur() else { return };
-        let (agent, cwd, items, title) = (s.agent, s.cwd.clone(), s.t.items.clone(), s.display_title().to_string());
-        let id = self.create_session(agent, cwd, None, cx);
-        if let Some(n) = self.session_mut(id) {
-            n.title = format!("{title} (fork)");
-            n.t.items = items;
-            n.fork_context = true;
-        }
-        self.select(id, cx);
+        let Some(id) = self.host.current else { return };
+        self.fork_session(id, None, cx);
     }
 
     /// A new session with the conversation up to (and including) message `idx`.
     pub fn fork_at(&mut self, sid: u64, idx: usize, cx: &mut Context<Self>) {
-        let Some(s) = self.host.sessions.iter().find(|s| s.id == sid) else { return };
-        let (agent, cwd, title) = (s.agent, s.cwd.clone(), s.display_title().to_string());
-        let items: Vec<Item> = s.t.items[..=idx.min(s.t.items.len().saturating_sub(1))].to_vec();
-        let id = self.create_session(agent, cwd, None, cx);
-        if let Some(n) = self.session_mut(id) {
-            n.title = format!("{title} (fork)");
-            n.t.items = items;
-            n.fork_context = true;
+        self.fork_session(sid, Some(idx), cx);
+    }
+
+    fn fork_session(&mut self, sid: u64, upto: Option<usize>, cx: &mut Context<Self>) {
+        let Some(seed) = self.host.fork_seed(sid, upto) else { return };
+        let id = self.create_session(seed.agent, seed.cwd.clone(), None, cx);
+        self.host.plant_fork(id, seed);
+        if let Some(idx) = upto {
+            tracing::info!(from = sid, idx, to = id, "forked at message");
         }
-        tracing::info!(from = sid, idx, to = id, "forked at message");
         self.select(id, cx);
     }
 
@@ -281,14 +259,8 @@ impl Moe {
             self.panels.changes = None;
             self.panels.change_open = None;
         }
-        if let Some(s) = self.session_mut(sid) {
-            s.halt_agent();
-            s.t.resume = None;
-            s.t.items.truncate(idx);
-            s.fork_context = !s.t.items.is_empty();
-        }
+        self.host.rewind_session(sid, idx);
         self.list_key = None;
-        self.save(sid);
         self.restore_attachments(images, true);
         self.composer.update(cx, |st, cx| {
             fill_composer(st, text, window, cx);
@@ -306,10 +278,7 @@ impl Moe {
     /// resumes it. The Task Manager's "Stop session".
     pub fn stop_session_agent(&mut self, sid: u64, cx: &mut Context<Self>) {
         tracing::info!(sid, "session stopped from the Task Manager");
-        if let Some(s) = self.session_mut(sid) {
-            s.halt_agent();
-        }
-        self.save(sid);
+        self.host.halt_session(sid);
         cx.notify();
     }
 
@@ -390,25 +359,7 @@ impl Moe {
     /// One target for the whole set: a mixed selection (a shift-click range over archived rows)
     /// never un-archives the rows that were already archived.
     pub fn archive_sessions(&mut self, ids: Vec<u64>, cx: &mut Context<Self>) {
-        let target = archive_target(self.host.sessions.iter().filter(|s| ids.contains(&s.id)).map(|s| s.archived));
-        for id in &ids {
-            if let Some(s) = self.session_mut(*id) {
-                s.archived = target;
-                moe_host::orchestra::leases::note_manual_archive(&s.key, target);
-                // An archived session needs no running agent; unarchiving resumes it on demand.
-                if target {
-                    s.halt_agent();
-                }
-            }
-            self.save(*id);
-            // After the save: it refills the cache entry that an archived session no longer needs.
-            if let Some(s) = self.session_mut(*id).filter(|s| s.archived) {
-                crate::store::release_memory(&s.key);
-            }
-            if self.host.current == Some(*id) {
-                self.host.current = None;
-            }
-        }
+        self.host.archive_sessions(&ids);
         self.selected_sessions.clear();
         self.release_orphaned_leases(cx);
         cx.notify();
@@ -418,26 +369,11 @@ impl Moe {
     /// (which forgets the save bookkeeping, so nothing re-seeds or resurrects them), and every
     /// in-memory trace gone: selection, Back/Forward history, caches and pending queues (ADR 0038).
     pub fn delete_sessions(&mut self, ids: Vec<u64>, cx: &mut Context<Self>) {
-        for id in &ids {
-            if let Some(s) = self.host.sessions.iter_mut().find(|s| s.id == *id) {
-                if let (Some(c), Some(a)) = (&s.client, &s.acp_id) {
-                    c.cancel(a);
-                }
-                s.halt_agent();
-                crate::store::delete(&s.key);
-            }
-            tracing::info!(id, "session deleted");
-        }
-        let drop_set: HashSet<u64> = ids.into_iter().collect();
-        self.host.sessions.retain(|s| !drop_set.contains(&s.id));
-        drop_nav(&mut self.nav, &mut self.nav_pos, &drop_set);
+        let moe_host::sessions::Deleted { ids: drop_set, keys, .. } = self.host.delete_sessions(ids);
+        let gone_keys: HashSet<&str> = keys.iter().map(String::as_str).collect();
+        self.nav.forget(|e| matches!(e, Screen::Session(k) if gone_keys.contains(k.as_str())));
+        self.save_nav();
         self.forget_session_caches(&drop_set);
-        self.host.coord_queue.retain(|id, _| !drop_set.contains(id));
-        self.host.coord_later.retain(|id, _| !drop_set.contains(id));
-        self.persist_pending();
-        if self.host.current.is_some_and(|c| drop_set.contains(&c)) {
-            self.host.current = None;
-        }
         drop_selection(&mut self.selected_sessions, &mut self.last_selected_session, &drop_set);
         cx.notify();
     }
@@ -445,19 +381,15 @@ impl Moe {
     // ---- user actions -------------------------------------------------------
 
     pub fn new_session(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        self.host.current = None;
-        self.board = None;
+        self.navigate(Screen::NewChat, cx);
         self.composer.update(cx, |s, cx| s.focus(window, cx));
         cx.notify();
     }
 
     pub fn select(&mut self, id: u64, cx: &mut Context<Self>) {
-        if self.host.current != Some(id) {
-            self.nav.truncate(self.nav_pos + usize::from(!self.nav.is_empty()));
-            self.nav.push(id);
-            self.nav_pos = self.nav.len() - 1;
+        if let Some(key) = self.host.session(id).map(|s| s.key.clone()) {
+            self.navigate(Screen::Session(key), cx);
         }
-        self.show(id, cx);
     }
 
     /// Opens a session without touching the back/forward history.
@@ -476,16 +408,9 @@ impl Moe {
 
     /// Drag-reorder in the sidebar: puts `moved` right before `before`, and remembers it.
     pub fn move_session(&mut self, moved: u64, before: u64, cx: &mut Context<Self>) {
-        if moved == before {
-            return;
+        if self.host.move_session(moved, before) {
+            cx.notify();
         }
-        let Some(from) = self.host.sessions.iter().position(|s| s.id == moved) else { return };
-        let s = self.host.sessions.remove(from);
-        let to = self.host.sessions.iter().position(|s| s.id == before).unwrap_or(self.host.sessions.len());
-        self.host.sessions.insert(to, s);
-        tracing::info!(moved, before, "session reordered");
-        crate::store::set_order(&self.host.sessions.iter().map(|s| s.key.clone()).collect::<Vec<_>>());
-        cx.notify();
     }
 
     pub fn create_session(&mut self, agent: AgentKind, cwd: PathBuf, parent: Option<u64>, cx: &mut Context<Self>) -> u64 {
@@ -497,7 +422,13 @@ impl Moe {
                 s.model = model;
                 s.effort = effort;
             }
+            if let Some(key) = self.host.session(id).map(|s| s.key.clone()) {
+                let at = self.current_screen();
+                self.nav.record(&at, Screen::Session(key));
+                self.save_nav();
+            }
             self.host.current = Some(id);
+            self.board = None;
         }
         id
     }
@@ -507,21 +438,14 @@ impl Moe {
     /// `branch` is the branch the session works on, known by the caller (a card's branch): reading it
     /// here would run git on the main thread.
     pub fn create_background_session(&mut self, agent: AgentKind, cwd: PathBuf, parent: Option<u64>, branch: Option<String>, cx: &mut Context<Self>) -> u64 {
-        let id = self.host.next_id;
-        self.host.next_id += 1;
         // The user's worktrees are listed under their project, not as projects of their own
         // (add_project already skips workers' worktrees, which `worktrees` may not know yet).
         let in_worktree = self.worktrees.values().flatten().any(|w| w.path == cwd);
         if !in_worktree {
             self.add_project(cwd.clone(), cx);
         }
-        let mut s = Session::new(id, agent, cwd, self.level);
-        s.parent = parent;
-        s.branch_name = branch;
         // Workers and reviewers too: an agent Moe starts works in the mode the user chose.
-        s.perm_mode.clone_from(&self.new_perm_mode);
-        tracing::info!(id, agent = agent.code(), cwd = %s.cwd.display(), ?parent, "session created");
-        self.host.sessions.insert(0, s);
+        let id = self.host.insert_session(agent, cwd, parent, branch, self.level, &self.new_perm_mode);
         cx.notify();
         id
     }
@@ -565,26 +489,6 @@ mod tests {
         ids.iter().copied().collect()
     }
 
-    /// Card #294: a shift-click range over archived and live rows archives all of them.
-    #[test]
-    fn a_mixed_selection_archives_everything_and_only_a_full_one_unarchives() {
-        assert!(archive_target([true, false, true].into_iter()), "mixed: archive all, never un-archive the archived ones");
-        assert!(archive_target([false, false].into_iter()));
-        assert!(!archive_target([true, true].into_iter()), "every row archived: unarchive");
-        assert!(archive_target([false].into_iter()));
-    }
-
-    #[test]
-    fn deleting_leaves_no_dead_id_in_the_history() {
-        let (mut nav, mut pos) = (vec![1, 2, 3, 2, 4], 1);
-        drop_nav(&mut nav, &mut pos, &set(&[2]));
-        assert_eq!(nav, [1, 3, 4]);
-        assert_eq!(pos, 2);
-        let (mut empty, mut p) = (vec![5], 0);
-        drop_nav(&mut empty, &mut p, &set(&[5]));
-        assert!(empty.is_empty() && p == 0);
-    }
-
     #[test]
     fn deleting_takes_the_session_out_of_the_selection_and_the_anchor() {
         let mut sel = set(&[1, 2, 3]);
@@ -595,18 +499,5 @@ mod tests {
         let mut keep = Some(1);
         drop_selection(&mut sel, &mut keep, &set(&[3]));
         assert_eq!((sel, keep), (set(&[1]), Some(1)));
-    }
-
-    #[test]
-    fn back_and_forward_skip_ids_that_no_longer_exist() {
-        let nav = [1, 9, 3, 8, 4];
-        let live = set(&[1, 3, 4]);
-        assert_eq!(step_nav(&nav, 4, true, &live), Some(2), "back skips the dead 8");
-        assert_eq!(step_nav(&nav, 2, true, &live), Some(0), "back skips the dead 9");
-        assert_eq!(step_nav(&nav, 0, true, &live), None);
-        assert_eq!(step_nav(&nav, 0, false, &live), Some(2));
-        assert_eq!(step_nav(&nav, 2, false, &live), Some(4));
-        assert_eq!(step_nav(&nav, 4, false, &live), None);
-        assert_eq!(step_nav(&[1, 9], 0, false, &set(&[1])), None, "only dead ids ahead");
     }
 }

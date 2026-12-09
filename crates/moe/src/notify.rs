@@ -298,7 +298,6 @@ mod native {
                     if let Some(m) = cx.try_global::<CurrentMoe>().and_then(|g| g.0.upgrade()) {
                         m.update(cx, |m, cx| match t {
                             Target::Session(id) => {
-                                m.board = None;
                                 m.select(id, cx);
                             }
                             Target::Card(id) => m.open_card_ref(id, cx),
@@ -350,7 +349,6 @@ mod windows_notify {
                     if let Some(m) = cx.try_global::<CurrentMoe>().and_then(|g| g.0.upgrade()) {
                         m.update(cx, |m, cx| match t {
                             Target::Session(id) => {
-                                m.board = None;
                                 m.select(id, cx);
                             }
                             Target::Card(id) => m.open_card_ref(id, cx),

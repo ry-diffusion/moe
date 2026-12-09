@@ -201,8 +201,7 @@ impl Moe {
     /// Starts a session in a worktree folder (it becomes a project row's child).
     pub fn new_in(&mut self, dir: PathBuf, window: &mut Window, cx: &mut Context<Self>) {
         self.cwd = dir;
-        self.host.current = None;
-        self.board = None;
+        self.navigate(moe_ui::nav::Screen::NewChat, cx);
         self.composer.update(cx, |s, cx| s.focus(window, cx));
         cx.notify();
     }
@@ -415,7 +414,7 @@ impl Moe {
                     tracing::info!(cwd = %p.display(), "folder picked");
                     this.add_project(p.clone(), cx);
                     this.cwd = p;
-                    this.host.current = None;
+                    this.navigate(moe_ui::nav::Screen::NewChat, cx);
                     this.save_settings();
                     cx.notify();
                 })

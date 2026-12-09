@@ -300,6 +300,11 @@ fn board_project_badge(dir: &Path, icon_file: Option<PathBuf>, p: &Pal) -> AnyEl
 
 impl Moe {
     pub fn open_board(&mut self, project: PathBuf, cx: &mut Context<Self>) {
+        self.navigate(moe_ui::nav::Screen::Board(project), cx);
+    }
+
+    /// Shows a board without touching the back/forward history (`navigate` and `go` call it).
+    pub(crate) fn show_board(&mut self, project: PathBuf, cx: &mut Context<Self>) {
         tracing::info!(project = %project.display(), "board opened");
         self.board = Some(project);
         self.host.current = None;
@@ -1230,7 +1235,6 @@ impl Moe {
             .on_drag(DragCard { id, title }, |d, _, _, cx| cx.new(|_| d.clone()))
             .on_click(cx.listener(move |this, _, _, cx| {
                 if let Some(w) = wid {
-                    this.board = None;
                     this.select(w, cx);
                 }
             }))
