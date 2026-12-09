@@ -247,12 +247,12 @@ impl Moe {
 
     /// The project's name in the sidebar: the user's, else its folder's.
     pub fn project_name(&self, project: &std::path::Path) -> String {
-        self.project_names.get(&project.display().to_string()).cloned().unwrap_or_else(|| project.file_name().map_or_else(|| project.display().to_string(), |n| n.to_string_lossy().into_owned()))
+        self.host.project_names.get(&project.display().to_string()).cloned().unwrap_or_else(|| project.file_name().map_or_else(|| project.display().to_string(), |n| n.to_string_lossy().into_owned()))
     }
 
     /// The project's icon: the user's pick, else the discovered one.
     pub fn project_icon_file(&self, project: &std::path::Path) -> Option<PathBuf> {
-        self.custom_icons.get(&project.display().to_string()).map(PathBuf::from).filter(|p| p.is_file()).or_else(|| self.project_icons.get(project).cloned().flatten())
+        self.host.custom_icons.get(&project.display().to_string()).map(PathBuf::from).filter(|p| p.is_file()).or_else(|| self.project_icons.get(project).cloned().flatten())
     }
 
     /// Editar projeto: display name (saved on Salvar or Enter) and icon (applied at once).
@@ -324,9 +324,9 @@ impl Moe {
         let key = project.display().to_string();
         let folder = project.file_name().map_or_default(|n| n.to_string_lossy().into_owned());
         if name.is_empty() || name == folder {
-            self.project_names.remove(&key);
+            self.host.project_names.remove(&key);
         } else {
-            self.project_names.insert(key, name.to_string());
+            self.host.project_names.insert(key, name.to_string());
         }
         tracing::info!(project = %project.display(), name, "project renamed");
         self.save_settings();
@@ -348,8 +348,8 @@ impl Moe {
     pub fn set_project_icon(&mut self, project: &std::path::Path, icon: Option<PathBuf>, cx: &mut Context<Self>) {
         let key = project.display().to_string();
         match icon {
-            Some(f) => self.custom_icons.insert(key, f.display().to_string()),
-            None => self.custom_icons.remove(&key),
+            Some(f) => self.host.custom_icons.insert(key, f.display().to_string()),
+            None => self.host.custom_icons.remove(&key),
         };
         self.save_settings();
         cx.notify();

@@ -1,7 +1,7 @@
 //! Moe's state and behaviour: sessions, sending prompts, folding agent events, the
 //! orchestrator's follow-ups, Backboard sync and the sessions MCP.
 
-use std::collections::{BTreeMap, HashMap, HashSet};
+use std::collections::{HashMap, HashSet};
 use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
@@ -160,8 +160,6 @@ pub struct Moe {
     pub(crate) toasts: crate::toast::Toasts,
     /// Texture per image address. The `Arc<[u8]>` is kept so the address can't be reused while cached.
     textures: HashMap<usize, (Arc<[u8]>, Arc<gpui::Image>)>,
-    /// Per-project orchestrator settings read from SQLite; see `cache::BoardPrefs`.
-    board_prefs: std::cell::RefCell<HashMap<PathBuf, (u64, Instant, cache::BoardPrefs)>>,
     /// Inspector "Review" totals per session, keyed by a cheap transcript fingerprint.
     review_cache: std::cell::RefCell<HashMap<u64, (cache::ReviewKey, std::rc::Rc<Vec<(String, usize, usize)>>)>>,
     segments_cache: HashMap<(u64, usize), (usize, Arc<Vec<moe_core::Segment>>)>,
@@ -190,15 +188,6 @@ pub struct Moe {
     /// The "Link design" popup: the card being linked and what the design tool offered (ADR 0028).
     pub design_pick: Option<(i64, Result<Vec<crate::design_link::PickItem>, String>)>,
     pub board_lanes_scroll: gpui::ScrollHandle,
-    /// Extra isolated agent account profiles (`CLAUDE_CONFIG_DIR` / `CODEX_HOME`, ADR 0018).
-    pub agent_profiles: Vec<crate::accounts::AgentProfile>,
-    /// Usage limits keyed by `(agent, profile_id)` (`None` = default CLI profile).
-    pub profile_limits: HashMap<(AgentKind, Option<String>), crate::limits::PlanLimits>,
-    limits_fetched: Option<Instant>,
-    /// A settings refresh is running on moe-io-read / when the last one was started.
-    settings_inflight: bool,
-    settings_refreshed: Instant,
-    limits_in_flight: bool,
     /// The launch load of transcripts finished and the sessions were reattached (card #285).
     pub(crate) launched: bool,
     /// Repeated identical messages between two sessions (card #160).
@@ -218,9 +207,6 @@ pub struct Moe {
     pub panels: crate::panels::Panels,
     /// Each project's icon file (discovered like Orca, remote ones cached on disk).
     pub project_icons: HashMap<PathBuf, Option<PathBuf>>,
-    /// The user's display names and icons for projects (Editar projeto).
-    pub project_names: BTreeMap<String, String>,
-    pub custom_icons: BTreeMap<String, String>,
     /// Cached from `~/.claude/settings.json` (`idleCompaction` / `autoCompactEnabled`, defaults true).
     pub idle_compaction_enabled: bool,
     /// Sidebar conversation search input (filters active + archived sessions by title & content).
@@ -411,6 +397,9 @@ impl Moe {
                 h.plugin_overrides = s.plugins.clone();
                 h.plugin_approved = s.plugin_approved.clone();
                 h.perm_rules = perm::load_rules();
+                h.agent_profiles = crate::accounts::load_profiles();
+                h.project_names = s.names.clone();
+                h.custom_icons = s.icons.clone();
                 h.cards_by_id = Arc::new(boot.cards.iter().map(|c| (c.id, c.clone())).collect());
                 h.cards_sorted = Arc::new(cache::sorted_cards(boot.cards.iter().cloned()));
                 h.card_meta = Arc::new(boot.meta);
@@ -470,7 +459,6 @@ impl Moe {
             toasts: crate::toast::Toasts::default(),
             textures: HashMap::new(),
             review_cache: std::cell::RefCell::default(),
-            board_prefs: std::cell::RefCell::default(),
             segments_cache: HashMap::new(),
             composer_empty: true,
             notify_scheduled: false,
@@ -489,12 +477,6 @@ impl Moe {
             ui_client: None,
             blob_stash: Vec::new(),
             board_lanes_scroll: gpui::ScrollHandle::new(),
-            agent_profiles: crate::accounts::load_profiles(),
-            profile_limits: HashMap::new(),
-            limits_fetched: None,
-            settings_inflight: false,
-            settings_refreshed: Instant::now(),
-            limits_in_flight: false,
             launched: false,
             loop_guard: moe_core::loopguard::LoopGuard::default(),
             slash_open: false,
@@ -506,8 +488,6 @@ impl Moe {
             pane_flex: crate::store::read("pane flex", |db| db.setting("pane_flex")).flatten().and_then(|v| v.parse().ok()).unwrap_or(0.8),
             panels: crate::panels::Panels::new(window, cx, side_placeholder),
             project_icons: HashMap::new(),
-            project_names: s.names.clone(),
-            custom_icons: s.icons.clone(),
             idle_compaction_enabled: crate::session::idle_compaction_enabled(),
             sidebar_search: cx.new(|cx| gpui::component::input::InputState::new(window, cx).placeholder(sb_search_ph)),
             chat_find_open: false,
@@ -675,7 +655,7 @@ impl Moe {
     /// Extra env vars for spawning an agent under `profile_id` (`CLAUDE_CONFIG_DIR` / `CODEX_HOME`).
     pub fn profile_env(&self, agent: AgentKind, profile_id: Option<&str>) -> Vec<(String, String)> {
         let Some(pid) = profile_id else { return vec![] };
-        self.agent_profiles
+        self.host.agent_profiles
             .iter()
             .find(|p| p.id == pid && p.agent_kind() == Some(agent))
             .and_then(crate::accounts::AgentProfile::env_pair)
@@ -686,7 +666,7 @@ impl Moe {
     /// Display label for `profile_id`, if it refers to an extra profile of `agent`.
     pub fn profile_label(&self, agent: AgentKind, profile_id: Option<&str>) -> Option<String> {
         let pid = profile_id?;
-        self.agent_profiles
+        self.host.agent_profiles
             .iter()
             .find(|p| p.id == pid && p.agent_kind() == Some(agent))
             .map(|p| p.label.clone())
@@ -694,26 +674,26 @@ impl Moe {
 
     /// Returns the known usage limits for `(agent, profile_id)`.
     pub fn limits_for(&self, agent: AgentKind, profile_id: Option<&str>) -> Option<&crate::limits::PlanLimits> {
-        pick_limits(&self.profile_limits, agent, profile_id)
+        pick_limits(&self.host.profile_limits, agent, profile_id)
     }
 
     /// Adds a new isolated account profile for `agent`, saves it, and launches the CLI login flow.
     pub fn add_agent_profile(&mut self, agent: AgentKind, cx: &mut Context<Self>) {
-        let Some(profile) = crate::accounts::create_profile(agent, &self.agent_profiles, None) else { return };
+        let Some(profile) = crate::accounts::create_profile(agent, &self.host.agent_profiles, None) else { return };
         if let Err(e) = crate::accounts::launch_profile_login(&profile) {
             tracing::warn!(profile = %profile.id, error = %e, "could not launch profile login");
         }
-        self.agent_profiles.push(profile);
-        crate::accounts::save_profiles(&self.agent_profiles);
-        self.limits_fetched = None;
+        self.host.agent_profiles.push(profile);
+        crate::accounts::save_profiles(&self.host.agent_profiles);
+        self.host.limits_fetched = None;
         cx.notify();
     }
 
     /// Removes an extra profile from Moe's list (leaves files on disk untouched for safety).
     pub fn remove_agent_profile(&mut self, id: &str, cx: &mut Context<Self>) {
-        self.agent_profiles.retain(|p| p.id != id);
-        crate::accounts::save_profiles(&self.agent_profiles);
-        self.profile_limits.retain(|(_, pid), _| pid.as_deref() != Some(id));
+        self.host.agent_profiles.retain(|p| p.id != id);
+        crate::accounts::save_profiles(&self.host.agent_profiles);
+        self.host.profile_limits.retain(|(_, pid), _| pid.as_deref() != Some(id));
         cx.notify();
     }
 

@@ -103,7 +103,7 @@ impl SettingsFingerprint {
             projects_len: m.projects.len(),
             perm_rules_len: m.host.perm_rules.len(),
             plugins_state: m.host.plugins.plugins().into_iter().map(|p| (p.name, p.enabled, p.error)).collect(),
-            profiles: m.agent_profiles.iter().map(|p| (p.id.clone(), p.agent.clone(), p.label.clone())).collect(),
+            profiles: m.host.agent_profiles.iter().map(|p| (p.id.clone(), p.agent.clone(), p.label.clone())).collect(),
             models_counts: AgentKind::ALL.into_iter().map(|a| (a, m.models_for(a).len())).collect(),
         }
     }
@@ -132,7 +132,7 @@ impl SettingsWindow {
                 let m = main.read(cx);
                 let fp = SettingsFingerprint::capture(m);
                 let changed = this.last_fp.as_ref().is_some_and(|prev| prev.profiles != fp.profiles);
-                let profs = if changed { Some(m.agent_profiles.clone()) } else { None };
+                let profs = if changed { Some(m.host.agent_profiles.clone()) } else { None };
                 (fp, changed, profs)
             };
             if this.last_fp.as_ref() != Some(&next_fp) {
@@ -149,7 +149,7 @@ impl SettingsWindow {
         // accounts whenever the window comes back to the foreground.
         let _sub_focus = cx.observe_window_activation(window, |this, window, cx| {
             if window.is_window_active() {
-                let profs = this.main.read(cx).agent_profiles.clone();
+                let profs = this.main.read(cx).host.agent_profiles.clone();
                 this.spawn_probe(profs, cx);
             }
         });
@@ -157,7 +157,7 @@ impl SettingsWindow {
         // Settings window opens instantaneously without stalling on PATH / filesystem / SQLite I/O.
         let main_for_init = main.clone();
         cx.spawn(async move |weak, cx| {
-            let profiles = main_for_init.read_with(cx, |m, _| m.agent_profiles.clone());
+            let profiles = main_for_init.read_with(cx, |m, _| m.host.agent_profiles.clone());
             let (probe, picks) = cx
                 .background_executor()
                 .spawn(async move { (SettingsProbe::collect(profiles), RolePicks::load()) })
@@ -808,7 +808,7 @@ impl Render for SettingsWindow {
             i.t("set-account-signin"),
             i.t("set-account-remove"),
         );
-        let extra_profiles = m.agent_profiles.clone();
+        let extra_profiles = m.host.agent_profiles.clone();
         let moe_for_profiles = self.main.clone();
         let probe = &self.probe;
         let mut agents = SettingGroup::new().title(i.t("set-cli-status")).description(i.t("set-agents-hint"));

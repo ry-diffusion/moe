@@ -357,7 +357,7 @@ impl Moe {
         {
             let val = serde_json::Value::Object(rl.clone());
             let (s_agent, s_profile) = self.host.sessions.iter().find(|s| s.id == sid).map_or((AgentKind::Claude, None), |s| (s.agent, s.profile_id.clone()));
-            self.profile_limits.entry((s_agent, s_profile.clone())).or_default().apply_event(&val);
+            self.host.profile_limits.entry((s_agent, s_profile.clone())).or_default().apply_event(&val);
             if val["status"] == "rejected" {
                 self.quota_hit(s_agent, s_profile.as_deref(), cx);
             }
@@ -368,7 +368,7 @@ impl Moe {
             && let Some(s) = self.host.sessions.iter().find(|s| s.id == sid && s.agent == AgentKind::Codex)
         {
             let profile = s.profile_id.clone();
-            self.profile_limits.entry((AgentKind::Codex, profile)).or_default().apply_live_codex(limits);
+            self.host.profile_limits.entry((AgentKind::Codex, profile)).or_default().apply_live_codex(limits);
         }
         // Persistent permission rules answer before the mode or the user does.
         let rule_ctx = matches!(ev, Event::Permission { .. }).then(|| (self.host.perm_rules.clone(), self.project_of(sid).map_or_default(|p| p.display().to_string()), I18n::new(self.i18n.lang)));

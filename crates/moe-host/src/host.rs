@@ -107,7 +107,20 @@ pub struct CardMeta {
     pub sent_back: bool,
 }
 
-/// The host's state: the sessions domain and the cards domain. More domains join it as they move (card #353).
+/// A project's orchestrator settings (WIP limit, agent/model picks, base branch).
+#[derive(Clone, Default)]
+pub struct BoardPrefs {
+    pub wip_max: i64,
+    pub orch_agent: Option<String>,
+    pub orch_model: Option<String>,
+    pub worker_agent: Option<String>,
+    pub worker_model: Option<String>,
+    pub reviewer_agent: Option<String>,
+    pub reviewer_model: Option<String>,
+    pub base: Option<String>,
+}
+
+/// The host's state: sessions, cards, plugins and permissions, profiles and project settings. More domains join it as they move (card #353).
 pub struct Host {
     pub sessions: Vec<Session>,
     /// The session the UI shows. The host keeps it because commands default to it.
@@ -157,6 +170,21 @@ pub struct Host {
     pub plugin_cards_version: u64,
     /// Persistent permission rules, global and per project (card #66).
     pub perm_rules: Vec<moe_core::permrules::PermRule>,
+    // ---- profiles, limits and project settings (card #449, stage 3) ----
+    /// Extra isolated agent account profiles (`CLAUDE_CONFIG_DIR` / `CODEX_HOME`, ADR 0018).
+    pub agent_profiles: Vec<crate::accounts::AgentProfile>,
+    /// Usage limits keyed by `(agent, profile_id)` (`None` = default CLI profile).
+    pub profile_limits: HashMap<(moe_acp::AgentKind, Option<String>), crate::limits::PlanLimits>,
+    pub limits_fetched: Option<Instant>,
+    /// A settings refresh is running on moe-io-read / when the last one was started.
+    pub settings_inflight: bool,
+    pub settings_refreshed: Instant,
+    pub limits_in_flight: bool,
+    /// The user's display names and icons for projects (Editar projeto).
+    pub project_names: BTreeMap<String, String>,
+    pub custom_icons: BTreeMap<String, String>,
+    /// Per-project orchestrator settings read from SQLite (version of the board it was read at, when, the values).
+    pub board_prefs: std::cell::RefCell<HashMap<PathBuf, (u64, Instant, BoardPrefs)>>,
     pub runtime: Runtime,
     pub changes: Changes,
 }
@@ -203,6 +231,15 @@ impl Host {
             plugin_version: 0,
             plugin_cards_version: 0,
             perm_rules: Vec::new(),
+            agent_profiles: Vec::new(),
+            profile_limits: HashMap::new(),
+            limits_fetched: None,
+            settings_inflight: false,
+            settings_refreshed: Instant::now(),
+            limits_in_flight: false,
+            project_names: BTreeMap::new(),
+            custom_icons: BTreeMap::new(),
+            board_prefs: std::cell::RefCell::default(),
             runtime: Runtime::start(),
             changes: Changes::default(),
         }

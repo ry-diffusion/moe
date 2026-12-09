@@ -140,24 +140,13 @@ pub fn sorted_cards(cards: impl IntoIterator<Item = moe_db::Card>) -> Vec<moe_db
     v
 }
 
-/// A project's orchestrator settings (WIP limit, agent/model picks, base branch).
-#[derive(Clone, Default)]
-pub struct BoardPrefs {
-    pub wip_max: i64,
-    pub orch_agent: Option<String>,
-    pub orch_model: Option<String>,
-    pub worker_agent: Option<String>,
-    pub worker_model: Option<String>,
-    pub reviewer_agent: Option<String>,
-    pub reviewer_model: Option<String>,
-    pub base: Option<String>,
-}
+pub use moe_host::host::BoardPrefs;
 
 impl Moe {
     /// Settings live in SQLite, so they're read once per board change (or every 3 s, for the global picks the
     /// settings window sets) instead of on every frame.
     pub fn board_prefs(&self, project: &std::path::Path) -> BoardPrefs {
-        if let Some((v, t, p)) = self.board_prefs.borrow().get(project)
+        if let Some((v, t, p)) = self.host.board_prefs.borrow().get(project)
             && *v == self.board_version
             && t.elapsed() < Duration::from_secs(3)
         {
@@ -175,23 +164,23 @@ impl Moe {
             reviewer_model: project_pick(project, "reviewer_model"),
             base: base_branch(project),
         };
-        self.board_prefs.borrow_mut().insert(project.to_path_buf(), (self.board_version, Instant::now(), p.clone()));
+        self.host.board_prefs.borrow_mut().insert(project.to_path_buf(), (self.board_version, Instant::now(), p.clone()));
         p
     }
 
     /// Refreshes the settings cache from the database on the moe-io-read thread (never blocks the UI). Runs on
     /// every board change and every `SETTING_TTL`; one at a time.
     pub(crate) fn refresh_settings(&mut self, cx: &mut Context<Self>) {
-        if self.settings_inflight {
+        if self.host.settings_inflight {
             return;
         }
-        self.settings_inflight = true;
-        self.settings_refreshed = Instant::now();
+        self.host.settings_inflight = true;
+        self.host.settings_refreshed = Instant::now();
         let started = crate::store::settings_generation();
         cx.spawn(async move |this, cx| {
             let rows = crate::store::load_settings().await;
             let _ = this.update(cx, |this, cx| {
-                this.settings_inflight = false;
+                this.host.settings_inflight = false;
                 if let Some(rows) = rows {
                     crate::store::apply_settings(rows, started);
                     // Picks or toggles changed by another process show on the next frame.
