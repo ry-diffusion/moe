@@ -32,6 +32,7 @@ mod send;
 mod sessions;
 mod settings;
 mod sleep;
+mod board_write;
 mod write;
 #[cfg(test)]
 mod characterization;

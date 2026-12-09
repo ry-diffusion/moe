@@ -34,6 +34,8 @@ pub(crate) mod tmp_sweep;
 mod worktree;
 
 pub use cards::{reviewer_pick, tool_allowed, UNTRUSTED};
+pub(crate) use cards::{moved_message, MoveArgs};
+pub(crate) use consequences::acknowledge_consequences;
 use integrate::integrate_branch;
 
 pub use adr::*;
