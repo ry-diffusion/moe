@@ -4,7 +4,7 @@ use super::short;
 
 /// Where a card's worker gets its own checkout, outside the repo.
 pub fn worktree_dir(project: &Path, card: i64) -> PathBuf {
-    moe_db::data_dir().join("worktrees").join(project_slug(project)).join(format!("card-{card}"))
+    crate::settings::data_dir().join("worktrees").join(project_slug(project)).join(format!("card-{card}"))
 }
 
 fn project_slug(project: &Path) -> String {
@@ -16,7 +16,7 @@ fn project_slug(project: &Path) -> String {
 /// The Moe-private cargo target of a project's integrate gates (ADR 0041). Outside the checkout and outside
 /// `worktrees/`, so neither git, bundle.sh, the user's cargo nor `clean_target` ever touch it.
 pub fn integrate_target_dir(project: &Path) -> PathBuf {
-    moe_db::data_dir().join("integrate-targets").join(project_slug(project))
+    crate::settings::data_dir().join("integrate-targets").join(project_slug(project))
 }
 
 /// Deletes the project's private integrate target (ADR 0041); the next integrate builds cold. Blocking.
@@ -33,7 +33,7 @@ pub fn clean_integrate_target(project: &Path) -> bool {
 /// A folder inside Moe's worker worktrees root: it belongs to its origin project, so it is never
 /// a project of its own nor gets an orchestrator. The user's own git worktrees live elsewhere.
 pub fn is_worker_worktree(p: &Path) -> bool {
-    p.starts_with(moe_db::data_dir().join("worktrees"))
+    p.starts_with(crate::settings::data_dir().join("worktrees"))
 }
 
 pub fn git(dir: &Path, args: &[&str]) -> Result<String, String> {
@@ -377,7 +377,7 @@ mod tests {
 
     #[test]
     fn clean_target_removes_only_a_worker_targets_and_marks_it() {
-        let root = moe_db::data_dir().join("worktrees").join(format!("moe-test-clean-{}", std::process::id()));
+        let root = crate::settings::data_dir().join("worktrees").join(format!("moe-test-clean-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&root);
         let mk = |d: &Path, cargo: bool| {
             std::fs::create_dir_all(d.join("target/debug")).unwrap();
@@ -531,7 +531,7 @@ mod tests {
         assert!(!is_worker_worktree(Path::new("/Users/me/git/moe")));
         // The user's own git worktree, and a look-alike name next to the root.
         assert!(!is_worker_worktree(Path::new("/Users/me/git/moe-wt/card-2")));
-        assert!(!is_worker_worktree(&moe_db::data_dir().join("worktrees-old/card-2")));
+        assert!(!is_worker_worktree(&crate::settings::data_dir().join("worktrees-old/card-2")));
     }
 
     #[test]

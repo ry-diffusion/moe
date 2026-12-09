@@ -5648,6 +5648,10 @@ name = "moe-ui"
 version = "2026.11.1"
 dependencies = [
  "gpui-kit",
+ "moe-core",
+ "serde",
+ "serde_json",
+ "tracing",
 ]
 
 [[package]]

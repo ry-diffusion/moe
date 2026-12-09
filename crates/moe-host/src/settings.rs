@@ -124,8 +124,15 @@ fn ser_keep_awake<S: Serializer>(m: &Option<KeepAwakeMode>, s: S) -> Result<S::O
     m.map(KeepAwakeMode::code).serialize(s)
 }
 
+/// The app data directory. Under `cfg(test)` or the `test-support` feature it is a per-process
+/// temp directory instead, so backups, transcripts saved aside, profiles and the like can never
+/// land in the user's real one (a leak made once, in card #350).
 pub fn data_dir() -> PathBuf {
-    moe_db::data_dir()
+    if cfg!(any(test, feature = "test-support")) {
+        std::env::temp_dir().join(format!("moe-test-data-{}", std::process::id()))
+    } else {
+        moe_db::data_dir()
+    }
 }
 
 impl Settings {
@@ -245,5 +252,14 @@ mod format_tests {
         let d = Settings::from_json("not json");
         assert_eq!(d, Settings { keep_awake: Some(KeepAwakeMode::default()), ..Settings::default() });
         assert_eq!(Settings::from_json("{}"), d);
+    }
+}
+
+#[cfg(test)]
+mod data_dir_guard {
+    #[test]
+    fn tests_never_get_the_real_data_dir() {
+        let dir = super::data_dir();
+        assert!(!dir.starts_with(moe_db::data_dir()), "{}", dir.display());
     }
 }
