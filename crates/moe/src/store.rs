@@ -1443,6 +1443,33 @@ mod tests {
         assert_eq!(imgs_of(&mut got), vec![img], "image blobs are resolved in the background load");
     }
 
+    /// Card #349: the host reads what is on disk unchanged, whichever format wrote it: zstd BLOB slices (ADR 0045), plain
+    /// TEXT slices and rows of builds before it, a mix of both in one transcript, and the oldest shape, every item inline in the row.
+    #[test]
+    fn transcripts_load_the_same_from_legacy_text_zstd_blobs_a_mix_and_inline_rows() {
+        let (mut db, _p) = temp_db("formats");
+        let mut t = Transcript::default();
+        for i in 0..(CHUNK * 2 + 20) {
+            t.push_user(format!("message {i}"), vec![]);
+        }
+        let want = t.items.clone();
+        let row_for = |key: &str| SessionRow { key: key.into(), agent: "claude".into(), cwd: "/x".into(), perm_mode: "default".into(), role: "chat".into(), ..Default::default() };
+        for key in ["blob", "text", "mixed"] {
+            write_save(&mut db, &mut Written::new(), true, &mut row_for(key), &mut t.clone()).unwrap();
+        }
+        // Three slices each. "text": everything TEXT. "mixed": the row and slice 1 TEXT, slices 0 and 2 stay BLOB.
+        db.rewrite_as_legacy_text("text", true, &[0, 1, 2]).unwrap();
+        db.rewrite_as_legacy_text("mixed", true, &[1]).unwrap();
+        write_save(&mut db, &mut Written::new(), false, &mut row_for("inline"), &mut t.clone()).unwrap();
+        let keys: Vec<String> = ["blob", "text", "mixed", "inline"].map(String::from).to_vec();
+        let loaded = load_transcripts(&db, &keys).unwrap();
+        assert_eq!(loaded.len(), 4);
+        for l in loaded {
+            let got = l.t.unwrap_or_else(|(e, _)| panic!("{}: {e}", l.key));
+            assert_eq!(got.items, want, "{} reads unchanged", l.key);
+        }
+    }
+
     /// Cold-start numbers on a COPY of moe.db: `MOE_BENCH_DB=/copy/moe.db cargo test -p moe --release? bench_cold_load -- --ignored --nocapture`.
     #[test]
     #[ignore = "needs MOE_BENCH_DB, a copy of a real moe.db"]

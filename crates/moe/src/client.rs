@@ -43,6 +43,9 @@ impl Client for Transport {
     }
 }
 
+/// A read parked until its session's transcript loads: (client, command id, command, tries).
+pub type Deferred = (u64, String, Command, u8);
+
 /// What the host keeps between pumps. One per `Moe`.
 #[derive(Default)]
 struct Shared {
@@ -65,6 +68,8 @@ struct Shared {
     session_subs: usize,
     /// What the session followers were last told, by session key.
     seen: HashMap<String, SeenSession>,
+    /// Reads that wait for a transcript to load (an archived session opened by a client).
+    deferred: Vec<Deferred>,
 }
 
 #[derive(Default)]
@@ -97,6 +102,10 @@ impl Shared {
 /// What a session's followers know: enough to tell what changed without keeping the transcript.
 pub struct SeenSession {
     pub info: moe_proto::SessionInfo,
+    /// Whether the host had this session's transcript in memory when the followers were last told.
+    /// An archived session loads when opened: the jump from nothing to everything is not an append
+    /// (followers get its pages by `GetTranscriptPage`, never a flood of `ItemAppended`).
+    pub loaded: bool,
     pub items: usize,
     pub last_item: Option<moe_proto::Item>,
     /// Permission requests the followers saw and nobody answered yet (their transcript indices).
@@ -191,7 +200,26 @@ impl Hub {
     /// Nothing queued: the pump returns at once.
     pub fn idle(&self) -> bool {
         let s = self.0.borrow();
-        s.inbox.is_empty() && s.cards.is_empty() && !s.resync && s.session_subs == 0
+        s.inbox.is_empty() && s.deferred.is_empty() && s.cards.is_empty() && !s.resync && s.session_subs == 0
+    }
+
+    /// Parks a read until its session's transcript is in memory; `take_deferred` hands it back.
+    pub fn defer(&self, parked: Deferred) {
+        self.0.borrow_mut().deferred.push(parked);
+    }
+
+    /// Every parked read, for the host to try again (it parks again what still waits).
+    pub fn take_deferred(&self) -> Vec<Deferred> {
+        std::mem::take(&mut self.0.borrow_mut().deferred)
+    }
+
+    /// Tells the session followers to refetch everything they hold (the host lost track of what
+    /// they know, e.g. after a reattach rebuilt the sessions).
+    pub fn resync_sessions(&self, ts: u64) {
+        let mut s = self.0.borrow_mut();
+        s.seen.clear();
+        let head_seq = s.seq;
+        s.emit(ts, Event::Resync { head_seq }, Audience::Sessions);
     }
 
     /// True while a client follows sessions: only then does the host diff them.
@@ -234,7 +262,6 @@ impl InProcess {
 
 impl InProcess {
     /// Starts telling this client about session changes. Idempotent.
-    #[allow(dead_code)] // no screen follows sessions yet (the sidebar moves in a later card); the tests do
     pub fn follow_sessions(&mut self) {
         if !self.sessions {
             self.sessions = true;
@@ -349,6 +376,187 @@ impl BoardMirror {
             self.dirty = false;
         }
         self.by_project.entry(key.to_string()).or_insert_with(|| Arc::new(self.cards.iter().filter(|c| c.project == key).cloned().collect())).clone()
+    }
+}
+
+
+/// One session as a client sees it: its facts and a window of its transcript. The window is the
+/// newest page and whatever came after, plus older pages the view asked for; it never holds more
+/// than was asked, so a long transcript is not copied whole.
+pub struct MirrorSession {
+    pub info: moe_proto::SessionInfo,
+    /// Index (in the host's transcript) of `items[0]`.
+    pub base: usize,
+    pub items: Vec<moe_proto::Item>,
+    /// How many items the host's transcript has, as far as events and pages told.
+    pub total: usize,
+    /// False until the host's answer for this session arrives (and again after a `Resync`).
+    fetched: bool,
+    /// The id of the `GetTranscriptPage` in flight, if any.
+    page_in_flight: Option<String>,
+}
+
+impl MirrorSession {
+    /// True when older items exist on the host than the window holds.
+    #[allow(dead_code)] // as above
+    pub fn has_older(&self) -> bool {
+        self.base > 0
+    }
+}
+
+/// The sessions as a client sees them, kept current by events (ADR 0049, phase 1.6). The UI of a
+/// client reads this instead of the host's transcripts, and never sees an ACP type: items are
+/// `moe_core::Item`s, exactly what the store holds.
+#[derive(Default)]
+pub struct SessionMirror {
+    sessions: HashMap<String, MirrorSession>,
+    /// Page request ids to the session they were for.
+    asked: HashMap<String, String>,
+}
+
+/// The newest page a first fetch asks for.
+pub const FIRST_PAGE: usize = 100;
+
+impl SessionMirror {
+    #[allow(dead_code)] // read by the views when they move to the client (#350); the tests do now
+    pub fn session(&self, key: &str) -> Option<&MirrorSession> {
+        self.sessions.get(key)
+    }
+
+    #[allow(dead_code)] // as above
+    pub fn keys(&self) -> impl Iterator<Item = &str> {
+        self.sessions.keys().map(String::as_str)
+    }
+
+    /// The commands the mirror needs sent now: the newest page of each session it knows and has not
+    /// fetched. Pass each command's id back to [`Self::sent`].
+    pub fn wanted(&self, limit: usize) -> Vec<(String, Command)> {
+        self.sessions
+            .iter()
+            .filter(|(_, s)| !s.fetched && s.page_in_flight.is_none())
+            .map(|(k, _)| (k.clone(), Command::GetTranscriptPage { session_id: k.clone(), before: None, limit }))
+            .collect()
+    }
+
+    /// Older items for a session whose view scrolled up: the page before the window.
+    #[allow(dead_code)] // as above: the view asks for older pages when it scrolls up
+    pub fn older(&self, key: &str, limit: usize) -> Option<Command> {
+        let s = self.sessions.get(key).filter(|s| s.fetched && s.has_older() && s.page_in_flight.is_none())?;
+        Some(Command::GetTranscriptPage { session_id: key.to_string(), before: Some(s.base), limit })
+    }
+
+    /// Records that `id` is the in-flight page request for `key`.
+    pub fn sent(&mut self, key: &str, id: String) {
+        if let Some(s) = self.sessions.get_mut(key) {
+            s.page_in_flight = Some(id.clone());
+            self.asked.insert(id, key.to_string());
+        }
+    }
+
+    /// Folds one envelope in. Returns true when something a view shows changed.
+    pub fn apply(&mut self, env: Envelope) -> bool {
+        match env.event {
+            Event::SessionUpserted { session } => {
+                if let Some(s) = self.sessions.get_mut(&session.session_id) {
+                    s.info = session;
+                } else {
+                    let key = session.session_id.clone();
+                    self.sessions.insert(key, MirrorSession { info: session, base: 0, items: Vec::new(), total: 0, fetched: false, page_in_flight: None });
+                }
+                true
+            }
+            Event::StatusChanged { session_id, status } => match self.sessions.get_mut(&session_id) {
+                Some(s) => {
+                    s.info.status = status;
+                    true
+                }
+                None => false,
+            },
+            Event::ItemAppended { session_id, index, item } => {
+                let Some(s) = self.sessions.get_mut(&session_id) else { return false };
+                s.total = s.total.max(index + 1);
+                if !s.fetched {
+                    // The page that is coming covers it.
+                    return false;
+                }
+                let end = s.base + s.items.len();
+                if index == end {
+                    s.items.push(item);
+                } else if index >= s.base && index < end {
+                    // Seen already (the page was cut after it): same index, same item.
+                    s.items[index - s.base] = item;
+                } else if index > end {
+                    // A gap: events were lost. Drop the window and fetch again.
+                    s.items.clear();
+                    s.base = 0;
+                    s.fetched = false;
+                    return true;
+                } else {
+                    return false;
+                }
+                true
+            }
+            Event::ItemUpdated { session_id, index, item } => {
+                let Some(s) = self.sessions.get_mut(&session_id) else { return false };
+                if s.fetched && index >= s.base && index < s.base + s.items.len() {
+                    s.items[index - s.base] = item;
+                    return true;
+                }
+                false
+            }
+            Event::Resync { .. } => {
+                for s in self.sessions.values_mut() {
+                    s.items.clear();
+                    s.base = 0;
+                    s.fetched = false;
+                    s.page_in_flight = None;
+                }
+                self.asked.clear();
+                false
+            }
+            Event::Reply { id, data } => match self.asked.remove(&id) {
+                Some(key) => self.page(&key, &data),
+                None => false,
+            },
+            Event::Error { id: Some(id), message, .. } => {
+                if let Some(key) = self.asked.remove(&id) {
+                    tracing::error!(%key, %message, "transcript page refused");
+                    if let Some(s) = self.sessions.get_mut(&key) {
+                        s.page_in_flight = None;
+                    }
+                }
+                false
+            }
+            _ => false,
+        }
+    }
+
+    /// A `GetTranscriptPage` answer: `{"items": [{"index", "item"}], "total", "has_more", "loaded"}`.
+    fn page(&mut self, key: &str, data: &serde_json::Value) -> bool {
+        let Some(s) = self.sessions.get_mut(key) else { return false };
+        s.page_in_flight = None;
+        let items: Vec<(usize, moe_proto::Item)> = data["items"]
+            .as_array()
+            .map_or_default(|a| a.iter().filter_map(|e| Some((usize::try_from(e["index"].as_u64()?).ok()?, serde_json::from_value(e["item"].clone()).ok()?))).collect());
+        s.total = data["total"].as_u64().and_then(|n| usize::try_from(n).ok()).unwrap_or(s.total).max(items.last().map_or(0, |(i, _)| i + 1));
+        let Some(first) = items.first().map(|(i, _)| *i) else {
+            s.fetched = true;
+            return true;
+        };
+        let last = items.last().map_or(first, |(i, _)| *i);
+        let page: Vec<moe_proto::Item> = items.into_iter().map(|(_, it)| it).collect();
+        if s.fetched && !s.items.is_empty() && last + 1 == s.base {
+            // The page before the window: prepend.
+            let mut joined = page;
+            joined.append(&mut s.items);
+            s.items = joined;
+            s.base = first;
+        } else {
+            s.items = page;
+            s.base = first;
+        }
+        s.fetched = true;
+        true
     }
 }
 
