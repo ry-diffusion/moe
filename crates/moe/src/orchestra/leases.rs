@@ -3,32 +3,13 @@ use gpui::Context;
 use crate::app::Moe;
 use crate::store;
 use super::LEASE;
-use moe_host::orchestra::leases::{archive_flag, set_archive_flag, should_auto_unarchive, ttl_expired, keeps_lease, should_stop_finished_agent, should_auto_archive};
+use moe_host::orchestra::leases::{archive_flag, set_archive_flag, ttl_expired, keeps_lease, should_stop_finished_agent, should_auto_archive};
 
 impl Moe {
-    /// Brings an automatically archived session back (before a message reaches it).
+    /// Brings an automatically archived session back (before a message reaches it); the host decides and writes.
     pub fn auto_unarchive(&mut self, sid: u64, cx: &mut Context<Self>) {
-        let Some(s) = self.host.sessions.iter_mut().find(|s| s.id == sid && s.archived) else { return };
-        if archive_flag(&s.key).as_deref() != Some("auto") {
-            return;
-        }
-        tracing::info!(sid, key = %s.key, "auto-unarchived: it needs something again");
-        s.archived = false;
-        set_archive_flag(&s.key, "");
-        self.save(sid);
-        cx.notify();
-    }
-
-    /// The card of a worker/reviewer moved: its automatically archived sessions come back if it needs them.
-    pub fn auto_unarchive_for_card(&mut self, card_id: i64, lane: &str, cx: &mut Context<Self>) {
-        let ids: Vec<u64> = self
-            .host.sessions
-            .iter()
-            .filter(|s| s.card_id == Some(card_id) && s.archived && should_auto_unarchive(&s.role, Some(lane), archive_flag(&s.key).as_deref() == Some("auto")))
-            .map(|s| s.id)
-            .collect();
-        for id in ids {
-            self.auto_unarchive(id, cx);
+        if self.host.auto_unarchive(sid) {
+            cx.notify();
         }
     }
 
@@ -140,7 +121,7 @@ impl Moe {
             self.card_lane_changed(id, "building");
             if let Some(c) = self.cached_card(id) {
                 // The worker is fenced above, so the target is idle: free it as a move to the inbox does (ADR 0036).
-                if super::cards::frees_target("building", &c.lane)
+                if moe_host::orchestra::cards::frees_target("building", &c.lane)
                     && let Some(w) = c.worktree.clone().map(PathBuf::from)
                 {
                     cx.background_executor().spawn(async move { super::clean_target(&w) }).detach();

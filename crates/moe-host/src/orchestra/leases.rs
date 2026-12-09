@@ -2,6 +2,7 @@
 
 use crate::store;
 use super::AGENT_TTL;
+use crate::host::Host;
 
 /// Whether an active session keeps its card's lease alive: the worker that holds it, or the
 /// reviewer while the card is in validating (gates and review can outlast the lease).
@@ -89,3 +90,29 @@ pub fn ttl_expired(idle: std::time::Duration, has_pending: bool, asleep: bool) -
 }
 
 
+
+impl Host {
+    /// Brings an automatically archived session back (before a message reaches it). Whether it came back.
+    pub fn auto_unarchive(&mut self, sid: u64) -> bool {
+        let Some(s) = self.sessions.iter_mut().find(|s| s.id == sid && s.archived) else { return false };
+        if archive_flag(&s.key).as_deref() != Some("auto") {
+            return false;
+        }
+        tracing::info!(sid, key = %s.key, "auto-unarchived: it needs something again");
+        s.archived = false;
+        set_archive_flag(&s.key, "");
+        self.save(sid);
+        true
+    }
+
+    /// The card of a worker/reviewer moved: its automatically archived sessions come back if it needs them.
+    pub fn auto_unarchive_for_card(&mut self, card_id: i64, lane: &str) -> bool {
+        let ids: Vec<u64> = self
+            .sessions
+            .iter()
+            .filter(|s| s.card_id == Some(card_id) && s.archived && should_auto_unarchive(&s.role, Some(lane), archive_flag(&s.key).as_deref() == Some("auto")))
+            .map(|s| s.id)
+            .collect();
+        ids.into_iter().fold(false, |any, id| self.auto_unarchive(id) | any)
+    }
+}

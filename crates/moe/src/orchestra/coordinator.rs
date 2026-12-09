@@ -1,6 +1,5 @@
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
-use std::sync::Arc;
 use gpui::Context;
 use moe_db::Card;
 use moe_core::Item;
@@ -233,23 +232,6 @@ impl Moe {
             }
         })
         .detach();
-    }
-
-    /// Puts a card the UI just changed into the cards caches, in place (same position: a move changes no sort key).
-    pub(crate) fn put_card_in_cache(&mut self, card: &Card) {
-        self.host.card_edits += 1;
-        self.publish_card(card);
-        Arc::make_mut(&mut self.host.cards_by_id).insert(card.id, card.clone());
-        let sorted = Arc::make_mut(&mut self.host.cards_sorted);
-        if let Some(slot) = sorted.iter_mut().find(|c| c.id == card.id) {
-            *slot = card.clone();
-        }
-    }
-
-    /// A card from the in-memory cache; the database only when the cache has not seen it yet.
-    pub(crate) fn cached_card(&self, id: i64) -> Option<Card> {
-        // The fallback was `self.cached_card(id)` (#314), which recursed forever on a miss.
-        self.host.cards_by_id.get(&id).cloned().or_else(|| store::read("card", |db| db.card(id)))
     }
 
     /// An idle compaction ended: flush notices that waited in the queue meanwhile and stop
