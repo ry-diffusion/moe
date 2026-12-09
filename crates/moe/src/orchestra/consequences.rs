@@ -96,6 +96,31 @@ pub(super) fn ack_mark(c: &Card) -> String {
     format!("consequences acknowledged {}", spec_key(c))
 }
 
+/// Whether the user's go-ahead for this card's spec is already on its log.
+fn ack_stored(c: &Card) -> bool {
+    let mark = ack_mark(c);
+    store::read("events", |db| db.events(c.id)).unwrap_or_default().iter().any(|e| e.kind == "decision" && e.text == mark)
+}
+
+/// Writes the go-ahead when the report gates the card and it is not there yet. The one writer: `spawn_worker`
+/// with `acknowledged` and the `AcknowledgeConsequences` command both come here. True when it wrote.
+fn record_ack(c: &Card, report: &Report, stored: bool) -> bool {
+    if stored || !(report.irreversible || report.max_axis() >= cq::GATE_AT) {
+        return false;
+    }
+    crate::store::log_card("ack", c.id, "decision", &ack_mark(c));
+    true
+}
+
+/// `AcknowledgeConsequences`: the user says go ahead without spawning anything; a later `spawn_worker` finds the mark.
+pub(crate) fn acknowledge_consequences(c: &Card) -> Result<String, String> {
+    let Some(report) = spec_report(c) else {
+        return Err(format!("card #{} has no consequences report yet; Moe is computing it. Try again then.", c.id));
+    };
+    let wrote = record_ack(c, &report, ack_stored(c));
+    Ok(if wrote { format!("consequences acknowledged on card #{}", c.id) } else { format!("card #{} needs no acknowledgement (none pending)", c.id) })
+}
+
 fn spec_report(c: &Card) -> Option<Report> {
     load(c.id, "spec").filter(|(rev, _)| *rev == spec_key(c)).map(|(_, r)| r)
 }
@@ -561,12 +586,11 @@ impl Moe {
 
     /// The gate in front of a worker (`spawn_worker`, and so Autopilot). `Ok(None)`: start. `Ok(Some(msg))`:
     /// the card was sent to `needs_you`. `Err`: the report is not ready, retry.
-    pub(super) fn consequences_gate(&mut self, card: &Card, acknowledged: bool, cx: &mut Context<Self>) -> Result<Option<String>, String> {
+    pub(crate) fn consequences_gate(&mut self, card: &Card, acknowledged: bool, cx: &mut Context<Self>) -> Result<Option<String>, String> {
         if !gate_enabled() {
             return Ok(None);
         }
-        let mark = ack_mark(card);
-        let stored_ack = store::read("events", |db| db.events(card.id)).unwrap_or_default().iter().any(|e| e.kind == "decision" && e.text == mark);
+        let stored_ack = ack_stored(card);
         let Some(report) = spec_report(card) else {
             if self.consequences.unavailable(card.id, &spec_key(card)) {
                 self.proceed_unreported(card, "spec", "analysis unavailable", cx);
@@ -575,8 +599,8 @@ impl Moe {
             self.request_consequences(card, false, false, false, None, cx);
             return Err(format!("card #{} has no consequences report yet; Moe is computing it (a cheap model, about a minute). Try again then.", card.id));
         };
-        if acknowledged && !stored_ack && (report.irreversible || report.max_axis() >= cq::GATE_AT) {
-            crate::store::log_card("ack", card.id, "decision", &mark);
+        if acknowledged {
+            record_ack(card, &report, stored_ack);
         }
         let acked = acknowledged || stored_ack;
         let Gate::Ask(question) = cq::gate(&report, true, acked) else { return Ok(None) };

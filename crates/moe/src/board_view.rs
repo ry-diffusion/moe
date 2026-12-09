@@ -890,7 +890,7 @@ impl Moe {
                     .border_color(if lane == "needs_you" && count > 0 { p.amber.opacity(0.32) } else { p.line })
                     .drag_over::<DragCard>(move |st, _, _, _| st.bg(p.sel).border_color(p.acc.opacity(0.6)))
                     .on_drop(cx.listener(move |this, d: &DragCard, _, cx| {
-                        if let Err(e) = this.move_card(d.id, lane, None, cx) {
+                        if let Err(e) = this.move_card_via_client(d.id, lane, cx) {
                             tracing::warn!(card = d.id, lane, error = %e, "card not moved");
                         }
                     }))
@@ -1230,7 +1230,7 @@ impl Moe {
                     let (e, lane) = (entity.clone(), *lane);
                     menu = menu.item(PopupMenuItem::new(label.clone()).on_click(move |_, _, cx| {
                         e.update(cx, |m, cx| {
-                            let _ = m.move_card(id, lane, None, cx);
+                            let _ = m.move_card_via_client(id, lane, cx);
                         });
                     }));
                 }
