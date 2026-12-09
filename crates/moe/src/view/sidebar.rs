@@ -372,7 +372,7 @@ impl Moe {
                         // The project row is its orchestrator: open it (or start one), like the old "Orchestrator" row.
                         this.start_orchestrator(pb.clone(), cx);
                     }))
-                    .context_menu(self.project_menu(proj, coord.is_some(), cx)),
+                    .context_menu(Self::project_menu(cx.entity(), proj, coord.is_some())),
             );
             if folded {
                 continue;
