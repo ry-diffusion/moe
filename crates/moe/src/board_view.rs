@@ -302,7 +302,7 @@ impl Moe {
     pub fn open_board(&mut self, project: PathBuf, cx: &mut Context<Self>) {
         tracing::info!(project = %project.display(), "board opened");
         self.board = Some(project);
-        self.current = None;
+        self.host.current = None;
         let (cards, revs) = self.refresh_board();
         self.ensure_consequences(&cards, &revs, cx);
         cx.notify();
@@ -321,7 +321,7 @@ impl Moe {
         let wip_max = prefs.wip_max;
         let waiting = cards.iter().filter(|c| c.in_wip() && c.lane == moe_proto::Lane::NeedsYou).count();
         let gates = crate::orchestra::gates_running();
-        let coord = self.coordinator(project).and_then(|c| self.sessions.iter().find(|s| s.id == c));
+        let coord = self.coordinator(project).and_then(|c| self.host.sessions.iter().find(|s| s.id == c));
         let (coord_id, coord_busy) = (coord.map(|c| c.id), coord.is_some_and(crate::session::Session::working));
 
         // The orchestrator's state and sanitized preview line.
@@ -931,7 +931,7 @@ impl Moe {
         let p = *p;
         let i = &self.i18n;
         let mono = cx.theme().mono_font_family.clone();
-        let worker = c.worker.as_ref().and_then(|k| self.sessions.iter().find(|s| &s.key == k));
+        let worker = c.worker.as_ref().and_then(|k| self.host.sessions.iter().find(|s| &s.key == k));
         let wid = worker.map(|w| w.id);
         let (id, title) = (c.id, c.title.clone());
 

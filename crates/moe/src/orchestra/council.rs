@@ -311,7 +311,7 @@ impl Moe {
     /// A tool-permission prompt of a worker in an FSD project.
     pub(crate) fn council_permission(&mut self, sid: u64, idx: usize, cx: &mut Context<Self>) {
         let Some(project) = self.project_of(sid) else { return };
-        let Some(s) = self.sessions.iter().find(|s| s.id == sid).filter(|s| s.role == "worker") else { return };
+        let Some(s) = self.host.sessions.iter().find(|s| s.id == sid).filter(|s| s.role == "worker") else { return };
         let Some(moe_core::Item::Permission(p)) = s.t.items.get(idx).filter(|it| matches!(it, moe_core::Item::Permission(p) if p.answer.is_none() && p.questions.is_empty())) else { return };
         // Default-deny: Bash, network and MCP tools can publish or delete; the user answers those.
         if !p.tool.as_deref().is_some_and(cn::permission_eligible) {
@@ -452,7 +452,7 @@ impl Moe {
     /// The worker that asked gets the answer and the card goes back to work; without a live
     /// worker the card returns to the inbox with the answer in its notes.
     fn council_resume(&mut self, card: &Card, record: &str, cx: &mut Context<Self>) {
-        let worker = card.session_key.as_ref().and_then(|k| self.sessions.iter().find(|s| &s.key == k && s.role == "worker" && !s.archived)).map(|s| s.id);
+        let worker = card.session_key.as_ref().and_then(|k| self.host.sessions.iter().find(|s| &s.key == k && s.role == "worker" && !s.archived)).map(|s| s.id);
         let lane = if worker.is_some() { "building" } else { "inbox" };
         if self.move_card(card.id, lane, None, cx).is_err() {
             return;
@@ -510,7 +510,7 @@ impl Moe {
                 let was_permission = d.question.starts_with(PERMISSION_QUESTION);
                 let note = format!("The user overturned the council's decision ({}). Question: {}{}", d.choice, short(&d.question, 400), if was_permission { ". The tool call was already allowed or rejected; overturning cannot undo it" } else { "" });
                 let _ = self.move_card(c.id, "needs_you", Some(&note), cx);
-                if let Some(wid) = c.session_key.as_ref().and_then(|k| self.sessions.iter().find(|s| &s.key == k && s.role == "worker" && !s.archived)).map(|s| s.id) {
+                if let Some(wid) = c.session_key.as_ref().and_then(|k| self.host.sessions.iter().find(|s| &s.key == k && s.role == "worker" && !s.archived)).map(|s| s.id) {
                     self.send_system(wid, format!("[moe] The user overturned the council's decision ({}). Stop and wait: the user will answer this question: {}", d.choice, short(&d.question, 600)), "note", cx);
                 }
             }

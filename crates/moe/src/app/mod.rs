@@ -72,10 +72,9 @@ pub struct Worktree {
 
 pub struct Moe {
     pub i18n: I18n,
-    pub sessions: Vec<Session>,
-    pub current: Option<u64>,
+    /// The host's state and runtime (card #353): sessions, queues, notices. No GPUI inside.
+    pub host: moe_host::host::Host,
     pub(crate) check_watches: Vec<crate::checks::Watch>,
-    next_id: u64,
     pub composer: Entity<TextareaState>,
     pub attachments: Vec<Img>,
     /// Design frames/layers dragged into the composer (`design_ref.rs`).
@@ -226,12 +225,6 @@ pub struct Moe {
     pub(crate) card_edits: u64,
     settings_refreshed: Instant,
     limits_in_flight: bool,
-    /// [moe] notes waiting for a busy coordinator, per coordinator session.
-    pub coord_queue: HashMap<u64, Vec<String>>,
-    /// Routine notes held back for a digest (when the first one arrived, the notes), per coordinator (card #214).
-    pub coord_later: HashMap<u64, (Instant, Vec<crate::orchestra::notices::Routine>)>,
-    /// The last `pending_queues` text written (ADR 0038), to skip identical writes.
-    pub(crate) pending_saved: String,
     /// The launch load of transcripts finished and the sessions were reattached (card #285).
     pub(crate) launched: bool,
     /// Repeated identical messages between two sessions (card #160).
@@ -458,10 +451,8 @@ impl Moe {
         let cwd = s.cwd.clone().filter(|p| p.is_dir()).unwrap_or_else(moe_db::home_dir);
         let mut me = Moe {
             i18n,
-            sessions: vec![],
-            current: None,
+            host: moe_host::host::Host::new(),
             check_watches: crate::checks::load(),
-            next_id: 1,
             composer,
             attachments: vec![],
             design_refs: crate::design_ref::Refs::default(),
@@ -555,9 +546,6 @@ impl Moe {
             card_edits: 0,
             settings_refreshed: Instant::now(),
             limits_in_flight: false,
-            coord_queue: HashMap::new(),
-            coord_later: HashMap::new(),
-            pending_saved: String::new(),
             launched: false,
             loop_guard: moe_core::loopguard::LoopGuard::default(),
             integrating: None,
@@ -606,14 +594,14 @@ impl Moe {
             }).expect("thread spawn");
         }
         // Sessions from earlier launches, newest first; they reconnect (and resume) on the next message.
-        let mut n = me.next_id;
+        let mut n = me.host.next_id;
         let saved = crate::store::load_rows(|| {
             n += 1;
             n - 1
         });
-        me.next_id = n;
+        me.host.next_id = n;
         // Already in the user's drag order, newest first among the rest.
-        me.sessions = saved;
+        me.host.sessions = saved;
         me.restore_cuts();
         me.restore_pending();
         // Transcripts load in the background; when they are in, agents that kept running under
@@ -723,7 +711,7 @@ impl Moe {
                 let _ = this.update(cx, |this, cx| {
                     for (agent, models) in found {
                         this.discovered_models.entry(agent).or_insert_with(|| models.clone());
-                        for s in &mut this.sessions {
+                        for s in &mut this.host.sessions {
                             if s.agent == agent && crate::session::is_placeholder_models(&s.models) {
                                 s.models.clone_from(&models);
                             }
@@ -820,7 +808,7 @@ impl Moe {
                     return None;
                 }
                 let mut snaps = std::mem::take(&mut this.sb_search.snaps);
-                crate::search::refresh_snapshots(&mut snaps, this.sessions.iter());
+                crate::search::refresh_snapshots(&mut snaps, this.host.sessions.iter());
                 Some(snaps)
             }) else {
                 return;
@@ -861,7 +849,7 @@ impl Moe {
                     return None;
                 }
                 let mut snaps = std::mem::take(&mut this.arch_search.snaps);
-                crate::search::refresh_snapshots(&mut snaps, this.sessions.iter().filter(|s| s.archived));
+                crate::search::refresh_snapshots(&mut snaps, this.host.sessions.iter().filter(|s| s.archived));
                 Some(snaps)
             }) else {
                 return;
@@ -948,7 +936,7 @@ impl Moe {
         {
             return m.clone();
         }
-        if let Some(s) = self.sessions.iter().find(|s| s.agent == agent && !crate::session::is_placeholder_models(&s.models)) {
+        if let Some(s) = self.host.sessions.iter().find(|s| s.agent == agent && !crate::session::is_placeholder_models(&s.models)) {
             return s.models.clone();
         }
         crate::session::default_models(agent)

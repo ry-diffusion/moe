@@ -22,7 +22,7 @@ pub(crate) fn key_of(s: &Session) -> String {
 impl Moe {
     /// When the agent account of session `sid` wakes up, if it sleeps.
     pub fn sleeping_until(&self, sid: u64) -> Option<i64> {
-        self.sessions.iter().find(|s| s.id == sid).and_then(|s| self.sleep_until_of(s))
+        self.host.sessions.iter().find(|s| s.id == sid).and_then(|s| self.sleep_until_of(s))
     }
 
     /// When the agent account of `s` wakes up, if it sleeps. The one rule behind the TTL,
@@ -56,7 +56,7 @@ impl Moe {
     /// Which sessions were cut by the limit is saved with the sleep, so a restart still
     /// continues them on wake (ADR 0002).
     pub(super) fn save_cuts(&self) {
-        let keys: Vec<&str> = self.sessions.iter().filter(|s| s.sleep_cut).map(|s| s.key.as_str()).collect();
+        let keys: Vec<&str> = self.host.sessions.iter().filter(|s| s.sleep_cut).map(|s| s.key.as_str()).collect();
         let json = serde_json::json!(keys).to_string();
         store::send("save sleep cuts", move |db| db.set_setting("sleep_cut", &json));
     }
@@ -64,7 +64,7 @@ impl Moe {
     /// Marks the sessions a previous run left cut (called once after the sessions load).
     pub(super) fn restore_cuts(&mut self) {
         let keys: Vec<String> = store::read("load sleep cuts", |db| db.setting("sleep_cut")).flatten().and_then(|t| serde_json::from_str(&t).ok()).unwrap_or_default();
-        for s in self.sessions.iter_mut().filter(|s| keys.contains(&s.key)) {
+        for s in self.host.sessions.iter_mut().filter(|s| keys.contains(&s.key)) {
             s.sleep_cut = true;
         }
     }
@@ -73,7 +73,7 @@ impl Moe {
     /// toast, per the setting); any other failure of a sleeping agent's session marks the turn
     /// as cut so it continues on wake.
     pub(super) fn turn_failed(&mut self, sid: u64, msg: &str, reported_at: Option<i64>, cx: &mut Context<Self>) {
-        let Some(s) = self.sessions.iter().find(|s| s.id == sid) else { return };
+        let Some(s) = self.host.sessions.iter().find(|s| s.id == sid) else { return };
         let (agent, profile) = (s.agent, s.profile_id.clone());
         let codex = agent == moe_acp::AgentKind::Codex;
         let quota_failure = if codex {
@@ -128,7 +128,7 @@ impl Moe {
             return;
         }
         if sleep::free_wake(asleep, started, now, true) {
-            let sessions: Vec<u64> = self.sessions.iter().filter(|s| !s.archived && key_of(s) == key).map(|s| s.id).collect();
+            let sessions: Vec<u64> = self.host.sessions.iter().filter(|s| !s.archived && key_of(s) == key).map(|s| s.id).collect();
             tracing::info!(key, ?sessions, reason = "usage poll shows free quota", "automatic wake");
             self.wake_agent(&key, cx);
         }
@@ -146,7 +146,7 @@ impl Moe {
         }
         let mut projects = BTreeSet::new();
         let mut n = 0;
-        for s in self.sessions.iter_mut().filter(|s| !s.archived && s.role != "side" && s.agent == agent && s.profile_id.as_deref() == profile) {
+        for s in self.host.sessions.iter_mut().filter(|s| !s.archived && s.role != "side" && s.agent == agent && s.profile_id.as_deref() == profile) {
             n += 1;
             s.sleep_cut |= s.turn_active();
             if let Some(c) = s.card_id.and_then(|c| store::read("card", |db| db.card(c)))
@@ -176,7 +176,7 @@ impl Moe {
         }
         self.save_sleeps();
         let roster: Vec<Sleeper> = self
-            .sessions
+            .host.sessions
             .iter()
             .map(|s| Sleeper { id: s.id, key: key_of(s), role: s.role.as_str(), queued: s.queued.len() + s.queue.len(), cut: s.sleep_cut && !s.running && !s.connecting, archived: s.archived })
             .collect();
@@ -198,7 +198,7 @@ impl Moe {
 
     /// The "Wake now" action of a sleeping session's agent.
     pub fn wake_now(&mut self, sid: u64, cx: &mut Context<Self>) {
-        if let Some(key) = self.sessions.iter().find(|s| s.id == sid).map(key_of) {
+        if let Some(key) = self.host.sessions.iter().find(|s| s.id == sid).map(key_of) {
             self.wake_agent(&key, cx);
         }
     }

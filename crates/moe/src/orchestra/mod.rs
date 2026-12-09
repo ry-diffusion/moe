@@ -42,12 +42,12 @@ pub use moe_host::orchestra::*;
 impl Moe {
     /// The project's coordinator session, if the orchestrator is on.
     pub fn coordinator(&self, project: &Path) -> Option<u64> {
-        self.sessions.iter().find(|s| s.role == "coordinator" && s.cwd == project && !s.archived).map(|s| s.id)
+        self.host.sessions.iter().find(|s| s.role == "coordinator" && s.cwd == project && !s.archived).map(|s| s.id)
     }
 
     /// The project a session works for: its card's, or its folder.
     pub(crate) fn project_of(&self, sid: u64) -> Option<PathBuf> {
-        let s = self.sessions.iter().find(|s| s.id == sid)?;
+        let s = self.host.sessions.iter().find(|s| s.id == sid)?;
         // The cards cache is rebuilt on every board change; the database is only asked for a card it lacks.
         let card = s.card_id.and_then(|id| self.cards_by_id.get(&id).cloned().or_else(|| store::read("card", |db| db.card(id))));
         match card {

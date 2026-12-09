@@ -687,7 +687,7 @@ impl Moe {
         let now = Instant::now();
         let typed = !self.composer.read(cx).value().trim().is_empty();
         let youngest = self
-            .sessions
+            .host.sessions
             .iter()
             .filter(|s| matches!(s.role.as_str(), "worker" | "reviewer") && !s.archived && s.client.is_some())
             .filter_map(|s| age_from_key(&s.key))

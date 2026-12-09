@@ -60,7 +60,7 @@ impl Moe {
 
     pub(crate) fn layout_mut(&mut self, sid: u64) -> &mut Layout {
         if !self.layouts.contains_key(&sid) {
-            let key = self.sessions.iter().find(|s| s.id == sid).map_or_default(|s| s.key.clone());
+            let key = self.host.sessions.iter().find(|s| s.id == sid).map_or_default(|s| s.key.clone());
             let saved = crate::store::read("tiles", |db| db.setting(&format!("tiles:{key}"))).flatten().and_then(|t| serde_json::from_str::<Layout>(&t).ok());
             let mut layout = saved.unwrap_or_default();
             layout.alloc_ids();
@@ -74,7 +74,7 @@ impl Moe {
             return;
         }
         self.panels.last_save = Some(Instant::now());
-        let key = self.sessions.iter().find(|s| s.id == sid).map_or_default(|s| s.key.clone());
+        let key = self.host.sessions.iter().find(|s| s.id == sid).map_or_default(|s| s.key.clone());
         if let Some(l) = self.layouts.get(&sid) {
             let json = serde_json::to_string(l).unwrap_or_default();
             crate::store::send("tiles", move |db| db.set_setting(&format!("tiles:{key}"), &json));
@@ -87,7 +87,7 @@ impl Moe {
 
     /// Opens or closes a pane in the current session (Claude's toggleSidePane).
     pub fn toggle_pane(&mut self, pane: Pane, window: &mut Window, cx: &mut Context<Self>) {
-        let Some(sid) = self.current else { return };
+        let Some(sid) = self.host.current else { return };
         let flex = self.pane_flex;
         let opened = self.layout_mut(sid).toggle(pane, flex);
         tracing::info!(?pane, opened, "pane toggled");
@@ -109,7 +109,7 @@ impl Moe {
 
     /// Hides or restores the whole dock for the selected session.
     pub fn toggle_side_area(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let Some(sid) = self.current else { return };
+        let Some(sid) = self.host.current else { return };
         let flex = self.pane_flex;
         let layout = self.layout_mut(sid);
         layout.toggle_side(flex);
@@ -404,7 +404,7 @@ impl Moe {
                 }
                 let resize = move |this: &mut Self, point, done, cx: &mut Context<Self>| {
                     let Some(d) = this.panels.split_drag else { return };
-                    if d.session != sid || d.stack != stack || this.current != Some(sid) {
+                    if d.session != sid || d.stack != stack || this.host.current != Some(sid) {
                         return;
                     }
                     if done {
@@ -772,7 +772,7 @@ impl Moe {
 
     fn pane_choices(&self, sid: u64) -> Vec<Pane> {
         let mut panes = Pane::MENU.to_vec();
-        if self.sessions.iter().any(|s| s.id == sid && !s.t.artifacts.is_empty()) {
+        if self.host.sessions.iter().any(|s| s.id == sid && !s.t.artifacts.is_empty()) {
             panes.push(Pane::Artifact);
         }
         panes

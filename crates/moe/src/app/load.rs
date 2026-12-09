@@ -43,12 +43,12 @@ impl Moe {
     /// Launch: loads the transcripts of every session that is not archived (archived ones load when
     /// opened), then reattaches, resumes and delivers what was pending.
     pub(super) fn load_transcripts_at_launch(&mut self, cx: &mut Context<Self>) {
-        let keys: Vec<String> = self.sessions.iter().filter(|s| !s.archived && !s.transcript_loaded).map(|s| s.key.clone()).collect();
-        for s in self.sessions.iter_mut().filter(|s| keys.contains(&s.key)) {
+        let keys: Vec<String> = self.host.sessions.iter().filter(|s| !s.archived && !s.transcript_loaded).map(|s| s.key.clone()).collect();
+        for s in self.host.sessions.iter_mut().filter(|s| keys.contains(&s.key)) {
             s.transcript_loading = true;
         }
         // The probe (a socket connect per session, git for rows without a branch) runs beside the read.
-        let probe_for: Vec<(String, std::path::PathBuf, bool, bool)> = self.sessions.iter().map(|s| (s.key.clone(), s.cwd.clone(), s.archived, s.branch_name.is_none())).collect();
+        let probe_for: Vec<(String, std::path::PathBuf, bool, bool)> = self.host.sessions.iter().map(|s| (s.key.clone(), s.cwd.clone(), s.archived, s.branch_name.is_none())).collect();
         cx.spawn(async move |this, cx| {
             let probe = cx.background_executor().spawn(async move { launch_probe(&probe_for) });
             let loaded = crate::store::read_async("load transcripts", move |db| crate::store::load_transcripts(db, &keys)).await;
@@ -81,7 +81,7 @@ impl Moe {
     fn apply_loaded(&mut self, loaded: Vec<LoadedTranscript>, cx: &mut Context<Self>) {
         let mut ids = vec![];
         for l in loaded {
-            if let Some(s) = self.sessions.iter_mut().find(|s| s.key == l.key) {
+            if let Some(s) = self.host.sessions.iter_mut().find(|s| s.key == l.key) {
                 // What the load read is on disk as it is: a restart need not save it again (card #336).
                 if s.apply_transcript(l.t)
                     && let Some(seed) = l.seed
@@ -92,7 +92,7 @@ impl Moe {
             }
         }
         // A session that was not found in the database stays unloaded and unsaved: nothing to overwrite.
-        for s in &mut self.sessions {
+        for s in &mut self.host.sessions {
             s.transcript_loading = false;
         }
         // Reads parked for a transcript that just came in.
@@ -115,13 +115,13 @@ impl Moe {
     /// After the launch load: what used to run in `Moe::new` once the transcripts were in memory.
     fn finish_launch(&mut self, probe: LaunchProbe, cx: &mut Context<Self>) {
         self.launched = true;
-        for s in &mut self.sessions {
+        for s in &mut self.host.sessions {
             if s.branch_name.is_none() {
                 s.branch_name = probe.branches.get(&s.key).cloned();
             }
         }
         // Agents that kept running under their holders while Moe was closed.
-        let alive: Vec<u64> = self.sessions.iter().filter(|s| probe.alive.contains(&s.key)).map(|s| s.id).collect();
+        let alive: Vec<u64> = self.host.sessions.iter().filter(|s| probe.alive.contains(&s.key)).map(|s| s.id).collect();
         for id in alive {
             self.reattach(id, cx);
         }
@@ -154,10 +154,10 @@ mod tests {
     #[test]
     fn pending_queues_are_restored_before_the_first_send_can_happen() {
         let mut sessions = vec![unloaded("abc")];
-        let mut snap = crate::pending::Snapshot::default();
-        snap.queued.insert("abc".into(), vec![crate::pending::store_message(&crate::session::PendingMessage::new("hi".into(), vec![], None))]);
+        let mut snap = moe_host::pending::Snapshot::default();
+        snap.queued.insert("abc".into(), vec![moe_host::pending::store_message(&crate::session::PendingMessage::new("hi".into(), vec![], None))]);
         let mut cq = std::collections::HashMap::new();
-        super::super::queue::apply_pending_for_test(&snap, &mut sessions, &mut cq);
+        moe_host::host::apply_pending(&snap, &mut sessions, &mut cq);
         assert_eq!(sessions[0].queued.len(), 1, "restored");
         assert!(!sessions[0].can_send(), "but nothing may go out until the transcript is in");
         let mut t = moe_core::Transcript::default();

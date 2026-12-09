@@ -448,8 +448,8 @@ impl Moe {
         let worker = card
             .session_key
             .as_ref()
-            .and_then(|k| self.sessions.iter().find(|s| &s.key == k))
-            .or_else(|| self.sessions.iter().find(|s| s.card_id == Some(id) && !s.archived))
+            .and_then(|k| self.host.sessions.iter().find(|s| &s.key == k))
+            .or_else(|| self.host.sessions.iter().find(|s| s.card_id == Some(id) && !s.archived))
             .map(|w| {
                 let st = if w.connecting {
                     i.t("worker-starting")

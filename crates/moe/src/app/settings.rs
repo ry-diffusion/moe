@@ -87,7 +87,7 @@ impl Moe {
     /// Sleeping agents (plan limit) and agents waiting on the user (permission or question) don't count.
     fn keep_awake_working(&self) -> usize {
         let agents = self
-            .sessions
+            .host.sessions
             .iter()
             .filter(|s| !s.archived && s.working() && !self.is_asleep(s) && !s.t.items.iter().any(|it| matches!(it, Item::Permission(p) if p.answer.is_none())))
             .count();
@@ -96,7 +96,7 @@ impl Moe {
 
     pub fn set_perm_mode(&mut self, mode: String, cx: &mut Context<Self>) {
         tracing::info!(%mode, "permission mode");
-        if let Some(s) = self.current.and_then(|id| self.sessions.iter_mut().find(|s| s.id == id)) {
+        if let Some(s) = self.host.current.and_then(|id| self.host.sessions.iter_mut().find(|s| s.id == id)) {
             s.perm_mode.clone_from(&mode);
             s.choice_dirty = true;
             // Takes effect now, not on the next message: answer what is already waiting.
@@ -121,7 +121,7 @@ impl Moe {
     /// prompt) or for the next new one.
     pub fn set_choice(&mut self, model: Option<String>, effort: Option<String>, cx: &mut Context<Self>) {
         tracing::info!(?model, ?effort, "model picked");
-        if let Some(s) = self.current.and_then(|id| self.sessions.iter_mut().find(|s| s.id == id)) {
+        if let Some(s) = self.host.current.and_then(|id| self.host.sessions.iter_mut().find(|s| s.id == id)) {
             // Efforts depend on the model: drop one the new model does not offer.
             let keep = effort.filter(|e| model.as_ref().or(s.model.as_ref()).and_then(|m| s.models.iter().find(|x| &x.id == m)).is_none_or(|m| m.efforts.contains(e)));
             s.model = model;
@@ -181,7 +181,7 @@ impl Moe {
 
     pub fn set_level(&mut self, level: Level, cx: &mut Context<Self>) {
         self.level = level;
-        if let Some(id) = self.current
+        if let Some(id) = self.host.current
             && let Some(s) = self.session_mut(id)
         {
             s.level = level;
@@ -194,7 +194,7 @@ impl Moe {
         self.agent = agent;
         let models = self.models_for(agent);
         // Also switch an unstarted current session so picking an engine before turn 1 works live.
-        if let Some(id) = self.current
+        if let Some(id) = self.host.current
             && let Some(s) = self.session_mut(id)
             && s.client.is_none()
             && s.acp_id.is_none()

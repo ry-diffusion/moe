@@ -76,7 +76,7 @@ fn the_343_fold_gives_identical_items_through_the_host(cx: &mut TestAppContext) 
     }
     deliver(&m, vcx, id, events, 1);
     let (base, got) = mirror_items(&m, vcx, "h349-fold");
-    let host = m.update(vcx, |m, _| m.sessions.iter().find(|s| s.id == id).unwrap().t.items.clone());
+    let host = m.update(vcx, |m, _| m.host.sessions.iter().find(|s| s.id == id).unwrap().t.items.clone());
     assert_eq!(base, 0);
     assert_eq!(got, reference.items, "the client sees what the fold alone gives");
     assert_eq!(got, host, "and what the host holds");
@@ -106,20 +106,20 @@ fn a_reattach_after_a_restart_gives_the_same_transcript(cx: &mut TestAppContext)
     let saved_at = events.len() as u64;
     deliver(&m, vcx, id, events, 1);
     // Saved with the replay point, then the process goes away.
-    m.update(vcx, |m, _| crate::store::save_full(m.sessions.iter().find(|s| s.id == id).unwrap(), None));
+    m.update(vcx, |m, _| crate::store::save_full(m.host.sessions.iter().find(|s| s.id == id).unwrap(), None));
     crate::store::flush();
     let row = crate::store::read("saved row", moe_db::Db::sessions).unwrap().into_iter().find(|r| r.key == "h349-restart").expect("saved");
     assert_eq!(row.last_seq, i64::try_from(saved_at).unwrap(), "the replay point is saved with the transcript");
     // The new process: the session is back from the store, its transcript read, and nobody follows yet.
     m.update(vcx, |m, _| {
         m.session_client = None;
-        let old = m.sessions.iter().position(|s| s.id == id).unwrap();
+        let old = m.host.sessions.iter().position(|s| s.id == id).unwrap();
         let mut fresh = Session::new(id, moe_acp::AgentKind::Claude, "/tmp/h349".into(), moe_core::Level::default());
         fresh.key = "h349-restart".into();
         fresh.role = "chat".into();
         fresh.transcript_loaded = false;
         fresh.last_seq = u64::try_from(row.last_seq).unwrap();
-        m.sessions[old] = fresh;
+        m.host.sessions[old] = fresh;
     });
     let loaded = crate::store::read("load", |db| crate::store::load_transcripts(db, &["h349-restart".to_string()])).unwrap().remove(0);
     m.update(vcx, |m, _| assert!(m.session_mut(id).unwrap().apply_transcript(loaded.t)));
@@ -128,7 +128,7 @@ fn a_reattach_after_a_restart_gives_the_same_transcript(cx: &mut TestAppContext)
     deliver(&m, vcx, id, tail, saved_at + 1);
     let (base, got) = mirror_items(&m, vcx, "h349-restart");
     assert_eq!((base, &got), (0, &reference.items), "the same transcript as a run nobody restarted");
-    let host = m.update(vcx, |m, _| m.sessions.iter().find(|s| s.id == id).unwrap().t.items.clone());
+    let host = m.update(vcx, |m, _| m.host.sessions.iter().find(|s| s.id == id).unwrap().t.items.clone());
     assert_eq!(host, reference.items);
     // A resync (the host lost track of what followers know) refetches and lands on the same items.
     m.update(vcx, |m, cx| {
@@ -150,7 +150,7 @@ fn a_long_transcript_pages_correctly(cx: &mut TestAppContext) {
             t.push_user(format!("m{i}"), vec![]);
         }
     });
-    let want = m.update(vcx, |m, _| m.sessions.iter().find(|s| s.id == id).unwrap().t.items.clone());
+    let want = m.update(vcx, |m, _| m.host.sessions.iter().find(|s| s.id == id).unwrap().t.items.clone());
     let (base, first) = mirror_items(&m, vcx, "h349-long");
     assert_eq!((base, first.len()), (n - FIRST_PAGE, FIRST_PAGE), "the first fetch is the newest page only, not the whole transcript");
     assert_eq!(first, want[n - FIRST_PAGE..]);
@@ -177,7 +177,7 @@ fn a_long_transcript_pages_correctly(cx: &mut TestAppContext) {
     }
     assert_eq!(rounds, 2, "157 items behind the first page, in pages of 100: two more fetches");
     let (base, all) = mirror_items(&m, vcx, "h349-long");
-    let want = m.update(vcx, |m, _| m.sessions.iter().find(|s| s.id == id).unwrap().t.items.clone());
+    let want = m.update(vcx, |m, _| m.host.sessions.iter().find(|s| s.id == id).unwrap().t.items.clone());
     assert_eq!((base, all), (0, want));
     // The host never answers with more than its cap, whatever the client asks for.
     let page = m.update(vcx, |m, _| m.read_command(&Command::GetTranscriptPage { session_id: "h349-long".into(), before: None, limit: 100_000 }, None)).unwrap();
@@ -197,8 +197,8 @@ fn an_unloaded_session_loads_on_demand_and_pages(cx: &mut TestAppContext) {
             s.t.push_user(format!("old {i}"), vec![]);
         }
     });
-    let want = m.update(vcx, |m, _| m.sessions.iter().find(|s| s.id == id).unwrap().t.items.clone());
-    m.update(vcx, |m, _| crate::store::save_full(m.sessions.iter().find(|s| s.id == id).unwrap(), None));
+    let want = m.update(vcx, |m, _| m.host.sessions.iter().find(|s| s.id == id).unwrap().t.items.clone());
+    m.update(vcx, |m, _| crate::store::save_full(m.host.sessions.iter().find(|s| s.id == id).unwrap(), None));
     crate::store::flush();
     // Archived at launch: row only, transcript not read.
     m.update(vcx, |m, _| {
@@ -245,7 +245,7 @@ fn a_stale_generation_callback_is_ignored(cx: &mut TestAppContext) {
     m.update(vcx, |_, cx| {
         cx.spawn(async move |this, cx| super::connect::consume_agent_events(this, id, generation, cx, rx).await).detach();
     });
-    let count = |m: &gpui::Entity<Moe>, vcx: &mut gpui::VisualTestContext| m.update(vcx, |m, _| m.sessions.iter().find(|s| s.id == id).unwrap().t.items.len());
+    let count = |m: &gpui::Entity<Moe>, vcx: &mut gpui::VisualTestContext| m.update(vcx, |m, _| m.host.sessions.iter().find(|s| s.id == id).unwrap().t.items.len());
     tx.unbounded_send(chunk("agent_message_chunk", "current")).unwrap();
     vcx.run_until_parked();
     assert_eq!(count(&m, vcx), 1, "the current connection's event is applied");

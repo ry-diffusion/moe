@@ -34,7 +34,7 @@ impl Moe {
         // Review: every diff of the session, per file.
         let files = self.review(s);
         let (add, rem) = files.iter().fold((0, 0), |acc, f| (acc.0 + f.1, acc.1 + f.2));
-        let children: Vec<&Session> = self.sessions.iter().filter(|c| c.parent == Some(s.id) && c.role != "side").collect();
+        let children: Vec<&Session> = self.host.sessions.iter().filter(|c| c.parent == Some(s.id) && c.role != "side").collect();
         let panels: Vec<((String, String), moe_plugins::wit_ui::Panel)> = self.plugins.shared.lock().unwrap().panels.iter().map(|(k, v)| (k.clone(), v.clone())).collect();
         let cost = u.cost.as_ref().map(|(a, c)| if c == "USD" { format!("{}{a:.2}", '$') } else { format!("{a:.2} {c}") });
         let home = moe_db::home_dir().display().to_string();

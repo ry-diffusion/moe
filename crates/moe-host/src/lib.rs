@@ -12,6 +12,7 @@ pub mod accounts;
 pub mod checkpoint;
 pub mod checks;
 pub mod design_link;
+pub mod host;
 pub mod iostats;
 pub mod keep_awake;
 pub mod limits;

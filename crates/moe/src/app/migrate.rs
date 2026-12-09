@@ -111,7 +111,7 @@ impl Moe {
     ) {
         let target_models = self.models_for(target_agent);
         let Some((old_agent, old_profile, old_model, old_models, was_running, was_connecting, was_sleep_cut, last_failed, has_parent, cwd, card_id, role)) = self
-            .sessions
+            .host.sessions
             .iter()
             .find(|s| s.id == sid)
             .map(|s| {
@@ -185,7 +185,7 @@ impl Moe {
         // Cross-engine or cross-account profile: cancel the outgoing turn and kill the old holder
         // immediately so the replacement engine starts right away without concurrent writers.
         if was_running
-            && let Some(s) = self.sessions.iter().find(|s| s.id == sid)
+            && let Some(s) = self.host.sessions.iter().find(|s| s.id == sid)
             && let (Some(c), Some(a)) = (&s.client, &s.acp_id)
         {
             c.cancel(a);
@@ -206,10 +206,10 @@ impl Moe {
     fn finish_migration(&mut self, m: CrossMigration, git_summary: Option<String>, cx: &mut Context<Self>) {
         let CrossMigration { sid, role, has_parent, was_active, was_sleep_cut, last_failed, from_label, to_label, target_agent, target_profile, target_models, target_model, card_lane, card_ctx, cwd } = m;
         let instructions = if role == "coordinator" {
-            let board = crate::orchestra::cards_json(&Self::board_cards(&cwd), &self.sessions);
+            let board = crate::orchestra::cards_json(&Self::board_cards(&cwd), &self.host.sessions);
             Some(crate::orchestra::coordinator_prompt(&cwd, &board))
         } else {
-            self.sessions.iter().find(|s| s.id == sid).and_then(|s| role_instructions(&role, &s.t))
+            self.host.sessions.iter().find(|s| s.id == sid).and_then(|s| role_instructions(&role, &s.t))
         };
 
         if self.ask_autofocus == Some(sid) {
@@ -271,13 +271,13 @@ impl Moe {
     /// Migrates all sessions matching `scope` to `(target_agent, target_model)`.
     pub fn migrate_batch(&mut self, scope: BatchScope, target_agent: AgentKind, target_model: Option<String>, cx: &mut Context<Self>) {
         let candidates: Vec<SessionCandidate> = self
-            .sessions
+            .host.sessions
             .iter()
             .map(|s| {
                 let card = s.card_id.and_then(|cid| store::read("card", |db| db.card(cid)));
                 let parent_coord = s
                     .parent
-                    .and_then(|pid| self.sessions.iter().find(|p| p.id == pid && p.role == "coordinator"));
+                    .and_then(|pid| self.host.sessions.iter().find(|p| p.id == pid && p.role == "coordinator"));
                 let project = card
                     .as_ref()
                     .map(|c| c.project.clone())
@@ -351,7 +351,7 @@ impl Moe {
             return;
         }
         let count = self
-            .sessions
+            .host.sessions
             .iter()
             .filter(|s| !s.archived && s.role != "side" && s.agent == from_agent && s.profile_id.as_deref() == from_profile)
             .count();
@@ -455,7 +455,7 @@ impl Moe {
                 let from_p = (parts[1] != "_").then(|| parts[1].to_string());
                 let to_p = (parts[2] != "_").then(|| parts[2].to_string());
                 let ids: Vec<(u64, Option<String>)> = self
-                    .sessions
+                    .host.sessions
                     .iter()
                     .filter(|s| !s.archived && s.role != "side" && s.agent == agent && s.profile_id == from_p)
                     .map(|s| (s.id, s.model.clone()))
