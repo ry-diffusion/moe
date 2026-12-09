@@ -358,7 +358,7 @@ impl Render for SettingsWindow {
                         i.t("set-keep-awake"),
                         SettingField::dropdown(
                             crate::keep_awake::KeepAwakeMode::ALL.iter().map(|m| (SharedString::from(m.code()), SharedString::from(i.t(&format!("keep-awake-{}", m.code()))))).collect(),
-                            move |cx| SharedString::from(ka_get.read(cx).keep_awake_mode.code()),
+                            move |cx| SharedString::from(ka_get.read(cx).host.keep_awake_mode.code()),
                             move |v, cx| {
                                 if let Some(m) = crate::keep_awake::KeepAwakeMode::from_code(&v) {
                                     ka_set.update(cx, |app, cx| app.set_keep_awake_mode(m, cx));
@@ -915,10 +915,10 @@ impl Render for SettingsWindow {
                 i.t("set-limit-mode"),
                 SettingField::dropdown(
                     vec![("sleep".into(), i.t("set-limit-sleep").into()), ("migrate".into(), i.t("set-limit-migrate").into())],
-                    move |cx| SharedString::from(lm_get.read(cx).limit_mode.code()),
+                    move |cx| SharedString::from(lm_get.read(cx).host.limit_mode.code()),
                     move |v, cx| {
                         lm_set.update(cx, |m, cx| {
-                            m.limit_mode = moe_core::sleep::LimitMode::from_code(Some(&v));
+                            m.host.limit_mode = moe_core::sleep::LimitMode::from_code(Some(&v));
                             m.save_settings();
                             cx.notify();
                         });
