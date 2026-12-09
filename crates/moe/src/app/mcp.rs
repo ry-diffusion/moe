@@ -26,7 +26,7 @@ fn may_stop(caller: u64, role: &str, target: u64, target_parent: Option<u64>, sa
 /// and "parent" (the caller's parent). `live` is (numeric id, key, title) per session; an alias
 /// resolves only when exactly one session fits. A numeric id is never acted on (it is renumbered
 /// at every launch), but the error names the key when the number is a live session.
-fn resolve_target(v: &str, live: &[(u64, &str, &str)], orchestrators: &[u64], parent: Option<u64>) -> Result<u64, String> {
+pub(super) fn resolve_target(v: &str, live: &[(u64, &str, &str)], orchestrators: &[u64], parent: Option<u64>) -> Result<u64, String> {
     if let Some((id, ..)) = live.iter().find(|(_, k, _)| *k == v) {
         return Ok(*id);
     }
@@ -149,15 +149,64 @@ impl Moe {
         .detach();
     }
 
-    /// A session for the sessions MCP. `session_id` is its key: numeric ids are renumbered on
-    /// every Moe launch, so an id held across a restart would name another session.
-    fn session_json(&self, s: &Session, cut: Option<usize>) -> Value {
-        let plan: Vec<Value> = s.t.plan().unwrap_or_default().iter().map(|p| json!({"content": p.content, "status": format!("{:?}", p.status).to_lowercase()})).collect();
-        json!({
-            "session_id": s.key, "title": s.display_title(), "agent": s.agent.code(), "cwd": s.cwd, "status": s.status(),
-            "parent": s.parent.and_then(|p| self.sessions.iter().find(|x| x.id == p)).map(|p| p.key.clone()), "plan": plan, "last_message": s.t.last_agent_text().map(|t| cut.map_or_else(|| t.to_string(), |n| cut_text(t, n))),
-            "turns": s.t.usage.turns, "tokens": s.t.usage.tokens,
-        })
+    /// A session as the protocol and the sessions MCP show it. `session_id` is its key: numeric ids are
+    /// renumbered on every Moe launch, so an id held across a restart would name another session.
+    pub(super) fn session_info(&self, s: &Session, cut: Option<usize>) -> moe_proto::SessionInfo {
+        moe_proto::SessionInfo {
+            session_id: s.key.clone(),
+            title: s.display_title().to_string(),
+            agent: s.agent.code().to_string(),
+            cwd: s.cwd.display().to_string(),
+            status: match s.status() {
+                "connecting" => moe_proto::SessionStatus::Connecting,
+                "running" => moe_proto::SessionStatus::Running,
+                "idle" => moe_proto::SessionStatus::Idle,
+                _ => moe_proto::SessionStatus::Closed,
+            },
+            parent: s.parent.and_then(|p| self.sessions.iter().find(|x| x.id == p)).map(|p| p.key.clone()),
+            plan: s.t.plan().unwrap_or_default().iter().map(moe_proto::PlanStep::from).collect(),
+            last_message: s.t.last_agent_text().map(|t| cut.map_or_else(|| t.to_string(), |n| cut_text(t, n))),
+            turns: s.t.usage.turns,
+            tokens: s.t.usage.tokens,
+        }
+    }
+
+    pub(super) fn session_json(&self, s: &Session, cut: Option<usize>) -> Value {
+        serde_json::to_value(self.session_info(s, cut)).unwrap_or(Value::Null)
+    }
+
+    /// Resolves a `session_id` (a key, or the aliases "orchestrator" and "parent" relative to `caller`) to a
+    /// session. The one resolver of the sessions MCP and the in-process client.
+    pub(super) fn resolve_session(&self, v: &str, caller: Option<u64>) -> Result<u64, String> {
+        let me = caller.and_then(|c| self.sessions.iter().find(|s| s.id == c));
+        let orchestrators: Vec<u64> = caller
+            .and_then(|c| self.project_of(c))
+            .map_or_default(|p| self.sessions.iter().filter(|s| s.role == "coordinator" && s.cwd == p && !s.archived).map(|s| s.id).collect());
+        let live: Vec<(u64, &str, String)> = self.sessions.iter().map(|s| (s.id, s.key.as_str(), s.display_title().to_string())).collect();
+        let live: Vec<(u64, &str, &str)> = live.iter().map(|(i, k, t)| (*i, *k, t.as_str())).collect();
+        resolve_target(v, &live, &orchestrators, me.and_then(|m| m.parent))
+    }
+
+    /// `list_sessions`: the optional note ("3 of 9 sessions shown...") and the sessions. One entry in full
+    /// (no note) when asked by `session_id`; otherwise the lean default (live + the caller's children).
+    pub(super) fn list_sessions_data(&self, caller: Option<u64>, a: &ListArgs) -> Result<(Option<String>, Vec<Value>), String> {
+        if let Some(key) = a.session_id {
+            let id = self.resolve_session(key, caller)?;
+            return Ok((None, vec![self.session_data(id)?]));
+        }
+        let rows: Vec<ListRow> = self.sessions.iter().map(|s| ListRow { status: s.status(), parent: s.parent, folder: s.folder(), cwd: s.cwd.display().to_string() }).collect();
+        let q = ListQuery { all: a.all.unwrap_or(false), status: a.status, project: a.project };
+        let picked = select_sessions(&rows, caller, &q);
+        let total = rows.len();
+        let list: Vec<Value> = picked.iter().map(|&i| self.session_json(&self.sessions[i], Some(LAST_MESSAGE_CUT))).collect();
+        let note = if picked.len() < total && !q.all { format!("{} of {total} sessions shown (live ones and your children, last_message cut to {LAST_MESSAGE_CUT} chars); all:true lists every one, session_id gives one in full", picked.len()) } else { format!("{} sessions", picked.len()) };
+        Ok((Some(note), list))
+    }
+
+    /// `get_session`: one session in full.
+    pub(super) fn session_data(&self, id: u64) -> Result<Value, String> {
+        let s = self.sessions.iter().find(|s| s.id == id).ok_or("no such session")?;
+        Ok(self.session_json(s, None))
     }
 
     /// Who made an MCP call, proven by its token (see [`authenticate`]).
@@ -207,38 +256,21 @@ impl Moe {
         let a = &req.args;
         let auth = self.authenticate_call(req);
         // Targets by key or alias only: a numeric id from before a restart would silently name another session.
-        let target = |key: &str| -> Result<u64, String> {
-            let v = a[key].as_str().ok_or_else(|| format!("{key} is required"))?;
-            let me = auth.session.and_then(|c| self.sessions.iter().find(|s| s.id == c));
-            let orchestrators: Vec<u64> = auth.session
-                .and_then(|c| self.project_of(c))
-                .map_or_default(|p| self.sessions.iter().filter(|s| s.role == "coordinator" && s.cwd == p && !s.archived).map(|s| s.id).collect());
-            let live: Vec<(u64, &str, String)> = self.sessions.iter().map(|s| (s.id, s.key.as_str(), s.display_title().to_string())).collect();
-            let live: Vec<(u64, &str, &str)> = live.iter().map(|(i, k, t)| (*i, *k, t.as_str())).collect();
-            resolve_target(v, &live, &orchestrators, me.and_then(|m| m.parent))
-        };
+        let target = |key: &str| -> Result<u64, String> { self.resolve_session(a[key].as_str().ok_or_else(|| format!("{key} is required"))?, auth.session) };
         let from = auth.session;
         Self::check_mcp_role(req, &auth)?;
         match req.tool.as_str() {
             "list_sessions" => {
-                // One entry in full when asked by session_id; otherwise the lean default (live + own children).
-                if a["session_id"].as_str().is_some() {
-                    let id = target("session_id")?;
-                    let s = self.sessions.iter().find(|s| s.id == id).ok_or("no such session")?;
-                    return Ok(serde_json::to_string_pretty(&[self.session_json(s, None)]).unwrap_or_default());
-                }
-                let rows: Vec<ListRow> = self.sessions.iter().map(|s| ListRow { status: s.status(), parent: s.parent, folder: s.folder(), cwd: s.cwd.display().to_string() }).collect();
-                let q = ListQuery { all: a["all"].as_bool().unwrap_or(false), status: a["status"].as_str(), project: a["project"].as_str() };
-                let picked = select_sessions(&rows, from, &q);
-                let total = rows.len();
-                let list: Vec<Value> = picked.iter().map(|&i| self.session_json(&self.sessions[i], Some(LAST_MESSAGE_CUT))).collect();
-                let note = if picked.len() < total && !q.all { format!("{} of {total} sessions shown (live ones and your children, last_message cut to {LAST_MESSAGE_CUT} chars); all:true lists every one, session_id gives one in full", picked.len()) } else { format!("{} sessions", picked.len()) };
-                Ok(format!("{note}\n{}", serde_json::to_string_pretty(&list).unwrap_or_default()))
+                let q = ListArgs { all: a["all"].as_bool(), status: a["status"].as_str(), project: a["project"].as_str(), session_id: a["session_id"].as_str() };
+                let (note, list) = self.list_sessions_data(from, &q)?;
+                Ok(match note {
+                    Some(n) => format!("{n}\n{}", serde_json::to_string_pretty(&list).unwrap_or_default()),
+                    None => serde_json::to_string_pretty(&list).unwrap_or_default(),
+                })
             }
             "get_session" => {
                 let id = target("session_id")?;
-                let s = self.sessions.iter().find(|s| s.id == id).ok_or("no such session")?;
-                Ok(serde_json::to_string_pretty(&self.session_json(s, None)).unwrap_or_default())
+                Ok(serde_json::to_string_pretty(&self.session_data(id)?).unwrap_or_default())
             }
             "watch_pr" => self.watch_pr(from.ok_or("this tool only works from inside a Moe session")?, a),
             "send_message" => {
@@ -386,10 +418,10 @@ impl Moe {
 }
 
 /// How much of `last_message` `list_sessions` keeps by default.
-const LAST_MESSAGE_CUT: usize = 300;
+pub(super) const LAST_MESSAGE_CUT: usize = 300;
 
 /// `t` cut to at most `max` bytes on a char boundary, with an ellipsis when something was dropped.
-fn cut_text(t: &str, max: usize) -> String {
+pub(super) fn cut_text(t: &str, max: usize) -> String {
     if t.len() <= max {
         return t.to_string();
     }
@@ -397,15 +429,23 @@ fn cut_text(t: &str, max: usize) -> String {
     format!("{}…", &t[..end])
 }
 
+/// The arguments of `list_sessions`, from MCP or from `Command::ListSessions`.
+pub(super) struct ListArgs<'a> {
+    pub all: Option<bool>,
+    pub status: Option<&'a str>,
+    pub project: Option<&'a str>,
+    pub session_id: Option<&'a str>,
+}
+
 /// What `list_sessions` needs of a session to choose it.
-struct ListRow {
+pub(super) struct ListRow {
     status: &'static str,
     parent: Option<u64>,
     folder: String,
     cwd: String,
 }
 
-struct ListQuery<'a> {
+pub(super) struct ListQuery<'a> {
     all: bool,
     status: Option<&'a str>,
     project: Option<&'a str>,
@@ -414,7 +454,7 @@ struct ListQuery<'a> {
 /// Indices of the sessions `list_sessions` returns. Default: not closed, plus the caller's own
 /// children. `all` or an explicit `status` start from every session; `project` matches the folder
 /// name or the full path.
-fn select_sessions(rows: &[ListRow], caller: Option<u64>, q: &ListQuery) -> Vec<usize> {
+pub(super) fn select_sessions(rows: &[ListRow], caller: Option<u64>, q: &ListQuery) -> Vec<usize> {
     rows.iter()
         .enumerate()
         .filter(|(_, r)| {
