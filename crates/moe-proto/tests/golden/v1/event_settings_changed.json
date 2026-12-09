@@ -1,0 +1,13 @@
+{
+  "data": {
+    "project": "/work/demo",
+    "values": {
+      "autopilot": true,
+      "fsd": true
+    }
+  },
+  "seq": 42,
+  "ts": 1780000000000,
+  "type": "settings_changed",
+  "v": 1
+}

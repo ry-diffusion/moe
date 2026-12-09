@@ -61,6 +61,8 @@ struct Shared {
     cards: Vec<CardView>,
     /// A card disappeared or the diff is unknown: clients refetch.
     resync: bool,
+    /// Settings that changed since the last pump: (project, new values). Each goes out as its own event, in order.
+    settings: Vec<(Option<String>, serde_json::Map<String, serde_json::Value>)>,
     board_version: u64,
     /// Open board subscriptions. Zero means the host records nothing.
     board_subs: usize,
@@ -151,10 +153,22 @@ impl Hub {
         }
     }
 
-    /// Moves recorded changes into the outbox as one batch: a `CardChanged` per card and one
-    /// `BoardVersion` (or a `Resync`). A no-op when nothing was recorded.
+    /// Records a settings change for the next batch (`SettingsChanged`). Like cards, it is kept only while a client
+    /// follows the board.
+    pub fn settings_changed(&self, project: Option<String>, values: serde_json::Map<String, serde_json::Value>) {
+        let mut s = self.0.borrow_mut();
+        if s.board_subs > 0 {
+            s.settings.push((project, values));
+        }
+    }
+
+    /// Moves recorded changes into the outbox as one batch: a `SettingsChanged` per settings change, a `CardChanged`
+    /// per card and one `BoardVersion` (or a `Resync`). A no-op when nothing was recorded.
     pub fn flush(&self, ts: u64) {
         let mut s = self.0.borrow_mut();
+        for (project, values) in std::mem::take(&mut s.settings) {
+            s.emit(ts, Event::SettingsChanged { project, values }, Audience::Board);
+        }
         if s.cards.is_empty() && !s.resync {
             return;
         }
@@ -200,7 +214,7 @@ impl Hub {
     /// Nothing queued: the pump returns at once.
     pub fn idle(&self) -> bool {
         let s = self.0.borrow();
-        s.inbox.is_empty() && s.deferred.is_empty() && s.cards.is_empty() && !s.resync && s.session_subs == 0
+        s.inbox.is_empty() && s.deferred.is_empty() && s.cards.is_empty() && s.settings.is_empty() && !s.resync && s.session_subs == 0
     }
 
     /// Parks a read until its session's transcript is in memory; `take_deferred` hands it back.
