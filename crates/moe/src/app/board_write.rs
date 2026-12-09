@@ -271,4 +271,23 @@ mod tests {
         assert_eq!(counted, wip(), "in_wip and the database count agree");
         m.update(vcx, |m, _| assert_eq!(m.project_cards(std::path::Path::new(project)).iter().filter(|c| c.in_wip()).count(), 1));
     }
+
+    /// What the board's drag-and-drop and lane menus call: cache first, then the write, and the board view's mirror
+    /// hears it as an event (no refetch).
+    #[gpui::test]
+    fn a_ui_move_through_the_client_is_cache_first_and_reaches_the_board_mirror(cx: &mut TestAppContext) {
+        let (m, vcx) = moe(cx);
+        let project = "/nonexistent/348-ui";
+        let id = new_card(project, "drag me");
+        adopt_card(&m, vcx, id);
+        let first = m.update(vcx, |m, cx| m.board_cards_via_client(std::path::Path::new(project), cx));
+        assert!(first.iter().any(|c| c.id == id && c.lane == Lane::Inbox));
+        m.update(vcx, |m, cx| m.move_card_via_client(id, "building", cx)).unwrap();
+        assert_eq!(m.update(vcx, |m, _| m.cached_card(id).unwrap().lane), "building", "the cache changed at once");
+        let cards = m.update(vcx, |m, cx| m.board_cards_via_client(std::path::Path::new(project), cx));
+        assert_eq!(cards.iter().find(|c| c.id == id).unwrap().lane, Lane::Building, "the mirror heard CardChanged");
+        assert_eq!(db_card(id).lane, "building");
+        assert!(m.update(vcx, |m, cx| m.move_card_via_client(id, "sideways", cx)).is_err(), "a bad lane is refused");
+        assert!(m.update(vcx, |m, cx| m.move_card_via_client(9_999_999, "inbox", cx)).is_err());
+    }
 }
