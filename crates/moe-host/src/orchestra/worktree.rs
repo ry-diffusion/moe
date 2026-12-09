@@ -3,8 +3,8 @@ use std::path::{Path, PathBuf};
 use super::short;
 
 /// Where a card's worker gets its own checkout, outside the repo.
-pub(super) fn worktree_dir(project: &Path, card: i64) -> PathBuf {
-    moe_db::data_dir().join("worktrees").join(project_slug(project)).join(format!("card-{card}"))
+pub fn worktree_dir(project: &Path, card: i64) -> PathBuf {
+    crate::settings::data_dir().join("worktrees").join(project_slug(project)).join(format!("card-{card}"))
 }
 
 fn project_slug(project: &Path) -> String {
@@ -16,7 +16,7 @@ fn project_slug(project: &Path) -> String {
 /// The Moe-private cargo target of a project's integrate gates (ADR 0041). Outside the checkout and outside
 /// `worktrees/`, so neither git, bundle.sh, the user's cargo nor `clean_target` ever touch it.
 pub fn integrate_target_dir(project: &Path) -> PathBuf {
-    moe_db::data_dir().join("integrate-targets").join(project_slug(project))
+    crate::settings::data_dir().join("integrate-targets").join(project_slug(project))
 }
 
 /// Deletes the project's private integrate target (ADR 0041); the next integrate builds cold. Blocking.
@@ -33,10 +33,10 @@ pub fn clean_integrate_target(project: &Path) -> bool {
 /// A folder inside Moe's worker worktrees root: it belongs to its origin project, so it is never
 /// a project of its own nor gets an orchestrator. The user's own git worktrees live elsewhere.
 pub fn is_worker_worktree(p: &Path) -> bool {
-    p.starts_with(moe_db::data_dir().join("worktrees"))
+    p.starts_with(crate::settings::data_dir().join("worktrees"))
 }
 
-pub(super) fn git(dir: &Path, args: &[&str]) -> Result<String, String> {
+pub fn git(dir: &Path, args: &[&str]) -> Result<String, String> {
     let out = std::process::Command::new("git").arg("-C").arg(dir).args(args).output().map_err(|e| format!("git: {e}"))?;
     if out.status.success() {
         Ok(String::from_utf8_lossy(&out.stdout).trim().to_string())
@@ -46,12 +46,12 @@ pub(super) fn git(dir: &Path, args: &[&str]) -> Result<String, String> {
 }
 
 /// Whether a git failure is a lock collision (`index.lock`, `HEAD.lock`, ...) worth retrying.
-pub(super) fn is_lock_error(e: &str) -> bool {
+pub fn is_lock_error(e: &str) -> bool {
     e.contains(".lock")
 }
 
 /// Whether a failed attempt (1-based) is retried: only lock collisions, up to `max` attempts.
-pub(super) fn should_retry(e: &str, attempt: u32, max: u32) -> bool {
+pub fn should_retry(e: &str, attempt: u32, max: u32) -> bool {
     attempt < max && is_lock_error(e)
 }
 
@@ -84,7 +84,7 @@ fn git_worktree(project: &Path, args: &[&str]) -> Result<String, String> {
 }
 
 /// A worktree on `moe/card-<id>` for the card (reused on a retry); the bool says it was just created.
-pub(super) fn ensure_worktree(project: &Path, card: i64, base: &str) -> Result<(PathBuf, String, bool), String> {
+pub fn ensure_worktree(project: &Path, card: i64, base: &str) -> Result<(PathBuf, String, bool), String> {
     let dir = worktree_dir(project, card);
     let branch = format!("moe/card-{card}");
     if dir.join(".git").exists() {
@@ -107,7 +107,7 @@ pub(super) fn ensure_worktree(project: &Path, card: i64, base: &str) -> Result<(
 }
 
 /// A saved worker can outlive its checkout after integration. Recreate that exact checkout on reconnect.
-pub(crate) fn restore_session_worktree(project: &Path, card: i64, cwd: &Path) -> Result<(), String> {
+pub fn restore_session_worktree(project: &Path, card: i64, cwd: &Path) -> Result<(), String> {
     if cwd.is_dir() {
         return Ok(());
     }
@@ -218,7 +218,7 @@ fn script_command(script: &str, project: &Path, dir: &Path, branch: &str, card: 
 /// Spawns `command` in its own process group, drains stdout/stderr, and kills the whole group at
 /// `timeout` (grandchildren such as cargo or cp would otherwise keep the pipes open forever).
 /// Err says why it did not finish; Ok is (exit status, stdout, stderr). Blocking.
-pub(super) fn run_process(command: std::process::Command, label: &str, timeout: std::time::Duration) -> Result<(std::process::ExitStatus, String, String), String> {
+pub fn run_process(command: std::process::Command, label: &str, timeout: std::time::Duration) -> Result<(std::process::ExitStatus, String, String), String> {
     crate::platform::run_in_process_group(command, label, timeout)
 }
 
@@ -377,7 +377,7 @@ mod tests {
 
     #[test]
     fn clean_target_removes_only_a_worker_targets_and_marks_it() {
-        let root = moe_db::data_dir().join("worktrees").join(format!("moe-test-clean-{}", std::process::id()));
+        let root = crate::settings::data_dir().join("worktrees").join(format!("moe-test-clean-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&root);
         let mk = |d: &Path, cargo: bool| {
             std::fs::create_dir_all(d.join("target/debug")).unwrap();
@@ -531,7 +531,7 @@ mod tests {
         assert!(!is_worker_worktree(Path::new("/Users/me/git/moe")));
         // The user's own git worktree, and a look-alike name next to the root.
         assert!(!is_worker_worktree(Path::new("/Users/me/git/moe-wt/card-2")));
-        assert!(!is_worker_worktree(&moe_db::data_dir().join("worktrees-old/card-2")));
+        assert!(!is_worker_worktree(&crate::settings::data_dir().join("worktrees-old/card-2")));
     }
 
     #[test]

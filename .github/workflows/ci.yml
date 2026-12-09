@@ -20,7 +20,7 @@ jobs:
       - run: cargo test --workspace
       - run: cargo clippy --workspace --all-targets -- -D warnings
       # The crates a wasm client shares must stay wasm-safe (ADR 0049).
-      - run: cargo check --target wasm32-unknown-unknown -p moe-core -p moe-proto -p moe-i18n
+      - run: cargo check --target wasm32-unknown-unknown -p moe-core -p moe-proto -p moe-i18n -p moe-ui
 
   plugins:
     runs-on: macos-latest

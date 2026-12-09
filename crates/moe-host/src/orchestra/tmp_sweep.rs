@@ -58,7 +58,7 @@ fn newest_mtime(dir: &Path, depth: u8) -> u64 {
     newest
 }
 
-pub(super) fn dir_size(dir: &Path) -> u64 {
+pub fn dir_size(dir: &Path) -> u64 {
     let mut total = 0;
     if let Ok(rd) = std::fs::read_dir(dir) {
         for e in rd.flatten() {
@@ -108,11 +108,11 @@ fn dry_run() -> Option<bool> {
         Ok("dry") => return Some(true),
         _ => {}
     }
-    let marker = moe_db::data_dir().join("tmp-sweep-ran");
+    let marker = crate::settings::data_dir().join("tmp-sweep-ran");
     if marker.exists() {
         Some(false)
     } else {
-        let _ = std::fs::create_dir_all(moe_db::data_dir());
+        let _ = std::fs::create_dir_all(crate::settings::data_dir());
         let _ = std::fs::write(&marker, "");
         Some(true)
     }
@@ -158,7 +158,7 @@ pub fn sweep_if_due() {
         return;
     }
     std::thread::Builder::new().name("moe-tmp-sweep".into()).spawn(move || {
-        let trash = super::worktree::sweep_worktree_leftovers(&moe_db::data_dir().join("worktrees"));
+        let trash = super::worktree::sweep_worktree_leftovers(&crate::settings::data_dir().join("worktrees"));
         tracing::info!(freed_bytes = trash, "worktree sweep finished");
         let freed = sweep(now);
         tracing::info!(freed_bytes = freed, "tmp sweep finished");

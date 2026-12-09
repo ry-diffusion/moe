@@ -95,8 +95,6 @@ pub fn relaunch(exe: &Path) -> io::Result<()> {
         .map(|_| ())
 }
 
-pub fn shutdown_tray() {}
-
 fn shell_quote(s: &str) -> String {
     format!("'{}'", s.replace('\'', "'\\''"))
 }

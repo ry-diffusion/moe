@@ -1,0 +1,51 @@
+[package]
+name = "moe-host"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+description = "Moe's daemon-only core: store, sessions, orchestra helpers and OS glue (ADR 0049, amended by ADR 0050). No GPUI."
+
+[features]
+# `cfg(test)` does not cross crates: the shell's tests turn this on so the store opens one in-memory
+# database instead of the user's moe.db (card #343). Never enabled in a normal build.
+test-support = ["moe-db/test-support"]
+
+[dependencies]
+serde.workspace = true
+serde_json.workspace = true
+tracing.workspace = true
+jiff.workspace = true
+sha2.workspace = true
+base64.workspace = true
+futures.workspace = true
+toml = "0.8"
+moe-figcraft.workspace = true
+rusqlite.workspace = true
+moe-acp.workspace = true
+moe-core.workspace = true
+moe-db.workspace = true
+# Already in the lockfile through GPUI; only the process table is needed here.
+sysinfo = { version = "0.31", default-features = false, features = ["system"] }
+
+[target.'cfg(unix)'.dependencies]
+libc = "0.2"
+
+[target.'cfg(windows)'.dependencies]
+windows-sys = { version = "0.61", features = [
+    "Win32_Foundation",
+    "Win32_Graphics_Gdi",
+    "Win32_Security",
+    "Win32_System_JobObjects",
+    "Win32_System_LibraryLoader",
+    "Win32_System_Power",
+    "Win32_System_Threading",
+    "Win32_UI_Shell",
+    "Win32_UI_WindowsAndMessaging",
+] }
+
+[dev-dependencies]
+moe-tmp = { path = "../moe-tmp" }
+
+[lints]
+workspace = true

@@ -5448,12 +5448,14 @@ dependencies = [
  "moe-core",
  "moe-db",
  "moe-figcraft",
+ "moe-host",
  "moe-i18n",
  "moe-mcp",
  "moe-plugins",
  "moe-proto",
  "moe-term",
  "moe-tmp",
+ "moe-ui",
  "moe-web",
  "objc2 0.6.5",
  "objc2-app-kit 0.3.2",
@@ -5555,6 +5557,29 @@ dependencies = [
 ]
 
 [[package]]
+name = "moe-host"
+version = "2026.11.1"
+dependencies = [
+ "base64 0.22.1",
+ "futures",
+ "jiff 1.0.3",
+ "libc",
+ "moe-acp",
+ "moe-core",
+ "moe-db",
+ "moe-figcraft",
+ "moe-tmp",
+ "rusqlite",
+ "serde",
+ "serde_json",
+ "sha2 0.10.9",
+ "sysinfo",
+ "toml 0.8.23",
+ "tracing",
+ "windows-sys 0.61.2",
+]
+
+[[package]]
 name = "moe-i18n"
 version = "2026.11.1"
 dependencies = [
@@ -5617,6 +5642,17 @@ dependencies = [
 [[package]]
 name = "moe-tmp"
 version = "2026.11.1"
+
+[[package]]
+name = "moe-ui"
+version = "2026.11.1"
+dependencies = [
+ "gpui-kit",
+ "moe-core",
+ "serde",
+ "serde_json",
+ "tracing",
+]
 
 [[package]]
 name = "moe-web"

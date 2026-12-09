@@ -51,7 +51,7 @@ fn hash_num(s: &str) -> Option<i64> {
 }
 
 fn clip(s: &str, n: usize) -> String {
-    crate::text::ellipsize(s, n)
+    moe_core::text::ellipsize(s, n)
 }
 
 /// Whether a call to `server`/`name` is drawn as a Moe card (the one definition grouping and drawing share).
@@ -162,19 +162,19 @@ pub fn card(name: &str, input: &Value, output: &str, state: State, look: &Lookup
 fn ph(name: &'static str) -> &'static str {
     // The same paths `ph!` builds, as a function so the model stays data.
     match name {
-        "plus" => crate::ph!("plus"),
-        "columns" => crate::ph!("columns"),
-        "bookmark-simple" => crate::ph!("bookmark-simple"),
-        "git-branch" => crate::ph!("git-branch"),
-        "git-merge" => crate::ph!("git-merge"),
-        "paper-plane-tilt" => crate::ph!("paper-plane-tilt"),
-        "file-text" => crate::ph!("file-text"),
-        "tree-structure" => crate::ph!("tree-structure"),
-        "stop" => crate::ph!("stop"),
-        "chat-circle" => crate::ph!("chat-circle"),
-        "check-circle" => crate::ph!("check-circle"),
-        "list-checks" => crate::ph!("list-checks"),
-        _ => crate::ph!("warning-circle"),
+        "plus" => moe_core::ph!("plus"),
+        "columns" => moe_core::ph!("columns"),
+        "bookmark-simple" => moe_core::ph!("bookmark-simple"),
+        "git-branch" => moe_core::ph!("git-branch"),
+        "git-merge" => moe_core::ph!("git-merge"),
+        "paper-plane-tilt" => moe_core::ph!("paper-plane-tilt"),
+        "file-text" => moe_core::ph!("file-text"),
+        "tree-structure" => moe_core::ph!("tree-structure"),
+        "stop" => moe_core::ph!("stop"),
+        "chat-circle" => moe_core::ph!("chat-circle"),
+        "check-circle" => moe_core::ph!("check-circle"),
+        "list-checks" => moe_core::ph!("list-checks"),
+        _ => moe_core::ph!("warning-circle"),
     }
 }
 

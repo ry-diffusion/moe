@@ -479,8 +479,8 @@ impl Moe {
                 None => String::new(),
             };
             let dir = w.dir.clone();
-            let reveal = self.res_icon_button(SharedString::from(format!("res-reveal-{}", w.card)), ph!("folder-simple"), i.t("res-reveal")).on_click(cx.listener(move |_, _, _, _| {
-                if let Err(e) = crate::platform::open_path(dir.as_os_str()) {
+            let reveal = self.res_icon_button(SharedString::from(format!("res-reveal-{}", w.card)), ph!("folder-simple"), i.t("res-reveal")).on_click(cx.listener(move |_, _, _, cx| {
+                if let Err(e) = moe_ui::platform::platform(cx).open_path(dir.as_os_str()) {
                     tracing::warn!(dir = %dir.display(), error = %e, "reveal worktree failed");
                 }
             }));

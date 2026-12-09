@@ -215,7 +215,7 @@ pub(super) fn open_image_dialog(
                             .small()
                             .icon(Icon::empty().path(ph!("arrow-square-out")))
                             .label(open_l)
-                            .on_click(move |_, _, _| super::artifacts::open_image(&im_open)),
+                            .on_click(move |_, _, cx| super::artifacts::open_image(&im_open, cx)),
                     )
                     .child(
                         Button::new("img-dlg-dl")
@@ -231,9 +231,9 @@ pub(super) fn open_image_dialog(
                                     .map(|h| h.join("Downloads"))
                                     .filter(|p| p.is_dir())
                                     .unwrap_or_else(std::env::temp_dir);
-                                let rx = cx.prompt_for_new_path(&dir, Some(&name));
+                                let rx = moe_ui::platform::platform(cx).pick_new_path(cx, &dir, Some(&name));
                                 cx.spawn(async move |_| {
-                                    if let Ok(Ok(Some(dest))) = rx.await
+                                    if let Some(dest) = rx.await
                                         && let Err(e) = std::fs::write(&dest, &*bytes)
                                     {
                                         tracing::warn!(path = %dest.display(), error = %e, "could not save image");

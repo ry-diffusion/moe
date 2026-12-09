@@ -12,9 +12,9 @@ use crate::theme::{Pal, z};
 use super::*;
 
 /// Cached list of installed external editors (avoids per-frame filesystem lookups).
-fn installed_editors() -> &'static [&'static str] {
+fn installed_editors(cx: &gpui::App) -> &'static [&'static str] {
     static EDITORS: OnceLock<Vec<&'static str>> = OnceLock::new();
-    EDITORS.get_or_init(crate::platform::installed_editors)
+    EDITORS.get_or_init(|| moe_ui::platform::platform(cx).installed_editors())
 }
 
 /// Claude Desktop-sized ghost icon button (32px control, 20px md icon).
@@ -92,7 +92,7 @@ impl Moe {
             crate::keep_awake::KeepAwakeMode::ALL.into_iter().map(|m| (m, i.t(&format!("keep-awake-{}", m.code())))).collect();
         let awake_line = self.keep_awake.is_some().then(|| i.ta("m-keep-awake-on", &[("n", self.keep_awake_count.into())]));
         let view_mode = self.view_mode;
-        let editors: Vec<&'static str> = installed_editors().to_vec();
+        let editors: Vec<&'static str> = installed_editors(cx).to_vec();
         let tr: Vec<String> = [
             "m-open-in", "m-rename", "m-fork", "m-share", "m-view", "m-keep-awake", "m-keep-awake-hint", "m-archive", "m-delete", "view-normal", "view-thinking", "view-verbose", "finder", "terminal",
         ]
@@ -140,12 +140,12 @@ impl Moe {
                             gpui::component::menu::PopupMenu::build(window, cx, |m, _, _| {
                                 let mut m = m;
                                 let e1 = e.clone();
-                                m = m.item(PopupMenuItem::new(finder).on_click(move |_, _, cx| e1.read(cx).open_in(None)));
+                                m = m.item(PopupMenuItem::new(finder).on_click(move |_, _, cx| e1.read(cx).open_in(None, cx)));
                                 let e2 = e.clone();
-                                m = m.item(PopupMenuItem::new(terminal).on_click(move |_, _, cx| e2.read(cx).open_in(Some("Terminal"))));
+                                m = m.item(PopupMenuItem::new(terminal).on_click(move |_, _, cx| e2.read(cx).open_in(Some("Terminal"), cx)));
                                 for a in &editors {
                                     let (e3, a2) = (e.clone(), *a);
-                                    m = m.item(PopupMenuItem::new(*a).on_click(move |_, _, cx| e3.read(cx).open_in(Some(a2))));
+                                    m = m.item(PopupMenuItem::new(*a).on_click(move |_, _, cx| e3.read(cx).open_in(Some(a2), cx)));
                                 }
                                 m
                             })

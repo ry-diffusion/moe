@@ -1,0 +1,19 @@
+[package]
+name = "moe-ui"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+description = "Moe's GPUI views and view state (ADR 0049, amended by ADR 0050). Builds for native and wasm32; never depends on moe-db or an I/O crate."
+
+[dependencies]
+gpui.workspace = true
+moe-core.workspace = true
+serde.workspace = true
+tracing.workspace = true
+
+[dev-dependencies]
+serde_json.workspace = true
+
+[lints]
+workspace = true

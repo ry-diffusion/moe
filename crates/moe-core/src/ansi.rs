@@ -6,7 +6,7 @@
 /// sequences DCS/SOS/PM/APC (`ESC P|X|^|_ … ST`), nF sequences (`ESC ( B`) and two-byte
 /// escapes (`ESC 7`, `ESC c`). An ESC followed by something that cannot continue a sequence
 /// (newline, a control, non-ASCII) loses only the ESC; a lone ESC at the end is dropped.
-pub(crate) fn strip_ansi(s: &str) -> String {
+pub fn strip_ansi(s: &str) -> String {
     if !s.contains('\x1b') {
         return s.to_string();
     }
