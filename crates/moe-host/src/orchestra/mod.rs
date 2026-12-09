@@ -31,6 +31,9 @@ pub use gates::*;
 pub use prompts::*;
 pub use worktree::*;
 
+/// The role of an MCP caller that did not prove which session it is.
+pub const UNTRUSTED: &str = "untrusted";
+
 /// Workers at once when the project has no limit of its own.
 pub const WIP_LIMIT: i64 = 3;
 

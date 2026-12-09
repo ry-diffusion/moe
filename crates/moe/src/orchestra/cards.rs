@@ -7,10 +7,9 @@ use serde_json::{Value, json};
 
 use crate::app::{McpStep, Moe};
 use crate::store;
+use moe_host::orchestra::UNTRUSTED;
 use super::{short, run_gates, run_in_gate_slot, waiting_for_slot_note, base_branch, reviewer_prompt, project_key, git, wip_limit, list_adrs, write_adr, adr_decision, AdrDecision, spawn_adr_commit, adr_on_base, set_base_branch, ensure_worktree, project_pick, role_pick, blockers_list, LEASE, worker_prompt, setup_worktree, clean_target, worktree_dir, is_no_space, integrate_branch, max_heal_attempts, extract_gate_failure};
 
-/// The role of an MCP caller that did not prove which session it is.
-pub const UNTRUSTED: &str = "untrusted";
 
 /// The role rules of the sessions MCP: what a session of `role` may call. `from_lane`/`to_lane`
 /// matter only for `board_move`. Coordinators and chats may do all; a caller that proved no session
