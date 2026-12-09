@@ -62,6 +62,7 @@ windows-sys = { version = "0.61", features = [
 ] }
 
 [dev-dependencies]
+moe-host = { workspace = true, features = ["test-support"] }
 moe-tmp = { path = "../moe-tmp" }
 # Headless UI tests (TestAppContext / VisualTestContext).
 gpui = { workspace = true, features = ["web-threads", "test-support"] }

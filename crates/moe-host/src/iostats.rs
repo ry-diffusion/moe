@@ -85,7 +85,7 @@ impl Window {
     }
 
     /// The `n` slowest labels by worst total, with how many times each ran in the window.
-    #[cfg(test)]
+    #[cfg(any(test, feature = "test-support"))]
     pub fn slowest(&self, n: usize) -> Vec<Slow> {
         top_labels(self.ops.iter(), n)
     }

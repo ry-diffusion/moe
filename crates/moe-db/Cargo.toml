@@ -6,6 +6,10 @@ edition.workspace = true
 rust-version.workspace = true
 license.workspace = true
 
+[features]
+# Turned on by the tests of crates that depend on this one: `Db::open*` then refuses the real data dir.
+test-support = []
+
 [dependencies]
 dirs.workspace = true
 rusqlite.workspace = true

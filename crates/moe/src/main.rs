@@ -7,8 +7,8 @@
 //! - `moe acp claude|codex`: Moe's own ACP adapters for those CLIs.
 
 use moe_core::{ansi, ph, text};
+use moe_ui::{shimmer, spinner, tiles};
 use moe_host::{accounts, checkpoint, checks, design_link, pending, session, settings, store, iostats, keep_awake, limits, memory, moe_cards, resources};
-mod shimmer;
 mod app;
 mod autopilot_dialog;
 mod assets;
@@ -22,7 +22,6 @@ mod orchestra;
 mod platform;
 mod panels;
 mod push;
-mod tiles;
 mod toast;
 mod tray;
 mod search;
@@ -33,7 +32,6 @@ mod settings_permissions;
 mod settings_push;
 mod settings_rules;
 mod settings_window;
-mod spinner;
 mod theme;
 mod view;
 
@@ -354,4 +352,22 @@ fn main() -> Result<()> {
         notify::install(cx);
     });
     Ok(())
+}
+
+/// The shell's tests must never touch the user's real data dir (card #350: a leak made once).
+/// `cfg(test)` does not cross crates, so these prove the `test-support` wiring of moe-host and moe-db.
+#[cfg(test)]
+mod real_data_guard {
+    #[test]
+    fn the_host_data_dir_is_not_the_real_one() {
+        let dir = moe_host::settings::data_dir();
+        assert!(!dir.starts_with(moe_db::data_dir()), "{}", dir.display());
+        assert!(dir.starts_with(std::env::temp_dir()), "{}", dir.display());
+    }
+
+    #[test]
+    #[should_panic(expected = "real data dir")]
+    fn opening_the_real_database_panics() {
+        let _ = moe_db::Db::open_default();
+    }
 }

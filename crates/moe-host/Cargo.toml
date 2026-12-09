@@ -6,6 +6,11 @@ rust-version.workspace = true
 license.workspace = true
 description = "Moe's daemon-only core: store, sessions, orchestra helpers and OS glue (ADR 0049, amended by ADR 0050). No GPUI."
 
+[features]
+# `cfg(test)` does not cross crates: the shell's tests turn this on so the store opens one in-memory
+# database instead of the user's moe.db (card #343). Never enabled in a normal build.
+test-support = ["moe-db/test-support"]
+
 [dependencies]
 serde.workspace = true
 serde_json.workspace = true
