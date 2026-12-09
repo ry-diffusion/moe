@@ -1,33 +1,13 @@
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
-
 use std::sync::Arc;
-
 use gpui::Context;
 use moe_db::Card;
 use moe_core::Item;
-
 use crate::app::Moe;
 use crate::store;
 use super::{notices, is_worker_worktree, cards_json, role_pick, coordinator_prompt, LEASE, short};
-
-/// What a session owes once its idle compaction ends.
-#[derive(Debug, PartialEq, Eq)]
-pub(crate) enum CompactionFollowup {
-    /// Coordinator: notices queued during the compaction wait are sent now.
-    FlushNotices,
-    /// Worker: finished agents are stopped (skipped by the compaction branch of `turn_done`).
-    StopFinished,
-    Nothing,
-}
-
-pub(crate) fn compaction_followup(role: &str) -> CompactionFollowup {
-    match role {
-        "coordinator" => CompactionFollowup::FlushNotices,
-        "worker" => CompactionFollowup::StopFinished,
-        _ => CompactionFollowup::Nothing,
-    }
-}
+use moe_host::orchestra::coordinator::{compaction_followup, CompactionFollowup, budget_stops_worker};
 
 impl Moe {
     /// Switches the orchestrator on for a project (or opens its coordinator).
@@ -210,7 +190,7 @@ impl Moe {
     pub fn board_changed(&mut self, cx: &mut Context<Self>) {
         let _g = crate::slow::guard("board_changed");
         self.board_version += 1;
-        self.refresh_settings(cx);
+        self.refresh_settings();
         self.refresh_board_async(cx);
         cx.notify();
     }
@@ -337,12 +317,6 @@ impl Moe {
         self.board_changed(cx);
     }
 }
-
-/// A worker turn ended on a card still being built: stop it once the token budget is spent.
-fn budget_stops_worker(lane: &str, spent: i64, budget: Option<i64>) -> bool {
-    lane == "building" && moe_core::budget::over_budget(spent, budget)
-}
-
 #[cfg(test)]
 mod budget_turn_tests {
     use super::budget_stops_worker;
@@ -355,7 +329,6 @@ mod budget_turn_tests {
         assert!(!budget_stops_worker("validating", 900, Some(500)), "gates and reviewer own that lane");
     }
 }
-
 #[cfg(test)]
 mod compaction_tests {
     use super::{CompactionFollowup, compaction_followup};

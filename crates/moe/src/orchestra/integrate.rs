@@ -3,7 +3,7 @@ use std::path::Path;
 use gpui::Context;
 
 use crate::app::Moe;
-use super::consequences::DiffRevision;
+use moe_host::orchestra::consequences::DiffRevision;
 use super::{base_branch, git, run_integrate_gates, GateConfig, short, clean_integrate_target, remove_worktree, NO_SPACE};
 
 const REFRESH_CONSEQUENCES: &str = "the base or card branch changed; recomputing the pre-integrate consequences report";
@@ -155,7 +155,7 @@ impl Moe {
                     let p = project.to_path_buf();
                     cx.background_executor().spawn(async move { clean_integrate_target(&p) }).detach();
                     // Retry only once free space has grown past what it was at the failure.
-                    self.host.autopilot.nospace_free = super::autopilot::integrate_free_bytes(project);
+                    self.host.autopilot.nospace_free = moe_host::orchestra::autopilot::integrate_free_bytes(project);
                     tracing::warn!(card = id, "integrate stopped: {}", short(&e, 200));
                     let note = format!("{NO_SPACE}: integrate of card #{id} stopped (merge undone, card stays ready); free disk and integrate again. {}", short(e.lines().find(|l| l.starts_with(NO_SPACE)).unwrap_or(&e), 300));
                     crate::store::log_card("no space note", id, "note", &note);

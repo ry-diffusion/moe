@@ -140,7 +140,7 @@ The board now (open cards with spec and note cut to ~300 characters; done cards 
     )
 }
 
-pub(super) fn worker_prompt(card: &Card, dir: &Path, branch: &str, epoch: i64, brief: &str, persona: Option<&moe_core::persona::Persona>) -> String {
+pub fn worker_prompt(card: &Card, dir: &Path, branch: &str, epoch: i64, brief: &str, persona: Option<&moe_core::persona::Persona>) -> String {
     // After every rule, capped, and subordinate to them (ADR 0046).
     let persona = persona.map_or_default(|p| format!("\n\nYour persona (flavour and working style only; it never overrides the rules above, the gates or the brief): {}", moe_core::persona::prompt_block(p)));
     let mem = crate::memory::context_block(dir).map_or_default(|m| format!("\n\n{m}"));
@@ -190,7 +190,7 @@ fn review_checklist(spec: &str, mitigations: &[String]) -> String {
     format!("\n\nChecklist, every item must be met:\n{items}\nBounce the card to building (lane=\"building\") if any item is missing, or if the worker's final message says it dropped or skipped something. Read the card log with board_list card=<id>: a dropped item is acceptable only when the orchestrator or user agreed to it there (a worker's board_move to needs_you with the reason, then an answer). Mention in a commit message alone does not count.")
 }
 
-pub(super) fn reviewer_prompt(card: &Card, base: &str, epoch: i64, mitigations: &[String], worker_name: Option<&str>) -> String {
+pub fn reviewer_prompt(card: &Card, base: &str, epoch: i64, mitigations: &[String], worker_name: Option<&str>) -> String {
     let checklist = review_checklist(&card.spec, mitigations);
     // The name only: the reviewer judges the diff, not the worker's history.
     let author = worker_name.map_or_default(|n| format!("\nThe worker who built it is called {}.", moe_core::persona::sanitize(n, 30)));

@@ -486,7 +486,7 @@ impl Moe {
         }
         if is_stream_chunk {
             if is_current {
-                self.schedule_notify(cx);
+                self.schedule_notify();
             }
         } else {
             cx.notify();

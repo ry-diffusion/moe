@@ -24,6 +24,12 @@ use crate::session::Session;
 pub enum Change {
     Sessions,
     Pending,
+    /// A coalesced repaint is due (streaming updates, one per 16 ms).
+    Frame,
+    /// The GitHub check poll interval elapsed.
+    CheckTick,
+    /// Background work parked a result in [`Host::done`]; the UI drains it.
+    Done,
 }
 
 /// Fan-out of [`Change`]s to subscribers. Cheap to clone; dead subscribers are dropped on the next send.
@@ -206,6 +212,8 @@ pub struct Host {
     pub check_watches: Vec<crate::checks::Watch>,
     pub runtime: Runtime,
     pub changes: Changes,
+    /// Results of background work waiting for the UI to apply them (see `work.rs`).
+    pub done: Arc<Mutex<crate::work::Done>>,
 }
 
 impl Default for Host {
@@ -271,6 +279,7 @@ impl Host {
             check_watches: Vec::new(),
             runtime: Runtime::start(),
             changes: Changes::default(),
+            done: Arc::default(),
         }
     }
 

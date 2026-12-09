@@ -41,34 +41,32 @@ impl Moe {
         }
     }
 
-    pub(super) fn start_check_monitor(&self, cx: &mut Context<Self>) {
-        cx.spawn(async move |this, cx| {
-            loop {
-                cx.background_executor().timer(checks::INTERVAL).await;
-                let Ok(watches) = this.update(cx, |this, _| {
-                    this.host.check_watches.iter().filter(|w| w.result.is_none()).cloned().collect::<Vec<_>>()
-                }) else { break };
-                let results = cx.background_executor().spawn(async move {
-                    watches.into_iter().map(|w| { let result = checks::probe(&w); (w.id, result) }).collect::<Vec<_>>()
-                }).await;
-                if this.update(cx, |this, cx| {
-                    let mut changed = false;
-                    for (id, result) in results {
-                        // A canceled/replaced wait must not receive an older in-flight query.
-                        if let Some(w) = this.host.check_watches.iter_mut().find(|w| w.id == id) {
-                            let before = w.clone();
-                            w.apply(result);
-                            changed |= *w != before;
-                        }
-                    }
-                    if changed && let Err(error) = checks::save(&this.host.check_watches) {
-                        tracing::error!(%error, "could not persist check result");
-                        return;
-                    }
-                    this.deliver_check_results(cx);
-                }).is_err() { break }
+    pub(super) fn start_check_monitor(&self) {
+        self.host.start_check_timer();
+    }
+
+    /// The poll interval elapsed: the watches still waiting are probed on the host runtime.
+    pub(super) fn check_tick(&self) {
+        let watches = self.host.check_watches.iter().filter(|w| w.result.is_none()).cloned().collect::<Vec<_>>();
+        self.host.probe_checks(watches);
+    }
+
+    /// Applies what the probes found, saves it and delivers it to the sessions.
+    pub(super) fn apply_check_results(&mut self, results: Vec<(String, Result<Option<String>, String>)>, cx: &mut Context<Self>) {
+        let mut changed = false;
+        for (id, result) in results {
+            // A canceled/replaced wait must not receive an older in-flight query.
+            if let Some(w) = self.host.check_watches.iter_mut().find(|w| w.id == id) {
+                let before = w.clone();
+                w.apply(result);
+                changed |= *w != before;
             }
-        }).detach();
+        }
+        if changed && let Err(error) = checks::save(&self.host.check_watches) {
+            tracing::error!(%error, "could not persist check result");
+            return;
+        }
+        self.deliver_check_results(cx);
     }
 
     fn deliver_check_results(&mut self, cx: &mut Context<Self>) {
