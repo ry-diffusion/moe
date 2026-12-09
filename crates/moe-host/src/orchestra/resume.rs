@@ -10,27 +10,27 @@ use std::path::Path;
 use super::git;
 
 /// Logged (kind "gate") when the gates pass, before the reviewer starts: `gates passed at <sha>`.
-pub(super) const GATES_PASSED: &str = "gates passed at ";
+pub const GATES_PASSED: &str = "gates passed at ";
 /// Logged (kind "gate") each time startup re-runs gates or re-spawns a reviewer for a card.
-pub(super) const RESUMED: &str = "resumed at startup";
+pub const RESUMED: &str = "resumed at startup";
 /// Logged (kind "gate") before an integrate merges: `integrate started base=<sha> head=<sha>`.
-pub(super) const INTEGRATE_STARTED: &str = "integrate started ";
+pub const INTEGRATE_STARTED: &str = "integrate started ";
 /// Logged (kind "gate") when an integrate ends, whatever the result.
-pub(super) const INTEGRATE_FINISHED: &str = "integrate finished";
+pub const INTEGRATE_FINISHED: &str = "integrate finished";
 /// Logged (kind "council") before a council deliberates a card's question.
-pub(super) const COUNCIL_PENDING: &str = "council pending";
+pub const COUNCIL_PENDING: &str = "council pending";
 /// Logged (kind "council") when that council ended, with or without a decision.
-pub(super) const COUNCIL_FINISHED: &str = "council finished";
+pub const COUNCIL_FINISHED: &str = "council finished";
 /// The system message an idle worker with a card in building gets once.
-pub(super) const WORKER_NUDGE: &str = "[moe] Moe restarted; if your last board_move or tool call failed, retry it now.";
+pub const WORKER_NUDGE: &str = "[moe] Moe restarted; if your last board_move or tool call failed, retry it now.";
 /// Startup resumes of one validating card before a person looks at it.
 const MAX_RESUMES: usize = 2;
 
 /// (kind, text) of a card event, oldest first.
-pub(super) type Ev = (String, String);
+pub type Ev = (String, String);
 
 /// Dry-run: only log what would be resumed (`MOE_RESUME_DRY_RUN=1`).
-pub(super) fn dry_run() -> bool {
+pub fn dry_run() -> bool {
     std::env::var("MOE_RESUME_DRY_RUN").is_ok_and(|v| !v.is_empty() && v != "0")
 }
 
@@ -41,7 +41,7 @@ fn since_last_move(events: &[Ev]) -> &[Ev] {
 }
 
 #[derive(Debug, PartialEq, Eq)]
-pub(super) enum ValidatingPlan {
+pub enum ValidatingPlan {
     /// A reviewer runs, or the card is not ours to touch.
     Leave,
     /// The gates never finished (or finished on other code): run them again.
@@ -54,7 +54,7 @@ pub(super) enum ValidatingPlan {
 
 /// A card in validating after a restart. `head` is the worktree's HEAD, `over_budget` the
 /// card's token budget guard, `reviewer_live` a reviewer session with a client.
-pub(super) fn plan_validating(lane: &str, events: &[Ev], head: Option<&str>, reviewer_live: bool, over_budget: bool) -> ValidatingPlan {
+pub fn plan_validating(lane: &str, events: &[Ev], head: Option<&str>, reviewer_live: bool, over_budget: bool) -> ValidatingPlan {
     if lane != "validating" || reviewer_live {
         return ValidatingPlan::Leave;
     }
@@ -74,7 +74,7 @@ pub(super) fn plan_validating(lane: &str, events: &[Ev], head: Option<&str>, rev
 }
 
 /// The base and card-branch shas of an integrate that started and never finished.
-pub(super) fn pending_integrate(events: &[Ev]) -> Option<(String, String)> {
+pub fn pending_integrate(events: &[Ev]) -> Option<(String, String)> {
     let last = events.iter().rposition(|(k, t)| k == "gate" && t.starts_with(INTEGRATE_STARTED))?;
     if events[last + 1..].iter().any(|(k, t)| k == "gate" && t.starts_with(INTEGRATE_FINISHED)) {
         return None;
@@ -86,7 +86,7 @@ pub(super) fn pending_integrate(events: &[Ev]) -> Option<(String, String)> {
 
 /// What the project checkout looks like.
 #[derive(Debug, PartialEq, Eq, Clone)]
-pub(super) struct Checkout {
+pub struct Checkout {
     pub head: String,
     /// `MERGE_HEAD`, when a merge is in progress.
     pub merge_head: Option<String>,
@@ -97,7 +97,7 @@ pub(super) struct Checkout {
 }
 
 #[derive(Debug, PartialEq, Eq)]
-pub(super) enum IntegrateAction {
+pub enum IntegrateAction {
     /// The merge never happened (or the card is not mid-integrate).
     Nothing,
     /// `git merge --abort`: the merge was still in progress and is the card's.
@@ -109,7 +109,7 @@ pub(super) enum IntegrateAction {
 }
 
 /// Decides what to do with a checkout left by an integrate of (`base`, `head`) that never finished.
-pub(super) fn plan_integrate(base: &str, head: &str, co: &Checkout) -> IntegrateAction {
+pub fn plan_integrate(base: &str, head: &str, co: &Checkout) -> IntegrateAction {
     match &co.merge_head {
         Some(m) if m == head && co.head == base => return IntegrateAction::AbortMerge,
         Some(m) => return IntegrateAction::NeedsYou(format!("a merge of {m} is in progress in the project checkout, not the card's {head}; finish or abort it by hand")),
@@ -129,7 +129,7 @@ pub(super) fn plan_integrate(base: &str, head: &str, co: &Checkout) -> Integrate
 }
 
 /// Reads the checkout; Err when git cannot be asked.
-pub(super) fn read_checkout(project: &Path) -> Result<Checkout, String> {
+pub fn read_checkout(project: &Path) -> Result<Checkout, String> {
     let head = git(project, &["rev-parse", "HEAD"])?;
     let merge_head = git(project, &["rev-parse", "-q", "--verify", "MERGE_HEAD"]).ok().filter(|s| !s.is_empty());
     let parents = git(project, &["rev-list", "--parents", "-n", "1", "HEAD"])?.split_whitespace().skip(1).map(str::to_string).collect();
@@ -138,7 +138,7 @@ pub(super) fn read_checkout(project: &Path) -> Result<Checkout, String> {
 }
 
 /// Applies an integrate plan to the checkout; returns the line for the card's log.
-pub(super) fn apply_integrate(project: &Path, plan: &IntegrateAction) -> Result<String, String> {
+pub fn apply_integrate(project: &Path, plan: &IntegrateAction) -> Result<String, String> {
     match plan {
         IntegrateAction::Nothing => Ok("the merge never started; nothing to undo".into()),
         IntegrateAction::AbortMerge => git(project, &["merge", "--abort"]).map(|_| "an unfinished merge was aborted".into()),
@@ -148,7 +148,7 @@ pub(super) fn apply_integrate(project: &Path, plan: &IntegrateAction) -> Result<
 }
 
 /// A council that began and never ended.
-pub(super) fn council_interrupted(events: &[Ev]) -> bool {
+pub fn council_interrupted(events: &[Ev]) -> bool {
     let pending = events.iter().rposition(|(k, t)| k == "council" && t.starts_with(COUNCIL_PENDING));
     let finished = events.iter().rposition(|(k, t)| k == "council" && t.starts_with(COUNCIL_FINISHED));
     match (pending, finished) {
@@ -159,7 +159,7 @@ pub(super) fn council_interrupted(events: &[Ev]) -> bool {
 }
 
 /// A worker idle (no turn, nothing queued, already briefed) that owns a card in building.
-pub(super) fn should_nudge_worker(lane: &str, owns_card: bool, running: bool, queued: bool, briefed: bool, archived: bool) -> bool {
+pub fn should_nudge_worker(lane: &str, owns_card: bool, running: bool, queued: bool, briefed: bool, archived: bool) -> bool {
     lane == "building" && owns_card && !running && !queued && briefed && !archived
 }
 

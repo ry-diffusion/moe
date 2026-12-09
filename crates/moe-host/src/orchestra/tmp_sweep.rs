@@ -58,7 +58,7 @@ fn newest_mtime(dir: &Path, depth: u8) -> u64 {
     newest
 }
 
-pub(super) fn dir_size(dir: &Path) -> u64 {
+pub fn dir_size(dir: &Path) -> u64 {
     let mut total = 0;
     if let Ok(rd) = std::fs::read_dir(dir) {
         for e in rd.flatten() {

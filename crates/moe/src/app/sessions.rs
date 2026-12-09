@@ -44,21 +44,7 @@ pub fn fill_composer(st: &mut TextareaState, text: String, window: &mut Window, 
     st.focus(window, cx);
 }
 
-pub fn stop_agent(s: &Session) {
-    match &s.client {
-        Some(c) => c.terminate(),
-        None if s.connecting || s.acp_id.is_some() || moe_acp::hold::alive(&s.key) => {
-            let key = s.key.clone();
-            let connection = s.connection.clone();
-            let generation = connection.generation();
-            std::thread::Builder::new().name("moe-holder-kill".into()).spawn(move || {
-                connection.with_holder(generation, || moe_acp::hold::kill(&key));
-            }).expect("thread spawn");
-        }
-        None => {}
-    }
-    tracing::info!(key = %s.key, "agent stopped");
-}
+pub use crate::session::stop_agent;
 
 /// What a bulk archive sets: archived, unless every session in the set already is (then it unarchives).
 pub fn archive_target(archived: impl Iterator<Item = bool>) -> bool {
