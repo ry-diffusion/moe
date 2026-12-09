@@ -121,6 +121,15 @@ pub struct CardView {
     pub depends_on: Vec<i64>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub consequences: Option<Consequences>,
+    /// The project the card belongs to (its path). Additive in v1: empty when unknown.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub project: String,
+    /// Creation time (Unix seconds); with `urgent` it orders the board. Additive in v1: 0 when unknown.
+    #[serde(default, skip_serializing_if = "is_zero")]
+    pub created_at: i64,
+    /// Id in an outside tracker (`backboard:42`). Additive in v1: absent means none.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub external_id: Option<String>,
 }
 
 /// An image attached to a message: bytes travel once through `upload_blob`/`get_blob`, items
@@ -129,4 +138,34 @@ pub struct CardView {
 pub struct ImageRef {
     pub mime: String,
     pub sha256: String,
+}
+
+#[allow(clippy::trivially_copy_pass_by_ref)] // serde's skip_serializing_if hands a reference
+fn is_zero(n: &i64) -> bool {
+    *n == 0
+}
+
+impl CardView {
+    /// Held by a worker in `building` or `needs_you`: the cards the WIP limit counts (`moe_db::Card::in_wip`).
+    pub fn in_wip(&self) -> bool {
+        self.worker.is_some() && matches!(self.lane, Lane::Building | Lane::NeedsYou)
+    }
+}
+
+impl Lane {
+    /// The lane's wire name (`board_move.lane`).
+    pub fn code(self) -> &'static str {
+        match self {
+            Lane::Inbox => "inbox",
+            Lane::Building => "building",
+            Lane::Validating => "validating",
+            Lane::NeedsYou => "needs_you",
+            Lane::Ready => "ready",
+            Lane::Done => "done",
+        }
+    }
+
+    pub fn from_code(s: &str) -> Option<Lane> {
+        Lane::ALL.into_iter().find(|l| l.code() == s)
+    }
 }

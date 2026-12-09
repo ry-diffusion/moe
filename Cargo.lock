@@ -5451,6 +5451,7 @@ dependencies = [
  "moe-i18n",
  "moe-mcp",
  "moe-plugins",
+ "moe-proto",
  "moe-term",
  "moe-tmp",
  "moe-web",
