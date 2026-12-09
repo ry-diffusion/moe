@@ -119,15 +119,15 @@ fn is_no_space_undone(e: &str) -> bool {
 
 impl Moe {
     pub(super) fn integrated(&mut self, id: i64, project: &Path, r: Result<String, String>, cx: &mut Context<Self>) {
-        self.integrating = None;
+        self.host.integrating = None;
         crate::store::log_card("gate log", id, "gate", super::resume::INTEGRATE_FINISHED);
         // Success or failure, the checkout is free again: commit the ADRs that waited.
-        for (p, card, commit) in std::mem::take(&mut self.adr_deferred) {
+        for (p, card, commit) in std::mem::take(&mut self.host.adr_deferred) {
             super::spawn_adr_commit(p, card, commit, cx);
         }
         match r {
             Ok(out) => {
-                self.autopilot.nospace_free = None;
+                self.host.autopilot.nospace_free = None;
                 crate::store::log_card("gate log", id, "gate", &format!("integrated: {}", short(&out, 1500)));
                 self.autopilot_landed(id, project);
                 let _ = self.move_card(id, "done", Some("merged and gates pass on the whole"), cx);
@@ -155,7 +155,7 @@ impl Moe {
                     let p = project.to_path_buf();
                     cx.background_executor().spawn(async move { clean_integrate_target(&p) }).detach();
                     // Retry only once free space has grown past what it was at the failure.
-                    self.autopilot.nospace_free = super::autopilot::integrate_free_bytes(project);
+                    self.host.autopilot.nospace_free = super::autopilot::integrate_free_bytes(project);
                     tracing::warn!(card = id, "integrate stopped: {}", short(&e, 200));
                     let note = format!("{NO_SPACE}: integrate of card #{id} stopped (merge undone, card stays ready); free disk and integrate again. {}", short(e.lines().find(|l| l.starts_with(NO_SPACE)).unwrap_or(&e), 300));
                     crate::store::log_card("no space note", id, "note", &note);

@@ -62,8 +62,8 @@ pub(crate) fn new_card(project: &str, title: &str) -> i64 {
 pub(crate) fn adopt_card(moe: &Entity<Moe>, vcx: &mut VisualTestContext, id: i64) -> moe_db::Card {
     let card = crate::store::with("test: read card", |db| db.card(id)).expect("card read");
     moe.update(vcx, |m, _| {
-        std::sync::Arc::make_mut(&mut m.cards_by_id).insert(id, card.clone());
-        let sorted = std::sync::Arc::make_mut(&mut m.cards_sorted);
+        std::sync::Arc::make_mut(&mut m.host.cards_by_id).insert(id, card.clone());
+        let sorted = std::sync::Arc::make_mut(&mut m.host.cards_sorted);
         sorted.retain(|c| c.id != id);
         sorted.push(card.clone());
     });

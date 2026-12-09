@@ -11,6 +11,7 @@ pub mod notices;
 pub mod personas;
 pub mod picks;
 pub mod resume;
+pub mod state;
 pub mod tmp_sweep;
 pub mod worktree;
 
@@ -111,6 +112,12 @@ pub fn project_key(p: &Path) -> String {
 pub fn short(s: &str, n: usize) -> String {
     let t: String = s.chars().take(n).collect();
     if t.len() < s.len() { format!("{t}…") } else { t }
+}
+
+/// The files of a written ADR and the message of the commit that records them.
+pub struct AdrCommit {
+    pub touched: Vec<std::path::PathBuf>,
+    pub msg: String,
 }
 
 #[cfg(test)]

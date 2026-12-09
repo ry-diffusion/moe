@@ -957,7 +957,7 @@ impl Moe {
                     .child(i.t("card-urgent")),
             );
         }
-        let meta = self.card_meta.get(&id).cloned().unwrap_or_default();
+        let meta = self.host.card_meta.get(&id).cloned().unwrap_or_default();
         let blockers = meta.blockers;
         if !blockers.is_empty() && c.lane != moe_proto::Lane::Done {
             let refs = blockers.iter().map(|(bid, _)| format!("#{bid}")).collect::<Vec<_>>().join(", ");
@@ -973,8 +973,8 @@ impl Moe {
                     .child(i.ta("card-waits-for", &[("deps", refs.into())])),
             );
         }
-        let report = self.cards_by_id.get(&c.id).and_then(|full| crate::orchestra::shown_report(full)).map(|(_, r)| r);
-        let open = self.consequences.open.contains(&id);
+        let report = self.host.cards_by_id.get(&c.id).and_then(|full| crate::orchestra::shown_report(full)).map(|(_, r)| r);
+        let open = self.host.consequences.open.contains(&id);
         if let Some(r) = &report {
             let color = match r.badge() {
                 moe_core::consequences::Badge::Low => p.green,
@@ -998,8 +998,8 @@ impl Moe {
                     })
                     .on_mouse_down(gpui::MouseButton::Left, |_, _, cx| cx.stop_propagation())
                     .on_click(cx.listener(move |this, _, _, cx| {
-                        if !this.consequences.open.remove(&id) {
-                            this.consequences.open.insert(id);
+                        if !this.host.consequences.open.remove(&id) {
+                            this.host.consequences.open.insert(id);
                         }
                         cx.stop_propagation();
                         cx.notify();
@@ -1109,7 +1109,7 @@ impl Moe {
                 i.t("worker-idle")
             };
             // The worker's persona (ADR 0046): its name leads the state, its character and lesson count are the tooltip.
-            let persona = self.personas_by_card.get(&id).cloned();
+            let persona = self.host.personas_by_card.get(&id).cloned();
             let persona_tip = persona.as_ref().map(|pv| i.ta("persona-tip", &[("name", pv.name.clone().into()), ("character", pv.character.clone().into()), ("n", pv.lessons.into())]));
             let state = persona.as_ref().map_or_else(|| state.clone(), |pv| format!("{} · {state}", pv.name));
             let plan = w.t.plan().map(|pl| (pl.iter().filter(|s| matches!(s.status, moe_core::StepStatus::Done)).count(), pl.len()));

@@ -101,7 +101,7 @@ impl Moe {
             ToolStatus::Done => State::Done,
             ToolStatus::Failed => State::Failed,
         };
-        let card_title = |n: i64| self.cards_by_id.get(&n).map(|c| c.title.clone());
+        let card_title = |n: i64| self.host.cards_by_id.get(&n).map(|c| c.title.clone());
         let session = |v: &serde_json::Value| {
             let (key, num) = (v.as_str(), v.as_u64().or_else(|| v.as_str().and_then(|k| k.parse().ok())));
             self.host.sessions.iter().find(|s| key.is_some_and(|k| s.key == k) || num == Some(s.id)).map(|s| (s.id, s.card_id, s.display_title().to_string()))

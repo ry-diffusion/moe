@@ -78,11 +78,7 @@ pub(super) fn write_adr(project: &Path, a: &Value) -> Result<(PathBuf, AdrCommit
     Ok((file, AdrCommit { touched, msg: format!("docs(adr): {n:04} {title}") }))
 }
 
-/// The files of a written ADR and the message of the commit that records them.
-pub(crate) struct AdrCommit {
-    touched: Vec<PathBuf>,
-    msg: String,
-}
+pub(crate) use moe_host::orchestra::AdrCommit;
 
 /// Whether the checkout is on `base` (no base set: yes), the only place an ADR is committed. Runs git:
 /// call it off the main thread, with `base` read beforehand.

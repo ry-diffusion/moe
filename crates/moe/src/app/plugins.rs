@@ -79,7 +79,7 @@ impl Moe {
         if self.pump_toasts() {
             cx.notify();
         }
-        for c in self.plugins.take_commands() {
+        for c in self.host.plugins.take_commands() {
             tracing::info!(?c, "plugin command");
             match c {
                 moe_plugins::Command::Send { session, text } => {
@@ -110,11 +110,11 @@ impl Moe {
             cx.notify();
         }
         let (v, cv) = {
-            let s = self.plugins.shared.lock().unwrap();
+            let s = self.host.plugins.shared.lock().unwrap();
             (s.version, s.cards_version)
         };
-        let (repaint, reload) = plugin_changes((self.plugin_version, self.plugin_cards_version), (v, cv));
-        (self.plugin_version, self.plugin_cards_version) = (v, cv);
+        let (repaint, reload) = plugin_changes((self.host.plugin_version, self.host.plugin_cards_version), (v, cv));
+        (self.host.plugin_version, self.host.plugin_cards_version) = (v, cv);
         // Busy toggles and band changes only repaint; the cards cache reloads when a plugin changed cards.
         if reload {
             self.refresh_cards_cache();
@@ -122,22 +122,22 @@ impl Moe {
         if repaint || reload {
             cx.notify();
         }
-        if self.settings_refreshed.elapsed() >= crate::store::SETTING_TTL {
+        if self.host.settings_refreshed.elapsed() >= crate::store::SETTING_TTL {
             self.refresh_settings(cx);
         }
         // Poll Claude plan usage limits on startup and every 3 minutes in the background.
-        if self.limits_fetched.is_none_or(|t| t.elapsed() >= Duration::from_secs(180)) {
+        if self.host.limits_fetched.is_none_or(|t| t.elapsed() >= Duration::from_secs(180)) {
             self.refresh_claude_limits(cx);
         }
     }
 
     pub fn refresh_claude_limits(&mut self, cx: &mut Context<Self>) {
-        if self.limits_in_flight {
+        if self.host.limits_in_flight {
             return;
         }
-        self.limits_in_flight = true;
-        self.limits_fetched = Some(Instant::now());
-        let profiles = self.agent_profiles.clone();
+        self.host.limits_in_flight = true;
+        self.host.limits_fetched = Some(Instant::now());
+        let profiles = self.host.agent_profiles.clone();
         cx.spawn(async move |this, cx| {
             let (fetched_claude, fetched_codex, fetched_agy, extra_limits, idle_on) = cx
                 .background_executor()
@@ -164,7 +164,7 @@ impl Moe {
                 })
                 .await;
             let _ = this.update(cx, |this, cx| {
-                this.limits_in_flight = false;
+                this.host.limits_in_flight = false;
                 let mut changed = this.idle_compaction_enabled != idle_on;
                 this.idle_compaction_enabled = idle_on;
                 let mut hit_profiles: Vec<(AgentKind, Option<String>)> = vec![];
@@ -176,12 +176,12 @@ impl Moe {
                     if lim.confirms_free(true, now) {
                         free_profiles.push((AgentKind::Codex, None));
                     }
-                    this.profile_limits.insert((AgentKind::Codex, None), lim);
+                    this.host.profile_limits.insert((AgentKind::Codex, None), lim);
                     changed = true;
                 }
                 if let Some(lim) = fetched_agy {
                     let hit_5h = lim.five_hour_hit();
-                    this.profile_limits.insert((AgentKind::Agy, None), lim);
+                    this.host.profile_limits.insert((AgentKind::Agy, None), lim);
                     if hit_5h {
                         hit_profiles.push((AgentKind::Agy, None));
                     }
@@ -192,7 +192,7 @@ impl Moe {
                     if lim.confirms_free(false, now) {
                         free_profiles.push((AgentKind::Claude, None));
                     }
-                    this.profile_limits.insert((AgentKind::Claude, None), lim);
+                    this.host.profile_limits.insert((AgentKind::Claude, None), lim);
                     if hit_5h {
                         hit_profiles.push((AgentKind::Claude, None));
                     }
@@ -207,7 +207,7 @@ impl Moe {
                     if kind != AgentKind::Agy && lim.confirms_free(kind == AgentKind::Codex, now) {
                         free_profiles.push((kind, pid.clone()));
                     }
-                    this.profile_limits.insert((kind, pid.clone()), lim);
+                    this.host.profile_limits.insert((kind, pid.clone()), lim);
                     if hit_5h {
                         hit_profiles.push((kind, pid));
                     }
@@ -244,32 +244,32 @@ impl Moe {
         let super::BoardSnapshot { cards, meta, council, revs, personas } = snap;
         // One change set: the cards that differ from the cache go to the board's followers, a vanished card asks them to resync.
         if self.hub.board_watched() {
-            for c in cards.iter().filter(|c| self.cards_by_id.get(&c.id) != Some(c)) {
+            for c in cards.iter().filter(|c| self.host.cards_by_id.get(&c.id) != Some(c)) {
                 self.publish_card(c);
             }
             let ids: std::collections::HashSet<i64> = cards.iter().map(|c| c.id).collect();
-            if self.cards_by_id.keys().any(|id| !ids.contains(id)) {
+            if self.host.cards_by_id.keys().any(|id| !ids.contains(id)) {
                 self.hub.board_resync();
             }
         }
-        self.personas_by_card = Arc::new(personas);
-        self.cards_by_id = Arc::new(cards.iter().map(|c| (c.id, c.clone())).collect());
-        self.cards_sorted = Arc::new(super::cache::sorted_cards(cards.iter().cloned()));
+        self.host.personas_by_card = Arc::new(personas);
+        self.host.cards_by_id = Arc::new(cards.iter().map(|c| (c.id, c.clone())).collect());
+        self.host.cards_sorted = Arc::new(super::cache::sorted_cards(cards.iter().cloned()));
         // Built here, not per row per frame.
         let flags = cards.iter().map(|c| {
             let back = meta.get(&c.id).is_some_and(|m| m.sent_back);
             let reviewing = self.host.sessions.iter().any(|r| r.role == "reviewer" && r.card_id == Some(c.id) && !r.archived);
             (c.id, (back, reviewing))
         });
-        self.card_flags = Arc::new(flags.collect());
-        self.card_meta = Arc::new(meta);
-        self.council_cache = Arc::new(council);
+        self.host.card_flags = Arc::new(flags.collect());
+        self.host.card_meta = Arc::new(meta);
+        self.host.council_cache = Arc::new(council);
         (cards, revs)
     }
 
     /// Opens the worker session for card `#id`, or its project board if no worker session exists.
     pub fn open_card_ref(&mut self, id: i64, cx: &mut Context<Self>) {
-        let Some(card) = self.cards_by_id.get(&id).cloned() else { return };
+        let Some(card) = self.host.cards_by_id.get(&id).cloned() else { return };
         if let Some(wid) = card
             .session_key
             .as_ref()
@@ -298,22 +298,22 @@ impl Moe {
     }
 
     pub fn plugin_action(&self, plugin: &str, action: String) {
-        self.plugins.action(plugin, action, self.cur().map(wit_session));
+        self.host.plugins.action(plugin, action, self.cur().map(wit_session));
     }
 
     /// Turns a plugin on/off and restarts the plugin host so it takes effect.
     pub fn set_plugin_enabled(&mut self, name: &str, on: bool, cx: &mut Context<Self>) {
         tracing::info!(plugin = name, on, "plugin toggled");
-        self.plugin_overrides.insert(name.to_string(), on);
+        self.host.plugin_overrides.insert(name.to_string(), on);
         // Turning a plugin on is the approval of the permissions its card lists.
-        if on && let Some(m) = self.plugins.plugins().into_iter().find(|m| m.name == name) {
-            self.plugin_approved.insert(name.to_string(), m.permissions);
+        if on && let Some(m) = self.host.plugins.plugins().into_iter().find(|m| m.name == name) {
+            self.host.plugin_approved.insert(name.to_string(), m.permissions);
         }
         self.save_settings();
-        self.plugins = moe_plugins::Host::start(&builtin_plugins_dir(), &moe_plugins::plugins_dir(), &self.plugin_overrides, &self.plugin_approved, self.i18n.lang.code());
+        self.host.plugins = moe_plugins::Host::start(&builtin_plugins_dir(), &moe_plugins::plugins_dir(), &self.host.plugin_overrides, &self.host.plugin_approved, self.i18n.lang.code());
         self.toasts.retain_app();
-        self.plugin_version = u64::MAX;
-        self.plugin_cards_version = u64::MAX;
+        self.host.plugin_version = u64::MAX;
+        self.host.plugin_cards_version = u64::MAX;
         cx.notify();
     }
 }

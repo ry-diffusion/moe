@@ -120,7 +120,7 @@ impl Moe {
     fn card_views(&self, project: Option<&str>, q: &BoardQuery) -> Vec<CardView> {
         let cards: Vec<moe_db::Card> = match project {
             Some(p) => self.project_cards(Path::new(p)),
-            None => self.cards_sorted.iter().cloned().collect(),
+            None => self.host.cards_sorted.iter().cloned().collect(),
         };
         select_cards(&cards, q, moe_db::now()).into_iter().map(|(c, shown)| card_view_of(c, &shown)).collect()
     }

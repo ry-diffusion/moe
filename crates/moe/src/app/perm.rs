@@ -75,21 +75,43 @@ impl Moe {
         if let Some(s) = self.session_mut(sid) {
             answer_verdict(s, idx, verdict, || note);
         }
-        if !self.perm_rules.contains(&rule) {
-            self.perm_rules.push(rule);
-            save_rules(&self.perm_rules);
+        if !self.host.perm_rules.contains(&rule) {
+            self.host.perm_rules.push(rule);
+            save_rules(&self.host.perm_rules);
         }
         cx.notify();
     }
 
     pub fn set_perm_rules(&mut self, rules: Vec<PermRule>, cx: &mut Context<Self>) {
-        self.perm_rules = rules;
-        save_rules(&self.perm_rules);
+        self.host.perm_rules = rules;
+        save_rules(&self.host.perm_rules);
         cx.notify();
     }
 
     /// Display name of a rule's scope: the project folder, or `None` for global.
     pub fn scope_name(project: &str) -> String {
         Path::new(project).file_name().map_or_else(|| project.to_string(), |n| n.to_string_lossy().into_owned())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use moe_core::permrules::Verdict;
+
+    /// Handoff test (card #449, card #66): the saved permission rules reload identical, in order, with their scope.
+    #[test]
+    fn permission_rules_save_reload_compare() {
+        let rules = vec![
+            PermRule { verdict: Verdict::Allow, tool: "Bash".into(), pattern: Some("cargo test*".into()), project: Some("/p/a".into()) },
+            PermRule { verdict: Verdict::Deny, tool: "Bash".into(), pattern: Some("rm -rf*".into()), project: None },
+            PermRule { verdict: Verdict::Allow, tool: "Read".into(), pattern: None, project: None },
+        ];
+        save_rules(&rules);
+        crate::store::flush();
+        assert_eq!(load_rules(), rules);
+        save_rules(&[]);
+        crate::store::flush();
+        assert_eq!(load_rules(), Vec::<PermRule>::new());
     }
 }

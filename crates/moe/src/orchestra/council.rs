@@ -6,7 +6,6 @@
 //! Sources: a worker's or Moe's question that sent a card to `needs_you`, the consequences gate,
 //! and a worker's tool-permission prompt. A council never answers an `AskUserQuestion` form.
 
-use std::collections::HashSet;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -35,13 +34,6 @@ const CALLS: i64 = 7;
 const CALL_ESTIMATE: i64 = 3_000;
 /// A card that already had this many live council decisions waits for the user.
 const MAX_PER_CARD: usize = 3;
-
-#[derive(Default)]
-pub struct Council {
-    /// Questions already sent to a council (card, question): a worker repeating itself is not re-asked.
-    asked: HashSet<(i64, String)>,
-    inflight: usize,
-}
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Subject {
@@ -338,20 +330,20 @@ impl Moe {
             return note(&format!("guardrail ({why})"));
         }
         let key = short(&question, 400);
-        if !self.council.asked.insert((id, key)) {
+        if !self.host.council.asked.insert((id, key)) {
             return;
         }
         let live = live_count(&store::read("council", |db| db.council_decisions(&project.display().to_string())).unwrap_or_default(), id);
         if id != 0 && live >= MAX_PER_CARD {
             return note("this card already had several council decisions");
         }
-        if !council_fits(spent_today(project), self.council.inflight, budget(project)) {
+        if !council_fits(spent_today(project), self.host.council.inflight, budget(project)) {
             return note("the daily council budget is spent");
         }
         let adrs = list_adrs(project).into_iter().filter(|(_, _, status, _)| status == "accepted").map(|(n, title, _, _)| format!("ADR {n:04} {title}")).collect();
         let roster = council_roster(project);
         let job = Job { subject, project: project.to_path_buf(), card, question, adrs };
-        self.council.inflight += 1;
+        self.host.council.inflight += 1;
         // Persisted before it starts: a restart finds a pending council with no end and tells the user.
         if id != 0 {
             crate::store::log_card("council pending", id, "council", &format!("{COUNCIL_PENDING}: {:?}", job.subject));
@@ -371,7 +363,7 @@ impl Moe {
                 })
                 .await;
             let _ = this.update(cx, |this, cx| {
-                this.council.inflight -= 1;
+                this.host.council.inflight -= 1;
                 this.council_done(r.0, r.1, cx);
             });
         })
@@ -506,7 +498,7 @@ impl Moe {
             && let Some(c) = self.cached_card(d.card_id) {
                 let (cid, mark) = (c.id, super::consequences::ack_mark(&c));
                 store::send("unack", move |db| db.delete_events(cid, "decision", &mark));
-                self.council.asked.retain(|(card, _)| *card != c.id);
+                self.host.council.asked.retain(|(card, _)| *card != c.id);
                 let was_permission = d.question.starts_with(PERMISSION_QUESTION);
                 let note = format!("The user overturned the council's decision ({}). Question: {}{}", d.choice, short(&d.question, 400), if was_permission { ". The tool call was already allowed or rejected; overturning cannot undo it" } else { "" });
                 let _ = self.move_card(c.id, "needs_you", Some(&note), cx);

@@ -64,7 +64,7 @@ impl Render for AutopilotDialog {
         let auto_on = crate::orchestra::autopilot_enabled(&project, has_orch);
         let gate_on = crate::orchestra::gate_enabled();
         let fsd_on = crate::orchestra::fsd_enabled(&project, has_orch);
-        let decisions = m.council_cache.get(&project.display().to_string()).cloned().unwrap_or_default();
+        let decisions = m.host.council_cache.get(&project.display().to_string()).cloned().unwrap_or_default();
         let (t_auto, t_gate, t_council) = (i.t("autopilot-section-autopilot"), i.t("autopilot-section-gate"), i.t("autopilot-section-council"));
         let (d_auto, d_gate, d_council) = (i.t("autopilot-tip"), i.t("consequences-gate-tip"), i.t("fsd-tip"));
         let (t_members, t_auto_pick, t_head, t_none, t_undo) = (i.t("council-members"), i.t("orch-reviewers-auto"), i.t("council-decisions"), i.t("council-empty"), i.t("council-overturn"));

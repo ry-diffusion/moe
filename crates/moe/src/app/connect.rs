@@ -74,7 +74,7 @@ impl Moe {
     // ---- agent side ---------------------------------------------------------
 
     fn mcp_servers(&self, sid: u64, token: Option<String>) -> Vec<Value> {
-        let mut v = self.plugins.mcp_servers();
+        let mut v = self.host.plugins.mcp_servers();
         match std::env::current_exe() {
             Ok(exe) => {
                 let key = self.host.sessions.iter().find(|s| s.id == sid).map_or_default(|s| s.key.clone());
@@ -326,7 +326,7 @@ impl Moe {
                 }
                 // Plugins (e.g. Backboard) hear about it; they never block the chat.
                 let ev = wit::Event::SessionStart(wit_session(s));
-                self.plugins.emit(ev);
+                self.host.plugins.emit(ev);
                 // The acp id is the resume token: without a save a crash before the first turn ends loses it.
                 self.save(sid);
                 self.send_queued(sid, cx);
@@ -357,7 +357,7 @@ impl Moe {
         {
             let val = serde_json::Value::Object(rl.clone());
             let (s_agent, s_profile) = self.host.sessions.iter().find(|s| s.id == sid).map_or((AgentKind::Claude, None), |s| (s.agent, s.profile_id.clone()));
-            self.profile_limits.entry((s_agent, s_profile.clone())).or_default().apply_event(&val);
+            self.host.profile_limits.entry((s_agent, s_profile.clone())).or_default().apply_event(&val);
             if val["status"] == "rejected" {
                 self.quota_hit(s_agent, s_profile.as_deref(), cx);
             }
@@ -368,10 +368,10 @@ impl Moe {
             && let Some(s) = self.host.sessions.iter().find(|s| s.id == sid && s.agent == AgentKind::Codex)
         {
             let profile = s.profile_id.clone();
-            self.profile_limits.entry((AgentKind::Codex, profile)).or_default().apply_live_codex(limits);
+            self.host.profile_limits.entry((AgentKind::Codex, profile)).or_default().apply_live_codex(limits);
         }
         // Persistent permission rules answer before the mode or the user does.
-        let rule_ctx = matches!(ev, Event::Permission { .. }).then(|| (self.perm_rules.clone(), self.project_of(sid).map_or_default(|p| p.display().to_string()), I18n::new(self.i18n.lang)));
+        let rule_ctx = matches!(ev, Event::Permission { .. }).then(|| (self.host.perm_rules.clone(), self.project_of(sid).map_or_default(|p| p.display().to_string()), I18n::new(self.i18n.lang)));
         let is_permission = matches!(ev, Event::Permission { .. });
         let is_current = self.host.current == Some(sid);
         let is_stream_chunk = matches!(
@@ -605,7 +605,7 @@ impl Moe {
         let cwd = s.cwd.clone();
         if let Some(text) = limit_text {
             self.turn_failed(sid, &text, None, cx);
-        } else if !self.sleeps.is_empty() {
+        } else if !self.host.sleeps.is_empty() {
             self.save_cuts();
         }
         self.save(sid);
@@ -613,7 +613,7 @@ impl Moe {
         let Some(s) = self.session_mut(sid) else { return };
         if s.level == Level::Off {
             let ev = wit::Event::TurnEnd(wit::TurnEnd { session: wit_session(s), decision: wit::Decision::Off, detail: None });
-            self.plugins.emit(ev);
+            self.host.plugins.emit(ev);
             cx.notify();
             return;
         }
@@ -628,7 +628,7 @@ impl Moe {
         };
         let (kind, detail) = wit_decision(&decision);
         let ev = wit::Event::TurnEnd(wit::TurnEnd { session: wit_session(s), decision: kind, detail });
-        self.plugins.emit(ev);
+        self.host.plugins.emit(ev);
         let Some(s) = self.session_mut(sid) else { return };
         // "Done" adds nothing the agent's own last message doesn't already say.
         let at_limit = matches!(decision, Decision::Stop { reason: orchestrator::StopWhy::RoundLimit });
