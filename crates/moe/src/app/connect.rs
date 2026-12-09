@@ -26,7 +26,7 @@ pub(super) fn is_current_connection(sessions: &[Session], sid: u64, generation: 
     sessions.iter().any(|s| s.id == sid && s.connection.is_current(generation))
 }
 
-async fn consume_agent_events(
+pub(super) async fn consume_agent_events(
     this: gpui::WeakEntity<Moe>,
     sid: u64,
     generation: u64,
@@ -343,7 +343,7 @@ impl Moe {
         cx.notify();
     }
 
-    fn on_event(&mut self, sid: u64, ev: Event, cx: &mut Context<Self>) {
+    pub(super) fn on_event(&mut self, sid: u64, ev: Event, cx: &mut Context<Self>) {
         // A question card takes the keyboard when it shows (see `render`).
         if let Event::Permission { params, .. } = &ev
             && params["toolCall"]["_meta"]["moe"]["questions"].is_array()
@@ -480,6 +480,10 @@ impl Moe {
             s.last_activity = std::time::SystemTime::now();
         }
         self.ensure_ticking(cx);
+        // The host path (ADR 0049, 1.6): what the fold just changed reaches the client mirror as events.
+        if super::read::host_sessions_enabled() {
+            self.sync_session_mirror(cx);
+        }
         if is_stream_chunk {
             if is_current {
                 self.schedule_notify(cx);

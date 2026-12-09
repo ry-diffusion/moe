@@ -14,13 +14,19 @@ use serde_json::{Value, json};
 
 use super::mcp::ListArgs;
 use super::*;
-use crate::client::{BoardMirror, Client, SeenSession, Transport};
+use crate::client::{BoardMirror, Client, FIRST_PAGE, SeenSession, SessionMirror, Transport};
 use crate::orchestra::{BoardQuery, Shown, select_cards, short};
 
 /// The most transcript items one `GetTranscriptPage` returns.
 const PAGE_MAX: usize = 200;
 /// How much of a lean card's spec and note a snapshot keeps (the same cut `board_list` uses).
 const LEAN_CUT: usize = 300;
+
+/// The switch for the host path of the sessions (ADR 0049, phase 1.6): `MOE_HOST_SESSIONS=1` or the setting
+/// `host_sessions` = `1`. Off by default: the views read `Session::t` as before.
+pub(crate) fn host_sessions_enabled() -> bool {
+    std::env::var_os("MOE_HOST_SESSIONS").is_some_and(|v| v == "1") || crate::store::setting("host_sessions").as_deref() == Some("1")
+}
 
 /// A card as the protocol shows it. `shown` is the `board_list` rule: a stub keeps id, title and lane.
 pub(crate) fn card_view_of(c: &moe_db::Card, shown: &Shown) -> CardView {
@@ -83,7 +89,8 @@ impl Moe {
                     (Some(since), Some(s)) => s.t.items.iter().enumerate().skip(*since).map(|(index, item)| json!({"index": index, "item": item})).collect(),
                     _ => Vec::new(),
                 };
-                Ok(json!({"session": session, "items": items}))
+                let loaded = self.sessions.iter().find(|s| s.id == id).is_none_or(|s| s.transcript_loaded);
+                Ok(json!({"session": session, "items": items, "loaded": loaded}))
             }
             Command::GetTranscriptPage { session_id, before, limit } => {
                 let id = self.resolve_session(session_id, caller).map_err(not_found)?;
@@ -92,7 +99,7 @@ impl Moe {
                 let end = before.unwrap_or(total).min(total);
                 let start = end.saturating_sub((*limit).min(PAGE_MAX));
                 let items: Vec<Value> = s.t.items[start..end].iter().enumerate().map(|(i, item)| json!({"index": start + i, "item": item})).collect();
-                Ok(json!({"items": items, "total": total, "has_more": start > 0}))
+                Ok(json!({"items": items, "total": total, "has_more": start > 0, "loaded": s.transcript_loaded}))
             }
             Command::BoardSnapshot { project, card, lanes, all } => {
                 let q = BoardQuery { all: all.unwrap_or(false), card: *card, lanes: (!lanes.is_empty()).then(|| lanes.iter().map(|l| l.code().to_string()).collect()) };
@@ -118,6 +125,18 @@ impl Moe {
         select_cards(&cards, q, moe_db::now()).into_iter().map(|(c, shown)| card_view_of(c, &shown)).collect()
     }
 
+    /// The session a transcript read (`GetSession` with items, `GetTranscriptPage`) is for when its transcript is not
+    /// in memory yet. `GetSession` without `since_item` carries no items, so it never waits.
+    fn unloaded_target(&self, cmd: &Command) -> Option<u64> {
+        let key = match cmd {
+            Command::GetTranscriptPage { session_id, .. } => session_id,
+            Command::GetSession { session_id, since_item: Some(_) } => session_id,
+            _ => return None,
+        };
+        let id = self.resolve_session(key, None).ok()?;
+        self.sessions.iter().find(|s| s.id == id && !s.transcript_loaded).map(|s| s.id)
+    }
+
     /// Moves queued work between the host and its in-process clients: answers the commands, then
     /// delivers the recorded changes as one batch. Returns at once when there is none.
     pub fn pump_in_process(&mut self, cx: &mut Context<Self>) {
@@ -125,8 +144,21 @@ impl Moe {
             return;
         }
         let ts = u64::try_from(moe_db::now()).unwrap_or(0) * 1000;
-        for (cid, id, cmd) in self.hub.take_commands() {
-            tracing::debug!(%id, kind = cmd.kind(), "in-process command");
+        let mut work = self.hub.take_deferred();
+        work.extend(self.hub.take_commands().into_iter().map(|(cid, id, cmd)| (cid, id, cmd, 0)));
+        for (cid, id, cmd, tries) in work {
+            tracing::debug!(%id, kind = cmd.kind(), tries, "in-process command");
+            // A read of a transcript that is not in memory (an archived session) starts its load and waits for it.
+            if let Some(sid) = self.unloaded_target(&cmd) {
+                let gone = tries > 0 && self.sessions.iter().any(|s| s.id == sid && !s.transcript_loading && !s.transcript_loaded);
+                if gone {
+                    self.hub.reply(cid, id, Err((ErrorCode::NotFound, "the stored transcript was not found".into())), ts);
+                } else {
+                    self.ensure_loaded(sid, cx);
+                    self.hub.defer((cid, id, cmd, tries.saturating_add(1)));
+                }
+                continue;
+            }
             let r = match cmd {
                 Command::NewSession { .. } | Command::Send { .. } | Command::Steer { .. } | Command::Cancel { .. } | Command::Stop { .. } | Command::AnswerPermission { .. } | Command::Archive { .. } | Command::UploadBlob { .. } => self.write_command(&cmd, None, cx),
                 Command::MoveCard { .. } | Command::DecideCard { .. } | Command::AcknowledgeConsequences { .. } => self.board_command(&cmd, None, None, cx),
@@ -152,9 +184,16 @@ impl Moe {
             let (items, key) = (&s.t.items, info.session_id.clone());
             let Some(old) = seen.get_mut(&key) else {
                 out.push(Event::SessionUpserted { session: info.clone() });
-                seen.insert(key, SeenSession { info, items: items.len(), last_item: items.last().cloned(), open_permissions: Vec::new() });
+                seen.insert(key, SeenSession { info, loaded: s.transcript_loaded, items: items.len(), last_item: items.last().cloned(), open_permissions: Vec::new() });
                 continue;
             };
+            // A transcript that just came in from the store is not an append: followers read it by page.
+            if s.transcript_loaded && !old.loaded {
+                old.loaded = true;
+                old.items = items.len();
+                old.last_item = items.last().cloned();
+                old.open_permissions.clear();
+            }
             if old.info.status != info.status {
                 out.push(Event::StatusChanged { session_id: key.clone(), status: info.status });
             }
@@ -222,6 +261,43 @@ impl Moe {
         let cards = bc.1.project(&crate::orchestra::project_key(project));
         self.board_client = Some(bc);
         cards
+    }
+
+    /// Runs the session mirror up to date: the host pumps, the follower's events and page answers fold in, and the
+    /// pages the mirror still wants are asked for (a few rounds at most, so a quiet call costs a check).
+    /// Only with [`host_sessions_enabled`]; the views keep reading `Session::t` until they move (#350).
+    pub fn sync_session_mirror(&mut self, cx: &mut Context<Self>) {
+        let mut sc = self.session_client.take().unwrap_or_else(|| {
+            let mut t = self.hub.connect();
+            let Transport::InProcess(ip) = &mut t;
+            ip.follow_sessions();
+            (t, SessionMirror::default())
+        });
+        for _ in 0..3 {
+            for (key, cmd) in sc.1.wanted(FIRST_PAGE) {
+                let id = sc.0.send(cmd);
+                sc.1.sent(&key, id);
+            }
+            self.pump_in_process(cx);
+            let got = sc.0.poll();
+            if got.is_empty() {
+                break;
+            }
+            for env in got {
+                sc.1.apply(env);
+            }
+        }
+        self.session_client = Some(sc);
+    }
+
+    #[allow(dead_code)] // the views read it when they move to the client (#350); the tests do now
+    /// The mirror of the sessions, current as of now. `None` while the switch is off.
+    pub fn session_mirror(&mut self, cx: &mut Context<Self>) -> Option<&SessionMirror> {
+        if !host_sessions_enabled() {
+            return None;
+        }
+        self.sync_session_mirror(cx);
+        self.session_client.as_ref().map(|c| &c.1)
     }
 
     /// Records a card change for the clients following the board; free when none does.

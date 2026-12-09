@@ -798,6 +798,21 @@ impl Db {
         Ok(out)
     }
 
+    /// Test support: rewrites the row's transcript (`row`) and the given slices of `key` as plain TEXT,
+    /// the way builds before the zstd change stored them (ADR 0045), so a read can be tested against both formats.
+    #[doc(hidden)]
+    pub fn rewrite_as_legacy_text(&self, key: &str, row: bool, slices: &[i64]) -> Result<()> {
+        if row {
+            let text: String = self.conn.query_row("SELECT transcript FROM sessions WHERE key = ?1", [key], |r| codec::column_text(r, 0))?;
+            self.conn.execute("UPDATE sessions SET transcript = ?2 WHERE key = ?1", params![key, text])?;
+        }
+        for idx in slices {
+            let text: String = self.conn.query_row("SELECT body FROM session_chunks WHERE key = ?1 AND idx = ?2", params![key, idx], |r| codec::column_text(r, 0))?;
+            self.conn.execute("UPDATE session_chunks SET body = ?3 WHERE key = ?1 AND idx = ?2", params![key, idx, text])?;
+        }
+        Ok(())
+    }
+
     /// Writes each image to its file; returns the ones that must go to `blobs` instead (no object
     /// store, or the file write failed).
     fn put_objects<'a>(&self, blobs: &[(&'a str, &'a str, &'a [u8])]) -> Vec<(&'a str, &'a str, &'a [u8])> {
