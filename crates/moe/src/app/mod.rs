@@ -14,6 +14,7 @@ use moe_acp::AgentKind;
 use moe_core::{Img, Level};
 use moe_i18n::{I18n, Lang};
 
+#[cfg(test)]
 use crate::session::Session;
 use crate::settings::Settings;
 
