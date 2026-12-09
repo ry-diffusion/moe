@@ -98,10 +98,7 @@ impl Moe {
         if self.host.sessions.iter().any(|s| s.id == wid && s.running) {
             self.cancel_turn(wid, cx);
         }
-        if let Some(s) = self.session_mut(wid) {
-            s.halt_agent();
-        }
-        self.save(wid);
+        self.host.halt_fenced_worker(wid);
     }
 
     /// Plugins with the "board" permission (Backboard) hear every move made in Moe.
