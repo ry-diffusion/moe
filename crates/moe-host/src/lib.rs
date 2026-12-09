@@ -11,6 +11,7 @@
 pub mod accounts;
 pub mod checkpoint;
 pub mod checks;
+pub mod connect;
 pub mod design_link;
 pub mod host;
 pub mod iostats;

@@ -1,5 +1,4 @@
 use std::sync::Arc;
-use std::time::Instant;
 
 use futures::channel::mpsc;
 use gpui::Context;
@@ -10,21 +9,9 @@ use moe_core::{Item, Level};
 use moe_i18n::I18n;
 use serde_json::{Value, json};
 
-use crate::session::parse_models;
 use super::*;
 
-/// How long an agent gets to answer `initialize`/`session/new` before the session fails and offers a retry.
-const CONNECT_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(60);
-/// Agy may wait on a browser sign-in before it answers, so it gets longer.
-const CONNECT_TIMEOUT_AUTH: std::time::Duration = std::time::Duration::from_secs(180);
-
-fn connect_timeout(agent: AgentKind) -> std::time::Duration {
-    if agent == AgentKind::Agy { CONNECT_TIMEOUT_AUTH } else { CONNECT_TIMEOUT }
-}
-
-pub(super) fn is_current_connection(sessions: &[Session], sid: u64, generation: u64) -> bool {
-    sessions.iter().any(|s| s.id == sid && s.connection.is_current(generation))
-}
+pub(super) use moe_host::connect::{Applied, Opened, ReattachPlan, auto_continue_allowed, connect_timeout, idle_compact_allowed, is_current_connection};
 
 pub(super) async fn consume_agent_events(
     this: gpui::WeakEntity<Moe>,
@@ -44,29 +31,6 @@ pub(super) async fn consume_agent_events(
         if !matches!(current, Ok(true)) {
             break;
         }
-    }
-}
-
-/// What to do with a session that has to reach its agent (card #318). One rule for every sender.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(super) enum Ensure {
-    /// Already attached: deliver now.
-    Attach,
-    /// A reattach or connect is in flight: keep the message in the pending queue; it flushes when that lands.
-    Queue,
-    /// Nothing alive and nothing in flight: start a fresh holder.
-    Spawn,
-}
-
-/// Pure: an alive holder with a reattach in flight never spawns (that would kill the live agent).
-pub(super) fn decide(holder_alive: bool, reattach_in_flight: bool, connected: bool) -> Ensure {
-    if connected {
-        Ensure::Attach
-    } else if reattach_in_flight {
-        Ensure::Queue
-    } else {
-        let _ = holder_alive; // alive without a reattach: connect() clears a stale/dying holder as before.
-        Ensure::Spawn
     }
 }
 
@@ -107,18 +71,8 @@ impl Moe {
         .detach();
     }
 
-    /// The verdict of `decide` for a session that is about to connect; logs a refused reattach.
     fn connect_allowed(&self, sid: u64) -> bool {
-        if let Some(s) = self.host.sessions.iter().find(|s| s.id == sid) {
-            let verdict = decide(moe_acp::hold::alive(&s.key), s.reattaching, s.client.is_some());
-            if verdict != Ensure::Spawn {
-                if s.reattaching {
-                    tracing::warn!(sid, key = %s.key, ?verdict, "refusing to spawn a holder: a reattach is in flight; the message stays queued");
-                }
-                return false;
-            }
-        }
-        true
+        self.host.connect_allowed(sid)
     }
 
     fn connect_with_token(&mut self, sid: u64, token: Option<String>, cx: &mut Context<Self>) {
@@ -224,43 +178,21 @@ impl Moe {
     /// After a restart: picks up an agent still running under its holder, replaying what
     /// it said since the transcript was last saved. No new ACP session is opened.
     pub fn reattach(&mut self, sid: u64, cx: &mut Context<Self>) {
-        let Some(s) = self.session_mut(sid) else { return };
-        if !s.transcript_loaded || s.client.is_some() || s.acp_id.is_none() || !moe_acp::hold::alive(&s.key) {
-            return;
-        }
-        let generation = s.connection.advance();
-        s.reattaching = true;
-        let connection = s.connection.clone();
-        let (sock, from) = (moe_acp::hold::sock_path(&s.key), s.last_seq);
-        tracing::info!(sid, key = %s.key, from, "reattaching to held agent");
-        // A prompt unanswered when saved: its end comes in the replay. Output saved after a turn
-        // end (the agent woke on its own) is not a turn Moe sent, and nothing would ever end it.
-        s.running = s.t.awaiting_turn_end();
-        if s.running {
-            s.turn_started = Some(Instant::now());
-        }
+        let Some(ReattachPlan { sock, from, generation, connection }) = self.host.begin_reattach(sid) else { return };
         cx.spawn(async move |this, cx| {
             let attached = cx.background_executor().spawn(async move {
                 connection.with_holder(generation, || Client::attach(&sock, from))
             }).await;
             let Some(attached) = attached else {
-                // Superseded (stopped, migrated): whoever took over owns the state; just do not stay stuck.
-                this.update(cx, |this, _| {
-                    if let Some(s) = this.session_mut(sid).filter(|s| s.connection.is_current(generation)) {
-                        s.reattaching = false;
-                    }
-                }).ok();
+                this.update(cx, |this, _| this.host.reattach_superseded(sid, generation)).ok();
                 return;
             };
             let rx = match attached {
                 Ok((c, rx)) => {
                     let current = this.update(cx, |this, cx| {
-                        let Some(s) = this.session_mut(sid).filter(|s| s.connection.is_current(generation)) else {
+                        if !this.host.reattached(sid, generation, c) {
                             return false;
-                        };
-                        s.client = Some(c);
-                        s.reattaching = false;
-                        s.choice_dirty |= s.agent == AgentKind::Agy;
+                        }
                         // What was queued while the attach was in flight goes out now, once.
                         this.send_queued(sid, cx);
                         cx.notify();
@@ -274,12 +206,7 @@ impl Moe {
                 Err(e) => {
                     tracing::warn!(sid, error = %e, "reattach failed");
                     this.update(cx, |this, cx| {
-                        if let Some(s) = this.session_mut(sid).filter(|s| s.connection.is_current(generation)) {
-                            s.running = false;
-                            s.reattaching = false;
-                            s.idle_compacting = false;
-                            s.acp_id = None;
-                        }
+                        this.host.reattach_failed(sid, generation);
                         this.send_queued(sid, cx);
                         cx.notify();
                     })
@@ -298,47 +225,21 @@ impl Moe {
 
     fn connected(&mut self, sid: u64, opened: Result<(Arc<Client>, String, Value), moe_acp::AcpError>, cx: &mut Context<Self>) {
         let hint = self.i18n.t("connect-hint");
-        let Some(s) = self.session_mut(sid) else { return };
-        s.connecting = false;
-        match opened {
-            Ok((c, id, result)) => {
-                tracing::info!(sid, acp = %id, "session open");
-                let (models, current) = parse_models(&result);
-                let agent = s.agent;
-                if !models.is_empty() {
-                    s.models.clone_from(&models);
-                }
-                if agent == AgentKind::Agy {
-                    s.choice_dirty = s.model.is_some() && s.model != current;
-                }
-                if s.model.is_none() {
-                    s.model = current;
-                }
-                if !crate::session::is_placeholder_models(&models) {
+        match self.host.apply_opened(sid, opened, &hint) {
+            Opened::Gone => return,
+            Opened::Ready { discovered } => {
+                if let Some((agent, models)) = discovered {
                     self.discovered_models.insert(agent, models);
                 }
-                let Some(s) = self.session_mut(sid) else { return };
-                s.client = Some(c);
-                s.acp_id = Some(id.clone());
-                // Antigravity's own session id is its resume token.
-                if s.agent == AgentKind::Agy {
-                    s.t.resume = Some(id.clone());
+                if let Some(s) = self.host.session(sid) {
+                    // Plugins (e.g. Backboard) hear about it; they never block the chat.
+                    self.host.plugins.emit(wit::Event::SessionStart(wit_session(s)));
                 }
-                // Plugins (e.g. Backboard) hear about it; they never block the chat.
-                let ev = wit::Event::SessionStart(wit_session(s));
-                self.host.plugins.emit(ev);
                 // The acp id is the resume token: without a save a crash before the first turn ends loses it.
                 self.save(sid);
                 self.send_queued(sid, cx);
             }
-            Err(e) => {
-                tracing::error!(sid, error = %e, "could not open session");
-                s.failed = true;
-                s.connect_retried = false;
-                // The prompt that triggered the connect stays buffered: the next send reconnects and delivers it.
-                s.t.items.push(Item::Error { text: format!("{e}\n{hint}") });
-                self.persist_pending();
-            }
+            Opened::Failed => self.persist_pending(),
         }
         cx.notify();
     }
@@ -378,90 +279,18 @@ impl Moe {
             &ev,
             Event::Update(p) if matches!(p["update"]["sessionUpdate"].as_str(), Some("agent_message_chunk" | "agent_thought_chunk"))
         );
-        let mut retry_connect = false;
-        let Some(s) = self.session_mut(sid) else { return };
-        // The replay point moves only once the transcript has applied everything before it.
-        if let Event::Seq(n) = ev {
-            s.last_seq = n;
-            return;
-        }
-        if s.replaying && !matches!(ev, Event::Loaded | Event::Exited(_)) {
-            return;
-        }
-        match ev {
-            Event::Loaded => s.replaying = false,
-            Event::Seq(_) => {}
-            Event::Update(params) => {
-                let update = &params["update"];
-                if update["sessionUpdate"] == "_moe_steer_taken"
-                    && let Some(mid) = update["messageId"].as_u64()
-                {
-                    s.accept_steer(mid);
-                } else {
-                    s.t.apply(&params);
-                    if s.keeps_own_title() && !s.title.is_empty() {
-                        s.t.title = None;
-                    }
-                }
+        let applied = self.host.apply_agent_event(sid, ev, |s, idx| {
+            // Persistent rules answer before the session's mode does.
+            rule_ctx.is_some_and(|(rules, project, i)| super::perm::rule_answer(s, idx, &rules, &project, &i)) || auto_answer(s, idx)
+        });
+        let retry_connect = match applied {
+            Applied::Gone | Applied::Quiet => return,
+            Applied::OrphanTurnEnd(r) => {
+                self.turn_done(sid, Ok(r), cx);
+                return;
             }
-            // A prompt sent before a restart finished while Moe was away.
-            Event::Orphan(v) => {
-                if s.running
-                    && let Some(r) = v.get("result").filter(|r| r.get("stopReason").is_some()).cloned()
-                {
-                    tracing::info!(sid, "turn that ended while Moe was away");
-                    self.turn_done(sid, Ok(r), cx);
-                    return;
-                }
-                tracing::debug!(sid, ?v, "orphan response ignored");
-            }
-            Event::Permission { id, params } => {
-                s.t.push_permission(id.clone(), &params);
-                let last = s.t.items.len() - 1;
-                if rule_ctx.is_some_and(|(rules, project, i)| super::perm::rule_answer(s, last, &rules, &project, &i)) {
-                    // answered by a persistent rule
-                } else if auto_answer(s, last) {
-                    // answered by the session's permission mode
-                } else if s.level.auto_approve()
-                    && let Some(Item::Permission(p)) = s.t.items.last_mut()
-                    && p.questions.is_empty()
-                    && let Some(o) = p.options.iter().find(|o| o.kind == "allow_once")
-                {
-                    tracing::info!(sid, title = %p.title, "ultra: auto-approved once");
-                    if let Some(c) = &s.client {
-                        c.respond(id, moe_acp::permission_selected(&o.id));
-                    }
-                    p.answer = Some(o.name.clone());
-                }
-            }
-            // Only the connection ended (a newer attach, or Moe is going away): the agent lives on.
-            Event::Exited(_) if s.client.as_ref().is_some_and(|_| moe_acp::hold::alive(&s.key)) && !s.connecting => {
-                tracing::info!(sid, "detached from held agent; it keeps running");
-                s.client = None;
-            }
-            Event::Exited(tail) => {
-                tracing::warn!(sid, "agent process exited");
-                let was_connecting = s.connecting;
-                s.t.agent_exited();
-                if s.turn_active() || !tail.is_empty() && s.client.is_some() {
-                    let last = tail.lines().rev().find(|l| !l.trim().is_empty()).unwrap_or_default().to_string();
-                    s.t.items.push(Item::Error { text: format!("agent exited. {last}") });
-                }
-                s.client = None;
-                s.acp_id = None;
-                s.running = false;
-                s.connecting = false;
-                s.reattaching = false;
-                s.idle_compacting = false;
-                for message in &mut s.queued {
-                    message.steering = false;
-                    message.changing = false;
-                }
-                // Only an exit that hit a connect retries; an exit mid-turn or after a stop must not revive the session.
-                retry_connect = retry_after_exit(s, was_connecting);
-                s.connect_retried |= retry_connect;
-            }
-        }
+            Applied::Taken { retry_connect } => retry_connect,
+        };
         if retry_connect {
             tracing::info!(sid, "agent died while connecting with a message waiting; connecting once more");
             // send_queued reconnects through the normal path (sleep and steer guards included) and keeps the order.
@@ -644,150 +473,5 @@ impl Moe {
             self.send_blocks(sid, vec![json!({"type": "text", "text": p})], cx);
         }
         cx.notify();
-    }
-}
-
-/// An idle `/compact` is only sent to an idle, connected agent whose account is awake: while
-/// asleep it would spend rounds against the limit.
-pub(super) fn idle_compact_allowed(running: bool, connecting: bool, has_agent: bool, compacting: bool, asleep: bool) -> bool {
-    !running && !connecting && has_agent && !compacting && !asleep
-}
-
-/// The orchestrator continues a turn by itself only when nothing the user queued is waiting,
-/// rounds are left and the account is awake.
-pub(super) fn auto_continue_allowed(is_continue: bool, rounds_left: bool, has_queued: bool, asleep: bool) -> bool {
-    is_continue && rounds_left && !has_queued && !asleep
-}
-
-/// The agent died while connecting with a prompt buffered in `queue` (the one that
-/// triggered the connect): it would sit there until an unrelated send. One retry only, so a
-/// dying agent cannot loop; the prompt was never sent, so a retry cannot send it twice.
-/// Not after a failed open: the error is already in the transcript and the next send
-/// reconnects (events keep flowing after that Err, so an Exited can follow it). Not for an
-/// exit outside a connect (mid-turn, after a stop): that must not revive the session.
-pub(super) fn retry_connect_after_exit(was_connecting: bool, has_buffered: bool, already_retried: bool, open_failed: bool) -> bool {
-    was_connecting && has_buffered && !already_retried && !open_failed
-}
-
-/// `was_connecting` is `connecting` as it was before the Exited reset.
-fn retry_after_exit(s: &crate::session::Session, was_connecting: bool) -> bool {
-    retry_connect_after_exit(was_connecting, !s.queue.is_empty(), s.connect_retried, s.failed)
-}
-
-#[cfg(test)]
-mod tests {
-    use super::{auto_continue_allowed, idle_compact_allowed, retry_after_exit, retry_connect_after_exit};
-    use crate::session::Session;
-
-    #[test]
-    fn asleep_blocks_idle_compaction_and_auto_continue() {
-        assert!(idle_compact_allowed(false, false, true, false, false));
-        assert!(!idle_compact_allowed(false, false, true, false, true), "asleep: no /compact");
-        assert!(!idle_compact_allowed(true, false, true, false, false));
-        assert!(!idle_compact_allowed(false, false, false, false, false));
-        assert!(auto_continue_allowed(true, true, false, false));
-        assert!(!auto_continue_allowed(true, true, false, true), "asleep: no auto-continue");
-        assert!(!auto_continue_allowed(true, true, true, false));
-        assert!(!auto_continue_allowed(true, false, false, false));
-        assert!(!auto_continue_allowed(false, true, false, false));
-    }
-
-    use super::{Ensure, decide};
-
-    #[test]
-    fn alive_holder_with_a_reattach_in_flight_never_spawns() {
-        // `holder_alive` is an input by spec but does not change the verdict today: only an in-flight
-        // reattach blocks a spawn, an alive holder alone still spawns (connect() clears a dying one).
-        for connected in [false, true] {
-            assert_ne!(decide(true, true, connected), Ensure::Spawn);
-        }
-        assert_eq!(decide(true, true, false), Ensure::Queue);
-        assert_eq!(decide(false, true, false), Ensure::Queue);
-        assert_eq!(decide(true, false, true), Ensure::Attach);
-        // Characterization: nothing in flight and not connected spawns, alive or not.
-        assert_eq!(decide(false, false, false), Ensure::Spawn);
-        assert_eq!(decide(true, false, false), Ensure::Spawn);
-    }
-
-    /// Restart simulation: holder alive, reattach in flight, a notice arrives. It is verdict Queue
-    /// (no spawn), stays in the pending queue and comes out exactly once after the reattach lands.
-    #[test]
-    fn notice_during_reattach_is_delivered_exactly_once_after_it_lands() {
-        let mut s = session();
-        s.reattaching = true;
-        assert!(s.turn_active(), "reattaching counts as busy");
-        assert!(s.flush_blocked(), "send_queued must hold back while the reattach is in flight");
-        // What deliver_blocks does with no client: buffer, then ask the one rule.
-        buffer(&mut s);
-        assert_eq!(decide(true, s.reattaching, s.client.is_some()), Ensure::Queue);
-        assert_eq!(s.queue.len(), 1);
-        // Another trigger (nudge) while still in flight changes nothing.
-        assert_eq!(decide(true, s.reattaching, s.client.is_some()), Ensure::Queue);
-        // The reattach lands (reattach() clears the flag, then calls send_queued): the gate opens, the flush pops once.
-        s.reattaching = false;
-        assert!(!s.flush_blocked());
-        assert!(s.queue.pop_front().is_some());
-        assert!(s.queue.pop_front().is_none(), "no second delivery");
-    }
-
-    #[test]
-    fn migrate_rewind_and_stop_clear_a_stuck_reattach() {
-        let mut s = session();
-        s.reattaching = true;
-        s.connecting = true;
-        s.reset_agent_link();
-        assert!(!s.reattaching && !s.connecting && !s.flush_blocked());
-        assert_eq!(decide(true, s.reattaching, false), Ensure::Spawn, "the session can reconnect again");
-    }
-
-    fn session() -> Session {
-        Session::new(1, moe_acp::AgentKind::Claude, ".".into(), moe_core::Level::Off)
-    }
-
-    fn buffer(s: &mut Session) {
-        s.buffer_prompt(vec![serde_json::json!({"type": "text", "text": "hi"})], false);
-    }
-
-    #[test]
-    fn retries_once_when_the_agent_dies_while_connecting_with_a_buffered_prompt() {
-        assert!(retry_connect_after_exit(true, true, false, false));
-        assert!(!retry_connect_after_exit(true, true, true, false));
-        assert!(!retry_connect_after_exit(true, false, false, false));
-    }
-
-    #[test]
-    fn no_retry_on_top_of_a_failed_open() {
-        assert!(!retry_connect_after_exit(true, true, false, true));
-    }
-
-    #[test]
-    fn exit_while_connecting_with_a_buffered_prompt_retries() {
-        let mut s = session();
-        buffer(&mut s);
-        assert!(retry_after_exit(&s, true));
-    }
-
-    #[test]
-    fn exit_outside_a_connect_never_retries() {
-        let mut s = session();
-        buffer(&mut s);
-        assert!(!retry_after_exit(&s, false));
-    }
-
-    #[test]
-    fn queued_notes_alone_do_not_retry() {
-        let s = session();
-        assert!(!retry_after_exit(&s, true));
-    }
-
-    #[test]
-    fn once_only_and_not_after_a_failed_open() {
-        let mut s = session();
-        buffer(&mut s);
-        s.connect_retried = true;
-        assert!(!retry_after_exit(&s, true));
-        s.connect_retried = false;
-        s.failed = true;
-        assert!(!retry_after_exit(&s, true));
     }
 }
