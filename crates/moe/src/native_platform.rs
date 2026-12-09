@@ -1,0 +1,33 @@
+//! The native shell's [`moe_ui::platform::Platform`]: GPUI's OS dialogs and `crate::platform`.
+
+use std::ffi::OsStr;
+use std::io;
+use std::path::{Path, PathBuf};
+
+use gpui::{App, ClipboardItem, PathPromptOptions, Task};
+use moe_ui::platform::{PickPaths, Platform};
+
+pub struct Native;
+
+impl Platform for Native {
+    fn pick_paths(&self, cx: &mut App, opts: PickPaths) -> Task<Option<Vec<PathBuf>>> {
+        let rx = cx.prompt_for_paths(PathPromptOptions { files: opts.files, directories: opts.directories, multiple: opts.multiple, prompt: opts.prompt.map(Into::into) });
+        cx.spawn(async move |_| rx.await.ok().and_then(Result::ok).flatten())
+    }
+    fn pick_new_path(&self, cx: &mut App, dir: &Path, name: Option<&str>) -> Task<Option<PathBuf>> {
+        let rx = cx.prompt_for_new_path(dir, name);
+        cx.spawn(async move |_| rx.await.ok().and_then(Result::ok).flatten())
+    }
+    fn read_clipboard(&self, cx: &App) -> Option<ClipboardItem> {
+        cx.read_from_clipboard()
+    }
+    fn open_path(&self, target: &OsStr) -> io::Result<()> {
+        crate::platform::open_path(target)
+    }
+    fn open_in_app(&self, dir: &Path, app: Option<&str>) -> io::Result<()> {
+        crate::platform::open_in_app(dir, app)
+    }
+    fn installed_editors(&self) -> Vec<&'static str> {
+        crate::platform::installed_editors()
+    }
+}

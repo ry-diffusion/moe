@@ -169,9 +169,9 @@ impl Moe {
     }
 
     /// Opens the session folder in the OS file manager, Terminal or an editor.
-    pub fn open_in(&self, app: Option<&str>) {
+    pub fn open_in(&self, app: Option<&str>, cx: &gpui::App) {
         let Some(s) = self.cur() else { return };
-        if let Err(e) = crate::platform::open_in_app(&s.cwd, app) {
+        if let Err(e) = moe_ui::platform::platform(cx).open_in_app(&s.cwd, app) {
             tracing::warn!(?app, error = %e, "open in failed");
         }
     }
@@ -334,9 +334,9 @@ impl Moe {
     }
 
     fn pick_project_icon(&mut self, project: PathBuf, cx: &mut Context<Self>) {
-        let rx = cx.prompt_for_paths(gpui::PathPromptOptions { files: true, directories: false, multiple: false, prompt: Some(self.i18n.t("proj-icon-pick").into()) });
+        let rx = moe_ui::platform::platform(cx).pick_paths(cx, moe_ui::platform::PickPaths { files: true, directories: false, multiple: false, prompt: Some(self.i18n.t("proj-icon-pick")) });
         cx.spawn(async move |this, cx| {
-            if let Ok(Ok(Some(paths))) = rx.await
+            if let Some(paths) = rx.await
                 && let Some(f) = paths.into_iter().next()
             {
                 this.update(cx, |this, cx| this.set_project_icon(&project, Some(f), cx)).ok();
@@ -374,9 +374,9 @@ impl Moe {
     /// "New project": pick a folder, add it when new and open (or start) its orchestrator.
     /// Cancelling the picker does nothing.
     pub fn new_project(&mut self, cx: &mut Context<Self>) {
-        let rx = cx.prompt_for_paths(gpui::PathPromptOptions { files: false, directories: true, multiple: false, prompt: Some(self.i18n.t("pick-folder").into()) });
+        let rx = moe_ui::platform::platform(cx).pick_paths(cx, moe_ui::platform::PickPaths { files: false, directories: true, multiple: false, prompt: Some(self.i18n.t("pick-folder")) });
         cx.spawn(async move |this, cx| {
-            if let Ok(Ok(Some(paths))) = rx.await
+            if let Some(paths) = rx.await
                 && let Some(p) = paths.into_iter().next()
             {
                 this.update(cx, |this, cx| this.apply_new_project(p, cx)).ok();
@@ -406,9 +406,9 @@ impl Moe {
     }
 
     pub fn pick_folder(&mut self, cx: &mut Context<Self>) {
-        let rx = cx.prompt_for_paths(gpui::PathPromptOptions { files: false, directories: true, multiple: false, prompt: Some(self.i18n.t("pick-folder").into()) });
+        let rx = moe_ui::platform::platform(cx).pick_paths(cx, moe_ui::platform::PickPaths { files: false, directories: true, multiple: false, prompt: Some(self.i18n.t("pick-folder")) });
         cx.spawn(async move |this, cx| {
-            if let Ok(Ok(Some(paths))) = rx.await
+            if let Some(paths) = rx.await
                 && let Some(p) = paths.into_iter().next()
             {
                 this.update(cx, |this, cx| {

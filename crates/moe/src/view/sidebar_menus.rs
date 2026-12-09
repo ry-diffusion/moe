@@ -223,8 +223,8 @@ impl Moe {
         let menu = menu.item(PopupMenuItem::new(tr.4.clone()).on_click(move |_, window, cx| e5.update(cx, |m, cx| m.edit_project(p5.clone(), window, cx))))
             .item(PopupMenuItem::submenu(tr.0.clone(), sub))
             .item(PopupMenuItem::new(tr.3.clone()).on_click(move |_, _, cx| e4.update(cx, |m, cx| m.open_board(p4.clone(), cx))))
-            .item(PopupMenuItem::new(tr.1.clone()).on_click(move |_, _, _| {
-                let _ = crate::platform::open_in_app(&p2, None);
+            .item(PopupMenuItem::new(tr.1.clone()).on_click(move |_, _, cx| {
+                let _ = moe_ui::platform::platform(cx).open_in_app(&p2, None);
                 let _ = &e2;
             }))
             .separator();

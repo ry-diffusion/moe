@@ -249,10 +249,10 @@ impl Moe {
                 cx.notify();
             })))
             .when(d.doc.as_ref().and_then(|id| d.docs.iter().find(|x| &x.id == id)).is_some_and(|x| x.path.is_some()), |b| {
-                b.child(action("dz-open", ph!("arrow-square-out"), i.t("design-open")).on_click(cx.listener(|this, _, _, _| {
+                b.child(action("dz-open", ph!("arrow-square-out"), i.t("design-open")).on_click(cx.listener(|this, _, _, cx| {
                     let d = &this.panels.design;
                     if let Some(path) = d.doc.as_ref().and_then(|id| d.docs.iter().find(|x| &x.id == id)).and_then(|x| x.path.clone())
-                        && let Err(e) = crate::platform::open_path(path.as_os_str())
+                        && let Err(e) = moe_ui::platform::platform(cx).open_path(path.as_os_str())
                     {
                         tracing::warn!(error = %e, "could not open the design file");
                     }
@@ -658,7 +658,7 @@ impl Moe {
                                 let me = e_open.read(cx);
                                 let d = &me.panels.design;
                                 if let Some(path) = d.doc.as_ref().and_then(|id| d.docs.iter().find(|x| &x.id == id)).and_then(|x| x.path.clone())
-                                    && let Err(e) = crate::platform::open_path(path.as_os_str())
+                                    && let Err(e) = moe_ui::platform::platform(cx).open_path(path.as_os_str())
                                 {
                                     tracing::warn!(error = %e, "could not open the design file");
                                 }

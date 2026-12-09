@@ -5454,6 +5454,7 @@ dependencies = [
  "moe-proto",
  "moe-term",
  "moe-tmp",
+ "moe-ui",
  "moe-web",
  "objc2 0.6.5",
  "objc2-app-kit 0.3.2",
@@ -5555,6 +5556,10 @@ dependencies = [
 ]
 
 [[package]]
+name = "moe-host"
+version = "2026.11.1"
+
+[[package]]
 name = "moe-i18n"
 version = "2026.11.1"
 dependencies = [
@@ -5617,6 +5622,13 @@ dependencies = [
 [[package]]
 name = "moe-tmp"
 version = "2026.11.1"
+
+[[package]]
+name = "moe-ui"
+version = "2026.11.1"
+dependencies = [
+ "gpui-kit",
+]
 
 [[package]]
 name = "moe-web"

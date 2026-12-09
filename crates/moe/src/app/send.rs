@@ -39,9 +39,9 @@ pub(super) fn auto_answer(s: &mut Session, idx: usize) -> bool {
 
 impl Moe {
     pub fn pick_images(&mut self, cx: &mut Context<Self>) {
-        let rx = cx.prompt_for_paths(gpui::PathPromptOptions { files: true, directories: false, multiple: true, prompt: Some(self.i18n.t("attach").into()) });
+        let rx = moe_ui::platform::platform(cx).pick_paths(cx, moe_ui::platform::PickPaths { files: true, directories: false, multiple: true, prompt: Some(self.i18n.t("attach")) });
         cx.spawn(async move |this, cx| {
-            if let Ok(Ok(Some(paths))) = rx.await {
+            if let Some(paths) = rx.await {
                 this.update(cx, |this, cx| this.attach_paths(&paths, cx)).ok();
             }
         })
@@ -61,7 +61,7 @@ impl Moe {
 
     /// ⌘V with an image on the clipboard attaches it. Returns false to let the input paste text.
     pub fn paste_image(&mut self, cx: &mut Context<Self>) -> bool {
-        let Some(item) = cx.read_from_clipboard() else { return false };
+        let Some(item) = moe_ui::platform::platform(cx).read_clipboard(cx) else { return false };
         let mut any = false;
         for e in item.entries() {
             if let ClipboardEntry::Image(img) = e {

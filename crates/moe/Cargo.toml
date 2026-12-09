@@ -23,12 +23,14 @@ serde.workspace = true
 toml = "0.8"
 # Already in the lockfile through GPUI; only the process table is needed here.
 sysinfo = { version = "0.31", default-features = false, features = ["system"] }
-gpui.workspace = true
+# `web-threads` is gpui-kit's native default; the workspace entry leaves it off so moe-ui builds for wasm32.
+gpui = { workspace = true, features = ["web-threads"] }
 moe-acp.workspace = true
 moe-core.workspace = true
 moe-i18n.workspace = true
 moe-mcp.workspace = true
 moe-proto.workspace = true
+moe-ui.workspace = true
 moe-adapters.workspace = true
 moe-plugins.workspace = true
 moe-db.workspace = true
@@ -61,7 +63,7 @@ windows-sys = { version = "0.61", features = [
 [dev-dependencies]
 moe-tmp = { path = "../moe-tmp" }
 # Headless UI tests (TestAppContext / VisualTestContext).
-gpui = { workspace = true, features = ["test-support"] }
+gpui = { workspace = true, features = ["web-threads", "test-support"] }
 rusqlite.workspace = true
 
 [lints]
