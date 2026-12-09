@@ -1,6 +1,6 @@
 use serde::{Deserialize, Serialize};
 
-use crate::{Delivery, ImageRef, Lane, SessionStatus};
+use crate::{Delivery, ImageRef, Lane, Remember, SessionStatus};
 
 /// Client to daemon. On the wire it is the `type` and `data` of a [`crate::CommandFrame`].
 ///
@@ -88,11 +88,19 @@ pub enum Command {
     Steer { session_id: String, message: String },
     /// Cancel the current turn, like the stop button.
     Cancel { session_id: String },
+    /// Answers a permission request with exactly one of: `option_id` (an allow/reject button),
+    /// `answers` (an `AskUserQuestion` form: question to chosen label) or `remember` (a rule
+    /// for this project from the request's tool and argument, which also answers it).
     AnswerPermission {
         session_id: String,
         /// Index of the permission item in the transcript.
         index: usize,
-        option_id: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        option_id: Option<String>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        answers: Option<serde_json::Map<String, serde_json::Value>>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        remember: Option<Remember>,
     },
     /// MCP `stop_session`.
     Stop {
@@ -102,7 +110,13 @@ pub enum Command {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         reason: Option<String>,
     },
-    Archive { session_id: String },
+    /// Archives the session, or unarchives it when it already is. With `session_ids` the whole set
+    /// (`session_id` and those) shares one target: archive, unless every one already is archived.
+    Archive {
+        session_id: String,
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        session_ids: Vec<String>,
+    },
     UploadBlob {
         mime: String,
         /// Standard base64.

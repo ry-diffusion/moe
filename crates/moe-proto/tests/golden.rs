@@ -130,9 +130,9 @@ fn commands() -> Vec<Command> {
         Command::Send { session_id: s("a1b2c3"), message: s("Also run the lints."), priority: Some(Delivery::Later), images: vec![image] },
         Command::Steer { session_id: s("a1b2c3"), message: s("Use the other approach.") },
         Command::Cancel { session_id: s("a1b2c3") },
-        Command::AnswerPermission { session_id: s("a1b2c3"), index: 12, option_id: s("allow") },
+        Command::AnswerPermission { session_id: s("a1b2c3"), index: 12, option_id: Some(s("allow")), answers: None, remember: None },
         Command::Stop { session_id: s("a1b2c3"), end: Some(true), reason: Some(s("No longer needed")) },
-        Command::Archive { session_id: s("a1b2c3") },
+        Command::Archive { session_id: s("a1b2c3"), session_ids: vec![] },
         Command::UploadBlob { mime: s("image/png"), data: s("iVBORw0KGgo=") },
         Command::MoveCard { card: 7, lane: Lane::Ready, note: Some(s("Verified.")), depends_on: Some(vec![3]), project: Some(s("/work/demo")) },
         Command::DecideCard { card: 7, text: s("Use a flag."), project: Some(s("/work/demo")) },
@@ -187,6 +187,18 @@ fn commands_match_their_fixtures() {
     }
 }
 
+/// The optional fields added to `answer_permission` and `archive` in v1 (card #347): the originals above still
+/// match their old fixtures, these are the extended shapes.
+#[test]
+fn extended_commands_match_their_fixtures() {
+    let mut answers = serde_json::Map::new();
+    answers.insert(s("Which database?"), json!("Postgres"));
+    golden("command_answer_permission_answers", &cmd(Command::AnswerPermission { session_id: s("a1b2c3"), index: 12, option_id: None, answers: Some(answers), remember: None }));
+    golden("command_answer_permission_remember", &cmd(Command::AnswerPermission { session_id: s("a1b2c3"), index: 12, option_id: None, answers: None, remember: Some(Remember::Always) }));
+    golden("command_answer_permission_remember_never", &cmd(Command::AnswerPermission { session_id: s("a1b2c3"), index: 12, option_id: None, answers: None, remember: Some(Remember::Never) }));
+    golden("command_archive_bulk", &cmd(Command::Archive { session_id: s("a1b2c3"), session_ids: vec![s("d4e5f6"), s("0a1b2c")] }));
+}
+
 #[test]
 fn events_match_their_fixtures() {
     for e in events() {
@@ -219,7 +231,7 @@ fn every_kind_has_a_fixture_and_every_fixture_a_kind() {
     let kinds: Vec<_> = events().iter().map(Event::kind).collect();
     assert_eq!(kinds, Event::KINDS, "Event::KINDS and the event samples disagree");
 
-    let mut want: BTreeSet<String> = ["hello", "hello_fresh", "welcome", "error_codes", "event_unknown_kind", "event_unknown_error_code"].map(s).into();
+    let mut want: BTreeSet<String> = ["hello", "hello_fresh", "welcome", "error_codes", "event_unknown_kind", "event_unknown_error_code", "command_answer_permission_answers", "command_answer_permission_remember", "command_answer_permission_remember_never", "command_archive_bulk"].map(s).into();
     want.extend(Command::KINDS.iter().map(|k| format!("command_{k}")));
     want.extend(Event::KINDS.iter().map(|k| format!("event_{k}")));
     let have: BTreeSet<String> = fs::read_dir(dir())
