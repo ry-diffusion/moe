@@ -22,6 +22,7 @@ mod limits;
 mod memory;
 mod mention;
 mod moe_cards;
+mod native_platform;
 mod notify;
 mod orchestra;
 mod panels;
@@ -273,6 +274,7 @@ fn main() -> Result<()> {
     tracing::info!(version = moe_core::version::full(), commit = env!("MOE_GIT"), "moe starting");
 
     gpui::application().with_assets(assets::Assets).run(|cx: &mut App| {
+        moe_ui::platform::install(cx, native_platform::Native);
         gpui::component::init(cx);
         cx.set_app_identity("br.com.zesmoi.moe", "Moe");
         load_fonts(cx);

@@ -31,12 +31,16 @@ serde_json = "1"
 # working (the kit re-exports gpui at its root); gpui-component is `gpui::component`.
 # syntect: code blocks get syntax highlighting. The default backend (gpui-pre) enables
 # font-kit, the macOS text system. gpui-fast stays off.
-gpui = { package = "gpui-kit", version = "=0.13.0", features = ["syntect"] }
+# default-features is off so moe-ui builds for wasm32 on stable without `web-threads` (ADR 0049,
+# threads section); the list below is gpui-kit's default minus `web-threads`, which only the native
+# shell (crates/moe) adds back so its feature set is exactly what it was.
+gpui = { package = "gpui-kit", version = "=0.13.0", default-features = false, features = ["gpui-pre", "component", "assets", "x11", "syntect"] }
 moe-acp = { path = "crates/moe-acp" }
 moe-core = { path = "crates/moe-core" }
 moe-i18n = { path = "crates/moe-i18n" }
 moe-mcp = { path = "crates/moe-mcp" }
 moe-proto = { path = "crates/moe-proto" }
+moe-ui = { path = "crates/moe-ui" }
 moe-adapters = { path = "crates/moe-adapters" }
 moe-plugins = { path = "crates/moe-plugins" }
 moe-db = { path = "crates/moe-db" }

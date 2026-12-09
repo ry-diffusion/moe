@@ -103,23 +103,23 @@ impl Render for ImgPreview {
 }
 
 /// Full size: Moe has no overlay to reuse, so the system viewer opens the picture.
-pub(super) fn open_image(image: &Img) {
+pub(super) fn open_image(image: &Img, cx: &gpui::App) {
     let ext = match image.mime.as_str() { "image/jpeg" => "jpg", "image/gif" => "gif", "image/webp" => "webp", _ => "png" };
     let dir = std::env::temp_dir().join("moe-images");
     let path = dir.join(format!("{:x}.{ext}", image.bytes.iter().fold(image.bytes.len(), |h, b| h.wrapping_mul(31).wrapping_add(*b as usize))));
     match std::fs::create_dir_all(&dir).and_then(|()| std::fs::write(&path, &*image.bytes)) {
-        Ok(()) => drop(crate::platform::open_path(path.as_os_str())),
+        Ok(()) => drop(moe_ui::platform::platform(cx).open_path(path.as_os_str())),
         Err(e) => tracing::warn!(error = %e, "image not written"),
     }
 }
 
 /// HTML/SVG artifacts open in the default browser from a temp file (the browser sandboxes them).
-fn open_in_browser(content: &str, kind: &str) {
+fn open_in_browser(content: &str, kind: &str, cx: &gpui::App) {
     let dir = std::env::temp_dir().join("moe-artifacts");
     let path = dir.join(format!("{:x}.{}", content.len() ^ content.bytes().fold(0usize, |h, b| h.wrapping_mul(31).wrapping_add(b as usize)), if kind == "svg" { "svg" } else { "html" }));
     let r = std::fs::create_dir_all(&dir).and_then(|()| std::fs::write(&path, content));
     match r {
-        Ok(()) => drop(crate::platform::open_path(path.as_os_str())),
+        Ok(()) => drop(moe_ui::platform::platform(cx).open_path(path.as_os_str())),
         Err(e) => tracing::warn!(error = %e, "artifact not written"),
     }
 }
@@ -252,7 +252,7 @@ impl Moe {
                                 }),
                         ))
                         .when_some(html, |d, (content, kind)| {
-                            d.child(Button::new("art-browser").ghost().xsmall().icon(Icon::empty().path(ph!("globe-simple"))).tooltip(i.t("art-open-browser")).on_click(move |_, _, _| open_in_browser(&content, &kind)))
+                            d.child(Button::new("art-browser").ghost().xsmall().icon(Icon::empty().path(ph!("globe-simple"))).tooltip(i.t("art-open-browser")).on_click(move |_, _, cx| open_in_browser(&content, &kind, cx)))
                         })
                         .child(Button::new("art-copy").ghost().xsmall().icon(Icon::empty().path(ph!("copy-simple"))).tooltip(i.t("act-copy-content")).on_click(move |_, _, cx| {
                             cx.write_to_clipboard(gpui::ClipboardItem::new_string(copy_text.clone()));

@@ -644,9 +644,9 @@ impl Render for SettingsWindow {
                 .justify_between()
                 .gap(px(10.))
                 .flex_wrap()
-                .child(Button::new("open-plugins").small().outline().icon(Icon::empty().path(ph!("folder-simple"))).label(open_t.clone()).on_click(move |_, _, _| {
+                .child(Button::new("open-plugins").small().outline().icon(Icon::empty().path(ph!("folder-simple"))).label(open_t.clone()).on_click(move |_, _, cx| {
                     let _ = std::fs::create_dir_all(&dir);
-                    let _ = crate::platform::open_path(dir.as_os_str());
+                    let _ = moe_ui::platform::platform(cx).open_path(dir.as_os_str());
                 }))
                 .child(
                     h_flex()

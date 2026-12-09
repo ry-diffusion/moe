@@ -1,0 +1,12 @@
+[package]
+name = "moe-host"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+description = "Moe's daemon-only core: store, sessions, orchestra helpers and OS glue (ADR 0049, amended by ADR 0050). No GPUI."
+
+[dependencies]
+
+[lints]
+workspace = true
