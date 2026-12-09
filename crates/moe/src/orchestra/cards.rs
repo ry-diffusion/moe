@@ -30,6 +30,21 @@ pub fn tool_allowed(role: &str, tool: &str, from_lane: Option<&str>, to_lane: Op
     r
 }
 
+/// What a board move asks for, whichever door it came through.
+pub(crate) struct MoveArgs {
+    pub id: i64,
+    pub lane: String,
+    /// The lease epoch the caller holds; never on the wire, only a host-side caller (the MCP bridge) has one.
+    pub epoch: Option<i64>,
+    pub note: Option<String>,
+    pub deps: Option<Vec<i64>>,
+}
+
+/// The answer to a move, the same text for the MCP tool and the command.
+pub(crate) fn moved_message(c: &Card) -> String {
+    format!("card #{} is now in {}{}", c.id, c.lane, if c.lane == "validating" { "; Moe is running the gates" } else { "" })
+}
+
 /// A worker or reviewer acts only on the card it works on; the orchestrator and outside callers on any.
 fn own_card_only(role: &str, caller_card: Option<i64>, card: i64) -> Result<(), String> {
     if matches!(role, "worker" | "reviewer" | UNTRUSTED) && caller_card != Some(card) {
@@ -597,8 +612,7 @@ impl Moe {
             "board_decide" => {
                 let id = card_arg()?;
                 let text = a["text"].as_str().ok_or("text is required")?;
-                store::log_card("decision", id, "decision", text);
-                Ok(format!("decision logged on card #{id}"))
+                Ok(Self::decide_card(id, text))
             }
             "integrate" => {
                 let id = card_arg()?;
@@ -666,51 +680,10 @@ impl Moe {
                 })))
             }
             "board_move" => {
-                // A move carries a lease epoch: a fenced check-and-set, awaited on moe-io off the UI thread
-                // (never `send`), because its result decides who owns the card.
                 let id = a["card"].as_i64().or_else(|| a["card"].as_str().and_then(|s| s.trim_start_matches('#').parse().ok())).ok_or("card is required")?;
                 let lane = a["lane"].as_str().ok_or("lane is required")?.to_string();
-                let epoch = a["epoch"].as_i64();
-                let note = a["note"].as_str().map(str::to_string);
-                let caller_role = self.caller_role(from);
-                let caller_card = from.and_then(|f| self.sessions.iter().find(|s| s.id == f)).and_then(|s| s.card_id);
-                if matches!(caller_role.as_str(), "worker" | "reviewer" | UNTRUSTED) {
-                    if caller_card != Some(id) {
-                        return Err(format!("you work on card #{}; you can only move that card", caller_card.unwrap_or_default()));
-                    }
-                    if epoch.is_none() {
-                        return Err("pass the card's lease epoch".into());
-                    }
-                }
-                let deps: Option<Vec<i64>> = a["depends_on"].as_array().map(|arr| arr.iter().filter_map(serde_json::Value::as_i64).collect());
-                let wrong_repo = caller_role == "worker" && note.as_deref().is_some_and(is_wrong_repo_note);
-                let role = caller_role.clone();
-                let (lane_w, note_w) = (lane.clone(), note.clone());
-                Ok(McpStep::Background(Box::new(move || {
-                    let moved = futures::executor::block_on(store::call("move card", move |db| {
-                        // A fenced worker (stale or missing epoch) must not rewrite dependencies: the lease is checked first.
-                        if let Some(deps) = &deps
-                            && let Err(e) = set_deps_fenced(db, &role, id, epoch, deps)
-                        {
-                            return Ok(Err(e));
-                        }
-                        let Ok(before) = db.card(id) else { return Ok(Err("no such card".to_string())) };
-                        Ok(db.move_card(id, &lane_w, epoch, note_w.as_deref()).map(|card| (before, card)).map_err(|_| "move refused (stale lease epoch or bad lane)".to_string()))
-                    }));
-                    Box::new(move |this, cx| {
-                        let (before, c) = moved.ok_or("could not update depends_on (check for missing card or cycle)")??;
-                        this.put_card_in_cache(&c);
-                        let c = this.after_card_move(before, c, note.as_deref(), cx);
-                        let wrong_repo = c.lane == "needs_you" && wrong_repo;
-                        if wrong_repo {
-                            store::log_card("re-route note", id, "note", "worker asked to re-file this card in another repo; the orchestrator re-creates it there");
-                        }
-                        if c.lane == "needs_you" && caller_role == "worker" && !wrong_repo && let Some(q) = note.clone() {
-                            this.council_consider(&c, super::council::Subject::Escalation, q, cx);
-                        }
-                        Ok(format!("card #{} is now in {}{}", c.id, c.lane, if c.lane == "validating" { "; Moe is running the gates" } else { "" }))
-                    })
-                })))
+                let deps = a["depends_on"].as_array().map(|arr| arr.iter().filter_map(serde_json::Value::as_i64).collect());
+                self.move_step(from, false, MoveArgs { id, lane, epoch: a["epoch"].as_i64(), note: a["note"].as_str().map(str::to_string), deps })
             }
             "board_add" => {
                 let title = a["title"].as_str().ok_or("title is required")?;
@@ -803,7 +776,59 @@ impl Moe {
         }
     }
 
-    fn caller_role(&self, from: Option<u64>) -> String {
+    /// The one handler of a board move that carries an identity: the sessions MCP's `board_move` and the protocol's
+    /// `MoveCard` (see `app/board_write.rs`) both end here. `user` is the person at the UI (no lease, no role gate).
+    /// The write is a fenced check-and-set, awaited on moe-io off the UI thread (never `send`), because its result
+    /// decides who owns the card; a UI move without an epoch takes [`Self::move_card`] instead (cache first, then send).
+    pub(crate) fn move_step(&mut self, from: Option<u64>, user: bool, args: MoveArgs) -> Result<McpStep, String> {
+        let MoveArgs { id, lane, epoch, note, deps } = args;
+        let caller_role = if user { "user".to_string() } else { self.caller_role(from) };
+        let caller_card = from.and_then(|f| self.sessions.iter().find(|s| s.id == f)).and_then(|s| s.card_id);
+        if matches!(caller_role.as_str(), "worker" | "reviewer" | UNTRUSTED) {
+            if caller_card != Some(id) {
+                return Err(format!("you work on card #{}; you can only move that card", caller_card.unwrap_or_default()));
+            }
+            if epoch.is_none() {
+                return Err("pass the card's lease epoch".into());
+            }
+        }
+        let wrong_repo = caller_role == "worker" && note.as_deref().is_some_and(is_wrong_repo_note);
+        let role = caller_role.clone();
+        let (lane_w, note_w) = (lane, note.clone());
+        Ok(McpStep::Background(Box::new(move || {
+            let moved = futures::executor::block_on(store::call("move card", move |db| {
+                // A fenced worker (stale or missing epoch) must not rewrite dependencies: the lease is checked first.
+                if let Some(deps) = &deps
+                    && let Err(e) = set_deps_fenced(db, &role, id, epoch, deps)
+                {
+                    return Ok(Err(e));
+                }
+                let Ok(before) = db.card(id) else { return Ok(Err("no such card".to_string())) };
+                Ok(db.move_card(id, &lane_w, epoch, note_w.as_deref()).map(|card| (before, card)).map_err(|_| "move refused (stale lease epoch or bad lane)".to_string()))
+            }));
+            Box::new(move |this, cx| {
+                let (before, c) = moved.ok_or("could not update depends_on (check for missing card or cycle)")??;
+                this.put_card_in_cache(&c);
+                let c = this.after_card_move(before, c, note.as_deref(), cx);
+                let wrong_repo = c.lane == "needs_you" && wrong_repo;
+                if wrong_repo {
+                    store::log_card("re-route note", id, "note", "worker asked to re-file this card in another repo; the orchestrator re-creates it there");
+                }
+                if c.lane == "needs_you" && caller_role == "worker" && !wrong_repo && let Some(q) = note.clone() {
+                    this.council_consider(&c, super::council::Subject::Escalation, q, cx);
+                }
+                Ok(moved_message(&c))
+            })
+        })))
+    }
+
+    /// `board_decide` and `DecideCard`: a decision on the card's log.
+    pub(crate) fn decide_card(id: i64, text: &str) -> String {
+        store::log_card("decision", id, "decision", text);
+        format!("decision logged on card #{id}")
+    }
+
+    pub(crate) fn caller_role(&self, from: Option<u64>) -> String {
         from.and_then(|f| self.sessions.iter().find(|s| s.id == f)).map_or_else(|| UNTRUSTED.to_string(), |s| s.role.clone())
     }
 
