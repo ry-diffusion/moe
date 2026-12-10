@@ -100,10 +100,10 @@ impl SettingsFingerprint {
             thinking_expanded: m.thinking_expanded,
             notifications: m.notifications,
             agent: m.agent,
-            projects_len: m.host.projects.len(),
-            perm_rules_len: m.host.perm_rules.len(),
-            plugins_state: m.host.plugins.plugins().into_iter().map(|p| (p.name, p.enabled, p.error)).collect(),
-            profiles: m.host.agent_profiles.iter().map(|p| (p.id.clone(), p.agent.clone(), p.label.clone())).collect(),
+            projects_len: m.mirror.projects.len(),
+            perm_rules_len: m.mirror.perm_rules.len(),
+            plugins_state: m.mirror.plugins.iter().map(|p| (p.name.clone(), p.enabled, p.error.clone())).collect(),
+            profiles: m.mirror.agent_profiles.iter().map(|p| (p.id.clone(), p.agent.clone(), p.label.clone())).collect(),
             models_counts: AgentKind::ALL.into_iter().map(|a| (a, m.models_for(a).len())).collect(),
         }
     }
@@ -132,7 +132,7 @@ impl SettingsWindow {
                 let m = main.read(cx);
                 let fp = SettingsFingerprint::capture(m);
                 let changed = this.last_fp.as_ref().is_some_and(|prev| prev.profiles != fp.profiles);
-                let profs = if changed { Some(m.host.agent_profiles.clone()) } else { None };
+                let profs = if changed { Some(m.mirror.agent_profiles.to_vec()) } else { None };
                 (fp, changed, profs)
             };
             if this.last_fp.as_ref() != Some(&next_fp) {
@@ -149,7 +149,7 @@ impl SettingsWindow {
         // accounts whenever the window comes back to the foreground.
         let _sub_focus = cx.observe_window_activation(window, |this, window, cx| {
             if window.is_window_active() {
-                let profs = this.main.read(cx).host.agent_profiles.clone();
+                let profs = this.main.read(cx).mirror.agent_profiles.to_vec();
                 this.spawn_probe(profs, cx);
             }
         });
@@ -157,7 +157,7 @@ impl SettingsWindow {
         // Settings window opens instantaneously without stalling on PATH / filesystem / SQLite I/O.
         let main_for_init = main.clone();
         cx.spawn(async move |weak, cx| {
-            let profiles = main_for_init.read_with(cx, |m, _| m.host.agent_profiles.clone());
+            let profiles = main_for_init.read_with(cx, |m, _| m.mirror.agent_profiles.to_vec());
             let (probe, picks) = cx
                 .background_executor()
                 .spawn(async move { (SettingsProbe::collect(profiles), RolePicks::load()) })
@@ -210,7 +210,7 @@ impl SettingsWindow {
         &mut self.perms
     }
     pub fn main_rules(&self, cx: &gpui::App) -> Vec<moe_core::permrules::PermRule> {
-        self.main.read(cx).host.perm_rules.clone()
+        self.main.read(cx).mirror.perm_rules.to_vec()
     }
     pub fn main_handle(&self) -> Entity<Moe> {
         self.main.clone()
@@ -287,7 +287,7 @@ impl Render for SettingsWindow {
         let (projects, main_lang, init_fp) = {
             let m = self.main.read(cx);
             let fp = self.last_fp.is_none().then(|| SettingsFingerprint::capture(m));
-            (m.host.projects.clone(), m.i18n.lang, fp)
+            (m.mirror.projects.clone(), m.i18n.lang, fp)
         };
         if let Some(fp) = init_fp {
             self.last_fp = Some(fp);
@@ -359,7 +359,7 @@ impl Render for SettingsWindow {
                         i.t("set-keep-awake"),
                         SettingField::dropdown(
                             moe_host::keep_awake::KeepAwakeMode::ALL.iter().map(|m| (SharedString::from(m.code()), SharedString::from(i.t(&format!("keep-awake-{}", m.code()))))).collect(),
-                            move |cx| SharedString::from(ka_get.read(cx).host.keep_awake_mode.code()),
+                            move |cx| SharedString::from(ka_get.read(cx).mirror.keep_awake_mode.code()),
                             move |v, cx| {
                                 if let Some(m) = moe_host::keep_awake::KeepAwakeMode::from_code(&v) {
                                     ka_set.update(cx, |app, cx| app.set_keep_awake_mode(m, cx));
@@ -523,10 +523,10 @@ impl Render for SettingsWindow {
         );
 
         // Plugins: clean cards with semantic icons, deduplicated capability pills (hover for full paths), and toggle.
-        let plugins = m.host.plugins.plugins();
+        let plugins = m.mirror.plugins.clone();
         let mono = cx.theme().mono_font_family.clone();
         let mut group = SettingGroup::new().description(i.t("set-plugins-hint"));
-        for pl in plugins {
+        for pl in plugins.iter().cloned() {
             let main = self.main.clone();
             let name = pl.name.clone();
             let (builtin_t, err_t) = (i.t("set-builtin"), i.t("set-plugin-error"));
@@ -825,7 +825,7 @@ impl Render for SettingsWindow {
             i.t("set-account-signin"),
             i.t("set-account-remove"),
         );
-        let extra_profiles = m.host.agent_profiles.clone();
+        let extra_profiles = m.mirror.agent_profiles.to_vec();
         let moe_for_profiles = self.main.clone();
         let probe = &self.probe;
         let mut agents = SettingGroup::new().title(i.t("set-cli-status")).description(i.t("set-agents-hint"));
@@ -932,13 +932,9 @@ impl Render for SettingsWindow {
                 i.t("set-limit-mode"),
                 SettingField::dropdown(
                     vec![("sleep".into(), i.t("set-limit-sleep").into()), ("migrate".into(), i.t("set-limit-migrate").into())],
-                    move |cx| SharedString::from(lm_get.read(cx).host.limit_mode.code()),
+                    move |cx| SharedString::from(lm_get.read(cx).mirror.limit_mode.code()),
                     move |v, cx| {
-                        lm_set.update(cx, |m, cx| {
-                            m.host.limit_mode = moe_core::sleep::LimitMode::from_code(Some(&v));
-                            m.save_settings();
-                            cx.notify();
-                        });
+                        lm_set.update(cx, |m, cx| m.set_limit_mode(moe_core::sleep::LimitMode::from_code(Some(&v)), cx));
                     },
                 ),
             )

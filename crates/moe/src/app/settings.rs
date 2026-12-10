@@ -44,6 +44,7 @@ impl Moe {
     pub fn set_keep_awake_mode(&mut self, mode: moe_host::keep_awake::KeepAwakeMode, cx: &mut Context<Self>) {
         tracing::info!(mode = mode.code(), "keep awake mode");
         self.host.keep_awake_mode = mode;
+        self.sync_mirror();
         self.save_settings();
         self.keep_awake_tick();
         cx.notify();

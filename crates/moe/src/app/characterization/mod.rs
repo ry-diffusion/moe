@@ -8,6 +8,7 @@
 
 mod board;
 mod host_reads;
+mod mirror;
 mod nav;
 mod open_long;
 mod send;

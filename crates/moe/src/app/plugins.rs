@@ -47,6 +47,9 @@ impl Moe {
         if tick.reload_cards {
             self.refresh_cards_cache();
         }
+        if tick.repaint {
+            self.sync_plugin_mirror();
+        }
         if tick.repaint || tick.reload_cards {
             cx.notify();
         }
@@ -133,6 +136,7 @@ impl Moe {
     /// Turns a plugin on/off and restarts the plugin host so it takes effect.
     pub fn set_plugin_enabled(&mut self, name: &str, on: bool, cx: &mut Context<Self>) {
         self.host.set_plugin_enabled(name, on, self.i18n.lang.code());
+        self.sync_plugin_mirror();
         self.save_settings();
         self.toasts.retain_app();
         cx.notify();
