@@ -173,8 +173,7 @@ impl Moe {
     }
 
     pub fn project_cards(&self, project: &std::path::Path) -> Vec<moe_db::Card> {
-        let key = crate::orchestra::project_key(project);
-        self.host.cards_sorted.iter().filter(|c| c.project == key).cloned().collect()
+        self.host.project_cards(project)
     }
 
     pub fn review(&self, s: &crate::session::Session) -> std::rc::Rc<Vec<(String, usize, usize)>> {
