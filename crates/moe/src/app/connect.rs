@@ -358,7 +358,7 @@ impl Moe {
         });
         let failure = match &r {
             Ok(v) => moe_host::retry::TurnFailure::from_result(v),
-            Err(e) => Some(moe_host::retry::TurnFailure::text(&e.to_string())),
+            Err(e) => Some(moe_host::retry::TurnFailure::text(e)),
         };
         let stopped = self.host.take_user_stopped(sid);
         let was_idle_compact = self.host.is_idle_compacting(sid);

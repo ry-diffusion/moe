@@ -840,7 +840,7 @@ impl Translate {
                 let mut result = json!({"stopReason": stop, "usage": {"inputTokens": input, "outputTokens": output, "totalTokens": input + output}});
                 if v["is_error"] == true && stop == "end_turn" {
                     // What Moe needs to tell a cut turn (sleep, network, 5xx) from a real answer (card #458).
-                    result["_meta"]["moe"]["turnError"] = turn_error(&v);
+                    result["_meta"]["moe"]["turnError"] = turn_error(v);
                 }
                 t.result = Some(result);
                 if !t.steers.is_empty() {
