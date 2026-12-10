@@ -43,9 +43,11 @@ Add `Change` variants for projects, plugins and permission rules now: rejected, 
 
 ## Measurements
 
-The worker did not restart the user's Moe and did not run a second instance (single data dir), so it measured nothing at runtime. The orchestrator records the numbers after the restart. Required levels: startup screen about 0.9 s, idle CPU about 1% with an agent working, quit under 0.5 s.
+Measured by the worker on debug builds, never touching the user's running Moe: each run is a separate process with `HOME` and `MOE_SOCK` pointed at a throw-away directory (its own data dir, empty database, no sessions, no projects), launched one at a time. "Before" is the develop head `164ddd4` built in its own folder; "after" is this card's head. Startup is the time from launch to the `startup screen done` log line; idle CPU is the process's CPU time over 30 s starting 10 s after that line; quit is the time from SIGTERM to exit (the menu's Quit was not driven, so this is the signal path). Three runs each, listed in order; the first run of each is cold (first launch of a fresh data dir and of a fresh binary).
 
-| | Startup | Idle CPU (agent working) | Quit |
+| | Startup (s) | Idle CPU, no agent (%) | Quit (s) |
 |---|---|---|---|
-| Before (ADR 0050 baseline) | ___ | ___ | ___ |
-| After (#453) | ___ | ___ | ___ |
+| Before (`164ddd4`) | 3.26, 1.36, 1.30 | 0.53, 0.23, 1.27 | 0.02, 0.01, 0.03 |
+| After (#453) | 2.66, 1.20, 1.27 | 1.33, 1.30, 0.43 | 0.02, 0.02, 0.02 |
+
+Reading: warm startup is about 1.2 to 1.4 s in a debug build on both sides (the 0.9 s target is the release build's beat, and the splash holds at least 900 ms by design); idle CPU is around 1% on both and the spread between runs is as large as the difference between them; quit is far under 0.5 s. The move shows no regression within that noise. Not measured: a release build, a populated database, and an agent working (that needs real sessions and the user's accounts, which a throw-away data dir cannot have).
