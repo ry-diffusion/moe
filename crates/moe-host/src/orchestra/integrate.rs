@@ -1,0 +1,508 @@
+use std::path::Path;
+
+use super::consequences::DiffRevision;
+use super::{base_branch, git, run_integrate_gates, GateConfig, short, NO_SPACE};
+
+pub const REFRESH_CONSEQUENCES: &str = "the base or card branch changed; recomputing the pre-integrate consequences report";
+
+/// Resolves trivial conflicts, then assesses the updated branch before retrying.
+pub fn resolve_conflict_retry(r: Result<String, String>, branch: &str, worktree: Option<&Path>, base: Option<String>) -> Result<String, String> {
+    match (&r, worktree, base) {
+        (Err(e), Some(wt), Some(base)) if e.starts_with("merge conflict") && wt.is_dir() => match update_branch(wt, &base) {
+            Ok(()) => {
+                tracing::info!(branch, base, "merge conflict resolved; refreshing the consequences report before retrying");
+                Err(REFRESH_CONSEQUENCES.into())
+            }
+            Err(e2) => {
+                tracing::info!(branch, error = %e2, "merge conflict is not trivial; the card goes back to building");
+                Err(e2)
+            }
+        },
+        _ => r,
+    }
+}
+
+/// What to do with a conflicted merge of the base into a card branch.
+#[derive(Debug, PartialEq, Eq)]
+pub enum ConflictAction {
+    /// Nothing is left that a person must resolve: commit and retry the integrate.
+    Retry,
+    /// These files conflict for real: back to building with the list.
+    SendBack(Vec<String>),
+}
+
+/// `unmerged` is (file, has `merge=union` in .gitattributes). Union files never need a person.
+pub fn conflict_action(merged_cleanly: bool, unmerged: &[(String, bool)]) -> ConflictAction {
+    let real: Vec<String> = unmerged.iter().filter(|(_, union)| !union).map(|(f, _)| f.clone()).collect();
+    if merged_cleanly || real.is_empty() { ConflictAction::Retry } else { ConflictAction::SendBack(real) }
+}
+
+/// Merges `base` into the card branch checked out in `wt`; Err names the files left in conflict.
+pub fn update_branch(wt: &Path, base: &str) -> Result<(), String> {
+    let r = git(wt, &["merge", "--no-edit", base]);
+    let merged = r.is_ok();
+    // Failing without a merge in progress is not a conflict (local or untracked files in the way): never commit then.
+    if let Err(e) = &r
+        && git(wt, &["rev-parse", "-q", "--verify", "MERGE_HEAD"]).is_err()
+    {
+        return Err(format!("could not merge {base} into the card branch: {e}"));
+    }
+    let files = if merged { String::new() } else { git(wt, &["diff", "--name-only", "--diff-filter=U"]).unwrap_or_default() };
+    let unmerged: Vec<(String, bool)> = files.lines().map(|f| (f.to_string(), git(wt, &["check-attr", "merge", "--", f]).is_ok_and(|o| o.ends_with(": union")))).collect();
+    match conflict_action(merged, &unmerged) {
+        ConflictAction::Retry if merged => Ok(()),
+        ConflictAction::Retry => git(wt, &["add", "-A"]).and_then(|_| git(wt, &["commit", "--no-edit"])).map(|_| ()).inspect_err(|_| {
+            let _ = git(wt, &["merge", "--abort"]);
+        }),
+        ConflictAction::SendBack(real) => {
+            let _ = git(wt, &["merge", "--abort"]);
+            Err(format!("merge conflict with {base} in: {}", real.join(", ")))
+        }
+    }
+}
+
+pub fn integrate_with(project: &Path, branch: &str, base: Option<String>, revision: Option<&DiffRevision>, gates: impl FnOnce(&Path) -> (bool, String)) -> Result<String, String> {
+    let current = git(project, &["symbolic-ref", "--short", "HEAD"]).unwrap_or_default();
+    if let Some(base) = base
+        && current != base
+    {
+        return Err(format!("the project checkout is on {current}, not on the base branch {base}; Moe will not merge elsewhere or switch your checkout. Ask the user to switch to {base} (or change the base branch)"));
+    }
+    if !git(project, &["status", "--porcelain"])?.is_empty() {
+        return Err("the project checkout has uncommitted changes; commit or stash them first, Moe will not merge over them".into());
+    }
+    let head = git(project, &["rev-parse", "HEAD"])?;
+    let target = if let Some(revision) = revision {
+        let current_tip = git(project, &["rev-parse", "--verify", &format!("refs/heads/{branch}^{{commit}}")]).ok();
+        if revision.base != head || current_tip.as_deref() != Some(revision.head.as_str()) {
+            return Err(REFRESH_CONSEQUENCES.into());
+        }
+        revision.head.as_str()
+    } else {
+        branch
+    };
+    // A restart mid-integrate leaves the merge in without its gates having been checked.
+    if git(project, &["merge-base", "--is-ancestor", target, "HEAD"]).is_ok() {
+        return Err(format!("{branch} is already merged into {current}; gates not verified, check by hand"));
+    }
+    if let Err(e) = git(project, &["merge", "--no-ff", "--no-edit", target]) {
+        let _ = git(project, &["merge", "--abort"]);
+        return Err(format!("merge conflict: {e}"));
+    }
+    let merged = git(project, &["rev-parse", "HEAD"])?;
+    let (ok, out) = gates(project);
+    if !ok {
+        // Gates run for minutes: undo only if the checkout is still exactly as the merge left
+        // it, and with --keep, which refuses to overwrite local edits.
+        let untouched = git(project, &["symbolic-ref", "--short", "HEAD"]).is_ok_and(|c| c == current) && git(project, &["rev-parse", "HEAD"]).is_ok_and(|h| h == merged);
+        return Err(match untouched.then(|| git(project, &["reset", "--keep", &head])) {
+            Some(Ok(_)) => format!("gates failed after the merge (merge undone):\n{out}"),
+            _ => format!("gates failed after the merge, but the checkout changed meanwhile so the merge {merged} was left in; undo it by hand (git reset --keep {head}):\n{out}"),
+        });
+    }
+    Ok(out)
+}
+
+/// An integrate that hit a full disk and whose merge was undone: the card stays ready.
+pub fn is_no_space_undone(e: &str) -> bool {
+    e.starts_with("gates failed after the merge (merge undone)") && e.contains(NO_SPACE)
+}
+
+// ---- the host's half of an integrate (card #451, group integrate) ----
+
+use std::path::PathBuf;
+
+use moe_db::Card;
+
+use crate::host::Host;
+use super::resume;
+
+/// The merge a ready card asks for, once the host agreed to it. It runs on a gate slot thread, never on the UI.
+#[derive(Debug, Clone)]
+pub struct IntegrateJob {
+    pub card: i64,
+    pub project: PathBuf,
+    pub branch: String,
+    pub worktree: Option<PathBuf>,
+    pub revision: DiffRevision,
+}
+
+impl IntegrateJob {
+    /// Merges the assessed commit and runs the gates on the result, on a gate slot (a few at once, in order), and
+    /// waits for it without blocking the caller's thread: await it from the shell's `cx.spawn` or, later, from the
+    /// host runtime (card #454). Refuses a dirty checkout or a changed revision.
+    pub async fn run(self) -> Result<String, String> {
+        // The gate config is read from the base checkout before the merge: after it the toml is the card's.
+        self.run_inner(|project| {
+            let config = GateConfig::read(project, project);
+            move |p: &Path| run_integrate_gates(p, &config)
+        })
+        .await
+    }
+
+    /// [`Self::run`] with the gates given (a test passes a slow one).
+    pub async fn run_with(self, gates: impl FnOnce(&Path) -> (bool, String) + Send + 'static) -> Result<String, String> {
+        self.run_inner(move |_| gates).await
+    }
+
+    async fn run_inner<G: FnOnce(&Path) -> (bool, String) + Send + 'static>(self, make_gates: impl FnOnce(&Path) -> G + Send + 'static) -> Result<String, String> {
+        let id = self.card;
+        let rx = super::run_in_gate_slot(
+            move || {
+                let note = super::waiting_for_slot_note();
+                crate::store::log_card("gate log", id, "gate", &note);
+            },
+            move || {
+                let base = base_branch(&self.project);
+                let gates = make_gates(&self.project);
+                let r = integrate_with(&self.project, &self.branch, base.clone(), Some(&self.revision), gates);
+                resolve_conflict_retry(r, &self.branch, self.worktree.as_deref(), base)
+            },
+        );
+        rx.await.unwrap_or_else(|_| Err("integrate thread died before finishing".into()))
+    }
+}
+
+/// Why an integrate did not start.
+#[derive(Debug, PartialEq)]
+pub enum IntegrateRefusal {
+    /// The answer for the caller.
+    Said(String),
+    /// The pre-integrate consequences report is missing: the shell asks for it, and the caller retries when it appears.
+    NeedsReport(Box<Card>, String),
+}
+
+/// What an integrate's end leads to. The shell runs the moves, the notices and the background cleanups.
+#[derive(Debug, PartialEq)]
+pub enum IntegrateOutcome {
+    /// Merged and the gates pass on the whole: the card goes to done, then [`Host::integrated_cleanup`].
+    Landed { adr_commits: usize },
+    /// The base or the card branch moved: the report is recomputed (the card stays ready).
+    RefreshReport,
+    /// A full disk undid the merge: the card stays ready; the private target is dropped and the coordinator hears it.
+    NoSpace { note: String },
+    /// The card goes back to building with this note.
+    SendBack { note: String },
+}
+
+/// A worktree to remove after the card landed.
+#[derive(Debug, PartialEq)]
+pub struct Sweep {
+    pub project: PathBuf,
+    pub worktree: PathBuf,
+    pub branch: String,
+}
+
+impl Host {
+    /// Decides whether card `id` may be integrated now and, if so, marks the host as merging (merges are serial).
+    /// The pre-merge marker is written first: a crash mid-integrate is found from it and the checkout.
+    /// `project` is the path the caller named (the merge, the notices and the sweep use it as given).
+    pub fn request_integrate(&mut self, id: i64, project: &Path) -> Result<IntegrateJob, IntegrateRefusal> {
+        use IntegrateRefusal::Said;
+        let card = self.cached_card(id).ok_or_else(|| Said("no such card".into()))?;
+        if card.lane != "ready" {
+            return Err(Said(format!("card #{id} is in {}, not ready: only ready cards are integrated", card.lane)));
+        }
+        if let Some(list) = super::blockers_list(id) {
+            return Err(Said(format!("card #{id} cannot be integrated while blocked by {list}")));
+        }
+        if self.integrating.is_some() {
+            return Err(Said("another card is being integrated; merges are serial. Try again when it is done.".into()));
+        }
+        let branch = card.branch.clone().ok_or_else(|| Said("this card has no branch to merge".into()))?;
+        let Some(revision) = super::consequences::ready_diff_revision(&card, &self.consequences) else {
+            let msg = format!("card #{id} is waiting for its pre-integrate consequences report; Moe is computing it in the background. Try integrate again when it appears on the card.");
+            return Err(IntegrateRefusal::NeedsReport(Box::new(card), msg));
+        };
+        self.integrating = Some(id);
+        crate::store::log_card("gate log", id, "gate", &format!("{}base={} head={}", resume::INTEGRATE_STARTED, revision.base, revision.head));
+        Ok(IntegrateJob { card: id, project: project.to_path_buf(), worktree: card.worktree.clone().map(PathBuf::from), branch, revision })
+    }
+
+    /// Applies an integrate's end to the host: the merge lock is released, the autopilot's disk watch is updated and
+    /// the log says what happened. The ADR commits that waited for the checkout come back through [`Self::take_adr_commits`].
+    pub fn integrated(&mut self, id: i64, project: &Path, r: Result<String, String>) -> IntegrateOutcome {
+        self.integrating = None;
+        crate::store::log_card("gate log", id, "gate", resume::INTEGRATE_FINISHED);
+        let adr_commits = self.adr_deferred.len();
+        match r {
+            Ok(out) => {
+                self.autopilot.nospace_free = None;
+                crate::store::log_card("gate log", id, "gate", &format!("integrated: {}", short(&out, 1500)));
+                IntegrateOutcome::Landed { adr_commits }
+            }
+            Err(e) if e == REFRESH_CONSEQUENCES => {
+                crate::store::log_card("gate log", id, "gate", &e);
+                IntegrateOutcome::RefreshReport
+            }
+            Err(e) => {
+                crate::store::log_card("gate log", id, "gate", &format!("integration failed: {}", short(&e, 1500)));
+                // A full disk is not a code error: only when the merge was undone (a left-in merge goes the normal way)
+                // the card stays ready and Autopilot retries once there is room.
+                if is_no_space_undone(&e) {
+                    // Retry only once free space has grown past what it was at the failure.
+                    self.autopilot.nospace_free = super::autopilot::integrate_free_bytes(project);
+                    tracing::warn!(card = id, "integrate stopped: {}", short(&e, 200));
+                    let note = format!("{NO_SPACE}: integrate of card #{id} stopped (merge undone, card stays ready); free disk and integrate again. {}", short(e.lines().find(|l| l.starts_with(NO_SPACE)).unwrap_or(&e), 300));
+                    crate::store::log_card("no space note", id, "note", &note);
+                    return IntegrateOutcome::NoSpace { note };
+                }
+                IntegrateOutcome::SendBack { note: format!("integration failed: {}", short(&e, 800)) }
+            }
+        }
+    }
+
+    /// The ADR commits that waited behind the integrate: the checkout is free again.
+    pub fn take_adr_commits(&mut self) -> Vec<(PathBuf, Option<i64>, super::AdrCommit)> {
+        std::mem::take(&mut self.adr_deferred)
+    }
+
+    /// After the card reached done: its lease is released and its worktree is swept (by the shell, off the UI thread).
+    pub fn integrated_cleanup(&mut self, id: i64, project: &Path) -> Option<Sweep> {
+        let c = self.cached_card(id)?;
+        crate::store::send("release", move |db| db.release(id));
+        let worktree = PathBuf::from(c.worktree?);
+        Some(Sweep { project: project.to_path_buf(), worktree, branch: c.branch.unwrap_or_default() })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn enospc_stops_integrate_only_when_the_merge_was_undone() {
+        let full = format!("{NO_SPACE}: 1.0 GB livres (gates: x)");
+        assert!(super::is_no_space_undone(&format!("gates failed after the merge (merge undone):\n{full}")));
+        assert!(!super::is_no_space_undone(&format!("gates failed after the merge, but the checkout changed meanwhile so the merge abc was left in:\n{full}")));
+        assert!(!super::is_no_space_undone("gates failed after the merge (merge undone):\nerror[E0308]"));
+    }
+
+    use super::*;
+
+    fn sh(d: &Path, args: &[&str]) -> String {
+        git(d, &[&["-c", "user.name=t", "-c", "user.email=t@t", "-c", "commit.gpgsign=false"], args].concat()).unwrap()
+    }
+
+    /// main with a file, and a `feat` branch with one more commit.
+    fn repo(name: &str) -> moe_tmp::TempPath {
+        let d = moe_tmp::TempPath::new(&format!("moe-integrate-{name}"), "");
+        let _ = std::fs::remove_dir_all(&d);
+        std::fs::create_dir_all(&d).unwrap();
+        sh(&d, &["init", "-q", "-b", "main"]);
+        sh(&d, &["config", "user.name", "Test"]);
+        sh(&d, &["config", "user.email", "test@example.invalid"]);
+        sh(&d, &["config", "commit.gpgsign", "false"]);
+        std::fs::write(d.join("a"), "a").unwrap();
+        sh(&d, &["add", "."]);
+        sh(&d, &["commit", "-qm", "a"]);
+        sh(&d, &["checkout", "-qb", "feat"]);
+        std::fs::write(d.join("b"), "b").unwrap();
+        sh(&d, &["add", "."]);
+        sh(&d, &["commit", "-qm", "b"]);
+        sh(&d, &["checkout", "-q", "main"]);
+        d
+    }
+
+    #[test]
+    fn conflict_retry_decision() {
+        let f = |n: &str, u: bool| (n.to_string(), u);
+        assert_eq!(conflict_action(true, &[]), ConflictAction::Retry);
+        assert_eq!(conflict_action(false, &[f("a.ftl", true)]), ConflictAction::Retry, "union only");
+        assert_eq!(conflict_action(false, &[f("a.ftl", true), f("b.rs", false)]), ConflictAction::SendBack(vec!["b.rs".into()]));
+        assert_eq!(conflict_action(false, &[]), ConflictAction::Retry, "git resolved it on its own");
+    }
+
+    #[test]
+    fn updating_a_branch_names_real_conflicts_and_merges_the_rest() {
+        let d = repo("update");
+        // main and feat both change `a`: a real conflict.
+        std::fs::write(d.join("a"), "main side").unwrap();
+        sh(&d, &["commit", "-qam", "main a"]);
+        sh(&d, &["checkout", "-q", "feat"]);
+        std::fs::write(d.join("a"), "feat side").unwrap();
+        sh(&d, &["commit", "-qam", "feat a"]);
+        let e = update_branch(&d, "main").unwrap_err();
+        assert!(e.contains("in: a"), "{e}");
+        assert!(git(&d, &["status", "--porcelain"]).unwrap().is_empty(), "merge aborted");
+        // A non-overlapping change merges cleanly.
+        sh(&d, &["reset", "-q", "--hard", "HEAD~1"]);
+        std::fs::write(d.join("c"), "c").unwrap();
+        sh(&d, &["add", "."]);
+        sh(&d, &["commit", "-qm", "feat c"]);
+        update_branch(&d, "main").unwrap();
+        assert_eq!(std::fs::read_to_string(d.join("a")).unwrap(), "main side");
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
+    #[test]
+    fn a_merge_blocked_by_untracked_files_commits_nothing() {
+        let d = repo("untracked");
+        sh(&d, &["checkout", "-q", "main"]);
+        std::fs::write(d.join("n"), "from main").unwrap();
+        sh(&d, &["add", "."]);
+        sh(&d, &["commit", "-qm", "main n"]);
+        sh(&d, &["checkout", "-q", "feat"]);
+        std::fs::write(d.join("n"), "stray").unwrap();
+        let head = sh(&d, &["rev-parse", "HEAD"]);
+        let e = update_branch(&d, "main").unwrap_err();
+        assert!(e.contains("could not merge"), "{e}");
+        assert_eq!(sh(&d, &["rev-parse", "HEAD"]), head, "no commit");
+        assert_eq!(std::fs::read_to_string(d.join("n")).unwrap(), "stray");
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
+    #[test]
+    fn assessed_diff_cannot_merge_against_a_new_base() {
+        let d = repo("assessed-base");
+        let revision = DiffRevision::for_branches(&d, "main", "feat").unwrap();
+        sh(&d, &["commit", "--allow-empty", "-qm", "new base"]);
+        let head = sh(&d, &["rev-parse", "HEAD"]);
+        let result = integrate_with(&d, "feat", Some("main".into()), Some(&revision), |_| panic!("stale assessment reached the gates"));
+        assert_eq!(result.unwrap_err(), REFRESH_CONSEQUENCES);
+        assert_eq!(sh(&d, &["rev-parse", "HEAD"]), head);
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
+    #[test]
+    fn assessed_diff_cannot_merge_a_new_card_tip() {
+        let d = repo("assessed-tip");
+        let revision = DiffRevision::for_branches(&d, "main", "feat").unwrap();
+        sh(&d, &["checkout", "-q", "feat"]);
+        sh(&d, &["commit", "--allow-empty", "-qm", "new tip"]);
+        sh(&d, &["checkout", "-q", "main"]);
+        let result = integrate_with(&d, "feat", Some("main".into()), Some(&revision), |_| panic!("stale assessment reached the gates"));
+        assert_eq!(result.unwrap_err(), REFRESH_CONSEQUENCES);
+        assert_eq!(sh(&d, &["rev-parse", "HEAD"]), revision.base);
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
+    #[test]
+    fn failed_gates_undo_the_merge_when_nothing_else_happened() {
+        let d = repo("undo");
+        let before = sh(&d, &["rev-parse", "HEAD"]);
+        let e = integrate_with(&d, "feat", Some("main".into()), None, |_| (false, "red".into())).unwrap_err();
+        assert!(e.contains("merge undone"), "{e}");
+        assert_eq!(sh(&d, &["rev-parse", "HEAD"]), before);
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
+    #[test]
+    fn failed_gates_keep_a_commit_made_after_the_merge() {
+        let d = repo("keep");
+        let e = integrate_with(&d, "feat", Some("main".into()), None, |p| {
+            std::fs::write(p.join("adr"), "adr").unwrap();
+            sh(p, &["add", "."]);
+            sh(p, &["commit", "-qm", "adr"]);
+            (false, "red".into())
+        })
+        .unwrap_err();
+        assert!(e.contains("by hand"), "{e}");
+        assert_eq!(sh(&d, &["log", "-1", "--format=%s"]), "adr", "the commit survives");
+        assert!(d.join("b").exists(), "the merge was left in");
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
+    #[test]
+    fn failed_gates_never_overwrite_local_edits() {
+        let d = repo("edits");
+        let e = integrate_with(&d, "feat", Some("main".into()), None, |p| {
+            std::fs::write(p.join("a"), "edited").unwrap();
+            (false, "red".into())
+        })
+        .unwrap_err();
+        assert!(e.contains("by hand") || e.contains("merge undone"), "{e}");
+        assert_eq!(std::fs::read_to_string(d.join("a")).unwrap(), "edited", "--keep leaves the edit");
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
+    #[test]
+    fn an_already_merged_branch_is_refused() {
+        let d = repo("merged");
+        sh(&d, &["merge", "-q", "--no-ff", "--no-edit", "feat"]);
+        let e = integrate_with(&d, "feat", Some("main".into()), None, |_| panic!("gates must not run")).unwrap_err();
+        assert!(e.contains("already merged"), "{e}");
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
+    fn job_for(d: &Path) -> IntegrateJob {
+        let revision = DiffRevision { base: git(d, &["rev-parse", "HEAD"]).unwrap(), head: git(d, &["rev-parse", "feat"]).unwrap() };
+        IntegrateJob { card: 4, project: d.to_path_buf(), branch: "feat".into(), worktree: None, revision }
+    }
+
+    /// Card #451: integrate never blocks the UI. The merge and a slow gate run on a gate slot thread, the caller's
+    /// thread (standing in for the UI) keeps answering while they run, and the result comes back when they end.
+    #[test]
+    fn a_slow_gate_does_not_block_the_caller() {
+        let d = repo("slow-gate");
+        let host = Host::new();
+        let job = job_for(&d);
+        let (started, ran) = (std::time::Instant::now(), std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false)));
+        let ran2 = ran.clone();
+        let (tx, rx) = std::sync::mpsc::channel();
+        host.runtime
+            .spawn(async move {
+                let r = job
+                    .run_with(move |_| {
+                        std::thread::sleep(std::time::Duration::from_millis(600));
+                        ran2.store(true, std::sync::atomic::Ordering::SeqCst);
+                        (true, "slow gates passed".into())
+                    })
+                    .await;
+                tx.send(r).ok();
+            })
+            .detach();
+        assert!(started.elapsed() < std::time::Duration::from_millis(300), "starting the integrate returns at once");
+        // The "UI thread" keeps working while the gates run: many calls into the host, none of them waiting for the gate.
+        let mut answers = 0;
+        while rx.try_recv().is_err() && started.elapsed() < std::time::Duration::from_secs(30) {
+            let _ = host.cached_card(404);
+            answers += 1;
+            std::thread::sleep(std::time::Duration::from_millis(5));
+            if ran.load(std::sync::atomic::Ordering::SeqCst) {
+                break;
+            }
+        }
+        assert!(answers > 10, "the caller stayed responsive while the gate ran ({answers} answers)");
+        // The result arrives, and the merge is in.
+        let r = rx.recv_timeout(std::time::Duration::from_secs(30)).expect("integrate finished");
+        assert_eq!(r.as_deref(), Ok("slow gates passed"));
+        assert!(d.join("b").exists(), "the card's work is merged into the base");
+    }
+
+    #[test]
+    fn a_failing_gate_undoes_the_merge_through_the_job() {
+        let d = repo("job-fails");
+        let job = job_for(&d);
+        let r = smol::block_on(job.run_with(|_| (false, "boom".into())));
+        assert!(r.unwrap_err().starts_with("gates failed after the merge (merge undone)"));
+        assert!(!d.join("b").exists());
+    }
+
+    #[test]
+    fn the_host_serialises_merges_and_maps_every_end_to_an_outcome() {
+        let mut h = Host::new();
+        let project = Path::new("/tmp/integrate-host");
+        assert_eq!(h.request_integrate(404, project).unwrap_err(), IntegrateRefusal::Said("no such card".into()));
+        let mut card = Card { id: 31, project: "/tmp/integrate-host".into(), lane: "building".into(), branch: Some("moe/card-31".into()), ..Default::default() };
+        h.put_card_in_cache(&card);
+        let IntegrateRefusal::Said(e) = h.request_integrate(31, project).unwrap_err() else { panic!("a lane refusal says so") };
+        assert!(e.contains("not ready"), "{e}");
+        card.lane = "ready".into();
+        h.put_card_in_cache(&card);
+        // Ready but no assessed revision yet: the shell must ask for the report, and nothing is locked.
+        assert!(matches!(h.request_integrate(31, project).unwrap_err(), IntegrateRefusal::NeedsReport(..)));
+        assert_eq!(h.integrating, None);
+        // Ends: the lock is always released.
+        h.integrating = Some(31);
+        h.adr_deferred = vec![];
+        assert_eq!(h.integrated(31, project, Ok("fine".into())), IntegrateOutcome::Landed { adr_commits: 0 });
+        assert_eq!(h.integrating, None);
+        assert_eq!(h.integrated(31, project, Err(REFRESH_CONSEQUENCES.into())), IntegrateOutcome::RefreshReport);
+        let full = format!("gates failed after the merge (merge undone):\n{NO_SPACE}: 1.0 GB livres (gates: x)");
+        assert!(matches!(h.integrated(31, project, Err(full)), IntegrateOutcome::NoSpace { .. }));
+        assert_eq!(h.integrated(31, project, Err("merge conflict: x".into())), IntegrateOutcome::SendBack { note: "integration failed: merge conflict: x".into() });
+        // A merge in progress refuses a second one.
+        h.integrating = Some(30);
+        let IntegrateRefusal::Said(e) = h.request_integrate(31, project).unwrap_err() else { panic!("serial") };
+        assert!(e.contains("another card is being integrated"), "{e}");
+    }
+}

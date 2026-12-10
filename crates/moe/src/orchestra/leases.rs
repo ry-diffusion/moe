@@ -1,127 +1,48 @@
-use std::path::PathBuf;
 use gpui::Context;
 use crate::app::Moe;
-use crate::store;
-use super::LEASE;
-use moe_host::orchestra::leases::{archive_flag, set_archive_flag, should_auto_unarchive, ttl_expired, keeps_lease, should_stop_finished_agent, should_auto_archive};
+use moe_host::orchestra::leases::{lease_tick_job, release_orphaned_job};
 
 impl Moe {
-    /// Brings an automatically archived session back (before a message reaches it).
+    /// Brings an automatically archived session back (before a message reaches it); the host decides and writes.
     pub fn auto_unarchive(&mut self, sid: u64, cx: &mut Context<Self>) {
-        let Some(s) = self.host.sessions.iter_mut().find(|s| s.id == sid && s.archived) else { return };
-        if archive_flag(&s.key).as_deref() != Some("auto") {
-            return;
-        }
-        tracing::info!(sid, key = %s.key, "auto-unarchived: it needs something again");
-        s.archived = false;
-        set_archive_flag(&s.key, "");
-        self.save(sid);
-        cx.notify();
-    }
-
-    /// The card of a worker/reviewer moved: its automatically archived sessions come back if it needs them.
-    pub fn auto_unarchive_for_card(&mut self, card_id: i64, lane: &str, cx: &mut Context<Self>) {
-        let ids: Vec<u64> = self
-            .host.sessions
-            .iter()
-            .filter(|s| s.card_id == Some(card_id) && s.archived && should_auto_unarchive(&s.role, Some(lane), archive_flag(&s.key).as_deref() == Some("auto")))
-            .map(|s| s.id)
-            .collect();
-        for id in ids {
-            self.auto_unarchive(id, cx);
+        if self.host.auto_unarchive(sid) {
+            cx.notify();
         }
     }
 
-    /// Every minute: renew leases of workers that are active, expire silent ones, and stop
-    /// agents idle past `AGENT_TTL` (the next message reconnects and resumes them).
+    /// Every minute: renew leases of workers that are active, expire silent ones, and stop agents idle past
+    /// `AGENT_TTL` (the next message reconnects and resumes them). The host decides each part; the shell starts
+    /// what needs GPUI.
     pub fn leases_tick(&mut self, cx: &mut Context<Self>) {
         self.keep_awake_tick();
         let now = std::time::SystemTime::now();
         let idle_on = self.idle_compaction_enabled;
-        // Idle compaction: fire before the 1h prompt cache expires (at 90% = 54m), and keep
-        // sessions armed for idle compaction alive past AGENT_TTL until they compact.
-        let mut to_compact: Vec<u64> = vec![];
-        let mut any_scheduled = false;
-        for s in &self.host.sessions {
-            // Asleep (plan limit out): a /compact would spend rounds against the limit.
-            if self.is_asleep(s) {
-                continue;
-            }
-            match s.idle_compact_state(idle_on, self.limits_for(s.agent, s.profile_id.as_deref()), now) {
-                crate::session::IdleCompactState::Scheduled(at) if now >= at => to_compact.push(s.id),
-                crate::session::IdleCompactState::Scheduled(_) => any_scheduled = true,
-                _ => {}
-            }
-        }
-        for sid in to_compact {
+        let due = self.host.idle_compactions_due(idle_on, now);
+        for sid in due.compact {
             self.start_idle_compaction(sid, cx);
         }
-        // Not while background tasks run (results come back to this agent) or while idle compaction is armed/running.
-        let now_secs = moe_db::now();
-        // Asleep only while the reset is still ahead: a stale or missing entry gets no shelter from the TTL.
-        let asleep_keys: Vec<bool> = self.host.sessions.iter().map(|s| self.sleep_until_of(s).is_some_and(|u| u > now_secs)).collect();
-        let limits_by_sid: std::collections::HashMap<u64, Option<crate::limits::PlanLimits>> =
-            self.host.sessions.iter().map(|s| (s.id, self.limits_for(s.agent, s.profile_id.as_deref()).cloned())).collect();
-        for (s, asleep) in self.host.sessions.iter_mut().zip(asleep_keys).filter(|(s, _)| {
-            s.client.is_some()
-                && !s.working()
-                && !s.t.tasks_running()
-                && !matches!(
-                    s.idle_compact_state(idle_on, limits_by_sid.get(&s.id).and_then(Option::as_ref), now),
-                    crate::session::IdleCompactState::Scheduled(_) | crate::session::IdleCompactState::Running
-                )
-        }) {
-            let idle = now.duration_since(s.last_activity).unwrap_or_default();
-            let has_pending = !s.queued.is_empty() || !s.queue.is_empty();
-            if ttl_expired(idle, has_pending, asleep) {
-                if has_pending {
-                    tracing::warn!(sid = s.id, key = %s.key, queued = s.queued.len(), queue = s.queue.len(), idle_secs = idle.as_secs(), "queue never drained: stopping the agent at the pending-work TTL cap");
-                }
-                tracing::info!(sid = s.id, key = %s.key, "agent idle past its TTL; stopping it (resumes on the next message)");
-                s.halt_agent();
-            }
-        }
+        self.host.halt_idle_agents(idle_on, now);
         self.stop_finished_agents(None, cx);
-        if any_scheduled {
+        if due.any_scheduled {
             cx.notify();
         }
         self.wake_due(cx);
-        // A sleeping agent's workers keep their lease: silence while the quota is out is not abandonment.
-        let asleep = |s: &crate::session::Session| self.is_asleep(s);
-        // Waiting on its own background task counts, capped so a task that never ends still loses the card.
-        let waits_on_task = |s: &crate::session::Session| s.client.is_some() && s.t.tasks_running() && now.duration_since(s.last_activity).is_ok_and(|d| d < 2 * LEASE);
-        let mut beats: Vec<(i64, i64)> = vec![];
-        for s in self.host.sessions.iter().filter(|s| matches!(s.role.as_str(), "worker" | "reviewer") && moe_core::sleep::renews_lease(s.running, s.connecting, asleep(s), waits_on_task(s))) {
-            if let Some(c) = s.card_id.and_then(|c| self.cached_card(c))
-                && keeps_lease(&s.role, &c.lane, c.session_key.as_deref(), &s.key)
-            {
-                beats.push((c.id, c.lease_epoch));
-            }
-        }
+        let beats = self.host.lease_beats(now);
         self.release_orphaned_leases(cx);
         self.lease_tick(beats, cx);
         self.autopilot_tick(cx);
     }
 
-    /// Heartbeats the live holders and expires the silent leases, in one awaited check-and-set on moe-io (a lease
-    /// write is never a fire-and-forget `send`: its result decides who owns the card). The heartbeats go first
-    /// in the same job, as they always did. The UI thread only reacts to the cards that expired.
+    /// The awaited check-and-set runs off the UI thread ([`moe_host::orchestra::leases::lease_tick_job`]); the UI
+    /// thread only reacts to the cards that expired.
     fn lease_tick(&mut self, beats: Vec<(i64, i64)>, cx: &mut Context<Self>) {
-        if self.host.lease_tick_inflight {
+        if !self.host.lease_tick_begin() {
             return;
         }
-        self.host.lease_tick_inflight = true;
         cx.spawn(async move |this, cx| {
-            let expired = store::call("lease tick", move |db| {
-                for (id, epoch) in beats {
-                    db.heartbeat(id, epoch, LEASE)?;
-                }
-                db.expire_leases(moe_db::now())
-            })
-            .await
-            .unwrap_or_default();
+            let expired = lease_tick_job(beats).await;
             let _ = this.update(cx, |this, cx| {
-                this.host.lease_tick_inflight = false;
+                this.host.lease_tick_end();
                 this.leases_expired(expired, cx);
             });
         })
@@ -129,34 +50,28 @@ impl Moe {
     }
 
     fn leases_expired(&mut self, expired: Vec<i64>, cx: &mut Context<Self>) {
-        for id in expired {
-            // Fencing: the old worker is stopped; its epoch can no longer write.
-            // Every worker of the card, not the first session found: that can be its reviewer.
-            let workers: Vec<u64> = self.host.sessions.iter().filter(|s| s.card_id == Some(id) && s.role == "worker").map(|s| s.id).collect();
-            for wid in workers {
+        for e in self.host.expired_leases(expired) {
+            for wid in e.workers {
                 self.stop_fenced_worker(wid, cx);
             }
             // building → inbox, made by the store: plugins hear it like any move.
-            self.card_lane_changed(id, "building");
-            if let Some(c) = self.cached_card(id) {
-                // The worker is fenced above, so the target is idle: free it as a move to the inbox does (ADR 0036).
-                if super::cards::frees_target("building", &c.lane)
-                    && let Some(w) = c.worktree.clone().map(PathBuf::from)
-                {
-                    cx.background_executor().spawn(async move { super::clean_target(&w) }).detach();
-                }
-                self.notify_coordinator(&PathBuf::from(&c.project), format!("card #{id} \"{}\": its worker went silent and lost the lease; it is back in the inbox", c.title), c.urgent, cx);
+            self.card_lane_changed(e.card, "building");
+            if let Some(w) = e.free_target {
+                cx.background_executor().spawn(async move { super::clean_target(&w) }).detach();
+            }
+            if let Some((project, text, urgent)) = e.notice {
+                self.notify_coordinator(&project, text, urgent, cx);
             }
             self.board_changed(cx);
         }
     }
 
-    /// The one rule for a worker that is archived, ended or removed: a card it left in
-    /// `needs_you` stops holding a WIP slot (other lanes expire through their lease). A lease write, so it is
-    /// awaited on moe-io; the board refreshes when it released something.
+    /// The one rule for a worker that is archived, ended or removed: a card it left in `needs_you` stops holding a
+    /// WIP slot (other lanes expire through their lease). A lease write, awaited on moe-io; the board refreshes when it
+    /// released something.
     pub fn release_orphaned_leases(&mut self, cx: &mut Context<Self>) {
         cx.spawn(async move |this, cx| {
-            let released = store::call("release orphans", |db| db.release_orphaned_leases()).await.unwrap_or_default();
+            let released = release_orphaned_job().await;
             if !released.is_empty() {
                 let _ = this.update(cx, crate::app::Moe::board_changed);
             }
@@ -164,60 +79,17 @@ impl Moe {
         .detach();
     }
 
-    /// Stops the agent process of any idle worker/reviewer whose card has moved past its work
-    /// lane (keeping the session, transcript and resume token intact so future messages resume it).
+    /// Stops the idle agents of cards past their work lane and archives the ones whose role is over (host).
     pub fn stop_finished_agents(&mut self, card_id: Option<i64>, cx: &mut Context<Self>) {
-        let mut stopped = false;
-        let (auto, current) = (self.auto_archive, self.host.current);
-        // A pending GitHub check watch will resume its session: not finished yet.
-        let watching: Vec<String> = self.host.check_watches.iter().map(|w| w.session.clone()).collect();
-        let mut archived = vec![];
-        // The lane comes from the cards cache (refreshed on every board change); only a card the cache lacks is read.
-        let cards = self.host.cards_by_id.clone();
-        for s in &mut self.host.sessions {
-            if !matches!(s.role.as_str(), "worker" | "reviewer") {
-                continue;
-            }
-            if card_id.is_some() && s.card_id != card_id {
-                continue;
-            }
-            let lane = s.card_id.and_then(|cid| cards.get(&cid).map(|c| c.lane.clone()).or_else(|| store::read("card", |db| db.card(cid)).map(|c| c.lane)));
-            if s.client.is_some() && should_stop_finished_agent(&s.role, lane.as_deref(), s.running, s.connecting, s.t.tasks_running(), s.t.awake.is_some(), !s.queued.is_empty()) {
-                tracing::info!(sid = s.id, key = %s.key, role = %s.role, card = ?s.card_id, lane = ?lane, "stopping finished worker/reviewer agent process");
-                s.halt_agent();
-                stopped = true;
-            }
-            if s.client.is_none() {
-                // Stopped (now or before): archive it if its role is over (never the one on screen).
-                let busy = watching.contains(&s.key) || s.working() || s.t.tasks_running() || !s.queued.is_empty()
-                    || s.t.items.iter().any(|it| matches!(it, moe_core::Item::Permission(p) if p.answer.is_none()));
-                let kept = auto && !s.archived && archive_flag(&s.key).as_deref() == Some("kept");
-                if current != Some(s.id) && should_auto_archive(auto, &s.role, lane.as_deref(), s.archived, kept, busy) {
-                    tracing::info!(sid = s.id, role = %s.role, card = ?s.card_id, lane = ?lane, "auto-archiving finished worker/reviewer");
-                    s.archived = true;
-                    set_archive_flag(&s.key, "auto");
-                    archived.push(s.id);
-                }
-            }
-        }
-        for id in &archived {
-            self.save(*id);
-        }
-        if stopped || !archived.is_empty() {
+        if self.host.stop_finished_agents(card_id, self.auto_archive) {
             cx.notify();
         }
     }
 
-    /// A worker whose card waits in `needs_you` starts a new turn: the card goes back to
-    /// `building` (and the coordinator hears it through `move_card`).
+    /// A worker whose card waits in `needs_you` starts a new turn: the card goes back to `building`.
     pub fn worker_resumed(&mut self, sid: u64, cx: &mut Context<Self>) {
-        let Some(s) = self.host.sessions.iter().find(|s| s.id == sid && s.role == "worker") else { return };
-        let Some(c) = s.card_id.and_then(|c| self.cached_card(c)) else { return };
-        if c.lane == "needs_you" && c.session_key.as_deref() == Some(s.key.as_str()) {
-            tracing::info!(sid, card = c.id, "worker resumed; card back to building");
-            let cid = c.id;
-            store::send("heal reset", move |db| db.reset_heal_attempts(cid));
-            let _ = self.move_card(c.id, "building", Some("o worker retomou"), cx);
+        if let Some(id) = self.host.worker_resumed(sid) {
+            let _ = self.move_card(id, "building", Some("o worker retomou"), cx);
         }
     }
 }
@@ -225,7 +97,6 @@ impl Moe {
 mod tests {
     #[allow(clippy::wildcard_imports)]
     use moe_host::orchestra::leases::*;
-    use super::*;
     use super::super::AGENT_TTL;
 
     #[test]
