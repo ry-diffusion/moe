@@ -120,7 +120,7 @@ impl Moe {
                         .font_weight(FontWeight::SEMIBOLD)
                         .text_color(p.text)
                         .child(title)
-                        .when_some(self.cur().and_then(leading_card_id).and_then(|cid| self.card_popover_for(cid)), |d, pop| {
+                        .when_some(self.cur().and_then(|s| leading_card_id(s)).and_then(|cid| self.card_popover_for(cid)), |d, pop| {
                             d.tooltip(move |_, cx| cx.new(|_| pop.clone()).into())
                         })
                         // Double-click renames, like Claude.

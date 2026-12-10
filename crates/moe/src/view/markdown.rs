@@ -3,7 +3,6 @@ use gpui::{Context, ElementId};
 use gpui::component::text::TextView;
 
 use crate::app::Moe;
-use moe_host::session::Session;
 use super::*;
 
 /// Rewrites `#<id>` references to existing board cards as `[#<id>](moe-card://<id>)` links,
@@ -127,8 +126,8 @@ fn linkify_card_refs(md: &str, cards: &std::collections::HashMap<i64, moe_db::Ca
     out
 }
 
-pub(super) fn leading_card_id(s: &Session) -> Option<i64> {
-    if let Some(id) = s.card_id {
+pub(super) fn leading_card_id(s: &dyn SessionRead) -> Option<i64> {
+    if let Some(id) = s.card_id() {
         return Some(id);
     }
     let rest = s.display_title().trim_start().strip_prefix('#')?;

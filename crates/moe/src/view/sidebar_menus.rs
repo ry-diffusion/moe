@@ -4,7 +4,6 @@ use moe_acp::AgentKind;
 
 use crate::app::Moe;
 use crate::board_view::{EngineModel, ModelClick, PickSpec, pick_menu};
-use moe_host::session::Session;
 use crate::theme::z;
 use super::*;
 
@@ -28,12 +27,12 @@ fn migrate_options(moe: &Moe) -> Vec<MigrateOpt> {
 
 impl Moe {
     /// Right-click menu of a session row (single, or bulk archive/delete when several are selected).
-    pub(super) fn session_menu(&self, s: &Session, bulk_ids: Option<Vec<u64>>, cx: &Context<Self>) -> impl Fn(PopupMenu, &mut Window, &mut Context<PopupMenu>) -> PopupMenu + 'static + use<> {
-        let id = s.id;
+    pub(super) fn session_menu(&self, s: &dyn SessionRead, bulk_ids: Option<Vec<u64>>, cx: &Context<Self>) -> impl Fn(PopupMenu, &mut Window, &mut Context<PopupMenu>) -> PopupMenu + 'static + use<> {
+        let id = s.id();
     let entity = cx.entity();
-    let archived = s.archived;
-    let can_promote = s.role == "chat" && !moe_host::orchestra::is_worker_worktree(&s.cwd);
-    let (cur_agent, cur_profile, cur_model) = (s.agent, s.profile_id.clone(), s.model.clone());
+    let archived = s.archived();
+    let can_promote = s.role() == "chat" && !moe_host::orchestra::is_worker_worktree(s.cwd());
+    let (cur_agent, cur_profile, cur_model) = (moe_acp::AgentKind::from_code(s.agent_code()), s.profile_id().map(str::to_string), s.model().map(str::to_string));
     move |menu, window, cx| {
         // Labels are read when the menu opens, not on every render of every session row.
         let tr = {
@@ -73,7 +72,7 @@ impl Moe {
                 m = m.label(header.clone());
                 for md in models {
                     let (e, a, pid_c, mid) = (em.clone(), *a, pid.clone(), md.id.clone());
-                    let on = a == cur_agent && cp == *pid && cm.as_deref() == Some(md.id.as_str());
+                    let on = Some(a) == cur_agent && cp == *pid && cm.as_deref() == Some(md.id.as_str());
                     m = m.item(PopupMenuItem::new(md.name.clone()).checked(on).disabled(on).on_click(move |_, _, cx| {
                         e.update(cx, |me, cx| me.migrate_session_to_profile(id, a, pid_c.clone(), Some(mid.clone()), cx));
                     }));

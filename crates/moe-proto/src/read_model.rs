@@ -56,6 +56,10 @@ pub trait SessionRead {
     fn turn_started(&self) -> Option<Instant>;
     fn queue_collapsed(&self) -> bool;
     fn branch_name(&self) -> Option<&str>;
+    /// The agent account profile (ADR 0018); `None` is the default CLI directory.
+    fn profile_id(&self) -> Option<&str>;
+    /// The model the session chose.
+    fn model(&self) -> Option<&str>;
     /// The messages waiting locally or for the agent to confirm them.
     fn queued(&self) -> Box<dyn Iterator<Item = QueuedRead<'_>> + '_>;
 }

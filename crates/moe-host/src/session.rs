@@ -674,6 +674,12 @@ impl moe_proto::SessionRead for Session {
     fn branch_name(&self) -> Option<&str> {
         self.branch_name.as_deref()
     }
+    fn profile_id(&self) -> Option<&str> {
+        self.profile_id.as_deref()
+    }
+    fn model(&self) -> Option<&str> {
+        self.model.as_deref()
+    }
     fn queued(&self) -> Box<dyn Iterator<Item = moe_proto::QueuedRead<'_>> + '_> {
         Box::new(self.queued.iter().map(|m| moe_proto::QueuedRead { id: m.id, text: &m.text, images: &m.images, system: m.system.as_deref(), steering: m.steering }))
     }
