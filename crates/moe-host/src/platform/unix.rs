@@ -2,7 +2,7 @@ use std::ffi::OsStr;
 use std::io;
 use std::os::unix::process::CommandExt as _;
 use std::path::Path;
-use std::process::{Child, Command, Stdio};
+use std::process::{Command, Stdio};
 
 pub fn configure_background_command(_cmd: &mut Command) {}
 
@@ -99,29 +99,129 @@ fn shell_quote(s: &str) -> String {
     format!("'{}'", s.replace('\'', "'\\''"))
 }
 
-pub struct KeepAwake(#[allow(dead_code)] Option<Child>);
+/// The keep-awake guard. On macOS it owns `IOKit` power assertions taken in this process (no helper
+/// process); they vanish with Moe and are released on drop. Elsewhere on unix it holds nothing.
+pub struct KeepAwake {
+    #[allow(dead_code)]
+    ids: Vec<u32>,
+}
+
+/// How long the bridge `caffeinate` lives (seconds): longer than a restart takes (card #456).
+pub const BRIDGE_SECS: u32 = 90;
+
+/// The reason `pmset -g assertions` shows.
+#[cfg(all(target_os = "macos", not(any(test, feature = "test-support"))))]
+const ASSERTION_NAME: &str = "Moe: agents working";
+
+#[cfg(target_os = "macos")]
+#[allow(unsafe_code, dead_code)]
+mod iokit {
+    use std::ffi::{c_char, c_void};
+
+    pub type CFStringRef = *const c_void;
+    pub const K_CF_STRING_ENCODING_UTF8: u32 = 0x0800_0100;
+    pub const K_IOPM_ASSERTION_LEVEL_ON: u32 = 255;
+
+    #[link(name = "CoreFoundation", kind = "framework")]
+    unsafe extern "C" {
+        pub fn CFStringCreateWithCString(alloc: *const c_void, c_str: *const c_char, encoding: u32) -> CFStringRef;
+        pub fn CFRelease(cf: *const c_void);
+    }
+
+    #[link(name = "IOKit", kind = "framework")]
+    unsafe extern "C" {
+        pub fn IOPMAssertionCreateWithName(kind: CFStringRef, level: u32, name: CFStringRef, id: *mut u32) -> i32;
+        pub fn IOPMAssertionRelease(id: u32) -> i32;
+    }
+}
+
+/// One assertion of `kind` named `name`; the id on success.
+#[cfg(all(target_os = "macos", not(any(test, feature = "test-support"))))]
+#[allow(unsafe_code)]
+fn create_assertion(kind: &std::ffi::CStr, name: &std::ffi::CStr) -> Result<u32, String> {
+    use iokit::{CFRelease, CFStringCreateWithCString, IOPMAssertionCreateWithName, K_CF_STRING_ENCODING_UTF8, K_IOPM_ASSERTION_LEVEL_ON};
+    // SAFETY: both pointers are valid NUL-terminated C strings for the call; a null allocator selects
+    // the default one. The returned CFStrings (+1 owned, or null on failure) are released below.
+    let (k, n) = unsafe {
+        (
+            CFStringCreateWithCString(std::ptr::null(), kind.as_ptr(), K_CF_STRING_ENCODING_UTF8),
+            CFStringCreateWithCString(std::ptr::null(), name.as_ptr(), K_CF_STRING_ENCODING_UTF8),
+        )
+    };
+    let mut id = 0u32;
+    let rc = if k.is_null() || n.is_null() {
+        -1
+    } else {
+        // SAFETY: `k` and `n` are live CFStrings, and `id` is a valid out pointer for the call.
+        unsafe { IOPMAssertionCreateWithName(k, K_IOPM_ASSERTION_LEVEL_ON, n, &raw mut id) }
+    };
+    for cf in [k, n] {
+        if !cf.is_null() {
+            // SAFETY: `cf` came from CFStringCreateWithCString above and is released exactly once.
+            unsafe { CFRelease(cf) };
+        }
+    }
+    if rc == 0 { Ok(id) } else { Err(format!("IOPMAssertionCreateWithName {kind:?} failed: {rc}")) }
+}
 
 impl KeepAwake {
+    /// On macOS: `PreventUserIdleSystemSleep` (what `caffeinate -i` takes) and `PreventSystemSleep`
+    /// (`-s`; macOS only honours it on AC power). Under `cfg(test)` or the `test-support` feature nothing
+    /// is held: every test that builds a Moe runs the keep-awake tick (card #456).
     pub fn start() -> Result<Self, String> {
-        #[cfg(target_os = "macos")]
+        #[cfg(all(target_os = "macos", not(any(test, feature = "test-support"))))]
+        {
+            let name = std::ffi::CString::new(ASSERTION_NAME).expect("no NUL in the name");
+            let mut guard = Self { ids: Vec::new() };
+            for kind in [c"PreventUserIdleSystemSleep", c"PreventSystemSleep"] {
+                // On error the guard drops and releases what it already took.
+                guard.ids.push(create_assertion(kind, &name)?);
+            }
+            Ok(guard)
+        }
+        #[cfg(not(all(target_os = "macos", not(any(test, feature = "test-support")))))]
+        {
+            Ok(Self { ids: Vec::new() })
+        }
+    }
+
+    /// Whether this guard holds a real OS assertion.
+    pub fn held(&self) -> bool {
+        !self.ids.is_empty()
+    }
+
+    /// A short `caffeinate -i -s -t 90`, not tied to this process and in its own process group, so it
+    /// outlives the Moe that quits. Plan B of card #456, because the relauncher cannot hold the
+    /// assertion: its command is `sh -c "sleep 1; open -n …"` (no `IOKit` in sh), and the next Moe boots
+    /// that job out at startup (ADR 0042, card #291), which would drop the assertion before the new
+    /// Moe's first keep-awake tick takes over. This process is detached and expires on its own.
+    /// A no-op under tests and off macOS.
+    pub fn bridge() -> io::Result<()> {
+        #[cfg(all(target_os = "macos", not(any(test, feature = "test-support"))))]
         {
             Command::new("caffeinate")
-                .args(["-i", "-s", "-w", &std::process::id().to_string()])
+                .args(["-i", "-s", "-t", &BRIDGE_SECS.to_string()])
+                .process_group(0)
+                .stdin(Stdio::null())
+                .stdout(Stdio::null())
+                .stderr(Stdio::null())
                 .spawn()
-                .map(|c| Self(Some(c)))
-                .map_err(|e| format!("caffeinate failed: {e}"))
+                .map(|_| ())
         }
-        #[cfg(not(target_os = "macos"))]
+        #[cfg(not(all(target_os = "macos", not(any(test, feature = "test-support")))))]
         {
-            Ok(Self(None))
+            Ok(())
         }
     }
 }
 
 impl Drop for KeepAwake {
+    #[allow(unsafe_code)]
     fn drop(&mut self) {
-        if let Some(mut c) = self.0.take() {
-            let _ = c.kill();
+        #[cfg(target_os = "macos")]
+        for id in self.ids.drain(..) {
+            // SAFETY: `id` came from a successful IOPMAssertionCreateWithName and is released once.
+            unsafe { iokit::IOPMAssertionRelease(id) };
         }
     }
 }

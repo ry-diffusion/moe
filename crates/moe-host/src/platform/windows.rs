@@ -111,7 +111,18 @@ fn set_execution_state(flags: u32) -> u32 {
 pub struct KeepAwake;
 
 impl KeepAwake {
+    pub fn held(&self) -> bool {
+        false
+    }
+
+    pub fn bridge() -> io::Result<()> {
+        Ok(())
+    }
+
     pub fn start() -> Result<Self, String> {
+        if cfg!(any(test, feature = "test-support")) {
+            return Ok(Self);
+        }
         if set_execution_state(ES_CONTINUOUS | ES_SYSTEM_REQUIRED) == 0 {
             return Err("SetThreadExecutionState failed".into());
         }
