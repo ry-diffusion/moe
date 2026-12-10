@@ -237,14 +237,14 @@ impl Moe {
         let p = *p;
         // Pre-collect visible session order so Shift+Click selects the exact contiguous visual range.
         let mut vis_ids: Vec<u64> = vec![];
-        for proj in &self.projects {
+        for proj in &self.host.projects {
             if self.collapsed.contains(proj) {
                 continue;
             }
             if let Some(cid) = self.coordinator(proj) {
                 vis_ids.extend(drawn_order(&self.agent_groups(cid)));
             }
-            let wts = self.worktrees.get(proj).map_or_default(Vec::as_slice);
+            let wts = self.host.worktrees.get(proj).map_or_default(Vec::as_slice);
             for (dir, b, _) in self.chat_groups(proj, wts) {
                 for s in self.chats_in_group(&dir, &b) {
                     vis_ids.push(s.id);
@@ -267,7 +267,7 @@ impl Moe {
         let mut list = v_flex().gap(z(1.));
         // Once per render, not per worktree × session: that scan was ~25% of the main thread while agents animate.
         let live = live_cwds(self.host.sessions.iter().map(|s| (s.cwd.as_path(), s.archived)));
-        for (n, proj) in self.projects.iter().enumerate() {
+        for (n, proj) in self.host.projects.iter().enumerate() {
             let name = self.project_name(proj);
             let folded = self.collapsed.contains(proj);
             let (busy, on) = {
@@ -462,7 +462,7 @@ impl Moe {
                 }
             }
             // Worktrees nobody opened a session in yet stay folded, like Claude's "Hiding N worktrees".
-            let wts = self.worktrees.get(proj).cloned().unwrap_or_default();
+            let wts = self.host.worktrees.get(proj).cloned().unwrap_or_default();
             let unused: Vec<_> = wts.iter().filter(|w| !live.contains(w.path.as_path())).cloned().collect();
             if !unused.is_empty() {
                 let shown = self.show_worktrees.contains(proj);
@@ -845,7 +845,7 @@ impl Moe {
     }
 
     /// (folder, branch, is the main checkout) groups of a project's chats, main checkout first.
-    fn chat_groups(&self, proj: &PathBuf, wts: &[crate::app::Worktree]) -> Vec<(PathBuf, String, bool)> {
+    fn chat_groups(&self, proj: &PathBuf, wts: &[moe_host::projects::Worktree]) -> Vec<(PathBuf, String, bool)> {
         let mut groups: Vec<(PathBuf, String, bool)> = vec![];
         for s in self.host.sessions.iter().filter(|s| is_top_chat(s) && (&s.cwd == proj || wts.iter().any(|w| w.path == s.cwd))) {
             let b = s.branch_name.clone().unwrap_or_else(|| NO_BRANCH.into());

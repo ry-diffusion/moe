@@ -71,7 +71,7 @@ impl Moe {
     /// Serves one read command. `caller` is the session on whose behalf it runs (`None` for the user's own UI).
     pub fn read_command(&self, cmd: &Command, caller: Option<u64>) -> Result<Value, Failure> {
         match cmd {
-            Command::ListProjects => Ok(json!({"projects": self.projects})),
+            Command::ListProjects => Ok(json!({"projects": self.host.projects})),
             Command::ListSessions { all, status, project, session_id } => {
                 let status = match status {
                     Some(s) => Some(status_code(*s).ok_or((ErrorCode::BadRequest, "unknown status".to_string()))?),

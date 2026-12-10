@@ -15,7 +15,7 @@ impl Moe {
             agent: Some(self.agent.code().into()),
             cwd: Some(self.cwd.clone()),
             level: Some(self.level.code().into()),
-            projects: self.projects.clone(),
+            projects: self.host.projects.clone(),
             plugins: self.host.plugin_overrides.clone(),
             plugin_approved: self.host.plugin_approved.clone(),
             thinking: Some(self.thinking_expanded),

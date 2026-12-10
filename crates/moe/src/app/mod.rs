@@ -48,7 +48,6 @@ mod host_sessions;
 use send::auto_answer;
 
 pub use plugins::*;
-pub use projects::*;
 pub use sessions::*;
 
 actions!(moe, [NewSession, NewProject, Stop, ToggleSidebar, ToggleInspector, ToggleLang, OpenFolder, AttachImage, CopyLast, OpenSettings, Quit, Hide, HideOthers, ShowAll, FocusComposer, GoBack, GoForward, RenameSession, ForkSession, ArchiveSession, DeleteSession, Minimize, Zoom, OpenLogs, OpenPluginsDir, OpenBoard, RestartMoe, ShowTerminal, ShowBrowser, ShowSide, ShowChanges, ShowDesign, ShowResources, ToggleSideArea, AskUp, AskDown, AskEnter, AskSubmit, ClearSelection, FindInChat, FindNext, FindPrev, CloseFind]);
@@ -68,13 +67,6 @@ pub enum TranscriptView {
     Verbose,
 }
 
-/// A git worktree of a project: its folder and branch.
-#[derive(Clone, Debug, PartialEq)]
-pub struct Worktree {
-    pub path: PathBuf,
-    pub branch: String,
-}
-
 pub struct Moe {
     pub i18n: I18n,
     /// The host's state and runtime (card #353): sessions, queues, notices. No GPUI inside.
@@ -88,11 +80,7 @@ pub struct Moe {
     pub level: Level,
     pub sidebar_open: bool,
     pub sidebar_anim: u64,
-    /// Project folders, like Claude Desktop's projects; sessions group under them by cwd.
-    pub projects: Vec<PathBuf>,
     pub collapsed: HashSet<PathBuf>,
-    /// Worktrees found per project (`git worktree list`), main checkout excluded.
-    pub worktrees: HashMap<PathBuf, Vec<Worktree>>,
     /// Projects whose discovered worktrees are expanded.
     pub show_worktrees: HashSet<PathBuf>,
     /// Sidebar rows with hover-only actions: last hover state per (kind, id). Absent = never hovered (no slide on first paint).
@@ -199,8 +187,6 @@ pub struct Moe {
     pub layouts: HashMap<u64, crate::tiles::Layout>,
     pub pane_flex: f32,
     pub panels: crate::panels::Panels,
-    /// Each project's icon file (discovered like Orca, remote ones cached on disk).
-    pub project_icons: HashMap<PathBuf, Option<PathBuf>>,
     /// Cached from `~/.claude/settings.json` (`idleCompaction` / `autoCompactEnabled`, defaults true).
     pub idle_compaction_enabled: bool,
     /// Sidebar conversation search input (filters active + archived sessions by title & content).
@@ -385,6 +371,7 @@ impl Moe {
                 h.agent_profiles = crate::accounts::load_profiles();
                 h.project_names = s.names.clone();
                 h.custom_icons = s.icons.clone();
+                h.projects.clone_from(&s.projects);
                 h.cards_by_id = Arc::new(boot.cards.iter().map(|c| (c.id, c.clone())).collect());
                 h.cards_sorted = Arc::new(cache::sorted_cards(boot.cards.iter().cloned()));
                 h.card_meta = Arc::new(boot.meta);
@@ -399,9 +386,7 @@ impl Moe {
             level: s.level.as_deref().and_then(|l| Level::ALL.into_iter().find(|x| x.code() == l)).unwrap_or_default(),
             sidebar_open: s.sidebar.unwrap_or(true),
             sidebar_anim: 0,
-            projects: s.projects.clone(),
             collapsed: s.collapsed.iter().cloned().collect(),
-            worktrees: HashMap::new(),
             show_worktrees: HashSet::new(),
             row_hover: HashMap::new(),
             inspector_open: s.inspector.unwrap_or(true),
@@ -465,7 +450,6 @@ impl Moe {
             layouts: HashMap::new(),
             pane_flex: crate::store::read("pane flex", |db| db.setting("pane_flex")).flatten().and_then(|v| v.parse().ok()).unwrap_or(0.8),
             panels: crate::panels::Panels::new(window, cx, side_placeholder),
-            project_icons: HashMap::new(),
             idle_compaction_enabled: crate::session::idle_compaction_enabled(),
             sidebar_search: cx.new(|cx| gpui::component::input::InputState::new(window, cx).placeholder(sb_search_ph)),
             chat_find_open: false,
@@ -486,7 +470,7 @@ impl Moe {
         me.start_design_watch(cx);
         if me.start_figcraft {
             // Hidden FigCraft for the Design tab; a no-op when it isn't installed or already runs.
-            let roots = me.projects.clone();
+            let roots = me.host.projects.clone();
             std::thread::Builder::new().name("moe-figcraft-start".into()).spawn(move || {
                 moe_figcraft::start_app(&roots);
             }).expect("thread spawn");
@@ -526,7 +510,7 @@ impl Moe {
             }
         });
         me._subs.push(subs3);
-        for p in me.projects.clone() {
+        for p in me.host.projects.clone() {
             me.discover_worktrees(p, cx);
         }
         me.start_mcp_listener(cx);

@@ -440,7 +440,7 @@ impl Moe {
     pub fn create_background_session(&mut self, agent: AgentKind, cwd: PathBuf, parent: Option<u64>, branch: Option<String>, cx: &mut Context<Self>) -> u64 {
         // The user's worktrees are listed under their project, not as projects of their own
         // (add_project already skips workers' worktrees, which `worktrees` may not know yet).
-        let in_worktree = self.worktrees.values().flatten().any(|w| w.path == cwd);
+        let in_worktree = self.host.in_worktree(&cwd);
         if !in_worktree {
             self.add_project(cwd.clone(), cx);
         }

@@ -1040,7 +1040,7 @@ impl Moe {
                     cx.background_executor().timer(WATCH_IDLE).await;
                     continue;
                 };
-                let Ok((projects, panel_doc)) = this.update(cx, |this, _| (this.projects.clone(), this.panels.design.doc.clone())) else { return };
+                let Ok((projects, panel_doc)) = this.update(cx, |this, _| (this.host.projects.clone(), this.panels.design.doc.clone())) else { return };
                 let first = after.is_none();
                 let res = cx
                     .background_executor()
