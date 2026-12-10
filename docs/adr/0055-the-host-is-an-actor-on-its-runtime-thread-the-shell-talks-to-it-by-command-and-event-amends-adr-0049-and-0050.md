@@ -47,3 +47,14 @@ Decision: the actor. The mutex is the smallest change now but keeps the UI coupl
 ## Performance
 
 Targets: startup about 1 s, idle CPU 2–3 %, quit under 0.5 s, no UI stall during sends or integrates. To be measured on a throw-away HOME and data dir, before and after each stage (as #453 did, ADR 0053). Measured so far: none (this ADR is written before stage (a)); before: ___, after: ___.
+
+## Follow-ups (agreed on card #454)
+
+This card delivers the decision only. The implementation is split into gated cards, each keeping the guard, reattach, #314 lease and stored-format tests green:
+
+1. Mirrors first (additive): views read `SessionMirror`/`BoardMirror` and new events instead of `host.*`; Host does not move yet. Split per view group.
+2. Stage (a): sessions/connect/send on the Runtime mailbox.
+3. Stage (b): orchestra.
+4. Stage (c): settings/plugins/MCP.
+
+`MOE_HOST_SESSIONS` stays unchanged until the #347/#348 parity tests pass. Performance numbers are measured on the follow-ups. Status moves to accepted when stage 1 lands.
