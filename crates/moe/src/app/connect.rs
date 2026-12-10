@@ -281,7 +281,7 @@ impl Moe {
         );
         let applied = self.host.apply_agent_event(sid, ev, |s, idx| {
             // Persistent rules answer before the session's mode does.
-            rule_ctx.is_some_and(|(rules, project, i)| super::perm::rule_answer(s, idx, &rules, &project, &i)) || auto_answer(s, idx)
+            rule_ctx.is_some_and(|(rules, project, i)| moe_host::perm::rule_answer(s, idx, &rules, &project, &i)) || auto_answer(s, idx)
         });
         let retry_connect = match applied {
             Applied::Gone | Applied::Quiet => return,

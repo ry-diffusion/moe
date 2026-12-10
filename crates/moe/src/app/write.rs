@@ -239,10 +239,10 @@ impl Moe {
                         cx.notify();
                     }
                     (None, None, Some(r)) => {
-                        let Some(tool) = &p.tool else { return Err(bad("this request names no tool, so no rule can be made")) };
-                        // An argument tool without its argument would make a rule for the whole tool.
-                        if p.target.is_none() && moe_core::permrules::takes_argument(tool) {
-                            return Err(bad("this request has no argument to make a rule from"));
+                        match self.host.rule_check(id, *index) {
+                            Err(moe_host::perm::RuleRefusal::NoTool) => return Err(bad("this request names no tool, so no rule can be made")),
+                            Err(moe_host::perm::RuleRefusal::NoArgument) => return Err(bad("this request has no argument to make a rule from")),
+                            Ok(()) => {}
                         }
                         let verdict = if *r == moe_proto::Remember::Always { moe_core::permrules::Verdict::Allow } else { moe_core::permrules::Verdict::Deny };
                         self.apply_rule_answer(id, *index, verdict, cx);
@@ -599,7 +599,7 @@ mod tests {
         assert!(answer_of(&m, vcx, id, 2).is_some());
         m.update(vcx, |m, _| {
             m.host.perm_rules.clear();
-            super::super::perm::save_rules(&m.host.perm_rules);
+            moe_host::perm::save_rules(&m.host.perm_rules);
         });
     }
 

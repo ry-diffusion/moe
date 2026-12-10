@@ -377,7 +377,7 @@ impl Moe {
                 let mut h = moe_host::host::Host::with_plugins(plugins);
                 h.plugin_overrides = s.plugins.clone();
                 h.plugin_approved = s.plugin_approved.clone();
-                h.perm_rules = perm::load_rules();
+                h.perm_rules = moe_host::perm::load_rules();
                 h.check_watches = crate::checks::load();
                 h.keep_awake_mode = s.keep_awake.unwrap_or_default();
                 h.sleeps = crate::store::read("load sleeps", |db| db.setting("sleeps")).flatten().map_or_default(|t| moe_core::sleep::Sleeps::from_json(&t));
