@@ -17,18 +17,12 @@ use super::*;
 
 type Failure = (ErrorCode, String);
 
-/// The engines a council role can be pinned to (the codes stored in `council_<role>_agent`).
-const COUNCIL_ENGINES: [&str; 2] = ["claude", "codex"];
-
 fn bad(e: impl Into<String>) -> Failure {
     (ErrorCode::BadRequest, e.into())
 }
 
 fn project_of(project: &str) -> Result<&Path, Failure> {
-    if project.trim().is_empty() {
-        return Err(bad("project is empty"));
-    }
-    Ok(Path::new(project))
+    moe_host::settings::check_project(project).map_err(bad)
 }
 
 impl Moe {
@@ -57,17 +51,7 @@ impl Moe {
             }
             Command::SetCouncilPick { project, role, agent, model } => {
                 let path = project_of(project)?;
-                if !moe_core::council::ROLES.contains(&role.as_str()) {
-                    return Err(bad(format!("no council role {role:?}")));
-                }
-                if let Some(a) = agent
-                    && !COUNCIL_ENGINES.contains(&a.as_str())
-                {
-                    return Err(bad(format!("no engine {a:?} (claude or codex)")));
-                }
-                if agent.is_none() && model.is_some() {
-                    return Err(bad("a model needs an agent"));
-                }
+                moe_host::settings::check_council_pick(role, agent.as_deref(), model.as_deref()).map_err(bad)?;
                 let (ka, km) = (format!("council_{role}_agent"), format!("council_{role}_model"));
                 crate::orchestra::set_project_pick(path, &ka, agent.as_deref());
                 crate::orchestra::set_project_pick(path, &km, model.as_deref());

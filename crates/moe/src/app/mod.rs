@@ -45,7 +45,6 @@ pub(crate) mod characterization;
 #[cfg(test)]
 mod host_sessions;
 
-use send::auto_answer;
 
 pub use plugins::*;
 pub use sessions::*;
