@@ -607,6 +607,9 @@ impl Translate {
                 let mut result = json!({"stopReason": stop, "usage": {"inputTokens": i, "outputTokens": o, "totalTokens": i + o}});
                 if let Some(quota) = quota {
                     result["_meta"]["moe"]["quotaError"] = quota_metadata(quota, t["completedAt"].as_i64());
+                } else if status == "failed" && !cancelled {
+                    // The failure's class and text, for the transient-error retry (card #458).
+                    result["_meta"]["moe"]["turnError"] = json!({"message": t["error"]["message"].as_str().unwrap_or("turn failed"), "code": t["error"]["codexErrorInfo"]});
                 }
                 me.finish(Ok(result));
             }
@@ -908,6 +911,17 @@ mod tests {
         assert_eq!(codex_quota_error(&error).as_deref(), Some(message));
         assert!(codex_quota_error(&json!({"message": "API is overloaded", "codexErrorInfo": "rateLimitExceeded"})).is_none());
         assert_eq!(codex_quota_error(&json!({"codexErrorInfo": "usageLimitExceeded", "message": "Plan exhausted"})).as_deref(), Some("Codex usage limit: Plan exhausted"));
+    }
+
+    #[test]
+    fn a_failed_turn_carries_its_error_class_for_the_retry() {
+        let me = codex_sink();
+        let rx = prompt_err(&me);
+        let t = json!({"status": "failed", "error": {"message": "stream disconnected before completion", "codexErrorInfo": "responseStreamDisconnected"}});
+        translate().on(&me, &json!({"method": "turn/completed", "params": {"turn": t}}));
+        let result = rx.recv_timeout(Duration::from_secs(2)).unwrap().unwrap();
+        assert_eq!(result["_meta"]["moe"]["turnError"], json!({"message": "stream disconnected before completion", "code": "responseStreamDisconnected"}));
+        assert!(result["_meta"]["moe"]["quotaError"].is_null());
     }
 
     #[test]

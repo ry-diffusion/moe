@@ -178,6 +178,8 @@ impl Host {
         } else if let (Some(c), Some(a)) = (&s.client, &s.acp_id) {
             c.cancel(a);
         }
+        // The user's stop: the turn's end, whatever it says, earns no automatic continue (card #458).
+        s.user_stopped = s.running;
         Some(s.turn_started)
     }
 

@@ -32,6 +32,7 @@ impl Moe {
             limit_mode: Some(self.host.limit_mode.code().into()),
             auto_archive: Some(self.auto_archive),
             io_warning: Some(self.io_warning),
+            auto_continue: Some(self.host.auto_continue),
             appearance: Some(self.appearance.clone()),
             collapsed: { let mut c: Vec<_> = self.collapsed.iter().cloned().collect(); c.sort(); c },
             push_url: self.push_url.clone(),

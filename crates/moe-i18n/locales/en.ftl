@@ -830,3 +830,14 @@ write-failed = A change could not be saved
 write-failed-body = { $what } did not reach the database ({ $error }). The screen shows the new value, but it will be lost on restart.
 # Worker personas (card #293)
 persona-tip = { $name }: { $character } Lessons learned: { $n }.
+# Automatic continue after a transient turn failure (card #458)
+retry-reason-slept = the computer went to sleep mid-response
+retry-reason-network = a network or connection error
+retry-reason-overloaded = the API was overloaded
+retry-reason-server = a server error from the API
+retry-reason-cut = the response stream was cut off
+retry-continue = Your last turn was cut off by { $reason }; continue where you stopped.
+retry-notice-exhausted = "{ $title }" was cut off by { $reason } and did not recover after 3 automatic continues in the last hour. It is waiting for you.
+retry-notice-chat = "{ $title }" was cut off by { $reason }. Continue it when you are ready.
+set-auto-continue = Continue after transient errors
+set-auto-continue-hint = When a worker's or orchestrator's turn is cut off by the computer sleeping, a network error, an overloaded API or a cut stream, send one "continue" (30 s, 2 min, 10 min; at most 3 an hour). Off by default.

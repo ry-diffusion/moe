@@ -148,6 +148,14 @@ pub struct Host {
     pub coord_later: HashMap<u64, (Instant, Vec<Routine>)>,
     /// The last `pending_queues` text written (ADR 0038), to skip identical writes.
     pub pending_saved: String,
+    /// Automatic "continue" after a transient turn failure (card #458). Off until validated: setting `auto_continue`.
+    pub auto_continue: bool,
+    /// Per session id: the pending automatic continue and the tries of the last hour (stored in `pending_queues`).
+    pub retries: HashMap<u64, crate::retry_host::RetryState>,
+    /// When the retry pass last ran, to tell "the Mac just woke" from "a normal tick".
+    pub retry_last_pass: i64,
+    /// A reachability probe for the due continues is running (shell only).
+    pub retry_probing: bool,
     // ---- cards (card #449, stage 2) ----
     /// Cached board cards by id (refreshed on startup and board changes) for `#<id>` hover previews.
     pub cards_by_id: Arc<HashMap<i64, moe_db::Card>>,
@@ -255,6 +263,10 @@ impl Host {
             coord_queue: HashMap::new(),
             coord_later: HashMap::new(),
             pending_saved: String::new(),
+            auto_continue: false,
+            retries: HashMap::new(),
+            retry_last_pass: 0,
+            retry_probing: false,
             cards_by_id: Arc::default(),
             personas_by_card: Arc::default(),
             cards_sorted: Arc::default(),
@@ -334,6 +346,11 @@ impl Host {
                 snap.coord_later.insert(k, pending::store_routines(items));
             }
         }
+        for (id, r) in &self.retries {
+            if let (Some(k), Some(stored)) = (key_of(&self.sessions, *id), r.to_stored(crate::retry_host::now_secs())) {
+                snap.retries.insert(k, stored);
+            }
+        }
         let json = snap.to_json();
         if json == self.pending_saved {
             return;
@@ -349,6 +366,7 @@ impl Host {
         let snap = crate::store::load_pending();
         self.pending_saved = snap.to_json();
         apply_pending(&snap, &mut self.sessions, &mut self.coord_queue);
+        self.restore_retries(&snap);
     }
 }
 
