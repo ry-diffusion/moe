@@ -147,7 +147,7 @@ mod notice_tests {
         let mut h = host_with_coordinator();
         h.hold_routine(2, "1".into(), "#1 → done".into());
         assert!(!h.routine_due(2, Duration::from_secs(3600)), "the clock has not run out");
-        assert!(h.coord_queue.get(&2).is_none());
+        assert!(!h.coord_queue.contains_key(&2));
         assert!(h.routine_due(2, Duration::ZERO));
         assert!(!h.routine_due(2, Duration::ZERO), "already sent");
         assert_eq!(h.take_notices(2).as_deref(), Some("[moe] Since the last notice: #1 → done"));

@@ -116,6 +116,7 @@ pub trait ConsequencesExt {
     /// [`ConsequencesExt::unavailable`] with the claude CLI's presence given, not looked up.
     fn unavailable_with(&self, cli: bool, id: i64, rev: &str) -> bool;
     fn pending(&self, c: &Card, revs: &Revs) -> bool;
+    fn pending_with(&self, cli: bool, c: &Card, revs: &Revs) -> bool;
 }
 
 impl ConsequencesExt for Consequences {
@@ -129,7 +130,11 @@ impl ConsequencesExt for Consequences {
 
     /// A gated spawn waits only while a report can still arrive.
     fn pending(&self, c: &Card, revs: &Revs) -> bool {
-        revs.get(c.id, "spec") != Some(spec_key(c).as_str()) && !self.unavailable(c.id, &spec_key(c))
+        self.pending_with(moe_acp::which("claude").is_some(), c, revs)
+    }
+
+    fn pending_with(&self, cli: bool, c: &Card, revs: &Revs) -> bool {
+        revs.get(c.id, "spec") != Some(spec_key(c).as_str()) && !self.unavailable_with(cli, c.id, &spec_key(c))
     }
 }
 
