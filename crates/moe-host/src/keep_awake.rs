@@ -68,6 +68,8 @@ pub fn slept_between(last: std::time::SystemTime, now: std::time::SystemTime) ->
 pub enum LidTrigger {
     /// The power source went from AC to battery while agents work.
     WentOnBattery,
+    /// The guard was just taken with the Mac already on battery.
+    StartedOnBattery,
     /// The Mac woke after a "Clamshell Sleep" that began while the guard was held.
     ClamshellWake,
 }
@@ -89,15 +91,18 @@ pub struct LidWatch {
     prev_on_battery: Option<bool>,
     last_tick: Option<std::time::SystemTime>,
     held_at_last_tick: bool,
+    held_at_last_reading: bool,
 }
 
 impl LidWatch {
-    /// One keep-awake tick's power reading. Returns whether to warn now (a change to battery while held).
+    /// One keep-awake tick's power reading. Returns whether to warn now: a change to battery while held, or the guard taken on battery.
     pub fn observe(&mut self, held: bool, on_battery: Option<bool>) -> bool {
         if !held {
             self.warned = false;
         }
-        let trigger = battery_trigger(self.prev_on_battery, on_battery);
+        let was_held = std::mem::replace(&mut self.held_at_last_reading, held);
+        let started = held && !was_held;
+        let trigger = battery_trigger(self.prev_on_battery, on_battery).or((started && on_battery == Some(true)).then_some(LidTrigger::StartedOnBattery));
         if on_battery.is_some() {
             self.prev_on_battery = on_battery;
         }
@@ -212,8 +217,22 @@ mod tests {
         let mut w = LidWatch::default();
         assert!(!w.observe(false, Some(false)));
         assert!(!w.observe(false, Some(true)));
-        // Working starts on battery: the user is at the machine, no warning until the next change.
-        assert!(!w.observe(true, Some(true)));
+    }
+
+    #[test]
+    fn work_starting_on_battery_warns_once() {
+        let mut w = LidWatch::default();
+        assert!(!w.observe(false, Some(true)));
+        assert!(w.observe(true, Some(true)), "the guard is taken with the Mac already on battery");
+        assert!(!w.observe(true, Some(true)), "once per stretch");
+        assert!(!w.observe(true, Some(false)));
+        assert!(!w.observe(true, Some(true)), "same stretch: the flag is shared");
+        assert!(!w.observe(false, Some(true)));
+        assert!(w.observe(true, Some(true)), "next stretch warns again");
+        let mut w = LidWatch::default();
+        assert!(!w.observe(true, Some(false)), "taken on AC");
+        let mut w = LidWatch::default();
+        assert!(!w.observe(true, None), "unknown power source");
     }
 
     #[test]
