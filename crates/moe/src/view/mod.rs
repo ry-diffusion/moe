@@ -20,7 +20,6 @@ mod artifacts;
 mod ask;
 mod bands;
 mod card_badge;
-pub(crate) use card_badge::sent_back;
 mod chat;
 pub(crate) use chat::transcript_rows;
 mod chrome;
