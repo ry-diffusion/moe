@@ -8,7 +8,7 @@ use moe_core::migrate::{BatchScope, CardContext, ContinuationContext, SessionCan
 use moe_plugins::wit_ui::{Button, Color, Notification, Progress};
 
 use super::Moe;
-use crate::store;
+use moe_host::store;
 use crate::toast::APP;
 
 use moe_host::migrate::{CrossMigration, engine_label, git_state_summary};
@@ -47,8 +47,8 @@ impl Moe {
 
         // If this is a project's orchestrator, keep its saved preference in sync.
         if role == "coordinator" {
-            crate::orchestra::set_project_pick(&cwd, "orch_agent", Some(target_agent.code()));
-            crate::orchestra::set_project_pick(&cwd, "orch_model", target_model.as_deref());
+            moe_host::orchestra::set_project_pick(&cwd, "orch_agent", Some(target_agent.code()));
+            moe_host::orchestra::set_project_pick(&cwd, "orch_model", target_model.as_deref());
         }
 
         // Same engine AND same profile, and engine supports live model switch: update model immediately.
@@ -88,8 +88,8 @@ impl Moe {
     fn finish_migration(&mut self, m: CrossMigration, git_summary: Option<String>, cx: &mut Context<Self>) {
         let (sid, role, cwd, was_sleep_cut, from_label, to_label) = (m.sid, m.role.clone(), m.cwd.clone(), m.was_sleep_cut, m.from_label.clone(), m.to_label.clone());
         let instructions = if role == "coordinator" {
-            let board = crate::orchestra::cards_json(&Self::board_cards(&cwd), &self.host.sessions);
-            Some(crate::orchestra::coordinator_prompt(&cwd, &board))
+            let board = moe_host::orchestra::cards_json(&Self::board_cards(&cwd), &self.host.sessions);
+            Some(moe_host::orchestra::coordinator_prompt(&cwd, &board))
         } else {
             self.host.role_instructions_of(sid, &role)
         };
@@ -166,20 +166,20 @@ impl Moe {
 
     fn pick_workers(project: &str, agent: AgentKind, model: Option<&str>) {
         let p = Path::new(project);
-        crate::orchestra::set_project_pick(p, "worker_agent", Some(agent.code()));
-        crate::orchestra::set_project_pick(p, "worker_model", model);
+        moe_host::orchestra::set_project_pick(p, "worker_agent", Some(agent.code()));
+        moe_host::orchestra::set_project_pick(p, "worker_model", model);
     }
 
     /// Preset: orchestrator on `(agent, orch_model)`, active workers (and future ones) on `(agent, worker_model)`.
     pub fn migrate_preset(&mut self, project: String, agent: AgentKind, orch_model: Option<String>, worker_model: Option<String>, cx: &mut Context<Self>) {
         // The batch only saves the orchestrator pick when it migrates one; an off or already-moved orchestrator must follow too.
         let p = Path::new(&project);
-        crate::orchestra::set_project_pick(p, "orch_agent", Some(agent.code()));
-        crate::orchestra::set_project_pick(p, "orch_model", orch_model.as_deref());
+        moe_host::orchestra::set_project_pick(p, "orch_agent", Some(agent.code()));
+        moe_host::orchestra::set_project_pick(p, "orch_model", orch_model.as_deref());
         self.migrate_batch(BatchScope::OrchestratorOnly { project: project.clone() }, agent, orch_model, cx);
         // Reviewers follow the same engine and model as workers.
-        crate::orchestra::set_project_pick(p, "reviewer_agent", Some(agent.code()));
-        crate::orchestra::set_project_pick(p, "reviewer_model", worker_model.as_deref());
+        moe_host::orchestra::set_project_pick(p, "reviewer_agent", Some(agent.code()));
+        moe_host::orchestra::set_project_pick(p, "reviewer_model", worker_model.as_deref());
         self.migrate_batch(BatchScope::ActiveWorkers { project }, agent, worker_model, cx);
     }
 
@@ -203,7 +203,7 @@ impl Moe {
         // 1. Prefer another signed-in profile of the same engine that is not near its limit.
         let mut alt_same_engine: Option<(Option<String>, String)> = None;
         if from_profile.is_some()
-            && crate::accounts::agent_account_in(from_agent, None).is_some()
+            && moe_host::accounts::agent_account_in(from_agent, None).is_some()
             && self.limits_for(from_agent, None).is_none_or(|l| !l.near_limit())
         {
             alt_same_engine = Some((None, format!("{} ({})", from_agent.name(), self.i18n.t("set-account-default"))));
@@ -213,7 +213,7 @@ impl Moe {
                 if prof.agent_kind() != Some(from_agent) || from_profile == Some(prof.id.as_str()) {
                     continue;
                 }
-                if crate::accounts::agent_account_in(from_agent, Some(&prof.config_dir)).is_some()
+                if moe_host::accounts::agent_account_in(from_agent, Some(&prof.config_dir)).is_some()
                     && self.limits_for(from_agent, Some(&prof.id)).is_none_or(|l| !l.near_limit())
                 {
                     alt_same_engine = Some((Some(prof.id.clone()), format!("{} · {}", from_agent.name(), prof.label)));

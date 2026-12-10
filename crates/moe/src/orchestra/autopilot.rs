@@ -5,8 +5,8 @@ use moe_db::Card;
 use moe_plugins::wit_ui::{Button, Color, Notification, Progress};
 use serde_json::json;
 use crate::app::Moe;
-use crate::store;
-use super::{project_key, short};
+use moe_host::store;
+use moe_host::orchestra::{project_key, short};
 use moe_host::orchestra::autopilot::{load_tick, DbSource, Snapshot, TickReads, wip_of, SpawnGate, RestartStep, BundleNext, RestartNow, ANNOUNCE, RESTART_TOAST, Quiet};
 
 impl Moe {
@@ -39,7 +39,7 @@ impl Moe {
             self.host.autopilot.rerun = true;
             return;
         }
-        super::tmp_sweep::sweep_if_due();
+        moe_host::orchestra::tmp_sweep::sweep_if_due();
         cx.spawn(async move |this, cx| {
             let reads = store::read_async("autopilot tick", |db| load_tick(&DbSource(db))).await.unwrap_or_default();
             let reads = Arc::new(reads);
@@ -340,7 +340,7 @@ mod tests {
 
     #[test]
     fn a_session_key_tells_its_age() {
-        let fresh = crate::store::new_key();
+        let fresh = moe_host::store::new_key();
         assert!(age_from_key(&fresh).unwrap() < Duration::from_secs(5));
         assert_eq!(age_from_key("not hex"), None);
     }

@@ -4,9 +4,7 @@ use gpui::{ClipboardItem, Context};
 
 use super::*;
 
-pub use moe_host::plugin_glue::*;
 
-pub use moe_host::plugin_glue::decision_text;
 
 impl Moe {
     /// Runs what plugins asked for and repaints when their UI changed.
@@ -52,7 +50,7 @@ impl Moe {
         if tick.repaint || tick.reload_cards {
             cx.notify();
         }
-        if self.host.settings_refreshed.elapsed() >= crate::store::SETTING_TTL {
+        if self.host.settings_refreshed.elapsed() >= moe_host::store::SETTING_TTL {
             self.refresh_settings();
         }
         // Poll Claude plan usage limits on startup and every 3 minutes in the background.
@@ -64,7 +62,7 @@ impl Moe {
     pub fn refresh_claude_limits(&mut self, cx: &mut Context<Self>) {
         let Some(profiles) = self.host.limits_begin() else { return };
         cx.spawn(async move |this, cx| {
-            let (fetched, idle_on) = cx.background_executor().spawn(async move { (moe_host::host::Host::fetch_limits(&profiles), crate::session::idle_compaction_enabled()) }).await;
+            let (fetched, idle_on) = cx.background_executor().spawn(async move { (moe_host::host::Host::fetch_limits(&profiles), moe_host::session::idle_compaction_enabled()) }).await;
             let _ = this.update(cx, |this, cx| {
                 let mut changed = this.idle_compaction_enabled != idle_on;
                 this.idle_compaction_enabled = idle_on;
@@ -91,13 +89,13 @@ impl Moe {
     }
 
     /// Like `refresh_cards_cache`, with the report revisions the same read loaded.
-    pub fn refresh_board(&mut self) -> (Vec<moe_db::Card>, crate::orchestra::Revs) {
-        let snap = super::load_board_snapshot();
+    pub fn refresh_board(&mut self) -> (Vec<moe_db::Card>, moe_host::orchestra::Revs) {
+        let snap = moe_host::board::load_board_snapshot();
         self.apply_board_snapshot(snap)
     }
 
     /// Installs `snap` in the caches; the card list comes back so callers need not read it again.
-    pub(crate) fn apply_board_snapshot(&mut self, snap: super::BoardSnapshot) -> (Vec<moe_db::Card>, crate::orchestra::Revs) {
+    pub(crate) fn apply_board_snapshot(&mut self, snap: moe_host::board::BoardSnapshot) -> (Vec<moe_db::Card>, moe_host::orchestra::Revs) {
         // One change set: the cards that differ from the cache go to the board's followers, a vanished card asks them to resync.
         let applied = self.host.apply_board_snapshot(snap, self.hub.board_watched());
         for c in &applied.changed {

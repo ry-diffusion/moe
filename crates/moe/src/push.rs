@@ -163,7 +163,7 @@ fn post(url: &str, json: &str) -> Result<(), String> {
     let (curl, null) = ("curl.exe", "NUL");
     let mut cmd = Command::new(curl);
     cmd.args(["--silent", "--fail", "--max-time", "10", "--output", null, "--config", "-"]).stdin(Stdio::piped()).stdout(Stdio::null()).stderr(Stdio::null());
-    crate::platform::configure_background_command(&mut cmd);
+    moe_host::platform::configure_background_command(&mut cmd);
     let mut child = cmd.spawn().map_err(|_| "could not start curl".to_string())?;
     if let Some(mut stdin) = child.stdin.take() {
         let _ = writeln!(stdin, "url = \"{}\"", cfg(url));
@@ -210,17 +210,17 @@ fn daily_gate(now: u64) -> bool {
 }
 
 fn daily(now: u64) {
-    let last = crate::store::setting(SUMMARY_KEY).and_then(|v| v.parse().ok());
+    let last = moe_host::store::setting(SUMMARY_KEY).and_then(|v| v.parse().ok());
     if last.is_none() {
-        crate::store::set_setting("push summary", SUMMARY_KEY, &now.to_string());
+        moe_host::store::set_setting("push summary", SUMMARY_KEY, &now.to_string());
         return;
     }
     if !summary_due(now, last) {
         return;
     }
-    crate::store::set_setting("push summary", SUMMARY_KEY, &now.to_string());
+    moe_host::store::set_setting("push summary", SUMMARY_KEY, &now.to_string());
     let since = now.saturating_sub(SUMMARY_SECS) as i64;
-    let n = crate::store::read("cards", |db| db.cards(None)).unwrap_or_default().iter().filter(|c| c.lane == "done" && c.updated_at >= since).count();
+    let n = moe_host::store::read("cards", |db| db.cards(None)).unwrap_or_default().iter().filter(|c| c.lane == "done" && c.updated_at >= since).count();
     if let Some((t, b)) = summary(n) {
         push(&t, &b);
     }

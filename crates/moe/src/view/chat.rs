@@ -22,7 +22,7 @@ pub(crate) fn transcript_rows(items: &[Item]) -> Vec<(usize, usize)> {
     while i < items.len() {
         let start = i;
         // A Moe card is its own row; it also ends the group of other tools before it.
-        let plain = |it: &Item| matches!(it, Item::Tool(t) if !crate::moe_cards::is_card(t.server.as_deref(), t.name.as_deref()));
+        let plain = |it: &Item| matches!(it, Item::Tool(t) if !moe_host::moe_cards::is_card(t.server.as_deref(), t.name.as_deref()));
         if matches!(items[i], Item::Tool(_)) {
             if plain(&items[i]) {
                 while i < items.len() && plain(&items[i]) {

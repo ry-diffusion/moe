@@ -4,8 +4,8 @@ use moe_core::council as cn;
 use moe_db::Card;
 use moe_proto::ErrorCode;
 use crate::app::Moe;
-use crate::store;
-use super::{autopilot_enabled, short};
+use moe_host::store;
+use moe_host::orchestra::{autopilot_enabled, short};
 use moe_host::orchestra::council::{set_fsd, budget, Subject, PERMISSION_QUESTION, Admit, Action, OverturnRefusal, Job, Outcome, ts};
 
 impl Moe {

@@ -27,7 +27,7 @@ use crate::ph;
 use crate::theme::{Pal, z};
 
 /// "Reviewers" label: the engine and model a card's reviewer opens with.
-pub(crate) fn reviewer_label(a: AgentKind, m: Option<&str>, models: &[crate::session::ModelOpt], t: &str) -> String {
+pub(crate) fn reviewer_label(a: AgentKind, m: Option<&str>, models: &[moe_host::session::ModelOpt], t: &str) -> String {
     match m.and_then(|id| models.iter().find(|x| x.id == id)) {
         Some(n) => format!("{t}: {} · {}", a.name(), n.name),
         None => format!("{t}: {}", a.name()),
@@ -35,7 +35,7 @@ pub(crate) fn reviewer_label(a: AgentKind, m: Option<&str>, models: &[crate::ses
 }
 
 /// Menu items to pick a project's reviewer engine and model (shared by the board header and the sidebar).
-pub(crate) fn reviewer_menu(menu: PopupMenu, entity: &gpui::Entity<Moe>, proj: &Path, cur_agent: Option<AgentKind>, eff: (AgentKind, Option<String>), models: Vec<crate::session::ModelOpt>, auto: String) -> PopupMenu {
+pub(crate) fn reviewer_menu(menu: PopupMenu, entity: &gpui::Entity<Moe>, proj: &Path, cur_agent: Option<AgentKind>, eff: (AgentKind, Option<String>), models: Vec<moe_host::session::ModelOpt>, auto: String) -> PopupMenu {
     pick_menu(menu, entity, proj, PickSpec::new("reviewer", &AgentKind::ALL, cur_agent, eff, models).auto(auto).click(ModelClick::PinEngine))
 }
 
@@ -69,7 +69,7 @@ pub(crate) struct PickSpec<'a> {
     ticked: Option<AgentKind>,
     /// Effective engine and model: the model ticked, and the engine a pinning click stores.
     eff: (AgentKind, Option<String>),
-    models: Vec<crate::session::ModelOpt>,
+    models: Vec<moe_host::session::ModelOpt>,
     /// Label of the item that clears both engine and model (none: no such item).
     auto: Option<String>,
     /// Heading above the models, and an item clearing only the model.
@@ -80,7 +80,7 @@ pub(crate) struct PickSpec<'a> {
 }
 
 impl<'a> PickSpec<'a> {
-    pub(crate) fn new(key: &'a str, engines: &'a [AgentKind], ticked: Option<AgentKind>, eff: (AgentKind, Option<String>), models: Vec<crate::session::ModelOpt>) -> Self {
+    pub(crate) fn new(key: &'a str, engines: &'a [AgentKind], ticked: Option<AgentKind>, eff: (AgentKind, Option<String>), models: Vec<moe_host::session::ModelOpt>) -> Self {
         Self { key, engines, ticked, eff, models, auto: None, model_label: None, default_item: None, on_engine: EngineModel::Clear, on_model: ModelClick::ModelOnly }
     }
     pub(crate) fn auto(mut self, label: String) -> Self {
@@ -114,8 +114,8 @@ fn set_pick(entity: &gpui::Entity<Moe>, cx: &mut gpui::App, proj: &Path, (ka, km
         entity.update(cx, |this, cx| this.set_setting_via_client(cmd, cx));
         return;
     }
-    crate::orchestra::set_project_pick(proj, ka, agent);
-    crate::orchestra::set_project_pick(proj, km, model);
+    moe_host::orchestra::set_project_pick(proj, ka, agent);
+    moe_host::orchestra::set_project_pick(proj, km, model);
     entity.update(cx, Moe::board_changed);
 }
 
@@ -133,7 +133,7 @@ pub(crate) fn pick_menu(mut menu: PopupMenu, entity: &gpui::Entity<Moe>, proj: &
         let (e, p, ka, km) = (entity.clone(), proj.to_path_buf(), ka.clone(), km.clone());
         let def_m = match &on_engine {
             EngineModel::Clear => None,
-            EngineModel::WorkerDefault(orch, first) => crate::orchestra::picks::worker_default_model(*orch, Some(a), first),
+            EngineModel::WorkerDefault(orch, first) => moe_host::orchestra::picks::worker_default_model(*orch, Some(a), first),
         };
         menu = menu.item(PopupMenuItem::new(a.name()).checked(ticked == Some(a)).on_click(move |_, _, cx| {
             set_pick(&e, cx, &p, (&ka, &km), Some(a.code()), def_m.as_deref());
@@ -147,7 +147,7 @@ pub(crate) fn pick_menu(mut menu: PopupMenu, entity: &gpui::Entity<Moe>, proj: &
         if let Some(l) = default_item {
             let (e, p, km) = (entity.clone(), proj.to_path_buf(), km.clone());
             menu = menu.item(PopupMenuItem::new(l).checked(eff.1.is_none()).on_click(move |_, _, cx| {
-                crate::orchestra::set_project_pick(&p, &km, None);
+                moe_host::orchestra::set_project_pick(&p, &km, None);
                 e.update(cx, Moe::board_changed);
             }));
         }
@@ -161,8 +161,8 @@ pub(crate) fn pick_menu(mut menu: PopupMenu, entity: &gpui::Entity<Moe>, proj: &
                         set_pick(&e, cx, &p, (&ka, &km), Some(agent.code()), Some(&id));
                         return;
                     }
-                    ModelClick::ModelOnly => crate::orchestra::set_project_pick(&p, &km, Some(&id)),
-                    ModelClick::ToggleOff => crate::orchestra::set_project_pick(&p, &km, if on { None } else { Some(&id) }),
+                    ModelClick::ModelOnly => moe_host::orchestra::set_project_pick(&p, &km, Some(&id)),
+                    ModelClick::ToggleOff => moe_host::orchestra::set_project_pick(&p, &km, if on { None } else { Some(&id) }),
                 }
                 e.update(cx, Moe::board_changed);
             }));
@@ -325,9 +325,9 @@ impl Moe {
         let prefs = self.board_prefs(project);
         let wip_max = prefs.wip_max;
         let waiting = cards.iter().filter(|c| c.in_wip() && c.lane == moe_proto::Lane::NeedsYou).count();
-        let gates = crate::orchestra::gates_running();
+        let gates = moe_host::orchestra::gates_running();
         let coord = self.coordinator(project).and_then(|c| self.host.sessions.iter().find(|s| s.id == c));
-        let (coord_id, coord_busy) = (coord.map(|c| c.id), coord.is_some_and(crate::session::Session::working));
+        let (coord_id, coord_busy) = (coord.map(|c| c.id), coord.is_some_and(moe_host::session::Session::working));
 
         // The orchestrator's state and sanitized preview line.
         let (state, line, is_error) = match coord {
@@ -360,8 +360,8 @@ impl Moe {
 
         // ---- Per-project Engine & Model pickers (Orchestrator + Workers) ----------------
         let first_model_by_agent = self.first_model_by_agent();
-        let crate::orchestra::picks::RoleState { orch_agent, orch_model, worker_agent, worker_same_agent, worker_model } = crate::orchestra::picks::role_pick_state(
-            crate::orchestra::picks::RawPicks {
+        let moe_host::orchestra::picks::RoleState { orch_agent, orch_model, worker_agent, worker_same_agent, worker_model } = moe_host::orchestra::picks::role_pick_state(
+            moe_host::orchestra::picks::RawPicks {
                 orch_agent: prefs.orch_agent.as_deref(),
                 orch_model: prefs.orch_model.as_deref(),
                 worker_agent: prefs.worker_agent.as_deref(),
@@ -390,7 +390,7 @@ impl Moe {
             (Some(a), None) => format!("{}: {}", i.t("orch-workers"), a.name()),
             (None, _) => format!("{}: {}", i.t("orch-workers"), i.t("orch-workers-auto")),
         };
-        let (rev_agent, rev_model) = crate::orchestra::reviewer_pick(prefs.reviewer_agent.as_deref(), prefs.reviewer_model.clone(), orch_agent);
+        let (rev_agent, rev_model) = moe_host::orchestra::cards::reviewer_pick(prefs.reviewer_agent.as_deref(), prefs.reviewer_model.clone(), orch_agent);
         let rev_models = self.models_for(rev_agent);
         let reviewer_label_s = reviewer_label(rev_agent, rev_model.as_deref(), &rev_models, &i.t("orch-reviewers"));
 
@@ -502,17 +502,17 @@ impl Moe {
                         spec = spec.default_item(tr_d.clone()).click(ModelClick::ToggleOff);
                     }
                     menu = pick_menu(menu, &e, &proj, spec);
-                    let lean = crate::orchestra::lean_agents(&proj);
+                    let lean = moe_host::orchestra::lean_agents(&proj);
                     let (e_l, p_l) = (e.clone(), proj.clone());
                     menu = menu.separator().item(PopupMenuItem::new(tr_lean.clone()).checked(lean).on_click(move |_, _, cx| {
-                        crate::orchestra::set_project_pick(&p_l, "lean", Some(if lean { "0" } else { "1" }));
+                        moe_host::orchestra::set_project_pick(&p_l, "lean", Some(if lean { "0" } else { "1" }));
                         e_l.update(cx, super::app::Moe::board_changed);
                     }));
                     menu = menu.separator().label(tr_wl.clone());
                     for n in 1..=6_i64 {
                         let (e, proj) = (e.clone(), proj.clone());
                         menu = menu.item(PopupMenuItem::new(n.to_string()).checked(n == wip_max).on_click(move |_, _, cx| {
-                            crate::orchestra::set_wip_limit(&proj, n);
+                            moe_host::orchestra::set_wip_limit(&proj, n);
                             e.update(cx, super::app::Moe::board_changed);
                         }));
                     }
@@ -521,9 +521,9 @@ impl Moe {
             });
 
         // ---- Autopilot button: opens the settings dialog (Autopilot, gate, agent council) ----
-        let auto_on = crate::orchestra::autopilot_enabled(project, coord.is_some());
-        let fsd_on = crate::orchestra::fsd_enabled(project, coord.is_some());
-        let gate_on = crate::orchestra::gate_enabled();
+        let auto_on = moe_host::orchestra::autopilot_enabled(project, coord.is_some());
+        let fsd_on = moe_host::orchestra::fsd_enabled(project, coord.is_some());
+        let gate_on = moe_host::orchestra::gate_enabled();
         let extras_on = fsd_on || gate_on;
         let extras_tip = i.t("autopilot-extras");
         let (entity_ap, proj_ap) = (entity.clone(), project.to_path_buf());
@@ -978,7 +978,7 @@ impl Moe {
                     .child(i.ta("card-waits-for", &[("deps", refs.into())])),
             );
         }
-        let report = self.host.cards_by_id.get(&c.id).and_then(|full| crate::orchestra::shown_report(full)).map(|(_, r)| r);
+        let report = self.host.cards_by_id.get(&c.id).and_then(|full| moe_host::orchestra::shown_report(full)).map(|(_, r)| r);
         let open = self.host.consequences.open.contains(&id);
         if let Some(r) = &report {
             let color = match r.badge() {
@@ -1262,11 +1262,11 @@ impl Moe {
 
     /// Opens the "Link design" popup: lists the frames of the open design document off the UI thread.
     pub fn pick_design_frame(&mut self, card: i64, cx: &mut Context<Self>) {
-        let Some(project) = crate::store::read("card", |db| db.card(card)).map(|c| PathBuf::from(c.project)) else { return };
+        let Some(project) = moe_host::store::read("card", |db| db.card(card)).map(|c| PathBuf::from(c.project)) else { return };
         self.design_pick = Some((card, Ok(vec![])));
         cx.notify();
         cx.spawn(async move |this, cx| {
-            let items = cx.background_executor().spawn(async move { crate::design_link::open_doc_frames(&project) }).await;
+            let items = cx.background_executor().spawn(async move { moe_host::design_link::open_doc_frames(&project) }).await;
             this.update(cx, |m, cx| {
                 if m.design_pick.as_ref().is_some_and(|(c, _)| *c == card) {
                     m.design_pick = Some((card, items));
@@ -1305,7 +1305,7 @@ impl Moe {
                         .child(div().flex_none().text_size(z(11.)).text_color(p.subtle).child(it.page.clone()))
                         .on_click(cx.listener(move |this, _, _, cx| {
                             this.design_pick = None;
-                            this.link_designs(card, vec![crate::design_link::DesignRef { doc: it.doc.clone(), frame: it.frame }], cx);
+                            this.link_designs(card, vec![moe_host::design_link::DesignRef { doc: it.doc.clone(), frame: it.frame }], cx);
                             cx.notify();
                         }))
                 }))

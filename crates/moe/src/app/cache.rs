@@ -5,7 +5,7 @@ use std::time::{Duration, Instant};
 use gpui::Context;
 use moe_core::Img;
 
-use crate::orchestra::{base_branch, effective_pick, project_pick, wip_limit};
+use moe_host::orchestra::{base_branch, effective_pick, project_pick, wip_limit};
 
 use super::*;
 
@@ -126,12 +126,11 @@ pub fn review_files(t: &moe_core::Transcript, cwd: &std::path::Path) -> Vec<(Str
     files
 }
 
-pub use moe_host::host::BoardPrefs;
 
 impl Moe {
     /// Settings live in SQLite, so they're read once per board change (or every 3 s, for the global picks the
     /// settings window sets) instead of on every frame.
-    pub fn board_prefs(&self, project: &std::path::Path) -> BoardPrefs {
+    pub fn board_prefs(&self, project: &std::path::Path) -> moe_host::host::BoardPrefs {
         if let Some((v, t, p)) = self.host.board_prefs.borrow().get(project)
             && *v == self.board_version
             && t.elapsed() < Duration::from_secs(3)
@@ -140,7 +139,7 @@ impl Moe {
         }
         // A project that picked its own agent doesn't inherit the global model.
         let model = |agent: &str, model: &str| if project_pick(project, agent).is_some() { project_pick(project, model) } else { effective_pick(project, model) };
-        let p = BoardPrefs {
+        let p = moe_host::host::BoardPrefs {
             wip_max: wip_limit(project),
             orch_agent: effective_pick(project, "orch_agent"),
             orch_model: model("orch_agent", "orch_model"),
@@ -162,7 +161,7 @@ impl Moe {
         }
         self.host.settings_inflight = true;
         self.host.settings_refreshed = Instant::now();
-        let started = crate::store::settings_generation();
+        let started = moe_host::store::settings_generation();
         self.host.load_settings_bg(started);
     }
 
@@ -176,7 +175,7 @@ impl Moe {
         self.host.project_cards(project)
     }
 
-    pub fn review(&self, s: &crate::session::Session) -> std::rc::Rc<Vec<(String, usize, usize)>> {
+    pub fn review(&self, s: &moe_host::session::Session) -> std::rc::Rc<Vec<(String, usize, usize)>> {
         let key = review_key(&s.t);
         if let Some((k, f)) = self.review_cache.borrow().get(&s.id)
             && *k == key

@@ -7,7 +7,7 @@ use gpui::component::{h_flex, v_flex};
 
 use crate::app::Moe;
 use crate::ph;
-use crate::session::Session;
+use moe_host::session::Session;
 use crate::theme::{Pal, z};
 use super::*;
 

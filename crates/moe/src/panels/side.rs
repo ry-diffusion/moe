@@ -62,7 +62,7 @@ impl Moe {
         let existing = self.panels.side.get(&main).copied().filter(|id| self.host.sessions.iter().any(|s| s.id == *id));
         let id = if let Some(id) = existing { id } else {
             let Some(m) = self.host.sessions.iter().find(|s| s.id == main) else { return };
-            let (agent, cwd, title, context) = (m.agent, m.cwd.clone(), m.display_title().to_string(), crate::app::transcript_markdown(m));
+            let (agent, cwd, title, context) = (m.agent, m.cwd.clone(), m.display_title().to_string(), moe_host::sessions::transcript_markdown(m));
             let id = self.create_session(agent, cwd, Some(main), cx);
             if let Some(s) = self.session_mut(id) {
                 // Claude's /btw: a quiet fork on a small model, no orchestrator, never

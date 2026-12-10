@@ -8,7 +8,7 @@ use moe_core::{Img, Item};
 use serde_json::{Value, json};
 
 use crate::slash::MoeCmd;
-use crate::session::PendingMessage;
+use moe_host::session::PendingMessage;
 use moe_host::send::{BuiltPrompt, Delivery, Hold, ModelStep, Outgoing};
 use super::*;
 
@@ -63,7 +63,7 @@ impl Moe {
     }
 
     pub(super) fn is_busy(&self, sid: u64) -> bool {
-        self.host.sessions.iter().find(|s| s.id == sid).is_some_and(crate::session::Session::turn_active)
+        self.host.sessions.iter().find(|s| s.id == sid).is_some_and(moe_host::session::Session::turn_active)
     }
 
     /// Busy session: the message joins the running turn (steer, ADR 0012); agy can't steer,
@@ -116,7 +116,7 @@ impl Moe {
                 if rule.is_empty() {
                     self.notify_simple("remember", self.i18n.t("mem-usage"), None, moe_plugins::wit_ui::Color::Amber, cx);
                 } else {
-                    match crate::memory::append_rule(&dir, rule) {
+                    match moe_host::memory::append_rule(&dir, rule) {
                         Ok(true) => self.notify_simple("remember", self.i18n.t("mem-saved"), Some(rule.to_string()), moe_plugins::wit_ui::Color::Green, cx),
                         Ok(false) => self.notify_simple("remember", self.i18n.t("mem-exists"), Some(rule.to_string()), moe_plugins::wit_ui::Color::Muted, cx),
                         Err(e) => self.notify_simple("remember", e.to_string(), None, moe_plugins::wit_ui::Color::Red, cx),
@@ -254,7 +254,7 @@ impl Moe {
         if let Some((ckpt_dir, ref_name)) = checkpoint {
             cx.background_executor()
                 .spawn(async move {
-                    if let Err(e) = crate::checkpoint::capture(&ckpt_dir, &ref_name) {
+                    if let Err(e) = moe_host::checkpoint::capture(&ckpt_dir, &ref_name) {
                         tracing::debug!(ref_name, error = %e, "checkpoint skipped");
                     }
                 })
@@ -364,7 +364,7 @@ impl Moe {
         let pending = s.queued.iter().rfind(|m| m.system.is_none());
         match pending {
             Some(m) if m.changing => {}
-            Some(m) if !m.take_back_failed => self.queue_action(id, m.id, QueueAction::TakeBack, window, cx),
+            Some(m) if !m.take_back_failed => self.queue_action(id, m.id, moe_host::queue::QueueAction::TakeBack, window, cx),
             _ if s.running => {
                 let key = s.key.clone();
                 let _ = self.ui_command(moe_proto::Command::Cancel { session_id: key }, cx);
@@ -527,8 +527,8 @@ impl Moe {
         if let Some(c) = card
             && self.move_card(c, "needs_you", Some(&text), cx).is_ok()
         {
-            if let Some(card) = crate::store::read("card", |db| db.card(c)) {
-                self.council_consider(&card, crate::orchestra::Subject::Escalation, text, cx);
+            if let Some(card) = moe_host::store::read("card", |db| db.card(c)) {
+                self.council_consider(&card, moe_host::orchestra::Subject::Escalation, text, cx);
             }
             return;
         }

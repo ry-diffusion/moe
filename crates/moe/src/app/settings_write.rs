@@ -31,14 +31,14 @@ impl Moe {
         let mut values = Map::new();
         let project = match cmd {
             Command::SetAutopilot { project, on } => {
-                crate::orchestra::set_autopilot(project_of(project)?, *on);
+                moe_host::orchestra::set_autopilot(project_of(project)?, *on);
                 self.autopilot_soon(cx);
                 cx.notify();
                 values.insert("autopilot".into(), (*on).into());
                 Some(project)
             }
             Command::SetGate { on } => {
-                crate::orchestra::set_gate_enabled(*on);
+                moe_host::orchestra::set_gate_enabled(*on);
                 self.autopilot_soon(cx);
                 cx.notify();
                 values.insert("gate".into(), (*on).into());
@@ -53,8 +53,8 @@ impl Moe {
                 let path = project_of(project)?;
                 moe_host::settings::check_council_pick(role, agent.as_deref(), model.as_deref()).map_err(bad)?;
                 let (ka, km) = (format!("council_{role}_agent"), format!("council_{role}_model"));
-                crate::orchestra::set_project_pick(path, &ka, agent.as_deref());
-                crate::orchestra::set_project_pick(path, &km, model.as_deref());
+                moe_host::orchestra::set_project_pick(path, &ka, agent.as_deref());
+                moe_host::orchestra::set_project_pick(path, &km, model.as_deref());
                 self.board_changed(cx);
                 values.insert(ka, json!(agent));
                 values.insert(km, json!(model));
@@ -103,7 +103,7 @@ mod tests {
 
     use crate::app::characterization::{adopt_card, db_card, moe, new_card};
     use crate::client::{Client, Transport};
-    use crate::store;
+    use moe_host::store;
 
     type Vcx = gpui::VisualTestContext;
 
@@ -139,10 +139,10 @@ mod tests {
     fn the_commands_write_the_keys_and_values_the_old_functions_did(cx: &mut TestAppContext) {
         let (m, vcx) = moe(cx);
         let (old, new) = ("/nonexistent/351-old", "/nonexistent/351-new");
-        crate::orchestra::set_autopilot(std::path::Path::new(old), true);
+        moe_host::orchestra::set_autopilot(std::path::Path::new(old), true);
         store::set_setting("test: old fsd", &format!("fsd:{old}"), "1"); // what `set_fsd` writes (it is private to the council)
-        crate::orchestra::set_project_pick(std::path::Path::new(old), "council_risk_agent", Some("codex"));
-        crate::orchestra::set_project_pick(std::path::Path::new(old), "council_risk_model", Some("some-model"));
+        moe_host::orchestra::set_project_pick(std::path::Path::new(old), "council_risk_agent", Some("codex"));
+        moe_host::orchestra::set_project_pick(std::path::Path::new(old), "council_risk_model", Some("some-model"));
         run(&m, vcx, Command::SetAutopilot { project: new.into(), on: true }).unwrap();
         run(&m, vcx, Command::SetFsd { project: new.into(), on: true }).unwrap();
         run(&m, vcx, Command::SetCouncilPick { project: new.into(), role: "risk".into(), agent: Some("codex".into()), model: Some("some-model".into()) }).unwrap();
@@ -171,28 +171,28 @@ mod tests {
 
         let r = run(&m, vcx, Command::SetAutopilot { project: p.into(), on: false }).unwrap();
         assert_eq!(r, json!({"autopilot": false}));
-        assert!(!crate::orchestra::autopilot_enabled(std::path::Path::new(p), true));
+        assert!(!moe_host::orchestra::autopilot_enabled(std::path::Path::new(p), true));
         let r = run(&m, vcx, Command::SetAutopilot { project: p.into(), on: true }).unwrap();
         assert_eq!(r, json!({"autopilot": true}));
-        assert!(crate::orchestra::autopilot_enabled(std::path::Path::new(p), false));
+        assert!(moe_host::orchestra::autopilot_enabled(std::path::Path::new(p), false));
 
         run(&m, vcx, Command::SetFsd { project: p.into(), on: true }).unwrap();
-        assert!(crate::orchestra::fsd_enabled(std::path::Path::new(p), false));
+        assert!(moe_host::orchestra::fsd_enabled(std::path::Path::new(p), false));
         run(&m, vcx, Command::SetFsd { project: p.into(), on: false }).unwrap();
-        assert!(!crate::orchestra::fsd_enabled(std::path::Path::new(p), false));
+        assert!(!moe_host::orchestra::fsd_enabled(std::path::Path::new(p), false));
 
         run(&m, vcx, Command::SetGate { on: false }).unwrap();
-        assert!(!crate::orchestra::gate_enabled());
+        assert!(!moe_host::orchestra::gate_enabled());
         run(&m, vcx, Command::SetGate { on: true }).unwrap();
-        assert!(crate::orchestra::gate_enabled());
+        assert!(moe_host::orchestra::gate_enabled());
 
         let pick = |agent: Option<&str>, model: Option<&str>| Command::SetCouncilPick { project: p.into(), role: "product".into(), agent: agent.map(str::to_string), model: model.map(str::to_string) };
         let r = run(&m, vcx, pick(Some("claude"), Some("m1"))).unwrap();
         assert_eq!(r, json!({"council_product_agent": "claude", "council_product_model": "m1"}));
-        let roster = || crate::orchestra::project_pick(std::path::Path::new(p), "council_product_agent");
+        let roster = || moe_host::orchestra::project_pick(std::path::Path::new(p), "council_product_agent");
         assert_eq!(roster().as_deref(), Some("claude"));
         run(&m, vcx, pick(Some("codex"), None)).unwrap();
-        assert_eq!(crate::orchestra::project_pick(std::path::Path::new(p), "council_product_model"), None);
+        assert_eq!(moe_host::orchestra::project_pick(std::path::Path::new(p), "council_product_model"), None);
         run(&m, vcx, pick(None, None)).unwrap();
         assert_eq!(roster(), None);
 
@@ -234,13 +234,13 @@ mod tests {
         let rows = store::read("settings", |db| db.settings_small(256)).expect("settings read");
         store::apply_settings(rows, started);
         let path = std::path::Path::new(p);
-        assert!(!crate::orchestra::autopilot_enabled(path, true));
+        assert!(!moe_host::orchestra::autopilot_enabled(path, true));
         // FSD is on but needs Autopilot, as before.
-        assert!(!crate::orchestra::fsd_enabled(path, true));
+        assert!(!moe_host::orchestra::fsd_enabled(path, true));
         assert_eq!(stored(&format!("fsd:{p}")).as_deref(), Some("1"));
-        assert!(!crate::orchestra::gate_enabled());
-        assert_eq!(crate::orchestra::project_pick(path, "council_engineering_agent").as_deref(), Some("codex"));
-        assert_eq!(crate::orchestra::project_pick(path, "council_engineering_model").as_deref(), Some("m2"));
+        assert!(!moe_host::orchestra::gate_enabled());
+        assert_eq!(moe_host::orchestra::project_pick(path, "council_engineering_agent").as_deref(), Some("codex"));
+        assert_eq!(moe_host::orchestra::project_pick(path, "council_engineering_model").as_deref(), Some("m2"));
         run(&m, vcx, Command::SetGate { on: true }).unwrap();
     }
 

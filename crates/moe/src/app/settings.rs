@@ -4,7 +4,7 @@ use moe_acp::AgentKind;
 use moe_core::Level;
 use moe_i18n::{I18n, Lang};
 
-use crate::settings::Settings;
+use moe_host::settings::Settings;
 use super::*;
 
 impl Moe {
@@ -40,7 +40,7 @@ impl Moe {
         .save();
     }
 
-    pub fn set_keep_awake_mode(&mut self, mode: crate::keep_awake::KeepAwakeMode, cx: &mut Context<Self>) {
+    pub fn set_keep_awake_mode(&mut self, mode: moe_host::keep_awake::KeepAwakeMode, cx: &mut Context<Self>) {
         tracing::info!(mode = mode.code(), "keep awake mode");
         self.host.keep_awake_mode = mode;
         self.save_settings();

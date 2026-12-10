@@ -106,7 +106,7 @@ fn ui_move_against_a_fenced_worker_move(cx: &mut TestAppContext) {
     let (m, vcx) = moe(cx);
     let project = "/nonexistent/343-fence";
     let id = new_card(project, "fenced");
-    let epoch = crate::store::with("test: lease", |db| db.lease(id, "fence-w", None, None, TTL)).unwrap();
+    let epoch = moe_host::store::with("test: lease", |db| db.lease(id, "fence-w", None, None, TTL)).unwrap();
     adopt_card(&m, vcx, id);
     let w = super::add_session(&m, vcx, "fence-w", "worker", project);
     m.update(vcx, |m, _| m.session_mut(w).unwrap().card_id = Some(id));

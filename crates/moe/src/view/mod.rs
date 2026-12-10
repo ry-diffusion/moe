@@ -378,7 +378,7 @@ impl Render for Moe {
             .on_action(cx.listener(|this, _: &ShowChanges, window, cx| this.toggle_pane(crate::tiles::Pane::Changes, window, cx)))
             .on_action(cx.listener(|this, _: &ToggleSideArea, window, cx| this.toggle_side_area(window, cx)))
             .on_action(cx.listener(|this, _: &OpenBoard, _, cx| {
-                let project = this.cur().map_or_else(|| this.cwd.clone(), |s| s.card_id.and_then(|c| crate::store::read("card", |db| db.card(c))).map_or_else(|| s.cwd.clone(), |c| PathBuf::from(c.project)));
+                let project = this.cur().map_or_else(|| this.cwd.clone(), |s| s.card_id.and_then(|c| moe_host::store::read("card", |db| db.card(c))).map_or_else(|| s.cwd.clone(), |c| PathBuf::from(c.project)));
                 this.open_board(project, cx);
             }))
             .on_action(cx.listener(|_, _: &Minimize, window, _| window.minimize_window()))

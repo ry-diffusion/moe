@@ -7,7 +7,7 @@ use moe_core::{Diff, Tool, ToolStatus, one_line};
 
 use crate::app::Moe;
 use crate::ph;
-use crate::session::Session;
+use moe_host::session::Session;
 use crate::theme::{Pal, z};
 use super::*;
 
@@ -91,8 +91,8 @@ pub(super) fn steps_summary(i: &moe_i18n::I18n, tools: &[&Tool]) -> String {
 
 impl Moe {
     /// The card for a call to one of Moe's own tools (None: draw the generic row).
-    fn moe_card_for(&self, t: &Tool) -> Option<crate::moe_cards::MoeCard> {
-        use crate::moe_cards::{Lookup, State};
+    fn moe_card_for(&self, t: &Tool) -> Option<moe_host::moe_cards::MoeCard> {
+        use moe_host::moe_cards::{Lookup, State};
         if t.server.as_deref() != Some("moe") {
             return None;
         }
@@ -106,13 +106,13 @@ impl Moe {
             let (key, num) = (v.as_str(), v.as_u64().or_else(|| v.as_str().and_then(|k| k.parse().ok())));
             self.host.sessions.iter().find(|s| key.is_some_and(|k| s.key == k) || num == Some(s.id)).map(|s| (s.id, s.card_id, s.display_title().to_string()))
         };
-        crate::moe_cards::card(t.name.as_deref()?, t.input.as_ref().unwrap_or(&serde_json::Value::Null), &t.output, state, &Lookup { card_title: &card_title, session: &session })
+        moe_host::moe_cards::card(t.name.as_deref()?, t.input.as_ref().unwrap_or(&serde_json::Value::Null), &t.output, state, &Lookup { card_title: &card_title, session: &session })
     }
 
     /// A Moe card row: icon, headline, card title, lane chip(s); a note under it (2 lines, all of
     /// it when open). A click focuses the card or session; the caret opens the details.
-    pub(super) fn moe_card_header(&self, c: &crate::moe_cards::MoeCard, k: u64, open: bool, sid: u64, idx: usize, p: &Pal, cx: &mut Context<Self>) -> AnyElement {
-        use crate::moe_cards::Target;
+    pub(super) fn moe_card_header(&self, c: &moe_host::moe_cards::MoeCard, k: u64, open: bool, sid: u64, idx: usize, p: &Pal, cx: &mut Context<Self>) -> AnyElement {
+        use moe_host::moe_cards::Target;
         let (i, p) = (&self.i18n, *p);
         let args: Vec<(&str, moe_i18n::Value)> = c.args.iter().map(|(n, v)| (*n, if *n == "what" && v.starts_with("mc-") { i.t(v).into() } else { v.clone().into() })).collect();
         let headline = i.ta(&c.key, &args).trim_end().to_string();

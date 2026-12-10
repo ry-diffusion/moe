@@ -10,7 +10,7 @@ use moe_core::Artifact;
 
 use crate::app::Moe;
 use crate::ph;
-use crate::session::Session;
+use moe_host::session::Session;
 use crate::theme::{Pal, z};
 use super::*;
 

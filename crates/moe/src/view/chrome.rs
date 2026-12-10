@@ -88,8 +88,8 @@ impl Moe {
         };
         let entity = cx.entity();
         let awake_mode = self.host.keep_awake_mode;
-        let awake_names: Vec<(crate::keep_awake::KeepAwakeMode, String)> =
-            crate::keep_awake::KeepAwakeMode::ALL.into_iter().map(|m| (m, i.t(&format!("keep-awake-{}", m.code())))).collect();
+        let awake_names: Vec<(moe_host::keep_awake::KeepAwakeMode, String)> =
+            moe_host::keep_awake::KeepAwakeMode::ALL.into_iter().map(|m| (m, i.t(&format!("keep-awake-{}", m.code())))).collect();
         let awake_line = self.host.keep_awake.is_some().then(|| i.ta("m-keep-awake-on", &[("n", self.host.keep_awake_count.into())]));
         let view_mode = self.view_mode;
         let editors: Vec<&'static str> = installed_editors(cx).to_vec();
@@ -240,7 +240,7 @@ impl Moe {
                         .child(div().flex_1().min_w_0().child(title_el))
                         .when(self.io_slow, |d| {
                             // Memory only: the stats were read on the plugin tick (card #302).
-                            let rows = crate::iostats::slowest(6).into_iter().map(|s| (s.what, i.ta("slow-io-row", &[("ms", s.max_ms.into()), ("n", s.count.into())]))).collect();
+                            let rows = moe_host::iostats::slowest(6).into_iter().map(|s| (s.what, i.ta("slow-io-row", &[("ms", s.max_ms.into()), ("n", s.count.into())]))).collect();
                             let pop = super::popovers::SlowIoPopover { title: i.t("slow-io"), body: i.t("slow-io-body"), slowest_title: i.t("slow-io-slowest"), rows };
                             d.child(
                                 gpui::component::popover::Popover::new("slow-io-popover")

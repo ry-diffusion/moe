@@ -65,7 +65,7 @@ impl Moe {
         // Minted at the first connect and kept (a reattached agent still holds the one it started with): an
         // insert whose result is the token, so an awaited call on moe-io, never a sync write on the UI thread.
         cx.spawn(async move |this, cx| {
-            let token = crate::store::call("session token", move |db| db.ensure_session_token(&key, &moe_mcp::new_token())).await;
+            let token = moe_host::store::call("session token", move |db| db.ensure_session_token(&key, &moe_mcp::new_token())).await;
             let _ = this.update(cx, |this, cx| this.connect_with_token(sid, token, cx));
         })
         .detach();
@@ -94,16 +94,16 @@ impl Moe {
         let worktree = self.host.sessions.iter().find(|s| s.id == sid)
             .filter(|s| matches!(s.role.as_str(), "worker" | "reviewer") && s.worktree.as_ref() == Some(&s.cwd))
             .and_then(|s| s.card_id)
-            .and_then(|id| crate::store::read("session card", |db| db.card(id)))
+            .and_then(|id| moe_host::store::read("session card", |db| db.card(id)))
             .map(|c| (std::path::PathBuf::from(c.project), c.id));
         // Workers and reviewers of a card run lean unless the project opted out (ADR 0037); chat and coordinator keep the full config.
         let lean_project = self.host.sessions.iter().find(|s| s.id == sid)
             .filter(|s| agent == AgentKind::Claude && matches!(s.role.as_str(), "worker" | "reviewer"))
             .and_then(|s| s.card_id)
-            .and_then(|id| crate::store::read("session card", |db| db.card(id)))
+            .and_then(|id| moe_host::store::read("session card", |db| db.card(id)))
             .map(|c| std::path::PathBuf::from(c.project))
-            .filter(|p| crate::orchestra::lean_agents(p));
-        let keep = lean_project.as_deref().map_or_default(crate::orchestra::lean_keep);
+            .filter(|p| moe_host::orchestra::lean_agents(p));
+        let keep = lean_project.as_deref().map_or_default(moe_host::orchestra::lean_keep);
         let Some(s) = self.session_mut(sid) else { return };
         let meta = json!({"model": s.model, "effort": s.effort, "thinking": thinking, "resume": s.t.resume, "permission_mode": s.perm_mode, "lean": lean_project.is_some(), "keep_mcp": keep});
         // Antigravity resumes with session/load and replays its history: drop the replay.
@@ -120,7 +120,7 @@ impl Moe {
             let held = cx.background_executor().spawn(async move {
                 connection.with_holder(generation, || {
                     if let Some((project, card)) = worktree {
-                        crate::orchestra::restore_session_worktree(&project, card, &c2).map_err(moe_acp::AcpError::Hold)?;
+                        moe_host::orchestra::restore_session_worktree(&project, card, &c2).map_err(moe_acp::AcpError::Hold)?;
                     }
                     moe_acp::hold::spawn_with_env(&k, agent, &c2, &env_hold).and_then(|sock| Client::attach(&sock, 0))
                 })
@@ -233,7 +233,7 @@ impl Moe {
                 }
                 if let Some(s) = self.host.session(sid) {
                     // Plugins (e.g. Backboard) hear about it; they never block the chat.
-                    self.host.plugins.emit(wit::Event::SessionStart(wit_session(s)));
+                    self.host.plugins.emit(wit::Event::SessionStart(moe_host::plugin_glue::wit_session(s)));
                 }
                 // The acp id is the resume token: without a save a crash before the first turn ends loses it.
                 self.save(sid);
@@ -265,7 +265,7 @@ impl Moe {
         }
         if let Event::Update(params) = &ev
             && params["update"]["sessionUpdate"] == "session_info_update"
-            && let Some(limits) = crate::limits::parse_codex_rate_limits(&params["update"]["_meta"]["moe"]["codexRateLimits"])
+            && let Some(limits) = moe_host::limits::parse_codex_rate_limits(&params["update"]["_meta"]["moe"]["codexRateLimits"])
             && let Some(s) = self.host.sessions.iter().find(|s| s.id == sid && s.agent == AgentKind::Codex)
         {
             let profile = s.profile_id.clone();

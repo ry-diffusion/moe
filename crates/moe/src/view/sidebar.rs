@@ -9,7 +9,7 @@ use gpui::component::{h_flex, v_flex};
 
 use crate::app::Moe;
 use crate::ph;
-use crate::session::{Session, ago};
+use moe_host::session::{Session, ago};
 use crate::theme::{Pal, z};
 use super::*;
 
@@ -272,7 +272,7 @@ impl Moe {
             let folded = self.collapsed.contains(proj);
             let (busy, on) = {
                 let c = self.coordinator(proj).and_then(|c| self.host.sessions.iter().find(|s| s.id == c));
-                (c.is_some_and(crate::session::Session::working), c.is_some_and(|c| self.host.current == Some(c.id)))
+                (c.is_some_and(moe_host::session::Session::working), c.is_some_and(|c| self.host.current == Some(c.id)))
             };
             let (pa, pb, pcb) = (proj.clone(), proj.clone(), proj.clone());
             let coord = self.coordinator(proj).and_then(|c| self.host.sessions.iter().find(|s| s.id == c));

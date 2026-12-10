@@ -151,7 +151,7 @@ impl Moe {
             .map(|s| Sess {
                 id: s.id,
                 autopilot_worker: silent_turn(&s.role, s.t.items.iter().rev().find_map(|it| if let Item::User { system, .. } = it { Some(system.as_deref()) } else { None }).flatten())
-                    && self.project_of(s.id).is_some_and(|p| crate::orchestra::autopilot_enabled(&p, self.coordinator(&p).is_some())),
+                    && self.project_of(s.id).is_some_and(|p| moe_host::orchestra::autopilot_enabled(&p, self.coordinator(&p).is_some())),
                 title: s.title.clone(),
                 running: s.running,
                 pending: s

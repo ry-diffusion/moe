@@ -3,7 +3,7 @@
 //!
 //! One handler for two doors, like the session writes in `write.rs`. The sessions MCP (`board_move`, `board_decide`,
 //! `spawn_worker`'s `acknowledged`) and the commands end in the same functions: [`Moe::move_step`] and
-//! [`Moe::move_card`] (orchestra/cards.rs), [`Moe::decide_card`], [`crate::orchestra::acknowledge_consequences`].
+//! [`Moe::move_card`] (orchestra/cards.rs), [`Moe::decide_card`], [`moe_host::orchestra::acknowledge_consequences`].
 //! What differs is who asks:
 //! - a session `caller` is held to the MCP role gate and, if it is a worker or reviewer, to its own card and its lease
 //!   epoch;
@@ -18,7 +18,7 @@ use moe_proto::{Command, ErrorCode};
 use serde_json::{Value, json};
 
 use super::*;
-use crate::orchestra::{MoveArgs, moved_message, tool_allowed};
+use moe_host::orchestra::cards::{MoveArgs, moved_message, tool_allowed};
 
 type Failure = (ErrorCode, String);
 
@@ -61,7 +61,7 @@ impl Moe {
             Command::DecideCard { card, text, project: _ } => Ok(json!({"card": card, "message": Self::decide_card(*card, text)})),
             Command::AcknowledgeConsequences { card, project: _ } => {
                 let c = self.cached_card(*card).ok_or_else(|| board_failure("no such card".into()))?;
-                let message = crate::orchestra::acknowledge_consequences(&c).map_err(board_failure)?;
+                let message = moe_host::orchestra::acknowledge_consequences(&c).map_err(board_failure)?;
                 Ok(json!({"card": card, "message": message}))
             }
             other => Err((ErrorCode::UnknownCommand, format!("{} is not a board write command", other.kind()))),
@@ -112,7 +112,7 @@ mod tests {
     /// A card leased to a worker session that works on it. Returns (card, worker session id, epoch).
     fn leased(m: &gpui::Entity<Moe>, vcx: &mut gpui::VisualTestContext, project: &str, key: &str) -> (i64, u64, i64) {
         let id = new_card(project, key);
-        let epoch = crate::store::with("test: lease", |db| db.lease(id, key, None, None, TTL)).unwrap();
+        let epoch = moe_host::store::with("test: lease", |db| db.lease(id, key, None, None, TTL)).unwrap();
         adopt_card(m, vcx, id);
         let w = add_session(m, vcx, key, "worker", project);
         m.update(vcx, |m, _| m.session_mut(w).unwrap().card_id = Some(id));
@@ -143,7 +143,7 @@ mod tests {
         let (code, msg) = run(&m, vcx, with_deps, Some(w), Some(epoch)).unwrap_err();
         assert_eq!(code, ErrorCode::Conflict);
         assert!(msg.contains("stale lease epoch"), "{msg}");
-        assert_eq!(crate::store::with("test: deps", |db| db.card_deps(id)).unwrap().len(), 0);
+        assert_eq!(moe_host::store::with("test: deps", |db| db.card_deps(id)).unwrap().len(), 0);
         // A worker with no epoch, and a worker on another card.
         let (code, _) = run(&m, vcx, mv(id, Lane::NeedsYou, None), Some(w), None).unwrap_err();
         assert_eq!(code, ErrorCode::Conflict);
@@ -202,8 +202,8 @@ mod tests {
         let mcp = mcp_call(&m, vcx, "board_decide", json!({"card": a, "text": "go left"}), "dc-boss").unwrap();
         let ours = run(&m, vcx, Command::DecideCard { card: b, text: "go left".into(), project: None }, None, None).unwrap();
         assert_eq!(mcp.replace(&a.to_string(), "<id>"), ours["message"].as_str().unwrap().replace(&b.to_string(), "<id>"));
-        crate::store::flush();
-        let log = |id| crate::store::with("test: events", |db| db.events(id)).unwrap().into_iter().filter(|e| e.kind == "decision").map(|e| e.text).collect::<Vec<_>>();
+        moe_host::store::flush();
+        let log = |id| moe_host::store::with("test: events", |db| db.events(id)).unwrap().into_iter().filter(|e| e.kind == "decision").map(|e| e.text).collect::<Vec<_>>();
         assert_eq!(log(a), ["go left"]);
         assert_eq!(log(a), log(b));
     }
@@ -223,13 +223,13 @@ mod tests {
             let c = db_card(id);
             let rev = moe_core::consequences::spec_rev(&c.title, &c.spec);
             let json = report(score);
-            crate::store::with("test: report", |db| db.set_consequences(id, "spec", &rev, &json)).unwrap();
+            moe_host::store::with("test: report", |db| db.set_consequences(id, "spec", &rev, &json)).unwrap();
             adopt_card(&m, vcx, id);
             id
         };
         let marks = |id| {
-            crate::store::flush();
-            crate::store::with("test: events", |db| db.events(id)).unwrap().into_iter().filter(|e| e.kind == "decision" && e.text.starts_with("consequences acknowledged")).map(|e| e.text).collect::<Vec<_>>()
+            moe_host::store::flush();
+            moe_host::store::with("test: events", |db| db.events(id)).unwrap().into_iter().filter(|e| e.kind == "decision" && e.text.starts_with("consequences acknowledged")).map(|e| e.text).collect::<Vec<_>>()
         };
         let (via_gate, via_command, calm, nothing) = (mk("ack-gate", 4), mk("ack-gate", 4), mk("ack-calm", 1), new_card("/nonexistent/348-ack", "no report"));
         let card = m.update(vcx, |m, _| m.cached_card(via_gate).unwrap());
@@ -254,7 +254,7 @@ mod tests {
     fn wip_counting_is_unchanged_through_the_command_path(cx: &mut TestAppContext) {
         let (m, vcx) = moe(cx);
         let project = "/nonexistent/348-wip";
-        let wip = || crate::store::with("test: wip", |db| db.wip(project)).unwrap();
+        let wip = || moe_host::store::with("test: wip", |db| db.wip(project)).unwrap();
         let ids: Vec<(i64, u64, i64)> = (0..4).map(|i| leased(&m, vcx, project, &format!("wip-{i}"))).collect();
         let boss = add_session(&m, vcx, "wip-boss", "coordinator", project);
         assert_eq!(wip(), 4, "four leased cards in building");
@@ -266,7 +266,7 @@ mod tests {
         assert_eq!(wip(), 2, "done leaves the count");
         run(&m, vcx, mv(ids[3].0, Lane::Inbox, Some("back")), None, None).unwrap();
         assert_eq!(wip(), 1, "inbox ends the lease");
-        let cards = crate::store::with("test: cards", |db| db.cards(None)).unwrap();
+        let cards = moe_host::store::with("test: cards", |db| db.cards(None)).unwrap();
         let counted = cards.iter().filter(|c| c.project == project && c.in_wip()).count() as i64;
         assert_eq!(counted, wip(), "in_wip and the database count agree");
         m.update(vcx, |m, _| assert_eq!(m.project_cards(std::path::Path::new(project)).iter().filter(|c| c.in_wip()).count(), 1));
