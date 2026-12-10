@@ -154,7 +154,7 @@ fn ago_secs(created: i64) -> String {
         return String::new();
     }
     let secs = if created > 100_000_000_000 { created / 1000 } else { created };
-    crate::session::ago(std::time::UNIX_EPOCH + Duration::from_secs(secs.unsigned_abs()))
+    moe_host::session::ago(std::time::UNIX_EPOCH + Duration::from_secs(secs.unsigned_abs()))
 }
 
 /// A popover card anchored at the viewport point `at`, opening to the left on the right half of
@@ -1019,7 +1019,7 @@ impl Moe {
 
     /// The one `FigCraft` events loop (comment events on their own connection: the app holds the poll
     /// up to 20 s), running for the whole app, not just while the Design tab shows. Each wake-up
-    /// runs [`crate::design_link::sync`] (comment notes, "design changed", ready-for-dev proposals)
+    /// runs [`moe_host::design_link::sync`] (comment notes, "design changed", ready-for-dev proposals)
     /// and hands the Design tab its document's comments, so the tab and the cards share one cursor.
     pub fn start_design_watch(&mut self, cx: &mut Context<Self>) {
         // Tests never connect to the user's running FigCraft (card #343).
@@ -1040,13 +1040,13 @@ impl Moe {
                     cx.background_executor().timer(WATCH_IDLE).await;
                     continue;
                 };
-                let Ok((projects, panel_doc)) = this.update(cx, |this, _| (this.projects.clone(), this.panels.design.doc.clone())) else { return };
+                let Ok((projects, panel_doc)) = this.update(cx, |this, _| (this.host.projects.clone(), this.panels.design.doc.clone())) else { return };
                 let first = after.is_none();
                 let res = cx
                     .background_executor()
                     .spawn(async move {
                         let (cursor, events) = src.wait_events(after)?;
-                        let synced = crate::design_link::sync(&src, &projects, events || first, panel_doc.as_deref())?;
+                        let synced = moe_host::design_link::sync(&src, &projects, events || first, panel_doc.as_deref())?;
                         Ok::<_, Error>((cursor, panel_doc, synced))
                     })
                     .await;
@@ -1073,7 +1073,7 @@ impl Moe {
         .detach();
     }
 
-    fn design_synced(&mut self, panel_doc: Option<String>, s: crate::design_link::Synced, cx: &mut Context<Self>) {
+    fn design_synced(&mut self, panel_doc: Option<String>, s: moe_host::design_link::Synced, cx: &mut Context<Self>) {
         if let Some(c) = s.panel
             && self.panels.design.doc == panel_doc
         {

@@ -5,7 +5,7 @@ use std::time::{Duration, Instant};
 use gpui::Context;
 use moe_core::Img;
 
-use crate::orchestra::{base_branch, effective_pick, project_pick, wip_limit};
+use moe_host::orchestra::{base_branch, effective_pick, project_pick, wip_limit};
 
 use super::*;
 
@@ -126,19 +126,11 @@ pub fn review_files(t: &moe_core::Transcript, cwd: &std::path::Path) -> Vec<(Str
     files
 }
 
-/// Cards in the board's order: urgent first, then oldest first (the order `Db::cards` returns).
-pub fn sorted_cards(cards: impl IntoIterator<Item = moe_db::Card>) -> Vec<moe_db::Card> {
-    let mut v: Vec<_> = cards.into_iter().collect();
-    v.sort_by_key(|c| (std::cmp::Reverse(c.urgent), c.created_at, c.id));
-    v
-}
-
-pub use moe_host::host::BoardPrefs;
 
 impl Moe {
     /// Settings live in SQLite, so they're read once per board change (or every 3 s, for the global picks the
     /// settings window sets) instead of on every frame.
-    pub fn board_prefs(&self, project: &std::path::Path) -> BoardPrefs {
+    pub fn board_prefs(&self, project: &std::path::Path) -> moe_host::host::BoardPrefs {
         if let Some((v, t, p)) = self.host.board_prefs.borrow().get(project)
             && *v == self.board_version
             && t.elapsed() < Duration::from_secs(3)
@@ -147,7 +139,7 @@ impl Moe {
         }
         // A project that picked its own agent doesn't inherit the global model.
         let model = |agent: &str, model: &str| if project_pick(project, agent).is_some() { project_pick(project, model) } else { effective_pick(project, model) };
-        let p = BoardPrefs {
+        let p = moe_host::host::BoardPrefs {
             wip_max: wip_limit(project),
             orch_agent: effective_pick(project, "orch_agent"),
             orch_model: model("orch_agent", "orch_model"),
@@ -169,7 +161,7 @@ impl Moe {
         }
         self.host.settings_inflight = true;
         self.host.settings_refreshed = Instant::now();
-        let started = crate::store::settings_generation();
+        let started = moe_host::store::settings_generation();
         self.host.load_settings_bg(started);
     }
 
@@ -180,11 +172,10 @@ impl Moe {
     }
 
     pub fn project_cards(&self, project: &std::path::Path) -> Vec<moe_db::Card> {
-        let key = crate::orchestra::project_key(project);
-        self.host.cards_sorted.iter().filter(|c| c.project == key).cloned().collect()
+        self.host.project_cards(project)
     }
 
-    pub fn review(&self, s: &crate::session::Session) -> std::rc::Rc<Vec<(String, usize, usize)>> {
+    pub fn review(&self, s: &moe_host::session::Session) -> std::rc::Rc<Vec<(String, usize, usize)>> {
         let key = review_key(&s.t);
         if let Some((k, f)) = self.review_cache.borrow().get(&s.id)
             && *k == key
@@ -227,17 +218,5 @@ mod tests {
         t.apply(&serde_json::json!({"sessionId": "s", "update": {"sessionUpdate": "tool_call", "toolCallId": "1", "title": "x", "kind": "edit", "status": "completed", "content": [{"type": "diff", "path": "/w/a.rs", "oldText": "1", "newText": "2"}]}}));
         assert_ne!(review_key(&t), k0);
         assert_eq!(review_files(&t, std::path::Path::new("/w")), vec![("a.rs".to_string(), 1, 1)]);
-    }
-}
-
-#[cfg(test)]
-mod sorted_tests {
-    use super::sorted_cards;
-
-    #[test]
-    fn cards_sort_urgent_first_then_oldest() {
-        let card = |id: i64, urgent: bool, created_at: i64| moe_db::Card { id, urgent, created_at, ..Default::default() };
-        let ids: Vec<i64> = sorted_cards([card(1, false, 10), card(2, true, 30), card(3, false, 5), card(4, true, 20)]).iter().map(|c| c.id).collect();
-        assert_eq!(ids, [4, 2, 3, 1]);
     }
 }

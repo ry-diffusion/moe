@@ -14,7 +14,7 @@ use moe_acp::AgentKind;
 use moe_core::Level;
 use moe_i18n::{I18n, Lang};
 
-use crate::accounts::AgentProfile;
+use moe_host::accounts::AgentProfile;
 use crate::app::Moe;
 use crate::ph;
 use crate::theme::Pal;
@@ -40,13 +40,13 @@ impl SettingsProbe {
                 AgentKind::Agy => "agy",
             };
             paths.insert(a, moe_acp::which(bin).map(|p| p.display().to_string()));
-            accounts.insert(a, crate::accounts::agent_account(a).map(|acc| acc.display()));
+            accounts.insert(a, moe_host::accounts::agent_account(a).map(|acc| acc.display()));
         }
         let mut profile_accounts = HashMap::with_capacity(profiles.len());
         for prof in profiles {
             let acc = prof
                 .agent_kind()
-                .and_then(|a| crate::accounts::agent_account_in(a, Some(&prof.config_dir)))
+                .and_then(|a| moe_host::accounts::agent_account_in(a, Some(&prof.config_dir)))
                 .map(|acc| acc.display());
             profile_accounts.insert(prof.id, acc);
         }
@@ -66,10 +66,10 @@ struct RolePicks {
 impl RolePicks {
     fn load() -> Self {
         Self {
-            orch_agent: crate::orchestra::global_pick("orch_agent"),
-            orch_model: crate::orchestra::global_pick("orch_model"),
-            worker_agent: crate::orchestra::global_pick("worker_agent"),
-            worker_model: crate::orchestra::global_pick("worker_model"),
+            orch_agent: moe_host::orchestra::global_pick("orch_agent"),
+            orch_model: moe_host::orchestra::global_pick("orch_model"),
+            worker_agent: moe_host::orchestra::global_pick("worker_agent"),
+            worker_model: moe_host::orchestra::global_pick("worker_model"),
         }
     }
 }
@@ -100,7 +100,7 @@ impl SettingsFingerprint {
             thinking_expanded: m.thinking_expanded,
             notifications: m.notifications,
             agent: m.agent,
-            projects_len: m.projects.len(),
+            projects_len: m.host.projects.len(),
             perm_rules_len: m.host.perm_rules.len(),
             plugins_state: m.host.plugins.plugins().into_iter().map(|p| (p.name, p.enabled, p.error)).collect(),
             profiles: m.host.agent_profiles.iter().map(|p| (p.id.clone(), p.agent.clone(), p.label.clone())).collect(),
@@ -287,7 +287,7 @@ impl Render for SettingsWindow {
         let (projects, main_lang, init_fp) = {
             let m = self.main.read(cx);
             let fp = self.last_fp.is_none().then(|| SettingsFingerprint::capture(m));
-            (m.projects.clone(), m.i18n.lang, fp)
+            (m.host.projects.clone(), m.i18n.lang, fp)
         };
         if let Some(fp) = init_fp {
             self.last_fp = Some(fp);
@@ -357,10 +357,10 @@ impl Render for SettingsWindow {
                     SettingItem::new(
                         i.t("set-keep-awake"),
                         SettingField::dropdown(
-                            crate::keep_awake::KeepAwakeMode::ALL.iter().map(|m| (SharedString::from(m.code()), SharedString::from(i.t(&format!("keep-awake-{}", m.code()))))).collect(),
+                            moe_host::keep_awake::KeepAwakeMode::ALL.iter().map(|m| (SharedString::from(m.code()), SharedString::from(i.t(&format!("keep-awake-{}", m.code()))))).collect(),
                             move |cx| SharedString::from(ka_get.read(cx).host.keep_awake_mode.code()),
                             move |v, cx| {
-                                if let Some(m) = crate::keep_awake::KeepAwakeMode::from_code(&v) {
+                                if let Some(m) = moe_host::keep_awake::KeepAwakeMode::from_code(&v) {
                                     ka_set.update(cx, |app, cx| app.set_keep_awake_mode(m, cx));
                                 }
                             },
@@ -678,9 +678,9 @@ impl Render for SettingsWindow {
         let this_entity = cx.entity();
         let picks = &self.role_picks;
         let first_by_agent = m.first_model_by_agent();
-        let crate::orchestra::picks::RoleState { orch_agent: eff_orch_agent, worker_agent: eff_worker_agent, worker_same_agent, worker_model: eff_worker_model, .. } =
-            crate::orchestra::picks::role_pick_state(
-                crate::orchestra::picks::RawPicks {
+        let moe_host::orchestra::picks::RoleState { orch_agent: eff_orch_agent, worker_agent: eff_worker_agent, worker_same_agent, worker_model: eff_worker_model, .. } =
+            moe_host::orchestra::picks::role_pick_state(
+                moe_host::orchestra::picks::RawPicks {
                     orch_agent: picks.orch_agent.as_deref(),
                     orch_model: picks.orch_model.as_deref(),
                     worker_agent: picks.worker_agent.as_deref(),
@@ -735,8 +735,8 @@ impl Render for SettingsWindow {
                     move |_| SharedString::from(oa_get.clone().unwrap_or_default()),
                     move |v, cx| {
                         let picked = (!v.is_empty()).then(|| v.to_string());
-                        crate::orchestra::set_global_pick("orch_agent", picked.as_deref());
-                        crate::orchestra::set_global_pick("orch_model", None);
+                        moe_host::orchestra::set_global_pick("orch_agent", picked.as_deref());
+                        moe_host::orchestra::set_global_pick("orch_model", None);
                         oa_e_set.update(cx, |w, cx| {
                             w.role_picks.orch_agent = picked;
                             w.role_picks.orch_model = None;
@@ -753,7 +753,7 @@ impl Render for SettingsWindow {
                     move |_| SharedString::from(om_get.clone().unwrap_or_default()),
                     move |v, cx| {
                         let picked = (!v.is_empty()).then(|| v.to_string());
-                        crate::orchestra::set_global_pick("orch_model", picked.as_deref());
+                        moe_host::orchestra::set_global_pick("orch_model", picked.as_deref());
                         om_e_set.update(cx, |w, cx| {
                             w.role_picks.orch_model = picked;
                             cx.notify();
@@ -769,9 +769,9 @@ impl Render for SettingsWindow {
                     move |_| SharedString::from(wa_get.clone().unwrap_or_default()),
                     move |v, cx| {
                         let picked = (!v.is_empty()).then(|| v.to_string());
-                        let def_m = crate::orchestra::picks::worker_default_model(eff_orch_agent, picked.as_deref().and_then(AgentKind::from_code), &first_by_agent);
-                        crate::orchestra::set_global_pick("worker_agent", picked.as_deref());
-                        crate::orchestra::set_global_pick("worker_model", def_m.as_deref());
+                        let def_m = moe_host::orchestra::picks::worker_default_model(eff_orch_agent, picked.as_deref().and_then(AgentKind::from_code), &first_by_agent);
+                        moe_host::orchestra::set_global_pick("worker_agent", picked.as_deref());
+                        moe_host::orchestra::set_global_pick("worker_model", def_m.as_deref());
                         wa_e_set.update(cx, |w, cx| {
                             w.role_picks.worker_agent = picked;
                             w.role_picks.worker_model = def_m;
@@ -789,7 +789,7 @@ impl Render for SettingsWindow {
                     move |_| SharedString::from(eff_worker_model.clone().unwrap_or_default()),
                     move |v, cx| {
                         let picked = (!v.is_empty()).then(|| v.to_string());
-                        crate::orchestra::set_global_pick("worker_model", picked.as_deref());
+                        moe_host::orchestra::set_global_pick("worker_model", picked.as_deref());
                         wm_e_set.update(cx, |w, cx| {
                             w.role_picks.worker_model = picked;
                             cx.notify();
@@ -818,7 +818,7 @@ impl Render for SettingsWindow {
             let probe_loaded = probe.loaded;
             let mono_cli = mono.clone();
             let (ft, mt, add_t) = (found_t.clone(), missing_t.clone(), add_acc_t.clone());
-            let supports_profiles = crate::accounts::AgentProfile::env_var(a).is_some();
+            let supports_profiles = moe_host::accounts::AgentProfile::env_var(a).is_some();
             let moe_add = moe_for_profiles.clone();
             let desc = match (probe_loaded, &path, &account) {
                 (false, _, _) => "…".to_string(),
@@ -888,7 +888,7 @@ impl Render for SettingsWindow {
                                         .xsmall()
                                         .label(si_t.clone())
                                         .on_click(move |_, _, _| {
-                                            if let Err(e) = crate::accounts::launch_profile_login(&pl) {
+                                            if let Err(e) = moe_host::accounts::launch_profile_login(&pl) {
                                                 tracing::warn!(profile = %pl.id, error = %e, "profile login failed");
                                             }
                                         }),
@@ -929,12 +929,12 @@ impl Render for SettingsWindow {
         );
         // Per project: batch routine [moe] notices into a digest (on) or wake the orchestrator for each (off).
         let mut notices_group = SettingGroup::new().title(i.t("set-notices")).description(i.t("set-notices-hint"));
-        for proj in projects.iter().filter(|p| !crate::orchestra::is_worker_worktree(p)) {
+        for proj in projects.iter().filter(|p| !moe_host::orchestra::is_worker_worktree(p)) {
             let name = proj.file_name().map_or_else(|| proj.display().to_string(), |n| n.to_string_lossy().into_owned());
             let (get_p, set_p) = (proj.clone(), proj.clone());
             notices_group = notices_group.item(SettingItem::new(
                 name,
-                SettingField::switch(move |_| crate::orchestra::notices::batching_enabled(&get_p), move |v, _| crate::orchestra::notices::set_batching(&set_p, v)),
+                SettingField::switch(move |_| moe_host::orchestra::notices::batching_enabled(&get_p), move |v, _| moe_host::orchestra::notices::set_batching(&set_p, v)),
             ));
         }
         let agents_page = SettingPage::new(i.t("set-agents")).icon(Icon::empty().path(ph!("terminal-window"))).groups([roles_group, limit_group, notices_group, agents]);

@@ -4,8 +4,8 @@ use moe_core::council as cn;
 use moe_db::Card;
 use moe_proto::ErrorCode;
 use crate::app::Moe;
-use crate::store;
-use super::{autopilot_enabled, short};
+use moe_host::store;
+use moe_host::orchestra::{autopilot_enabled, short};
 use moe_host::orchestra::council::{set_fsd, budget, Subject, PERMISSION_QUESTION, Admit, Action, OverturnRefusal, Job, Outcome, ts};
 
 impl Moe {
@@ -63,7 +63,7 @@ impl Moe {
                 if let Some(s) = self.session_mut(sid)
                     && matches!(s.t.items.get(idx), Some(moe_core::Item::Permission(p)) if p.answer.is_none())
                 {
-                    crate::app::perm::answer_permission_by_council(s, idx, yes, note);
+                    moe_host::perm::answer_permission_by_council(s, idx, yes, note);
                 }
             }
             // Back to the inbox: Autopilot starts it and the gate finds the acknowledgement.

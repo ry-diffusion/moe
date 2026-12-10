@@ -8,34 +8,9 @@ use moe_core::{Img, Item};
 use serde_json::{Value, json};
 
 use crate::slash::MoeCmd;
-use crate::session::{PendingMessage, Session};
+use moe_host::session::PendingMessage;
 use moe_host::send::{BuiltPrompt, Delivery, Hold, ModelStep, Outgoing};
 use super::*;
-
-/// Answers permission item `idx` when the session's mode allows it without asking:
-/// bypass allows everything once, accept-edits allows file edits. Returns true if answered.
-pub(super) fn auto_answer(s: &mut Session, idx: usize) -> bool {
-    let mode = s.perm_mode.clone();
-    let client = s.client.clone();
-    let Some(Item::Permission(p)) = s.t.items.get_mut(idx) else { return false };
-    // Questions are for the user, whatever the mode.
-    if p.answer.is_some() || !p.questions.is_empty() {
-        return false;
-    }
-    let edit = p.command.is_none() && (p.title.starts_with("Edit") || p.title.starts_with("Write") || p.title.starts_with("MultiEdit"));
-    let allowed = mode == "bypassPermissions" || (mode == "acceptEdits" && edit);
-    // "auto": Claude already decided; a prompt that still arrives is one it judged risky, so the user answers it.
-    if !allowed {
-        return false;
-    }
-    let Some(o) = p.options.iter().find(|o| o.kind == "allow_once").or_else(|| p.options.iter().find(|o| o.kind.starts_with("allow"))) else { return false };
-    tracing::info!(sid = s.id, %mode, title = %p.title, "permission auto-approved by mode");
-    if let Some(c) = client {
-        c.respond(p.rpc_id.clone(), moe_acp::permission_selected(&o.id));
-    }
-    p.answer = Some(o.name.clone());
-    true
-}
 
 impl Moe {
     pub fn pick_images(&mut self, cx: &mut Context<Self>) {
@@ -88,7 +63,7 @@ impl Moe {
     }
 
     pub(super) fn is_busy(&self, sid: u64) -> bool {
-        self.host.sessions.iter().find(|s| s.id == sid).is_some_and(crate::session::Session::turn_active)
+        self.host.sessions.iter().find(|s| s.id == sid).is_some_and(moe_host::session::Session::turn_active)
     }
 
     /// Busy session: the message joins the running turn (steer, ADR 0012); agy can't steer,
@@ -141,7 +116,7 @@ impl Moe {
                 if rule.is_empty() {
                     self.notify_simple("remember", self.i18n.t("mem-usage"), None, moe_plugins::wit_ui::Color::Amber, cx);
                 } else {
-                    match crate::memory::append_rule(&dir, rule) {
+                    match moe_host::memory::append_rule(&dir, rule) {
                         Ok(true) => self.notify_simple("remember", self.i18n.t("mem-saved"), Some(rule.to_string()), moe_plugins::wit_ui::Color::Green, cx),
                         Ok(false) => self.notify_simple("remember", self.i18n.t("mem-exists"), Some(rule.to_string()), moe_plugins::wit_ui::Color::Muted, cx),
                         Err(e) => self.notify_simple("remember", e.to_string(), None, moe_plugins::wit_ui::Color::Red, cx),
@@ -279,7 +254,7 @@ impl Moe {
         if let Some((ckpt_dir, ref_name)) = checkpoint {
             cx.background_executor()
                 .spawn(async move {
-                    if let Err(e) = crate::checkpoint::capture(&ckpt_dir, &ref_name) {
+                    if let Err(e) = moe_host::checkpoint::capture(&ckpt_dir, &ref_name) {
                         tracing::debug!(ref_name, error = %e, "checkpoint skipped");
                     }
                 })
@@ -389,7 +364,7 @@ impl Moe {
         let pending = s.queued.iter().rfind(|m| m.system.is_none());
         match pending {
             Some(m) if m.changing => {}
-            Some(m) if !m.take_back_failed => self.queue_action(id, m.id, QueueAction::TakeBack, window, cx),
+            Some(m) if !m.take_back_failed => self.queue_action(id, m.id, moe_host::queue::QueueAction::TakeBack, window, cx),
             _ if s.running => {
                 let key = s.key.clone();
                 let _ = self.ui_command(moe_proto::Command::Cancel { session_id: key }, cx);
@@ -552,8 +527,8 @@ impl Moe {
         if let Some(c) = card
             && self.move_card(c, "needs_you", Some(&text), cx).is_ok()
         {
-            if let Some(card) = crate::store::read("card", |db| db.card(c)) {
-                self.council_consider(&card, crate::orchestra::Subject::Escalation, text, cx);
+            if let Some(card) = moe_host::store::read("card", |db| db.card(c)) {
+                self.council_consider(&card, moe_host::orchestra::Subject::Escalation, text, cx);
             }
             return;
         }

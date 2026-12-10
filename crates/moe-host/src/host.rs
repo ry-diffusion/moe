@@ -113,6 +113,16 @@ pub struct CardMeta {
     pub sent_back: bool,
 }
 
+/// Did the card's latest move send it back to building from validating or ready (failed
+/// gates, a review, a failed integration)? The move log is the signal; the note prefixes
+/// Moe writes are only the fallback for a card with no move logged.
+pub fn sent_back(events: &[moe_db::CardEvent], note: Option<&str>) -> bool {
+    match events.iter().rev().find(|e| e.kind == "move") {
+        Some(e) => e.text.starts_with("validating → building") || e.text.starts_with("ready → building"),
+        None => note.is_some_and(|n| n.starts_with("gates failed") || n.starts_with("integration failed")),
+    }
+}
+
 /// A project's orchestrator settings (WIP limit, agent/model picks, base branch).
 #[derive(Clone, Default)]
 pub struct BoardPrefs {
@@ -189,6 +199,14 @@ pub struct Host {
     /// The user's display names and icons for projects (Editar projeto).
     pub project_names: BTreeMap<String, String>,
     pub custom_icons: BTreeMap<String, String>,
+    /// Project folders, like Claude Desktop's projects; sessions group under them by cwd (card #453).
+    pub projects: Vec<PathBuf>,
+    /// Uploaded images kept until a `Send` picks them up (card #453).
+    pub blob_stash: Vec<moe_core::Img>,
+    /// Worktrees found per project (`git worktree list`), main checkout excluded.
+    pub worktrees: HashMap<PathBuf, Vec<crate::projects::Worktree>>,
+    /// Discovered icon per project (`None` while it is being looked up or when there is none).
+    pub project_icons: HashMap<PathBuf, Option<PathBuf>>,
     /// Per-project orchestrator settings read from SQLite (version of the board it was read at, when, the values).
     pub board_prefs: std::cell::RefCell<HashMap<PathBuf, (u64, Instant, BoardPrefs)>>,
     // ---- sleeps, keep-awake and check watches (card #449, stage 3) ----
@@ -266,6 +284,10 @@ impl Host {
             limits_in_flight: false,
             project_names: BTreeMap::new(),
             custom_icons: BTreeMap::new(),
+            projects: Vec::new(),
+            blob_stash: Vec::new(),
+            worktrees: HashMap::new(),
+            project_icons: HashMap::new(),
             board_prefs: std::cell::RefCell::default(),
             sleeps: moe_core::sleep::Sleeps::default(),
             limit_mode: moe_core::sleep::LimitMode::default(),

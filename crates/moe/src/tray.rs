@@ -162,9 +162,9 @@ impl Moe {
                 None => by_project.push((&c.project, 1)),
             }
         }
-        let wip_limit = by_project.iter().map(|(p, _)| crate::orchestra::wip_limit(Path::new(p))).sum();
+        let wip_limit = by_project.iter().map(|(p, _)| moe_host::orchestra::wip_limit(Path::new(p))).sum();
         let wip = by_project.iter().map(|(_, n)| n).sum();
-        Snapshot { lang: self.i18n.lang, sessions, needs_you, wip_limit, wip, gates: crate::orchestra::gates_running(), holders: 0 }
+        Snapshot { lang: self.i18n.lang, sessions, needs_you, wip_limit, wip, gates: moe_host::orchestra::gates_running(), holders: 0 }
     }
 }
 
@@ -321,7 +321,7 @@ mod native {
                 let loaded: Vec<String> = moe.map_or_default(|m| m.read(cx).host.sessions.iter().map(|s| s.key.clone()).collect());
                 let mut all = loaded.clone();
                 if let Some(m) = cx.try_global::<CurrentMoe>().and_then(|g| g.0.upgrade()) {
-                    m.read(cx).host.sessions.iter().for_each(crate::app::stop_agent);
+                    m.read(cx).host.sessions.iter().for_each(moe_host::session::stop_agent);
                 }
                 for k in orphan_holders(&loaded, sock_keys(&moe_acp::hold::run_dir())) {
                     let key = k.clone();
@@ -464,7 +464,7 @@ mod windows_tray {
             let loaded: Vec<String> = moe.map(|m| m.read(cx).host.sessions.iter().map(|s| s.key.clone()).collect()).unwrap_or_default();
             let mut all = loaded.clone();
             if let Some(m) = cx.try_global::<CurrentMoe>().and_then(|g| g.0.upgrade()) {
-                m.read(cx).host.sessions.iter().for_each(crate::app::stop_agent);
+                m.read(cx).host.sessions.iter().for_each(moe_host::session::stop_agent);
             }
             for k in orphan_holders(&loaded, sock_keys(&moe_acp::hold::run_dir())) {
                 let key = k.clone();

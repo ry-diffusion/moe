@@ -9,6 +9,7 @@
 #![cfg_attr(test, allow(clippy::disallowed_methods))] // tests may spawn unnamed threads
 
 pub mod accounts;
+pub mod board;
 pub mod checkpoint;
 pub mod checks;
 pub mod connect;
@@ -17,14 +18,18 @@ pub mod host;
 pub mod iostats;
 pub mod keep_awake;
 pub mod limits;
+pub mod mcp;
 pub mod mcp_rules;
 pub mod memory;
 pub mod migrate;
 pub mod moe_cards;
 pub mod orchestra;
 pub mod pending;
+pub mod perm;
 pub mod queue;
+pub mod read;
 pub mod platform;
+pub mod projects;
 pub mod plugin_glue;
 pub mod resources;
 pub mod send;
@@ -33,3 +38,4 @@ pub mod sessions;
 pub mod settings;
 pub mod store;
 pub mod work;
+pub mod write;

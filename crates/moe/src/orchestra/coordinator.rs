@@ -4,8 +4,8 @@ use gpui::Context;
 use moe_db::Card;
 use moe_core::Item;
 use crate::app::Moe;
-use crate::store;
-use super::{notices, is_worker_worktree, cards_json, role_pick, coordinator_prompt, LEASE, short};
+use moe_host::store;
+use moe_host::orchestra::{notices, is_worker_worktree, cards_json, role_pick, coordinator_prompt, LEASE, short};
 use moe_host::orchestra::coordinator::{compaction_followup, CompactionFollowup, budget_stops_worker};
 
 impl Moe {
@@ -177,7 +177,7 @@ impl Moe {
         cx.spawn(async move |this, cx| {
             loop {
                 let Ok(edits) = this.update(cx, |this, _| this.host.card_edits) else { return };
-                let snap = crate::store::call("board snapshot", |db| crate::app::build_board_snapshot(db)).await;
+                let snap = moe_host::store::call("board snapshot", |db| moe_host::board::build_board_snapshot(db)).await;
                 let again = this.update(cx, |this, cx| {
                     let mut again = std::mem::take(&mut this.host.board_again);
                     match snap {

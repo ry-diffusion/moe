@@ -10,9 +10,10 @@ use gpui::component::text::TextView;
 use gpui::component::{Icon, h_flex, v_flex};
 use moe_core::{Decision, Item, Next, Segment, Step, StepStatus, Tool};
 
-use crate::app::{Moe, TranscriptView, decision_text};
+use crate::app::{Moe, TranscriptView};
+use moe_host::plugin_glue::decision_text;
 use crate::ph;
-use crate::session::{Session, ago};
+use moe_host::session::{Session, ago};
 use crate::spinner::ispinner;
 use crate::theme::{Pal, z};
 use super::*;
@@ -48,16 +49,16 @@ impl Moe {
                 let more = kind != "note" || text.lines().count() > 1;
                 // "[moe] card #N … moved A → B: note" reads as a card; queued notes (joined with
                 // "\n[moe] ") get one card each. Any other line keeps the compact row.
-                let moves: Vec<Option<crate::moe_cards::Moved>> = if kind == "note" {
-                    text.split("\n[moe] ").enumerate().map(|(n, seg)| crate::moe_cards::moved(&if n == 0 { seg.to_string() } else { format!("[moe] {seg}") })).collect()
+                let moves: Vec<Option<moe_host::moe_cards::Moved>> = if kind == "note" {
+                    text.split("\n[moe] ").enumerate().map(|(n, seg)| moe_host::moe_cards::moved(&if n == 0 { seg.to_string() } else { format!("[moe] {seg}") })).collect()
                 } else {
                     vec![]
                 };
-                let mcards: Vec<crate::moe_cards::MoeCard> = if !moves.is_empty() && moves.iter().all(Option::is_some) {
+                let mcards: Vec<moe_host::moe_cards::MoeCard> = if !moves.is_empty() && moves.iter().all(Option::is_some) {
                     moves
                         .into_iter()
                         .flatten()
-                        .map(|m| crate::moe_cards::MoeCard {
+                        .map(|m| moe_host::moe_cards::MoeCard {
                             icon: ph!("columns"),
                             key: "mc-moved".into(),
                             args: vec![("n", format!("#{}", m.id))],
@@ -66,7 +67,7 @@ impl Moe {
                             detail: m.note,
                             failed: false,
                             live: false,
-                            target: Some(crate::moe_cards::Target::Card(m.id)),
+                            target: Some(moe_host::moe_cards::Target::Card(m.id)),
                         })
                         .collect()
                 } else {

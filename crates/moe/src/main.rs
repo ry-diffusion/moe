@@ -8,7 +8,6 @@
 
 use moe_core::{ansi, ph, text};
 use moe_ui::{shimmer, spinner, tiles};
-use moe_host::{accounts, checkpoint, checks, design_link, session, settings, store, iostats, keep_awake, limits, memory, moe_cards, resources};
 mod app;
 mod autopilot_dialog;
 mod assets;
@@ -117,7 +116,7 @@ pub fn menus(i: &I18n) -> Vec<Menu> {
 pub fn save_sessions(cx: &mut App) {
     let started = std::time::Instant::now();
     let stats = cx.try_global::<tray::CurrentMoe>().and_then(|g| g.0.upgrade()).map(|m| m.read(cx).save_all());
-    store::flush();
+    moe_host::store::flush();
     tracing::info!(ms = started.elapsed().as_millis() as u64, ?stats, "quit save done");
 }
 
@@ -128,7 +127,7 @@ pub fn restart(cx: &mut App) {
     // Save (and drain the writer, bounded at 30 s) BEFORE the relauncher starts: it reopens
     // Moe after ~1 s, and a new instance must not read the DB while this one is still writing.
     save_sessions(cx);
-    match platform::relaunch(&exe) {
+    match moe_host::platform::relaunch(&exe) {
         Ok(()) => {
             platform::shutdown_tray();
             cx.quit();
@@ -228,7 +227,7 @@ fn main() -> Result<()> {
         // bundle.sh: compile the bundled plugins into the wasm cache so the first launch of this build starts fast.
         Some("warm-plugins") => {
             init_tracing(false);
-            let n = moe_plugins::warm_compile_cache(&app::plugins::builtin_plugins_dir());
+            let n = moe_plugins::warm_compile_cache(&moe_host::plugin_glue::builtin_plugins_dir());
             println!("warmed {n} plugin(s)");
             return Ok(());
         }
@@ -326,7 +325,7 @@ fn main() -> Result<()> {
         cx.bind_keys([KeyBinding::new("up", AskUp, ask), KeyBinding::new("down", AskDown, ask), KeyBinding::new("enter", AskEnter, ask), KeyBinding::new("cmd-enter", AskSubmit, ask)]);
         #[cfg(not(target_os = "macos"))]
         cx.bind_keys([KeyBinding::new("up", AskUp, ask), KeyBinding::new("down", AskDown, ask), KeyBinding::new("enter", AskEnter, ask), KeyBinding::new("ctrl-enter", AskSubmit, ask)]);
-        let lang = settings::Settings::load().lang.as_deref().and_then(moe_i18n::Lang::from_code).unwrap_or_else(moe_i18n::Lang::detect);
+        let lang = moe_host::settings::Settings::load().lang.as_deref().and_then(moe_i18n::Lang::from_code).unwrap_or_else(moe_i18n::Lang::detect);
         cx.set_menus(menus(&I18n::new(lang)));
         cx.on_action(|_: &Quit, cx| {
             save_sessions(cx);
@@ -339,12 +338,12 @@ fn main() -> Result<()> {
         cx.on_action(|_: &RestartMoe, cx| restart(cx));
         cx.on_action(|_: &OpenLogs, _| {
             let logs = moe_db::logs_dir().join("moe.log");
-            let _ = platform::open_path(logs.as_os_str());
+            let _ = moe_host::platform::open_path(logs.as_os_str());
         });
         cx.on_action(|_: &OpenPluginsDir, _| {
             let dir = moe_plugins::plugins_dir();
             let _ = std::fs::create_dir_all(&dir);
-            let _ = platform::open_path(dir.as_os_str());
+            let _ = moe_host::platform::open_path(dir.as_os_str());
         });
 
         open_main_window(cx);

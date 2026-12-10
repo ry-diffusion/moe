@@ -3,7 +3,7 @@ use gpui::{Context, Window};
 use moe_core::Img;
 use serde_json::json;
 
-use crate::session::PendingMessage;
+use moe_host::session::PendingMessage;
 use moe_host::queue::{ChangeDone, Next, QueuePlan, SteerDone};
 use super::*;
 
@@ -69,7 +69,7 @@ impl Moe {
         }).detach();
     }
 
-    pub fn queue_action(&mut self, sid: u64, mid: u64, action: QueueAction, window: &mut Window, cx: &mut Context<Self>) {
+    pub fn queue_action(&mut self, sid: u64, mid: u64, action: moe_host::queue::QueueAction, window: &mut Window, cx: &mut Context<Self>) {
         match self.host.plan_queue_action(sid, mid, action) {
             QueuePlan::Nothing => return,
             QueuePlan::ChangeSteer { client, acp, generation, now } => {
@@ -208,11 +208,11 @@ mod pending_tests {
 
     #[test]
     fn restore_keeps_queue_order_and_folds_the_digest_into_the_notices() {
-        let mut s = crate::session::Session::new(7, AgentKind::Claude, std::path::PathBuf::from("/tmp"), moe_core::Level::default());
+        let mut s = moe_host::session::Session::new(7, AgentKind::Claude, std::path::PathBuf::from("/tmp"), moe_core::Level::default());
         s.key = "abc".into();
         let mut sessions = vec![s];
         let mut snap = Snapshot::default();
-        let msgs = [("one", None), ("two", Some("note")), ("three", None)].map(|(t, sys)| store_message(&crate::session::PendingMessage::new(t.into(), vec![], sys)));
+        let msgs = [("one", None), ("two", Some("note")), ("three", None)].map(|(t, sys)| store_message(&moe_host::session::PendingMessage::new(t.into(), vec![], sys)));
         snap.queued.insert("abc".into(), msgs.to_vec());
         snap.coord_queue.insert("abc".into(), vec!["first".into()]);
         snap.coord_later.insert("abc".into(), vec![StoredRoutine { key: "1".into(), line: "#1 → done".into() }]);

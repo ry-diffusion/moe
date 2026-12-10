@@ -16,7 +16,7 @@ use moe_acp::AgentKind;
 use moe_core::Level;
 
 use super::Moe;
-use crate::session::Session;
+use moe_host::session::Session;
 
 /// A headless `Moe` in a test window. Every test passes its own project paths: the in-memory
 /// database is shared by the whole test binary.
@@ -31,7 +31,7 @@ pub(crate) fn moe(cx: &mut TestAppContext) -> (Entity<Moe>, &mut VisualTestConte
     cx.executor().allow_parking();
     cx.update(gpui::component::init);
     // `save_pending` backs the database up into the data dir the first time; mark it done so a test never writes there.
-    crate::store::with("test: no pending backup", |db| db.set_setting("pending_backup", "test"));
+    moe_host::store::with("test: no pending backup", |db| db.set_setting("pending_backup", "test"));
     let (view, vcx) = cx.add_window_view(Moe::new);
     // Sessions other tests saved into the shared database are not this test's.
     view.update(vcx, |m, _| {
@@ -58,12 +58,12 @@ pub(crate) fn add_session(moe: &Entity<Moe>, vcx: &mut VisualTestContext, key: &
 
 /// A card in the shared in-memory database; returns its id.
 pub(crate) fn new_card(project: &str, title: &str) -> i64 {
-    crate::store::with("test: add card", |db| db.add_card(&moe_db::NewCard { project: project.into(), title: title.into(), ..Default::default() })).expect("card added")
+    moe_host::store::with("test: add card", |db| db.add_card(&moe_db::NewCard { project: project.into(), title: title.into(), ..Default::default() })).expect("card added")
 }
 
 /// Puts the database's current copy of the card in the entity's cards caches (as the board snapshot would).
 pub(crate) fn adopt_card(moe: &Entity<Moe>, vcx: &mut VisualTestContext, id: i64) -> moe_db::Card {
-    let card = crate::store::with("test: read card", |db| db.card(id)).expect("card read");
+    let card = moe_host::store::with("test: read card", |db| db.card(id)).expect("card read");
     moe.update(vcx, |m, _| {
         std::sync::Arc::make_mut(&mut m.host.cards_by_id).insert(id, card.clone());
         let sorted = std::sync::Arc::make_mut(&mut m.host.cards_sorted);
@@ -75,8 +75,8 @@ pub(crate) fn adopt_card(moe: &Entity<Moe>, vcx: &mut VisualTestContext, id: i64
 
 /// The card as the database holds it now, after the writer thread drained its queue.
 pub(crate) fn db_card(id: i64) -> moe_db::Card {
-    crate::store::flush();
-    crate::store::with("test: read card", |db| db.card(id)).expect("card read")
+    moe_host::store::flush();
+    moe_host::store::with("test: read card", |db| db.card(id)).expect("card read")
 }
 
 /// A sessions-MCP call by the tokenless session `from`, answered as its caller would see it (see `mcp.rs`).

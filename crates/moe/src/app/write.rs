@@ -12,54 +12,21 @@
 use std::path::PathBuf;
 
 use gpui::Context;
-use moe_acp::AgentKind;
 use moe_core::{Img, Item};
-use moe_proto::{Command, Delivery as Priority, ErrorCode, ImageRef};
+use moe_proto::{Command, ErrorCode, ImageRef};
 use serde_json::{Value, json};
 
-use super::mcp::{Delivery as How, delivery, may_stop};
+use moe_host::mcp_rules::Delivery as How;
+use moe_host::write::{AnswerPlan, Failure, bad, delivered, missing, priority_code, refused};
 use super::*;
 use crate::client::Client;
-use crate::session::PendingMessage;
-
-type Failure = (ErrorCode, String);
-
-/// Uploaded images the host keeps until a `Send` picks them up (a client uploads, then sends).
-const STASH_MAX: usize = 32;
+use moe_host::session::PendingMessage;
 
 /// What `deliver_message` did: the kind (`sent`, `steered`, `queued`, `interrupted`, or `held` when the loop guard
 /// stopped a repeat) and the sentence the MCP tool answers with.
 pub(super) struct Delivered {
     pub kind: &'static str,
     pub text: String,
-}
-
-fn priority_code(p: Option<Priority>) -> &'static str {
-    match p.unwrap_or_default() {
-        Priority::Now => "now",
-        Priority::Next => "next",
-        Priority::Later => "later",
-    }
-}
-
-fn bad(e: impl Into<String>) -> Failure {
-    (ErrorCode::BadRequest, e.into())
-}
-
-fn missing(e: impl Into<String>) -> Failure {
-    (ErrorCode::NotFound, e.into())
-}
-
-/// A refusal from a shared function, as a protocol error: the role gate is `Forbidden`, a bad argument `BadRequest`.
-fn refused(e: String) -> Failure {
-    let code = if e.contains("may only stop") {
-        ErrorCode::Forbidden
-    } else if e.starts_with("priority must be") {
-        ErrorCode::BadRequest
-    } else {
-        ErrorCode::NotFound
-    };
-    (code, e)
 }
 
 impl Moe {
@@ -70,15 +37,11 @@ impl Moe {
         if !user {
             self.auto_unarchive(id, cx);
         }
-        let s = self.host.sessions.iter().find(|s| s.id == id).ok_or("no such session")?;
-        // The user's composer counts a connecting agent as busy; a note from a session waits only on a running turn.
-        let busy = if user { s.turn_active() } else { s.running };
-        // agy speaks plain ACP: no _moe/steer, so "next" waits for the turn's end.
-        let how = delivery(busy, priority, s.running && s.agent != AgentKind::Agy)?;
+        let how = self.host.delivery_how(user, id, priority)?;
         let (text, system) = if user {
             (msg, None)
         } else {
-            let sender = from.and_then(|f| self.host.sessions.iter().find(|s| s.id == f)).map_or_else(|| "another session".to_string(), |f| format!("session {} ({})", f.id, f.display_title()));
+            let sender = self.host.sender_label(from);
             if let Some(note) = self.guard_repeat(from, id, &msg, cx) {
                 return Ok(Delivered { kind: "held", text: note });
             }
@@ -112,28 +75,15 @@ impl Moe {
                 cx.notify();
             }
         }
-        let (kind, text) = match how {
-            How::Send => ("sent", format!("sent: session {id} starts a turn with it")),
-            How::Steer => ("steered", format!("steered: session {id} reads it in its current turn")),
-            How::Queue => ("queued", format!("queued: session {id} reads it when its turn ends")),
-            How::Interrupt => ("interrupted", format!("interrupted: session {id}'s turn was stopped; it reads this next")),
-        };
+        let (kind, text) = delivered(how, id);
         Ok(Delivered { kind, text })
     }
 
     /// Starts a session and, with a `prompt`, sends it. Returns its key. Shared by `start_session` and `NewSession`.
     pub(super) fn start_session(&mut self, from: Option<u64>, title: Option<&str>, prompt: Option<String>, agent: Option<&str>, cwd: Option<PathBuf>, cx: &mut Context<Self>) -> String {
-        let parent = from.and_then(|f| self.host.sessions.iter().find(|s| s.id == f));
-        let agent = agent.and_then(AgentKind::from_code).or(parent.map(|p| p.agent)).unwrap_or(self.agent);
-        let cwd = cwd.filter(|p| p.is_dir()).or(parent.map(|p| p.cwd.clone())).unwrap_or_else(|| self.cwd.clone());
+        let (agent, cwd) = self.host.start_target(from, agent, cwd, self.agent, &self.cwd);
         let id = self.create_session(agent, cwd, from, cx);
-        if let Some(s) = self.session_mut(id) {
-            if let Some(t) = title {
-                s.title = t.to_string();
-            } else if let Some(p) = &prompt {
-                s.title = p.chars().take(70).collect();
-            }
-        }
+        self.host.name_new_session(id, title, prompt.as_deref());
         if let Some(p) = prompt {
             self.send_user(id, p, vec![], cx);
         }
@@ -143,12 +93,7 @@ impl Moe {
     /// Cancels session `id`'s turn and, with `end`, archives it and returns its card to the inbox. `from` is the
     /// calling session, gated by [`may_stop`]; `None` is the user. Shared by `stop_session`, `Stop` and `Cancel`.
     pub(super) fn stop_session(&mut self, from: Option<u64>, id: u64, end: bool, reason: &str, cx: &mut Context<Self>) -> Result<String, String> {
-        let s = self.host.sessions.iter().find(|s| s.id == id).ok_or("no such session")?;
-        if let Some(f) = from.and_then(|f| self.host.sessions.iter().find(|s| s.id == f)) {
-            let mine = s.role == "worker" && s.card_id.is_some() && self.project_of(id) == self.project_of(f.id);
-            may_stop(f.id, &f.role, id, s.parent, mine)?;
-        }
-        let (running, card) = (s.running, s.card_id.filter(|_| s.role == "worker"));
+        let moe_host::write::StopTarget { running, card } = self.host.stop_target(from, id)?;
         tracing::info!(sid = id, end, reason, from = ?from, "stop_session");
         if running {
             self.cancel_turn(id, cx);
@@ -160,23 +105,16 @@ impl Moe {
             s.halt_and_archive();
         }
         self.save(id);
-        if let Some(c) = card.and_then(|c| crate::store::read("card", |db| db.card(c))).filter(|c| !matches!(c.lane.as_str(), "ready" | "done")) {
-            crate::store::send("release", move |db| db.release(c.id));
+        if let Some(c) = card.and_then(|c| moe_host::store::read("card", |db| db.card(c))).filter(|c| !matches!(c.lane.as_str(), "ready" | "done")) {
+            moe_host::store::send("release", move |db| db.release(c.id));
             let _ = self.move_card(c.id, "inbox", Some(&format!("worker ended: {reason}")), cx);
         }
         cx.notify();
         Ok(format!("ended: session {id} stopped and archived{}", card.map_or(String::new(), |c| format!("; card #{c} back to the inbox"))))
     }
 
-    /// Keeps an image for the `Send` that names it by hash. In process the image keeps its design metadata.
     pub(crate) fn stash_image(&mut self, img: Img) -> ImageRef {
-        let r = ImageRef { mime: img.mime.clone(), sha256: img.sha256().to_string() };
-        self.blob_stash.retain(|i| i.sha256() != r.sha256);
-        self.blob_stash.push(img);
-        if self.blob_stash.len() > STASH_MAX {
-            self.blob_stash.remove(0);
-        }
-        r
+        self.host.stash_image(img)
     }
 
     /// Serves one session write command. `caller` is the session on whose behalf it runs (`None`: the user's own UI).
@@ -185,22 +123,12 @@ impl Moe {
         match cmd {
             Command::NewSession { title, prompt, agent, cwd, model, effort, perm_mode } => {
                 let key = self.start_session(caller, title.as_deref(), prompt.clone(), agent.as_deref(), Some(PathBuf::from(cwd)), cx);
-                if let Some(s) = self.host.sessions.iter_mut().find(|s| s.key == key) {
-                    if model.is_some() {
-                        s.model.clone_from(model);
-                    }
-                    if effort.is_some() {
-                        s.effort.clone_from(effort);
-                    }
-                    if let Some(p) = perm_mode {
-                        s.perm_mode.clone_from(p);
-                    }
-                }
+                self.host.apply_new_session_choices(&key, model, effort, perm_mode);
                 Ok(json!({"session_id": key, "status": "started"}))
             }
             Command::Send { session_id, message, priority, images } => {
                 let id = id_of(self, session_id)?;
-                let images = images.iter().map(|r| self.take_stashed(r)).collect::<Result<Vec<_>, _>>()?;
+                let images = images.iter().map(|r| self.host.take_stashed(r)).collect::<Result<Vec<_>, _>>()?;
                 let d = self.deliver_message(caller, caller.is_none(), id, message.clone(), images, priority_code(*priority), cx).map_err(refused)?;
                 Ok(json!({"delivery": d.kind, "message": d.text}))
             }
@@ -221,33 +149,15 @@ impl Moe {
             }
             Command::AnswerPermission { session_id, index, option_id, answers, remember } => {
                 let id = id_of(self, session_id)?;
-                let s = self.host.sessions.iter().find(|s| s.id == id).ok_or_else(|| missing("no such session"))?;
-                let Some(Item::Permission(p)) = s.t.items.get(*index) else { return Err(missing(format!("item {index} is not a permission request"))) };
-                if p.answer.is_some() {
-                    return Err((ErrorCode::Conflict, "already answered".into()));
-                }
-                match (option_id, answers, remember) {
-                    (Some(option_id), None, None) => {
-                        let option = p.options.iter().position(|o| o.id == *option_id).ok_or_else(|| bad(format!("no option {option_id:?}")))?;
-                        self.apply_permission_answer(id, *index, option, cx);
-                    }
-                    (None, Some(answers), None) => {
-                        if p.questions.is_empty() {
-                            return Err(bad("this request has no questions"));
+                match self.host.answer_plan(id, *index, option_id.as_deref(), answers.is_some(), *remember)? {
+                    AnswerPlan::Option(option) => self.apply_permission_answer(id, *index, option, cx),
+                    AnswerPlan::Questions => {
+                        if let Some(answers) = answers {
+                            self.apply_answers(id, *index, answers.clone());
                         }
-                        self.apply_answers(id, *index, answers.clone());
                         cx.notify();
                     }
-                    (None, None, Some(r)) => {
-                        let Some(tool) = &p.tool else { return Err(bad("this request names no tool, so no rule can be made")) };
-                        // An argument tool without its argument would make a rule for the whole tool.
-                        if p.target.is_none() && moe_core::permrules::takes_argument(tool) {
-                            return Err(bad("this request has no argument to make a rule from"));
-                        }
-                        let verdict = if *r == moe_proto::Remember::Always { moe_core::permrules::Verdict::Allow } else { moe_core::permrules::Verdict::Deny };
-                        self.apply_rule_answer(id, *index, verdict, cx);
-                    }
-                    _ => return Err(bad("answer with exactly one of option_id, answers or remember")),
+                    AnswerPlan::Rule(verdict) => self.apply_rule_answer(id, *index, verdict, cx),
                 }
                 Ok(json!({"answered": true}))
             }
@@ -264,11 +174,6 @@ impl Moe {
             }
             other => Err((ErrorCode::UnknownCommand, format!("{} is not a session write command", other.kind()))),
         }
-    }
-
-    fn take_stashed(&mut self, r: &ImageRef) -> Result<Img, Failure> {
-        let at = self.blob_stash.iter().position(|i| i.sha256() == r.sha256).ok_or_else(|| bad(format!("image {} was not uploaded", r.sha256)))?;
-        Ok(self.blob_stash.remove(at))
     }
 
     /// Runs `cmd` through the in-process client and returns its reply: a send, a pump and a poll on the shared hub,
@@ -336,7 +241,7 @@ mod tests {
     use super::*;
     use crate::app::characterization::{add_session, mcp_call, moe};
 
-    fn set(m: &gpui::Entity<Moe>, vcx: &mut gpui::VisualTestContext, id: u64, f: impl FnOnce(&mut crate::session::Session)) {
+    fn set(m: &gpui::Entity<Moe>, vcx: &mut gpui::VisualTestContext, id: u64, f: impl FnOnce(&mut moe_host::session::Session)) {
         m.update(vcx, |m, _| f(m.session_mut(id).expect("session")));
     }
 
@@ -389,7 +294,7 @@ mod tests {
         let cmd = |k: &str| Command::Send { session_id: k.into(), message: "x".into(), priority: None, images: vec![] };
         assert_eq!(run(&m, vcx, cmd("nobody"), Some(boss)).unwrap_err().0, ErrorCode::NotFound);
         // What was queued is saved in pending_queues (ADR 0038) by key, for both.
-        let snap = crate::store::load_pending();
+        let snap = moe_host::store::load_pending();
         assert_eq!(snap.queued[&ka].len(), snap.queued[&kb].len());
     }
 
@@ -599,7 +504,7 @@ mod tests {
         assert!(answer_of(&m, vcx, id, 2).is_some());
         m.update(vcx, |m, _| {
             m.host.perm_rules.clear();
-            super::super::perm::save_rules(&m.host.perm_rules);
+            moe_host::perm::save_rules(&m.host.perm_rules);
         });
     }
 
