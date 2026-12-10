@@ -310,7 +310,7 @@ impl Moe {
         }
         self.ensure_ticking(cx);
         // The host path (ADR 0049, 1.6): what the fold just changed reaches the client mirror as events.
-        if super::read::host_sessions_enabled() {
+        if moe_host::read::host_sessions_enabled() {
             self.sync_session_mirror(cx);
         }
         if is_stream_chunk {

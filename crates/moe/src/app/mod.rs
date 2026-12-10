@@ -163,7 +163,6 @@ pub struct Moe {
     /// The client the composer and the permission buttons issue commands through.
     ui_client: Option<crate::client::Transport>,
     /// Images uploaded (or attached in the composer) that a `Send` has not picked up yet.
-    blob_stash: Vec<moe_core::Img>,
     /// Cards whose linked frame moved past its linked fingerprint: the frame to compare (doc, frame).
     pub design_changed: std::collections::HashMap<i64, (String, i64)>,
     /// The "Link design" popup: the card being linked and what the design tool offered (ADR 0028).
@@ -372,7 +371,6 @@ impl Moe {
             board_client: None,
             session_client: None,
             ui_client: None,
-            blob_stash: Vec::new(),
             board_lanes_scroll: gpui::ScrollHandle::new(),
             launched: false,
             loop_guard: moe_core::loopguard::LoopGuard::default(),

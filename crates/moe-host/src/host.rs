@@ -201,6 +201,8 @@ pub struct Host {
     pub custom_icons: BTreeMap<String, String>,
     /// Project folders, like Claude Desktop's projects; sessions group under them by cwd (card #453).
     pub projects: Vec<PathBuf>,
+    /// Uploaded images kept until a `Send` picks them up (card #453).
+    pub blob_stash: Vec<moe_core::Img>,
     /// Worktrees found per project (`git worktree list`), main checkout excluded.
     pub worktrees: HashMap<PathBuf, Vec<crate::projects::Worktree>>,
     /// Discovered icon per project (`None` while it is being looked up or when there is none).
@@ -283,6 +285,7 @@ impl Host {
             project_names: BTreeMap::new(),
             custom_icons: BTreeMap::new(),
             projects: Vec::new(),
+            blob_stash: Vec::new(),
             worktrees: HashMap::new(),
             project_icons: HashMap::new(),
             board_prefs: std::cell::RefCell::default(),
