@@ -108,6 +108,15 @@ fn set_execution_state(flags: u32) -> u32 {
     unsafe { SetThreadExecutionState(flags) }
 }
 
+/// No battery or lid-sleep reading off macOS (card #459).
+pub fn on_battery() -> Option<bool> {
+    None
+}
+
+pub fn clamshell_sleep_since(_since: i64) -> bool {
+    false
+}
+
 pub struct KeepAwake;
 
 impl KeepAwake {

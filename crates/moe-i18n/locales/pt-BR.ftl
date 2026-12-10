@@ -841,3 +841,5 @@ retry-notice-exhausted = "{ $title }" foi cortada por { $reason } e não voltou 
 retry-notice-chat = "{ $title }" foi cortada por { $reason }. Continue quando puder.
 set-auto-continue = Continuar depois de erros passageiros
 set-auto-continue-hint = Quando o turno de um worker ou do orquestrador é cortado por o computador dormir, erro de rede, API sobrecarregada ou resposta cortada, manda um "continue" (30 s, 2 min, 10 min; no máximo 3 por hora). Desligado por padrão.
+lid-warning-title = Moe
+lid-warning-body = Agentes trabalhando: com a tampa fechada na bateria o Mac dorme. Ligue na tomada com monitor externo ou deixe a tampa aberta.
