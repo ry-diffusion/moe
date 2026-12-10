@@ -368,7 +368,7 @@ pub fn apply_pending(snap: &pending::Snapshot, sessions: &mut [Session], coord_q
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
     use moe_acp::AgentKind;
     use moe_core::Level;
@@ -381,7 +381,7 @@ mod tests {
 
     // The store is one in-memory database per process (never the real moe.db), so tests that
     // write `pending_queues` run one at a time.
-    static ONE_AT_A_TIME: Mutex<()> = Mutex::new(());
+    pub(crate) static ONE_AT_A_TIME: Mutex<()> = Mutex::new(());
 
     /// Handoff test (card #353): what the owner of `pending_queues` saves, a fresh owner reloads and gets the same.
     #[test]

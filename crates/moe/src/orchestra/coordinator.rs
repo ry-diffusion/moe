@@ -1,5 +1,5 @@
 use std::path::{Path, PathBuf};
-use std::time::{Duration, Instant};
+use std::time::Duration;
 use gpui::Context;
 use moe_db::Card;
 use moe_core::Item;
@@ -103,9 +103,7 @@ impl Moe {
         if let Some(s) = self.session_mut(cid) {
             s.halt_and_archive();
         }
-        self.host.coord_queue.remove(&cid);
-        self.host.coord_later.remove(&cid);
-        self.persist_pending();
+        self.host.forget_coordinator(cid);
         self.save(cid);
         tracing::info!(project = %project.display(), cid, "orchestrator stopped");
         self.board_changed(cx);
@@ -118,17 +116,7 @@ impl Moe {
             tracing::debug!(project = %project.display(), urgent, "coordinator notice dropped: the project has no live coordinator");
             return;
         };
-        let q = self.host.coord_queue.entry(cid).or_default();
-        // A waking notice carries the routine ones held back so far.
-        if let Some((_, items)) = self.host.coord_later.remove(&cid) {
-            q.push(notices::digest(&items));
-        }
-        if urgent {
-            q.insert(0, format!("URGENT: {text}"));
-        } else {
-            q.push(text);
-        }
-        self.persist_pending();
+        self.host.queue_notice(cid, text, urgent);
         self.flush_coordinator(cid, cx);
     }
 
@@ -143,11 +131,7 @@ impl Moe {
             Ok(d) => d,
             Err(full) => return self.notify_coordinator(project, full, false, cx),
         };
-        let (_, items) = self.host.coord_later.entry(cid).or_insert_with(|| (Instant::now(), vec![]));
-        let first = items.is_empty();
-        items.push(notices::Routine { key, line });
-        self.persist_pending();
-        if first {
+        if self.host.hold_routine(cid, key, line) {
             cx.spawn(async move |this, cx| {
                 cx.background_executor().timer(delay).await;
                 let _ = this.update(cx, |this, cx| this.flush_routine(cid, delay, cx));
@@ -158,33 +142,18 @@ impl Moe {
 
     /// The digest delay ran out: send it alone. A digest sent meanwhile restarted the clock, so a stale timer does nothing.
     fn flush_routine(&mut self, cid: u64, delay: Duration, cx: &mut Context<Self>) {
-        let Some((since, items)) = self.host.coord_later.get(&cid) else { return };
-        if since.elapsed() < delay {
-            return;
+        if self.host.routine_due(cid, delay) {
+            self.flush_coordinator(cid, cx);
         }
-        let d = notices::digest(items);
-        self.host.coord_later.remove(&cid);
-        self.host.coord_queue.entry(cid).or_default().push(d);
-        self.persist_pending();
-        self.flush_coordinator(cid, cx);
     }
 
     /// Sends queued [moe] notes once the coordinator is idle.
     pub fn flush_coordinator(&mut self, cid: u64, cx: &mut Context<Self>) {
-        let idle = self.host.sessions.iter().any(|s| s.id == cid && !s.running && !s.connecting);
-        if !idle {
-            return;
-        }
-        let notes = self.host.coord_queue.remove(&cid).unwrap_or_default();
-        if notes.is_empty() {
-            return;
-        }
-        tracing::info!(cid, n = notes.len(), "coordinator notified");
-        let text = notes.into_iter().map(|n| format!("[moe] {n}")).collect::<Vec<_>>().join("\n");
+        let Some(text) = self.host.take_notices(cid) else { return };
         self.send_system(cid, text, "note", cx);
         // Cleared only after the hand-over: a crash before this keeps the notes stored.
         self.save(cid);
-        self.persist_pending();
+        self.host.persist_pending();
     }
 
     /// After any card change: refresh cache, repaint and let plugins (Backboard) sync.
