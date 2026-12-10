@@ -1,6 +1,6 @@
 # The Host is an actor on its Runtime thread; the shell talks to it by Command and Event (amends ADR 0049 and 0050)
 
-Status: proposed
+Status: accepted
 Date: 2026-12-10
 Card: #454
 Amends: ADR 0049, ADR 0050 (by reference; nothing in them is rewritten)
@@ -57,4 +57,4 @@ This card delivers the decision only. The implementation is split into gated car
 3. Stage (b): orchestra.
 4. Stage (c): settings/plugins/MCP.
 
-`MOE_HOST_SESSIONS` stays unchanged until the #347/#348 parity tests pass. Performance numbers are measured on the follow-ups. Status moves to accepted when stage 1 lands.
+`MOE_HOST_SESSIONS` stays unchanged until the #347/#348 parity tests pass. Performance numbers are measured on the follow-ups.
