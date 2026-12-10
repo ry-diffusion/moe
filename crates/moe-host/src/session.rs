@@ -607,6 +607,75 @@ impl Session {
     }
 }
 
+impl moe_proto::SessionRead for Session {
+    fn id(&self) -> u64 {
+        self.id
+    }
+    fn key(&self) -> &str {
+        &self.key
+    }
+    fn cwd(&self) -> &std::path::Path {
+        &self.cwd
+    }
+    fn folder(&self) -> String {
+        Session::folder(self)
+    }
+    fn role(&self) -> &str {
+        &self.role
+    }
+    fn archived(&self) -> bool {
+        self.archived
+    }
+    fn card_id(&self) -> Option<i64> {
+        self.card_id
+    }
+    fn parent(&self) -> Option<u64> {
+        self.parent
+    }
+    fn display_title(&self) -> &str {
+        Session::display_title(self)
+    }
+    fn running(&self) -> bool {
+        self.running
+    }
+    fn connecting(&self) -> bool {
+        self.connecting
+    }
+    fn working(&self) -> bool {
+        Session::working(self)
+    }
+    fn has_activity(&self) -> bool {
+        Session::has_activity(self)
+    }
+    fn failed(&self) -> bool {
+        self.failed
+    }
+    fn transcript_loaded(&self) -> bool {
+        self.transcript_loaded
+    }
+    fn transcript(&self) -> &Transcript {
+        &self.t
+    }
+    fn agent_code(&self) -> &'static str {
+        self.agent.code()
+    }
+    fn agent_name(&self) -> &'static str {
+        self.agent.name()
+    }
+    fn last_activity(&self) -> std::time::SystemTime {
+        self.last_activity
+    }
+    fn turn_started(&self) -> Option<Instant> {
+        self.turn_started
+    }
+    fn queue_collapsed(&self) -> bool {
+        self.queue_collapsed
+    }
+    fn branch_name(&self) -> Option<&str> {
+        self.branch_name.as_deref()
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
