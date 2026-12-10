@@ -407,6 +407,20 @@ pub fn apply_pending(snap: &pending::Snapshot, sessions: &mut [Session], coord_q
     tracing::info!(queued = snap.queued.len(), notices = snap.coord_queue.len(), digests = snap.coord_later.len(), "pending queues restored");
 }
 
+impl moe_proto::SessionsRead for Host {
+    fn get(&self, id: u64) -> Option<&dyn moe_proto::SessionRead> {
+        self.session(id).map(|s| s as &dyn moe_proto::SessionRead)
+    }
+
+    fn by_key(&self, key: &str) -> Option<&dyn moe_proto::SessionRead> {
+        self.sessions.iter().find(|s| s.key == key).map(|s| s as &dyn moe_proto::SessionRead)
+    }
+
+    fn all(&self) -> Box<dyn Iterator<Item = &dyn moe_proto::SessionRead> + '_> {
+        Box::new(self.sessions.iter().map(|s| s as &dyn moe_proto::SessionRead))
+    }
+}
+
 #[cfg(test)]
 pub(crate) mod tests {
     use super::*;

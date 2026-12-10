@@ -295,6 +295,13 @@ impl Moe {
         self.host.current.and_then(|id| self.host.sessions.iter().find(|s| s.id == id))
     }
 
+    /// The sessions the screens read (card #460): the one door the views go through, so what is behind it can become the
+    /// `SessionMirror` (card #462) without a view changing. Borrows, never copies.
+    #[allow(dead_code)] // the chat group is the first reader (next commit)
+    pub fn sessions(&self) -> &dyn moe_proto::SessionsRead {
+        &self.host
+    }
+
     pub fn session_mut(&mut self, id: u64) -> Option<&mut Session> {
         self.host.sessions.iter_mut().find(|s| s.id == id)
     }

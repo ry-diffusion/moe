@@ -430,3 +430,36 @@ pub(crate) fn step_status_icon(id: impl Into<ElementId>, size: f32, st: &moe_cor
         icon(crate::ph!("check"), size, p.green).into_any_element()
     }
 }
+
+/// Card #460 (ADR 0055, follow-up 1): the views read sessions through `Moe::sessions()`, not `host.sessions`. This
+/// counts the reads that still go around that door and only lets the number go down; lower `BYPASS_READS` in the same
+/// commit that removes a read. The goal is 0, so Host can leave the `Moe` entity without a view noticing.
+#[cfg(test)]
+mod session_reads_ratchet {
+    /// `host.sessions` reads under `crates/moe/src/view`, comment lines excluded.
+    const BYPASS_READS: usize = 36;
+
+    fn count() -> usize {
+        let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src/view");
+        std::fs::read_dir(&dir)
+            .expect("the views directory")
+            .map(|e| e.expect("entry").path())
+            .filter(|p| p.extension().is_some_and(|x| x == "rs"))
+            .map(|p| {
+                let src = std::fs::read_to_string(&p).expect("a view file");
+                // The test module of this file names the pattern in its own text.
+                let src = src.split("mod session_reads_ratchet").next().unwrap_or_default();
+                let code: String = src.lines().filter(|l| !l.trim_start().starts_with("//")).collect::<Vec<_>>().join("\n");
+                let squeezed: String = code.chars().filter(|c| !c.is_whitespace()).collect();
+                squeezed.matches("host.sessions").count()
+            })
+            .sum()
+    }
+
+    #[test]
+    fn views_read_sessions_through_the_accessor() {
+        let n = count();
+        assert!(n <= BYPASS_READS, "{n} `host.sessions` reads in the views, the ratchet allows {BYPASS_READS}: read through `Moe::sessions()`");
+        assert_eq!(n, BYPASS_READS, "the views now have {n} `host.sessions` reads: lower BYPASS_READS to {n} so it cannot rise again");
+    }
+}
