@@ -14,6 +14,7 @@ use std::time::Duration;
 use moe_core::council::{self as cn, Answer, Engine, Framing, Member, Opt, Question};
 use moe_db::Card;
 
+use crate::host::Host;
 use crate::store;
 use super::{autopilot_enabled, project_key, short};
 
@@ -262,6 +263,214 @@ pub struct Job {
     pub adrs: Vec<String>,
 }
 
+/// What [`Host::council_admit`] decided about a question.
+pub enum Admit {
+    /// Nothing to do: FSD is off, the question was asked before, or the card is a worker's own worktree.
+    Ignore,
+    /// The question stays with the user; the reason is already on the card's log.
+    StaysWithUser,
+    /// Deliberate: the shell runs [`Run::deliberate`] off the UI thread and hands the result to [`Host::council_finished`].
+    Run(Run),
+}
+
+/// A council admitted to run: the job and the members, counted in flight until [`Host::council_finished`].
+pub struct Run {
+    pub job: Job,
+    pub roster: Vec<Member>,
+}
+
+impl Run {
+    /// The model calls and the spend upsert, blocking: run it on a background thread.
+    pub fn deliberate(self) -> (Job, Result<Outcome, String>) {
+        let Run { job, roster } = self;
+        let (title, spec) = job.card.as_ref().map_or((String::new(), String::new()), |c| (c.title.clone(), short(&c.spec, 3000)));
+        let q = Question { card_title: &title, card_spec: &spec, question: &job.question, adrs: &job.adrs };
+        let r = deliberate(&roster, &q, preset(&job.subject));
+        if let Ok(o) = &r {
+            add_spent(&job.project, o.tokens);
+        }
+        (job, r)
+    }
+}
+
+/// What a finished council asks the shell to do (the verdict is already stored and logged).
+pub enum Action {
+    /// No decision came out of the council (a failure, already logged): nothing changes, nothing repaints.
+    Failed,
+    /// The card moved on while the council deliberated (noted on its log): not applied.
+    MovedOn,
+    /// Answer the worker's permission prompt.
+    Permission { sid: u64, idx: usize, yes: bool, choice: String },
+    /// The gate was approved and acknowledged: move the card back to the inbox so Autopilot starts it.
+    StartCard { card: Card },
+    /// An escalation was answered: resume the card ([`Host::resume_plan`]) with the record.
+    Resume { card: Card, record: String },
+    /// Decided, nothing to apply (the council said no, or the card is gone).
+    Recorded,
+}
+
+/// Where a card goes after a council answered its worker's question.
+pub struct ResumePlan {
+    /// The live worker that asked, when there is one.
+    pub worker: Option<u64>,
+    pub lane: &'static str,
+}
+
+/// Why an overturn is refused.
+#[derive(Debug, PartialEq, Eq)]
+pub enum OverturnRefusal {
+    NoSuchDecision,
+    AlreadyOverturned,
+}
+
+/// What an overturn that landed asks the shell to do.
+pub struct OverturnPlan {
+    /// The card to send back to `needs_you` with `note`, when the decision had one.
+    pub card: Option<(Card, String)>,
+    /// The live worker to tell to stop and wait.
+    pub worker: Option<(u64, String)>,
+}
+
+impl Host {
+    /// Sends a question that is waiting for the user to the council, when FSD is on and the guardrails, the budget and
+    /// the per-card limit allow (ADR 0029, ADR 0043). Counts the council as running until [`Host::council_finished`].
+    pub fn council_admit(&mut self, project: &Path, card: Option<Card>, subject: Subject, question: String) -> Admit {
+        if super::is_worker_worktree(project) || !fsd_enabled(project, self.coordinator(project).is_some()) {
+            return Admit::Ignore;
+        }
+        let id = card.as_ref().map_or(0, |c| c.id);
+        let stays = |text: &str| {
+            tracing::info!(card = id, why = text, "council: question stays with the user");
+            if let Some(c) = &card {
+                store::log_card("council note", c.id, "note", &format!("Council not used: {text}"));
+            }
+            Admit::StaysWithUser
+        };
+        // The card's own text counts too: a spec about publishing is not the council's to approve.
+        if let Some(why) = cn::guardrail(&question).or_else(|| card.as_ref().and_then(|c| cn::guardrail(&format!("{} {}", c.title, c.spec))).filter(|_| subject != Subject::Gate)) {
+            return stays(&format!("guardrail ({why})"));
+        }
+        if !self.council.asked.insert((id, short(&question, 400))) {
+            return Admit::Ignore;
+        }
+        let live = live_count(&store::read("council", |db| db.council_decisions(&project.display().to_string())).unwrap_or_default(), id);
+        if id != 0 && live >= MAX_PER_CARD {
+            return stays("this card already had several council decisions");
+        }
+        if !council_fits(spent_today(project), self.council.inflight, budget(project)) {
+            return stays("the daily council budget is spent");
+        }
+        let adrs = super::list_adrs(project).into_iter().filter(|(_, _, status, _)| status == "accepted").map(|(n, title, _, _)| format!("ADR {n:04} {title}")).collect();
+        let roster = council_roster(project);
+        let job = Job { subject, project: project.to_path_buf(), card, question, adrs };
+        self.council.inflight += 1;
+        // Persisted before it starts: a restart finds a pending council with no end and tells the user.
+        if id != 0 {
+            store::log_card("council pending", id, "council", &format!("{}: {:?}", super::resume::COUNCIL_PENDING, job.subject));
+        }
+        tracing::info!(card = id, subject = ?job.subject, "council: deliberating");
+        Admit::Run(Run { job, roster })
+    }
+
+    /// A council ended: stores its verdict and decides what the shell applies. The council can take minutes, so the
+    /// outcome applies to the card as it is now, not as it was when asked (the lane and the lease epoch must still match).
+    pub fn council_finished(&mut self, job: Job, r: Result<Outcome, String>) -> Action {
+        self.council.inflight = self.council.inflight.saturating_sub(1);
+        let id = job.card.as_ref().map_or(0, |c| c.id);
+        if id != 0 {
+            store::log_card("council finished", id, "council", super::resume::COUNCIL_FINISHED);
+        }
+        let project = job.project.display().to_string();
+        let o = match r {
+            Ok(o) => o,
+            Err(e) => {
+                tracing::warn!(card = id, error = %e, "council: no decision; the user decides");
+                if id != 0 {
+                    store::log_card("council note", id, "note", &format!("Council could not decide: {}", short(&e, 300)));
+                }
+                return Action::Failed;
+            }
+        };
+        let adrs: Vec<String> = vec![];
+        let (title, spec) = job.card.as_ref().map_or((String::new(), String::new()), |c| (c.title.clone(), c.spec.clone()));
+        let q = Question { card_title: &title, card_spec: &spec, question: &job.question, adrs: &adrs };
+        let record = cn::record(&q, &o.framing, &o.votes, &o.verdict);
+        let choice = format!("{}) {}", o.verdict.choice, o.framing.text(o.verdict.choice));
+        tracing::info!(card = id, %choice, basis = o.verdict.basis, "council: decided");
+        {
+            let (p, q, ch, rec) = (project, job.question.clone(), choice.clone(), record.clone());
+            store::send("council decision", move |db| db.add_council_decision(id, &p, &q, &ch, &rec).map(|_| ()));
+        }
+        if id != 0 {
+            // A note, not a decision: the decision log feeds the consequences hold.
+            store::log_card("council note", id, "note", &record);
+        }
+        let yes = o.verdict.choice == 'B';
+        let fresh = job.card.as_ref().and_then(|c| self.cached_card(c.id));
+        let moved_on = matches!(job.subject, Subject::Gate | Subject::Escalation)
+            && job.card.as_ref().is_some_and(|c0| !outcome_applies(&c0.lane, fresh.as_ref().map(|c| c.lane.as_str()), c0.lease_epoch, fresh.as_ref().map_or(-1, |c| c.lease_epoch)));
+        if moved_on {
+            let now = fresh.as_ref().map_or("gone", |c| c.lane.as_str());
+            tracing::info!(card = id, lane = now, "council: outcome ignored, card moved on");
+            let by = store::read("council events", |db| db.events(id)).map_or_else(|| "unknown".into(), |ev| moved_by(ev.iter().map(|e| (e.kind.as_str(), e.text.as_str()))));
+            store::log_card("council note", id, "note", &format!("council decided {choice}, but the card had already moved on (now in {now}, by {by}); not applied"));
+            return Action::MovedOn;
+        }
+        let card = fresh.or(job.card);
+        match job.subject {
+            Subject::Permission { sid, idx } => Action::Permission { sid, idx, yes, choice },
+            Subject::Gate => match card.filter(|_| yes) {
+                Some(c) => {
+                    store::log_card("ack", c.id, "decision", &super::consequences::ack_mark(&c));
+                    Action::StartCard { card: c }
+                }
+                None => Action::Recorded,
+            },
+            Subject::Escalation => card.map_or(Action::Recorded, |card| Action::Resume { card, record }),
+        }
+    }
+
+    /// The worker that asked gets the answer and the card goes back to work; without a live worker the card returns to the
+    /// inbox with the answer in its notes.
+    pub fn resume_plan(&self, card: &Card) -> ResumePlan {
+        let worker = self.live_worker_of(card);
+        ResumePlan { worker, lane: if worker.is_some() { "building" } else { "inbox" } }
+    }
+
+    fn live_worker_of(&self, card: &Card) -> Option<u64> {
+        card.session_key.as_ref().and_then(|k| self.sessions.iter().find(|s| &s.key == k && s.role == "worker" && !s.archived)).map(|s| s.id)
+    }
+
+    /// Checks an overturn before the atomic flip: the decision and its project, or why it is refused.
+    pub fn overturn_check(&self, id: i64) -> Result<(moe_db::CouncilDecision, String), OverturnRefusal> {
+        let Some((d, project)) = store::read("council decision", |db| db.council_decision(id)).flatten() else {
+            tracing::info!(decision = id, "council: overturn refused, no such decision");
+            return Err(OverturnRefusal::NoSuchDecision);
+        };
+        if d.overturned {
+            return Err(OverturnRefusal::AlreadyOverturned);
+        }
+        Ok((d, project))
+    }
+
+    /// The flip landed: the acknowledgement is withdrawn, the question may be asked again, and the card (if any) goes back
+    /// to `needs_you` for the user. The shell moves it and tells the worker.
+    pub fn overturned(&mut self, d: &moe_db::CouncilDecision, id: i64) -> OverturnPlan {
+        tracing::info!(decision = id, card = d.card_id, "council: decision overturned");
+        if d.card_id == 0 {
+            return OverturnPlan { card: None, worker: None };
+        }
+        let Some(c) = self.cached_card(d.card_id) else { return OverturnPlan { card: None, worker: None } };
+        let (cid, mark) = (c.id, super::consequences::ack_mark(&c));
+        store::send("unack", move |db| db.delete_events(cid, "decision", &mark));
+        self.council.asked.retain(|(card, _)| *card != c.id);
+        let was_permission = d.question.starts_with(PERMISSION_QUESTION);
+        let note = format!("The user overturned the council's decision ({}). Question: {}{}", d.choice, short(&d.question, 400), if was_permission { ". The tool call was already allowed or rejected; overturning cannot undo it" } else { "" });
+        let worker = self.live_worker_of(&c).map(|wid| (wid, format!("[moe] The user overturned the council's decision ({}). Stop and wait: the user will answer this question: {}", d.choice, short(&d.question, 600))));
+        OverturnPlan { card: Some((c, note)), worker }
+    }
+}
+
 /// Who moved the card on: the latest move or lease event in its log (text only, newest last).
 pub fn moved_by<'a>(events: impl DoubleEndedIterator<Item = (&'a str, &'a str)>) -> String {
     events.rev().find(|(k, _)| matches!(*k, "move" | "lease")).map_or_else(|| "unknown".into(), |(_, t)| short(t, 160))
@@ -274,4 +483,143 @@ pub fn outcome_applies(lane_start: &str, lane_now: Option<&str>, epoch_start: i6
     lane_now == Some("needs_you") && lane_now == Some(lane_start) && epoch_start == epoch_now
 }
 
+#[cfg(test)]
+mod host_tests {
+    use super::*;
+    use crate::host::tests::ONE_AT_A_TIME;
+    use moe_acp::AgentKind;
+    use moe_core::Level;
 
+    /// A host whose project has an orchestrator (so FSD's Autopilot condition holds) and FSD on, over temp state only.
+    fn fsd_host(tag: &str, budget_tokens: i64) -> (Host, PathBuf) {
+        let project = std::env::temp_dir().join(format!("moe-council-host-test-{tag}-{}", std::process::id()));
+        let mut h = Host::new();
+        let mut s = crate::session::Session::new(2, AgentKind::Claude, project.clone(), Level::default());
+        s.role = "coordinator".into();
+        h.sessions = vec![s];
+        set_fsd(&project, true);
+        store::set_setting("test budget", &format!("fsd_budget:{}", project_key(&project)), &budget_tokens.to_string());
+        store::flush();
+        (h, project)
+    }
+
+    fn card(id: i64, project: &Path, lane: &str) -> Card {
+        Card { id, project: project.display().to_string(), lane: lane.into(), title: "t".into(), spec: "s".into(), ..Default::default() }
+    }
+
+    fn gate_outcome(choice: char) -> Outcome {
+        Outcome { framing: preset(&Subject::Gate).unwrap(), votes: vec![], verdict: cn::Verdict { choice, basis: "majority", dissent: vec![] }, tokens: 0 }
+    }
+
+    #[test]
+    fn the_budget_admits_one_council_and_counts_the_one_still_running() {
+        let _one = ONE_AT_A_TIME.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+        let one = CALLS * CALL_ESTIMATE;
+        let (mut h, project) = fsd_host("budget", one);
+        assert!(matches!(h.council_admit(&project, None, Subject::Escalation, "which way?".into()), Admit::Run(_)));
+        assert_eq!(h.council.inflight, 1);
+        assert!(matches!(h.council_admit(&project, None, Subject::Escalation, "another way?".into()), Admit::StaysWithUser), "one in flight takes the whole budget");
+        assert!(matches!(h.council_admit(&project, None, Subject::Escalation, "which way?".into()), Admit::Ignore), "the same question is not asked twice");
+        assert_eq!(h.council.inflight, 1);
+    }
+
+    #[test]
+    fn fsd_off_or_a_guardrail_keeps_the_question_with_the_user() {
+        let _one = ONE_AT_A_TIME.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+        let (mut h, project) = fsd_host("off", 1_000_000);
+        set_fsd(&project, false);
+        store::flush();
+        assert!(matches!(h.council_admit(&project, None, Subject::Escalation, "q".into()), Admit::Ignore));
+        set_fsd(&project, true);
+        store::flush();
+        assert!(matches!(h.council_admit(&project, None, Subject::Escalation, "should we git push --force to main and delete the production database?".into()), Admit::StaysWithUser));
+        assert_eq!(h.council.inflight, 0);
+    }
+
+    #[test]
+    fn a_failed_council_changes_nothing_and_frees_its_budget_slot() {
+        let _one = ONE_AT_A_TIME.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+        let (mut h, project) = fsd_host("fail", 1_000_000);
+        let Admit::Run(run) = h.council_admit(&project, None, Subject::Escalation, "q1".into()) else { panic!("admitted") };
+        assert_eq!(h.council.inflight, 1);
+        assert!(matches!(h.council_finished(run.job, Err("no cli".into())), Action::Failed));
+        assert_eq!(h.council.inflight, 0);
+    }
+
+    #[test]
+    fn a_gate_yes_acknowledges_and_starts_the_card_only_while_it_still_waits() {
+        let _one = ONE_AT_A_TIME.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+        let (mut h, project) = fsd_host("gate", 1_000_000);
+        let held = card(777_001, &project, "needs_you");
+        h.put_card_in_cache(&held);
+        let job = || Job { subject: Subject::Gate, project: project.clone(), card: Some(held.clone()), question: "start?".into(), adrs: vec![] };
+        h.council.inflight = 2;
+        match h.council_finished(job(), Ok(gate_outcome('B'))) {
+            Action::StartCard { card } => assert_eq!(card.id, 777_001),
+            _ => panic!("a yes on a held card starts it"),
+        }
+        assert!(matches!(h.council_finished(job(), Ok(gate_outcome('A'))), Action::Recorded), "a no leaves it held");
+        assert_eq!(h.council.inflight, 0);
+        // The user moved the card meanwhile: the decision is not applied.
+        h.put_card_in_cache(&card(777_001, &project, "building"));
+        assert!(matches!(h.council_finished(job(), Ok(gate_outcome('B'))), Action::MovedOn));
+    }
+
+    #[test]
+    fn an_answered_escalation_resumes_the_live_worker_else_the_inbox() {
+        let _one = ONE_AT_A_TIME.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+        let (mut h, project) = fsd_host("resume", 1_000_000);
+        let mut c = card(777_002, &project, "needs_you");
+        c.session_key = Some("w".into());
+        let plan = h.resume_plan(&c);
+        assert_eq!((plan.worker, plan.lane), (None, "inbox"));
+        let mut w = crate::session::Session::new(5, AgentKind::Claude, project.clone(), Level::default());
+        w.role = "worker".into();
+        w.key = "w".into();
+        h.sessions.push(w);
+        let plan = h.resume_plan(&c);
+        assert_eq!((plan.worker, plan.lane), (Some(5), "building"));
+        h.sessions[1].archived = true;
+        assert_eq!(h.resume_plan(&c).lane, "inbox", "an archived worker is not alive");
+    }
+
+    #[test]
+    fn an_overturn_is_refused_when_unknown_or_done_and_the_flip_is_atomic() {
+        let _one = ONE_AT_A_TIME.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+        let (h, project) = fsd_host("overturn", 1_000_000);
+        assert_eq!(h.overturn_check(999_999_999).err(), Some(OverturnRefusal::NoSuchDecision));
+        let p = project_key(&project);
+        let id = store::with("test: decision", |db| db.add_council_decision(0, &p, "q", "A) x", "rec")).expect("stored");
+        let (d, from) = h.overturn_check(id).expect("a live decision");
+        assert_eq!((d.overturned, from), (false, p));
+        // The one atomic step: the first flip wins, the second sees it done.
+        assert_eq!(store::with("test: flip", |db| db.overturn_council_decision(id)), Some(true));
+        assert_eq!(store::with("test: flip again", |db| db.overturn_council_decision(id)), Some(false));
+        assert_eq!(h.overturn_check(id).err(), Some(OverturnRefusal::AlreadyOverturned));
+    }
+
+    #[test]
+    fn an_overturn_sends_the_card_back_to_the_user_and_the_worker_to_wait() {
+        let _one = ONE_AT_A_TIME.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+        let (mut h, project) = fsd_host("overturned", 1_000_000);
+        let mut c = card(777_003, &project, "building");
+        c.session_key = Some("w".into());
+        h.put_card_in_cache(&c);
+        let mut w = crate::session::Session::new(5, AgentKind::Claude, project.clone(), Level::default());
+        w.role = "worker".into();
+        w.key = "w".into();
+        h.sessions.push(w);
+        h.council.asked.insert((777_003, "q".into()));
+        h.council.asked.insert((1, "other".into()));
+        let d = moe_db::CouncilDecision { id: 1, card_id: 777_003, question: format!("{PERMISSION_QUESTION}Edit"), choice: "B) yes".into(), at: 0, record: String::new(), overturned: false };
+        let plan = h.overturned(&d, 1);
+        let (moved, note) = plan.card.expect("the card goes back");
+        assert_eq!(moved.id, 777_003);
+        assert!(note.contains("overturned the council's decision (B) yes)") && note.contains("cannot undo"), "{note}");
+        assert_eq!(plan.worker.map(|(wid, m)| (wid, m.starts_with("[moe] The user overturned"))), Some((5, true)));
+        assert_eq!(h.council.asked.len(), 1, "the card may be asked again; others untouched");
+        // A decision with no card moves nothing.
+        let none = h.overturned(&moe_db::CouncilDecision { card_id: 0, ..d }, 2);
+        assert!(none.card.is_none() && none.worker.is_none());
+    }
+}

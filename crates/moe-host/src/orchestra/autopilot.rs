@@ -10,8 +10,10 @@ use std::time::Duration;
 
 use moe_db::Card;
 
+use crate::host::Host;
 use crate::store;
-use super::{git, project_key};
+use super::{base_branch, git, project_key, wip_limit};
+use super::consequences::ConsequencesExt as _;
 use crate::orchestra::state::ProjectProbe;
 
 /// What a worker's own build writes on top of the cloned target (measured, ADR 0036).
@@ -330,3 +332,524 @@ pub fn last_brief(card: i64) -> Option<String> {
     store::read("events", |db| db.events(card)).unwrap_or_default().into_iter().rev().find(|e| e.kind == "brief").map(|e| e.text)
 }
 
+// ---- the host's decisions ----------------------------------------------------------------
+
+/// What the spawn pass of a project found before it starts any worker.
+#[derive(Debug, PartialEq, Eq)]
+pub enum SpawnGate {
+    /// Nothing to start (slots full, nothing in the inbox, no base branch, or the disk is low and already announced).
+    Stop,
+    /// The disk just got low: say so once (the pass stops).
+    DiskLow { free: u64, min: u64 },
+    /// Start up to `limit` workers; `disk_back`: the disk had been low and is not any more.
+    Go { limit: i64, disk_back: bool },
+}
+
+/// One pass of the spawn loop: what the orchestrator is told and the card to start.
+#[derive(Debug, PartialEq, Eq)]
+pub struct SpawnPass {
+    /// Notices for the orchestrator, in the order they are sent.
+    pub notices: Vec<String>,
+    /// The card to start and the brief to give its worker; `None` ends the pass.
+    pub pick: Option<(i64, String)>,
+}
+
+/// What the restart check asks the shell to do.
+#[derive(Debug, PartialEq, Eq)]
+pub enum RestartStep {
+    Nothing,
+    /// Run `bundle.sh` in the project for `n` landed cards.
+    Bundle { project: PathBuf, n: usize },
+    /// Announce the restart in [`ANNOUNCE`] with a "Postpone" button; the build holds `n` cards.
+    Announce { n: usize },
+}
+
+/// How a `bundle.sh` run ended.
+#[derive(Debug, PartialEq, Eq)]
+pub enum BundleNext {
+    /// A card landed during the build: it is not in it, build again.
+    Rebuild,
+    /// The build holds every landed card: show them.
+    Built(Vec<(i64, String, bool)>),
+    Failed(String),
+}
+
+/// The restart announced earlier, when its time came.
+#[derive(Debug, PartialEq, Eq)]
+pub enum RestartNow {
+    /// Postponed meanwhile, or announced twice: nothing.
+    Skip,
+    /// The app is busy again: cancel the announcement.
+    Cancelled(NotYet),
+    /// Restart now; the landed cards the build held are drained.
+    Go,
+}
+
+impl Host {
+    /// The project's cards from the cache, in the board's order.
+    pub fn project_cards(&self, project: &Path) -> Vec<Card> {
+        let key = project_key(project);
+        self.cards_sorted.iter().filter(|c| c.project == key).cloned().collect()
+    }
+
+    pub fn autopilot_on(&self, project: &Path) -> bool {
+        autopilot_enabled(project, self.coordinator(project).is_some())
+    }
+
+    /// A card landed on the base branch of an Autopilot project; counted for the batch toast and, for the Moe project, for the rebuild.
+    pub fn autopilot_landed(&mut self, id: i64, project: &Path) {
+        if !self.autopilot_on(project) {
+            return;
+        }
+        let title = store::read("card", |db| db.card(id)).map_or_default(|c| c.title);
+        self.autopilot.landed.push((id, title, is_moe_project(project)));
+        // A new landing makes a finished build stale (unless its restart is already announced).
+        if self.autopilot.restart_at.is_none() {
+            self.autopilot.built = None;
+        }
+        tracing::info!(card = id, "autopilot: card landed");
+    }
+
+    /// Why a project was skipped, logged once per reason.
+    pub fn autopilot_skip(&mut self, project: &Path, why: &str) {
+        if self.autopilot.last_skip.insert(project_key(project), why.into()).as_deref() != Some(why) {
+            tracing::info!(project = %project.display(), why, "autopilot: skipped");
+        }
+    }
+
+    /// The projects Autopilot works on, from the tick's cards (no DB read).
+    pub fn probe_requests(&self, reads: &TickReads) -> Vec<ProbeRequest> {
+        let mut projects: Vec<&str> = reads.cards.iter().map(|c| c.project.as_str()).collect();
+        projects.sort_unstable();
+        projects.dedup();
+        projects
+            .into_iter()
+            .map(PathBuf::from)
+            .filter(|p| p.is_dir() && self.autopilot_on(p) && !super::is_worker_worktree(p))
+            .map(|project| {
+                let key = project_key(&project);
+                let has_ready = reads.cards.iter().any(|c| c.project == key && c.lane == "ready");
+                ProbeRequest { base: base_branch(&project), project, has_ready }
+            })
+            .collect()
+    }
+
+    /// Keeps what the tick read and returns the projects it probed, with Moe's data volume free space.
+    pub fn autopilot_probed(&mut self, snapshot: Snapshot) -> (Vec<PathBuf>, Option<u64>) {
+        let Snapshot { probes, data_free } = snapshot;
+        self.autopilot.probes = probes;
+        self.autopilot.probed_at = Some(std::time::Instant::now());
+        self.autopilot.data_free = Some((data_free, std::time::Instant::now()));
+        (self.autopilot.probes.keys().cloned().collect(), data_free)
+    }
+
+    /// Step a: integrate one ready card at a time, only into a clean checkout on the base branch (a refused integrate would
+    /// otherwise send the ready card back to building). The gates run in the project checkout: its volume counts, not
+    /// Moe's data volume. Returns the card to integrate; the reason a project waits is logged.
+    pub fn autopilot_integrate_step(&mut self, project: &Path, probe: &ProjectProbe, cards: &[Card], reads: &TickReads) -> Option<i64> {
+        let low_disk = integrate_waits(probe.free, probe.integrate_min_free, self.autopilot.nospace_free);
+        if !low_disk {
+            self.autopilot.nospace_free = None;
+        }
+        let ready = cards.iter().any(|c| c.lane == "ready");
+        if let Some(why) = probe.blocker().filter(|_| ready) {
+            self.autopilot_skip(project, why);
+        } else if low_disk && ready {
+            // The gates would run out of space halfway: wait for room instead.
+            self.autopilot_skip(project, "low disk: integrate waits");
+        } else if self.integrating.is_none() {
+            return cards.iter().find(|c| c.lane == "ready" && c.branch.is_some() && super::consequences::ready_diff_revision_in(c, &self.consequences, &reads.revs).is_some() && reads.blockers.get(&c.id).is_none_or(Vec::is_empty)).map(|c| c.id);
+        }
+        None
+    }
+
+    /// Step c and d: whether workers start in the free slots of this project, and the disk check.
+    pub fn autopilot_spawn_gate(&mut self, project: &Path, probe: &ProjectProbe, cards: &[Card], data_free: Option<u64>) -> SpawnGate {
+        let limit = wip_limit(project);
+        if wip_of(cards) >= limit || !cards.iter().any(|c| c.lane == "inbox") {
+            return SpawnGate::Stop;
+        }
+        if base_branch(project).is_none() {
+            self.autopilot_skip(project, "no base branch set");
+            return SpawnGate::Stop;
+        }
+        let min = probe.min_free;
+        if let Some(free) = data_free.filter(|f| !disk_ok(*f, min)) {
+            let first = !self.autopilot.disk_low;
+            self.autopilot.disk_low = true;
+            self.autopilot_skip(project, "low disk");
+            if first {
+                tracing::warn!(free, "autopilot: low disk; not starting workers");
+                return SpawnGate::DiskLow { free, min };
+            }
+            return SpawnGate::Stop;
+        }
+        let disk_back = std::mem::take(&mut self.autopilot.disk_low);
+        if disk_back {
+            tracing::info!("autopilot: disk space is back; resuming");
+        }
+        SpawnGate::Go { limit, disk_back }
+    }
+
+    /// One pass of the spawn loop over `cards` (the first pass reads the tick's cards; later ones, the cache after a spawn).
+    /// Held and briefless cards wait for the orchestrator, which is told once each.
+    pub fn autopilot_spawn_pass(&mut self, cards: &[Card], reads: &TickReads) -> SpawnPass {
+        self.spawn_pass(cards, reads, moe_acp::which("claude").is_some())
+    }
+
+    pub fn spawn_pass(&mut self, fresh: &[Card], reads: &TickReads, cli: bool) -> SpawnPass {
+        let mut notices = vec![];
+        forget_moved(&mut self.autopilot.spawn_failed, fresh.iter().filter(|c| c.lane == "inbox").map(|c| c.id));
+        let pending_ids: HashSet<i64> = fresh.iter().filter(|c| self.consequences.pending_with(cli, c, &reads.revs)).map(|c| c.id).collect();
+        let mut cands: Vec<Candidate> = fresh
+            .iter()
+            .filter(|c| c.lane == "inbox" && c.session_key.is_none())
+            .map(|c| Candidate {
+                id: c.id,
+                urgent: c.urgent,
+                created_at: c.created_at,
+                blocked: reads.blockers.get(&c.id).is_some_and(|b| !b.is_empty()),
+                held: self.autopilot.spawn_failed.contains(&c.id) || pending_ids.contains(&c.id) || reads.proposed.contains(&c.id),
+            })
+            .collect();
+        // A card without its report waits for the orchestrator; it is told once.
+        let held: Vec<i64> = fresh.iter().filter(|c| c.lane == "inbox" && c.session_key.is_none() && pending_ids.contains(&c.id)).map(|c| c.id).filter(|id| cands.iter().any(|k| k.id == *id && !k.blocked) && !self.autopilot.spawn_failed.contains(id) && !reads.proposed.contains(id)).collect();
+        for id in held {
+            if self.autopilot.held_told.insert(id) {
+                tracing::info!(card = id, "autopilot: held until its consequences report is ready");
+                let why = "its report is not ready. Moe will not start it without a report; retry spawn_worker once it appears, or disable the consequences gate.";
+                notices.push(format!("Autopilot: card #{id} is held: {why}"));
+            }
+        }
+        // A card without a brief waits for the orchestrator; it is told once.
+        let pick = loop {
+            let Some(id) = next_card(&cands) else { break None };
+            if let Some(brief) = brief_of(fresh, id, &reads.briefs) {
+                break Some((id, brief));
+            }
+            if self.autopilot.briefless_told.insert(id) {
+                tracing::info!(card = id, "autopilot: no brief stored; leaving the card for the orchestrator");
+                notices.push(format!("Autopilot: card #{id} has no brief yet; Autopilot will not start it. Spawn it yourself with spawn_worker (its brief is then kept for re-spawns)."));
+            }
+            cands.retain(|c| c.id != id);
+        };
+        SpawnPass { notices, pick }
+    }
+
+    /// Every project with a card, sorted, from the cards cache.
+    fn cards_project_paths(&self) -> Vec<PathBuf> {
+        let mut projects: Vec<&str> = self.cards_sorted.iter().map(|c| c.project.as_str()).collect();
+        projects.sort_unstable();
+        projects.dedup();
+        projects.into_iter().map(PathBuf::from).collect()
+    }
+
+    /// The Moe project among the projects Autopilot works on, if any.
+    pub fn moe_project(&self) -> Option<PathBuf> {
+        self.cards_project_paths().into_iter().find(|p| is_moe_project(p) && self.autopilot_on(p))
+    }
+
+    /// A ready card Autopilot will integrate (its project is on, the card unblocked, the checkout clean on the base branch):
+    /// the only kind worth waiting for before a build or a batch toast. From the board caches: it only decides whether to
+    /// wait or to announce.
+    pub fn integration_pending(&self, only: Option<&Path>) -> bool {
+        self.cards_project_paths().into_iter().filter(|p| only.is_none_or(|o| o == p.as_path()) && p.is_dir() && self.autopilot_on(p)).any(|p| {
+            let clean = ProjectProbe::clean_or_unknown(self.autopilot.probes.get(&p));
+            clean && ready_waiting(&self.project_cards(&p), |id| self.card_meta.get(&id).is_none_or(|m| !m.blockers.is_empty()))
+        })
+    }
+
+    /// The part of [`Quiet`] the host knows; the shell adds what only the window knows (typed text, open popups, the last keystroke).
+    /// `fresh_board`: ask the database whether a card is validating (the restart itself); otherwise the cards cache answers
+    /// (the announcement, which `restart_now` checks again).
+    pub fn quiet_base(&self, fresh_board: bool) -> Quiet {
+        let youngest = self
+            .sessions
+            .iter()
+            .filter(|s| matches!(s.role.as_str(), "worker" | "reviewer") && !s.archived && s.client.is_some())
+            .filter_map(|s| age_from_key(&s.key))
+            .min();
+        Quiet {
+            idle: self.autopilot.last_input.map_or(IDLE_BEFORE_RESTART, |t| std::time::Instant::now().duration_since(t)),
+            typed_text: false,
+            popup_open: false,
+            youngest_agent: youngest,
+            integrating: self.integrating.is_some(),
+            validating: if fresh_board { store::read("cards", |db| db.cards(None)).unwrap_or_default().iter().any(|c| c.lane == "validating") } else { self.cards_sorted.iter().any(|c| c.lane == "validating") },
+        }
+    }
+
+    /// Other projects: one batch toast once nothing else is waiting to merge. Returns the cards to list.
+    pub fn take_batch_toast(&mut self) -> Option<Vec<(i64, String, bool)>> {
+        if self.integrating.is_none() && self.autopilot.landed.iter().any(|l| !l.2) && !self.integration_pending(None) {
+            let (rest, mine): (Vec<_>, Vec<_>) = std::mem::take(&mut self.autopilot.landed).into_iter().partition(|l| l.2);
+            self.autopilot.landed = rest;
+            return Some(mine);
+        }
+        None
+    }
+
+    /// The bundle, the announcement and the guarded restart of Moe's own project. `quiet` is read only when it matters.
+    pub fn restart_step(&mut self, quiet: impl FnOnce() -> Quiet) -> RestartStep {
+        if !self.autopilot.landed.iter().any(|l| l.2) {
+            return RestartStep::Nothing;
+        }
+        let Some(project) = self.moe_project() else { return RestartStep::Nothing };
+        let quiet_board = self.integrating.is_none() && !self.integration_pending(Some(&project));
+        if self.autopilot.built.is_none() && !self.autopilot.bundling && quiet_board {
+            self.autopilot.bundling = true;
+            let n = self.autopilot.landed.len();
+            tracing::info!(n, "autopilot: running bundle.sh in the background");
+            return RestartStep::Bundle { project, n };
+        }
+        let Some(n) = self.autopilot.built else { return RestartStep::Nothing };
+        if self.autopilot.restart_at.is_some() || self.autopilot.postponed_until.is_some_and(|t| std::time::Instant::now() < t) {
+            return RestartStep::Nothing;
+        }
+        match restart_guard(&quiet()) {
+            Ok(()) => {
+                tracing::info!(n, "autopilot: announcing the restart in 30 s");
+                self.autopilot.restart_at = Some(std::time::Instant::now() + ANNOUNCE);
+                RestartStep::Announce { n }
+            }
+            Err(why) => {
+                tracing::debug!(?why, "autopilot: restart waits for a quiet moment");
+                RestartStep::Nothing
+            }
+        }
+    }
+
+    /// `bundle.sh` ended for `n` landed cards.
+    pub fn bundle_finished(&mut self, n: usize, r: Result<(), String>) -> BundleNext {
+        self.autopilot.bundling = false;
+        match r {
+            Ok(()) => {
+                tracing::info!(n, "autopilot: bundle.sh succeeded");
+                if !build_covers(self.autopilot.landed.len(), n) {
+                    tracing::info!(n, landed = self.autopilot.landed.len(), "autopilot: more cards landed during the build; rebuilding");
+                    return BundleNext::Rebuild;
+                }
+                self.autopilot.built = Some(n);
+                BundleNext::Built(self.autopilot.landed.clone())
+            }
+            Err(e) => {
+                tracing::warn!(error = %e, "autopilot: bundle.sh failed; not restarting");
+                self.autopilot.landed.clear();
+                BundleNext::Failed(e)
+            }
+        }
+    }
+
+    pub fn autopilot_postpone(&mut self) {
+        tracing::info!("autopilot: restart postponed 15 minutes");
+        self.autopilot.restart_at = None;
+        self.autopilot.postponed_until = Some(std::time::Instant::now() + POSTPONE);
+    }
+
+    /// The announced restart's time came: postponed meanwhile (`restart_at` cleared), or something started: skip this round.
+    pub fn restart_now(&mut self, quiet: impl FnOnce() -> Quiet) -> RestartNow {
+        if self.autopilot.restart_at.take().is_none() {
+            return RestartNow::Skip;
+        }
+        if let Err(why) = restart_guard(&quiet()) {
+            tracing::info!(?why, "autopilot: restart cancelled, the app is busy again");
+            return RestartNow::Cancelled(why);
+        }
+        tracing::info!("autopilot: restarting to apply the new build");
+        // Only what the build contained is applied; later landings stay for the next build.
+        let n = self.autopilot.built.take().unwrap_or_default();
+        drain_built(&mut self.autopilot.landed, n);
+        RestartNow::Go
+    }
+}
+
+#[cfg(test)]
+mod host_tests {
+    use super::*;
+    use crate::host::tests::ONE_AT_A_TIME;
+    use crate::orchestra::state::DiffRevision;
+
+    fn temp_project(tag: &str) -> PathBuf {
+        let d = std::env::temp_dir().join(format!("moe-autopilot-host-{tag}-{}", std::process::id()));
+        std::fs::create_dir_all(&d).unwrap();
+        d
+    }
+
+    fn card(id: i64, project: &Path, lane: &str) -> Card {
+        Card { id, project: project_key(project), lane: lane.into(), title: format!("c{id}"), spec: "do it".into(), created_at: id, ..Default::default() }
+    }
+
+    /// Every inbox card has its report on file, so no test depends on whether the claude CLI is installed.
+    fn reads_for(cards: &[Card]) -> TickReads {
+        let revs: HashMap<(i64, String), String> = cards.iter().map(|c| ((c.id, "spec".to_string()), crate::orchestra::consequences::spec_key(c))).collect();
+        TickReads { cards: cards.to_vec(), revs: revs.into(), ..TickReads::default() }
+    }
+
+    fn set(key: String, v: &str) {
+        store::set_setting("test setting", &key, v);
+        store::flush();
+    }
+
+    #[test]
+    fn the_spawn_pass_takes_the_urgent_then_oldest_card_with_its_brief() {
+        let _one = ONE_AT_A_TIME.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+        let mut h = Host::new();
+        let p = PathBuf::from("/p");
+        let mut urgent = card(3, &p, "inbox");
+        urgent.urgent = true;
+        let cards = [card(1, &p, "inbox"), card(2, &p, "inbox"), urgent];
+        let mut reads = reads_for(&cards);
+        reads.briefs.insert(1, "stored brief".into());
+        assert_eq!(h.spawn_pass(&cards, &reads, true), SpawnPass { notices: vec![], pick: Some((3, "do it".into())) });
+        let cards = [card(1, &p, "inbox"), card(2, &p, "inbox")];
+        assert_eq!(h.spawn_pass(&cards, &reads_for(&cards), true).pick.map(|(id, _)| id), Some(1), "the oldest");
+        assert_eq!(h.spawn_pass(&cards, &reads, true).pick, Some((1, "stored brief".into())), "the last brief wins over the spec");
+    }
+
+    #[test]
+    fn a_briefless_or_report_less_card_is_left_to_the_orchestrator_and_told_once() {
+        let _one = ONE_AT_A_TIME.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+        let mut h = Host::new();
+        let p = PathBuf::from("/p");
+        let mut empty = card(1, &p, "inbox");
+        empty.spec = " ".into();
+        let ok = card(2, &p, "inbox");
+        let cards = [empty, ok.clone()];
+        let reads = reads_for(&cards);
+        let pass = h.spawn_pass(&cards, &reads, true);
+        assert_eq!(pass.pick.map(|(id, _)| id), Some(2), "the next card goes");
+        assert_eq!(pass.notices.len(), 1);
+        assert!(pass.notices[0].starts_with("Autopilot: card #1 has no brief yet"));
+        assert!(h.spawn_pass(&cards, &reads, true).notices.is_empty(), "told once");
+        // No report yet (and the analysis can still run): held, told once, and the held card is not picked.
+        let waiting = [card(7, &p, "inbox")];
+        let none = TickReads { cards: waiting.to_vec(), ..TickReads::default() };
+        let pass = h.spawn_pass(&waiting, &none, true);
+        assert_eq!(pass.pick, None);
+        assert_eq!(pass.notices, ["Autopilot: card #7 is held: its report is not ready. Moe will not start it without a report; retry spawn_worker once it appears, or disable the consequences gate."]);
+        assert_eq!(h.spawn_pass(&waiting, &none, true).notices.len(), 0);
+        // The report can never come (no claude CLI): not held.
+        let mut h2 = Host::new();
+        assert!(h2.spawn_pass(&waiting, &none, false).pick.is_some());
+    }
+
+    #[test]
+    fn a_failed_spawn_stays_held_until_the_card_leaves_the_inbox() {
+        let _one = ONE_AT_A_TIME.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+        let mut h = Host::new();
+        let p = PathBuf::from("/p");
+        let cards = [card(1, &p, "inbox"), card(2, &p, "inbox")];
+        let reads = reads_for(&cards);
+        h.autopilot.spawn_failed.insert(1);
+        assert_eq!(h.spawn_pass(&cards, &reads, true).pick.map(|(id, _)| id), Some(2));
+        let moved = [card(2, &p, "inbox")];
+        h.spawn_pass(&moved, &reads_for(&moved), true);
+        assert!(h.autopilot.spawn_failed.is_empty(), "card 1 left the inbox");
+    }
+
+    #[test]
+    fn the_spawn_gate_respects_slots_base_branch_and_disk() {
+        let _one = ONE_AT_A_TIME.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+        let mut h = Host::new();
+        let p = temp_project("gate");
+        let min = 5 << 30;
+        let probe = ProjectProbe { min_free: min, ..ProjectProbe::default() };
+        let inbox = [card(1, &p, "inbox")];
+        assert_eq!(h.autopilot_spawn_gate(&p, &probe, &[card(1, &p, "ready")], None), SpawnGate::Stop, "nothing in the inbox");
+        let full: Vec<Card> = (10..13).map(|i| Card { session_key: Some("k".into()), ..card(i, &p, "building") }).chain(inbox.clone()).collect();
+        assert_eq!(h.autopilot_spawn_gate(&p, &probe, &full, None), SpawnGate::Stop, "every slot is taken");
+        set(format!("base:{}", project_key(&p)), "");
+        assert_eq!(h.autopilot_spawn_gate(&p, &probe, &inbox, None), SpawnGate::Stop, "no base branch");
+        assert_eq!(h.autopilot.last_skip[&project_key(&p)], "no base branch set");
+        set(format!("base:{}", project_key(&p)), "develop");
+        assert_eq!(h.autopilot_spawn_gate(&p, &probe, &inbox, Some(min - 1)), SpawnGate::DiskLow { free: min - 1, min }, "announced once");
+        assert_eq!(h.autopilot_spawn_gate(&p, &probe, &inbox, Some(min - 1)), SpawnGate::Stop);
+        assert_eq!(h.autopilot_spawn_gate(&p, &probe, &inbox, Some(min)), SpawnGate::Go { limit: WIP_LIMIT_FOR_TEST, disk_back: true });
+        assert_eq!(h.autopilot_spawn_gate(&p, &probe, &inbox, None), SpawnGate::Go { limit: WIP_LIMIT_FOR_TEST, disk_back: false });
+    }
+
+    const WIP_LIMIT_FOR_TEST: i64 = super::super::WIP_LIMIT;
+
+    #[test]
+    fn autopilot_integrates_one_unblocked_ready_card_into_a_clean_checkout() {
+        let _one = ONE_AT_A_TIME.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+        let mut h = Host::new();
+        let p = PathBuf::from("/p");
+        let mut ready = card(5, &p, "ready");
+        ready.branch = Some("moe/card-5".into());
+        let rev = DiffRevision { base: "b".into(), head: "h".into() };
+        h.consequences.resolved.insert(5, rev.clone());
+        let revs: HashMap<(i64, String), String> = [((5, "diff".to_string()), rev.key())].into();
+        let reads = TickReads { cards: vec![ready.clone()], revs: revs.into(), ..TickReads::default() };
+        let clean = ProjectProbe { checked: true, head: "develop".into(), base: Some("develop".into()), free: Some(50 << 30), min_free: 1 << 30, integrate_min_free: 1 << 30, ..ProjectProbe::default() };
+        assert_eq!(h.autopilot_integrate_step(&p, &clean, &[ready.clone()], &reads), Some(5));
+        h.integrating = Some(9);
+        assert_eq!(h.autopilot_integrate_step(&p, &clean, &[ready.clone()], &reads), None, "serial merges");
+        h.integrating = None;
+        let dirty = ProjectProbe { dirty: true, ..clean.clone() };
+        assert_eq!(h.autopilot_integrate_step(&p, &dirty, &[ready.clone()], &reads), None);
+        assert_eq!(h.autopilot.last_skip["/p"], "checkout has uncommitted changes");
+        let low = ProjectProbe { free: Some(1 << 20), ..clean.clone() };
+        assert_eq!(h.autopilot_integrate_step(&p, &low, &[ready.clone()], &reads), None);
+        assert_eq!(h.autopilot.last_skip["/p"], "low disk: integrate waits");
+        let mut blocked = reads;
+        blocked.blockers.insert(5, vec![(4, "building".into())]);
+        assert_eq!(h.autopilot_integrate_step(&p, &clean, &[ready], &blocked), None);
+    }
+
+    fn quiet(idle_s: u64) -> Quiet {
+        Quiet { idle: Duration::from_secs(idle_s), typed_text: false, popup_open: false, youngest_agent: None, integrating: false, validating: false }
+    }
+
+    #[test]
+    fn a_landed_moe_card_builds_announces_postpones_and_restarts_only_what_the_build_held() {
+        let _one = ONE_AT_A_TIME.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+        let moe = temp_project("moe");
+        std::fs::create_dir_all(moe.join("crates/moe")).unwrap();
+        std::fs::write(moe.join("bundle.sh"), "").unwrap();
+        set(format!("autopilot:{}", project_key(&moe)), "1");
+        let mut h = Host::new();
+        let mut c = card(1, &moe, "done");
+        c.title = "landed".into();
+        h.cards_sorted = std::sync::Arc::new(vec![c]);
+        assert_eq!(h.restart_step(|| quiet(500)), RestartStep::Nothing, "nothing landed");
+        h.autopilot.landed.push((1, "landed".into(), true));
+        assert_eq!(h.restart_step(|| quiet(500)), RestartStep::Bundle { project: moe.clone(), n: 1 });
+        assert_eq!(h.restart_step(|| quiet(500)), RestartStep::Nothing, "one build at a time");
+        // A card lands during the build: the build is stale.
+        h.autopilot.landed.push((2, "second".into(), true));
+        assert_eq!(h.bundle_finished(1, Ok(())), BundleNext::Rebuild);
+        assert_eq!(h.restart_step(|| quiet(500)), RestartStep::Bundle { project: moe.clone(), n: 2 });
+        assert!(matches!(h.bundle_finished(2, Ok(())), BundleNext::Built(l) if l.len() == 2));
+        assert_eq!(h.restart_step(|| quiet(10)), RestartStep::Nothing, "the window is not idle yet");
+        assert_eq!(h.restart_step(|| quiet(500)), RestartStep::Announce { n: 2 });
+        assert_eq!(h.restart_step(|| quiet(500)), RestartStep::Nothing, "announced once");
+        h.autopilot_postpone();
+        assert_eq!(h.restart_step(|| quiet(500)), RestartStep::Nothing, "postponed");
+        assert_eq!(h.restart_now(|| quiet(500)), RestartNow::Skip, "the postponed announcement does nothing");
+        // Announced again after the postponement; a card lands before the restart.
+        h.autopilot.postponed_until = None;
+        assert_eq!(h.restart_step(|| quiet(500)), RestartStep::Announce { n: 2 });
+        h.autopilot.landed.push((3, "third".into(), true));
+        assert_eq!(h.restart_now(|| Quiet { typed_text: true, ..quiet(500) }), RestartNow::Cancelled(NotYet::TypedText));
+        h.autopilot.restart_at = Some(std::time::Instant::now());
+        assert_eq!(h.restart_now(|| quiet(500)), RestartNow::Go);
+        assert_eq!(h.autopilot.landed.iter().map(|l| l.0).collect::<Vec<_>>(), [3], "the card that landed later waits for the next build");
+        // A failed build forgets what landed.
+        assert_eq!(h.bundle_finished(1, Err("boom".into())), BundleNext::Failed("boom".into()));
+        assert_eq!(h.autopilot.landed.len(), 0);
+    }
+
+    #[test]
+    fn other_projects_get_one_batch_toast_once_nothing_waits_to_merge() {
+        let _one = ONE_AT_A_TIME.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+        let mut h = Host::new();
+        h.autopilot.landed = vec![(1, "a".into(), false), (2, "moe".into(), true), (3, "c".into(), false)];
+        h.integrating = Some(9);
+        assert!(h.take_batch_toast().is_none(), "an integrate is running");
+        h.integrating = None;
+        let toast = h.take_batch_toast().expect("a batch");
+        assert_eq!(toast.iter().map(|l| l.0).collect::<Vec<_>>(), [1, 3]);
+        assert_eq!(h.autopilot.landed.iter().map(|l| l.0).collect::<Vec<_>>(), [2], "Moe's own stay for the rebuild");
+    }
+}

@@ -33,7 +33,7 @@ pub use moe_host::orchestra::*;
 impl Moe {
     /// The project's coordinator session, if the orchestrator is on.
     pub fn coordinator(&self, project: &Path) -> Option<u64> {
-        self.host.sessions.iter().find(|s| s.role == "coordinator" && s.cwd == project && !s.archived).map(|s| s.id)
+        self.host.coordinator(project)
     }
 
     /// The project a session works for: its card's, or its folder.
