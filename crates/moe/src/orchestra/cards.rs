@@ -552,7 +552,7 @@ impl Moe {
                     base: base_branch(&project),
                     wip: store::read("wip", |db| db.wip(&project_key(&project))).unwrap_or(0),
                     wip_limit: wip_limit(&project),
-                    projects: self.projects.clone(),
+                    projects: self.host.projects.clone(),
                     cards: super::cards_view(&cards, &self.host.sessions, &super::BoardQuery::from_args(a)),
                 };
                 let recent_head = self.host.autopilot.recent_head(&project);
@@ -571,7 +571,7 @@ impl Moe {
             "board_add" => {
                 let title = a["title"].as_str().ok_or("title is required")?;
                 if a["project"].as_str().is_some() {
-                    check_registered_project(&project, &self.projects)?;
+                    check_registered_project(&project, &self.host.projects)?;
                 }
                 let new = NewCard {
                     project: project_key(&project),

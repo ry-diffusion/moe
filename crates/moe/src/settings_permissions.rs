@@ -65,7 +65,7 @@ pub fn edited(rules: &[PermRule], ix: usize, verdict: Verdict, tool: &str, patte
 impl SettingsWindow {
     /// Projects a rule can be scoped to: the sidebar's, plus any a stored rule already names.
     fn scopes(&self, cx: &gpui::App, rules: &[PermRule]) -> Vec<String> {
-        let mut out: Vec<String> = self.main_handle().read(cx).projects.iter().map(|p| p.display().to_string()).collect();
+        let mut out: Vec<String> = self.main_handle().read(cx).host.projects.iter().map(|p| p.display().to_string()).collect();
         for p in rules.iter().filter_map(|r| r.project.clone()) {
             if !out.contains(&p) {
                 out.push(p);

@@ -61,8 +61,8 @@ impl Moe {
         let iopen = self.inspector_open && has_session;
         let folder = self.cur().map_or(self.cwd.as_path(), |s| s.cwd.as_path());
         let project = self.board.as_deref().or_else(|| {
-            self.projects.iter().find(|path| {
-                path.as_path() == folder || self.worktrees.get(*path).is_some_and(|trees| trees.iter().any(|tree| tree.path == folder))
+            self.host.projects.iter().find(|path| {
+                path.as_path() == folder || self.host.worktrees.get(*path).is_some_and(|trees| trees.iter().any(|tree| tree.path == folder))
             }).map(PathBuf::as_path)
         }).unwrap_or(folder);
         let project = self.project_name(project);

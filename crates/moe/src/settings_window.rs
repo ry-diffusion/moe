@@ -100,7 +100,7 @@ impl SettingsFingerprint {
             thinking_expanded: m.thinking_expanded,
             notifications: m.notifications,
             agent: m.agent,
-            projects_len: m.projects.len(),
+            projects_len: m.host.projects.len(),
             perm_rules_len: m.host.perm_rules.len(),
             plugins_state: m.host.plugins.plugins().into_iter().map(|p| (p.name, p.enabled, p.error)).collect(),
             profiles: m.host.agent_profiles.iter().map(|p| (p.id.clone(), p.agent.clone(), p.label.clone())).collect(),
@@ -287,7 +287,7 @@ impl Render for SettingsWindow {
         let (projects, main_lang, init_fp) = {
             let m = self.main.read(cx);
             let fp = self.last_fp.is_none().then(|| SettingsFingerprint::capture(m));
-            (m.projects.clone(), m.i18n.lang, fp)
+            (m.host.projects.clone(), m.i18n.lang, fp)
         };
         if let Some(fp) = init_fp {
             self.last_fp = Some(fp);

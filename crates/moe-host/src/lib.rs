@@ -26,6 +26,7 @@ pub mod pending;
 pub mod perm;
 pub mod queue;
 pub mod platform;
+pub mod projects;
 pub mod plugin_glue;
 pub mod resources;
 pub mod send;

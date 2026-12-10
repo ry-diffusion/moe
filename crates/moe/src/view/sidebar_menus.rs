@@ -306,7 +306,7 @@ fn lazy_branch_submenu(window: &mut Window, cx: &mut gpui::App, dir: std::path::
     let weak = sub.downgrade();
     window
         .spawn(cx, async move |cx| {
-            let branches = cx.background_executor().spawn(async move { crate::app::local_branches(&dir) }).await;
+            let branches = cx.background_executor().spawn(async move { moe_host::projects::local_branches(&dir) }).await;
             let _ = weak.update_in(cx, |menu, window, cx| {
                 menu.rebuild(window, cx, |m, _, _| branches.into_iter().fold(m, |m, (b, cur)| m.item(item(b, cur))).max_h(z(420.)).scrollable(true));
             });
@@ -337,9 +337,9 @@ mod tests {
             vcx.run_until_parked();
             calls() - before
         };
-        m.update(vcx, |m, _| m.projects.clear());
+        m.update(vcx, |m, _| m.host.projects.clear());
         let none = render(&m, vcx);
-        m.update(vcx, |m, _| m.projects = (0..5).map(|n| format!("/tmp/p352-{n}").into()).collect());
+        m.update(vcx, |m, _| m.host.projects = (0..5).map(|n| format!("/tmp/p352-{n}").into()).collect());
         let five = render(&m, vcx);
         assert_eq!(five, none, "five project rows must cost no more models_for calls than none");
         let before = calls();
