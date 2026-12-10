@@ -128,11 +128,67 @@ mod iokit {
         pub fn CFRelease(cf: *const c_void);
     }
 
+    #[link(name = "CoreFoundation", kind = "framework")]
+    unsafe extern "C" {
+        pub fn CFStringGetCString(s: CFStringRef, buf: *mut c_char, size: isize, encoding: u32) -> u8;
+    }
+
     #[link(name = "IOKit", kind = "framework")]
     unsafe extern "C" {
+        pub fn IOPSCopyPowerSourcesInfo() -> *const c_void;
+        pub fn IOPSGetProvidingPowerSourceType(blob: *const c_void) -> CFStringRef;
         pub fn IOPMAssertionCreateWithName(kind: CFStringRef, level: u32, name: CFStringRef, id: *mut u32) -> i32;
         pub fn IOPMAssertionRelease(id: u32) -> i32;
     }
+}
+
+/// Whether the Mac runs on battery now (`IOPSGetProvidingPowerSourceType` is "Battery Power"); `None` when it
+/// cannot tell, and always under tests and off macOS (card #459). Cheap: called on every keep-awake tick.
+#[cfg(all(target_os = "macos", not(any(test, feature = "test-support"))))]
+#[allow(unsafe_code)]
+pub fn on_battery() -> Option<bool> {
+    use iokit::{CFRelease, CFStringGetCString, IOPSCopyPowerSourcesInfo, IOPSGetProvidingPowerSourceType, K_CF_STRING_ENCODING_UTF8};
+    // SAFETY: the blob is +1 owned (null on failure) and released below; the type string follows the Get rule
+    // (borrowed from the blob), so it is only read before the release, into a local buffer that is large enough.
+    unsafe {
+        let blob = IOPSCopyPowerSourcesInfo();
+        if blob.is_null() {
+            return None;
+        }
+        let kind = IOPSGetProvidingPowerSourceType(blob);
+        let mut buf = [0 as std::ffi::c_char; 64];
+        let ok = !kind.is_null() && CFStringGetCString(kind, buf.as_mut_ptr(), 64, K_CF_STRING_ENCODING_UTF8) != 0;
+        let name = ok.then(|| std::ffi::CStr::from_ptr(buf.as_ptr()).to_string_lossy().into_owned());
+        CFRelease(blob);
+        name.map(|n| n == "Battery Power")
+    }
+}
+
+#[cfg(not(all(target_os = "macos", not(any(test, feature = "test-support")))))]
+pub fn on_battery() -> Option<bool> {
+    None
+}
+
+/// Whether the system log shows a "Clamshell Sleep" at or after `since` (unix seconds). `pmset -g log` is
+/// the only record of the sleep reason (DarkWakes overwrite the live one) and takes seconds, so call this
+/// off the UI thread. False under tests and off macOS.
+#[cfg(all(target_os = "macos", not(any(test, feature = "test-support"))))]
+pub fn clamshell_sleep_since(since: i64) -> bool {
+    use std::io::BufRead as _;
+    let Ok(mut child) = Command::new("pmset").args(["-g", "log"]).stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::null()).spawn() else {
+        return false;
+    };
+    let found = child.stdout.take().is_some_and(|out| {
+        std::io::BufReader::new(out).split(b'\n').map_while(Result::ok).any(|l| crate::keep_awake::clamshell_sleep_since([String::from_utf8_lossy(&l).as_ref()], since))
+    });
+    let _ = child.kill();
+    let _ = child.wait();
+    found
+}
+
+#[cfg(not(all(target_os = "macos", not(any(test, feature = "test-support")))))]
+pub fn clamshell_sleep_since(_since: i64) -> bool {
+    false
 }
 
 /// One assertion of `kind` named `name`; the id on success.
