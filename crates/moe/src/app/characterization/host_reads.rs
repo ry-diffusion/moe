@@ -6,7 +6,7 @@
 use std::path::{Path, PathBuf};
 
 /// `.host.` occurrences in `crates/moe/src` outside `app/`, including comments, as of the last commit.
-const BASELINE: usize = 246;
+const BASELINE: usize = 231;
 
 fn rs_files(dir: &Path, out: &mut Vec<PathBuf>) {
     for e in std::fs::read_dir(dir).expect("read src dir").flatten() {

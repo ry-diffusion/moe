@@ -23,6 +23,7 @@ mod checks;
 mod connect;
 mod host_changes;
 mod load;
+pub mod mirror;
 mod mcp;
 mod migrate;
 pub(crate) mod perm;
@@ -70,6 +71,8 @@ pub struct Moe {
     pub i18n: I18n,
     /// The host's state and runtime (card #353): sessions, queues, notices. No GPUI inside.
     pub host: moe_host::host::Host,
+    /// What the settings, projects and plugin views read instead of `host` (ADR 0055, card #461).
+    pub mirror: mirror::ShellMirror,
     pub composer: Entity<TextareaState>,
     pub attachments: Vec<Img>,
     /// Design frames/layers dragged into the composer (`design_ref.rs`).
@@ -396,7 +399,10 @@ impl Moe {
             design_thumb_h: s.design_thumb_h,
             design_thumb_gen: 0,
             appearance: s.appearance.clone().unwrap_or_else(|| "system".into()),
+            mirror: mirror::ShellMirror::default(),
         };
+        me.sync_mirror();
+        me.sync_plugin_mirror();
         me.add_project(me.cwd.clone(), cx);
         me.start_design_watch(cx);
         if me.start_figcraft {
@@ -576,6 +582,7 @@ impl Moe {
         }
         self.host.agent_profiles.push(profile);
         moe_host::accounts::save_profiles(&self.host.agent_profiles);
+        self.sync_mirror();
         self.host.limits_fetched = None;
         cx.notify();
     }
@@ -584,6 +591,7 @@ impl Moe {
     pub fn remove_agent_profile(&mut self, id: &str, cx: &mut Context<Self>) {
         self.host.agent_profiles.retain(|p| p.id != id);
         moe_host::accounts::save_profiles(&self.host.agent_profiles);
+        self.sync_mirror();
         self.host.profile_limits.retain(|(_, pid), _| pid.as_deref() != Some(id));
         cx.notify();
     }
