@@ -99,12 +99,12 @@ fn statuses_are_the_mcp_statuses() {
     assert_eq!(ours, strings(&tool("list_sessions")["inputSchema"]["properties"]["status"]["enum"]));
 }
 
-/// Since card #345 the app builds `session_json` from [`SessionInfo`] itself (`session_info`), so the
+/// Since card #345 the host builds `session_json` from [`SessionInfo`] itself (`session_info`), so the
 /// two cannot drift in shape. This keeps that true: the app's `session_info` must set every field of
 /// `SessionInfo` by name, and `session_json` must serialize it rather than build its own object.
 #[test]
 fn session_info_is_session_json() {
-    let src = include_str!("../../moe/src/app/mcp.rs");
+    let src = include_str!("../../moe-host/src/mcp.rs");
     let info_at = src.find("fn session_info").expect("session_info moved: update this test");
     let info_body = &src[info_at..src[info_at..].find("\n    }\n").map_or(src.len(), |e| info_at + e)];
     let info = serde_json::to_value(SessionInfo {

@@ -7,10 +7,9 @@ use moe_acp::AgentKind;
 use moe_plugins::wit;
 use moe_core::Item;
 
-use crate::session::{Session, git_branch};
+use moe_host::session::{Session, git_branch};
 use super::*;
 
-pub use moe_host::sessions::transcript_markdown;
 
 /// Fills the composer and leaves the caret after the text (multi-line `set_value` puts it at 0).
 pub fn fill_composer(st: &mut TextareaState, text: String, window: &mut Window, cx: &mut Context<TextareaState>) {
@@ -20,7 +19,6 @@ pub fn fill_composer(st: &mut TextareaState, text: String, window: &mut Window, 
     st.focus(window, cx);
 }
 
-pub use crate::session::stop_agent;
 
 /// Takes deleted ids out of the multi-selection and its shift-click anchor ("N selected").
 pub fn drop_selection(selected: &mut HashSet<u64>, anchor: &mut Option<u64>, gone: &HashSet<u64>) {
@@ -71,7 +69,7 @@ impl Moe {
 
     /// Writes the history to the settings (it is small: at most 100 lines).
     pub(crate) fn save_nav(&self) {
-        crate::store::set_setting("nav history", NAV_KEY, &self.nav.encode());
+        moe_host::store::set_setting("nav history", NAV_KEY, &self.nav.encode());
     }
 
     /// Shows a screen without touching the history.
@@ -95,7 +93,7 @@ impl Moe {
     /// transcripts after them (card #333). Returns what was queued. Called once per quit by
     /// `save_sessions`: a restart tool or autopilot must not save first (card #335), or a session
     /// that changed in between is saved twice.
-    pub fn save_all(&self) -> crate::store::QuitStats {
+    pub fn save_all(&self) -> moe_host::store::QuitStats {
         self.host.save_all()
     }
 
@@ -176,8 +174,8 @@ impl Moe {
         }) else {
             return;
         };
-        let ckpt = crate::checkpoint::ref_name(&key, idx);
-        let has_ckpt = crate::checkpoint::exists(&cwd, &ckpt);
+        let ckpt = moe_host::checkpoint::ref_name(&key, idx);
+        let has_ckpt = moe_host::checkpoint::exists(&cwd, &ckpt);
         let title = self.i18n.t("rewind-title");
         let body = if has_ckpt { self.i18n.t("rewind-body-files") } else { self.i18n.t("rewind-body-chat") };
         let lbl_both = self.i18n.t("rewind-both");
@@ -250,9 +248,9 @@ impl Moe {
             self.cancel_turn(sid, cx);
         }
         if restore_files {
-            let target_ref = crate::checkpoint::ref_name(&key, idx);
-            let backup_ref = crate::checkpoint::backup_ref_name(&key, moe_db::now() as u64);
-            match crate::checkpoint::restore(&cwd, &target_ref, &backup_ref) {
+            let target_ref = moe_host::checkpoint::ref_name(&key, idx);
+            let backup_ref = moe_host::checkpoint::backup_ref_name(&key, moe_db::now() as u64);
+            match moe_host::checkpoint::restore(&cwd, &target_ref, &backup_ref) {
                 Ok(rep) => tracing::info!(sid, idx, backup = %rep.backup_ref, removed = rep.removed_files, "worktree rewound to checkpoint"),
                 Err(e) => tracing::warn!(sid, idx, error = %e, "file checkpoint restore failed; rewinding conversation only"),
             }
@@ -271,7 +269,7 @@ impl Moe {
     /// The conversation as Markdown on the clipboard.
     pub fn share(&mut self, cx: &mut Context<Self>) {
         let Some(s) = self.cur() else { return };
-        cx.write_to_clipboard(ClipboardItem::new_string(transcript_markdown(s)));
+        cx.write_to_clipboard(ClipboardItem::new_string(moe_host::sessions::transcript_markdown(s)));
     }
 
     /// Stops a session's agent and its process tree without archiving it: the next message
@@ -401,7 +399,7 @@ impl Moe {
             self.refresh_git(cwd, cx);
         }
         if let Some(s) = self.host.sessions.iter().find(|s| s.id == id) {
-            self.host.plugins.emit(wit::Event::Focus(wit_session(s)));
+            self.host.plugins.emit(wit::Event::Focus(moe_host::plugin_glue::wit_session(s)));
         }
         self.jump_to_latest(cx);
     }
@@ -440,7 +438,7 @@ impl Moe {
     pub fn create_background_session(&mut self, agent: AgentKind, cwd: PathBuf, parent: Option<u64>, branch: Option<String>, cx: &mut Context<Self>) -> u64 {
         // The user's worktrees are listed under their project, not as projects of their own
         // (add_project already skips workers' worktrees, which `worktrees` may not know yet).
-        let in_worktree = self.worktrees.values().flatten().any(|w| w.path == cwd);
+        let in_worktree = self.host.in_worktree(&cwd);
         if !in_worktree {
             self.add_project(cwd.clone(), cx);
         }
@@ -456,7 +454,7 @@ impl Moe {
         let coordinator = self.host.sessions.iter().find(|s| s.id == id).is_some_and(|s| s.role == "coordinator");
         let instructions = coordinator.then(|| {
             let cwd = self.host.sessions.iter().find(|s| s.id == id).map_or_default(|s| s.cwd.clone());
-            crate::orchestra::coordinator_prompt(&cwd, &crate::orchestra::cards_json(&Self::board_cards(&cwd), &self.host.sessions))
+            moe_host::orchestra::coordinator_prompt(&cwd, &moe_host::orchestra::cards_json(&Self::board_cards(&cwd), &self.host.sessions))
         });
         let Some(s) = self.session_mut(id) else { return };
         s.halt_agent();

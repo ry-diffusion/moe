@@ -42,7 +42,7 @@ impl Moe {
         if let Some((rows, started)) = done.settings {
             self.host.settings_inflight = false;
             if let Some(rows) = rows {
-                crate::store::apply_settings(rows, started);
+                moe_host::store::apply_settings(rows, started);
                 // Picks or toggles changed by another process show on the next frame.
                 self.board_version += 1;
                 cx.notify();

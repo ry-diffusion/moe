@@ -6,11 +6,12 @@ use moe_db::{Card, NewCard};
 use serde_json::{Value, json};
 
 use crate::app::{McpStep, Moe};
-use crate::store;
+use moe_host::store;
 use moe_host::orchestra::UNTRUSTED;
 use moe_host::orchestra::integrate::IntegrateRefusal;
 use moe_host::orchestra::cards::{moved_from, head_of_guarded, needs_brief, card_dir, gates_in_flight, reviewer_pick, result_is_current, decide_gate_failure, GateFailureAction, own_card_only, BoardListInputs, board_reads_job, board_list_body, MoveArgs, check_registered_project, is_wrong_repo_note, set_deps_fenced, moved_message};
-use super::{short, run_gates, run_in_gate_slot, waiting_for_slot_note, base_branch, reviewer_prompt, project_key, git, wip_limit, list_adrs, write_adr, adr_decision, AdrDecision, spawn_adr_commit, adr_on_base, set_base_branch, ensure_worktree, project_pick, role_pick, LEASE, worker_prompt, setup_worktree, clean_target, worktree_dir, is_no_space, max_heal_attempts, extract_gate_failure};
+use moe_host::orchestra::{short, run_gates, run_in_gate_slot, waiting_for_slot_note, base_branch, reviewer_prompt, project_key, git, wip_limit, list_adrs, write_adr, adr_decision, AdrDecision, adr_on_base, set_base_branch, ensure_worktree, project_pick, role_pick, LEASE, worker_prompt, setup_worktree, clean_target, worktree_dir, is_no_space, max_heal_attempts, extract_gate_failure};
+use super::spawn_adr_commit;
 
 
 
@@ -61,7 +62,7 @@ impl Moe {
                     cx.spawn(async move |this, cx| {
                         let note = cx.background_executor().spawn(async move { setup_worktree(&proj, &wt, &br, id, false) }).await;
                         if let Some(e) = note {
-                            crate::store::log_card("setup note", id, "note", &e);
+                            moe_host::store::log_card("setup note", id, "note", &e);
                         }
                         let _ = this.update(cx, |this, cx| this.send_system(wid, msg, "note", cx));
                     })
@@ -85,8 +86,8 @@ impl Moe {
         }
         if let Some(n) = plan.notice {
             match n.wake {
-                super::notices::Wake::Now => self.notify_coordinator(&project, n.text, n.urgent, cx),
-                super::notices::Wake::Later => self.note_routine(&project, format!("#{id}"), format!("#{id} → {}", card.lane), n.text, cx),
+                moe_host::orchestra::notices::Wake::Now => self.notify_coordinator(&project, n.text, n.urgent, cx),
+                moe_host::orchestra::notices::Wake::Later => self.note_routine(&project, format!("#{id}"), format!("#{id} → {}", card.lane), n.text, cx),
             }
             self.plugins_card_moved(&card, &before.lane);
         }
@@ -123,7 +124,7 @@ impl Moe {
     /// pure (`resume.rs`); `MOE_RESUME_DRY_RUN=1` only logs them. Runs once, on the UI thread,
     /// so a card is never resumed twice; the markers it writes keep a second crash consistent.
     pub fn resume_in_flight(&mut self, cx: &mut Context<Self>) {
-        use super::resume as r;
+        use moe_host::orchestra::resume as r;
         let dry = r::dry_run();
         let cards = store::read("cards", |db| db.cards(None)).unwrap_or_default();
         for card in cards {
@@ -143,8 +144,8 @@ impl Moe {
         self.nudge_idle_workers(dry, cx);
     }
 
-    fn resume_integrate(&mut self, card: &Card, events: &[super::resume::Ev], dry: bool, cx: &mut Context<Self>) {
-        use super::resume as r;
+    fn resume_integrate(&mut self, card: &Card, events: &[moe_host::orchestra::resume::Ev], dry: bool, cx: &mut Context<Self>) {
+        use moe_host::orchestra::resume as r;
         let Some((base, head)) = r::pending_integrate(events) else { return };
         let project = PathBuf::from(&card.project);
         let plan = r::read_checkout(&project).map(|co| r::plan_integrate(&base, &head, &co));
@@ -153,10 +154,10 @@ impl Moe {
             return;
         }
         let result = plan.and_then(|p| r::apply_integrate(&project, &p));
-        crate::store::log_card("gate log", card.id, "gate", r::INTEGRATE_FINISHED);
+        moe_host::store::log_card("gate log", card.id, "gate", r::INTEGRATE_FINISHED);
         match result {
             Ok(done) => {
-                crate::store::log_card("gate log", card.id, "gate", &format!("Moe restarted mid-integrate: {done}; the card stays {}", card.lane));
+                moe_host::store::log_card("gate log", card.id, "gate", &format!("Moe restarted mid-integrate: {done}; the card stays {}", card.lane));
             }
             Err(why) => {
                 let _ = self.move_card(card.id, "needs_you", Some(&why), cx);
@@ -164,7 +165,7 @@ impl Moe {
         }
     }
 
-    fn resume_validating(&mut self, card: Card, events: &[super::resume::Ev], dry: bool, cx: &mut Context<Self>) {
+    fn resume_validating(&mut self, card: Card, events: &[moe_host::orchestra::resume::Ev], dry: bool, cx: &mut Context<Self>) {
         // The card's HEAD is read in the background; the decision then runs on the state of that moment.
         let dir = card.worktree.clone().map(PathBuf::from);
         let events = events.to_vec();
@@ -175,8 +176,8 @@ impl Moe {
         .detach();
     }
 
-    fn resume_validating_with(&mut self, card: Card, events: &[super::resume::Ev], head: Option<String>, dry: bool, cx: &mut Context<Self>) {
-        use super::resume as r;
+    fn resume_validating_with(&mut self, card: Card, events: &[moe_host::orchestra::resume::Ev], head: Option<String>, dry: bool, cx: &mut Context<Self>) {
+        use moe_host::orchestra::resume as r;
         let reviewer_live = self.host.sessions.iter().any(|s| s.role == "reviewer" && s.card_id == Some(card.id) && !s.archived && s.client.is_some());
         let over_budget = moe_core::budget::over_budget(card.spent_tokens, card.budget_tokens);
         let plan = r::plan_validating(&card.lane, events, head.as_deref(), reviewer_live, over_budget);
@@ -187,11 +188,11 @@ impl Moe {
         match plan {
             r::ValidatingPlan::Leave => {}
             r::ValidatingPlan::Regate => {
-                crate::store::log_card("gate log", card.id, "gate", &format!("Moe restarted while this card was in validating: running the gates again ({})", r::RESUMED));
+                moe_host::store::log_card("gate log", card.id, "gate", &format!("Moe restarted while this card was in validating: running the gates again ({})", r::RESUMED));
                 self.run_card_gates(card, cx);
             }
             r::ValidatingPlan::Reviewer(sha) => {
-                crate::store::log_card("gate log", card.id, "gate", &format!("Moe restarted after the gates passed at {sha}: starting the reviewer again ({})", r::RESUMED));
+                moe_host::store::log_card("gate log", card.id, "gate", &format!("Moe restarted after the gates passed at {sha}: starting the reviewer again ({})", r::RESUMED));
                 self.spawn_reviewer(&card, cx);
             }
             r::ValidatingPlan::NeedsYou(note) => {
@@ -211,13 +212,13 @@ impl Moe {
                 let cid = s.card_id?;
                 let card = cards.get(&cid)?;
                 let owns = card.session_key.as_deref() == Some(s.key.as_str());
-                super::resume::should_nudge_worker(&card.lane, owns, s.running, !s.queued.is_empty(), !needs_brief(s.archived, &s.t.items), s.archived).then_some(s.id)
+                moe_host::orchestra::resume::should_nudge_worker(&card.lane, owns, s.running, !s.queued.is_empty(), !needs_brief(s.archived, &s.t.items), s.archived).then_some(s.id)
             })
             .collect();
         for sid in todo {
             tracing::info!(sid, dry, "resume: telling an idle worker that Moe restarted");
             if !dry {
-                self.send_system(sid, super::resume::WORKER_NUDGE.into(), "note", cx);
+                self.send_system(sid, moe_host::orchestra::resume::WORKER_NUDGE.into(), "note", cx);
             }
         }
     }
@@ -229,7 +230,7 @@ impl Moe {
         // One run per card: a bounce validating -> building -> validating must not start a second thread (two slots, up to 20 min).
         // The run in flight is re-checked against HEAD when it ends and restarted if the code moved (ADR 0043).
         if !gates_in_flight().lock().map_or(true, |mut s| s.insert(id)) {
-            crate::store::log_card("gate log", id, "gate", "gates already running for this card; waiting for that run");
+            moe_host::store::log_card("gate log", id, "gate", "gates already running for this card; waiting for that run");
             return;
         }
         let dir_after = dir.clone();
@@ -237,7 +238,7 @@ impl Moe {
         let rx = run_in_gate_slot(
             move || {
                 let note = waiting_for_slot_note();
-                crate::store::log_card("gate log", id, "gate", &note);
+                moe_host::store::log_card("gate log", id, "gate", &note);
             },
             move || {
                 let head = head_of_guarded(&dir);
@@ -280,7 +281,7 @@ impl Moe {
         self.save(sid);
         tracing::info!(card = card.id, sid, "clean-context reviewer started");
         let frames = store::read("card frames", |db| db.card_frames(card.id)).unwrap_or_default();
-        let prompt = reviewer_prompt(card, &base, card.lease_epoch, &super::spec_mitigations(card), super::personas::for_card(card.id).as_ref().map(|p| p.name.as_str())) + &crate::design_link::review_instructions(&frames);
+        let prompt = reviewer_prompt(card, &base, card.lease_epoch, &moe_host::orchestra::spec_mitigations(card), moe_host::orchestra::personas::for_card(card.id).as_ref().map(|p| p.name.as_str())) + &moe_host::design_link::review_instructions(&frames);
         self.send_system(sid, prompt, "worker", cx);
         self.board_changed(cx);
     }
@@ -290,13 +291,13 @@ impl Moe {
         let _g = crate::slow::guard("gates_done");
         // The result is for the code the gates ran on; if the worktree moved since, it says nothing about the new code.
         if !result_is_current(started_at, now) {
-            crate::store::log_card("gate log", id, "gate", "gate result dropped: the code changed while the gates ran");
+            moe_host::store::log_card("gate log", id, "gate", "gate result dropped: the code changed while the gates ran");
             if let Some(card) = self.cached_card(id).filter(|c| c.lane == "validating") {
                 self.run_card_gates(card, cx);
             }
             return;
         }
-        crate::store::log_card("gate log", id, "gate", &format!("{} {}", if ok { "pass" } else { "FAIL" }, short(out, 2000)));
+        moe_host::store::log_card("gate log", id, "gate", &format!("{} {}", if ok { "pass" } else { "FAIL" }, short(out, 2000)));
         let Some(card) = self.cached_card(id) else { return };
         if card.lane != "validating" {
             return;
@@ -306,9 +307,9 @@ impl Moe {
             store::send("heal reset", move |db| db.reset_heal_attempts(id));
             // Written before the reviewer starts: a restart in between re-spawns the reviewer instead of re-running the gates.
             if let Some(sha) = card.worktree.as_deref().and_then(|w| git(std::path::Path::new(w), &["rev-parse", "HEAD"]).ok()) {
-                crate::store::log_card("gate log", id, "gate", &format!("{}{sha}", super::resume::GATES_PASSED));
+                moe_host::store::log_card("gate log", id, "gate", &format!("{}{sha}", moe_host::orchestra::resume::GATES_PASSED));
             }
-            crate::store::log_card("gate log", id, "gate", "gates passed; clean-context review started");
+            moe_host::store::log_card("gate log", id, "gate", "gates passed; clean-context review started");
             self.spawn_reviewer(&card, cx);
             return;
         }
@@ -360,7 +361,7 @@ impl Moe {
     /// Runs what the personas owe a move (ADR 0046); the learning from a finished card reads git in the background.
     fn run_persona_step(&mut self, step: moe_host::orchestra::cards::PersonaStep, card: &Card, note: Option<&str>, _cx: &mut Context<Self>) {
         use moe_host::orchestra::cards::PersonaStep as P;
-        use super::personas as pe;
+        use moe_host::orchestra::personas as pe;
         match step {
             P::LearnDone(c) => {
                 let (base, wt) = (base_branch(Path::new(&c.project)), c.worktree.clone());
@@ -384,8 +385,8 @@ impl Moe {
         let Some(card) = self.cached_card(id) else { return };
         let (dir, branch) = (worktree_dir(&proj, id), format!("moe/card-{id}"));
         // The consequences report's mitigations ride along with every brief (ADR 0030).
-        let mitigations = super::shown_report(&card).map_or_default(|(_, r)| r.brief_block());
-        let prompt = worker_prompt(&card, &dir, &branch, epoch, &format!("{brief}{mitigations}"), super::personas::for_card(id).as_ref());
+        let mitigations = moe_host::orchestra::shown_report(&card).map_or_default(|(_, r)| r.brief_block());
+        let prompt = worker_prompt(&card, &dir, &branch, epoch, &format!("{brief}{mitigations}"), moe_host::orchestra::personas::for_card(id).as_ref());
         // The brief goes out once the warm target is in place, so no cargo runs mid-clone.
         let wdir = dir.clone();
         let br = branch.clone();
@@ -393,12 +394,12 @@ impl Moe {
         let frames = store::read("card frames", |db| db.card_frames(id)).unwrap_or_default();
         let design_project = proj.clone();
         cx.spawn(async move |this, cx| {
-            let design = cx.background_executor().spawn(async move { crate::design_link::design_section(&design_project, &frames) });
+            let design = cx.background_executor().spawn(async move { moe_host::design_link::design_section(&design_project, &frames) });
             let r = cx.background_executor().spawn(async move { ensure_worktree(&proj, id, &base).map(|(_, _, created)| (created, setup_worktree(&proj, &wdir, &br, id, created))) }).await;
             match r {
                 Ok((_, failed)) => {
                     if let Some(e) = failed {
-                        crate::store::log_card("setup note", id, "note", &e);
+                        moe_host::store::log_card("setup note", id, "note", &e);
                     }
                     let prompt = prompt + &design.await;
                     let _ = this.update(cx, |this, cx| this.send_system(sid, prompt, "worker", cx));
@@ -441,13 +442,13 @@ impl Moe {
             store::delete(&s.key);
         }
         self.host.sessions.retain(|s| s.id != sid);
-        crate::store::send("release", move |db| db.release(card));
+        moe_host::store::send("release", move |db| db.release(card));
         let _ = self.move_card(card, "inbox", Some(&format!("worker could not start: {err}")), cx);
         cx.notify();
     }
 
     /// Links design refs to a card off the UI thread (the design file is read), then refreshes the board.
-    pub fn link_designs(&mut self, card: i64, refs: Vec<crate::design_link::DesignRef>, cx: &mut Context<Self>) {
+    pub fn link_designs(&mut self, card: i64, refs: Vec<moe_host::design_link::DesignRef>, cx: &mut Context<Self>) {
         if refs.is_empty() {
             return;
         }
@@ -455,7 +456,7 @@ impl Moe {
             cx.background_executor()
                 .spawn(async move {
                     for r in refs {
-                        if let Err(e) = crate::design_link::link_frame_to_card(card, &r.doc, r.frame) {
+                        if let Err(e) = moe_host::design_link::link_frame_to_card(card, &r.doc, r.frame) {
                             tracing::warn!(card, doc = %r.doc, frame = r.frame, error = %e, "design link failed");
                         }
                     }
@@ -470,7 +471,7 @@ impl Moe {
     pub fn design_seen(&mut self, card: i64, cx: &mut Context<Self>) {
         let frames = store::read("card frames", |db| db.card_frames(card)).unwrap_or_default();
         self.design_changed.remove(&card);
-        self.link_designs(card, frames.into_iter().map(|f| crate::design_link::DesignRef { doc: f.doc, frame: f.frame }).collect(), cx);
+        self.link_designs(card, frames.into_iter().map(|f| moe_host::design_link::DesignRef { doc: f.doc, frame: f.frame }).collect(), cx);
     }
 
     /// The sessions MCP's kanban tools.
@@ -483,7 +484,7 @@ impl Moe {
         match tool {
             "board_link_design" => {
                 let id = card_arg()?;
-                let refs = crate::design_link::parse_refs(&a["design"])?;
+                let refs = moe_host::design_link::parse_refs(&a["design"])?;
                 if refs.is_empty() {
                     return Err("design needs at least one {doc, frame}".into());
                 }
@@ -500,10 +501,10 @@ impl Moe {
                 self.cached_card(id).ok_or("no such card")?;
                 let agent = if caller_role == "coordinator" { "Moe orchestrator".to_string() } else { format!("Moe {caller_role} #{id}") };
                 cx.spawn(async move |this, cx| {
-                    let r = cx.background_executor().spawn(async move { crate::design_link::reply_as_agent(id, thread, &text, &agent) }).await;
+                    let r = cx.background_executor().spawn(async move { moe_host::design_link::reply_as_agent(id, thread, &text, &agent) }).await;
                     if let Err(e) = &r {
                         tracing::warn!(card = id, thread, error = %e, "design reply failed");
-                        crate::store::log_card("design reply note", id, "note", &format!("could not reply to FigCraft thread {thread}: {e}"));
+                        moe_host::store::log_card("design reply note", id, "note", &format!("could not reply to FigCraft thread {thread}: {e}"));
                     }
                     this.update(cx, super::super::app::Moe::board_changed).ok();
                 })
@@ -552,8 +553,8 @@ impl Moe {
                     base: base_branch(&project),
                     wip: store::read("wip", |db| db.wip(&project_key(&project))).unwrap_or(0),
                     wip_limit: wip_limit(&project),
-                    projects: self.projects.clone(),
-                    cards: super::cards_view(&cards, &self.host.sessions, &super::BoardQuery::from_args(a)),
+                    projects: self.host.projects.clone(),
+                    cards: moe_host::orchestra::cards_view(&cards, &self.host.sessions, &moe_host::orchestra::BoardQuery::from_args(a)),
                 };
                 let recent_head = self.host.autopilot.recent_head(&project);
                 Ok(McpStep::Background(Box::new(move || {
@@ -571,7 +572,7 @@ impl Moe {
             "board_add" => {
                 let title = a["title"].as_str().ok_or("title is required")?;
                 if a["project"].as_str().is_some() {
-                    check_registered_project(&project, &self.projects)?;
+                    check_registered_project(&project, &self.host.projects)?;
                 }
                 let new = NewCard {
                     project: project_key(&project),
@@ -596,7 +597,7 @@ impl Moe {
                         if !deps_ok {
                             return Err(format!("card #{id} added, but could not set depends_on (check for missing card or cycle)"));
                         }
-                        let refs = crate::design_link::parse_refs(&design).map_err(|e| format!("card #{id} added, but {e}"))?;
+                        let refs = moe_host::design_link::parse_refs(&design).map_err(|e| format!("card #{id} added, but {e}"))?;
                         this.link_designs(id, refs, cx);
                         Ok(format!("card #{id} added to the inbox"))
                     })
@@ -626,7 +627,7 @@ impl Moe {
                     Box::new(move |this, cx| {
                         let (file, commit) = written?;
                         if let Some(c) = a["card"].as_i64() {
-                            crate::store::log_card("decision", c, "decision", &format!("ADR {}", file.display()));
+                            moe_host::store::log_card("decision", c, "decision", &format!("ADR {}", file.display()));
                         }
                         if !on_base {
                             return Ok(format!("ADR written: {} (not committed: the checkout is not on the base branch; commit it with the work)", file.display()));
@@ -731,7 +732,7 @@ impl Moe {
         self.host.spawn_refusal(project, &card, free)?;
         // Every refusal is behind us. Kept so Autopilot can re-spawn the card with its last
         // brief, including after the consequences gate below holds it for an answer.
-        crate::store::log_card("brief", id, "brief", &brief);
+        moe_host::store::log_card("brief", id, "brief", &brief);
         let caller_agent = caller.map(|c| c.agent);
         if let Some(held) = self.consequences_gate(&card, a["acknowledged"].as_bool().unwrap_or(false), cx)? {
             let (tx, rx) = futures::channel::oneshot::channel();
@@ -777,7 +778,7 @@ impl Moe {
             let epoch = store::call("lease", move |db| db.lease(id, &skey2, Some(&branch2), Some(&dir_s), LEASE)).await;
             // Before the brief is built: the worker's prompt carries its persona (ADR 0046). A write, so on moe-io too.
             if epoch.is_some() {
-                let _ = store::call("persona assign", move |db| super::personas::assign_in(db, &card2)).await;
+                let _ = store::call("persona assign", move |db| moe_host::orchestra::personas::assign_in(db, &card2)).await;
             }
             let _ = this.update(cx, move |this, cx| {
                 let Some(epoch) = epoch else {

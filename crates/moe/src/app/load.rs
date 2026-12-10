@@ -6,7 +6,7 @@
 use gpui::Context;
 
 use super::*;
-use crate::store::LoadedTranscript;
+use moe_host::store::LoadedTranscript;
 
 /// What the launch asks the system about each session, off the UI thread.
 pub(super) struct LaunchProbe {
@@ -26,13 +26,13 @@ fn launch_probe(sessions: &[(String, std::path::PathBuf, bool, bool)]) -> Launch
         if moe_acp::hold::alive(key) {
             alive.insert(key.clone());
         }
-        if *needs_branch && let Some(b) = crate::session::git_branch(cwd) {
+        if *needs_branch && let Some(b) = moe_host::session::git_branch(cwd) {
             branches.insert(key.clone(), b);
         }
     }
     let rows: Vec<(&str, bool, bool)> = sessions.iter().map(|(k, _, archived, _)| (k.as_str(), *archived, alive.contains(k))).collect();
     let keys = super::startup_token_keys(&rows);
-    if let Some(n) = crate::store::with("session tokens at startup", |db| db.ensure_session_tokens(&keys, moe_mcp::new_token)) {
+    if let Some(n) = moe_host::store::with("session tokens at startup", |db| db.ensure_session_tokens(&keys, moe_mcp::new_token)) {
         tracing::info!(minted = n, "session tokens ensured at startup");
     }
     tracing::info!(alive = alive.len(), branches = branches.len(), ms = started.elapsed().as_millis() as u64, "launch probe done");
@@ -72,7 +72,7 @@ impl Moe {
                 if s.apply_transcript(l.t)
                     && let Some(seed) = l.seed
                 {
-                    crate::store::seed_loaded(&s.key, &s.t, seed);
+                    moe_host::store::seed_loaded(&s.key, &s.t, seed);
                 }
                 ids.push(s.id);
             }
@@ -82,7 +82,7 @@ impl Moe {
             s.transcript_loading = false;
         }
         // Reads parked for a transcript that just came in.
-        if super::read::host_sessions_enabled() {
+        if moe_host::read::host_sessions_enabled() {
             self.sync_session_mirror(cx);
         } else if !self.hub.idle() {
             self.pump_in_process(cx);
@@ -115,7 +115,7 @@ impl Moe {
         self.resume_in_flight(cx);
         self.deliver_restored(cx);
         // Followers that attached before the launch finished refetch what they hold (ADR 0049: Resync).
-        if super::read::host_sessions_enabled() {
+        if moe_host::read::host_sessions_enabled() {
             self.hub.resync_sessions(u64::try_from(moe_db::now()).unwrap_or(0) * 1000);
             self.sync_session_mirror(cx);
         }
@@ -141,7 +141,7 @@ mod tests {
     fn pending_queues_are_restored_before_the_first_send_can_happen() {
         let mut sessions = vec![unloaded("abc")];
         let mut snap = moe_host::pending::Snapshot::default();
-        snap.queued.insert("abc".into(), vec![moe_host::pending::store_message(&crate::session::PendingMessage::new("hi".into(), vec![], None))]);
+        snap.queued.insert("abc".into(), vec![moe_host::pending::store_message(&moe_host::session::PendingMessage::new("hi".into(), vec![], None))]);
         let mut cq = std::collections::HashMap::new();
         moe_host::host::apply_pending(&snap, &mut sessions, &mut cq);
         assert_eq!(sessions[0].queued.len(), 1, "restored");

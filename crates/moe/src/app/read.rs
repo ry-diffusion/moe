@@ -9,132 +9,20 @@
 use std::path::Path;
 use std::sync::Arc;
 
-use moe_proto::{CardView, Command, ErrorCode, Lane, SessionStatus};
-use serde_json::{Value, json};
+use moe_host::read::{card_view_of, host_sessions_enabled};
+use moe_proto::{CardView, Command, ErrorCode};
+use serde_json::Value;
 
-use super::mcp::ListArgs;
 use super::*;
 use crate::client::{BoardMirror, Client, FIRST_PAGE, SeenSession, SessionMirror, Transport};
-use crate::orchestra::{BoardQuery, Shown, select_cards, short};
-
-/// The most transcript items one `GetTranscriptPage` returns.
-const PAGE_MAX: usize = 200;
-/// How much of a lean card's spec and note a snapshot keeps (the same cut `board_list` uses).
-const LEAN_CUT: usize = 300;
-
-/// The switch for the host path of the sessions (ADR 0049, phase 1.6): `MOE_HOST_SESSIONS=1` or the setting
-/// `host_sessions` = `1`. Off by default: the views read `Session::t` as before.
-pub(crate) fn host_sessions_enabled() -> bool {
-    std::env::var_os("MOE_HOST_SESSIONS").is_some_and(|v| v == "1") || crate::store::setting("host_sessions").as_deref() == Some("1")
-}
-
-/// A card as the protocol shows it. `shown` is the `board_list` rule: a stub keeps id, title and lane.
-pub(crate) fn card_view_of(c: &moe_db::Card, shown: &Shown) -> CardView {
-    let cut = |s: &str| if *shown == Shown::Full { s.to_string() } else { short(s, LEAN_CUT) };
-    let stub = *shown == Shown::Stub;
-    CardView {
-        id: c.id,
-        title: c.title.clone(),
-        lane: Lane::from_code(&c.lane).unwrap_or(Lane::Inbox),
-        urgent: c.urgent,
-        spec: if stub { String::new() } else { cut(&c.spec) },
-        note: if stub { String::new() } else { c.note.as_deref().map_or_default(cut) },
-        worker: c.session_key.clone(),
-        branch: c.branch.clone(),
-        attempts: u32::try_from(c.attempts).unwrap_or(0),
-        tokens: u64::try_from(c.spent_tokens).unwrap_or(0),
-        depends_on: vec![],
-        consequences: None,
-        project: c.project.clone(),
-        created_at: c.created_at,
-        external_id: c.external_id.clone(),
-    }
-}
-
-fn status_code(s: SessionStatus) -> Option<&'static str> {
-    match s {
-        SessionStatus::Running => Some("running"),
-        SessionStatus::Idle => Some("idle"),
-        SessionStatus::Connecting => Some("connecting"),
-        SessionStatus::Closed => Some("closed"),
-        SessionStatus::Unknown => None,
-    }
-}
+use moe_host::orchestra::Shown;
 
 type Failure = (ErrorCode, String);
-
-fn not_found(e: String) -> Failure {
-    (ErrorCode::NotFound, e)
-}
 
 impl Moe {
     /// Serves one read command. `caller` is the session on whose behalf it runs (`None` for the user's own UI).
     pub fn read_command(&self, cmd: &Command, caller: Option<u64>) -> Result<Value, Failure> {
-        match cmd {
-            Command::ListProjects => Ok(json!({"projects": self.projects})),
-            Command::ListSessions { all, status, project, session_id } => {
-                let status = match status {
-                    Some(s) => Some(status_code(*s).ok_or((ErrorCode::BadRequest, "unknown status".to_string()))?),
-                    None => None,
-                };
-                let a = ListArgs { all: *all, status, project: project.as_deref(), session_id: session_id.as_deref() };
-                let (note, sessions) = self.list_sessions_data(caller, &a).map_err(not_found)?;
-                Ok(json!({"note": note, "sessions": sessions}))
-            }
-            Command::GetSession { session_id, since_item } => {
-                let id = self.resolve_session(session_id, caller).map_err(not_found)?;
-                let session = self.session_data(id).map_err(not_found)?;
-                // Items only when asked: a transcript can be huge.
-                let items: Vec<Value> = match (since_item, self.host.sessions.iter().find(|s| s.id == id)) {
-                    (Some(since), Some(s)) => s.t.items.iter().enumerate().skip(*since).map(|(index, item)| json!({"index": index, "item": item})).collect(),
-                    _ => Vec::new(),
-                };
-                let loaded = self.host.sessions.iter().find(|s| s.id == id).is_none_or(|s| s.transcript_loaded);
-                Ok(json!({"session": session, "items": items, "loaded": loaded}))
-            }
-            Command::GetTranscriptPage { session_id, before, limit } => {
-                let id = self.resolve_session(session_id, caller).map_err(not_found)?;
-                let s = self.host.sessions.iter().find(|s| s.id == id).ok_or_else(|| not_found("no such session".into()))?;
-                let total = s.t.items.len();
-                let end = before.unwrap_or(total).min(total);
-                let start = end.saturating_sub((*limit).min(PAGE_MAX));
-                let items: Vec<Value> = s.t.items[start..end].iter().enumerate().map(|(i, item)| json!({"index": start + i, "item": item})).collect();
-                Ok(json!({"items": items, "total": total, "has_more": start > 0, "loaded": s.transcript_loaded}))
-            }
-            Command::BoardSnapshot { project, card, lanes, all } => {
-                let q = BoardQuery { all: all.unwrap_or(false), card: *card, lanes: (!lanes.is_empty()).then(|| lanes.iter().map(|l| l.code().to_string()).collect()) };
-                Ok(json!({"version": self.hub.board_version(), "cards": self.card_views(project.as_deref(), &q)}))
-            }
-            Command::GetCard { card, project } => {
-                let q = BoardQuery { card: Some(*card), ..BoardQuery::default() };
-                let mut v = self.card_views(project.as_deref(), &q);
-                let mut found = v.pop().ok_or_else(|| not_found(format!("no card #{card}")))?;
-                found.depends_on = crate::store::read("card deps", |db| db.card_deps(found.id)).unwrap_or_default();
-                Ok(serde_json::to_value(found).unwrap_or(Value::Null))
-            }
-            other => Err((ErrorCode::UnknownCommand, format!("{} is not served in-process yet", other.kind()))),
-        }
-    }
-
-    /// The cards `board_list` would pick (`select_cards`) in the cache, as protocol cards; `project` filters.
-    fn card_views(&self, project: Option<&str>, q: &BoardQuery) -> Vec<CardView> {
-        let cards: Vec<moe_db::Card> = match project {
-            Some(p) => self.project_cards(Path::new(p)),
-            None => self.host.cards_sorted.iter().cloned().collect(),
-        };
-        select_cards(&cards, q, moe_db::now()).into_iter().map(|(c, shown)| card_view_of(c, &shown)).collect()
-    }
-
-    /// The session a transcript read (`GetSession` with items, `GetTranscriptPage`) is for when its transcript is not
-    /// in memory yet. `GetSession` without `since_item` carries no items, so it never waits.
-    fn unloaded_target(&self, cmd: &Command) -> Option<u64> {
-        let key = match cmd {
-            Command::GetTranscriptPage { session_id, .. } => session_id,
-            Command::GetSession { session_id, since_item: Some(_) } => session_id,
-            _ => return None,
-        };
-        let id = self.resolve_session(key, None).ok()?;
-        self.host.sessions.iter().find(|s| s.id == id && !s.transcript_loaded).map(|s| s.id)
+        self.host.read_command(cmd, caller, self.hub.board_version())
     }
 
     /// Moves queued work between the host and its in-process clients: answers the commands, then
@@ -149,7 +37,7 @@ impl Moe {
         for (cid, id, cmd, tries) in work {
             tracing::debug!(%id, kind = cmd.kind(), tries, "in-process command");
             // A read of a transcript that is not in memory (an archived session) starts its load and waits for it.
-            if let Some(sid) = self.unloaded_target(&cmd) {
+            if let Some(sid) = self.host.unloaded_target(&cmd) {
                 let gone = tries > 0 && self.host.sessions.iter().any(|s| s.id == sid && !s.transcript_loading && !s.transcript_loaded);
                 if gone {
                     self.hub.reply(cid, id, Err((ErrorCode::NotFound, "the stored transcript was not found".into())), ts);
@@ -186,7 +74,7 @@ impl Moe {
         use moe_proto::Event;
         let mut out = Vec::new();
         for s in &self.host.sessions {
-            let info = self.session_info(s, Some(mcp::LAST_MESSAGE_CUT));
+            let info = self.session_info(s, Some(moe_host::mcp_rules::LAST_MESSAGE_CUT));
             let (items, key) = (&s.t.items, info.session_id.clone());
             let Some(old) = seen.get_mut(&key) else {
                 out.push(Event::SessionUpserted { session: info.clone() });
@@ -264,7 +152,7 @@ impl Moe {
                 break;
             }
         }
-        let cards = bc.1.project(&crate::orchestra::project_key(project));
+        let cards = bc.1.project(&moe_host::orchestra::project_key(project));
         self.board_client = Some(bc);
         cards
     }

@@ -7,5 +7,5 @@ pub use moe_ui::theme::*;
 
 /// Follows the Appearance setting (system, light or dark).
 pub fn apply_theme(window: Option<&mut Window>, cx: &mut App) {
-    apply_theme_with(crate::settings::Settings::load().appearance.as_deref(), window, cx);
+    apply_theme_with(moe_host::settings::Settings::load().appearance.as_deref(), window, cx);
 }

@@ -5,7 +5,7 @@ use moe_core::Item;
 use serde_json::{Value, json};
 
 use super::Moe;
-use crate::checks::{self, Watch};
+use moe_host::checks::{self, Watch};
 
 impl Moe {
     pub(super) fn watch_pr(&mut self, sid: u64, args: &Value) -> Result<String, String> {

@@ -7,7 +7,7 @@ use std::sync::Arc;
 
 use moe_core::Item;
 
-use crate::session::Session;
+use moe_host::session::Session;
 
 /// One matching session returned by global/sidebar search.
 #[derive(Clone, Debug, PartialEq, Eq)]

@@ -61,9 +61,9 @@ impl Render for AutopilotDialog {
         let m = main.read(cx);
         let i = &m.i18n;
         let has_orch = m.coordinator(&project).is_some();
-        let auto_on = crate::orchestra::autopilot_enabled(&project, has_orch);
-        let gate_on = crate::orchestra::gate_enabled();
-        let fsd_on = crate::orchestra::fsd_enabled(&project, has_orch);
+        let auto_on = moe_host::orchestra::autopilot_enabled(&project, has_orch);
+        let gate_on = moe_host::orchestra::gate_enabled();
+        let fsd_on = moe_host::orchestra::fsd_enabled(&project, has_orch);
         let decisions = m.host.council_cache.get(&project.display().to_string()).cloned().unwrap_or_default();
         let (t_auto, t_gate, t_council) = (i.t("autopilot-section-autopilot"), i.t("autopilot-section-gate"), i.t("autopilot-section-council"));
         let (d_auto, d_gate, d_council) = (i.t("autopilot-tip"), i.t("consequences-gate-tip"), i.t("fsd-tip"));
@@ -87,13 +87,13 @@ impl Render for AutopilotDialog {
         }));
 
         // Who sits on the council, per role; read when the menu opens (it looks up the CLIs).
-        let members = crate::orchestra::council_roster(&project).into_iter().zip(roles).map(|(member, role_name)| {
+        let members = moe_host::orchestra::council_roster(&project).into_iter().zip(roles).map(|(member, role_name)| {
             let engine = match member.engine {
                 moe_core::council::Engine::Claude => AgentKind::Claude,
                 moe_core::council::Engine::Codex => AgentKind::Codex,
             };
             let key = format!("council_{}", member.role);
-            let cur = crate::orchestra::project_pick(&project, &format!("{key}_agent")).as_deref().and_then(AgentKind::from_code);
+            let cur = moe_host::orchestra::project_pick(&project, &format!("{key}_agent")).as_deref().and_then(AgentKind::from_code);
             let model = (!member.model.is_empty()).then(|| member.model.clone());
             let label = match &model {
                 Some(md) => format!("{engine_name} · {md}", engine_name = engine.name()),

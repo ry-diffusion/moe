@@ -1,0 +1,211 @@
+//! The decisions behind the WRITE commands of the protocol for sessions (ADR 0049, phase 1.4): how a message is
+//! delivered, who may stop whom, what an answer to a permission means, where a new session starts and the stash of
+//! uploaded images. Sync `impl Host` methods; the shell sends, spawns, saves and repaints (card #453, ADR 0053).
+//! The sessions MCP and the in-process client share them, so one door cannot drift from the other (#347).
+
+use std::path::PathBuf;
+
+use moe_acp::AgentKind;
+use moe_core::{Img, Item};
+use moe_proto::{Delivery as Priority, ErrorCode, ImageRef};
+
+use crate::host::Host;
+use crate::mcp_rules::{Delivery, delivery, may_stop};
+
+pub type Failure = (ErrorCode, String);
+
+/// Uploaded images the host keeps until a `Send` picks them up (a client uploads, then sends).
+const STASH_MAX: usize = 32;
+
+pub fn priority_code(p: Option<Priority>) -> &'static str {
+    match p.unwrap_or_default() {
+        Priority::Now => "now",
+        Priority::Next => "next",
+        Priority::Later => "later",
+    }
+}
+
+pub fn bad(e: impl Into<String>) -> Failure {
+    (ErrorCode::BadRequest, e.into())
+}
+
+pub fn missing(e: impl Into<String>) -> Failure {
+    (ErrorCode::NotFound, e.into())
+}
+
+/// A refusal from a shared function, as a protocol error: the role gate is `Forbidden`, a bad argument `BadRequest`.
+pub fn refused(e: String) -> Failure {
+    let code = if e.contains("may only stop") {
+        ErrorCode::Forbidden
+    } else if e.starts_with("priority must be") {
+        ErrorCode::BadRequest
+    } else {
+        ErrorCode::NotFound
+    };
+    (code, e)
+}
+
+/// What a stop targets: whether its turn runs and the card of a worker.
+#[derive(Debug, PartialEq, Eq)]
+pub struct StopTarget {
+    pub running: bool,
+    pub card: Option<i64>,
+}
+
+/// What an answer to a permission request asks for, after the request was checked.
+#[derive(Debug, PartialEq)]
+pub enum AnswerPlan {
+    /// Answer with option `n` of the request.
+    Option(usize),
+    /// Answer the request's questions.
+    Questions,
+    /// Answer and remember a rule with this verdict.
+    Rule(moe_core::permrules::Verdict),
+}
+
+/// The sentence and the kind `send_message` answers with.
+pub fn delivered(how: Delivery, id: u64) -> (&'static str, String) {
+    match how {
+        Delivery::Send => ("sent", format!("sent: session {id} starts a turn with it")),
+        Delivery::Steer => ("steered", format!("steered: session {id} reads it in its current turn")),
+        Delivery::Queue => ("queued", format!("queued: session {id} reads it when its turn ends")),
+        Delivery::Interrupt => ("interrupted", format!("interrupted: session {id}'s turn was stopped; it reads this next")),
+    }
+}
+
+impl Host {
+    /// How a message reaches session `id`: a turn of its own when idle, a steer, the queue, or an interrupt.
+    /// The user's composer counts a connecting agent as busy; a note from a session waits only on a running turn.
+    pub fn delivery_how(&self, user: bool, id: u64, priority: &str) -> Result<Delivery, String> {
+        let s = self.session(id).ok_or("no such session")?;
+        let busy = if user { s.turn_active() } else { s.running };
+        // agy speaks plain ACP: no _moe/steer, so "next" waits for the turn's end.
+        delivery(busy, priority, s.running && s.agent != AgentKind::Agy)
+    }
+
+    /// Who a note comes from, as the receiving agent reads it.
+    pub fn sender_label(&self, from: Option<u64>) -> String {
+        from.and_then(|f| self.session(f)).map_or_else(|| "another session".to_string(), |f| format!("session {} ({})", f.id, f.display_title()))
+    }
+
+    /// `stop_session`'s guard and target: a caller may stop itself, a session it started, or (a coordinator) the
+    /// workers of its project. `None` is the user.
+    pub fn stop_target(&self, from: Option<u64>, id: u64) -> Result<StopTarget, String> {
+        let s = self.session(id).ok_or("no such session")?;
+        if let Some(f) = from.and_then(|f| self.session(f)) {
+            let mine = s.role == "worker" && s.card_id.is_some() && self.project_of(id) == self.project_of(f.id);
+            may_stop(f.id, &f.role, id, s.parent, mine)?;
+        }
+        Ok(StopTarget { running: s.running, card: s.card_id.filter(|_| s.role == "worker") })
+    }
+
+    /// Where a new session starts: the agent asked for, else its parent's, else the default; the folder asked for
+    /// when it exists, else its parent's, else the default.
+    pub fn start_target(&self, from: Option<u64>, agent: Option<&str>, cwd: Option<PathBuf>, default_agent: AgentKind, default_cwd: &std::path::Path) -> (AgentKind, PathBuf) {
+        let parent = from.and_then(|f| self.session(f));
+        let agent = agent.and_then(AgentKind::from_code).or(parent.map(|p| p.agent)).unwrap_or(default_agent);
+        let cwd = cwd.filter(|p| p.is_dir()).or(parent.map(|p| p.cwd.clone())).unwrap_or_else(|| default_cwd.to_path_buf());
+        (agent, cwd)
+    }
+
+    /// A new session's title: the one given, else the first 70 characters of its prompt.
+    pub fn name_new_session(&mut self, id: u64, title: Option<&str>, prompt: Option<&str>) {
+        if let Some(s) = self.session_mut(id) {
+            if let Some(t) = title {
+                s.title = t.to_string();
+            } else if let Some(p) = prompt {
+                s.title = p.chars().take(70).collect();
+            }
+        }
+    }
+
+    /// `NewSession`'s model, effort and permission mode, when given.
+    pub fn apply_new_session_choices(&mut self, key: &str, model: &Option<String>, effort: &Option<String>, perm_mode: &Option<String>) {
+        if let Some(s) = self.sessions.iter_mut().find(|s| s.key == key) {
+            if model.is_some() {
+                s.model.clone_from(model);
+            }
+            if effort.is_some() {
+                s.effort.clone_from(effort);
+            }
+            if let Some(p) = perm_mode {
+                s.perm_mode.clone_from(p);
+            }
+        }
+    }
+
+    /// Checks `AnswerPermission` against the request at `index` and says what to do: exactly one of `option_id`,
+    /// `answers` or `remember`, a request that exists, is not answered yet and fits the kind of answer.
+    pub fn answer_plan(&self, sid: u64, index: usize, option_id: Option<&str>, answers: bool, remember: Option<moe_proto::Remember>) -> Result<AnswerPlan, Failure> {
+        let s = self.session(sid).ok_or_else(|| missing("no such session"))?;
+        let Some(Item::Permission(p)) = s.t.items.get(index) else { return Err(missing(format!("item {index} is not a permission request"))) };
+        if p.answer.is_some() {
+            return Err((ErrorCode::Conflict, "already answered".into()));
+        }
+        match (option_id, answers, remember) {
+            (Some(option_id), false, None) => p.options.iter().position(|o| o.id == option_id).map(AnswerPlan::Option).ok_or_else(|| bad(format!("no option {option_id:?}"))),
+            (None, true, None) => if p.questions.is_empty() { Err(bad("this request has no questions")) } else { Ok(AnswerPlan::Questions) },
+            (None, false, Some(r)) => {
+                match self.rule_check(sid, index) {
+                    Err(crate::perm::RuleRefusal::NoTool) => return Err(bad("this request names no tool, so no rule can be made")),
+                    Err(crate::perm::RuleRefusal::NoArgument) => return Err(bad("this request has no argument to make a rule from")),
+                    Ok(()) => {}
+                }
+                Ok(AnswerPlan::Rule(if r == moe_proto::Remember::Always { moe_core::permrules::Verdict::Allow } else { moe_core::permrules::Verdict::Deny }))
+            }
+            _ => Err(bad("answer with exactly one of option_id, answers or remember")),
+        }
+    }
+
+    /// Keeps an image for the `Send` that names it by hash. In process the image keeps its design metadata.
+    pub fn stash_image(&mut self, img: Img) -> ImageRef {
+        let r = ImageRef { mime: img.mime.clone(), sha256: img.sha256().to_string() };
+        self.blob_stash.retain(|i| i.sha256() != r.sha256);
+        self.blob_stash.push(img);
+        if self.blob_stash.len() > STASH_MAX {
+            self.blob_stash.remove(0);
+        }
+        r
+    }
+
+    /// Takes the image a `Send` names by hash out of the stash.
+    pub fn take_stashed(&mut self, r: &ImageRef) -> Result<Img, Failure> {
+        let at = self.blob_stash.iter().position(|i| i.sha256() == r.sha256).ok_or_else(|| bad(format!("image {} was not uploaded", r.sha256)))?;
+        Ok(self.blob_stash.remove(at))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn refusals_map_to_protocol_codes() {
+        assert_eq!(refused("session 1 may only stop itself".into()).0, ErrorCode::Forbidden);
+        assert_eq!(refused("priority must be now, next or later, not \"x\"".into()).0, ErrorCode::BadRequest);
+        assert_eq!(refused("no such session".into()).0, ErrorCode::NotFound);
+        assert_eq!(priority_code(None), "next");
+    }
+
+    #[test]
+    fn the_stash_keeps_the_last_images_and_hands_each_out_once() {
+        let mut h = Host::new();
+        let img = Img::new("image/png", b"hi".to_vec());
+        let r = h.stash_image(img);
+        assert!(h.take_stashed(&r).is_ok());
+        assert_eq!(h.take_stashed(&r).unwrap_err().0, ErrorCode::BadRequest, "an image is picked up once");
+        for n in 0..=STASH_MAX {
+            h.stash_image(Img::new("image/png", n.to_le_bytes().to_vec()));
+        }
+        assert_eq!(h.blob_stash.len(), STASH_MAX);
+    }
+
+    #[test]
+    fn an_unknown_session_has_no_delivery_stop_or_answer() {
+        let h = Host::new();
+        assert_eq!(h.delivery_how(true, 1, "next").unwrap_err(), "no such session");
+        assert_eq!(h.stop_target(None, 1).unwrap_err(), "no such session");
+        assert_eq!(h.answer_plan(1, 0, None, false, None).unwrap_err().0, ErrorCode::NotFound);
+        assert_eq!(h.sender_label(None), "another session");
+    }
+}

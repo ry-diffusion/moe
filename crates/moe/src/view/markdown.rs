@@ -3,7 +3,7 @@ use gpui::{Context, ElementId};
 use gpui::component::text::TextView;
 
 use crate::app::Moe;
-use crate::session::Session;
+use moe_host::session::Session;
 use super::*;
 
 /// Rewrites `#<id>` references to existing board cards as `[#<id>](moe-card://<id>)` links,

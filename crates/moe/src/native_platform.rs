@@ -22,12 +22,12 @@ impl Platform for Native {
         cx.read_from_clipboard()
     }
     fn open_path(&self, target: &OsStr) -> io::Result<()> {
-        crate::platform::open_path(target)
+        moe_host::platform::open_path(target)
     }
     fn open_in_app(&self, dir: &Path, app: Option<&str>) -> io::Result<()> {
-        crate::platform::open_in_app(dir, app)
+        moe_host::platform::open_in_app(dir, app)
     }
     fn installed_editors(&self) -> Vec<&'static str> {
-        crate::platform::installed_editors()
+        moe_host::platform::installed_editors()
     }
 }

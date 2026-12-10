@@ -168,7 +168,7 @@ pub struct IdleDue {
 }
 
 impl Host {
-    fn sleep_until_of(&self, s: &Session) -> Option<i64> {
+    pub fn sleep_until_of(&self, s: &Session) -> Option<i64> {
         self.sleeps.until(&moe_core::sleep::key(s.agent.code(), s.profile_id.as_deref()))
     }
 

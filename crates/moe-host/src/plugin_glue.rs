@@ -7,6 +7,9 @@ use moe_core::Next;
 use moe_core::orchestrator::{Decision, StopWhy};
 use moe_plugins::wit;
 
+use moe_i18n::I18n;
+
+use crate::host::Host;
 use crate::session::Session;
 
 /// Bundled plugins: in the .app's Resources, or the repo's assets when running from cargo.
@@ -55,9 +58,97 @@ pub fn plugin_changes(seen: (u64, u64), now: (u64, u64)) -> (bool, bool) {
     (now.0 != seen.0, now.1 != seen.1)
 }
 
+/// Labels for an orchestrator decision.
+pub fn decision_text(i: &I18n, d: &Decision) -> String {
+    let v = |s: &String| -> moe_i18n::Value<'static> { s.clone().into() };
+    match d {
+        Decision::Done => i.t("orch-done"),
+        Decision::Continue(Next::FixNow { what }) => i.ta("orch-fix", &[("what", v(what))]),
+        Decision::Continue(Next::Verify) => i.t("orch-verify"),
+        Decision::Continue(Next::NextStep { step, done, total }) => i.ta("orch-next", &[("step", v(step)), ("done", (*done).into()), ("total", (*total).into())]),
+        Decision::Continue(Next::Resume) => i.t("orch-resume"),
+        Decision::Stop { reason: StopWhy::Loop { what, times } } => i.ta("orch-loop", &[("what", v(what)), ("n", (*times).into())]),
+        Decision::Stop { reason: StopWhy::RoundLimit } => i.t("orch-limit"),
+        Decision::Stop { reason: StopWhy::Cancelled } => i.t("orch-cancelled"),
+        Decision::Stop { reason: StopWhy::Refused } => i.t("orch-refused"),
+    }
+}
+
+/// What one plugin pump asks of the shell: the commands plugins issued (the shell runs them: send, clipboard, open),
+/// whether to repaint, and whether to reload the cards cache.
+#[derive(Debug, Default)]
+pub struct PluginTick {
+    pub commands: Vec<moe_plugins::Command>,
+    pub repaint: bool,
+    pub reload_cards: bool,
+}
+
+/// Where a `#<id>` card reference leads.
+#[derive(Debug, PartialEq, Eq)]
+pub enum CardTarget {
+    /// The card's worker session.
+    Session(u64),
+    /// Its project's board.
+    Board(PathBuf),
+    Nothing,
+}
+
+impl Host {
+    /// Takes what plugins asked for and reads their change counters.
+    pub fn plugin_tick(&mut self) -> PluginTick {
+        let commands = self.plugins.take_commands();
+        let (v, cv) = {
+            let s = self.plugins.shared.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+            (s.version, s.cards_version)
+        };
+        let (repaint, reload_cards) = plugin_changes((self.plugin_version, self.plugin_cards_version), (v, cv));
+        (self.plugin_version, self.plugin_cards_version) = (v, cv);
+        PluginTick { commands, repaint, reload_cards }
+    }
+
+    /// Whether a plugin's `send` can go out: the session exists and is idle.
+    pub fn plugin_send_ok(&self, session: u64) -> bool {
+        self.sessions.iter().any(|s| s.id == session && !s.running)
+    }
+
+    /// A click on something a plugin drew.
+    pub fn plugin_action(&self, plugin: &str, action: String) {
+        self.plugins.action(plugin, action, self.current.and_then(|id| self.session(id)).map(wit_session));
+    }
+
+    /// Turns a plugin on/off and restarts the plugin host so it takes effect (the shell saves the settings).
+    /// Turning one on is the approval of the permissions its card lists (ADR 0015).
+    pub fn set_plugin_enabled(&mut self, name: &str, on: bool, lang: &str) {
+        tracing::info!(plugin = name, on, "plugin toggled");
+        self.plugin_overrides.insert(name.to_string(), on);
+        if on && let Some(m) = self.plugins.plugins().into_iter().find(|m| m.name == name) {
+            self.plugin_approved.insert(name.to_string(), m.permissions);
+        }
+        self.plugins = moe_plugins::Host::start(&builtin_plugins_dir(), &moe_plugins::plugins_dir(), &self.plugin_overrides, &self.plugin_approved, lang);
+        self.plugin_version = u64::MAX;
+        self.plugin_cards_version = u64::MAX;
+    }
+
+    /// Where `#<id>` leads: the card's open worker session, else its project's board when the folder exists.
+    pub fn card_target(&self, id: i64) -> CardTarget {
+        let Some(card) = self.cards_by_id.get(&id) else { return CardTarget::Nothing };
+        if let Some(wid) = card
+            .session_key
+            .as_ref()
+            .and_then(|k| self.sessions.iter().find(|s| &s.key == k && !s.archived))
+            .or_else(|| self.sessions.iter().find(|s| s.card_id == Some(id) && !s.archived))
+            .map(|s| s.id)
+        {
+            return CardTarget::Session(wid);
+        }
+        let proj = PathBuf::from(&card.project);
+        if proj.is_dir() { CardTarget::Board(proj) } else { CardTarget::Nothing }
+    }
+}
+
 #[cfg(test)]
 mod tests {
-    use super::plugin_changes;
+    use super::{CardTarget, Host, plugin_changes};
 
     #[test]
     fn a_busy_toggle_repaints_but_does_not_reload_cards() {
@@ -66,5 +157,15 @@ mod tests {
         assert_eq!(plugin_changes((3, 7), (3, 7)), (false, false));
         // A plugin command that changed cards reloads them.
         assert_eq!(plugin_changes((3, 7), (3, 8)), (false, true));
+    }
+
+    /// A plugin's `send` only reaches an idle session; an unknown card leads nowhere.
+    #[test]
+    fn plugin_send_and_card_refs_decide_on_the_host() {
+        let mut h = Host::new();
+        assert!(!h.plugin_send_ok(1));
+        assert_eq!(h.card_target(9), CardTarget::Nothing);
+        let t = h.plugin_tick();
+        assert_eq!(t.commands.len(), 0);
     }
 }

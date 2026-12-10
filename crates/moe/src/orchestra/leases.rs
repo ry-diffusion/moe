@@ -57,7 +57,7 @@ impl Moe {
             // building → inbox, made by the store: plugins hear it like any move.
             self.card_lane_changed(e.card, "building");
             if let Some(w) = e.free_target {
-                cx.background_executor().spawn(async move { super::clean_target(&w) }).detach();
+                cx.background_executor().spawn(async move { moe_host::orchestra::clean_target(&w) }).detach();
             }
             if let Some((project, text, urgent)) = e.notice {
                 self.notify_coordinator(&project, text, urgent, cx);
@@ -97,7 +97,7 @@ impl Moe {
 mod tests {
     #[allow(clippy::wildcard_imports)]
     use moe_host::orchestra::leases::*;
-    use super::super::AGENT_TTL;
+    use moe_host::orchestra::AGENT_TTL;
 
     #[test]
     fn a_running_reviewer_renews_the_validating_lease() {

@@ -29,7 +29,7 @@ pub(crate) fn call(m: &Entity<Moe>, vcx: &mut VisualTestContext, r: &moe_mcp::Re
     }
 }
 
-fn session_mut(m: &Entity<Moe>, vcx: &mut VisualTestContext, id: u64, f: impl FnOnce(&mut crate::session::Session)) {
+fn session_mut(m: &Entity<Moe>, vcx: &mut VisualTestContext, id: u64, f: impl FnOnce(&mut moe_host::session::Session)) {
     m.update(vcx, |m, _| f(m.session_mut(id).expect("session")));
 }
 
@@ -189,7 +189,7 @@ fn send_message_next_later_now_on_a_running_session(cx: &mut TestAppContext) {
     assert!(q.iter().all(|(_, sys)| sys.as_deref() == Some("note")), "an agent's message is a note, not the user's bubble");
 
     // ADR 0038: the queue is in the `pending_queues` setting, by session key.
-    let snap = crate::store::load_pending();
+    let snap = moe_host::store::load_pending();
     let saved: Vec<&str> = snap.queued["sm-kid"].iter().map(|s| s.text.rsplit('\n').next().unwrap()).collect();
     assert_eq!(saved, ["three", "one", "two"]);
     assert!(snap.queued["sm-kid"].iter().all(|s| s.system.as_deref() == Some("note")));
@@ -331,8 +331,8 @@ fn board_add_and_decide(cx: &mut TestAppContext) {
     assert!(e.contains("343-other") || e.contains("regist"), "{e}");
     adopt_card(&m, vcx, id);
     assert_eq!(call(&m, vcx, &req("board_decide", json!({"card": id, "text": "go left"}), Some("ba-coord"))).unwrap(), format!("decision logged on card #{id}"));
-    crate::store::flush();
-    let events = crate::store::with("test: events", |db| db.events(id)).unwrap();
+    moe_host::store::flush();
+    let events = moe_host::store::with("test: events", |db| db.events(id)).unwrap();
     assert!(events.iter().any(|e| e.kind == "decision" && e.text == "go left"));
     assert_eq!(call(&m, vcx, &req("board_decide", json!({"card": id}), Some("ba-coord"))).unwrap_err(), "text is required");
 }
@@ -372,7 +372,7 @@ fn board_move_role_gate_for_workers(cx: &mut TestAppContext) {
 fn board_move_from_done_is_refused_for_workers(cx: &mut TestAppContext) {
     let (m, vcx) = moe(cx);
     let id = new_card("/nonexistent/343-bd", "finished");
-    crate::store::with("test: done", |db| db.move_card(id, "done", None, None)).unwrap();
+    moe_host::store::with("test: done", |db| db.move_card(id, "done", None, None)).unwrap();
     let w = add_session(&m, vcx, "bd-w", "worker", "/nonexistent/343-bd");
     session_mut(&m, vcx, w, |s| s.card_id = Some(id));
     adopt_card(&m, vcx, id);
@@ -391,7 +391,7 @@ fn spawn_worker_refusals(cx: &mut TestAppContext) {
     let mut busy = vec![];
     for i in 0..3 {
         let id = new_card(project, &format!("busy {i}"));
-        crate::store::with("test: lease", |db| db.lease(id, &format!("sp-busy-{i}"), None, None, std::time::Duration::from_secs(600))).unwrap();
+        moe_host::store::with("test: lease", |db| db.lease(id, &format!("sp-busy-{i}"), None, None, std::time::Duration::from_secs(600))).unwrap();
         busy.push(adopt_card(&m, vcx, id));
     }
     assert!(busy.iter().all(|c| c.lane == "building" && c.in_wip()));
@@ -401,7 +401,7 @@ fn spawn_worker_refusals(cx: &mut TestAppContext) {
     assert_eq!(e, "WIP limit reached (3 workers + 0 gate runs busy, limit 3). Wait for one to finish, or do it yourself.");
     // A card past building is refused before the limit is looked at.
     let ready = new_card(project, "in review");
-    crate::store::with("test: ready", |db| db.move_card(ready, "ready", None, None)).unwrap();
+    moe_host::store::with("test: ready", |db| db.move_card(ready, "ready", None, None)).unwrap();
     adopt_card(&m, vcx, ready);
     let e = call(&m, vcx, &req("spawn_worker", json!({"card": ready, "brief": "go"}), Some("sp-coord"))).unwrap_err();
     assert_eq!(e, format!("card #{ready} is in ready: spawn_worker only starts cards in inbox, building or needs_you"));

@@ -13,7 +13,8 @@ use std::path::{Path, PathBuf};
 use moe_db::Card;
 
 use crate::app::Moe;
-use crate::store;
+use moe_host::orchestra::{AdrCommit, board_cards, commit_adr_retrying};
+use moe_host::store;
 
 mod autopilot;
 mod cards;
@@ -24,11 +25,8 @@ mod coordinator;
 
 pub(crate) mod leases;
 
-pub use moe_host::orchestra::consequences::acknowledge_consequences;
 
-pub use moe_host::orchestra::cards::{MoveArgs, moved_message, reviewer_pick, tool_allowed};
 
-pub use moe_host::orchestra::*;
 
 impl Moe {
     /// The project's coordinator session, if the orchestrator is on.
@@ -38,13 +36,7 @@ impl Moe {
 
     /// The project a session works for: its card's, or its folder.
     pub(crate) fn project_of(&self, sid: u64) -> Option<PathBuf> {
-        let s = self.host.sessions.iter().find(|s| s.id == sid)?;
-        // The cards cache is rebuilt on every board change; the database is only asked for a card it lacks.
-        let card = s.card_id.and_then(|id| self.host.cards_by_id.get(&id).cloned().or_else(|| store::read("card", |db| db.card(id))));
-        match card {
-            Some(c) => Some(PathBuf::from(c.project)),
-            None => Some(s.cwd.clone()),
-        }
+        self.host.project_of(sid)
     }
 
     pub fn board_cards(project: &Path) -> Vec<Card> {

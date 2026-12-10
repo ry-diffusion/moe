@@ -33,7 +33,7 @@ fn back_and_forward_walk_a_b_the_board_and_a_new_chat(cx: &mut TestAppContext) {
     }
     assert_eq!(forth, [Screen::Session("n450-b".into()), Screen::Board("/tmp/n450".into()), Screen::NewChat]);
     // The history was saved, so a restart gets it back (keys, not ids).
-    let saved = crate::store::setting("nav_history").expect("saved");
+    let saved = moe_host::store::setting("nav_history").expect("saved");
     assert_eq!(moe_ui::nav::Nav::decode(&saved).entries().len(), 4);
 }
 

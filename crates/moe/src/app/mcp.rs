@@ -2,11 +2,10 @@ use std::path::PathBuf;
 use std::time::Duration;
 use futures::channel::mpsc;
 use gpui::Context;
-use moe_core::Item;
 use serde_json::{Value, json};
-use crate::session::Session;
+use moe_host::session::Session;
 use super::*;
-pub(super) use moe_host::mcp_rules::*;
+use moe_host::mcp_rules::{Caller, ListArgs};
 
 impl Moe {
     // ---- sessions MCP -------------------------------------------------------
@@ -88,75 +87,25 @@ impl Moe {
         .detach();
     }
 
-    /// A session as the protocol and the sessions MCP show it. `session_id` is its key: numeric ids are
-    /// renumbered on every Moe launch, so an id held across a restart would name another session.
     pub(super) fn session_info(&self, s: &Session, cut: Option<usize>) -> moe_proto::SessionInfo {
-        moe_proto::SessionInfo {
-            session_id: s.key.clone(),
-            title: s.display_title().to_string(),
-            agent: s.agent.code().to_string(),
-            cwd: s.cwd.display().to_string(),
-            status: match s.status() {
-                "connecting" => moe_proto::SessionStatus::Connecting,
-                "running" => moe_proto::SessionStatus::Running,
-                "idle" => moe_proto::SessionStatus::Idle,
-                _ => moe_proto::SessionStatus::Closed,
-            },
-            parent: s.parent.and_then(|p| self.host.sessions.iter().find(|x| x.id == p)).map(|p| p.key.clone()),
-            plan: s.t.plan().unwrap_or_default().iter().map(moe_proto::PlanStep::from).collect(),
-            last_message: s.t.last_agent_text().map(|t| cut.map_or_else(|| t.to_string(), |n| cut_text(t, n))),
-            turns: s.t.usage.turns,
-            tokens: s.t.usage.tokens,
-        }
+        self.host.session_info(s, cut)
     }
 
-    pub(super) fn session_json(&self, s: &Session, cut: Option<usize>) -> Value {
-        serde_json::to_value(self.session_info(s, cut)).unwrap_or(Value::Null)
-    }
-
-    /// Resolves a `session_id` (a key, or the aliases "orchestrator" and "parent" relative to `caller`) to a
-    /// session. The one resolver of the sessions MCP and the in-process client.
     pub(super) fn resolve_session(&self, v: &str, caller: Option<u64>) -> Result<u64, String> {
-        let me = caller.and_then(|c| self.host.sessions.iter().find(|s| s.id == c));
-        let orchestrators: Vec<u64> = caller
-            .and_then(|c| self.project_of(c))
-            .map_or_default(|p| self.host.sessions.iter().filter(|s| s.role == "coordinator" && s.cwd == p && !s.archived).map(|s| s.id).collect());
-        let live: Vec<(u64, &str, String)> = self.host.sessions.iter().map(|s| (s.id, s.key.as_str(), s.display_title().to_string())).collect();
-        let live: Vec<(u64, &str, &str)> = live.iter().map(|(i, k, t)| (*i, *k, t.as_str())).collect();
-        resolve_target(v, &live, &orchestrators, me.and_then(|m| m.parent))
+        self.host.resolve_session(v, caller)
     }
 
-    /// `list_sessions`: the optional note ("3 of 9 sessions shown...") and the sessions. One entry in full
-    /// (no note) when asked by `session_id`; otherwise the lean default (live + the caller's children).
     pub(super) fn list_sessions_data(&self, caller: Option<u64>, a: &ListArgs) -> Result<(Option<String>, Vec<Value>), String> {
-        if let Some(key) = a.session_id {
-            let id = self.resolve_session(key, caller)?;
-            return Ok((None, vec![self.session_data(id)?]));
-        }
-        let rows: Vec<ListRow> = self.host.sessions.iter().map(|s| ListRow { status: s.status(), parent: s.parent, folder: s.folder(), cwd: s.cwd.display().to_string() }).collect();
-        let q = ListQuery { all: a.all.unwrap_or(false), status: a.status, project: a.project };
-        let picked = select_sessions(&rows, caller, &q);
-        let total = rows.len();
-        let list: Vec<Value> = picked.iter().map(|&i| self.session_json(&self.host.sessions[i], Some(LAST_MESSAGE_CUT))).collect();
-        let note = if picked.len() < total && !q.all { format!("{} of {total} sessions shown (live ones and your children, last_message cut to {LAST_MESSAGE_CUT} chars); all:true lists every one, session_id gives one in full", picked.len()) } else { format!("{} sessions", picked.len()) };
-        Ok((Some(note), list))
+        self.host.list_sessions_data(caller, a)
     }
 
-    /// `get_session`: one session in full.
     pub(super) fn session_data(&self, id: u64) -> Result<Value, String> {
-        let s = self.host.sessions.iter().find(|s| s.id == id).ok_or("no such session")?;
-        Ok(self.session_json(s, None))
+        self.host.session_data(id)
     }
 
     /// Who made an MCP call, proven by its token (see [`authenticate`]).
     fn authenticate_call(&self, req: &moe_mcp::Request) -> Caller {
-        let sessions: Vec<(u64, &str, &str)> = self.host.sessions.iter().map(|s| (s.id, s.key.as_str(), s.role.as_str())).collect();
-        let tokens = crate::store::read("session tokens", moe_db::Db::session_tokens);
-        let c = authenticate_checked(&sessions, tokens.as_deref(), req.from.as_deref(), req.token.as_deref());
-        if c.session.is_none() {
-            tracing::warn!(tool = %req.tool, from = ?req.from, has_token = req.token.is_some(), "sessions MCP caller is not a proven session; limited to the untrusted role");
-        }
-        c
+        self.host.authenticate_call(&req.tool, req.from.as_deref(), req.token.as_deref())
     }
 
     /// The session that made an MCP call, if it proved which one it is.
@@ -166,7 +115,7 @@ impl Moe {
 
     /// The tools whose answer needs git, `df` or file reads: they reply through [`McpStep::Background`].
     fn is_deferred_tool(tool: &str) -> bool {
-        matches!(tool, "board_list" | "board_add" | "board_move" | "set_base_branch" | "adr" | "spawn_worker")
+        moe_host::mcp::is_deferred_tool(tool)
     }
 
     /// Entry of the sessions MCP: the slow tools hand their reads to the background executor,
@@ -183,11 +132,7 @@ impl Moe {
 
     /// The one role guard of the sessions MCP; `board_tool` keeps only the own-card/epoch check.
     fn check_mcp_role(req: &moe_mcp::Request, auth: &Caller) -> Result<(), String> {
-        let a = &req.args;
-        let role = auth.role.as_str();
-        let card = a["card"].as_i64().or_else(|| a["card"].as_str().and_then(|s| s.trim_start_matches('#').parse().ok()));
-        let from_lane = card.filter(|_| req.tool == "board_move").and_then(|c| crate::store::read("card", |db| db.card(c))).map(|c| c.lane);
-        crate::orchestra::tool_allowed(role, &req.tool, from_lane.as_deref(), a["lane"].as_str())
+        moe_host::mcp::check_role(&req.tool, &req.args, &auth.role)
     }
 
     fn handle_mcp(&mut self, req: &moe_mcp::Request, cx: &mut Context<Self>) -> Result<String, String> {
@@ -231,42 +176,23 @@ impl Moe {
             }
             "dismiss_task" => {
                 let id = target("session_id")?;
-                let s = self.host.sessions.iter().find(|s| s.id == id).ok_or("no such session")?;
-                if let Some(f) = from.and_then(|f| self.host.sessions.iter().find(|s| s.id == f)) {
-                    may_stop(f.id, &f.role, id, s.parent, false)?;
-                }
+                self.host.may_dismiss(from, id)?;
                 // Today's meaning, kept: dismissing deletes the session. Now through the one delete path.
                 self.delete_sessions(vec![id], cx);
                 Ok(format!("session {id} dismissed"))
             }
             "artifact" => {
-                let sid = from.ok_or("artifacts are published from inside a Moe session")?;
-                let content = a["content"].as_str().ok_or("content is required")?.to_string();
-                let kind = a["kind"].as_str().unwrap_or("");
-                if !kind.is_empty() && !moe_core::artifact::KINDS.contains(&kind) {
-                    return Err(format!("kind must be one of {:?}", moe_core::artifact::KINDS));
+                let msg = self.host.publish_artifact(from, a)?;
+                if let Some(sid) = from {
+                    self.save(sid);
                 }
-                let s = self.session_mut(sid).ok_or("calling session is gone")?;
-                let art = s.t.publish(a["id"].as_str(), kind, a["title"].as_str().unwrap_or(""), content);
-                tracing::info!(sid, id = %art.id, version = art.version, kind = %art.kind, "artifact published");
-                self.save(sid);
                 cx.notify();
-                Ok(format!("Artifact {} v{} ({}) is shown in Moe as a card; update it with id \"{}\".", art.title, art.version, art.kind, art.id))
+                Ok(msg)
             }
             "update_plan" | "mark_chapter" | "wrap_up" => {
-                let sid = from.ok_or("this tool only works from inside a Moe session")?;
-                let s = self.session_mut(sid).ok_or("calling session is gone")?;
-                match req.tool.as_str() {
-                    "update_plan" => {
-                        let entries: Vec<Value> = a["items"].as_array().or(a["entries"].as_array()).cloned().unwrap_or_default();
-                        let entries: Vec<Value> = entries.iter().map(|e| json!({"content": e["content"].as_str().or(e["title"].as_str()).unwrap_or_default(), "status": e["status"].as_str().unwrap_or("pending")})).collect();
-                        s.t.apply(&json!({"update": {"sessionUpdate": "plan", "entries": entries}}));
-                    }
-                    "mark_chapter" => s.t.items.push(Item::Chapter { title: a["title"].as_str().unwrap_or_default().to_string() }),
-                    _ => s.t.items.push(Item::Chapter { title: format!("✓ {}", a["recap"].as_str().or(a["summary"].as_str()).unwrap_or_default()) }),
-                }
+                let msg = self.host.transcript_tool(&req.tool, from, a)?;
                 cx.notify();
-                Ok("ok".into())
+                Ok(msg)
             }
             "restart_app" => {
                 tracing::info!(?from, "restart requested by an agent");
@@ -290,20 +216,9 @@ pub(in crate::app) mod characterization;
 
 #[cfg(test)]
 mod tests {
-    use super::{Moe, authenticate};
+    use moe_host::mcp_rules::{authenticate, Caller};
 
-    /// The tools that answer after a background read, and only them.
-    #[test]
-    fn only_the_git_and_disk_tools_are_deferred() {
-        for t in ["board_list", "board_add", "board_move", "set_base_branch", "adr", "spawn_worker"] {
-            assert!(Moe::is_deferred_tool(t), "{t}");
-        }
-        for t in ["integrate", "send_message", "list_sessions"] {
-            assert!(!Moe::is_deferred_tool(t), "{t}");
-        }
-    }
-
-    use crate::orchestra::{UNTRUSTED, tool_allowed};
+    use moe_host::orchestra::{UNTRUSTED, cards::tool_allowed};
 
     const SESSIONS: [(u64, &str, &str); 3] = [(1, "coord", "coordinator"), (2, "work", "worker"), (3, "old", "coordinator")];
 
@@ -321,7 +236,7 @@ mod tests {
         // A worker names the coordinator's key, with no token or with its own token or a guessed one.
         for token in [None, Some("guess"), Some(""), Some("tc ")] {
             let c = authenticate(&SESSIONS, &tokens(), Some("coord"), token);
-            assert_eq!(c, super::Caller { session: None, role: UNTRUSTED.into() }, "{token:?}");
+            assert_eq!(c, Caller { session: None, role: UNTRUSTED.into() }, "{token:?}");
             assert!(privileged(&c.role));
         }
         // Numeric ids (older agents) are refused too, even of an existing session id.
@@ -352,9 +267,9 @@ mod tests {
 
     #[test]
     fn unreadable_tokens_fail_closed() {
-        let c = super::authenticate_checked(&SESSIONS, None, Some("coord"), None);
+        let c = moe_host::mcp_rules::authenticate_checked(&SESSIONS, None, Some("coord"), None);
         assert_eq!((c.session, privileged(&c.role)), (None, true));
-        let c = super::authenticate_checked(&SESSIONS, Some(&tokens()), None, Some("tc"));
+        let c = moe_host::mcp_rules::authenticate_checked(&SESSIONS, Some(&tokens()), None, Some("tc"));
         assert_eq!(c.session, Some(1));
     }
 
@@ -379,7 +294,7 @@ mod tests {
 
     #[test]
     fn target_resolution() {
-        use super::resolve_target as r;
+        use moe_host::mcp_rules::resolve_target as r;
         let live = [(4, "aaaa", "Orquestrador · moe"), (7, "bbbb", "worker")];
         assert_eq!(r("bbbb", &live, &[], None), Ok(7));
         assert_eq!(r("orchestrator", &live, &[4], None), Ok(4));
@@ -392,7 +307,7 @@ mod tests {
         assert!(r("9", &live, &[], None).unwrap_err().starts_with("no session 9"));
     }
 
-    use super::*;
+    use moe_host::mcp_rules::*;
 
     fn row(status: &'static str, parent: Option<u64>, folder: &str) -> ListRow {
         ListRow { status, parent, folder: folder.into(), cwd: format!("/w/{folder}") }

@@ -8,9 +8,10 @@ use gpui::component::input::{self, Textarea};
 use gpui::component::menu::PopupMenuItem;
 use gpui::component::{Icon, h_flex, v_flex};
 
-use crate::app::{Moe, QueueAction};
+use crate::app::Moe;
+use moe_host::queue::QueueAction;
 use crate::ph;
-use crate::session::Session;
+use moe_host::session::Session;
 use crate::theme::{Pal, z};
 use super::*;
 
@@ -29,7 +30,7 @@ impl Moe {
         let (agent, models, model, effort, locked) = match self.cur() {
             Some(s) => {
                 let locked = s.client.is_some() || s.acp_id.is_some() || s.running || s.t.usage.turns > 0;
-                let models = if crate::session::is_placeholder_models(&s.models) { self.models_for(s.agent) } else { s.models.clone() };
+                let models = if moe_host::session::is_placeholder_models(&s.models) { self.models_for(s.agent) } else { s.models.clone() };
                 (s.agent, models, s.model.clone(), s.effort.clone(), locked)
             }
             None => (self.agent, self.models_for(self.agent), self.new_model.clone(), self.new_effort.clone(), false),
@@ -418,7 +419,7 @@ impl Moe {
     }
 
     pub(super) fn idle_compact_row(&self, s: &Session) -> Option<(String, String, bool)> {
-        use crate::session::IdleCompactState;
+        use moe_host::session::IdleCompactState;
         let i = &self.i18n;
         let now = std::time::SystemTime::now();
         let label = i.t("idle-compact-label");
@@ -448,13 +449,13 @@ impl Moe {
         let (agent, profile_id) = self.cur().map_or((self.agent, None), |s| (s.agent, s.profile_id.as_deref()));
         let lim = self.limits_for(agent, profile_id)?;
         let i = &self.i18n;
-        let now = crate::limits::now_secs();
-        let make = |label: String, w: &crate::limits::LimitWindow| LimitRow {
+        let now = moe_host::limits::now_secs();
+        let make = |label: String, w: &moe_host::limits::LimitWindow| LimitRow {
             label,
             pct: w.utilization.clamp(0., 1.),
             reset: w
                 .resets_at
-                .and_then(|ts| crate::limits::format_reset_in(ts, now))
+                .and_then(|ts| moe_host::limits::format_reset_in(ts, now))
                 .map(|t| i.ta("limits-resets-in", &[("t", t.into())])),
         };
         let mut rows = vec![];
