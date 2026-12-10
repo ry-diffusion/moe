@@ -127,6 +127,10 @@ pub fn restart(cx: &mut App) {
     // Save (and drain the writer, bounded at 30 s) BEFORE the relauncher starts: it reopens
     // Moe after ~1 s, and a new instance must not read the DB while this one is still writing.
     save_sessions(cx);
+    // Keep the Mac awake across the gap before the new Moe holds its own guard (card #456).
+    if let Some(moe) = cx.try_global::<tray::CurrentMoe>().and_then(|g| g.0.upgrade()) {
+        moe.read(cx).host.keep_awake_bridge();
+    }
     match moe_host::platform::relaunch(&exe) {
         Ok(()) => {
             platform::shutdown_tray();
