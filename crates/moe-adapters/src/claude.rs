@@ -98,7 +98,7 @@ fn ui_target() -> Value {
 /// `_meta.moe.turnError` for a `result` event that is an error: the message, the HTTP status when the CLI gave
 /// one and whether the stream ended with no stop reason.
 fn turn_error(v: &Value) -> Value {
-    json!({"message": v["result"].as_str().unwrap_or_default(), "status": v["api_error_status"], "noStopReason": v["stop_reason"].is_null()})
+    json!({"message": v["result"].as_str().unwrap_or_default(), "status": v["api_error_status"], "noStopReason": v["stop_reason"].is_null() && v["result"].as_str().is_none_or(|r| r.trim().is_empty())})
 }
 
 fn ask_ui(w: &Mutex<ChildStdin>) {
@@ -1094,7 +1094,11 @@ mod tests {
     fn an_error_result_becomes_a_turn_error() {
         let sleep = json!({"type": "result", "subtype": "success", "is_error": true, "api_error_status": null, "stop_reason": null,
             "result": "API Error: Your computer went to sleep mid-response. The response above may be incomplete."});
-        assert_eq!(turn_error(&sleep), json!({"message": "API Error: Your computer went to sleep mid-response. The response above may be incomplete.", "status": null, "noStopReason": true}));
+        assert_eq!(turn_error(&sleep), json!({"message": "API Error: Your computer went to sleep mid-response. The response above may be incomplete.", "status": null, "noStopReason": false}));
+        let empty = json!({"is_error": true, "stop_reason": null, "result": ""});
+        assert_eq!(turn_error(&empty)["noStopReason"], true);
+        let auth = json!({"is_error": true, "stop_reason": null, "result": "Invalid API key · Please run /login"});
+        assert_eq!(turn_error(&auth)["noStopReason"], false);
         let overloaded = json!({"is_error": true, "api_error_status": 529, "stop_reason": "end_turn", "result": "API Error: 529 overloaded_error"});
         assert_eq!(turn_error(&overloaded), json!({"message": "API Error: 529 overloaded_error", "status": 529, "noStopReason": false}));
     }
