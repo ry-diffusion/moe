@@ -297,7 +297,6 @@ impl Moe {
 
     /// The sessions the screens read (card #460): the one door the views go through, so what is behind it can become the
     /// `SessionMirror` (card #462) without a view changing. Borrows, never copies.
-    #[allow(dead_code)] // the chat group is the first reader (next commit)
     pub fn sessions(&self) -> &dyn moe_proto::SessionsRead {
         &self.host
     }

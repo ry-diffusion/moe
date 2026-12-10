@@ -15,6 +15,7 @@ use gpui::component::{ActiveTheme as _, Disableable as _, Sizable as _, h_flex, 
 
 use crate::app::{Moe, NewSession, NewProject, Stop, ToggleSidebar, ToggleInspector, ToggleLang, OpenFolder, AttachImage, CopyLast, OpenSettings, GoBack, ShowTerminal, ShowBrowser, ShowSide, ShowChanges, ShowDesign, ShowResources, ToggleSideArea, OpenBoard, Minimize, Zoom, GoForward, FocusComposer, ClearSelection, FindInChat, FindNext, FindPrev, CloseFind};
 use crate::theme::{Pal, z};
+use moe_proto::SessionRead;
 
 mod artifacts;
 mod ask;
@@ -437,7 +438,7 @@ pub(crate) fn step_status_icon(id: impl Into<ElementId>, size: f32, st: &moe_cor
 #[cfg(test)]
 mod session_reads_ratchet {
     /// `host.sessions` reads under `crates/moe/src/view`, comment lines excluded.
-    const BYPASS_READS: usize = 36;
+    const BYPASS_READS: usize = 19;
 
     fn count() -> usize {
         let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src/view");

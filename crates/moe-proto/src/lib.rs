@@ -28,7 +28,7 @@ pub use command::Command;
 pub use envelope::{CommandFrame, Envelope};
 pub use error::ErrorCode;
 pub use event::{Event, NoticeLevel};
-pub use read_model::{SessionRead, SessionsRead};
+pub use read_model::{QueuedRead, SessionRead, SessionsRead};
 pub use model::{CardView, Delivery, ImageRef, Lane, PlanStatus, PlanStep, Remember, SessionInfo, SessionStatus};
 pub use version::{ClientKind, Hello, HelloFrame, PROTOCOL, ProtoVersion, Welcome, WelcomeFrame};
 

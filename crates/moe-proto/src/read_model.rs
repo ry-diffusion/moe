@@ -10,7 +10,17 @@
 use std::path::Path;
 use std::time::{Instant, SystemTime};
 
-use moe_core::Transcript;
+use moe_core::{Img, Transcript};
+
+/// A prompt typed while the agent was busy, waiting its turn.
+pub struct QueuedRead<'a> {
+    pub id: u64,
+    pub text: &'a str,
+    pub images: &'a [Img],
+    /// Set for notices Moe wrote itself; those are not shown as the user's bubble.
+    pub system: Option<&'a str>,
+    pub steering: bool,
+}
 
 /// One session as a screen sees it.
 pub trait SessionRead {
@@ -46,6 +56,8 @@ pub trait SessionRead {
     fn turn_started(&self) -> Option<Instant>;
     fn queue_collapsed(&self) -> bool;
     fn branch_name(&self) -> Option<&str>;
+    /// The messages waiting locally or for the agent to confirm them.
+    fn queued(&self) -> Box<dyn Iterator<Item = QueuedRead<'_>> + '_>;
 }
 
 /// All the sessions a screen can see.
