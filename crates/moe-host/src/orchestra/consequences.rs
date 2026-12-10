@@ -13,6 +13,7 @@ use std::time::Duration;
 use moe_core::consequences::{self as cq, Report};
 use moe_db::Card;
 
+use crate::host::Host;
 use crate::store;
 use super::{base_branch, git, list_adrs, short};
 pub use crate::orchestra::state::{Consequences, DiffRevision};
@@ -112,12 +113,18 @@ pub fn proceeds_unreported(gate_on: bool, cli: bool, failed: bool) -> bool {
 
 pub trait ConsequencesExt {
     fn unavailable(&self, id: i64, rev: &str) -> bool;
+    /// [`ConsequencesExt::unavailable`] with the claude CLI's presence given, not looked up.
+    fn unavailable_with(&self, cli: bool, id: i64, rev: &str) -> bool;
     fn pending(&self, c: &Card, revs: &Revs) -> bool;
 }
 
 impl ConsequencesExt for Consequences {
     fn unavailable(&self, id: i64, rev: &str) -> bool {
-        proceeds_unreported(gate_enabled(), moe_acp::which("claude").is_some(), self.failed.contains(&(id, rev.to_owned())))
+        self.unavailable_with(moe_acp::which("claude").is_some(), id, rev)
+    }
+
+    fn unavailable_with(&self, cli: bool, id: i64, rev: &str) -> bool {
+        proceeds_unreported(gate_enabled(), cli, self.failed.contains(&(id, rev.to_owned())))
     }
 
     /// A gated spawn waits only while a report can still arrive.
@@ -419,4 +426,263 @@ pub fn settles_revision(r: &Result<Computed, String>) -> bool {
     matches!(r, Ok(Computed::AlreadyMerged) | Err(_))
 }
 
+// ---- the host's decisions ----------------------------------------------------------------
 
+/// A check the host agreed to start: the shell runs [`check_request`] off the UI thread with these.
+pub struct CheckStart {
+    pub key: (i64, &'static str),
+    /// The revisions of this card whose model call failed.
+    pub failed: HashSet<String>,
+    pub spec_at_start: String,
+}
+
+/// What a finished background check asks the shell to do next.
+pub enum CheckNext {
+    Nothing,
+    /// The card goes on without its report: tell the orchestrator once ([`Host::unreported_notice`]).
+    Unreported { card: Card, kind: &'static str },
+    /// Run the model call on a slot (already taken).
+    Compute { kind: &'static str, diff: Option<DiffRevision>, rev: String },
+}
+
+/// What the gate in front of a worker decided.
+#[derive(Debug, PartialEq, Eq)]
+pub enum GateStep {
+    /// Start the worker.
+    Start,
+    /// Start it, without a report (the analysis is unavailable): the orchestrator is told once.
+    StartUnreported,
+    /// No report yet: the shell requests it and the caller retries (the message says so).
+    WaitForReport(String),
+    /// Held: the card goes to `needs_you` with `question`; `council` says whether FSD's council may answer it
+    /// (never when the impact is irreversible, ADR 0029). `reply` is what the caller is told.
+    Hold { question: String, council: bool, reply: String },
+}
+
+impl Host {
+    /// The cards a board change looks at (inbox, and ready ones against git), never a worker's own worktree.
+    pub fn cards_to_check(all: &[Card]) -> impl Iterator<Item = (&Card, bool)> {
+        all.iter().filter(|c| matches!(c.lane.as_str(), "inbox" | "ready")).filter(|c| !super::is_worker_worktree(Path::new(&c.project))).map(|c| (c, c.lane == "ready"))
+    }
+
+    /// Whether a report check starts for `card` (unless cached, running, failed or too recent), and if so marks it running.
+    /// The main thread does only the spec cache check (one read, none with preloaded `revs`).
+    pub fn consequences_begin(&mut self, card: &Card, want_diff: bool, retry: bool, force: bool, revs: Option<&Revs>) -> Option<CheckStart> {
+        let kind = if want_diff { "diff" } else { "spec" };
+        let id = card.id;
+        if want_diff && skip_diff_report(id, self.integrating) {
+            return None;
+        }
+        let key = (id, kind);
+        let busy = self.consequences.checking.contains(&key) || self.consequences.inflight.contains(&key);
+        let since = self.consequences.checked.get(&key).map(std::time::Instant::elapsed);
+        if !should_check(busy, if want_diff { since } else { None }, force || retry) {
+            return None;
+        }
+        if !want_diff {
+            let rev = spec_key(card);
+            let cached = match revs {
+                Some(r) => r.get(id, kind).map(str::to_owned),
+                None => load(id, kind).map(|(r, _)| r),
+            };
+            if !needs_work(cached.as_deref(), &rev, self.consequences.failed.contains(&(id, rev.clone())), false) {
+                return None;
+            }
+        }
+        self.consequences.checking.insert(key);
+        self.consequences.checked.insert(key, std::time::Instant::now());
+        let failed = self.consequences.failed.iter().filter(|(c, _)| *c == id).map(|(_, r)| r.clone()).collect();
+        Some(CheckStart { key, failed, spec_at_start: spec_key(card) })
+    }
+
+    /// A background check ended. A stale result (the spec moved meanwhile) is not acted on; a card with no free slot is
+    /// forgotten so the next board change retries.
+    pub fn consequences_checked(&mut self, start: &CheckStart, want_diff: bool, resolved: Option<DiffRevision>, check: Check) -> CheckNext {
+        let (id, _) = start.key;
+        self.consequences.checking.remove(&start.key);
+        if want_diff {
+            match resolved {
+                Some(diff) => self.consequences.resolved.insert(id, diff),
+                None => self.consequences.resolved.remove(&id),
+            };
+        }
+        let current = store::read("card", |db| db.card(id));
+        let stale = current.as_ref().is_none_or(|c| spec_key(c) != start.spec_at_start);
+        match check {
+            Check::Skip => CheckNext::Nothing,
+            Check::Unavailable { kind } => match current {
+                Some(card) if !stale => CheckNext::Unreported { card, kind },
+                _ => CheckNext::Nothing,
+            },
+            Check::Compute { kind, diff, rev } => {
+                if stale || !slot_free(self.consequences.inflight.len()) {
+                    self.consequences.checked.remove(&(id, kind));
+                    return CheckNext::Nothing;
+                }
+                self.consequences.inflight.insert((id, kind));
+                CheckNext::Compute { kind, diff, rev }
+            }
+        }
+    }
+
+    /// A model call ended: frees its slot and marks a settled revision. A failure of a current spec is returned with
+    /// the card, so the orchestrator is told it goes on without a report.
+    pub fn consequences_computed(&mut self, id: i64, spec_at_start: &str, outcome: Outcome) -> Option<(Card, &'static str, String)> {
+        self.consequences.inflight.remove(&(id, outcome.kind));
+        let current = store::read("card", |db| db.card(id));
+        let stale = current.as_ref().is_none_or(|c| spec_key(c) != spec_at_start);
+        let Outcome { kind, rev, result } = outcome;
+        if settles_revision(&result) && !(stale && result.is_err()) {
+            self.consequences.failed.insert((id, rev.clone()));
+        }
+        match result {
+            Ok(Computed::Stored) => {
+                self.consequences.failed.remove(&(id, rev));
+                tracing::info!(card = id, kind, "consequences: report stored");
+                None
+            }
+            Ok(Computed::AlreadyMerged) => {
+                tracing::info!(card = id, kind, "consequences: already merged; settled without a report");
+                None
+            }
+            Err(error) => {
+                tracing::warn!(card = id, kind, error = %error, "consequences: report unavailable; work proceeds without it");
+                current.filter(|_| !stale).map(|card| (card, kind, error))
+            }
+        }
+    }
+
+    /// The notice for the orchestrator that a card goes on without its report: told once per card and kind, never when the gate is off.
+    pub fn unreported_notice(&mut self, card: &Card, kind: &'static str, why: &str) -> Option<String> {
+        if !gate_enabled() || !self.consequences.told.insert((card.id, kind)) {
+            return None;
+        }
+        tracing::warn!(card = card.id, kind, why, "consequences: no report; work proceeds without it");
+        Some(format!("Consequences report unavailable for card #{} ({kind}: {}); it proceeds without one.", card.id, short(why, 160)))
+    }
+
+    /// The gate in front of a worker (`spawn_worker`, and so Autopilot; ADR 0030). Records the user's acknowledgement when given.
+    pub fn consequences_gate_step(&mut self, card: &Card, acknowledged: bool) -> GateStep {
+        self.gate_step(card, acknowledged, moe_acp::which("claude").is_some())
+    }
+
+    pub fn gate_step(&mut self, card: &Card, acknowledged: bool, cli: bool) -> GateStep {
+        if !gate_enabled() {
+            return GateStep::Start;
+        }
+        let stored_ack = ack_stored(card);
+        let Some(report) = spec_report(card) else {
+            if self.consequences.unavailable_with(cli, card.id, &spec_key(card)) {
+                return GateStep::StartUnreported;
+            }
+            return GateStep::WaitForReport(format!("card #{} has no consequences report yet; Moe is computing it (a cheap model, about a minute). Try again then.", card.id));
+        };
+        if acknowledged {
+            record_ack(card, &report, stored_ack);
+        }
+        let acked = acknowledged || stored_ack;
+        let cq::Gate::Ask(question) = cq::gate(&report, true, acked) else { return GateStep::Start };
+        tracing::info!(card = card.id, max = report.max_axis(), irreversible = report.irreversible, "consequences gate: card goes to needs_you");
+        let reply = format!("card #{} was not started: its consequences are high (max friction {}/5{}), so it waits in needs_you for the user. If the user says to go ahead, call spawn_worker again with acknowledged=true.", card.id, report.max_axis(), if report.irreversible { ", irreversible" } else { "" });
+        GateStep::Hold { question, council: !report.irreversible, reply }
+    }
+}
+
+#[cfg(test)]
+mod host_tests {
+    use super::*;
+    use crate::host::tests::ONE_AT_A_TIME;
+
+    fn card(id: i64, spec: &str) -> Card {
+        Card { id, project: "/p".into(), title: "t".into(), spec: spec.into(), lane: "inbox".into(), ..Default::default() }
+    }
+
+    fn store_report(c: &Card, score: u8, irreversible: bool) {
+        let mut r = Report { irreversible, ..Report::default() };
+        r.axes[0].score = score;
+        let (id, rev, json) = (c.id, spec_key(c), serde_json::to_string(&r).unwrap());
+        store::with("test: report", move |db| db.set_consequences(id, "spec", &rev, &json)).expect("stored");
+        store::flush();
+    }
+
+    #[test]
+    fn a_high_friction_card_is_held_for_the_user_and_the_council_may_answer() {
+        let _one = ONE_AT_A_TIME.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+        let mut h = Host::new();
+        let c = card(880_001, "breaks everyone");
+        store_report(&c, cq::GATE_AT, false);
+        let GateStep::Hold { question, council, reply } = h.gate_step(&c, false, true) else { panic!("held") };
+        assert!(!question.is_empty() && council);
+        assert!(reply.contains("max friction 4/5") && reply.contains("acknowledged=true") && !reply.contains("irreversible"), "{reply}");
+    }
+
+    #[test]
+    fn an_irreversible_card_is_held_without_the_council() {
+        let _one = ONE_AT_A_TIME.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+        let mut h = Host::new();
+        let c = card(880_002, "drops the table");
+        store_report(&c, 1, true);
+        let GateStep::Hold { council, reply, .. } = h.gate_step(&c, false, true) else { panic!("held") };
+        assert!(!council && reply.contains(", irreversible"));
+    }
+
+    #[test]
+    fn the_acknowledgement_lets_the_card_start_and_is_remembered() {
+        let _one = ONE_AT_A_TIME.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+        let mut h = Host::new();
+        let c = card(880_003, "risky but wanted");
+        store_report(&c, 5, false);
+        assert_eq!(h.gate_step(&c, true, true), GateStep::Start, "acknowledged: starts");
+        store::flush();
+        assert_eq!(h.gate_step(&c, false, true), GateStep::Start, "the mark is on the log: a later spawn finds it");
+        let other = card(880_003, "a different spec");
+        store_report(&other, 5, false);
+        assert!(matches!(h.gate_step(&other, false, true), GateStep::Hold { .. }), "the mark follows the spec text only");
+    }
+
+    #[test]
+    fn a_low_friction_card_starts_and_a_card_without_a_report_waits_or_goes_on() {
+        let _one = ONE_AT_A_TIME.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+        let mut h = Host::new();
+        let low = card(880_004, "tiny");
+        store_report(&low, 2, false);
+        assert_eq!(h.gate_step(&low, false, true), GateStep::Start);
+        let fresh = card(880_005, "no report yet");
+        assert!(matches!(h.gate_step(&fresh, false, true), GateStep::WaitForReport(m) if m.contains("no consequences report yet")), "the report can still arrive");
+        assert_eq!(h.gate_step(&fresh, false, false), GateStep::StartUnreported, "no claude CLI: never a permanent hold");
+        h.consequences.failed.insert((880_005, spec_key(&fresh)));
+        assert_eq!(h.gate_step(&fresh, false, true), GateStep::StartUnreported, "a failed analysis: same");
+    }
+
+    #[test]
+    fn the_orchestrator_hears_once_that_a_card_goes_on_unreported() {
+        let _one = ONE_AT_A_TIME.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+        let mut h = Host::new();
+        let c = card(880_006, "s");
+        let first = h.unreported_notice(&c, "spec", "analysis unavailable");
+        assert!(first.is_some_and(|m| m.contains("#880006") && m.contains("proceeds without one")));
+        assert!(h.unreported_notice(&c, "spec", "again").is_none(), "told once");
+        assert!(h.unreported_notice(&c, "diff", "other kind").is_some());
+    }
+
+    #[test]
+    fn a_board_change_checks_inbox_cards_and_ready_cards_against_git() {
+        let c = |id, lane: &str, project: &str| Card { id, lane: lane.into(), project: project.into(), ..Default::default() };
+        let all = [c(1, "inbox", "/p"), c(2, "ready", "/p"), c(3, "building", "/p"), c(4, "ready", "/p/.moe-worktrees/x")];
+        let got: Vec<_> = Host::cards_to_check(&all).map(|(c, diff)| (c.id, diff)).collect();
+        assert!(got.starts_with(&[(1, false), (2, true)]) && !got.iter().any(|(id, _)| *id == 3), "{got:?}");
+    }
+
+    #[test]
+    fn a_check_marks_itself_running_and_a_mid_integrate_card_gets_no_diff_report() {
+        let _one = ONE_AT_A_TIME.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+        let mut h = Host::new();
+        let c = card(880_007, "never reported");
+        let revs = Revs::default();
+        let start = h.consequences_begin(&c, false, false, false, Some(&revs)).expect("needs a report");
+        assert_eq!(start.key, (880_007, "spec"));
+        assert!(h.consequences_begin(&c, false, false, false, Some(&revs)).is_none(), "never twice at once");
+        h.integrating = Some(880_007);
+        assert!(h.consequences_begin(&c, true, false, true, None).is_none(), "its base is moving");
+    }
+}
