@@ -18,6 +18,7 @@ pub mod host;
 pub mod iostats;
 pub mod keep_awake;
 pub mod limits;
+pub mod mcp;
 pub mod mcp_rules;
 pub mod memory;
 pub mod migrate;

@@ -5570,6 +5570,7 @@ dependencies = [
  "moe-figcraft",
  "moe-i18n",
  "moe-plugins",
+ "moe-proto",
  "moe-tmp",
  "rusqlite",
  "serde",
