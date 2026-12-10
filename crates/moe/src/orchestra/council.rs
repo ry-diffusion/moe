@@ -63,7 +63,7 @@ impl Moe {
                 if let Some(s) = self.session_mut(sid)
                     && matches!(s.t.items.get(idx), Some(moe_core::Item::Permission(p)) if p.answer.is_none())
                 {
-                    crate::app::perm::answer_permission_by_council(s, idx, yes, note);
+                    moe_host::perm::answer_permission_by_council(s, idx, yes, note);
                 }
             }
             // Back to the inbox: Autopilot starts it and the gate finds the acknowledgement.

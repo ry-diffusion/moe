@@ -8,7 +8,6 @@ use gpui::component::{Icon, Sizable as _, h_flex, v_flex};
 use moe_core::permrules::{PermRule, Verdict};
 use moe_i18n::I18n;
 
-use crate::app::Moe;
 use crate::ph;
 use crate::settings_window::SettingsWindow;
 use crate::theme::Pal;
@@ -129,7 +128,7 @@ pub fn page(w: &mut SettingsWindow, i: &I18n, p: Pal, cx: &mut Context<SettingsW
             col = col.child(div().text_size(px(13.)).text_color(p.muted).child(empty_t.clone()));
         }
         for (scope, ixs) in &groups {
-            let name = scope.as_deref().map_or_else(|| global_t.to_string(), Moe::scope_name);
+            let name = scope.as_deref().map_or_else(|| global_t.to_string(), moe_host::perm::scope_name);
             let mut sec = v_flex().gap(px(6.)).child(div().text_size(px(12.)).text_color(p.muted).child(name));
             for &ix in ixs {
                 let r = &rules[ix];
@@ -138,7 +137,7 @@ pub fn page(w: &mut SettingsWindow, i: &I18n, p: Pal, cx: &mut Context<SettingsW
                 if let Some((eix, verdict, project, tool, pattern)) = editing.clone().filter(|e| e.0 == ix) {
                     let (v1, s1, c1, g1) = (this.clone(), this.clone(), this.clone(), this.clone());
                     let scopes = scopes.clone();
-                    let scope_label = project.as_deref().map_or_else(|| global_t.to_string(), Moe::scope_name);
+                    let scope_label = project.as_deref().map_or_else(|| global_t.to_string(), moe_host::perm::scope_name);
                     let (vw, vc) = if verdict == Verdict::Allow { (allow_t.clone(), p.green) } else { (deny_t.clone(), p.red) };
                     sec = sec.child(
                         row.child(

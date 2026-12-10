@@ -23,6 +23,7 @@ pub mod migrate;
 pub mod moe_cards;
 pub mod orchestra;
 pub mod pending;
+pub mod perm;
 pub mod queue;
 pub mod platform;
 pub mod plugin_glue;
