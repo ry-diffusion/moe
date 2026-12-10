@@ -256,6 +256,25 @@ impl crate::host::Host {
         }
     }
 
+    /// Before Moe quits to restart: asks `bridge` for a short keep-awake that outlives this process, but
+    /// only while the guard is held now. Without it the gap between the old Moe's assertions vanishing and
+    /// the new one's being taken lets an idle Mac sleep (card #456). Returns whether the bridge was asked.
+    pub fn keep_awake_bridge_with(&self, bridge: impl FnOnce() -> std::io::Result<()>) -> bool {
+        if self.keep_awake.is_none() {
+            return false;
+        }
+        match bridge() {
+            Ok(()) => tracing::info!("keep awake bridged across the restart"),
+            Err(e) => tracing::warn!(error = %e, "keep-awake bridge failed; the Mac may sleep during the restart"),
+        }
+        true
+    }
+
+    /// `keep_awake_bridge_with` with the real `caffeinate` bridge.
+    pub fn keep_awake_bridge(&self) -> bool {
+        self.keep_awake_bridge_with(crate::platform::KeepAwake::bridge)
+    }
+
     /// The permission mode of the open session: takes effect now, so what already waits is answered by it.
     /// False when no session is open (the shell still remembers the mode for the next new one).
     pub fn set_perm_mode(&mut self, mode: &str) -> bool {
@@ -432,5 +451,42 @@ mod settings_command_tests {
         assert_eq!(h.set_choice(&Some("m".into()), &None), None);
         assert!(!h.set_perm_mode("acceptEdits"));
         assert_eq!(h.set_agent_unstarted(moe_acp::AgentKind::Claude, vec![]), None);
+    }
+}
+
+#[cfg(test)]
+mod keep_awake_bridge_tests {
+    use crate::host::Host;
+
+    /// Card #456: the restart path asks for the bridge only while the guard is held.
+    #[test]
+    fn bridge_is_asked_only_when_the_guard_is_held() {
+        let mut h = Host::new();
+        let mut asked = 0;
+        assert!(!h.keep_awake_bridge_with(|| { asked += 1; Ok(()) }));
+        assert_eq!(asked, 0, "no guard held: no bridge");
+
+        h.keep_awake = Some(crate::platform::KeepAwake::start().unwrap());
+        assert!(h.keep_awake_bridge_with(|| { asked += 1; Ok(()) }));
+        assert_eq!(asked, 1, "guard held: one bridge");
+
+        // A failing bridge is logged, not fatal, and still counts as asked.
+        assert!(h.keep_awake_bridge_with(|| Err(std::io::Error::other("boom"))));
+    }
+
+    /// Card #456: under test the guard starts no process, and the tick still holds it (same type as the real one).
+    #[test]
+    fn tests_start_no_caffeinate() {
+        let guard = crate::platform::KeepAwake::start().unwrap();
+        #[cfg(unix)]
+        assert!(!guard.held());
+        drop(guard);
+        let mut h = Host::new();
+        h.keep_awake_mode = crate::keep_awake::KeepAwakeMode::Always;
+        h.keep_awake_tick();
+        assert!(h.keep_awake.is_some(), "the guard is held");
+        #[cfg(unix)]
+        assert!(!h.keep_awake.as_ref().unwrap().held(), "but holds nothing");
+        assert!(crate::platform::KeepAwake::bridge().is_ok());
     }
 }
