@@ -13,7 +13,7 @@ use moe_core::{Decision, Item, Next, Segment, Step, StepStatus, Tool};
 use crate::app::{Moe, TranscriptView};
 use moe_host::plugin_glue::decision_text;
 use crate::ph;
-use moe_host::session::{Session, ago};
+use moe_host::session::ago;
 use crate::spinner::ispinner;
 use crate::theme::{Pal, z};
 use super::*;
@@ -31,10 +31,10 @@ pub(super) fn legacy_error_text(text: &str) -> Option<&str> {
 }
 
 impl Moe {
-    pub(super) fn item(&self, s: &Session, idx: usize, it: &Item, p: &Pal, cx: &mut Context<Self>) -> AnyElement {
+    pub(super) fn item(&self, s: &dyn SessionRead, idx: usize, it: &Item, p: &Pal, cx: &mut Context<Self>) -> AnyElement {
         let i = &self.i18n;
-        let k = key(s.id, idx);
-        let sid = s.id;
+        let k = key(s.id(), idx);
+        let sid = s.id();
         let p = *p;
         match it {
             Item::User { text, system: Some(kind), .. } => {
@@ -146,7 +146,7 @@ impl Moe {
                     return self.error_card(s, idx, err_msg, &p, cx);
                 }
                 let copy_code = i.t("act-copy-content");
-                let streaming_last = s.running && idx + 1 == s.t.items.len();
+                let streaming_last = s.running() && idx + 1 == s.transcript().items.len();
                 let segs = self.get_cached_segments(sid, idx).unwrap_or_else(|| Arc::new(moe_core::segments(text)));
                 v_flex()
                     .w_full()
@@ -259,7 +259,7 @@ impl Moe {
                 .into_any_element(),
             Item::Error { text } => self.error_card(s, idx, text, &p, cx),
             Item::TurnEnd { secs, stop } => {
-                let plan = s.t.items[..idx].iter().rev().take_while(|x| !matches!(x, Item::User { .. })).find_map(|x| if let Item::Plan(p) = x { Some(p) } else { None });
+                let plan = s.transcript().items[..idx].iter().rev().take_while(|x| !matches!(x, Item::User { .. })).find_map(|x| if let Item::Plan(p) = x { Some(p) } else { None });
                 h_flex()
                     .gap(z(6.))
                     .text_size(z(13.))
@@ -276,9 +276,9 @@ impl Moe {
     }
 
     /// Styled, deduplicated error callout (rate limits, connection failures, turn errors).
-    fn error_card(&self, s: &Session, idx: usize, text: &str, p: &Pal, cx: &mut Context<Self>) -> AnyElement {
+    fn error_card(&self, s: &dyn SessionRead, idx: usize, text: &str, p: &Pal, cx: &mut Context<Self>) -> AnyElement {
         let i = &self.i18n;
-        let (sid, k, p) = (s.id, key(s.id, idx), *p);
+        let (sid, k, p) = (s.id(), key(s.id(), idx), *p);
         let lower = text.to_lowercase();
         let is_limit = lower.contains("limit") || lower.contains("credits") || lower.contains("quota") || lower.contains("rate");
         let is_conn = lower.contains("exited") || lower.contains("connect") || lower.contains("timed out") || lower.contains("network");
@@ -294,8 +294,8 @@ impl Moe {
             Some((first, rest)) if !rest.is_empty() => ((*first).to_string(), rest.iter().map(|x| (*x).to_string()).collect::<Vec<_>>()),
             _ => (text.trim().to_string(), vec![]),
         };
-        let retry_idx = (!s.running).then(|| {
-            s.t.items[..idx].iter().rposition(|it| matches!(it, Item::User { system: None, .. }))
+        let retry_idx = (!s.running()).then(|| {
+            s.transcript().items[..idx].iter().rposition(|it| matches!(it, Item::User { system: None, .. }))
         }).flatten();
         let copy_str = text.trim().to_string();
         h_flex()
@@ -377,11 +377,11 @@ impl Moe {
 
     /// Thought disclosure: hidden when empty & settled (cleans up legacy empty thoughts),
     /// shimmering live while streaming, and always expandable with selectable Markdown body.
-    fn thought(&self, s: &Session, idx: usize, text: &str, p: &Pal, cx: &mut Context<Self>) -> AnyElement {
+    fn thought(&self, s: &dyn SessionRead, idx: usize, text: &str, p: &Pal, cx: &mut Context<Self>) -> AnyElement {
         let i = &self.i18n;
-        let (sid, k, p) = (s.id, key(s.id, idx), *p);
+        let (sid, k, p) = (s.id(), key(s.id(), idx), *p);
         let trimmed = text.trim();
-        let streaming = s.running && idx + 1 == s.t.items.len();
+        let streaming = s.running() && idx + 1 == s.transcript().items.len();
         if trimmed.is_empty() && !streaming {
             return div().into_any_element();
         }
@@ -448,24 +448,24 @@ impl Moe {
     }
 
     /// A disclosure for consecutive tool calls. The live group shows its current step.
-    pub(super) fn steps(&self, s: &Session, from: usize, to: usize, p: &Pal, cx: &mut Context<Self>) -> AnyElement {
+    pub(super) fn steps(&self, s: &dyn SessionRead, from: usize, to: usize, p: &Pal, cx: &mut Context<Self>) -> AnyElement {
         let i = &self.i18n;
-        let (sid, k, p) = (s.id, key(s.id, from), *p);
-        let items = &s.t.items[from..to];
+        let (sid, k, p) = (s.id(), key(s.id(), from), *p);
+        let items = &s.transcript().items[from..to];
         let tools: Vec<&Tool> = items.iter().filter_map(|x| if let Item::Tool(t) = x { Some(t) } else { None }).collect();
         // The turn this group belongs to ended if a TurnEnd follows before the next user message.
-        let ended = s.t.items[to..].iter().take_while(|x| !matches!(x, Item::User { .. })).find_map(|x| if let Item::TurnEnd { secs, .. } = x { Some(*secs) } else { None });
+        let ended = s.transcript().items[to..].iter().take_while(|x| !matches!(x, Item::User { .. })).find_map(|x| if let Item::TurnEnd { secs, .. } = x { Some(*secs) } else { None });
         // Only the newest group is live; earlier ones in a running turn are settled.
-        let live = ended.is_none() && s.running && to == s.t.items.len();
+        let live = ended.is_none() && s.running() && to == s.transcript().items.len();
         // Groups share the first row's transcript index, but disclosure states are independent.
         let group = usize::MAX - 4 - from;
         let open = self.open.contains(&(sid, group)) ^ (self.view_mode == TranscriptView::Verbose);
-        let base = format!("{}/", s.cwd.display());
+        let base = format!("{}/", s.cwd().display());
         // Claude: live → the current step, shimmering; settled → a summary of what was done
         // ("Ran 4 commands, read 2 files, used backboard"). Time only past a minute.
         let label: AnyElement = if live {
             let current = tools.last().map(|t| tool_label(i, t, &base, &p, &eid("steps-sh", k)));
-            let secs = s.turn_started.map_or(0, |t| t.elapsed().as_secs());
+            let secs = s.turn_started().map_or(0, |t| t.elapsed().as_secs());
             h_flex()
                 .gap(z(6.))
                 .min_w_0()
