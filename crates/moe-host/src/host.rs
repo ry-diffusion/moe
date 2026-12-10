@@ -113,6 +113,16 @@ pub struct CardMeta {
     pub sent_back: bool,
 }
 
+/// Did the card's latest move send it back to building from validating or ready (failed
+/// gates, a review, a failed integration)? The move log is the signal; the note prefixes
+/// Moe writes are only the fallback for a card with no move logged.
+pub fn sent_back(events: &[moe_db::CardEvent], note: Option<&str>) -> bool {
+    match events.iter().rev().find(|e| e.kind == "move") {
+        Some(e) => e.text.starts_with("validating → building") || e.text.starts_with("ready → building"),
+        None => note.is_some_and(|n| n.starts_with("gates failed") || n.starts_with("integration failed")),
+    }
+}
+
 /// A project's orchestrator settings (WIP limit, agent/model picks, base branch).
 #[derive(Clone, Default)]
 pub struct BoardPrefs {

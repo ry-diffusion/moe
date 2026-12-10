@@ -126,13 +126,6 @@ pub fn review_files(t: &moe_core::Transcript, cwd: &std::path::Path) -> Vec<(Str
     files
 }
 
-/// Cards in the board's order: urgent first, then oldest first (the order `Db::cards` returns).
-pub fn sorted_cards(cards: impl IntoIterator<Item = moe_db::Card>) -> Vec<moe_db::Card> {
-    let mut v: Vec<_> = cards.into_iter().collect();
-    v.sort_by_key(|c| (std::cmp::Reverse(c.urgent), c.created_at, c.id));
-    v
-}
-
 pub use moe_host::host::BoardPrefs;
 
 impl Moe {
@@ -227,17 +220,5 @@ mod tests {
         t.apply(&serde_json::json!({"sessionId": "s", "update": {"sessionUpdate": "tool_call", "toolCallId": "1", "title": "x", "kind": "edit", "status": "completed", "content": [{"type": "diff", "path": "/w/a.rs", "oldText": "1", "newText": "2"}]}}));
         assert_ne!(review_key(&t), k0);
         assert_eq!(review_files(&t, std::path::Path::new("/w")), vec![("a.rs".to_string(), 1, 1)]);
-    }
-}
-
-#[cfg(test)]
-mod sorted_tests {
-    use super::sorted_cards;
-
-    #[test]
-    fn cards_sort_urgent_first_then_oldest() {
-        let card = |id: i64, urgent: bool, created_at: i64| moe_db::Card { id, urgent, created_at, ..Default::default() };
-        let ids: Vec<i64> = sorted_cards([card(1, false, 10), card(2, true, 30), card(3, false, 5), card(4, true, 20)]).iter().map(|c| c.id).collect();
-        assert_eq!(ids, [4, 2, 3, 1]);
     }
 }

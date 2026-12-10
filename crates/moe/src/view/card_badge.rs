@@ -13,17 +13,7 @@ pub(super) enum Badge {
     Failed,
 }
 
-/// Did the card's latest move send it back to building from validating or ready (failed
-/// gates, a review, a failed integration)? The move log is the signal; the note prefixes
-/// Moe writes are only the fallback for a card with no move logged.
-pub(crate) fn sent_back(events: &[moe_db::CardEvent], note: Option<&str>) -> bool {
-    match events.iter().rev().find(|e| e.kind == "move") {
-        Some(e) => e.text.starts_with("validating → building") || e.text.starts_with("ready → building"),
-        None => note.is_some_and(|n| n.starts_with("gates failed") || n.starts_with("integration failed")),
-    }
-}
-
-/// Card + session state → badge. `sent_back`: see [`sent_back`]; `reviewing`: a reviewer
+/// Card + session state → badge. `sent_back`: see `moe_host::host::sent_back`; `reviewing`: a reviewer
 /// session is open on the card.
 pub(super) fn badge_kind(role: &str, lane: &str, sent_back: bool, integrating: bool, reviewing: bool) -> Option<Badge> {
     if role == "reviewer" {
@@ -47,6 +37,7 @@ pub(super) fn badge_kind(role: &str, lane: &str, sent_back: bool, integrating: b
 #[cfg(test)]
 mod tests {
     use super::*;
+    use moe_host::host::sent_back;
 
     fn ev(kind: &str, text: &str) -> moe_db::CardEvent {
         moe_db::CardEvent { id: 0, card_id: 1, at: 0, kind: kind.into(), text: text.into() }
