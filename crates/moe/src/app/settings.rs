@@ -1,7 +1,7 @@
 
 use gpui::{Context, Window};
 use moe_acp::AgentKind;
-use moe_core::{Item, Level};
+use moe_core::Level;
 use moe_i18n::{I18n, Lang};
 
 use crate::settings::Settings;
@@ -50,61 +50,12 @@ impl Moe {
 
     /// Holds or drops the keep-awake guard for the mode and the agents working now (run on the leases tick).
     pub fn keep_awake_tick(&mut self) {
-        use crate::keep_awake::want_awake;
-        let working = self.keep_awake_working();
-        let now = std::time::Instant::now();
-        if working > 0 {
-            self.host.keep_awake_quiet_since = None;
-        } else if self.host.keep_awake_quiet_since.is_none() {
-            self.host.keep_awake_quiet_since = Some(now);
-        }
-        self.host.keep_awake_count = working;
-        let want = want_awake(self.host.keep_awake_mode, working, self.host.keep_awake_quiet_since, now);
-        match (want, self.host.keep_awake.is_some()) {
-            (true, false) => match crate::platform::KeepAwake::start() {
-                Ok(guard) => {
-                    tracing::info!(mode = self.host.keep_awake_mode.code(), working, "keep awake on");
-                    self.host.keep_awake = Some(guard);
-                    self.host.keep_awake_failed = false;
-                }
-                Err(e) => {
-                    if !self.host.keep_awake_failed {
-                        tracing::warn!(error = %e, "keep awake failed");
-                    }
-                    self.host.keep_awake_failed = true;
-                }
-            },
-            (false, false) => self.host.keep_awake_failed = false,
-            (false, true) => {
-                tracing::info!(mode = self.host.keep_awake_mode.code(), working, "keep awake off");
-                self.host.keep_awake = None;
-            }
-            _ => {}
-        }
-    }
-
-    /// Agents really working (a turn in flight or woken by a background task) plus gate/integrate runs.
-    /// Sleeping agents (plan limit) and agents waiting on the user (permission or question) don't count.
-    fn keep_awake_working(&self) -> usize {
-        let agents = self
-            .host.sessions
-            .iter()
-            .filter(|s| !s.archived && s.working() && !self.is_asleep(s) && !s.t.items.iter().any(|it| matches!(it, Item::Permission(p) if p.answer.is_none())))
-            .count();
-        agents + crate::orchestra::gates_running()
+        self.host.keep_awake_tick();
     }
 
     pub fn set_perm_mode(&mut self, mode: String, cx: &mut Context<Self>) {
         tracing::info!(%mode, "permission mode");
-        if let Some(s) = self.host.current.and_then(|id| self.host.sessions.iter_mut().find(|s| s.id == id)) {
-            s.perm_mode.clone_from(&mode);
-            s.choice_dirty = true;
-            // Takes effect now, not on the next message: answer what is already waiting.
-            let pending: Vec<usize> = s.t.items.iter().enumerate().filter_map(|(i, it)| matches!(it, Item::Permission(p) if p.answer.is_none()).then_some(i)).collect();
-            for i in pending {
-                auto_answer(s, i);
-            }
-        }
+        self.host.set_perm_mode(&mode);
         self.new_perm_mode = mode;
         self.save_settings();
         cx.notify();
@@ -121,14 +72,8 @@ impl Moe {
     /// prompt) or for the next new one.
     pub fn set_choice(&mut self, model: Option<String>, effort: Option<String>, cx: &mut Context<Self>) {
         tracing::info!(?model, ?effort, "model picked");
-        if let Some(s) = self.host.current.and_then(|id| self.host.sessions.iter_mut().find(|s| s.id == id)) {
-            // Efforts depend on the model: drop one the new model does not offer.
-            let keep = effort.filter(|e| model.as_ref().or(s.model.as_ref()).and_then(|m| s.models.iter().find(|x| &x.id == m)).is_none_or(|m| m.efforts.contains(e)));
-            s.model = model;
-            s.effort = keep;
-            s.choice_dirty = true;
-            if s.agent == AgentKind::Agy {
-                let sid = s.id;
+        if let Some(save) = self.host.set_choice(&model, &effort) {
+            if let Some(sid) = save {
                 self.save(sid);
             }
         } else {
@@ -181,11 +126,7 @@ impl Moe {
 
     pub fn set_level(&mut self, level: Level, cx: &mut Context<Self>) {
         self.level = level;
-        if let Some(id) = self.host.current
-            && let Some(s) = self.session_mut(id)
-        {
-            s.level = level;
-        }
+        self.host.set_level(level);
         self.save_settings();
         cx.notify();
     }
@@ -193,18 +134,7 @@ impl Moe {
     pub fn set_agent(&mut self, agent: AgentKind, cx: &mut Context<Self>) {
         self.agent = agent;
         let models = self.models_for(agent);
-        // Also switch an unstarted current session so picking an engine before turn 1 works live.
-        if let Some(id) = self.host.current
-            && let Some(s) = self.session_mut(id)
-            && s.client.is_none()
-            && s.acp_id.is_none()
-            && !s.running
-            && s.t.usage.turns == 0
-        {
-            s.agent = agent;
-            s.models = models;
-            s.model = None;
-            s.effort = None;
+        if let Some(id) = self.host.set_agent_unstarted(agent, models) {
             self.save(id);
         }
         self.save_settings();

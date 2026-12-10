@@ -177,6 +177,131 @@ impl Settings {
     }
 }
 
+/// The project path of a settings write command: refused when empty.
+pub fn check_project(project: &str) -> Result<&std::path::Path, String> {
+    if project.trim().is_empty() {
+        return Err("project is empty".into());
+    }
+    Ok(std::path::Path::new(project))
+}
+
+/// The engines a council role can be pinned to (the codes stored in `council_<role>_agent`).
+const COUNCIL_ENGINES: [&str; 2] = ["claude", "codex"];
+
+/// `SetCouncilPick`'s validation: a known role, a known engine, and no model without an engine.
+pub fn check_council_pick(role: &str, agent: Option<&str>, model: Option<&str>) -> Result<(), String> {
+    if !moe_core::council::ROLES.contains(&role) {
+        return Err(format!("no council role {role:?}"));
+    }
+    if let Some(a) = agent
+        && !COUNCIL_ENGINES.contains(&a)
+    {
+        return Err(format!("no engine {a:?} (claude or codex)"));
+    }
+    if agent.is_none() && model.is_some() {
+        return Err("a model needs an agent".into());
+    }
+    Ok(())
+}
+
+impl crate::host::Host {
+    /// Whether the agent account of `s` has a sleep entry.
+    pub fn is_asleep(&self, s: &crate::session::Session) -> bool {
+        self.sleep_until_of(s).is_some()
+    }
+
+    /// Agents really working (a turn in flight or woken by a background task) plus gate/integrate runs.
+    /// Sleeping agents (plan limit) and agents waiting on the user (permission or question) don't count.
+    pub fn keep_awake_working(&self) -> usize {
+        let agents = self
+            .sessions
+            .iter()
+            .filter(|s| !s.archived && s.working() && !self.is_asleep(s) && !s.t.items.iter().any(|it| matches!(it, moe_core::Item::Permission(p) if p.answer.is_none())))
+            .count();
+        agents + crate::orchestra::gates_running()
+    }
+
+    /// Holds or drops the keep-awake guard for the mode and the agents working now (run on the leases tick).
+    pub fn keep_awake_tick(&mut self) {
+        use crate::keep_awake::want_awake;
+        let working = self.keep_awake_working();
+        let now = std::time::Instant::now();
+        if working > 0 {
+            self.keep_awake_quiet_since = None;
+        } else if self.keep_awake_quiet_since.is_none() {
+            self.keep_awake_quiet_since = Some(now);
+        }
+        self.keep_awake_count = working;
+        let want = want_awake(self.keep_awake_mode, working, self.keep_awake_quiet_since, now);
+        match (want, self.keep_awake.is_some()) {
+            (true, false) => match crate::platform::KeepAwake::start() {
+                Ok(guard) => {
+                    tracing::info!(mode = self.keep_awake_mode.code(), working, "keep awake on");
+                    self.keep_awake = Some(guard);
+                    self.keep_awake_failed = false;
+                }
+                Err(e) => {
+                    if !self.keep_awake_failed {
+                        tracing::warn!(error = %e, "keep awake failed");
+                    }
+                    self.keep_awake_failed = true;
+                }
+            },
+            (false, false) => self.keep_awake_failed = false,
+            (false, true) => {
+                tracing::info!(mode = self.keep_awake_mode.code(), working, "keep awake off");
+                self.keep_awake = None;
+            }
+            _ => {}
+        }
+    }
+
+    /// The permission mode of the open session: takes effect now, so what already waits is answered by it.
+    /// False when no session is open (the shell still remembers the mode for the next new one).
+    pub fn set_perm_mode(&mut self, mode: &str) -> bool {
+        let Some(s) = self.current.and_then(|id| self.session_mut(id)) else { return false };
+        s.perm_mode = mode.to_string();
+        s.choice_dirty = true;
+        let pending: Vec<usize> = s.t.items.iter().enumerate().filter_map(|(i, it)| matches!(it, moe_core::Item::Permission(p) if p.answer.is_none()).then_some(i)).collect();
+        for i in pending {
+            crate::perm::auto_answer(s, i);
+        }
+        true
+    }
+
+    /// Model/effort from the composer's picker for the open session (sent with its next prompt). `Some(save_agy)` when a
+    /// session took it (Antigravity keeps its choice in the saved row), `None` when none is open: the shell keeps it for the next one.
+    pub fn set_choice(&mut self, model: &Option<String>, effort: &Option<String>) -> Option<Option<u64>> {
+        let s = self.current.and_then(|id| self.session_mut(id))?;
+        // Efforts depend on the model: drop one the new model does not offer.
+        let keep = effort.clone().filter(|e| model.as_ref().or(s.model.as_ref()).and_then(|m| s.models.iter().find(|x| &x.id == m)).is_none_or(|m| m.efforts.contains(e)));
+        s.model.clone_from(model);
+        s.effort = keep;
+        s.choice_dirty = true;
+        Some((s.agent == moe_acp::AgentKind::Agy).then_some(s.id))
+    }
+
+    /// The level of the open session follows the picker.
+    pub fn set_level(&mut self, level: moe_core::Level) {
+        if let Some(s) = self.current.and_then(|id| self.session_mut(id)) {
+            s.level = level;
+        }
+    }
+
+    /// Also switches an unstarted open session so picking an engine before turn 1 works live; its id when it switched.
+    pub fn set_agent_unstarted(&mut self, agent: moe_acp::AgentKind, models: Vec<crate::session::ModelOpt>) -> Option<u64> {
+        let s = self.current.and_then(|id| self.session_mut(id))?;
+        if s.client.is_some() || s.acp_id.is_some() || s.running || s.t.usage.turns != 0 {
+            return None;
+        }
+        s.agent = agent;
+        s.models = models;
+        s.model = None;
+        s.effort = None;
+        Some(s.id)
+    }
+}
+
 #[cfg(test)]
 mod approval_tests {
     use super::*;
@@ -283,5 +408,29 @@ mod data_dir_guard {
     fn tests_never_get_the_real_data_dir() {
         let dir = super::data_dir();
         assert!(!dir.starts_with(moe_db::data_dir()), "{}", dir.display());
+    }
+}
+
+#[cfg(test)]
+mod settings_command_tests {
+    use super::*;
+
+    #[test]
+    fn council_picks_are_validated() {
+        assert!(check_project("  ").is_err());
+        assert!(check_project("/p").is_ok());
+        assert_eq!(check_council_pick("nope", None, None).unwrap_err(), "no council role \"nope\"");
+        let role = moe_core::council::ROLES[0];
+        assert!(check_council_pick(role, Some("claude"), Some("m")).is_ok());
+        assert_eq!(check_council_pick(role, Some("agy"), None).unwrap_err(), "no engine \"agy\" (claude or codex)");
+        assert_eq!(check_council_pick(role, None, Some("m")).unwrap_err(), "a model needs an agent");
+    }
+
+    #[test]
+    fn a_choice_without_an_open_session_is_left_to_the_shell() {
+        let mut h = crate::host::Host::new();
+        assert_eq!(h.set_choice(&Some("m".into()), &None), None);
+        assert!(!h.set_perm_mode("acceptEdits"));
+        assert_eq!(h.set_agent_unstarted(moe_acp::AgentKind::Claude, vec![]), None);
     }
 }

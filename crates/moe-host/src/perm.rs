@@ -52,6 +52,31 @@ pub fn rule_answer(s: &mut Session, idx: usize, rules: &[PermRule], project: &st
     answer_verdict(s, idx, verdict, note)
 }
 
+/// Answers permission item `idx` when the session's mode allows it without asking:
+/// bypass allows everything once, accept-edits allows file edits. Returns true if answered.
+pub fn auto_answer(s: &mut Session, idx: usize) -> bool {
+    let mode = s.perm_mode.clone();
+    let client = s.client.clone();
+    let Some(Item::Permission(p)) = s.t.items.get_mut(idx) else { return false };
+    // Questions are for the user, whatever the mode.
+    if p.answer.is_some() || !p.questions.is_empty() {
+        return false;
+    }
+    let edit = p.command.is_none() && (p.title.starts_with("Edit") || p.title.starts_with("Write") || p.title.starts_with("MultiEdit"));
+    let allowed = mode == "bypassPermissions" || (mode == "acceptEdits" && edit);
+    // "auto": Claude already decided; a prompt that still arrives is one it judged risky, so the user answers it.
+    if !allowed {
+        return false;
+    }
+    let Some(o) = p.options.iter().find(|o| o.kind == "allow_once").or_else(|| p.options.iter().find(|o| o.kind.starts_with("allow"))) else { return false };
+    tracing::info!(sid = s.id, %mode, title = %p.title, "permission auto-approved by mode");
+    if let Some(c) = client {
+        c.respond(p.rpc_id.clone(), moe_acp::permission_selected(&o.id));
+    }
+    p.answer = Some(o.name.clone());
+    true
+}
+
 /// The council's answer to a tool-permission prompt: allow once or reject once.
 pub fn answer_permission_by_council(s: &mut Session, idx: usize, allow: bool, note: String) {
     answer_verdict(s, idx, if allow { Verdict::Allow } else { Verdict::Deny }, || note);

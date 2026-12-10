@@ -28,12 +28,7 @@ impl Moe {
     /// When the agent account of `s` wakes up, if it sleeps. The one rule behind the TTL,
     /// idle compaction and lease paths.
     pub(crate) fn sleep_until_of(&self, s: &Session) -> Option<i64> {
-        self.host.sleeps.until(&key_of(s))
-    }
-
-    /// Whether the agent account of `s` has a sleep entry.
-    pub(crate) fn is_asleep(&self, s: &Session) -> bool {
-        self.sleep_until_of(s).is_some()
+        self.host.sleep_until_of(s)
     }
 
     /// "13:00" for the badges, in the system timezone.
