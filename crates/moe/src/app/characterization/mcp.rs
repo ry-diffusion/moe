@@ -384,6 +384,8 @@ fn board_move_from_done_is_refused_for_workers(cx: &mut TestAppContext) {
 #[gpui::test]
 fn spawn_worker_refusals(cx: &mut TestAppContext) {
     let (m, vcx) = moe(cx);
+    // The refusals under test are not the disk one: the host's last disk reading says plenty is free, whatever this machine has.
+    m.update(vcx, |m, _| m.host.autopilot.data_free = Some((Some(1 << 40), std::time::Instant::now())));
     let project = "/nonexistent/343-sp";
     add_session(&m, vcx, "sp-coord", "coordinator", project);
     let mut busy = vec![];
