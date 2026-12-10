@@ -282,7 +282,7 @@ impl Moe {
         let info = self.panels.git_info.clone().unwrap_or_default();
         let busy = self.panels.git_action_busy;
         let project_root = self.project_of(sid).unwrap_or_else(|| cwd.clone());
-        let configured_base = crate::orchestra::base_branch(&project_root);
+        let configured_base = moe_host::orchestra::base_branch(&project_root);
         let on_base = !info.branch.is_empty() && is_base_branch(&info.branch, configured_base.as_deref());
 
         // ---- Branch + Push + PR/MR header -----------------------------------------

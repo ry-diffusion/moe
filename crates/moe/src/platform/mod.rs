@@ -1,7 +1,6 @@
 //! The OS helpers live in `moe-host` (no GPUI there); this is the shell's view of them plus the
 //! Windows tray, which stays here because it is window-system glue.
 
-pub use moe_host::platform::*;
 
 #[cfg(windows)]
 pub mod windows_tray;

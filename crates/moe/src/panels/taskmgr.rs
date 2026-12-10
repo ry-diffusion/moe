@@ -14,7 +14,7 @@ use sysinfo::System;
 
 use crate::app::Moe;
 use crate::ph;
-use crate::resources::{self, Entry, Owner, Targets};
+use moe_host::resources::{self, Entry, Owner, Targets};
 use crate::theme::{Pal, z};
 use super::*;
 
@@ -216,7 +216,7 @@ impl Moe {
         }
         tracing::info!(card = wt.card, dir = %wt.dir.display(), "removing a done card's worktree from the Task Manager");
         let w = wt.clone();
-        let task = cx.background_executor().spawn(async move { crate::orchestra::remove_worktree(&w.project, &w.dir, &w.branch, w.card) });
+        let task = cx.background_executor().spawn(async move { moe_host::orchestra::remove_worktree(&w.project, &w.dir, &w.branch, w.card) });
         cx.spawn_in(window, async move |this, cx| {
             let r = task.await;
             let _ = this.update_in(cx, |this, window, cx| {

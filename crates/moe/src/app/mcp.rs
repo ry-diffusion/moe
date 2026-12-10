@@ -3,9 +3,9 @@ use std::time::Duration;
 use futures::channel::mpsc;
 use gpui::Context;
 use serde_json::{Value, json};
-use crate::session::Session;
+use moe_host::session::Session;
 use super::*;
-pub(super) use moe_host::mcp_rules::*;
+use moe_host::mcp_rules::{Caller, ListArgs};
 
 impl Moe {
     // ---- sessions MCP -------------------------------------------------------
@@ -216,9 +216,9 @@ pub(in crate::app) mod characterization;
 
 #[cfg(test)]
 mod tests {
-    use super::authenticate;
+    use moe_host::mcp_rules::{authenticate, Caller};
 
-    use crate::orchestra::{UNTRUSTED, tool_allowed};
+    use moe_host::orchestra::{UNTRUSTED, cards::tool_allowed};
 
     const SESSIONS: [(u64, &str, &str); 3] = [(1, "coord", "coordinator"), (2, "work", "worker"), (3, "old", "coordinator")];
 
@@ -236,7 +236,7 @@ mod tests {
         // A worker names the coordinator's key, with no token or with its own token or a guessed one.
         for token in [None, Some("guess"), Some(""), Some("tc ")] {
             let c = authenticate(&SESSIONS, &tokens(), Some("coord"), token);
-            assert_eq!(c, super::Caller { session: None, role: UNTRUSTED.into() }, "{token:?}");
+            assert_eq!(c, Caller { session: None, role: UNTRUSTED.into() }, "{token:?}");
             assert!(privileged(&c.role));
         }
         // Numeric ids (older agents) are refused too, even of an existing session id.
@@ -267,9 +267,9 @@ mod tests {
 
     #[test]
     fn unreadable_tokens_fail_closed() {
-        let c = super::authenticate_checked(&SESSIONS, None, Some("coord"), None);
+        let c = moe_host::mcp_rules::authenticate_checked(&SESSIONS, None, Some("coord"), None);
         assert_eq!((c.session, privileged(&c.role)), (None, true));
-        let c = super::authenticate_checked(&SESSIONS, Some(&tokens()), None, Some("tc"));
+        let c = moe_host::mcp_rules::authenticate_checked(&SESSIONS, Some(&tokens()), None, Some("tc"));
         assert_eq!(c.session, Some(1));
     }
 
@@ -294,7 +294,7 @@ mod tests {
 
     #[test]
     fn target_resolution() {
-        use super::resolve_target as r;
+        use moe_host::mcp_rules::resolve_target as r;
         let live = [(4, "aaaa", "Orquestrador · moe"), (7, "bbbb", "worker")];
         assert_eq!(r("bbbb", &live, &[], None), Ok(7));
         assert_eq!(r("orchestrator", &live, &[4], None), Ok(4));
@@ -307,7 +307,7 @@ mod tests {
         assert!(r("9", &live, &[], None).unwrap_err().starts_with("no session 9"));
     }
 
-    use super::*;
+    use moe_host::mcp_rules::*;
 
     fn row(status: &'static str, parent: Option<u64>, folder: &str) -> ListRow {
         ListRow { status, parent, folder: folder.into(), cwd: format!("/w/{folder}") }

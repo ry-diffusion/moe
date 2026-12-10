@@ -20,7 +20,7 @@ use moe_host::mcp_rules::Delivery as How;
 use moe_host::write::{AnswerPlan, Failure, bad, delivered, missing, priority_code, refused};
 use super::*;
 use crate::client::Client;
-use crate::session::PendingMessage;
+use moe_host::session::PendingMessage;
 
 /// What `deliver_message` did: the kind (`sent`, `steered`, `queued`, `interrupted`, or `held` when the loop guard
 /// stopped a repeat) and the sentence the MCP tool answers with.
@@ -105,8 +105,8 @@ impl Moe {
             s.halt_and_archive();
         }
         self.save(id);
-        if let Some(c) = card.and_then(|c| crate::store::read("card", |db| db.card(c))).filter(|c| !matches!(c.lane.as_str(), "ready" | "done")) {
-            crate::store::send("release", move |db| db.release(c.id));
+        if let Some(c) = card.and_then(|c| moe_host::store::read("card", |db| db.card(c))).filter(|c| !matches!(c.lane.as_str(), "ready" | "done")) {
+            moe_host::store::send("release", move |db| db.release(c.id));
             let _ = self.move_card(c.id, "inbox", Some(&format!("worker ended: {reason}")), cx);
         }
         cx.notify();
@@ -241,7 +241,7 @@ mod tests {
     use super::*;
     use crate::app::characterization::{add_session, mcp_call, moe};
 
-    fn set(m: &gpui::Entity<Moe>, vcx: &mut gpui::VisualTestContext, id: u64, f: impl FnOnce(&mut crate::session::Session)) {
+    fn set(m: &gpui::Entity<Moe>, vcx: &mut gpui::VisualTestContext, id: u64, f: impl FnOnce(&mut moe_host::session::Session)) {
         m.update(vcx, |m, _| f(m.session_mut(id).expect("session")));
     }
 
@@ -294,7 +294,7 @@ mod tests {
         let cmd = |k: &str| Command::Send { session_id: k.into(), message: "x".into(), priority: None, images: vec![] };
         assert_eq!(run(&m, vcx, cmd("nobody"), Some(boss)).unwrap_err().0, ErrorCode::NotFound);
         // What was queued is saved in pending_queues (ADR 0038) by key, for both.
-        let snap = crate::store::load_pending();
+        let snap = moe_host::store::load_pending();
         assert_eq!(snap.queued[&ka].len(), snap.queued[&kb].len());
     }
 

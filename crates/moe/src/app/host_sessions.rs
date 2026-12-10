@@ -106,9 +106,9 @@ fn a_reattach_after_a_restart_gives_the_same_transcript(cx: &mut TestAppContext)
     let saved_at = events.len() as u64;
     deliver(&m, vcx, id, events, 1);
     // Saved with the replay point, then the process goes away.
-    m.update(vcx, |m, _| crate::store::save_full(m.host.sessions.iter().find(|s| s.id == id).unwrap(), None));
-    crate::store::flush();
-    let row = crate::store::read("saved row", moe_db::Db::sessions).unwrap().into_iter().find(|r| r.key == "h349-restart").expect("saved");
+    m.update(vcx, |m, _| moe_host::store::save_full(m.host.sessions.iter().find(|s| s.id == id).unwrap(), None));
+    moe_host::store::flush();
+    let row = moe_host::store::read("saved row", moe_db::Db::sessions).unwrap().into_iter().find(|r| r.key == "h349-restart").expect("saved");
     assert_eq!(row.last_seq, i64::try_from(saved_at).unwrap(), "the replay point is saved with the transcript");
     // The new process: the session is back from the store, its transcript read, and nobody follows yet.
     m.update(vcx, |m, _| {
@@ -121,7 +121,7 @@ fn a_reattach_after_a_restart_gives_the_same_transcript(cx: &mut TestAppContext)
         fresh.last_seq = u64::try_from(row.last_seq).unwrap();
         m.host.sessions[old] = fresh;
     });
-    let loaded = crate::store::read("load", |db| crate::store::load_transcripts(db, &["h349-restart".to_string()])).unwrap().remove(0);
+    let loaded = moe_host::store::read("load", |db| moe_host::store::load_transcripts(db, &["h349-restart".to_string()])).unwrap().remove(0);
     m.update(vcx, |m, _| assert!(m.session_mut(id).unwrap().apply_transcript(loaded.t)));
     // The client subscribes, then the holder replays what came after `last_seq`.
     m.update(vcx, Moe::sync_session_mirror);
@@ -198,8 +198,8 @@ fn an_unloaded_session_loads_on_demand_and_pages(cx: &mut TestAppContext) {
         }
     });
     let want = m.update(vcx, |m, _| m.host.sessions.iter().find(|s| s.id == id).unwrap().t.items.clone());
-    m.update(vcx, |m, _| crate::store::save_full(m.host.sessions.iter().find(|s| s.id == id).unwrap(), None));
-    crate::store::flush();
+    m.update(vcx, |m, _| moe_host::store::save_full(m.host.sessions.iter().find(|s| s.id == id).unwrap(), None));
+    moe_host::store::flush();
     // Archived at launch: row only, transcript not read.
     m.update(vcx, |m, _| {
         let s = m.session_mut(id).unwrap();
@@ -286,7 +286,7 @@ fn bench_open_session() {
         let mut shape = (0, 0, 0);
         for _ in 0..7 {
             let t = std::time::Instant::now();
-            let loaded = crate::store::load_transcripts(&db, std::slice::from_ref(&key)).unwrap().remove(0).t.unwrap_or_else(|(e, _)| panic!("{e}"));
+            let loaded = moe_host::store::load_transcripts(&db, std::slice::from_ref(&key)).unwrap().remove(0).t.unwrap_or_else(|(e, _)| panic!("{e}"));
             before.push(t.elapsed());
             // The host path on top: serialize the newest page, fold it into a mirror.
             let t = std::time::Instant::now();

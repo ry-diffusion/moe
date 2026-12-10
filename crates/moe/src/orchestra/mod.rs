@@ -13,7 +13,8 @@ use std::path::{Path, PathBuf};
 use moe_db::Card;
 
 use crate::app::Moe;
-use crate::store;
+use moe_host::orchestra::{AdrCommit, board_cards, commit_adr_retrying};
+use moe_host::store;
 
 mod autopilot;
 mod cards;
@@ -24,11 +25,8 @@ mod coordinator;
 
 pub(crate) mod leases;
 
-pub use moe_host::orchestra::consequences::acknowledge_consequences;
 
-pub use moe_host::orchestra::cards::{MoveArgs, moved_message, reviewer_pick, tool_allowed};
 
-pub use moe_host::orchestra::*;
 
 impl Moe {
     /// The project's coordinator session, if the orchestrator is on.

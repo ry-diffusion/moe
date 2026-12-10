@@ -4,11 +4,11 @@ use moe_acp::AgentKind;
 
 use crate::app::Moe;
 use crate::board_view::{EngineModel, ModelClick, PickSpec, pick_menu};
-use crate::session::Session;
+use moe_host::session::Session;
 use crate::theme::z;
 use super::*;
 
-type MigrateOpt = (AgentKind, Option<String>, String, Vec<crate::session::ModelOpt>);
+type MigrateOpt = (AgentKind, Option<String>, String, Vec<moe_host::session::ModelOpt>);
 
 /// Engine/account/model choices of the migrate submenu, read when the menu opens (not on every render).
 fn migrate_options(moe: &Moe) -> Vec<MigrateOpt> {
@@ -16,7 +16,7 @@ fn migrate_options(moe: &Moe) -> Vec<MigrateOpt> {
     let mut out: Vec<MigrateOpt> = vec![];
     for a in AgentKind::ALL {
         let models = moe.models_for(a);
-        let extras: Vec<&crate::accounts::AgentProfile> = moe.host.agent_profiles.iter().filter(|p| p.agent_kind() == Some(a)).collect();
+        let extras: Vec<&moe_host::accounts::AgentProfile> = moe.host.agent_profiles.iter().filter(|p| p.agent_kind() == Some(a)).collect();
         let def_header = if extras.is_empty() { a.name().to_string() } else { format!("{} ({default_lbl})", a.name()) };
         out.push((a, None, def_header, models.clone()));
         for prof in extras {
@@ -32,7 +32,7 @@ impl Moe {
         let id = s.id;
     let entity = cx.entity();
     let archived = s.archived;
-    let can_promote = s.role == "chat" && !crate::orchestra::is_worker_worktree(&s.cwd);
+    let can_promote = s.role == "chat" && !moe_host::orchestra::is_worker_worktree(&s.cwd);
     let (cur_agent, cur_profile, cur_model) = (s.agent, s.profile_id.clone(), s.model.clone());
     move |menu, window, cx| {
         // Labels are read when the menu opens, not on every render of every session row.
@@ -103,7 +103,7 @@ impl Moe {
             for n in 1..=6_i64 {
                 let (e, p) = (e1.clone(), p1.clone());
                 m = m.item(PopupMenuItem::new(n.to_string()).checked(n == limit).on_click(move |_, _, cx| {
-                    crate::orchestra::set_wip_limit(&p, n);
+                    moe_host::orchestra::set_wip_limit(&p, n);
                     e.update(cx, crate::app::Moe::board_changed);
                 }));
             }
@@ -115,7 +115,7 @@ impl Moe {
         let bsub = lazy_branch_submenu(window, cx, p6b, move |b, _| {
             let (e, p, b2) = (e6.clone(), p6.clone(), b.clone());
             PopupMenuItem::new(b.clone()).checked(base6.as_deref() == Some(b.as_str())).on_click(move |_, _, cx| {
-                crate::orchestra::set_base_branch(&p, &b2);
+                moe_host::orchestra::set_base_branch(&p, &b2);
                 e.update(cx, crate::app::Moe::board_changed);
             })
         });
@@ -243,19 +243,19 @@ pub(super) struct OrchMenuData {
     pub tr2: (String, String, String, String),
     pub tr_mig: (String, String, String, String, String, String),
     pub presets: Vec<(AgentKind, Option<String>, Option<String>)>,
-    pub mig_models: Vec<(AgentKind, Vec<crate::session::ModelOpt>)>,
+    pub mig_models: Vec<(AgentKind, Vec<moe_host::session::ModelOpt>)>,
     pub first_by_agent: std::collections::HashMap<AgentKind, String>,
     pub orch_agent: AgentKind,
     pub orch_model: Option<String>,
     pub worker_agent: Option<AgentKind>,
     pub worker_same_agent: bool,
     pub worker_model: Option<String>,
-    pub orch_models: Vec<crate::session::ModelOpt>,
-    pub worker_models: Vec<crate::session::ModelOpt>,
+    pub orch_models: Vec<moe_host::session::ModelOpt>,
+    pub worker_models: Vec<moe_host::session::ModelOpt>,
     pub rev_agent: AgentKind,
     pub rev_model: Option<String>,
     pub rev_cur: Option<AgentKind>,
-    pub rev_models: Vec<crate::session::ModelOpt>,
+    pub rev_models: Vec<moe_host::session::ModelOpt>,
     pub rev_t: String,
     pub rev_auto: String,
     pub base: Option<String>,
@@ -277,10 +277,10 @@ impl Moe {
             (AgentKind::Claude, pick(AgentKind::Claude, "opus"), pick(AgentKind::Claude, "sonnet")),
             (AgentKind::Codex, first(AgentKind::Codex), first(AgentKind::Codex)),
         ];
-        let mig_models: Vec<(AgentKind, Vec<crate::session::ModelOpt>)> = AgentKind::ALL.into_iter().map(|a| (a, self.models_for(a))).collect();
+        let mig_models: Vec<(AgentKind, Vec<moe_host::session::ModelOpt>)> = AgentKind::ALL.into_iter().map(|a| (a, self.models_for(a))).collect();
         let first_by_agent = self.first_model_by_agent();
-        let crate::orchestra::picks::RoleState { orch_agent, orch_model, worker_agent, worker_same_agent, worker_model } = crate::orchestra::picks::role_pick_state(
-            crate::orchestra::picks::RawPicks {
+        let moe_host::orchestra::picks::RoleState { orch_agent, orch_model, worker_agent, worker_same_agent, worker_model } = moe_host::orchestra::picks::role_pick_state(
+            moe_host::orchestra::picks::RawPicks {
                 orch_agent: prefs.orch_agent.as_deref(),
                 orch_model: prefs.orch_model.as_deref(),
                 worker_agent: prefs.worker_agent.as_deref(),
@@ -291,7 +291,7 @@ impl Moe {
         );
         let orch_models = self.models_for(orch_agent);
         let worker_models = worker_agent.map_or_default(|a| self.models_for(a));
-        let (rev_agent, rev_model) = crate::orchestra::reviewer_pick(prefs.reviewer_agent.as_deref(), prefs.reviewer_model.clone(), orch_agent);
+        let (rev_agent, rev_model) = moe_host::orchestra::cards::reviewer_pick(prefs.reviewer_agent.as_deref(), prefs.reviewer_model.clone(), orch_agent);
         let rev_cur = prefs.reviewer_agent.as_deref().and_then(AgentKind::from_code);
         let rev_models = self.models_for(rev_agent);
         let (rev_t, rev_auto) = (i.t("orch-reviewers"), i.t("orch-reviewers-auto"));
@@ -366,7 +366,7 @@ mod tests {
         }
         assert_eq!(running.presets.len(), 2);
         assert_eq!(running.presets[0].0, AgentKind::Claude);
-        let claude = crate::session::default_models(AgentKind::Claude);
+        let claude = moe_host::session::default_models(AgentKind::Claude);
         assert_eq!(running.presets[0].1, claude.iter().find(|x| x.id.contains("opus")).map(|x| x.id.clone()));
         assert_eq!(running.presets[0].2, claude.iter().find(|x| x.id.contains("sonnet")).map(|x| x.id.clone()));
         assert_eq!(running.orch_models, m.read_with(vcx, |m, _| m.models_for(running.orch_agent)));

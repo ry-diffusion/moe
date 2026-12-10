@@ -4,7 +4,7 @@ use gpui::Context;
 use moe_host::orchestra::integrate::{IntegrateOutcome, Sweep};
 
 use crate::app::Moe;
-use super::{clean_integrate_target, remove_worktree};
+use moe_host::orchestra::{clean_integrate_target, remove_worktree};
 
 impl Moe {
     /// An integrate ended: the host applies it ([`moe_host::orchestra::integrate::IntegrateOutcome`]); the shell moves

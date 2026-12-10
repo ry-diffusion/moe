@@ -5,7 +5,7 @@ use moe_acp::AgentKind;
 use moe_core::{Item, Level};
 
 use super::{add_session, moe};
-use crate::session::{PendingMessage, Session};
+use moe_host::session::{PendingMessage, Session};
 
 fn kid() -> Session {
     Session::new(1, AgentKind::Claude, "/tmp".into(), Level::default())
@@ -51,7 +51,7 @@ fn queued_messages_keep_order_survive_a_restart_and_the_migrate_handoff_goes_fir
     let want = vec![("handoff".to_string(), Some("migrate".to_string())), ("first".into(), None), ("second".into(), None), ("[moe] note".into(), Some("note".into()))];
     assert_eq!(m.update(vcx, |m, _| order(m)), want);
 
-    let snap = crate::store::load_pending();
+    let snap = moe_host::store::load_pending();
     let saved: Vec<(String, Option<String>)> = snap.queued["snd-k"].iter().map(|q| (q.text.clone(), q.system.clone())).collect();
     assert_eq!(saved, want, "what is saved is what is queued");
 
@@ -67,7 +67,7 @@ fn queued_messages_keep_order_survive_a_restart_and_the_migrate_handoff_goes_fir
         m.session_mut(id).unwrap().queued.clear();
         m.persist_pending();
     });
-    assert!(crate::store::load_pending().queued.is_empty());
+    assert!(moe_host::store::load_pending().queued.is_empty());
 }
 
 /// Coordinator notices are saved with the queues, keyed by the coordinator's session key, and come back as notices.
@@ -79,7 +79,7 @@ fn coordinator_notices_are_saved_and_restored(cx: &mut TestAppContext) {
         m.host.coord_queue.insert(id, vec!["card #1 moved".into(), "card #2 moved".into()]);
         m.persist_pending();
     });
-    assert_eq!(crate::store::load_pending().coord_queue["snd-c"], ["card #1 moved", "card #2 moved"]);
+    assert_eq!(moe_host::store::load_pending().coord_queue["snd-c"], ["card #1 moved", "card #2 moved"]);
     m.update(vcx, |m, _| {
         m.host.coord_queue.clear();
         m.restore_pending();

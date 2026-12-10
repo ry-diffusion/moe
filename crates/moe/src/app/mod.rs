@@ -15,8 +15,8 @@ use moe_core::{Img, Level};
 use moe_i18n::{I18n, Lang};
 
 #[cfg(test)]
-use crate::session::Session;
-use crate::settings::Settings;
+use moe_host::session::Session;
+use moe_host::settings::Settings;
 
 mod cache;
 mod checks;
@@ -46,7 +46,6 @@ pub(crate) mod characterization;
 mod host_sessions;
 
 
-pub use plugins::*;
 pub use sessions::*;
 
 actions!(moe, [NewSession, NewProject, Stop, ToggleSidebar, ToggleInspector, ToggleLang, OpenFolder, AttachImage, CopyLast, OpenSettings, Quit, Hide, HideOthers, ShowAll, FocusComposer, GoBack, GoForward, RenameSession, ForkSession, ArchiveSession, DeleteSession, Minimize, Zoom, OpenLogs, OpenPluginsDir, OpenBoard, RestartMoe, ShowTerminal, ShowBrowser, ShowSide, ShowChanges, ShowDesign, ShowResources, ToggleSideArea, AskUp, AskDown, AskEnter, AskSubmit, ClearSelection, FindInChat, FindNext, FindPrev, CloseFind]);
@@ -100,7 +99,7 @@ pub struct Moe {
     pub new_model: Option<String>,
     pub new_effort: Option<String>,
     /// Models discovered per agent (from local caches, `agy models`, or live ACP sessions).
-    pub discovered_models: HashMap<AgentKind, Vec<crate::session::ModelOpt>>,
+    pub discovered_models: HashMap<AgentKind, Vec<moe_host::session::ModelOpt>>,
     /// Startup screen until plugins are ready.
     pub booting: bool,
     pub boot_started: Instant,
@@ -166,7 +165,7 @@ pub struct Moe {
     /// Cards whose linked frame moved past its linked fingerprint: the frame to compare (doc, frame).
     pub design_changed: std::collections::HashMap<i64, (String, i64)>,
     /// The "Link design" popup: the card being linked and what the design tool offered (ADR 0028).
-    pub design_pick: Option<(i64, Result<Vec<crate::design_link::PickItem>, String>)>,
+    pub design_pick: Option<(i64, Result<Vec<moe_host::design_link::PickItem>, String>)>,
     pub board_lanes_scroll: gpui::ScrollHandle,
     /// The launch load of transcripts finished and the sessions were reattached (card #285).
     pub(crate) launched: bool,
@@ -237,16 +236,14 @@ pub struct McpCall {
     pub reply: moe_mcp::Reply,
 }
 
-pub use moe_host::queue::QueueAction;
 
 
-pub use moe_host::board::{BoardSnapshot, build_board_snapshot, load_board_snapshot};
 
 impl Moe {
     pub fn new(window: &mut Window, cx: &mut Context<Self>) -> Self {
         // Before the first frame, like the board snapshot: later reads of settings are memory-only (ADR 0044).
-        crate::store::prefill_settings();
-        let boot = load_board_snapshot();
+        moe_host::store::prefill_settings();
+        let boot = moe_host::board::load_board_snapshot();
         let s = Settings::load();
         crate::push::configure(s.push_url.as_deref());
         let lang = s.lang.as_deref().and_then(Lang::from_code).unwrap_or_else(Lang::detect);
@@ -287,7 +284,7 @@ impl Moe {
         #[cfg(test)]
         let (builtin_dir, user_dir) = (PathBuf::from("/nonexistent/moe-test-plugins"), PathBuf::from("/nonexistent/moe-test-plugins"));
         #[cfg(not(test))]
-        let (builtin_dir, user_dir) = (builtin_plugins_dir(), moe_plugins::plugins_dir());
+        let (builtin_dir, user_dir) = (moe_host::plugin_glue::builtin_plugins_dir(), moe_plugins::plugins_dir());
         let plugins = moe_plugins::Host::start(&builtin_dir, &user_dir, &s.plugins, &s.plugin_approved, lang.code());
         let cwd = s.cwd.clone().filter(|p| p.is_dir()).unwrap_or_else(moe_db::home_dir);
         let mut me = Moe {
@@ -297,11 +294,11 @@ impl Moe {
                 h.plugin_overrides = s.plugins.clone();
                 h.plugin_approved = s.plugin_approved.clone();
                 h.perm_rules = moe_host::perm::load_rules();
-                h.check_watches = crate::checks::load();
+                h.check_watches = moe_host::checks::load();
                 h.keep_awake_mode = s.keep_awake.unwrap_or_default();
-                h.sleeps = crate::store::read("load sleeps", |db| db.setting("sleeps")).flatten().map_or_default(|t| moe_core::sleep::Sleeps::from_json(&t));
+                h.sleeps = moe_host::store::read("load sleeps", |db| db.setting("sleeps")).flatten().map_or_default(|t| moe_core::sleep::Sleeps::from_json(&t));
                 h.limit_mode = moe_core::sleep::LimitMode::from_code(s.limit_mode.as_deref());
-                h.agent_profiles = crate::accounts::load_profiles();
+                h.agent_profiles = moe_host::accounts::load_profiles();
                 h.project_names = s.names.clone();
                 h.custom_icons = s.icons.clone();
                 h.projects.clone_from(&s.projects);
@@ -334,7 +331,7 @@ impl Moe {
             discovered_models: HashMap::new(),
             booting: true,
             boot_started: Instant::now(),
-            nav: moe_ui::nav::Nav::decode(&crate::store::setting(NAV_KEY).unwrap_or_default()),
+            nav: moe_ui::nav::Nav::decode(&moe_host::store::setting(NAV_KEY).unwrap_or_default()),
             view_mode: TranscriptView::Normal,
             renaming: None,
             rename_input: cx.new(|cx| gpui::component::input::InputState::new(window, cx)),
@@ -380,9 +377,9 @@ impl Moe {
             mention_loading: std::collections::HashSet::new(),
             placeholder: String::new(),
             layouts: HashMap::new(),
-            pane_flex: crate::store::read("pane flex", |db| db.setting("pane_flex")).flatten().and_then(|v| v.parse().ok()).unwrap_or(0.8),
+            pane_flex: moe_host::store::read("pane flex", |db| db.setting("pane_flex")).flatten().and_then(|v| v.parse().ok()).unwrap_or(0.8),
             panels: crate::panels::Panels::new(window, cx, side_placeholder),
-            idle_compaction_enabled: crate::session::idle_compaction_enabled(),
+            idle_compaction_enabled: moe_host::session::idle_compaction_enabled(),
             sidebar_search: cx.new(|cx| gpui::component::input::InputState::new(window, cx).placeholder(sb_search_ph)),
             chat_find_open: false,
             chat_find: cx.new(|cx| gpui::component::input::InputState::new(window, cx).placeholder(chat_find_ph)),
@@ -409,7 +406,7 @@ impl Moe {
         }
         // Sessions from earlier launches, newest first; they reconnect (and resume) on the next message.
         let mut n = me.host.next_id;
-        let saved = crate::store::load_rows(|| {
+        let saved = moe_host::store::load_rows(|| {
             n += 1;
             n - 1
         });
@@ -511,11 +508,11 @@ impl Moe {
                 .background_executor()
                 .spawn(async move {
                     let mut map = HashMap::new();
-                    let codex = crate::session::codex_cached_models();
+                    let codex = moe_host::session::codex_cached_models();
                     if !codex.is_empty() {
                         map.insert(AgentKind::Codex, codex);
                     }
-                    let agy = crate::session::discover_agy_models();
+                    let agy = moe_host::session::discover_agy_models();
                     if !agy.is_empty() {
                         map.insert(AgentKind::Agy, agy);
                     }
@@ -527,7 +524,7 @@ impl Moe {
                     for (agent, models) in found {
                         this.discovered_models.entry(agent).or_insert_with(|| models.clone());
                         for s in &mut this.host.sessions {
-                            if s.agent == agent && crate::session::is_placeholder_models(&s.models) {
+                            if s.agent == agent && moe_host::session::is_placeholder_models(&s.models) {
                                 s.models.clone_from(&models);
                             }
                         }
@@ -549,7 +546,7 @@ impl Moe {
         self.host.agent_profiles
             .iter()
             .find(|p| p.id == pid && p.agent_kind() == Some(agent))
-            .and_then(crate::accounts::AgentProfile::env_pair)
+            .and_then(moe_host::accounts::AgentProfile::env_pair)
             .into_iter()
             .collect()
     }
@@ -564,18 +561,18 @@ impl Moe {
     }
 
     /// Returns the known usage limits for `(agent, profile_id)`.
-    pub fn limits_for(&self, agent: AgentKind, profile_id: Option<&str>) -> Option<&crate::limits::PlanLimits> {
+    pub fn limits_for(&self, agent: AgentKind, profile_id: Option<&str>) -> Option<&moe_host::limits::PlanLimits> {
         self.host.limits_for(agent, profile_id)
     }
 
     /// Adds a new isolated account profile for `agent`, saves it, and launches the CLI login flow.
     pub fn add_agent_profile(&mut self, agent: AgentKind, cx: &mut Context<Self>) {
-        let Some(profile) = crate::accounts::create_profile(agent, &self.host.agent_profiles, None) else { return };
-        if let Err(e) = crate::accounts::launch_profile_login(&profile) {
+        let Some(profile) = moe_host::accounts::create_profile(agent, &self.host.agent_profiles, None) else { return };
+        if let Err(e) = moe_host::accounts::launch_profile_login(&profile) {
             tracing::warn!(profile = %profile.id, error = %e, "could not launch profile login");
         }
         self.host.agent_profiles.push(profile);
-        crate::accounts::save_profiles(&self.host.agent_profiles);
+        moe_host::accounts::save_profiles(&self.host.agent_profiles);
         self.host.limits_fetched = None;
         cx.notify();
     }
@@ -583,7 +580,7 @@ impl Moe {
     /// Removes an extra profile from Moe's list (leaves files on disk untouched for safety).
     pub fn remove_agent_profile(&mut self, id: &str, cx: &mut Context<Self>) {
         self.host.agent_profiles.retain(|p| p.id != id);
-        crate::accounts::save_profiles(&self.host.agent_profiles);
+        moe_host::accounts::save_profiles(&self.host.agent_profiles);
         self.host.profile_limits.retain(|(_, pid), _| pid.as_deref() != Some(id));
         cx.notify();
     }
@@ -742,18 +739,18 @@ impl Moe {
     }
 
     /// Best known model list for `agent`: live/discovered models first, built-in fallback last.
-    pub fn models_for(&self, agent: AgentKind) -> Vec<crate::session::ModelOpt> {
+    pub fn models_for(&self, agent: AgentKind) -> Vec<moe_host::session::ModelOpt> {
         #[cfg(test)]
         MODELS_FOR_CALLS.with(|c| c.set(c.get() + 1));
         if let Some(m) = self.discovered_models.get(&agent)
-            && !crate::session::is_placeholder_models(m)
+            && !moe_host::session::is_placeholder_models(m)
         {
             return m.clone();
         }
-        if let Some(s) = self.host.sessions.iter().find(|s| s.agent == agent && !crate::session::is_placeholder_models(&s.models)) {
+        if let Some(s) = self.host.sessions.iter().find(|s| s.agent == agent && !moe_host::session::is_placeholder_models(&s.models)) {
             return s.models.clone();
         }
-        crate::session::default_models(agent)
+        moe_host::session::default_models(agent)
     }
 }
 

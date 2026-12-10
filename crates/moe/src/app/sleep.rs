@@ -8,8 +8,8 @@ use gpui::Context;
 use moe_core::sleep::{self, LimitMode, Sleeper, Wake};
 
 use super::Moe;
-use crate::session::Session;
-use crate::store;
+use moe_host::session::Session;
+use moe_host::store;
 
 pub(crate) fn now_secs() -> i64 {
     std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_secs() as i64)
@@ -215,11 +215,11 @@ impl Moe {
             };
             let dir = pid.as_deref().and_then(|p| self.host.agent_profiles.iter().find(|x| x.id == p)).map(|p| p.config_dir.clone());
             self.host.probe_sleep(key, expected_reset, move || match (agent, dir) {
-                (moe_acp::AgentKind::Claude, None) => crate::limits::fetch_claude_limits(),
-                (moe_acp::AgentKind::Claude, Some(d)) => crate::limits::fetch_claude_limits_in(Some(&d)),
-                (moe_acp::AgentKind::Codex, None) => crate::limits::fetch_codex_limits(),
-                (moe_acp::AgentKind::Codex, Some(d)) => crate::limits::fetch_codex_limits_in(Some(&d)),
-                (moe_acp::AgentKind::Agy, _) => crate::limits::fetch_agy_limits(),
+                (moe_acp::AgentKind::Claude, None) => moe_host::limits::fetch_claude_limits(),
+                (moe_acp::AgentKind::Claude, Some(d)) => moe_host::limits::fetch_claude_limits_in(Some(&d)),
+                (moe_acp::AgentKind::Codex, None) => moe_host::limits::fetch_codex_limits(),
+                (moe_acp::AgentKind::Codex, Some(d)) => moe_host::limits::fetch_codex_limits_in(Some(&d)),
+                (moe_acp::AgentKind::Agy, _) => moe_host::limits::fetch_agy_limits(),
             });
         }
     }

@@ -15,7 +15,7 @@ use serde_json::Value;
 
 use super::*;
 use crate::client::{BoardMirror, Client, FIRST_PAGE, SeenSession, SessionMirror, Transport};
-use crate::orchestra::Shown;
+use moe_host::orchestra::Shown;
 
 type Failure = (ErrorCode, String);
 
@@ -74,7 +74,7 @@ impl Moe {
         use moe_proto::Event;
         let mut out = Vec::new();
         for s in &self.host.sessions {
-            let info = self.session_info(s, Some(mcp::LAST_MESSAGE_CUT));
+            let info = self.session_info(s, Some(moe_host::mcp_rules::LAST_MESSAGE_CUT));
             let (items, key) = (&s.t.items, info.session_id.clone());
             let Some(old) = seen.get_mut(&key) else {
                 out.push(Event::SessionUpserted { session: info.clone() });
@@ -152,7 +152,7 @@ impl Moe {
                 break;
             }
         }
-        let cards = bc.1.project(&crate::orchestra::project_key(project));
+        let cards = bc.1.project(&moe_host::orchestra::project_key(project));
         self.board_client = Some(bc);
         cards
     }
