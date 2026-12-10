@@ -438,7 +438,7 @@ pub(crate) fn step_status_icon(id: impl Into<ElementId>, size: f32, st: &moe_cor
 #[cfg(test)]
 mod session_reads_ratchet {
     /// `host.sessions` reads under `crates/moe/src/view`, comment lines excluded.
-    const BYPASS_READS: usize = 19;
+    const BYPASS_READS: usize = 4;
 
     fn count() -> usize {
         let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src/view");
