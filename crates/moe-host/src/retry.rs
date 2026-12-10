@@ -130,7 +130,9 @@ pub fn classify(f: &TurnFailure) -> Option<Transient> {
     if NETWORK.iter().any(|n| m.contains(n)) {
         return Some(Transient::Network);
     }
-    if f.no_stop_reason || m.contains("stream ended") || m.contains("stream closed") || m.contains("without a stop reason") {
+    // A missing stop reason only means a cut stream when the engine said nothing else: "Invalid API key" and
+    // "Prompt is too long" also come with a null stop reason and are final.
+    if (f.no_stop_reason && m.trim().is_empty()) || m.contains("stream ended") || m.contains("stream closed") || m.contains("without a stop reason") {
         return Some(Transient::StreamCut);
     }
     None
@@ -220,6 +222,16 @@ mod tests {
             assert_eq!(text(m), None, "{m}");
         }
         assert_eq!(classify(&TurnFailure { message: "x".into(), status: Some(429), no_stop_reason: true, ..Default::default() }), None, "a 4xx is final even when the stop reason is missing");
+    }
+
+    #[test]
+    fn a_null_stop_reason_with_a_real_message_is_final() {
+        for m in ["Invalid API key · Please run /login", "Prompt is too long", "API Error: 400 invalid_request_error"] {
+            let f = TurnFailure { message: m.into(), no_stop_reason: true, ..Default::default() };
+            assert_eq!(classify(&f), None, "{m}");
+        }
+        let r = json!({"_meta": {"moe": {"turnError": {"message": "Invalid API key · Please run /login", "status": null, "noStopReason": true}}}});
+        assert_eq!(classify(&TurnFailure::from_result(&r).unwrap()), None);
     }
 
     #[test]

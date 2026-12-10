@@ -47,6 +47,7 @@ impl Moe {
     /// thread; the decision and the send happen back on it, so a session that moved on meanwhile is not touched.
     pub fn retry_tick(&mut self, cx: &mut Context<Self>) {
         let now = now_secs();
+        self.host.retry_tick_seen(now);
         if self.host.retry_next_due(now) != Some(0) || std::mem::replace(&mut self.host.retry_probing, true) {
             return;
         }

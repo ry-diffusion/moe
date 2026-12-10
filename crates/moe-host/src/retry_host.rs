@@ -141,6 +141,13 @@ impl Host {
     /// (the Mac slept) only waits, so the network has a tick to come back. A booking whose session is busy,
     /// stopped, archived, written to meanwhile or holding queued messages is dropped, not sent.
     /// The send is recorded and saved before it is returned: a restart cannot send it twice.
+    /// Called on every minute tick, even when nothing is due, so a long gap means the Mac slept.
+    pub fn retry_tick_seen(&mut self, now: i64) {
+        if self.retries.values().all(|r| r.due.is_none_or(|d| d > now)) {
+            self.retry_last_pass = now;
+        }
+    }
+
     pub fn retry_pass(&mut self, now: i64, online: bool) -> Vec<RetrySend> {
         let woke = self.retry_last_pass != 0 && now - self.retry_last_pass > WOKE_GAP_SECS;
         self.retry_last_pass = now;
@@ -382,6 +389,20 @@ mod tests {
         // The next pass comes after the Mac slept for an hour: it waits one tick instead of sending into a dead network.
         assert_eq!(h.retry_pass(NOW + 3600, true), vec![]);
         assert_eq!(h.retry_pass(NOW + 3660, true).len(), 1);
+    }
+
+    #[test]
+    fn minute_ticks_keep_a_long_backoff_from_looking_like_a_wake() {
+        let _one = ONE_AT_A_TIME.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+        let mut h = worker_host();
+        h.retry_tick_seen(NOW);
+        assert!(matches!(h.retry_turn_end(1, Some(&sleep_failure()), false, NOW), RetryOutcome::Scheduled { after: 30, .. }));
+        assert_eq!(h.retry_pass(NOW + 30, true).len(), 1);
+        assert!(matches!(h.retry_turn_end(1, Some(&sleep_failure()), false, NOW + 35), RetryOutcome::Scheduled { after: 120, .. }));
+        for m in 1..=3 {
+            h.retry_tick_seen(NOW + 35 + 60 * m);
+        }
+        assert_eq!(h.retry_pass(NOW + 155, true).len(), 1, "no extra tick: the ticks in between were seen");
     }
 
     #[test]
