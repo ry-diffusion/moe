@@ -30,6 +30,7 @@ pub mod plugins;
 mod projects;
 mod queue;
 mod read;
+mod retry;
 mod send;
 mod sessions;
 mod settings;
@@ -298,6 +299,7 @@ impl Moe {
                 h.keep_awake_mode = s.keep_awake.unwrap_or_default();
                 h.sleeps = moe_host::store::read("load sleeps", |db| db.setting("sleeps")).flatten().map_or_default(|t| moe_core::sleep::Sleeps::from_json(&t));
                 h.limit_mode = moe_core::sleep::LimitMode::from_code(s.limit_mode.as_deref());
+                h.auto_continue = s.auto_continue.unwrap_or(false);
                 h.agent_profiles = moe_host::accounts::load_profiles();
                 h.project_names = s.names.clone();
                 h.custom_icons = s.icons.clone();

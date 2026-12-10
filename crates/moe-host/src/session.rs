@@ -98,6 +98,8 @@ pub struct Session {
     pub idle_compacting: bool,
     /// The turn was cut by a plan limit (card #151): it gets "continue" when its agent wakes.
     pub sleep_cut: bool,
+    /// The user (■ or `stop_session`) cancelled the running turn: its end never earns an automatic continue (card #458).
+    pub user_stopped: bool,
     /// Optional agent account profile id (ADR 0018); `None` = default CLI directory.
     pub profile_id: Option<String>,
     /// True once renamed by the user or migrated, so engine `session_info_update` auto-titles cannot overwrite `title`.
@@ -378,6 +380,7 @@ impl Session {
             idle_compact_failures: 0,
             idle_compacting: false,
             sleep_cut: false,
+            user_stopped: false,
             queued: vec![],
             send_slots: std::collections::VecDeque::new(),
             next_slot: 0,
