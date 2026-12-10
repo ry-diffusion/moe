@@ -27,7 +27,7 @@ impl Moe {
                 tracing::info!(sid, after, reason = reason.code(), "turn cut off by a transient error; one automatic continue is booked");
                 cx.spawn(async move |this, cx| {
                     cx.background_executor().timer(Duration::from_secs(after.max(0) as u64)).await;
-                    this.update(cx, |this, cx| this.retry_tick(cx)).ok();
+                    this.update(cx, super::Moe::retry_tick).ok();
                 })
                 .detach();
             }

@@ -276,17 +276,17 @@ mod tests {
         let mut now = NOW;
         for (after, n) in [(30, 1), (120, 2), (600, 3)] {
             assert_eq!(h.retry_turn_end(1, Some(&sleep_failure()), false, now), RetryOutcome::Scheduled { after, reason: Transient::Slept });
-            assert!(h.retry_pass(now + after - 1, true).is_empty(), "not before it is due");
+            assert_eq!(h.retry_pass(now + after - 1, true), vec![], "not before it is due");
             let sent = h.retry_pass(now + after, true);
             assert_eq!(sent, vec![RetrySend { sid: 1, reason: Transient::Slept }]);
             assert_eq!(h.retries[&1].sent.len(), n);
-            assert!(h.retry_pass(now + after + 1, true).is_empty(), "one continue per booking");
+            assert_eq!(h.retry_pass(now + after + 1, true), vec![], "one continue per booking");
             now += after + 5;
         }
         // Three tries in the hour: the fourth failure only tells the orchestrator, once.
         assert_eq!(h.retry_turn_end(1, Some(&sleep_failure()), false, now), RetryOutcome::Notice { reason: Transient::Slept, exhausted: true });
         assert_eq!(h.retry_turn_end(1, Some(&sleep_failure()), false, now + 60), RetryOutcome::Ignore, "no notice flood");
-        assert!(h.retry_pass(now + 3000, true).is_empty());
+        assert_eq!(h.retry_pass(now + 3000, true), vec![]);
         // An hour after the first try the budget is back.
         let later = NOW + retry::WINDOW_SECS + 100;
         assert_eq!(h.retry_turn_end(1, Some(&sleep_failure()), false, later), RetryOutcome::Scheduled { after: 600, reason: Transient::Slept }, "the first try aged out; two are still inside the hour");
@@ -329,7 +329,7 @@ mod tests {
         h.sessions[0].running = false;
         assert!(matches!(h.retry_turn_end(1, Some(&sleep_failure()), false, NOW), RetryOutcome::Scheduled { .. }));
         assert_eq!(h.retry_turn_end(1, None, true, NOW + 5), RetryOutcome::Ignore);
-        assert!(h.retry_pass(NOW + 1000, true).is_empty());
+        assert_eq!(h.retry_pass(NOW + 1000, true), vec![]);
     }
 
     #[test]
@@ -366,7 +366,7 @@ mod tests {
             let mut h = worker_host();
             book(&mut h);
             change(&mut h.sessions[0]);
-            assert!(h.retry_pass(NOW + 60, true).is_empty(), "{what}");
+            assert_eq!(h.retry_pass(NOW + 60, true), vec![], "{what}");
             assert!(h.retries.get(&1).is_none_or(|r| r.due.is_none()), "{what}: the booking is gone");
         }
     }
@@ -376,11 +376,11 @@ mod tests {
         let _one = ONE_AT_A_TIME.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
         let mut h = worker_host();
         assert!(matches!(h.retry_turn_end(1, Some(&sleep_failure()), false, NOW), RetryOutcome::Scheduled { .. }));
-        assert!(h.retry_pass(NOW + 30, false).is_empty(), "offline");
+        assert_eq!(h.retry_pass(NOW + 30, false), vec![], "offline");
         assert_eq!(h.retries[&1].due, Some(NOW + 30), "still booked");
         assert_eq!(h.retry_next_due(NOW + 40), Some(0));
         // The next pass comes after the Mac slept for an hour: it waits one tick instead of sending into a dead network.
-        assert!(h.retry_pass(NOW + 3600, true).is_empty());
+        assert_eq!(h.retry_pass(NOW + 3600, true), vec![]);
         assert_eq!(h.retry_pass(NOW + 3660, true).len(), 1);
     }
 
@@ -406,7 +406,7 @@ mod tests {
         c.restore_pending();
         assert_eq!(c.retries[&20].due, None);
         assert_eq!(c.retries[&20].sent, vec![now + 31]);
-        assert!(c.retry_pass(now + 3000, true).is_empty(), "not sent again");
+        assert_eq!(c.retry_pass(now + 3000, true), vec![], "not sent again");
         // The cap carries over too: two more failures are allowed, a third is not.
         assert_eq!(c.retry_turn_end(20, Some(&sleep_failure()), false, now + 100), RetryOutcome::Scheduled { after: 120, reason: Transient::Slept });
         // Nothing left to remember an hour later: the key clears.

@@ -69,6 +69,28 @@ const FATAL_CODES: &[&str] = &["usageLimitExceeded", "unauthorized", "badRequest
 /// Codex error classes that are the network or the service, not the request.
 const NETWORK_CODES: &[&str] = &["httpConnectionFailed", "responseStreamConnectionFailed", "responseStreamDisconnected", "responseTooManyFailedAttempts"];
 
+/// Words that mean the connection, not the request, failed.
+const NETWORK: &[&str] = &[
+    "unable to connect",
+    "connection error",
+    "connection refused",
+    "connection reset",
+    "connection closed",
+    "econnreset",
+    "econnrefused",
+    "enotfound",
+    "etimedout",
+    "eai_again",
+    "socket hang up",
+    "fetch failed",
+    "network error",
+    "network is unreachable",
+    "error sending request",
+    "stream disconnected",
+    "timed out",
+    "request timeout",
+];
+
 /// `Some(reason)` when the failure is the kind a plain "continue" fixes. Plan limits, rate limits
 /// (429), auth and bad-request errors are `None`.
 pub fn classify(f: &TurnFailure) -> Option<Transient> {
@@ -105,26 +127,6 @@ pub fn classify(f: &TurnFailure) -> Option<Transient> {
     if ["500", "502", "503", "504"].iter().any(|s| has_status(&m, s)) || m.contains("internal server error") || m.contains("service unavailable") || m.contains("bad gateway") || m.contains("gateway timeout") {
         return Some(Transient::ServerError);
     }
-    const NETWORK: &[&str] = &[
-        "unable to connect",
-        "connection error",
-        "connection refused",
-        "connection reset",
-        "connection closed",
-        "econnreset",
-        "econnrefused",
-        "enotfound",
-        "etimedout",
-        "eai_again",
-        "socket hang up",
-        "fetch failed",
-        "network error",
-        "network is unreachable",
-        "error sending request",
-        "stream disconnected",
-        "timed out",
-        "request timeout",
-    ];
     if NETWORK.iter().any(|n| m.contains(n)) {
         return Some(Transient::Network);
     }
