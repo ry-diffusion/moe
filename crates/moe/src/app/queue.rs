@@ -10,21 +10,21 @@ use super::*;
 impl Moe {
     /// Writes the queued messages and coordinator notices when they changed (ADR 0038); the host owns the rule.
     pub fn persist_pending(&mut self) {
-        self.host.persist_pending();
+        self.door_persist_pending();
     }
 
     /// Puts back what a previous run left pending (once, after the sessions load); see `Host::restore_pending`.
     pub(super) fn restore_pending(&mut self) {
-        self.host.restore_pending();
+        self.door_restore_pending();
     }
 
     /// Sends what `restore_pending` brought back to the sessions that are idle.
     pub(super) fn deliver_restored(&mut self, cx: &mut Context<Self>) {
-        let coords: Vec<u64> = self.host.coord_queue.keys().copied().collect();
+        let coords: Vec<u64> = self.door_coord_queue_ids();
         for cid in coords {
             self.flush_coordinator(cid, cx);
         }
-        let ids: Vec<u64> = self.host.sessions.iter().filter(|s| !s.queued.is_empty() || !s.queue.is_empty()).map(|s| s.id).collect();
+        let ids: Vec<u64> = self.sessions().all().filter(|s| s.has_unsent()).map(moe_proto::SessionRead::id).collect();
         for sid in ids {
             self.send_queued(sid, cx);
         }
@@ -34,14 +34,14 @@ impl Moe {
     /// Sends the session's oldest local message once the agent is idle (the host decides which, see `Host::next_queued`).
     pub fn send_queued(&mut self, sid: u64, cx: &mut Context<Self>) {
         let asleep = self.sleeping_until(sid).is_some();
-        match self.host.next_queued(sid, asleep) {
-            None => {}
-            Some(Next::Blocks(blocks)) => {
+        let Some(Edited::Next(Some(next))) = self.edit(sid, SessionEdit::NextQueued { asleep }) else { return };
+        match next {
+            Next::Blocks(blocks) => {
                 self.send_blocks_next(sid, blocks, true, cx);
                 self.persist_pending();
             }
-            Some(Next::System { text, kind }) => self.sent_from_queue(sid, |this, cx| this.send_system(sid, text, &kind, cx), cx),
-            Some(Next::User { text, images, files }) => self.sent_from_queue(sid, |this, cx| this.send_user_files(sid, text, images, files, cx), cx),
+            Next::System { text, kind } => self.sent_from_queue(sid, |this, cx| this.send_system(sid, text, &kind, cx), cx),
+            Next::User { text, images, files } => self.sent_from_queue(sid, |this, cx| this.send_user_files(sid, text, images, files, cx), cx),
         }
     }
 
@@ -54,13 +54,13 @@ impl Moe {
 
     pub(super) fn steer(&mut self, sid: u64, mid: u64, now: bool, cx: &mut Context<Self>) {
         self.auto_unarchive(sid, cx);
-        let Some(req) = self.host.begin_steer(sid, mid, |m| steer_blocks(&m.text, &m.images, &m.files)) else { return };
+        let Some(Edited::Steer(Some(req))) = self.edit(sid, SessionEdit::BeginSteer { mid, blocks_of: |m| steer_blocks(&m.text, &m.images, &m.files) }) else { return };
         let rx = req.client.steer(&req.acp, &req.blocks, mid, now);
         let generation = req.generation;
         cx.spawn(async move |this, cx| {
             let reply = moe_acp::flat(rx.await);
             this.update(cx, |this, cx| {
-                if this.host.finish_steer(sid, generation, mid, reply) == SteerDone::Settled {
+                if matches!(this.edit(sid, SessionEdit::SteerReply { generation, mid, reply }), Some(Edited::SteerDone(SteerDone::Settled))) {
                     this.send_queued(sid, cx);
                     cx.notify();
                 }
@@ -70,14 +70,16 @@ impl Moe {
     }
 
     pub fn queue_action(&mut self, sid: u64, mid: u64, action: moe_host::queue::QueueAction, window: &mut Window, cx: &mut Context<Self>) {
-        match self.host.plan_queue_action(sid, mid, action) {
+        let Some(Edited::Plan(plan)) = self.edit(sid, SessionEdit::PlanQueueAction { mid, action }) else { return };
+        match plan {
             QueuePlan::Nothing => return,
             QueuePlan::ChangeSteer { client, acp, generation, now } => {
                 let rx = client.change_steer(&acp, mid, now);
                 cx.spawn_in(window, async move |this, cx| {
                     let r = moe_acp::flat(rx.await);
                     this.update_in(cx, |this, window, cx| {
-                        match this.host.finish_change(sid, generation, mid, action, r) {
+                        let Some(Edited::ChangeDone(done)) = this.edit(sid, SessionEdit::ChangeReply { generation, mid, action, reply: r }) else { return };
+                        match done {
                             ChangeDone::Stale => return,
                             ChangeDone::Resent => this.send_queued(sid, cx),
                             ChangeDone::Applied { restore, flush } => {

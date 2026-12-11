@@ -43,23 +43,22 @@ impl Moe {
     /// Launch: loads the transcripts of every session that is not archived (archived ones load when
     /// opened), then reattaches, resumes and delivers what was pending.
     pub(super) fn load_transcripts_at_launch(&mut self) {
-        let keys: Vec<String> = self.host.sessions.iter().filter(|s| !s.archived && !s.transcript_loaded).map(|s| s.key.clone()).collect();
-        self.host.mark_loading(&keys);
+        let keys: Vec<String> = self.sessions().all().filter(|s| !s.archived() && !s.transcript_loaded()).map(|s| s.key().to_string()).collect();
         // The probe (a socket connect per session, git for rows without a branch) runs beside the read.
-        let probe_for: Vec<(String, std::path::PathBuf, bool, bool)> = self.host.sessions.iter().map(|s| (s.key.clone(), s.cwd.clone(), s.archived, s.branch_name.is_none())).collect();
-        self.host.load_transcripts_bg("load transcripts", keys, Some(move || launch_probe(&probe_for)));
+        let probe_for: Vec<(String, std::path::PathBuf, bool, bool)> = self.sessions().all().map(|s| (s.key().to_string(), s.cwd().to_path_buf(), s.archived(), s.branch_name().is_none())).collect();
+        self.door_load_transcripts("load transcripts", keys, Some(move || launch_probe(&probe_for)));
     }
 
     /// Opens a session whose transcript is not in yet: loads it now.
     pub(super) fn ensure_loaded(&mut self, sid: u64, cx: &mut Context<Self>) {
         let Some(Edited::Key(Some(key))) = self.edit(sid, SessionEdit::BeginLoad) else { return };
         let keys = vec![key];
-        self.host.load_transcripts_bg::<()>("load transcript", keys, None::<fn()>);
+        self.door_load_marked("load transcript", keys);
         cx.notify();
     }
 
     pub(super) fn apply_loaded(&mut self, loaded: Vec<LoadedTranscript>, cx: &mut Context<Self>) {
-        let ids = self.host.apply_loaded(loaded);
+        let ids = self.door_apply_loaded(loaded);
         // Reads parked for a transcript that just came in.
         if moe_host::read::host_sessions_enabled() {
             self.sync_session_mirror(cx);
@@ -80,13 +79,9 @@ impl Moe {
     /// After the launch load: what used to run in `Moe::new` once the transcripts were in memory.
     pub(super) fn finish_launch(&mut self, probe: LaunchProbe, cx: &mut Context<Self>) {
         self.launched = true;
-        for s in &mut self.host.sessions {
-            if s.branch_name.is_none() {
-                s.branch_name = probe.branches.get(&s.key).cloned();
-            }
-        }
+        self.door_fill_branches(probe.branches);
         // Agents that kept running under their holders while Moe was closed.
-        let alive: Vec<u64> = self.host.sessions.iter().filter(|s| probe.alive.contains(&s.key)).map(|s| s.id).collect();
+        let alive: Vec<u64> = self.sessions().all().filter(|s| probe.alive.contains(s.key())).map(moe_proto::SessionRead::id).collect();
         for id in alive {
             self.reattach(id, cx);
         }

@@ -36,11 +36,11 @@ impl Moe {
         if !user {
             self.auto_unarchive(id, cx);
         }
-        let how = self.host.delivery_how(user, id, priority)?;
+        let how = self.door_delivery_how(user, id, priority)?;
         let (text, system) = if user {
             (msg, None)
         } else {
-            let sender = self.host.sender_label(from);
+            let sender = self.door_sender_label(from);
             if let Some(note) = self.guard_repeat(from, id, &msg, cx) {
                 return Ok(Delivered { kind: "held", text: note });
             }
@@ -72,19 +72,19 @@ impl Moe {
 
     /// Starts a session and, with a `prompt`, sends it. Returns its key. Shared by `start_session` and `NewSession`.
     pub(super) fn start_session(&mut self, from: Option<u64>, title: Option<&str>, prompt: Option<String>, agent: Option<&str>, cwd: Option<PathBuf>, cx: &mut Context<Self>) -> String {
-        let (agent, cwd) = self.host.start_target(from, agent, cwd, self.agent, &self.cwd);
+        let (agent, cwd) = self.door_start_target(from, agent, cwd, self.agent, &self.cwd);
         let id = self.create_session(agent, cwd, from, cx);
-        self.host.name_new_session(id, title, prompt.as_deref());
+        self.door_name_new_session(id, title, prompt.as_deref());
         if let Some(p) = prompt {
             self.send_user(id, p, vec![], cx);
         }
-        self.host.sessions.iter().find(|s| s.id == id).map_or_default(|s| s.key.clone())
+        self.session_key_of(id)
     }
 
     /// Cancels session `id`'s turn and, with `end`, archives it and returns its card to the inbox. `from` is the
     /// calling session, gated by [`may_stop`]; `None` is the user. Shared by `stop_session`, `Stop` and `Cancel`.
     pub(super) fn stop_session(&mut self, from: Option<u64>, id: u64, end: bool, reason: &str, cx: &mut Context<Self>) -> Result<String, String> {
-        let moe_host::write::StopTarget { running, card } = self.host.stop_target(from, id)?;
+        let moe_host::write::StopTarget { running, card } = self.door_stop_target(from, id)?;
         tracing::info!(sid = id, end, reason, from = ?from, "stop_session");
         if running {
             self.cancel_turn(id, cx);
@@ -103,7 +103,7 @@ impl Moe {
     }
 
     pub(crate) fn stash_image(&mut self, img: Img) -> ImageRef {
-        self.host.stash_image(img)
+        self.door_stash_image(img)
     }
 
     /// Serves one session write command. `caller` is the session on whose behalf it runs (`None`: the user's own UI).
@@ -112,12 +112,12 @@ impl Moe {
         match cmd {
             Command::NewSession { title, prompt, agent, cwd, model, effort, perm_mode } => {
                 let key = self.start_session(caller, title.as_deref(), prompt.clone(), agent.as_deref(), Some(PathBuf::from(cwd)), cx);
-                self.host.apply_new_session_choices(&key, model, effort, perm_mode);
+                self.door_apply_new_session_choices(&key, model.clone(), effort.clone(), perm_mode.clone());
                 Ok(SessionStarted { session_id: key, status: "started".into() }.into())
             }
             Command::Send { session_id, message, priority, images, files } => {
                 let id = id_of(self, session_id)?;
-                let images = images.iter().map(|r| self.host.take_stashed(r)).collect::<Result<Vec<_>, _>>()?;
+                let images = images.iter().map(|r| self.door_take_stashed(r)).collect::<Result<Vec<_>, _>>()?;
                 let d = self.deliver_message(caller, caller.is_none(), id, message.clone(), images, files.clone(), priority_code(*priority), cx).map_err(refused)?;
                 Ok(DeliveredReply { delivery: d.kind.to_string(), message: d.text }.into())
             }
@@ -138,7 +138,7 @@ impl Moe {
             }
             Command::AnswerPermission { session_id, index, option_id, answers, remember } => {
                 let id = id_of(self, session_id)?;
-                match self.host.answer_plan(id, *index, option_id.as_deref(), answers.is_some(), *remember)? {
+                match self.door_answer_plan(id, *index, option_id.as_deref(), answers.is_some(), *remember)? {
                     AnswerPlan::Option(option) => self.apply_permission_answer(id, *index, option, cx),
                     AnswerPlan::Questions => {
                         if let Some(answers) = answers {
@@ -153,7 +153,7 @@ impl Moe {
             Command::Archive { session_id, session_ids } => {
                 let ids = std::iter::once(session_id).chain(session_ids).map(|k| id_of(self, k)).collect::<Result<Vec<_>, _>>()?;
                 self.archive_sessions(ids.clone(), cx);
-                let archived = self.host.sessions.iter().find(|s| s.id == ids[0]).is_some_and(|s| s.archived);
+                let archived = self.sessions().get(ids[0]).is_some_and(moe_proto::SessionRead::archived);
                 Ok(Archived { archived }.into())
             }
             Command::UploadBlob { mime, data } => {
@@ -194,11 +194,11 @@ impl Moe {
 
     /// The permission buttons: answers option `option` of permission item `idx` through the client.
     pub fn answer_permission(&mut self, sid: u64, idx: usize, option: usize, cx: &mut Context<Self>) {
-        let Some(s) = self.host.sessions.iter().find(|s| s.id == sid) else { return };
-        if let Some(Item::Permission(p)) = s.t.items.get(idx)
+        let Some(s) = self.sessions().get(sid) else { return };
+        if let Some(Item::Permission(p)) = s.transcript().items.get(idx)
             && let Some(o) = p.options.get(option)
         {
-            let cmd = Command::AnswerPermission { session_id: s.key.clone(), index: idx, option_id: Some(o.id.clone()), answers: None, remember: None };
+            let cmd = Command::AnswerPermission { session_id: s.key().to_string(), index: idx, option_id: Some(o.id.clone()), answers: None, remember: None };
             let _ = self.ui_command(cmd, cx);
         }
         cx.notify();
@@ -208,9 +208,9 @@ impl Moe {
 impl Moe {
     /// "Always in this project" / "Never" on a permission: through the client.
     pub fn answer_with_rule(&mut self, sid: u64, idx: usize, verdict: moe_core::permrules::Verdict, cx: &mut Context<Self>) {
-        let Some(s) = self.host.sessions.iter().find(|s| s.id == sid) else { return };
+        let Some(key) = self.sessions().get(sid).map(|s| s.key().to_string()) else { return };
         let remember = Some(if verdict == moe_core::permrules::Verdict::Allow { moe_proto::Remember::Always } else { moe_proto::Remember::Never });
-        let cmd = Command::AnswerPermission { session_id: s.key.clone(), index: idx, option_id: None, answers: None, remember };
+        let cmd = Command::AnswerPermission { session_id: key, index: idx, option_id: None, answers: None, remember };
         let _ = self.ui_command(cmd, cx);
         cx.notify();
     }
@@ -218,7 +218,7 @@ impl Moe {
     /// Archive (or unarchive) sessions from the UI, as one set: `Archive` through the client. The target is
     /// [`archive_target`](super::sessions::archive_target)'s, applied by the host to the whole set.
     pub fn archive_via_client(&mut self, ids: Vec<u64>, cx: &mut Context<Self>) {
-        let mut keys = ids.iter().filter_map(|id| self.host.sessions.iter().find(|s| s.id == *id)).map(|s| s.key.clone());
+        let mut keys = ids.iter().filter_map(|id| self.sessions().get(*id)).map(|s| s.key().to_string());
         let Some(first) = keys.next() else { return };
         let _ = self.ui_command(Command::Archive { session_id: first, session_ids: keys.collect() }, cx);
     }

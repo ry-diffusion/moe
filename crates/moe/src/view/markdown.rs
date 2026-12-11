@@ -137,7 +137,7 @@ pub(super) fn leading_card_id(s: &dyn SessionRead) -> Option<i64> {
 
 impl Moe {
     pub(super) fn md_view(&self, id: ElementId, text: &str, cx: &mut Context<Self>) -> TextView {
-        let linked = linkify_card_refs(text, &self.host.cards_by_id);
+        let linked = linkify_card_refs(text, &self.door_cards_by_id());
         let entity = cx.entity();
         let entity_tip = entity.clone();
         TextView::markdown(id, linked)

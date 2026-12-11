@@ -21,7 +21,7 @@ fn reachable() -> bool {
 impl Moe {
     /// A worker or orchestrator turn ended (not an idle compaction): books the continue, or posts the notice.
     pub(super) fn transient_turn_end(&mut self, sid: u64, failure: Option<&TurnFailure>, stopped: bool, cx: &mut Context<Self>) {
-        match self.host.retry_turn_end(sid, failure, stopped, now_secs()) {
+        match self.door_retry_turn_end(sid, failure, stopped, now_secs()) {
             RetryOutcome::Ignore => {}
             RetryOutcome::Scheduled { after, reason } => {
                 tracing::info!(sid, after, reason = reason.code(), "turn cut off by a transient error; one automatic continue is booked");
@@ -32,8 +32,8 @@ impl Moe {
                 .detach();
             }
             RetryOutcome::Notice { reason, exhausted } => {
-                let Some(s) = self.host.session(sid) else { return };
-                let title = if s.title.is_empty() { s.key.clone() } else { s.title.clone() };
+                let Some(s) = self.sessions().get(sid) else { return };
+                let title = if s.title().is_empty() { s.key().to_string() } else { s.title().to_string() };
                 let note = retry_host::notice_text(&self.i18n, &title, reason, exhausted);
                 tracing::info!(sid, reason = reason.code(), exhausted, "transient turn failure; no automatic continue, telling the orchestrator");
                 if let Some(project) = self.project_of(sid) {
@@ -47,15 +47,13 @@ impl Moe {
     /// thread; the decision and the send happen back on it, so a session that moved on meanwhile is not touched.
     pub fn retry_tick(&mut self, cx: &mut Context<Self>) {
         let now = now_secs();
-        self.host.retry_tick_seen(now);
-        if self.host.retry_next_due(now) != Some(0) || std::mem::replace(&mut self.host.retry_probing, true) {
+        if !self.door_retry_begin_probe(now) {
             return;
         }
         cx.spawn(async move |this, cx| {
             let online = cx.background_executor().spawn(async { reachable() }).await;
             this.update(cx, |this, cx| {
-                this.host.retry_probing = false;
-                for send in this.host.retry_pass(now_secs(), online) {
+                for send in this.door_retry_pass(now_secs(), online) {
                     let text = retry_host::continue_text(&this.i18n, send.reason);
                     tracing::info!(sid = send.sid, reason = send.reason.code(), "sending the automatic continue");
                     this.send_user(send.sid, text, vec![], cx);

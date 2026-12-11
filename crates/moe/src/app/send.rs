@@ -71,13 +71,13 @@ impl Moe {
     }
 
     pub(super) fn is_busy(&self, sid: u64) -> bool {
-        self.host.sessions.iter().find(|s| s.id == sid).is_some_and(moe_host::session::Session::turn_active)
+        self.sessions().get(sid).is_some_and(moe_proto::SessionRead::turn_active)
     }
 
     /// Busy session: the message joins the running turn (steer, ADR 0012); agy can't steer,
     /// so it queues and goes out when the turn ends.
     pub(super) fn queue_message(&mut self, sid: u64, text: String, images: Vec<Img>, files: Vec<moe_core::FileRef>, defer: bool, cx: &mut Context<Self>) {
-        let Some(key) = self.host.sessions.iter().find(|s| s.id == sid).map(|s| s.key.clone()) else { return };
+        let Some(key) = self.sessions().get(sid).map(|s| s.key().to_string()) else { return };
         let images = images.into_iter().map(|i| self.stash_image(i)).collect();
         // ⌘Enter defers (`later`); Enter joins the running turn (`next`).
         let priority = Some(if defer { moe_proto::Delivery::Later } else { moe_proto::Delivery::Next });
@@ -100,12 +100,12 @@ impl Moe {
             return;
         }
         // Typed into a session whose transcript has not loaded: keep the text, nothing goes out yet.
-        if self.host.current.and_then(|id| self.host.sessions.iter().find(|s| s.id == id)).is_some_and(|s| !s.can_send()) {
+        if self.current().is_some_and(|s| !s.can_send()) {
             return;
         }
         let own_cmd = crate::slash::moe_command(&text);
         if own_cmd.is_none() && self.design_refs.has_pending_no_preview() {
-            self.design_refs.defer_send(window.window_handle(), self.host.current, defer);
+            self.design_refs.defer_send(window.window_handle(), self.current_id(), defer);
             cx.notify();
             return;
         }
@@ -113,7 +113,7 @@ impl Moe {
         // Moe's own commands (not sent to the agent).
         match own_cmd {
             Some(MoeCmd::Clear) => {
-                if let Some(id) = self.host.current {
+                if let Some(id) = self.current_id() {
                     self.clear_session(id, cx);
                 }
                 return;
@@ -146,7 +146,7 @@ impl Moe {
         if text.is_empty() && images.is_empty() && files.is_empty() {
             return;
         }
-        if let Some(id) = self.host.current
+        if let Some(id) = self.current_id()
             && self.is_busy(id)
         {
             self.queue_message(id, text, images, files, defer, cx);
@@ -248,8 +248,8 @@ impl Moe {
     fn send_user_inner(&mut self, sid: u64, text: String, images: Vec<Img>, files: Vec<moe_core::FileRef>, system: Option<&str>, cx: &mut Context<Self>) {
         let _g = crate::slow::guard("send_user");
         // Its transcript is still loading: the message waits in the queue and goes out once it is in.
-        if self.host.must_wait_for_load(sid) {
-            self.host.hold_message(sid, text, images, files, system);
+        if self.sessions().get(sid).is_some_and(|s| !s.can_send()) {
+            self.edit(sid, SessionEdit::HoldMessage { text, images, files, system: system.map(str::to_string) });
             self.persist_pending();
             self.ensure_loaded(sid, cx);
             return;
@@ -257,13 +257,13 @@ impl Moe {
         self.auto_unarchive(sid, cx);
         // Its agent sleeps on a plan limit: the message waits in the queue until it wakes.
         if self.sleeping_until(sid).is_some() {
-            self.host.hold_message(sid, text, images, files, system);
+            self.edit(sid, SessionEdit::HoldMessage { text, images, files, system: system.map(str::to_string) });
             self.persist_pending();
             cx.notify();
             return;
         }
         let designs_text = crate::design_ref::prompt_text_with_designs(&text, &images);
-        let Some(built) = self.host.build_prompt(sid, text, images, files, system, designs_text) else { return };
+        let Some(Edited::Built(Some(built))) = self.edit(sid, SessionEdit::BuildPrompt { text, images, files, system: system.map(str::to_string), designs_text }) else { return };
         let BuiltPrompt { mut blocks, handoff, encode, checkpoint } = built;
         if let Some((ckpt_dir, ref_name)) = checkpoint {
             cx.background_executor()
@@ -306,7 +306,8 @@ impl Moe {
     }
 
     pub(super) fn send_blocks_next(&mut self, sid: u64, blocks: Vec<Value>, first: bool, cx: &mut Context<Self>) {
-        match self.host.route_blocks(sid, blocks, first) {
+        let Some(Edited::Route(routed)) = self.edit(sid, SessionEdit::RouteBlocks { blocks, first }) else { return };
+        match routed {
             Err(Hold::Loading) => {
                 self.persist_pending();
                 self.ensure_loaded(sid, cx);
@@ -317,7 +318,8 @@ impl Moe {
     }
 
     fn deliver_blocks(&mut self, sid: u64, blocks: Vec<Value>, first: bool, cx: &mut Context<Self>) {
-        let out = match self.host.begin_delivery(sid, blocks, first) {
+        let Some(Edited::Delivery(delivery)) = self.edit(sid, SessionEdit::BeginDelivery { blocks, first }) else { return };
+        let out = match delivery {
             Delivery::Gone => return,
             Delivery::Buffered { connecting } => {
                 self.persist_pending();
@@ -347,13 +349,13 @@ impl Moe {
                 Either::Right(rx) => rx,
                 Either::Left((configure, send)) => {
                     let result = configure.await;
-                    let rx = this.update(cx, |this, cx| match this.host.after_model_config(sid, generation, started, result) {
-                        ModelStep::Stale => None,
-                        ModelStep::Send => Some(send()),
-                        ModelStep::End(r) => {
+                    let rx = this.update(cx, |this, cx| match this.edit(sid, SessionEdit::ModelConfigReply { generation, started, result }) {
+                        Some(Edited::Model(ModelStep::Send)) => Some(send()),
+                        Some(Edited::Model(ModelStep::End(r))) => {
                             this.turn_done(sid, r, cx);
                             None
                         }
+                        _ => None,
                     });
                     let Ok(Some(rx)) = rx else { return };
                     rx
@@ -391,11 +393,11 @@ impl Moe {
     /// 5 s (dead or idle holder, a reply lost across a restart), the turn is closed locally so
     /// the session never stays "running" for good.
     pub fn cancel_turn(&mut self, sid: u64, cx: &mut Context<Self>) {
-        let Some(started) = self.host.begin_cancel(sid) else { return };
+        let Some(Edited::Cancel(Some(started))) = self.edit(sid, SessionEdit::BeginCancel) else { return };
         cx.spawn(async move |this, cx| {
             cx.background_executor().timer(Duration::from_secs(5)).await;
             this.update(cx, |this, cx| {
-                if this.host.turn_is_stuck(sid, started) {
+                if matches!(this.edit(sid, SessionEdit::TurnStuck { started }), Some(Edited::Stuck(true))) {
                     tracing::warn!(sid, "agent did not end the cancelled turn; closing it locally");
                     this.turn_done(sid, Ok(json!({"stopReason": "cancelled"})), cx);
                 }
@@ -453,10 +455,10 @@ impl Moe {
 
     /// Sends `AskUserQuestion` item `idx`'s answers back to the agent once every question has one (through the client).
     pub fn submit_answers(&mut self, sid: u64, idx: usize, window: &mut Window, cx: &mut Context<Self>) {
-        let Some(s) = self.host.sessions.iter().find(|s| s.id == sid) else { return };
-        let Some(Item::Permission(p)) = s.t.items.get(idx) else { return };
+        let Some(s) = self.sessions().get(sid) else { return };
+        let Some(Item::Permission(p)) = s.transcript().items.get(idx) else { return };
         let Some(answers) = p.answers().filter(|_| p.answer.is_none()) else { return };
-        let cmd = moe_proto::Command::AnswerPermission { session_id: s.key.clone(), index: idx, option_id: None, answers: Some(answers.into_iter().collect()), remember: None };
+        let cmd = moe_proto::Command::AnswerPermission { session_id: s.key().to_string(), index: idx, option_id: None, answers: Some(answers.into_iter().collect()), remember: None };
         if self.ui_command(cmd, cx).is_err() {
             return;
         }
@@ -486,19 +488,19 @@ impl Moe {
     /// message, returns the note for the sender; the fourth identical send also reaches the user.
     pub(crate) fn guard_repeat(&mut self, from: Option<u64>, to: u64, msg: &str, cx: &mut Context<Self>) -> Option<String> {
         use moe_core::loopguard::Verdict;
-        let key = from.and_then(|f| self.host.sessions.iter().find(|s| s.id == f)).map_or_else(|| "moe".to_string(), |s| s.key.clone());
+        let key = from.and_then(|f| self.sessions().get(f)).map_or_else(|| "moe".to_string(), |s| s.key().to_string());
         let verdict = self.loop_guard.check(&key, to, msg);
         if verdict == Verdict::Deliver {
             return None;
         }
-        let r = self.host.sessions.iter().find(|s| s.id == to);
-        let (title, card) = r.map_or_else(|| (to.to_string(), None), |r| (r.display_title().to_string(), r.card_id));
-        let reply = r.and_then(|r| r.t.last_agent_text()).map_or_default(|t| crate::text::cut_chars(t, 300));
+        let r = self.sessions().get(to);
+        let (title, card) = r.map_or_else(|| (to.to_string(), None), |r| (r.display_title().to_string(), r.card_id()));
+        let reply = r.and_then(|r| r.transcript().last_agent_text()).map_or_default(|t| crate::text::cut_chars(t, 300));
         tracing::warn!(from = %key, to, ?verdict, "repeated identical message not delivered");
         if verdict == Verdict::Escalate {
             let sent = crate::text::cut_chars(msg, 300);
             let text = self.i18n.ta("loop-needs-you", &[("from", key.clone().into()), ("to", title.clone().into()), ("sent", sent.into()), ("reply", reply.clone().into())]);
-            self.needs_user(card.or_else(|| from.and_then(|f| self.host.sessions.iter().find(|s| s.id == f)).and_then(|s| s.card_id)), text, cx);
+            self.needs_user(card.or_else(|| from.and_then(|f| self.sessions().get(f)).and_then(moe_proto::SessionRead::card_id)), text, cx);
         }
         Some(self.i18n.ta("loop-blocked", &[("to", title.into()), ("reply", reply.into())]))
     }
@@ -520,17 +522,17 @@ impl Moe {
     /// Auto-continue stopped at its round limit: when the agent's last message waits for an
     /// answer, the parent orchestrator (or the card, or a toast) gets the question.
     pub(super) fn round_limit_question(&mut self, sid: u64, cx: &mut Context<Self>) {
-        let Some(s) = self.host.sessions.iter().find(|s| s.id == sid) else { return };
-        let Some(q) = s.t.last_agent_text().and_then(moe_core::loopguard::question) else { return };
-        let (title, parent, card) = (s.display_title().to_string(), s.parent, s.card_id);
+        let Some(s) = self.sessions().get(sid) else { return };
+        let Some(q) = s.transcript().last_agent_text().and_then(moe_core::loopguard::question) else { return };
+        let (title, parent, card) = (s.display_title().to_string(), s.parent(), s.card_id());
         let q = crate::text::cut_chars(&q, 600);
         tracing::info!(sid, "round limit stopped a session with a pending question");
         let text = self.i18n.ta("limit-asks", &[("title", title.into()), ("question", q.into())]);
-        match parent.filter(|p| self.host.sessions.iter().any(|s| s.id == *p)) {
+        match parent.filter(|p| self.sessions().get(*p).is_some()) {
             // A busy parent reads it when its turn ends (send_queued), instead of a second concurrent prompt.
             Some(p) => {
                 let text = format!("[moe] {text}");
-                if self.host.sessions.iter().any(|s| s.id == p && (s.turn_active() || !s.queued.is_empty())) {
+                if self.sessions().get(p).is_some_and(|s| s.turn_active() || s.queued().next().is_some()) {
                     self.edit(p, SessionEdit::Enqueue { message: PendingMessage::new(text, vec![], Some("note")), place: Place::Back });
                     self.persist_pending();
                     cx.notify();

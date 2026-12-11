@@ -79,8 +79,14 @@ pub trait SessionRead {
     /// Real conversation or activity, not an empty shell.
     fn has_activity(&self) -> bool;
     fn failed(&self) -> bool;
+    /// The agent was put to sleep by a quota limit (the cut `sleep_cut` marks).
+    fn sleep_cut(&self) -> bool;
     /// The saved transcript has been read in.
     fn transcript_loaded(&self) -> bool;
+    /// The saved transcript is being read in now.
+    fn transcript_loading(&self) -> bool;
+    /// A message may go to the agent now (the transcript is in).
+    fn can_send(&self) -> bool;
     fn transcript(&self) -> &Transcript;
     /// `claude`, `codex`, `agy`.
     fn agent_code(&self) -> &'static str;
@@ -108,6 +114,8 @@ pub trait SessionRead {
     fn idle_compact_state(&self, enabled: bool, near_limit: bool, now: SystemTime) -> IdleCompactState;
     /// The messages waiting locally or for the agent to confirm them.
     fn queued(&self) -> Box<dyn Iterator<Item = QueuedRead<'_>> + '_>;
+    /// Something waits to be sent: a queued message or a prompt typed before the agent connected.
+    fn has_unsent(&self) -> bool;
 }
 
 /// All the sessions a screen can see.
