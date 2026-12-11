@@ -75,6 +75,8 @@ pub struct Moe {
     /// The host's state and runtime (card #353): sessions, queues, notices. No GPUI inside.
     /// The mailbox of the Host's own thread (card #502, ADR 0055): the shell never holds the Host.
     pub(in crate::app) host: moe_host::actor::HostHandle,
+    /// What the Host's background work parked for the shell (card #509): taken here, never through the mailbox.
+    done: Arc<std::sync::Mutex<moe_host::work::Done>>,
     /// Owns the Host's thread; dropped with the app.
     _host_actor: moe_host::actor::HostActor,
     /// The sessions as the actor last published them: what a render reads, with no wait.
@@ -166,7 +168,6 @@ pub struct Moe {
     notify_scheduled: bool,
     pub selected_sessions: HashSet<u64>,
     pub last_selected_session: Option<u64>,
-    ticking: bool,
     pub focus: FocusHandle,
     _subs: Vec<Subscription>,
     /// The project whose kanban board fills the main area (orchestrator mode).
@@ -329,6 +330,7 @@ impl Moe {
         h.cards_sorted = Arc::new(moe_host::board::sorted_cards(boot.cards.iter().cloned()));
         h.card_meta = Arc::new(boot.meta);
         h.council_cache = Arc::new(boot.council);
+        let done = h.done.clone();
         let host_actor = moe_host::actor::HostActor::start(h);
         // The in-process hub is served on the actor's thread after each message (card #502): a client's command wakes it.
         let (hub, hub_shell) = (crate::client::Hub::default(), Arc::new(std::sync::Mutex::new(Vec::new())));
@@ -341,6 +343,7 @@ impl Moe {
         let mut me = Moe {
             i18n,
             host: host_actor.handle(),
+            done,
             snap: host_actor.handle().snapshot(),
             _host_actor: host_actor,
             composer,
@@ -394,7 +397,6 @@ impl Moe {
             notify_scheduled: false,
             selected_sessions: HashSet::new(),
             last_selected_session: None,
-            ticking: false,
             focus: cx.focus_handle(),
             _subs: subs,
             board: None,
@@ -448,12 +450,9 @@ impl Moe {
             }).expect("thread spawn");
         }
         // Sessions from earlier launches, newest first; they reconnect (and resume) on the next message.
-        me.door_restore_saved_sessions();
-        me.restore_cuts();
-        me.restore_pending();
-        // Transcripts load in the background; when they are in, agents that kept running under
-        // their holders are reattached, interrupted work resumes and the restored queues go out.
-        me.load_transcripts_at_launch();
+        // The Host restores them, the cuts and the pending queues, loads the transcripts in the background and starts its timers (card #509);
+        // when the load lands, agents that kept running under their holders are reattached, interrupted work resumes and the queues go out.
+        me.door_startup();
         let subs2 = cx.subscribe_in(&me.rename_input, window, |this, _, ev: &InputEvent, _, cx| match ev {
             InputEvent::PressEnter { .. } => this.finish_rename(cx),
             InputEvent::Blur => this.finish_rename(cx),
@@ -769,14 +768,4 @@ impl Moe {
 #[cfg(test)]
 thread_local! {
     pub(crate) static MODELS_FOR_CALLS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
-}
-
-/// Keys that get a token at launch: `(key, archived, holder_alive)`, excluding archived sessions and
-/// agents still running under a holder started before tokens (they keep the by-key fallback).
-/// Sessions whose agent is not running get their token at launch, so a bare key stops proving them
-/// (card #287). A session whose holder kept running across the upgrade still has the old
-/// `MOE_SESSION` env and no `MOE_TOKEN`: it stays tokenless, and keeps its real role by key, until
-/// its next connect mints one and restarts the holder with it.
-pub(crate) fn startup_token_keys<'a>(rows: &[(&'a str, bool, bool)]) -> Vec<&'a str> {
-    rows.iter().filter(|(_, archived, alive)| !archived && !alive).map(|(k, _, _)| *k).collect()
 }

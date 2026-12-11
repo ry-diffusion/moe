@@ -692,3 +692,77 @@ fn sleep_actions_for_a_session_the_host_does_not_have_are_refused_quietly() {
     assert!(h.read("barrier", |host| host.sleeps.is_empty()).unwrap());
     assert!(sleep_effects(&h).is_empty());
 }
+
+// ---- card #509: startup, ticks and the mirror's facts run on the actor ----
+
+/// The startup restores the saved sessions on the actor and reads their transcripts off it; the shell hears by `Done`. The wait is the
+/// Host's own change channel, not a sleep.
+#[test]
+fn the_startup_restores_the_saved_sessions_and_loads_their_transcripts_on_the_actor() {
+    use futures::StreamExt as _;
+    moe_host::lifecycle::NO_TIMERS.store(true, Ordering::Relaxed);
+    let mut saved = session(900, "startup-509");
+    saved.t.push_user("before the restart".into(), vec![]);
+    moe_host::store::save(&saved, None);
+    moe_host::store::flush();
+
+    let actor = actor_with(&[]);
+    let h = actor.handle();
+    let mut changes = h.call("subscribe", |host| host.changes.subscribe()).unwrap();
+    h.post(|host| host.startup());
+    // The restore is on the actor: it is there, still loading, when the barrier returns.
+    let (restored, loading) = h.read("restored", |host| host.sessions.iter().find(|s| s.key == "startup-509").map(|s| (true, s.transcript_loading)).unwrap_or_default()).unwrap();
+    assert!(restored && loading, "the saved session is back and its transcript is being read");
+    let loaded = loop {
+        let Some(moe_host::host::Change::Done) = futures::executor::block_on(changes.next()) else { continue };
+        let done = h.call("take", |host| host.take_done()).unwrap();
+        if let Some(l) = done.loaded.into_iter().next() {
+            break l;
+        }
+    };
+    assert!(loaded.probe.is_some_and(|p| p.is::<moe_host::lifecycle::LaunchProbe>()), "the launch probe ran beside the read");
+    let n = h
+        .call("apply", move |host| {
+            host.apply_loaded(loaded.transcripts);
+            host.sessions.iter().find(|s| s.key == "startup-509").map(|s| (s.transcript_loaded, s.t.items.len()))
+        })
+        .unwrap();
+    assert_eq!(n, Some((true, 1)));
+    assert!(!h.read("timers", |host| host.timers_started).unwrap(), "the tests' switch kept the timers off");
+}
+
+/// The 1 s tick ends a wake that has been silent for 10 minutes, and says whether anything still works.
+#[test]
+fn the_session_tick_ends_a_silent_wake_and_reports_work_on_the_actor() {
+    let actor = actor_with(&["a", "b"]);
+    let h = actor.handle();
+    let (before, after, quiet) = h
+        .call("tick", |host| {
+            host.sessions[0].t.awake = Some(1);
+            host.sessions[0].last_activity = std::time::SystemTime::now() - Duration::from_secs(601);
+            host.sessions[1].t.awake = Some(2);
+            let before = host.tick_sessions();
+            let after = host.sessions[0].t.awake;
+            host.sessions[1].t.awake = None;
+            (before, after, host.tick_sessions())
+        })
+        .unwrap();
+    assert!(before, "the recent wake still works");
+    assert_eq!(after, None, "the silent one ended");
+    assert!(!quiet);
+}
+
+/// What the shell's mirror copies travels in the snapshot the actor publishes, so nothing asks the actor for it.
+#[test]
+fn the_mirror_facts_travel_in_the_snapshot() {
+    let actor = actor_with(&[]);
+    let h = actor.handle();
+    h.post(|host| {
+        host.limit_mode = moe_core::sleep::LimitMode::Migrate;
+        host.projects.push("/tmp/p-509".into());
+    });
+    h.read("barrier", |_| ()).unwrap();
+    let snap = h.snapshot();
+    assert_eq!(snap.limit_mode, moe_core::sleep::LimitMode::Migrate);
+    assert!(snap.projects.iter().any(|p| p.ends_with("p-509")));
+}

@@ -218,6 +218,9 @@ pub struct Host {
     pub limits_fetched: Option<Instant>,
     /// A settings refresh is running on moe-io-read / when the last one was started.
     pub settings_inflight: bool,
+    /// The Host's own timers run (card #509); the last session tick saw work, so one more repaint ends the clocks.
+    pub timers_started: bool,
+    pub ticked_more: bool,
     pub settings_refreshed: Instant,
     pub limits_in_flight: bool,
     /// The user's display names and icons for projects (Editar projeto).
@@ -316,6 +319,8 @@ impl Host {
             profile_limits: HashMap::new(),
             limits_fetched: None,
             settings_inflight: false,
+            timers_started: false,
+            ticked_more: false,
             settings_refreshed: Instant::now(),
             limits_in_flight: false,
             project_names: BTreeMap::new(),

@@ -37,12 +37,18 @@ impl Moe {
         self.host.read("barrier", |_| ()).is_some()
     }
 
+    /// Takes the snapshot the actor published last, without drawing.
+    pub(crate) fn door_take_snapshot(&mut self) {
+        self.snap = self.host.snapshot();
+    }
+
     /// Re-reads the snapshot the actor published and draws it. The wake-up is a hint, the snapshot is the truth: calling this twice,
     /// late or out of order, shows the last state and nothing older.
     pub(crate) fn refresh_snapshot(&mut self, cx: &mut gpui::Context<Self>) {
         let fresh = self.host.snapshot();
         if !Arc::ptr_eq(&fresh, &self.snap) {
             self.snap = fresh;
+            self.sync_mirror();
             cx.notify();
         }
     }
@@ -165,14 +171,6 @@ impl Moe {
 
 impl Moe {
     // ---- load ----
-    /// Marks the transcripts of `keys` as loading, then reads them off-thread. `probe` (it never sees the Host) runs beside the read.
-    pub(crate) fn door_load_transcripts<P: Send + 'static>(&mut self, what: &'static str, keys: Vec<String>, probe: Option<impl FnOnce() -> P + Send + 'static>) {
-        self.hcall("door_load_transcripts", move |host| {
-            host.mark_loading(&keys);
-            host.load_transcripts_bg(what, keys, probe);
-        });
-    }
-
     pub(crate) fn door_apply_loaded(&mut self, loaded: Vec<moe_host::store::LoadedTranscript>) -> Vec<u64> {
         self.hcall("door_apply_loaded", move |host| {
         host.apply_loaded(loaded)
@@ -192,16 +190,24 @@ impl Moe {
 }
 
 impl Moe {
+    // ---- startup (card #509) ----
+    /// Posted: the Host restores the saved sessions, the cuts and the pending queues, loads the transcripts and starts its own timers.
+    /// The shell finishes the launch when the load lands by `Done`.
+    pub(crate) fn door_startup(&self) {
+        self.hpost("door_startup", move |host| host.startup());
+    }
+
+    /// Posted: refreshes the settings cache (the Host skips it while one read is in flight).
+    pub(crate) fn door_refresh_settings(&self) {
+        self.hpost("door_refresh_settings", move |host| {
+            host.refresh_settings();
+        });
+    }
+
     // ---- queue (ADR 0038) ----
     pub(crate) fn door_persist_pending(&self) {
         self.hpost("door_persist_pending", move |host| {
         host.persist_pending();
-        });
-    }
-
-    pub(crate) fn door_restore_pending(&mut self) {
-        self.hcall("door_restore_pending", move |host| {
-        host.restore_pending();
         });
     }
 
@@ -581,15 +587,6 @@ impl Moe {
         });
     }
 
-    /// Posted: marks the sessions a previous run left cut.
-    pub(crate) fn door_restore_saved_cuts(&self) {
-        self.hpost("door_restore_saved_cuts", move |host| host.restore_saved_cuts());
-    }
-
-    /// Posted: starts the limits poll when it is due; the fetch and the sleeps run on the actor.
-    pub(crate) fn door_poll_limits_if_due(&self) {
-        self.hpost("door_poll_limits_if_due", move |host| host.poll_limits_if_due());
-    }
 }
 
 impl Moe {
@@ -1317,41 +1314,6 @@ impl Moe {
         });
     }
 
-    /// The 1 s tick: a wake whose closing result never came and has been silent for 10 minutes ends. True while any session still works.
-    pub(crate) fn door_tick_sessions(&mut self) -> bool {
-        self.hcall("door_tick_sessions", move |host| {
-        let mut more = false;
-        for s in &mut host.sessions {
-            if s.t.awake.is_some() && s.last_activity.elapsed().is_ok_and(|d| d > std::time::Duration::from_secs(600)) {
-                tracing::warn!(sid = s.id, "agent awake with no output for 10 min; treating its work as ended");
-                s.t.awake = None;
-            }
-            more |= s.working();
-        }
-        more
-        })
-    }
-
-    /// Starts a settings refresh unless one is in flight; true when the read was started.
-    pub(crate) fn door_refresh_settings(&mut self) -> bool {
-        self.hcall("door_refresh_settings", move |host| {
-        if host.settings_inflight {
-            return false;
-        }
-        host.settings_inflight = true;
-        host.settings_refreshed = std::time::Instant::now();
-        host.load_settings_bg(moe_host::store::settings_generation());
-        true
-        })
-    }
-
-    /// The settings cache is older than its TTL.
-    pub(crate) fn door_settings_stale(&self) -> bool {
-        self.hread("door_settings_stale", move |host| {
-        host.settings_refreshed.elapsed() >= moe_host::store::SETTING_TTL
-        })
-    }
-
     pub(crate) fn door_cards_sorted(&self) -> std::sync::Arc<Vec<moe_db::Card>> {
         self.snap.cards_sorted.clone()
     }
@@ -1375,18 +1337,6 @@ impl Moe {
     pub(crate) fn door_take_plugin_notes(&self) -> Vec<moe_plugins::NoteOp> {
         self.hread("door_take_plugin_notes", move |host| {
         host.plugins.take_notes()
-        })
-    }
-
-    pub(crate) fn door_plugin_tick(&mut self) -> moe_host::plugin_glue::PluginTick {
-        self.hcall("door_plugin_tick", move |host| {
-        host.plugin_tick()
-        })
-    }
-
-    pub(crate) fn door_plugin_send_ok(&self, session: u64) -> bool {
-        self.hread("door_plugin_send_ok", move |host| {
-        host.plugin_send_ok(session)
         })
     }
 
@@ -1530,42 +1480,10 @@ impl Moe {
     }
 }
 
-/// What the shell's mirror copies from the Host (card #464), owned.
-pub(crate) struct MirrorFacts {
-    pub projects: Vec<std::path::PathBuf>,
-    pub perm_rules: Vec<moe_core::permrules::PermRule>,
-    pub profiles: Vec<moe_host::accounts::AgentProfile>,
-    pub keep_awake_mode: moe_host::keep_awake::KeepAwakeMode,
-    pub limit_mode: moe_core::sleep::LimitMode,
-}
-
 impl Moe {
     // ---- projects and the mirror (card #464) ----
-    /// `door_mirror_facts`, answered later (card #507): the handlers that change a mirrored fact ask for it without waiting.
-    pub(crate) fn door_mirror_facts_async(&self) -> impl std::future::Future<Output = Option<MirrorFacts>> + Send + 'static + use<> {
-        self.hcall_async("door_mirror_facts_async", move |host| MirrorFacts {
-            projects: host.projects.clone(),
-            perm_rules: host.perm_rules.clone(),
-            profiles: host.agent_profiles.clone(),
-            keep_awake_mode: host.keep_awake_mode,
-            limit_mode: host.limit_mode,
-        })
-    }
-
     pub(crate) fn door_plugin_manifests_async(&self) -> impl std::future::Future<Output = Option<Vec<moe_plugins::Manifest>>> + Send + 'static + use<> {
         self.hcall_async("door_plugin_manifests_async", move |host| host.plugins.plugins())
-    }
-
-    pub(crate) fn door_mirror_facts(&self) -> MirrorFacts {
-        self.hread("door_mirror_facts", move |host| {
-        MirrorFacts {
-            projects: host.projects.clone(),
-            perm_rules: host.perm_rules.clone(),
-            profiles: host.agent_profiles.clone(),
-            keep_awake_mode: host.keep_awake_mode,
-            limit_mode: host.limit_mode,
-        }
-        })
     }
 
     pub(crate) fn door_plugin_manifests(&self) -> Vec<moe_plugins::Manifest> {
@@ -1710,12 +1628,6 @@ impl Moe {
         })
     }
 
-    pub(crate) fn door_take_done(&mut self) -> moe_host::work::Done {
-        self.hcall("door_take_done", move |host| {
-        host.take_done()
-        })
-    }
-
     pub(crate) fn door_settings_landed(&self) {
         self.hpost("door_settings_landed", move |host| {
         host.settings_inflight = false;
@@ -1747,19 +1659,6 @@ impl Moe {
 
 impl Moe {
     // ---- startup, accounts, search snapshots and models (card #464) ----
-    /// Loads the sessions of earlier launches (newest first, in the user's drag order) into the Host.
-    pub(crate) fn door_restore_saved_sessions(&mut self) {
-        self.hcall("door_restore_saved_sessions", move |host| {
-        let mut n = host.next_id;
-        let saved = moe_host::store::load_rows(|| {
-            n += 1;
-            n - 1
-        });
-        host.next_id = n;
-        host.sessions = saved;
-        });
-    }
-
     /// Notes a keystroke for the autopilot's quiet window.
     pub(crate) fn door_note_input(&self) {
         self.hpost("door_note_input", move |host| {

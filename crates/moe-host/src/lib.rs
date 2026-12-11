@@ -24,6 +24,7 @@ pub mod hub;
 pub mod hub_serve;
 pub mod iostats;
 pub mod keep_awake;
+pub mod lifecycle;
 pub mod limits;
 pub mod mcp;
 pub mod mcp_rules;
