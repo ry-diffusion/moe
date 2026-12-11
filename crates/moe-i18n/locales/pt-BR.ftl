@@ -830,3 +830,14 @@ write-failed = Uma alteração não foi salva
 write-failed-body = { $what } não chegou ao banco ({ $error }). A tela mostra o valor novo, mas ele se perde ao reiniciar.
 # Worker personas (card #293)
 persona-tip = { $name }: { $character } Lições aprendidas: { $n }.
+# Continuar sozinho depois de uma falha passageira (card #458)
+retry-reason-slept = o computador dormiu no meio da resposta
+retry-reason-network = um erro de rede ou de conexão
+retry-reason-overloaded = a API estava sobrecarregada
+retry-reason-server = um erro de servidor da API
+retry-reason-cut = a resposta foi cortada no meio
+retry-continue = Seu último turno foi cortado por { $reason }; continue de onde parou.
+retry-notice-exhausted = "{ $title }" foi cortada por { $reason } e não voltou depois de 3 tentativas automáticas na última hora. Está esperando você.
+retry-notice-chat = "{ $title }" foi cortada por { $reason }. Continue quando puder.
+set-auto-continue = Continuar depois de erros passageiros
+set-auto-continue-hint = Quando o turno de um worker ou do orquestrador é cortado por o computador dormir, erro de rede, API sobrecarregada ou resposta cortada, manda um "continue" (30 s, 2 min, 10 min; no máximo 3 por hora). Desligado por padrão.

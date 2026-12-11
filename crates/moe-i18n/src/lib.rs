@@ -147,7 +147,7 @@ mod tests {
         for lang in [Lang::En, Lang::PtBr] {
             let i = I18n::new(lang);
             for id in ids(lang.source().0) {
-                let s = i.ta(&id, &[("n", 2.into()), ("secs", 12.into()), ("what", "x".into()), ("done", 1.into()), ("total", 3.into()), ("name", "x".into()), ("step", "x".into()), ("waiting", 1.into()), ("gates", 1.into()), ("g", 1.into())]);
+                let s = i.ta(&id, &[("n", 2.into()), ("secs", 12.into()), ("what", "x".into()), ("done", 1.into()), ("total", 3.into()), ("name", "x".into()), ("step", "x".into()), ("waiting", 1.into()), ("gates", 1.into()), ("g", 1.into()), ("reason", "x".into()), ("title", "x".into())]);
                 assert_ne!(s, id, "{id} missing in {lang:?}");
             }
         }

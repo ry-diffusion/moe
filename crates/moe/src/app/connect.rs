@@ -356,6 +356,11 @@ impl Moe {
             Some(error) => Err(error.to_string()),
             None => Ok(result),
         });
+        let failure = match &r {
+            Ok(v) => moe_host::retry::TurnFailure::from_result(v),
+            Err(e) => Some(moe_host::retry::TurnFailure::text(e)),
+        };
+        let stopped = self.host.take_user_stopped(sid);
         let was_idle_compact = self.host.is_idle_compacting(sid);
         // Coordinator/worker bookkeeping once this turn is fully recorded.
         let me = cx.entity();
@@ -384,6 +389,7 @@ impl Moe {
                 self.host.push_turn_error(sid, &msg);
                 self.turn_failed(sid, &msg, quota_reported_at, cx);
                 self.save(sid);
+                self.transient_turn_end(sid, failure.as_ref(), stopped || cancelled, cx);
                 cx.notify();
                 return;
             }
@@ -395,6 +401,7 @@ impl Moe {
             self.save_cuts();
         }
         self.save(sid);
+        self.transient_turn_end(sid, failure.as_ref(), stopped || cancelled, cx);
         self.refresh_git(cwd, cx);
         let asleep = self.sleeping_until(sid).is_some();
         match self.host.after_turn(sid, &stop, asleep) {

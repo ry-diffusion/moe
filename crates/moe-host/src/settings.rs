@@ -72,6 +72,9 @@ pub struct Settings {
     /// The title bar's "Slow I/O" warning (card #302); off until its thresholds are checked on slow disks.
     #[serde(deserialize_with = "lenient")]
     pub io_warning: Option<bool>,
+    /// Continue by itself after a transient turn failure (card #458); off until validated.
+    #[serde(deserialize_with = "lenient")]
+    pub auto_continue: Option<bool>,
     /// ntfy topic URL for phone pushes (a secret; unset = off).
     #[serde(deserialize_with = "lenient")]
     pub push_url: Option<String>,
@@ -383,6 +386,7 @@ mod format_tests {
             limit_mode: Some("migrate".into()),
             auto_archive: Some(true),
             io_warning: Some(false),
+            auto_continue: Some(true),
             collapsed: vec![PathBuf::from("/x")],
             appearance: Some("dark".into()),
             push_url: Some("https://ntfy.sh/t".into()),
@@ -391,7 +395,7 @@ mod format_tests {
     }
 
     /// What older versions wrote for `full()`: this text is frozen, a refactor must not change it.
-    const FULL_JSON: &str = "{\"lang\":\"pt-BR\",\"agent\":\"claude\",\"cwd\":\"/\",\"level\":\"highlights\",\"projects\":[\"/\"],\"plugins\":{\"a\":true,\"b\":false},\"plugin_approved\":{\"a\":[\"exec\",\"net\"]},\"thinking\":true,\"thinking_display\":\"summarized\",\"perm_mode\":\"plan\",\"inspector\":false,\"sidebar\":true,\"notifications\":false,\"names\":{\"/\":\"Root\"},\"icons\":{\"/\":\"rocket\"},\"feat_blast_radius\":true,\"start_figcraft\":false,\"design_thumb_h\":96.5,\"limit_mode\":\"migrate\",\"appearance\":\"dark\",\"auto_archive\":true,\"io_warning\":false,\"push_url\":\"https://ntfy.sh/t\",\"collapsed\":[\"/x\"],\"keep_awake\":\"always\"}";
+    const FULL_JSON: &str = "{\"lang\":\"pt-BR\",\"agent\":\"claude\",\"cwd\":\"/\",\"level\":\"highlights\",\"projects\":[\"/\"],\"plugins\":{\"a\":true,\"b\":false},\"plugin_approved\":{\"a\":[\"exec\",\"net\"]},\"thinking\":true,\"thinking_display\":\"summarized\",\"perm_mode\":\"plan\",\"inspector\":false,\"sidebar\":true,\"notifications\":false,\"names\":{\"/\":\"Root\"},\"icons\":{\"/\":\"rocket\"},\"feat_blast_radius\":true,\"start_figcraft\":false,\"design_thumb_h\":96.5,\"limit_mode\":\"migrate\",\"appearance\":\"dark\",\"auto_archive\":true,\"io_warning\":false,\"auto_continue\":true,\"push_url\":\"https://ntfy.sh/t\",\"collapsed\":[\"/x\"],\"keep_awake\":\"always\"}";
 
     #[test]
     fn save_writes_the_same_bytes_as_before() {
@@ -399,7 +403,7 @@ mod format_tests {
         assert_eq!(Settings::default().to_json(), DEFAULT_JSON);
     }
 
-    const DEFAULT_JSON: &str = "{\"lang\":null,\"agent\":null,\"cwd\":null,\"level\":null,\"projects\":[],\"plugins\":{},\"plugin_approved\":{},\"thinking\":null,\"thinking_display\":null,\"perm_mode\":null,\"inspector\":null,\"sidebar\":null,\"notifications\":null,\"names\":{},\"icons\":{},\"feat_blast_radius\":null,\"start_figcraft\":null,\"design_thumb_h\":null,\"limit_mode\":null,\"appearance\":null,\"auto_archive\":null,\"io_warning\":null,\"push_url\":null,\"collapsed\":[],\"keep_awake\":null}";
+    const DEFAULT_JSON: &str = "{\"lang\":null,\"agent\":null,\"cwd\":null,\"level\":null,\"projects\":[],\"plugins\":{},\"plugin_approved\":{},\"thinking\":null,\"thinking_display\":null,\"perm_mode\":null,\"inspector\":null,\"sidebar\":null,\"notifications\":null,\"names\":{},\"icons\":{},\"feat_blast_radius\":null,\"start_figcraft\":null,\"design_thumb_h\":null,\"limit_mode\":null,\"appearance\":null,\"auto_archive\":null,\"io_warning\":null,\"auto_continue\":null,\"push_url\":null,\"collapsed\":[],\"keep_awake\":null}";
 
     #[test]
     fn an_old_file_loads_to_the_same_struct() {

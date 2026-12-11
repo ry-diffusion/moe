@@ -45,11 +45,34 @@ pub struct Snapshot {
     pub coord_queue: BTreeMap<String, Vec<String>>,
     #[serde(default)]
     pub coord_later: BTreeMap<String, Vec<StoredRoutine>>,
+    /// Automatic continues after a transient turn failure (card #458), by session key.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub retries: BTreeMap<String, StoredRetry>,
+}
+
+/// One session's automatic-continue state. `due` is cleared the moment the continue is sent, and that write
+/// happens before the send, so a restart never sends it twice; `sent` keeps the hour's cap across restarts.
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
+pub struct StoredRetry {
+    /// `Transient::code`.
+    pub reason: String,
+    /// Unix seconds the continue may go out; `None` once sent or when none is pending.
+    #[serde(default)]
+    pub due: Option<i64>,
+    /// Unix seconds of the continues already sent.
+    #[serde(default)]
+    pub sent: Vec<i64>,
+    /// Unix seconds the orchestrator was told the tries ran out.
+    #[serde(default)]
+    pub notified: Option<i64>,
+    /// How many user messages the transcript had when the turn failed: more now means someone wrote meanwhile.
+    #[serde(default)]
+    pub users: usize,
 }
 
 impl Snapshot {
     pub fn is_empty(&self) -> bool {
-        self.queued.is_empty() && self.prompts.is_empty() && self.coord_queue.is_empty() && self.coord_later.is_empty()
+        self.queued.is_empty() && self.prompts.is_empty() && self.coord_queue.is_empty() && self.coord_later.is_empty() && self.retries.is_empty()
     }
 
     pub fn to_json(&self) -> String {

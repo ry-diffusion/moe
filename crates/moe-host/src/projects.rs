@@ -18,7 +18,8 @@ pub struct Worktree {
 pub fn resolve_icon(project: &std::path::Path) -> Option<PathBuf> {
     // The tests' `Moe` starts in the home directory (its saved cwd) and the icon walk of a home with a slow folder
     // stalled every gpui test for minutes, so the gates timed out (card #349). No test looks at icons.
-    if cfg!(test) {
+    // `cfg(test)` does not cross crates: the shell's tests turn on `test-support` (ADR 0050 store guard).
+    if cfg!(any(test, feature = "test-support")) {
         return None;
     }
     match moe_core::discover_icon(project)? {
