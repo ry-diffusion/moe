@@ -10,6 +10,7 @@ mod board;
 mod derive_cache;
 mod host_reads;
 mod mirror;
+mod frame_cost;
 mod nav;
 mod open_long;
 mod send;
