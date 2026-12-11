@@ -27,6 +27,7 @@ impl Moe {
             cx.notify();
         }
         self.wake_due(cx);
+        self.retry_tick(cx);
         let beats = self.host.lease_beats(now);
         self.release_orphaned_leases(cx);
         self.lease_tick(beats, cx);

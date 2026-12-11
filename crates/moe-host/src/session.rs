@@ -98,6 +98,8 @@ pub struct Session {
     pub idle_compacting: bool,
     /// The turn was cut by a plan limit (card #151): it gets "continue" when its agent wakes.
     pub sleep_cut: bool,
+    /// The user (■ or `stop_session`) cancelled the running turn: its end never earns an automatic continue (card #458).
+    pub user_stopped: bool,
     /// Optional agent account profile id (ADR 0018); `None` = default CLI directory.
     pub profile_id: Option<String>,
     /// True once renamed by the user or migrated, so engine `session_info_update` auto-titles cannot overwrite `title`.
@@ -285,11 +287,30 @@ pub fn parse_agy_models_output(stdout: &str) -> Vec<ModelOpt> {
 /// Queries `agy models` to discover the user's available Antigravity models.
 pub fn discover_agy_models() -> Vec<ModelOpt> {
     let Some(bin) = moe_acp::which("agy") else { return vec![] };
-    let Ok(out) = std::process::Command::new(bin).arg("models").output() else { return vec![] };
-    if !out.status.success() {
+    // `agy models` can hang (no network, not logged in, a starved machine): bound it, or the startup discovery
+    // (and every headless test that builds a `Moe`) waits for ever.
+    let Ok(mut child) = std::process::Command::new(bin).arg("models").stdin(std::process::Stdio::null()).stdout(std::process::Stdio::piped()).stderr(std::process::Stdio::null()).spawn() else { return vec![] };
+    let Some(stdout) = child.stdout.take() else { return vec![] };
+    let (tx, rx) = std::sync::mpsc::channel();
+    let reader = std::thread::Builder::new().name("moe-agy-models".into()).spawn(move || {
+        let mut text = String::new();
+        let _ = std::io::Read::read_to_string(&mut { stdout }, &mut text);
+        let _ = tx.send(text);
+    });
+    if reader.is_err() {
+        let _ = child.kill();
         return vec![];
     }
-    parse_agy_models_output(&String::from_utf8_lossy(&out.stdout))
+    let Ok(text) = rx.recv_timeout(std::time::Duration::from_secs(15)) else {
+        tracing::warn!("agy models did not answer in 15 s; killed");
+        let _ = child.kill();
+        let _ = child.wait();
+        return vec![];
+    };
+    if !child.wait().is_ok_and(|s| s.success()) {
+        return vec![];
+    }
+    parse_agy_models_output(&text)
 }
 
 /// ACP-like `models` from a session/new result.
@@ -378,6 +399,7 @@ impl Session {
             idle_compact_failures: 0,
             idle_compacting: false,
             sleep_cut: false,
+            user_stopped: false,
             queued: vec![],
             send_slots: std::collections::VecDeque::new(),
             next_slot: 0,

@@ -315,6 +315,7 @@ impl Render for SettingsWindow {
         let (br_get, br_set) = (self.main.clone(), self.main.clone());
         let (aa_get, aa_set) = (self.main.clone(), self.main.clone());
         let (iw_get, iw_set) = (self.main.clone(), self.main.clone());
+        let (ac_get, ac_set) = (self.main.clone(), self.main.clone());
         let (fc_get, fc_set) = (self.main.clone(), self.main.clone());
         let (ap_get, ap_set) = (self.main.clone(), self.main.clone());
         let (ka_get, ka_set) = (self.main.clone(), self.main.clone());
@@ -480,6 +481,22 @@ impl Render for SettingsWindow {
                         ),
                     )
                     .description(i.t("set-io-warning-hint")),
+                )
+                .item(
+                    SettingItem::new(
+                        i.t("set-auto-continue"),
+                        SettingField::switch(
+                            move |cx| ac_get.read(cx).host.auto_continue,
+                            move |v, cx| {
+                                ac_set.update(cx, |m, cx| {
+                                    m.host.auto_continue = v;
+                                    m.save_settings();
+                                    cx.notify();
+                                });
+                            },
+                        ),
+                    )
+                    .description(i.t("set-auto-continue-hint")),
                 )
                 .item(
                     SettingItem::new(
