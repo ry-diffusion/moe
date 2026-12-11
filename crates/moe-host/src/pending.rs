@@ -89,6 +89,52 @@ impl Snapshot {
     }
 }
 
+/// A snapshot taken on the UI thread with only cheap clones (images are `Arc`s), so the base64 and the JSON
+/// happen on moe-io (card #504): [`Staged::finish`] runs there.
+#[derive(Default)]
+pub struct Staged {
+    pub queued: BTreeMap<String, Vec<StagedMessage>>,
+    /// Everything but `queued`, already in stored form (small).
+    pub rest: Snapshot,
+}
+
+pub struct StagedMessage {
+    pub text: String,
+    pub images: Vec<Img>,
+    pub files: Vec<moe_core::FileRef>,
+    pub system: Option<String>,
+}
+
+impl StagedMessage {
+    pub fn of(m: &PendingMessage) -> Self {
+        Self { text: m.text.clone(), images: m.images.clone(), files: m.files.clone(), system: m.system.clone() }
+    }
+}
+
+impl Staged {
+    pub fn is_empty(&self) -> bool {
+        self.queued.is_empty() && self.rest.is_empty()
+    }
+
+    /// The stored snapshot, base64 included. Costly with big images: call it off the UI thread.
+    pub fn finish(self) -> Snapshot {
+        let mut snap = self.rest;
+        for (k, msgs) in self.queued {
+            let stored = msgs
+                .into_iter()
+                .map(|m| StoredMessage {
+                    text: m.text,
+                    images: m.images.iter().map(|i| StoredImg { mime: i.mime.clone(), b64: base64::engine::general_purpose::STANDARD.encode(&*i.bytes), design: i.design.as_deref().cloned() }).collect(),
+                    files: m.files,
+                    system: m.system,
+                })
+                .collect();
+            snap.queued.insert(k, stored);
+        }
+        snap
+    }
+}
+
 pub fn store_message(m: &PendingMessage) -> StoredMessage {
     let images = m
         .images
