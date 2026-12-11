@@ -194,7 +194,9 @@ impl Moe {
     /// Posted: the Host restores the saved sessions, the cuts and the pending queues, loads the transcripts and starts its own timers.
     /// The shell finishes the launch when the load lands by `Done`.
     pub(crate) fn door_startup(&self) {
-        self.hpost("door_startup", moe_host::host::Host::startup);
+        self.hpost("door_startup", move |host| {
+            host.startup();
+        });
     }
 
     /// Posted: refreshes the settings cache (the Host skips it while one read is in flight).
