@@ -310,7 +310,7 @@ mod tests {
     #[test]
     fn item_matches_equals_reference_on_items() {
         let items = vec![
-            Item::User { text: "Olá MUNDO".into(), images: vec![], at: 0, system: None },
+            Item::User { text: "Olá MUNDO".into(), images: vec![], files: vec![], at: 0, system: None },
             Item::Agent { text: "Ação concluída".into(), images: vec![] },
             Item::Thought { text: "thinking".into() },
         ];
@@ -326,9 +326,9 @@ mod tests {
     #[test]
     fn matching_rows_finds_case_insensitive_hits_and_snippets() {
         let items = vec![
-            Item::User { text: "Hello World".into(), images: vec![], at: 0, system: None },
+            Item::User { text: "Hello World".into(), images: vec![], files: vec![], at: 0, system: None },
             Item::Agent { text: "Here is the SQLite query for FTS5 search".into(), images: vec![] },
-            Item::User { text: "Thanks!".into(), images: vec![], at: 0, system: None },
+            Item::User { text: "Thanks!".into(), images: vec![], files: vec![], at: 0, system: None },
         ];
         let rows = vec![(0, 1), (1, 2), (2, 3)];
         assert_eq!(matching_rows(&items, &rows, "sqlite"), vec![1]);
@@ -412,7 +412,7 @@ mod tests {
         s1.title = "Atualização".into();
         s1.t.items.push(Item::Agent { text: "Conexão com OAuth token".into(), images: vec![] });
         let mut s2 = Session::new(2, AgentKind::Codex, PathBuf::from("/tmp/other"), Level::default());
-        s2.t.items.push(Item::User { text: "nada".into(), images: vec![], at: 0, system: None });
+        s2.t.items.push(Item::User { text: "nada".into(), images: vec![], files: vec![], at: 0, system: None });
         let mut sessions = vec![s1, s2];
         let mut snaps = vec![];
         refresh_snapshots(&mut snaps, &sessions);

@@ -34,9 +34,9 @@ fn mirrored() -> Vec<(Command, &'static str, &'static [&'static str])> {
         (Command::ListSessions { all: Some(true), status: Some(SessionStatus::Idle), project: Some(s("p")), session_id: Some(s("k")) }, "list_sessions", &[]),
         (Command::GetSession { session_id: s("k"), since_item: Some(0) }, "get_session", &["since_item"]),
         (
-            Command::Send { session_id: s("k"), message: s("m"), priority: Some(Delivery::Next), images: vec![ImageRef { mime: s("image/png"), sha256: s("h") }] },
+            Command::Send { session_id: s("k"), message: s("m"), priority: Some(Delivery::Next), images: vec![ImageRef { mime: s("image/png"), sha256: s("h") }], files: vec![] },
             "send_message",
-            &["images"],
+            &["images", "files"],
         ),
         (Command::Stop { session_id: s("k"), end: Some(true), reason: Some(s("r")) }, "stop_session", &[]),
         (Command::BoardSnapshot { project: Some(s("p")), card: Some(1), lanes: vec![Lane::Done], all: Some(true) }, "board_list", &[]),

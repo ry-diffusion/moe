@@ -49,7 +49,7 @@ impl Moe {
             // a row would start two turns); the transcript shows both, the request as a bubble.
             Some(r) => {
                 if let Some(s) = self.session_mut(id) {
-                    s.t.items.push(Item::User { text: instructions.clone(), images: vec![], at: moe_db::now() as u64, system: Some("orchestrator".into()) });
+                    s.t.items.push(Item::User { text: instructions.clone(), images: vec![], files: vec![], at: moe_db::now() as u64, system: Some("orchestrator".into()) });
                     s.preamble = Some(instructions);
                 }
                 self.send_user(id, r.to_string(), vec![], cx);
@@ -58,7 +58,7 @@ impl Moe {
             // message carries the instructions (no turn spent on a greeting).
             None => {
                 if let Some(s) = self.session_mut(id) {
-                    s.t.items.push(Item::User { text: instructions.clone(), images: vec![], at: moe_db::now() as u64, system: Some("orchestrator".into()) });
+                    s.t.items.push(Item::User { text: instructions.clone(), images: vec![], files: vec![], at: moe_db::now() as u64, system: Some("orchestrator".into()) });
                     s.preamble = Some(instructions);
                 }
             }
@@ -89,7 +89,7 @@ impl Moe {
         s.role = "coordinator".into();
         s.title = title;
         s.level = moe_core::Level::Off;
-        s.t.items.push(Item::User { text: instructions.clone(), images: vec![], at: moe_db::now() as u64, system: Some("orchestrator".into()) });
+        s.t.items.push(Item::User { text: instructions.clone(), images: vec![], files: vec![], at: moe_db::now() as u64, system: Some("orchestrator".into()) });
         s.preamble = Some(instructions);
         self.save(id);
         tracing::info!(id, project = %project.display(), "session promoted to orchestrator");

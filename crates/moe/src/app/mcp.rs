@@ -161,7 +161,7 @@ impl Moe {
                 let id = target("session_id")?;
                 let msg = a["message"].as_str().ok_or("message is required")?;
                 let priority = a["priority"].as_str().unwrap_or("next");
-                self.deliver_message(from, false, id, msg.to_string(), vec![], priority, cx).map(|d| d.text)
+                self.deliver_message(from, false, id, msg.to_string(), vec![], vec![], priority, cx).map(|d| d.text)
             }
             "spawn_task" | "start_session" => {
                 let prompt = a["prompt"].as_str().ok_or("prompt is required")?.to_string();

@@ -254,6 +254,11 @@ fn user_input(blocks: &[Value], skills: &HashMap<String, String>) -> Vec<Value> 
     out
 }
 
+#[cfg(test)]
+pub(crate) fn user_input_for_test(blocks: &[Value]) -> Vec<Value> {
+    user_input(blocks, &HashMap::new())
+}
+
 /// `TurnSteerParams` (codex 0.172 `app-server generate-ts`): fails unless `turn` is the active turn.
 fn steer_params(thread: &str, turn: &str, blocks: &[Value], skills: &HashMap<String, String>) -> Value {
     json!({"threadId": thread, "input": user_input(blocks, skills), "expectedTurnId": turn})

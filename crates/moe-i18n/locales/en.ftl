@@ -2,7 +2,7 @@
 
 composer-placeholder = Describe a task or ask a question
 pick-folder = Choose the project folder
-attach = Attach images (⇧⌘A)
+attach = Attach files or images (⇧⌘A)
 loading-conversation = Loading conversation…
 connect-hint = If the agent needs a login, run it once in a terminal (claude, codex or agy) and try again.
 untitled = New session
@@ -749,6 +749,9 @@ panel-open-popup = Open as popup
 panel-open-tile = Open as tile
 panel-to-dock = Move to dock
 panel-dock-back = Dock back
+file-folder = Folder
+file-reveal = Show in folder
+file-unreachable = Moe cannot open this path, so the agent may not reach it either.
 design-chip-loading = Loading the design…
 design-chip-unavailable = Details unavailable, preview only
 design-thumb-smaller = Smaller thumbnails (⌘-scroll)

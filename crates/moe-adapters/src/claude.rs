@@ -158,6 +158,11 @@ fn content(blocks: &[Value]) -> Vec<Value> {
         .collect()
 }
 
+#[cfg(test)]
+pub(crate) fn content_for_test(blocks: &[Value]) -> Vec<Value> {
+    content(blocks)
+}
+
 /// A user message that joins the running turn: Claude Desktop's steer, a plain `stream-json`
 /// user message with `priority: "next"` (no `control_request` exists for it).
 fn steer_line(uuid: &str, blocks: &[Value], now: bool) -> Value {

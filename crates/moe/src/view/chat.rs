@@ -420,14 +420,15 @@ impl Moe {
             let status = self.i18n.t(if message.steering { "queue-steering" } else { "queue-deferred" });
             col = col.child(
                 v_flex().id(eid("pending-bubble", message.id)).w_full().items_end().gap(z(3.)).opacity(0.60)
-                    .child(self.user_bubble(eid("pending-text", message.id), message.text, message.images, p, cx))
+                    .child(self.user_bubble(eid("pending-text", message.id), message.text, message.images, message.files, p, cx))
                     .child(div().text_size(z(12.)).text_color(p.muted).child(status)),
             );
         }
         col.into_any_element()
     }
 
-    pub(super) fn user_bubble(&self, id: ElementId, text: &str, images: &[Img], p: &Pal, cx: &mut Context<Self>) -> impl IntoElement {
+    pub(super) fn user_bubble(&self, id: ElementId, text: &str, images: &[Img], files: &[moe_core::FileRef], p: &Pal, cx: &mut Context<Self>) -> impl IntoElement {
+        let i = &self.i18n;
         v_flex()
             .max_w(relative(0.85))
             .min_w_0()
@@ -438,6 +439,9 @@ impl Moe {
                     Some(m) => self.design_chip(m, Some(im), false, None, p, cx),
                     None => self.thumb(im, 200., p),
                 })))
+            })
+            .when(!files.is_empty(), |d| {
+                d.child(h_flex().gap(z(6.)).flex_wrap().justify_end().children(files.iter().enumerate().map(|(n, f)| super::file_chip::file_chip(ElementId::Name(format!("{id:?}-file-{n}").into()), f, i, p, None))))
             })
             .when(!text.is_empty(), |d| {
                 d.child(div().max_w_full().min_w_0().px(z(14.)).py(z(10.)).rounded(z(11.))

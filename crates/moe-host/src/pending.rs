@@ -23,6 +23,8 @@ pub struct StoredMessage {
     pub text: String,
     #[serde(default)]
     pub images: Vec<StoredImg>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub files: Vec<moe_core::FileRef>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub system: Option<String>,
 }
@@ -93,7 +95,7 @@ pub fn store_message(m: &PendingMessage) -> StoredMessage {
         .iter()
         .map(|i| StoredImg { mime: i.mime.clone(), b64: base64::engine::general_purpose::STANDARD.encode(&*i.bytes), design: i.design.as_deref().cloned() })
         .collect();
-    StoredMessage { text: m.text.clone(), images, system: m.system.clone() }
+    StoredMessage { text: m.text.clone(), images, files: m.files.clone(), system: m.system.clone() }
 }
 
 pub fn load_message(m: &StoredMessage) -> PendingMessage {
@@ -106,7 +108,7 @@ pub fn load_message(m: &StoredMessage) -> PendingMessage {
             Some(img)
         })
         .collect();
-    PendingMessage::new(m.text.clone(), images, m.system.as_deref())
+    PendingMessage::new(m.text.clone(), images, m.system.as_deref()).with_files(m.files.clone())
 }
 
 pub fn store_routines(items: &[Routine]) -> Vec<StoredRoutine> {
@@ -120,6 +122,17 @@ pub fn load_routines(items: &[StoredRoutine]) -> Vec<Routine> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_queued_message_keeps_its_files_across_a_restart() {
+        let files = vec![moe_core::FileRef { path: "/a/b.rs".into(), name: "b.rs".into(), size: 3, ..Default::default() }];
+        let m = PendingMessage::new("see".into(), vec![], None).with_files(files.clone());
+        let stored = serde_json::to_string(&store_message(&m)).unwrap();
+        assert_eq!(load_message(&serde_json::from_str(&stored).unwrap()).files, files);
+        // A queue saved before files existed loads with none.
+        let old: StoredMessage = serde_json::from_str(r#"{"text": "x", "images": []}"#).unwrap();
+        assert_eq!(load_message(&old).files, []);
+    }
 
     #[test]
     fn round_trip_keeps_order_images_and_system_flag() {

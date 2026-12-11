@@ -544,3 +544,30 @@ fn rpc_id_keeps_its_wire_shape() {
         assert_eq!(id.to_json(), json);
     }
 }
+
+/// Card #493: a transcript saved before files could be attached still reads, and a file kind this build
+/// does not know (a newer build wrote it) reads as `Other` instead of failing the whole transcript.
+#[test]
+fn old_transcripts_read_and_unknown_file_kinds_are_tolerated() {
+    let old: Item = serde_json::from_str(r#"{"User": {"text": "hi", "images": [], "at": 3}}"#).unwrap();
+    assert!(matches!(&old, Item::User { files, .. } if files.is_empty()));
+    let newer: Item = serde_json::from_str(r#"{"User": {"text": "see", "images": [], "files": [{"path": "/a/b.pdf", "name": "b.pdf", "size": 9, "kind": "Symlink", "preview": "x"}]}}"#).unwrap();
+    let Item::User { files, .. } = &newer else { panic!("user item") };
+    assert_eq!((files[0].kind, files[0].size, files[0].path.as_str()), (FileKind::Other, 9, "/a/b.pdf"));
+    // A bare path is enough for a reader; nothing is lost on a round trip, and an empty list is not written.
+    let bare: FileRef = serde_json::from_str(r#"{"path": "/x"}"#).unwrap();
+    assert_eq!((bare.kind, bare.unreachable, bare.size), (FileKind::File, false, 0));
+    let t = serde_json::to_string(&old).unwrap();
+    assert!(!t.contains("files"));
+}
+
+#[test]
+fn a_file_link_carries_the_path_and_describe_never_reads_the_content() {
+    let f = FileRef { path: "/Users/a/My Docs/r.pdf".into(), name: "r.pdf".into(), ..Default::default() };
+    let b = f.block();
+    assert_eq!((b["type"].as_str(), b["uri"].as_str()), (Some("resource_link"), Some("file:///Users/a/My%20Docs/r.pdf")));
+    let gone = FileRef::describe(std::path::Path::new("/definitely/not/here.rs"));
+    assert!(gone.unreachable && gone.name == "here.rs" && gone.kind == FileKind::File);
+    let dir = FileRef::describe(&std::env::temp_dir());
+    assert_eq!((dir.kind, dir.size, dir.unreachable), (FileKind::Dir, 0, false));
+}
