@@ -7,19 +7,19 @@ use gpui::component::{h_flex, v_flex};
 
 use crate::app::Moe;
 use crate::ph;
-use moe_host::session::Session;
+use moe_proto::SessionRead;
 use crate::theme::{Pal, z};
 use super::*;
 
 /// Authoritative context window usage: prefers `get_context_usage` (`s.t.context`) over raw
 /// `usage_update` so the ring percentage and token breakdown never disagree.
-pub(super) fn session_context_usage(s: &Session) -> (u64, u64, f32) {
-    if let Some(c) = &s.t.context
+pub(super) fn session_context_usage(s: &dyn SessionRead) -> (u64, u64, f32) {
+    if let Some(c) = &s.transcript().context
         && c.max > 0
     {
         return (c.total, c.max, (c.total as f32 / c.max as f32).clamp(0., 1.));
     }
-    let u = &s.t.usage;
+    let u = &s.transcript().usage;
     let pct = if u.ctx_size > 0 { (u.ctx_used as f32 / u.ctx_size as f32).clamp(0., 1.) } else { 0. };
     (u.ctx_used, u.ctx_size, pct)
 }
@@ -448,17 +448,17 @@ impl Moe {
         let worker = card
             .session_key
             .as_ref()
-            .and_then(|k| self.host.sessions.iter().find(|s| &s.key == k))
-            .or_else(|| self.host.sessions.iter().find(|s| s.card_id == Some(id) && !s.archived))
+            .and_then(|k| self.sessions().by_key(k))
+            .or_else(|| self.sessions().all().find(|s| s.card_id() == Some(id) && !s.archived()))
             .map(|w| {
-                let st = if w.connecting {
+                let st = if w.connecting() {
                     i.t("worker-starting")
-                } else if w.running {
+                } else if w.running() {
                     i.t("worker-working")
                 } else {
                     i.t("worker-idle")
                 };
-                (w.agent.code().to_string(), st, w.working())
+                (w.agent_code().to_string(), st, w.working())
             });
         Some(CardPopover {
             id: card.id,

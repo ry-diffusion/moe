@@ -168,30 +168,25 @@ impl Moe {
     }
 
     pub(super) fn chat(&mut self, p: &Pal, gutter: gpui::Pixels, cx: &mut Context<Self>) -> AnyElement {
-        let Some(sid) = self.host.current else { return self.hero(p, cx) };
-        let Some(si) = self.host.sessions.iter().position(|s| s.id == sid) else { return self.hero(p, cx) };
-        if !self.host.sessions[si].transcript_loaded {
+        let Some(sid) = self.current_id() else { return self.hero(p, cx) };
+        let Some(s) = self.sessions().get(sid) else { return self.hero(p, cx) };
+        if !s.transcript_loaded() {
             return v_flex().flex_1().items_center().justify_center().child(div().text_color(p.muted).child(self.i18n.t("loading-conversation"))).into_any_element();
         }
-        if self.host.sessions[si].t.items.is_empty() && !self.host.sessions[si].connecting {
+        if s.transcript().items.is_empty() && !s.connecting() {
             return self.hero(p, cx);
         }
         // An orchestrator nobody has talked to yet (or just /clear-ed): its own welcome.
-        if self.host.sessions[si].role == "coordinator"
-            && !self.host.sessions[si].running
-            && !self.host.sessions[si].connecting
-            && self.host.sessions[si].t.items.iter().all(|it| matches!(it, Item::User { system: Some(_), .. }))
-        {
-            let cwd = self.host.sessions[si].cwd.clone();
+        if s.role() == "coordinator" && !s.running() && !s.connecting() && s.transcript().items.iter().all(|it| matches!(it, Item::User { system: Some(_), .. })) {
+            let cwd = s.cwd().to_path_buf();
             return self.orchestrator_empty(cwd, p, cx);
         }
         let gutter_px = gutter;
         let p = *p;
-        let s = &self.host.sessions[si];
         let _g = crate::slow::guard("chat render");
         let rows = std::rc::Rc::new({
             let _g = crate::slow::guard("transcript_rows");
-            transcript_rows(&s.t.items)
+            transcript_rows(&s.transcript().items)
         }); // once per frame; the row builder below reuses it
         let count = rows.len() + 1; // + the footer (working indicator, queued messages)
         let key = (sid, self.thinking_expanded, self.view_mode);
@@ -211,13 +206,15 @@ impl Moe {
         let body = gpui::list(
             self.list.clone(),
             cx.processor(move |this, ix: usize, _window, cx| {
-                let Some(si) = this.host.sessions.iter().position(|s| s.id == sid) else { return div().into_any_element() };
+                if this.sessions().get(sid).is_none() {
+                    return div().into_any_element();
+                }
                 tracing::trace!(row = ix, of = rows.len(), "transcript row built");
                 let is_match = this.chat_find_open && this.chat_find_matches.contains(&ix);
                 let is_active_match = this.chat_find_open && this.chat_find_matches.get(this.chat_find_idx) == Some(&ix);
                 let inner = match rows.get(ix) {
-                    Some(&(start, end)) => this.chat_row(si, start, end, ix == 0, &p, cx),
-                    None => this.chat_footer(si, &p, cx),
+                    Some(&(start, end)) => this.chat_row(sid, start, end, ix == 0, &p, cx),
+                    None => this.chat_footer(sid, &p, cx),
                 };
                 div().w_full().flex().justify_center().child(
                     v_flex()
@@ -333,12 +330,12 @@ impl Moe {
     }
 
     /// Builds one transcript row (an item, or a run of tool calls) after warming its images and markdown.
-    fn chat_row(&mut self, si: usize, start: usize, end: usize, first: bool, p: &Pal, cx: &mut Context<Self>) -> AnyElement {
-        let sid = self.host.sessions[si].id;
+    fn chat_row(&mut self, sid: u64, start: usize, end: usize, first: bool, p: &Pal, cx: &mut Context<Self>) -> AnyElement {
         // Lazily warm only this row's uncached images and Agent markdown segments.
         let mut imgs: Vec<Img> = vec![];
         let mut segs: Vec<(usize, String)> = vec![];
-        for (idx, it) in self.host.sessions[si].t.items.iter().enumerate().take(end).skip(start) {
+        let Some(s) = self.sessions().get(sid) else { return div().into_any_element() };
+        for (idx, it) in s.transcript().items.iter().enumerate().take(end).skip(start) {
             match it {
                 Item::User { images, .. } => imgs.extend(images.iter().cloned()),
                 Item::Agent { text, images } => {
@@ -358,12 +355,13 @@ impl Moe {
         for (idx, text) in segs {
             self.cached_segments(sid, idx, &text);
         }
-        let s = &self.host.sessions[si];
-        let total = s.t.items.len();
-        let animate_from = if s.running { total.saturating_sub(2) } else { total };
-        let it = &s.t.items[start];
+        let Some(s) = self.sessions().get(sid) else { return div().into_any_element() };
+        let items = &s.transcript().items;
+        let total = items.len();
+        let animate_from = if s.running() { total.saturating_sub(2) } else { total };
+        let it = &items[start];
         let row = if matches!(it, Item::Tool(_)) {
-            match &s.t.items[start..end] {
+            match &items[start..end] {
                 [Item::Tool(tool)] => self.tool(s, start, tool, p, cx),
                 _ => self.steps(s, start, end, p, cx),
             }
@@ -376,32 +374,31 @@ impl Moe {
     }
 
     /// Last list row: the "thinking" indicator and queued messages.
-    fn chat_footer(&self, si: usize, p: &Pal, cx: &mut Context<Self>) -> AnyElement {
-        let s = &self.host.sessions[si];
-        let sid = s.id;
+    fn chat_footer(&self, sid: u64, p: &Pal, cx: &mut Context<Self>) -> AnyElement {
+        let Some(s) = self.sessions().get(sid) else { return div().into_any_element() };
         let mut col = v_flex().w_full().gap(z(9.)).pt(z(9.)).pb(z(14.));
 
         // Claude shows its own indicator only when nothing else on screen is moving:
         // not while a tool runs, thinking streams or the answer is being written.
-        let busy_elsewhere = match s.t.items.last() {
+        let busy_elsewhere = match s.transcript().items.last() {
             Some(Item::Tool(t)) => matches!(t.status, ToolStatus::Running | ToolStatus::Pending),
-            Some(Item::Thought { text }) => (s.running || s.t.awake.is_some()) && !text.trim().is_empty(),
-            Some(Item::Agent { .. }) => s.running || s.t.awake.is_some(),
+            Some(Item::Thought { text }) => (s.running() || s.transcript().awake.is_some()) && !text.trim().is_empty(),
+            Some(Item::Agent { .. }) => s.running() || s.transcript().awake.is_some(),
             Some(Item::Permission(p)) => p.answer.is_none(),
             Some(Item::Compact { done, .. }) => !done,
             _ => false,
         };
         // Also while a background task woke the agent after its turn (no prompt of Moe's).
         if s.working() && !busy_elsewhere {
-            let label = if s.connecting { self.i18n.ta("connecting", &[("name", s.agent.name().into())]) } else { String::new() };
-            let secs = s.turn_started.map_or_else(|| s.t.awake.map_or(0, |a| moe_core::now_ms().saturating_sub(a) / 1000), |t| t.elapsed().as_secs());
+            let label = if s.connecting() { self.i18n.ta("connecting", &[("name", s.agent_name().into())]) } else { String::new() };
+            let secs = s.turn_started().map_or_else(|| s.transcript().awake.map_or(0, |a| moe_core::now_ms().saturating_sub(a) / 1000), |t| t.elapsed().as_secs());
             col = col.child(enter(
                 h_flex()
                     .gap(z(8.))
                     .text_size(z(15.))
                     .text_color(p.subtle)
                     .child(thinking_glyph(eid("glyph", sid), p.acc))
-                    .child(if s.connecting {
+                    .child(if s.connecting() {
                         ShimmerText::new(label).id("working").highlight_color(p.text).duration(Duration::from_millis(3000)).into_any_element()
                     } else {
                         // Claude Code's rotating verbs instead of one fixed "Thinking…".
@@ -419,11 +416,11 @@ impl Moe {
                 eid("working", sid),
             ));
         }
-        for message in s.queued.iter().filter(|m| m.system.is_none()) {
+        for message in s.queued().filter(|m| m.system.is_none()) {
             let status = self.i18n.t(if message.steering { "queue-steering" } else { "queue-deferred" });
             col = col.child(
                 v_flex().id(eid("pending-bubble", message.id)).w_full().items_end().gap(z(3.)).opacity(0.60)
-                    .child(self.user_bubble(eid("pending-text", message.id), &message.text, &message.images, p, cx))
+                    .child(self.user_bubble(eid("pending-text", message.id), message.text, message.images, p, cx))
                     .child(div().text_size(z(12.)).text_color(p.muted).child(status)),
             );
         }

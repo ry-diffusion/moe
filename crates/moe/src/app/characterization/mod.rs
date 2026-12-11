@@ -8,6 +8,7 @@
 
 mod board;
 mod nav;
+mod open_long;
 mod send;
 mod sessions;
 
