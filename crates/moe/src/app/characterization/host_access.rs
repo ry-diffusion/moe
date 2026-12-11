@@ -6,7 +6,7 @@
 use std::path::{Path, PathBuf};
 
 /// Occurrences in the shell's non-test code, as of the last commit. Lower it when a slice removes accesses.
-const BASELINE: usize = 101;
+const BASELINE: usize = 0;
 
 /// The session areas of the shell (card #503), as slices land: no `.host.` may come back in these, whatever the baseline
 /// says. Each slice adds its file; the card is done when all of connect, migrate, retry, load, read, write, send and queue are here.
@@ -30,8 +30,15 @@ fn rs_files(dir: &Path, out: &mut Vec<PathBuf>) {
 }
 
 fn count_in(text: &str) -> usize {
-    // Only a test MODULE ends the production code: a `#[cfg(test)]` on a single item (a `use`, a helper) leaves the rest counted.
-    let end = text.match_indices("#[cfg(test)]").find(|(i, m)| text[i + m.len()..].trim_start().starts_with("mod ")).map_or(text.len(), |(i, _)| i);
+    // Only an inline test MODULE (`mod t {`) ends the production code: a `#[cfg(test)]` on a single item, a `use` or a
+    // `mod x;` declaration (app/mod.rs) leaves the rest counted.
+    let end = text
+        .match_indices("#[cfg(test)]")
+        .find(|(i, m)| {
+            let rest = text[i + m.len()..].trim_start();
+            rest.starts_with("mod ") && rest.find(['{', ';']).is_some_and(|k| rest.as_bytes()[k] == b'{')
+        })
+        .map_or(text.len(), |(i, _)| i);
     let prod = &text[..end];
     // `.host.` also written as `\n    .host.` after a line break (rustfmt chains): count the token, not the spelling.
     prod.matches(".host.").count()
@@ -78,6 +85,7 @@ fn the_test_only_session_module_does_not_touch_the_host() {
 fn the_ratchet_sees_what_it_should() {
     assert_eq!(count_in("self.host.sessions\n    .host.current"), 2);
     assert_eq!(count_in("fn a() {}\n#[cfg(test)]\nmod t { m.host.x }"), 0, "test code is not counted");
+    assert_eq!(count_in("#[cfg(test)]\nmod h;\nfn f() { self.host.x }"), 1, "a `mod x;` declaration does not end the code");
     assert_eq!(count_in("#[cfg(test)]\nuse a::B;\nfn f() { self.host.x }\n#[cfg(test)]\nmod t { m.host.y }"), 1, "a cfg(test) item before the code does not hide it");
 }
 
