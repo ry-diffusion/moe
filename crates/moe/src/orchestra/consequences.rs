@@ -10,13 +10,13 @@ impl Moe {
     /// only the spec cache check (one DB read); git, fs and context capture run in background tasks, and a
     /// card takes a model slot only after the check decided it needs a report.
     fn request_consequences(&mut self, card: &Card, want_diff: bool, retry: bool, force: bool, revs: Option<&Revs>, cx: &mut Context<Self>) {
-        let Some(start) = self.host.consequences_begin(card, want_diff, retry, force, revs) else { return };
+        let Some(start) = self.door_consequences_begin(card, want_diff, retry, force, revs) else { return };
         let card = card.clone();
         let failed = start.failed.clone();
         cx.spawn(async move |this, cx| {
             let task_card = card.clone();
             let (check, resolved) = cx.background_executor().spawn(async move { check_request(&task_card, want_diff, &failed, retry) }).await;
-            let _ = this.update(cx, |this, cx| match this.host.consequences_checked(&start, want_diff, resolved, check) {
+            let _ = this.update(cx, |this, cx| match this.door_consequences_checked(&start, want_diff, resolved, check) {
                 CheckNext::Nothing => {}
                 CheckNext::Unreported { card, kind } => this.proceed_unreported(&card, kind, "the claude CLI was not found", cx),
                 CheckNext::Compute { kind, diff, rev } => this.spawn_compute(card, kind, diff, rev, start.spec_at_start, cx),
@@ -31,7 +31,7 @@ impl Moe {
             let outcome = cx.background_executor().spawn(async move { run_compute(card, kind, diff, rev) }).await;
             let _ = this.update(cx, |this, cx| {
                 // Stale: the spec changed while the report was computed; the next board change recomputes.
-                if let Some((card, kind, error)) = this.host.consequences_computed(id, &spec_at_start, outcome) {
+                if let Some((card, kind, error)) = this.door_consequences_computed(id, &spec_at_start, outcome) {
                     this.proceed_unreported(&card, kind, &error, cx);
                 }
                 this.board_changed(cx);
@@ -42,7 +42,7 @@ impl Moe {
 
     /// Tell the orchestrator once that a card goes on without its report (never a permanent hold).
     pub(super) fn proceed_unreported(&mut self, card: &Card, kind: &'static str, why: &str, cx: &mut Context<Self>) {
-        if let Some(text) = self.host.unreported_notice(card, kind, why) {
+        if let Some(text) = self.door_unreported_notice(card, kind, why) {
             self.notify_coordinator(Path::new(&card.project), text, false, cx);
         }
     }
@@ -66,7 +66,7 @@ impl Moe {
     /// The gate in front of a worker (`spawn_worker`, and so Autopilot). `Ok(None)`: start. `Ok(Some(msg))`:
     /// the card was sent to `needs_you`. `Err`: the report is not ready, retry.
     pub(crate) fn consequences_gate(&mut self, card: &Card, acknowledged: bool, cx: &mut Context<Self>) -> Result<Option<String>, String> {
-        match self.host.consequences_gate_step(card, acknowledged) {
+        match self.door_consequences_gate_step(card, acknowledged) {
             GateStep::Start => Ok(None),
             GateStep::StartUnreported => {
                 self.proceed_unreported(card, "spec", "analysis unavailable", cx);

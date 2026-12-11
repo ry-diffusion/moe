@@ -1,13 +1,12 @@
 use std::path::{Path, PathBuf};
 use gpui::Context;
-use moe_core::council as cn;
 use moe_db::Card;
 use moe_proto::{ErrorCode, Overturned, ProtoError, Reply, RequestId, SettingsValues};
 use crate::app::Moe;
 use moe_host::edit::SessionEdit;
 use moe_host::store;
 use moe_host::orchestra::{autopilot_enabled, short};
-use moe_host::orchestra::council::{set_fsd, budget, Subject, PERMISSION_QUESTION, Admit, Action, OverturnRefusal, Job, Outcome, ts};
+use moe_host::orchestra::council::{set_fsd, budget, Subject, Admit, Action, OverturnRefusal, Job, Outcome, ts};
 
 impl Moe {
     /// Turns FSD on or off and says right away what changes, since it applies to running workers too.
@@ -34,19 +33,13 @@ impl Moe {
     /// A tool-permission prompt of a worker in an FSD project.
     pub(crate) fn council_permission(&mut self, sid: u64, idx: usize, cx: &mut Context<Self>) {
         let Some(project) = self.project_of(sid) else { return };
-        let Some(s) = self.host.sessions.iter().find(|s| s.id == sid).filter(|s| s.role == "worker") else { return };
-        let Some(moe_core::Item::Permission(p)) = s.t.items.get(idx).filter(|it| matches!(it, moe_core::Item::Permission(p) if p.answer.is_none() && p.questions.is_empty())) else { return };
-        // Default-deny: Bash, network and MCP tools can publish or delete; the user answers those.
-        if !p.tool.as_deref().is_some_and(cn::permission_eligible) {
-            return;
-        }
-        let question = format!("{PERMISSION_QUESTION} to run the tool {} on: {}", p.tool.as_deref().unwrap_or(&p.title), p.command.as_deref().or(p.target.as_deref()).unwrap_or(&p.title));
-        let card = s.card_id.and_then(|id| self.cached_card(id));
+        let Some((question, card_id)) = self.door_permission_question(sid, idx) else { return };
+        let card = card_id.and_then(|id| self.cached_card(id));
         self.council_start(&project, card, Subject::Permission { sid, idx }, question, cx);
     }
 
     fn council_start(&mut self, project: &Path, card: Option<Card>, subject: Subject, question: String, cx: &mut Context<Self>) {
-        let Admit::Run(run) = self.host.council_admit(project, card, subject, question) else { return };
+        let Admit::Run(run) = self.door_council_admit(project, card, subject, question) else { return };
         cx.spawn(async move |this, cx| {
             let (job, r) = cx.background_executor().spawn(async move { run.deliberate() }).await;
             let _ = this.update(cx, |this, cx| this.council_done(job, r, cx));
@@ -56,7 +49,7 @@ impl Moe {
 
     fn council_done(&mut self, job: Job, r: Result<Outcome, String>, cx: &mut Context<Self>) {
         let _g = crate::slow::guard("council_done");
-        match self.host.council_finished(job, r) {
+        match self.door_council_finished(job, r) {
             Action::Failed => return,
             Action::MovedOn | Action::Recorded => {}
             Action::Permission { sid, idx, yes, choice } => {
@@ -75,7 +68,7 @@ impl Moe {
     /// The worker that asked gets the answer and the card goes back to work; without a live
     /// worker the card returns to the inbox with the answer in its notes.
     fn council_resume(&mut self, card: &Card, record: &str, cx: &mut Context<Self>) {
-        let plan = self.host.resume_plan(card);
+        let plan = self.door_resume_plan(card);
         if self.move_card(card.id, plan.lane, None, cx).is_err() {
             return;
         }
@@ -93,7 +86,7 @@ impl Moe {
             this.hub.reply(cid, rid, Err(ProtoError::new(code, message)), ts());
             this.hub.flush(ts());
         };
-        let (d, project) = match self.host.overturn_check(id) {
+        let (d, project) = match self.door_overturn_check(id) {
             Ok(found) => found,
             Err(OverturnRefusal::NoSuchDecision) => return refuse(self, ErrorCode::NotFound, "there is no such council decision"),
             Err(OverturnRefusal::AlreadyOverturned) => return refuse(self, ErrorCode::Conflict, "the decision was overturned already"),
@@ -119,7 +112,7 @@ impl Moe {
     }
 
     fn council_overturned(&mut self, d: &moe_db::CouncilDecision, id: i64, cx: &mut Context<Self>) {
-        let plan = self.host.overturned(d, id);
+        let plan = self.door_overturned(d, id);
         if let Some((c, note)) = plan.card {
             let _ = self.move_card(c.id, "needs_you", Some(&note), cx);
         }

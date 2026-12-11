@@ -24,6 +24,7 @@ mod checks;
 mod connect;
 mod host_changes;
 mod host_door;
+pub(crate) use host_door::WorkerTurn;
 mod load;
 pub mod mirror;
 mod mcp;
