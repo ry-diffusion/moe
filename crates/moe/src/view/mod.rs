@@ -34,6 +34,7 @@ mod items;
 mod markdown;
 pub(crate) mod morph;
 mod popovers;
+mod session_index;
 mod sidebar;
 mod sidebar_menus;
 mod tools;
