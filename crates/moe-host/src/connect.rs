@@ -504,6 +504,11 @@ impl Host {
     }
 }
 
+/// Asks the actor whether `generation` is still the session's current connection (the off-actor half cannot look at the session itself).
+async fn current_on(me: &crate::actor::HostHandle, sid: u64, generation: u64) -> bool {
+    me.call_async("connect_current", move |h| is_current_connection(&h.sessions, sid, generation)).await.unwrap_or(false)
+}
+
 #[cfg(test)]
 mod tests {
     use serde_json::json;
@@ -687,9 +692,4 @@ mod tests {
         h.sessions[0].running = false;
         assert_eq!(h.apply_agent_event(1, Event::Orphan(json!({"result": {"stopReason": "end_turn"}})), |_, _| false), Applied::Taken { retry_connect: false });
     }
-}
-
-/// Asks the actor whether `generation` is still the session's current connection (the off-actor half cannot look at the session itself).
-async fn current_on(me: &crate::actor::HostHandle, sid: u64, generation: u64) -> bool {
-    me.call_async("connect_current", move |h| is_current_connection(&h.sessions, sid, generation)).await.unwrap_or(false)
 }

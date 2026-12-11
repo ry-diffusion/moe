@@ -242,7 +242,7 @@ fn the_window_setting_and_the_discovered_models_travel_through_the_host_snapshot
         cx.notify();
     });
     settle(&m, vcx);
-    m.update(vcx, |m, cx| m.refresh_snapshot(cx));
+    m.update(vcx, super::super::Moe::refresh_snapshot);
     assert_eq!(m.update(vcx, |m, _| m.thinking_display().to_string()), "omitted");
     assert_eq!(m.update(vcx, |m, _| m.with_host(|h| h.thinking_display.clone())), "omitted", "the next connect reads this one");
     let ids: Vec<String> = m.update(vcx, |m, _| m.models_for(AgentKind::Agy).into_iter().map(|x| x.id).collect());

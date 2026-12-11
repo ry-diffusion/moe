@@ -130,7 +130,7 @@ impl Host {
         {
             return m.clone();
         }
-        self.sessions.iter().find(|s| s.agent == agent && !crate::session::is_placeholder_models(&s.models)).map(|s| s.models.clone()).unwrap_or_else(|| crate::session::default_models(agent))
+        self.sessions.iter().find(|s| s.agent == agent && !crate::session::is_placeholder_models(&s.models)).map_or_else(|| crate::session::default_models(agent), |s| s.models.clone())
     }
 
     fn profile_label(&self, agent: AgentKind, profile_id: Option<&str>) -> Option<String> {
