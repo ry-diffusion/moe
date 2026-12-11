@@ -192,7 +192,8 @@ impl Moe {
             })
             ;
         let mut content = content;
-        let own: Vec<&moe_core::Tool> = s.transcript().tools().filter(|t| t.title.starts_with("Agent: ")).collect();
+        let own_ix = self.agent_tools(s);
+        let own: Vec<&moe_core::Tool> = own_ix.iter().filter_map(|&i| if let moe_core::Item::Tool(t) = &s.transcript().items[i] { Some(t) } else { None }).collect();
         if !children.is_empty() || !own.is_empty() {
             use crate::panels::{SubEntry, SubKey, fold_subs};
             let child_ids = Arc::new(children.iter().map(|c| c.id()).collect::<Vec<_>>());
