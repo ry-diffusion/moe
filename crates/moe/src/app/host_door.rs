@@ -25,3 +25,30 @@ impl Moe {
         self.host.retry_pass(now, online)
     }
 }
+
+impl Moe {
+    // ---- load ----
+    /// Marks the transcripts of `keys` as loading, then reads them off-thread. `probe` (it never sees the Host) runs beside the read.
+    pub(super) fn door_load_transcripts<P: Send + 'static>(&mut self, what: &'static str, keys: Vec<String>, probe: Option<impl FnOnce() -> P + Send + 'static>) {
+        self.host.mark_loading(&keys);
+        self.host.load_transcripts_bg(what, keys, probe);
+    }
+
+    /// Reads `keys` without marking them (`SessionEdit::BeginLoad` already did).
+    pub(super) fn door_load_marked(&mut self, what: &'static str, keys: Vec<String>) {
+        self.host.load_transcripts_bg::<()>(what, keys, None::<fn()>);
+    }
+
+    pub(super) fn door_apply_loaded(&mut self, loaded: Vec<moe_host::store::LoadedTranscript>) -> Vec<u64> {
+        self.host.apply_loaded(loaded)
+    }
+
+    /// The launch probe's branches land on the sessions that had none.
+    pub(super) fn door_fill_branches(&mut self, branches: std::collections::HashMap<String, String>) {
+        for s in &mut self.host.sessions {
+            if s.branch_name.is_none() {
+                s.branch_name = branches.get(&s.key).cloned();
+            }
+        }
+    }
+}
