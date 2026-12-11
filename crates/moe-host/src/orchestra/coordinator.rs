@@ -161,10 +161,12 @@ mod notice_tests {
         h.queue_notice(2, "a".into(), false);
         assert_eq!(h.take_notices(2), None, "busy");
         assert_eq!(h.coord_queue[&2], ["a"], "still queued, and saved");
-        assert!(h.pending_saved.contains("\"a\""));
+        crate::store::flush();
+        assert!(crate::store::pending_json().contains("\"a\""));
         h.forget_coordinator(2);
         assert!(h.coord_queue.is_empty() && h.coord_later.is_empty());
-        assert!(!h.pending_saved.contains("\"a\""));
+        crate::store::flush();
+        assert!(!crate::store::pending_json().contains("\"a\""));
     }
 
     #[test]

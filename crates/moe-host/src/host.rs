@@ -147,7 +147,8 @@ pub struct Host {
     /// Routine notes held back for a digest (when the first one arrived, the notes), per coordinator (card #214).
     pub coord_later: HashMap<u64, (Instant, Vec<Routine>)>,
     /// The last `pending_queues` text written (ADR 0038), to skip identical writes.
-    pub pending_saved: String,
+    /// The last staged snapshot was empty (the write itself is deduplicated on moe-io).
+    pub pending_empty: bool,
     /// Automatic "continue" after a transient turn failure (card #458). Off until validated: setting `auto_continue`.
     pub auto_continue: bool,
     /// Per session id: the pending automatic continue and the tries of the last hour (stored in `pending_queues`).
@@ -267,7 +268,7 @@ impl Host {
             next_id: 1,
             coord_queue: HashMap::new(),
             coord_later: HashMap::new(),
-            pending_saved: String::new(),
+            pending_empty: false,
             auto_continue: false,
             retries: HashMap::new(),
             retry_last_pass: 0,
@@ -337,9 +338,10 @@ impl Host {
     /// after the queues change, and after a delivery: a crash mid-delivery keeps the old rows.
     pub fn persist_pending(&mut self) {
         let key_of = |sessions: &[Session], id: u64| sessions.iter().find(|s| s.id == id).map(|s| s.key.clone());
-        let mut snap = pending::Snapshot::default();
+        let mut staged = pending::Staged::default();
+        let snap = &mut staged.rest;
         for s in self.sessions.iter().filter(|s| !s.queued.is_empty()) {
-            snap.queued.insert(s.key.clone(), s.queued.iter().map(pending::store_message).collect());
+            staged.queued.insert(s.key.clone(), s.queued.iter().map(pending::StagedMessage::of).collect());
         }
         for s in self.sessions.iter().filter(|s| !s.queue.is_empty()) {
             snap.prompts.insert(s.key.clone(), s.queue.iter().cloned().collect());
@@ -359,12 +361,14 @@ impl Host {
                 snap.retries.insert(k, stored);
             }
         }
-        let json = snap.to_json();
-        if json == self.pending_saved {
+        // Nothing queued before and nothing now: no op. Otherwise moe-io serializes, skips an unchanged text and
+        // writes, in the order the calls were made, so the last snapshot always wins (card #504).
+        let empty = staged.is_empty();
+        if empty && self.pending_empty {
             return;
         }
-        crate::store::save_pending(&json, snap.is_empty());
-        self.pending_saved = json;
+        self.pending_empty = empty;
+        crate::store::save_pending(staged);
         self.changes.notify(Change::Pending);
     }
 
@@ -372,7 +376,8 @@ impl Host {
     /// held for the timer is folded into the coordinator's queue once, so it is not sent twice.
     pub fn restore_pending(&mut self) {
         let snap = crate::store::load_pending();
-        self.pending_saved = snap.to_json();
+        crate::store::note_pending_saved(snap.to_json());
+        self.pending_empty = snap.is_empty();
         apply_pending(&snap, &mut self.sessions, &mut self.coord_queue);
         self.restore_retries(&snap);
     }
@@ -458,7 +463,7 @@ pub(crate) mod tests {
         a.coord_later.insert(2, (Instant::now(), vec![Routine { key: "1".into(), line: "#1 → done".into() }]));
         a.persist_pending();
         crate::store::flush();
-        let saved = pending::Snapshot::from_json(&a.pending_saved);
+        let saved = pending::Snapshot::from_json(&crate::store::pending_json());
 
         // A restart: a new owner with the same sessions (ids differ, keys match) and nothing queued.
         let mut b = Host::new();
@@ -472,7 +477,8 @@ pub(crate) mod tests {
         assert!(notes[2].contains("#1"), "the digest is folded into the notices: {notes:?}");
         // The reloaded owner saves back the same queued messages, prompts and notices (the digest is now a notice).
         b.persist_pending();
-        let again = pending::Snapshot::from_json(&b.pending_saved);
+        crate::store::flush();
+        let again = pending::Snapshot::from_json(&crate::store::pending_json());
         assert_eq!(again.queued, saved.queued);
         assert_eq!(again.prompts, saved.prompts);
         assert_eq!(again.coord_queue["coord"].len(), 3);
@@ -483,7 +489,35 @@ pub(crate) mod tests {
         });
         b.coord_queue.clear();
         b.persist_pending();
-        assert!(pending::Snapshot::from_json(&b.pending_saved).is_empty());
+        crate::store::flush();
+        assert!(pending::Snapshot::from_json(&crate::store::pending_json()).is_empty());
+    }
+
+    /// Card #504: the save is off the UI thread, and of two back-to-back saves the second is what the database holds.
+    #[test]
+    fn pending_saves_run_on_moe_io_and_the_last_one_wins() {
+        let _one = ONE_AT_A_TIME.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+        crate::store::with("test: no pending backup", |db| db.set_setting("pending_backup", "test"));
+        let mut h = Host::new();
+        h.sessions = vec![session(1, "w")];
+        let big = moe_core::Img::new("image/png", vec![7u8; 8 << 20]);
+        h.sessions[0].queued.push(crate::session::PendingMessage::new("first".into(), vec![big.clone(), big], None));
+        let t = Instant::now();
+        h.persist_pending();
+        let ui = t.elapsed();
+        assert!(ui < Duration::from_millis(50), "the UI thread only stages: {ui:?}");
+        // A second save right behind the first, before the first finished.
+        h.sessions[0].queued = vec![crate::session::PendingMessage::new("second".into(), vec![], None)];
+        h.persist_pending();
+        crate::store::flush();
+        let stored = pending::Snapshot::from_json(&crate::store::pending_json());
+        let texts: Vec<_> = stored.queued["w"].iter().map(|m| m.text.as_str()).collect();
+        assert_eq!(texts, ["second"]);
+        // Emptying wins over both.
+        h.sessions[0].queued.clear();
+        h.persist_pending();
+        crate::store::flush();
+        assert!(pending::Snapshot::from_json(&crate::store::pending_json()).is_empty());
     }
 
     /// Handoff test (card #449): lease and epoch writes are awaited check-and-sets on moe-io (#314). What one owner

@@ -1326,11 +1326,27 @@ fn backup_unreadable_transcript(dir: &std::path::Path, key: &str, raw: &str) -> 
 /// Settings key holding the pending queues (ADR 0038).
 const PENDING_KEY: &str = "pending_queues";
 
-/// Saves the pending queues (empty text clears them). Before the first non-empty write,
-/// moe.db is copied once to backups/moe-pre-pending-<secs>.db (ADR 0035 pattern).
-pub fn save_pending(json: &str, empty: bool) {
-    with("save pending queues", |db| {
-        if !empty && db.setting("pending_backup")?.is_none() {
+/// The text moe-io wrote last (or loaded at startup); only moe-io's closure compares and sets it.
+static PENDING_LAST: Mutex<Option<String>> = Mutex::new(None);
+
+/// Records what the database already holds, so the first save of an unchanged queue is skipped.
+pub fn note_pending_saved(json: String) {
+    *PENDING_LAST.lock().unwrap_or_else(std::sync::PoisonError::into_inner) = Some(json);
+}
+
+/// Saves the pending queues (card #504): base64, JSON and the write run on moe-io, in queue order with every other
+/// op, so of two saves the later one is what the database holds. An empty snapshot clears them; an unchanged
+/// text is skipped. Before the first non-empty write, moe.db is copied once to
+/// backups/moe-pre-pending-<secs>.db (ADR 0038). Quit's `flush` drains it.
+pub fn save_pending(staged: crate::pending::Staged) {
+    send("save pending queues", move |db| {
+        let snap = staged.finish();
+        let json = snap.to_json();
+        let mut last = PENDING_LAST.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+        if last.as_deref() == Some(json.as_str()) {
+            return Ok(());
+        }
+        if !snap.is_empty() && db.setting("pending_backup")?.is_none() {
             let dir = data_dir().join("backups");
             let path = dir.join(format!("moe-pre-pending-{}.db", secs(SystemTime::now())));
             match std::fs::create_dir_all(&dir).map_err(|e| e.to_string()).and_then(|()| db.backup_to(&path).map_err(|e| e.to_string())) {
@@ -1339,8 +1355,16 @@ pub fn save_pending(json: &str, empty: bool) {
                 Err(e) => tracing::warn!(error = %e, "database backup before pending queues failed; saving anyway"),
             }
         }
-        db.set_setting(PENDING_KEY, json)
+        db.set_setting(PENDING_KEY, &json)?;
+        *last = Some(json);
+        Ok(())
     });
+}
+
+/// The stored `pending_queues` text ("{}" when none), read after the writer's queue drained (tests, via `flush`).
+#[cfg(test)]
+pub fn pending_json() -> String {
+    read("test: pending json", |db| db.setting(PENDING_KEY)).flatten().unwrap_or_else(|| "{}".into())
 }
 
 pub fn load_pending() -> crate::pending::Snapshot {
