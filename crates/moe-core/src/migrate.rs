@@ -249,7 +249,7 @@ pub fn build_handoff(
             }
             if let Some(inp) = &t.input {
                 for key in ["file_path", "path", "notebook_path"] {
-                    if let Some(p) = inp[key].as_str().filter(|p| !p.trim().is_empty()) {
+                    if let Some(p) = inp.str_field(key).filter(|p| !p.trim().is_empty()) {
                         files.insert(p.trim().to_string());
                     }
                 }
@@ -311,7 +311,7 @@ mod tests {
             images: vec![],
             server: None,
             name: Some("Edit".into()),
-            input: Some(serde_json::json!({"file_path": "src/settings.rs"})),
+            input: Some(crate::ToolInput::new(serde_json::json!({"file_path": "src/settings.rs"}))),
             activity: None,
             subagent_steps: vec![],
         }));

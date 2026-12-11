@@ -865,3 +865,9 @@ set-sign-follow = Seguir o ajuste global
 new-menu = Novo…
 new-menu-chat = Nova conversa
 new-menu-folder = Adicionar pasta existente
+
+progress-one = { $title }: em andamento
+progress-many = { $n } em andamento
+progress-close = Dispensar
+set-progress-in-header = Progresso dos plugins na barra do topo
+set-progress-in-header-hint = Mostra avisos de progresso (como "CI running") como um item pequeno na barra do topo, em vez de um toast sobre o chat. Desligue para voltar aos toasts.

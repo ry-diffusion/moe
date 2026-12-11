@@ -54,7 +54,7 @@ pub(super) fn lang_for(t: &Tool, text: &str, input: bool) -> String {
 
 /// The Input text of a tool: its shell command, or an MCP call's arguments as pretty JSON.
 pub(super) fn input_text(t: &Tool) -> Option<String> {
-    t.command.as_deref().map(moe_adapters::display_command).or_else(|| t.server.as_ref().and(t.input.as_ref()).and_then(|v| serde_json::to_string_pretty(v).ok()))
+    t.command.as_deref().map(moe_adapters::display_command).or_else(|| t.server.as_ref().and(t.input.as_ref()).and_then(moe_core::ToolInput::pretty))
 }
 
 /// At most `max` lines; when cut, the shown lines plus a "…" line.
@@ -348,7 +348,7 @@ mod tests {
     fn mcp_input_is_pretty_json() {
         let mut t = tool("other", "x");
         t.server = Some("s".into());
-        t.input = Some(serde_json::json!({"a": 1}));
+        t.input = Some(moe_core::ToolInput::new(serde_json::json!({"a": 1})));
         assert_eq!(input_text(&t).as_deref(), Some("{\n  \"a\": 1\n}"));
         assert_eq!(input_text(&tool("other", "x")), None);
     }
