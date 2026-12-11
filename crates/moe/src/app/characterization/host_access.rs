@@ -1,0 +1,61 @@
+//! Guard for card #503 (ADR 0061 step 3): the shell stops reaching into `Moe::host`. Counts `.host.` in the shell's own
+//! code (everything before a file's `#[cfg(test)]`; `characterization/` and the test-only `host_sessions.rs` are skipped)
+//! and only lets the number go down. It reaches 0 by #464, and #502 (the swap of the Host's owner) waits for that.
+//! The session areas (connect, migrate, retry, load, read, write, send, queue, and the session views) must be at 0.
+
+use std::path::{Path, PathBuf};
+
+/// Occurrences in the shell's non-test code, as of the last commit. Lower it when a slice removes accesses.
+const BASELINE: usize = 396;
+
+/// The session areas of the shell (card #503), as slices land: no `.host.` may come back in these, whatever the baseline
+/// says. Each slice adds its file; the card is done when all of connect, migrate, retry, load, read, write, send and queue are here.
+const SESSION_AREAS: [&str; 0] = [];
+
+fn rs_files(dir: &Path, out: &mut Vec<PathBuf>) {
+    for e in std::fs::read_dir(dir).expect("read src dir").flatten() {
+        let p = e.path();
+        if p.is_dir() {
+            if p.file_name().is_some_and(|n| n == "characterization") {
+                continue;
+            }
+            rs_files(&p, out);
+        } else if p.extension().is_some_and(|x| x == "rs") && p.file_name().is_none_or(|n| n != "host_sessions.rs") {
+            out.push(p);
+        }
+    }
+}
+
+fn count_in(text: &str) -> usize {
+    let prod = text.split("#[cfg(test)]").next().unwrap_or_default();
+    // `.host.` also written as `\n    .host.` after a line break (rustfmt chains): count the token, not the spelling.
+    prod.matches(".host.").count()
+}
+
+fn per_file() -> Vec<(PathBuf, usize)> {
+    let src = Path::new(env!("CARGO_MANIFEST_DIR")).join("src");
+    let mut files = Vec::new();
+    rs_files(&src, &mut files);
+    files.sort();
+    files.into_iter().map(|f| (f.clone(), count_in(&std::fs::read_to_string(&f).unwrap_or_default()))).filter(|(_, n)| *n > 0).collect()
+}
+
+#[test]
+fn host_accesses_in_the_shell_only_go_down() {
+    let files = per_file();
+    let count: usize = files.iter().map(|(_, n)| n).sum();
+    let list: Vec<String> = files.iter().map(|(f, n)| format!("{n:>4} {}", f.strip_prefix(env!("CARGO_MANIFEST_DIR")).unwrap_or(f).display())).collect();
+    assert_eq!(count, BASELINE, "{count} `.host.` accesses in the shell, the baseline is {BASELINE} (lower BASELINE when you remove some). Files that still have them:\n{}", list.join("\n"));
+}
+
+#[test]
+fn the_session_areas_do_not_touch_the_host() {
+    let bad: Vec<_> = per_file().into_iter().filter(|(f, _)| f.file_name().is_some_and(|n| SESSION_AREAS.iter().any(|a| n == *a)) && f.components().any(|c| c.as_os_str() == "app")).collect();
+    assert!(bad.is_empty(), "session areas must use read-models, SessionEdit or typed Commands, not `.host.`: {bad:?}");
+}
+
+#[test]
+fn the_ratchet_sees_what_it_should() {
+    assert_eq!(count_in("self.host.sessions\n    .host.current"), 2);
+    assert_eq!(count_in("fn a() {}\n#[cfg(test)]\nmod t { m.host.x }"), 0, "test code is not counted");
+}
