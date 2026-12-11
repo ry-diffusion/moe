@@ -114,8 +114,16 @@ impl Moe {
             let Some((id, brief)) = pass.pick else { return };
             match self.spawn_worker_now(project, &json!({"project": project, "card": id, "brief": brief}), None, data_free, cx) {
                 // The lease lands a moment later; the cards cache already shows the holder, so the loop sees the slot taken.
-                Ok(_) => {
-                    tracing::info!(card = id, "autopilot: worker spawned from the stored brief");
+                Ok(rx) => {
+                    // Ok also answers a card the consequences gate held (nothing was created): the log waits for the
+                    // reply and says "spawned" only when it carries a session (card #486).
+                    cx.spawn(async move |_, _| match rx.await {
+                        Ok(Ok(reply)) if reply_has_session(&reply) => tracing::info!(card = id, "autopilot: worker spawned from the stored brief"),
+                        Ok(Ok(_)) => tracing::info!(card = id, "autopilot: no worker created, the card is held for an answer"),
+                        Ok(Err(e)) => tracing::warn!(card = id, error = %e, "autopilot: spawn failed"),
+                        Err(_) => {}
+                    })
+                    .detach();
                     cards = self.host.project_cards(project);
                 }
                 Err(e) => return self.host.autopilot_skip(project, &format!("spawn #{id}: {}", short(&e, 160))),
@@ -453,5 +461,22 @@ mod tests {
         std::fs::write(d.join("bundle.sh"), "").unwrap();
         assert!(is_moe_project(&d));
         let _ = std::fs::remove_dir_all(&d);
+    }
+}
+
+/// Whether a `spawn_worker_now` reply describes a created session (a gate hold is plain text, not that JSON).
+fn reply_has_session(reply: &str) -> bool {
+    serde_json::from_str::<serde_json::Value>(reply).is_ok_and(|v| v["session_id"].as_str().is_some_and(|k| !k.is_empty()))
+}
+
+#[cfg(test)]
+mod reply_tests {
+    use super::reply_has_session;
+
+    #[test]
+    fn only_a_reply_with_a_session_counts_as_spawned() {
+        assert!(reply_has_session(r#"{"session_id":"abc","card":1}"#));
+        assert!(!reply_has_session(r#"{"session_id":"","card":1}"#));
+        assert!(!reply_has_session("Held: the consequences need an answer"));
     }
 }

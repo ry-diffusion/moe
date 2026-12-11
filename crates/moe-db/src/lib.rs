@@ -185,6 +185,10 @@ pub struct Card {
 }
 
 /// A card sent back to the inbox (by the orchestrator or the user) loses its worker's lease.
+/// How long a `building` card may have neither holder nor lease before the lease tick sends it back to the inbox
+/// (seconds): room for a spawn whose lease write is still in flight.
+pub const UNHELD_GRACE: i64 = 120;
+
 pub fn ends_lease_on_move(from: &str, to: &str) -> bool {
     to == "inbox" && from != "inbox"
 }
@@ -1124,10 +1128,17 @@ impl Db {
 
     /// Cards whose lease ran out: back to `inbox` without a holder, epoch bumped so the
     /// old worker is fenced off. Returns their ids.
+    ///
+    /// A `building` card with no holder and no lease at all (moved there by hand, e.g. out of `needs_you` after the
+    /// consequences gate held it) has no worker to renew anything and would sit there for ever: after
+    /// [`UNHELD_GRACE`] it takes the same road back to the inbox, where Autopilot spawns its worker (card #486).
     pub fn expire_leases(&self, at: i64) -> Result<Vec<i64>> {
         let ids: Vec<i64> = {
-            let mut st = self.conn.prepare("SELECT id FROM cards WHERE lease_until IS NOT NULL AND lease_until < ?1 AND lane = 'building'")?;
-            st.query_map([at], |r| r.get(0))?.collect::<rusqlite::Result<_>>()?
+            let mut st = self.conn.prepare(
+                "SELECT id FROM cards WHERE lane = 'building' AND
+                   ((lease_until IS NOT NULL AND lease_until < ?1) OR (lease_until IS NULL AND session_key IS NULL AND updated_at < ?1 - ?2))",
+            )?;
+            st.query_map(params![at, UNHELD_GRACE], |r| r.get(0))?.collect::<rusqlite::Result<_>>()?
         };
         for id in &ids {
             self.conn.execute(
@@ -1633,6 +1644,39 @@ mod tests {
         assert!(e2 > e1);
         assert_eq!(db.move_card(id, "validating", Some(e2), Some("tests pass")).unwrap().lane, "validating");
         assert!(db.events(id).unwrap().iter().any(|e| e.kind == "lease"));
+    }
+
+    /// Card #486: gate → needs_you → moved by hand to building leaves no holder and no lease; the tick sends it back
+    /// to the inbox (once, after the grace) and the next spawn leases it, so exactly one worker holds it.
+    #[test]
+    fn building_without_holder_or_lease_goes_back_to_the_inbox_and_respawns_once() {
+        let db = Db::memory().unwrap();
+        let id = card(&db, "x", false);
+        db.move_card(id, "needs_you", None, Some("consequences")).unwrap();
+        db.move_card(id, "building", None, Some("orchestrator decided")).unwrap();
+        // Within the grace a spawn may still be landing its lease: untouched.
+        assert_eq!(db.expire_leases(now()).unwrap(), Vec::<i64>::new());
+        assert_eq!(db.expire_leases(now() + UNHELD_GRACE + 60).unwrap(), vec![id]);
+        let c = db.card(id).unwrap();
+        assert_eq!((c.lane.as_str(), c.session_key), ("inbox", None));
+        // The respawn takes the lease; a later tick leaves a held card alone.
+        db.lease(id, "w1", None, None, Duration::from_secs(3600)).unwrap();
+        assert_eq!(db.expire_leases(now() + UNHELD_GRACE + 60).unwrap(), Vec::<i64>::new());
+        assert_eq!(db.card(id).unwrap().session_key.as_deref(), Some("w1"));
+    }
+
+    /// Card #486, the other order: the council decides first (card back to the inbox, one worker leased); a later hand
+    /// move to building finds the lease held, so the tick creates nothing and the card keeps its single holder.
+    #[test]
+    fn council_first_then_manual_building_keeps_the_single_worker() {
+        let db = Db::memory().unwrap();
+        let id = card(&db, "x", false);
+        db.move_card(id, "needs_you", None, Some("consequences")).unwrap();
+        db.move_card(id, "inbox", None, Some("Decided by council")).unwrap();
+        db.lease(id, "w1", None, None, Duration::from_secs(3600)).unwrap();
+        db.move_card(id, "building", None, Some("orchestrator")).unwrap();
+        assert_eq!(db.expire_leases(now() + UNHELD_GRACE + 60).unwrap(), Vec::<i64>::new());
+        assert_eq!(db.card(id).unwrap().session_key.as_deref(), Some("w1"));
     }
 
     #[test]
