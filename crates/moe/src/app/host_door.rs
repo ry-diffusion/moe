@@ -885,3 +885,51 @@ impl Moe {
         self.host.spawn_refusal(project, card, free)
     }
 }
+
+impl Moe {
+    // ---- GitHub check monitors (card #464) ----
+    pub(crate) fn door_watch_session_key(&self, sid: u64) -> Result<String, String> {
+        self.host.watch_session_key(sid)
+    }
+
+    pub(crate) fn door_watches_of(&self, session: &str) -> Vec<moe_host::checks::Watch> {
+        self.host.watches_of(session)
+    }
+
+    pub(crate) fn door_watch_stop(&mut self, session: &str, id: &str) -> Result<(), String> {
+        self.host.watch_stop(session, id)
+    }
+
+    pub(crate) fn door_watch_start(&mut self, session: &str, repo: &str, pr: u64, on_finish: &str) -> Result<moe_host::check_watches::WatchStart, String> {
+        self.host.watch_start(session, repo, pr, on_finish)
+    }
+
+    pub(crate) fn door_start_check_timer(&self) {
+        self.host.start_check_timer();
+    }
+
+    /// Probes the watches still waiting, on the host runtime.
+    pub(crate) fn door_probe_pending_checks(&self) {
+        self.host.probe_checks(self.host.watches_pending());
+    }
+
+    pub(crate) fn door_apply_check_results(&mut self, results: Vec<(String, Result<Option<String>, String>)>) -> Result<(), String> {
+        self.host.apply_check_results(results)
+    }
+
+    pub(crate) fn door_watches_all(&self) -> Vec<moe_host::checks::Watch> {
+        self.host.watches_all()
+    }
+
+    pub(crate) fn door_watch_session(&self, key: &str, marker: &str) -> Option<moe_host::check_watches::WatchSession> {
+        self.host.watch_session(key, marker)
+    }
+
+    pub(crate) fn door_watches_save(&self) -> Result<(), String> {
+        self.host.watches_save()
+    }
+
+    pub(crate) fn door_watches_remove(&mut self, ids: &[String]) -> Result<(), String> {
+        self.host.watches_remove(ids)
+    }
+}
