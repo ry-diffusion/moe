@@ -259,7 +259,11 @@ mod tests {
     fn wip_counting_is_unchanged_through_the_command_path(cx: &mut TestAppContext) {
         let (m, vcx) = moe(cx);
         let project = "/nonexistent/348-wip";
-        let wip = || moe_host::store::with("test: wip", |db| db.wip(project)).unwrap();
+        // A user move writes the cache first and the database when the writer drains: drain before every read.
+        let wip = || {
+            moe_host::store::flush();
+            moe_host::store::with("test: wip", |db| db.wip(project)).unwrap()
+        };
         let ids: Vec<(i64, u64, i64)> = (0..4).map(|i| leased(&m, vcx, project, &format!("wip-{i}"))).collect();
         let boss = add_session(&m, vcx, "wip-boss", "coordinator", project);
         assert_eq!(wip(), 4, "four leased cards in building");
@@ -271,6 +275,7 @@ mod tests {
         assert_eq!(wip(), 2, "done leaves the count");
         run(&m, vcx, mv(ids[3].0, Lane::Inbox, Some("back")), None, None).unwrap();
         assert_eq!(wip(), 1, "inbox ends the lease");
+        moe_host::store::flush();
         let cards = moe_host::store::with("test: cards", |db| db.cards(None)).unwrap();
         let counted = cards.iter().filter(|c| c.project == project && c.in_wip()).count() as i64;
         assert_eq!(counted, wip(), "in_wip and the database count agree");
