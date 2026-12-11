@@ -862,3 +862,9 @@ set-sign-follow = Follow the global setting
 new-menu = New…
 new-menu-chat = New conversation
 new-menu-folder = Add existing folder
+
+progress-one = { $title }: in progress
+progress-many = { $n } in progress
+progress-close = Dismiss
+set-progress-in-header = Plugin progress in the title bar
+set-progress-in-header-hint = Shows progress notices (like "CI running") as a small item in the title bar instead of a toast over the chat. Turn it off to get toasts again.

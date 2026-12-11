@@ -315,6 +315,7 @@ impl Render for SettingsWindow {
         let (br_get, br_set) = (self.main.clone(), self.main.clone());
         let (aa_get, aa_set) = (self.main.clone(), self.main.clone());
         let (iw_get, iw_set) = (self.main.clone(), self.main.clone());
+        let (ph_get, ph_set) = (self.main.clone(), self.main.clone());
         let (ac_get, ac_set) = (self.main.clone(), self.main.clone());
         let (fc_get, fc_set) = (self.main.clone(), self.main.clone());
         let (ap_get, ap_set) = (self.main.clone(), self.main.clone());
@@ -481,6 +482,22 @@ impl Render for SettingsWindow {
                         ),
                     )
                     .description(i.t("set-io-warning-hint")),
+                )
+                .item(
+                    SettingItem::new(
+                        i.t("set-progress-in-header"),
+                        SettingField::switch(
+                            move |cx| ph_get.read(cx).toasts.header(),
+                            move |v, cx| {
+                                ph_set.update(cx, |m, cx| {
+                                    m.toasts.set_header(v);
+                                    m.save_settings();
+                                    cx.notify();
+                                });
+                            },
+                        ),
+                    )
+                    .description(i.t("set-progress-in-header-hint")),
                 )
                 .item(
                     SettingItem::new(
