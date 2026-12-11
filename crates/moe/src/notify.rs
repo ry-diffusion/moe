@@ -151,17 +151,17 @@ impl Moe {
     pub fn notify_input(&self, focused: bool) -> Input {
         let cards = self.cards_in_order();
         let sessions = self
-            .host.sessions
-            .iter()
-            .filter(|s| listed(s.archived, &s.role))
+            .sessions()
+            .all()
+            .filter(|s| listed(s.archived(), s.role()))
             .map(|s| Sess {
-                id: s.id,
-                autopilot_worker: silent_turn(&s.role, s.t.items.iter().rev().find_map(|it| if let Item::User { system, .. } = it { Some(system.as_deref()) } else { None }).flatten())
-                    && self.project_of(s.id).is_some_and(|p| moe_host::orchestra::autopilot_enabled(&p, self.coordinator(&p).is_some())),
-                title: s.title.clone(),
-                running: s.running,
+                id: s.id(),
+                autopilot_worker: silent_turn(s.role(), s.transcript().items.iter().rev().find_map(|it| if let Item::User { system, .. } = it { Some(system.as_deref()) } else { None }).flatten())
+                    && self.project_of(s.id()).is_some_and(|p| moe_host::orchestra::autopilot_enabled(&p, self.coordinator(&p).is_some())),
+                title: s.title().to_string(),
+                running: s.running(),
                 pending: s
-                    .t
+                    .transcript()
                     .items
                     .iter()
                     .filter_map(|it| match it {
@@ -170,15 +170,15 @@ impl Moe {
                     })
                     .collect(),
                 // Only the start is ever shown (`short`), so a long answer is not cloned in full every tick.
-                last: s.t.items.iter().rev().find_map(|it| if let Item::Agent { text, .. } = it { Some(text.chars().take(LAST_CHARS).collect()) } else { None }).unwrap_or_default(),
+                last: s.transcript().items.iter().rev().find_map(|it| if let Item::Agent { text, .. } = it { Some(text.chars().take(LAST_CHARS).collect()) } else { None }).unwrap_or_default(),
             })
             .collect();
         let needs_you = cards
             .iter()
             .filter(|c| c.lane == "needs_you")
-            .map(|c| CardRow { id: c.id, title: c.title.clone(), session: self.host.sessions.iter().find(|s| c.session_key.as_deref() == Some(s.key.as_str())).map(|s| s.id) })
+            .map(|c| CardRow { id: c.id, title: c.title.clone(), session: c.session_key.as_deref().and_then(|k| self.sessions().by_key(k)).map(|s| s.id()) })
             .collect();
-        Input { enabled: self.notifications, focused, current: self.host.current.filter(|_| self.board.is_none()), sessions, needs_you }
+        Input { enabled: self.notifications, focused, current: self.current_id().filter(|_| self.board.is_none()), sessions, needs_you }
     }
 }
 

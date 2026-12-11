@@ -1267,3 +1267,24 @@ impl Moe {
         self.host.settings_inflight = false;
     }
 }
+
+impl Moe {
+    // ---- the background-tasks panel and keep-awake across a restart (card #464) ----
+    /// The children of `sid` (id, title, status, working) and its own background tasks.
+    pub(crate) fn door_tasks_panel(&self, sid: u64) -> (Vec<(u64, String, &'static str, bool)>, Vec<moe_core::BgTask>) {
+        let kids = self
+            .host
+            .sessions
+            .iter()
+            .filter(|s| s.parent == Some(sid) && !s.archived && s.role != "side")
+            .map(|s| (s.id, s.display_title().to_string(), s.status(), s.working()))
+            .collect();
+        let tasks = self.host.sessions.iter().find(|s| s.id == sid).map_or_default(|s| s.t.tasks.clone());
+        (kids, tasks)
+    }
+
+    /// Holds the keep-awake bridge across the gap of a restart (ADR 0054); true when one is held.
+    pub(crate) fn door_keep_awake_bridge(&self) -> bool {
+        self.host.keep_awake_bridge()
+    }
+}
