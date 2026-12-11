@@ -110,7 +110,7 @@ fn cpu_text(c: f32) -> String {
 impl Moe {
     /// Rebuilds who is who and what to look for; `None` (and the loop ends) once the pane is hidden.
     fn res_targets(&mut self) -> Option<(Arc<Mutex<System>>, Targets)> {
-        let shown = self.host.current.and_then(|s| self.layout_of(s)).is_some_and(|l| l.shows(Pane::Resources));
+        let shown = self.current_id().and_then(|s| self.layout_of(s)).is_some_and(|l| l.shows(Pane::Resources));
         if !shown {
             self.panels.res.ticking = false;
             return None;
@@ -118,7 +118,7 @@ impl Moe {
         let mut t = Targets { me: std::process::id(), ..Targets::default() };
         let mut terms = vec![];
         for (sid, tabs) in &self.panels.terms {
-            let title = self.host.sessions.iter().find(|s| s.id == *sid).map_or("", |s| s.display_title());
+            let title = self.sessions().get(*sid).map_or("", |s| s.display_title());
             for tab in tabs {
                 if let Some(pid) = tab.term.pid() {
                     let owner = Owner::Term(*sid, tab.id);
@@ -130,19 +130,18 @@ impl Moe {
         t.tags = moe_plugins::exec_live().into_iter().map(|(pid, plugin)| (pid, format!("Plugin exec: {plugin}"))).collect();
         t.figcraft = moe_figcraft::control_dir().map_or_default(|d| moe_figcraft::control_pids(&d));
         let sessions: Vec<SessMeta> = self
-            .host.sessions
-            .iter()
-            .filter(|s| !s.archived)
-            .map(|s| SessMeta { sid: s.id, key: s.key.clone(), title: s.display_title().to_string(), project: self.project_of(s.id).unwrap_or_else(|| s.cwd.clone()), worktree: s.worktree.clone().filter(|w| w.is_dir()) })
+            .sessions()
+            .all()
+            .filter(|s| !s.archived())
+            .map(|s| SessMeta { sid: s.id(), key: s.key().to_string(), title: s.display_title().to_string(), project: self.project_of(s.id()).unwrap_or_else(|| s.cwd().to_path_buf()), worktree: s.worktree().filter(|w| w.is_dir()).map(std::path::Path::to_path_buf) })
             .collect();
         let mut wts: Vec<Wt> = vec![];
-        for s in self.host.sessions.iter().filter_map(|s| Some((s.worktree.clone().filter(|w| w.is_dir())?, s.card_id?))) {
-            let (dir, card) = s;
+        for (dir, card) in self.sessions().all().filter_map(|s| Some((s.worktree().filter(|w| w.is_dir())?.to_path_buf(), s.card_id()?))) {
             if wts.iter().any(|w| w.dir == dir) {
                 continue;
             }
-            if let Some(c) = self.host.cards_by_id.get(&card) {
-                wts.push(Wt { dir, card, project: PathBuf::from(&c.project), branch: c.branch.clone().unwrap_or_default(), done: c.lane == "done" });
+            if let Some(c) = self.card_brief(card) {
+                wts.push(Wt { dir, card, project: c.project, branch: c.branch, done: c.done });
             }
         }
         let r = &mut self.panels.res;

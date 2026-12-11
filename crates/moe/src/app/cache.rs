@@ -9,7 +9,20 @@ use moe_host::orchestra::{base_branch, effective_pick, project_pick, wip_limit};
 
 use super::*;
 
+/// What the task manager needs of a card to offer cleaning up its worktree.
+pub struct CardBrief {
+    pub project: PathBuf,
+    pub branch: String,
+    pub done: bool,
+}
+
 impl Moe {
+    /// A card's project, branch and whether it is done, from the cards cache (a borrow of the cache, no copy of the card).
+    pub fn card_brief(&self, id: i64) -> Option<CardBrief> {
+        let c = self.host.cards_by_id.get(&id)?;
+        Some(CardBrief { project: PathBuf::from(&c.project), branch: c.branch.clone().unwrap_or_default(), done: c.lane == "done" })
+    }
+
     pub fn texture_cached(&self, img: &Img) -> Option<Arc<gpui::Image>> {
         self.textures.get(&(Arc::as_ptr(&img.bytes).cast::<u8>() as usize)).map(|(_, t)| t.clone())
     }

@@ -85,6 +85,8 @@ pub trait SessionRead {
     fn turn_started(&self) -> Option<Instant>;
     fn queue_collapsed(&self) -> bool;
     fn branch_name(&self) -> Option<&str>;
+    /// The git worktree the session works in, when it has one.
+    fn worktree(&self) -> Option<&Path>;
     /// The agent account profile (ADR 0018); `None` is the default CLI directory.
     fn profile_id(&self) -> Option<&str>;
     /// The model the session chose.
