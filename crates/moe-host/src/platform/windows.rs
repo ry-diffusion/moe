@@ -235,7 +235,12 @@ pub fn run_in_process_group(command: Command, label: &str, timeout: Duration) ->
     run_in_process_group_with_input(command, label, timeout, None)
 }
 
-pub fn run_in_process_group_with_input(mut command: Command, label: &str, timeout: Duration, input: Option<String>) -> Result<(ExitStatus, String, String), String> {
+pub fn run_in_process_group_with_input(command: Command, label: &str, timeout: Duration, input: Option<String>) -> Result<(ExitStatus, String, String), String> {
+    run_in_process_group_observed(command, label, timeout, input, &|_| {})
+}
+
+/// As `run_in_process_group_with_input`; `on_timeout` gets the child's pid right before the job is terminated (ADR 0021).
+pub fn run_in_process_group_observed(mut command: Command, label: &str, timeout: Duration, input: Option<String>, on_timeout: &dyn Fn(u32)) -> Result<(ExitStatus, String, String), String> {
     let mut child = command
         .creation_flags(CREATE_NO_WINDOW | CREATE_NEW_PROCESS_GROUP)
         .stdin(if input.is_some() { Stdio::piped() } else { Stdio::null() })
@@ -268,6 +273,7 @@ pub fn run_in_process_group_with_input(mut command: Command, label: &str, timeou
         match child.try_wait() {
             Ok(Some(s)) => break Ok(s),
             Ok(None) if Instant::now() >= deadline => {
+                on_timeout(child.id());
                 if let Some(j) = &job {
                     terminate_job(j.0);
                 }

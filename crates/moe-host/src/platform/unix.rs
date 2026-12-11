@@ -299,7 +299,7 @@ pub fn shell_command(script: &str, login: bool) -> Command {
 }
 
 // shortcut: the unix process-group runner lives in moe-acp (the single source); keep it there.
-pub use moe_acp::{run_in_process_group, run_in_process_group_with_input};
+pub use moe_acp::{run_in_process_group, run_in_process_group_observed, run_in_process_group_with_input};
 
 #[cfg(test)]
 mod tests {
