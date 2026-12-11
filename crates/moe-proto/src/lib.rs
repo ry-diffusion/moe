@@ -26,7 +26,7 @@ mod version;
 
 pub use command::Command;
 pub use envelope::{CommandFrame, Envelope};
-pub use error::ErrorCode;
+pub use error::{ErrorCode, ProtoError, RequestId};
 pub use event::{Event, NoticeLevel};
 pub use read_model::{IdleCompactState, ModelOpt, QueuedRead, SessionRead, SessionsRead};
 pub use model::{Blocker, CardView, FrameRef, PersonaRef, Delivery, ImageRef, Lane, PlanStatus, PlanStep, Remember, SessionInfo, SessionStatus};

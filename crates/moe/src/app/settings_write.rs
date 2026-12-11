@@ -10,15 +10,15 @@
 use std::path::Path;
 
 use gpui::Context;
-use moe_proto::{Command, ErrorCode};
+use moe_proto::{Command, ErrorCode, ProtoError};
 use serde_json::{Map, Value, json};
 
 use super::*;
 
-type Failure = (ErrorCode, String);
+type Failure = ProtoError;
 
 fn bad(e: impl Into<String>) -> Failure {
-    (ErrorCode::BadRequest, e.into())
+    ProtoError::new(ErrorCode::BadRequest, e)
 }
 
 fn project_of(project: &str) -> Result<&Path, Failure> {
@@ -60,7 +60,7 @@ impl Moe {
                 values.insert(km, json!(model));
                 Some(project)
             }
-            other => return Err((ErrorCode::UnknownCommand, format!("{} is not a settings write command", other.kind()))),
+            other => return Err(ProtoError::new(ErrorCode::UnknownCommand, format!("{} is not a settings write command", other.kind()))),
         };
         self.hub.settings_changed(project.cloned(), values.clone());
         Ok(Value::Object(values))
@@ -69,7 +69,7 @@ impl Moe {
     /// The Autopilot dialog's switches and pickers: a settings command through the in-process client, as for any client.
     pub(crate) fn set_setting_via_client(&mut self, cmd: Command, cx: &mut Context<Self>) {
         let kind = cmd.kind();
-        if let Err((code, message)) = self.ui_command(cmd, cx) {
+        if let Err(ProtoError { code, message }) = self.ui_command(cmd, cx) {
             tracing::warn!(kind, ?code, %message, "settings command refused");
         }
     }
@@ -80,8 +80,8 @@ impl Moe {
         let mut client = self.ui_client.take().unwrap_or_else(|| self.hub.connect());
         // Late replies of earlier overturns are of no interest here: drain them so they do not pile up.
         for env in crate::client::Client::poll(&mut client) {
-            if let moe_proto::Event::Error { id, code, message } = env.event {
-                tracing::warn!(?id, ?code, %message, "council overturn refused");
+            if let moe_proto::Event::Error { id, error } = env.event {
+                tracing::warn!(?id, code = ?error.code, message = %error.message, "council overturn refused");
             }
         }
         crate::client::Client::send(&mut client, Command::CouncilOverturn { decision });
@@ -98,7 +98,7 @@ mod tests {
     use std::time::{Duration, Instant};
 
     use gpui::TestAppContext;
-    use moe_proto::{Command, Envelope, ErrorCode, Event};
+    use moe_proto::{Command, Envelope, ErrorCode, Event, ProtoError};
     use serde_json::{Value, json};
 
     use crate::app::characterization::{adopt_card, db_card, moe, new_card};
@@ -107,7 +107,7 @@ mod tests {
 
     type Vcx = gpui::VisualTestContext;
 
-    fn run(m: &gpui::Entity<super::Moe>, vcx: &mut Vcx, cmd: Command) -> Result<Value, (ErrorCode, String)> {
+    fn run(m: &gpui::Entity<super::Moe>, vcx: &mut Vcx, cmd: Command) -> Result<Value, ProtoError> {
         m.update(vcx, |m, cx| m.ui_command(cmd, cx))
     }
 
@@ -197,7 +197,7 @@ mod tests {
         assert_eq!(roster(), None);
 
         // Refusals change nothing and say why.
-        let refused = |r: Result<Value, (ErrorCode, String)>| r.unwrap_err().0;
+        let refused = |r: Result<Value, ProtoError>| r.unwrap_err().code;
         assert_eq!(refused(run(&m, vcx, Command::SetCouncilPick { project: p.into(), role: "nope".into(), agent: None, model: None })), ErrorCode::BadRequest);
         assert_eq!(refused(run(&m, vcx, pick(Some("gemini"), None))), ErrorCode::BadRequest);
         assert_eq!(refused(run(&m, vcx, pick(None, Some("m1")))), ErrorCode::BadRequest);
@@ -244,16 +244,16 @@ mod tests {
         run(&m, vcx, Command::SetGate { on: true }).unwrap();
     }
 
-    fn reply_of(c: &mut Transport, id: &str) -> Option<Result<Value, (ErrorCode, String)>> {
+    fn reply_of(c: &mut Transport, id: moe_proto::RequestId) -> Option<Result<Value, ProtoError>> {
         c.poll().into_iter().find_map(|e| match e.event {
             Event::Reply { id: rid, data } if rid == id => Some(Ok(data)),
-            Event::Error { id: Some(rid), code, message } if rid == id => Some(Err((code, message))),
+            Event::Error { id: Some(rid), error } if rid == id => Some(Err(error)),
             _ => None,
         })
     }
 
     /// Pumps and lets the executor run until the reply of `id` shows up (the io thread wakes the foreground), or 10 s pass.
-    fn await_reply(m: &gpui::Entity<super::Moe>, vcx: &mut Vcx, c: &mut Transport, id: &str) -> Result<Value, (ErrorCode, String)> {
+    fn await_reply(m: &gpui::Entity<super::Moe>, vcx: &mut Vcx, c: &mut Transport, id: moe_proto::RequestId) -> Result<Value, ProtoError> {
         let end = Instant::now() + Duration::from_secs(10);
         loop {
             vcx.run_until_parked();
@@ -271,7 +271,7 @@ mod tests {
         let (m, vcx) = moe(cx);
         let mut c = follower(&m, vcx);
         let id = c.send(Command::CouncilOverturn { decision: 9_999_999 });
-        let (code, _) = await_reply(&m, vcx, &mut c, &id).unwrap_err();
+        let code = await_reply(&m, vcx, &mut c, id).unwrap_err().code;
         assert_eq!(code, ErrorCode::NotFound);
         // The refusal made no change a follower would hear of.
         assert_eq!(settings_events(c.poll()).len(), 0);
@@ -293,10 +293,10 @@ mod tests {
         m.update(vcx, super::Moe::pump_in_process);
         // Awaited: the command is accepted and pumped, yet nothing answered and nothing changed until the flip landed
         // and the foreground task ran. A fire-and-forget would have replied (or moved the card) already.
-        assert!(reply_of(&mut c, &id).is_none(), "the reply must wait for the flip");
+        assert!(reply_of(&mut c, id).is_none(), "the reply must wait for the flip");
         assert_eq!(db_card(card).lane, "building", "the card moves only after the flip landed");
 
-        let r = await_reply(&m, vcx, &mut c, &id).unwrap();
+        let r = await_reply(&m, vcx, &mut c, id).unwrap();
         assert_eq!(r, json!({"decision": decision, "overturned": true}));
         let (d, _) = store::with("test: decision", |db| db.council_decision(decision)).flatten().unwrap();
         assert!(d.overturned, "the flag is on in the database when the reply arrives");
@@ -306,7 +306,7 @@ mod tests {
 
         // Once only: a second overturn changes nothing and is a conflict (the flip is the check).
         let id = c.send(Command::CouncilOverturn { decision });
-        let (code, _) = await_reply(&m, vcx, &mut c, &id).unwrap_err();
+        let code = await_reply(&m, vcx, &mut c, id).unwrap_err().code;
         assert_eq!(code, ErrorCode::Conflict);
         assert_eq!(settings_events(watcher.poll()).len(), 0);
     }

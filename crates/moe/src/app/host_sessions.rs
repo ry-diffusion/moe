@@ -299,9 +299,9 @@ fn bench_open_session() {
             let info = moe_proto::SessionInfo { session_id: key.clone(), title: String::new(), agent: "claude".into(), cwd: String::new(), status: moe_proto::SessionStatus::Idle, parent: None, plan: vec![], last_message: None, turns: 0, tokens: 0 };
             mirror.apply(moe_proto::Envelope { v: moe_proto::PROTOCOL, seq: 1, ts: 0, event: moe_proto::Event::SessionUpserted { session: info } });
             let (_, ask) = mirror.wanted(FIRST_PAGE).remove(0);
-            mirror.sent(&key, "p".into());
+            mirror.sent(&key, moe_proto::RequestId(7));
             drop(ask);
-            mirror.apply(moe_proto::Envelope { v: moe_proto::PROTOCOL, seq: 2, ts: 0, event: moe_proto::Event::Reply { id: "p".into(), data: reply } });
+            mirror.apply(moe_proto::Envelope { v: moe_proto::PROTOCOL, seq: 2, ts: 0, event: moe_proto::Event::Reply { id: moe_proto::RequestId(7), data: reply } });
             after.push(before.last().copied().unwrap() + t.elapsed());
             let whole = serde_json::to_string(&loaded.items).map_or(0, |s| s.len());
             shape = (total, bytes, whole);

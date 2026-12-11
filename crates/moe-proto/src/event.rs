@@ -1,7 +1,7 @@
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
-use crate::{CardView, ErrorCode, Item, Permission, SessionInfo, SessionStatus};
+use crate::{CardView, Item, ProtoError, RequestId, Permission, SessionInfo, SessionStatus};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -69,13 +69,13 @@ pub enum Event {
     Resync { head_seq: u64 },
     /// The successful answer to the command `id`.
     #[serde(rename = "result")]
-    Reply { id: String, data: Value },
+    Reply { id: RequestId, data: Value },
     /// A refused command (`id` is its id) or a connection-level problem (`id` absent).
     Error {
         #[serde(default, skip_serializing_if = "Option::is_none")]
-        id: Option<String>,
-        code: ErrorCode,
-        message: String,
+        id: Option<RequestId>,
+        #[serde(flatten)]
+        error: ProtoError,
     },
     /// An event kind from a newer daemon. Never serialized meaningfully; produced by [`Event::decode`]
     /// (and so by [`crate::Envelope`]) for a `type` this version does not know.
