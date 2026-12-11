@@ -301,9 +301,68 @@ pub fn shell_command(script: &str, login: bool) -> Command {
 // shortcut: the unix process-group runner lives in moe-acp (the single source); keep it there.
 pub use moe_acp::{run_in_process_group, run_in_process_group_observed, run_in_process_group_with_input};
 
+/// Fallback ceiling on macOS when `kern.maxfilesperproc` cannot be read.
+#[cfg(target_os = "macos")]
+const MACOS_NOFILE_FALLBACK: libc::rlim_t = 10240;
+
+/// The per-process file ceiling macOS accepts (`kern.maxfilesperproc`), or the fallback.
+#[cfg(target_os = "macos")]
+#[allow(unsafe_code)]
+fn macos_max_files_per_proc() -> libc::rlim_t {
+    let mut value: libc::c_int = 0;
+    let mut len = std::mem::size_of::<libc::c_int>();
+    // SAFETY: the name is a NUL-terminated string and `value`/`len` describe a valid c_int buffer.
+    let rc = unsafe { libc::sysctlbyname(c"kern.maxfilesperproc".as_ptr(), (&raw mut value).cast(), &raw mut len, std::ptr::null_mut(), 0) };
+    if rc == 0 && value > 0 { value as libc::rlim_t } else { MACOS_NOFILE_FALLBACK }
+}
+
+/// Raises this process's soft `RLIMIT_NOFILE` (card #499). launchd starts Moe with a soft limit of 256, which
+/// children (gates, sccache, holders, agents) inherit and then fail with "Too many open files".
+/// macOS: up to min(hard, kern.maxfilesperproc), never `RLIM_INFINITY` (setrlimit rejects it). Linux: up to the hard
+/// limit. Only this process (and what it spawns later) changes; launchd's own limit is untouched.
+/// Returns `(soft_before, soft_after)`; best effort, failures are logged and leave the limit as it was.
+#[allow(unsafe_code)]
+pub fn raise_nofile() -> Option<(u64, u64)> {
+    let mut lim = libc::rlimit { rlim_cur: 0, rlim_max: 0 };
+    // SAFETY: `lim` is a valid out-pointer for getrlimit.
+    if unsafe { libc::getrlimit(libc::RLIMIT_NOFILE, &raw mut lim) } != 0 {
+        tracing::warn!(error = %io::Error::last_os_error(), "nofile: getrlimit failed");
+        return None;
+    }
+    let before = lim.rlim_cur;
+    #[cfg(target_os = "macos")]
+    let ceiling = lim.rlim_max.min(macos_max_files_per_proc());
+    #[cfg(not(target_os = "macos"))]
+    let ceiling = lim.rlim_max;
+    if ceiling > before {
+        let want = libc::rlimit { rlim_cur: ceiling, rlim_max: lim.rlim_max };
+        // SAFETY: `want` is a valid rlimit with cur <= max.
+        if unsafe { libc::setrlimit(libc::RLIMIT_NOFILE, &raw const want) } != 0 {
+            tracing::warn!(error = %io::Error::last_os_error(), before, wanted = ceiling, "nofile: setrlimit failed");
+        }
+    }
+    // SAFETY: as above.
+    let after = if unsafe { libc::getrlimit(libc::RLIMIT_NOFILE, &raw mut lim) } == 0 { lim.rlim_cur } else { before };
+    tracing::info!(before, after, hard = lim.rlim_max, "nofile: soft limit raised");
+    Some((before, after))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    #[allow(unsafe_code)]
+    fn raise_nofile_lifts_soft_within_hard_and_children_inherit_it() {
+        let (before, after) = raise_nofile().expect("rlimit readable");
+        let mut lim = libc::rlimit { rlim_cur: 0, rlim_max: 0 };
+        assert_eq!(unsafe { libc::getrlimit(libc::RLIMIT_NOFILE, &raw mut lim) }, 0);
+        assert!(after >= before, "soft went down: {before} -> {after}");
+        assert!(after <= lim.rlim_max, "soft {after} above hard {}", lim.rlim_max);
+        assert_eq!(after, lim.rlim_cur);
+        let out = std::process::Command::new("/bin/sh").args(["-c", "ulimit -n"]).output().unwrap();
+        assert_eq!(String::from_utf8_lossy(&out.stdout).trim(), after.to_string());
+    }
 
     #[test]
     fn quotes_single_quote() {
