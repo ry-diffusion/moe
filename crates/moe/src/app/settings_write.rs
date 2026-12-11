@@ -74,16 +74,8 @@ impl Moe {
     /// The overturn button: `CouncilOverturn` through the in-process client. The reply comes after the awaited flip, so
     /// this only sends and pumps; it never waits. Refusals are logged by the reply's reader.
     pub(crate) fn overturn_via_client(&mut self, decision: i64, cx: &mut Context<Self>) {
-        let mut client = self.ui_client.take().unwrap_or_else(|| self.hub.connect());
-        // Late replies of earlier overturns are of no interest here: drain them so they do not pile up.
-        for env in crate::client::Client::poll(&mut client) {
-            if let moe_proto::Event::Error { id, error } = env.event {
-                tracing::warn!(?id, code = ?error.code, message = %error.message, "council overturn refused");
-            }
-        }
-        crate::client::Client::send(&mut client, Command::CouncilOverturn { decision });
-        self.ui_client = Some(client);
-        self.pump_in_process(cx);
+        // Nobody waits for the reply (client 0 has none): a refusal is logged by `council_overturn` itself.
+        self.council_overturn(0, moe_proto::RequestId(0), decision, cx);
     }
 }
 
@@ -204,7 +196,7 @@ mod tests {
         let events = settings_events(c.poll());
         // The follower's events arrive on the next flush: pump once.
         let events = if events.is_empty() {
-            m.update(vcx, super::Moe::pump_in_process);
+            crate::app::characterization::settle(&m, vcx);
             settings_events(c.poll())
         } else {
             events
@@ -254,7 +246,7 @@ mod tests {
         let end = Instant::now() + Duration::from_secs(10);
         loop {
             vcx.run_until_parked();
-            m.update(vcx, super::Moe::pump_in_process);
+            crate::app::characterization::settle(m, vcx);
             if let Some(r) = reply_of(c, id) {
                 return r;
             }
@@ -287,8 +279,10 @@ mod tests {
         let mut watcher = follower(&m, vcx);
 
         let id = c.send(Command::CouncilOverturn { decision });
-        m.update(vcx, super::Moe::pump_in_process);
-        // Awaited: the command is accepted and pumped, yet nothing answered and nothing changed until the flip landed
+        // The host passes the command to the shell; the shell starts the flip. Nothing else runs yet.
+        crate::app::characterization::served(&m, vcx);
+        m.update(vcx, super::super::Moe::run_hub_commands);
+        // Awaited: the command is accepted and run, yet nothing answered and nothing changed until the flip landed
         // and the foreground task ran. A fire-and-forget would have replied (or moved the card) already.
         assert!(reply_of(&mut c, id).is_none(), "the reply must wait for the flip");
         assert_eq!(db_card(card).lane, "building", "the card moves only after the flip landed");

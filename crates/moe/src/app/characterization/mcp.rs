@@ -30,18 +30,18 @@ pub(crate) fn call(m: &Entity<Moe>, vcx: &mut VisualTestContext, r: &moe_mcp::Re
 }
 
 fn session_mut(m: &Entity<Moe>, vcx: &mut VisualTestContext, id: u64, f: impl FnOnce(&mut moe_host::session::Session)) {
-    m.update(vcx, |m, _| f(m.session_mut(id).expect("session")));
+    m.update(vcx, |m, _| f(&mut m.session_mut(id).expect("session")));
 }
 
 /// The agent account of every Claude session sleeps: a message to it waits in `queued` instead of connecting an agent.
 pub(crate) fn put_claude_to_sleep(m: &Entity<Moe>, vcx: &mut VisualTestContext) {
     m.update(vcx, |m, _| {
-        m.host.sleeps.put(&sleep::key("claude", None), i64::MAX / 2);
+        m.with_host(|h| h.sleeps.put(&sleep::key("claude", None), i64::MAX / 2));
     });
 }
 
 fn queued_texts(m: &Entity<Moe>, vcx: &mut VisualTestContext, id: u64) -> Vec<(String, Option<String>)> {
-    m.update(vcx, |m, _| m.host.sessions.iter().find(|s| s.id == id).map_or_default(|s| s.queued.iter().map(|q| (q.text.clone(), q.system.clone())).collect()))
+    m.update(vcx, |m, _| m.with_host(|h| h.sessions.iter().find(|s| s.id == id).map_or_default(|s| s.queued.iter().map(|q| (q.text.clone(), q.system.clone())).collect())))
 }
 
 // ---- get_session / list_sessions -----------------------------------------------------------
@@ -260,7 +260,7 @@ fn start_session_creates_a_child_with_the_prompt(cx: &mut TestAppContext) {
     let key = v["session_id"].as_str().unwrap().to_string();
     assert_eq!(v.as_object().unwrap().len(), 2);
     let (parent, agent, title, queued, role) = m.update(vcx, |m, _| {
-        let s = m.host.sessions.iter().find(|s| s.key == key).expect("new session");
+        let s = m.with_host(|h| h.sessions.iter().find(|s| s.key == key).expect("new session").read_copy());
         (s.parent, s.agent, s.title.clone(), s.queued.iter().map(|q| q.text.clone()).collect::<Vec<_>>(), s.role.clone())
     });
     assert_eq!((parent, agent), (Some(boss), moe_acp::AgentKind::Claude));
@@ -288,9 +288,9 @@ fn stop_session_rules_and_replies(cx: &mut TestAppContext) {
     let r = stop(&m, vcx, "st-boss", "st-w1", false).unwrap();
     assert!(r.starts_with(&format!("cancelled: session {w1}'s turn stops")), "{r}");
     assert_eq!(stop(&m, vcx, "st-boss", "st-w1", true).unwrap(), format!("ended: session {w1} stopped and archived"));
-    let (archived, running) = m.update(vcx, |m, _| m.host.sessions.iter().find(|s| s.id == w1).map(|s| (s.archived, s.running)).unwrap());
+    let (archived, running) = m.update(vcx, |m, _| m.with_host(|h| h.sessions.iter().find(|s| s.id == w1).map(|s| (s.archived, s.running)).unwrap()));
     assert!(archived && !running);
-    assert!(!m.update(vcx, |m, _| m.host.sessions.iter().find(|s| s.id == w2).unwrap().archived), "the other worker is untouched");
+    assert!(!m.update(vcx, |m, _| m.with_host(|h| h.sessions.iter().find(|s| s.id == w2).unwrap().archived)), "the other worker is untouched");
 }
 
 // ---- board tools ---------------------------------------------------------------------------
@@ -385,7 +385,7 @@ fn board_move_from_done_is_refused_for_workers(cx: &mut TestAppContext) {
 fn spawn_worker_refusals(cx: &mut TestAppContext) {
     let (m, vcx) = moe(cx);
     // The refusals under test are not the disk one: the host's last disk reading says plenty is free, whatever this machine has.
-    m.update(vcx, |m, _| m.host.autopilot.data_free = Some((Some(1 << 40), std::time::Instant::now())));
+    m.update(vcx, |m, _| m.with_host(|h| h.autopilot.data_free = Some((Some(1 << 40), std::time::Instant::now()))));
     let project = "/nonexistent/343-sp";
     add_session(&m, vcx, "sp-coord", "coordinator", project);
     let mut busy = vec![];

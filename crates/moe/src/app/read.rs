@@ -3,17 +3,17 @@
 //! `resolve_session`, `select_cards`), and the pump that moves commands and events between the
 //! host and its [`crate::client`] clients.
 //!
-//! Nothing here runs per frame unless a view asked: `pump_in_process` returns at once when no
+//! Nothing here runs per frame unless a view asked: the hub is served on the host's thread; nothing waits when no
 //! command or change is queued.
 
 use std::path::Path;
 use std::sync::Arc;
 
 use moe_host::read::host_sessions_enabled;
-use moe_proto::{CardView, Command, ErrorCode, ProtoError, Reply};
+use moe_proto::{CardView, Command, ProtoError, Reply, RequestId};
 
 use super::*;
-use crate::client::{BoardMirror, Client, FIRST_PAGE, SeenSession, SessionMirror, Transport};
+use crate::client::{BoardMirror, Client, FIRST_PAGE, SessionMirror, Transport};
 use moe_host::orchestra::Shown;
 
 type Failure = ProtoError;
@@ -24,132 +24,52 @@ impl Moe {
         self.door_read_command(cmd, caller)
     }
 
-    /// Moves queued work between the host and its in-process clients: answers the commands, then
-    /// delivers the recorded changes as one batch. Returns at once when there is none.
-    pub fn pump_in_process(&mut self, cx: &mut Context<Self>) {
-        if self.hub.idle() {
-            return;
-        }
+    /// The commands the actor handed to the shell (writes, board and settings commands spawn GPUI work, so they run here), answered on
+    /// the hub. Called when the actor reports `Change::Hub`; never from a render.
+    pub(super) fn run_hub_commands(&mut self, cx: &mut Context<Self>) {
         let ts = u64::try_from(moe_db::now()).unwrap_or(0) * 1000;
-        let mut work = self.hub.take_deferred();
-        work.extend(self.hub.take_commands().into_iter().map(|(cid, id, cmd)| (cid, id, cmd, 0)));
-        for (cid, id, cmd, tries) in work {
-            tracing::debug!(%id, kind = cmd.kind(), tries, "in-process command");
-            // A read of a transcript that is not in memory (an archived session) starts its load and waits for it.
-            if let Some(sid) = self.door_unloaded_target(&cmd) {
-                let gone = tries > 0 && self.sessions().get(sid).is_some_and(|s| !s.transcript_loading() && !s.transcript_loaded());
-                if gone {
-                    self.hub.reply(cid, id, Err(ProtoError::new(ErrorCode::NotFound, "the stored transcript was not found")), ts);
-                } else {
-                    self.ensure_loaded(sid, cx);
-                    self.hub.defer((cid, id, cmd, tries.saturating_add(1)));
-                }
-                continue;
+        let queued = std::mem::take(&mut *self.hub_shell.lock().unwrap_or_else(std::sync::PoisonError::into_inner));
+        for (cid, id, cmd) in queued {
+            tracing::debug!(%id, kind = cmd.kind(), "in-process command for the shell");
+            if let Some(r) = self.shell_command(cid, id, &cmd, cx) {
+                self.hub.reply(cid, id, r, ts);
             }
-            let r = match cmd {
-                Command::NewSession { .. } | Command::Send { .. } | Command::Steer { .. } | Command::Cancel { .. } | Command::Stop { .. } | Command::AnswerPermission { .. } | Command::Archive { .. } | Command::UploadBlob { .. } => self.write_command(&cmd, None, cx),
-                Command::MoveCard { .. } | Command::DecideCard { .. } | Command::AcknowledgeConsequences { .. } => self.board_command(&cmd, None, None, cx),
-                Command::SetAutopilot { .. } | Command::SetGate { .. } | Command::SetFsd { .. } | Command::SetCouncilPick { .. } => self.settings_command(&cmd, cx),
-                // Answered by the awaited task, after the flip landed (see `council_overturn`).
-                Command::CouncilOverturn { decision } => {
-                    self.council_overturn(cid, id, decision, cx);
-                    continue;
-                }
-                _ => self.read_command(&cmd, None),
-            };
-            self.hub.reply(cid, id, r, ts);
-        }
-        if self.hub.sessions_watched() {
-            self.hub.diff_sessions(ts, |seen| self.diff_sessions(seen));
         }
         self.hub.flush(ts);
     }
 
-    /// The events for what changed in the sessions since the followers were last told (see [`SeenSession`]):
-    /// a new or changed session is `SessionUpserted`, a new status `StatusChanged`, each new transcript item
-    /// `ItemAppended`, a changed last item `ItemUpdated`. A session seen for the first time gets only its
-    /// `SessionUpserted`: the transcript comes by `GetSession`/`GetTranscriptPage`.
-    fn diff_sessions(&self, seen: &mut std::collections::HashMap<String, SeenSession>) -> Vec<moe_proto::Event> {
-        use moe_proto::Event;
-        let mut out = Vec::new();
-        for s in self.sessions().all() {
-            let Some(info) = self.door_session_info(s.id(), Some(moe_host::mcp_rules::LAST_MESSAGE_CUT)) else { continue };
-            let (items, key) = (&s.transcript().items, info.session_id.clone());
-            let Some(old) = seen.get_mut(&key) else {
-                out.push(Event::SessionUpserted { session: info.clone() });
-                seen.insert(key, SeenSession { info, loaded: s.transcript_loaded(), items: items.len(), last_item: items.last().cloned(), open_permissions: Vec::new() });
-                continue;
-            };
-            // A transcript that just came in from the store is not an append: followers read it by page.
-            if s.transcript_loaded() && !old.loaded {
-                old.loaded = true;
-                old.items = items.len();
-                old.last_item = items.last().cloned();
-                old.open_permissions.clear();
+    /// Runs a command the shell owns: the answer, or `None` when it answers later by itself (`CouncilOverturn`).
+    pub(crate) fn shell_command(&mut self, cid: u64, id: RequestId, cmd: &Command, cx: &mut Context<Self>) -> Option<Result<Reply, Failure>> {
+        Some(match cmd {
+            Command::NewSession { .. } | Command::Send { .. } | Command::Steer { .. } | Command::Cancel { .. } | Command::Stop { .. } | Command::AnswerPermission { .. } | Command::Archive { .. } | Command::UploadBlob { .. } => self.write_command(cmd, None, cx),
+            Command::MoveCard { .. } | Command::DecideCard { .. } | Command::AcknowledgeConsequences { .. } => self.board_command(cmd, None, None, cx),
+            Command::SetAutopilot { .. } | Command::SetGate { .. } | Command::SetFsd { .. } | Command::SetCouncilPick { .. } => self.settings_command(cmd, cx),
+            // Answered by the awaited task, after the flip landed (see `council_overturn`).
+            Command::CouncilOverturn { decision } => {
+                self.council_overturn(cid, id, *decision, cx);
+                return None;
             }
-            if old.info.status != info.status {
-                out.push(Event::StatusChanged { session_id: key.clone(), status: info.status });
-            }
-            if old.info != info {
-                out.push(Event::SessionUpserted { session: info.clone() });
-            }
-            if items.len() > old.items {
-                for (index, item) in items.iter().enumerate().skip(old.items) {
-                    out.push(Event::ItemAppended { session_id: key.clone(), index, item: item.clone() });
-                    // A request still waiting for an answer (the auto-answer rules have already had their say).
-                    if let moe_proto::Item::Permission(p) = item
-                        && p.answer.is_none()
-                    {
-                        out.push(Event::PermissionRequested { session_id: key.clone(), index, permission: p.clone() });
-                        old.open_permissions.push(index);
-                    }
-                }
-            } else if let (Some(last), true) = (items.last(), items.len() == old.items)
-                && old.last_item.as_ref() != Some(last)
-            {
-                out.push(Event::ItemUpdated { session_id: key.clone(), index: items.len() - 1, item: last.clone() });
-            }
-            // An answered request that is no longer the last item still changed: say so once.
-            let last = items.len().wrapping_sub(1);
-            let answered: Vec<usize> = old.open_permissions.iter().copied().filter(|i| !matches!(items.get(*i), Some(moe_proto::Item::Permission(p)) if p.answer.is_none())).collect();
-            for index in answered {
-                old.open_permissions.retain(|i| *i != index);
-                if index != last && let Some(item) = items.get(index) {
-                    out.push(Event::ItemUpdated { session_id: key.clone(), index, item: item.clone() });
-                }
-            }
-            if items.len() != old.items || old.last_item.as_ref() != items.last() {
-                old.last_item = items.last().cloned();
-            }
-            old.items = items.len();
-            old.info = info;
-        }
-        seen.retain(|k, _| self.sessions().by_key(k).is_some());
-        out
+            _ => self.read_command(cmd, None),
+        })
     }
 
     /// The board view's cards of `project`, read through the in-process client and kept current by
     /// its events (ADR 0049, phase 1.3). The mirror is built on first use.
-    pub fn board_cards_via_client(&mut self, project: &Path, cx: &mut Context<Self>) -> Arc<Vec<CardView>> {
+    pub fn board_cards_via_client(&mut self, project: &Path, _cx: &mut Context<Self>) -> Arc<Vec<CardView>> {
         let mut bc = self.board_client.take().unwrap_or_else(|| {
             let mut t = self.hub.connect();
             let Transport::InProcess(ip) = &mut t;
             ip.follow_board();
             (t, BoardMirror::default())
         });
-        // The first pull (and a resync) fetches a snapshot; the rest is events. Two rounds at most.
-        for _ in 0..2 {
-            if bc.1.needs_fetch() {
-                let id = bc.0.send(Command::BoardSnapshot { project: None, card: None, lanes: vec![], all: Some(true) });
-                bc.1.fetch_sent(id);
-            }
-            self.pump_in_process(cx);
-            for env in bc.0.poll() {
-                bc.1.apply(env);
-            }
-            if bc.1.loaded() {
-                break;
-            }
+        // The first pull (and a resync) asks for a snapshot; the answer and the events after it arrive from the actor and are folded
+        // in on the next call, after `Change::Hub` repainted. Nothing here waits for the host (a render calls this).
+        if bc.1.needs_fetch() {
+            let id = bc.0.send(Command::BoardSnapshot { project: None, card: None, lanes: vec![], all: Some(true) });
+            bc.1.fetch_sent(id);
+        }
+        for env in bc.0.poll() {
+            bc.1.apply(env);
         }
         let cards = bc.1.project(&moe_host::orchestra::project_key(project));
         self.board_client = Some(bc);
@@ -159,26 +79,19 @@ impl Moe {
     /// Runs the session mirror up to date: the host pumps, the follower's events and page answers fold in, and the
     /// pages the mirror still wants are asked for (a few rounds at most, so a quiet call costs a check).
     /// Only with [`host_sessions_enabled`]; the views keep reading `Session::t` until they move (#350).
-    pub fn sync_session_mirror(&mut self, cx: &mut Context<Self>) {
+    pub fn sync_session_mirror(&mut self, _cx: &mut Context<Self>) {
         let mut sc = self.session_client.take().unwrap_or_else(|| {
             let mut t = self.hub.connect();
             let Transport::InProcess(ip) = &mut t;
             ip.follow_sessions();
             (t, SessionMirror::default())
         });
-        for _ in 0..3 {
-            for (key, cmd) in sc.1.wanted(FIRST_PAGE) {
-                let id = sc.0.send(cmd);
-                sc.1.sent(&key, id);
-            }
-            self.pump_in_process(cx);
-            let got = sc.0.poll();
-            if got.is_empty() {
-                break;
-            }
-            for env in got {
-                sc.1.apply(env);
-            }
+        for (key, cmd) in sc.1.wanted(FIRST_PAGE) {
+            let id = sc.0.send(cmd);
+            sc.1.sent(&key, id);
+        }
+        for env in sc.0.poll() {
+            sc.1.apply(env);
         }
         self.session_client = Some(sc);
     }
@@ -218,7 +131,7 @@ mod tests {
 
     fn give_history(m: &gpui::Entity<Moe>, vcx: &mut gpui::VisualTestContext, id: u64, parent: u64) {
         m.update(vcx, |m, _| {
-            let s = m.session_mut(id).unwrap();
+            let mut s = m.session_mut(id).unwrap();
             s.parent = Some(parent);
             s.title = "Kid".into();
             s.t.apply(&json!({"update": {"sessionUpdate": "plan", "entries": [{"content": "a", "status": "completed"}, {"content": "b", "status": "in_progress"}]}}));
@@ -239,7 +152,7 @@ mod tests {
         assert_eq!(mcp["last_message"].as_str().map(str::len), Some(450), "whole, never cut");
         // The item pages are the same transcript, newest page first.
         let page = ask(&m, vcx, Command::GetTranscriptPage { session_id: "par-kid".into(), before: None, limit: 1 }, Some(boss));
-        let total = m.update(vcx, |m, _| m.host.sessions.iter().find(|s| s.id == kid).unwrap().t.items.len());
+        let total = m.update(vcx, |m, _| m.with_host(|h| h.sessions.iter().find(|s| s.id == kid).unwrap().t.items.len()));
         assert_eq!(page["total"], total);
         assert_eq!(page["items"].as_array().unwrap().len(), 1);
         assert_eq!(page["items"][0]["index"], total - 1);
@@ -316,16 +229,14 @@ mod tests {
             m.put_card_in_cache(&card);
             assert!(m.hub.idle(), "no subscriber, no change record");
         });
-        let first = m.update(vcx, |m, cx| m.board_cards_via_client(Path::new("/tmp/pm"), cx));
+        let first = crate::app::characterization::board_cards(&m, vcx, "/tmp/pm");
         assert!(first.iter().any(|c| c.id == id && c.lane == Lane::Inbox));
         // A move in the cache reaches the next read as an event, not as a refetch.
         let moved = card.moved("building", Some("go"), moe_db::now()).unwrap();
-        let (cards, queued) = m.update(vcx, |m, cx| {
-            m.put_card_in_cache(&moved);
-            let queued = !m.hub.idle();
-            (m.board_cards_via_client(Path::new("/tmp/pm"), cx), queued)
-        });
-        assert!(queued, "the change was recorded for the follower");
+        m.update(vcx, |m, _| m.put_card_in_cache(&moved));
+        // The change was recorded for the follower and the host flushed it as an event; the next read folds it in.
+        crate::app::characterization::settle(&m, vcx);
+        let cards = m.update(vcx, |m, cx| m.board_cards_via_client(Path::new("/tmp/pm"), cx));
         let c = cards.iter().find(|c| c.id == id).unwrap();
         assert_eq!((c.lane, c.note.as_str()), (Lane::Building, "go"));
         // Quiet frames cost a check: nothing queued, the same Arc comes back.
@@ -348,14 +259,14 @@ mod tests {
             t
         });
         let mut pull = |m: &gpui::Entity<Moe>, vcx: &mut gpui::VisualTestContext| {
-            m.update(vcx, Moe::pump_in_process);
+            crate::app::characterization::settle(m, vcx);
             client.poll().into_iter().map(|e| e.event).collect::<Vec<_>>()
         };
         let first = pull(&m, vcx);
         assert!(first.iter().any(|e| matches!(e, moe_proto::Event::SessionUpserted { session } if session.session_id == "ev-s")));
         assert!(pull(&m, vcx).is_empty(), "nothing changed, nothing sent");
         m.update(vcx, |m, _| {
-            let s = m.session_mut(id).unwrap();
+            let mut s = m.session_mut(id).unwrap();
             s.running = true;
             s.t.items.push(moe_core::Item::Chapter { title: "one".into() });
             s.t.items.push(moe_core::Item::Chapter { title: "two".into() });

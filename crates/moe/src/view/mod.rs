@@ -314,6 +314,8 @@ mod glyph_tests {
 
 impl Render for Moe {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        // Nothing a frame reads may wait for the Host's mailbox (card #502): the guard counts it if something does.
+        let _no_waiting = moe_host::actor::render_scope();
         let p = Pal::of(cx);
         self.sync_placeholder(window, cx);
         // A new question card takes the keyboard, unless the user is mid-message (Claude yields to a draft too).
