@@ -9,7 +9,8 @@ use std::path::Path;
 /// History: 230 (#502) -> 181 (#505, posts) -> 172 (#507: the UI's actions await in a spawn; what is left is the lifecycle and the
 /// orchestration of #508, the Commands that answer in the same call, and the reads of startup and the ticks).
 // #508a: 172 -> 169 (retry and retry_tick on the actor) -> 167 (reattach on the actor).
-const BASELINE: usize = 167;
+// #514: 167 -> 166 (models discovered post to the Host) -> 163 (connect on the actor) -> 159 (migrate on the actor).
+const BASELINE: usize = 159;
 
 fn door() -> String {
     std::fs::read_to_string(Path::new(env!("CARGO_MANIFEST_DIR")).join("src/app/host_door.rs")).expect("host_door.rs")

@@ -13,7 +13,7 @@ impl Moe {
         // The Host's half of the settings is read where it lives (on the actor), after every change posted before this one: the UI
         // thread hands over its own half, owned, and does not wait (card #507).
         let (lang, agent, cwd, level) = (self.i18n.lang.code().to_string(), self.agent.code().to_string(), self.cwd.clone(), self.level.code().to_string());
-        let (thinking, thinking_display, perm_mode) = (self.thinking_expanded, self.thinking_display.clone(), self.new_perm_mode.clone());
+        let (thinking, perm_mode) = (self.thinking_expanded, self.new_perm_mode.clone());
         let (inspector, sidebar, notifications) = (self.inspector_open, self.sidebar_open, self.notifications);
         let (feat_blast_radius, start_figcraft, design_thumb_h) = (self.feat_blast_radius, self.start_figcraft, self.design_thumb_h);
         let (auto_archive, io_warning, progress_in_header) = (self.auto_archive, self.io_warning, self.toasts.header());
@@ -32,7 +32,7 @@ impl Moe {
             plugins: h.plugins,
             plugin_approved: h.plugin_approved,
             thinking: Some(thinking),
-            thinking_display: Some(thinking_display),
+            thinking_display: Some(h.thinking_display),
             perm_mode: Some(perm_mode),
             inspector: Some(inspector),
             sidebar: Some(sidebar),
@@ -52,6 +52,17 @@ impl Moe {
             push_url,
             keep_awake: Some(h.keep_awake),
         });
+    }
+
+    /// How thinking shows, as the Host published it.
+    pub fn thinking_display(&self) -> &str {
+        &self.snap.thinking_display
+    }
+
+    /// The window's choice of how thinking shows: the Host keeps it for the next connect and the saved settings (card #514).
+    pub fn set_thinking_display(&mut self, value: String) {
+        self.door_set_thinking_display(value);
+        self.save_settings();
     }
 
     pub fn set_keep_awake_mode(&mut self, mode: moe_host::keep_awake::KeepAwakeMode, cx: &mut Context<Self>) {

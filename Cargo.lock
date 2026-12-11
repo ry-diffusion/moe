@@ -5569,6 +5569,7 @@ dependencies = [
  "moe-db",
  "moe-figcraft",
  "moe-i18n",
+ "moe-mcp",
  "moe-plugins",
  "moe-proto",
  "moe-tmp",

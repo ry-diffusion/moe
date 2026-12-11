@@ -96,7 +96,7 @@ impl SettingsFingerprint {
         Self {
             lang: m.i18n.lang,
             level: m.level,
-            thinking_display: m.thinking_display.clone(),
+            thinking_display: m.thinking_display().to_string(),
             thinking_expanded: m.thinking_expanded,
             notifications: m.notifications,
             agent: m.agent,
@@ -390,11 +390,10 @@ impl Render for SettingsWindow {
                         i.t("set-thinking-display"),
                         SettingField::dropdown(
                             ["summarized", "highlights", "omitted"].iter().map(|k| (SharedString::from(*k), SharedString::from(i.t(&format!("thinking-{k}"))))).collect(),
-                            move |cx| SharedString::from(td_get.read(cx).thinking_display.clone()),
+                            move |cx| SharedString::from(td_get.read(cx).thinking_display().to_string()),
                             move |v, cx| {
                                 td_set.update(cx, |m, cx| {
-                                    m.thinking_display = v.to_string();
-                                    m.save_settings();
+                                    m.set_thinking_display(v.to_string());
                                     cx.notify();
                                 });
                             },

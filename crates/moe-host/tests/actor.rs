@@ -461,3 +461,128 @@ fn a_queued_message_is_delivered_exactly_once_across_a_reattach() {
     assert_eq!(delivered.load(Ordering::SeqCst), 1, "delivered once, never twice");
     assert!(h.snapshot().sessions[0].queued.is_empty());
 }
+
+// ---- card #514: the state connect depends on lives on the Host and reaches the shell by the snapshot ----
+
+#[test]
+fn thinking_display_set_from_the_window_reaches_the_host_and_the_snapshot() {
+    let actor = actor_with(&[]);
+    let h = actor.handle();
+    assert_eq!(h.snapshot().thinking_display, "summarized", "the default of the setting");
+    h.post(|host| host.thinking_display = "omitted".into());
+    h.read("barrier", |_| ()).unwrap();
+    assert_eq!(h.snapshot().thinking_display, "omitted");
+    // What the next connect reads is the Host's own value, the same one the settings are saved from.
+    assert_eq!(h.read("next connect", |host| host.thinking_display.clone()).unwrap(), "omitted");
+}
+
+#[test]
+fn discovered_models_reach_the_picker_by_the_snapshot_and_a_live_list_wins() {
+    let actor = actor_with(&["a"]);
+    let h = actor.handle();
+    let fallback = h.snapshot().models_for(AgentKind::Codex);
+    assert_eq!(fallback, moe_host::session::default_models(AgentKind::Codex), "nothing found yet: the built-in list");
+    let found = vec![moe_host::session::ModelOpt { id: "gpt-x".into(), name: "GPT X".into(), efforts: vec![] }];
+    let f = found.clone();
+    h.post(move |host| host.models_discovered(vec![(AgentKind::Codex, f)]));
+    h.read("barrier", |_| ()).unwrap();
+    let ids = |v: Vec<moe_host::session::ModelOpt>| v.into_iter().map(|m| m.id).collect::<Vec<_>>();
+    assert_eq!(ids(h.snapshot().models_for(AgentKind::Codex)), ["gpt-x"]);
+    // An agent that connects and lists its models replaces the discovered list for its engine.
+    let live = vec![moe_host::session::ModelOpt { id: "gpt-live".into(), name: "Live".into(), efforts: vec![] }];
+    h.post(move |host| {
+        host.discovered_models.insert(AgentKind::Codex, live);
+    });
+    h.read("barrier", |_| ()).unwrap();
+    assert_eq!(ids(h.snapshot().models_for(AgentKind::Codex)), ["gpt-live"]);
+    // Later discovery never overwrites it (a startup race).
+    h.post(move |host| host.models_discovered(vec![(AgentKind::Codex, found)]));
+    h.read("barrier", |_| ()).unwrap();
+    assert_eq!(ids(h.snapshot().models_for(AgentKind::Codex)), ["gpt-live"]);
+}
+
+#[test]
+fn the_plugins_shared_state_is_published_by_the_host() {
+    let actor = actor_with(&[]);
+    let h = actor.handle();
+    let published = h.snapshot().plugin_shared.clone();
+    let owned = h.read("shared", |host| host.plugins.shared.clone()).unwrap();
+    assert!(std::sync::Arc::ptr_eq(&published, &owned), "the views and the connect read the one the Host owns");
+}
+
+#[test]
+fn the_language_of_the_host_follows_the_setting_with_one_instance() {
+    let actor = actor_with(&[]);
+    let h = actor.handle();
+    h.post(|host| host.set_lang(moe_i18n::Lang::PtBr));
+    let t = h.read("t", |host| host.i18n.t("connect-hint")).unwrap();
+    assert!(t.starts_with("Se o agente"), "{t}");
+    h.post(|host| host.set_lang(moe_i18n::Lang::En));
+    let t = h.read("t", |host| host.i18n.t("connect-hint")).unwrap();
+    assert!(t.starts_with("If the agent"), "{t}");
+    // The text the migration answers an open permission with is the Host's too.
+    assert_eq!(h.read("t", |host| host.i18n.t("migrate-permission-expired")).unwrap(), "Expired on migration");
+    h.post(|host| host.set_lang(moe_i18n::Lang::PtBr));
+    assert_eq!(h.read("t", |host| host.i18n.t("migrate-permission-expired")).unwrap(), "Expirada na migração");
+}
+
+/// Card #514: a connect lands on the actor under the generation guard (ADR 0031/0033). A superseded open changes and parks nothing; the
+/// current one that failed puts the error and the hint (in the Host's language) in the transcript and parks nothing for the shell.
+#[test]
+fn a_connect_lands_on_the_actor_only_for_the_current_generation() {
+    let actor = actor_with(&["c"]);
+    let h = actor.handle();
+    h.post(|host| host.set_lang(moe_i18n::Lang::PtBr));
+    let generation = h
+        .call("connecting", |host| {
+            host.sessions[0].connecting = true;
+            host.sessions[0].connection.advance()
+        })
+        .unwrap();
+    let failed = || Err(moe_acp::AcpError::Hold("no agent".into()));
+    let channel = || futures::channel::mpsc::unbounded().1;
+    let items = |h: &HostHandle| h.read("items", |host| (host.sessions[0].connecting, host.sessions[0].failed, host.sessions[0].t.items.len(), host.done.lock().unwrap().connected.len())).unwrap();
+    // A stale landing: nothing changes.
+    h.call("stale", move |host| host.connect_landed(1, generation - 1, failed(), channel())).unwrap();
+    assert_eq!(items(&h), (true, false, 0, 0), "a superseded connection changes nothing");
+    // The current one failed: the session stops connecting, keeps the failure, and the hint follows the error.
+    h.call("failed", move |host| host.connect_landed(1, generation, failed(), channel())).unwrap();
+    let (connecting, failed, n, parked) = items(&h);
+    assert!(!connecting && failed && n == 1 && parked == 0);
+    let text = h.read("text", |host| match &host.sessions[0].t.items[0] {
+        moe_core::Item::Error { text } => text.clone(),
+        other => panic!("{other:?}"),
+    })
+    .unwrap();
+    assert!(text.ends_with("Se o agente pedir login, rode ele uma vez no terminal (claude, codex ou agy) e tente de novo."), "{text}");
+}
+
+/// Card #514: the connect is refused while a reattach is in flight (ADR 0042): nothing is marked connecting, nothing is spawned.
+#[test]
+fn a_connect_is_refused_while_a_reattach_is_in_flight() {
+    let actor = actor_with(&["c"]);
+    let h = actor.handle();
+    h.post(|host| host.sessions[0].reattaching = true);
+    h.post(|host| host.connect(1));
+    h.read("barrier", |_| ()).unwrap();
+    assert!(!h.snapshot().sessions[0].connecting);
+    // And a session that is not there is not an error.
+    h.post(|host| host.connect(99));
+    h.read("barrier", |_| ()).unwrap();
+}
+
+/// Card #514: an action for a session the Host does not have (not added yet, or already deleted) is refused quietly, never a panic: a
+/// connect, the token landing of a connect, a connect landing, and a migration all leave the Host as they found it.
+#[test]
+fn actions_for_a_session_the_host_does_not_have_are_refused_quietly() {
+    let actor = actor_with(&["only"]);
+    let h = actor.handle();
+    h.post(|host| host.connect(99));
+    h.post(|host| host.connect_with_token(99, Some("t".into())));
+    h.post(|host| host.migrate_session(99, AgentKind::Codex, None, None));
+    h.post(|host| host.connect_landed(99, 1, Err(moe_acp::AcpError::Hold("x".into())), futures::channel::mpsc::unbounded().1));
+    h.read("barrier", |_| ()).unwrap();
+    let (n, parked) = h.read("state", |host| { let done = host.done.lock().unwrap(); (host.sessions.len(), done.migrated.len() + done.connected.len()) }).unwrap();
+    assert_eq!((n, parked), (1, 0));
+    assert!(h.call("still serving", |_| true).unwrap(), "the actor is alive");
+}
