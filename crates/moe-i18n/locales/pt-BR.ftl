@@ -2,7 +2,7 @@
 
 composer-placeholder = Descreva uma tarefa ou faça uma pergunta
 pick-folder = Escolha a pasta do projeto
-attach = Anexar imagens (⇧⌘A)
+attach = Anexar arquivos ou imagens (⇧⌘A)
 loading-conversation = Carregando a conversa…
 connect-hint = Se o agente pedir login, rode ele uma vez no terminal (claude, codex ou agy) e tente de novo.
 untitled = Nova sessão
@@ -749,6 +749,9 @@ panel-open-popup = Abrir como popup
 panel-open-tile = Abrir como bloco
 panel-to-dock = Mover para o dock
 panel-dock-back = Devolver ao dock
+file-folder = Pasta
+file-reveal = Mostrar na pasta
+file-unreachable = O Moe não consegue abrir este caminho, então o agente talvez também não alcance.
 design-chip-loading = Carregando o design…
 design-chip-unavailable = Detalhes indisponíveis, só a prévia
 design-thumb-smaller = Miniaturas menores

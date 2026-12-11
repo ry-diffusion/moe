@@ -170,8 +170,12 @@ impl Transcript {
     }
 
     pub fn push_user(&mut self, text: String, images: Vec<Img>) {
+        self.push_user_files(text, images, vec![]);
+    }
+
+    pub fn push_user_files(&mut self, text: String, images: Vec<Img>, files: Vec<FileRef>) {
         let at = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_secs());
-        self.items.push(Item::User { text, images, at, system: None });
+        self.items.push(Item::User { text, images, files, at, system: None });
         // From here the prompt's own turn shows the work.
         self.awake = None;
         self.suggestion = None;

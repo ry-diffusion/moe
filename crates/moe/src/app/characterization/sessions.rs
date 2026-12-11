@@ -35,7 +35,7 @@ fn a_fork_carries_the_conversation_and_a_rewind_cuts_it(cx: &mut TestAppContext)
         let n = m.host.session(f).unwrap();
         assert!(n.fork_context && n.title.ends_with("(fork)") && n.t.items.len() == 1);
         assert_eq!(m.host.fork_seed(a, None).unwrap().items.len(), 2);
-        let (text, _) = m.host.rewind_session(a, 1).unwrap();
+        let (text, _, _) = m.host.rewind_session(a, 1).unwrap();
         assert_eq!(text, "two");
         let s = m.host.session(a).unwrap();
         assert!(matches!(&s.t.items[..], [Item::User { .. }]) && s.fork_context && s.t.resume.is_none());

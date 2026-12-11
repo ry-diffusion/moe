@@ -72,12 +72,12 @@ impl Transcript {
                 let img = block_image(&u["content"]);
                 if let Some(name) = u["_meta"]["moe"]["plugin"].as_str() {
                     // A plugin speaking between turns: its own compact row, never merged into the user's bubble.
-                    self.items.push(Item::User { text, images: img.into_iter().collect(), at: 0, system: Some(format!("plugin:{name}")) });
+                    self.items.push(Item::User { text, images: img.into_iter().collect(), files: vec![], at: 0, system: Some(format!("plugin:{name}")) });
                 } else if let Some(Item::User { text: t, images, system: None, .. }) = self.items.last_mut() {
                     t.push_str(&text);
                     images.extend(img);
                 } else {
-                    self.items.push(Item::User { text, images: img.into_iter().collect(), at: 0, system: None });
+                    self.items.push(Item::User { text, images: img.into_iter().collect(), files: vec![], at: 0, system: None });
                 }
             }
             "tool_call" => {

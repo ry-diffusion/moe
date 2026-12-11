@@ -143,17 +143,18 @@ impl Moe {
 
     /// Sends user message `idx` again as a new turn.
     pub fn retry(&mut self, sid: u64, idx: usize, cx: &mut Context<Self>) {
-        let Some(Item::User { text, images, .. }) = self.host.sessions.iter().find(|s| s.id == sid).and_then(|s| s.t.items.get(idx)).cloned() else { return };
+        let Some(Item::User { text, images, files, .. }) = self.host.sessions.iter().find(|s| s.id == sid).and_then(|s| s.t.items.get(idx)).cloned() else { return };
         if self.host.sessions.iter().any(|s| s.id == sid && s.running) {
             return;
         }
-        self.send_user(sid, text, images, cx);
+        self.send_user_files(sid, text, images, files, cx);
     }
 
     /// Puts user message `idx` back in the composer to edit and resend.
     pub fn edit_message(&mut self, sid: u64, idx: usize, window: &mut Window, cx: &mut Context<Self>) {
-        let Some(Item::User { text, images, .. }) = self.host.sessions.iter().find(|s| s.id == sid).and_then(|s| s.t.items.get(idx)).cloned() else { return };
+        let Some(Item::User { text, images, files, .. }) = self.host.sessions.iter().find(|s| s.id == sid).and_then(|s| s.t.items.get(idx)).cloned() else { return };
         self.restore_attachments(images, true);
+        self.files = files;
         self.composer.update(cx, |st, cx| {
             fill_composer(st, text, window, cx);
         });
@@ -238,9 +239,9 @@ impl Moe {
     /// Rewinds session `sid` to user message `idx`, optionally restoring worktree files from its
     /// hidden checkpoint ref after saving a pre-rewind safety backup (ADR 0020).
     pub fn perform_rewind(&mut self, sid: u64, idx: usize, restore_files: bool, window: &mut Window, cx: &mut Context<Self>) {
-        let Some((cwd, key, text, images, was_running)) = self.host.sessions.iter().find(|s| s.id == sid).and_then(|s| {
-            let Item::User { text, images, .. } = s.t.items.get(idx)? else { return None };
-            Some((s.cwd.clone(), s.key.clone(), text.clone(), images.clone(), s.running))
+        let Some((cwd, key, text, images, files, was_running)) = self.host.sessions.iter().find(|s| s.id == sid).and_then(|s| {
+            let Item::User { text, images, files, .. } = s.t.items.get(idx)? else { return None };
+            Some((s.cwd.clone(), s.key.clone(), text.clone(), images.clone(), files.clone(), s.running))
         }) else {
             return;
         };
@@ -260,6 +261,7 @@ impl Moe {
         self.host.rewind_session(sid, idx);
         self.list_key = None;
         self.restore_attachments(images, true);
+        self.files = files;
         self.composer.update(cx, |st, cx| {
             fill_composer(st, text, window, cx);
         });
@@ -520,7 +522,7 @@ impl Moe {
         s.last_seq = 0;
         s.t = moe_core::Transcript::default();
         if let Some(text) = instructions {
-            s.t.items.push(Item::User { text: text.clone(), images: vec![], at: moe_db::now() as u64, system: Some("orchestrator".into()) });
+            s.t.items.push(Item::User { text: text.clone(), images: vec![], files: vec![], at: moe_db::now() as u64, system: Some("orchestrator".into()) });
             s.preamble = Some(text);
         }
         self.host.coord_queue.remove(&id);

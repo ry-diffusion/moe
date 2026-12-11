@@ -36,7 +36,7 @@ pub enum Next {
     /// A system note (`migrate` handoff, notices) of kind `kind`.
     System { text: String, kind: String },
     /// A message of the user.
-    User { text: String, images: Vec<Img> },
+    User { text: String, images: Vec<Img>, files: Vec<moe_core::FileRef> },
 }
 
 /// A steer to send: the connection, the agent's session id and the content blocks.
@@ -108,7 +108,7 @@ impl Host {
         let m = s.queued.remove(0);
         Some(match m.system {
             Some(kind) => Next::System { text: m.text, kind },
-            None => Next::User { text: m.text, images: m.images },
+            None => Next::User { text: m.text, images: m.images, files: m.files },
         })
     }
 

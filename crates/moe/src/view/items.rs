@@ -99,7 +99,7 @@ impl Moe {
                     ))
                     .into_any_element()
             }
-            Item::User { text, images, at, .. } => {
+            Item::User { text, images, files, at, .. } => {
                 let ago_text = (*at > 0).then(|| ago(std::time::UNIX_EPOCH + Duration::from_secs(*at)));
                 let copy_text = text.clone();
                 let act = |id: &'static str, ic: &'static str, tip: String| {
@@ -120,7 +120,7 @@ impl Moe {
                     .w_full()
                     .items_end()
                     .gap(z(4.))
-                    .child(self.user_bubble(eid("umd", k), text, images, &p, cx))
+                    .child(self.user_bubble(eid("umd", k), text, images, files, &p, cx))
                     // Claude's footer under your message, on hover: time, fork, retry, edit, copy.
                     .child(
                         h_flex()

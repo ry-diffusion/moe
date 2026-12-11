@@ -176,6 +176,7 @@ pub struct PendingMessage {
     pub id: u64,
     pub text: String,
     pub images: Vec<moe_core::Img>,
+    pub files: Vec<moe_core::FileRef>,
     pub system: Option<String>,
     pub steering: bool,
     pub changing: bool,
@@ -188,7 +189,12 @@ impl PendingMessage {
         static NEXT: AtomicU64 = AtomicU64::new(0);
         // Holder processes can outlive the UI and still emit receipts from an earlier launch.
         let id = moe_core::now_ms().saturating_mul(1_000) + NEXT.fetch_add(1, Ordering::Relaxed);
-        Self { id, text, images, system: system.map(str::to_string), steering: false, changing: false, take_back_failed: false }
+        Self { id, text, images, files: vec![], system: system.map(str::to_string), steering: false, changing: false, take_back_failed: false }
+    }
+
+    pub fn with_files(mut self, files: Vec<moe_core::FileRef>) -> Self {
+        self.files = files;
+        self
     }
 }
 
@@ -553,6 +559,7 @@ impl Session {
             self.t.items.push(moe_core::Item::User {
                 text: message.text,
                 images: message.images,
+                files: message.files,
                 at: moe_db::now() as u64,
                 system: message.system,
             });
@@ -689,7 +696,7 @@ impl moe_proto::SessionRead for Session {
         self.idle_compact_state_near(enabled, near_limit, now)
     }
     fn queued(&self) -> Box<dyn Iterator<Item = moe_proto::QueuedRead<'_>> + '_> {
-        Box::new(self.queued.iter().map(|m| moe_proto::QueuedRead { id: m.id, text: &m.text, images: &m.images, system: m.system.as_deref(), steering: m.steering, changing: m.changing }))
+        Box::new(self.queued.iter().map(|m| moe_proto::QueuedRead { id: m.id, text: &m.text, images: &m.images, files: &m.files, system: m.system.as_deref(), steering: m.steering, changing: m.changing }))
     }
 }
 

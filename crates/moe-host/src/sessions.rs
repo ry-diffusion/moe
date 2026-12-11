@@ -177,15 +177,15 @@ impl Host {
 
     /// Rewinds the conversation to user message `idx` (ADR 0020): the agent stops, its resume token goes, the later
     /// items go. Returns the message's text and images for the composer.
-    pub fn rewind_session(&mut self, sid: u64, idx: usize) -> Option<(String, Vec<moe_core::Img>)> {
+    pub fn rewind_session(&mut self, sid: u64, idx: usize) -> Option<(String, Vec<moe_core::Img>, Vec<moe_core::FileRef>)> {
         let s = self.session_mut(sid)?;
-        let Item::User { text, images, .. } = s.t.items.get(idx)?.clone() else { return None };
+        let Item::User { text, images, files, .. } = s.t.items.get(idx)?.clone() else { return None };
         s.halt_agent();
         s.t.resume = None;
         s.t.items.truncate(idx);
         s.fork_context = !s.t.items.is_empty();
         self.save(sid);
-        Some((text, images))
+        Some((text, images, files))
     }
 
     /// Stops a session's agent without archiving it: the next message resumes it.

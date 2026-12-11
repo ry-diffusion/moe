@@ -27,6 +27,7 @@ pub(crate) use chat::transcript_rows;
 mod chrome;
 mod composer;
 mod inspector;
+mod file_chip;
 mod iobox;
 pub(crate) use iobox::fence;
 pub(crate) use iobox::open_dialog;

@@ -284,11 +284,34 @@ pub fn display_command(c: &str) -> String {
     c.to_string()
 }
 
+/// `@/abs/path` for a `file://` link (what Claude and Codex both resolve as a path mention); any other
+/// URI is mentioned as is. Quoted when the path has a space, so the mention stays one token.
+fn link_mention(uri: &str) -> String {
+    let Some(rest) = uri.strip_prefix("file://") else { return format!("@{uri}") };
+    let (bytes, mut path) = (rest.as_bytes(), Vec::with_capacity(rest.len()));
+    let mut i = 0;
+    while i < bytes.len() {
+        let hex = |c: u8| (c as char).to_digit(16);
+        match (bytes[i], bytes.get(i + 1).copied().and_then(hex), bytes.get(i + 2).copied().and_then(hex)) {
+            (b'%', Some(h), Some(l)) => {
+                path.push((h * 16 + l) as u8);
+                i += 3;
+            }
+            (c, ..) => {
+                path.push(c);
+                i += 1;
+            }
+        }
+    }
+    let path = String::from_utf8_lossy(&path);
+    if path.contains(char::is_whitespace) { format!("@\"{path}\"") } else { format!("@{path}") }
+}
+
 /// Text of an ACP prompt block, for backends without rich input.
 pub fn block_text(b: &Value) -> Option<String> {
     match b["type"].as_str()? {
         "text" => b["text"].as_str().map(str::to_string),
-        "resource_link" => b["uri"].as_str().map(|u| format!("@{u}")),
+        "resource_link" => b["uri"].as_str().map(link_mention),
         "resource" => b["resource"]["text"].as_str().map(str::to_string),
         _ => None,
     }
@@ -346,6 +369,19 @@ pub(crate) fn read_lines(r: impl std::io::Read + Send + 'static, mut f: impl FnM
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Card #493: a file attached in the composer reaches both engines as a `resource_link`, which both
+    /// adapters (Claude `content`, Codex `user_input`) turn into the `@/path` mention, never into content.
+    #[test]
+    fn a_resource_link_becomes_a_path_mention_for_claude_and_codex() {
+        let link = json!({"type": "resource_link", "uri": "file:///Users/a/My%20Docs/r%C3%A9sum%C3%A9.pdf", "name": "résumé.pdf"});
+        assert_eq!(block_text(&link).as_deref(), Some("@\"/Users/a/My Docs/résumé.pdf\""));
+        let plain = json!({"type": "resource_link", "uri": "file:///tmp/a.rs", "name": "a.rs"});
+        assert_eq!(block_text(&plain).as_deref(), Some("@/tmp/a.rs"));
+        assert_eq!(claude::content_for_test(std::slice::from_ref(&plain))[0]["text"], "@/tmp/a.rs");
+        assert_eq!(codex::user_input_for_test(std::slice::from_ref(&plain))[0]["text"], "@/tmp/a.rs");
+        assert_eq!(block_text(&json!({"type": "resource_link", "uri": "https://x.dev/a"})).as_deref(), Some("@https://x.dev/a"));
+    }
 
     #[test]
     fn lean_choice_reads_meta_and_defaults_off() {

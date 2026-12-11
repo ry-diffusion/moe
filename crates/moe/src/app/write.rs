@@ -32,7 +32,7 @@ impl Moe {
     /// Delivers `msg` to session `id` by its state and `priority` (`now`, `next`, `later`): a turn of its own
     /// when idle, a steer into the running turn, the queue, or an interrupt. `user` is the user's own message (as typed,
     /// with images, no loop guard); otherwise it is a note from session `from`. Shared by `send_message` and `Send`/`Steer`.
-    pub(super) fn deliver_message(&mut self, from: Option<u64>, user: bool, id: u64, msg: String, images: Vec<Img>, priority: &str, cx: &mut Context<Self>) -> Result<Delivered, String> {
+    pub(super) fn deliver_message(&mut self, from: Option<u64>, user: bool, id: u64, msg: String, images: Vec<Img>, files: Vec<moe_core::FileRef>, priority: &str, cx: &mut Context<Self>) -> Result<Delivered, String> {
         if !user {
             self.auto_unarchive(id, cx);
         }
@@ -48,10 +48,10 @@ impl Moe {
         };
         tracing::info!(sid = id, priority, ?how, user, "send_message");
         match how {
-            How::Send if user => self.send_user(id, text, images, cx),
+            How::Send if user => self.send_user_files(id, text, images, files, cx),
             How::Send => self.send_system(id, text, "note", cx),
             How::Steer => {
-                let message = PendingMessage::new(text, images, system);
+                let message = PendingMessage::new(text, images, system).with_files(files);
                 let mid = message.id;
                 self.session_mut(id).ok_or("no such session")?.queued.push(message);
                 self.persist_pending();
@@ -60,7 +60,7 @@ impl Moe {
             }
             How::Queue | How::Interrupt => {
                 let s = self.session_mut(id).ok_or("no such session")?;
-                let message = PendingMessage::new(text, images, system);
+                let message = PendingMessage::new(text, images, system).with_files(files);
                 if how == How::Queue {
                     s.queued.push(message);
                 } else {
@@ -125,15 +125,15 @@ impl Moe {
                 self.host.apply_new_session_choices(&key, model, effort, perm_mode);
                 Ok(SessionStarted { session_id: key, status: "started".into() }.into())
             }
-            Command::Send { session_id, message, priority, images } => {
+            Command::Send { session_id, message, priority, images, files } => {
                 let id = id_of(self, session_id)?;
                 let images = images.iter().map(|r| self.host.take_stashed(r)).collect::<Result<Vec<_>, _>>()?;
-                let d = self.deliver_message(caller, caller.is_none(), id, message.clone(), images, priority_code(*priority), cx).map_err(refused)?;
+                let d = self.deliver_message(caller, caller.is_none(), id, message.clone(), images, files.clone(), priority_code(*priority), cx).map_err(refused)?;
                 Ok(DeliveredReply { delivery: d.kind.to_string(), message: d.text }.into())
             }
             Command::Steer { session_id, message } => {
                 let id = id_of(self, session_id)?;
-                let d = self.deliver_message(caller, caller.is_none(), id, message.clone(), vec![], "next", cx).map_err(refused)?;
+                let d = self.deliver_message(caller, caller.is_none(), id, message.clone(), vec![], vec![], "next", cx).map_err(refused)?;
                 Ok(DeliveredReply { delivery: d.kind.to_string(), message: d.text }.into())
             }
             Command::Cancel { session_id } => {
@@ -288,7 +288,7 @@ mod tests {
                 args["priority"] = p.into();
             }
             let mcp = mcp_call(&m, vcx, "send_message", args, "wp-boss").unwrap();
-            let cmd = if steer { Command::Steer { session_id: kb.clone(), message: "hello".into() } } else { Command::Send { session_id: kb.clone(), message: "hello".into(), priority, images: vec![] } };
+            let cmd = if steer { Command::Steer { session_id: kb.clone(), message: "hello".into() } } else { Command::Send { session_id: kb.clone(), message: "hello".into(), priority, images: vec![], files: vec![] } };
             let ours = run(&m, vcx, cmd, Some(boss)).unwrap();
             assert_eq!(norm(&mcp, a), norm(ours["message"].as_str().unwrap(), b), "{prio:?}");
             assert_eq!(queued(&m, vcx, a), queued(&m, vcx, b), "the same queue, {prio:?}");
@@ -296,7 +296,7 @@ mod tests {
         // The same refusals, with the codes a remote client gets.
         let e = mcp_call(&m, vcx, "send_message", json!({"session_id": ka, "message": "x", "priority": "soon"}), "wp-boss").unwrap_err();
         assert!(e.starts_with("priority must be"), "{e}");
-        let cmd = |k: &str| Command::Send { session_id: k.into(), message: "x".into(), priority: None, images: vec![] };
+        let cmd = |k: &str| Command::Send { session_id: k.into(), message: "x".into(), priority: None, images: vec![], files: vec![] };
         assert_eq!(run(&m, vcx, cmd("nobody"), Some(boss)).unwrap_err().code, ErrorCode::NotFound);
         // What was queued is saved in pending_queues (ADR 0038) by key, for both.
         let snap = moe_host::store::load_pending();
@@ -352,8 +352,8 @@ mod tests {
         let sha = img.sha256().to_string();
         let sent = m.update(vcx, |m, cx| {
             let r = m.stash_image(img);
-            let a = m.ui_command(Command::Send { session_id: "wu-k".into(), message: "one".into(), priority: None, images: vec![r] }, cx);
-            let b = m.ui_command(Command::Send { session_id: "wu-k".into(), message: "two".into(), priority: Some(Priority::Later), images: vec![] }, cx);
+            let a = m.ui_command(Command::Send { session_id: "wu-k".into(), message: "one".into(), priority: None, images: vec![r], files: vec![] }, cx);
+            let b = m.ui_command(Command::Send { session_id: "wu-k".into(), message: "two".into(), priority: Some(Priority::Later), images: vec![], files: vec![] }, cx);
             (a, b)
         });
         assert_eq!(crate::client::payload_json(&sent.0.unwrap())["delivery"], "steered");
@@ -368,7 +368,7 @@ mod tests {
         });
         assert_eq!(queued(&m, vcx, id), [("one".to_string(), None), ("two".to_string(), None)]);
         // An image that was never uploaded is refused, nothing is queued.
-        let e = m.update(vcx, |m, cx| m.ui_command(Command::Send { session_id: "wu-k".into(), message: "x".into(), priority: None, images: vec![ImageRef { mime: "image/png".into(), sha256: "0".repeat(64) }] }, cx)).unwrap_err();
+        let e = m.update(vcx, |m, cx| m.ui_command(Command::Send { session_id: "wu-k".into(), message: "x".into(), priority: None, images: vec![ImageRef { mime: "image/png".into(), sha256: "0".repeat(64) }], files: vec![] }, cx)).unwrap_err();
         assert_eq!(e.code, ErrorCode::BadRequest);
         assert_eq!(queued(&m, vcx, id).len(), 2);
         m.update(vcx, |m, _| {
@@ -386,7 +386,7 @@ mod tests {
         let data = base64::engine::general_purpose::STANDARD.encode([9u8, 8, 7]);
         let up = run(&m, vcx, Command::UploadBlob { mime: "image/png".into(), data }, None).unwrap();
         let sha = up["sha256"].as_str().unwrap().to_string();
-        run(&m, vcx, Command::Send { session_id: "wb-k".into(), message: "see".into(), priority: Some(Priority::Later), images: vec![ImageRef { mime: "image/png".into(), sha256: sha.clone() }] }, None).unwrap();
+        run(&m, vcx, Command::Send { session_id: "wb-k".into(), message: "see".into(), priority: Some(Priority::Later), images: vec![ImageRef { mime: "image/png".into(), sha256: sha.clone() }], files: vec![] }, None).unwrap();
         let got = m.update(vcx, |m, _| m.host.sessions.iter().find(|s| s.id == id).unwrap().queued[0].images.iter().map(|i| i.bytes.to_vec()).collect::<Vec<_>>());
         assert_eq!(got, [vec![9u8, 8, 7]]);
         let e = run(&m, vcx, Command::UploadBlob { mime: "image/png".into(), data: "!!".into() }, None).unwrap_err();
