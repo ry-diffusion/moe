@@ -291,6 +291,11 @@ pub fn run_in_process_group_observed(mut command: Command, label: &str, timeout:
     status.map(|s| (s, out, err))
 }
 
+/// No-op on Windows (no per-process handle soft limit to raise); mirrors the unix signature (card #499).
+pub fn raise_nofile() -> Option<(u64, u64)> {
+    None
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

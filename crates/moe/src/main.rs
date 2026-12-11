@@ -221,6 +221,7 @@ fn main() -> Result<()> {
         }
         Some("mcp") => {
             init_tracing(true);
+            moe_host::platform::raise_nofile();
             return moe_mcp::serve_stdio().wrap_err("sessions MCP failed");
         }
         // Benchmark of agent setups on real tasks (bench/tasks); see crates/moe-bench.
@@ -238,11 +239,13 @@ fn main() -> Result<()> {
         }
         Some("acp") => {
             init_tracing(true);
+            moe_host::platform::raise_nofile();
             let kind = args.get(2).ok_or_else(|| eyre!("usage: moe acp <claude|codex>"))?;
             return moe_adapters::serve(kind).wrap_err_with(|| format!("{kind} adapter failed"));
         }
         Some("hold") => {
             init_tracing(true);
+            moe_host::platform::raise_nofile();
             return moe_acp::hold::run_cli(&args[2..]).wrap_err("agent holder failed");
         }
         Some(other) if !other.starts_with('-') => return Err(eyre!("unknown subcommand {other} (expected mcp, acp, hold or warm-plugins)")),
@@ -250,6 +253,7 @@ fn main() -> Result<()> {
     }
     use_login_path();
     init_tracing(true);
+    moe_host::platform::raise_nofile();
     // Leftover launchd plists (they can carry tokens) and the finished relauncher job.
     #[cfg(target_os = "macos")]
     moe_acp::launchd::startup_cleanup();
