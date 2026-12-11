@@ -1,5 +1,33 @@
 use super::{Deserialize, Img, Serialize, Value, block_image, block_text};
 
+/// The raw arguments of an external MCP tool call: arbitrary JSON, opaque to the protocol (ADR 0058). The `Value` is
+/// private and the serde form is transparent, so the wire and the saved SQLite JSON are the bare value as before.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(transparent)]
+pub struct ToolInput(Value);
+
+impl ToolInput {
+    pub fn new(v: Value) -> Self {
+        Self(v)
+    }
+    /// A string argument.
+    pub fn str_field(&self, key: &str) -> Option<&str> {
+        self.0[key].as_str()
+    }
+    /// An integer argument.
+    pub fn i64_field(&self, key: &str) -> Option<i64> {
+        self.0[key].as_i64()
+    }
+    /// The arguments as indented JSON, for display.
+    pub fn pretty(&self) -> Option<String> {
+        serde_json::to_string_pretty(&self.0).ok()
+    }
+    /// Read-only view for renderers that walk the arguments (the Moe cards).
+    pub fn value(&self) -> &Value {
+        &self.0
+    }
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub enum ToolStatus {
     Pending,
@@ -70,7 +98,7 @@ pub struct Tool {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub name: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub input: Option<Value>,
+    pub input: Option<ToolInput>,
     /// A subagent's work under this Agent call (Moe's `_meta.moe.subagent`): its latest tool and
     /// how many it called, shown as "Read · 4" while it runs.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -213,7 +241,7 @@ pub(super) fn normalize_mcp_tool(t: &mut Tool, raw_input: Option<&Value>) {
         if t.input.is_none()
             && let Some(raw) = raw_input.filter(|v| v.is_object())
         {
-            t.input = Some(raw.clone());
+            t.input = Some(ToolInput::new(raw.clone()));
         }
     }
 }
@@ -224,7 +252,7 @@ pub(super) fn fill_tool(t: &mut Tool, u: &Value) {
     }
     if let Some(n) = u["_meta"]["moe"]["tool"].as_str() {
         t.name = Some(n.to_string());
-        t.input = u["rawInput"].as_object().map(|_| u["rawInput"].clone());
+        t.input = u["rawInput"].as_object().map(|_| ToolInput::new(u["rawInput"].clone()));
     }
     normalize_mcp_tool(t, Some(&u["rawInput"]));
     let sub = &u["_meta"]["moe"]["subagent"];
