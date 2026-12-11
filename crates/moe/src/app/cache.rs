@@ -31,6 +31,7 @@ impl Moe {
     pub fn forget_session_caches(&mut self, ids: &HashSet<u64>) {
         self.segments_cache.retain(|(sid, _), _| !ids.contains(sid));
         self.review_cache.get_mut().retain(|sid, _| !ids.contains(sid));
+        self.agent_tools_cache.get_mut().retain(|sid, _| !ids.contains(sid));
         evict_dead(&mut self.textures);
     }
 
@@ -100,13 +101,9 @@ impl Moe {
     }
 }
 
-/// Cheap transcript fingerprint: items, diffs and their text size. Tools grow in place, so the length alone isn't enough.
-pub type ReviewKey = (usize, usize, usize);
-
-pub fn review_key(t: &moe_core::Transcript) -> ReviewKey {
-    let (n, bytes) = t.tools().flat_map(|t| &t.diffs).fold((0, 0), |a, d| (a.0 + 1, a.1 + d.new.len() + d.old.as_ref().map_or(0, String::len)));
-    (t.items.len(), n, bytes)
-}
+/// What a cached review was derived from: the transcript's revision (card #481: every change to the items bumps it, tools
+/// that grow in place included) and the folder the paths are relative to.
+pub type ReviewKey = (u64, std::path::PathBuf);
 
 /// Per-file (path, added, removed) over every diff of the session, paths relative to `cwd`.
 pub fn review_files(t: &moe_core::Transcript, cwd: &std::path::Path) -> Vec<(String, usize, usize)> {
@@ -176,15 +173,30 @@ impl Moe {
     }
 
     pub fn review(&self, s: &dyn moe_proto::SessionRead) -> std::rc::Rc<Vec<(String, usize, usize)>> {
-        let key = review_key(s.transcript());
-        if let Some((k, f)) = self.review_cache.borrow().get(&s.id())
-            && *k == key
+        let rev = s.transcript().items.rev();
+        if let Some(((r, cwd), f)) = self.review_cache.borrow().get(&s.id())
+            && *r == rev
+            && cwd == s.cwd()
         {
             return f.clone();
         }
         let f = std::rc::Rc::new(review_files(s.transcript(), s.cwd()));
-        self.review_cache.borrow_mut().insert(s.id(), (key, f.clone()));
+        self.review_cache.borrow_mut().insert(s.id(), ((rev, s.cwd().to_path_buf()), f.clone()));
         f
+    }
+
+    /// Positions of the session's subagent (`Agent: …`) tool calls in its items, derived again only when the items change.
+    pub fn agent_tools(&self, s: &dyn moe_proto::SessionRead) -> std::rc::Rc<Vec<usize>> {
+        let t = s.transcript();
+        let rev = t.items.rev();
+        if let Some((r, ix)) = self.agent_tools_cache.borrow().get(&s.id())
+            && *r == rev
+        {
+            return ix.clone();
+        }
+        let ix = std::rc::Rc::new(t.items.iter().enumerate().filter(|(_, it)| matches!(it, moe_core::Item::Tool(t) if t.title.starts_with("Agent: "))).map(|(i, _)| i).collect::<Vec<_>>());
+        self.agent_tools_cache.borrow_mut().insert(s.id(), (rev, ix.clone()));
+        ix
     }
 }
 
@@ -214,9 +226,9 @@ mod tests {
     fn review_totals_follow_the_transcript() {
         let mut t = moe_core::Transcript::default();
         assert_eq!(review_files(&t, std::path::Path::new("/w")), vec![]);
-        let k0 = review_key(&t);
+        let k0 = t.items.rev();
         t.apply(&serde_json::json!({"sessionId": "s", "update": {"sessionUpdate": "tool_call", "toolCallId": "1", "title": "x", "kind": "edit", "status": "completed", "content": [{"type": "diff", "path": "/w/a.rs", "oldText": "1", "newText": "2"}]}}));
-        assert_ne!(review_key(&t), k0);
+        assert_ne!(t.items.rev(), k0);
         assert_eq!(review_files(&t, std::path::Path::new("/w")), vec![("a.rs".to_string(), 1, 1)]);
     }
 }

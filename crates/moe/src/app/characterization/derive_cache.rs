@@ -1,0 +1,55 @@
+//! Card #481: what the screens derive from a session is cached, and a change to the session shows in the next
+//! derivation. One test per cache: it changes the session (or transcript, or band) and reads again.
+
+use std::rc::Rc;
+
+use super::{add_session, moe};
+
+fn tool(id: &str, title: &str, diff: Option<(&str, &str, &str)>) -> serde_json::Value {
+    let content = diff.map_or_else(|| serde_json::json!([]), |(p, o, n)| serde_json::json!([{"type": "diff", "path": p, "oldText": o, "newText": n}]));
+    serde_json::json!({"sessionId": "s", "update": {"sessionUpdate": "tool_call", "toolCallId": id, "title": title, "kind": "edit", "status": "in_progress", "content": content}})
+}
+
+#[gpui::test]
+fn the_review_follows_the_transcript_and_is_not_rebuilt_while_it_is_still(cx: &mut gpui::TestAppContext) {
+    let (m, vcx) = moe(cx);
+    let id = add_session(&m, vcx, "d481-review", "chat", "/w");
+    m.update(vcx, |m, _| {
+        let first = m.review(m.sessions().get(id).unwrap());
+        assert!(first.is_empty());
+        assert!(Rc::ptr_eq(&first, &m.review(m.sessions().get(id).unwrap())), "nothing changed: the same derivation");
+        m.session_mut(id).unwrap().t.apply(&tool("1", "edit", Some(("/w/a.rs", "1", "2"))));
+        let after = m.review(m.sessions().get(id).unwrap());
+        assert_eq!(*after, vec![("a.rs".to_string(), 1, 1)], "a new tool shows in the next derivation");
+        // A tool that grows in place (a second diff on the same item) changes the review though the item count does not.
+        let sid = id;
+        let s = m.session_mut(sid).unwrap();
+        if let Some(moe_core::Item::Tool(t)) = s.t.items.get_mut(0) {
+            let d = t.diffs[0].clone();
+            t.diffs.push(d);
+        }
+        let grown = m.review(m.sessions().get(id).unwrap());
+        assert_eq!(*grown, vec![("a.rs".to_string(), 2, 2)]);
+        // The folder the paths are relative to is part of the key.
+        m.session_mut(id).unwrap().cwd = "/w/sub".into();
+        assert_eq!(m.review(m.sessions().get(id).unwrap())[0].0, "/w/a.rs");
+    });
+}
+
+#[gpui::test]
+fn the_subagent_list_follows_the_transcript(cx: &mut gpui::TestAppContext) {
+    let (m, vcx) = moe(cx);
+    let id = add_session(&m, vcx, "d481-agents", "chat", "/w");
+    m.update(vcx, |m, _| {
+        assert!(m.agent_tools(m.sessions().get(id).unwrap()).is_empty());
+        m.session_mut(id).unwrap().t.apply(&tool("1", "Read file", None));
+        let plain = m.agent_tools(m.sessions().get(id).unwrap());
+        assert!(plain.is_empty());
+        assert!(Rc::ptr_eq(&plain, &m.agent_tools(m.sessions().get(id).unwrap())));
+        m.session_mut(id).unwrap().t.apply(&tool("2", "Agent: look around", None));
+        assert_eq!(*m.agent_tools(m.sessions().get(id).unwrap()), vec![1]);
+        // Rewinding to before it drops it again.
+        m.session_mut(id).unwrap().t.items.truncate(1);
+        assert!(m.agent_tools(m.sessions().get(id).unwrap()).is_empty());
+    });
+}
