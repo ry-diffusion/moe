@@ -596,6 +596,11 @@ mod tests {
             project: "/p".into(),
             created_at: id,
             external_id: None,
+            blockers: vec![],
+            frames: vec![],
+            design_checked: false,
+            sent_back: false,
+            persona: None,
         }
     }
 

@@ -82,6 +82,11 @@ fn card() -> CardView {
         project: String::new(),
         created_at: 0,
         external_id: None,
+        blockers: vec![],
+        frames: vec![],
+        design_checked: false,
+        sent_back: false,
+        persona: None,
     }
 }
 
@@ -284,4 +289,26 @@ fn an_item_with_an_image_goes_by_hash() {
     assert_eq!(img["mime"], "image/png");
     assert_eq!(img["sha256"].as_str().unwrap().len(), 64);
     assert!(img.get("data").is_none(), "bytes must not ride in the item");
+}
+
+/// Card #478: the board extras are additive. A card from before them decodes with the defaults, a card without them
+/// encodes to the same bytes as before (so the golden files hold), and the protocol version did not move.
+#[test]
+fn card_board_extras_are_additive_in_v1() {
+    assert_eq!(PROTOCOL, ProtoVersion(1));
+    let old = r#"{"id":7,"title":"t","lane":"building"}"#;
+    let c: CardView = serde_json::from_str(old).expect("an old card decodes");
+    assert!(c.blockers.is_empty() && c.frames.is_empty() && !c.design_checked && !c.sent_back && c.persona.is_none());
+    let json = serde_json::to_value(&c).unwrap();
+    for k in ["blockers", "frames", "design_checked", "sent_back", "persona"] {
+        assert!(json.get(k).is_none(), "{k} is skipped when empty");
+    }
+    let mut full = card();
+    full.blockers = vec![moe_proto::Blocker { id: 3, title: s("dep") }];
+    full.frames = vec![moe_proto::FrameRef { doc: s("d"), frame: 9, name: s("Home"), page: s("P"), revision: 4 }];
+    full.design_checked = true;
+    full.sent_back = true;
+    full.persona = Some(moe_proto::PersonaRef { name: s("Pip"), character: s("careful"), lessons: 2 });
+    let back: CardView = serde_json::from_value(serde_json::to_value(&full).unwrap()).unwrap();
+    assert_eq!(back, full);
 }
