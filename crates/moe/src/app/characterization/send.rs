@@ -114,7 +114,8 @@ fn a_rejected_rate_limit_puts_the_agent_to_sleep_in_the_same_event(cx: &mut Test
     let id = add_session(&m, vcx, "fx-r", "chat", "/tmp/fx2");
     let key = moe_core::sleep::key("claude", None);
     m.update(vcx, |m, cx| {
-        assert!(m.host.sleeps.until(&key).is_none());
+        m.host.limit_mode = moe_core::sleep::LimitMode::Sleep;
+        m.host.sleeps.clear(&key);
         let reset = crate::app::sleep::now_secs() + 3600;
         let ev = moe_acp::Event::Update(serde_json::json!({"update": {"sessionUpdate": "session_info_update", "_meta": {"moe": {"rateLimit": {"rateLimitType": "five_hour", "status": "rejected", "resetsAt": reset}}}}}));
         m.on_event(id, ev, cx);
