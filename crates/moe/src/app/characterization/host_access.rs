@@ -1,16 +1,16 @@
 //! Guard for card #503 (ADR 0061 step 3): the shell stops reaching into `Moe::host`. Counts `.host.` in the shell's own
-//! code (everything before a file's `#[cfg(test)]`; `characterization/` and the test-only `host_sessions.rs` are skipped)
+//! code (everything before a file's `#[cfg(test)]`; `characterization/`, the test-only `host_sessions.rs` and the door `host_door.rs` are skipped)
 //! and only lets the number go down. It reaches 0 by #464, and #502 (the swap of the Host's owner) waits for that.
 //! The session areas (connect, migrate, retry, load, read, write, send, queue, and the session views) must be at 0.
 
 use std::path::{Path, PathBuf};
 
 /// Occurrences in the shell's non-test code, as of the last commit. Lower it when a slice removes accesses.
-const BASELINE: usize = 396;
+const BASELINE: usize = 389;
 
 /// The session areas of the shell (card #503), as slices land: no `.host.` may come back in these, whatever the baseline
 /// says. Each slice adds its file; the card is done when all of connect, migrate, retry, load, read, write, send and queue are here.
-const SESSION_AREAS: [&str; 0] = [];
+const SESSION_AREAS: [&str; 1] = ["retry.rs"];
 
 fn rs_files(dir: &Path, out: &mut Vec<PathBuf>) {
     for e in std::fs::read_dir(dir).expect("read src dir").flatten() {
@@ -20,7 +20,7 @@ fn rs_files(dir: &Path, out: &mut Vec<PathBuf>) {
                 continue;
             }
             rs_files(&p, out);
-        } else if p.extension().is_some_and(|x| x == "rs") && p.file_name().is_none_or(|n| n != "host_sessions.rs") {
+        } else if p.extension().is_some_and(|x| x == "rs") && p.file_name().is_none_or(|n| n != "host_sessions.rs" && n != "host_door.rs") {
             out.push(p);
         }
     }
@@ -58,4 +58,14 @@ fn the_session_areas_do_not_touch_the_host() {
 fn the_ratchet_sees_what_it_should() {
     assert_eq!(count_in("self.host.sessions\n    .host.current"), 2);
     assert_eq!(count_in("fn a() {}\n#[cfg(test)]\nmod t { m.host.x }"), 0, "test code is not counted");
+}
+
+/// Informative only: how many methods the door (`app/host_door.rs`) has. It grows while the areas are cleaned, and each is
+/// one Command for the mailbox in #502. The goal of #464 is 0 `.host.` outside the door.
+#[test]
+fn the_door_size_is_reported() {
+    let text = std::fs::read_to_string(Path::new(env!("CARGO_MANIFEST_DIR")).join("src/app/host_door.rs")).expect("host_door.rs");
+    let n = text.matches("fn door_").count();
+    println!("host_door.rs: {n} methods");
+    assert!(n > 0);
 }

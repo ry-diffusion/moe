@@ -23,6 +23,7 @@ mod cache;
 mod checks;
 mod connect;
 mod host_changes;
+mod host_door;
 mod load;
 pub mod mirror;
 mod mcp;
