@@ -85,6 +85,8 @@ pub trait SessionRead {
     fn transcript_loaded(&self) -> bool;
     /// The saved transcript is being read in now.
     fn transcript_loading(&self) -> bool;
+    /// A message may go to the agent now (the transcript is in).
+    fn can_send(&self) -> bool;
     fn transcript(&self) -> &Transcript;
     /// `claude`, `codex`, `agy`.
     fn agent_code(&self) -> &'static str;
