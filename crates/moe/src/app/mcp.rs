@@ -3,7 +3,6 @@ use std::time::Duration;
 use futures::channel::mpsc;
 use gpui::Context;
 use serde_json::json;
-use moe_host::session::Session;
 use super::*;
 use moe_host::mcp_rules::{Caller, ListArgs};
 
@@ -85,10 +84,6 @@ impl Moe {
             }
         })
         .detach();
-    }
-
-    pub(super) fn session_info(&self, s: &Session, cut: Option<usize>) -> moe_proto::SessionInfo {
-        self.host.session_info(s, cut)
     }
 
     pub(super) fn resolve_session(&self, v: &str, caller: Option<u64>) -> Result<u64, String> {

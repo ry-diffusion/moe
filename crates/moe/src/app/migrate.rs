@@ -30,7 +30,7 @@ impl Moe {
         cx: &mut Context<Self>,
     ) {
         let target_models = self.models_for(target_agent);
-        let Some(moe_host::migrate::Before { agent: old_agent, profile: old_profile, model: old_model, models: old_models, running: was_running, connecting: was_connecting, sleep_cut: was_sleep_cut, failed: last_failed, has_parent, cwd, card_id, role }) = self.host.migration_before(sid) else { return };
+        let Some(moe_host::migrate::Before { agent: old_agent, profile: old_profile, model: old_model, models: old_models, running: was_running, connecting: was_connecting, sleep_cut: was_sleep_cut, failed: last_failed, has_parent, cwd, card_id, role }) = self.door_migration_before(sid) else { return };
         let was_active = was_running || was_connecting;
 
         let same_engine = old_agent == target_agent;
@@ -53,7 +53,7 @@ impl Moe {
 
         // Same engine AND same profile, and engine supports live model switch: update model immediately.
         if same_engine && same_profile && matches!(old_agent, AgentKind::Claude | AgentKind::Codex) {
-            self.host.switch_model_in_place(sid, target_model, &from_label, &to_label, was_running);
+            self.door_switch_model_in_place(sid, target_model, &from_label, &to_label, was_running);
             if was_running {
                 self.cancel_turn(sid, cx);
             }
@@ -66,11 +66,8 @@ impl Moe {
 
         // Cross-engine or cross-account profile: cancel the outgoing turn and kill the old holder
         // immediately so the replacement engine starts right away without concurrent writers.
-        if was_running
-            && let Some(s) = self.host.sessions.iter().find(|s| s.id == sid)
-            && let (Some(c), Some(a)) = (&s.client, &s.acp_id)
-        {
-            c.cancel(a);
+        if was_running {
+            self.door_cancel_agent_turn(sid);
         }
         let card = card_id.and_then(|cid| store::read("card", |db| db.card(cid)));
         let card_lane = card.as_ref().map(|c| c.lane.clone());
@@ -88,17 +85,16 @@ impl Moe {
     fn finish_migration(&mut self, m: CrossMigration, git_summary: Option<String>, cx: &mut Context<Self>) {
         let (sid, role, cwd, was_sleep_cut, from_label, to_label) = (m.sid, m.role.clone(), m.cwd.clone(), m.was_sleep_cut, m.from_label.clone(), m.to_label.clone());
         let instructions = if role == "coordinator" {
-            let board = moe_host::orchestra::cards_json(&Self::board_cards(&cwd), &self.host.sessions);
-            Some(moe_host::orchestra::coordinator_prompt(&cwd, &board))
+            Some(self.door_coordinator_prompt(&cwd, &Self::board_cards(&cwd)))
         } else {
-            self.host.role_instructions_of(sid, &role)
+            self.door_role_instructions_of(sid, &role)
         };
 
         if self.ask_autofocus == Some(sid) {
             self.ask_autofocus = None;
         }
         let expired = self.i18n.t("migrate-permission-expired");
-        let Some(handoff) = self.host.swap_engine(m, instructions, git_summary.as_deref(), &expired) else { return };
+        let Some(handoff) = self.door_swap_engine(m, instructions, git_summary.as_deref(), &expired) else { return };
         if was_sleep_cut {
             self.save_cuts();
         }
@@ -112,41 +108,41 @@ impl Moe {
     /// Migrates all sessions matching `scope` to `(target_agent, target_model)`.
     pub fn migrate_batch(&mut self, scope: BatchScope, target_agent: AgentKind, target_model: Option<String>, cx: &mut Context<Self>) {
         let candidates: Vec<SessionCandidate> = self
-            .host.sessions
-            .iter()
+            .sessions()
+            .all()
             .map(|s| {
-                let card = s.card_id.and_then(|cid| store::read("card", |db| db.card(cid)));
+                let card = s.card_id().and_then(|cid| store::read("card", |db| db.card(cid)));
                 let parent_coord = s
-                    .parent
-                    .and_then(|pid| self.host.sessions.iter().find(|p| p.id == pid && p.role == "coordinator"));
+                    .parent()
+                    .and_then(|pid| self.sessions().get(pid).filter(|p| p.role() == "coordinator"));
                 let project = card
                     .as_ref()
                     .map(|c| c.project.clone())
-                    .or_else(|| parent_coord.map(|p| p.cwd.display().to_string()))
-                    .unwrap_or_else(|| self.project_of(s.id).unwrap_or_else(|| s.cwd.clone()).display().to_string());
+                    .or_else(|| parent_coord.map(|p| p.cwd().display().to_string()))
+                    .unwrap_or_else(|| self.project_of(s.id()).unwrap_or_else(|| s.cwd().to_path_buf()).display().to_string());
                 let card_lane = card.as_ref().map(|c| c.lane.as_str());
                 let is_worker_child = parent_coord.is_some();
                 let active_work = should_continue_after_migration(
-                    &s.t,
+                    s.transcript(),
                     &ContinuationContext {
-                        role: &s.role,
+                        role: s.role(),
                         has_parent: is_worker_child,
                         card_lane,
                         was_running: s.turn_active(),
-                        sleep_cut: s.sleep_cut,
-                        last_failed: s.failed,
+                        sleep_cut: s.sleep_cut(),
+                        last_failed: s.failed(),
                         buffered: false,
                     },
                 );
                 // A worker whose card is still open (validating, needs_you, ready…) can be handed back to building.
-                let active_work = active_work || moe_core::migrate::worker_card_open(&s.role, card_lane);
+                let active_work = active_work || moe_core::migrate::worker_card_open(s.role(), card_lane);
                 SessionCandidate {
-                    id: s.id,
+                    id: s.id(),
                     project,
-                    role: s.role.clone(),
-                    agent: s.agent.code().to_string(),
-                    model: s.model.clone(),
-                    archived: s.archived,
+                    role: s.role().to_string(),
+                    agent: s.agent_code().to_string(),
+                    model: s.model().map(str::to_string),
+                    archived: s.archived(),
                     running: s.turn_active(),
                     is_worker_child,
                     active_work,
@@ -188,13 +184,13 @@ impl Moe {
     /// before falling back to an alternate installed engine (ADR 0018).
     pub fn suggest_quota_migration_from(&mut self, from_agent: AgentKind, from_profile: Option<&str>, cx: &mut Context<Self>) {
         // In "Sleep and resume" mode a limit puts the agent to sleep instead of raising this toast.
-        if self.host.limit_mode != moe_core::sleep::LimitMode::Migrate {
+        if self.door_limit_mode() != moe_core::sleep::LimitMode::Migrate {
             return;
         }
         let count = self
-            .host.sessions
-            .iter()
-            .filter(|s| !s.archived && s.role != "side" && s.agent == from_agent && s.profile_id.as_deref() == from_profile)
+            .sessions()
+            .all()
+            .filter(|s| !s.archived() && s.role() != "side" && Self::agent_of(*s) == from_agent && s.profile_id() == from_profile)
             .count();
         if count == 0 {
             return;
@@ -209,7 +205,7 @@ impl Moe {
             alt_same_engine = Some((None, format!("{} ({})", from_agent.name(), self.i18n.t("set-account-default"))));
         }
         if alt_same_engine.is_none() {
-            for prof in &self.host.agent_profiles {
+            for prof in &self.door_agent_profiles() {
                 if prof.agent_kind() != Some(from_agent) || from_profile == Some(prof.id.as_str()) {
                     continue;
                 }
@@ -296,10 +292,10 @@ impl Moe {
                 let from_p = (parts[1] != "_").then(|| parts[1].to_string());
                 let to_p = (parts[2] != "_").then(|| parts[2].to_string());
                 let ids: Vec<(u64, Option<String>)> = self
-                    .host.sessions
-                    .iter()
-                    .filter(|s| !s.archived && s.role != "side" && s.agent == agent && s.profile_id == from_p)
-                    .map(|s| (s.id, s.model.clone()))
+                    .sessions()
+                    .all()
+                    .filter(|s| !s.archived() && s.role() != "side" && Self::agent_of(*s) == agent && s.profile_id() == from_p.as_deref())
+                    .map(|s| (s.id(), s.model().map(str::to_string)))
                     .collect();
                 for (id, model) in ids {
                     self.migrate_session_to_profile(id, agent, to_p.clone(), model, cx);

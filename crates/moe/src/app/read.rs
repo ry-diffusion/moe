@@ -21,7 +21,7 @@ type Failure = ProtoError;
 impl Moe {
     /// Serves one read command. `caller` is the session on whose behalf it runs (`None` for the user's own UI).
     pub fn read_command(&self, cmd: &Command, caller: Option<u64>) -> Result<Reply, Failure> {
-        self.host.read_command(cmd, caller, self.hub.board_version())
+        self.door_read_command(cmd, caller)
     }
 
     /// Moves queued work between the host and its in-process clients: answers the commands, then
@@ -36,8 +36,8 @@ impl Moe {
         for (cid, id, cmd, tries) in work {
             tracing::debug!(%id, kind = cmd.kind(), tries, "in-process command");
             // A read of a transcript that is not in memory (an archived session) starts its load and waits for it.
-            if let Some(sid) = self.host.unloaded_target(&cmd) {
-                let gone = tries > 0 && self.host.sessions.iter().any(|s| s.id == sid && !s.transcript_loading && !s.transcript_loaded);
+            if let Some(sid) = self.door_unloaded_target(&cmd) {
+                let gone = tries > 0 && self.sessions().get(sid).is_some_and(|s| !s.transcript_loading() && !s.transcript_loaded());
                 if gone {
                     self.hub.reply(cid, id, Err(ProtoError::new(ErrorCode::NotFound, "the stored transcript was not found")), ts);
                 } else {
@@ -72,16 +72,16 @@ impl Moe {
     fn diff_sessions(&self, seen: &mut std::collections::HashMap<String, SeenSession>) -> Vec<moe_proto::Event> {
         use moe_proto::Event;
         let mut out = Vec::new();
-        for s in &self.host.sessions {
-            let info = self.session_info(s, Some(moe_host::mcp_rules::LAST_MESSAGE_CUT));
-            let (items, key) = (&s.t.items, info.session_id.clone());
+        for s in self.sessions().all() {
+            let Some(info) = self.door_session_info(s.id(), Some(moe_host::mcp_rules::LAST_MESSAGE_CUT)) else { continue };
+            let (items, key) = (&s.transcript().items, info.session_id.clone());
             let Some(old) = seen.get_mut(&key) else {
                 out.push(Event::SessionUpserted { session: info.clone() });
-                seen.insert(key, SeenSession { info, loaded: s.transcript_loaded, items: items.len(), last_item: items.last().cloned(), open_permissions: Vec::new() });
+                seen.insert(key, SeenSession { info, loaded: s.transcript_loaded(), items: items.len(), last_item: items.last().cloned(), open_permissions: Vec::new() });
                 continue;
             };
             // A transcript that just came in from the store is not an append: followers read it by page.
-            if s.transcript_loaded && !old.loaded {
+            if s.transcript_loaded() && !old.loaded {
                 old.loaded = true;
                 old.items = items.len();
                 old.last_item = items.last().cloned();
@@ -124,7 +124,7 @@ impl Moe {
             old.items = items.len();
             old.info = info;
         }
-        seen.retain(|k, _| self.host.sessions.iter().any(|s| &s.key == k));
+        seen.retain(|k, _| self.sessions().by_key(k).is_some());
         out
     }
 
@@ -196,7 +196,7 @@ impl Moe {
     /// Records a card change for the clients following the board; free when none does.
     pub(crate) fn publish_card(&self, c: &moe_db::Card) {
         if self.hub.board_watched() {
-            self.hub.card_changed(self.host.card_view(c, &Shown::Lean));
+            self.hub.card_changed(self.door_card_view(c, &Shown::Lean));
         }
     }
 }

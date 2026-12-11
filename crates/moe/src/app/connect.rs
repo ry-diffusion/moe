@@ -3,13 +3,12 @@ use std::sync::Arc;
 use futures::channel::mpsc;
 use gpui::Context;
 use moe_acp::{AgentKind, Client, Event};
-use moe_plugins::wit;
 use serde_json::{Value, json};
 
 use super::*;
 
 pub(super) use moe_host::send::AfterTurn;
-pub(super) use moe_host::connect::{Applied, Opened, ReattachPlan, connect_timeout, is_current_connection};
+pub(super) use moe_host::connect::{Applied, Opened, ReattachPlan, connect_timeout};
 
 pub(super) async fn consume_agent_events(
     this: gpui::WeakEntity<Moe>,
@@ -36,10 +35,10 @@ impl Moe {
     // ---- agent side ---------------------------------------------------------
 
     fn mcp_servers(&self, sid: u64, token: Option<String>) -> Vec<Value> {
-        let mut v = self.host.plugins.mcp_servers();
+        let mut v = self.door_plugin_mcp_servers();
         match std::env::current_exe() {
             Ok(exe) => {
-                let key = self.host.sessions.iter().find(|s| s.id == sid).map_or_default(|s| s.key.clone());
+                let key = self.session_key_of(sid);
                 if let Some(token) = token {
                     v.push(moe_mcp::server_entry(&exe, &key, &token));
                 } else {
@@ -52,7 +51,7 @@ impl Moe {
     }
 
     pub(super) fn connect(&mut self, sid: u64, cx: &mut Context<Self>) {
-        let Some(key) = self.host.sessions.iter().find(|s| s.id == sid).map(|s| s.key.clone()) else { return };
+        let Some(key) = self.sessions().get(sid).map(|s| s.key().to_string()) else { return };
         if !self.connect_allowed(sid) {
             return;
         }
@@ -68,12 +67,12 @@ impl Moe {
     }
 
     fn connect_allowed(&self, sid: u64) -> bool {
-        self.host.connect_allowed(sid)
+        self.door_connect_allowed(sid)
     }
 
     fn connect_with_token(&mut self, sid: u64, token: Option<String>, cx: &mut Context<Self>) {
         // The token call was awaited: the session may be gone or already connected meanwhile.
-        if !self.host.sessions.iter().any(|s| s.id == sid) || !self.connect_allowed(sid) {
+        if self.sessions().get(sid).is_none() || !self.connect_allowed(sid) {
             self.edit(sid, SessionEdit::SetConnecting(false));
             return;
         }
@@ -81,16 +80,16 @@ impl Moe {
         let thinking = self.thinking_display.clone();
         let Some(Edited::Connect(moe_host::edit::ConnectStart { generation, connection, agent, cwd, profile_id })) = self.edit(sid, SessionEdit::BeginConnect) else { return };
         let extra_env = self.profile_env(agent, profile_id.as_deref());
-        let worktree = self.host.sessions.iter().find(|s| s.id == sid)
-            .filter(|s| matches!(s.role.as_str(), "worker" | "reviewer") && s.worktree.as_ref() == Some(&s.cwd))
-            .and_then(|s| s.card_id)
+        let worktree = self.sessions().get(sid)
+            .filter(|s| matches!(s.role(), "worker" | "reviewer") && s.worktree() == Some(s.cwd()))
+            .and_then(moe_proto::SessionRead::card_id)
             .and_then(|id| moe_host::store::read("session card", |db| db.card(id)))
             .map(|c| (std::path::PathBuf::from(c.project), c.id));
         let worktree_project = worktree.as_ref().map(|(p, _)| p.clone());
         // Workers and reviewers of a card run lean unless the project opted out (ADR 0037); chat and coordinator keep the full config.
-        let lean_project = self.host.sessions.iter().find(|s| s.id == sid)
-            .filter(|s| agent == AgentKind::Claude && matches!(s.role.as_str(), "worker" | "reviewer"))
-            .and_then(|s| s.card_id)
+        let lean_project = self.sessions().get(sid)
+            .filter(|s| agent == AgentKind::Claude && matches!(s.role(), "worker" | "reviewer"))
+            .and_then(moe_proto::SessionRead::card_id)
             .and_then(|id| moe_host::store::read("session card", |db| db.card(id)))
             .map(|c| std::path::PathBuf::from(c.project))
             .filter(|p| moe_host::orchestra::lean_agents(p));
@@ -171,19 +170,19 @@ impl Moe {
     /// After a restart: picks up an agent still running under its holder, replaying what
     /// it said since the transcript was last saved. No new ACP session is opened.
     pub fn reattach(&mut self, sid: u64, cx: &mut Context<Self>) {
-        let Some(ReattachPlan { sock, from, generation, connection }) = self.host.begin_reattach(sid) else { return };
+        let Some(ReattachPlan { sock, from, generation, connection }) = self.door_begin_reattach(sid) else { return };
         cx.spawn(async move |this, cx| {
             let attached = cx.background_executor().spawn(async move {
                 connection.with_holder(generation, || Client::attach(&sock, from))
             }).await;
             let Some(attached) = attached else {
-                this.update(cx, |this, _| this.host.reattach_superseded(sid, generation)).ok();
+                this.update(cx, |this, _| this.door_reattach_superseded(sid, generation)).ok();
                 return;
             };
             let rx = match attached {
                 Ok((c, rx)) => {
                     let current = this.update(cx, |this, cx| {
-                        if !this.host.reattached(sid, generation, c) {
+                        if !this.door_reattached(sid, generation, c) {
                             return false;
                         }
                         // What was queued while the attach was in flight goes out now, once.
@@ -199,7 +198,7 @@ impl Moe {
                 Err(e) => {
                     tracing::warn!(sid, error = %e, "reattach failed");
                     this.update(cx, |this, cx| {
-                        this.host.reattach_failed(sid, generation);
+                        this.door_reattach_failed(sid, generation);
                         this.send_queued(sid, cx);
                         cx.notify();
                     })
@@ -213,21 +212,19 @@ impl Moe {
     }
 
     pub(super) fn is_current_connection(&self, sid: u64, generation: u64) -> bool {
-        is_current_connection(&self.host.sessions, sid, generation)
+        self.door_is_current_connection(sid, generation)
     }
 
     fn connected(&mut self, sid: u64, opened: Result<(Arc<Client>, String, Value), moe_acp::AcpError>, cx: &mut Context<Self>) {
         let hint = self.i18n.t("connect-hint");
-        match self.host.apply_opened(sid, opened, &hint) {
+        match self.door_apply_opened(sid, opened, &hint) {
             Opened::Gone => return,
             Opened::Ready { discovered } => {
                 if let Some((agent, models)) = discovered {
                     self.discovered_models.insert(agent, models);
                 }
-                if let Some(s) = self.host.session(sid) {
-                    // Plugins (e.g. Backboard) hear about it; they never block the chat.
-                    self.host.plugins.emit(wit::Event::SessionStart(moe_host::plugin_glue::wit_session(s)));
-                }
+                // Plugins (e.g. Backboard) hear about it; they never block the chat.
+                self.door_emit_session_start(sid);
                 // The acp id is the resume token: without a save a crash before the first turn ends loses it.
                 self.save(sid);
                 self.send_queued(sid, cx);
@@ -239,16 +236,16 @@ impl Moe {
 
     pub(super) fn on_event(&mut self, sid: u64, ev: Event, cx: &mut Context<Self>) {
         // The Host half first (live limits, the effects the event asks for), then the shell runs them where it always did.
-        for effect in self.host.observe_agent_event(sid, &ev) {
+        for effect in self.door_observe_agent_event(sid, &ev) {
             self.run_ui_effect(effect, cx);
         }
         let is_permission = matches!(ev, Event::Permission { .. });
-        let is_current = self.host.current == Some(sid);
+        let is_current = self.current_id() == Some(sid);
         let is_stream_chunk = matches!(
             &ev,
             Event::Update(p) if matches!(p["update"]["sessionUpdate"].as_str(), Some("agent_message_chunk" | "agent_thought_chunk"))
         );
-        let applied = self.host.take_agent_event(sid, ev, self.i18n.lang);
+        let applied = self.door_take_agent_event(sid, ev, self.i18n.lang);
         let retry_connect = match applied {
             Applied::Gone | Applied::Quiet => return,
             Applied::OrphanTurnEnd(r) => {
@@ -264,7 +261,7 @@ impl Moe {
         }
         // FSD: a prompt still open after the rules and the mode went to the council (#152).
         if is_permission
-            && let Some(idx) = self.host.sessions.iter().find(|s| s.id == sid).and_then(|s| s.t.items.len().checked_sub(1))
+            && let Some(idx) = self.sessions().get(sid).and_then(|s| s.transcript().items.len().checked_sub(1))
         {
             self.council_permission(sid, idx, cx);
         }
@@ -304,7 +301,7 @@ impl Moe {
 
     pub(super) fn turn_done(&mut self, sid: u64, r: Result<Value, moe_acp::AcpError>, cx: &mut Context<Self>) {
         // The agent's late reply to a turn cancel_turn already closed locally.
-        if self.host.turn_already_closed(sid) {
+        if self.door_turn_already_closed(sid) {
             tracing::debug!(sid, "late end of a turn already closed");
             return;
         }
@@ -319,8 +316,8 @@ impl Moe {
             Ok(v) => moe_host::retry::TurnFailure::from_result(v),
             Err(e) => Some(moe_host::retry::TurnFailure::text(e)),
         };
-        let stopped = self.host.take_user_stopped(sid);
-        let was_idle_compact = self.host.is_idle_compacting(sid);
+        let stopped = self.door_take_user_stopped(sid);
+        let was_idle_compact = self.door_is_idle_compacting(sid);
         // Coordinator/worker bookkeeping once this turn is fully recorded.
         let me = cx.entity();
         // The user's queued message first, then coordinator notes (they wait for an idle session).
@@ -333,9 +330,9 @@ impl Moe {
             cx.defer(move |cx| me.update(cx, |this, cx| this.orchestra_turn_end(sid, cx)));
         }
         let cancelled = r.as_ref().is_ok_and(|v| v["stopReason"] == "cancelled");
-        let Some(secs) = self.host.end_turn_state(sid, cancelled, r.is_err(), was_idle_compact) else { return };
+        let Some(secs) = self.door_end_turn_state(sid, cancelled, r.is_err(), was_idle_compact) else { return };
         if was_idle_compact {
-            self.host.settle_idle_compaction(sid, r.as_ref().err().map(String::as_str));
+            self.door_settle_idle_compaction(sid, r.as_ref().err().map(String::as_str));
             self.save(sid);
             // Notices that arrived during the compaction wait, and finished workers, are handled now.
             cx.defer(move |cx| me3.update(cx, |this, cx| this.orchestra_compaction_end(sid, cx)));
@@ -345,7 +342,7 @@ impl Moe {
         let resp = match r {
             Ok(v) => v,
             Err(msg) => {
-                self.host.push_turn_error(sid, &msg);
+                self.door_push_turn_error(sid, &msg);
                 self.turn_failed(sid, &msg, quota_reported_at, cx);
                 self.save(sid);
                 self.transient_turn_end(sid, failure.as_ref(), stopped || cancelled, cx);
@@ -353,17 +350,17 @@ impl Moe {
                 return;
             }
         };
-        let Some((limit_text, stop, cwd)) = self.host.record_turn_end(sid, &resp, secs) else { return };
+        let Some((limit_text, stop, cwd)) = self.door_record_turn_end(sid, &resp, secs) else { return };
         if let Some(text) = limit_text {
             self.turn_failed(sid, &text, None, cx);
-        } else if !self.host.sleeps.is_empty() {
+        } else if self.door_any_asleep() {
             self.save_cuts();
         }
         self.save(sid);
         self.transient_turn_end(sid, failure.as_ref(), stopped || cancelled, cx);
         self.refresh_git(cwd, cx);
         let asleep = self.sleeping_until(sid).is_some();
-        match self.host.after_turn(sid, &stop, asleep) {
+        match self.door_after_turn(sid, &stop, asleep) {
             AfterTurn::Gone => {}
             AfterTurn::Done => cx.notify(),
             AfterTurn::Round { at_limit, prompt } => {
