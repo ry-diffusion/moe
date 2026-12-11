@@ -172,6 +172,7 @@ pub fn idle_compaction_enabled() -> bool {
     v["autoCompactEnabled"].as_bool() != Some(false) && v["idleCompaction"].as_bool() != Some(false)
 }
 
+#[derive(Clone)]
 pub struct PendingMessage {
     pub id: u64,
     pub text: String,
@@ -392,6 +393,58 @@ impl Session {
             profile_id: None,
             title_locked: false,
         }
+    }
+
+    /// A read-only copy for the shell's snapshot (card #502, ADR 0055): everything a screen reads, none of the
+    /// live connection state (the generation lock, send slots). The transcript's items are shared blocks, so
+    /// this copies pointers, not the conversation (ADR 0060).
+    pub fn read_copy(&self) -> Session {
+        let mut c = Session::new(self.id, self.agent, self.cwd.clone(), self.level);
+        c.title.clone_from(&self.title);
+        c.t = self.t.clone();
+        c.transcript_unreadable = self.transcript_unreadable;
+        c.transcript_loaded = self.transcript_loaded;
+        c.transcript_loading = self.transcript_loading;
+        c.client.clone_from(&self.client);
+        c.acp_id.clone_from(&self.acp_id);
+        c.connecting = self.connecting;
+        c.reattaching = self.reattaching;
+        c.running = self.running;
+        c.turn_started = self.turn_started;
+        c.applying_model = self.applying_model;
+        c.rounds = self.rounds;
+        c.queue.clone_from(&self.queue);
+        c.parent = self.parent;
+        c.branch_name.clone_from(&self.branch_name);
+        c.models.clone_from(&self.models);
+        c.model.clone_from(&self.model);
+        c.effort.clone_from(&self.effort);
+        c.choice_dirty = self.choice_dirty;
+        c.last_activity = self.last_activity;
+        c.failed = self.failed;
+        c.connect_retried = self.connect_retried;
+        c.key.clone_from(&self.key);
+        c.archived = self.archived;
+        c.replaying = self.replaying;
+        c.fork_context = self.fork_context;
+        c.inject_memory = self.inject_memory;
+        c.perm_mode.clone_from(&self.perm_mode);
+        c.role.clone_from(&self.role);
+        c.card_id = self.card_id;
+        c.worktree.clone_from(&self.worktree);
+        c.last_seq = self.last_seq;
+        c.queued.clone_from(&self.queued);
+        c.queue_collapsed = self.queue_collapsed;
+        c.preamble.clone_from(&self.preamble);
+        c.idle_compacted_at = self.idle_compacted_at;
+        c.idle_compact_failed_at = self.idle_compact_failed_at;
+        c.idle_compact_failures = self.idle_compact_failures;
+        c.idle_compacting = self.idle_compacting;
+        c.sleep_cut = self.sleep_cut;
+        c.user_stopped = self.user_stopped;
+        c.profile_id.clone_from(&self.profile_id);
+        c.title_locked = self.title_locked;
+        c
     }
 
     /// Reserves the next place in the send order for a prompt that is still being encoded.

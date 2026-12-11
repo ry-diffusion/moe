@@ -9,6 +9,7 @@
 #![cfg_attr(test, allow(clippy::disallowed_methods))] // tests may spawn unnamed threads
 
 pub mod accounts;
+pub mod actor;
 pub mod agent_event;
 pub mod attribution;
 pub mod board;

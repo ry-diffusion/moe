@@ -73,7 +73,14 @@ pub enum TranscriptView {
 pub struct Moe {
     pub i18n: I18n,
     /// The host's state and runtime (card #353): sessions, queues, notices. No GPUI inside.
-    pub(in crate::app) host: moe_host::host::Host,
+    /// The mailbox of the Host's own thread (card #502, ADR 0055): the shell never holds the Host.
+    pub(in crate::app) host: moe_host::actor::HostHandle,
+    /// Owns the Host's thread; dropped with the app.
+    host_actor: moe_host::actor::HostActor,
+    /// The sessions as the actor last published them: what a render reads, with no wait.
+    pub(in crate::app) snap: Arc<moe_host::actor::Snapshot>,
+    /// The plugin host's shared state, taken once at start (its own lock, not the mailbox).
+    pub(in crate::app) plugin_shared: Arc<std::sync::Mutex<moe_plugins::Shared>>,
     /// What the settings, projects and plugin views read instead of `host` (ADR 0055, card #461).
     pub mirror: moe_ui::mirror::ShellMirror,
     pub composer: Entity<TextareaState>,
@@ -304,28 +311,31 @@ impl Moe {
         let (builtin_dir, user_dir) = (moe_host::plugin_glue::builtin_plugins_dir(), moe_plugins::plugins_dir());
         let plugins = moe_plugins::Host::start(&builtin_dir, &user_dir, &s.plugins, &s.plugin_approved, lang.code());
         let cwd = s.cwd.clone().filter(|p| p.is_dir()).unwrap_or_else(moe_db::home_dir);
+        let plugin_shared = plugins.shared.clone();
+        let mut h = moe_host::host::Host::with_plugins(plugins);
+        h.plugin_overrides = s.plugins.clone();
+        h.plugin_approved = s.plugin_approved.clone();
+        h.perm_rules = moe_host::perm::load_rules();
+        h.check_watches = moe_host::checks::load();
+        h.keep_awake_mode = s.keep_awake.unwrap_or_default();
+        h.sleeps = moe_host::store::read("load sleeps", |db| db.setting("sleeps")).flatten().map_or_default(|t| moe_core::sleep::Sleeps::from_json(&t));
+        h.limit_mode = moe_core::sleep::LimitMode::from_code(s.limit_mode.as_deref());
+        h.auto_continue = s.auto_continue.unwrap_or(false);
+        h.agent_profiles = moe_host::accounts::load_profiles();
+        h.project_names = s.names.clone();
+        h.custom_icons = s.icons.clone();
+        h.projects.clone_from(&s.projects);
+        h.cards_by_id = Arc::new(boot.cards.iter().map(|c| (c.id, c.clone())).collect());
+        h.cards_sorted = Arc::new(moe_host::board::sorted_cards(boot.cards.iter().cloned()));
+        h.card_meta = Arc::new(boot.meta);
+        h.council_cache = Arc::new(boot.council);
+        let host_actor = moe_host::actor::HostActor::start(h);
         let mut me = Moe {
             i18n,
-            host: {
-                let mut h = moe_host::host::Host::with_plugins(plugins);
-                h.plugin_overrides = s.plugins.clone();
-                h.plugin_approved = s.plugin_approved.clone();
-                h.perm_rules = moe_host::perm::load_rules();
-                h.check_watches = moe_host::checks::load();
-                h.keep_awake_mode = s.keep_awake.unwrap_or_default();
-                h.sleeps = moe_host::store::read("load sleeps", |db| db.setting("sleeps")).flatten().map_or_default(|t| moe_core::sleep::Sleeps::from_json(&t));
-                h.limit_mode = moe_core::sleep::LimitMode::from_code(s.limit_mode.as_deref());
-                h.auto_continue = s.auto_continue.unwrap_or(false);
-                h.agent_profiles = moe_host::accounts::load_profiles();
-                h.project_names = s.names.clone();
-                h.custom_icons = s.icons.clone();
-                h.projects.clone_from(&s.projects);
-                h.cards_by_id = Arc::new(boot.cards.iter().map(|c| (c.id, c.clone())).collect());
-                h.cards_sorted = Arc::new(moe_host::board::sorted_cards(boot.cards.iter().cloned()));
-                h.card_meta = Arc::new(boot.meta);
-                h.council_cache = Arc::new(boot.council);
-                h
-            },
+            host: host_actor.handle(),
+            snap: host_actor.handle().snapshot(),
+            plugin_shared,
+            host_actor,
             composer,
             attachments: vec![],
             files: vec![],
