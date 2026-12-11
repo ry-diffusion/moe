@@ -668,3 +668,105 @@ impl Moe {
         Some(WorkerTurn { key: s.key.clone(), tokens: s.t.usage.tokens as u64, last: s.t.last_agent_text().unwrap_or_default().to_string(), sleep_cut: s.sleep_cut, card_id: s.card_id })
     }
 }
+
+impl Moe {
+    // ---- autopilot (ADR 0052) ----
+    pub(crate) fn door_autopilot_landed(&mut self, id: i64, project: &std::path::Path) {
+        self.host.autopilot_landed(id, project);
+    }
+
+    /// A deferred tick is wanted: true when the caller schedules it, false when one is queued already.
+    pub(crate) fn door_autopilot_soon_begin(&mut self) -> bool {
+        !std::mem::replace(&mut self.host.autopilot.queued, true)
+    }
+
+    pub(crate) fn door_autopilot_soon_end(&mut self) {
+        self.host.autopilot.queued = false;
+    }
+
+    /// A tick starts: false when one runs already (it will run once more).
+    pub(crate) fn door_autopilot_tick_begin(&mut self) -> bool {
+        if std::mem::replace(&mut self.host.autopilot.ticking, true) {
+            self.host.autopilot.rerun = true;
+            return false;
+        }
+        true
+    }
+
+    /// The tick ended: whether it must run again.
+    pub(crate) fn door_autopilot_tick_end(&mut self) -> bool {
+        self.host.autopilot.ticking = false;
+        std::mem::take(&mut self.host.autopilot.rerun)
+    }
+
+    pub(crate) fn door_probe_requests(&self, reads: &moe_host::orchestra::autopilot::TickReads) -> Vec<moe_host::orchestra::autopilot::ProbeRequest> {
+        self.host.probe_requests(reads)
+    }
+
+    pub(crate) fn door_autopilot_probed(&mut self, snapshot: moe_host::orchestra::autopilot::Snapshot) -> (Vec<std::path::PathBuf>, Option<u64>) {
+        self.host.autopilot_probed(snapshot)
+    }
+
+    pub(crate) fn door_autopilot_on(&self, project: &std::path::Path) -> bool {
+        self.host.autopilot_on(project)
+    }
+
+    /// Whether the last snapshot probed `project` (the Host keeps the probe; the decisions below read it there).
+    pub(crate) fn door_autopilot_probed_project(&self, project: &std::path::Path) -> bool {
+        self.host.autopilot.probes.contains_key(project)
+    }
+
+    pub(crate) fn door_autopilot_integrate_step(&mut self, project: &std::path::Path, cards: &[moe_db::Card], reads: &moe_host::orchestra::autopilot::TickReads) -> Option<i64> {
+        let probe = self.host.autopilot.probes.get(project).cloned()?;
+        self.host.autopilot_integrate_step(project, &probe, cards, reads)
+    }
+
+    pub(crate) fn door_autopilot_skip(&mut self, project: &std::path::Path, why: &str) {
+        self.host.autopilot_skip(project, why);
+    }
+
+    pub(crate) fn door_autopilot_spawn_gate(&mut self, project: &std::path::Path, cards: &[moe_db::Card], data_free: Option<u64>) -> moe_host::orchestra::autopilot::SpawnGate {
+        match self.host.autopilot.probes.get(project).cloned() {
+            Some(probe) => self.host.autopilot_spawn_gate(project, &probe, cards, data_free),
+            None => moe_host::orchestra::autopilot::SpawnGate::Stop,
+        }
+    }
+
+    pub(crate) fn door_autopilot_spawn_pass(&mut self, cards: &[moe_db::Card], reads: &moe_host::orchestra::autopilot::TickReads) -> moe_host::orchestra::autopilot::SpawnPass {
+        self.host.autopilot_spawn_pass(cards, reads)
+    }
+
+    pub(crate) fn door_project_cards(&self, project: &std::path::Path) -> Vec<moe_db::Card> {
+        self.host.project_cards(project)
+    }
+
+    pub(crate) fn door_take_batch_toast(&mut self) -> Option<Vec<(i64, String, bool)>> {
+        self.host.take_batch_toast()
+    }
+
+    /// What the Host knows about being quiet (the window adds what it knows).
+    pub(crate) fn door_quiet_base(&self, fresh_board: bool) -> moe_host::orchestra::autopilot::Quiet {
+        self.host.quiet_base(fresh_board)
+    }
+
+    pub(crate) fn door_restart_step(&mut self, quiet: moe_host::orchestra::autopilot::Quiet) -> moe_host::orchestra::autopilot::RestartStep {
+        self.host.restart_step(|| quiet)
+    }
+
+    pub(crate) fn door_bundle_finished(&mut self, n: usize, r: Result<(), String>) -> moe_host::orchestra::autopilot::BundleNext {
+        self.host.bundle_finished(n, r)
+    }
+
+    pub(crate) fn door_autopilot_postpone(&mut self) {
+        self.host.autopilot_postpone();
+    }
+
+    /// Whether a restart is scheduled (it may have been postponed or handled meanwhile).
+    pub(crate) fn door_restart_pending(&self) -> bool {
+        self.host.autopilot.restart_at.is_some()
+    }
+
+    pub(crate) fn door_restart_now(&mut self, quiet: moe_host::orchestra::autopilot::Quiet) -> moe_host::orchestra::autopilot::RestartNow {
+        self.host.restart_now(|| quiet)
+    }
+}

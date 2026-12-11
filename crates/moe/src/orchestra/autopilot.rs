@@ -13,18 +13,17 @@ impl Moe {
     /// A card landed on the base branch of an Autopilot project; counted for the batch toast
     /// and, for the Moe project, for the rebuild.
     pub(super) fn autopilot_landed(&mut self, id: i64, project: &Path) {
-        self.host.autopilot_landed(id, project);
+        self.door_autopilot_landed(id, project);
     }
 
     /// Runs soon, not now: callers are mid-change (`board_changed` fires inside spawn and move).
     pub fn autopilot_soon(&mut self, cx: &mut Context<Self>) {
-        if self.host.autopilot.queued {
+        if !self.door_autopilot_soon_begin() {
             return;
         }
-        self.host.autopilot.queued = true;
         cx.spawn(async move |this, cx| {
             let _ = this.update(cx, |this, cx| {
-                this.host.autopilot.queued = false;
+                this.door_autopilot_soon_end();
                 this.autopilot_tick(cx);
             });
         })
@@ -35,8 +34,7 @@ impl Moe {
     /// design holds) and the slow probes (git, `df`) run in background tasks; the decisions (on the host) then run
     /// on the main thread over those two snapshots, without touching the database again.
     pub fn autopilot_tick(&mut self, cx: &mut Context<Self>) {
-        if std::mem::replace(&mut self.host.autopilot.ticking, true) {
-            self.host.autopilot.rerun = true;
+        if !self.door_autopilot_tick_begin() {
             return;
         }
         moe_host::orchestra::tmp_sweep::sweep_if_due(self.integrate_running());
@@ -47,14 +45,13 @@ impl Moe {
             let wanted = this
                 .update(cx, |this, cx| {
                     this.ensure_consequences(&task_reads.cards, &task_reads.revs, cx);
-                    this.host.probe_requests(&task_reads)
+                    this.door_probe_requests(&task_reads)
                 })
                 .unwrap_or_default();
             let snapshot = cx.background_executor().spawn(async move { Snapshot::gather(wanted) }).await;
             let _ = this.update(cx, |this, cx| {
                 this.autopilot_decide(snapshot, &reads, cx);
-                this.host.autopilot.ticking = false;
-                if std::mem::take(&mut this.host.autopilot.rerun) {
+                if this.door_autopilot_tick_end() {
                     this.autopilot_tick(cx);
                 }
             });
@@ -63,10 +60,10 @@ impl Moe {
     }
 
     fn autopilot_decide(&mut self, snapshot: Snapshot, reads: &TickReads, cx: &mut Context<Self>) {
-        let (projects, data_free) = self.host.autopilot_probed(snapshot);
+        let (projects, data_free) = self.door_autopilot_probed(snapshot);
         for project in projects {
             // The project may have switched autopilot off while the snapshot was gathered.
-            if self.host.autopilot_on(&project) {
+            if self.door_autopilot_on(&project) {
                 self.autopilot_project(&project, reads, data_free, cx);
             }
         }
@@ -74,18 +71,20 @@ impl Moe {
     }
 
     fn autopilot_project(&mut self, project: &Path, reads: &TickReads, data_free: Option<u64>, cx: &mut Context<Self>) {
-        let Some(probe) = self.host.autopilot.probes.get(project).cloned() else { return };
+        if !self.door_autopilot_probed_project(project) {
+            return;
+        }
         let key = project_key(project);
         let mut cards: Vec<Card> = reads.cards.iter().filter(|c| c.project == key).cloned().collect();
         // a. integrate one ready card (the host decides which, and why a project waits)
-        if let Some(id) = self.host.autopilot_integrate_step(project, &probe, &cards, reads) {
+        if let Some(id) = self.door_autopilot_integrate_step(project, &cards, reads) {
             match self.board_tool("integrate", &json!({"project": project, "card": id}), None, cx) {
                 Ok(m) => tracing::info!(card = id, "autopilot: integrating: {m}"),
-                Err(e) => self.host.autopilot_skip(project, &format!("integrate #{id}: {}", short(&e, 160))),
+                Err(e) => self.door_autopilot_skip(project, &format!("integrate #{id}: {}", short(&e, 160))),
             }
         }
         // c. spawn into free slots, d. disk
-        let limit = match self.host.autopilot_spawn_gate(project, &probe, &cards, data_free) {
+        let limit = match self.door_autopilot_spawn_gate(project, &cards, data_free) {
             SpawnGate::Stop => return,
             SpawnGate::DiskLow { free, min } => {
                 // Free what can be freed first (finished cards' targets, idle integrate targets), then say how much (card #495).
@@ -117,7 +116,7 @@ impl Moe {
             }
             // The first pass reads the tick's cards; a spawn refreshes the cache (board_changed), which later passes read.
             let fresh = cards.clone();
-            let pass = self.host.autopilot_spawn_pass(&fresh, reads);
+            let pass = self.door_autopilot_spawn_pass(&fresh, reads);
             for notice in pass.notices {
                 self.notify_coordinator(project, notice, false, cx);
             }
@@ -134,20 +133,20 @@ impl Moe {
                         Err(_) => {}
                     })
                     .detach();
-                    cards = self.host.project_cards(project);
+                    cards = self.door_project_cards(project);
                 }
-                Err(e) => return self.host.autopilot_skip(project, &format!("spawn #{id}: {}", short(&e, 160))),
+                Err(e) => return self.door_autopilot_skip(project, &format!("spawn #{id}: {}", short(&e, 160))),
             }
         }
     }
 
     /// The batch toast, bundle.sh and the guarded restart (Moe's own project only).
     fn autopilot_restart(&mut self, cx: &mut Context<Self>) {
-        if let Some(mine) = self.host.take_batch_toast() {
+        if let Some(mine) = self.door_take_batch_toast() {
             self.landed_toast(&mine);
         }
         let quiet = self.quiet(false, cx);
-        match self.host.restart_step(|| quiet) {
+        match self.door_restart_step(quiet) {
             RestartStep::Nothing => {}
             RestartStep::Bundle { project, n } => {
                 cx.spawn(async move |this, cx| {
@@ -174,7 +173,7 @@ impl Moe {
     }
 
     fn bundle_done(&mut self, n: usize, r: Result<(), String>, cx: &mut Context<Self>) {
-        match self.host.bundle_finished(n, r) {
+        match self.door_bundle_finished(n, r) {
             // A card landed while it ran: it is not in this build; build again.
             BundleNext::Rebuild => {}
             BundleNext::Built(landed) => self.landed_toast(&landed),
@@ -200,18 +199,18 @@ impl Moe {
     }
 
     pub(crate) fn autopilot_postpone(&mut self, cx: &mut Context<Self>) {
-        self.host.autopilot_postpone();
+        self.door_autopilot_postpone();
         self.toasts.dismiss(crate::toast::APP, RESTART_TOAST);
         cx.notify();
     }
 
     fn autopilot_restart_now(&mut self, cx: &mut Context<Self>) {
         // Postponed or already handled: no need to read the board.
-        if self.host.autopilot.restart_at.is_none() {
+        if !self.door_restart_pending() {
             return;
         }
         let quiet = self.quiet(true, cx);
-        match self.host.restart_now(|| quiet) {
+        match self.door_restart_now(quiet) {
             RestartNow::Skip => {}
             RestartNow::Cancelled(_) => self.toasts.dismiss(crate::toast::APP, RESTART_TOAST),
             // `restart` saves once (card #335).
@@ -222,7 +221,7 @@ impl Moe {
     /// What the window knows about being quiet, added to what the host knows ([`Host::quiet_base`]).
     fn quiet(&self, fresh_board: bool, cx: &Context<Self>) -> Quiet {
         let typed = !self.composer.read(cx).value().trim().is_empty();
-        Quiet { typed_text: typed, popup_open: self.slash_open || self.chat_find_open || self.design_pick.is_some(), ..self.host.quiet_base(fresh_board) }
+        Quiet { typed_text: typed, popup_open: self.slash_open || self.chat_find_open || self.design_pick.is_some(), ..self.door_quiet_base(fresh_board) }
     }
 
     /// A macOS notification (and a log line) for something that needs the person.
