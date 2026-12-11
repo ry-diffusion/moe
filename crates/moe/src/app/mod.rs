@@ -552,6 +552,16 @@ impl Moe {
         me
     }
 
+    /// The extra agent accounts (ADR 0018), borrowed from the host's list.
+    pub fn agent_profiles(&self) -> &[moe_host::accounts::AgentProfile] {
+        &self.host.agent_profiles
+    }
+
+    /// The council decisions of `project`, as the autopilot dialog lists them.
+    pub fn council_decisions(&self, project: &str) -> &[moe_db::CouncilDecision] {
+        self.host.council_cache.get(project).map_or(&[], Vec::as_slice)
+    }
+
     /// Extra env vars for spawning an agent under `profile_id` (`CLAUDE_CONFIG_DIR` / `CODEX_HOME`).
     pub fn profile_env(&self, agent: AgentKind, profile_id: Option<&str>) -> Vec<(String, String)> {
         let Some(pid) = profile_id else { return vec![] };
