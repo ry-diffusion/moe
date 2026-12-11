@@ -301,6 +301,11 @@ impl Moe {
         &self.host
     }
 
+    /// Clears the selection (a screen without a session, like the board, opens).
+    pub fn deselect(&mut self) {
+        self.host.current = None;
+    }
+
     /// The id of the session on screen (the selection), as the views read it.
     pub fn current_id(&self) -> Option<u64> {
         self.host.current

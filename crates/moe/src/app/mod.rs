@@ -168,6 +168,8 @@ pub struct Moe {
     /// Images uploaded (or attached in the composer) that a `Send` has not picked up yet.
     /// Cards whose linked frame moved past its linked fingerprint: the frame to compare (doc, frame).
     pub design_changed: std::collections::HashMap<i64, (String, i64)>,
+    /// Cards whose consequences report is expanded on the board (view state).
+    pub cq_open: std::collections::HashSet<i64>,
     /// The "Link design" popup: the card being linked and what the design tool offered (ADR 0028).
     pub design_pick: Option<(i64, Result<Vec<moe_host::design_link::PickItem>, String>)>,
     pub board_lanes_scroll: gpui::ScrollHandle,
@@ -367,6 +369,7 @@ impl Moe {
             _subs: subs,
             board: None,
             design_changed: std::collections::HashMap::new(),
+            cq_open: std::collections::HashSet::new(),
             design_pick: None,
             board_version: 0,
             hub: crate::client::Hub::default(),

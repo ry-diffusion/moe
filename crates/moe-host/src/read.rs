@@ -50,6 +50,27 @@ pub fn card_view_of(c: &moe_db::Card, shown: &Shown) -> CardView {
     }
 }
 
+impl Host {
+    /// A card as the board mirror shows it: the `card_view_of` fields plus what the host keeps beside the card (open
+    /// blockers, linked frames, the design check, the sent-back flag, the persona) and the consequences report the
+    /// board badge reads (card #478). Built when a card changes, never per frame.
+    pub fn card_view(&self, c: &moe_db::Card, shown: &Shown) -> CardView {
+        let mut v = card_view_of(c, shown);
+        if *shown == Shown::Stub {
+            return v;
+        }
+        if let Some(m) = self.card_meta.get(&c.id) {
+            v.blockers = m.blockers.iter().map(|(id, title)| moe_proto::Blocker { id: *id, title: title.clone() }).collect();
+            v.frames = m.frames.iter().map(|f| moe_proto::FrameRef { doc: f.doc.clone(), frame: f.frame, name: f.name.clone(), page: f.page.clone(), revision: f.revision }).collect();
+            v.design_checked = m.design_checked;
+            v.sent_back = m.sent_back;
+        }
+        v.persona = self.personas_by_card.get(&c.id).map(|p| moe_proto::PersonaRef { name: p.name.clone(), character: p.character.clone(), lessons: u32::try_from(p.lessons).unwrap_or(u32::MAX) });
+        v.consequences = crate::orchestra::shown_report(c).map(|(_, r)| r);
+        v
+    }
+}
+
 fn status_code(s: SessionStatus) -> Option<&'static str> {
     match s {
         SessionStatus::Running => Some("running"),
@@ -121,7 +142,7 @@ impl Host {
             Some(p) => self.project_cards(Path::new(p)),
             None => self.cards_sorted.iter().cloned().collect(),
         };
-        select_cards(&cards, q, moe_db::now()).into_iter().map(|(c, shown)| card_view_of(c, &shown)).collect()
+        select_cards(&cards, q, moe_db::now()).into_iter().map(|(c, shown)| self.card_view(c, &shown)).collect()
     }
 
     /// The session a transcript read (`GetSession` with items, `GetTranscriptPage`) is for when its transcript is not
