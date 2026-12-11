@@ -131,6 +131,26 @@ impl Moe {
 }
 
 impl Moe {
+    /// The next queued message of `sid`, decided on the Host (it also reads whether the agent sleeps): posted now, answered later.
+    pub(crate) fn door_next_queued(&self, sid: u64) -> impl std::future::Future<Output = Option<super::Edited>> + Send + 'static + use<> {
+        let reply = self.hcall_async("door_next_queued", move |host| {
+            let asleep = host.session(sid).is_some_and(|s| host.sleep_until_of(s).is_some());
+            host.edit(sid, super::SessionEdit::NextQueued { asleep })
+        });
+        async move { reply.await.flatten() }
+    }
+
+    /// A steer starts: the session comes back from the archive when it was put there, then the Host builds the request. Whether it was
+    /// unarchived, and the request. One message, so a steer decides in the order it was clicked.
+    pub(crate) fn door_begin_steer(&self, sid: u64, mid: u64, blocks_of: fn(&moe_host::session::PendingMessage) -> Vec<serde_json::Value>) -> impl std::future::Future<Output = Option<(bool, Option<super::Edited>)>> + Send + 'static + use<> {
+        self.hcall_async("door_begin_steer", move |host| {
+            let unarchived = host.auto_unarchive(sid);
+            (unarchived, host.edit(sid, super::SessionEdit::BeginSteer { mid, blocks_of }))
+        })
+    }
+}
+
+impl Moe {
     // ---- retry (card #458) ----
     pub(crate) fn door_retry_turn_end(&mut self, sid: u64, failure: Option<&TurnFailure>, stopped: bool, now: i64) -> RetryOutcome {
         self.hcall("door_retry_turn_end", move |host| {
