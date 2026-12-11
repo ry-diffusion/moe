@@ -22,7 +22,7 @@ mod tools;
 use apply::{block_image, block_text, command_of};
 
 pub use items::*;
-pub use rev::Items;
+pub use rev::{BLOCK as ITEM_BLOCK, Items};
 pub use permission::*;
 pub use tasks::*;
 pub use tools::*;
@@ -194,8 +194,8 @@ impl Transcript {
     }
 
     /// Items since the last user message.
-    pub fn turn_items(&self) -> &[Item] {
-        &self.items[self.turn_start()..]
+    pub fn turn_items(&self) -> rev::Iter<'_> {
+        self.items.skip_to(self.turn_start())
     }
 
     pub fn last_agent_text(&self) -> Option<&str> {

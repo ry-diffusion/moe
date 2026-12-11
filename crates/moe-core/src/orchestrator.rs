@@ -168,7 +168,7 @@ fn decide_inner(t: &Transcript, stop: &str) -> Decision {
         return Decision::Stop { reason: StopWhy::Loop { what, times } };
     }
 
-    let turn: Vec<_> = t.turn_items().iter().filter_map(|i| if let Item::Tool(x) = i { Some(x) } else { None }).collect();
+    let turn: Vec<_> = t.turn_items().filter_map(|i| if let Item::Tool(x) = i { Some(x) } else { None }).collect();
     // A failure counts as fixed when the same command later succeeded in the turn.
     let unfixed = turn.iter().enumerate().rev().find(|(i, x)| {
         x.status == ToolStatus::Failed && x.kind == "execute" && {

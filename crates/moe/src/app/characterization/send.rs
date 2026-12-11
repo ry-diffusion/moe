@@ -26,7 +26,7 @@ fn a_taken_steer_leaves_the_queue_and_enters_the_transcript() {
     assert_eq!(s.queued.len(), 2, "only the message that was sent as a steer is taken");
     s.accept_steer(aid);
     assert_eq!(s.queued.iter().map(|m| m.text.as_str()).collect::<Vec<_>>(), ["wait"]);
-    match &s.t.items[..] {
+    match &s.t.items.to_vec()[..] {
         [Item::User { text, system, at, .. }] => assert_eq!((text.as_str(), system.as_deref(), *at > 0), ("steer me", Some("note"), true)),
         other => panic!("{other:?}"),
     }

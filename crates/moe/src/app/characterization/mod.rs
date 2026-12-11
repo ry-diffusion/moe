@@ -15,6 +15,7 @@ mod frame_cost;
 mod nav;
 mod open_long;
 mod send;
+mod session_writes;
 mod sessions;
 
 use gpui::{Entity, TestAppContext, VisualTestContext};
@@ -23,6 +24,14 @@ use moe_core::Level;
 
 use super::Moe;
 use moe_host::session::Session;
+
+impl Moe {
+    /// Test setup only: tests put a session in a state a launch would not. The shell proper has no `&mut Session`;
+    /// it names the change with `Moe::edit` (card #462, and the ratchet in `session_writes.rs`).
+    pub(crate) fn session_mut(&mut self, id: u64) -> Option<&mut Session> {
+        self.host.sessions.iter_mut().find(|s| s.id == id)
+    }
+}
 
 /// A headless `Moe` in a test window. Every test passes its own project paths: the in-memory
 /// database is shared by the whole test binary.

@@ -130,21 +130,21 @@ pub fn should_continue_after_migration(transcript: &Transcript, ctx: &Continuati
         .iter()
         .rposition(|it| matches!(it, Item::Compact { done: true, .. } | Item::Migrated { .. }))
         .map_or(0, |i| i + 1);
-    let recent = &transcript.items[start_idx..];
+    let recent = transcript.items.skip_to(start_idx);
 
-    let tail_error = recent.iter().rev().find_map(|it| match it {
+    let tail_error = recent.clone().rev().find_map(|it| match it {
         Item::Error { text } => Some(text.as_str()),
         Item::TurnEnd { .. } | Item::Plan(_) | Item::Compact { .. } => None,
         _ => Some(""),
     });
     let last_is_error = tail_error.is_some_and(|t| !t.is_empty());
     let last_is_quota_error = tail_error.is_some_and(|t| !t.is_empty() && is_rate_limit_error(t));
-    let last_was_cancelled = recent.iter().rev().find_map(|it| match it {
+    let last_was_cancelled = recent.clone().rev().find_map(|it| match it {
         Item::Orchestrator { decision: Decision::Stop { reason: StopWhy::Cancelled }, .. } => Some(true),
         Item::TurnEnd { .. } | Item::Error { .. } | Item::Plan(_) => None,
         _ => Some(false),
     }) == Some(true);
-    let has_incomplete_plan = recent.iter().rev().find_map(|it| match it {
+    let has_incomplete_plan = recent.clone().rev().find_map(|it| match it {
         Item::Plan(steps) if !steps.is_empty() => {
             Some(steps.iter().any(|st| matches!(st.status, StepStatus::Running | StepStatus::Pending)))
         }
@@ -201,10 +201,10 @@ pub fn build_handoff(
         .iter()
         .rposition(|it| matches!(it, Item::Compact { done: true, .. } | Item::Migrated { .. }))
         .map_or(0, |i| i + 1);
-    let recent_items = &transcript.items[start_idx..];
+    let recent_items = transcript.items.skip_to(start_idx);
 
     // Latest plan state (within the active window).
-    if let Some(steps) = recent_items.iter().rev().find_map(|it| match it {
+    if let Some(steps) = recent_items.clone().rev().find_map(|it| match it {
         Item::Plan(steps) if !steps.is_empty() => Some(steps),
         _ => None,
     }) {
@@ -221,7 +221,7 @@ pub fn build_handoff(
 
     // Compacted recent conversation window (chronological, capped to RECENT_MESSAGES).
     let mut dialogue: Vec<(&'static str, &str)> = Vec::new();
-    for it in recent_items {
+    for it in recent_items.clone() {
         match it {
             Item::User { text, system: None, .. } if !text.trim().is_empty() => dialogue.push(("User", text.trim())),
             Item::User { text, system: Some(kind), .. } if kind == "worker" && !text.trim().is_empty() => dialogue.push(("Brief", text.trim())),
@@ -240,7 +240,7 @@ pub fn build_handoff(
     // Files touched in the recent window only (since the last few turns).
     let file_scan_start = recent_items.len().saturating_sub(60);
     let mut files: BTreeSet<String> = BTreeSet::new();
-    for it in &recent_items[file_scan_start..] {
+    for it in recent_items.clone().skip(file_scan_start) {
         if let Item::Tool(t) = it {
             for df in &t.diffs {
                 if !df.path.trim().is_empty() {

@@ -14,6 +14,7 @@ use moe_acp::AgentKind;
 use moe_core::{Img, Level};
 use moe_i18n::{I18n, Lang};
 
+pub(crate) use moe_host::edit::{AskEdit, Edited, Place, SessionEdit};
 #[cfg(test)]
 use moe_host::session::Session;
 use moe_host::settings::Settings;
@@ -450,13 +451,10 @@ impl Moe {
         let subs3 = cx.subscribe_in(&me.ask_other, window, |this, input, ev: &InputEvent, window, cx| {
             let Some((sid, idx)) = this.pending_ask() else { return };
             match ev {
-                InputEvent::PressEnter { .. } => this.ask(sid, idx, window, cx, moe_core::Permission::next),
+                InputEvent::PressEnter { .. } => this.ask(sid, idx, window, cx, AskEdit::Next),
                 InputEvent::Change => {
                     let text = input.read(cx).value().to_string();
-                    this.ask(sid, idx, window, cx, |p| {
-                        p.set_other(p.page, &text);
-                        false
-                    });
+                    this.ask(sid, idx, window, cx, AskEdit::SetOther(text));
                 }
                 _ => {}
             }

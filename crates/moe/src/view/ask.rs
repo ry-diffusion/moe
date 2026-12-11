@@ -13,6 +13,7 @@ use crate::app::{Moe, AskPick, AskUp, AskDown, AskEnter, AskSubmit};
 use crate::ph;
 use crate::theme::{Pal, z};
 use super::*;
+use moe_host::edit::AskEdit;
 
 impl Moe {
     pub(super) fn permission(&self, sid: u64, idx: usize, perm: &Permission, p: &Pal, cx: &mut Context<Self>) -> AnyElement {
@@ -130,10 +131,7 @@ impl Moe {
         let pager = (total > 1).then(|| {
             let caret = |id, path, to: usize, inert: bool, tip: String| {
                 Button::new(eid(id, k)).ghost().xsmall().icon(Icon::empty().path(path)).tooltip(tip).disabled(inert).on_click(cx.listener(move |this, _, window, cx| {
-                    this.ask_focused(sid, idx, window, cx, |p| {
-                        p.go(to);
-                        false
-                    });
+                    this.ask_focused(sid, idx, window, cx, AskEdit::Go(to));
                 }))
             };
             h_flex()
@@ -158,26 +156,20 @@ impl Moe {
             .overflow_hidden()
             .on_action(cx.listener(move |this, a: &AskPick, window, cx| this.pick_answer(sid, idx, a.0, window, cx)))
             .on_action(cx.listener(move |this, _: &AskUp, window, cx| {
-                this.ask(sid, idx, window, cx, |p| {
-                    p.move_cursor(false);
-                    false
-                });
+                this.ask(sid, idx, window, cx, AskEdit::Cursor { down: false });
             }))
             .on_action(cx.listener(move |this, _: &AskDown, window, cx| {
-                this.ask(sid, idx, window, cx, |p| {
-                    p.move_cursor(true);
-                    false
-                });
+                this.ask(sid, idx, window, cx, AskEdit::Cursor { down: true });
             }))
             // Enter: a multi-select toggles the highlighted option; a single-select goes on (⌘Enter always does).
             .on_action(cx.listener(move |this, _: &AskEnter, window, cx| {
                 if multi {
                     this.pick_answer(sid, idx, cursor, window, cx);
                 } else {
-                    this.ask(sid, idx, window, cx, Permission::next);
+                    this.ask(sid, idx, window, cx, AskEdit::Next);
                 }
             }))
-            .on_action(cx.listener(move |this, _: &AskSubmit, window, cx| this.ask(sid, idx, window, cx, Permission::next)))
+            .on_action(cx.listener(move |this, _: &AskSubmit, window, cx| this.ask(sid, idx, window, cx, AskEdit::Next)))
             .child(
                 h_flex()
                     .items_start()
@@ -199,7 +191,7 @@ impl Moe {
                     .px(z(14.))
                     .pt(z(10.))
                     .pb(z(14.))
-                    .child(Button::new(eid("askskip", k)).small().outline().label(i.t("ask-skip")).on_click(cx.listener(move |this, _, window, cx| this.ask_focused(sid, idx, window, cx, Permission::skip))))
+                    .child(Button::new(eid("askskip", k)).small().outline().label(i.t("ask-skip")).on_click(cx.listener(move |this, _, window, cx| this.ask_focused(sid, idx, window, cx, AskEdit::Skip))))
                     .child(
                         Button::new(eid("asksend", k))
                             .small()
@@ -207,7 +199,7 @@ impl Moe {
                             .label(i.t(if last { "ask-submit" } else { "ask-next" }))
                             .disabled(!ready)
                             .when(!ready, |b| b.tooltip(reason))
-                            .on_click(cx.listener(move |this, _, window, cx| this.ask_focused(sid, idx, window, cx, Permission::next))),
+                            .on_click(cx.listener(move |this, _, window, cx| this.ask_focused(sid, idx, window, cx, AskEdit::Next))),
                     ),
             )
             .into_any_element()

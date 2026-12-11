@@ -346,14 +346,14 @@ impl Moe {
 
     /// Collapses or expands the queued messages of a session (a write the composer asks for).
     pub fn toggle_queue_collapsed(&mut self, sid: u64, cx: &mut Context<Self>) {
-        if let Some(s) = self.session_mut(sid) {
-            s.queue_collapsed = !s.queue_collapsed;
+        if self.edit(sid, SessionEdit::ToggleQueueCollapsed).is_some() {
             cx.notify();
         }
     }
 
-    pub fn session_mut(&mut self, id: u64) -> Option<&mut Session> {
-        self.host.sessions.iter_mut().find(|s| s.id == id)
+    /// Changes session `sid` by naming the change; the host applies it (card #462). The shell holds no `&mut Session`.
+    pub fn edit(&mut self, sid: u64, edit: SessionEdit) -> Option<Edited> {
+        self.host.edit(sid, edit)
     }
 
     pub fn toggle_open(&mut self, sid: u64, idx: usize, cx: &mut Context<Self>) {
@@ -473,10 +473,7 @@ impl Moe {
         let id = self.create_background_session(agent, cwd, parent, branch, cx);
         if parent.is_none() {
             let (model, effort) = (self.new_model.take(), self.new_effort.take());
-            if let Some(s) = self.session_mut(id) {
-                s.model = model;
-                s.effort = effort;
-            }
+            self.edit(id, SessionEdit::SetChoice { model, effort });
             if let Some(key) = self.host.session(id).map(|s| s.key.clone()) {
                 let at = self.current_screen();
                 self.nav.record(&at, Screen::Session(key));
@@ -513,17 +510,8 @@ impl Moe {
             let cwd = self.host.sessions.iter().find(|s| s.id == id).map_or_default(|s| s.cwd.clone());
             moe_host::orchestra::coordinator_prompt(&cwd, &moe_host::orchestra::cards_json(&Self::board_cards(&cwd), &self.host.sessions))
         });
-        let Some(s) = self.session_mut(id) else { return };
-        s.halt_agent();
-        s.idle_compacting = false;
-        s.idle_compacted_at = None;
-        s.queue.clear();
-        s.queued.clear();
-        s.last_seq = 0;
-        s.t = moe_core::Transcript::default();
-        if let Some(text) = instructions {
-            s.t.items.push(Item::User { text: text.clone(), images: vec![], files: vec![], at: moe_db::now() as u64, system: Some("orchestrator".into()) });
-            s.preamble = Some(text);
+        if self.edit(id, SessionEdit::Clear { instructions }).is_none() {
+            return;
         }
         self.host.coord_queue.remove(&id);
         self.host.coord_later.remove(&id);

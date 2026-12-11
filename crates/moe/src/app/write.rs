@@ -53,23 +53,15 @@ impl Moe {
             How::Steer => {
                 let message = PendingMessage::new(text, images, system).with_files(files);
                 let mid = message.id;
-                self.session_mut(id).ok_or("no such session")?.queued.push(message);
+                self.edit(id, SessionEdit::Enqueue { message, place: Place::Back }).ok_or("no such session")?;
                 self.persist_pending();
                 self.steer(id, mid, false, cx);
                 cx.notify();
             }
             How::Queue | How::Interrupt => {
-                let s = self.session_mut(id).ok_or("no such session")?;
                 let message = PendingMessage::new(text, images, system).with_files(files);
-                if how == How::Queue {
-                    s.queued.push(message);
-                } else {
-                    // Ahead of the queue: turn_done's send_queued runs it once the cancel lands.
-                    s.queued.insert(0, message);
-                    if let (Some(c), Some(a)) = (&s.client, &s.acp_id) {
-                        c.cancel(a);
-                    }
-                }
+                let place = if how == How::Queue { Place::Back } else { Place::FrontAndCancel };
+                self.edit(id, SessionEdit::Enqueue { message, place }).ok_or("no such session")?;
                 self.persist_pending();
                 cx.notify();
             }
@@ -100,9 +92,7 @@ impl Moe {
         if !end {
             return Ok(if running { format!("cancelled: session {id}'s turn stops (closed locally in 5 s if the agent doesn't answer)") } else { format!("session {id} was not running") });
         }
-        if let Some(s) = self.session_mut(id) {
-            s.halt_and_archive();
-        }
+        self.edit(id, SessionEdit::HaltAndArchive);
         self.save(id);
         if let Some(c) = card.and_then(|c| moe_host::store::read("card", |db| db.card(c))).filter(|c| !matches!(c.lane.as_str(), "ready" | "done")) {
             moe_host::store::send("release", move |db| db.release(c.id));

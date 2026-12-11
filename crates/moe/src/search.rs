@@ -83,7 +83,7 @@ pub fn item_matches(it: &Item, q_lower: &str) -> bool {
 }
 
 /// Returns the indices into `rows` (from `transcript_rows`) that contain `query` (case-insensitive).
-pub fn matching_rows(items: &[Item], rows: &[(usize, usize)], query: &str) -> Vec<usize> {
+pub fn matching_rows(items: &moe_core::Items, rows: &[(usize, usize)], query: &str) -> Vec<usize> {
     let q = query.trim().to_lowercase();
     if q.is_empty() {
         return vec![];
@@ -91,7 +91,7 @@ pub fn matching_rows(items: &[Item], rows: &[(usize, usize)], query: &str) -> Ve
     rows.iter()
         .enumerate()
         .filter_map(|(row_idx, &(start, end))| {
-            let hit = items.get(start..end).into_iter().flatten().any(|it| item_matches(it, &q));
+            let hit = items.range(start..end).any(|it| item_matches(it, &q));
             hit.then_some(row_idx)
         })
         .collect()
@@ -331,8 +331,8 @@ mod tests {
             Item::User { text: "Thanks!".into(), images: vec![], files: vec![], at: 0, system: None },
         ];
         let rows = vec![(0, 1), (1, 2), (2, 3)];
-        assert_eq!(matching_rows(&items, &rows, "sqlite"), vec![1]);
-        assert_eq!(matching_rows(&items, &rows, ""), Vec::<usize>::new());
+        assert_eq!(matching_rows(&items.clone().into(), &rows, "sqlite"), vec![1]);
+        assert_eq!(matching_rows(&items.clone().into(), &rows, ""), Vec::<usize>::new());
         let sn = snippet("prefix text SQLite query suffix", "sqlite", 8).unwrap();
         assert!(sn.contains("SQLite"));
     }
