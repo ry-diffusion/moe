@@ -170,7 +170,7 @@ pub fn on_battery() -> Option<bool> {
 }
 
 /// Whether the system log shows a "Clamshell Sleep" at or after `since` (unix seconds). `pmset -g log` is
-/// the only record of the sleep reason (DarkWakes overwrite the live one) and takes seconds, so call this
+/// the only record of the sleep reason (`DarkWakes` overwrite the live one) and takes seconds, so call this
 /// off the UI thread. False under tests and off macOS.
 #[cfg(all(target_os = "macos", not(any(test, feature = "test-support"))))]
 pub fn clamshell_sleep_since(since: i64) -> bool {
