@@ -32,6 +32,7 @@ impl Moe {
         self.segments_cache.retain(|(sid, _), _| !ids.contains(sid));
         self.review_cache.get_mut().retain(|sid, _| !ids.contains(sid));
         self.agent_tools_cache.get_mut().retain(|sid, _| !ids.contains(sid));
+        self.rows_cache.get_mut().retain(|sid, _| !ids.contains(sid));
         evict_dead(&mut self.textures);
     }
 
@@ -183,6 +184,19 @@ impl Moe {
         let f = std::rc::Rc::new(review_files(s.transcript(), s.cwd()));
         self.review_cache.borrow_mut().insert(s.id(), ((rev, s.cwd().to_path_buf()), f.clone()));
         f
+    }
+
+    /// The chat's rows (`view::chat::transcript_rows`) of a session, walked again only when its items change.
+    pub fn chat_rows(&self, s: &dyn moe_proto::SessionRead) -> std::rc::Rc<Vec<(usize, usize)>> {
+        let rev = s.transcript().items.rev();
+        if let Some((r, rows)) = self.rows_cache.borrow().get(&s.id())
+            && *r == rev
+        {
+            return rows.clone();
+        }
+        let rows = std::rc::Rc::new(crate::view::transcript_rows(&s.transcript().items));
+        self.rows_cache.borrow_mut().insert(s.id(), (rev, rows.clone()));
+        rows
     }
 
     /// Positions of the session's subagent (`Agent: …`) tool calls in its items, derived again only when the items change.

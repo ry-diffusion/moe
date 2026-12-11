@@ -184,10 +184,10 @@ impl Moe {
         let gutter_px = gutter;
         let p = *p;
         let _g = crate::slow::guard("chat render");
-        let rows = std::rc::Rc::new({
+        let rows = {
             let _g = crate::slow::guard("transcript_rows");
-            transcript_rows(&s.transcript().items)
-        }); // once per frame; the row builder below reuses it
+            self.chat_rows(s)
+        }; // once per transcript change; the row builder below reuses it
         let count = rows.len() + 1; // + the footer (working indicator, queued messages)
         let key = (sid, self.thinking_expanded, self.view_mode);
         if self.list_key != Some(key) {
