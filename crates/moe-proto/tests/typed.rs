@@ -103,7 +103,9 @@ fn the_moe_core_exceptions_are_the_named_ones() {
                 ty = rest.split(|c: char| !c.is_alphanumeric()).next().unwrap_or("").to_string();
             }
             // `above_prompt` is `#[serde(skip)]`: it never goes on the wire.
-            if t.starts_with("pub ") && !t.starts_with("pub fn") && !t.contains("above_prompt") && names_value_or_map(t) {
+            // A tuple newtype's inner field is private unless written `(pub ...)`: `ToolInput(Value)` is the opaque shape (card #498).
+            let private_newtype = (t.starts_with("pub struct ") || t.starts_with("pub enum ")) && !t.contains("(pub ");
+            if t.starts_with("pub ") && !t.starts_with("pub fn") && !t.contains("above_prompt") && !private_newtype && names_value_or_map(t) {
                 found.push(format!("{ty}.{}", t.trim_start_matches("pub ").split(':').next().unwrap_or("")));
             }
         }
