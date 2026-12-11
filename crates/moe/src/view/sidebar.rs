@@ -12,6 +12,7 @@ use crate::ph;
 use moe_host::session::ago;
 use crate::theme::{Pal, z};
 use super::*;
+use super::session_index::{NO_BRANCH, SessionIndex};
 
 /// A project's icon: a logo found in the repo, else its initial on a tinted square.
 /// The project's discovered icon (Orca-style, resolved in the background), else a
@@ -236,19 +237,20 @@ impl Moe {
         let (open, w) = (self.sidebar_open, SIDEBAR_W);
         let p = *p;
         // Pre-collect visible session order so Shift+Click selects the exact contiguous visual range.
+        let ix = SessionIndex::build(self.sessions().all());
         let mut vis_ids: Vec<u64> = vec![];
         for proj in &self.host.projects {
             if self.collapsed.contains(proj) {
                 continue;
             }
             if let Some(cid) = self.coordinator(proj) {
-                vis_ids.extend(drawn_order(&self.agent_groups(cid)));
+                vis_ids.extend(drawn_order(&self.agent_groups(&ix, cid)));
             }
             let wts = self.host.worktrees.get(proj).map_or_default(Vec::as_slice);
-            for (dir, b, _) in self.chat_groups(proj, wts) {
-                for s in self.chats_in_group(&dir, &b) {
+            for (dir, b, _) in ix.chat_groups(proj, wts) {
+                for s in ix.chats_in_group(&dir, &b) {
                     vis_ids.push(s.id());
-                    vis_ids.extend(self.chat_children(s.id()).map(moe_proto::SessionRead::id));
+                    vis_ids.extend(ix.children(s.id()).iter().map(|c| c.id()));
                 }
             }
         }
@@ -271,11 +273,11 @@ impl Moe {
             let name = self.project_name(proj);
             let folded = self.collapsed.contains(proj);
             let (busy, on) = {
-                let c = self.coordinator(proj).and_then(|c| self.sessions().get(c));
+                let c = self.coordinator(proj).and_then(|c| ix.get(c));
                 (c.is_some_and(moe_proto::SessionRead::working), c.is_some_and(|c| self.current_id() == Some(c.id())))
             };
             let (pa, pb, pcb) = (proj.clone(), proj.clone(), proj.clone());
-            let coord = self.coordinator(proj).and_then(|c| self.sessions().get(c));
+            let coord = self.coordinator(proj).and_then(|c| ix.get(c));
             // The project row is the orchestrator: its context menu continues with the orchestrator's items.
             list = list.child(
                 h_flex()
@@ -381,11 +383,11 @@ impl Moe {
             {
                 if let Some(c) = coord {
                     let cid = c.id();
-                    let hidden = self.shown_agents(cid).1;
-                    for group in self.agent_groups(cid) {
+                    let hidden = self.shown_agents(&ix, cid).1;
+                    for group in self.agent_groups(&ix, cid) {
                         match group {
                             AgentGroup::Single(sid) => {
-                                if let Some(w) = self.sessions().get(sid) {
+                                if let Some(w) = ix.get(sid) {
                                     list = list.child(self.session_row(w, 26., &visible, p, cx));
                                 }
                             }
@@ -394,7 +396,7 @@ impl Moe {
                                     .host.cards_by_id
                                     .get(&card_id)
                                     .map(|card| format!("#{card_id} {}", card.title))
-                                    .or_else(|| sessions.first().and_then(|sid| self.sessions().get(*sid)).map(|s| s.display_title().to_string()))
+                                    .or_else(|| sessions.first().and_then(|sid| ix.get(*sid)).map(|s| s.display_title().to_string()))
                                     .unwrap_or_else(|| format!("#{card_id}"));
                                 let badge = self.badge_for_card(card_id, "worker", &p).or_else(|| self.badge_for_card(card_id, "reviewer", &p));
                                 let first_sid = sessions.first().copied();
@@ -423,7 +425,7 @@ impl Moe {
                                         })),
                                 );
                                 for sid in sessions {
-                                    if let Some(w) = self.sessions().get(sid) {
+                                    if let Some(w) = ix.get(sid) {
                                         let role_name = match w.role() {
                                             // A worker with a persona shows its name instead of "Worker" (ADR 0046).
                                             "worker" => self.host.personas_by_card.get(&card_id).map_or_else(|| self.i18n.t("role-worker"), |pv| pv.name.clone()),
@@ -493,16 +495,16 @@ impl Moe {
                 }
             }
             // Sessions grouped by (folder, branch): the main checkout first, then worktrees.
-            let groups = self.chat_groups(proj, &wts);
+            let groups = ix.chat_groups(proj, &wts);
             for (dir, b, main) in groups {
-                let in_group = self.chats_in_group(&dir, &b);
+                let in_group = ix.chats_in_group(&dir, &b);
                 let last = in_group.iter().filter(|s| s.has_activity()).map(|s| s.last_activity()).max();
                 if b != NO_BRANCH || !main {
                     list = list.child(self.branch_row(hash(&format!("{}{b}", dir.display())), &b, main, last, dir.clone(), p, cx));
                 }
-                for s in in_group {
+                for &s in in_group {
                     list = list.child(self.session_row(s, if b == NO_BRANCH && main { 12. } else { 24. }, &visible, p, cx));
-                    for child in self.chat_children(s.id()) {
+                    for &child in ix.children(s.id()) {
                         list = list.child(self.session_row(child, 44., &visible, p, cx));
                     }
                 }
@@ -661,7 +663,7 @@ impl Moe {
                                 arch = arch.child(div().px(z(10.)).py(z(8.)).text_size(z(12.5)).text_color(p.subtle).child(i.t("search-no-results")));
                             }
                             for id in ids.iter().take(shown) {
-                                if let Some(s) = self.sessions().get(*id) {
+                                if let Some(s) = ix.get(*id) {
                                     arch = arch.child(self.session_row(s, 10., &visible, p, cx));
                                 }
                             }
@@ -815,59 +817,19 @@ impl Moe {
 impl Moe {
     /// The orchestrator's agents the sidebar lists (running first, then newest; at most
     /// `SUBS_SHOWN` unless opened) and how many are folded under "More".
-    fn shown_agents(&self, cid: u64) -> (Vec<u64>, usize) {
+    fn shown_agents(&self, ix: &SessionIndex<'_>, cid: u64) -> (Vec<u64>, usize) {
         use crate::panels::{SubEntry, SubKey, fold_subs};
-        let all = self.sessions().all()
-            .filter(|w| w.parent() == Some(cid) && !w.archived() && w.role() != "side")
-            .map(|w| SubEntry { key: SubKey::Session(w.id()), running: w.working(), at: w.last_activity() })
-            .collect();
+        let all = ix.agents(cid).map(|w| SubEntry { key: SubKey::Session(w.id()), running: w.working(), at: w.last_activity() }).collect();
         let (rows, hidden) = fold_subs(all, self.panels.agents_open.contains(&cid));
         (rows.into_iter().filter_map(|e| if let SubKey::Session(id) = e.key { Some(id) } else { None }).collect(), hidden)
     }
-}
 
-/// Branch label of a session that has none (a plain folder chat).
-const NO_BRANCH: &str = "—";
-
-impl Moe {
     /// The orchestrator's agents exactly as the sidebar draws them: grouped by card, and
     /// inside a card worker, then reviewer, then the rest. Render and Shift-range both use it.
-    fn agent_groups(&self, cid: u64) -> Vec<AgentGroup> {
-        let items: Vec<(u64, Option<i64>, &str)> = self
-            .shown_agents(cid)
-            .0
-            .iter()
-            .filter_map(|id| self.sessions().get(*id).map(|s| (s.id(), leading_card_id(s), s.role())))
-            .collect();
+    fn agent_groups(&self, ix: &SessionIndex<'_>, cid: u64) -> Vec<AgentGroup> {
+        let items: Vec<(u64, Option<i64>, &str)> = self.shown_agents(ix, cid).0.iter().filter_map(|id| ix.get(*id).map(|s| (s.id(), leading_card_id(s), s.role()))).collect();
         order_agent_groups(&items)
     }
-
-    /// (folder, branch, is the main checkout) groups of a project's chats, main checkout first.
-    fn chat_groups(&self, proj: &std::path::Path, wts: &[moe_host::projects::Worktree]) -> Vec<(PathBuf, String, bool)> {
-        let mut groups: Vec<(PathBuf, String, bool)> = vec![];
-        for s in self.sessions().all().filter(|s| is_top_chat(*s) && (s.cwd() == proj || wts.iter().any(|w| w.path == s.cwd()))) {
-            let b = s.branch_name().map_or_else(|| NO_BRANCH.into(), str::to_string);
-            if !groups.iter().any(|(d, gb, _)| d == s.cwd() && gb == &b) {
-                groups.push((s.cwd().to_path_buf(), b, s.cwd() == proj));
-            }
-        }
-        groups.sort_by_key(|g| !g.2);
-        groups
-    }
-
-    fn chats_in_group(&self, dir: &std::path::Path, branch: &str) -> Vec<&dyn SessionRead> {
-        self.sessions().all()
-            .filter(|s| is_top_chat(*s) && s.cwd() == dir && s.branch_name().unwrap_or(NO_BRANCH) == branch)
-            .collect()
-    }
-
-    fn chat_children(&self, id: u64) -> impl Iterator<Item = &dyn SessionRead> {
-        self.sessions().all().filter(move |c| c.parent() == Some(id) && c.role() != "side")
-    }
-}
-
-fn is_top_chat(s: &dyn SessionRead) -> bool {
-    s.parent().is_none() && !s.archived() && s.role() == "chat"
 }
 
 /// Folders with a live (unarchived) session: a discovered worktree gets its own row only while it is in here.
