@@ -4,7 +4,7 @@
 
 use std::path::Path;
 
-use moe_proto::{CardView, Command, ErrorCode, Lane, SessionStatus};
+use moe_proto::{CardView, Command, ErrorCode, Lane, ProtoError, SessionStatus};
 use serde_json::{Value, json};
 
 use crate::host::Host;
@@ -81,10 +81,10 @@ fn status_code(s: SessionStatus) -> Option<&'static str> {
     }
 }
 
-type Failure = (ErrorCode, String);
+type Failure = ProtoError;
 
 fn not_found(e: String) -> Failure {
-    (ErrorCode::NotFound, e)
+    ProtoError::new(ErrorCode::NotFound, e)
 }
 
 impl Host {
@@ -94,7 +94,7 @@ impl Host {
             Command::ListProjects => Ok(json!({"projects": self.projects})),
             Command::ListSessions { all, status, project, session_id } => {
                 let status = match status {
-                    Some(s) => Some(status_code(*s).ok_or((ErrorCode::BadRequest, "unknown status".to_string()))?),
+                    Some(s) => Some(status_code(*s).ok_or_else(|| ProtoError::new(ErrorCode::BadRequest, "unknown status"))?),
                     None => None,
                 };
                 let a = ListArgs { all: *all, status, project: project.as_deref(), session_id: session_id.as_deref() };
@@ -132,7 +132,7 @@ impl Host {
                 found.depends_on = crate::store::read("card deps", |db| db.card_deps(found.id)).unwrap_or_default();
                 Ok(serde_json::to_value(found).unwrap_or(Value::Null))
             }
-            other => Err((ErrorCode::UnknownCommand, format!("{} is not served in-process yet", other.kind()))),
+            other => Err(ProtoError::new(ErrorCode::UnknownCommand, format!("{} is not served in-process yet", other.kind()))),
         }
     }
 

@@ -13,7 +13,7 @@ use std::path::PathBuf;
 
 use gpui::Context;
 use moe_core::{Img, Item};
-use moe_proto::{Command, ErrorCode, ImageRef};
+use moe_proto::{Command, ErrorCode, ImageRef, ProtoError};
 use serde_json::{Value, json};
 
 use moe_host::mcp_rules::Delivery as How;
@@ -172,7 +172,7 @@ impl Moe {
                 let r = self.stash_image(img);
                 Ok(json!({"sha256": r.sha256}))
             }
-            other => Err((ErrorCode::UnknownCommand, format!("{} is not a session write command", other.kind()))),
+            other => Err(ProtoError::new(ErrorCode::UnknownCommand, format!("{} is not a session write command", other.kind()))),
         }
     }
 
@@ -182,16 +182,16 @@ impl Moe {
         let mut client = self.ui_client.take().unwrap_or_else(|| self.hub.connect());
         let id = client.send(cmd);
         self.pump_in_process(cx);
-        let mut out = Err((ErrorCode::Internal, "the host did not answer".to_string()));
+        let mut out = Err(ProtoError::new(ErrorCode::Internal, "the host did not answer"));
         for env in client.poll() {
             match env.event {
                 moe_proto::Event::Reply { id: rid, data } if rid == id => out = Ok(data),
-                moe_proto::Event::Error { id: Some(rid), code, message } if rid == id => out = Err((code, message)),
+                moe_proto::Event::Error { id: Some(rid), error } if rid == id => out = Err(error),
                 _ => {}
             }
         }
         self.ui_client = Some(client);
-        if let Err((code, message)) = &out {
+        if let Err(ProtoError { code, message }) = &out {
             tracing::warn!(?code, %message, "in-process command refused");
         }
         out
@@ -249,7 +249,7 @@ mod tests {
         m.update(vcx, |m, _| m.host.sessions.iter().find(|s| s.id == id).map_or_default(|s| s.queued.iter().map(|q| (q.text.clone(), q.system.clone())).collect()))
     }
 
-    fn run(m: &gpui::Entity<Moe>, vcx: &mut gpui::VisualTestContext, cmd: Command, caller: Option<u64>) -> Result<Value, (ErrorCode, String)> {
+    fn run(m: &gpui::Entity<Moe>, vcx: &mut gpui::VisualTestContext, cmd: Command, caller: Option<u64>) -> Result<Value, ProtoError> {
         m.update(vcx, |m, cx| m.write_command(&cmd, caller, cx))
     }
 
@@ -292,7 +292,7 @@ mod tests {
         let e = mcp_call(&m, vcx, "send_message", json!({"session_id": ka, "message": "x", "priority": "soon"}), "wp-boss").unwrap_err();
         assert!(e.starts_with("priority must be"), "{e}");
         let cmd = |k: &str| Command::Send { session_id: k.into(), message: "x".into(), priority: None, images: vec![] };
-        assert_eq!(run(&m, vcx, cmd("nobody"), Some(boss)).unwrap_err().0, ErrorCode::NotFound);
+        assert_eq!(run(&m, vcx, cmd("nobody"), Some(boss)).unwrap_err().code, ErrorCode::NotFound);
         // What was queued is saved in pending_queues (ADR 0038) by key, for both.
         let snap = moe_host::store::load_pending();
         assert_eq!(snap.queued[&ka].len(), snap.queued[&kb].len());
@@ -305,7 +305,7 @@ mod tests {
         let stranger = add_session(&m, vcx, "wq-worker", "worker", "/tmp/w347");
         // The role gate: a worker may only stop itself.
         let e = mcp_call(&m, vcx, "stop_session", json!({"session_id": ka}), "wq-worker").unwrap_err();
-        let (code, msg) = run(&m, vcx, Command::Stop { session_id: kb.clone(), end: None, reason: None }, Some(stranger)).unwrap_err();
+        let moe_proto::ProtoError { code: code, message: msg } = run(&m, vcx, Command::Stop { session_id: kb.clone(), end: None, reason: None }, Some(stranger)).unwrap_err();
         assert_eq!((code, norm(&msg, b)), (ErrorCode::Forbidden, norm(&e, a)));
         // Cancel, then end.
         let mcp = mcp_call(&m, vcx, "stop_session", json!({"session_id": ka}), "wq-boss").unwrap();
@@ -364,7 +364,7 @@ mod tests {
         assert_eq!(queued(&m, vcx, id), [("one".to_string(), None), ("two".to_string(), None)]);
         // An image that was never uploaded is refused, nothing is queued.
         let e = m.update(vcx, |m, cx| m.ui_command(Command::Send { session_id: "wu-k".into(), message: "x".into(), priority: None, images: vec![ImageRef { mime: "image/png".into(), sha256: "0".repeat(64) }] }, cx)).unwrap_err();
-        assert_eq!(e.0, ErrorCode::BadRequest);
+        assert_eq!(e.code, ErrorCode::BadRequest);
         assert_eq!(queued(&m, vcx, id).len(), 2);
         m.update(vcx, |m, _| {
             m.session_mut(id).unwrap().queued.clear();
@@ -385,7 +385,7 @@ mod tests {
         let got = m.update(vcx, |m, _| m.host.sessions.iter().find(|s| s.id == id).unwrap().queued[0].images.iter().map(|i| i.bytes.to_vec()).collect::<Vec<_>>());
         assert_eq!(got, [vec![9u8, 8, 7]]);
         let e = run(&m, vcx, Command::UploadBlob { mime: "image/png".into(), data: "!!".into() }, None).unwrap_err();
-        assert_eq!(e.0, ErrorCode::BadRequest);
+        assert_eq!(e.code, ErrorCode::BadRequest);
         m.update(vcx, |m, _| {
             m.session_mut(id).unwrap().queued.clear();
             m.persist_pending();
@@ -437,11 +437,11 @@ mod tests {
         // Answered once: a second answer, an unknown option and a non-permission item are refused.
         for (index, option, code) in [(0, "yes", ErrorCode::Conflict), (1, "yes", ErrorCode::NotFound)] {
             let e = run(&m, vcx, Command::AnswerPermission { session_id: "wr-k".into(), index, option_id: Some(option.into()), answers: None, remember: None }, None).unwrap_err();
-            assert_eq!(e.0, code);
+            assert_eq!(e.code, code);
         }
         set(&m, vcx, id, |s| s.t.items.push(perm_item("Run rm")));
         let e = run(&m, vcx, Command::AnswerPermission { session_id: "wr-k".into(), index: 2, option_id: Some("maybe".into()), answers: None, remember: None }, None).unwrap_err();
-        assert_eq!(e.0, ErrorCode::BadRequest);
+        assert_eq!(e.code, ErrorCode::BadRequest);
         // The permission button path (the UI) answers by option position through the client.
         m.update(vcx, |m, cx| m.answer_permission(id, 2, 1, cx));
         let answer = m.update(vcx, |m, _| match &m.host.sessions.iter().find(|s| s.id == id).unwrap().t.items[2] {
@@ -489,9 +489,9 @@ mod tests {
         let mut form = serde_json::Map::new();
         form.insert("Which database?".into(), json!("Postgres"));
         // Exactly one way to answer; a form needs questions.
-        assert_eq!(run(&m, vcx, ans(0, Some("yes"), Some(form.clone()), None), None).unwrap_err().0, ErrorCode::BadRequest);
-        assert_eq!(run(&m, vcx, ans(0, None, None, None), None).unwrap_err().0, ErrorCode::BadRequest);
-        assert_eq!(run(&m, vcx, ans(1, None, Some(form.clone()), None), None).unwrap_err().0, ErrorCode::BadRequest);
+        assert_eq!(run(&m, vcx, ans(0, Some("yes"), Some(form.clone()), None), None).unwrap_err().code, ErrorCode::BadRequest);
+        assert_eq!(run(&m, vcx, ans(0, None, None, None), None).unwrap_err().code, ErrorCode::BadRequest);
+        assert_eq!(run(&m, vcx, ans(1, None, Some(form.clone()), None), None).unwrap_err().code, ErrorCode::BadRequest);
         run(&m, vcx, ans(0, None, Some(form), None), None).unwrap();
         assert_eq!(answer_of(&m, vcx, id, 0).as_deref(), Some("Postgres"));
         // "Never" stores a deny rule for this project and rejects the request.
@@ -524,7 +524,7 @@ mod tests {
         // Every one archived: the set unarchives.
         m.update(vcx, |m, cx| m.archive_via_client(ids.clone(), cx));
         assert_eq!(archived(&m, vcx), [false, false, false]);
-        assert_eq!(run(&m, vcx, Command::Archive { session_id: "nobody".into(), session_ids: vec![] }, None).unwrap_err().0, ErrorCode::NotFound);
+        assert_eq!(run(&m, vcx, Command::Archive { session_id: "nobody".into(), session_ids: vec![] }, None).unwrap_err().code, ErrorCode::NotFound);
     }
 
     /// The pump costs a check when nothing is queued and nobody follows: the composer's client adds no per-frame work.

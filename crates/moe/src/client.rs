@@ -14,13 +14,13 @@ use std::collections::{HashMap, VecDeque};
 use std::rc::Rc;
 use std::sync::Arc;
 
-use moe_proto::{CardView, Command, Envelope, ErrorCode, Event, PROTOCOL};
+use moe_proto::{CardView, Command, Envelope, Event, PROTOCOL, ProtoError, RequestId};
 
 /// Sends commands and receives events. Replies come back as `Event::Reply`/`Event::Error` with
 /// the id `send` returned.
 pub trait Client {
     /// Queues `cmd` and returns its id.
-    fn send(&mut self, cmd: Command) -> String;
+    fn send(&mut self, cmd: Command) -> RequestId;
     /// Everything that arrived since the last call, oldest first.
     fn poll(&mut self) -> Vec<Envelope>;
 }
@@ -31,7 +31,7 @@ pub enum Transport {
 }
 
 impl Client for Transport {
-    fn send(&mut self, cmd: Command) -> String {
+    fn send(&mut self, cmd: Command) -> RequestId {
         match self {
             Transport::InProcess(c) => c.send(cmd),
         }
@@ -44,7 +44,7 @@ impl Client for Transport {
 }
 
 /// A read parked until its session's transcript loads: (client, command id, command, tries).
-pub type Deferred = (u64, String, Command, u8);
+pub type Deferred = (u64, RequestId, Command, u8);
 
 /// What the host keeps between pumps. One per `Moe`.
 #[derive(Default)]
@@ -53,7 +53,7 @@ struct Shared {
     next_id: u64,
     next_client: u64,
     /// (client, command id, command): who asked, so the reply goes back to that client only.
-    inbox: VecDeque<(u64, String, Command)>,
+    inbox: VecDeque<(u64, RequestId, Command)>,
     /// Every connected client: what it follows and what waits for it. Events go to the followers
     /// of their kind, a reply to the client that asked.
     clients: HashMap<u64, ClientState>,
@@ -188,15 +188,15 @@ impl Hub {
     }
 
     /// Commands waiting for the host, with their ids.
-    pub fn take_commands(&self) -> Vec<(u64, String, Command)> {
+    pub fn take_commands(&self) -> Vec<(u64, RequestId, Command)> {
         self.0.borrow_mut().inbox.drain(..).collect()
     }
 
     /// Answers command `id` of client `cid`.
-    pub fn reply(&self, cid: u64, id: String, result: Result<serde_json::Value, (ErrorCode, String)>, ts: u64) {
+    pub fn reply(&self, cid: u64, id: RequestId, result: Result<serde_json::Value, ProtoError>, ts: u64) {
         let event = match result {
             Ok(data) => Event::Reply { id, data },
-            Err((code, message)) => Event::Error { id: Some(id), code, message },
+            Err(error) => Event::Error { id: Some(id), error },
         };
         let mut s = self.0.borrow_mut();
         s.seq += 1;
@@ -305,11 +305,11 @@ impl Drop for InProcess {
 }
 
 impl Client for InProcess {
-    fn send(&mut self, cmd: Command) -> String {
+    fn send(&mut self, cmd: Command) -> RequestId {
         let mut s = self.hub.0.borrow_mut();
         s.next_id += 1;
-        let id = format!("ip-{}", s.next_id);
-        s.inbox.push_back((self.cid, id.clone(), cmd));
+        let id = RequestId(s.next_id);
+        s.inbox.push_back((self.cid, id, cmd));
         id
     }
     fn poll(&mut self) -> Vec<Envelope> {
@@ -325,7 +325,7 @@ pub struct BoardMirror {
     by_project: HashMap<String, Arc<Vec<CardView>>>,
     dirty: bool,
     /// The id of the `BoardSnapshot` in flight, if any.
-    fetching: Option<String>,
+    fetching: Option<RequestId>,
     loaded: bool,
 }
 
@@ -335,7 +335,7 @@ impl BoardMirror {
         !self.loaded && self.fetching.is_none()
     }
 
-    pub fn fetch_sent(&mut self, id: String) {
+    pub fn fetch_sent(&mut self, id: RequestId) {
         self.fetching = Some(id);
     }
 
@@ -346,7 +346,7 @@ impl BoardMirror {
     /// Folds one envelope in. Returns true when the cards changed.
     pub fn apply(&mut self, env: Envelope) -> bool {
         match env.event {
-            Event::Reply { id, data } if self.fetching.as_deref() == Some(id.as_str()) => {
+            Event::Reply { id, data } if self.fetching == Some(id) => {
                 self.fetching = None;
                 match serde_json::from_value::<Vec<CardView>>(data["cards"].clone()) {
                     Ok(cards) => {
@@ -361,9 +361,9 @@ impl BoardMirror {
                     }
                 }
             }
-            Event::Error { id: Some(id), message, .. } if self.fetching.as_deref() == Some(id.as_str()) => {
+            Event::Error { id: Some(id), error } if self.fetching == Some(id) => {
                 self.fetching = None;
-                tracing::error!(%message, "board snapshot refused");
+                tracing::error!(message = %error.message, "board snapshot refused");
                 false
             }
             Event::CardChanged { card } => {
@@ -407,7 +407,7 @@ pub struct MirrorSession {
     /// False until the host's answer for this session arrives (and again after a `Resync`).
     fetched: bool,
     /// The id of the `GetTranscriptPage` in flight, if any.
-    page_in_flight: Option<String>,
+    page_in_flight: Option<RequestId>,
 }
 
 impl MirrorSession {
@@ -425,7 +425,7 @@ impl MirrorSession {
 pub struct SessionMirror {
     sessions: HashMap<String, MirrorSession>,
     /// Page request ids to the session they were for.
-    asked: HashMap<String, String>,
+    asked: HashMap<RequestId, String>,
 }
 
 /// The newest page a first fetch asks for.
@@ -460,9 +460,9 @@ impl SessionMirror {
     }
 
     /// Records that `id` is the in-flight page request for `key`.
-    pub fn sent(&mut self, key: &str, id: String) {
+    pub fn sent(&mut self, key: &str, id: RequestId) {
         if let Some(s) = self.sessions.get_mut(key) {
-            s.page_in_flight = Some(id.clone());
+            s.page_in_flight = Some(id);
             self.asked.insert(id, key.to_string());
         }
     }
@@ -532,9 +532,9 @@ impl SessionMirror {
                 Some(key) => self.page(&key, &data),
                 None => false,
             },
-            Event::Error { id: Some(id), message, .. } => {
+            Event::Error { id: Some(id), error } => {
                 if let Some(key) = self.asked.remove(&id) {
-                    tracing::error!(%key, %message, "transcript page refused");
+                    tracing::error!(%key, message = %error.message, "transcript page refused");
                     if let Some(s) = self.sessions.get_mut(&key) {
                         s.page_in_flight = None;
                     }
@@ -649,8 +649,8 @@ mod tests {
     #[test]
     fn resync_asks_for_a_new_snapshot() {
         let mut m = BoardMirror::default();
-        m.fetch_sent("a".into());
-        m.apply(Envelope { v: PROTOCOL, seq: 1, ts: 0, event: Event::Reply { id: "a".into(), data: serde_json::json!({"cards": [card(1, Lane::Inbox, false)]}) } });
+        m.fetch_sent(RequestId(1));
+        m.apply(Envelope { v: PROTOCOL, seq: 1, ts: 0, event: Event::Reply { id: RequestId(1), data: serde_json::json!({"cards": [card(1, Lane::Inbox, false)]}) } });
         assert!(m.loaded() && !m.needs_fetch());
         m.apply(Envelope { v: PROTOCOL, seq: 2, ts: 0, event: Event::Resync { head_seq: 2 } });
         assert!(m.needs_fetch());

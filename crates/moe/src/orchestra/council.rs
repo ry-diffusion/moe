@@ -2,7 +2,7 @@ use std::path::{Path, PathBuf};
 use gpui::Context;
 use moe_core::council as cn;
 use moe_db::Card;
-use moe_proto::ErrorCode;
+use moe_proto::{ErrorCode, ProtoError, RequestId};
 use crate::app::Moe;
 use moe_host::store;
 use moe_host::orchestra::{autopilot_enabled, short};
@@ -91,9 +91,9 @@ impl Moe {
     /// the user. Refused at once when there is no such decision (`NotFound`) or it was overturned already (`Conflict`).
     /// The flag flips atomically on moe-io and everything after it depends on whether it did, so the flip is an awaited
     /// `store::call`, never a `send`, and the reply of command `rid` (client `cid`) goes out only after it landed.
-    pub fn council_overturn(&mut self, cid: u64, rid: String, id: i64, cx: &mut Context<Self>) {
+    pub fn council_overturn(&mut self, cid: u64, rid: RequestId, id: i64, cx: &mut Context<Self>) {
         let refuse = |this: &Self, code, message: &str| {
-            this.hub.reply(cid, rid.clone(), Err((code, message.to_string())), ts());
+            this.hub.reply(cid, rid, Err(ProtoError::new(code, message)), ts());
             this.hub.flush(ts());
         };
         let (d, project) = match self.host.overturn_check(id) {
@@ -113,8 +113,8 @@ impl Moe {
                         Ok(serde_json::json!({"decision": id, "overturned": true}))
                     }
                     // Somebody else flipped it between the check and the write: the flip is the one atomic step.
-                    Some(false) => Err((ErrorCode::Conflict, "the decision was overturned already".to_string())),
-                    None => Err((ErrorCode::Internal, "the overturn could not be saved".to_string())),
+                    Some(false) => Err(ProtoError::new(ErrorCode::Conflict, "the decision was overturned already")),
+                    None => Err(ProtoError::new(ErrorCode::Internal, "the overturn could not be saved")),
                 };
                 this.hub.reply(cid, rid, reply, ts());
                 this.hub.flush(ts());

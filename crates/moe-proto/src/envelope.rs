@@ -1,6 +1,6 @@
 use serde::{Deserialize, Serialize};
 
-use crate::{Command, Event, ProtoVersion};
+use crate::{Command, Event, ProtoVersion, RequestId};
 
 /// A daemon-to-client frame: `{"v":1,"seq":N,"ts":...,"type":"...","data":{...}}`.
 ///
@@ -24,7 +24,7 @@ fn lenient_event<'de, D: serde::Deserializer<'de>>(d: D) -> Result<Event, D::Err
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct CommandFrame {
     pub v: ProtoVersion,
-    pub id: String,
+    pub id: RequestId,
     #[serde(flatten)]
     pub command: Command,
 }

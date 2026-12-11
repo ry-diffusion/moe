@@ -38,7 +38,7 @@ fn s(x: &str) -> String {
 }
 
 fn cmd(c: Command) -> CommandFrame {
-    CommandFrame { v: PROTOCOL, id: s("c-1"), command: c }
+    CommandFrame { v: PROTOCOL, id: RequestId(1), command: c }
 }
 
 fn ev(e: Event) -> Envelope {
@@ -178,8 +178,8 @@ fn events() -> Vec<Event> {
         Event::StreamData { stream: 1, data: s("aGkK") },
         Event::StreamClosed { stream: 1, reason: Some(s("peer closed")) },
         Event::Resync { head_seq: 4000 },
-        Event::Reply { id: s("c-1"), data: json!({"ok": true}) },
-        Event::Error { id: Some(s("c-1")), code: ErrorCode::Forbidden, message: s("scope read-only") },
+        Event::Reply { id: RequestId(1), data: json!({"ok": true}) },
+        Event::Error { id: Some(RequestId(1)), error: ProtoError::new(ErrorCode::Forbidden, "scope read-only") },
     ]
 }
 
@@ -270,13 +270,13 @@ fn a_client_survives_a_newer_daemon() {
     assert_eq!(e.event, Event::Unknown);
     assert_eq!(e.seq, 43);
     let e: Envelope = serde_json::from_str(&read("event_unknown_error_code")).unwrap();
-    assert!(matches!(e.event, Event::Error { code: ErrorCode::Unknown, .. }));
+    assert!(matches!(e.event, Event::Error { error: ProtoError { code: ErrorCode::Unknown, .. }, .. }));
 }
 
 /// Unknown extra fields are ignored in both directions.
 #[test]
 fn unknown_fields_are_ignored() {
-    let c: CommandFrame = serde_json::from_str(r#"{"v":1,"id":"x","type":"cancel","data":{"session_id":"a","future":1},"extra":true}"#).unwrap();
+    let c: CommandFrame = serde_json::from_str(r#"{"v":1,"id":"c-9","type":"cancel","data":{"session_id":"a","future":1},"extra":true}"#).unwrap();
     assert_eq!(c.command, Command::Cancel { session_id: s("a") });
 }
 
