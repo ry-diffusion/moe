@@ -857,3 +857,8 @@ set-sign-pr-hint = Added to the end of each pull request body. Only used with Cu
 set-sign-limit = Only Claude Code obeys this setting. Codex adds its trailer from a workspace policy set on your ChatGPT account, which Moe cannot change, and Antigravity has no setting for it.
 set-sign-project = Signature in { $project }
 set-sign-follow = Follow the global setting
+
+# Sidebar top row: the "+" menu (card #492)
+new-menu = New…
+new-menu-chat = New conversation
+new-menu-folder = Add existing folder
