@@ -297,7 +297,15 @@ mod tests {
         assert_eq!(r.bytes(), 0);
         assert!(w.join("target/debug/deps/x").exists());
         drop(f);
-        assert!(!cargo_lock_held(&w));
+        // A sibling test may be mid-`fork` with a copy of our descriptor (the lock lives until the child's exec): wait it out.
+        let free = (0..50).any(|_| {
+            let free = !cargo_lock_held(&w);
+            if !free {
+                std::thread::sleep(std::time::Duration::from_millis(50));
+            }
+            free
+        });
+        assert!(free, "released once the descriptor is closed");
         cleanup(&w);
     }
 
