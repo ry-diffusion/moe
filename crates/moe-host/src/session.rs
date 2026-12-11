@@ -292,11 +292,15 @@ pub fn discover_agy_models() -> Vec<ModelOpt> {
     let Ok(mut child) = std::process::Command::new(bin).arg("models").stdin(std::process::Stdio::null()).stdout(std::process::Stdio::piped()).stderr(std::process::Stdio::null()).spawn() else { return vec![] };
     let Some(stdout) = child.stdout.take() else { return vec![] };
     let (tx, rx) = std::sync::mpsc::channel();
-    std::thread::spawn(move || {
+    let reader = std::thread::Builder::new().name("moe-agy-models".into()).spawn(move || {
         let mut text = String::new();
         let _ = std::io::Read::read_to_string(&mut { stdout }, &mut text);
         let _ = tx.send(text);
     });
+    if reader.is_err() {
+        let _ = child.kill();
+        return vec![];
+    }
     let Ok(text) = rx.recv_timeout(std::time::Duration::from_secs(15)) else {
         tracing::warn!("agy models did not answer in 15 s; killed");
         let _ = child.kill();
