@@ -4,7 +4,6 @@ use futures::channel::mpsc;
 use gpui::Context;
 use moe_acp::{AgentKind, Client, Event};
 use moe_plugins::wit;
-use moe_i18n::I18n;
 use serde_json::{Value, json};
 
 use super::*;
@@ -239,44 +238,17 @@ impl Moe {
     }
 
     pub(super) fn on_event(&mut self, sid: u64, ev: Event, cx: &mut Context<Self>) {
-        // A question card takes the keyboard when it shows (see `render`).
-        if let Event::Permission { params, .. } = &ev
-            && params["toolCall"]["_meta"]["moe"]["questions"].is_array()
-        {
-            self.ask_autofocus = Some(sid);
+        // The Host half first (live limits, the effects the event asks for), then the shell runs them where it always did.
+        for effect in self.host.observe_agent_event(sid, &ev) {
+            self.run_ui_effect(effect, cx);
         }
-        // Live rate-limit updates from Claude Code stream.
-        if let Event::Update(params) = &ev
-            && params["update"]["sessionUpdate"] == "session_info_update"
-            && let Some(rl) = params["update"]["_meta"]["moe"]["rateLimit"].as_object()
-        {
-            let val = serde_json::Value::Object(rl.clone());
-            let (s_agent, s_profile) = self.host.sessions.iter().find(|s| s.id == sid).map_or((AgentKind::Claude, None), |s| (s.agent, s.profile_id.clone()));
-            self.host.profile_limits.entry((s_agent, s_profile.clone())).or_default().apply_event(&val);
-            if val["status"] == "rejected" {
-                self.quota_hit(s_agent, s_profile.as_deref(), cx);
-            }
-        }
-        if let Event::Update(params) = &ev
-            && params["update"]["sessionUpdate"] == "session_info_update"
-            && let Some(limits) = moe_host::limits::parse_codex_rate_limits(&params["update"]["_meta"]["moe"]["codexRateLimits"])
-            && let Some(s) = self.host.sessions.iter().find(|s| s.id == sid && s.agent == AgentKind::Codex)
-        {
-            let profile = s.profile_id.clone();
-            self.host.profile_limits.entry((AgentKind::Codex, profile)).or_default().apply_live_codex(limits);
-        }
-        // Persistent permission rules answer before the mode or the user does.
-        let rule_ctx = matches!(ev, Event::Permission { .. }).then(|| (self.host.perm_rules.clone(), self.project_of(sid).map_or_default(|p| p.display().to_string()), I18n::new(self.i18n.lang)));
         let is_permission = matches!(ev, Event::Permission { .. });
         let is_current = self.host.current == Some(sid);
         let is_stream_chunk = matches!(
             &ev,
             Event::Update(p) if matches!(p["update"]["sessionUpdate"].as_str(), Some("agent_message_chunk" | "agent_thought_chunk"))
         );
-        let applied = self.host.apply_agent_event(sid, ev, |s, idx| {
-            // Persistent rules answer before the session's mode does.
-            rule_ctx.is_some_and(|(rules, project, i)| moe_host::perm::rule_answer(s, idx, &rules, &project, &i)) || moe_host::perm::auto_answer(s, idx)
-        });
+        let applied = self.host.take_agent_event(sid, ev, self.i18n.lang);
         let retry_connect = match applied {
             Applied::Gone | Applied::Quiet => return,
             Applied::OrphanTurnEnd(r) => {
@@ -309,6 +281,16 @@ impl Moe {
             }
         } else {
             cx.notify();
+        }
+    }
+
+    /// The shell's half of an agent event (card #501): what the Host asked to be shown.
+    fn run_ui_effect(&mut self, effect: moe_host::agent_event::UiEffect, cx: &mut Context<Self>) {
+        use moe_host::agent_event::UiEffect;
+        match effect {
+            // A question card takes the keyboard when it shows (see `render`).
+            UiEffect::AskAutofocus(sid) => self.ask_autofocus = Some(sid),
+            UiEffect::QuotaHit { agent, profile } => self.quota_hit(agent, profile.as_deref(), cx),
         }
     }
 
