@@ -74,8 +74,79 @@ impl Moe {
     #[cfg_attr(not(test), allow(dead_code))]
     /// A message with an answer that does not wait: the future resolves with the actor's reply, to be awaited inside a `cx.spawn`
     /// (card #505). The snapshot is already republished when it resolves.
-    pub(crate) fn hcall_async<R: Send + 'static>(&self, name: &'static str, f: impl FnOnce(&mut moe_host::host::Host) -> R + Send + 'static) -> impl std::future::Future<Output = Option<R>> + Send + 'static {
+    pub(crate) fn hcall_async<R: Send + 'static, F: FnOnce(&mut moe_host::host::Host) -> R + Send + 'static>(&self, name: &'static str, f: F) -> impl std::future::Future<Output = Option<R>> + Send + 'static + use<R, F> {
         self.host.call_async(name, f)
+    }
+}
+
+/// What the Host decided for a message the user sent (card #507): the one actor message holds it back, unarchives, and builds the prompt,
+/// so two sends for one session decide in the order they were posted.
+pub(crate) enum SendPrep {
+    /// The transcript is still loading: the message waits in the queue (saved) and the load was started.
+    Loading,
+    /// The agent sleeps on a plan limit: the message waits in the queue (saved).
+    Held,
+    /// The prompt was built and written in the transcript; `None` when the session is gone.
+    Built { unarchived: bool, built: Option<moe_host::send::BuiltPrompt> },
+}
+
+/// Starts the transcript load of `sid` when it is not loaded (the actor's side of `ensure_loaded`).
+fn begin_load(host: &mut moe_host::host::Host, sid: u64) {
+    if let Some(super::Edited::Key(Some(key))) = host.edit(sid, super::SessionEdit::BeginLoad) {
+        host.load_transcripts_bg::<()>("load transcript", vec![key], None::<fn()>);
+    }
+}
+
+impl Moe {
+    /// `SessionEdit`, answered later (card #507): posted now, in order, and awaited inside a `cx.spawn`; the UI thread never waits.
+    pub(crate) fn door_edit_async(&self, sid: u64, edit: super::SessionEdit) -> impl std::future::Future<Output = Option<super::Edited>> + Send + 'static + use<> {
+        let reply = self.hcall_async("door_edit_async", move |host| host.edit(sid, edit));
+        async move { reply.await.flatten() }
+    }
+
+    /// Marks `sid`'s transcript loading and reads it off-thread; nothing to wait for.
+    pub(crate) fn door_ensure_loaded(&self, sid: u64) {
+        self.hpost("door_ensure_loaded", move |host| begin_load(host, sid));
+    }
+
+    /// The decision of `send_user`: hold while loading or asleep, otherwise unarchive and build the prompt. Posted now, answered later.
+    pub(crate) fn door_prepare_send(&self, sid: u64, text: String, images: Vec<moe_core::Img>, files: Vec<moe_core::FileRef>, system: Option<String>) -> impl std::future::Future<Output = Option<SendPrep>> + Send + 'static + use<> {
+        self.hcall_async("door_prepare_send", move |host| {
+            if host.must_wait_for_load(sid) {
+                host.hold_message(sid, text, images, files, system.as_deref());
+                host.persist_pending();
+                begin_load(host, sid);
+                return SendPrep::Loading;
+            }
+            let unarchived = host.auto_unarchive(sid);
+            if host.session(sid).is_some_and(|s| host.sleep_until_of(s).is_some()) {
+                host.hold_message(sid, text, images, files, system.as_deref());
+                host.persist_pending();
+                return SendPrep::Held;
+            }
+            let designs_text = crate::design_ref::prompt_text_with_designs(&text, &images);
+            SendPrep::Built { unarchived, built: host.build_prompt(sid, text, images, files, system.as_deref(), designs_text) }
+        })
+    }
+}
+
+impl Moe {
+    /// The next queued message of `sid`, decided on the Host (it also reads whether the agent sleeps): posted now, answered later.
+    pub(crate) fn door_next_queued(&self, sid: u64) -> impl std::future::Future<Output = Option<super::Edited>> + Send + 'static + use<> {
+        let reply = self.hcall_async("door_next_queued", move |host| {
+            let asleep = host.session(sid).is_some_and(|s| host.sleep_until_of(s).is_some());
+            host.edit(sid, super::SessionEdit::NextQueued { asleep })
+        });
+        async move { reply.await.flatten() }
+    }
+
+    /// A steer starts: the session comes back from the archive when it was put there, then the Host builds the request. Whether it was
+    /// unarchived, and the request. One message, so a steer decides in the order it was clicked.
+    pub(crate) fn door_begin_steer(&self, sid: u64, mid: u64, blocks_of: fn(&moe_host::session::PendingMessage) -> Vec<serde_json::Value>) -> impl std::future::Future<Output = Option<(bool, Option<super::Edited>)>> + Send + 'static + use<> {
+        self.hcall_async("door_begin_steer", move |host| {
+            let unarchived = host.auto_unarchive(sid);
+            (unarchived, host.edit(sid, super::SessionEdit::BeginSteer { mid, blocks_of }))
+        })
     }
 }
 
@@ -110,13 +181,6 @@ impl Moe {
         self.hcall("door_load_transcripts", move |host| {
             host.mark_loading(&keys);
             host.load_transcripts_bg(what, keys, probe);
-        });
-    }
-
-    /// Reads `keys` without marking them (`SessionEdit::BeginLoad` already did).
-    pub(crate) fn door_load_marked(&self, what: &'static str, keys: Vec<String>) {
-        self.hpost("door_load_marked", move |host| {
-        host.load_transcripts_bg::<()>(what, keys, None::<fn()>);
         });
     }
 
@@ -1517,10 +1581,9 @@ impl Moe {
         })
     }
 
-    pub(crate) fn door_card_target(&self, id: i64) -> moe_host::plugin_glue::CardTarget {
-        self.hread("door_card_target", move |host| {
-        host.card_target(id)
-        })
+    /// Where a click on `card #id` goes. Posted now, answered later (card #507); `None` when the Host is gone.
+    pub(crate) fn door_card_target(&self, id: i64) -> impl std::future::Future<Output = Option<moe_host::plugin_glue::CardTarget>> + Send + 'static + use<> {
+        self.hcall_async("door_card_target", move |host| host.card_target(id))
     }
 
     pub(crate) fn door_plugin_action(&self, plugin: &str, action: String) {
@@ -1556,19 +1619,22 @@ pub(crate) struct HostSettings {
 
 impl Moe {
     // ---- settings writes (card #464) ----
-    pub(crate) fn door_host_settings(&self) -> HostSettings {
-        self.hread("door_host_settings", move |host| {
-        HostSettings {
-            projects: host.projects.clone(),
-            plugins: host.plugin_overrides.clone(),
-            plugin_approved: host.plugin_approved.clone(),
-            names: host.project_names.clone(),
-            icons: host.custom_icons.clone(),
-            limit_mode: host.limit_mode,
-            auto_continue: host.auto_continue,
-            keep_awake: host.keep_awake_mode,
-        }
-        })
+    /// Saves the settings: `build` gets the Host's half (projects, plugins, names, icons, limit mode...) on the actor and returns the
+    /// whole; the shell hands its own half over inside the closure, owned. Posted, nothing to wait for (card #507).
+    pub(crate) fn door_save_settings(&self, build: impl FnOnce(HostSettings) -> moe_host::settings::Settings + Send + 'static) {
+        self.hpost("door_save_settings", move |host| {
+            build(HostSettings {
+                projects: host.projects.clone(),
+                plugins: host.plugin_overrides.clone(),
+                plugin_approved: host.plugin_approved.clone(),
+                names: host.project_names.clone(),
+                icons: host.custom_icons.clone(),
+                limit_mode: host.limit_mode,
+                auto_continue: host.auto_continue,
+                keep_awake: host.keep_awake_mode,
+            })
+            .save();
+        });
     }
 
     pub(crate) fn door_set_keep_awake_mode(&self, mode: moe_host::keep_awake::KeepAwakeMode) {
@@ -1592,10 +1658,15 @@ impl Moe {
     }
 
     /// `Some(save)` when the pick went to the open session (`save` is the session to persist), `None` when it is for the next new one.
-    #[allow(clippy::option_option)] // mirrors `Host::set_choice`: None = for the next new session, Some(None) = open session, nothing to save
-    pub(crate) fn door_set_choice(&mut self, model: Option<String>, effort: Option<String>) -> Option<Option<u64>> {
-        self.hcall("door_set_choice", move |host| {
-        host.set_choice(&model, &effort)
+    /// `Host::set_choice`: `None` = for the next new session, `Some(None)` = the open session, nothing to save. The Host saves the session. The outer `None` is a Host that is gone.
+    #[allow(clippy::option_option)]
+    pub(crate) fn door_set_choice(&self, model: Option<String>, effort: Option<String>) -> impl std::future::Future<Output = Option<Option<Option<u64>>>> + Send + 'static + use<> {
+        self.hcall_async("door_set_choice", move |host| {
+            let chosen = host.set_choice(&model, &effort);
+            if let Some(Some(sid)) = chosen {
+                host.save(sid);
+            }
+            chosen
         })
     }
 
@@ -1613,10 +1684,12 @@ impl Moe {
         });
     }
 
-    pub(crate) fn door_set_agent_unstarted(&mut self, agent: moe_acp::AgentKind, models: Vec<moe_host::session::ModelOpt>) -> Option<u64> {
-        self.hcall("door_set_agent_unstarted", move |host| {
-        host.set_agent_unstarted(agent, models)
-        })
+    pub(crate) fn door_set_agent_unstarted(&self, agent: moe_acp::AgentKind, models: Vec<moe_host::session::ModelOpt>) {
+        self.hpost("door_set_agent_unstarted", move |host| {
+            if let Some(id) = host.set_agent_unstarted(agent, models) {
+                host.save(id);
+            }
+        });
     }
 
     pub(crate) fn door_set_auto_continue(&self, on: bool) {
@@ -1643,6 +1716,21 @@ pub(crate) struct MirrorFacts {
 
 impl Moe {
     // ---- projects and the mirror (card #464) ----
+    /// `door_mirror_facts`, answered later (card #507): the handlers that change a mirrored fact ask for it without waiting.
+    pub(crate) fn door_mirror_facts_async(&self) -> impl std::future::Future<Output = Option<MirrorFacts>> + Send + 'static + use<> {
+        self.hcall_async("door_mirror_facts_async", move |host| MirrorFacts {
+            projects: host.projects.clone(),
+            perm_rules: host.perm_rules.clone(),
+            profiles: host.agent_profiles.clone(),
+            keep_awake_mode: host.keep_awake_mode,
+            limit_mode: host.limit_mode,
+        })
+    }
+
+    pub(crate) fn door_plugin_manifests_async(&self) -> impl std::future::Future<Output = Option<Vec<moe_plugins::Manifest>>> + Send + 'static + use<> {
+        self.hcall_async("door_plugin_manifests_async", move |host| host.plugins.plugins())
+    }
+
     pub(crate) fn door_mirror_facts(&self) -> MirrorFacts {
         self.hread("door_mirror_facts", move |host| {
         MirrorFacts {
@@ -1673,16 +1761,15 @@ impl Moe {
         });
     }
 
-    pub(crate) fn door_add_project(&mut self, p: std::path::PathBuf) -> bool {
-        self.hcall("door_add_project", move |host| {
-        host.add_project(p)
-        })
+    /// Whether the project was new (card #507: posted now, answered later; `None` when the Host is gone).
+    pub(crate) fn door_add_project(&self, p: std::path::PathBuf) -> impl std::future::Future<Output = Option<bool>> + Send + 'static + use<> {
+        self.hcall_async("door_add_project", move |host| host.add_project(p))
     }
 
-    pub(crate) fn door_icon_begin(&mut self, project: &std::path::Path) -> bool {
-        self.hcall("door_icon_begin", move |host| {
-        host.icon_begin(project)
-        })
+    /// Whether the icon lookup of `project` was reserved now (false: already asked for).
+    pub(crate) fn door_icon_begin(&self, project: &std::path::Path) -> impl std::future::Future<Output = Option<bool>> + Send + 'static + use<> {
+        let project = project.to_path_buf();
+        self.hcall_async("door_icon_begin", move |host| host.icon_begin(&project))
     }
 
     pub(crate) fn door_icon_found(&self, project: std::path::PathBuf, found: Option<std::path::PathBuf>) {
@@ -1705,10 +1792,10 @@ impl Moe {
         self.snap.project_icon_file(project)
     }
 
-    pub(crate) fn door_rename_project(&mut self, project: &std::path::Path, name: &str) {
+    pub(crate) fn door_rename_project(&self, project: &std::path::Path, name: &str) {
         let project = project.to_path_buf();
         let name = name.to_owned();
-        self.hcall("door_rename_project", move |host| {
+        self.hpost("door_rename_project", move |host| {
             let project = project.as_path();
             let name = name.as_str();
         host.rename_project(project, name);
@@ -1723,18 +1810,16 @@ impl Moe {
         });
     }
 
-    pub(crate) fn door_remove_project(&mut self, project: &std::path::Path) {
+    pub(crate) fn door_remove_project(&self, project: &std::path::Path) {
         let project = project.to_path_buf();
-        self.hcall("door_remove_project", move |host| {
+        self.hpost("door_remove_project", move |host| {
             let project = project.as_path();
         host.remove_project(project);
         });
     }
 
-    pub(crate) fn door_plan_new_project(&self, picked: std::path::PathBuf) -> (std::path::PathBuf, moe_host::projects::NewProjectAction) {
-        self.hread("door_plan_new_project", move |host| {
-        host.plan_new_project(picked)
-        })
+    pub(crate) fn door_plan_new_project(&self, picked: std::path::PathBuf) -> impl std::future::Future<Output = Option<(std::path::PathBuf, moe_host::projects::NewProjectAction)>> + Send + 'static + use<> {
+        self.hcall_async("door_plan_new_project", move |host| host.plan_new_project(picked))
     }
 }
 

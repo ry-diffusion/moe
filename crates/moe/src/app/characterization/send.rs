@@ -4,7 +4,7 @@ use gpui::TestAppContext;
 use moe_acp::AgentKind;
 use moe_core::{Item, Level};
 
-use super::{add_session, moe};
+use super::{add_session, moe, settle};
 use moe_host::session::{PendingMessage, Session};
 
 fn kid() -> Session {
@@ -47,6 +47,7 @@ fn queued_messages_keep_order_survive_a_restart_and_the_migrate_handoff_goes_fir
         m.send_system(id, "[moe] note".into(), "note", cx);
         m.send_system(id, "handoff".into(), "migrate", cx);
     });
+    settle(&m, vcx);
     let order = |m: &mut crate::app::Moe| m.with_host(|h| h.sessions.iter().find(|s| s.id == id).unwrap().queued.iter().map(|q| (q.text.clone(), q.system.clone())).collect::<Vec<_>>());
     let want = vec![("handoff".to_string(), Some("migrate".to_string())), ("first".into(), None), ("second".into(), None), ("[moe] note".into(), Some("note".into()))];
     assert_eq!(m.update(vcx, |m, _| order(m)), want);
