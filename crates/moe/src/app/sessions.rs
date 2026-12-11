@@ -4,7 +4,6 @@ use std::path::PathBuf;
 use gpui::{ClipboardItem, Context, Window};
 use moe_ui::nav::Screen;
 use moe_acp::AgentKind;
-use moe_plugins::wit;
 use moe_core::Item;
 
 use moe_host::session::{Session, git_branch};
@@ -31,9 +30,9 @@ pub fn drop_selection(selected: &mut HashSet<u64>, anchor: &mut Option<u64>, gon
 impl Moe {
     /// What the main area shows now.
     pub fn current_screen(&self) -> Screen {
-        match (&self.board, self.host.current.and_then(|id| self.host.session(id))) {
+        match (&self.board, self.current()) {
             (Some(p), _) => Screen::Board(p.clone()),
-            (None, Some(s)) => Screen::Session(s.key.clone()),
+            (None, Some(s)) => Screen::Session(s.key().to_string()),
             (None, None) => Screen::NewChat,
         }
     }
@@ -41,7 +40,7 @@ impl Moe {
     /// A history entry still worth going to: a session that exists, any board, the new chat.
     fn screen_is_live(&self, screen: &Screen) -> bool {
         match screen {
-            Screen::Session(key) => self.host.sessions.iter().any(|s| &s.key == key),
+            Screen::Session(key) => self.sessions().by_key(key).is_some(),
             Screen::Board(_) | Screen::NewChat => true,
         }
     }
@@ -52,7 +51,7 @@ impl Moe {
 
     /// ⌘[ / ⌘] and the toolbar ‹ ›: moves along the history without adding to it.
     pub fn go(&mut self, back: bool, cx: &mut Context<Self>) {
-        let live: HashSet<String> = self.host.sessions.iter().map(|s| s.key.clone()).collect();
+        let live: HashSet<String> = self.sessions().all().map(|s| s.key().to_string()).collect();
         let Some(screen) = self.nav.go(back, |e| !matches!(e, Screen::Session(k) if !live.contains(k))) else { return };
         self.save_nav();
         self.show_screen(&screen, cx);
@@ -76,13 +75,13 @@ impl Moe {
     fn show_screen(&mut self, screen: &Screen, cx: &mut Context<Self>) {
         match screen {
             Screen::Session(key) => {
-                if let Some(id) = self.host.sessions.iter().find(|s| &s.key == key).map(|s| s.id) {
+                if let Some(id) = self.sessions().by_key(key).map(moe_proto::SessionRead::id) {
                     self.show(id, cx);
                 }
             }
             Screen::Board(project) => self.show_board(project.clone(), cx),
             Screen::NewChat => {
-                self.host.current = None;
+                self.door_set_current(None);
                 self.board = None;
                 cx.notify();
             }
@@ -94,12 +93,12 @@ impl Moe {
     /// `save_sessions`: a restart tool or autopilot must not save first (card #335), or a session
     /// that changed in between is saved twice.
     pub fn save_all(&self) -> moe_host::store::QuitStats {
-        self.host.save_all()
+        self.door_save_all()
     }
 
     pub fn save(&self, sid: u64) {
         let _g = crate::slow::guard("save");
-        self.host.save(sid);
+        self.door_save(sid);
     }
 
     pub fn start_rename(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -116,13 +115,13 @@ impl Moe {
     pub(super) fn finish_rename(&mut self, cx: &mut Context<Self>) {
         let Some(id) = self.renaming.take() else { return };
         let v = self.rename_input.read(cx).value().trim().to_string();
-        self.host.rename_session(id, &v);
+        self.door_rename_session(id, &v);
         cx.notify();
     }
 
     /// A new session in the same place with the conversation so far as its context.
     pub fn fork(&mut self, cx: &mut Context<Self>) {
-        let Some(id) = self.host.current else { return };
+        let Some(id) = self.current_id() else { return };
         self.fork_session(id, None, cx);
     }
 
@@ -132,9 +131,9 @@ impl Moe {
     }
 
     fn fork_session(&mut self, sid: u64, upto: Option<usize>, cx: &mut Context<Self>) {
-        let Some(seed) = self.host.fork_seed(sid, upto) else { return };
+        let Some(seed) = self.door_fork_seed(sid, upto) else { return };
         let id = self.create_session(seed.agent, seed.cwd.clone(), None, cx);
-        self.host.plant_fork(id, seed);
+        self.door_plant_fork(id, seed);
         if let Some(idx) = upto {
             tracing::info!(from = sid, idx, to = id, "forked at message");
         }
@@ -143,8 +142,8 @@ impl Moe {
 
     /// Sends user message `idx` again as a new turn.
     pub fn retry(&mut self, sid: u64, idx: usize, cx: &mut Context<Self>) {
-        let Some(Item::User { text, images, files, .. }) = self.host.sessions.iter().find(|s| s.id == sid).and_then(|s| s.t.items.get(idx)).cloned() else { return };
-        if self.host.sessions.iter().any(|s| s.id == sid && s.running) {
+        let Some(Item::User { text, images, files, .. }) = self.sessions().get(sid).and_then(|s| s.transcript().items.get(idx)).cloned() else { return };
+        if self.sessions().get(sid).is_some_and(moe_proto::SessionRead::running) {
             return;
         }
         self.send_user_files(sid, text, images, files, cx);
@@ -152,7 +151,7 @@ impl Moe {
 
     /// Puts user message `idx` back in the composer to edit and resend.
     pub fn edit_message(&mut self, sid: u64, idx: usize, window: &mut Window, cx: &mut Context<Self>) {
-        let Some(Item::User { text, images, files, .. }) = self.host.sessions.iter().find(|s| s.id == sid).and_then(|s| s.t.items.get(idx)).cloned() else { return };
+        let Some(Item::User { text, images, files, .. }) = self.sessions().get(sid).and_then(|s| s.transcript().items.get(idx)).cloned() else { return };
         self.restore_attachments(images, true);
         self.files = files;
         self.composer.update(cx, |st, cx| {
@@ -168,10 +167,10 @@ impl Moe {
         use gpui::component::button::{Button, ButtonVariants as _};
         use gpui::component::{Sizable as _, h_flex, v_flex};
 
-        let Some((cwd, key, excerpt)) = self.host.sessions.iter().find(|s| s.id == sid).and_then(|s| {
-            let Item::User { text, .. } = s.t.items.get(idx)? else { return None };
+        let Some((cwd, key, excerpt)) = self.sessions().get(sid).and_then(|s| {
+            let Item::User { text, .. } = s.transcript().items.get(idx)? else { return None };
             let line = text.lines().next().unwrap_or_default().chars().take(90).collect::<String>();
-            Some((s.cwd.clone(), s.key.clone(), line))
+            Some((s.cwd().to_path_buf(), s.key().to_string(), line))
         }) else {
             return;
         };
@@ -239,9 +238,9 @@ impl Moe {
     /// Rewinds session `sid` to user message `idx`, optionally restoring worktree files from its
     /// hidden checkpoint ref after saving a pre-rewind safety backup (ADR 0020).
     pub fn perform_rewind(&mut self, sid: u64, idx: usize, restore_files: bool, window: &mut Window, cx: &mut Context<Self>) {
-        let Some((cwd, key, text, images, files, was_running)) = self.host.sessions.iter().find(|s| s.id == sid).and_then(|s| {
-            let Item::User { text, images, files, .. } = s.t.items.get(idx)? else { return None };
-            Some((s.cwd.clone(), s.key.clone(), text.clone(), images.clone(), files.clone(), s.running))
+        let Some((cwd, key, text, images, files, was_running)) = self.sessions().get(sid).and_then(|s| {
+            let Item::User { text, images, files, .. } = s.transcript().items.get(idx)? else { return None };
+            Some((s.cwd().to_path_buf(), s.key().to_string(), text.clone(), images.clone(), files.clone(), s.running()))
         }) else {
             return;
         };
@@ -258,7 +257,7 @@ impl Moe {
             self.panels.changes = None;
             self.panels.change_open = None;
         }
-        self.host.rewind_session(sid, idx);
+        self.door_rewind_session(sid, idx);
         self.list_key = None;
         self.restore_attachments(images, true);
         self.files = files;
@@ -278,29 +277,29 @@ impl Moe {
     /// resumes it. The Task Manager's "Stop session".
     pub fn stop_session_agent(&mut self, sid: u64, cx: &mut Context<Self>) {
         tracing::info!(sid, "session stopped from the Task Manager");
-        self.host.halt_session(sid);
+        self.door_halt_session(sid);
         cx.notify();
     }
 
     /// The current session: archive it, or unarchive it when it already is.
     pub fn archive(&mut self, cx: &mut Context<Self>) {
-        let Some(id) = self.host.current else { return };
+        let Some(id) = self.current_id() else { return };
         self.archive_via_client(vec![id], cx);
     }
 
     pub fn delete_current(&mut self, cx: &mut Context<Self>) {
-        let Some(id) = self.host.current else { return };
+        let Some(id) = self.current_id() else { return };
         self.delete_sessions(vec![id], cx);
     }
 
     pub fn cur(&self) -> Option<&Session> {
-        self.host.current.and_then(|id| self.host.sessions.iter().find(|s| s.id == id))
+        self.door_cur()
     }
 
     /// The sessions the screens read (card #460): the one door the views go through, so what is behind it can become the
     /// `SessionMirror` (card #462) without a view changing. Borrows, never copies.
     pub fn sessions(&self) -> &dyn moe_proto::SessionsRead {
-        &self.host
+        self.door_sessions()
     }
 
     /// The stable keys of every loaded session (the tray's quit uses them to find orphaned holders).
@@ -310,12 +309,12 @@ impl Moe {
 
     /// Stops every loaded session's agent (quit from the tray or menu).
     pub fn stop_all_agents(&self) {
-        self.host.sessions.iter().for_each(moe_host::session::stop_agent);
+        self.door_stop_all_agents();
     }
 
     /// Clears the selection (a screen without a session, like the board, opens).
     pub fn deselect(&mut self) {
-        self.host.current = None;
+        self.door_set_current(None);
     }
 
     /// The stable key of session `sid`, empty when it is not loaded.
@@ -325,18 +324,17 @@ impl Moe {
 
     /// What a side chat forks from: the main session's agent, folder, title and a markdown of its conversation.
     pub fn side_fork_source(&self, main: u64) -> Option<(moe_acp::AgentKind, std::path::PathBuf, String, String)> {
-        let m = self.host.sessions.iter().find(|s| s.id == main)?;
-        Some((m.agent, m.cwd.clone(), m.display_title().to_string(), moe_host::sessions::transcript_markdown(m)))
+        self.door_side_fork_source(main)
     }
 
     /// The id of the session on screen (the selection), as the views read it.
     pub fn current_id(&self) -> Option<u64> {
-        self.host.current
+        self.door_current_id()
     }
 
     /// The session on screen, through the same door as [`Self::sessions`].
     pub fn current(&self) -> Option<&dyn moe_proto::SessionRead> {
-        self.host.current.and_then(|id| self.sessions().get(id))
+        self.current_id().and_then(|id| self.sessions().get(id))
     }
 
     /// The agent a session runs, from the code the read model carries.
@@ -353,7 +351,7 @@ impl Moe {
 
     /// Changes session `sid` by naming the change; the host applies it (card #462). The shell holds no `&mut Session`.
     pub fn edit(&mut self, sid: u64, edit: SessionEdit) -> Option<Edited> {
-        self.host.edit(sid, edit)
+        self.door_edit(sid, edit)
     }
 
     pub fn toggle_open(&mut self, sid: u64, idx: usize, cx: &mut Context<Self>) {
@@ -361,7 +359,7 @@ impl Moe {
             self.open.insert((sid, idx));
         }
         // The chat list caches row heights: an expanded row drawn at its old height overlaps the next ones.
-        if self.host.current == Some(sid) {
+        if self.current_id() == Some(sid) {
             self.list.remeasure();
         }
         cx.notify();
@@ -371,7 +369,7 @@ impl Moe {
     pub fn click_session(&mut self, id: u64, modifiers: gpui::Modifiers, visible: &[u64], cx: &mut Context<Self>) {
         if modifiers.platform || modifiers.control {
             if self.selected_sessions.is_empty()
-                && let Some(cur) = self.host.current
+                && let Some(cur) = self.current_id()
                 && cur != id
                 && visible.contains(&cur)
             {
@@ -385,7 +383,7 @@ impl Moe {
             return;
         }
         if modifiers.shift {
-            let anchor = self.last_selected_session.or(self.host.current).unwrap_or(id);
+            let anchor = self.last_selected_session.or(self.current_id()).unwrap_or(id);
             if let (Some(a), Some(b)) = (visible.iter().position(|&x| x == anchor), visible.iter().position(|&x| x == id)) {
                 let (lo, hi) = if a <= b { (a, b) } else { (b, a) };
                 for &sid in &visible[lo..=hi] {
@@ -414,7 +412,7 @@ impl Moe {
     /// One target for the whole set: a mixed selection (a shift-click range over archived rows)
     /// never un-archives the rows that were already archived.
     pub fn archive_sessions(&mut self, ids: Vec<u64>, cx: &mut Context<Self>) {
-        self.host.archive_sessions(&ids);
+        self.door_archive_sessions(&ids);
         self.selected_sessions.clear();
         self.release_orphaned_leases(cx);
         cx.notify();
@@ -424,7 +422,7 @@ impl Moe {
     /// (which forgets the save bookkeeping, so nothing re-seeds or resurrects them), and every
     /// in-memory trace gone: selection, Back/Forward history, caches and pending queues (ADR 0038).
     pub fn delete_sessions(&mut self, ids: Vec<u64>, cx: &mut Context<Self>) {
-        let moe_host::sessions::Deleted { ids: drop_set, keys, .. } = self.host.delete_sessions(ids);
+        let moe_host::sessions::Deleted { ids: drop_set, keys, .. } = self.door_delete_sessions(ids);
         let gone_keys: HashSet<&str> = keys.iter().map(String::as_str).collect();
         self.nav.forget(|e| matches!(e, Screen::Session(k) if gone_keys.contains(k.as_str())));
         self.save_nav();
@@ -442,7 +440,7 @@ impl Moe {
     }
 
     pub fn select(&mut self, id: u64, cx: &mut Context<Self>) {
-        if let Some(key) = self.host.session(id).map(|s| s.key.clone()) {
+        if let Some(key) = self.sessions().get(id).map(|s| s.key().to_string()) {
             self.navigate(Screen::Session(key), cx);
         }
     }
@@ -450,20 +448,18 @@ impl Moe {
     /// Opens a session without touching the back/forward history.
     fn show(&mut self, id: u64, cx: &mut Context<Self>) {
         self.board = None;
-        self.host.current = Some(id);
+        self.door_set_current(Some(id));
         self.ensure_loaded(id, cx);
-        if let Some(cwd) = self.host.sessions.iter().find(|s| s.id == id).map(|s| s.cwd.clone()) {
+        if let Some(cwd) = self.sessions().get(id).map(|s| s.cwd().to_path_buf()) {
             self.refresh_git(cwd, cx);
         }
-        if let Some(s) = self.host.sessions.iter().find(|s| s.id == id) {
-            self.host.plugins.emit(wit::Event::Focus(moe_host::plugin_glue::wit_session(s)));
-        }
+        self.door_emit_focus(id);
         self.jump_to_latest(cx);
     }
 
     /// Drag-reorder in the sidebar: puts `moved` right before `before`, and remembers it.
     pub fn move_session(&mut self, moved: u64, before: u64, cx: &mut Context<Self>) {
-        if self.host.move_session(moved, before) {
+        if self.door_move_session(moved, before) {
             cx.notify();
         }
     }
@@ -474,12 +470,12 @@ impl Moe {
         if parent.is_none() {
             let (model, effort) = (self.new_model.take(), self.new_effort.take());
             self.edit(id, SessionEdit::SetChoice { model, effort });
-            if let Some(key) = self.host.session(id).map(|s| s.key.clone()) {
+            if let Some(key) = self.sessions().get(id).map(|s| s.key().to_string()) {
                 let at = self.current_screen();
                 self.nav.record(&at, Screen::Session(key));
                 self.save_nav();
             }
-            self.host.current = Some(id);
+            self.door_set_current(Some(id));
             self.board = None;
         }
         id
@@ -492,12 +488,13 @@ impl Moe {
     pub fn create_background_session(&mut self, agent: AgentKind, cwd: PathBuf, parent: Option<u64>, branch: Option<String>, cx: &mut Context<Self>) -> u64 {
         // The user's worktrees are listed under their project, not as projects of their own
         // (add_project already skips workers' worktrees, which `worktrees` may not know yet).
-        let in_worktree = self.host.in_worktree(&cwd);
+        let in_worktree = self.door_in_worktree(&cwd);
         if !in_worktree {
             self.add_project(cwd.clone(), cx);
         }
         // Workers and reviewers too: an agent Moe starts works in the mode the user chose.
-        let id = self.host.insert_session(agent, cwd, parent, branch, self.level, &self.new_perm_mode);
+        let (level, mode) = (self.level, self.new_perm_mode.clone());
+        let id = self.door_insert_session(agent, cwd, parent, branch, level, &mode);
         cx.notify();
         id
     }
@@ -505,16 +502,15 @@ impl Moe {
     /// /clear: empties the conversation and stops the agent. An orchestrator starts over
     /// with fresh instructions and the current board, sent with the next message.
     pub fn clear_session(&mut self, id: u64, cx: &mut Context<Self>) {
-        let coordinator = self.host.sessions.iter().find(|s| s.id == id).is_some_and(|s| s.role == "coordinator");
+        let coordinator = self.sessions().get(id).is_some_and(|s| s.role() == "coordinator");
         let instructions = coordinator.then(|| {
-            let cwd = self.host.sessions.iter().find(|s| s.id == id).map_or_default(|s| s.cwd.clone());
-            moe_host::orchestra::coordinator_prompt(&cwd, &moe_host::orchestra::cards_json(&Self::board_cards(&cwd), &self.host.sessions))
+            let cwd = self.sessions().get(id).map_or_default(|s| s.cwd().to_path_buf());
+            self.door_coordinator_prompt(&cwd, &Self::board_cards(&cwd))
         });
         if self.edit(id, SessionEdit::Clear { instructions }).is_none() {
             return;
         }
-        self.host.coord_queue.remove(&id);
-        self.host.coord_later.remove(&id);
+        self.door_forget_coord_notices(id);
         self.persist_pending();
         self.open.retain(|(sid, _)| *sid != id);
         tracing::info!(id, coordinator, "session cleared");
