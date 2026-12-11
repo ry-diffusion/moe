@@ -2,7 +2,7 @@ use std::path::PathBuf;
 use std::time::Duration;
 use futures::channel::mpsc;
 use gpui::Context;
-use serde_json::{Value, json};
+use serde_json::json;
 use moe_host::session::Session;
 use super::*;
 use moe_host::mcp_rules::{Caller, ListArgs};
@@ -95,11 +95,11 @@ impl Moe {
         self.host.resolve_session(v, caller)
     }
 
-    pub(super) fn list_sessions_data(&self, caller: Option<u64>, a: &ListArgs) -> Result<(Option<String>, Vec<Value>), String> {
+    pub(super) fn list_sessions_data(&self, caller: Option<u64>, a: &ListArgs) -> Result<(Option<String>, Vec<moe_proto::SessionInfo>), String> {
         self.host.list_sessions_data(caller, a)
     }
 
-    pub(super) fn session_data(&self, id: u64) -> Result<Value, String> {
+    pub(super) fn session_data(&self, id: u64) -> Result<moe_proto::SessionInfo, String> {
         self.host.session_data(id)
     }
 

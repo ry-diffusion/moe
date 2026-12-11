@@ -225,3 +225,48 @@ impl Lane {
         Lane::ALL.into_iter().find(|l| l.code() == s)
     }
 }
+
+/// What one `AskUserQuestion` question was answered with: the chosen label, or the labels of a multi-select question.
+/// The host's own form joins a multi-select with ", " into one label; a client may send the list.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(untagged)]
+pub enum Choice {
+    One(String),
+    Many(Vec<String>),
+}
+
+impl Choice {
+    /// The answer as the one string the agent receives (a multi-select joined by ", ", as the CLI does).
+    pub fn joined(&self) -> String {
+        match self {
+            Choice::One(s) => s.clone(),
+            Choice::Many(v) => v.join(", "),
+        }
+    }
+}
+
+/// `AnswerPermission.answers`: question text to its choice(s).
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(transparent)]
+pub struct Answers(pub std::collections::BTreeMap<String, Choice>);
+
+impl Answers {
+    pub fn len(&self) -> usize {
+        self.0.len()
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.0.is_empty()
+    }
+
+    pub fn iter(&self) -> impl Iterator<Item = (&String, &Choice)> {
+        self.0.iter()
+    }
+}
+
+impl FromIterator<(String, String)> for Answers {
+    /// Single labels, one per question (what the host's form produces).
+    fn from_iter<I: IntoIterator<Item = (String, String)>>(it: I) -> Self {
+        Answers(it.into_iter().map(|(q, a)| (q, Choice::One(a))).collect())
+    }
+}

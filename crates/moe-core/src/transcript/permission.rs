@@ -1,5 +1,32 @@
 use super::{Deserialize, Item, Serialize, Transcript, Value, command_of};
 
+/// A JSON-RPC request id: a number or a string, as the wire has it (so a stored transcript reads unchanged).
+#[derive(Clone, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(untagged)]
+pub enum RpcId {
+    Num(i64),
+    Str(String),
+}
+
+impl RpcId {
+    /// From an id off the wire. Anything that is neither an integer nor a string (a null or a float is not a valid id) is kept as its text.
+    pub fn from_json(v: &Value) -> Self {
+        match v {
+            Value::Number(n) if n.as_i64().is_some() => RpcId::Num(n.as_i64().unwrap_or_default()),
+            Value::String(s) => RpcId::Str(s.clone()),
+            other => RpcId::Str(other.to_string()),
+        }
+    }
+
+    /// The id as the JSON-RPC reply carries it.
+    pub fn to_json(&self) -> Value {
+        match self {
+            RpcId::Num(n) => Value::from(*n),
+            RpcId::Str(s) => Value::String(s.clone()),
+        }
+    }
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub enum StepStatus {
     Pending,
@@ -24,7 +51,7 @@ pub struct PermOption {
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct Permission {
     /// JSON-RPC id to answer.
-    pub rpc_id: Value,
+    pub rpc_id: RpcId,
     pub title: String,
     pub command: Option<String>,
     /// Tool asking (`Bash`, `Edit`, ...) and its main argument, for persistent rules; absent in older transcripts.
@@ -191,13 +218,13 @@ impl Permission {
 
     /// `AskUserQuestion`'s `answers` (`{question: label}`, multi-select labels joined by ", " as the CLI does).
     /// None until every question has a pick or was skipped; "Other" left empty answers "Something else".
-    pub fn answers(&self) -> Option<serde_json::Map<String, Value>> {
+    pub fn answers(&self) -> Option<std::collections::BTreeMap<String, String>> {
         self.questions
             .iter()
             .enumerate()
             .map(|(q, x)| {
                 if self.skipped.get(q).copied().unwrap_or(false) {
-                    return Some((x.question.clone(), Value::String(NO_PREFERENCE.into())));
+                    return Some((x.question.clone(), NO_PREFERENCE.to_string()));
                 }
                 let mut picks = self.picked.get(q)?.clone();
                 picks.sort_unstable();
@@ -209,7 +236,7 @@ impl Permission {
                         None => None,
                     })
                     .collect();
-                (!labels.is_empty()).then(|| (x.question.clone(), Value::String(labels.join(", "))))
+                (!labels.is_empty()).then(|| (x.question.clone(), labels.join(", ")))
             })
             .collect()
     }
@@ -258,7 +285,7 @@ impl Transcript {
             .or_else(|| parsed_mcp.map(|(server, name)| format!("mcp__{server}__{name}")));
         let tool = tool_owned.as_deref();
         self.items.push(Item::Permission(Permission {
-            rpc_id,
+            rpc_id: RpcId::from_json(&rpc_id),
             title,
             command,
             tool: tool.map(str::to_string),

@@ -147,8 +147,8 @@ impl Moe {
             key
         } else {
             let cmd = moe_proto::Command::NewSession { title: None, prompt: None, agent: Some(self.agent.code().to_string()), cwd: self.cwd.display().to_string(), model: None, effort: None, perm_mode: None };
-            let Ok(reply) = self.ui_command(cmd, cx) else { return };
-            reply["session_id"].as_str().unwrap_or_default().to_string()
+            let Ok(started) = self.call::<moe_proto::SessionStarted>(cmd, cx) else { return };
+            started.session_id
         };
         self.jump_to_latest(cx);
         let images = images.into_iter().map(|i| self.stash_image(i)).collect();
@@ -402,7 +402,7 @@ impl Moe {
         {
             tracing::info!(sid, option = %o.kind, "permission answered");
             if let Some(c) = client {
-                c.respond(p.rpc_id.clone(), moe_acp::permission_selected(&o.id));
+                c.respond(p.rpc_id.to_json(), moe_acp::permission_selected(&o.id));
             }
             p.answer = Some(o.name.clone());
         }
@@ -457,7 +457,7 @@ impl Moe {
         let Some(s) = self.host.sessions.iter().find(|s| s.id == sid) else { return };
         let Some(Item::Permission(p)) = s.t.items.get(idx) else { return };
         let Some(answers) = p.answers().filter(|_| p.answer.is_none()) else { return };
-        let cmd = moe_proto::Command::AnswerPermission { session_id: s.key.clone(), index: idx, option_id: None, answers: Some(answers), remember: None };
+        let cmd = moe_proto::Command::AnswerPermission { session_id: s.key.clone(), index: idx, option_id: None, answers: Some(answers.into_iter().collect()), remember: None };
         if self.ui_command(cmd, cx).is_err() {
             return;
         }
@@ -470,7 +470,7 @@ impl Moe {
     }
 
     /// Host side of `AnswerPermission { answers }`: the form's answers go back to the agent and the card shows them.
-    pub(super) fn apply_answers(&mut self, sid: u64, idx: usize, answers: serde_json::Map<String, Value>) {
+    pub(super) fn apply_answers(&mut self, sid: u64, idx: usize, answers: &moe_proto::Answers) {
         let skipped = self.i18n.t("ask-skipped");
         let Some(s) = self.session_mut(sid) else { return };
         let client = s.client.clone();
@@ -479,9 +479,9 @@ impl Moe {
             return;
         }
         tracing::info!(sid, questions = answers.len(), "questions answered");
-        p.answer = Some(answers.values().filter_map(|v| v.as_str()).map(|a| if a == moe_core::NO_PREFERENCE { skipped.as_str() } else { a }).collect::<Vec<_>>().join(" · "));
+        p.answer = Some(answers.iter().map(|(_, c)| c.joined()).map(|a| if a == moe_core::NO_PREFERENCE { skipped.clone() } else { a }).collect::<Vec<_>>().join(" · "));
         if let Some(c) = client {
-            c.respond(p.rpc_id.clone(), moe_acp::permission_answered(&Value::Object(answers)));
+            c.respond(p.rpc_id.to_json(), moe_acp::permission_answered(&Value::Object(answers.iter().map(|(q, c)| (q.clone(), json!(c))).collect())));
         }
     }
 

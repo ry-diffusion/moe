@@ -25,3 +25,64 @@ pub enum ErrorCode {
     #[serde(other)]
     Unknown,
 }
+
+/// Why a command was refused: the typed error every call returns (ADR 0058). The client branches on
+/// `code` and shows `message`; it never parses the text.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ProtoError {
+    pub code: ErrorCode,
+    pub message: String,
+}
+
+impl ProtoError {
+    pub fn new(code: ErrorCode, message: impl Into<String>) -> Self {
+        Self { code, message: message.into() }
+    }
+}
+
+impl std::fmt::Display for ProtoError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "{:?}: {}", self.code, self.message)
+    }
+}
+
+impl std::error::Error for ProtoError {}
+
+impl From<(ErrorCode, String)> for ProtoError {
+    fn from((code, message): (ErrorCode, String)) -> Self {
+        Self { code, message }
+    }
+}
+
+/// The id a client gives a command; the `result` or `error` it provokes carries it back. A counter, not free text.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
+pub struct RequestId(pub u64);
+
+impl std::fmt::Display for RequestId {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "{}", self.0)
+    }
+}
+
+/// On the wire an id stays the string v1 clients already send, `"c-<n>"`: the counter is typed in Rust, the envelope
+/// is unchanged. It is read back from `"c-<n>"`, `"<prefix>-<n>"` (ids of older in-process clients) or a bare number.
+impl Serialize for RequestId {
+    fn serialize<S: serde::Serializer>(&self, s: S) -> Result<S::Ok, S::Error> {
+        s.collect_str(&format_args!("c-{}", self.0))
+    }
+}
+
+impl<'de> Deserialize<'de> for RequestId {
+    fn deserialize<D: serde::Deserializer<'de>>(d: D) -> Result<Self, D::Error> {
+        #[derive(Deserialize)]
+        #[serde(untagged)]
+        enum Wire {
+            Num(u64),
+            Text(String),
+        }
+        match Wire::deserialize(d)? {
+            Wire::Num(n) => Ok(RequestId(n)),
+            Wire::Text(t) => t.rsplit('-').next().and_then(|n| n.parse().ok()).map(RequestId).ok_or_else(|| serde::de::Error::custom(format!("request id {t:?} is not <prefix>-<number>"))),
+        }
+    }
+}

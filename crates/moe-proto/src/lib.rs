@@ -1,11 +1,13 @@
-//! The wire contract between a Moe daemon and its clients (ADR 0049, section 3).
+//! The wire contract between a Moe daemon and its clients (ADR 0049, section 3; typed by ADR 0058).
 //!
 //! No I/O and no async: only data types, their serde shape and a few pure helpers, so the
 //! crate builds for native and `wasm32-unknown-unknown`. Everything on the wire is JSON.
 //!
 //! * Handshake: [`HelloFrame`] from the client, [`WelcomeFrame`] from the daemon.
 //! * Client to daemon: [`CommandFrame`] `{v, id, type, data}` carrying a [`Command`].
-//! * Daemon to client: [`Envelope`] `{v, seq, ts, type, data}` carrying an [`Event`].
+//! * Daemon to client: [`Envelope`] `{v, seq, ts, type, data}` carrying an [`Event`]. The answer to a command is
+//!   `Event::Reply` with a typed [`Reply`]; a refusal is `Event::Error` with a [`ProtoError`]. No public type holds a
+//!   `serde_json::Value`: `tests/typed.rs` keeps it that way.
 //!
 //! Compatibility rules (the golden fixtures under `tests/golden/v1/` make a change visible in
 //! review): new optional fields and new event or command kinds are additive and do not bump
@@ -22,14 +24,18 @@ mod error;
 mod event;
 mod model;
 mod read_model;
+mod reply;
+mod settings;
 mod version;
 
 pub use command::Command;
 pub use envelope::{CommandFrame, Envelope};
-pub use error::ErrorCode;
+pub use error::{ErrorCode, ProtoError, RequestId};
 pub use event::{Event, NoticeLevel};
+pub use reply::*;
+pub use settings::{CouncilPick, SettingsValues};
 pub use read_model::{IdleCompactState, ModelOpt, QueuedRead, SessionRead, SessionsRead};
-pub use model::{Blocker, CardView, FrameRef, PersonaRef, Delivery, ImageRef, Lane, PlanStatus, PlanStep, Remember, SessionInfo, SessionStatus};
+pub use model::{Answers, Choice, Blocker, CardView, FrameRef, PersonaRef, Delivery, ImageRef, Lane, PlanStatus, PlanStep, Remember, SessionInfo, SessionStatus};
 pub use version::{ClientKind, Hello, HelloFrame, PROTOCOL, ProtoVersion, Welcome, WelcomeFrame};
 
 // The moe-core types the protocol carries, so a client depends on one crate for the contract.
