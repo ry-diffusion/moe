@@ -619,6 +619,9 @@ impl moe_proto::SessionRead for Session {
     fn display_title(&self) -> &str {
         Session::display_title(self)
     }
+    fn title(&self) -> &str {
+        &self.title
+    }
     fn running(&self) -> bool {
         self.running
     }
@@ -657,6 +660,9 @@ impl moe_proto::SessionRead for Session {
     }
     fn branch_name(&self) -> Option<&str> {
         self.branch_name.as_deref()
+    }
+    fn worktree(&self) -> Option<&std::path::Path> {
+        self.worktree.as_deref()
     }
     fn profile_id(&self) -> Option<&str> {
         self.profile_id.as_deref()

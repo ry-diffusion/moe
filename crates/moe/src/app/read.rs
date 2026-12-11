@@ -9,7 +9,7 @@
 use std::path::Path;
 use std::sync::Arc;
 
-use moe_host::read::{card_view_of, host_sessions_enabled};
+use moe_host::read::host_sessions_enabled;
 use moe_proto::{CardView, Command, ErrorCode};
 use serde_json::Value;
 
@@ -197,7 +197,7 @@ impl Moe {
     /// Records a card change for the clients following the board; free when none does.
     pub(crate) fn publish_card(&self, c: &moe_db::Card) {
         if self.hub.board_watched() {
-            self.hub.card_changed(card_view_of(c, &Shown::Lean));
+            self.hub.card_changed(self.host.card_view(c, &Shown::Lean));
         }
     }
 }
