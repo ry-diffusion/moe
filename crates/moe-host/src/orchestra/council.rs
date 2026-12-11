@@ -484,6 +484,18 @@ pub fn outcome_applies(lane_start: &str, lane_now: Option<&str>, epoch_start: i6
 }
 
 #[cfg(test)]
+mod moved_on_tests {
+    use super::outcome_applies;
+
+    /// Card #486: the council ends after a hand move to building: its "start" is ignored (no second worker).
+    #[test]
+    fn a_start_after_a_manual_move_to_building_is_ignored() {
+        assert!(outcome_applies("needs_you", Some("needs_you"), 1, 1));
+        assert!(!outcome_applies("needs_you", Some("building"), 1, 1));
+    }
+}
+
+#[cfg(test)]
 mod host_tests {
     use super::*;
     use crate::host::tests::ONE_AT_A_TIME;
