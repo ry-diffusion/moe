@@ -51,6 +51,7 @@ fn queued_messages_keep_order_survive_a_restart_and_the_migrate_handoff_goes_fir
     let want = vec![("handoff".to_string(), Some("migrate".to_string())), ("first".into(), None), ("second".into(), None), ("[moe] note".into(), Some("note".into()))];
     assert_eq!(m.update(vcx, |m, _| order(m)), want);
 
+    moe_host::store::flush();
     let snap = moe_host::store::load_pending();
     let saved: Vec<(String, Option<String>)> = snap.queued["snd-k"].iter().map(|q| (q.text.clone(), q.system.clone())).collect();
     assert_eq!(saved, want, "what is saved is what is queued");
@@ -67,6 +68,7 @@ fn queued_messages_keep_order_survive_a_restart_and_the_migrate_handoff_goes_fir
         m.session_mut(id).unwrap().queued.clear();
         m.persist_pending();
     });
+    moe_host::store::flush();
     assert!(moe_host::store::load_pending().queued.is_empty());
 }
 
@@ -79,6 +81,7 @@ fn coordinator_notices_are_saved_and_restored(cx: &mut TestAppContext) {
         m.host.coord_queue.insert(id, vec!["card #1 moved".into(), "card #2 moved".into()]);
         m.persist_pending();
     });
+    moe_host::store::flush();
     assert_eq!(moe_host::store::load_pending().coord_queue["snd-c"], ["card #1 moved", "card #2 moved"]);
     m.update(vcx, |m, _| {
         m.host.coord_queue.clear();
