@@ -410,7 +410,7 @@ impl HostHandle {
 
     /// Like [`Self::call`] but with an owned message and no wait: the answer is a future the shell awaits inside a `cx.spawn`, the way a
     /// remote client awaits the typed `Response`. The snapshot is republished before the answer is sent. `None` when the actor is gone.
-    pub fn call_async<R: Send + 'static>(&self, name: &'static str, f: impl FnOnce(&mut Host) -> R + Send + 'static) -> impl std::future::Future<Output = Option<R>> + Send + 'static {
+    pub fn call_async<R: Send + 'static, F: FnOnce(&mut Host) -> R + Send + 'static>(&self, name: &'static str, f: F) -> impl std::future::Future<Output = Option<R>> + Send + 'static + use<R, F> {
         let (tx, rx) = futures::channel::oneshot::channel();
         let publisher = self.publisher.clone();
         let sent = self.queued.fetch_add(1, Ordering::Relaxed) + 1;

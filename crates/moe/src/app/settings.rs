@@ -10,43 +10,54 @@ use super::*;
 impl Moe {
     pub fn save_settings(&self) {
         crate::push::configure(self.push_url.as_deref());
-        let h = self.door_host_settings();
-        Settings {
-            lang: Some(self.i18n.lang.code().into()),
-            agent: Some(self.agent.code().into()),
-            cwd: Some(self.cwd.clone()),
-            level: Some(self.level.code().into()),
+        // The Host's half of the settings is read where it lives (on the actor), after every change posted before this one: the UI
+        // thread hands over its own half, owned, and does not wait (card #507).
+        let (lang, agent, cwd, level) = (self.i18n.lang.code().to_string(), self.agent.code().to_string(), self.cwd.clone(), self.level.code().to_string());
+        let (thinking, thinking_display, perm_mode) = (self.thinking_expanded, self.thinking_display.clone(), self.new_perm_mode.clone());
+        let (inspector, sidebar, notifications) = (self.inspector_open, self.sidebar_open, self.notifications);
+        let (feat_blast_radius, start_figcraft, design_thumb_h) = (self.feat_blast_radius, self.start_figcraft, self.design_thumb_h);
+        let (auto_archive, io_warning, progress_in_header) = (self.auto_archive, self.io_warning, self.toasts.header());
+        let (appearance, push_url) = (self.appearance.clone(), self.push_url.clone());
+        let collapsed = {
+            let mut c: Vec<_> = self.collapsed.iter().cloned().collect();
+            c.sort();
+            c
+        };
+        self.door_save_settings(move |h| Settings {
+            lang: Some(lang),
+            agent: Some(agent),
+            cwd: Some(cwd),
+            level: Some(level),
             projects: h.projects,
             plugins: h.plugins,
             plugin_approved: h.plugin_approved,
-            thinking: Some(self.thinking_expanded),
-            thinking_display: Some(self.thinking_display.clone()),
-            perm_mode: Some(self.new_perm_mode.clone()),
-            inspector: Some(self.inspector_open),
-            sidebar: Some(self.sidebar_open),
-            notifications: Some(self.notifications),
+            thinking: Some(thinking),
+            thinking_display: Some(thinking_display),
+            perm_mode: Some(perm_mode),
+            inspector: Some(inspector),
+            sidebar: Some(sidebar),
+            notifications: Some(notifications),
             names: h.names,
             icons: h.icons,
-            feat_blast_radius: Some(self.feat_blast_radius),
-            start_figcraft: Some(self.start_figcraft),
-            design_thumb_h: self.design_thumb_h,
+            feat_blast_radius: Some(feat_blast_radius),
+            start_figcraft: Some(start_figcraft),
+            design_thumb_h,
             limit_mode: Some(h.limit_mode.code().into()),
-            auto_archive: Some(self.auto_archive),
-            io_warning: Some(self.io_warning),
-            progress_in_header: Some(self.toasts.header()),
+            auto_archive: Some(auto_archive),
+            io_warning: Some(io_warning),
+            progress_in_header: Some(progress_in_header),
             auto_continue: Some(h.auto_continue),
-            appearance: Some(self.appearance.clone()),
-            collapsed: { let mut c: Vec<_> = self.collapsed.iter().cloned().collect(); c.sort(); c },
-            push_url: self.push_url.clone(),
+            appearance: Some(appearance),
+            collapsed,
+            push_url,
             keep_awake: Some(h.keep_awake),
-        }
-        .save();
+        });
     }
 
     pub fn set_keep_awake_mode(&mut self, mode: moe_host::keep_awake::KeepAwakeMode, cx: &mut Context<Self>) {
         tracing::info!(mode = mode.code(), "keep awake mode");
         self.door_set_keep_awake_mode(mode);
-        self.sync_mirror();
+        self.sync_mirror_later(cx);
         self.save_settings();
         self.keep_awake_tick();
         cx.notify();
@@ -76,14 +87,20 @@ impl Moe {
     /// prompt) or for the next new one.
     pub fn set_choice(&mut self, model: Option<String>, effort: Option<String>, cx: &mut Context<Self>) {
         tracing::info!(?model, ?effort, "model picked");
-        if let Some(save) = self.door_set_choice(model.clone(), effort.clone()) {
-            if let Some(sid) = save {
-                self.save(sid);
-            }
-        } else {
-            self.new_model = model;
-            self.new_effort = effort;
-        }
+        // The Host decides whether it is for the open session or the next new one, and saves the session itself.
+        let chosen = self.door_set_choice(model.clone(), effort.clone());
+        cx.spawn(async move |this, cx| {
+            let Some(for_session) = chosen.await else { return };
+            this.update(cx, |this, cx| {
+                if for_session.is_none() {
+                    this.new_model = model;
+                    this.new_effort = effort;
+                }
+                cx.notify();
+            })
+            .ok();
+        })
+        .detach();
         cx.notify();
     }
 
@@ -138,9 +155,8 @@ impl Moe {
     pub fn set_agent(&mut self, agent: AgentKind, cx: &mut Context<Self>) {
         self.agent = agent;
         let models = self.models_for(agent);
-        if let Some(id) = self.door_set_agent_unstarted(agent, models) {
-            self.save(id);
-        }
+        // The Host changes the session that has not started and saves it (posted; it needs no answer).
+        self.door_set_agent_unstarted(agent, models);
         self.save_settings();
         cx.notify();
     }

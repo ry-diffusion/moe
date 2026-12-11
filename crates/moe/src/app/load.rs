@@ -51,9 +51,8 @@ impl Moe {
 
     /// Opens a session whose transcript is not in yet: loads it now.
     pub(super) fn ensure_loaded(&mut self, sid: u64, cx: &mut Context<Self>) {
-        let Some(Edited::Key(Some(key))) = self.edit(sid, SessionEdit::BeginLoad) else { return };
-        let keys = vec![key];
-        self.door_load_marked("load transcript", keys);
+        // The Host marks it loading and reads it off-thread (posted, nothing to wait for; card #507).
+        self.door_ensure_loaded(sid);
         cx.notify();
     }
 

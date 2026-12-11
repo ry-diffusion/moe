@@ -9,21 +9,30 @@ impl Moe {
     /// Adds a project folder (no-op when known, or a worker's worktree), remembers it, and finds
     /// its icon and worktrees right away (startup only does that for the projects it loaded).
     pub fn add_project(&mut self, p: PathBuf, cx: &mut Context<Self>) {
-        if self.door_add_project(p.clone()) {
-            self.sync_mirror();
-            self.save_settings();
-            self.discover_worktrees(p, cx);
-        }
+        let added = self.door_add_project(p.clone());
+        cx.spawn(async move |this, cx| {
+            if added.await != Some(true) {
+                return;
+            }
+            this.update(cx, |this, cx| {
+                this.sync_mirror_later(cx);
+                this.save_settings();
+                this.discover_worktrees(p, cx);
+            })
+            .ok();
+        })
+        .detach();
     }
 
     /// Finds the project's icon in the background (files first, then the GitHub owner's
     /// avatar, downloaded once into ~/Library/Caches/Moe/icons).
     pub fn discover_icon(&mut self, project: PathBuf, cx: &mut Context<Self>) {
-        if !self.door_icon_begin(&project) {
-            return;
-        }
+        let begin = self.door_icon_begin(&project);
         let p = project.clone();
         cx.spawn(async move |this, cx| {
+            if begin.await != Some(true) {
+                return;
+            }
             let found = cx.background_executor().spawn(async move { resolve_icon(&p) }).await;
             this.update(cx, |this, cx| {
                 this.door_icon_found(project, found);
@@ -227,7 +236,7 @@ impl Moe {
     /// Takes the project out of the sidebar (its folder and sessions stay on disk).
     pub fn remove_project(&mut self, project: &std::path::Path, cx: &mut Context<Self>) {
         self.door_remove_project(project);
-        self.sync_mirror();
+        self.sync_mirror_later(cx);
         self.save_settings();
         cx.notify();
     }
@@ -256,7 +265,15 @@ impl Moe {
 
     fn apply_new_project(&mut self, picked: PathBuf, cx: &mut Context<Self>) {
         // A known project keeps its stored form, so its orchestrator is found, not duplicated.
-        let (p, action) = self.door_plan_new_project(picked);
+        let plan = self.door_plan_new_project(picked);
+        cx.spawn(async move |this, cx| {
+            let Some((p, action)) = plan.await else { return };
+            this.update(cx, |this, cx| this.new_project_planned(p, action, cx)).ok();
+        })
+        .detach();
+    }
+
+    fn new_project_planned(&mut self, p: PathBuf, action: NewProjectAction, cx: &mut Context<Self>) {
         match action {
             NewProjectAction::Refuse => {}
             NewProjectAction::StartOrchestrator | NewProjectAction::AddAndStartOrchestrator => {

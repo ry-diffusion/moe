@@ -33,8 +33,15 @@ impl Moe {
 
     /// Sends the session's oldest local message once the agent is idle (the host decides which, see `Host::next_queued`).
     pub fn send_queued(&mut self, sid: u64, cx: &mut Context<Self>) {
-        let asleep = self.sleeping_until(sid).is_some();
-        let Some(Edited::Next(Some(next))) = self.edit(sid, SessionEdit::NextQueued { asleep }) else { return };
+        let next = self.door_next_queued(sid);
+        cx.spawn(async move |this, cx| {
+            let Some(Edited::Next(Some(next))) = next.await else { return };
+            this.update(cx, |this, cx| this.send_next(sid, next, cx)).ok();
+        })
+        .detach();
+    }
+
+    fn send_next(&mut self, sid: u64, next: Next, cx: &mut Context<Self>) {
         match next {
             Next::Blocks(blocks) => {
                 self.send_blocks_next(sid, blocks, true, cx);
@@ -53,32 +60,49 @@ impl Moe {
     }
 
     pub(super) fn steer(&mut self, sid: u64, mid: u64, now: bool, cx: &mut Context<Self>) {
-        self.auto_unarchive(sid, cx);
-        let Some(Edited::Steer(Some(req))) = self.edit(sid, SessionEdit::BeginSteer { mid, blocks_of: |m| steer_blocks(&m.text, &m.images, &m.files) }) else { return };
-        let rx = req.client.steer(&req.acp, &req.blocks, mid, now);
-        let generation = req.generation;
+        let begin = self.door_begin_steer(sid, mid, |m| steer_blocks(&m.text, &m.images, &m.files));
         cx.spawn(async move |this, cx| {
+            let Some((unarchived, Some(Edited::Steer(req)))) = begin.await else { return };
+            if unarchived {
+                this.update(cx, |_, cx| cx.notify()).ok();
+            }
+            let Some(req) = req else { return };
+            let rx = req.client.steer(&req.acp, &req.blocks, mid, now);
+            let generation = req.generation;
             let reply = moe_acp::flat(rx.await);
+            let Ok(settle) = this.update(cx, |this, _| this.door_edit_async(sid, SessionEdit::SteerReply { generation, mid, reply })) else { return };
+            let settle = settle.await;
             this.update(cx, |this, cx| {
-                if matches!(this.edit(sid, SessionEdit::SteerReply { generation, mid, reply }), Some(Edited::SteerDone(SteerDone::Settled))) {
+                if matches!(settle, Some(Edited::SteerDone(SteerDone::Settled))) {
                     this.send_queued(sid, cx);
                     cx.notify();
                 }
             })
             .ok();
-        }).detach();
+        })
+        .detach();
     }
 
     pub fn queue_action(&mut self, sid: u64, mid: u64, action: moe_host::queue::QueueAction, window: &mut Window, cx: &mut Context<Self>) {
-        let Some(Edited::Plan(plan)) = self.edit(sid, SessionEdit::PlanQueueAction { mid, action }) else { return };
+        let plan = self.door_edit_async(sid, SessionEdit::PlanQueueAction { mid, action });
+        cx.spawn_in(window, async move |this, cx| {
+            let Some(Edited::Plan(plan)) = plan.await else { return };
+            this.update_in(cx, |this, window, cx| this.queue_planned(sid, mid, action, plan, window, cx)).ok();
+        })
+        .detach();
+    }
+
+    /// The Host planned what the queue action means: run it (the plan is the decision, this is the window and the agent).
+    fn queue_planned(&mut self, sid: u64, mid: u64, action: moe_host::queue::QueueAction, plan: QueuePlan, window: &mut Window, cx: &mut Context<Self>) {
         match plan {
             QueuePlan::Nothing => return,
             QueuePlan::ChangeSteer { client, acp, generation, now } => {
                 let rx = client.change_steer(&acp, mid, now);
                 cx.spawn_in(window, async move |this, cx| {
                     let r = moe_acp::flat(rx.await);
+                    let Ok(done) = this.update(cx, |this, _| this.door_edit_async(sid, SessionEdit::ChangeReply { generation, mid, action, reply: r })) else { return };
+                    let Some(Edited::ChangeDone(done)) = done.await else { return };
                     this.update_in(cx, |this, window, cx| {
-                        let Some(Edited::ChangeDone(done)) = this.edit(sid, SessionEdit::ChangeReply { generation, mid, action, reply: r }) else { return };
                         match done {
                             ChangeDone::Stale => return,
                             ChangeDone::Resent => this.send_queued(sid, cx),
