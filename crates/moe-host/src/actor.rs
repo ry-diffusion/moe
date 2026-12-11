@@ -179,7 +179,11 @@ impl Snapshot {
 type Job = Box<dyn FnOnce(&mut Host) + Send + 'static>;
 
 enum Msg {
-    Run { job: Job, publish: bool },
+    Run { job: Job, publish: bool, hook: bool },
+    /// Registers the function the actor runs after every message (the in-process hub's service, card #502).
+    Hook(Box<dyn FnMut(&mut Host) + Send>),
+    /// Runs only the hook: somebody queued work for it outside the mailbox (a client sent a command).
+    Wake,
     Stop,
 }
 
@@ -235,15 +239,25 @@ impl HostActor {
             .name("moe-host-actor".into())
             .spawn(move || {
                 let mut host = host;
+                let mut hook: Option<Box<dyn FnMut(&mut Host) + Send>> = None;
                 while let Ok(msg) = rx.recv() {
                     q.fetch_sub(1, Ordering::Relaxed);
                     match msg {
                         Msg::Stop => break,
-                        Msg::Run { job, publish } => {
+                        Msg::Hook(f) => hook = Some(f),
+                        Msg::Wake => {
+                            if let Some(h) = hook.as_mut() {
+                                h(&mut host);
+                            }
+                        }
+                        Msg::Run { job, publish, hook: run_hook } => {
                             job(&mut host);
                             if publish {
                                 let next = Arc::new(Snapshot::of(&host));
                                 *snap.write().unwrap_or_else(std::sync::PoisonError::into_inner) = next;
+                            }
+                            if run_hook && let Some(h) = hook.as_mut() {
+                                h(&mut host);
                             }
                         }
                     }
@@ -289,23 +303,43 @@ impl HostHandle {
     /// Runs `f` on the actor and waits for its answer (a handler, never a render). The sessions are republished afterwards.
     /// `None` when the message waited more than [`QUEUE_BUDGET`] before the actor took it (it never runs then) or the actor is gone.
     pub fn call<R: Send>(&self, name: &'static str, f: impl FnOnce(&mut Host) -> R + Send) -> Option<R> {
-        self.send_and_wait(name, true, f)
+        self.send_and_wait(name, true, true, f)
+    }
+
+    /// For tests that take a session out of the Host for a while: runs `f` without publishing the sessions and without the hub
+    /// service, so followers never see the gap.
+    pub fn call_quiet<R: Send>(&self, name: &'static str, f: impl FnOnce(&mut Host) -> R + Send) -> Option<R> {
+        self.send_and_wait(name, false, false, f)
     }
 
     /// Like [`Self::call`] for a message that does not change the sessions: nothing is republished.
     pub fn read<R: Send>(&self, name: &'static str, f: impl FnOnce(&Host) -> R + Send) -> Option<R> {
-        self.send_and_wait(name, false, move |h| f(h))
+        self.send_and_wait(name, false, true, move |h| f(h))
+    }
+
+    /// Registers `f` to run on the actor after every message and every [`Self::wake`].
+    pub fn set_hook(&self, f: impl FnMut(&mut Host) + Send + 'static) {
+        self.queued.fetch_add(1, Ordering::Relaxed);
+        self.tx.send(Msg::Hook(Box::new(f))).ok();
+    }
+
+    /// Asks the actor to run its hook now. Never waits.
+    pub fn wake(&self) {
+        self.queued.fetch_add(1, Ordering::Relaxed);
+        if self.tx.send(Msg::Wake).is_err() {
+            self.queued.fetch_sub(1, Ordering::Relaxed);
+        }
     }
 
     /// Runs `f` on the actor without waiting. The sessions are republished after it.
     pub fn post(&self, f: impl FnOnce(&mut Host) + Send + 'static) {
         self.queued.fetch_add(1, Ordering::Relaxed);
-        if self.tx.send(Msg::Run { job: Box::new(f), publish: true }).is_err() {
+        if self.tx.send(Msg::Run { job: Box::new(f), publish: true, hook: true }).is_err() {
             self.queued.fetch_sub(1, Ordering::Relaxed);
         }
     }
 
-    fn send_and_wait<R: Send>(&self, name: &'static str, publish: bool, f: impl FnOnce(&mut Host) -> R + Send) -> Option<R> {
+    fn send_and_wait<R: Send>(&self, name: &'static str, publish: bool, hook_after: bool, f: impl FnOnce(&mut Host) -> R + Send) -> Option<R> {
         BLOCKING_CALLS.fetch_add(1, Ordering::Relaxed);
         if IN_RENDER.with(std::cell::Cell::get) {
             RENDER_WAITS.fetch_add(1, Ordering::Relaxed);
@@ -344,7 +378,7 @@ impl HostHandle {
         };
         let depth = self.queued.fetch_add(1, Ordering::Relaxed) + 1;
         MAX_QUEUE.fetch_max(depth, Ordering::Relaxed);
-        if self.tx.send(Msg::Run { job: erase(Box::new(job)), publish: false }).is_err() {
+        if self.tx.send(Msg::Run { job: erase(Box::new(job)), publish: false, hook: hook_after }).is_err() {
             self.queued.fetch_sub(1, Ordering::Relaxed);
             tracing::error!(name, "host actor is gone; call dropped");
             return None;

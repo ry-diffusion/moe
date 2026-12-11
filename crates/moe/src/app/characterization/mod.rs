@@ -37,11 +37,13 @@ impl Moe {
     /// for the guard's life and put back (in the same place) when it drops. The shell proper has no `&mut Session`;
     /// it names the change with `Moe::edit` (card #462, and the ratchet in `session_writes.rs`).
     pub(crate) fn session_mut(&mut self, id: u64) -> Option<SessionGuard<'_>> {
-        let taken = self.with_host(|h| {
+        let taken = self.host.call_quiet("test: take session", move |h| {
             let i = h.sessions.iter().position(|s| s.id == id)?;
             let (agent, cwd, level) = (h.sessions[i].agent, h.sessions[i].cwd.clone(), h.sessions[i].level);
-            Some(std::mem::replace(&mut h.sessions[i], Session::new(id, agent, cwd, level)))
-        })?;
+            let mut placeholder = Session::new(id, agent, cwd, level);
+            placeholder.key.clone_from(&h.sessions[i].key);
+            Some(std::mem::replace(&mut h.sessions[i], placeholder))
+        })??;
         Some(SessionGuard { moe: self, s: Some(taken) })
     }
 }
@@ -76,6 +78,37 @@ impl Drop for SessionGuard<'_> {
             });
         }
     }
+}
+
+/// Lets the Host's thread serve everything queued for it (a client's command, a recorded change), then lets the shell run what that
+/// produced (`Change::Hub`). Twice: the shell's answer to a command can queue work for the Host again.
+pub(crate) fn settle(m: &Entity<Moe>, vcx: &mut VisualTestContext) {
+    for _ in 0..2 {
+        m.update(vcx, |m, _| m.host.read("test: settle", |_| ()));
+        vcx.run_until_parked();
+    }
+}
+
+/// The Host's thread has served everything queued for it so far (nothing of the shell's runs).
+pub(crate) fn served(m: &Entity<Moe>, vcx: &mut VisualTestContext) {
+    m.update(vcx, |m, _| m.host.read("test: served", |_| ()));
+}
+
+/// The board view's cards of `project` once the host has answered: the first call asks, the actor serves, the next call folds
+/// the answer in (a render does the same, repainted by `Change::Hub`).
+pub(crate) fn board_cards(m: &Entity<Moe>, vcx: &mut VisualTestContext, project: &str) -> std::sync::Arc<Vec<moe_proto::CardView>> {
+    m.update(vcx, |m, cx| m.board_cards_via_client(std::path::Path::new(project), cx));
+    settle(m, vcx);
+    m.update(vcx, |m, cx| m.board_cards_via_client(std::path::Path::new(project), cx))
+}
+
+/// The session mirror pulled up to date: asks, lets the host answer, folds in (a few rounds, as the pages chain).
+pub(crate) fn sync_mirror(m: &Entity<Moe>, vcx: &mut VisualTestContext) {
+    for _ in 0..3 {
+        m.update(vcx, Moe::sync_session_mirror);
+        settle(m, vcx);
+    }
+    m.update(vcx, Moe::sync_session_mirror);
 }
 
 /// A headless `Moe` in a test window. Every test passes its own project paths: the in-memory

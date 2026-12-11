@@ -30,6 +30,11 @@ impl Moe {
             }
             Change::CheckTick => self.check_tick(),
             Change::Done => self.apply_done(cx),
+            Change::Hub => {
+                self.run_hub_commands(cx);
+                // Followers poll the hub when they draw; this is what makes them draw.
+                cx.notify();
+            }
         }
     }
 

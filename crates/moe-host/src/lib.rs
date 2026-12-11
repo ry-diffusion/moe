@@ -20,6 +20,8 @@ pub mod connect;
 pub mod design_link;
 pub mod edit;
 pub mod host;
+pub mod hub;
+pub mod hub_serve;
 pub mod iostats;
 pub mod keep_awake;
 pub mod limits;

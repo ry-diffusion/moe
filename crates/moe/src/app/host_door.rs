@@ -110,20 +110,6 @@ impl Moe {
         self.hread("door_read_command", move |host| host.read_command(cmd, caller, version))
     }
 
-    /// The session a read waits on while its transcript is not in memory.
-    pub(crate) fn door_unloaded_target(&self, cmd: &moe_proto::Command) -> Option<u64> {
-        self.hread("door_unloaded_target", move |host| {
-        host.unloaded_target(cmd)
-        })
-    }
-
-    /// The protocol's view of session `sid`.
-    pub(crate) fn door_session_info(&self, sid: u64, cut: Option<usize>) -> Option<moe_proto::SessionInfo> {
-        self.hread("door_session_info", move |host| {
-        host.session(sid).map(|s| host.session_info(s, cut))
-        })
-    }
-
     pub(crate) fn door_card_view(&self, card: &moe_db::Card, shown: &moe_host::orchestra::Shown) -> moe_proto::CardView {
         self.hread("door_card_view", move |host| {
         host.card_view(card, shown)
@@ -1357,19 +1343,7 @@ impl Moe {
     }
 
     /// The cached board prefs of `project`, while they are of this board `version` and younger than 3 s.
-    pub(crate) fn door_board_prefs_cached(&self, project: &std::path::Path, version: u64) -> Option<moe_host::host::BoardPrefs> {
-        self.hread("door_board_prefs_cached", move |host| {
-        let cache = host.board_prefs.borrow();
-        let (v, t, p) = cache.get(project)?;
-        (*v == version && t.elapsed() < std::time::Duration::from_secs(3)).then(|| p.clone())
-        })
-    }
 
-    pub(crate) fn door_board_prefs_store(&self, project: &std::path::Path, version: u64, p: moe_host::host::BoardPrefs) {
-        self.hread("door_board_prefs_store", move |host| {
-        host.board_prefs.borrow_mut().insert(project.to_path_buf(), (version, std::time::Instant::now(), p));
-        })
-    }
 
     /// Starts a settings refresh unless one is in flight; true when the read was started.
     pub(crate) fn door_refresh_settings(&mut self) -> bool {

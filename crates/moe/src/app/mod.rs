@@ -76,7 +76,7 @@ pub struct Moe {
     /// The mailbox of the Host's own thread (card #502, ADR 0055): the shell never holds the Host.
     pub(in crate::app) host: moe_host::actor::HostHandle,
     /// Owns the Host's thread; dropped with the app.
-    host_actor: moe_host::actor::HostActor,
+    _host_actor: moe_host::actor::HostActor,
     /// The sessions as the actor last published them: what a render reads, with no wait.
     pub(in crate::app) snap: Arc<moe_host::actor::Snapshot>,
     /// The plugin host's shared state, taken once at start (its own lock, not the mailbox).
@@ -181,8 +181,10 @@ pub struct Moe {
     board_client: Option<(crate::client::Transport, crate::client::BoardMirror)>,
     /// The session follower and the mirror its events keep (ADR 0049, phase 1.6). Built on first use, only with `MOE_HOST_SESSIONS`.
     session_client: Option<(crate::client::Transport, crate::client::SessionMirror)>,
-    /// The client the composer and the permission buttons issue commands through.
-    ui_client: Option<crate::client::Transport>,
+    /// `board_prefs` read once per board change (or every 3 s), kept by the shell: the render reads it.
+    pub(in crate::app) board_prefs_cache: std::cell::RefCell<HashMap<PathBuf, (u64, Instant, moe_host::host::BoardPrefs)>>,
+    /// The commands clients sent the hub that the shell must run (they spawn GPUI work): the actor queues them, the shell drains them on `Change::Hub`.
+    hub_shell: Arc<moe_host::hub_serve::Shell>,
     /// Images uploaded (or attached in the composer) that a `Send` has not picked up yet.
     /// Cards whose linked frame moved past its linked fingerprint: the frame to compare (doc, frame).
     pub design_changed: std::collections::HashMap<i64, (String, i64)>,
@@ -330,12 +332,20 @@ impl Moe {
         h.card_meta = Arc::new(boot.meta);
         h.council_cache = Arc::new(boot.council);
         let host_actor = moe_host::actor::HostActor::start(h);
+        // The in-process hub is served on the actor's thread after each message (card #502): a client's command wakes it.
+        let (hub, hub_shell) = (crate::client::Hub::default(), Arc::new(std::sync::Mutex::new(Vec::new())));
+        {
+            let wake = host_actor.handle();
+            hub.set_waker(move || wake.wake());
+            let (serve_hub, serve_shell) = (hub.clone(), hub_shell.clone());
+            host_actor.handle().set_hook(move |host| host.serve_hub(&serve_hub, &serve_shell));
+        }
         let mut me = Moe {
             i18n,
             host: host_actor.handle(),
             snap: host_actor.handle().snapshot(),
             plugin_shared,
-            host_actor,
+            _host_actor: host_actor,
             composer,
             attachments: vec![],
             files: vec![],
@@ -397,10 +407,11 @@ impl Moe {
             cq_open: std::collections::HashSet::new(),
             design_pick: None,
             board_version: 0,
-            hub: crate::client::Hub::default(),
+            hub,
             board_client: None,
             session_client: None,
-            ui_client: None,
+            hub_shell: hub_shell.clone(),
+            board_prefs_cache: std::cell::RefCell::default(),
             board_lanes_scroll: gpui::ScrollHandle::new(),
             launched: false,
             loop_guard: moe_core::loopguard::LoopGuard::default(),

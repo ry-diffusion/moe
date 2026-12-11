@@ -44,14 +44,13 @@ fn deliver(m: &gpui::Entity<Moe>, vcx: &mut gpui::VisualTestContext, id: u64, ev
         m.update(vcx, |m, cx| {
             m.on_event(id, ev, cx);
             m.on_event(id, Event::Seq(first_seq + n as u64), cx);
-            m.sync_session_mirror(cx);
         });
     }
 }
 
 fn mirror_items(m: &gpui::Entity<Moe>, vcx: &mut gpui::VisualTestContext, key: &str) -> (usize, Vec<Item>) {
-    m.update(vcx, |m, cx| {
-        m.sync_session_mirror(cx);
+    crate::app::characterization::sync_mirror(m, vcx);
+    m.update(vcx, |m, _| {
         let s = m.session_client.as_ref().and_then(|c| c.1.session(key)).expect("the mirror knows the session");
         (s.base, s.items.clone())
     })
@@ -63,7 +62,7 @@ fn mirror_items(m: &gpui::Entity<Moe>, vcx: &mut gpui::VisualTestContext, key: &
 fn the_343_fold_gives_identical_items_through_the_host(cx: &mut TestAppContext) {
     let (m, vcx) = moe(cx);
     let id = add_session(&m, vcx, "h349-fold", "chat", "/tmp/h349");
-    m.update(vcx, Moe::sync_session_mirror); // the follower attaches and fetches its first page
+    crate::app::characterization::sync_mirror(&m, vcx); // the follower attaches and fetches its first page
     m.update(vcx, |m, _| m.session_mut(id).unwrap().t.push_user("fix the bug".into(), vec![]));
     let events = recorded_turn();
     // The reference: the same updates folded into a bare transcript, which is what #343 characterized.
@@ -123,17 +122,14 @@ fn a_reattach_after_a_restart_gives_the_same_transcript(cx: &mut TestAppContext)
     let loaded = moe_host::store::read("load", |db| moe_host::store::load_transcripts(db, &["h349-restart".to_string()])).unwrap().remove(0);
     m.update(vcx, |m, _| assert!(m.session_mut(id).unwrap().apply_transcript(loaded.t)));
     // The client subscribes, then the holder replays what came after `last_seq`.
-    m.update(vcx, Moe::sync_session_mirror);
+    crate::app::characterization::sync_mirror(&m, vcx);
     deliver(&m, vcx, id, tail, saved_at + 1);
     let (base, got) = mirror_items(&m, vcx, "h349-restart");
     assert_eq!((base, &got), (0, &reference.items.to_vec()), "the same transcript as a run nobody restarted");
     let host = m.update(vcx, |m, _| m.sessions().get(id).unwrap().transcript().items.to_vec());
     assert_eq!(host, reference.items.to_vec());
     // A resync (the host lost track of what followers know) refetches and lands on the same items.
-    m.update(vcx, |m, cx| {
-        m.hub.resync_sessions(0);
-        m.sync_session_mirror(cx);
-    });
+    m.update(vcx, |m, _| m.hub.resync_sessions(0));
     assert_eq!(mirror_items(&m, vcx, "h349-restart").1, reference.items.to_vec());
 }
 
@@ -154,10 +150,7 @@ fn a_long_transcript_pages_correctly(cx: &mut TestAppContext) {
     assert_eq!((base, first.len()), (n - FIRST_PAGE, FIRST_PAGE), "the first fetch is the newest page only, not the whole transcript");
     assert_eq!(first, want[n - FIRST_PAGE..]);
     // Events after the page extend the window at its end.
-    m.update(vcx, |m, cx| {
-        m.session_mut(id).unwrap().t.push_user("last".into(), vec![]);
-        m.sync_session_mirror(cx);
-    });
+    m.update(vcx, |m, _| m.session_mut(id).unwrap().t.push_user("last".into(), vec![]));
     let (_, grown) = mirror_items(&m, vcx, "h349-long");
     assert_eq!(grown.len(), FIRST_PAGE + 1);
     // Scrolling up: older pages prepend until the window is the whole transcript.
@@ -165,12 +158,12 @@ fn a_long_transcript_pages_correctly(cx: &mut TestAppContext) {
     loop {
         let ask = m.update(vcx, |m, _| m.session_client.as_ref().unwrap().1.older("h349-long", FIRST_PAGE));
         let Some(cmd) = ask else { break };
-        m.update(vcx, |m, cx| {
+        m.update(vcx, |m, _| {
             let (client, mirror) = m.session_client.as_mut().unwrap();
             let id = client.send(cmd);
             mirror.sent("h349-long", id);
-            m.sync_session_mirror(cx);
         });
+        crate::app::characterization::sync_mirror(&m, vcx);
         rounds += 1;
         assert!(rounds <= 4, "paging must end");
     }
@@ -213,12 +206,13 @@ fn an_unloaded_session_loads_on_demand_and_pages(cx: &mut TestAppContext) {
         t
     });
     let ask = client.send(Command::GetTranscriptPage { session_id: "h349-archived".into(), before: None, limit: 50 });
-    m.update(vcx, Moe::pump_in_process);
+    // The host has served the command (it parked the read and started the load), the shell has not run its tasks yet.
+    crate::app::characterization::served(&m, vcx);
     assert!(client.poll().iter().all(|e| !matches!(&e.event, moe_proto::Event::Reply { id, .. } if *id == ask)), "no answer before the transcript is in");
     vcx.run_until_parked();
     let mut got = vec![];
     for _ in 0..50 {
-        m.update(vcx, Moe::pump_in_process);
+        crate::app::characterization::settle(&m, vcx);
         got.extend(client.poll());
         if got.iter().any(|e| matches!(&e.event, moe_proto::Event::Reply { id, .. } if *id == ask)) {
             break;
