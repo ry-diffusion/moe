@@ -6,6 +6,8 @@
 use moe_host::retry::TurnFailure;
 use moe_host::retry_host::{RetryOutcome, RetrySend};
 
+use std::sync::Arc;
+
 use super::Moe;
 
 impl Moe {
@@ -19,6 +21,54 @@ impl Moe {
     /// A message that only reads the Host. Not for the render: it waits for the mailbox.
     pub(crate) fn hread<R: Send>(&self, name: &'static str, f: impl FnOnce(&moe_host::host::Host) -> R + Send) -> R {
         self.host.read(name, f).unwrap_or_else(|| panic!("the host actor is unavailable ({name})"))
+    }
+}
+
+impl Moe {
+    /// A message that changes the Host and does not wait (card #505): owned and `'static`, run on the actor in order. The shell does not
+    /// touch `self.snap` here: the actor republishes and wakes the UI, which re-reads the snapshot (see `watch_host`).
+    pub(crate) fn hpost(&self, name: &'static str, f: impl FnOnce(&mut moe_host::host::Host) + Send + 'static) {
+        self.host.post_named(name, f);
+    }
+
+    /// Re-reads the snapshot the actor published and draws it. The wake-up is a hint, the snapshot is the truth: calling this twice,
+    /// late or out of order, shows the last state and nothing older.
+    pub(crate) fn refresh_snapshot(&mut self, cx: &mut gpui::Context<Self>) {
+        let fresh = self.host.snapshot();
+        if !Arc::ptr_eq(&fresh, &self.snap) {
+            self.snap = fresh;
+            cx.notify();
+        }
+    }
+
+    /// Wakes the UI when the actor publishes after a posted message (card #505). Wake-ups coalesce: one flag, one channel message, however
+    /// many snapshots the actor published meanwhile; the refresh reads the last.
+    pub(crate) fn watch_host(&self, cx: &mut gpui::Context<Self>) {
+        use futures::StreamExt as _;
+        let pending = Arc::new(std::sync::atomic::AtomicBool::new(false));
+        let (tx, mut rx) = futures::channel::mpsc::unbounded::<()>();
+        let flag = pending.clone();
+        self.host.set_notifier(move || {
+            if !flag.swap(true, std::sync::atomic::Ordering::AcqRel) {
+                tx.unbounded_send(()).ok();
+            }
+        });
+        cx.spawn(async move |this, cx| {
+            while rx.next().await.is_some() {
+                pending.store(false, std::sync::atomic::Ordering::Release);
+                if this.update(cx, Self::refresh_snapshot).is_err() {
+                    break;
+                }
+            }
+        })
+        .detach();
+    }
+
+    #[cfg_attr(not(test), allow(dead_code))]
+    /// A message with an answer that does not wait: the future resolves with the actor's reply, to be awaited inside a `cx.spawn`
+    /// (card #505). The snapshot is already republished when it resolves.
+    pub(crate) fn hcall_async<R: Send + 'static>(&self, name: &'static str, f: impl FnOnce(&mut moe_host::host::Host) -> R + Send + 'static) -> impl std::future::Future<Output = Option<R>> + Send + 'static {
+        self.host.call_async(name, f)
     }
 }
 
@@ -57,8 +107,8 @@ impl Moe {
     }
 
     /// Reads `keys` without marking them (`SessionEdit::BeginLoad` already did).
-    pub(crate) fn door_load_marked(&mut self, what: &'static str, keys: Vec<String>) {
-        self.hcall("door_load_marked", move |host| {
+    pub(crate) fn door_load_marked(&self, what: &'static str, keys: Vec<String>) {
+        self.hpost("door_load_marked", move |host| {
         host.load_transcripts_bg::<()>(what, keys, None::<fn()>);
         });
     }
@@ -70,8 +120,8 @@ impl Moe {
     }
 
     /// The launch probe's branches land on the sessions that had none.
-    pub(crate) fn door_fill_branches(&mut self, branches: std::collections::HashMap<String, String>) {
-        self.hcall("door_fill_branches", move |host| {
+    pub(crate) fn door_fill_branches(&self, branches: std::collections::HashMap<String, String>) {
+        self.hpost("door_fill_branches", move |host| {
         for s in &mut host.sessions {
             if s.branch_name.is_none() {
                 s.branch_name = branches.get(&s.key).cloned();
@@ -83,8 +133,8 @@ impl Moe {
 
 impl Moe {
     // ---- queue (ADR 0038) ----
-    pub(crate) fn door_persist_pending(&mut self) {
-        self.hcall("door_persist_pending", move |host| {
+    pub(crate) fn door_persist_pending(&self) {
+        self.hpost("door_persist_pending", move |host| {
         host.persist_pending();
         });
     }
@@ -138,7 +188,11 @@ impl Moe {
     }
 
     pub(crate) fn door_name_new_session(&mut self, id: u64, title: Option<&str>, prompt: Option<&str>) {
+        let title = title.map(str::to_owned);
+        let prompt = prompt.map(str::to_owned);
         self.hcall("door_name_new_session", move |host| {
+            let title = title.as_deref();
+            let prompt = prompt.as_deref();
         host.name_new_session(id, title, prompt);
         });
     }
@@ -162,7 +216,9 @@ impl Moe {
     }
 
     pub(crate) fn door_apply_new_session_choices(&mut self, key: &str, model: Option<String>, effort: Option<String>, perm_mode: Option<String>) {
+        let key = key.to_owned();
         self.hcall("door_apply_new_session_choices", move |host| {
+            let key = key.as_str();
         host.apply_new_session_choices(key, &model, &effort, &perm_mode);
         });
     }
@@ -183,14 +239,18 @@ impl Moe {
     }
 
     pub(crate) fn door_switch_model_in_place(&mut self, sid: u64, target_model: Option<String>, from_label: &str, to_label: &str, was_running: bool) {
+        let from_label = from_label.to_owned();
+        let to_label = to_label.to_owned();
         self.hcall("door_switch_model_in_place", move |host| {
+            let from_label = from_label.as_str();
+            let to_label = to_label.as_str();
         host.switch_model_in_place(sid, target_model, from_label, to_label, was_running);
         });
     }
 
     /// Cancels the turn the agent is running now, without the bookkeeping of a user stop.
     pub(crate) fn door_cancel_agent_turn(&self, sid: u64) {
-        self.hread("door_cancel_agent_turn", move |host| {
+        self.hpost("door_cancel_agent_turn", move |host| {
         if let Some(s) = host.session(sid)
             && let (Some(c), Some(a)) = (&s.client, &s.acp_id)
         {
@@ -257,8 +317,8 @@ impl Moe {
         })
     }
 
-    pub(crate) fn door_reattach_superseded(&mut self, sid: u64, generation: u64) {
-        self.hcall("door_reattach_superseded", move |host| {
+    pub(crate) fn door_reattach_superseded(&self, sid: u64, generation: u64) {
+        self.hpost("door_reattach_superseded", move |host| {
         host.reattach_superseded(sid, generation);
         });
     }
@@ -270,8 +330,8 @@ impl Moe {
         })
     }
 
-    pub(crate) fn door_reattach_failed(&mut self, sid: u64, generation: u64) {
-        self.hcall("door_reattach_failed", move |host| {
+    pub(crate) fn door_reattach_failed(&self, sid: u64, generation: u64) {
+        self.hpost("door_reattach_failed", move |host| {
         host.reattach_failed(sid, generation);
         });
     }
@@ -283,8 +343,8 @@ impl Moe {
     }
 
     /// Plugins (e.g. Backboard) hear that session `sid` started; they never block the chat.
-    pub(crate) fn door_emit_session_start(&mut self, sid: u64) {
-        self.hcall("door_emit_session_start", move |host| {
+    pub(crate) fn door_emit_session_start(&self, sid: u64) {
+        self.hpost("door_emit_session_start", move |host| {
         if let Some(s) = host.session(sid) {
             host.plugins.emit(moe_plugins::wit::Event::SessionStart(moe_host::plugin_glue::wit_session(s)));
         }
@@ -327,14 +387,18 @@ impl Moe {
         })
     }
 
-    pub(crate) fn door_settle_idle_compaction(&mut self, sid: u64, error: Option<&str>) {
-        self.hcall("door_settle_idle_compaction", move |host| {
+    pub(crate) fn door_settle_idle_compaction(&self, sid: u64, error: Option<&str>) {
+        let error = error.map(str::to_owned);
+        self.hpost("door_settle_idle_compaction", move |host| {
+            let error = error.as_deref();
         host.settle_idle_compaction(sid, error);
         });
     }
 
-    pub(crate) fn door_push_turn_error(&mut self, sid: u64, msg: &str) {
-        self.hcall("door_push_turn_error", move |host| {
+    pub(crate) fn door_push_turn_error(&self, sid: u64, msg: &str) {
+        let msg = msg.to_owned();
+        self.hpost("door_push_turn_error", move |host| {
+            let msg = msg.as_str();
         host.push_turn_error(sid, msg);
         });
     }
@@ -395,13 +459,15 @@ impl Moe {
     }
 
     pub(crate) fn door_save(&self, sid: u64) {
-        self.hread("door_save", move |host| {
+        self.hpost("door_save", move |host| {
         host.save(sid);
         });
     }
 
     pub(crate) fn door_rename_session(&mut self, id: u64, title: &str) {
+        let title = title.to_owned();
         self.hcall("door_rename_session", move |host| {
+            let title = title.as_str();
         host.rename_session(id, title);
         });
     }
@@ -431,7 +497,7 @@ impl Moe {
     }
 
     pub(crate) fn door_stop_all_agents(&self) {
-        self.hread("door_stop_all_agents", move |host| {
+        self.hpost("door_stop_all_agents", move |host| {
         host.sessions.iter().for_each(moe_host::session::stop_agent);
         });
     }
@@ -444,9 +510,11 @@ impl Moe {
         })
     }
 
+    /// Waits: the reply of `Command::Archive` reports the state the archive left (kept for #507, which gives it an async answer).
     pub(crate) fn door_archive_sessions(&mut self, ids: &[u64]) {
+        let ids = ids.to_vec();
         self.hcall("door_archive_sessions", move |host| {
-        host.archive_sessions(ids);
+            host.archive_sessions(&ids);
         });
     }
 
@@ -475,8 +543,8 @@ impl Moe {
     }
 
     /// Plugins hear that session `sid` took the focus.
-    pub(crate) fn door_emit_focus(&mut self, sid: u64) {
-        self.hcall("door_emit_focus", move |host| {
+    pub(crate) fn door_emit_focus(&self, sid: u64) {
+        self.hpost("door_emit_focus", move |host| {
         if let Some(s) = host.session(sid) {
             host.plugins.emit(moe_plugins::wit::Event::Focus(moe_host::plugin_glue::wit_session(s)));
         }
@@ -484,8 +552,8 @@ impl Moe {
     }
 
     /// The notices held for coordinator `id` go with its /clear.
-    pub(crate) fn door_forget_coord_notices(&mut self, id: u64) {
-        self.hcall("door_forget_coord_notices", move |host| {
+    pub(crate) fn door_forget_coord_notices(&self, id: u64) {
+        self.hpost("door_forget_coord_notices", move |host| {
         host.coord_queue.remove(&id);
         host.coord_later.remove(&id);
         });
@@ -512,7 +580,9 @@ impl Moe {
     }
 
     pub(crate) fn door_restore_cuts(&mut self, keys: &[String]) {
+        let keys = keys.to_vec();
         self.hcall("door_restore_cuts", move |host| {
+            let keys = keys.as_slice();
         host.restore_cuts(keys);
         });
     }
@@ -524,8 +594,10 @@ impl Moe {
         })
     }
 
-    pub(crate) fn door_sleep_forget_start(&mut self, key: &str) {
-        self.hcall("door_sleep_forget_start", move |host| {
+    pub(crate) fn door_sleep_forget_start(&self, key: &str) {
+        let key = key.to_owned();
+        self.hpost("door_sleep_forget_start", move |host| {
+            let key = key.as_str();
         host.sleep_started.remove(key);
         });
     }
@@ -578,15 +650,17 @@ impl Moe {
         })
     }
 
-    pub(crate) fn door_sleep_probe_end(&mut self, key: &str) {
-        self.hcall("door_sleep_probe_end", move |host| {
+    pub(crate) fn door_sleep_probe_end(&self, key: &str) {
+        let key = key.to_owned();
+        self.hpost("door_sleep_probe_end", move |host| {
+            let key = key.as_str();
         host.sleep_probing.remove(key);
         });
     }
 
     /// Checks the limits of `(agent, profile)` off the UI thread; the answer comes back as `SleepProbed`.
-    pub(crate) fn door_probe_sleep(&mut self, key: String, expected_reset: i64, agent: moe_acp::AgentKind, profile: Option<String>) {
-        self.hcall("door_probe_sleep", move |host| {
+    pub(crate) fn door_probe_sleep(&self, key: String, expected_reset: i64, agent: moe_acp::AgentKind, profile: Option<String>) {
+        self.hpost("door_probe_sleep", move |host| {
         let dir = profile.as_deref().and_then(|p| host.agent_profiles.iter().find(|x| x.id == p)).map(|p| p.config_dir.clone());
         host.probe_sleep(key, expected_reset, move || match (agent, dir) {
             (moe_acp::AgentKind::Claude, None) => moe_host::limits::fetch_claude_limits(),
@@ -761,8 +835,8 @@ impl Moe {
         })
     }
 
-    pub(crate) fn door_halt_idle_agents(&mut self, idle_on: bool, now: std::time::SystemTime) {
-        self.hcall("door_halt_idle_agents", move |host| {
+    pub(crate) fn door_halt_idle_agents(&self, idle_on: bool, now: std::time::SystemTime) {
+        self.hpost("door_halt_idle_agents", move |host| {
         host.halt_idle_agents(idle_on, now);
         });
     }
@@ -779,8 +853,8 @@ impl Moe {
         })
     }
 
-    pub(crate) fn door_lease_tick_end(&mut self) {
-        self.hcall("door_lease_tick_end", move |host| {
+    pub(crate) fn door_lease_tick_end(&self) {
+        self.hpost("door_lease_tick_end", move |host| {
         host.lease_tick_end();
         });
     }
@@ -828,14 +902,14 @@ impl Moe {
         })
     }
 
-    pub(crate) fn door_forget_coordinator(&mut self, cid: u64) {
-        self.hcall("door_forget_coordinator", move |host| {
+    pub(crate) fn door_forget_coordinator(&self, cid: u64) {
+        self.hpost("door_forget_coordinator", move |host| {
         host.forget_coordinator(cid);
         });
     }
 
-    pub(crate) fn door_queue_notice(&mut self, cid: u64, text: String, urgent: bool) {
-        self.hcall("door_queue_notice", move |host| {
+    pub(crate) fn door_queue_notice(&self, cid: u64, text: String, urgent: bool) {
+        self.hpost("door_queue_notice", move |host| {
         host.queue_notice(cid, text, urgent);
         });
     }
@@ -884,8 +958,8 @@ impl Moe {
         })
     }
 
-    pub(crate) fn door_board_refresh_end(&mut self) {
-        self.hcall("door_board_refresh_end", move |host| {
+    pub(crate) fn door_board_refresh_end(&self) {
+        self.hpost("door_board_refresh_end", move |host| {
         host.board_inflight = false;
         });
     }
@@ -907,8 +981,10 @@ impl Moe {
 
 impl Moe {
     // ---- autopilot (ADR 0052) ----
-    pub(crate) fn door_autopilot_landed(&mut self, id: i64, project: &std::path::Path) {
-        self.hcall("door_autopilot_landed", move |host| {
+    pub(crate) fn door_autopilot_landed(&self, id: i64, project: &std::path::Path) {
+        let project = project.to_path_buf();
+        self.hpost("door_autopilot_landed", move |host| {
+            let project = project.as_path();
         host.autopilot_landed(id, project);
         });
     }
@@ -920,8 +996,8 @@ impl Moe {
         })
     }
 
-    pub(crate) fn door_autopilot_soon_end(&mut self) {
-        self.hcall("door_autopilot_soon_end", move |host| {
+    pub(crate) fn door_autopilot_soon_end(&self) {
+        self.hpost("door_autopilot_soon_end", move |host| {
         host.autopilot.queued = false;
         });
     }
@@ -977,8 +1053,12 @@ impl Moe {
         })
     }
 
-    pub(crate) fn door_autopilot_skip(&mut self, project: &std::path::Path, why: &str) {
-        self.hcall("door_autopilot_skip", move |host| {
+    pub(crate) fn door_autopilot_skip(&self, project: &std::path::Path, why: &str) {
+        let project = project.to_path_buf();
+        let why = why.to_owned();
+        self.hpost("door_autopilot_skip", move |host| {
+            let project = project.as_path();
+            let why = why.as_str();
         host.autopilot_skip(project, why);
         });
     }
@@ -1029,8 +1109,8 @@ impl Moe {
         })
     }
 
-    pub(crate) fn door_autopilot_postpone(&mut self) {
-        self.hcall("door_autopilot_postpone", move |host| {
+    pub(crate) fn door_autopilot_postpone(&self) {
+        self.hpost("door_autopilot_postpone", move |host| {
         host.autopilot_postpone();
         });
     }
@@ -1058,7 +1138,9 @@ impl Moe {
     }
 
     pub(crate) fn door_put_card_in_cache(&mut self, card: &moe_db::Card) {
+        let card = card.clone();
         self.hcall("door_put_card_in_cache", move |host| {
+            let card = &card;
         host.put_card_in_cache(card);
         });
     }
@@ -1076,15 +1158,19 @@ impl Moe {
         })
     }
 
-    pub(crate) fn door_halt_fenced_worker(&mut self, wid: u64) {
-        self.hcall("door_halt_fenced_worker", move |host| {
+    pub(crate) fn door_halt_fenced_worker(&self, wid: u64) {
+        self.hpost("door_halt_fenced_worker", move |host| {
         host.halt_fenced_worker(wid);
         });
     }
 
     /// Plugins with the "board" permission hear a move.
     pub(crate) fn door_plugins_card_moved(&self, card: &moe_db::Card, from: &str) {
-        self.hread("door_plugins_card_moved", move |host| {
+        let card = card.clone();
+        let from = from.to_owned();
+        self.hpost("door_plugins_card_moved", move |host| {
+            let card = &card;
+            let from = from.as_str();
         host.plugins.card_moved(card, from);
         });
     }
@@ -1147,8 +1233,8 @@ impl Moe {
     }
 
     /// A worker whose worktree could not be made: Autopilot must not retry the card, and the session goes (store row too).
-    pub(crate) fn door_undo_worker_spawn(&mut self, sid: u64, card: i64) {
-        self.hcall("door_undo_worker_spawn", move |host| {
+    pub(crate) fn door_undo_worker_spawn(&self, sid: u64, card: i64) {
+        self.hpost("door_undo_worker_spawn", move |host| {
         host.autopilot.spawn_failed.insert(card);
         if let Some(s) = host.sessions.iter().find(|s| s.id == sid) {
             moe_host::store::delete(&s.key);
@@ -1195,8 +1281,8 @@ impl Moe {
     }
 
     /// An ADR written while an integrate holds the checkout: committed right after it (ADR 0041).
-    pub(crate) fn door_defer_adr_commit(&mut self, project: std::path::PathBuf, card: Option<i64>, commit: moe_host::orchestra::AdrCommit) {
-        self.hcall("door_defer_adr_commit", move |host| {
+    pub(crate) fn door_defer_adr_commit(&self, project: std::path::PathBuf, card: Option<i64>, commit: moe_host::orchestra::AdrCommit) {
+        self.hpost("door_defer_adr_commit", move |host| {
         host.adr_deferred.push((project, card, commit));
         });
     }
@@ -1235,14 +1321,14 @@ impl Moe {
     }
 
     pub(crate) fn door_start_check_timer(&self) {
-        self.hread("door_start_check_timer", move |host| {
+        self.hpost("door_start_check_timer", move |host| {
         host.start_check_timer();
         });
     }
 
     /// Probes the watches still waiting, on the host runtime.
     pub(crate) fn door_probe_pending_checks(&self) {
-        self.hread("door_probe_pending_checks", move |host| {
+        self.hpost("door_probe_pending_checks", move |host| {
         host.probe_checks(host.watches_pending());
         });
     }
@@ -1312,15 +1398,15 @@ impl Moe {
 impl Moe {
     // ---- caches, frames and the settings refresh (card #464) ----
     #[cfg(test)]
-    pub(crate) fn door_set_projects(&mut self, projects: Vec<std::path::PathBuf>) {
-        self.hcall("door_set_projects", move |host| {
+    pub(crate) fn door_set_projects(&self, projects: Vec<std::path::PathBuf>) {
+        self.hpost("door_set_projects", move |host| {
         host.projects = projects;
         });
     }
 
     /// One repaint after `d` (the 60 fps coalescing of streaming updates).
-    pub(crate) fn door_frame_after(&mut self, d: std::time::Duration) {
-        self.hcall("door_frame_after", move |host| {
+    pub(crate) fn door_frame_after(&self, d: std::time::Duration) {
+        self.hpost("door_frame_after", move |host| {
         host.frame_after(d);
         });
     }
@@ -1429,13 +1515,19 @@ impl Moe {
     }
 
     pub(crate) fn door_plugin_action(&self, plugin: &str, action: String) {
-        self.hread("door_plugin_action", move |host| {
+        let plugin = plugin.to_owned();
+        self.hpost("door_plugin_action", move |host| {
+            let plugin = plugin.as_str();
         host.plugin_action(plugin, action);
         });
     }
 
-    pub(crate) fn door_set_plugin_enabled(&mut self, name: &str, on: bool, lang: &str) {
-        self.hcall("door_set_plugin_enabled", move |host| {
+    pub(crate) fn door_set_plugin_enabled(&self, name: &str, on: bool, lang: &str) {
+        let name = name.to_owned();
+        let lang = lang.to_owned();
+        self.hpost("door_set_plugin_enabled", move |host| {
+            let name = name.as_str();
+            let lang = lang.as_str();
         host.set_plugin_enabled(name, on, lang);
         });
     }
@@ -1470,20 +1562,22 @@ impl Moe {
         })
     }
 
-    pub(crate) fn door_set_keep_awake_mode(&mut self, mode: moe_host::keep_awake::KeepAwakeMode) {
-        self.hcall("door_set_keep_awake_mode", move |host| {
+    pub(crate) fn door_set_keep_awake_mode(&self, mode: moe_host::keep_awake::KeepAwakeMode) {
+        self.hpost("door_set_keep_awake_mode", move |host| {
         host.keep_awake_mode = mode;
         });
     }
 
-    pub(crate) fn door_keep_awake_tick(&mut self) {
-        self.hcall("door_keep_awake_tick", move |host| {
+    pub(crate) fn door_keep_awake_tick(&self) {
+        self.hpost("door_keep_awake_tick", move |host| {
         host.keep_awake_tick();
         });
     }
 
-    pub(crate) fn door_set_perm_mode(&mut self, mode: &str) {
-        self.hcall("door_set_perm_mode", move |host| {
+    pub(crate) fn door_set_perm_mode(&self, mode: &str) {
+        let mode = mode.to_owned();
+        self.hpost("door_set_perm_mode", move |host| {
+            let mode = mode.as_str();
         host.set_perm_mode(mode);
         });
     }
@@ -1497,13 +1591,15 @@ impl Moe {
     }
 
     pub(crate) fn door_plugins_set_lang(&self, lang: &str) {
-        self.hread("door_plugins_set_lang", move |host| {
+        let lang = lang.to_owned();
+        self.hpost("door_plugins_set_lang", move |host| {
+            let lang = lang.as_str();
         host.plugins.set_lang(lang);
         });
     }
 
-    pub(crate) fn door_set_level(&mut self, level: moe_core::Level) {
-        self.hcall("door_set_level", move |host| {
+    pub(crate) fn door_set_level(&self, level: moe_core::Level) {
+        self.hpost("door_set_level", move |host| {
         host.set_level(level);
         });
     }
@@ -1514,8 +1610,8 @@ impl Moe {
         })
     }
 
-    pub(crate) fn door_set_auto_continue(&mut self, on: bool) {
-        self.hcall("door_set_auto_continue", move |host| {
+    pub(crate) fn door_set_auto_continue(&self, on: bool) {
+        self.hpost("door_set_auto_continue", move |host| {
         host.auto_continue = on;
         });
     }
@@ -1562,8 +1658,8 @@ impl Moe {
         })
     }
 
-    pub(crate) fn door_set_limit_mode(&mut self, mode: moe_core::sleep::LimitMode) {
-        self.hcall("door_set_limit_mode", move |host| {
+    pub(crate) fn door_set_limit_mode(&self, mode: moe_core::sleep::LimitMode) {
+        self.hpost("door_set_limit_mode", move |host| {
         host.limit_mode = mode;
         });
     }
@@ -1580,14 +1676,14 @@ impl Moe {
         })
     }
 
-    pub(crate) fn door_icon_found(&mut self, project: std::path::PathBuf, found: Option<std::path::PathBuf>) {
-        self.hcall("door_icon_found", move |host| {
+    pub(crate) fn door_icon_found(&self, project: std::path::PathBuf, found: Option<std::path::PathBuf>) {
+        self.hpost("door_icon_found", move |host| {
         host.icon_found(project, found);
         });
     }
 
-    pub(crate) fn door_worktrees_found(&mut self, project: std::path::PathBuf, found: Vec<moe_host::projects::Worktree>) {
-        self.hcall("door_worktrees_found", move |host| {
+    pub(crate) fn door_worktrees_found(&self, project: std::path::PathBuf, found: Vec<moe_host::projects::Worktree>) {
+        self.hpost("door_worktrees_found", move |host| {
         host.worktrees_found(project, found);
         });
     }
@@ -1601,19 +1697,27 @@ impl Moe {
     }
 
     pub(crate) fn door_rename_project(&mut self, project: &std::path::Path, name: &str) {
+        let project = project.to_path_buf();
+        let name = name.to_owned();
         self.hcall("door_rename_project", move |host| {
+            let project = project.as_path();
+            let name = name.as_str();
         host.rename_project(project, name);
         });
     }
 
-    pub(crate) fn door_set_project_icon(&mut self, project: &std::path::Path, icon: Option<std::path::PathBuf>) {
-        self.hcall("door_set_project_icon", move |host| {
+    pub(crate) fn door_set_project_icon(&self, project: &std::path::Path, icon: Option<std::path::PathBuf>) {
+        let project = project.to_path_buf();
+        self.hpost("door_set_project_icon", move |host| {
+            let project = project.as_path();
         host.set_project_icon(project, icon);
         });
     }
 
     pub(crate) fn door_remove_project(&mut self, project: &std::path::Path) {
+        let project = project.to_path_buf();
         self.hcall("door_remove_project", move |host| {
+            let project = project.as_path();
         host.remove_project(project);
         });
     }
@@ -1633,8 +1737,8 @@ impl Moe {
         })
     }
 
-    pub(crate) fn door_set_perm_rules(&mut self, rules: Vec<moe_core::permrules::PermRule>) {
-        self.hcall("door_set_perm_rules", move |host| {
+    pub(crate) fn door_set_perm_rules(&self, rules: Vec<moe_core::permrules::PermRule>) {
+        self.hpost("door_set_perm_rules", move |host| {
         host.set_perm_rules(rules);
         });
     }
@@ -1693,8 +1797,8 @@ impl Moe {
         })
     }
 
-    pub(crate) fn door_settings_landed(&mut self) {
-        self.hcall("door_settings_landed", move |host| {
+    pub(crate) fn door_settings_landed(&self) {
+        self.hpost("door_settings_landed", move |host| {
         host.settings_inflight = false;
         });
     }
@@ -1738,8 +1842,8 @@ impl Moe {
     }
 
     /// Notes a keystroke for the autopilot's quiet window.
-    pub(crate) fn door_note_input(&mut self) {
-        self.hcall("door_note_input", move |host| {
+    pub(crate) fn door_note_input(&self) {
+        self.hpost("door_note_input", move |host| {
         host.autopilot.last_input = Some(std::time::Instant::now());
         });
     }
@@ -1796,8 +1900,10 @@ impl Moe {
         })
     }
 
-    pub(crate) fn door_remove_agent_profile(&mut self, id: &str) {
-        self.hcall("door_remove_agent_profile", move |host| {
+    pub(crate) fn door_remove_agent_profile(&self, id: &str) {
+        let id = id.to_owned();
+        self.hpost("door_remove_agent_profile", move |host| {
+            let id = id.as_str();
         host.agent_profiles.retain(|p| p.id != id);
         moe_host::accounts::save_profiles(&host.agent_profiles);
         host.profile_limits.retain(|(_, pid), _| pid.as_deref() != Some(id));
@@ -1810,5 +1916,63 @@ impl Moe {
         crate::search::refresh_snapshots(&mut snaps, host.sessions.iter().filter(|s| !archived_only || s.archived));
         snaps
         })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use crate::app::characterization::{add_session, moe, settle};
+
+    /// Card #505: a posted message does not wait, and the UI hears of its result by the published snapshot: the wake-up refreshes `snap`
+    /// within a few ticks, and a lost wake-up is repaired by the next refresh (the snapshot is the truth, the wake-up a hint).
+    #[gpui::test]
+    fn a_posted_door_reaches_the_mirror_without_waiting(cx: &mut gpui::TestAppContext) {
+        let (m, vcx) = moe(cx);
+        let id = add_session(&m, vcx, "p505-post", "chat", "/tmp/p505");
+        let waits = moe_host::actor::blocking_calls();
+        m.update(vcx, |m, _| m.hpost("test: post", move |h| h.sessions.iter_mut().find(|s| s.id == id).unwrap().title = "posted".into()));
+        assert_eq!(moe_host::actor::blocking_calls(), waits, "the post did not wait for the mailbox");
+        let seen = |m: &gpui::Entity<crate::app::Moe>, vcx: &mut gpui::VisualTestContext| m.update(vcx, |m, _| m.snap.session(id).is_some_and(|s| s.title == "posted"));
+        for _ in 0..100 {
+            if seen(&m, vcx) {
+                break;
+            }
+            settle(&m, vcx);
+            std::thread::sleep(std::time::Duration::from_millis(5));
+        }
+        assert!(seen(&m, vcx), "the wake-up refreshed the snapshot the shell reads");
+    }
+
+    #[gpui::test]
+    fn a_lost_wake_up_is_repaired_by_the_next_refresh(cx: &mut gpui::TestAppContext) {
+        let (m, vcx) = moe(cx);
+        let id = add_session(&m, vcx, "p505-lost", "chat", "/tmp/p505");
+        m.update(vcx, |m, _| {
+            m.host.set_notifier(|| {}); // every wake-up is lost
+            m.hpost("test: post", move |h| h.sessions.iter_mut().find(|s| s.id == id).unwrap().title = "lost".into());
+            m.host.read("test: barrier", |_| ()); // the actor has run the post (a read leaves `snap` alone)
+        });
+        let stale = m.update(vcx, |m, _| m.snap.session(id).is_some_and(|s| s.title == "lost"));
+        assert!(!stale, "no wake-up came: the shell still holds the old copy");
+        m.update(vcx, crate::app::Moe::refresh_snapshot);
+        assert!(m.update(vcx, |m, _| m.snap.session(id).is_some_and(|s| s.title == "lost")), "one refresh converges");
+        m.update(vcx, crate::app::Moe::refresh_snapshot); // a late duplicate changes nothing
+        assert!(m.update(vcx, |m, _| m.snap.session(id).is_some_and(|s| s.title == "lost")));
+    }
+
+    #[gpui::test]
+    fn an_async_door_answers_with_the_snapshot_fresh(cx: &mut gpui::TestAppContext) {
+        let (m, vcx) = moe(cx);
+        let id = add_session(&m, vcx, "p505-async", "chat", "/tmp/p505");
+        let (answer, title) = m.update(vcx, |m, _| {
+            let fut = m.hcall_async("test: async", move |h| {
+                h.sessions.iter_mut().find(|s| s.id == id).unwrap().title = "async".into();
+                h.sessions.len()
+            });
+            let answer = futures::executor::block_on(fut);
+            (answer, m.host.snapshot().session(id).map(|s| s.title.clone()))
+        });
+        assert_eq!(answer, Some(1));
+        assert_eq!(title.as_deref(), Some("async"));
     }
 }
