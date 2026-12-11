@@ -1077,3 +1077,68 @@ impl Moe {
         self.host.set_plugin_enabled(name, on, lang);
     }
 }
+
+/// The part of the saved settings the Host owns, as plain owned data (card #464): the shell adds its own window state.
+pub(crate) struct HostSettings {
+    pub projects: Vec<std::path::PathBuf>,
+    pub plugins: std::collections::BTreeMap<String, bool>,
+    pub plugin_approved: std::collections::BTreeMap<String, Vec<String>>,
+    pub names: std::collections::BTreeMap<String, String>,
+    pub icons: std::collections::BTreeMap<String, String>,
+    pub limit_mode: moe_core::sleep::LimitMode,
+    pub auto_continue: bool,
+    pub keep_awake: moe_host::keep_awake::KeepAwakeMode,
+}
+
+impl Moe {
+    // ---- settings writes (card #464) ----
+    pub(crate) fn door_host_settings(&self) -> HostSettings {
+        HostSettings {
+            projects: self.host.projects.clone(),
+            plugins: self.host.plugin_overrides.clone(),
+            plugin_approved: self.host.plugin_approved.clone(),
+            names: self.host.project_names.clone(),
+            icons: self.host.custom_icons.clone(),
+            limit_mode: self.host.limit_mode,
+            auto_continue: self.host.auto_continue,
+            keep_awake: self.host.keep_awake_mode,
+        }
+    }
+
+    pub(crate) fn door_set_keep_awake_mode(&mut self, mode: moe_host::keep_awake::KeepAwakeMode) {
+        self.host.keep_awake_mode = mode;
+    }
+
+    pub(crate) fn door_keep_awake_tick(&mut self) {
+        self.host.keep_awake_tick();
+    }
+
+    pub(crate) fn door_set_perm_mode(&mut self, mode: &str) {
+        self.host.set_perm_mode(mode);
+    }
+
+    /// `Some(save)` when the pick went to the open session (`save` is the session to persist), `None` when it is for the next new one.
+    pub(crate) fn door_set_choice(&mut self, model: Option<String>, effort: Option<String>) -> Option<Option<u64>> {
+        self.host.set_choice(&model, &effort)
+    }
+
+    pub(crate) fn door_plugins_set_lang(&self, lang: &str) {
+        self.host.plugins.set_lang(lang);
+    }
+
+    pub(crate) fn door_set_level(&mut self, level: moe_core::Level) {
+        self.host.set_level(level);
+    }
+
+    pub(crate) fn door_set_agent_unstarted(&mut self, agent: moe_acp::AgentKind, models: Vec<moe_host::session::ModelOpt>) -> Option<u64> {
+        self.host.set_agent_unstarted(agent, models)
+    }
+
+    pub(crate) fn door_set_auto_continue(&mut self, on: bool) {
+        self.host.auto_continue = on;
+    }
+
+    pub(crate) fn door_auto_continue(&self) -> bool {
+        self.host.auto_continue
+    }
+}
