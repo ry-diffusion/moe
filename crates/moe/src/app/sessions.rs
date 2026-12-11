@@ -301,6 +301,21 @@ impl Moe {
         &self.host
     }
 
+    /// The stable keys of every loaded session (the tray's quit uses them to find orphaned holders).
+    pub fn session_keys(&self) -> Vec<String> {
+        self.sessions().all().map(|s| s.key().to_string()).collect()
+    }
+
+    /// Stops every loaded session's agent (quit from the tray or menu).
+    pub fn stop_all_agents(&self) {
+        self.host.sessions.iter().for_each(moe_host::session::stop_agent);
+    }
+
+    /// Clears the selection (a screen without a session, like the board, opens).
+    pub fn deselect(&mut self) {
+        self.host.current = None;
+    }
+
     /// The id of the session on screen (the selection), as the views read it.
     pub fn current_id(&self) -> Option<u64> {
         self.host.current

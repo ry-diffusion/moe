@@ -86,8 +86,6 @@ pub struct Consequences {
     pub failed: HashSet<(i64, String)>,
     /// Cards already announced to the orchestrator as proceeding without a report.
     pub told: HashSet<(i64, &'static str)>,
-    /// Cards whose report is expanded on the board.
-    pub open: HashSet<i64>,
 }
 
 

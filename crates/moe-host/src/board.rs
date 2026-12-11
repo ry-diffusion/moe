@@ -195,7 +195,16 @@ impl Host {
         let BoardSnapshot { cards, meta, council, revs, personas } = snap;
         let (mut changed, mut resync) = (vec![], false);
         if watched {
-            changed = cards.iter().filter(|c| self.cards_by_id.get(&c.id) != Some(c)).cloned().collect();
+            // A card also changed when what sits beside it did (a blocker closed, a frame linked, a persona set).
+            changed = cards
+                .iter()
+                .filter(|c| {
+                    self.cards_by_id.get(&c.id) != Some(c)
+                        || self.card_meta.get(&c.id) != meta.get(&c.id)
+                        || self.personas_by_card.get(&c.id) != personas.get(&c.id)
+                })
+                .cloned()
+                .collect();
             let ids: std::collections::HashSet<i64> = cards.iter().map(|c| c.id).collect();
             resync = self.cards_by_id.keys().any(|id| !ids.contains(id));
         }
@@ -251,6 +260,31 @@ mod snapshot_tests {
         assert!(snap.meta[&a].design_checked, "a done card keeps its design check");
         assert!(snap.meta[&b].blockers.is_empty(), "a done dependency unblocks");
         assert!(snap.council["/p"][0].overturned);
+    }
+
+    /// Card #478: the board mirror gets what the host kept beside a card, and a card whose blocker closed (its own row
+    /// unchanged) is announced to the followers again.
+    #[test]
+    fn a_card_view_carries_its_meta_and_a_meta_change_is_announced() {
+        let mut db = Db::memory().unwrap();
+        let (a, b) = (new(&db, "a"), new(&db, "b"));
+        db.set_card_deps(b, &[a]).unwrap();
+        db.link_frame(&CardFrame { card_id: b, doc: "d".into(), frame: 1, name: "Home".into(), page: "p".into(), revision: 3, linked_at: 0 }).unwrap();
+        let mut h = Host::new();
+        h.apply_board_snapshot(build_board_snapshot(&db).unwrap(), true);
+        let card = h.cards_by_id[&b].clone();
+        let v = h.card_view(&card, &crate::orchestra::Shown::Lean);
+        assert_eq!(v.blockers, vec![moe_proto::Blocker { id: a, title: "inbox".into() }]);
+        assert_eq!((v.frames.len(), v.frames[0].name.as_str(), v.frames[0].revision), (1, "Home", 3));
+        assert!(!v.design_checked && !v.sent_back && v.persona.is_none());
+        let stub = h.card_view(&card, &crate::orchestra::Shown::Stub);
+        assert!(stub.blockers.is_empty(), "a stub keeps id, title and lane");
+
+        db.move_card(a, "done", None, None).unwrap();
+        let applied = h.apply_board_snapshot(build_board_snapshot(&db).unwrap(), true);
+        assert!(applied.changed.iter().any(|c| c.id == b), "b's blocker closed: its card is announced though its row did not change");
+        let after = h.card_view(&h.cards_by_id[&b].clone(), &crate::orchestra::Shown::Lean);
+        assert_eq!(after.blockers.len(), 0);
     }
 
     /// The snapshot reads only the events the board draws: a done card's move log is not loaded,

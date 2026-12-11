@@ -168,6 +168,8 @@ pub struct Moe {
     /// Images uploaded (or attached in the composer) that a `Send` has not picked up yet.
     /// Cards whose linked frame moved past its linked fingerprint: the frame to compare (doc, frame).
     pub design_changed: std::collections::HashMap<i64, (String, i64)>,
+    /// Cards whose consequences report is expanded on the board (view state).
+    pub cq_open: std::collections::HashSet<i64>,
     /// The "Link design" popup: the card being linked and what the design tool offered (ADR 0028).
     pub design_pick: Option<(i64, Result<Vec<moe_host::design_link::PickItem>, String>)>,
     pub board_lanes_scroll: gpui::ScrollHandle,
@@ -367,6 +369,7 @@ impl Moe {
             _subs: subs,
             board: None,
             design_changed: std::collections::HashMap::new(),
+            cq_open: std::collections::HashSet::new(),
             design_pick: None,
             board_version: 0,
             hub: crate::client::Hub::default(),
@@ -547,6 +550,16 @@ impl Moe {
         let composer = me.composer.clone();
         cx.defer_in(window, move |_, window, cx| composer.update(cx, |s, cx| s.focus(window, cx)));
         me
+    }
+
+    /// The extra agent accounts (ADR 0018), borrowed from the host's list.
+    pub fn agent_profiles(&self) -> &[moe_host::accounts::AgentProfile] {
+        &self.host.agent_profiles
+    }
+
+    /// The council decisions of `project`, as the autopilot dialog lists them.
+    pub fn council_decisions(&self, project: &str) -> &[moe_db::CouncilDecision] {
+        self.host.council_cache.get(project).map_or(&[], Vec::as_slice)
     }
 
     /// Extra env vars for spawning an agent under `profile_id` (`CLAUDE_CONFIG_DIR` / `CODEX_HOME`).

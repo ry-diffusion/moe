@@ -67,6 +67,8 @@ pub trait SessionRead {
     /// The numeric id of the session that started this one.
     fn parent(&self) -> Option<u64>;
     fn display_title(&self) -> &str;
+    /// The title as stored, before the transcript's own title is considered (`display_title` does that).
+    fn title(&self) -> &str;
     fn running(&self) -> bool;
     fn connecting(&self) -> bool;
     /// A turn in flight, or the agent woken by a background task.
@@ -85,6 +87,8 @@ pub trait SessionRead {
     fn turn_started(&self) -> Option<Instant>;
     fn queue_collapsed(&self) -> bool;
     fn branch_name(&self) -> Option<&str>;
+    /// The git worktree the session works in, when it has one.
+    fn worktree(&self) -> Option<&Path>;
     /// The agent account profile (ADR 0018); `None` is the default CLI directory.
     fn profile_id(&self) -> Option<&str>;
     /// The model the session chose.
