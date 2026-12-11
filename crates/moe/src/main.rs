@@ -29,6 +29,7 @@ mod slash;
 mod suggest;
 mod settings_permissions;
 mod settings_push;
+mod settings_signature;
 mod settings_rules;
 mod settings_window;
 mod theme;
