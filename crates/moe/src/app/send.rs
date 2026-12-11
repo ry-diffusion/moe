@@ -9,6 +9,7 @@ use serde_json::{Value, json};
 use crate::slash::MoeCmd;
 use moe_host::session::PendingMessage;
 use moe_host::send::{BuiltPrompt, Delivery, Hold, ModelStep, Outgoing};
+use super::host_door::SendPrep;
 use super::*;
 
 impl Moe {
@@ -247,23 +248,37 @@ impl Moe {
 
     fn send_user_inner(&mut self, sid: u64, text: String, images: Vec<Img>, files: Vec<moe_core::FileRef>, system: Option<&str>, cx: &mut Context<Self>) {
         let _g = crate::slow::guard("send_user");
-        // Its transcript is still loading: the message waits in the queue and goes out once it is in.
-        if self.sessions().get(sid).is_some_and(|s| !s.can_send()) {
-            self.edit(sid, SessionEdit::HoldMessage { text, images, files, system: system.map(str::to_string) });
-            self.persist_pending();
-            self.ensure_loaded(sid, cx);
-            return;
-        }
-        self.auto_unarchive(sid, cx);
-        // Its agent sleeps on a plan limit: the message waits in the queue until it wakes.
-        if self.sleeping_until(sid).is_some() {
-            self.edit(sid, SessionEdit::HoldMessage { text, images, files, system: system.map(str::to_string) });
-            self.persist_pending();
-            cx.notify();
-            return;
-        }
-        let designs_text = crate::design_ref::prompt_text_with_designs(&text, &images);
-        let Some(Edited::Built(Some(built))) = self.edit(sid, SessionEdit::BuildPrompt { text, images, files, system: system.map(str::to_string), designs_text }) else { return };
+        // The Host decides (loading: held and loading; asleep: held; otherwise unarchived and built) in one message, posted now, so two
+        // sends decide in the order they were made. The UI thread does not wait: the answer comes back in the spawn (card #507).
+        let prep = self.door_prepare_send(sid, text, images, files, system.map(str::to_string));
+        cx.spawn(async move |this, cx| {
+            let Some(prep) = prep.await else { return };
+            this.update(cx, |this, cx| this.sent_prepared(sid, prep, cx)).ok();
+        })
+        .detach();
+    }
+
+    /// What the Host answered for a user message: it waits in the queue, or its prompt is built and goes on.
+    fn sent_prepared(&mut self, sid: u64, prep: SendPrep, cx: &mut Context<Self>) {
+        let built = match prep {
+            // Held and saved by the Host; the load was started there.
+            SendPrep::Loading => {
+                cx.notify();
+                return;
+            }
+            SendPrep::Held => {
+                // Whether it was unarchived or not, the queue changed: draw it.
+                cx.notify();
+                return;
+            }
+            SendPrep::Built { unarchived, built } => {
+                if unarchived {
+                    cx.notify();
+                }
+                let Some(built) = built else { return };
+                built
+            }
+        };
         let BuiltPrompt { mut blocks, handoff, encode, checkpoint } = built;
         if let Some((ckpt_dir, ref_name)) = checkpoint {
             cx.background_executor()
@@ -289,10 +304,17 @@ impl Moe {
 
     /// An image prompt finished encoding: sends it, and any later prompts that were waiting behind it.
     fn slot_ready(&mut self, sid: u64, slot: u64, blocks: Vec<Value>, first: bool, cx: &mut Context<Self>) {
-        let Some(Edited::Slot(ready)) = self.edit(sid, SessionEdit::FillSlot { slot, blocks, first }) else { return };
-        for (blocks, first) in ready {
-            self.deliver_blocks(sid, blocks, first, cx);
-        }
+        let fill = self.door_edit_async(sid, SessionEdit::FillSlot { slot, blocks, first });
+        cx.spawn(async move |this, cx| {
+            let Some(Edited::Slot(ready)) = fill.await else { return };
+            this.update(cx, |this, cx| {
+                for (blocks, first) in ready {
+                    this.deliver_blocks(sid, blocks, first, cx);
+                }
+            })
+            .ok();
+        })
+        .detach();
     }
 
     /// A message Moe writes to an agent (instructions, briefs, [moe] notes): sent like a
@@ -306,19 +328,33 @@ impl Moe {
     }
 
     pub(super) fn send_blocks_next(&mut self, sid: u64, blocks: Vec<Value>, first: bool, cx: &mut Context<Self>) {
-        let Some(Edited::Route(routed)) = self.edit(sid, SessionEdit::RouteBlocks { blocks, first }) else { return };
-        match routed {
-            Err(Hold::Loading) => {
-                self.persist_pending();
-                self.ensure_loaded(sid, cx);
-            }
-            Ok(Some(blocks)) => self.deliver_blocks(sid, blocks, first, cx),
-            Ok(None) => {}
-        }
+        let route = self.door_edit_async(sid, SessionEdit::RouteBlocks { blocks, first });
+        cx.spawn(async move |this, cx| {
+            let Some(Edited::Route(routed)) = route.await else { return };
+            this.update(cx, |this, cx| match routed {
+                Err(Hold::Loading) => {
+                    this.persist_pending();
+                    this.ensure_loaded(sid, cx);
+                }
+                Ok(Some(blocks)) => this.deliver_blocks(sid, blocks, first, cx),
+                Ok(None) => {}
+            })
+            .ok();
+        })
+        .detach();
     }
 
     fn deliver_blocks(&mut self, sid: u64, blocks: Vec<Value>, first: bool, cx: &mut Context<Self>) {
-        let Some(Edited::Delivery(delivery)) = self.edit(sid, SessionEdit::BeginDelivery { blocks, first }) else { return };
+        let begin = self.door_edit_async(sid, SessionEdit::BeginDelivery { blocks, first });
+        cx.spawn(async move |this, cx| {
+            let Some(Edited::Delivery(delivery)) = begin.await else { return };
+            this.update(cx, |this, cx| this.deliver_begun(sid, delivery, cx)).ok();
+        })
+        .detach();
+    }
+
+    /// The Host took the blocks for delivery: buffer them until the agent is connected, or send them.
+    fn deliver_begun(&mut self, sid: u64, delivery: Delivery, cx: &mut Context<Self>) {
         let out = match delivery {
             Delivery::Gone => return,
             Delivery::Buffered { connecting } => {
@@ -349,7 +385,9 @@ impl Moe {
                 Either::Right(rx) => rx,
                 Either::Left((configure, send)) => {
                     let result = configure.await;
-                    let rx = this.update(cx, |this, cx| match this.edit(sid, SessionEdit::ModelConfigReply { generation, started, result }) {
+                    let Ok(reply) = this.update(cx, |this, _| this.door_edit_async(sid, SessionEdit::ModelConfigReply { generation, started, result })) else { return };
+                    let reply = reply.await;
+                    let rx = this.update(cx, |this, cx| match reply {
                         Some(Edited::Model(ModelStep::Send)) => Some(send()),
                         Some(Edited::Model(ModelStep::End(r))) => {
                             this.turn_done(sid, r, cx);
@@ -393,11 +431,14 @@ impl Moe {
     /// 5 s (dead or idle holder, a reply lost across a restart), the turn is closed locally so
     /// the session never stays "running" for good.
     pub fn cancel_turn(&mut self, sid: u64, cx: &mut Context<Self>) {
-        let Some(Edited::Cancel(Some(started))) = self.edit(sid, SessionEdit::BeginCancel) else { return };
+        let begin = self.door_edit_async(sid, SessionEdit::BeginCancel);
         cx.spawn(async move |this, cx| {
+            let Some(Edited::Cancel(Some(started))) = begin.await else { return };
             cx.background_executor().timer(Duration::from_secs(5)).await;
+            let Ok(stuck) = this.update(cx, |this, _| this.door_edit_async(sid, SessionEdit::TurnStuck { started })) else { return };
+            let stuck = stuck.await;
             this.update(cx, |this, cx| {
-                if matches!(this.edit(sid, SessionEdit::TurnStuck { started }), Some(Edited::Stuck(true))) {
+                if matches!(stuck, Some(Edited::Stuck(true))) {
                     tracing::warn!(sid, "agent did not end the cancelled turn; closing it locally");
                     this.turn_done(sid, Ok(json!({"stopReason": "cancelled"})), cx);
                 }
