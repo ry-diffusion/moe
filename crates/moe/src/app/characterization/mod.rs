@@ -7,6 +7,8 @@
 //! `mcp.rs` is a child of `app::mcp` (it calls the private `handle_mcp`); `send.rs` and `board.rs` are here.
 
 mod board;
+mod host_reads;
+mod mirror;
 mod nav;
 mod open_long;
 mod send;

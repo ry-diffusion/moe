@@ -15,7 +15,7 @@ impl Moe {
     /// what needs GPUI.
     pub fn leases_tick(&mut self, cx: &mut Context<Self>) {
         self.keep_awake_tick();
-        if self.host.take_lid_warning() && self.notifications {
+        if self.lid_warning_due() && self.notifications {
             crate::notify::post(&crate::notify::Note { title: self.i18n.t("lid-warning-title"), body: self.i18n.t("lid-warning-body"), target: crate::notify::Target::Lid });
         }
         for (project, text) in moe_host::orchestra::drain_gate_notices() {

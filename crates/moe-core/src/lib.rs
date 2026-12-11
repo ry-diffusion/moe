@@ -8,6 +8,7 @@ pub mod budget;
 pub mod consequences;
 pub mod council;
 pub mod icon;
+pub mod keep_awake;
 pub mod loopguard;
 pub mod migrate;
 pub mod orchestrator;

@@ -1,0 +1,37 @@
+//! Card #461: the settings, projects and plugin views read `Moe::mirror`. Every writer of what they show
+//! leaves the mirror equal to the host, and a write that changes nothing keeps the same `Arc`.
+
+use std::sync::Arc;
+
+use gpui::TestAppContext;
+use moe_core::permrules::{PermRule, Verdict};
+use moe_core::sleep::LimitMode;
+use moe_host::keep_awake::KeepAwakeMode;
+
+use super::moe;
+
+#[gpui::test]
+fn the_mirror_follows_the_writers(cx: &mut TestAppContext) {
+    let (m, vcx) = moe(cx);
+    let tmp = std::env::temp_dir().join("moe-mirror-461");
+    std::fs::create_dir_all(&tmp).unwrap();
+    m.update(vcx, |m, cx| {
+        m.add_project(tmp.clone(), cx);
+        assert!(m.mirror.projects.contains(&tmp) && *m.mirror.projects == m.host.projects);
+        let first = m.mirror.projects.clone();
+        m.add_project(tmp.clone(), cx);
+        assert!(Arc::ptr_eq(&first, &m.mirror.projects), "a no-op write keeps the Arc");
+        m.remove_project(&tmp, cx);
+        assert!(!m.mirror.projects.contains(&tmp));
+
+        let rule = PermRule { verdict: Verdict::Allow, tool: "Bash".into(), pattern: Some("ls *".into()), project: None };
+        m.set_perm_rules(vec![rule.clone()], cx);
+        assert_eq!(*m.mirror.perm_rules, vec![rule]);
+
+        m.set_keep_awake_mode(KeepAwakeMode::Always, cx);
+        assert_eq!(m.mirror.keep_awake_mode, KeepAwakeMode::Always);
+        m.set_limit_mode(LimitMode::Migrate, cx);
+        assert_eq!((m.mirror.limit_mode, m.host.limit_mode), (LimitMode::Migrate, LimitMode::Migrate));
+        m.set_perm_rules(vec![], cx);
+    });
+}
