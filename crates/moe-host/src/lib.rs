@@ -15,6 +15,7 @@ pub mod checkpoint;
 pub mod checks;
 pub mod connect;
 pub mod design_link;
+pub mod edit;
 pub mod host;
 pub mod iostats;
 pub mod keep_awake;
