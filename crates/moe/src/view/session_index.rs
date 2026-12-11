@@ -91,21 +91,22 @@ pub(crate) mod tests {
     use moe_core::Level;
     use moe_host::session::Session;
 
+    fn mk(v: &mut Vec<Session>, role: &str, cwd: &str, parent: Option<u64>, branch: Option<&str>, archived: bool) -> u64 {
+        let id = v.len() as u64 + 1;
+        let mut s = Session::new(id, AgentKind::Claude, PathBuf::from(cwd), Level::default());
+        s.key = format!("k{id}");
+        s.role = role.into();
+        s.parent = parent;
+        s.branch_name = branch.map(str::to_string);
+        s.archived = archived;
+        v.push(s);
+        id
+    }
+
     /// `n` sessions: orchestrators per project, workers and side chats under them, chats on a few branches with
     /// subagent children, and some archived.
     pub(crate) fn fixture(n: u64) -> Vec<Session> {
         let mut v: Vec<Session> = vec![];
-        fn mk(v: &mut Vec<Session>, role: &str, cwd: &str, parent: Option<u64>, branch: Option<&str>, archived: bool) -> u64 {
-            let id = v.len() as u64 + 1;
-            let mut s = Session::new(id, AgentKind::Claude, PathBuf::from(cwd), Level::default());
-            s.key = format!("k{id}");
-            s.role = role.into();
-            s.parent = parent;
-            s.branch_name = branch.map(str::to_string);
-            s.archived = archived;
-            v.push(s);
-            id
-        }
         let projects = ["/p/a", "/p/b", "/p/c"];
         let coords: Vec<u64> = projects.iter().map(|p| mk(&mut v, "coordinator", p, None, None, false)).collect();
         let mut i = 0u64;
@@ -114,16 +115,16 @@ pub(crate) mod tests {
             let pi = (i % 3) as usize;
             match i % 5 {
                 0 => {
-                    mk(&mut v, "worker", projects[pi], Some(coords[pi]), None, i % 7 == 0);
+                    mk(&mut v, "worker", projects[pi], Some(coords[pi]), None, i.is_multiple_of(7));
                 }
                 1 => {
                     mk(&mut v, "side", projects[pi], Some(coords[pi]), None, false);
                 }
                 _ => {
-                    let cwd = if i % 4 == 0 { format!("{}-wt", projects[pi]) } else { projects[pi].to_string() };
+                    let cwd = if i.is_multiple_of(4) { format!("{}-wt", projects[pi]) } else { projects[pi].to_string() };
                     let branch = [None, Some("main"), Some("feat")][(i % 3) as usize];
-                    let chat = mk(&mut v, "chat", &cwd, None, branch, i % 11 == 0);
-                    if i % 6 == 0 {
+                    let chat = mk(&mut v, "chat", &cwd, None, branch, i.is_multiple_of(11));
+                    if i.is_multiple_of(6) {
                         mk(&mut v, "worker", &cwd, Some(chat), None, false);
                     }
                 }
@@ -133,7 +134,7 @@ pub(crate) mod tests {
     }
 
     fn ids<'a>(it: impl IntoIterator<Item = &'a dyn SessionRead>) -> Vec<u64> {
-        it.into_iter().map(|s| s.id()).collect()
+        it.into_iter().map(SessionRead::id).collect()
     }
 
     // The scans the sidebar did per row before the index; kept here as the reference the index must agree with.
@@ -161,7 +162,7 @@ pub(crate) mod tests {
     fn assert_same_as_old(all: &[Session]) {
         let ix = SessionIndex::build(all.iter().map(|s| s as &dyn SessionRead));
         for s in all {
-            assert_eq!(ix.get(s.id).map(|x| x.id()), Some(s.id));
+            assert_eq!(ix.get(s.id).map(SessionRead::id), Some(s.id));
             assert_eq!(ids(ix.children(s.id).iter().copied()), old_children(all, s.id), "children of {}", s.id);
             assert_eq!(ids(ix.agents(s.id)), old_agents(all, s.id), "agents of {}", s.id);
         }
