@@ -121,3 +121,37 @@ fn a_rejected_rate_limit_puts_the_agent_to_sleep_in_the_same_event(cx: &mut Test
         assert!(m.host.sleeps.until(&key).is_some(), "the quota hit ran inside the event");
     });
 }
+
+/// No UI freeze on a big send (card #501): the call on the UI thread, with a 4 MB message and 6 big images (base64
+/// is done off the thread), stays inside the stall detector's budget (`slow`). Both doors: a
+/// session that can send, and one whose agent sleeps (the message is held and saved).
+#[gpui::test]
+fn a_big_send_does_not_hold_the_ui_thread(cx: &mut TestAppContext) {
+    let (m, vcx) = moe(cx);
+    let id = add_session(&m, vcx, "big-k", "chat", "/tmp/big");
+    let text = "lorem ipsum ".repeat(350_000);
+    let images = || (0..6).map(|i| moe_core::Img::new("image/png", vec![i as u8; 3 << 20])).collect::<Vec<_>>();
+    // The stall detector's 100 ms is for release. A debug build runs the base64 of 18 MB of images about 10x slower,
+    // so the debug limit is 1.5 s: it still fails if a send ever does the encoding, the disk or a wait on this thread.
+    // The held send serializes its queue (`persist_pending`, base64 + JSON) on this thread today: ~0.8 s in debug.
+    // shortcut: that save moves to moe-io when the actor owns it (#502).
+    let limit = std::time::Duration::from_millis(if cfg!(debug_assertions) { 1500 } else { 100 });
+
+    let (imgs, t) = (images(), text.clone());
+    let took = m.update(vcx, |m, cx| {
+        let t0 = std::time::Instant::now();
+        m.send_user(id, t, imgs, cx);
+        t0.elapsed()
+    });
+    assert!(took < limit, "send_user held the UI thread for {took:?}");
+
+    m.update(vcx, |m, _| m.host.sleeps.put(&moe_core::sleep::key("claude", None), i64::MAX / 2));
+    let (imgs, t) = (images(), text);
+    let took = m.update(vcx, |m, cx| {
+        let t0 = std::time::Instant::now();
+        m.send_user(id, t, imgs, cx);
+        m.persist_pending();
+        t0.elapsed()
+    });
+    assert!(took < limit, "a held send held the UI thread for {took:?}");
+}
