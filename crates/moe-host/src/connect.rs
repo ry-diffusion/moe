@@ -136,6 +136,48 @@ impl Host {
         Some(ReattachPlan { sock, from, generation, connection })
     }
 
+    /// After a restart (card #508): marks the session reattaching, attaches off the actor and decides the outcome back on it. A
+    /// connection that was superseded meanwhile (stopped, migrated) changes nothing and parks nothing. The shell only listens to
+    /// the event stream of the attach that won, and flushes what queued while it was in flight.
+    pub fn reattach(&mut self, sid: u64) {
+        let Some(ReattachPlan { sock, from, generation, connection }) = self.begin_reattach(sid) else { return };
+        let Some(me) = self.mailbox.clone() else {
+            self.reattach_superseded(sid, generation);
+            return;
+        };
+        self.runtime
+            .spawn(async move {
+                let attached = smol::unblock(move || connection.with_holder(generation, || Client::attach(&sock, from))).await;
+                me.post_named("reattach_landed", move |h| h.reattach_landed(sid, generation, attached));
+            })
+            .detach();
+    }
+
+    /// The attach answered. `None`: the connection was no longer current when the attach would have started.
+    pub fn reattach_landed(&mut self, sid: u64, generation: u64, attached: Option<Result<(Arc<Client>, futures::channel::mpsc::UnboundedReceiver<Event>), AcpError>>) {
+        let events = match attached {
+            None => {
+                self.reattach_superseded(sid, generation);
+                return;
+            }
+            Some(Ok((client, rx))) => {
+                if !self.reattached(sid, generation, client) {
+                    return;
+                }
+                Some(rx)
+            }
+            Some(Err(e)) => {
+                tracing::warn!(sid, error = %e, "reattach failed");
+                if !self.reattach_failed(sid, generation) {
+                    return;
+                }
+                None
+            }
+        };
+        self.done.lock().unwrap_or_else(std::sync::PoisonError::into_inner).reattached.push(crate::work::Reattached { sid, generation, events });
+        self.changes.notify(crate::host::Change::Done);
+    }
+
     /// The attach was superseded (stopped, migrated): whoever took over owns the state; just do not stay stuck.
     pub fn reattach_superseded(&mut self, sid: u64, generation: u64) {
         if let Some(s) = self.session_mut(sid).filter(|s| s.connection.is_current(generation)) {
@@ -153,13 +195,13 @@ impl Host {
     }
 
     /// The attach failed: the session is idle and without an agent session; the queue flushes (and reconnects).
-    pub fn reattach_failed(&mut self, sid: u64, generation: u64) {
-        if let Some(s) = self.session_mut(sid).filter(|s| s.connection.is_current(generation)) {
-            s.running = false;
-            s.reattaching = false;
-            s.idle_compacting = false;
-            s.acp_id = None;
-        }
+    pub fn reattach_failed(&mut self, sid: u64, generation: u64) -> bool {
+        let Some(s) = self.session_mut(sid).filter(|s| s.connection.is_current(generation)) else { return false };
+        s.running = false;
+        s.reattaching = false;
+        s.idle_compacting = false;
+        s.acp_id = None;
+        true
     }
 
     /// A new session opened (or did not); `hint` is the text that follows an error.

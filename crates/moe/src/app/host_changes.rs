@@ -53,6 +53,9 @@ impl Moe {
                 cx.notify();
             }
         }
+        for r in done.reattached {
+            self.apply_reattached(r, cx);
+        }
         for send in done.retry_sends {
             self.apply_retry_send(send, cx);
         }
