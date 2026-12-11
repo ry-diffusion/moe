@@ -79,6 +79,8 @@ pub trait SessionRead {
     /// Real conversation or activity, not an empty shell.
     fn has_activity(&self) -> bool;
     fn failed(&self) -> bool;
+    /// The agent was put to sleep by a quota limit (the cut `sleep_cut` marks).
+    fn sleep_cut(&self) -> bool;
     /// The saved transcript has been read in.
     fn transcript_loaded(&self) -> bool;
     /// The saved transcript is being read in now.
