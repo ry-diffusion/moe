@@ -404,13 +404,6 @@ impl Moe {
         host.after_turn(sid, stop, asleep)
         })
     }
-
-    /// Some agent is asleep on a plan limit.
-    pub(crate) fn door_any_asleep(&self) -> bool {
-        self.hread("door_any_asleep", move |host| {
-        !host.sleeps.is_empty()
-        })
-    }
 }
 
 impl Moe {
@@ -559,122 +552,43 @@ impl Moe {
         self.snap.sleep_until(sid)
     }
 
-    pub(crate) fn door_sleep_until_key(&self, key: &str) -> Option<i64> {
-        self.hread("door_sleep_until_key", move |host| {
-        host.sleeps.until(key)
-        })
+    /// Posted (card #509): the Host decides what a failed turn means for the sleeps.
+    pub(crate) fn door_turn_failed(&self, sid: u64, msg: String, reported_at: Option<i64>) {
+        self.hpost("door_turn_failed", move |host| host.turn_failed(sid, &msg, reported_at, super::sleep::now_secs()));
     }
 
-    pub(crate) fn door_sleeps_json(&self) -> String {
-        self.hread("door_sleeps_json", move |host| {
-        host.sleeps.to_json()
-        })
+    /// Posted: a rejected `rate_limit_event` saw `(agent, profile)` blocked.
+    pub(crate) fn door_quota_hit(&self, agent: moe_acp::AgentKind, profile: Option<String>) {
+        self.hpost("door_quota_hit", move |host| host.quota_hit(agent, profile.as_deref(), super::sleep::now_secs()));
     }
 
-    pub(crate) fn door_restore_cuts(&mut self, keys: &[String]) {
-        let keys = keys.to_vec();
-        self.hcall("door_restore_cuts", move |host| {
-            let keys = keys.as_slice();
-        host.restore_cuts(keys);
+    /// Posted: "Wake now" on a sleeping session.
+    pub(crate) fn door_wake_now(&self, sid: u64) {
+        self.hpost("door_wake_now", move |host| host.wake_now(sid));
+    }
+
+    /// Posted: the minute tick wakes the agents whose reset has passed (the probe runs off the actor).
+    pub(crate) fn door_wake_due(&self) {
+        self.hpost("door_wake_due", move |host| host.wake_due(super::sleep::now_secs()));
+    }
+
+    /// Posted: saves the cuts when some agent sleeps.
+    pub(crate) fn door_save_cuts_if_asleep(&self) {
+        self.hpost("door_save_cuts_if_asleep", move |host| {
+            if !host.sleeps.is_empty() {
+                host.save_cuts();
+            }
         });
     }
 
-    /// The start of `key`'s sleep as this run first saw it (recorded now when it had none).
-    pub(crate) fn door_sleep_first_seen(&mut self, key: &str, now: i64) -> i64 {
-        self.hcall("door_sleep_first_seen", move |host| {
-        *host.sleep_started.entry(key.to_string()).or_insert(now)
-        })
+    /// Posted: marks the sessions a previous run left cut.
+    pub(crate) fn door_restore_saved_cuts(&self) {
+        self.hpost("door_restore_saved_cuts", move |host| host.restore_saved_cuts());
     }
 
-    pub(crate) fn door_sleep_forget_start(&self, key: &str) {
-        let key = key.to_owned();
-        self.hpost("door_sleep_forget_start", move |host| {
-            let key = key.as_str();
-        host.sleep_started.remove(key);
-        });
-    }
-
-    /// Sets `key`'s wake time; `start` also records the sleep's start when it had none.
-    pub(crate) fn door_sleep_set(&mut self, key: &str, until: i64, start: bool) -> moe_core::sleep::SleepChange {
-        self.hcall("door_sleep_set", move |host| {
-        let change = host.sleeps.set(key, until);
-        if start {
-            host.sleep_started.entry(key.to_string()).or_insert_with(super::sleep::now_secs);
-        }
-        change
-        })
-    }
-
-    pub(crate) fn door_sleep_clear(&mut self, key: &str) -> bool {
-        self.hcall("door_sleep_clear", move |host| {
-        host.sleeps.clear(key)
-        })
-    }
-
-    pub(crate) fn door_cut_sessions_asleep(&mut self, agent: moe_acp::AgentKind, profile: Option<&str>) -> (usize, std::collections::BTreeSet<std::path::PathBuf>) {
-        self.hcall("door_cut_sessions_asleep", move |host| {
-        host.cut_sessions_asleep(agent, profile)
-        })
-    }
-
-    /// What waking `key` does to each of its sessions, in order.
-    pub(crate) fn door_wake_plan(&self, key: &str) -> Vec<(u64, moe_core::sleep::Wake)> {
-        self.hread("door_wake_plan", move |host| {
-        let roster: Vec<moe_core::sleep::Sleeper> = host
-            .sessions
-            .iter()
-            .map(|s| moe_core::sleep::Sleeper { id: s.id, key: moe_core::sleep::key(s.agent.code(), s.profile_id.as_deref()), role: s.role.as_str(), queued: s.queued.len() + s.queue.len(), cut: s.sleep_cut && !s.running && !s.connecting, archived: s.archived })
-            .collect();
-        moe_core::sleep::wake_plan(&roster, key)
-        })
-    }
-
-    pub(crate) fn door_sleeps_due(&self, now: i64) -> Vec<String> {
-        self.hread("door_sleeps_due", move |host| {
-        host.sleeps.due(now)
-        })
-    }
-
-    /// Marks a probe of `key` as running; false when one already is.
-    pub(crate) fn door_sleep_probe_begin(&mut self, key: &str) -> bool {
-        self.hcall("door_sleep_probe_begin", move |host| {
-        host.sleep_probing.insert(key.to_string())
-        })
-    }
-
-    pub(crate) fn door_sleep_probe_end(&self, key: &str) {
-        let key = key.to_owned();
-        self.hpost("door_sleep_probe_end", move |host| {
-            let key = key.as_str();
-        host.sleep_probing.remove(key);
-        });
-    }
-
-    /// Checks the limits of `(agent, profile)` off the UI thread; the answer comes back as `SleepProbed`.
-    pub(crate) fn door_probe_sleep(&self, key: String, expected_reset: i64, agent: moe_acp::AgentKind, profile: Option<String>) {
-        self.hpost("door_probe_sleep", move |host| {
-        let dir = profile.as_deref().and_then(|p| host.agent_profiles.iter().find(|x| x.id == p)).map(|p| p.config_dir.clone());
-        host.probe_sleep(key, expected_reset, move || match (agent, dir) {
-            (moe_acp::AgentKind::Claude, None) => moe_host::limits::fetch_claude_limits(),
-            (moe_acp::AgentKind::Claude, Some(d)) => moe_host::limits::fetch_claude_limits_in(Some(&d)),
-            (moe_acp::AgentKind::Codex, None) => moe_host::limits::fetch_codex_limits(),
-            (moe_acp::AgentKind::Codex, Some(d)) => moe_host::limits::fetch_codex_limits_in(Some(&d)),
-            (moe_acp::AgentKind::Agy, _) => moe_host::limits::fetch_agy_limits(),
-        });
-        });
-    }
-
-    /// A probe answered: keeps its limits unless live ones are held, and says when the window blocking `(agent, profile)` resets.
-    pub(crate) fn door_apply_probed_limits(&mut self, agent: moe_acp::AgentKind, profile: Option<String>, limits: Option<moe_host::limits::PlanLimits>, now: i64) -> Option<i64> {
-        self.hcall("door_apply_probed_limits", move |host| {
-        let own = (agent, profile);
-        let live = host.profile_limits.get(&own).filter(|l| l.live_codex);
-        let still = live.or(limits.as_ref()).and_then(|l| if agent == moe_acp::AgentKind::Codex { l.codex_blocking_reset(now) } else { l.blocking_reset(now) });
-        if live.is_none() && let Some(l) = limits {
-            host.profile_limits.insert(own, l);
-        }
-        still
-        })
+    /// Posted: starts the limits poll when it is due; the fetch and the sleeps run on the actor.
+    pub(crate) fn door_poll_limits_if_due(&self) {
+        self.hpost("door_poll_limits_if_due", move |host| host.poll_limits_if_due());
     }
 }
 
@@ -1473,24 +1387,6 @@ impl Moe {
     pub(crate) fn door_plugin_send_ok(&self, session: u64) -> bool {
         self.hread("door_plugin_send_ok", move |host| {
         host.plugin_send_ok(session)
-        })
-    }
-
-    pub(crate) fn door_limits_due(&self) -> bool {
-        self.hread("door_limits_due", move |host| {
-        host.limits_fetched.is_none_or(|t| t.elapsed() >= std::time::Duration::from_secs(180))
-        })
-    }
-
-    pub(crate) fn door_limits_begin(&mut self) -> Option<Vec<moe_host::accounts::AgentProfile>> {
-        self.hcall("door_limits_begin", move |host| {
-        host.limits_begin()
-        })
-    }
-
-    pub(crate) fn door_apply_limits(&mut self, fetched: moe_host::board::LimitsFetch, now: i64) -> moe_host::board::LimitsApplied {
-        self.hcall("door_apply_limits", move |host| {
-        host.apply_limits(fetched, now)
         })
     }
 

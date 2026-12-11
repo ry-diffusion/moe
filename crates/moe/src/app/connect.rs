@@ -187,8 +187,8 @@ impl Moe {
         let Some((limit_text, stop, cwd)) = self.door_record_turn_end(sid, &resp, secs) else { return };
         if let Some(text) = limit_text {
             self.turn_failed(sid, &text, None, cx);
-        } else if self.door_any_asleep() {
-            self.save_cuts();
+        } else {
+            self.door_save_cuts_if_asleep();
         }
         self.save(sid);
         self.transient_turn_end(sid, failure.as_ref(), stopped || cancelled, cx);

@@ -18,6 +18,7 @@ mod nav;
 mod render_waits;
 mod open_long;
 mod send;
+mod sleep;
 mod host_access;
 mod session_writes;
 mod sessions;
