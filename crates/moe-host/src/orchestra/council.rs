@@ -535,6 +535,35 @@ mod host_tests {
         assert_eq!(h.council.inflight, 1);
     }
 
+    /// ADR 0043 on the actor: councils share one budget, decided by one message at a time. Admissions racing from several threads
+    /// never admit more than the budget allows.
+    #[test]
+    fn the_council_budget_holds_on_the_actor() {
+        use crate::actor::HostActor;
+        let _one = ONE_AT_A_TIME.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+        let one = CALLS * CALL_ESTIMATE;
+        let (h, project) = fsd_host("budget-actor", one);
+        let actor = HostActor::start(h);
+        let handle = actor.handle();
+        let admitted = std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(0));
+        let threads: Vec<_> = (0..4)
+            .map(|t| {
+                let (handle, project, admitted) = (handle.clone(), project.clone(), admitted.clone());
+                std::thread::spawn(move || {
+                    let a = handle.call("admit", move |h| h.council_admit(&project, None, Subject::Escalation, format!("which way {t}?"))).unwrap();
+                    if matches!(a, Admit::Run(_)) {
+                        admitted.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+                    }
+                })
+            })
+            .collect();
+        for t in threads {
+            t.join().unwrap();
+        }
+        assert_eq!(admitted.load(std::sync::atomic::Ordering::SeqCst), 1, "one budget admits one council, however the callers race");
+        assert_eq!(handle.read("inflight", |h| h.council.inflight).unwrap(), 1);
+    }
+
     #[test]
     fn fsd_off_or_a_guardrail_keeps_the_question_with_the_user() {
         let _one = ONE_AT_A_TIME.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
