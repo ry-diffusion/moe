@@ -424,7 +424,7 @@ impl Moe {
     }
 
     fn ask_done(&mut self, sid: u64, idx: usize, window: &mut Window, cx: &mut Context<Self>, edit: AskEdit) -> moe_host::edit::AskDone {
-        let Some(Edited::Ask(done)) = self.edit(sid, SessionEdit::Ask { idx, edit }) else { return Default::default() };
+        let Some(Edited::Ask(done)) = self.edit(sid, SessionEdit::Ask { idx, edit }) else { return moe_host::edit::AskDone::default() };
         if let Some(text) = done.other_text.clone() {
             self.ask_other.update(cx, |st, cx| st.set_value(text, window, cx));
         }
