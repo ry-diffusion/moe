@@ -259,7 +259,7 @@ mod tests {
             t
         });
         let mut pull = |m: &gpui::Entity<Moe>, vcx: &mut gpui::VisualTestContext| {
-            crate::app::characterization::settle(&m, vcx);
+            crate::app::characterization::settle(m, vcx);
             client.poll().into_iter().map(|e| e.event).collect::<Vec<_>>()
         };
         let first = pull(&m, vcx);

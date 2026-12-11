@@ -37,6 +37,8 @@ static MAX_QUEUE: AtomicU64 = AtomicU64::new(0);
 
 thread_local! {
     static IN_RENDER: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+    /// True on the actor's own thread: a call that waits from there would wait for itself, forever.
+    static ON_ACTOR: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
 }
 /// Tests turn this on: a wait inside a frame then panics at the call, naming the method, in whichever test drew the frame.
 pub static PANIC_ON_RENDER_WAIT: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
@@ -254,6 +256,7 @@ impl HostActor {
         let thread = std::thread::Builder::new()
             .name("moe-host-actor".into())
             .spawn(move || {
+                ON_ACTOR.with(|a| a.set(true));
                 let mut host = host;
                 let mut hook: Option<Box<dyn FnMut(&mut Host) + Send>> = None;
                 while let Ok(msg) = rx.recv() {
@@ -357,6 +360,11 @@ impl HostHandle {
     }
 
     fn send_and_wait<R: Send>(&self, name: &'static str, publish: bool, hook_after: bool, f: impl FnOnce(&mut Host) -> R + Send) -> Option<R> {
+        if ON_ACTOR.with(std::cell::Cell::get) {
+            tracing::error!(name, "a host call waited from the actor's own thread: it would wait for itself; refused");
+            debug_assert!(false, "host call `{name}` made from the actor's own thread would deadlock");
+            return None;
+        }
         BLOCKING_CALLS.fetch_add(1, Ordering::Relaxed);
         if IN_RENDER.with(std::cell::Cell::get) {
             RENDER_WAITS.fetch_add(1, Ordering::Relaxed);

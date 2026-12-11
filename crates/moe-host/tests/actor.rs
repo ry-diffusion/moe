@@ -295,3 +295,22 @@ fn the_pre_card_500_fixture_loads_through_the_actor() {
     assert_eq!(n, 120);
     assert_eq!(h.snapshot().sessions[0].t.items.len(), 120, "the snapshot shares the blocks the actor holds");
 }
+
+#[test]
+fn a_call_from_the_actors_own_thread_is_refused_instead_of_waiting_for_itself() {
+    let a = actor_with(&["a"]);
+    let h = a.handle();
+    let inner = h.clone();
+    // In a debug build the refusal is also an assert; the job's panic reaches the caller. Either way it returns, never hangs.
+    let outcome = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+        h.call("outer", move |_| {
+            let nested = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| inner.call("nested", |_| 1)));
+            nested.is_err() || matches!(nested, Ok(None))
+        })
+    }));
+    match outcome {
+        Ok(v) => assert_eq!(v, Some(true), "the nested call must be refused with None"),
+        Err(_) => panic!("the outer job must survive: the nested panic is caught inside it"),
+    }
+    assert_eq!(h.call("after", |h| h.sessions.len()), Some(1), "the actor is still alive and serving");
+}

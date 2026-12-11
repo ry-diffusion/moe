@@ -399,7 +399,7 @@ mod tests {
             t
         });
         let pull = |m: &gpui::Entity<Moe>, vcx: &mut gpui::VisualTestContext, client: &mut crate::client::Transport| {
-            crate::app::characterization::settle(&m, vcx);
+            crate::app::characterization::settle(m, vcx);
             client.poll()
         };
         pull(&m, vcx, &mut client);
