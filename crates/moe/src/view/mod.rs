@@ -15,6 +15,7 @@ use gpui::component::{ActiveTheme as _, Disableable as _, Sizable as _, h_flex, 
 
 use crate::app::{Moe, NewSession, NewProject, Stop, ToggleSidebar, ToggleInspector, ToggleLang, OpenFolder, AttachImage, CopyLast, OpenSettings, GoBack, ShowTerminal, ShowBrowser, ShowSide, ShowChanges, ShowDesign, ShowResources, ToggleSideArea, OpenBoard, Minimize, Zoom, GoForward, FocusComposer, ClearSelection, FindInChat, FindNext, FindPrev, CloseFind};
 use crate::theme::{Pal, z};
+use moe_proto::SessionRead;
 
 mod artifacts;
 mod ask;
@@ -311,7 +312,7 @@ impl Render for Moe {
         let p = Pal::of(cx);
         self.sync_placeholder(window, cx);
         // A new question card takes the keyboard, unless the user is mid-message (Claude yields to a draft too).
-        if self.ask_autofocus.is_some() && self.ask_autofocus == self.host.current {
+        if self.ask_autofocus.is_some() && self.ask_autofocus == self.current_id() {
             self.ask_autofocus = None;
             if self.composer.read(cx).value().trim().is_empty() {
                 window.focus(&self.ask_focus, cx);
@@ -326,7 +327,7 @@ impl Render for Moe {
         if self.sidebar_open {
             chat_width -= z(SIDEBAR_W);
         }
-        if let (Some(sid), None) = (self.host.current, &board) {
+        if let (Some(sid), None) = (self.current_id(), &board) {
             if self.inspector_open {
                 chat_width -= Self::inspector_width(viewport);
             }
@@ -346,7 +347,7 @@ impl Render for Moe {
         let acc = p.acc;
         // A design element dragged from the Design tab lands in the composer wherever it is dropped on the chat.
         let chat_col = v_flex().size_full().min_w_0().overflow_hidden().bg(p.content).drag_over::<crate::design_ref::DesignDrag>(move |st, _, _, _| st.bg(acc.opacity(0.06))).on_drop(cx.listener(|this, d: &crate::design_ref::DesignDrag, _, cx| this.add_design_ref(d, cx))).child(chat).when(board.is_none(), |d| d.child(self.bands(&p, gutter, cx)).child(self.agent_band(&p, gutter, cx)).child(self.composer(&p, gutter, cx))).into_any_element();
-        let main_area = if let (Some(sid), None) = (self.host.current, &board) { div().flex_1().min_w_0().h_full().pt(z(BAR_H)).child(self.tiles_view(sid, chat_col, &p, window, cx)).into_any_element() } else {
+        let main_area = if let (Some(sid), None) = (self.current_id(), &board) { div().flex_1().min_w_0().h_full().pt(z(BAR_H)).child(self.tiles_view(sid, chat_col, &p, window, cx)).into_any_element() } else {
             self.hide_browser();
             div().flex_1().min_w_0().h_full().pt(z(BAR_H)).child(chat_col).into_any_element()
         };
@@ -378,7 +379,7 @@ impl Render for Moe {
             .on_action(cx.listener(|this, _: &ShowChanges, window, cx| this.toggle_pane(crate::tiles::Pane::Changes, window, cx)))
             .on_action(cx.listener(|this, _: &ToggleSideArea, window, cx| this.toggle_side_area(window, cx)))
             .on_action(cx.listener(|this, _: &OpenBoard, _, cx| {
-                let project = this.cur().map_or_else(|| this.cwd.clone(), |s| s.card_id.and_then(|c| moe_host::store::read("card", |db| db.card(c))).map_or_else(|| s.cwd.clone(), |c| PathBuf::from(c.project)));
+                let project = this.current().map_or_else(|| this.cwd.clone(), |s| s.card_id().and_then(|c| moe_host::store::read("card", |db| db.card(c))).map_or_else(|| s.cwd().to_path_buf(), |c| PathBuf::from(c.project)));
                 this.open_board(project, cx);
             }))
             .on_action(cx.listener(|_, _: &Minimize, window, _| window.minimize_window()))
@@ -397,7 +398,7 @@ impl Render for Moe {
                     .min_h_0()
                     .child(self.sidebar(&p, cx))
                     .child(main_area)
-                    .when(self.host.current.is_some() && board.is_none(), |d| {
+                    .when(self.current_id().is_some() && board.is_none(), |d| {
                         d.child(div().h_full().pt(z(BAR_H)).child(div().h_full().bg(p.content).child(self.inspector(&p, viewport, cx))))
                     }),
             )
@@ -428,5 +429,50 @@ pub(crate) fn step_status_icon(id: impl Into<ElementId>, size: f32, st: &moe_cor
         icon(crate::ph!("x"), size, p.red).into_any_element()
     } else {
         icon(crate::ph!("check"), size, p.green).into_any_element()
+    }
+}
+
+/// Card #460 (ADR 0055, follow-up 1): the views read sessions through `Moe::sessions()`, not `host.sessions`. This
+/// counts the reads that still go around that door and only lets the number go down; lower `BYPASS_READS` in the same
+/// commit that removes a read. The goal is 0, so Host can leave the `Moe` entity without a view noticing.
+#[cfg(test)]
+mod session_reads_ratchet {
+    /// Reads (and writes) that go around the door under `crates/moe/src/view`, comment lines excluded: the host's
+    /// sessions, the host's concrete current session (`.cur()`), the selection (`host.current`) and `session_mut`.
+    const BYPASS_READS: usize = 0;
+    const PATTERNS: [&str; 4] = ["host.sessions", ".cur()", "host.current", "session_mut"];
+
+    fn rust_files(dir: &std::path::Path, out: &mut Vec<std::path::PathBuf>) {
+        for e in std::fs::read_dir(dir).expect("the views directory") {
+            let p = e.expect("entry").path();
+            if p.is_dir() {
+                rust_files(&p, out);
+            } else if p.extension().is_some_and(|x| x == "rs") {
+                out.push(p);
+            }
+        }
+    }
+
+    fn count() -> usize {
+        let mut files = Vec::new();
+        rust_files(&std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src/view"), &mut files);
+        files
+            .iter()
+            .map(|p| {
+                let src = std::fs::read_to_string(p).expect("a view file");
+                // The test module of this file names the pattern in its own text.
+                let src = src.split("mod session_reads_ratchet").next().unwrap_or_default();
+                let code: String = src.lines().filter(|l| !l.trim_start().starts_with("//")).collect::<Vec<_>>().join("\n");
+                let squeezed: String = code.chars().filter(|c| !c.is_whitespace()).collect();
+                PATTERNS.iter().map(|pat| squeezed.matches(pat).count()).sum::<usize>()
+            })
+            .sum()
+    }
+
+    #[test]
+    fn views_read_sessions_through_the_accessor() {
+        let n = count();
+        // Equal, not just "at most": a read removed must lower the constant in the same commit, so it can never creep back.
+        assert_eq!(n, BYPASS_READS, "{n} bypass reads in the views ({PATTERNS:?}), the ratchet holds {BYPASS_READS}: read through `Moe::sessions()`/`current()`/`current_id()`, and lower BYPASS_READS when a read goes");
     }
 }

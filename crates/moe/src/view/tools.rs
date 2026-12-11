@@ -7,7 +7,6 @@ use moe_core::{Diff, Tool, ToolStatus, one_line};
 
 use crate::app::Moe;
 use crate::ph;
-use moe_host::session::Session;
 use crate::theme::{Pal, z};
 use super::*;
 
@@ -104,7 +103,7 @@ impl Moe {
         let card_title = |n: i64| self.host.cards_by_id.get(&n).map(|c| c.title.clone());
         let session = |v: &serde_json::Value| {
             let (key, num) = (v.as_str(), v.as_u64().or_else(|| v.as_str().and_then(|k| k.parse().ok())));
-            self.host.sessions.iter().find(|s| key.is_some_and(|k| s.key == k) || num == Some(s.id)).map(|s| (s.id, s.card_id, s.display_title().to_string()))
+            self.sessions().all().find(|s| key.is_some_and(|k| s.key() == k) || num == Some(s.id())).map(|s| (s.id(), s.card_id(), s.display_title().to_string()))
         };
         moe_host::moe_cards::card(t.name.as_deref()?, t.input.as_ref().unwrap_or(&serde_json::Value::Null), &t.output, state, &Lookup { card_title: &card_title, session: &session })
     }
@@ -175,10 +174,10 @@ impl Moe {
 
     /// One step like Claude Code's: no icon, the label shimmering while it runs, "Failed" in red
     /// when it failed; open, it shows Input and Output.
-    pub(super) fn tool(&self, s: &Session, idx: usize, t: &Tool, p: &Pal, cx: &mut Context<Self>) -> AnyElement {
+    pub(super) fn tool(&self, s: &dyn SessionRead, idx: usize, t: &Tool, p: &Pal, cx: &mut Context<Self>) -> AnyElement {
         let i = &self.i18n;
-        let (sid, k, p) = (s.id, key(s.id, idx), *p);
-        let base = format!("{}/", s.cwd.display());
+        let (sid, k, p) = (s.id(), key(s.id(), idx), *p);
+        let base = format!("{}/", s.cwd().display());
         let rel = |x: &str| x.replace(&base, "");
         let open = self.open.contains(&(sid, idx));
         let mono = cx.theme().mono_font_family.clone();

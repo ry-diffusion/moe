@@ -150,7 +150,7 @@ impl Moe {
     /// The agent's plugin band, drawn from the tree Claude Code's engine renders for
     /// Claude Desktop (Box / Text / Button / Svg); presses go back by handle.
     pub(super) fn agent_band(&self, p: &Pal, gutter: gpui::Pixels, cx: &mut Context<Self>) -> AnyElement {
-        let Some(tree) = self.cur().and_then(|s| s.t.above_prompt.as_ref()) else { return div().into_any_element() };
+        let Some(tree) = self.current().and_then(|s| s.transcript().above_prompt.as_ref()) else { return div().into_any_element() };
         let mut n = 0;
         let Some(body) = self.ui_node(tree, &mut n, p, cx) else { return div().into_any_element() };
         div()

@@ -9,7 +9,6 @@ use moe_core::{Artifact, ChartKind, ChartSpec, Diff, Img};
 
 use crate::app::Moe;
 use crate::ph;
-use moe_host::session::Session;
 use crate::theme::{Pal, z};
 use super::*;
 
@@ -139,11 +138,11 @@ pub(super) fn diff_view(df: &Diff, path: String, p: &Pal) -> impl IntoElement {
 }
 
 impl Moe {
-    pub(super) fn artifact_card(&self, s: &Session, id: &str, version: u32, p: &Pal, cx: &mut Context<Self>) -> AnyElement {
-        let Some(a) = s.t.artifact(id, Some(version)) else { return div().into_any_element() };
+    pub(super) fn artifact_card(&self, s: &dyn SessionRead, id: &str, version: u32, p: &Pal, cx: &mut Context<Self>) -> AnyElement {
+        let Some(a) = s.transcript().artifact(id, Some(version)) else { return div().into_any_element() };
         let i = &self.i18n;
         let p = *p;
-        let (sid, id2) = (s.id, id.to_string());
+        let (sid, id2) = (s.id(), id.to_string());
         let open = self.layout_of(sid).is_some_and(|layout| {
             layout.shows(crate::tiles::Pane::Artifact)
                 && self.selected_artifact(s).is_some_and(|a| a.id == id && a.version == version)
@@ -174,19 +173,19 @@ impl Moe {
             .into_any_element()
     }
 
-    fn selected_artifact<'a>(&self, session: &'a Session) -> Option<&'a Artifact> {
-        self.layout_of(session.id).and_then(|l| l.artifact.as_ref())
-            .and_then(|(id, v)| session.t.artifact(id, *v))
-            .or_else(|| session.t.artifacts.last())
+    fn selected_artifact<'a>(&self, session: &'a dyn SessionRead) -> Option<&'a Artifact> {
+        self.layout_of(session.id()).and_then(|l| l.artifact.as_ref())
+            .and_then(|(id, v)| session.transcript().artifact(id, *v))
+            .or_else(|| session.transcript().artifacts.last())
     }
 
     /// The session artifact inside the same resizable dock as the other panes.
     pub(crate) fn artifact_panel(&self, sid: u64, p: &Pal, cx: &mut Context<Self>) -> Option<AnyElement> {
-        let s = self.host.sessions.iter().find(|s| s.id == sid)?;
+        let s = self.sessions().get(sid)?;
         let a = self.selected_artifact(s)?;
-        let versions: Vec<u32> = s.t.artifacts.iter().filter(|x| x.id == a.id).map(|x| x.version).collect();
+        let versions: Vec<u32> = s.transcript().artifacts.iter().filter(|x| x.id == a.id).map(|x| x.version).collect();
         let mut seen = std::collections::HashSet::new();
-        let artifacts: Vec<_> = s.t.artifacts.iter().rev().filter(|x| seen.insert(&x.id))
+        let artifacts: Vec<_> = s.transcript().artifacts.iter().rev().filter(|x| seen.insert(&x.id))
             .map(|x| (x.id.clone(), x.title.clone(), x.id == a.id)).collect();
         let i = &self.i18n;
         let p = *p;
