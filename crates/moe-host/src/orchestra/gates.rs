@@ -3,7 +3,7 @@ use std::time::Duration;
 
 use serde_json::Value;
 
-use super::{run_process, worktree_scripts};
+use super::worktree_scripts;
 
 /// The project's own checks, guessed from what it is built with.
 #[cfg(test)]
@@ -237,11 +237,13 @@ impl Drop for GateSlot {
 }
 
 /// Blocks (on the calling dedicated thread) until it is this caller's turn. `on_wait` runs once, before blocking,
-/// when no slot is free.
-fn acquire_gate_slot(on_wait: impl FnOnce()) -> GateSlot {
+/// when no slot is free. `stuck` is `(limit, on_stuck)`: once the wait passes `limit`, `on_stuck` runs once (a slot
+/// leaked by some path other than the gate timeout) and the wait goes on.
+fn acquire_gate_slot(on_wait: impl FnOnce(), stuck: Option<(Duration, Box<dyn FnOnce() + Send>)>) -> GateSlot {
     let mut q = gate_queue();
     let waits = q.would_wait();
     let ticket = q.enqueue();
+    let began = std::time::Instant::now();
     if waits {
         let (running, waiting) = (q.running(), q.waiting());
         drop(q);
@@ -250,8 +252,22 @@ fn acquire_gate_slot(on_wait: impl FnOnce()) -> GateSlot {
         let _ = std::panic::catch_unwind(std::panic::AssertUnwindSafe(on_wait));
         q = gate_queue();
     }
+    let mut stuck = stuck;
     while !q.try_start(ticket) {
-        q = GATE_QUEUE.1.wait(q).unwrap_or_else(std::sync::PoisonError::into_inner);
+        let Some((limit, _)) = &stuck else {
+            q = GATE_QUEUE.1.wait(q).unwrap_or_else(std::sync::PoisonError::into_inner);
+            continue;
+        };
+        let left = limit.saturating_sub(began.elapsed());
+        if left.is_zero() {
+            let (waited, (_, on_stuck)) = (began.elapsed(), stuck.take().expect("checked above"));
+            drop(q);
+            tracing::warn!(secs = waited.as_secs(), "gates have waited for a gate slot past the limit; a slot may be leaked");
+            let _ = std::panic::catch_unwind(std::panic::AssertUnwindSafe(on_stuck));
+            q = gate_queue();
+        } else {
+            q = GATE_QUEUE.1.wait_timeout(q, left).unwrap_or_else(std::sync::PoisonError::into_inner).0;
+        }
     }
     GateSlot
 }
@@ -271,15 +287,150 @@ pub fn waiting_for_slot_note() -> String {
 /// minutes). At most `MAX_CONCURRENT_GATES` jobs run at once, FIFO; `on_wait` is called once if this one has to
 /// queue. The gate timeout only starts when the gate process starts, so queue time is not counted.
 pub fn run_in_gate_slot<T: Send + 'static>(on_wait: impl FnOnce() + Send + 'static, job: impl FnOnce() -> T + Send + 'static) -> futures::channel::oneshot::Receiver<T> {
+    run_in_gate_slot_watched(None, on_wait, job)
+}
+
+/// [`run_in_gate_slot`] plus the stuck-slot watchdog: `stuck = (limit, on_stuck)` runs `on_stuck` once if the wait
+/// for a slot passes `limit` (see [`slot_wait_limit`]).
+pub fn run_in_gate_slot_watched<T: Send + 'static>(stuck: Option<(Duration, Box<dyn FnOnce() + Send>)>, on_wait: impl FnOnce() + Send + 'static, job: impl FnOnce() -> T + Send + 'static) -> futures::channel::oneshot::Receiver<T> {
     let (tx, rx) = futures::channel::oneshot::channel();
     let spawned = std::thread::Builder::new().name("moe-gates".into()).spawn(move || {
-        let _slot = acquire_gate_slot(on_wait);
+        let _slot = acquire_gate_slot(on_wait, stuck);
         let _ = tx.send(job());
     });
     if let Err(e) = spawned {
         tracing::error!(error = %e, "could not start the gates thread");
     }
     rx
+}
+
+/// Default for `gate_slot_wait_factor` in `.moe/worktree.toml`.
+pub const DEFAULT_SLOT_WAIT_FACTOR: f64 = 1.5;
+
+/// How long a card may wait for a gate slot before the coordinator is told: the gate timeout × `gate_slot_wait_factor`
+/// (default 1.5, clamped 1..=20), from the project root. A gate holds its slot at most one timeout, so a longer wait
+/// means a slot leaked.
+pub fn slot_wait_limit(root: &Path) -> Duration {
+    let factor = worktree_scripts(root).and_then(|s| s.gate_slot_wait_factor).filter(|f| f.is_finite()).unwrap_or(DEFAULT_SLOT_WAIT_FACTOR).clamp(1.0, 20.0);
+    gates_timeout(root).mul_f64(factor)
+}
+
+/// The watchdog pair for `run_in_gate_slot_watched`: after `slot_wait_limit(root)` it queues a notice for the
+/// project's coordinator (`card`'s gates have waited too long).
+pub fn slot_watchdog(root: &Path, card: i64) -> (Duration, Box<dyn FnOnce() + Send>) {
+    let limit = slot_wait_limit(root);
+    let project = root.to_path_buf();
+    (limit, Box::new(move || push_gate_notice(&project, format!("[moe] gate slots look stuck: card #{card} has waited {} min for a gate slot (limit {} min); a slot may be held by a process that never ended. {} gate(s) hold slots now.", limit.as_secs() / 60, limit.as_secs() / 60, gates_running()))))
+}
+
+/// A notice the gate machinery wants the coordinator to see; the shell drains them (they come from gate threads).
+static GATE_NOTICES: std::sync::Mutex<Vec<(PathBuf, String)>> = std::sync::Mutex::new(Vec::new());
+
+pub fn push_gate_notice(project: &Path, text: String) {
+    GATE_NOTICES.lock().unwrap_or_else(std::sync::PoisonError::into_inner).push((project.to_path_buf(), text));
+}
+
+/// Takes the pending notices as (project, text).
+pub fn drain_gate_notices() -> Vec<(PathBuf, String)> {
+    std::mem::take(&mut *GATE_NOTICES.lock().unwrap_or_else(std::sync::PoisonError::into_inner))
+}
+
+/// Start of the result a timed-out gate run leaves: killed, and not a code failure (ADR 0023 counts no attempt).
+pub const TIMED_OUT: &str = "gates timed out after";
+
+pub fn is_timeout(out: &str) -> bool {
+    out.starts_with(TIMED_OUT)
+}
+
+/// The `last command: …` line of a timeout result, for the notice.
+pub fn last_command_of(out: &str) -> Option<&str> {
+    out.lines().find_map(|l| l.strip_prefix("last command: "))
+}
+
+/// The command line of the deepest, newest process under `root` in a (pid, parent, start time, command) table:
+/// what the stuck tree was running (`sccache rustc -vV`). None when `root` has no descendants.
+pub fn deepest_command(table: &[(u32, u32, u64, String)], root: u32) -> Option<String> {
+    let mut best: Option<(usize, u64, &str)> = None;
+    for (pid, _, start, cmd) in table {
+        let mut depth = 0;
+        let mut cur = *pid;
+        while cur != root && depth < 64 {
+            if let Some((_, parent, ..)) = table.iter().find(|(p, ..)| *p == cur) {
+                cur = *parent;
+                depth += 1;
+            } else {
+                depth = 0;
+                break;
+            }
+        }
+        if depth > 0 && cur == root && !cmd.trim().is_empty() && best.is_none_or(|(d, s, _)| (depth, *start) > (d, s)) {
+            best = Some((depth, *start, cmd));
+        }
+    }
+    best.map(|(.., c)| c.trim().to_string())
+}
+
+/// Samples the process table for the command line the tree under `root` was running.
+fn last_command_under(root: u32) -> Option<String> {
+    use sysinfo::{ProcessRefreshKind, ProcessesToUpdate, UpdateKind};
+    let mut sys = sysinfo::System::new();
+    sys.refresh_processes_specifics(ProcessesToUpdate::All, ProcessRefreshKind::new().with_cmd(UpdateKind::Always));
+    let table: Vec<_> = sys
+        .processes()
+        .values()
+        .map(|p| (p.pid().as_u32(), p.parent().map_or(0, sysinfo::Pid::as_u32), p.start_time(), p.cmd().iter().map(|a| a.to_string_lossy().into_owned()).collect::<Vec<_>>().join(" ")))
+        .collect();
+    deepest_command(&table, root)
+}
+
+/// What the shell does with a gate result (ADR 0051: the decision lives on the host).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum GateVerdict {
+    Pass,
+    /// Full disk: a person frees space; the code was not judged.
+    NoSpace,
+    /// Timed out and killed, first time in a row: run again. No heal attempt is counted.
+    Requeue,
+    /// Timed out and killed twice in a row: infrastructure, not code. Tell the orchestrator; no heal attempt counted.
+    StuckInfra { last_command: Option<String> },
+    /// The code failed: the only verdict that counts a heal attempt (ADR 0023).
+    CodeFailed,
+}
+
+/// Consecutive timeouts per card, in memory: a restart starts over, which only costs one extra requeue.
+static TIMEOUT_STREAK: std::sync::Mutex<Vec<(i64, u32)>> = std::sync::Mutex::new(Vec::new());
+
+/// Timeouts in a row after which a gate is called stuck on infrastructure.
+pub const TIMEOUTS_BEFORE_STUCK: u32 = 2;
+
+/// Decides what a finished gate run means for `card` and keeps its timeout streak (any non-timeout result clears it).
+pub fn judge_gate_result(card: i64, ok: bool, out: &str) -> GateVerdict {
+    let mut streaks = TIMEOUT_STREAK.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+    let prev = streaks.iter().find(|(c, _)| *c == card).map_or(0, |(_, n)| *n);
+    streaks.retain(|(c, _)| *c != card);
+    if ok {
+        return GateVerdict::Pass;
+    }
+    if is_no_space(out) {
+        return GateVerdict::NoSpace;
+    }
+    if !is_timeout(out) {
+        return GateVerdict::CodeFailed;
+    }
+    if prev + 1 >= TIMEOUTS_BEFORE_STUCK {
+        // The streak is cleared: a person moving the card back starts a fresh count.
+        return GateVerdict::StuckInfra { last_command: last_command_of(out).map(str::to_string) };
+    }
+    streaks.push((card, prev + 1));
+    GateVerdict::Requeue
+}
+
+/// The coordinator notice for a gate stuck on infrastructure.
+pub fn stuck_infra_notice(card: i64, last_command: Option<&str>) -> String {
+    format!(
+        "[moe] gates of card #{card} timed out twice in a row (killed each time): the gate is stuck on infrastructure, not on the code. Last command seen: {}. The card went to needs_you with no heal attempt counted.",
+        last_command.unwrap_or("unknown")
+    )
 }
 
 /// Runs the gates (blocking; call off the UI thread, and through `run_in_gate_slot` to respect the cap).
@@ -433,7 +584,11 @@ fn run_gates_with(dir: &Path, config: &GateConfig, env: Vec<(&'static str, Strin
     // `({cmd}) 2>&1` groups the chain: unparenthesised, `2>&1` binds to the last command only, so an earlier
     // step's stderr (cargo's compile errors) used to land in `err` and be dropped. Anything still on stderr is
     // appended to the output as a safety net.
-    let r = run_process(command, "gates", timeout).map(|(s, out, err)| {
+    let last_cmd = std::sync::Mutex::new(None::<String>);
+    let r = crate::platform::run_in_process_group_observed(command, "gates", timeout, None, &|pid| {
+        *last_cmd.lock().unwrap_or_else(std::sync::PoisonError::into_inner) = last_command_under(pid);
+    })
+    .map(|(s, out, err)| {
         let out = if err.trim().is_empty() { out } else if out.is_empty() { err } else { format!("{out}\n{err}") };
         (s, out, String::new())
     });
@@ -462,8 +617,25 @@ fn run_gates_with(dir: &Path, config: &GateConfig, env: Vec<(&'static str, Strin
             });
             (false, format!("$ {cmd}\n{summary}"))
         }
-        Err(e) => (false, format!("gates timed out or failed to run: {e}")),
+        Err(e) if e.contains("timed out after") => {
+            // Only a timeout kills the process group (done by the platform runner, ADR 0021); a gate that ends by
+            // itself is never touched. No gate may leave a process alive on purpose (decision log, card #480). One
+            // case is fine: the sccache server is started by a rustc inside the gate, so it dies with the group,
+            // and it restarts by itself on the next sccache call.
+            // The whole process group was killed (so the slot frees now); this is not a code failure.
+            let last = last_cmd.lock().unwrap_or_else(std::sync::PoisonError::into_inner).clone();
+            tracing::warn!(dir = %dir.display(), last = ?last, "gates timed out; process group killed");
+            (false, format!("{TIMED_OUT} {} s (killed)\n$ {cmd}{}", timeout.as_secs(), last.map_or_else(String::new, |l| format!("\nlast command: {l}"))))
+        }
+        Err(e) => (false, format!("gates failed to run: {e}")),
     }
+}
+
+/// The slot queue is process-wide: tests that count or fill slots (or run an integrate) must not overlap.
+#[cfg(test)]
+pub(crate) fn queue_test_lock() -> std::sync::MutexGuard<'static, ()> {
+    static L: std::sync::Mutex<()> = std::sync::Mutex::new(());
+    L.lock().unwrap_or_else(std::sync::PoisonError::into_inner)
 }
 
 #[cfg(test)]
@@ -536,19 +708,28 @@ mod tests {
     fn three_gates_run_two_at_a_time_off_the_executor() {
         use std::sync::atomic::{AtomicUsize, Ordering::SeqCst};
         use std::sync::Arc;
+        let _q = queue_test_lock();
         let (now, peak, waited) = (Arc::new(AtomicUsize::new(0)), Arc::new(AtomicUsize::new(0)), Arc::new(AtomicUsize::new(0)));
         let rxs: Vec<_> = (0..3)
             .map(|_| {
                 let (now, peak, waited) = (now.clone(), peak.clone(), waited.clone());
                 let w = waited.clone();
+                let waited_job = waited.clone();
                 run_in_gate_slot(
                     move || {
                         w.fetch_add(1, SeqCst);
                     },
                     move || {
+                        let waited = waited_job.clone();
                         let n = now.fetch_add(1, SeqCst) + 1;
                         peak.fetch_max(n, SeqCst);
-                        std::thread::sleep(Duration::from_millis(300));
+                        // Hold the slot until a second job overlaps and the third has queued (a loaded machine may start the threads far apart),
+                        // bounded so a broken cap cannot hang the test.
+                        let until = std::time::Instant::now() + Duration::from_secs(20);
+                        while (peak.load(SeqCst) < MAX_CONCURRENT_GATES || waited.load(SeqCst) < 1) && std::time::Instant::now() < until {
+                            std::thread::sleep(Duration::from_millis(10));
+                        }
+                        std::thread::sleep(Duration::from_millis(100));
                         now.fetch_sub(1, SeqCst);
                     },
                 )
@@ -742,5 +923,123 @@ mod tests {
         let cfg = GateConfig::read(&root, &wt);
         assert_eq!(cfg.cmd.as_deref(), Some("go build ./... && go test ./..."));
         assert_eq!(cfg.timeout, Duration::from_mins(20));
+    }
+
+    // --- card #480: a gate that outlives its timeout is killed with its whole tree ---
+
+    #[cfg(unix)]
+    fn alive(pid: i32) -> bool {
+        // SAFETY-free probe through the shell: `kill -0` succeeds only for a live process.
+        std::process::Command::new("kill").args(["-0", &pid.to_string()]).stderr(std::process::Stdio::null()).status().is_ok_and(|s| s.success())
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_gate_that_sleeps_past_the_timeout_is_killed_with_its_child_and_frees_the_slot() {
+        let _q = queue_test_lock();
+        let d = moe_tmp::TempPath::new("moe-gates-480", "");
+        let _ = std::fs::remove_dir_all(&d);
+        std::fs::create_dir_all(&d).unwrap();
+        let pidfile = d.join("child.pid");
+        // The shell records the pid of a long sleeper it started, then waits on it.
+        let cmd = format!("sh -c 'echo $$ > {}; sleep 300' & wait", pidfile.display());
+        let dir = d.to_path_buf();
+        let rx = run_in_gate_slot(|| {}, move || run_gates_with(&dir, &GateConfig { cmd: Some(cmd), timeout: Duration::from_secs(5) }, vec![]));
+        let started = std::time::Instant::now();
+        let (ok, out) = futures::executor::block_on(rx).unwrap();
+        assert!(!ok && is_timeout(&out) && out.contains("(killed)"), "{out}");
+        assert!(out.starts_with("gates timed out after 5 s (killed)"), "{out}");
+        assert!(started.elapsed() < Duration::from_secs(30));
+        let pid: i32 = std::fs::read_to_string(&pidfile).unwrap().trim().parse().unwrap();
+        std::thread::sleep(Duration::from_millis(300));
+        assert!(!alive(pid), "the child of the gate shell must be gone");
+        assert!(last_command_of(&out).is_some(), "the notice names what was running: {out}");
+        // The slot is free: another job gets it at once.
+        let t = std::time::Instant::now();
+        futures::executor::block_on(run_in_gate_slot(|| {}, || ())).unwrap();
+        assert!(t.elapsed() < Duration::from_secs(30));
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
+    #[test]
+    fn a_timeout_does_not_use_an_auto_heal_attempt_and_two_in_a_row_are_infrastructure() {
+        let db = moe_db::Db::memory().unwrap();
+        let id = db.add_card(&moe_db::NewCard { project: "p".into(), title: "t".into(), ..Default::default() }).unwrap();
+        let timeout = format!("{TIMED_OUT} 1200 s (killed)\n$ x\nlast command: sccache rustc -vV");
+        // What the shell does: only CodeFailed bumps.
+        let apply = |v: &GateVerdict| if *v == GateVerdict::CodeFailed { db.bump_heal_attempts(id).unwrap(); };
+        let first = judge_gate_result(id, false, &timeout);
+        assert_eq!(first, GateVerdict::Requeue);
+        apply(&first);
+        let second = judge_gate_result(id, false, &timeout);
+        assert_eq!(second, GateVerdict::StuckInfra { last_command: Some("sccache rustc -vV".into()) });
+        apply(&second);
+        assert_eq!(db.card(id).unwrap().heal_attempts, 0, "timeouts never count as a code failure");
+        assert!(stuck_infra_notice(id, Some("sccache rustc -vV")).contains("sccache rustc -vV"));
+        // A code failure still counts, and a pass in between clears the streak.
+        let failed = judge_gate_result(id, false, "error[E0308]");
+        assert_eq!(failed, GateVerdict::CodeFailed);
+        apply(&failed);
+        assert_eq!(db.card(id).unwrap().heal_attempts, 1);
+        assert_eq!(judge_gate_result(id, false, &timeout), GateVerdict::Requeue);
+        assert_eq!(judge_gate_result(id, true, "ok"), GateVerdict::Pass);
+        assert_eq!(judge_gate_result(id, false, &timeout), GateVerdict::Requeue, "the streak was cleared by the pass");
+        assert_eq!(judge_gate_result(id, false, &format!("{NO_SPACE}: 1 GB")), GateVerdict::NoSpace);
+    }
+
+    #[test]
+    fn deepest_command_picks_the_newest_leaf_under_the_root() {
+        let t = |p: u32, pp: u32, st: u64, c: &str| (p, pp, st, c.to_string());
+        let table = [t(1, 0, 1, "launchd"), t(10, 1, 5, "sh gate"), t(11, 10, 6, "cargo build"), t(12, 11, 7, "sccache rustc -vV"), t(20, 1, 9, "unrelated")];
+        assert_eq!(deepest_command(&table, 10).as_deref(), Some("sccache rustc -vV"));
+        assert_eq!(deepest_command(&table, 12), None);
+    }
+
+    #[test]
+    fn slot_wait_limit_is_the_timeout_times_a_configurable_factor() {
+        let d = moe_tmp::TempPath::new("moe-slotwait", "");
+        let _ = std::fs::remove_dir_all(&d);
+        std::fs::create_dir_all(d.join(".moe")).unwrap();
+        assert_eq!(slot_wait_limit(&d), Duration::from_mins(30));
+        std::fs::write(d.join(".moe/worktree.toml"), "gates_timeout = 100\ngate_slot_wait_factor = 3.0\n").unwrap();
+        assert_eq!(slot_wait_limit(&d), Duration::from_mins(5));
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
+    #[test]
+    fn a_wait_past_the_limit_raises_the_stuck_callback_once_and_still_runs() {
+        use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering::SeqCst};
+        use std::sync::Arc;
+        let _q = queue_test_lock();
+        // Fill both slots (held until released), then queue a watched job whose limit is short.
+        let (release, held) = (Arc::new(AtomicBool::new(false)), Arc::new(AtomicUsize::new(0)));
+        let holders: Vec<_> = (0..MAX_CONCURRENT_GATES)
+            .map(|_| {
+                let (release, held) = (release.clone(), held.clone());
+                run_in_gate_slot(|| {}, move || {
+                    held.fetch_add(1, SeqCst);
+                    let until = std::time::Instant::now() + Duration::from_secs(30);
+                    while !release.load(SeqCst) && std::time::Instant::now() < until {
+                        std::thread::sleep(Duration::from_millis(10));
+                    }
+                })
+            })
+            .collect();
+        while held.load(SeqCst) < MAX_CONCURRENT_GATES {
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        let stuck = Arc::new(AtomicUsize::new(0));
+        let s = stuck.clone();
+        let rx = run_in_gate_slot_watched(Some((Duration::from_millis(150), Box::new(move || { s.fetch_add(1, SeqCst); }))), || {}, || 7);
+        let until = std::time::Instant::now() + Duration::from_secs(20);
+        while stuck.load(SeqCst) == 0 && std::time::Instant::now() < until {
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        release.store(true, SeqCst);
+        assert_eq!(futures::executor::block_on(rx).unwrap(), 7);
+        assert_eq!(stuck.load(SeqCst), 1);
+        for h in holders {
+            futures::executor::block_on(h).unwrap();
+        }
     }
 }

@@ -613,7 +613,13 @@ pub fn run_in_process_group(command: Command, label: &str, timeout: Duration) ->
     run_in_process_group_with_input(command, label, timeout, None)
 }
 
-pub fn run_in_process_group_with_input(mut command: Command, label: &str, timeout: Duration, input: Option<String>) -> Result<(ExitStatus, String, String), String> {
+pub fn run_in_process_group_with_input(command: Command, label: &str, timeout: Duration, input: Option<String>) -> Result<(ExitStatus, String, String), String> {
+    run_in_process_group_observed(command, label, timeout, input, &|_| {})
+}
+
+/// As `run_in_process_group_with_input`; `on_timeout` gets the group leader's pid right before the group is killed
+/// (the last chance to see what the tree was doing: Moe names the stuck command in its notice).
+pub fn run_in_process_group_observed(mut command: Command, label: &str, timeout: Duration, input: Option<String>, on_timeout: &dyn Fn(u32)) -> Result<(ExitStatus, String, String), String> {
     let mut child = command
         .process_group(0)
         .stdin(if input.is_some() { Stdio::piped() } else { Stdio::null() })
@@ -628,6 +634,7 @@ pub fn run_in_process_group_with_input(mut command: Command, label: &str, timeou
         match child.try_wait() {
             Ok(Some(s)) => break Ok(s),
             Ok(None) if Instant::now() >= deadline => {
+                on_timeout(child.id());
                 kill_group(child.id());
                 let _ = child.kill();
                 let _ = child.wait();

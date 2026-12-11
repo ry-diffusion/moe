@@ -10,7 +10,7 @@ use moe_host::store;
 use moe_host::orchestra::UNTRUSTED;
 use moe_host::orchestra::integrate::IntegrateRefusal;
 use moe_host::orchestra::cards::{moved_from, head_of_guarded, needs_brief, card_dir, gates_in_flight, reviewer_pick, result_is_current, decide_gate_failure, GateFailureAction, own_card_only, BoardListInputs, board_reads_job, board_list_body, MoveArgs, check_registered_project, is_wrong_repo_note, set_deps_fenced, moved_message};
-use moe_host::orchestra::{short, run_gates, run_in_gate_slot, waiting_for_slot_note, base_branch, reviewer_prompt, project_key, git, wip_limit, list_adrs, write_adr, adr_decision, AdrDecision, adr_on_base, set_base_branch, ensure_worktree, project_pick, role_pick, LEASE, worker_prompt, setup_worktree, clean_target, worktree_dir, is_no_space, max_heal_attempts, extract_gate_failure};
+use moe_host::orchestra::{short, run_gates, run_in_gate_slot_watched, slot_watchdog, judge_gate_result, GateVerdict, stuck_infra_notice, waiting_for_slot_note, base_branch, reviewer_prompt, project_key, git, wip_limit, list_adrs, write_adr, adr_decision, AdrDecision, adr_on_base, set_base_branch, ensure_worktree, project_pick, role_pick, LEASE, worker_prompt, setup_worktree, clean_target, worktree_dir, max_heal_attempts, extract_gate_failure};
 use super::spawn_adr_commit;
 
 
@@ -235,7 +235,8 @@ impl Moe {
         }
         let dir_after = dir.clone();
         // The commit the gates test is read inside the gate thread, once the slot is won: git never runs on the main thread.
-        let rx = run_in_gate_slot(
+        let rx = run_in_gate_slot_watched(
+            Some(slot_watchdog(&root, id)),
             move || {
                 let note = waiting_for_slot_note();
                 moe_host::store::log_card("gate log", id, "gate", &note);
@@ -302,22 +303,41 @@ impl Moe {
         if card.lane != "validating" {
             return;
         }
-        if ok {
-            // Gates pass: a reviewer with a clean context reads the diff before "ready".
-            store::send("heal reset", move |db| db.reset_heal_attempts(id));
-            // Written before the reviewer starts: a restart in between re-spawns the reviewer instead of re-running the gates.
-            if let Some(sha) = card.worktree.as_deref().and_then(|w| git(std::path::Path::new(w), &["rev-parse", "HEAD"]).ok()) {
-                moe_host::store::log_card("gate log", id, "gate", &format!("{}{sha}", moe_host::orchestra::resume::GATES_PASSED));
+        let verdict = judge_gate_result(id, ok, out);
+        match verdict {
+            GateVerdict::Pass => {
+                // Gates pass: a reviewer with a clean context reads the diff before "ready".
+                store::send("heal reset", move |db| db.reset_heal_attempts(id));
+                // Written before the reviewer starts: a restart in between re-spawns the reviewer instead of re-running the gates.
+                if let Some(sha) = card.worktree.as_deref().and_then(|w| git(std::path::Path::new(w), &["rev-parse", "HEAD"]).ok()) {
+                    moe_host::store::log_card("gate log", id, "gate", &format!("{}{sha}", moe_host::orchestra::resume::GATES_PASSED));
+                }
+                moe_host::store::log_card("gate log", id, "gate", "gates passed; clean-context review started");
+                self.spawn_reviewer(&card, cx);
+                return;
             }
-            moe_host::store::log_card("gate log", id, "gate", "gates passed; clean-context review started");
-            self.spawn_reviewer(&card, cx);
-            return;
-        }
-        // A full disk is not the code's fault: no heal round, no attempt counted; a person frees space and re-moves it.
-        if is_no_space(out) {
-            tracing::warn!(card = id, "gates stopped: {out}");
-            let _ = self.move_card(id, "needs_you", Some(&format!("{out}. Free some disk and move the card back to validating; the code was not judged.")), cx);
-            return;
+            // A full disk is not the code's fault: no heal round, no attempt counted; a person frees space and re-moves it.
+            GateVerdict::NoSpace => {
+                tracing::warn!(card = id, "gates stopped: {out}");
+                let _ = self.move_card(id, "needs_you", Some(&format!("{out}. Free some disk and move the card back to validating; the code was not judged.")), cx);
+                return;
+            }
+            // A killed timeout is not the code's fault either: no heal attempt is counted (ADR 0023). Once more, then a notice.
+            GateVerdict::Requeue => {
+                tracing::warn!(card = id, "gates timed out and were killed; running them once more");
+                moe_host::store::log_card("gate log", id, "gate", "gates timed out (killed); the slot is free, running them once more");
+                self.run_card_gates(card, cx);
+                return;
+            }
+            GateVerdict::StuckInfra { last_command } => {
+                tracing::warn!(card = id, ?last_command, "gates timed out twice in a row; stuck on infrastructure");
+                let notice = stuck_infra_notice(id, last_command.as_deref());
+                let project = PathBuf::from(&card.project);
+                let _ = self.move_card(id, "needs_you", Some(&notice), cx);
+                self.notify_coordinator(&project, notice, true, cx);
+                return;
+            }
+            GateVerdict::CodeFailed => {}
         }
         // The limit comes from the project root, never the worktree: the worker can edit its own copy.
         let limit = max_heal_attempts(&PathBuf::from(&card.project));

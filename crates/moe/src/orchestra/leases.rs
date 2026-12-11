@@ -18,6 +18,9 @@ impl Moe {
         if self.host.take_lid_warning() && self.notifications {
             crate::notify::post(&crate::notify::Note { title: self.i18n.t("lid-warning-title"), body: self.i18n.t("lid-warning-body"), target: crate::notify::Target::Lid });
         }
+        for (project, text) in moe_host::orchestra::drain_gate_notices() {
+            self.notify_coordinator(&project, text, true, cx);
+        }
         let now = std::time::SystemTime::now();
         let idle_on = self.idle_compaction_enabled;
         let due = self.host.idle_compactions_due(idle_on, now);
