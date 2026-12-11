@@ -31,6 +31,13 @@ impl Moe {
         self.host.post_named(name, f);
     }
 
+    /// Returns once every message posted before it has run (the mailbox is FIFO): the quit and the restart call it before the final save
+    /// and before the writer closes, so a post of the queue made just before leaving is not lost. Tests use it as their barrier.
+    /// False when the actor is gone.
+    pub(crate) fn barrier(&self) -> bool {
+        self.host.read("barrier", |_| ()).is_some()
+    }
+
     /// Re-reads the snapshot the actor published and draws it. The wake-up is a hint, the snapshot is the truth: calling this twice,
     /// late or out of order, shows the last state and nothing older.
     pub(crate) fn refresh_snapshot(&mut self, cx: &mut gpui::Context<Self>) {
@@ -453,6 +460,8 @@ impl Moe {
     }
 
     pub(crate) fn door_save_all(&self) -> moe_host::store::QuitStats {
+        // Every post made before the quit (a queue to persist, a save) runs first: the mailbox is FIFO, the barrier makes it explicit.
+        self.barrier();
         self.hread("door_save_all", move |host| {
         host.save_all()
         })
@@ -1974,5 +1983,37 @@ mod tests {
         });
         assert_eq!(answer, Some(1));
         assert_eq!(title.as_deref(), Some("async"));
+    }
+
+    /// Card #505: a queue posted just before quitting is saved. The actor is held busy while the post waits behind it; the quit path
+    /// (`save_all`, then the writer's flush) must not return before that post ran.
+    #[gpui::test]
+    fn the_quit_runs_every_pending_post_before_the_final_save(cx: &mut gpui::TestAppContext) {
+        let (m, vcx) = moe(cx);
+        let id = add_session(&m, vcx, "p505-quit", "chat", "/tmp/p505");
+        m.update(vcx, |m, _| {
+            m.with_host(move |h| {
+                let s = h.sessions.iter_mut().find(|s| s.id == id).unwrap();
+                s.queued.push(moe_host::session::PendingMessage::new("last words".into(), vec![], None));
+            });
+            let (hold_tx, hold_rx) = std::sync::mpsc::channel::<()>();
+            m.hpost("test: hold the actor", move |_| {
+                hold_rx.recv().ok();
+            });
+            m.persist_pending(); // queued behind the held message
+            std::thread::spawn(move || {
+                std::thread::sleep(std::time::Duration::from_millis(100));
+                hold_tx.send(()).ok();
+            });
+            m.save_all(); // the quit: returns only after the post ran
+            moe_host::store::flush();
+        });
+        let saved = moe_host::store::load_pending();
+        assert_eq!(saved.queued["p505-quit"][0].text, "last words", "the queue posted before the quit was written before the writer closed");
+        m.update(vcx, |m, _| {
+            m.with_host(move |h| h.sessions.iter_mut().find(|s| s.id == id).unwrap().queued.clear());
+            m.persist_pending();
+        });
+        crate::app::characterization::pending_on_disk(&m, vcx);
     }
 }
