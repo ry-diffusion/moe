@@ -841,3 +841,5 @@ retry-notice-exhausted = "{ $title }" was cut off by { $reason } and did not rec
 retry-notice-chat = "{ $title }" was cut off by { $reason }. Continue it when you are ready.
 set-auto-continue = Continue after transient errors
 set-auto-continue-hint = When a worker's or orchestrator's turn is cut off by the computer sleeping, a network error, an overloaded API or a cut stream, send one "continue" (30 s, 2 min, 10 min; at most 3 an hour). Off by default.
+lid-warning-title = Moe
+lid-warning-body = Agents working: with the lid closed on battery the Mac sleeps. Plug in with an external display or leave the lid open.

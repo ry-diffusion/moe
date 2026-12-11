@@ -257,6 +257,43 @@ impl crate::host::Host {
             }
             _ => {}
         }
+        self.lid_check(crate::platform::on_battery(), std::time::SystemTime::now());
+    }
+
+    /// The closed-lid-on-battery warning (card #459), after the guard was held or dropped: a change to battery
+    /// while held warns, and so does a wake whose sleep was a "Clamshell Sleep" while the guard was held (asked
+    /// of the system log off this thread; its answer is read on a later tick). The shell takes the warning with
+    /// [`Self::take_lid_warning`].
+    pub fn lid_check(&mut self, on_battery: Option<bool>, now: std::time::SystemTime) {
+        let held = self.keep_awake.is_some();
+        if let Some(answer) = self.lid_probe.as_ref().map(std::sync::mpsc::Receiver::try_recv) {
+            match answer {
+                Err(std::sync::mpsc::TryRecvError::Empty) => {}
+                Ok(clamshell) => {
+                    self.lid_probe = None;
+                    self.lid_warning |= self.lid.woke(held, clamshell);
+                }
+                Err(std::sync::mpsc::TryRecvError::Disconnected) => self.lid_probe = None,
+            }
+        }
+        self.lid_warning |= self.lid.observe(held, on_battery);
+        if let Some(since) = self.lid.tick_clock(now, held)
+            && self.lid_probe.is_none()
+        {
+            let (tx, rx) = std::sync::mpsc::channel();
+            let since = since.duration_since(std::time::UNIX_EPOCH).map_or(0, |d| i64::try_from(d.as_secs()).unwrap_or(0));
+            let probe = move || {
+                let _ = tx.send(crate::platform::clamshell_sleep_since(since));
+            };
+            if std::thread::Builder::new().name("moe-lid-probe".into()).spawn(probe).is_ok() {
+                self.lid_probe = Some(rx);
+            }
+        }
+    }
+
+    /// The lid warning is due: true once per ask, then it is cleared.
+    pub fn take_lid_warning(&mut self) -> bool {
+        std::mem::take(&mut self.lid_warning)
     }
 
     /// Before Moe quits to restart: asks `bridge` for a short keep-awake that outlives this process, but
@@ -476,6 +513,27 @@ mod keep_awake_bridge_tests {
 
         // A failing bridge is logged, not fatal, and still counts as asked.
         assert!(h.keep_awake_bridge_with(|| Err(std::io::Error::other("boom"))));
+    }
+
+    /// Card #459: the tick turns the pure rule into one pending warning, taken once.
+    #[test]
+    fn lid_warning_is_pending_until_taken() {
+        let mut h = Host::new();
+        let at = |s: u64| std::time::UNIX_EPOCH + std::time::Duration::from_secs(s);
+        h.keep_awake_mode = crate::keep_awake::KeepAwakeMode::Always;
+        h.keep_awake_tick(); // holds the guard (under test it holds nothing real)
+        h.lid_check(Some(false), at(100));
+        assert!(!h.take_lid_warning(), "on AC");
+        h.lid_check(Some(true), at(160));
+        assert!(h.take_lid_warning(), "unplugged while held");
+        assert!(!h.take_lid_warning(), "taken once");
+        h.lid_check(Some(false), at(220));
+        h.lid_check(Some(true), at(280));
+        assert!(!h.take_lid_warning(), "same stretch");
+        h.keep_awake_mode = crate::keep_awake::KeepAwakeMode::Off;
+        h.keep_awake_tick();
+        h.lid_check(Some(true), at(340));
+        assert!(!h.take_lid_warning(), "guard released: nothing to warn about");
     }
 
     /// Card #456: under test the guard starts no process, and the tick still holds it (same type as the real one).

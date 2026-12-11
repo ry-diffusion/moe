@@ -234,6 +234,11 @@ pub struct Host {
     pub keep_awake_count: usize,
     /// The last `KeepAwake::start` failed: warn once, not on every tick.
     pub keep_awake_failed: bool,
+    /// The closed-lid-on-battery warning (card #459): what it remembers, the asked-for sleep probe, and the
+    /// warning waiting for the shell to show it.
+    pub lid: crate::keep_awake::LidWatch,
+    pub lid_probe: Option<std::sync::mpsc::Receiver<bool>>,
+    pub lid_warning: bool,
     /// GitHub check runs being watched for a session (ADR 0022).
     pub check_watches: Vec<crate::checks::Watch>,
     pub runtime: Runtime,
@@ -310,6 +315,9 @@ impl Host {
             keep_awake_quiet_since: None,
             keep_awake_count: 0,
             keep_awake_failed: false,
+            lid: crate::keep_awake::LidWatch::default(),
+            lid_probe: None,
+            lid_warning: false,
             check_watches: Vec::new(),
             runtime: Runtime::start(),
             changes: Changes::default(),
