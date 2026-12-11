@@ -356,3 +356,116 @@ impl Moe {
         self.host.coord_later.remove(&id);
     }
 }
+
+impl Moe {
+    // ---- sleep (card #151) ----
+    /// When the agent account of session `sid` wakes up, if it sleeps.
+    pub(super) fn door_sleep_until(&self, sid: u64) -> Option<i64> {
+        self.host.session(sid).and_then(|s| self.host.sleep_until_of(s))
+    }
+
+    pub(super) fn door_sleep_until_key(&self, key: &str) -> Option<i64> {
+        self.host.sleeps.until(key)
+    }
+
+    pub(super) fn door_sleeps_json(&self) -> String {
+        self.host.sleeps.to_json()
+    }
+
+    pub(super) fn door_restore_cuts(&mut self, keys: &[String]) {
+        self.host.restore_cuts(keys);
+    }
+
+    /// The start of `key`'s sleep as this run first saw it (recorded now when it had none).
+    pub(super) fn door_sleep_first_seen(&mut self, key: &str, now: i64) -> i64 {
+        *self.host.sleep_started.entry(key.to_string()).or_insert(now)
+    }
+
+    pub(super) fn door_sleep_forget_start(&mut self, key: &str) {
+        self.host.sleep_started.remove(key);
+    }
+
+    /// Sets `key`'s wake time; `start` also records the sleep's start when it had none.
+    pub(super) fn door_sleep_set(&mut self, key: &str, until: i64, start: bool) -> moe_core::sleep::SleepChange {
+        let change = self.host.sleeps.set(key, until);
+        if start {
+            self.host.sleep_started.entry(key.to_string()).or_insert_with(super::sleep::now_secs);
+        }
+        change
+    }
+
+    pub(super) fn door_sleep_clear(&mut self, key: &str) -> bool {
+        self.host.sleeps.clear(key)
+    }
+
+    pub(super) fn door_cut_sessions_asleep(&mut self, agent: moe_acp::AgentKind, profile: Option<&str>) -> (usize, std::collections::BTreeSet<std::path::PathBuf>) {
+        self.host.cut_sessions_asleep(agent, profile)
+    }
+
+    /// What waking `key` does to each of its sessions, in order.
+    pub(super) fn door_wake_plan(&self, key: &str) -> Vec<(u64, moe_core::sleep::Wake)> {
+        let roster: Vec<moe_core::sleep::Sleeper> = self
+            .host
+            .sessions
+            .iter()
+            .map(|s| moe_core::sleep::Sleeper { id: s.id, key: moe_core::sleep::key(s.agent.code(), s.profile_id.as_deref()), role: s.role.as_str(), queued: s.queued.len() + s.queue.len(), cut: s.sleep_cut && !s.running && !s.connecting, archived: s.archived })
+            .collect();
+        moe_core::sleep::wake_plan(&roster, key)
+    }
+
+    pub(super) fn door_sleeps_due(&self, now: i64) -> Vec<String> {
+        self.host.sleeps.due(now)
+    }
+
+    /// Marks a probe of `key` as running; false when one already is.
+    pub(super) fn door_sleep_probe_begin(&mut self, key: &str) -> bool {
+        self.host.sleep_probing.insert(key.to_string())
+    }
+
+    pub(super) fn door_sleep_probe_end(&mut self, key: &str) {
+        self.host.sleep_probing.remove(key);
+    }
+
+    /// Checks the limits of `(agent, profile)` off the UI thread; the answer comes back as `SleepProbed`.
+    pub(super) fn door_probe_sleep(&mut self, key: String, expected_reset: i64, agent: moe_acp::AgentKind, profile: Option<String>) {
+        let dir = profile.as_deref().and_then(|p| self.host.agent_profiles.iter().find(|x| x.id == p)).map(|p| p.config_dir.clone());
+        self.host.probe_sleep(key, expected_reset, move || match (agent, dir) {
+            (moe_acp::AgentKind::Claude, None) => moe_host::limits::fetch_claude_limits(),
+            (moe_acp::AgentKind::Claude, Some(d)) => moe_host::limits::fetch_claude_limits_in(Some(&d)),
+            (moe_acp::AgentKind::Codex, None) => moe_host::limits::fetch_codex_limits(),
+            (moe_acp::AgentKind::Codex, Some(d)) => moe_host::limits::fetch_codex_limits_in(Some(&d)),
+            (moe_acp::AgentKind::Agy, _) => moe_host::limits::fetch_agy_limits(),
+        });
+    }
+
+    /// A probe answered: keeps its limits unless live ones are held, and says when the window blocking `(agent, profile)` resets.
+    pub(super) fn door_apply_probed_limits(&mut self, agent: moe_acp::AgentKind, profile: Option<String>, limits: Option<moe_host::limits::PlanLimits>, now: i64) -> Option<i64> {
+        let own = (agent, profile);
+        let live = self.host.profile_limits.get(&own).filter(|l| l.live_codex);
+        let still = live.or(limits.as_ref()).and_then(|l| if agent == moe_acp::AgentKind::Codex { l.codex_blocking_reset(now) } else { l.blocking_reset(now) });
+        if live.is_none() && let Some(l) = limits {
+            self.host.profile_limits.insert(own, l);
+        }
+        still
+    }
+}
+
+impl Moe {
+    // ---- the screens' reads of cards, personas and plugins ----
+    pub(crate) fn door_cards_by_id(&self) -> std::sync::Arc<std::collections::HashMap<i64, moe_db::Card>> {
+        self.host.cards_by_id.clone()
+    }
+
+    pub(crate) fn door_card(&self, id: i64) -> Option<moe_db::Card> {
+        self.host.cards_by_id.get(&id).cloned()
+    }
+
+    pub(crate) fn door_persona(&self, card: i64) -> Option<moe_host::orchestra::personas::PersonaView> {
+        self.host.personas_by_card.get(&card).cloned()
+    }
+
+    /// The plugin that is loading now, for the splash.
+    pub(crate) fn door_plugins_loading(&self) -> Option<String> {
+        self.host.plugins.shared.lock().unwrap().loading.clone()
+    }
+}

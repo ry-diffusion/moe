@@ -1,16 +1,16 @@
 //! Guard for card #503 (ADR 0061 step 3): the shell stops reaching into `Moe::host`. Counts `.host.` in the shell's own
 //! code (everything before a file's `#[cfg(test)]`; `characterization/`, the test-only `host_sessions.rs` and the door `host_door.rs` are skipped)
 //! and only lets the number go down. It reaches 0 by #464, and #502 (the swap of the Host's owner) waits for that.
-//! The session areas (connect, migrate, retry, load, read, write, send, queue, and the session views) must be at 0.
+//! The session areas (connect, migrate, retry, load, read, write, send, queue, sleep, sessions, and the views that read sessions) must be at 0.
 
 use std::path::{Path, PathBuf};
 
 /// Occurrences in the shell's non-test code, as of the last commit. Lower it when a slice removes accesses.
-const BASELINE: usize = 239;
+const BASELINE: usize = 202;
 
 /// The session areas of the shell (card #503), as slices land: no `.host.` may come back in these, whatever the baseline
 /// says. Each slice adds its file; the card is done when all of connect, migrate, retry, load, read, write, send and queue are here.
-const SESSION_AREAS: [&str; 9] = ["retry.rs", "load.rs", "queue.rs", "read.rs", "write.rs", "migrate.rs", "send.rs", "connect.rs", "sessions.rs"];
+const SESSION_AREAS: [&str; 14] = ["app/retry.rs", "app/load.rs", "app/queue.rs", "app/read.rs", "app/write.rs", "app/migrate.rs", "app/send.rs", "app/connect.rs", "app/sessions.rs", "app/sleep.rs", "view/chat.rs", "view/markdown.rs", "view/popovers.rs", "view/tools.rs"];
 
 fn rs_files(dir: &Path, out: &mut Vec<PathBuf>) {
     for e in std::fs::read_dir(dir).expect("read src dir").flatten() {
@@ -50,7 +50,8 @@ fn host_accesses_in_the_shell_only_go_down() {
 
 #[test]
 fn the_session_areas_do_not_touch_the_host() {
-    let bad: Vec<_> = per_file().into_iter().filter(|(f, _)| f.file_name().is_some_and(|n| SESSION_AREAS.iter().any(|a| n == *a)) && f.components().any(|c| c.as_os_str() == "app")).collect();
+    let src = Path::new(env!("CARGO_MANIFEST_DIR")).join("src");
+    let bad: Vec<_> = per_file().into_iter().filter(|(f, _)| f.strip_prefix(&src).is_ok_and(|r| SESSION_AREAS.iter().any(|a| r == Path::new(a)))).collect();
     assert!(bad.is_empty(), "session areas must use read-models, SessionEdit or typed Commands, not `.host.`: {bad:?}");
 }
 
