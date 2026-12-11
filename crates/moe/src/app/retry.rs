@@ -1,67 +1,39 @@
-//! The shell side of the automatic continue after a transient turn failure (card #458). The decisions are
-//! `moe_host::retry_host`; this file only starts the timer and the reachability probe, sends the text and shows the notice.
-
-use std::net::{TcpStream, ToSocketAddrs};
-use std::time::Duration;
+//! The shell side of the automatic continue after a transient turn failure (card #458, #508). The decisions, the timer, the
+//! reachability probe and the booking all run on the Host's actor (`moe_host::retry_host`); this file only posts the turn end and,
+//! when the Host parks a continue or a notice, sends the text and shows it.
 
 use gpui::Context;
-use moe_host::retry::TurnFailure;
-use moe_host::retry_host::{self, RetryOutcome, now_secs};
+use moe_host::retry::{TurnFailure, Transient};
+use moe_host::retry_host::{self, RetrySend, now_secs};
 
 use super::Moe;
 
-/// The API hosts of the two engines: reaching either one is enough to try again.
-const PROBE_HOSTS: [&str; 2] = ["api.anthropic.com:443", "chatgpt.com:443"];
-
-/// True when one of the engines' API hosts accepts a connection (blocking, up to 3 s each).
-fn reachable() -> bool {
-    PROBE_HOSTS.iter().any(|h| h.to_socket_addrs().is_ok_and(|mut a| a.any(|addr| TcpStream::connect_timeout(&addr, Duration::from_secs(3)).is_ok())))
-}
-
 impl Moe {
-    /// A worker or orchestrator turn ended (not an idle compaction): books the continue, or posts the notice.
-    pub(super) fn transient_turn_end(&mut self, sid: u64, failure: Option<&TurnFailure>, stopped: bool, cx: &mut Context<Self>) {
-        match self.door_retry_turn_end(sid, failure, stopped, now_secs()) {
-            RetryOutcome::Ignore => {}
-            RetryOutcome::Scheduled { after, reason } => {
-                tracing::info!(sid, after, reason = reason.code(), "turn cut off by a transient error; one automatic continue is booked");
-                cx.spawn(async move |this, cx| {
-                    cx.background_executor().timer(Duration::from_secs(after.max(0) as u64)).await;
-                    this.update(cx, super::Moe::retry_tick).ok();
-                })
-                .detach();
-            }
-            RetryOutcome::Notice { reason, exhausted } => {
-                let Some(s) = self.sessions().get(sid) else { return };
-                let title = if s.title().is_empty() { s.key().to_string() } else { s.title().to_string() };
-                let note = retry_host::notice_text(&self.i18n, &title, reason, exhausted);
-                tracing::info!(sid, reason = reason.code(), exhausted, "transient turn failure; no automatic continue, telling the orchestrator");
-                if let Some(project) = self.project_of(sid) {
-                    self.notify_coordinator(&project, note, false, cx);
-                }
-            }
-        }
+    /// A worker or orchestrator turn ended (not an idle compaction): the Host books the continue or parks the notice.
+    pub(super) fn transient_turn_end(&mut self, sid: u64, failure: Option<&TurnFailure>, stopped: bool, _cx: &mut Context<Self>) {
+        self.door_retry_turn_ended(sid, failure, stopped, now_secs());
     }
 
-    /// Sends the continues that are due: the minute tick and the booking timers call it. The probe runs off the UI
-    /// thread; the decision and the send happen back on it, so a session that moved on meanwhile is not touched.
-    pub fn retry_tick(&mut self, cx: &mut Context<Self>) {
-        let now = now_secs();
-        if !self.door_retry_begin_probe(now) {
-            return;
+    /// Asks the Host to send the continues that are due (the minute tick calls it). Never waits.
+    pub fn retry_tick(&mut self, _cx: &mut Context<Self>) {
+        self.door_retry_tick(now_secs());
+    }
+
+    /// A continue the Host decided to send: the shell writes the text and sends it as the user.
+    pub(super) fn apply_retry_send(&mut self, send: RetrySend, cx: &mut Context<Self>) {
+        let text = retry_host::continue_text(&self.i18n, send.reason);
+        tracing::info!(sid = send.sid, reason = send.reason.code(), "sending the automatic continue");
+        self.send_user(send.sid, text, vec![], cx);
+    }
+
+    /// A transient failure with no continue: tells the project's orchestrator.
+    pub(super) fn apply_retry_notice(&mut self, sid: u64, reason: Transient, exhausted: bool, cx: &mut Context<Self>) {
+        let Some(s) = self.sessions().get(sid) else { return };
+        let title = if s.title().is_empty() { s.key().to_string() } else { s.title().to_string() };
+        let note = retry_host::notice_text(&self.i18n, &title, reason, exhausted);
+        tracing::info!(sid, reason = reason.code(), exhausted, "transient turn failure; no automatic continue, telling the orchestrator");
+        if let Some(project) = self.project_of(sid) {
+            self.notify_coordinator(&project, note, false, cx);
         }
-        cx.spawn(async move |this, cx| {
-            let online = cx.background_executor().spawn(async { reachable() }).await;
-            this.update(cx, |this, cx| {
-                for send in this.door_retry_pass(now_secs(), online) {
-                    let text = retry_host::continue_text(&this.i18n, send.reason);
-                    tracing::info!(sid = send.sid, reason = send.reason.code(), "sending the automatic continue");
-                    this.send_user(send.sid, text, vec![], cx);
-                }
-                // A booking that had to wait (offline, just woke) is looked at again in a minute by the lease tick.
-            })
-            .ok();
-        })
-        .detach();
     }
 }

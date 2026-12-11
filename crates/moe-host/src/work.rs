@@ -32,6 +32,10 @@ pub struct Done {
     pub settings: Option<(Option<Vec<(String, String)>>, u64)>,
     pub sleeps: Vec<SleepProbed>,
     pub loaded: Vec<Loaded>,
+    /// Automatic continues that go out now (card #508): the shell sends the text.
+    pub retry_sends: Vec<crate::retry_host::RetrySend>,
+    /// A transient failure that gets no continue: the orchestrator is told (card #508).
+    pub retry_notices: Vec<(u64, crate::retry::Transient, bool)>,
 }
 
 impl Host {

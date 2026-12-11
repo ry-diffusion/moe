@@ -4,7 +4,6 @@
 //! send, queue) never write `.host.`; the ratchet in `characterization/host_access.rs` keeps it so.
 
 use moe_host::retry::TurnFailure;
-use moe_host::retry_host::{RetryOutcome, RetrySend};
 
 use std::sync::Arc;
 
@@ -152,25 +151,15 @@ impl Moe {
 
 impl Moe {
     // ---- retry (card #458) ----
-    pub(crate) fn door_retry_turn_end(&mut self, sid: u64, failure: Option<&TurnFailure>, stopped: bool, now: i64) -> RetryOutcome {
-        self.hcall("door_retry_turn_end", move |host| {
-        host.retry_turn_end(sid, failure, stopped, now)
-        })
+    /// Posted (card #508): the Host books the continue or parks the notice; the shell hears by `Done`.
+    pub(crate) fn door_retry_turn_ended(&self, sid: u64, failure: Option<&TurnFailure>, stopped: bool, now: i64) {
+        let failure = failure.cloned();
+        self.hpost("door_retry_turn_ended", move |host| host.retry_turn_ended(sid, failure.as_ref(), stopped, now));
     }
 
-    /// Notes the tick; true when a booking is due now and no probe is running (the probe is then marked running).
-    pub(crate) fn door_retry_begin_probe(&mut self, now: i64) -> bool {
-        self.hcall("door_retry_begin_probe", move |host| {
-        host.retry_tick_seen(now);
-        host.retry_next_due(now) == Some(0) && !std::mem::replace(&mut host.retry_probing, true)
-        })
-    }
-
-    pub(crate) fn door_retry_pass(&mut self, now: i64, online: bool) -> Vec<RetrySend> {
-        self.hcall("door_retry_pass", move |host| {
-        host.retry_probing = false;
-        host.retry_pass(now, online)
-        })
+    /// Posted: the probe, the decision and the booking all happen on the actor.
+    pub(crate) fn door_retry_tick(&self, now: i64) {
+        self.hpost("door_retry_tick", move |host| host.retry_tick(now));
     }
 }
 
