@@ -78,6 +78,11 @@ impl Runtime {
         Self { executor, stop: Some(stop), thread }
     }
 
+    /// The executor itself, for a task that spawns more tasks from off the actor (a connect forwards the holder's events).
+    pub fn executor(&self) -> Arc<smol::Executor<'static>> {
+        self.executor.clone()
+    }
+
     /// Runs `fut` on the host thread. Dropping the task cancels it; `detach` lets it run on its own.
     pub fn spawn<T: Send + 'static>(&self, fut: impl Future<Output = T> + Send + 'static) -> smol::Task<T> {
         self.executor.spawn(fut)

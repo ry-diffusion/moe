@@ -10,6 +10,7 @@ use moe_acp::{AcpError, AgentKind, Client, Event};
 use moe_core::Item;
 use serde_json::Value;
 
+use crate::edit::{ConnectStart, Edited, SessionEdit};
 use crate::host::Host;
 use crate::session::{ModelOpt, Session, is_placeholder_models, parse_models};
 
@@ -132,6 +133,155 @@ impl Host {
     pub fn set_lang(&mut self, lang: moe_i18n::Lang) {
         if self.i18n.lang != lang {
             self.i18n = moe_i18n::I18n::new(lang);
+        }
+    }
+
+    /// Connects a session to its agent (card #514), whole on the actor: marks it connecting, mints the token on moe-io, decides what the
+    /// agent is told, starts the holder and opens the session off the actor, and decides the outcome back on it. A connection superseded
+    /// meanwhile (stopped, migrated, reattached) changes nothing (ADR 0031/0033). The shell only flushes the queue and listens to the
+    /// event stream of the connect that won (`Done::connected`).
+    pub fn connect(&mut self, sid: u64) {
+        let Some(key) = self.session(sid).map(|s| s.key.clone()) else { return };
+        if !self.connect_allowed(sid) {
+            return;
+        }
+        // Connecting from now on: sends queue while the token is minted.
+        self.edit(sid, SessionEdit::SetConnecting(true));
+        let Some(me) = self.mailbox.clone() else {
+            self.edit(sid, SessionEdit::SetConnecting(false));
+            return;
+        };
+        // Minted at the first connect and kept (a reattached agent still holds the one it started with): an insert on moe-io.
+        self.runtime
+            .spawn(async move {
+                let token = crate::store::call("session token", move |db| db.ensure_session_token(&key, &moe_mcp::new_token())).await;
+                me.post_named("connect_with_token", move |h| h.connect_with_token(sid, token));
+            })
+            .detach();
+    }
+
+    /// The MCP servers every agent of session `sid` is offered: the plugins', and Moe's own (the session's token).
+    fn mcp_servers(&self, sid: u64, token: Option<String>) -> Vec<Value> {
+        let mut v = self.plugins.shared.lock().unwrap_or_else(std::sync::PoisonError::into_inner).mcp_servers();
+        match std::env::current_exe() {
+            Ok(exe) => {
+                let key = self.session(sid).map_or_default(|s| s.key.clone());
+                if let Some(token) = token {
+                    v.push(moe_mcp::server_entry(&exe, &key, &token));
+                } else {
+                    tracing::warn!(sid, "no session token; sessions MCP not offered to this agent");
+                }
+            }
+            Err(e) => tracing::warn!(error = %e, "no current exe; sessions MCP not offered"),
+        }
+        v
+    }
+
+    /// Extra env vars for spawning an agent under `profile_id` (`CLAUDE_CONFIG_DIR` / `CODEX_HOME`).
+    pub fn profile_env(&self, agent: AgentKind, profile_id: Option<&str>) -> Vec<(String, String)> {
+        let Some(pid) = profile_id else { return vec![] };
+        self.agent_profiles.iter().find(|p| p.id == pid && p.agent_kind() == Some(agent)).and_then(crate::accounts::AgentProfile::env_pair).into_iter().collect()
+    }
+
+    /// The token call landed: the session may be gone or connected meanwhile.
+    pub fn connect_with_token(&mut self, sid: u64, token: Option<String>) {
+        if self.session(sid).is_none() || !self.connect_allowed(sid) {
+            self.edit(sid, SessionEdit::SetConnecting(false));
+            return;
+        }
+        let Some(me) = self.mailbox.clone() else {
+            self.edit(sid, SessionEdit::SetConnecting(false));
+            return;
+        };
+        let mcp = self.mcp_servers(sid, token);
+        let thinking = self.thinking_display.clone();
+        let Some(Edited::Connect(ConnectStart { generation, connection, agent, cwd, profile_id })) = self.edit(sid, SessionEdit::BeginConnect) else { return };
+        let extra_env = self.profile_env(agent, profile_id.as_deref());
+        let card_of = |h: &Self| h.session(sid).filter(|s| matches!(s.role.as_str(), "worker" | "reviewer")).and_then(|s| s.card_id).and_then(|id| crate::store::read("session card", |db| db.card(id)));
+        let worktree = card_of(self).filter(|_| self.session(sid).is_some_and(|s| s.worktree.as_deref() == Some(s.cwd.as_path()))).map(|c| (std::path::PathBuf::from(c.project), c.id));
+        let worktree_project = worktree.as_ref().map(|(p, _)| p.clone());
+        // Workers and reviewers of a card run lean unless the project opted out (ADR 0037); chat and coordinator keep the full config.
+        let lean_project = card_of(self).filter(|_| agent == AgentKind::Claude).map(|c| std::path::PathBuf::from(c.project)).filter(|p| crate::orchestra::lean_agents(p));
+        let keep = lean_project.as_deref().map_or_default(crate::orchestra::lean_keep);
+        // The signature setting (card #496): the card's project when there is one, else the session's own folder.
+        let signature_project = worktree_project.clone().unwrap_or_else(|| cwd.clone());
+        let attribution = crate::attribution::effective(Some(&signature_project)).to_meta();
+        let Some(Edited::Meta(m)) = self.edit(sid, SessionEdit::ConnectMeta) else { return };
+        let meta = serde_json::json!({"model": m.model, "effort": m.effort, "thinking": thinking, "resume": m.resume, "permission_mode": m.perm_mode, "lean": lean_project.is_some(), "keep_mcp": keep, "attribution": attribution});
+        let key = m.key;
+        let (tx, rx) = futures::channel::mpsc::unbounded::<Event>();
+        let loaded = tx.clone();
+        let runtime = self.runtime.executor();
+        self.runtime
+            .spawn(async move {
+                // The agent runs under its own detached `moe hold`, so it outlives this app (restart, update, crash); events reach us through the holder's socket.
+                let (k, c2, env_hold) = (key.clone(), cwd.clone(), extra_env.clone());
+                let held = smol::unblock(move || {
+                    connection.with_holder(generation, || {
+                        if let Some((project, card)) = worktree {
+                            crate::orchestra::restore_session_worktree(&project, card, &c2).map_err(AcpError::Hold)?;
+                        }
+                        moe_acp::hold::spawn_with_env(&k, agent, &c2, &env_hold).and_then(|sock| Client::attach(&sock, 0))
+                    })
+                })
+                .await;
+                // Superseded before the holder started: whoever took over owns the state.
+                let Some(held) = held else { return };
+                if !current_on(&me, sid, generation).await {
+                    return;
+                }
+                let client = match held {
+                    Ok((c, mut events)) => {
+                        let fwd = tx.clone();
+                        runtime
+                            .spawn(async move {
+                                use futures::StreamExt as _;
+                                while let Some(e) = events.next().await {
+                                    if fwd.unbounded_send(e).is_err() {
+                                        break;
+                                    }
+                                }
+                            })
+                            .detach();
+                        Ok(c)
+                    }
+                    Err(e) => {
+                        tracing::warn!(sid, error = %e, "agent holder unavailable; running the agent inside Moe (it stops when Moe quits)");
+                        let cwd = cwd.clone();
+                        smol::unblock(move || Client::spawn_with_env(agent, &cwd, tx, &extra_env)).await
+                    }
+                };
+                let opened = async {
+                    let c = client?;
+                    let (id, result) = c.open_session_within(connect_timeout(agent), &cwd, mcp, meta).await?;
+                    let _ = loaded.unbounded_send(Event::Loaded);
+                    Ok::<_, AcpError>((c, id, result))
+                }
+                .await;
+                me.post_named("connect_landed", move |h| h.connect_landed(sid, generation, opened, rx));
+            })
+            .detach();
+    }
+
+    /// The open answered. A connection that is no longer current changes nothing; otherwise the session takes the result, plugins hear
+    /// of it, it is saved (the acp id is the resume token: a crash before the first turn would lose it) and the shell is told.
+    pub fn connect_landed(&mut self, sid: u64, generation: u64, opened: Result<(Arc<Client>, String, Value), AcpError>, events: futures::channel::mpsc::UnboundedReceiver<Event>) {
+        if !is_current_connection(&self.sessions, sid, generation) {
+            return;
+        }
+        let hint = self.i18n.t("connect-hint");
+        match self.apply_opened(sid, opened, &hint) {
+            Opened::Gone => {}
+            Opened::Ready { .. } => {
+                // Plugins (e.g. Backboard) hear about it; they never block the chat.
+                if let Some(s) = self.session(sid) {
+                    self.plugins.emit(moe_plugins::wit::Event::SessionStart(crate::plugin_glue::wit_session(s)));
+                }
+                self.save(sid);
+                self.done.lock().unwrap_or_else(std::sync::PoisonError::into_inner).connected.push(crate::work::Connected { sid, generation, events });
+                self.changes.notify(crate::host::Change::Done);
+            }
+            Opened::Failed => self.persist_pending(),
         }
     }
 
@@ -537,4 +687,9 @@ mod tests {
         h.sessions[0].running = false;
         assert_eq!(h.apply_agent_event(1, Event::Orphan(json!({"result": {"stopReason": "end_turn"}})), |_, _| false), Applied::Taken { retry_connect: false });
     }
+}
+
+/// Asks the actor whether `generation` is still the session's current connection (the off-actor half cannot look at the session itself).
+async fn current_on(me: &crate::actor::HostHandle, sid: u64, generation: u64) -> bool {
+    me.call_async("connect_current", move |h| is_current_connection(&h.sessions, sid, generation)).await.unwrap_or(false)
 }

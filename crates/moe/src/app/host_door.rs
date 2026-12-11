@@ -359,10 +359,9 @@ impl Moe {
         self.snap.plugin_shared.lock().unwrap_or_else(std::sync::PoisonError::into_inner).mcp_servers()
     }
 
-    pub(crate) fn door_connect_allowed(&self, sid: u64) -> bool {
-        self.hread("door_connect_allowed", move |host| {
-        host.connect_allowed(sid)
-        })
+    /// Posted (card #514): the Host connects the session whole and decides the outcome.
+    pub(crate) fn door_connect(&self, sid: u64) {
+        self.hpost("door_connect", move |host| host.connect(sid));
     }
 
     pub(crate) fn door_is_current_connection(&self, sid: u64, generation: u64) -> bool {
@@ -374,21 +373,6 @@ impl Moe {
     /// Posted (card #508): the Host marks the session, attaches and decides; the shell hears by `Done`.
     pub(crate) fn door_reattach(&self, sid: u64) {
         self.hpost("door_reattach", move |host| host.reattach(sid));
-    }
-
-    pub(crate) fn door_apply_opened(&mut self, sid: u64, opened: Result<(std::sync::Arc<moe_acp::Client>, String, serde_json::Value), moe_acp::AcpError>, hint: &str) -> moe_host::connect::Opened {
-        self.hcall("door_apply_opened", move |host| {
-        host.apply_opened(sid, opened, hint)
-        })
-    }
-
-    /// Plugins (e.g. Backboard) hear that session `sid` started; they never block the chat.
-    pub(crate) fn door_emit_session_start(&self, sid: u64) {
-        self.hpost("door_emit_session_start", move |host| {
-        if let Some(s) = host.session(sid) {
-            host.plugins.emit(moe_plugins::wit::Event::SessionStart(moe_host::plugin_glue::wit_session(s)));
-        }
-        });
     }
 
     pub(crate) fn door_observe_agent_event(&mut self, sid: u64, ev: &moe_acp::Event) -> Vec<moe_host::agent_event::UiEffect> {
@@ -1932,12 +1916,6 @@ impl Moe {
     pub(crate) fn door_council_decisions(&self, project: &str) -> Vec<moe_db::CouncilDecision> {
         self.hread("door_council_decisions", move |host| {
         host.council_cache.get(project).cloned().unwrap_or_default()
-        })
-    }
-
-    pub(crate) fn door_profile_env(&self, agent: moe_acp::AgentKind, profile_id: &str) -> Vec<(String, String)> {
-        self.hread("door_profile_env", move |host| {
-        host.agent_profiles.iter().find(|p| p.id == profile_id && p.agent_kind() == Some(agent)).and_then(moe_host::accounts::AgentProfile::env_pair).into_iter().collect()
         })
     }
 

@@ -577,12 +577,6 @@ impl Moe {
         self.door_council_decisions(project)
     }
 
-    /// Extra env vars for spawning an agent under `profile_id` (`CLAUDE_CONFIG_DIR` / `CODEX_HOME`).
-    pub fn profile_env(&self, agent: AgentKind, profile_id: Option<&str>) -> Vec<(String, String)> {
-        let Some(pid) = profile_id else { return vec![] };
-        self.door_profile_env(agent, pid)
-    }
-
     /// Display label for `profile_id`, if it refers to an extra profile of `agent`.
     pub fn profile_label(&self, agent: AgentKind, profile_id: Option<&str>) -> Option<String> {
         let pid = profile_id?;
