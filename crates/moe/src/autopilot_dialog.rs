@@ -64,7 +64,7 @@ impl Render for AutopilotDialog {
         let auto_on = moe_host::orchestra::autopilot_enabled(&project, has_orch);
         let gate_on = moe_host::orchestra::gate_enabled();
         let fsd_on = moe_host::orchestra::fsd_enabled(&project, has_orch);
-        let decisions = m.council_decisions(&project.display().to_string()).to_vec();
+        let decisions = m.council_decisions(&project.display().to_string());
         let (t_auto, t_gate, t_council) = (i.t("autopilot-section-autopilot"), i.t("autopilot-section-gate"), i.t("autopilot-section-council"));
         let (d_auto, d_gate, d_council) = (i.t("autopilot-tip"), i.t("consequences-gate-tip"), i.t("fsd-tip"));
         let (t_members, t_auto_pick, t_head, t_none, t_undo) = (i.t("council-members"), i.t("orch-reviewers-auto"), i.t("council-decisions"), i.t("council-empty"), i.t("council-overturn"));
