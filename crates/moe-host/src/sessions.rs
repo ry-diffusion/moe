@@ -161,7 +161,7 @@ impl Host {
         let s = self.session(sid)?;
         let items = match upto {
             Some(idx) => s.t.items[..=idx.min(s.t.items.len().saturating_sub(1))].to_vec(),
-            None => s.t.items.clone(),
+            None => s.t.items.to_vec(),
         };
         Some(ForkSeed { agent: s.agent, cwd: s.cwd.clone(), title: s.display_title().to_string(), items })
     }
@@ -170,7 +170,7 @@ impl Host {
     pub fn plant_fork(&mut self, id: u64, seed: ForkSeed) {
         if let Some(n) = self.session_mut(id) {
             n.title = format!("{} (fork)", seed.title);
-            n.t.items = seed.items;
+            n.t.items = seed.items.into();
             n.fork_context = true;
         }
     }
