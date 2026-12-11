@@ -256,27 +256,50 @@ fn cleaned_marker(dir: &Path) -> PathBuf {
     dir.parent().unwrap_or(dir).join(format!(".cleaned-{}", dir.file_name().map_or_else(String::new, |n| n.to_string_lossy().into_owned())))
 }
 
+/// What `clean_target_with` did.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Cleaned {
+    /// Removed; the bytes that were in it.
+    Removed(u64),
+    /// A build may be running in it (cargo lock held, a process in the worktree, or written moments ago): kept.
+    Live,
+    /// Not a Moe worker worktree, no Cargo.toml, no `target/`, or the delete failed.
+    Nothing,
+}
+
 /// Deletes a worker worktree's cargo `target/` once the card leaves building/validating (ADR 0036).
-/// Only inside Moe's worker worktrees root, never a project checkout. Blocking; returns whether it was removed.
+/// Only inside Moe's worker worktrees root, never a project checkout, and never one a build is using (card #495).
+/// Blocking; returns whether it was removed.
 pub fn clean_target(dir: &Path) -> bool {
+    let open = super::tmp_sweep::open_paths();
+    matches!(clean_target_with(dir, &|d| super::target_sweep::build_alive(d, open.as_deref())), Cleaned::Removed(_))
+}
+
+/// [`clean_target`] with the "is a build alive here" check supplied by the caller (the sweep reads `lsof` once for
+/// all its candidates).
+pub fn clean_target_with(dir: &Path, alive: &dyn Fn(&Path) -> bool) -> Cleaned {
     let target = dir.join("target");
     if !is_worker_worktree(dir) || !dir.join("Cargo.toml").exists() || !target.is_dir() {
-        return false;
+        return Cleaned::Nothing;
     }
+    if alive(dir) {
+        tracing::info!(dir = %dir.display(), "worker target kept: a build is alive in it");
+        return Cleaned::Live;
+    }
+    let size = super::tmp_sweep::dir_size(&target);
     // Rename first (atomic, outside the checkout so git never sees it): a quick return to building must not
     // find a half-deleted target/ and skip the warm-up.
     let nanos = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_nanos());
     let trash = dir.parent().unwrap_or(dir).join(format!(".trash-{}-{nanos}", dir.file_name().map_or_else(String::new, |n| n.to_string_lossy().into_owned())));
     let r = std::fs::rename(&target, &trash).and_then(|()| std::fs::remove_dir_all(&trash));
-    tracing::info!(dir = %dir.display(), ok = r.is_ok(), "worker target cleaned");
+    tracing::info!(dir = %dir.display(), ok = r.is_ok(), freed_bytes = size, "worker target cleaned");
     if let Err(e) = &r {
         // The half-deleted trash stays behind; `sweep_worktree_leftovers` retries it later.
         tracing::warn!(dir = %dir.display(), trash = %trash.display(), error = %e, "worker target removal failed; the trash is left for the sweep");
+        return Cleaned::Nothing;
     }
-    if r.is_ok() {
-        let _ = std::fs::write(cleaned_marker(dir), "");
-    }
-    r.is_ok()
+    let _ = std::fs::write(cleaned_marker(dir), "");
+    Cleaned::Removed(size)
 }
 
 /// `.trash-*` (a target whose delete failed) or `.cleaned-card-N` (a marker): the only names the sweep may touch.
@@ -391,11 +414,13 @@ mod tests {
         let (w, no_cargo) = (root.join("card-1"), root.join("card-2"));
         mk(&w, true);
         mk(&no_cargo, false);
-        assert!(clean_target(&w));
+        assert_eq!(clean_target_with(&w, &|_| true), Cleaned::Live, "a live build keeps it");
+        assert!(w.join("target/debug/x").exists());
+        assert_eq!(clean_target_with(&w, &|_| false), Cleaned::Removed(1));
         assert!(!w.join("target").exists() && w.join("Cargo.toml").exists());
         assert!(!std::fs::read_dir(&root).unwrap().any(|e| e.unwrap().file_name().to_string_lossy().starts_with(".trash-")), "no trash left");
         assert!(cleaned_marker(&w).exists(), "marker so setup warms it again");
-        assert!(!clean_target(&w), "nothing left to clean");
+        assert_eq!(clean_target_with(&w, &|_| false), Cleaned::Nothing, "nothing left to clean");
         assert!(!clean_target(&no_cargo) && no_cargo.join("target/debug/x").exists(), "no Cargo.toml: untouched");
         let _ = std::fs::remove_dir_all(&root);
         // outside the worktrees root (the project checkout, a temp dir): untouched
