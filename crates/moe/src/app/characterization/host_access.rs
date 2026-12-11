@@ -54,6 +54,13 @@ fn the_session_areas_do_not_touch_the_host() {
     assert!(bad.is_empty(), "session areas must use read-models, SessionEdit or typed Commands, not `.host.`: {bad:?}");
 }
 
+/// `host_sessions.rs` is a test-only module, so the ratchet skips it; it still must not reach into the Host.
+#[test]
+fn the_test_only_session_module_does_not_touch_the_host() {
+    let text = std::fs::read_to_string(Path::new(env!("CARGO_MANIFEST_DIR")).join("src/app/host_sessions.rs")).expect("host_sessions.rs");
+    assert_eq!(text.matches(".host.").count(), 0, "host_sessions.rs must use read-models and Moe::edit");
+}
+
 #[test]
 fn the_ratchet_sees_what_it_should() {
     assert_eq!(count_in("self.host.sessions\n    .host.current"), 2);
