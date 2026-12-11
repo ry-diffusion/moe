@@ -2,7 +2,7 @@
 //!
 //! A [`Client`] sends a [`Command`] and receives [`Envelope`]s. [`Transport::InProcess`] runs the
 //! commands against this process's own domain code: no socket, no listener. The host half lives
-//! in `app/read.rs` (`Moe::pump_in_process`); this module is plain data and has no GPUI.
+//! by `Host::serve_hub` (hub_serve.rs), on the actor's thread; this module is plain data and has no GPUI.
 //!
 //! Cost rule: nothing here runs per frame unless a view asked for it. The host pushes cheap
 //! change records into [`Hub`] only while somebody subscribed; delivery (sequence numbers,

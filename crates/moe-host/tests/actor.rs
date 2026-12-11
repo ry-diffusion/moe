@@ -249,14 +249,14 @@ fn the_lease_epoch_fence_is_a_check_and_set_on_the_actor() {
     let threads: Vec<_> = (0..4)
         .map(|_| {
             let (h, db, refused) = (h.clone(), db.clone(), refused.clone());
-            std::thread::spawn(move || {
+            std::thread::Builder::new().name("moe-stale-writer".into()).spawn(move || {
                 for _ in 0..25 {
                     let r = h.call("stale write", |_| set_deps_fenced(&mut db.lock().unwrap(), "worker", c, Some(e1), &[b])).unwrap();
                     if r.is_err() {
                         refused.fetch_add(1, Ordering::SeqCst);
                     }
                 }
-            })
+            }).unwrap()
         })
         .collect();
     for t in threads {

@@ -1,0 +1,45 @@
+//! Card #502, conditions of the orchestrator: the shell's door to the Host waits for the actor's mailbox in a handler
+//! (`hcall`/`hread`, timeout and a warning past 16 ms). Every door method that waits is a place the UI thread depends on the
+//! actor's latency, so the number only goes down; card #505 (the continuations in the actor, Events in the mirrors) takes it to 0.
+//! The reads a frame needs are not counted: they come from the snapshot the actor published.
+
+use std::path::Path;
+
+/// Door methods that wait for the mailbox, as of the last commit. Lower it when a commit removes one.
+const BASELINE: usize = 230;
+
+fn door() -> String {
+    std::fs::read_to_string(Path::new(env!("CARGO_MANIFEST_DIR")).join("src/app/host_door.rs")).expect("host_door.rs")
+}
+
+#[test]
+fn door_methods_that_wait_for_the_mailbox_only_go_down() {
+    let text = door();
+    let count = text.matches("self.hcall(\"").count() + text.matches("self.hread(\"").count();
+    assert_eq!(count, BASELINE, "{count} door methods wait for the actor: lower BASELINE in {} to {count} (never raise it)", file!());
+}
+
+/// Only the door talks to the mailbox: nothing else in the shell calls `call`, `read` or `post` on the handle, so the count above is the
+/// whole of what can make the UI wait.
+#[test]
+fn only_the_door_waits_for_the_mailbox() {
+    let src = Path::new(env!("CARGO_MANIFEST_DIR")).join("src");
+    let mut bad = vec![];
+    let mut stack = vec![src.clone()];
+    while let Some(d) = stack.pop() {
+        for e in std::fs::read_dir(&d).expect("read dir").flatten() {
+            let p = e.path();
+            if p.is_dir() {
+                stack.push(p);
+            } else if p.extension().is_some_and(|x| x == "rs") && !p.ends_with("app/host_door.rs") && !p.to_string_lossy().contains("characterization") {
+                let t = std::fs::read_to_string(&p).unwrap_or_default();
+                // The test modules at the bottom of a file are cut: they set state up through `with_host`.
+                let live = t.split("#[cfg(test)]").next().unwrap_or_default();
+                if live.contains("host.call(") || live.contains("host.read(") || live.contains("host.post(") || live.contains("host.call_quiet(") {
+                    bad.push(p.strip_prefix(&src).unwrap().to_path_buf());
+                }
+            }
+        }
+    }
+    assert!(bad.is_empty(), "only app/host_door.rs may wait for the Host's mailbox: {bad:?}");
+}
