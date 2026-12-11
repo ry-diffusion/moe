@@ -174,7 +174,7 @@ impl Moe {
     fn badge_for_card(&self, card_id: i64, role: &str, p: &Pal) -> Option<AnyElement> {
         use super::card_badge::{Badge, badge_kind};
         let (lane_code, back, reviewing, integrating) = self.card_badge_state(card_id)?;
-        let kind = badge_kind(role, lane_code, back, integrating, reviewing)?;
+        let kind = badge_kind(role, &lane_code, back, integrating, reviewing)?;
         let lane = |l: &str| (self.i18n.t(&format!("lane-{l}")), crate::board_view::lane_accent(l, p));
         let (ic, (label, color)) = match kind {
             Badge::Building => (ph!("wrench"), lane("building")),
@@ -246,7 +246,7 @@ impl Moe {
                 vis_ids.extend(drawn_order(&self.agent_groups(&ix, cid)));
             }
             let wts = self.worktrees_of(proj);
-            for (dir, b, _) in ix.chat_groups(proj, wts) {
+            for (dir, b, _) in ix.chat_groups(proj, &wts) {
                 for s in ix.chats_in_group(&dir, &b) {
                     vis_ids.push(s.id());
                     vis_ids.extend(ix.children(s.id()).iter().map(|c| c.id()));
@@ -426,7 +426,7 @@ impl Moe {
                                     if let Some(w) = ix.get(sid) {
                                         let role_name = match w.role() {
                                             // A worker with a persona shows its name instead of "Worker" (ADR 0046).
-                                            "worker" => self.persona_name(card_id).map_or_else(|| self.i18n.t("role-worker"), str::to_string),
+                                            "worker" => self.persona_name(card_id).unwrap_or_else(|| self.i18n.t("role-worker")),
                                             "reviewer" => self.i18n.t("role-reviewer"),
                                             other if !other.is_empty() => other.to_string(),
                                             _ => w.display_title().to_string(),
@@ -462,7 +462,7 @@ impl Moe {
                 }
             }
             // Worktrees nobody opened a session in yet stay folded, like Claude's "Hiding N worktrees".
-            let wts = self.worktrees_of(proj).to_vec();
+            let wts = self.worktrees_of(proj);
             let unused: Vec<_> = wts.iter().filter(|w| !live.contains(w.path.as_path())).cloned().collect();
             if !unused.is_empty() {
                 let shown = self.show_worktrees.contains(proj);
