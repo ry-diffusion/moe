@@ -89,3 +89,42 @@ impl Moe {
         self.host.card_view(card, shown)
     }
 }
+
+impl Moe {
+    // ---- write ----
+    pub(super) fn door_delivery_how(&self, user: bool, id: u64, priority: &str) -> Result<moe_host::mcp_rules::Delivery, String> {
+        self.host.delivery_how(user, id, priority)
+    }
+
+    pub(super) fn door_sender_label(&self, from: Option<u64>) -> String {
+        self.host.sender_label(from)
+    }
+
+    pub(super) fn door_start_target(&self, from: Option<u64>, agent: Option<&str>, cwd: Option<std::path::PathBuf>, default_agent: moe_acp::AgentKind, default_cwd: &std::path::Path) -> (moe_acp::AgentKind, std::path::PathBuf) {
+        self.host.start_target(from, agent, cwd, default_agent, default_cwd)
+    }
+
+    pub(super) fn door_name_new_session(&mut self, id: u64, title: Option<&str>, prompt: Option<&str>) {
+        self.host.name_new_session(id, title, prompt);
+    }
+
+    pub(super) fn door_stop_target(&self, from: Option<u64>, id: u64) -> Result<moe_host::write::StopTarget, String> {
+        self.host.stop_target(from, id)
+    }
+
+    pub(super) fn door_stash_image(&mut self, img: moe_core::Img) -> moe_proto::ImageRef {
+        self.host.stash_image(img)
+    }
+
+    pub(super) fn door_take_stashed(&mut self, r: &moe_proto::ImageRef) -> Result<moe_core::Img, moe_proto::ProtoError> {
+        self.host.take_stashed(r)
+    }
+
+    pub(super) fn door_apply_new_session_choices(&mut self, key: &str, model: Option<String>, effort: Option<String>, perm_mode: Option<String>) {
+        self.host.apply_new_session_choices(key, &model, &effort, &perm_mode);
+    }
+
+    pub(super) fn door_answer_plan(&self, sid: u64, index: usize, option_id: Option<&str>, answers: bool, remember: Option<moe_proto::Remember>) -> Result<moe_host::write::AnswerPlan, moe_proto::ProtoError> {
+        self.host.answer_plan(sid, index, option_id, answers, remember)
+    }
+}
