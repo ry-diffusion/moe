@@ -1216,3 +1216,54 @@ impl Moe {
         self.host.plan_new_project(picked)
     }
 }
+
+impl Moe {
+    // ---- permission rules, MCP and the host's change channel (card #464) ----
+    pub(crate) fn door_apply_rule_answer(&mut self, sid: u64, idx: usize, verdict: moe_core::permrules::Verdict, project: &str, lang: moe_i18n::Lang) -> bool {
+        self.host.apply_rule_answer(sid, idx, verdict, project, &moe_i18n::I18n::new(lang))
+    }
+
+    pub(crate) fn door_set_perm_rules(&mut self, rules: Vec<moe_core::permrules::PermRule>) {
+        self.host.set_perm_rules(rules);
+    }
+
+    pub(crate) fn door_resolve_session(&self, v: &str, caller: Option<u64>) -> Result<u64, String> {
+        self.host.resolve_session(v, caller)
+    }
+
+    pub(crate) fn door_list_sessions_data(&self, caller: Option<u64>, a: moe_host::mcp_rules::ListArgs<'_>) -> Result<(Option<String>, Vec<moe_proto::SessionInfo>), String> {
+        self.host.list_sessions_data(caller, &a)
+    }
+
+    pub(crate) fn door_session_data(&self, id: u64) -> Result<moe_proto::SessionInfo, String> {
+        self.host.session_data(id)
+    }
+
+    pub(crate) fn door_authenticate_call(&self, tool: &str, from: Option<&str>, token: Option<&str>) -> moe_host::mcp_rules::Caller {
+        self.host.authenticate_call(tool, from, token)
+    }
+
+    pub(crate) fn door_may_dismiss(&self, from: Option<u64>, id: u64) -> Result<(), String> {
+        self.host.may_dismiss(from, id)
+    }
+
+    pub(crate) fn door_publish_artifact(&mut self, from: Option<u64>, a: serde_json::Value) -> Result<String, String> {
+        self.host.publish_artifact(from, &a)
+    }
+
+    pub(crate) fn door_transcript_tool(&mut self, tool: &str, from: Option<u64>, a: serde_json::Value) -> Result<String, String> {
+        self.host.transcript_tool(tool, from, &a)
+    }
+
+    pub(crate) fn door_subscribe_changes(&self) -> futures::channel::mpsc::UnboundedReceiver<moe_host::host::Change> {
+        self.host.changes.subscribe()
+    }
+
+    pub(crate) fn door_take_done(&mut self) -> moe_host::work::Done {
+        self.host.take_done()
+    }
+
+    pub(crate) fn door_settings_landed(&mut self) {
+        self.host.settings_inflight = false;
+    }
+}
