@@ -9,6 +9,13 @@ use super::{add_session, moe, settle};
 fn a_quota_limit_puts_the_session_to_sleep_and_wake_now_ends_it(cx: &mut TestAppContext) {
     let (m, vcx) = moe(cx);
     let id = add_session(&m, vcx, "sl-k", "chat", "/tmp/sl-509");
+    // The settings live in a database every test of the binary shares: start from the default mode and from nobody asleep.
+    m.update(vcx, |m, _| {
+        m.with_host(|h| {
+            h.limit_mode = moe_core::sleep::LimitMode::default();
+            h.sleeps = moe_core::sleep::Sleeps::default();
+        });
+    });
     // The turn is running when the limit hits: the Host cuts it.
     m.update(vcx, |m, _| m.with_host(|h| h.sessions.iter_mut().find(|s| s.id == id).unwrap().running = true));
     m.update(vcx, |m, cx| m.turn_failed(id, "You've hit your usage limit", None, cx));

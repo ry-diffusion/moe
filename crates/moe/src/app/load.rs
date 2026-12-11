@@ -8,47 +8,7 @@ use gpui::Context;
 use super::*;
 use moe_host::store::LoadedTranscript;
 
-/// What the launch asks the system about each session, off the UI thread.
-pub(super) struct LaunchProbe {
-    /// Keys whose agent still runs under its holder.
-    pub(super) alive: std::collections::HashSet<String>,
-    /// Git branch of the working directory, for the rows saved without one.
-    pub(super) branches: std::collections::HashMap<String, String>,
-}
-
-/// `(key, cwd, archived, needs_branch)` per session. Also mints the tokens of sessions whose agent
-/// is not running (card #287), so they exist before anything reattaches or connects.
-fn launch_probe(sessions: &[(String, std::path::PathBuf, bool, bool)]) -> LaunchProbe {
-    let started = std::time::Instant::now();
-    let mut alive = std::collections::HashSet::new();
-    let mut branches = std::collections::HashMap::new();
-    for (key, cwd, _, needs_branch) in sessions {
-        if moe_acp::hold::alive(key) {
-            alive.insert(key.clone());
-        }
-        if *needs_branch && let Some(b) = moe_host::session::git_branch(cwd) {
-            branches.insert(key.clone(), b);
-        }
-    }
-    let rows: Vec<(&str, bool, bool)> = sessions.iter().map(|(k, _, archived, _)| (k.as_str(), *archived, alive.contains(k))).collect();
-    let keys = super::startup_token_keys(&rows);
-    if let Some(n) = moe_host::store::with("session tokens at startup", |db| db.ensure_session_tokens(&keys, moe_mcp::new_token)) {
-        tracing::info!(minted = n, "session tokens ensured at startup");
-    }
-    tracing::info!(alive = alive.len(), branches = branches.len(), ms = started.elapsed().as_millis() as u64, "launch probe done");
-    LaunchProbe { alive, branches }
-}
-
 impl Moe {
-    /// Launch: loads the transcripts of every session that is not archived (archived ones load when
-    /// opened), then reattaches, resumes and delivers what was pending.
-    pub(super) fn load_transcripts_at_launch(&mut self) {
-        let keys: Vec<String> = self.sessions().all().filter(|s| !s.archived() && !s.transcript_loaded()).map(|s| s.key().to_string()).collect();
-        // The probe (a socket connect per session, git for rows without a branch) runs beside the read.
-        let probe_for: Vec<(String, std::path::PathBuf, bool, bool)> = self.sessions().all().map(|s| (s.key().to_string(), s.cwd().to_path_buf(), s.archived(), s.branch_name().is_none())).collect();
-        self.door_load_transcripts("load transcripts", keys, Some(move || launch_probe(&probe_for)));
-    }
-
     /// Opens a session whose transcript is not in yet: loads it now.
     pub(super) fn ensure_loaded(&mut self, sid: u64, cx: &mut Context<Self>) {
         // The Host marks it loading and reads it off-thread (posted, nothing to wait for; card #507).
@@ -74,7 +34,7 @@ impl Moe {
     }
 
     /// After the launch load: what used to run in `Moe::new` once the transcripts were in memory.
-    pub(super) fn finish_launch(&mut self, probe: LaunchProbe, cx: &mut Context<Self>) {
+    pub(super) fn finish_launch(&mut self, probe: moe_host::lifecycle::LaunchProbe, cx: &mut Context<Self>) {
         self.launched = true;
         self.door_fill_branches(probe.branches);
         // Agents that kept running under their holders while Moe was closed.

@@ -22,11 +22,6 @@ impl Moe {
         sleep::clock(until, None)
     }
 
-    /// Marks the sessions a previous run left cut (called once after the sessions load).
-    pub(super) fn restore_cuts(&mut self) {
-        self.door_restore_saved_cuts();
-    }
-
     /// A turn failed with `msg`: the Host decides (a plan limit puts the agent to sleep; any other failure of a sleeping agent's session
     /// marks the turn as cut so it continues on wake) and parks what the shell shows.
     pub(super) fn turn_failed(&mut self, sid: u64, msg: &str, reported_at: Option<i64>, _cx: &mut Context<Self>) {

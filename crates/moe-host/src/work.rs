@@ -40,6 +40,8 @@ pub struct Done {
     pub settings: Option<(Option<Vec<(String, String)>>, u64)>,
     /// What the Host did to the sleeps (card #509): the shell shows the toast, tells the orchestrator and sends what a woken session sends.
     pub sleep_effects: Vec<crate::sleep_host::SleepEffect>,
+    /// Plugin ticks with something to run or draw (card #509): the shell runs the commands and repaints.
+    pub plugin_ticks: Vec<crate::plugin_glue::PluginTick>,
     /// Limits polls that landed (card #509): the shell takes the idle-compaction flag and repaints.
     pub limits_polled: Vec<crate::sleep_host::LimitsPolled>,
     pub loaded: Vec<Loaded>,

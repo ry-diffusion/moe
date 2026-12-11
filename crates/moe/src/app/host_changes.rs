@@ -40,7 +40,9 @@ impl Moe {
 
     /// Applies what the host's background work parked since the last time.
     fn apply_done(&mut self, cx: &mut Context<Self>) {
-        let done = self.door_take_done();
+        let done = std::mem::take(&mut *self.done.lock().unwrap_or_else(std::sync::PoisonError::into_inner));
+        // The actor republished before it parked this: the snapshot the shell draws from is the last one.
+        self.door_take_snapshot();
         if !done.checks.is_empty() {
             self.apply_check_results(done.checks, cx);
         }
@@ -68,6 +70,9 @@ impl Moe {
         for (sid, reason, exhausted) in done.retry_notices {
             self.apply_retry_notice(sid, reason, exhausted, cx);
         }
+        for tick in done.plugin_ticks {
+            self.apply_plugin_tick(tick, cx);
+        }
         for e in done.sleep_effects {
             self.apply_sleep_effect(e, cx);
         }
@@ -76,7 +81,7 @@ impl Moe {
         }
         for l in done.loaded {
             self.apply_loaded(l.transcripts, cx);
-            if let Some(probe) = l.probe.and_then(|p| p.downcast::<super::load::LaunchProbe>().ok()) {
+            if let Some(probe) = l.probe.and_then(|p| p.downcast::<moe_host::lifecycle::LaunchProbe>().ok()) {
                 self.finish_launch(*probe, cx);
             }
         }

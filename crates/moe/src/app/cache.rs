@@ -2,7 +2,6 @@ use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 use std::time::Duration;
 
-use gpui::Context;
 use moe_core::Img;
 
 use moe_host::orchestra::{base_branch, effective_pick, project_pick, wip_limit};
@@ -112,33 +111,6 @@ impl Moe {
         }
         self.notify_scheduled = true;
         self.door_frame_after(Duration::from_millis(16));
-    }
-
-    /// Refresh elapsed times and expire stale background activity.
-    pub(super) fn ensure_ticking(&mut self, cx: &mut Context<Self>) {
-        if self.ticking {
-            return;
-        }
-        self.ticking = true;
-        cx.spawn(async move |this, cx| {
-            loop {
-                cx.background_executor().timer(Duration::from_secs(1)).await;
-                let more = this
-                    .update(cx, |this, cx| {
-                        let more = this.door_tick_sessions();
-                        cx.notify();
-                        if !more {
-                            this.ticking = false;
-                        }
-                        more
-                    })
-                    .unwrap_or(false);
-                if !more {
-                    break;
-                }
-            }
-        })
-        .detach();
     }
 }
 
