@@ -24,7 +24,7 @@ impl Moe {
         for cid in coords {
             self.flush_coordinator(cid, cx);
         }
-        let ids: Vec<u64> = self.sessions().all().filter(|s| s.has_unsent()).map(|s| s.id()).collect();
+        let ids: Vec<u64> = self.sessions().all().filter(|s| s.has_unsent()).map(moe_proto::SessionRead::id).collect();
         for sid in ids {
             self.send_queued(sid, cx);
         }
