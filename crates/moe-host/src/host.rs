@@ -30,6 +30,8 @@ pub enum Change {
     CheckTick,
     /// Background work parked a result in [`Host::done`]; the UI drains it.
     Done,
+    /// The actor served the in-process hub: replies or events wait for a client, or a command waits for the shell.
+    Hub,
 }
 
 /// Fan-out of [`Change`]s to subscribers. Cheap to clone; dead subscribers are dropped on the next send.
@@ -217,7 +219,6 @@ pub struct Host {
     /// Discovered icon per project (`None` while it is being looked up or when there is none).
     pub project_icons: HashMap<PathBuf, Option<PathBuf>>,
     /// Per-project orchestrator settings read from SQLite (version of the board it was read at, when, the values).
-    pub board_prefs: std::cell::RefCell<HashMap<PathBuf, (u64, Instant, BoardPrefs)>>,
     // ---- sleeps, keep-awake and check watches (card #449, stage 3) ----
     /// Agents asleep on a plan limit and until when (card #151); persisted in the db.
     pub sleeps: moe_core::sleep::Sleeps,
@@ -306,7 +307,6 @@ impl Host {
             blob_stash: Vec::new(),
             worktrees: HashMap::new(),
             project_icons: HashMap::new(),
-            board_prefs: std::cell::RefCell::default(),
             sleeps: moe_core::sleep::Sleeps::default(),
             limit_mode: moe_core::sleep::LimitMode::default(),
             sleep_probing: std::collections::BTreeSet::new(),

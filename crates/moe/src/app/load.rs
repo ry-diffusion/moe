@@ -59,11 +59,9 @@ impl Moe {
 
     pub(super) fn apply_loaded(&mut self, loaded: Vec<LoadedTranscript>, cx: &mut Context<Self>) {
         let ids = self.door_apply_loaded(loaded);
-        // Reads parked for a transcript that just came in.
+        // Reads parked for a transcript that just came in: the actor serves them after this message.
         if moe_host::read::host_sessions_enabled() {
             self.sync_session_mirror(cx);
-        } else if !self.hub.idle() {
-            self.pump_in_process(cx);
         }
         if !self.launched {
             return;

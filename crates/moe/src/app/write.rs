@@ -18,7 +18,6 @@ use moe_proto::{Answered, Archived, BlobStored, Command, Delivered as DeliveredR
 use moe_host::mcp_rules::Delivery as How;
 use moe_host::write::{AnswerPlan, Failure, bad, delivered, missing, priority_code, refused};
 use super::*;
-use crate::client::Client;
 use moe_host::session::PendingMessage;
 
 /// What `deliver_message` did: the kind (`sent`, `steered`, `queued`, `interrupted`, or `held` when the loop guard
@@ -165,21 +164,11 @@ impl Moe {
         }
     }
 
-    /// Runs `cmd` through the in-process client and returns its reply: a send, a pump and a poll on the shared hub,
-    /// done before this returns. The UI uses it where it used to call `Moe` directly.
+    /// Runs `cmd` the way a client's command is run and returns its reply, done before this returns. The shell's own writes and
+    /// settings take no round trip through the hub (a pump on the UI thread was removed with the owner swap, card #502): the
+    /// command goes straight to the code that answers it. The UI uses it where it used to call `Moe` directly.
     pub(crate) fn ui_command(&mut self, cmd: Command, cx: &mut Context<Self>) -> Result<Reply, Failure> {
-        let mut client = self.ui_client.take().unwrap_or_else(|| self.hub.connect());
-        let id = client.send(cmd);
-        self.pump_in_process(cx);
-        let mut out = Err(ProtoError::new(ErrorCode::Internal, "the host did not answer"));
-        for env in client.poll() {
-            match env.event {
-                moe_proto::Event::Reply { id: rid, reply } if rid == id => out = Ok(reply),
-                moe_proto::Event::Error { id: Some(rid), error } if rid == id => out = Err(error),
-                _ => {}
-            }
-        }
-        self.ui_client = Some(client);
+        let out = self.shell_command(0, moe_proto::RequestId(0), &cmd, cx).unwrap_or_else(|| Err(ProtoError::new(ErrorCode::Internal, "the command answers later")));
         if let Err(ProtoError { code, message }) = &out {
             tracing::warn!(?code, %message, "in-process command refused");
         }
@@ -230,6 +219,7 @@ impl Moe {
 mod tests {
     use gpui::TestAppContext;
     use moe_core::Permission;
+    use crate::client::Client;
     use moe_proto::{Command, Delivery as Priority, ErrorCode, Event};
     use serde_json::{Value, json};
 
@@ -409,7 +399,7 @@ mod tests {
             t
         });
         let pull = |m: &gpui::Entity<Moe>, vcx: &mut gpui::VisualTestContext, client: &mut crate::client::Transport| {
-            m.update(vcx, Moe::pump_in_process);
+            crate::app::characterization::settle(&m, vcx);
             client.poll()
         };
         pull(&m, vcx, &mut client);
@@ -425,9 +415,9 @@ mod tests {
         set(&m, vcx, id, |s| s.t.items.push(moe_core::Item::Chapter { title: "later".into() }));
         let got = pull(&m, vcx, &mut client);
         let kinds: Vec<_> = got.iter().map(|e| e.event.kind()).collect();
-        assert_eq!(kinds, ["result", "item_appended", "item_updated"], "{kinds:?}");
-        assert!(matches!(&got[0].event, Event::Reply { id, reply: moe_proto::Reply::Answered(moe_proto::Answered { answered: true }) } if *id == cid));
-        let Event::ItemUpdated { index: 0, item: Item::Permission(p), .. } = &got[2].event else { panic!("{:?}", got[2].event) };
+        assert_eq!(kinds, ["item_appended", "item_updated", "result"], "{kinds:?}");
+        assert!(matches!(&got[2].event, Event::Reply { id, reply: moe_proto::Reply::Answered(moe_proto::Answered { answered: true }) } if *id == cid));
+        let Event::ItemUpdated { index: 0, item: Item::Permission(p), .. } = &got[1].event else { panic!("{:?}", got[1].event) };
         assert_eq!(p.answer.as_deref(), Some("Allow"));
         // Answered once: a second answer, an unknown option and a non-permission item are refused.
         for (index, option, code) in [(0, "yes", ErrorCode::Conflict), (1, "yes", ErrorCode::NotFound)] {
@@ -519,16 +509,5 @@ mod tests {
         m.update(vcx, |m, cx| m.archive_via_client(ids.clone(), cx));
         assert_eq!(archived(&m, vcx), [false, false, false]);
         assert_eq!(run(&m, vcx, Command::Archive { session_id: "nobody".into(), session_ids: vec![] }, None).unwrap_err().code, ErrorCode::NotFound);
-    }
-
-    /// The pump costs a check when nothing is queued and nobody follows: the composer's client adds no per-frame work.
-    #[gpui::test]
-    fn an_idle_pump_is_free(cx: &mut TestAppContext) {
-        let (m, vcx) = moe(cx);
-        m.update(vcx, |m, cx| {
-            assert!(m.hub.idle());
-            m.pump_in_process(cx);
-            assert!(m.hub.idle());
-        });
     }
 }
