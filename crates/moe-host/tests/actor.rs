@@ -570,3 +570,19 @@ fn a_connect_is_refused_while_a_reattach_is_in_flight() {
     h.post(|host| host.connect(99));
     h.read("barrier", |_| ()).unwrap();
 }
+
+/// Card #514: an action for a session the Host does not have (not added yet, or already deleted) is refused quietly, never a panic: a
+/// connect, the token landing of a connect, a connect landing, and a migration all leave the Host as they found it.
+#[test]
+fn actions_for_a_session_the_host_does_not_have_are_refused_quietly() {
+    let actor = actor_with(&["only"]);
+    let h = actor.handle();
+    h.post(|host| host.connect(99));
+    h.post(|host| host.connect_with_token(99, Some("t".into())));
+    h.post(|host| host.migrate_session(99, AgentKind::Codex, None, None));
+    h.post(|host| host.connect_landed(99, 1, Err(moe_acp::AcpError::Hold("x".into())), futures::channel::mpsc::unbounded().1));
+    h.read("barrier", |_| ()).unwrap();
+    let (n, parked) = h.read("state", |host| { let done = host.done.lock().unwrap(); (host.sessions.len(), done.migrated.len() + done.connected.len()) }).unwrap();
+    assert_eq!((n, parked), (1, 0));
+    assert!(h.call("still serving", |_| true).unwrap(), "the actor is alive");
+}
