@@ -184,11 +184,11 @@ pub struct Card {
     pub updated_at: i64,
 }
 
-/// A card sent back to the inbox (by the orchestrator or the user) loses its worker's lease.
 /// How long a `building` card may have neither holder nor lease before the lease tick sends it back to the inbox
 /// (seconds): room for a spawn whose lease write is still in flight.
 pub const UNHELD_GRACE: i64 = 120;
 
+/// A card sent back to the inbox (by the orchestrator or the user) loses its worker's lease.
 pub fn ends_lease_on_move(from: &str, to: &str) -> bool {
     to == "inbox" && from != "inbox"
 }
