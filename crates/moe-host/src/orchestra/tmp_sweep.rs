@@ -37,12 +37,12 @@ pub fn target_of(entry: &Path) -> Option<PathBuf> {
     }
 }
 
-fn secs(t: SystemTime) -> u64 {
+pub(super) fn secs(t: SystemTime) -> u64 {
     t.duration_since(UNIX_EPOCH).map_or(0, |d| d.as_secs())
 }
 
 /// Newest mtime in the top two directory levels of `dir` (builds touch `debug/`, `.fingerprint/`...).
-fn newest_mtime(dir: &Path, depth: u8) -> u64 {
+pub(super) fn newest_mtime(dir: &Path, depth: u8) -> u64 {
     let mut newest = std::fs::symlink_metadata(dir).and_then(|m| m.modified()).map_or(0, secs);
     if depth > 0
         && let Ok(rd) = std::fs::read_dir(dir)
@@ -74,7 +74,7 @@ pub fn dir_size(dir: &Path) -> u64 {
 
 /// Paths of every process's cwd and open files (`lsof`); None when it cannot be read, which
 /// makes the sweep refuse everything.
-fn open_paths() -> Option<Vec<PathBuf>> {
+pub(super) fn open_paths() -> Option<Vec<PathBuf>> {
     let out = std::process::Command::new("lsof").args(["-nP", "-Fn"]).output().ok()?;
     // lsof exits 1 when some entries were unreadable; no output at all is the failure.
     if out.stdout.is_empty() {
@@ -83,7 +83,7 @@ fn open_paths() -> Option<Vec<PathBuf>> {
     Some(String::from_utf8_lossy(&out.stdout).lines().filter_map(|l| l.strip_prefix('n')).filter(|p| p.starts_with('/')).map(PathBuf::from).collect())
 }
 
-fn used_by(entry: &Path, open: &[PathBuf]) -> bool {
+pub(super) fn used_by(entry: &Path, open: &[PathBuf]) -> bool {
     let real = entry.canonicalize().unwrap_or_else(|_| entry.to_path_buf());
     open.iter().any(|p| p.starts_with(entry) || p.starts_with(&real))
 }
@@ -151,7 +151,7 @@ pub fn sweep(now_secs: u64) -> u64 {
 }
 
 /// Sweeps if an hour has passed since the last one in this process. Cheap to call on every tick.
-pub fn sweep_if_due() {
+pub fn sweep_if_due(integrate_busy: bool) {
     let now = secs(SystemTime::now());
     let last = LAST_RUN.load(Ordering::Relaxed);
     if now.saturating_sub(last) < EVERY_SECS || LAST_RUN.compare_exchange(last, now, Ordering::Relaxed, Ordering::Relaxed).is_err() {
@@ -160,6 +160,8 @@ pub fn sweep_if_due() {
     std::thread::Builder::new().name("moe-tmp-sweep".into()).spawn(move || {
         let trash = super::worktree::sweep_worktree_leftovers(&crate::settings::data_dir().join("worktrees"));
         tracing::info!(freed_bytes = trash, "worktree sweep finished");
+        let targets = super::target_sweep::sweep_stale_targets(now, super::target_sweep::Policy::ROUTINE, integrate_busy);
+        tracing::info!(freed_bytes = targets, "stale target sweep finished");
         let freed = sweep(now);
         tracing::info!(freed_bytes = freed, "tmp sweep finished");
     }).expect("thread spawn");

@@ -775,6 +775,7 @@ autopilot-off = Autopilot off
 autopilot-tip = Autopilot: Moe integrates ready cards, starts the next inbox card when a worker slot frees and, for Moe's own project, rebuilds and restarts the app at a quiet moment. It only calls you when something needs you. Cards with high friction or irreversible impact wait for you before a worker starts.
 autopilot-disk-low = Autopilot paused: low disk
 autopilot-disk-low-body = Only { $gb } GB free; no worker starts and nothing integrates until there are { $need } GB.
+autopilot-disk-low-body-freed = Only { $gb } GB free ({ $freed } GB of old build targets were just cleaned); no worker starts and nothing integrates until there are { $need } GB.
 autopilot-landed = { $n ->
     [one] 1 change landed
    *[other] { $n } changes landed
