@@ -257,7 +257,7 @@ fn permission_items_keep_options() {
     let mut t = Transcript::default();
     t.push_permission(json!(7), &json!({"toolCall": {"title": "rm -rf build", "rawInput": {"command": ["rm", "-rf", "build"]}}, "options": [{"optionId": "a", "name": "Allow", "kind": "allow_once"}]}));
     let Item::Permission(p) = &t.items[0] else { panic!() };
-    assert_eq!((p.command.as_deref(), p.options[0].kind.as_str(), &p.rpc_id), (Some("rm -rf build"), "allow_once", &json!(7)));
+    assert_eq!((p.command.as_deref(), p.options[0].kind.as_str(), &p.rpc_id), (Some("rm -rf build"), "allow_once", &RpcId::Num(7)));
     assert_eq!(command_of(&json!({"CommandLine": "echo hi"})).as_deref(), Some("echo hi"));
 }
 
@@ -532,4 +532,15 @@ fn plain_acp_mcp_tools_and_permissions_get_pretty_labels_and_metadata() {
     assert_eq!(healed.server.as_deref(), Some("moe"));
     assert_eq!(healed.name.as_deref(), Some("restart_app"));
     assert_eq!(healed.title, "moe: restart app");
+}
+
+/// A JSON-RPC id is a number or a string, and a stored transcript holds it as such: the typed id writes and reads the same JSON.
+#[test]
+fn rpc_id_keeps_its_wire_shape() {
+    for (json, id) in [(json!(7), RpcId::Num(7)), (json!("req-1"), RpcId::Str("req-1".into()))] {
+        assert_eq!(serde_json::to_value(&id).unwrap(), json);
+        assert_eq!(serde_json::from_value::<RpcId>(json.clone()).unwrap(), id);
+        assert_eq!(RpcId::from_json(&json), id);
+        assert_eq!(id.to_json(), json);
+    }
 }

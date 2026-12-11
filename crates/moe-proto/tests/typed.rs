@@ -84,3 +84,30 @@ fn the_scan_catches_what_it_should() {
         assert!(offenders("x.rs", src).is_empty(), "false positive: {src}");
     }
 }
+
+/// Types the protocol carries from `moe-core` that still hold a `Value`. The list can only shrink: a new entry fails review.
+/// shortcut: `Tool.input` is the raw argument of an external MCP tool (arbitrary JSON); the opaque `ToolInput` newtype that
+/// removes it is a follow-up card of #491.
+const CORE_EXCEPTIONS: &[&str] = &["Tool.input"];
+
+#[test]
+fn the_moe_core_exceptions_are_the_named_ones() {
+    let dir = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../moe-core/src/transcript");
+    let mut found = Vec::new();
+    for file in ["items.rs", "tools.rs", "permission.rs", "mod.rs", "rev.rs"] {
+        let Ok(src) = fs::read_to_string(dir.join(file)) else { continue };
+        let src = src.split("#[cfg(test)]").next().unwrap();
+        let mut ty = String::new();
+        for line in src.lines() {
+            let t = line.trim_start();
+            if let Some(rest) = t.strip_prefix("pub struct ").or_else(|| t.strip_prefix("pub enum ")) {
+                ty = rest.split(|c: char| !c.is_alphanumeric()).next().unwrap_or("").to_string();
+            }
+            // `above_prompt` is `#[serde(skip)]`: it never goes on the wire.
+            if t.starts_with("pub ") && !t.starts_with("pub fn") && !t.contains("above_prompt") && names_value_or_map(t) {
+                found.push(format!("{ty}.{}", t.trim_start_matches("pub ").split(':').next().unwrap_or("")));
+            }
+        }
+    }
+    assert_eq!(found, CORE_EXCEPTIONS, "a moe-core type the protocol carries gained or lost a Value field (ADR 0058)");
+}

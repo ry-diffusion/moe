@@ -402,7 +402,7 @@ impl Moe {
         {
             tracing::info!(sid, option = %o.kind, "permission answered");
             if let Some(c) = client {
-                c.respond(p.rpc_id.clone(), moe_acp::permission_selected(&o.id));
+                c.respond(p.rpc_id.to_json(), moe_acp::permission_selected(&o.id));
             }
             p.answer = Some(o.name.clone());
         }
@@ -481,7 +481,7 @@ impl Moe {
         tracing::info!(sid, questions = answers.len(), "questions answered");
         p.answer = Some(answers.iter().map(|(_, c)| c.joined()).map(|a| if a == moe_core::NO_PREFERENCE { skipped.clone() } else { a }).collect::<Vec<_>>().join(" · "));
         if let Some(c) = client {
-            c.respond(p.rpc_id.clone(), moe_acp::permission_answered(&Value::Object(answers.iter().map(|(q, c)| (q.clone(), json!(c))).collect())));
+            c.respond(p.rpc_id.to_json(), moe_acp::permission_answered(&Value::Object(answers.iter().map(|(q, c)| (q.clone(), json!(c))).collect())));
         }
     }
 
