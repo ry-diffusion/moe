@@ -250,7 +250,7 @@ impl Host {
                 let workers = self.sessions.iter().filter(|s| s.card_id == Some(id) && s.role == "worker").map(|s| s.id).collect();
                 let now = self.cached_card(id);
                 let free_target = now.as_ref().filter(|c| super::cards::frees_target("building", &c.lane)).and_then(|c| c.worktree.clone().map(PathBuf::from));
-                let notice = now.as_ref().map(|c| (PathBuf::from(&c.project), if c.session_key.is_some() { format!("card #{id} \"{}\": its worker went silent and lost the lease; it is back in the inbox", c.title) } else { format!("card #{id} \"{}\": it was in building with no worker; it is back in the inbox so Autopilot can start one", c.title) }, c.urgent));
+                let notice = now.as_ref().map(|c| (PathBuf::from(&c.project), if !workers.is_empty() { format!("card #{id} \"{}\": its worker went silent and lost the lease; it is back in the inbox", c.title) } else { format!("card #{id} \"{}\": it was in building with no worker; it is back in the inbox so Autopilot can start one", c.title) }, c.urgent));
                 Expired { card: id, workers, now, free_target, notice }
             })
             .collect()
@@ -383,6 +383,10 @@ mod host_tests {
         let (project, text, urgent) = e[0].notice.clone().expect("notice");
         assert_eq!((project, urgent), (PathBuf::from("/tmp/leases-host"), false));
         assert!(text.contains("lost the lease"));
+        // No worker session at all: the notice does not blame one.
+        h.sessions.clear();
+        let text = h.expired_leases(vec![7])[0].notice.clone().expect("notice").1;
+        assert!(text.contains("no worker"), "{text}");
     }
 
     #[test]
