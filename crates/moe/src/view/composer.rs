@@ -11,7 +11,6 @@ use gpui::component::{Icon, h_flex, v_flex};
 use crate::app::Moe;
 use moe_host::queue::QueueAction;
 use crate::ph;
-use moe_host::session::Session;
 use crate::theme::{Pal, z};
 use super::*;
 
@@ -27,11 +26,11 @@ impl Moe {
     fn model_picker(&self, p: &Pal, cx: &mut Context<Self>) -> impl IntoElement {
         let i = &self.i18n;
         let entity = cx.entity();
-        let (agent, models, model, effort, locked) = match self.cur() {
+        let (agent, models, model, effort, locked) = match self.current() {
             Some(s) => {
-                let locked = s.client.is_some() || s.acp_id.is_some() || s.running || s.t.usage.turns > 0;
-                let models = if moe_host::session::is_placeholder_models(&s.models) { self.models_for(s.agent) } else { s.models.clone() };
-                (s.agent, models, s.model.clone(), s.effort.clone(), locked)
+                let agent = Self::agent_of(s);
+                let models = if moe_host::session::is_placeholder_models(s.models()) { self.models_for(agent) } else { s.models().to_vec() };
+                (agent, models, s.model().map(str::to_string), s.effort().map(str::to_string), s.engine_locked())
             }
             None => (self.agent, self.models_for(self.agent), self.new_model.clone(), self.new_effort.clone(), false),
         };
@@ -43,7 +42,7 @@ impl Moe {
             None => model_name,
         };
         let (agents_t, model_t, effort_t, migrate_t) = (i.t("pick-agent"), i.t("pick-model"), i.t("pick-effort"), i.t("m-migrate"));
-        let sid = self.cur().map(|s| s.id);
+        let sid = self.current_id();
         let effort_names: std::collections::HashMap<String, String> = ["low", "medium", "high", "xhigh", "max", "minimal", "none"].iter().map(|e| ((*e).to_string(), i.t(&format!("effort-{e}")))).collect();
         Button::new("model-picker").ghost().small().child(
             h_flex()
@@ -93,7 +92,7 @@ impl Moe {
 
     /// "Sleeping until 13:00 · Message will be sent at 13:00" with a Wake now button (card #151).
     fn sleep_band(&self, p: &Pal, cx: &mut Context<Self>) -> Option<AnyElement> {
-        let sid = self.cur()?.id;
+        let sid = self.current_id()?;
         let at = Self::sleep_clock(self.sleeping_until(sid)?);
         let i = &self.i18n;
         Some(h_flex().w_full().items_center().gap(z(8.)).px(z(12.)).py(z(6.)).text_size(z(12.5)).text_color(p.muted)
@@ -105,27 +104,26 @@ impl Moe {
     }
 
     fn queue_band(&self, p: &Pal, cx: &mut Context<Self>) -> Option<AnyElement> {
-        let s = self.cur()?;
-        let sid = s.id;
-        let messages: Vec<_> = [true, false].into_iter().flat_map(|steering| {
-            s.queued.iter().filter(move |m| m.steering == steering && m.system.is_none())
-        }).collect();
+        let s = self.current()?;
+        let sid = s.id();
+        let queued: Vec<_> = s.queued().filter(|m| m.system.is_none()).collect();
+        let mut messages: Vec<&moe_proto::QueuedRead<'_>> = Vec::new();
+        for steering in [true, false] {
+            messages.extend(queued.iter().filter(|m| m.steering == steering));
+        }
         let first = messages.first()?;
         let i = &self.i18n;
         let header = h_flex().w_full().justify_between().gap(z(8.))
             .child(div().flex_none().font_weight(FontWeight::SEMIBOLD).child(i.ta("queue-count", &[("n", (messages.len() as u64).into())])))
-            .when(s.queue_collapsed, |d| d.child(h_flex().flex_1().min_w_0().overflow_hidden().gap(z(6.)).text_color(p.muted)
+            .when(s.queue_collapsed(), |d| d.child(h_flex().flex_1().min_w_0().overflow_hidden().gap(z(6.)).text_color(p.muted)
                 .children(first.images.iter().take(THUMBS_SHOWN).map(|im| self.thumb(im, 20., p)))
                 .when(extra_thumbs(first.images.len()) > 0, |d| d.child(format!("+{}", extra_thumbs(first.images.len()))))
-                .child(div().min_w_0().truncate().child(first.text.clone()))))
+                .child(div().min_w_0().truncate().child(first.text.to_string()))))
             .child(Button::new("queue-toggle").ghost().xsmall()
-                .icon(Icon::empty().path(if s.queue_collapsed { ph!("caret-down") } else { ph!("caret-up") }))
-                .tooltip(i.t(if s.queue_collapsed { "queue-expand" } else { "queue-collapse" }))
+                .icon(Icon::empty().path(if s.queue_collapsed() { ph!("caret-down") } else { ph!("caret-up") }))
+                .tooltip(i.t(if s.queue_collapsed() { "queue-expand" } else { "queue-collapse" }))
                 .on_click(cx.listener(move |this, _, _, cx| {
-                    if let Some(s) = this.session_mut(sid) {
-                        s.queue_collapsed = !s.queue_collapsed;
-                        cx.notify();
-                    }
+                    this.toggle_queue_collapsed(sid, cx);
                 })));
         let entity = cx.entity();
         let labels = [(QueueAction::Edit, i.t("queue-edit")), (QueueAction::SendNow, i.t("queue-now")), (QueueAction::Remove, i.t("queue-remove"))];
@@ -135,7 +133,7 @@ impl Moe {
             let labels = labels.clone();
             h_flex().id(eid("queue-row", mid)).items_center().w_full().gap(z(8.)).py(z(5.)).border_t_1().border_color(p.line)
                 .child(icon(if m.steering { ph!("lightning") } else { ph!("clock") }, 15., if m.steering { p.acc } else { p.subtle }))
-                .child(div().flex_1().min_w_0().line_clamp(2).child(m.text.clone()))
+                .child(div().flex_1().min_w_0().line_clamp(2).child(m.text.to_string()))
                 .when(!m.images.is_empty(), |d| d.child(h_flex().flex_none().items_center().gap(z(4.)).children(m.images.iter().take(THUMBS_SHOWN).map(|im| self.thumb(im, 28., p)))
                     .when(extra_thumbs(m.images.len()) > 0, |d| d.child(div().text_color(p.muted).child(format!("+{}", extra_thumbs(m.images.len())))))))
                 .when(m.steering, |d| d.child(Button::new(eid("queue-now", mid)).ghost().xsmall().icon(Icon::empty().path(ph!("paper-plane-tilt")))
@@ -155,13 +153,13 @@ impl Moe {
                     }))
         }));
         Some(v_flex().mb(z(7.)).px(z(11.)).py(z(4.)).rounded(z(10.)).border_1().border_color(p.line).bg(p.fill)
-            .text_size(z(13.)).child(header).when(!s.queue_collapsed, |d| d.child(rows)).into_any_element())
+            .text_size(z(13.)).child(header).when(!s.queue_collapsed(), |d| d.child(rows)).into_any_element())
     }
 
     pub(super) fn composer(&self, p: &Pal, gutter: gpui::Pixels, cx: &mut Context<Self>) -> AnyElement {
         let i = &self.i18n;
         let p = *p;
-        let running = self.cur().is_some_and(|s| s.running);
+        let running = self.current().is_some_and(moe_proto::SessionRead::running);
         let empty = self.composer.read(cx).value().trim().is_empty() && self.attachments.is_empty() && self.design_refs.list.is_empty();
         let send_tip = i.t(if running { "queue-send" } else { "u-send" });
         let stop_tip = i.t("m-stop");
@@ -267,12 +265,12 @@ impl Moe {
             }
             list
         });
-        let cur_folder = self.cur().map_or_else(
+        let cur_folder = self.current().map_or_else(
             || self.cwd.file_name().map_or_else(|| self.cwd.display().to_string(), |n| n.to_string_lossy().into_owned()),
-            Session::folder,
+            moe_proto::SessionRead::folder,
         );
-        let cur_branch = self.cur().and_then(|s| s.branch_name.clone());
-        let can_pick_folder = self.cur().is_none();
+        let cur_branch = self.current().and_then(|s| s.branch_name().map(str::to_string));
+        let can_pick_folder = self.current().is_none();
         let attach_btn = cds_icon_btn("attach", ph!("plus"), IC_MD, false, true, i.t("attach"), p)
             .size(z(28.))
             .rounded(z(8.))
@@ -418,12 +416,12 @@ impl Moe {
             .into_any_element()
     }
 
-    pub(super) fn idle_compact_row(&self, s: &Session) -> Option<(String, String, bool)> {
+    pub(super) fn idle_compact_row(&self, s: &dyn SessionRead) -> Option<(String, String, bool)> {
         use moe_host::session::IdleCompactState;
         let i = &self.i18n;
         let now = std::time::SystemTime::now();
         let label = i.t("idle-compact-label");
-        match s.idle_compact_state(self.idle_compaction_enabled, self.limits_for(s.agent, s.profile_id.as_deref()), now) {
+        match s.idle_compact_state(self.idle_compaction_enabled, self.limits_for(Self::agent_of(s), s.profile_id()).is_some_and(moe_host::limits::PlanLimits::near_limit), now) {
             IdleCompactState::Scheduled(at) => {
                 let rem = at.duration_since(now).unwrap_or_default().as_secs();
                 let val = if rem < 60 {
@@ -446,7 +444,7 @@ impl Moe {
     }
 
     pub(super) fn limit_rows(&self) -> Option<Vec<LimitRow>> {
-        let (agent, profile_id) = self.cur().map_or((self.agent, None), |s| (s.agent, s.profile_id.as_deref()));
+        let (agent, profile_id) = self.current().map_or((self.agent, None), |s| (Self::agent_of(s), s.profile_id()));
         let lim = self.limits_for(agent, profile_id)?;
         let i = &self.i18n;
         let now = moe_host::limits::now_secs();
@@ -483,13 +481,13 @@ impl Moe {
     fn composer_context_ring(&self, p: &Pal, _cx: &mut Context<Self>) -> AnyElement {
         let i = &self.i18n;
         let p = *p;
-        let (pct, ctx_used, ctx_size, ctx_detail, cost, tokens, turns, elapsed_secs) = match self.cur() {
+        let (pct, ctx_used, ctx_size, ctx_detail, cost, tokens, turns, elapsed_secs) = match self.current() {
             Some(s) => {
-                let u = &s.t.usage;
+                let u = &s.transcript().usage;
                 let (used, size, pct) = session_context_usage(s);
                 let cost = u.cost.as_ref().map(|(a, c)| if c == "USD" { format!("{}{a:.2}", '$') } else { format!("{a:.2} {c}") });
-                let elapsed = u.agent_secs + s.turn_started.map_or(0, |t| t.elapsed().as_secs());
-                (pct, used, size, s.t.context.clone(), cost, u.tokens, u.turns, elapsed)
+                let elapsed = u.agent_secs + s.turn_started().map_or(0, |t| t.elapsed().as_secs());
+                (pct, used, size, s.transcript().context.clone(), cost, u.tokens, u.turns, elapsed)
             }
             None => (0., 0, 0, None, None, 0, 0, 0),
         };
@@ -504,7 +502,7 @@ impl Moe {
                     })
                     .collect()
             });
-        let idle_compact = self.cur().and_then(|s| self.idle_compact_row(s));
+        let idle_compact = self.current().and_then(|s| self.idle_compact_row(s));
         let popover = ContextPopover {
             pct,
             ctx_used,
@@ -545,7 +543,7 @@ impl Moe {
         let i = &self.i18n;
         let _ = p;
         let entity = cx.entity();
-        let current = self.cur().map_or_else(|| self.new_perm_mode.clone(), |s| s.perm_mode.clone());
+        let current = self.current().map_or_else(|| self.new_perm_mode.clone(), |s| s.perm_mode().to_string());
         // Claude's order and copy: label over a one-line description, check on the right.
         let modes: Vec<(String, String, String)> =
             ["auto", "default", "acceptEdits", "plan", "bypassPermissions"].iter().map(|m| ((*m).to_string(), i.t(&format!("perm-{m}")), i.t(&format!("perm-{m}-d")))).collect();

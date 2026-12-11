@@ -110,7 +110,7 @@ impl Moe {
     }
 
     fn session_row_inner(&self, s: &dyn SessionRead, indent: f32, title_override: Option<String>, show_badge: bool, visible: &Arc<Vec<u64>>, p: Pal, cx: &mut Context<Self>) -> impl IntoElement {
-        let on = self.host.current == Some(s.id());
+        let on = self.current_id() == Some(s.id());
         let multi_on = self.selected_sessions.contains(&s.id());
         let id = s.id();
         let title = title_override.unwrap_or_else(|| if s.display_title().is_empty() { self.i18n.t("untitled") } else { s.display_title().to_string() });
@@ -272,7 +272,7 @@ impl Moe {
             let folded = self.collapsed.contains(proj);
             let (busy, on) = {
                 let c = self.coordinator(proj).and_then(|c| self.sessions().get(c));
-                (c.is_some_and(moe_proto::SessionRead::working), c.is_some_and(|c| self.host.current == Some(c.id())))
+                (c.is_some_and(moe_proto::SessionRead::working), c.is_some_and(|c| self.current_id() == Some(c.id())))
             };
             let (pa, pb, pcb) = (proj.clone(), proj.clone(), proj.clone());
             let coord = self.coordinator(proj).and_then(|c| self.sessions().get(c));
@@ -679,7 +679,7 @@ impl Moe {
                     } else {
                         for h in hits.iter().cloned() {
                             let (hit_sid, hit_q) = (h.sid, q.clone());
-                            let active = self.host.current == Some(h.sid) && self.board.is_none();
+                            let active = self.current_id() == Some(h.sid) && self.board.is_none();
                             res = res.child(
                                 v_flex()
                                     .id(eid("sb-hit", h.sid))

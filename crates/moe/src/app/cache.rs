@@ -175,15 +175,15 @@ impl Moe {
         self.host.project_cards(project)
     }
 
-    pub fn review(&self, s: &moe_host::session::Session) -> std::rc::Rc<Vec<(String, usize, usize)>> {
-        let key = review_key(&s.t);
-        if let Some((k, f)) = self.review_cache.borrow().get(&s.id)
+    pub fn review(&self, s: &dyn moe_proto::SessionRead) -> std::rc::Rc<Vec<(String, usize, usize)>> {
+        let key = review_key(s.transcript());
+        if let Some((k, f)) = self.review_cache.borrow().get(&s.id())
             && *k == key
         {
             return f.clone();
         }
-        let f = std::rc::Rc::new(review_files(&s.t, &s.cwd));
-        self.review_cache.borrow_mut().insert(s.id, (key, f.clone()));
+        let f = std::rc::Rc::new(review_files(s.transcript(), s.cwd()));
+        self.review_cache.borrow_mut().insert(s.id(), (key, f.clone()));
         f
     }
 }

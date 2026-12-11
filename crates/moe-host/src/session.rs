@@ -143,23 +143,7 @@ pub const IDLE_COMPACT_FLOOR_TOKENS: u64 = 100_000;
 /// Fraction of the 1h prompt cache TTL at which idle compaction fires (0.9 × 60m = 54m).
 pub const IDLE_COMPACT_FRACTION: f64 = 0.9;
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum IdleCompactState {
-    /// Armed: will run `/compact` at `SystemTime` (before the 1h prompt cache expires).
-    Scheduled(std::time::SystemTime),
-    /// Currently running idle compaction.
-    Running,
-    /// Enabled for this Claude session; will arm once context reaches `min_tokens`.
-    BelowThreshold { min_tokens: u64 },
-    /// Paused because Claude's 5h or 7d usage limit is >= 90%.
-    NearLimit,
-    /// Already compacted while idle since the last user turn.
-    Done,
-    /// Explicitly disabled in `~/.claude/settings.json` or env.
-    Disabled,
-    /// Not applicable (non-Claude, 5m cache, busy, or cache already expired).
-    Inactive,
-}
+pub use moe_proto::IdleCompactState;
 
 pub fn idle_compact_min_tokens() -> u64 {
     std::env::var("CLAUDE_CODE_IDLE_COMPACT_MIN_TOKENS")
@@ -208,12 +192,7 @@ impl PendingMessage {
     }
 }
 
-#[derive(Clone, Debug, PartialEq)]
-pub struct ModelOpt {
-    pub id: String,
-    pub name: String,
-    pub efforts: Vec<String>,
-}
+pub use moe_proto::ModelOpt;
 
 /// Models listed before a session exists; the real list replaces it on connect.
 pub fn default_models(agent: AgentKind) -> Vec<ModelOpt> {
@@ -469,6 +448,11 @@ impl Session {
     }
 
     pub fn idle_compact_state(&self, enabled: bool, limits: Option<&crate::limits::PlanLimits>, now: std::time::SystemTime) -> IdleCompactState {
+        self.idle_compact_state_near(enabled, limits.is_some_and(crate::limits::PlanLimits::near_limit), now)
+    }
+
+    /// [`Self::idle_compact_state`] with the plan-limit check already answered (what a screen asks through `SessionRead`).
+    pub fn idle_compact_state_near(&self, enabled: bool, near_limit: bool, now: std::time::SystemTime) -> IdleCompactState {
         if self.agent != AgentKind::Claude {
             return IdleCompactState::Inactive;
         }
@@ -493,7 +477,7 @@ impl Session {
         if self.client.is_none() || self.working() || self.t.tasks_running() || !self.queued.is_empty() || has_pending_perm {
             return IdleCompactState::Inactive;
         }
-        if limits.is_some_and(crate::limits::PlanLimits::near_limit) {
+        if near_limit {
             return IdleCompactState::NearLimit;
         }
         // Only schedule when a 1h prompt cache is confirmed warm on this live process (matches Claude Code).
@@ -680,8 +664,23 @@ impl moe_proto::SessionRead for Session {
     fn model(&self) -> Option<&str> {
         self.model.as_deref()
     }
+    fn effort(&self) -> Option<&str> {
+        self.effort.as_deref()
+    }
+    fn perm_mode(&self) -> &str {
+        &self.perm_mode
+    }
+    fn models(&self) -> &[moe_proto::ModelOpt] {
+        &self.models
+    }
+    fn engine_locked(&self) -> bool {
+        self.client.is_some() || self.acp_id.is_some() || self.running || self.t.usage.turns > 0
+    }
+    fn idle_compact_state(&self, enabled: bool, near_limit: bool, now: std::time::SystemTime) -> moe_proto::IdleCompactState {
+        self.idle_compact_state_near(enabled, near_limit, now)
+    }
     fn queued(&self) -> Box<dyn Iterator<Item = moe_proto::QueuedRead<'_>> + '_> {
-        Box::new(self.queued.iter().map(|m| moe_proto::QueuedRead { id: m.id, text: &m.text, images: &m.images, system: m.system.as_deref(), steering: m.steering }))
+        Box::new(self.queued.iter().map(|m| moe_proto::QueuedRead { id: m.id, text: &m.text, images: &m.images, system: m.system.as_deref(), steering: m.steering, changing: m.changing }))
     }
 }
 
