@@ -4,14 +4,13 @@ use futures::channel::mpsc;
 use gpui::Context;
 use moe_acp::{AgentKind, Client, Event};
 use moe_plugins::wit;
-use moe_core::Item;
 use moe_i18n::I18n;
 use serde_json::{Value, json};
 
 use super::*;
 
 pub(super) use moe_host::send::AfterTurn;
-pub(super) use moe_host::connect::{Applied, Opened, ReattachPlan, connect_timeout, idle_compact_allowed, is_current_connection};
+pub(super) use moe_host::connect::{Applied, Opened, ReattachPlan, connect_timeout, is_current_connection};
 
 pub(super) async fn consume_agent_events(
     this: gpui::WeakEntity<Moe>,
@@ -59,9 +58,7 @@ impl Moe {
             return;
         }
         // Connecting from now on (as it always was after this check): sends queue while the token is minted.
-        if let Some(s) = self.session_mut(sid) {
-            s.connecting = true;
-        }
+        self.edit(sid, SessionEdit::SetConnecting(true));
         // Minted at the first connect and kept (a reattached agent still holds the one it started with): an
         // insert whose result is the token, so an awaited call on moe-io, never a sync write on the UI thread.
         cx.spawn(async move |this, cx| {
@@ -78,18 +75,12 @@ impl Moe {
     fn connect_with_token(&mut self, sid: u64, token: Option<String>, cx: &mut Context<Self>) {
         // The token call was awaited: the session may be gone or already connected meanwhile.
         if !self.host.sessions.iter().any(|s| s.id == sid) || !self.connect_allowed(sid) {
-            if let Some(s) = self.session_mut(sid) {
-                s.connecting = false;
-            }
+            self.edit(sid, SessionEdit::SetConnecting(false));
             return;
         }
         let mcp = self.mcp_servers(sid, token);
         let thinking = self.thinking_display.clone();
-        let Some(s) = self.session_mut(sid) else { return };
-        s.connecting = true;
-        let generation = s.connection.advance();
-        let connection = s.connection.clone();
-        let (agent, cwd, profile_id) = (s.agent, s.cwd.clone(), s.profile_id.clone());
+        let Some(Edited::Connect(moe_host::edit::ConnectStart { generation, connection, agent, cwd, profile_id })) = self.edit(sid, SessionEdit::BeginConnect) else { return };
         let extra_env = self.profile_env(agent, profile_id.as_deref());
         let worktree = self.host.sessions.iter().find(|s| s.id == sid)
             .filter(|s| matches!(s.role.as_str(), "worker" | "reviewer") && s.worktree.as_ref() == Some(&s.cwd))
@@ -109,11 +100,9 @@ impl Moe {
         // project follows that project's override. Every role goes through here (chat, workers, reviewers, council, coordinator).
         let signature_project = worktree_project.clone().unwrap_or_else(|| cwd.clone());
         let attribution = moe_host::attribution::effective(Some(&signature_project)).to_meta();
-        let Some(s) = self.session_mut(sid) else { return };
-        let meta = json!({"model": s.model, "effort": s.effort, "thinking": thinking, "resume": s.t.resume, "permission_mode": s.perm_mode, "lean": lean_project.is_some(), "keep_mcp": keep, "attribution": attribution});
-        // Antigravity resumes with session/load and replays its history: drop the replay.
-        s.replaying = s.agent == AgentKind::Agy && s.t.resume.is_some();
-        let key = s.key.clone();
+        let Some(Edited::Meta(m)) = self.edit(sid, SessionEdit::ConnectMeta) else { return };
+        let meta = json!({"model": m.model, "effort": m.effort, "thinking": thinking, "resume": m.resume, "permission_mode": m.perm_mode, "lean": lean_project.is_some(), "keep_mcp": keep, "attribution": attribution});
+        let key = m.key;
         let (tx, rx) = mpsc::unbounded::<Event>();
         let loaded = tx.clone();
         cx.spawn(async move |this, cx| {
@@ -308,11 +297,7 @@ impl Moe {
             self.council_permission(sid, idx, cx);
         }
         // Work the agent does on its own (a background task woke it) counts as activity.
-        if let Some(s) = self.session_mut(sid)
-            && s.t.awake.is_some()
-        {
-            s.last_activity = std::time::SystemTime::now();
-        }
+        self.edit(sid, SessionEdit::TouchActivityIfAwake);
         self.ensure_ticking(cx);
         // The host path (ADR 0049, 1.6): what the fold just changed reaches the client mirror as events.
         if moe_host::read::host_sessions_enabled() {
@@ -330,20 +315,7 @@ impl Moe {
     /// Fires a silent `/compact` while a Claude session is idle (just before the 1h prompt cache expires).
     pub fn start_idle_compaction(&mut self, sid: u64, cx: &mut Context<Self>) {
         let asleep = self.sleeping_until(sid).is_some();
-        let Some(s) = self.session_mut(sid) else { return };
-        if !idle_compact_allowed(s.running, s.connecting, s.client.is_some() && s.acp_id.is_some(), s.idle_compacting, asleep) {
-            return;
-        }
-        tracing::info!(sid, key = %s.key, "starting idle compaction before prompt cache expires");
-        s.idle_compacting = true;
-        if s.idle_compacted_at != Some(s.last_activity) {
-            s.idle_compact_failures = 0;
-            s.idle_compact_failed_at = None;
-        }
-        s.idle_compacted_at = Some(s.last_activity);
-        if !s.t.items.iter().rev().take(3).any(|it| matches!(it, Item::Compact { done: false, .. })) {
-            s.t.items.push(Item::Compact { done: false, from: 0, to: None, idle: true });
-        }
+        let Some(Edited::Started(true)) = self.edit(sid, SessionEdit::StartIdleCompaction { asleep }) else { return };
         self.send_blocks(sid, vec![json!({"type": "text", "text": "/compact"})], cx);
         cx.notify();
     }

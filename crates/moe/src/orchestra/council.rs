@@ -4,6 +4,7 @@ use moe_core::council as cn;
 use moe_db::Card;
 use moe_proto::{ErrorCode, Overturned, ProtoError, Reply, RequestId, SettingsValues};
 use crate::app::Moe;
+use moe_host::edit::SessionEdit;
 use moe_host::store;
 use moe_host::orchestra::{autopilot_enabled, short};
 use moe_host::orchestra::council::{set_fsd, budget, Subject, PERMISSION_QUESTION, Admit, Action, OverturnRefusal, Job, Outcome, ts};
@@ -60,11 +61,7 @@ impl Moe {
             Action::MovedOn | Action::Recorded => {}
             Action::Permission { sid, idx, yes, choice } => {
                 let note = self.i18n.ta(if yes { "council-allowed" } else { "council-rejected" }, &[("choice", choice.into())]);
-                if let Some(s) = self.session_mut(sid)
-                    && matches!(s.t.items.get(idx), Some(moe_core::Item::Permission(p)) if p.answer.is_none())
-                {
-                    moe_host::perm::answer_permission_by_council(s, idx, yes, note);
-                }
+                self.edit(sid, SessionEdit::CouncilAnswer { idx, yes, note });
             }
             // Back to the inbox: Autopilot starts it and the gate finds the acknowledgement.
             Action::StartCard { card } => {

@@ -6,6 +6,7 @@ use moe_db::{Card, NewCard};
 use serde_json::{Value, json};
 
 use crate::app::{McpStep, Moe};
+use moe_host::edit::{Assign, SessionEdit};
 use moe_host::store;
 use moe_host::orchestra::UNTRUSTED;
 use moe_host::orchestra::integrate::IntegrateRefusal;
@@ -270,15 +271,7 @@ impl Moe {
         let orch = parent.and_then(|c| self.host.sessions.iter().find(|s| s.id == c)).map_or(self.agent, |s| s.agent);
         let (agent, model) = reviewer_pick(project_pick(&project, "reviewer_agent").as_deref(), project_pick(&project, "reviewer_model"), orch);
         let sid = self.create_background_session(agent, dir, parent, card.branch.clone(), cx);
-        if let Some(s) = self.session_mut(sid) {
-            s.role = "reviewer".into();
-            if model.is_some() {
-                s.model = model;
-            }
-            s.level = moe_core::Level::Off;
-            s.card_id = Some(card.id);
-            s.title = format!("#{} {}", card.id, card.title);
-        }
+        self.edit(sid, SessionEdit::Assign(Assign { role: Some("reviewer"), model, level: Some(moe_core::Level::Off), card_id: Some(card.id), title: Some(format!("#{} {}", card.id, card.title)), ..Default::default() }));
         self.save(sid);
         tracing::info!(card = card.id, sid, "clean-context reviewer started");
         let frames = store::read("card frames", |db| db.card_frames(card.id)).unwrap_or_default();
@@ -442,11 +435,7 @@ impl Moe {
             }
             let (Some(base), Some(brief)) = (base_branch(std::path::Path::new(&card.project)), moe_host::orchestra::autopilot::last_brief(id)) else { continue };
             // The unsent brief is already in the transcript; sending it again must not show it twice.
-            if let Some(s) = self.session_mut(sid)
-                && matches!(s.t.items.last(), Some(moe_core::Item::User { system: Some(k), .. }) if k == "worker")
-            {
-                s.t.items.pop();
-            }
+            self.edit(sid, SessionEdit::PopUnsentBrief);
             tracing::info!(sid, card = id, "resuming a worker whose brief never went out");
             self.start_worker_brief(sid, id, PathBuf::from(&card.project), base, card.lease_epoch, brief, cx);
         }
@@ -769,18 +758,8 @@ impl Moe {
         // Autopilot spawns with no caller; the worker still nests under the orchestrator in the sidebar.
         let parent = from.or_else(|| self.coordinator(project));
         let sid = self.create_background_session(agent, dir.clone(), parent, Some(branch.clone()), cx);
-        let skey = self.session_mut(sid).map_or_default(|s| s.key.clone());
-        if let Some(s) = self.session_mut(sid) {
-            s.role = "worker".into();
-            s.level = moe_core::Level::Off;
-            if model.is_some() {
-                s.model = model;
-            }
-            s.card_id = Some(id);
-            s.branch_name = Some(branch.clone());
-            s.worktree = Some(dir.clone());
-            s.title = format!("#{id} {}", card.title);
-        }
+        let skey = self.session_key_of(sid);
+        self.edit(sid, SessionEdit::Assign(Assign { role: Some("worker"), level: Some(moe_core::Level::Off), model, card_id: Some(id), branch_name: Some(branch.clone()), worktree: Some(dir.clone()), title: Some(format!("#{id} {}", card.title)), ..Default::default() }));
         self.save(sid);
         // The lease is a check-and-set that decides who owns the card: an awaited call on moe-io, never on the UI
         // thread. Until it lands the cards cache already shows the holder (and the building lane), so a second

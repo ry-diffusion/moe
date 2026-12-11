@@ -3,7 +3,6 @@ use std::time::Duration;
 
 use futures::future::Either;
 use gpui::{ClipboardEntry, ClipboardItem, Context, Window};
-use moe_core::orchestrator::Decision;
 use moe_core::{Img, Item};
 use serde_json::{Value, json};
 
@@ -290,8 +289,8 @@ impl Moe {
 
     /// An image prompt finished encoding: sends it, and any later prompts that were waiting behind it.
     fn slot_ready(&mut self, sid: u64, slot: u64, blocks: Vec<Value>, first: bool, cx: &mut Context<Self>) {
-        let Some(s) = self.session_mut(sid) else { return };
-        for (blocks, first) in s.fill_slot(slot, blocks, first) {
+        let Some(Edited::Slot(ready)) = self.edit(sid, SessionEdit::FillSlot { slot, blocks, first }) else { return };
+        for (blocks, first) in ready {
             self.deliver_blocks(sid, blocks, first, cx);
         }
     }
@@ -409,18 +408,7 @@ impl Moe {
 
     /// Host side of `AnswerPermission`: the permission buttons reach it through the client (see `write.rs`).
     pub(super) fn apply_permission_answer(&mut self, sid: u64, idx: usize, option: usize, cx: &mut Context<Self>) {
-        let Some(s) = self.session_mut(sid) else { return };
-        let client = s.client.clone();
-        if let Some(Item::Permission(p)) = s.t.items.get_mut(idx)
-            && p.answer.is_none()
-            && let Some(o) = p.options.get(option)
-        {
-            tracing::info!(sid, option = %o.kind, "permission answered");
-            if let Some(c) = client {
-                c.respond(p.rpc_id.to_json(), moe_acp::permission_selected(&o.id));
-            }
-            p.answer = Some(o.name.clone());
-        }
+        self.edit(sid, SessionEdit::AnswerPermission { idx, option });
         cx.notify();
     }
 
@@ -431,36 +419,32 @@ impl Moe {
 
     /// Changes open `AskUserQuestion` item `idx` with `f`; sends the answers when `f` says so.
     /// A page change loads that question's own "Other" text into the field.
-    pub fn ask(&mut self, sid: u64, idx: usize, window: &mut Window, cx: &mut Context<Self>, f: impl FnOnce(&mut moe_core::Permission) -> bool) {
-        let Some(s) = self.session_mut(sid) else { return };
-        let Some(Item::Permission(p)) = s.t.items.get_mut(idx).filter(|it| matches!(it, Item::Permission(p) if p.answer.is_none())) else { return };
-        let page = p.page;
-        let send = f(p);
-        let other = (p.page != page).then(|| p.other_of(p.page).to_string());
-        if let Some(text) = other {
+    pub fn ask(&mut self, sid: u64, idx: usize, window: &mut Window, cx: &mut Context<Self>, edit: AskEdit) {
+        self.ask_done(sid, idx, window, cx, edit);
+    }
+
+    fn ask_done(&mut self, sid: u64, idx: usize, window: &mut Window, cx: &mut Context<Self>, edit: AskEdit) -> moe_host::edit::AskDone {
+        let Some(Edited::Ask(done)) = self.edit(sid, SessionEdit::Ask { idx, edit }) else { return Default::default() };
+        if let Some(text) = done.other_text.clone() {
             self.ask_other.update(cx, |st, cx| st.set_value(text, window, cx));
         }
-        if send {
+        if done.send {
             self.submit_answers(sid, idx, window, cx);
         }
         cx.notify();
+        done
     }
 
     /// [`Self::ask`] from a button: the card keeps the keyboard afterwards.
-    pub fn ask_focused(&mut self, sid: u64, idx: usize, window: &mut Window, cx: &mut Context<Self>, f: impl FnOnce(&mut moe_core::Permission) -> bool) {
-        self.ask(sid, idx, window, cx, f);
+    pub fn ask_focused(&mut self, sid: u64, idx: usize, window: &mut Window, cx: &mut Context<Self>, edit: AskEdit) {
+        self.ask(sid, idx, window, cx, edit);
         window.focus(&self.ask_focus, cx);
     }
 
     /// Picks option `o` of the question on screen; "Other" takes the keyboard to its field.
     pub fn pick_answer(&mut self, sid: u64, idx: usize, o: usize, window: &mut Window, cx: &mut Context<Self>) {
-        let mut other = false;
-        self.ask(sid, idx, window, cx, |p| {
-            other = p.questions.get(p.page).is_some_and(|x| x.options.len() == o) && !(p.questions[p.page].multi && p.is_picked(p.page, o));
-            p.pick(p.page, o);
-            false
-        });
-        if other {
+        let done = self.ask_done(sid, idx, window, cx, AskEdit::Pick(o));
+        if done.picked_other {
             self.ask_other.update(cx, |st, cx| st.focus(window, cx));
         } else {
             window.focus(&self.ask_focus, cx);
@@ -487,30 +471,12 @@ impl Moe {
     /// Host side of `AnswerPermission { answers }`: the form's answers go back to the agent and the card shows them.
     pub(super) fn apply_answers(&mut self, sid: u64, idx: usize, answers: &moe_proto::Answers) {
         let skipped = self.i18n.t("ask-skipped");
-        let Some(s) = self.session_mut(sid) else { return };
-        let client = s.client.clone();
-        let Some(Item::Permission(p)) = s.t.items.get_mut(idx) else { return };
-        if p.answer.is_some() {
-            return;
-        }
-        tracing::info!(sid, questions = answers.len(), "questions answered");
-        p.answer = Some(answers.iter().map(|(_, c)| c.joined()).map(|a| if a == moe_core::NO_PREFERENCE { skipped.clone() } else { a }).collect::<Vec<_>>().join(" · "));
-        if let Some(c) = client {
-            c.respond(p.rpc_id.to_json(), moe_acp::permission_answered(&Value::Object(answers.iter().map(|(q, c)| (q.clone(), json!(c))).collect())));
-        }
+        self.edit(sid, SessionEdit::AnswerQuestions { idx, answers: answers.clone(), skipped_label: skipped });
     }
 
     /// Sends the orchestrator's pending suggestion (Lite mode, or after the round limit).
     pub fn send_suggestion(&mut self, sid: u64, idx: usize, cx: &mut Context<Self>) {
-        let Some(s) = self.session_mut(sid) else { return };
-        let prompt = match s.t.items.get_mut(idx) {
-            Some(Item::Orchestrator { decision: Decision::Continue(next), sent }) if !*sent => {
-                *sent = true;
-                next.prompt()
-            }
-            _ => return,
-        };
-        s.rounds = 0;
+        let Some(Edited::Prompt(Some(prompt))) = self.edit(sid, SessionEdit::TakeSuggestion { idx }) else { return };
         self.send_blocks(sid, vec![json!({"type": "text", "text": prompt})], cx);
     }
 }
@@ -565,9 +531,7 @@ impl Moe {
             Some(p) => {
                 let text = format!("[moe] {text}");
                 if self.host.sessions.iter().any(|s| s.id == p && (s.turn_active() || !s.queued.is_empty())) {
-                    if let Some(s) = self.session_mut(p) {
-                        s.queued.push(PendingMessage::new(text, vec![], Some("note")));
-                    }
+                    self.edit(p, SessionEdit::Enqueue { message: PendingMessage::new(text, vec![], Some("note")), place: Place::Back });
                     self.persist_pending();
                     cx.notify();
                 } else {

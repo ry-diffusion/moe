@@ -63,22 +63,18 @@ impl Moe {
         let id = if let Some(id) = existing { id } else {
             let Some((agent, cwd, title, context)) = self.side_fork_source(main) else { return };
             let id = self.create_session(agent, cwd, Some(main), cx);
-            if let Some(s) = self.session_mut(id) {
-                // Claude's /btw: a quiet fork on a small model, no orchestrator, never
-                // auto-approved, and nothing it says goes back to the main conversation.
-                s.role = "side".into();
-                s.title = format!("↳ {title}");
-                s.level = moe_core::Level::Off;
-                if agent == moe_acp::AgentKind::Claude {
-                    s.model = Some("haiku".into());
-                }
-                if matches!(s.perm_mode.as_str(), "auto" | "bypassPermissions") {
-                    s.perm_mode = "default".into();
-                }
-                s.preamble = Some(format!(
+            // Claude's /btw: a quiet fork on a small model, no orchestrator, never
+            // auto-approved, and nothing it says goes back to the main conversation.
+            self.edit(id, moe_host::edit::SessionEdit::Assign(moe_host::edit::Assign {
+                role: Some("side"),
+                title: Some(format!("↳ {title}")),
+                level: Some(moe_core::Level::Off),
+                side_defaults: true,
+                preamble: Some(format!(
                     "## The user forked this session from another session\n\nThe user forked this session at this point to ask something on the side; continue from here on whatever they ask. Nothing you say here is reported automatically to the original session this conversation was forked from. Do not change files or run anything with side effects unless the user here asks for it explicitly.\n\n--- the conversation so far ---\n{context}"
-                ));
-            }
+                )),
+                ..Default::default()
+            }));
             self.panels.side.insert(main, id);
             tracing::info!(main, side = id, "side chat started");
             id
