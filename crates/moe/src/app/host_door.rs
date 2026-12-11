@@ -667,9 +667,7 @@ impl Moe {
     }
 
     pub(crate) fn door_project_of(&self, sid: u64) -> Option<std::path::PathBuf> {
-        self.hread("door_project_of", move |host| {
-        host.project_of(sid)
-        })
+        self.snap.project_of(sid)
     }
 
     // consequences (ADR 0030, 0052)
@@ -1341,9 +1339,6 @@ impl Moe {
         more
         })
     }
-
-    /// The cached board prefs of `project`, while they are of this board `version` and younger than 3 s.
-
 
     /// Starts a settings refresh unless one is in flight; true when the read was started.
     pub(crate) fn door_refresh_settings(&mut self) -> bool {

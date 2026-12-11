@@ -281,7 +281,7 @@ mod tests {
         let id = c.send(Command::CouncilOverturn { decision });
         // The host passes the command to the shell; the shell starts the flip. Nothing else runs yet.
         crate::app::characterization::served(&m, vcx);
-        m.update(vcx, |m, cx| m.run_hub_commands(cx));
+        m.update(vcx, super::super::Moe::run_hub_commands);
         // Awaited: the command is accepted and run, yet nothing answered and nothing changed until the flip landed
         // and the foreground task ran. A fire-and-forget would have replied (or moved the card) already.
         assert!(reply_of(&mut c, id).is_none(), "the reply must wait for the flip");

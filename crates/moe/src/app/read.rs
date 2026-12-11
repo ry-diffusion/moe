@@ -3,7 +3,7 @@
 //! `resolve_session`, `select_cards`), and the pump that moves commands and events between the
 //! host and its [`crate::client`] clients.
 //!
-//! Nothing here runs per frame unless a view asked: `pump_in_process` returns at once when no
+//! Nothing here runs per frame unless a view asked: the hub is served on the host's thread; nothing waits when no
 //! command or change is queued.
 
 use std::path::Path;

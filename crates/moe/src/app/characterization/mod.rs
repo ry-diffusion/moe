@@ -6,6 +6,7 @@
 //! (`store::DB` is `Db::memory()` under `cfg(test)`; plugins and the sessions socket are off).
 //! `mcp.rs` is a child of `app::mcp` (it calls the private `handle_mcp`); `send.rs` and `board.rs` are here.
 
+mod blocking_doors;
 mod board;
 mod derive_cache;
 mod files;

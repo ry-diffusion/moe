@@ -5,6 +5,7 @@
 use moe_acp::AgentKind;
 use moe_core::Level;
 use moe_host::session::Session;
+use moe_ui::tiles::Pane;
 
 use super::{add_session, moe, new_card};
 
@@ -46,5 +47,23 @@ fn a_frame_never_waits_for_the_host(cx: &mut gpui::TestAppContext) {
         m.update(vcx, |_, cx| cx.notify());
         vcx.run_until_parked();
     }
+    // The other screens and panes a frame can draw: the inspector, the board of a project and every pane of
+    // the dock for the worker's session (resources, tasks, changes, side chat and the rest).
+    m.update(vcx, |m, _| {
+        m.with_host(move |h| h.current = Some(kid));
+    });
+    m.update(vcx, super::super::Moe::toggle_inspector);
+    vcx.run_until_parked();
+    for pane in [Pane::Changes, Pane::Terminal, Pane::Side, Pane::Tasks, Pane::Design, Pane::Resources, Pane::Browser, Pane::Plugin] {
+        m.update_in(vcx, |m, w, cx| m.toggle_pane(pane, w, cx));
+        vcx.run_until_parked();
+    }
+    m.update(vcx, |m, cx| m.open_board(std::path::PathBuf::from(cwd), cx));
+    vcx.run_until_parked();
+    m.update(vcx, |m, cx| {
+        m.toggle_inspector(cx);
+        cx.notify();
+    });
+    vcx.run_until_parked();
     assert_eq!(moe_host::actor::render_waits(), before, "a render waited for the Host (read a snapshot or a mirror instead): {:?}", moe_host::actor::render_wait_names());
 }

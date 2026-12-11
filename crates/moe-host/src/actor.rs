@@ -150,6 +150,16 @@ impl Snapshot {
         self.sessions.iter().find(|s| s.role == "coordinator" && s.cwd == project && !s.archived).map(|s| s.id)
     }
 
+    /// The project a session works for: its card's project (from the cards cache), else its folder. `Host::project_of` also asks the
+    /// database for a card the cache lacks; a frame must not, so this one never does.
+    pub fn project_of(&self, sid: u64) -> Option<std::path::PathBuf> {
+        let s = self.session(sid)?;
+        match s.card_id.and_then(|id| self.cards_by_id.get(&id)) {
+            Some(c) => Some(std::path::PathBuf::from(&c.project)),
+            None => Some(s.cwd.clone()),
+        }
+    }
+
     /// `Host::project_name`.
     pub fn project_name(&self, project: &std::path::Path) -> String {
         self.project_names.get(&project.display().to_string()).cloned().unwrap_or_else(|| project.file_name().map_or_else(|| project.display().to_string(), |n| n.to_string_lossy().into_owned()))
