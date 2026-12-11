@@ -13,7 +13,7 @@ use std::path::PathBuf;
 use moe_proto::*;
 use serde::Serialize;
 use serde::de::DeserializeOwned;
-use serde_json::{Value, json};
+use serde_json::Value;
 
 fn dir() -> PathBuf {
     PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/golden/v1")
@@ -92,7 +92,7 @@ fn card() -> CardView {
 
 fn permission() -> Permission {
     Permission {
-        rpc_id: json!(9),
+        rpc_id: moe_core::RpcId::Num(9),
         title: s("Run a command"),
         command: Some(s("cargo test")),
         tool: Some(s("Bash")),

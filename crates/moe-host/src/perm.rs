@@ -30,7 +30,7 @@ fn answer_verdict(s: &mut Session, idx: usize, verdict: Verdict, note: impl FnOn
     let (once, any) = if verdict == Verdict::Allow { ("allow_once", "allow") } else { ("reject_once", "reject") };
     let Some(o) = p.options.iter().find(|o| o.kind == once).or_else(|| p.options.iter().find(|o| o.kind.starts_with(any))) else { return false };
     if let Some(c) = client {
-        c.respond(p.rpc_id.clone(), moe_acp::permission_selected(&o.id));
+        c.respond(p.rpc_id.to_json(), moe_acp::permission_selected(&o.id));
     }
     p.answer = Some(note());
     true
@@ -71,7 +71,7 @@ pub fn auto_answer(s: &mut Session, idx: usize) -> bool {
     let Some(o) = p.options.iter().find(|o| o.kind == "allow_once").or_else(|| p.options.iter().find(|o| o.kind.starts_with("allow"))) else { return false };
     tracing::info!(sid = s.id, %mode, title = %p.title, "permission auto-approved by mode");
     if let Some(c) = client {
-        c.respond(p.rpc_id.clone(), moe_acp::permission_selected(&o.id));
+        c.respond(p.rpc_id.to_json(), moe_acp::permission_selected(&o.id));
     }
     p.answer = Some(o.name.clone());
     true
