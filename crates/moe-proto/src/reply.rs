@@ -1,0 +1,326 @@
+//! The typed answer to every command (ADR 0058). [`Reply`] mirrors [`crate::Command`]: one variant per
+//! answer shape, each a named struct, so the caller never sees a JSON value. On the wire a reply is
+//! `{"id":..,"kind":"send","data":{..}}` inside the `result` event; the payload shapes are the ones the
+//! host built with `json!` before, so nothing a reader of them relied on moved.
+
+use serde::{Deserialize, Serialize};
+
+use crate::{CardView, Item, Lane, ProtoError, SessionInfo, SettingsValues};
+
+/// What a command answers with. `kind` is the answer's shape, not the command's name: `send` and `steer`
+/// both answer [`Reply::Delivered`].
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(tag = "kind", content = "data", rename_all = "snake_case")]
+pub enum Reply {
+    Projects(ProjectsReply),
+    Sessions(SessionsReply),
+    Session(SessionReply),
+    TranscriptPage(TranscriptPage),
+    BoardSnapshot(BoardSnapshotReply),
+    Card(Box<CardView>),
+    DirListing(DirListing),
+    Blob(BlobData),
+    SessionStarted(SessionStarted),
+    Delivered(Delivered),
+    Message(MessageReply),
+    Answered(Answered),
+    Archived(Archived),
+    BlobStored(BlobStored),
+    Moved(Moved),
+    CardNote(CardNote),
+    Settings(SettingsValues),
+    Overturned(Overturned),
+    TermOpened(TermOpened),
+    StreamOpened(StreamOpened),
+    Devices(DevicesReply),
+    /// The command had nothing to report (it was done).
+    Ack,
+    /// The answer to `Ping`.
+    Pong,
+    /// An answer shape from a newer daemon, or a `result` from before replies were typed.
+    #[serde(other)]
+    Unknown,
+}
+
+impl Reply {
+    /// Every `kind` string, in declaration order. Golden fixtures cover each one.
+    pub const KINDS: &'static [&'static str] = &[
+        "projects", "sessions", "session", "transcript_page", "board_snapshot", "card", "dir_listing", "blob", "session_started", "delivered", "message", "answered",
+        "archived", "blob_stored", "moved", "card_note", "settings", "overturned", "term_opened", "stream_opened", "devices", "ack", "pong", "unknown",
+    ];
+
+    /// The wire `kind`. No wildcard: a new variant fails to compile until it is named here and in [`Self::KINDS`].
+    pub fn kind(&self) -> &'static str {
+        match self {
+            Reply::Projects(_) => "projects",
+            Reply::Sessions(_) => "sessions",
+            Reply::Session(_) => "session",
+            Reply::TranscriptPage(_) => "transcript_page",
+            Reply::BoardSnapshot(_) => "board_snapshot",
+            Reply::Card(_) => "card",
+            Reply::DirListing(_) => "dir_listing",
+            Reply::Blob(_) => "blob",
+            Reply::SessionStarted(_) => "session_started",
+            Reply::Delivered(_) => "delivered",
+            Reply::Message(_) => "message",
+            Reply::Answered(_) => "answered",
+            Reply::Archived(_) => "archived",
+            Reply::BlobStored(_) => "blob_stored",
+            Reply::Moved(_) => "moved",
+            Reply::CardNote(_) => "card_note",
+            Reply::Settings(_) => "settings",
+            Reply::Overturned(_) => "overturned",
+            Reply::TermOpened(_) => "term_opened",
+            Reply::StreamOpened(_) => "stream_opened",
+            Reply::Devices(_) => "devices",
+            Reply::Ack => "ack",
+            Reply::Pong => "pong",
+            Reply::Unknown => "unknown",
+        }
+    }
+
+    /// Converts to the payload the caller expects, or says what came instead (a typed error, not text to parse).
+    pub fn into_response<R: Response>(self) -> Result<R, ProtoError> {
+        let kind = self.kind();
+        R::from_reply(self).ok_or_else(|| ProtoError::new(crate::ErrorCode::Internal, format!("expected a {} reply, got {kind}", R::KIND)))
+    }
+}
+
+/// A payload type that is one variant of [`Reply`]: what `call::<R>` returns for the commands that answer it.
+pub trait Response: Sized {
+    /// The `kind` of the variant, for the mismatch message.
+    const KIND: &'static str;
+    fn from_reply(reply: Reply) -> Option<Self>;
+}
+
+macro_rules! responses {
+    ($($variant:ident($ty:ty) = $kind:literal),* $(,)?) => {$(
+        impl Response for $ty {
+            const KIND: &'static str = $kind;
+            fn from_reply(reply: Reply) -> Option<Self> {
+                match reply {
+                    Reply::$variant(v) => Some(v),
+                    _ => None,
+                }
+            }
+        }
+        impl From<$ty> for Reply {
+            fn from(v: $ty) -> Reply {
+                Reply::$variant(v)
+            }
+        }
+    )*};
+}
+
+responses! {
+    Projects(ProjectsReply) = "projects",
+    Sessions(SessionsReply) = "sessions",
+    Session(SessionReply) = "session",
+    TranscriptPage(TranscriptPage) = "transcript_page",
+    BoardSnapshot(BoardSnapshotReply) = "board_snapshot",
+    DirListing(DirListing) = "dir_listing",
+    Blob(BlobData) = "blob",
+    SessionStarted(SessionStarted) = "session_started",
+    Delivered(Delivered) = "delivered",
+    Message(MessageReply) = "message",
+    Answered(Answered) = "answered",
+    Archived(Archived) = "archived",
+    BlobStored(BlobStored) = "blob_stored",
+    Moved(Moved) = "moved",
+    CardNote(CardNote) = "card_note",
+    Settings(SettingsValues) = "settings",
+    Overturned(Overturned) = "overturned",
+    TermOpened(TermOpened) = "term_opened",
+    StreamOpened(StreamOpened) = "stream_opened",
+    Devices(DevicesReply) = "devices",
+}
+
+impl Response for CardView {
+    const KIND: &'static str = "card";
+    fn from_reply(reply: Reply) -> Option<Self> {
+        match reply {
+            Reply::Card(c) => Some(*c),
+            _ => None,
+        }
+    }
+}
+
+impl From<CardView> for Reply {
+    fn from(c: CardView) -> Reply {
+        Reply::Card(Box::new(c))
+    }
+}
+
+/// The reply of a command that only needs to say it is done (`Reply::Ack`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Done;
+
+impl Response for Done {
+    const KIND: &'static str = "ack";
+    fn from_reply(reply: Reply) -> Option<Self> {
+        matches!(reply, Reply::Ack).then_some(Done)
+    }
+}
+
+/// The reply of `Ping`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Pong;
+
+impl Response for Pong {
+    const KIND: &'static str = "pong";
+    fn from_reply(reply: Reply) -> Option<Self> {
+        matches!(reply, Reply::Pong).then_some(Pong)
+    }
+}
+
+/// `ListProjects`: the project roots.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ProjectsReply {
+    pub projects: Vec<String>,
+}
+
+/// `ListSessions`.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct SessionsReply {
+    /// "3 of 9 sessions shown ..." when the list was cut.
+    pub note: Option<String>,
+    pub sessions: Vec<SessionInfo>,
+}
+
+/// A transcript item with its index in the transcript.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct IndexedItem {
+    pub index: usize,
+    pub item: Item,
+}
+
+/// `GetSession`: the session, and the items after `since_item` when asked.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct SessionReply {
+    pub session: SessionInfo,
+    pub items: Vec<IndexedItem>,
+    /// False while the host still loads the stored transcript.
+    pub loaded: bool,
+}
+
+/// `GetTranscriptPage`.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct TranscriptPage {
+    pub items: Vec<IndexedItem>,
+    pub total: usize,
+    /// Older items exist before the first one returned.
+    pub has_more: bool,
+    pub loaded: bool,
+}
+
+/// `BoardSnapshot`: the cards and the board version they were taken at.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct BoardSnapshotReply {
+    pub version: u64,
+    pub cards: Vec<CardView>,
+}
+
+/// One entry of a directory under a project root.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct DirEntry {
+    pub name: String,
+    pub dir: bool,
+}
+
+/// `ListDir`.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct DirListing {
+    pub entries: Vec<DirEntry>,
+}
+
+/// `GetBlob`: the bytes as standard base64 until the binary frames of the daemon (#488).
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct BlobData {
+    pub mime: String,
+    pub data: String,
+}
+
+/// `NewSession`.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SessionStarted {
+    pub session_id: String,
+    pub status: String,
+}
+
+/// `Send` and `Steer`: how the message was delivered (`sent`, `queued`, ...) and what the host tells the caller.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Delivered {
+    pub delivery: String,
+    pub message: String,
+}
+
+/// `Cancel` and `Stop`.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct MessageReply {
+    pub message: String,
+}
+
+/// `AnswerPermission`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Answered {
+    pub answered: bool,
+}
+
+/// `Archive`: whether the session is archived now.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Archived {
+    pub archived: bool,
+}
+
+/// `UploadBlob`.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct BlobStored {
+    pub sha256: String,
+}
+
+/// `MoveCard`: the lane the card is in after the move.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Moved {
+    pub card: i64,
+    pub lane: Lane,
+    pub message: String,
+}
+
+/// `DecideCard` and `AcknowledgeConsequences`.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct CardNote {
+    pub card: i64,
+    pub message: String,
+}
+
+/// `CouncilOverturn`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Overturned {
+    pub decision: i64,
+    pub overturned: bool,
+}
+
+/// `TermOpen`.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct TermOpened {
+    pub tab: String,
+}
+
+/// `OpenStream`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct StreamOpened {
+    pub stream: u32,
+}
+
+/// A paired device.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct DeviceInfo {
+    pub device_id: String,
+    pub scope: String,
+}
+
+/// `ListDevices`.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct DevicesReply {
+    pub devices: Vec<DeviceInfo>,
+}

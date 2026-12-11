@@ -1,0 +1,14 @@
+{
+  "data": {
+    "data": {
+      "decision": 12,
+      "overturned": true
+    },
+    "id": "c-1",
+    "kind": "overturned"
+  },
+  "seq": 42,
+  "ts": 1780000000000,
+  "type": "result",
+  "v": 1
+}

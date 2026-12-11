@@ -2,7 +2,7 @@ use std::path::{Path, PathBuf};
 use gpui::Context;
 use moe_core::council as cn;
 use moe_db::Card;
-use moe_proto::{ErrorCode, ProtoError, RequestId};
+use moe_proto::{ErrorCode, Overturned, ProtoError, Reply, RequestId, SettingsValues};
 use crate::app::Moe;
 use moe_host::store;
 use moe_host::orchestra::{autopilot_enabled, short};
@@ -107,10 +107,8 @@ impl Moe {
                 let reply = match flipped {
                     Some(true) => {
                         this.council_overturned(&d, id, cx);
-                        let mut values = serde_json::Map::new();
-                        values.insert("council_overturned".into(), id.into());
-                        this.hub.settings_changed(Some(project), values);
-                        Ok(serde_json::json!({"decision": id, "overturned": true}))
+                        this.hub.settings_changed(Some(project), SettingsValues::council_overturned(id));
+                        Ok(Reply::from(Overturned { decision: id, overturned: true }))
                     }
                     // Somebody else flipped it between the check and the write: the flip is the one atomic step.
                     Some(false) => Err(ProtoError::new(ErrorCode::Conflict, "the decision was overturned already")),

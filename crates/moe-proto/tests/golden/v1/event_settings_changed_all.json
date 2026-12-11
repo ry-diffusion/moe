@@ -1,0 +1,22 @@
+{
+  "data": {
+    "project": "/work/demo",
+    "values": {
+      "attribution": "custom",
+      "attribution_commit": "Signed-off",
+      "attribution_pr": "Made with care",
+      "autopilot": true,
+      "council_overturned": 12,
+      "council_product_agent": "claude",
+      "council_product_model": "m1",
+      "council_risk_agent": null,
+      "council_risk_model": null,
+      "fsd": true,
+      "gate": false
+    }
+  },
+  "seq": 42,
+  "ts": 1780000000000,
+  "type": "settings_changed",
+  "v": 1
+}

@@ -14,7 +14,7 @@ use std::collections::{HashMap, VecDeque};
 use std::rc::Rc;
 use std::sync::Arc;
 
-use moe_proto::{CardView, Command, Envelope, Event, PROTOCOL, ProtoError, RequestId};
+use moe_proto::{BoardSnapshotReply, TranscriptPage, CardView, Command, Envelope, Event, PROTOCOL, ProtoError, Reply, RequestId, SettingsValues};
 
 /// Sends commands and receives events. Replies come back as `Event::Reply`/`Event::Error` with
 /// the id `send` returned.
@@ -62,7 +62,7 @@ struct Shared {
     /// A card disappeared or the diff is unknown: clients refetch.
     resync: bool,
     /// Settings that changed since the last pump: (project, new values). Each goes out as its own event, in order.
-    settings: Vec<(Option<String>, serde_json::Map<String, serde_json::Value>)>,
+    settings: Vec<(Option<String>, SettingsValues)>,
     board_version: u64,
     /// Open board subscriptions. Zero means the host records nothing.
     board_subs: usize,
@@ -155,7 +155,7 @@ impl Hub {
 
     /// Records a settings change for the next batch (`SettingsChanged`). Like cards, it is kept only while a client
     /// follows the board.
-    pub fn settings_changed(&self, project: Option<String>, values: serde_json::Map<String, serde_json::Value>) {
+    pub fn settings_changed(&self, project: Option<String>, values: SettingsValues) {
         let mut s = self.0.borrow_mut();
         if s.board_subs > 0 {
             s.settings.push((project, values));
@@ -193,9 +193,9 @@ impl Hub {
     }
 
     /// Answers command `id` of client `cid`.
-    pub fn reply(&self, cid: u64, id: RequestId, result: Result<serde_json::Value, ProtoError>, ts: u64) {
+    pub fn reply(&self, cid: u64, id: RequestId, result: Result<Reply, ProtoError>, ts: u64) {
         let event = match result {
-            Ok(data) => Event::Reply { id, data },
+            Ok(reply) => Event::Reply { id, reply },
             Err(error) => Event::Error { id: Some(id), error },
         };
         let mut s = self.0.borrow_mut();
@@ -346,11 +346,11 @@ impl BoardMirror {
     /// Folds one envelope in. Returns true when the cards changed.
     pub fn apply(&mut self, env: Envelope) -> bool {
         match env.event {
-            Event::Reply { id, data } if self.fetching == Some(id) => {
+            Event::Reply { id, reply } if self.fetching == Some(id) => {
                 self.fetching = None;
-                match serde_json::from_value::<Vec<CardView>>(data["cards"].clone()) {
-                    Ok(cards) => {
-                        self.cards = cards;
+                match reply.into_response::<BoardSnapshotReply>() {
+                    Ok(snapshot) => {
+                        self.cards = snapshot.cards;
                         self.loaded = true;
                         self.dirty = true;
                         true
@@ -528,8 +528,17 @@ impl SessionMirror {
                 self.asked.clear();
                 false
             }
-            Event::Reply { id, data } => match self.asked.remove(&id) {
-                Some(key) => self.page(&key, &data),
+            Event::Reply { id, reply } => match self.asked.remove(&id) {
+                Some(key) => match reply.into_response::<TranscriptPage>() {
+                    Ok(page) => self.page(&key, page),
+                    Err(e) => {
+                        tracing::error!(%key, error = %e, "transcript page did not decode");
+                        if let Some(s) = self.sessions.get_mut(&key) {
+                            s.page_in_flight = None;
+                        }
+                        false
+                    }
+                },
                 None => false,
             },
             Event::Error { id: Some(id), error } => {
@@ -545,14 +554,12 @@ impl SessionMirror {
         }
     }
 
-    /// A `GetTranscriptPage` answer: `{"items": [{"index", "item"}], "total", "has_more", "loaded"}`.
-    fn page(&mut self, key: &str, data: &serde_json::Value) -> bool {
+    /// A `GetTranscriptPage` answer.
+    fn page(&mut self, key: &str, page: TranscriptPage) -> bool {
         let Some(s) = self.sessions.get_mut(key) else { return false };
         s.page_in_flight = None;
-        let items: Vec<(usize, moe_proto::Item)> = data["items"]
-            .as_array()
-            .map_or_default(|a| a.iter().filter_map(|e| Some((usize::try_from(e["index"].as_u64()?).ok()?, serde_json::from_value(e["item"].clone()).ok()?))).collect());
-        s.total = data["total"].as_u64().and_then(|n| usize::try_from(n).ok()).unwrap_or(s.total).max(items.last().map_or(0, |(i, _)| i + 1));
+        let items: Vec<(usize, moe_proto::Item)> = page.items.into_iter().map(|e| (e.index, e.item)).collect();
+        s.total = page.total.max(items.last().map_or(0, |(i, _)| i + 1));
         let Some(first) = items.first().map(|(i, _)| *i) else {
             s.fetched = true;
             return true;
@@ -572,6 +579,13 @@ impl SessionMirror {
         s.fetched = true;
         true
     }
+}
+
+/// Tests that compare a reply with the sessions MCP's JSON read it as the payload object (`data` of the wire form).
+#[cfg(test)]
+pub(crate) fn payload_json(r: &Reply) -> serde_json::Value {
+    let mut v = serde_json::to_value(r).expect("a reply serializes");
+    v.get_mut("data").map_or(serde_json::Value::Null, serde_json::Value::take)
 }
 
 #[cfg(test)]
@@ -650,7 +664,7 @@ mod tests {
     fn resync_asks_for_a_new_snapshot() {
         let mut m = BoardMirror::default();
         m.fetch_sent(RequestId(1));
-        m.apply(Envelope { v: PROTOCOL, seq: 1, ts: 0, event: Event::Reply { id: RequestId(1), data: serde_json::json!({"cards": [card(1, Lane::Inbox, false)]}) } });
+        m.apply(Envelope { v: PROTOCOL, seq: 1, ts: 0, event: Event::Reply { id: RequestId(1), reply: BoardSnapshotReply { version: 1, cards: vec![card(1, Lane::Inbox, false)] }.into() } });
         assert!(m.loaded() && !m.needs_fetch());
         m.apply(Envelope { v: PROTOCOL, seq: 2, ts: 0, event: Event::Resync { head_seq: 2 } });
         assert!(m.needs_fetch());

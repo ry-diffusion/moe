@@ -10,8 +10,7 @@ use std::path::Path;
 use std::sync::Arc;
 
 use moe_host::read::host_sessions_enabled;
-use moe_proto::{CardView, Command, ErrorCode, ProtoError};
-use serde_json::Value;
+use moe_proto::{CardView, Command, ErrorCode, ProtoError, Reply};
 
 use super::*;
 use crate::client::{BoardMirror, Client, FIRST_PAGE, SeenSession, SessionMirror, Transport};
@@ -21,7 +20,7 @@ type Failure = ProtoError;
 
 impl Moe {
     /// Serves one read command. `caller` is the session on whose behalf it runs (`None` for the user's own UI).
-    pub fn read_command(&self, cmd: &Command, caller: Option<u64>) -> Result<Value, Failure> {
+    pub fn read_command(&self, cmd: &Command, caller: Option<u64>) -> Result<Reply, Failure> {
         self.host.read_command(cmd, caller, self.hub.board_version())
     }
 
@@ -214,7 +213,7 @@ mod tests {
     use crate::app::characterization::{add_session, adopt_card, mcp_call, moe, new_card};
 
     fn ask(m: &gpui::Entity<Moe>, vcx: &mut gpui::VisualTestContext, cmd: Command, caller: Option<u64>) -> Value {
-        m.update(vcx, |m, _| m.read_command(&cmd, caller)).expect("read command")
+        crate::client::payload_json(&m.update(vcx, |m, _| m.read_command(&cmd, caller)).expect("read command"))
     }
 
     fn give_history(m: &gpui::Entity<Moe>, vcx: &mut gpui::VisualTestContext, id: u64, parent: u64) {

@@ -1,0 +1,22 @@
+{
+  "data": {
+    "data": {
+      "entries": [
+        {
+          "dir": true,
+          "name": "src"
+        },
+        {
+          "dir": false,
+          "name": "README.md"
+        }
+      ]
+    },
+    "id": "c-1",
+    "kind": "dir_listing"
+  },
+  "seq": 42,
+  "ts": 1780000000000,
+  "type": "result",
+  "v": 1
+}

@@ -16,7 +16,7 @@ pub struct Envelope {
 }
 
 fn lenient_event<'de, D: serde::Deserializer<'de>>(d: D) -> Result<Event, D::Error> {
-    Event::decode(serde_json::Value::deserialize(d)?).map_err(serde::de::Error::custom)
+    Event::decode_value(serde_json::Value::deserialize(d)?).map_err(serde::de::Error::custom)
 }
 
 /// A client-to-daemon frame: `{"v":1,"id":"...","type":"...","data":{...}}`. The `id` is

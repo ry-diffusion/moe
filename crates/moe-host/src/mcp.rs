@@ -87,7 +87,7 @@ impl Host {
 
     /// `list_sessions`: the optional note ("3 of 9 sessions shown...") and the sessions. One entry in full
     /// (no note) when asked by `session_id`; otherwise the lean default (live + the caller's children).
-    pub fn list_sessions_data(&self, caller: Option<u64>, a: &ListArgs) -> Result<(Option<String>, Vec<Value>), String> {
+    pub fn list_sessions_data(&self, caller: Option<u64>, a: &ListArgs) -> Result<(Option<String>, Vec<moe_proto::SessionInfo>), String> {
         if let Some(key) = a.session_id {
             let id = self.resolve_session(key, caller)?;
             return Ok((None, vec![self.session_data(id)?]));
@@ -96,15 +96,15 @@ impl Host {
         let q = ListQuery { all: a.all.unwrap_or(false), status: a.status, project: a.project };
         let picked = select_sessions(&rows, caller, &q);
         let total = rows.len();
-        let list: Vec<Value> = picked.iter().map(|&i| self.session_json(&self.sessions[i], Some(LAST_MESSAGE_CUT))).collect();
+        let list: Vec<moe_proto::SessionInfo> = picked.iter().map(|&i| self.session_info(&self.sessions[i], Some(LAST_MESSAGE_CUT))).collect();
         let note = if picked.len() < total && !q.all { format!("{} of {total} sessions shown (live ones and your children, last_message cut to {LAST_MESSAGE_CUT} chars); all:true lists every one, session_id gives one in full", picked.len()) } else { format!("{} sessions", picked.len()) };
         Ok((Some(note), list))
     }
 
     /// `get_session`: one session in full.
-    pub fn session_data(&self, id: u64) -> Result<Value, String> {
+    pub fn session_data(&self, id: u64) -> Result<moe_proto::SessionInfo, String> {
         let s = self.session(id).ok_or("no such session")?;
-        Ok(self.session_json(s, None))
+        Ok(self.session_info(s, None))
     }
 
     /// `dismiss_task`'s guard: the caller may only dismiss itself or a session it started.

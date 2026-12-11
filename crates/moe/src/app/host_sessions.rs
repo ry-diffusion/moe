@@ -181,8 +181,9 @@ fn a_long_transcript_pages_correctly(cx: &mut TestAppContext) {
     assert_eq!((base, all), (0, want));
     // The host never answers with more than its cap, whatever the client asks for.
     let page = m.update(vcx, |m, _| m.read_command(&Command::GetTranscriptPage { session_id: "h349-long".into(), before: None, limit: 100_000 }, None)).unwrap();
-    assert_eq!(page["items"].as_array().unwrap().len(), 200);
-    assert_eq!(page["has_more"], true);
+    let page = page.into_response::<moe_proto::TranscriptPage>().unwrap();
+    assert_eq!(page.items.len(), 200);
+    assert!(page.has_more);
 }
 
 /// An archived session's transcript is read from the store when a client asks for it, off the UI thread: the read
@@ -226,10 +227,11 @@ fn an_unloaded_session_loads_on_demand_and_pages(cx: &mut TestAppContext) {
         vcx.run_until_parked();
         std::thread::sleep(std::time::Duration::from_millis(10));
     }
-    let Some(moe_proto::Event::Reply { data, .. }) = got.iter().map(|e| &e.event).find(|e| matches!(e, moe_proto::Event::Reply { id, .. } if *id == ask)) else { panic!("no reply: {got:?}") };
-    assert_eq!((data["total"].as_u64(), data["loaded"].as_bool(), data["items"].as_array().map(Vec::len)), (Some(130), Some(true), Some(50)));
-    assert_eq!(data["items"][0]["index"], 80);
-    let from_store: Vec<Item> = data["items"].as_array().unwrap().iter().map(|e| serde_json::from_value(e["item"].clone()).unwrap()).collect();
+    let Some(moe_proto::Event::Reply { reply, .. }) = got.iter().map(|e| &e.event).find(|e| matches!(e, moe_proto::Event::Reply { id, .. } if *id == ask)) else { panic!("no reply: {got:?}") };
+    let page = reply.clone().into_response::<moe_proto::TranscriptPage>().unwrap();
+    assert_eq!((page.total, page.loaded, page.items.len()), (130, true, 50));
+    assert_eq!(page.items[0].index, 80);
+    let from_store: Vec<Item> = page.items.iter().map(|e| e.item.clone()).collect();
     assert_eq!(from_store, want[80..]);
     assert!(got.iter().all(|e| !matches!(e.event, moe_proto::Event::ItemAppended { .. })), "loading is not an append");
 }
@@ -292,16 +294,16 @@ fn bench_open_session() {
             let t = std::time::Instant::now();
             let total = loaded.items.len();
             let start = total.saturating_sub(FIRST_PAGE);
-            let page: Vec<Value> = loaded.items[start..].iter().enumerate().map(|(i, item)| json!({"index": start + i, "item": item})).collect();
-            let reply = json!({"items": page, "total": total, "has_more": start > 0, "loaded": true});
-            let bytes = reply.to_string().len();
+            let page: Vec<moe_proto::IndexedItem> = loaded.items[start..].iter().enumerate().map(|(i, item)| moe_proto::IndexedItem { index: start + i, item: item.clone() }).collect();
+            let reply = moe_proto::TranscriptPage { items: page, total, has_more: start > 0, loaded: true };
+            let bytes = serde_json::to_string(&reply).map_or(0, |s| s.len());
             let mut mirror = crate::client::SessionMirror::default();
             let info = moe_proto::SessionInfo { session_id: key.clone(), title: String::new(), agent: "claude".into(), cwd: String::new(), status: moe_proto::SessionStatus::Idle, parent: None, plan: vec![], last_message: None, turns: 0, tokens: 0 };
             mirror.apply(moe_proto::Envelope { v: moe_proto::PROTOCOL, seq: 1, ts: 0, event: moe_proto::Event::SessionUpserted { session: info } });
             let (_, ask) = mirror.wanted(FIRST_PAGE).remove(0);
             mirror.sent(&key, moe_proto::RequestId(7));
             drop(ask);
-            mirror.apply(moe_proto::Envelope { v: moe_proto::PROTOCOL, seq: 2, ts: 0, event: moe_proto::Event::Reply { id: moe_proto::RequestId(7), data: reply } });
+            mirror.apply(moe_proto::Envelope { v: moe_proto::PROTOCOL, seq: 2, ts: 0, event: moe_proto::Event::Reply { id: moe_proto::RequestId(7), reply: reply.into() } });
             after.push(before.last().copied().unwrap() + t.elapsed());
             let whole = serde_json::to_string(&loaded.items).map_or(0, |s| s.len());
             shape = (total, bytes, whole);

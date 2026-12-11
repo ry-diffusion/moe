@@ -4,8 +4,7 @@
 
 use std::path::Path;
 
-use moe_proto::{CardView, Command, ErrorCode, Lane, ProtoError, SessionStatus};
-use serde_json::{Value, json};
+use moe_proto::{BoardSnapshotReply, CardView, Command, ErrorCode, IndexedItem, Lane, ProjectsReply, ProtoError, Reply, SessionReply, SessionStatus, SessionsReply, TranscriptPage};
 
 use crate::host::Host;
 use crate::mcp_rules::ListArgs;
@@ -89,9 +88,10 @@ fn not_found(e: String) -> Failure {
 
 impl Host {
     /// Serves one read command. `caller` is the session on whose behalf it runs (`None` for the user's own UI).
-    pub fn read_command(&self, cmd: &Command, caller: Option<u64>, board_version: u64) -> Result<Value, Failure> {
+    pub fn read_command(&self, cmd: &Command, caller: Option<u64>, board_version: u64) -> Result<Reply, Failure> {
         match cmd {
-            Command::ListProjects => Ok(json!({"projects": self.projects})),
+            Command::Ping => Ok(Reply::Pong),
+            Command::ListProjects => Ok(ProjectsReply { projects: self.projects.iter().map(|p| p.display().to_string()).collect() }.into()),
             Command::ListSessions { all, status, project, session_id } => {
                 let status = match status {
                     Some(s) => Some(status_code(*s).ok_or_else(|| ProtoError::new(ErrorCode::BadRequest, "unknown status"))?),
@@ -99,18 +99,18 @@ impl Host {
                 };
                 let a = ListArgs { all: *all, status, project: project.as_deref(), session_id: session_id.as_deref() };
                 let (note, sessions) = self.list_sessions_data(caller, &a).map_err(not_found)?;
-                Ok(json!({"note": note, "sessions": sessions}))
+                Ok(SessionsReply { note, sessions }.into())
             }
             Command::GetSession { session_id, since_item } => {
                 let id = self.resolve_session(session_id, caller).map_err(not_found)?;
                 let session = self.session_data(id).map_err(not_found)?;
                 // Items only when asked: a transcript can be huge.
-                let items: Vec<Value> = match (since_item, self.sessions.iter().find(|s| s.id == id)) {
-                    (Some(since), Some(s)) => s.t.items.iter().enumerate().skip(*since).map(|(index, item)| json!({"index": index, "item": item})).collect(),
+                let items: Vec<IndexedItem> = match (since_item, self.sessions.iter().find(|s| s.id == id)) {
+                    (Some(since), Some(s)) => s.t.items.iter().enumerate().skip(*since).map(|(index, item)| IndexedItem { index, item: item.clone() }).collect(),
                     _ => Vec::new(),
                 };
                 let loaded = self.sessions.iter().find(|s| s.id == id).is_none_or(|s| s.transcript_loaded);
-                Ok(json!({"session": session, "items": items, "loaded": loaded}))
+                Ok(SessionReply { session, items, loaded }.into())
             }
             Command::GetTranscriptPage { session_id, before, limit } => {
                 let id = self.resolve_session(session_id, caller).map_err(not_found)?;
@@ -118,19 +118,19 @@ impl Host {
                 let total = s.t.items.len();
                 let end = before.unwrap_or(total).min(total);
                 let start = end.saturating_sub((*limit).min(PAGE_MAX));
-                let items: Vec<Value> = s.t.items[start..end].iter().enumerate().map(|(i, item)| json!({"index": start + i, "item": item})).collect();
-                Ok(json!({"items": items, "total": total, "has_more": start > 0, "loaded": s.transcript_loaded}))
+                let items: Vec<IndexedItem> = s.t.items[start..end].iter().enumerate().map(|(i, item)| IndexedItem { index: start + i, item: item.clone() }).collect();
+                Ok(TranscriptPage { items, total, has_more: start > 0, loaded: s.transcript_loaded }.into())
             }
             Command::BoardSnapshot { project, card, lanes, all } => {
                 let q = BoardQuery { all: all.unwrap_or(false), card: *card, lanes: (!lanes.is_empty()).then(|| lanes.iter().map(|l| l.code().to_string()).collect()) };
-                Ok(json!({"version": board_version, "cards": self.card_views(project.as_deref(), &q)}))
+                Ok(BoardSnapshotReply { version: board_version, cards: self.card_views(project.as_deref(), &q) }.into())
             }
             Command::GetCard { card, project } => {
                 let q = BoardQuery { card: Some(*card), ..BoardQuery::default() };
                 let mut v = self.card_views(project.as_deref(), &q);
                 let mut found = v.pop().ok_or_else(|| not_found(format!("no card #{card}")))?;
                 found.depends_on = crate::store::read("card deps", |db| db.card_deps(found.id)).unwrap_or_default();
-                Ok(serde_json::to_value(found).unwrap_or(Value::Null))
+                Ok(found.into())
             }
             other => Err(ProtoError::new(ErrorCode::UnknownCommand, format!("{} is not served in-process yet", other.kind()))),
         }

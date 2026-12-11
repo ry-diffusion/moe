@@ -161,6 +161,37 @@ fn commands() -> Vec<Command> {
     ]
 }
 
+/// One sample per [`Reply`] kind, in `Reply::KINDS` order.
+fn replies() -> Vec<Reply> {
+    let item = || IndexedItem { index: 4, item: Item::Agent { text: s("Done."), images: vec![] } };
+    vec![
+        Reply::Projects(ProjectsReply { projects: vec![s("/work/demo")] }),
+        Reply::Sessions(SessionsReply { note: Some(s("1 of 3 sessions shown")), sessions: vec![session()] }),
+        Reply::Session(SessionReply { session: session(), items: vec![item()], loaded: true }),
+        Reply::TranscriptPage(TranscriptPage { items: vec![item()], total: 5, has_more: true, loaded: true }),
+        Reply::BoardSnapshot(BoardSnapshotReply { version: 88, cards: vec![card()] }),
+        Reply::Card(Box::new(card())),
+        Reply::DirListing(DirListing { entries: vec![DirEntry { name: s("src"), dir: true }, DirEntry { name: s("README.md"), dir: false }] }),
+        Reply::Blob(BlobData { mime: s("image/png"), data: s("aGkK") }),
+        Reply::SessionStarted(SessionStarted { session_id: s("a1b2c3"), status: s("started") }),
+        Reply::Delivered(Delivered { delivery: s("queued"), message: s("queued: session 1 reads it when its turn ends") }),
+        Reply::Message(MessageReply { message: s("stopped") }),
+        Reply::Answered(Answered { answered: true }),
+        Reply::Archived(Archived { archived: true }),
+        Reply::BlobStored(BlobStored { sha256: s("0f0e0d0c0b0a09080706050403020100ffeeddccbbaa99887766554433221100") }),
+        Reply::Moved(Moved { card: 7, lane: Lane::Building, message: s("card #7 is now in building") }),
+        Reply::CardNote(CardNote { card: 7, message: s("noted") }),
+        Reply::Settings(SettingsValues::council_pick("product", Some("claude"), None)),
+        Reply::Overturned(Overturned { decision: 12, overturned: true }),
+        Reply::TermOpened(TermOpened { tab: s("t-1") }),
+        Reply::StreamOpened(StreamOpened { stream: 1 }),
+        Reply::Devices(DevicesReply { devices: vec![DeviceInfo { device_id: s("d-1"), scope: s("read-only") }] }),
+        Reply::Ack,
+        Reply::Pong,
+        Reply::Unknown,
+    ]
+}
+
 fn events() -> Vec<Event> {
     vec![
         Event::SessionUpserted { session: session() },
@@ -170,7 +201,7 @@ fn events() -> Vec<Event> {
         Event::PermissionRequested { session_id: s("a1b2c3"), index: 5, permission: permission() },
         Event::CardChanged { card: card() },
         Event::BoardVersion { version: 88 },
-        Event::SettingsChanged { project: Some(s("/work/demo")), values: serde_json::from_value(json!({"autopilot": true, "fsd": true})).unwrap() },
+        Event::SettingsChanged { project: Some(s("/work/demo")), values: SettingsValues { autopilot: Some(true), fsd: Some(true), ..SettingsValues::default() } },
         Event::Notice { level: NoticeLevel::Warn, title: s("Disk is low"), body: Some(s("2 GB left.")), session_id: Some(s("a1b2c3")) },
         Event::ResourceSample { cpu_percent: 12.5, mem_bytes: 1_073_741_824, processes: 214 },
         Event::TermOutput { tab: s("t-1"), data: s("aGkK") },
@@ -178,7 +209,7 @@ fn events() -> Vec<Event> {
         Event::StreamData { stream: 1, data: s("aGkK") },
         Event::StreamClosed { stream: 1, reason: Some(s("peer closed")) },
         Event::Resync { head_seq: 4000 },
-        Event::Reply { id: RequestId(1), data: json!({"ok": true}) },
+        Event::Reply { id: RequestId(1), reply: Reply::Pong },
         Event::Error { id: Some(RequestId(1)), error: ProtoError::new(ErrorCode::Forbidden, "scope read-only") },
     ]
 }
@@ -202,8 +233,7 @@ fn commands_match_their_fixtures() {
 /// match their old fixtures, these are the extended shapes.
 #[test]
 fn extended_commands_match_their_fixtures() {
-    let mut answers = serde_json::Map::new();
-    answers.insert(s("Which database?"), json!("Postgres"));
+    let answers: Answers = [(s("Which database?"), s("Postgres"))].into_iter().collect();
     golden("command_answer_permission_answers", &cmd(Command::AnswerPermission { session_id: s("a1b2c3"), index: 12, option_id: None, answers: Some(answers), remember: None }));
     golden("command_answer_permission_remember", &cmd(Command::AnswerPermission { session_id: s("a1b2c3"), index: 12, option_id: None, answers: None, remember: Some(Remember::Always) }));
     golden("command_answer_permission_remember_never", &cmd(Command::AnswerPermission { session_id: s("a1b2c3"), index: 12, option_id: None, answers: None, remember: Some(Remember::Never) }));
@@ -215,7 +245,7 @@ fn extended_commands_match_their_fixtures() {
 fn settings_commands_match_their_cleared_fixtures() {
     golden("command_set_council_pick_auto", &cmd(Command::SetCouncilPick { project: s("/work/demo"), role: s("risk"), agent: None, model: None }));
     golden("command_set_council_pick_engine", &cmd(Command::SetCouncilPick { project: s("/work/demo"), role: s("risk"), agent: Some(s("claude")), model: None }));
-    golden("event_settings_changed_global", &ev(Event::SettingsChanged { project: None, values: serde_json::from_value(json!({"gate": false})).unwrap() }));
+    golden("event_settings_changed_global", &ev(Event::SettingsChanged { project: None, values: SettingsValues::gate(false) }));
 }
 
 #[test]
@@ -224,6 +254,50 @@ fn events_match_their_fixtures() {
         let name = format!("event_{}", e.kind());
         golden(&name, &ev(e));
     }
+}
+
+/// Every answer shape, wrapped in the `result` event the way a daemon sends it.
+#[test]
+fn replies_match_their_fixtures() {
+    for r in replies() {
+        let name = format!("reply_{}", r.kind());
+        golden(&name, &ev(Event::Reply { id: RequestId(1), reply: r }));
+    }
+}
+
+/// The settings that exist today, as one `SettingsChanged`, and a multi-select answer sent as a list.
+#[test]
+fn typed_settings_and_answers_match_their_fixtures() {
+    let mut v = SettingsValues { autopilot: Some(true), gate: Some(false), fsd: Some(true), council_overturned: Some(12), ..SettingsValues::default() };
+    v.attribution = Some(s("custom"));
+    v.attribution_commit = Some(s("Signed-off"));
+    v.attribution_pr = Some(s("Made with care"));
+    v.council = SettingsValues::council_pick("risk", None, None).council;
+    v.council.extend(SettingsValues::council_pick("product", Some("claude"), Some("m1")).council);
+    golden("event_settings_changed_all", &ev(Event::SettingsChanged { project: Some(s("/work/demo")), values: v }));
+    let mut answers: Answers = [(s("Which database?"), s("Postgres"))].into_iter().collect();
+    answers.0.insert(s("Which checks?"), Choice::Many(vec![s("lint"), s("tests")]));
+    golden("command_answer_permission_multi", &cmd(Command::AnswerPermission { session_id: s("a1b2c3"), index: 12, option_id: None, answers: Some(answers), remember: None }));
+}
+
+/// A `result` from before replies were typed (v1 daemons sent `{"id", "data": <anything>}`) still decodes: as an answer this
+/// client cannot read, not as an error. So does an answer shape a newer daemon adds.
+#[test]
+fn an_untyped_or_newer_result_decodes_as_unknown() {
+    let read = |name: &str| fs::read_to_string(dir().join(format!("{name}.json"))).unwrap();
+    let e: Envelope = serde_json::from_str(&read("event_result_untyped")).unwrap();
+    assert_eq!(e.event, Event::Reply { id: RequestId(1), reply: Reply::Unknown });
+    let e: Envelope = serde_json::from_str(r#"{"v":1,"seq":1,"ts":1,"type":"result","data":{"id":"c-2","kind":"from_the_future","data":{"x":1}}}"#).unwrap();
+    assert_eq!(e.event, Event::Reply { id: RequestId(2), reply: Reply::Unknown });
+}
+
+/// A reply of another kind than the call expects is a typed error, not a panic and not text to parse.
+#[test]
+fn a_reply_of_the_wrong_kind_is_a_typed_error() {
+    let e = Reply::Pong.into_response::<SessionsReply>().unwrap_err();
+    assert_eq!(e.code, ErrorCode::Internal);
+    assert_eq!(Reply::from(Answered { answered: true }).into_response::<Answered>(), Ok(Answered { answered: true }));
+    assert_eq!(Reply::Ack.into_response::<Done>(), Ok(Done));
 }
 
 #[test]
@@ -250,7 +324,8 @@ fn every_kind_has_a_fixture_and_every_fixture_a_kind() {
     let kinds: Vec<_> = events().iter().map(Event::kind).collect();
     assert_eq!(kinds, Event::KINDS, "Event::KINDS and the event samples disagree");
 
-    let mut want: BTreeSet<String> = ["hello", "hello_fresh", "welcome", "error_codes", "event_unknown_kind", "event_unknown_error_code", "command_answer_permission_answers", "command_answer_permission_remember", "command_answer_permission_remember_never", "command_archive_bulk", "command_set_council_pick_auto", "command_set_council_pick_engine", "event_settings_changed_global"].map(s).into();
+    let mut want: BTreeSet<String> = ["hello", "hello_fresh", "welcome", "error_codes", "event_unknown_kind", "event_unknown_error_code", "command_answer_permission_answers", "command_answer_permission_remember", "command_answer_permission_remember_never", "command_archive_bulk", "command_set_council_pick_auto", "command_set_council_pick_engine", "event_settings_changed_global", "event_settings_changed_all", "command_answer_permission_multi", "event_result_untyped"].map(s).into();
+    want.extend(Reply::KINDS.iter().map(|k| format!("reply_{k}")));
     want.extend(Command::KINDS.iter().map(|k| format!("command_{k}")));
     want.extend(Event::KINDS.iter().map(|k| format!("event_{k}")));
     let have: BTreeSet<String> = fs::read_dir(dir())

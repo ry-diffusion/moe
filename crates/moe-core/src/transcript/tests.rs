@@ -298,7 +298,7 @@ fn questions_pick_and_answer() {
     p.pick(1, 1);
     let a = p.answers().unwrap();
     // Multi-select labels in option order, joined like the CLI does.
-    assert_eq!((a["Which branch?"].as_str(), a["What?"].as_str()), (Some("main"), Some("a, b")));
+    assert_eq!((Some(a["Which branch?"].as_str()), Some(a["What?"].as_str())), (Some("main"), Some("a, b")));
     p.pick(1, 9);
     assert!(!p.is_picked(1, 9));
 }
@@ -343,7 +343,7 @@ fn questions_other_has_its_own_text_per_question() {
     p.pick(1, 2);
     p.pick(1, 1);
     let a = p.answers().unwrap();
-    assert_eq!((a["Which branch?"].as_str(), a["What?"].as_str()), (Some("feature"), Some("b, Something else")));
+    assert_eq!((Some(a["Which branch?"].as_str()), Some(a["What?"].as_str())), (Some("feature"), Some("b, Something else")));
     p.set_other(1, "c");
     assert_eq!(p.answers().unwrap()["What?"], "b, c");
     assert_eq!((p.other_of(0), p.other_of(7)), ("  feature  ", ""));
@@ -360,7 +360,7 @@ fn questions_skip_answers_no_preference() {
     p.go(1);
     assert!(p.skip());
     let a = p.answers().unwrap();
-    assert_eq!((a["Which branch?"].as_str(), a["What?"].as_str()), (Some(NO_PREFERENCE), Some(NO_PREFERENCE)));
+    assert_eq!((Some(a["Which branch?"].as_str()), Some(a["What?"].as_str())), (Some(NO_PREFERENCE), Some(NO_PREFERENCE)));
     // Picking again undoes the skip.
     p.pick(0, 1);
     assert_eq!(p.answers().unwrap()["Which branch?"], "main");
