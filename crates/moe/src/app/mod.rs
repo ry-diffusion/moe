@@ -440,6 +440,7 @@ impl Moe {
             appearance: s.appearance.clone().unwrap_or_else(|| "system".into()),
             mirror: moe_ui::mirror::ShellMirror::default(),
         };
+        me.watch_host(cx);
         me.sync_mirror();
         me.sync_plugin_mirror();
         me.add_project(me.cwd.clone(), cx);

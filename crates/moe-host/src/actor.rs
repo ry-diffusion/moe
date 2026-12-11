@@ -380,6 +380,15 @@ impl HostHandle {
         }
     }
 
+    /// [`Self::post`] with the name of the door method, for the log when the message panics.
+    pub fn post_named(&self, name: &'static str, f: impl FnOnce(&mut Host) + Send + 'static) {
+        self.post(move |h| {
+            if catch_unwind(AssertUnwindSafe(|| f(h))).is_err() {
+                tracing::error!(name, "a posted host message panicked");
+            }
+        });
+    }
+
     /// Runs `f` on the actor without waiting. The sessions are republished after it.
     pub fn post(&self, f: impl FnOnce(&mut Host) + Send + 'static) {
         self.queued.fetch_add(1, Ordering::Relaxed);
