@@ -159,6 +159,8 @@ pub struct Host {
     pub retry_last_pass: i64,
     /// A reachability probe for the due continues is running (shell only).
     pub retry_probing: bool,
+    /// The actor's own mailbox, set when the actor starts: background work (a timer, a probe) posts its result back through it.
+    pub mailbox: Option<crate::actor::HostHandle>,
     // ---- cards (card #449, stage 2) ----
     /// Cached board cards by id (refreshed on startup and board changes) for `#<id>` hover previews.
     pub cards_by_id: Arc<HashMap<i64, moe_db::Card>>,
@@ -274,6 +276,7 @@ impl Host {
             retries: HashMap::new(),
             retry_last_pass: 0,
             retry_probing: false,
+            mailbox: None,
             cards_by_id: Arc::default(),
             personas_by_card: Arc::default(),
             cards_sorted: Arc::default(),

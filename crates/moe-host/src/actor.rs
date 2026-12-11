@@ -279,11 +279,13 @@ impl HostActor {
         let publisher = Publisher { snapshot: Arc::new(RwLock::new(Arc::new(Snapshot::of(&host)))), version: Arc::new(AtomicU64::new(0)), notifier: Arc::default() };
         let queued = Arc::new(AtomicU64::new(0));
         let (snap, q) = (publisher.clone(), queued.clone());
+        let me = HostHandle { budget, tx: tx.clone(), publisher: publisher.clone(), queued: queued.clone() };
         let thread = std::thread::Builder::new()
             .name("moe-host-actor".into())
             .spawn(move || {
                 ON_ACTOR.with(|a| a.set(true));
                 let mut host = host;
+                host.mailbox = Some(me);
                 let mut hook: Option<Box<dyn FnMut(&mut Host) + Send>> = None;
                 while let Ok(msg) = rx.recv() {
                     q.fetch_sub(1, Ordering::Relaxed);

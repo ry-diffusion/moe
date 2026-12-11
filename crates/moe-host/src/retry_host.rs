@@ -5,6 +5,8 @@
 //! reachability probe, sends the text and posts the notice. The state lives in `pending_queues`
 //! (ADR 0038) so a restart neither drops a pending continue nor sends one twice.
 
+use std::time::Duration;
+
 use moe_core::Item;
 use moe_i18n::I18n;
 
@@ -12,6 +14,15 @@ use crate::host::Host;
 use crate::pending::StoredRetry;
 use crate::retry::{self, Next, Transient, TurnFailure};
 use crate::session::Session;
+
+/// The API hosts of the two engines: reaching either one is enough to try again.
+const PROBE_HOSTS: [&str; 2] = ["api.anthropic.com:443", "chatgpt.com:443"];
+
+/// True when one of the engines' API hosts accepts a connection (blocking, up to 3 s each).
+pub fn reachable() -> bool {
+    use std::net::{TcpStream, ToSocketAddrs};
+    PROBE_HOSTS.iter().any(|h| h.to_socket_addrs().is_ok_and(|mut a| a.any(|addr| TcpStream::connect_timeout(&addr, Duration::from_secs(3)).is_ok())))
+}
 
 pub fn now_secs() -> i64 {
     std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_secs() as i64)
@@ -197,6 +208,57 @@ impl Host {
     }
 
     /// Seconds until the earliest pending continue (for the shell's timer), if any.
+    /// A worker or orchestrator turn ended (card #508): books the continue (the timer runs on the Host runtime and comes back as a
+    /// message), or parks the notice for the shell. Posted, never waited for.
+    pub fn retry_turn_ended(&mut self, sid: u64, failure: Option<&TurnFailure>, stopped: bool, now: i64) {
+        match self.retry_turn_end(sid, failure, stopped, now) {
+            RetryOutcome::Ignore => {}
+            RetryOutcome::Scheduled { after, reason } => {
+                tracing::info!(sid, after, reason = reason.code(), "turn cut off by a transient error; one automatic continue is booked");
+                self.retry_after(Duration::from_secs(after.max(0) as u64));
+            }
+            RetryOutcome::Notice { reason, exhausted } => {
+                self.done.lock().unwrap_or_else(std::sync::PoisonError::into_inner).retry_notices.push((sid, reason, exhausted));
+                self.changes.notify(crate::host::Change::Done);
+            }
+        }
+    }
+
+    /// Runs [`Self::retry_tick`] on this actor after `delay`.
+    fn retry_after(&self, delay: Duration) {
+        let Some(me) = self.mailbox.clone() else { return };
+        self.runtime.after(delay, move || me.post_named("retry_tick", |h| h.retry_tick(now_secs()))).detach();
+    }
+
+    /// The minute tick and the booking timers: when a continue is due and no probe runs, probes reachability off the actor and
+    /// comes back with [`Self::retry_probed`]. `retry_probing` never leaves the actor, so two ticks cannot start two probes.
+    pub fn retry_tick(&mut self, now: i64) {
+        self.retry_tick_seen(now);
+        if self.retry_next_due(now) != Some(0) || std::mem::replace(&mut self.retry_probing, true) {
+            return;
+        }
+        let Some(me) = self.mailbox.clone() else {
+            self.retry_probing = false;
+            return;
+        };
+        self.runtime
+            .spawn(async move {
+                let online = smol::unblock(reachable).await;
+                me.post_named("retry_probed", move |h| h.retry_probed(now_secs(), online));
+            })
+            .detach();
+    }
+
+    /// The probe answered: decides which continues go out and parks them for the shell, which only sends the text.
+    pub fn retry_probed(&mut self, now: i64, online: bool) {
+        self.retry_probing = false;
+        let sends = self.retry_pass(now, online);
+        if !sends.is_empty() {
+            self.done.lock().unwrap_or_else(std::sync::PoisonError::into_inner).retry_sends.extend(sends);
+            self.changes.notify(crate::host::Change::Done);
+        }
+    }
+
     pub fn retry_next_due(&self, now: i64) -> Option<i64> {
         self.retries.values().filter_map(|r| r.due).min().map(|d| (d - now).max(0))
     }
@@ -452,5 +514,65 @@ mod tests {
             }
         }
         assert_eq!(continue_text(&I18n::new(moe_i18n::Lang::En), Transient::Slept), "Your last turn was cut off by the computer went to sleep mid-response; continue where you stopped.");
+    }
+
+    /// Card #508: the booking, the probe flag and the decision live on the actor; the shell gets what to send through `Done`.
+    #[test]
+    fn on_the_actor_the_turn_end_books_the_probe_flag_is_a_cas_and_the_send_is_parked() {
+        use crate::actor::HostActor;
+        let _one = ONE_AT_A_TIME.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+        let mut h = worker_host();
+        h.auto_continue = true;
+        let actor = HostActor::start(h);
+        let hd = actor.handle();
+        // A transient end books a continue; nothing is due yet, so a tick starts no probe.
+        let f = sleep_failure();
+        hd.post_named("turn_ended", move |h| h.retry_turn_ended(1, Some(&f), false, NOW));
+        hd.post_named("tick", |h| h.retry_tick(NOW));
+        let (booked, probing) = hd.read("state", |h| (h.retries.get(&1).and_then(|r| r.due), h.retry_probing)).unwrap();
+        assert_eq!(booked, Some(NOW + 30));
+        assert!(!probing, "nothing due: no probe");
+        // Due: the first tick takes the flag, the second finds it taken and starts nothing.
+        let (first, second) = hd
+            .call("two ticks", |h| {
+                h.retry_tick(NOW + 30);
+                let first = h.retry_probing;
+                h.retry_tick(NOW + 31);
+                (first, h.retry_probing)
+            })
+            .unwrap();
+        assert!(first && second);
+        // The probe answered (here: by hand, online): the flag clears and the send is parked, once.
+        hd.post_named("probed", |h| h.retry_probed(NOW + 32, true));
+        let (probing, sends) = hd.call("after probe", |h| (h.retry_probing, h.take_done().retry_sends)).unwrap();
+        assert!(!probing);
+        assert_eq!(sends.len(), 1);
+        assert_eq!(sends[0].sid, 1);
+        let again = hd.call("again", |h| {
+            h.retry_probed(NOW + 33, true);
+            h.take_done().retry_sends.len()
+        });
+        assert_eq!(again, Some(0), "a booking is sent once");
+    }
+
+    #[test]
+    fn on_the_actor_a_notice_is_parked_for_the_shell() {
+        use crate::actor::HostActor;
+        let _one = ONE_AT_A_TIME.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+        let mut h = worker_host();
+        h.auto_continue = true;
+        let actor = HostActor::start(h);
+        let hd = actor.handle();
+        let notices = hd
+            .call("notices", |h| {
+                // The hour's tries are used up: the third end in the hour only tells the orchestrator.
+                for k in 0..8 {
+                    h.retry_turn_ended(1, Some(&sleep_failure()), false, NOW + k);
+                    h.retry_pass(NOW + k + 1000, true);
+                }
+                h.take_done().retry_notices
+            })
+            .unwrap();
+        assert!(!notices.is_empty() && notices.iter().all(|(sid, _, _)| *sid == 1), "{notices:?}");
     }
 }
