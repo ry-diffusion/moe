@@ -105,6 +105,20 @@ pub enum SessionEdit {
     PlanQueueAction { mid: u64, action: crate::queue::QueueAction },
     /// The agent answered a change of steer. `Edited::ChangeDone`.
     ChangeReply { generation: u64, mid: u64, action: crate::queue::QueueAction, reply: Result<Value, moe_acp::AcpError> },
+    /// A message that cannot go out yet waits in the queue. `Edited::Done`.
+    HoldMessage { text: String, images: Vec<moe_core::Img>, files: Vec<moe_core::FileRef>, system: Option<String> },
+    /// Builds the prompt of a user or system message and writes it in the transcript. `Edited::Built`.
+    BuildPrompt { text: String, images: Vec<moe_core::Img>, files: Vec<moe_core::FileRef>, system: Option<String>, designs_text: String },
+    /// Where `blocks` go: now, or held while the transcript loads. `Edited::Route`.
+    RouteBlocks { blocks: Vec<Value>, first: bool },
+    /// Takes `blocks` to the agent, or buffers them until it is connected. `Edited::Delivery`.
+    BeginDelivery { blocks: Vec<Value>, first: bool },
+    /// The model config the prompt waited for was answered (the continuation of `deliver_blocks`). `Edited::Model`.
+    ModelConfigReply { generation: u64, started: Option<std::time::Instant>, result: Result<(), moe_acp::AcpError> },
+    /// Asks the agent to cancel the turn. `Edited::Cancel` holds when the turn started (the stuck check's key).
+    BeginCancel,
+    /// 5 s after a cancel: is the turn that started at `started` still running? `Edited::Stuck`.
+    TurnStuck { started: Option<std::time::Instant> },
 }
 
 /// What a [`SessionEdit`] hands back, when it has something to.
@@ -122,6 +136,12 @@ pub enum Edited {
     SteerDone(crate::queue::SteerDone),
     Plan(crate::queue::QueuePlan),
     ChangeDone(crate::queue::ChangeDone),
+    Built(Option<crate::send::BuiltPrompt>),
+    Route(Result<Option<Vec<Value>>, crate::send::Hold>),
+    Delivery(crate::send::Delivery),
+    Model(crate::send::ModelStep),
+    Cancel(Option<Option<std::time::Instant>>),
+    Stuck(bool),
 }
 
 /// The result of an [`AskEdit`].
@@ -168,6 +188,16 @@ impl Host {
             SessionEdit::SteerReply { generation, mid, reply } => return self.session(sid).is_some().then(|| Edited::SteerDone(self.finish_steer(sid, generation, mid, reply))),
             SessionEdit::PlanQueueAction { mid, action } => return self.session(sid).is_some().then(|| Edited::Plan(self.plan_queue_action(sid, mid, action))),
             SessionEdit::ChangeReply { generation, mid, action, reply } => return self.session(sid).is_some().then(|| Edited::ChangeDone(self.finish_change(sid, generation, mid, action, reply))),
+            SessionEdit::HoldMessage { text, images, files, system } => {
+                self.hold_message(sid, text, images, files, system.as_deref());
+                return Some(Edited::Done);
+            }
+            SessionEdit::BuildPrompt { text, images, files, system, designs_text } => return Some(Edited::Built(self.build_prompt(sid, text, images, files, system.as_deref(), designs_text))),
+            SessionEdit::RouteBlocks { blocks, first } => return Some(Edited::Route(self.route_blocks(sid, blocks, first))),
+            SessionEdit::BeginDelivery { blocks, first } => return Some(Edited::Delivery(self.begin_delivery(sid, blocks, first))),
+            SessionEdit::ModelConfigReply { generation, started, result } => return Some(Edited::Model(self.after_model_config(sid, generation, started, result))),
+            SessionEdit::BeginCancel => return Some(Edited::Cancel(self.begin_cancel(sid))),
+            SessionEdit::TurnStuck { started } => return Some(Edited::Stuck(self.turn_is_stuck(sid, started))),
             other => other,
         };
         let s = self.sessions.iter_mut().find(|s| s.id == sid)?;
@@ -357,7 +387,7 @@ impl Host {
                 Edited::Done
             }
             // Taken above, before the session is borrowed.
-            SessionEdit::NextQueued { .. } | SessionEdit::BeginSteer { .. } | SessionEdit::SteerReply { .. } | SessionEdit::PlanQueueAction { .. } | SessionEdit::ChangeReply { .. } => unreachable!("handled before the borrow"),
+            SessionEdit::NextQueued { .. } | SessionEdit::BeginSteer { .. } | SessionEdit::SteerReply { .. } | SessionEdit::PlanQueueAction { .. } | SessionEdit::ChangeReply { .. } | SessionEdit::HoldMessage { .. } | SessionEdit::BuildPrompt { .. } | SessionEdit::RouteBlocks { .. } | SessionEdit::BeginDelivery { .. } | SessionEdit::ModelConfigReply { .. } | SessionEdit::BeginCancel | SessionEdit::TurnStuck { .. } => unreachable!("handled before the borrow"),
         })
     }
 

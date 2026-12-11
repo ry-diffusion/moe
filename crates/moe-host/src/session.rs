@@ -653,6 +653,9 @@ impl moe_proto::SessionRead for Session {
     fn sleep_cut(&self) -> bool {
         self.sleep_cut
     }
+    fn can_send(&self) -> bool {
+        Session::can_send(self)
+    }
     fn transcript_loading(&self) -> bool {
         self.transcript_loading
     }
