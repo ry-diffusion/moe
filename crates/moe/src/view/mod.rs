@@ -312,7 +312,7 @@ impl Render for Moe {
         let p = Pal::of(cx);
         self.sync_placeholder(window, cx);
         // A new question card takes the keyboard, unless the user is mid-message (Claude yields to a draft too).
-        if self.ask_autofocus.is_some() && self.ask_autofocus == self.host.current {
+        if self.ask_autofocus.is_some() && self.ask_autofocus == self.current_id() {
             self.ask_autofocus = None;
             if self.composer.read(cx).value().trim().is_empty() {
                 window.focus(&self.ask_focus, cx);
@@ -327,7 +327,7 @@ impl Render for Moe {
         if self.sidebar_open {
             chat_width -= z(SIDEBAR_W);
         }
-        if let (Some(sid), None) = (self.host.current, &board) {
+        if let (Some(sid), None) = (self.current_id(), &board) {
             if self.inspector_open {
                 chat_width -= Self::inspector_width(viewport);
             }
@@ -347,7 +347,7 @@ impl Render for Moe {
         let acc = p.acc;
         // A design element dragged from the Design tab lands in the composer wherever it is dropped on the chat.
         let chat_col = v_flex().size_full().min_w_0().overflow_hidden().bg(p.content).drag_over::<crate::design_ref::DesignDrag>(move |st, _, _, _| st.bg(acc.opacity(0.06))).on_drop(cx.listener(|this, d: &crate::design_ref::DesignDrag, _, cx| this.add_design_ref(d, cx))).child(chat).when(board.is_none(), |d| d.child(self.bands(&p, gutter, cx)).child(self.agent_band(&p, gutter, cx)).child(self.composer(&p, gutter, cx))).into_any_element();
-        let main_area = if let (Some(sid), None) = (self.host.current, &board) { div().flex_1().min_w_0().h_full().pt(z(BAR_H)).child(self.tiles_view(sid, chat_col, &p, window, cx)).into_any_element() } else {
+        let main_area = if let (Some(sid), None) = (self.current_id(), &board) { div().flex_1().min_w_0().h_full().pt(z(BAR_H)).child(self.tiles_view(sid, chat_col, &p, window, cx)).into_any_element() } else {
             self.hide_browser();
             div().flex_1().min_w_0().h_full().pt(z(BAR_H)).child(chat_col).into_any_element()
         };
@@ -379,7 +379,7 @@ impl Render for Moe {
             .on_action(cx.listener(|this, _: &ShowChanges, window, cx| this.toggle_pane(crate::tiles::Pane::Changes, window, cx)))
             .on_action(cx.listener(|this, _: &ToggleSideArea, window, cx| this.toggle_side_area(window, cx)))
             .on_action(cx.listener(|this, _: &OpenBoard, _, cx| {
-                let project = this.cur().map_or_else(|| this.cwd.clone(), |s| s.card_id.and_then(|c| moe_host::store::read("card", |db| db.card(c))).map_or_else(|| s.cwd.clone(), |c| PathBuf::from(c.project)));
+                let project = this.current().map_or_else(|| this.cwd.clone(), |s| s.card_id().and_then(|c| moe_host::store::read("card", |db| db.card(c))).map_or_else(|| s.cwd().to_path_buf(), |c| PathBuf::from(c.project)));
                 this.open_board(project, cx);
             }))
             .on_action(cx.listener(|_, _: &Minimize, window, _| window.minimize_window()))
@@ -398,7 +398,7 @@ impl Render for Moe {
                     .min_h_0()
                     .child(self.sidebar(&p, cx))
                     .child(main_area)
-                    .when(self.host.current.is_some() && board.is_none(), |d| {
+                    .when(self.current_id().is_some() && board.is_none(), |d| {
                         d.child(div().h_full().pt(z(BAR_H)).child(div().h_full().bg(p.content).child(self.inspector(&p, viewport, cx))))
                     }),
             )
@@ -437,8 +437,10 @@ pub(crate) fn step_status_icon(id: impl Into<ElementId>, size: f32, st: &moe_cor
 /// commit that removes a read. The goal is 0, so Host can leave the `Moe` entity without a view noticing.
 #[cfg(test)]
 mod session_reads_ratchet {
-    /// `host.sessions` reads under `crates/moe/src/view`, comment lines excluded.
+    /// Reads (and writes) that go around the door under `crates/moe/src/view`, comment lines excluded: the host's
+    /// sessions, the host's concrete current session (`.cur()`), the selection (`host.current`) and `session_mut`.
     const BYPASS_READS: usize = 0;
+    const PATTERNS: [&str; 4] = ["host.sessions", ".cur()", "host.current", "session_mut"];
 
     fn rust_files(dir: &std::path::Path, out: &mut Vec<std::path::PathBuf>) {
         for e in std::fs::read_dir(dir).expect("the views directory") {
@@ -462,7 +464,7 @@ mod session_reads_ratchet {
                 let src = src.split("mod session_reads_ratchet").next().unwrap_or_default();
                 let code: String = src.lines().filter(|l| !l.trim_start().starts_with("//")).collect::<Vec<_>>().join("\n");
                 let squeezed: String = code.chars().filter(|c| !c.is_whitespace()).collect();
-                squeezed.matches("host.sessions").count()
+                PATTERNS.iter().map(|pat| squeezed.matches(pat).count()).sum::<usize>()
             })
             .sum()
     }
@@ -471,6 +473,6 @@ mod session_reads_ratchet {
     fn views_read_sessions_through_the_accessor() {
         let n = count();
         // Equal, not just "at most": a read removed must lower the constant in the same commit, so it can never creep back.
-        assert_eq!(n, BYPASS_READS, "{n} `host.sessions` reads in the views, the ratchet holds {BYPASS_READS}: read through `Moe::sessions()`, and lower BYPASS_READS when a read goes");
+        assert_eq!(n, BYPASS_READS, "{n} bypass reads in the views ({PATTERNS:?}), the ratchet holds {BYPASS_READS}: read through `Moe::sessions()`/`current()`/`current_id()`, and lower BYPASS_READS when a read goes");
     }
 }

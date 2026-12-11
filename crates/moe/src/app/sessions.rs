@@ -301,6 +301,29 @@ impl Moe {
         &self.host
     }
 
+    /// The id of the session on screen (the selection), as the views read it.
+    pub fn current_id(&self) -> Option<u64> {
+        self.host.current
+    }
+
+    /// The session on screen, through the same door as [`Self::sessions`].
+    pub fn current(&self) -> Option<&dyn moe_proto::SessionRead> {
+        self.host.current.and_then(|id| self.sessions().get(id))
+    }
+
+    /// The agent a session runs, from the code the read model carries.
+    pub fn agent_of(s: &dyn moe_proto::SessionRead) -> moe_acp::AgentKind {
+        moe_acp::AgentKind::from_code(s.agent_code()).unwrap_or(moe_acp::AgentKind::Claude)
+    }
+
+    /// Collapses or expands the queued messages of a session (a write the composer asks for).
+    pub fn toggle_queue_collapsed(&mut self, sid: u64, cx: &mut Context<Self>) {
+        if let Some(s) = self.session_mut(sid) {
+            s.queue_collapsed = !s.queue_collapsed;
+            cx.notify();
+        }
+    }
+
     pub fn session_mut(&mut self, id: u64) -> Option<&mut Session> {
         self.host.sessions.iter_mut().find(|s| s.id == id)
     }

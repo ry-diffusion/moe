@@ -10,7 +10,6 @@ use moe_core::Artifact;
 
 use crate::app::Moe;
 use crate::ph;
-use moe_host::session::Session;
 use crate::theme::{Pal, z};
 use super::*;
 
@@ -22,31 +21,31 @@ impl Moe {
     }
 
     pub(super) fn inspector(&self, p: &Pal, viewport: gpui::Pixels, cx: &mut Context<Self>) -> AnyElement {
-        let Some(s) = self.cur() else { return div().into_any_element() };
+        let Some(s) = self.current() else { return div().into_any_element() };
         let i = &self.i18n;
         let p = *p;
         let open = self.inspector_open;
         let w = Self::inspector_width(viewport);
-        let u = &s.t.usage;
+        let u = &s.transcript().usage;
         let section = |title: String| div().px(z(4.)).pt(z(14.)).pb(z(6.)).text_size(z(13.)).text_color(p.subtle).child(title);
         let row = |ic: &'static str, text: String| h_flex().h(z(ROW_H)).gap(z(9.)).text_size(z(13.5)).child(icon(ic, 15., p.muted)).child(div().min_w_0().truncate().child(text));
         let (_, ctx_size, ctx_pct) = session_context_usage(s);
         // Review: every diff of the session, per file.
         let files = self.review(s);
         let (add, rem) = files.iter().fold((0, 0), |acc, f| (acc.0 + f.1, acc.1 + f.2));
-        let children: Vec<&dyn SessionRead> = self.sessions().children(s.id).collect();
+        let children: Vec<&dyn SessionRead> = self.sessions().children(s.id()).collect();
         let panels: Vec<((String, String), moe_plugins::wit_ui::Panel)> = self.host.plugins.shared.lock().unwrap().panels.iter().map(|(k, v)| (k.clone(), v.clone())).collect();
         let cost = u.cost.as_ref().map(|(a, c)| if c == "USD" { format!("{}{a:.2}", '$') } else { format!("{a:.2} {c}") });
         let home = moe_db::home_dir().display().to_string();
-        let parent = s.cwd.parent().map_or_default(|p| {
+        let parent = s.cwd().parent().map_or_default(|p| {
             let s = p.display().to_string();
             if home.is_empty() { s } else { s.replace(&home, "~") }
         });
-        let connectors = if s.t.mcp.is_empty() { self.host.plugins.mcp_servers().len() + 1 } else { s.t.mcp.len() };
-        let attention = s.t.mcp.iter().filter(|m| matches!(m.status.as_str(), "failed" | "needs-auth")).count();
-        let sid = s.id;
+        let connectors = if s.transcript().mcp.is_empty() { self.host.plugins.mcp_servers().len() + 1 } else { s.transcript().mcp.len() };
+        let attention = s.transcript().mcp.iter().filter(|m| matches!(m.status.as_str(), "failed" | "needs-auth")).count();
+        let sid = s.id();
         let (ctx_open, mcp_open) = (self.open.contains(&(sid, CTX_KEY)), self.open.contains(&(sid, MCP_KEY)));
-        let changes = self.git_changes.get(&s.cwd).copied();
+        let changes = self.git_changes.get(s.cwd()).copied();
         let label_row = |t: String| h_flex().h(z(ROW_H)).text_size(z(13.)).font_weight(FontWeight::SEMIBOLD).text_color(p.text).child(t);
         let content = v_flex()
             .w(w)
@@ -60,7 +59,7 @@ impl Moe {
             .child(label_row(i.t("env")))
             .child(row(ph!("laptop"), i.t("this-computer")))
             .child(row(ph!("folder-simple"), format!("{} · {parent}", s.folder())))
-            .when_some(s.branch_name.clone(), |d, b| d.child(row(ph!("git-branch"), b)))
+            .when_some(s.branch_name().map(str::to_string), |d, b| d.child(row(ph!("git-branch"), b)))
             .child(div().h(z(1.)).my(z(10.)).bg(p.line))
             .child(
                 h_flex()
@@ -85,7 +84,7 @@ impl Moe {
                     .text_size(z(13.))
                     .text_color(p.subtle)
                     .child(
-                        [cost, Some(format!("{} {}", tokens_text(u.tokens), i.t("st-tokens"))), Some(i.ta("st-turns", &[("n", u.turns.into())])), Some(secs_text(u.agent_secs + s.turn_started.map_or(0, |t| t.elapsed().as_secs())))]
+                        [cost, Some(format!("{} {}", tokens_text(u.tokens), i.t("st-tokens"))), Some(i.ta("st-turns", &[("n", u.turns.into())])), Some(secs_text(u.agent_secs + s.turn_started().map_or(0, |t| t.elapsed().as_secs())))]
                             .into_iter()
                             .flatten()
                             .collect::<Vec<_>>()
@@ -141,15 +140,15 @@ impl Moe {
                     d.child(div().px(z(4.)).pt(z(4.)).child(Button::new("commit").small().w_full().label(i.t("commit-changes")).on_click(cx.listener(|this, _, _, cx| this.commit_changes(cx)))))
                 })
             })
-            .when(!s.t.artifacts.is_empty(), |d| {
+            .when(!s.transcript().artifacts.is_empty(), |d| {
                 let mut latest: Vec<&Artifact> = vec![];
-                for a in s.t.artifacts.iter().rev() {
+                for a in s.transcript().artifacts.iter().rev() {
                     if !latest.iter().any(|x| x.id == a.id) {
                         latest.push(a);
                     }
                 }
                 d.child(div().h(z(1.)).my(z(10.)).bg(p.line)).child(section(i.ta("artifacts-n", &[("n", latest.len().into())]))).children(latest.into_iter().map(|a| {
-                    let (sid, id) = (s.id, a.id.clone());
+                    let (sid, id) = (s.id(), a.id.clone());
                     h_flex()
                         .id(SharedString::from(format!("insp-art-{}", a.id)))
                         .h(z(34.))
@@ -193,18 +192,18 @@ impl Moe {
             })
             ;
         let mut content = content;
-        let own: Vec<&moe_core::Tool> = s.t.tools().filter(|t| t.title.starts_with("Agent: ")).collect();
+        let own: Vec<&moe_core::Tool> = s.transcript().tools().filter(|t| t.title.starts_with("Agent: ")).collect();
         if !children.is_empty() || !own.is_empty() {
             use crate::panels::{SubEntry, SubKey, fold_subs};
             let child_ids = Arc::new(children.iter().map(|c| c.id()).collect::<Vec<_>>());
             let mut entries: Vec<SubEntry> = own
                 .iter()
                 .rev()
-                .map(|t| SubEntry { key: SubKey::Own(t.id.clone()), running: s.running && matches!(t.status, moe_core::ToolStatus::Running | moe_core::ToolStatus::Pending), at: s.last_activity })
+                .map(|t| SubEntry { key: SubKey::Own(t.id.clone()), running: s.running() && matches!(t.status, moe_core::ToolStatus::Running | moe_core::ToolStatus::Pending), at: s.last_activity() })
                 .collect();
             entries.extend(children.iter().map(|c| SubEntry { key: SubKey::Session(c.id()), running: c.working(), at: c.last_activity() }));
             let total = entries.len();
-            let open = self.panels.subs_open.contains(&s.id);
+            let open = self.panels.subs_open.contains(&s.id());
             let (rows, hidden) = fold_subs(entries, open);
             content = content.child(div().h(z(1.)).my(z(8.)).bg(p.line)).child(section(i.ta("subagents", &[("n", total.into())])));
             for r in rows {
@@ -216,11 +215,11 @@ impl Moe {
                     SubKey::Own(tid) => {
                         let Some(t) = own.iter().find(|t| t.id == tid) else { continue };
                         let has_steps = !t.subagent_steps.is_empty();
-                        let expanded = has_steps && self.panels.sub_detail_open.contains(&(s.id, tid.clone()));
+                        let expanded = has_steps && self.panels.sub_detail_open.contains(&(s.id(), tid.clone()));
                         let tid_hash = {
                             use std::hash::{Hash, Hasher};
                             let mut h = std::collections::hash_map::DefaultHasher::new();
-                            (s.id, &tid).hash(&mut h);
+                            (s.id(), &tid).hash(&mut h);
                             h.finish()
                         };
                         let dot = div().size(z(5.)).flex_none().rounded_full().bg(if r.running { p.acc } else if t.status == moe_core::ToolStatus::Failed { p.red } else { p.green });
@@ -230,7 +229,7 @@ impl Moe {
                             dot.into_any_element()
                         };
                         let tid_click = tid.clone();
-                        let base_dir = format!("{}/", s.cwd.display());
+                        let base_dir = format!("{}/", s.cwd().display());
                         let mut block = v_flex().w_full().child(
                             h_flex()
                                 .id(eid("subown", tid_hash))
@@ -243,7 +242,7 @@ impl Moe {
                                 .text_size(z(13.5))
                                 .text_color(p.muted)
                                 .when(has_steps, |d| d.cursor_pointer().hover(move |st| st.bg(p.hover).text_color(p.text)))
-                                .child(icon_slot(img(format!("agents/{}.svg", s.agent.code())).size(z(15.))))
+                                .child(icon_slot(img(format!("agents/{}.svg", s.agent_code())).size(z(15.))))
                                 .child(div().flex_1().min_w_0().truncate().child(t.title.trim_start_matches("Agent: ").to_string()))
                                 .when_some(t.activity.as_ref().filter(|_| r.running), |d, (l, n)| d.child(div().flex_none().text_size(z(11.)).text_color(p.subtle).child(format!("{l} · {n}"))))
                                 .when(!r.running && has_steps, |d| d.child(div().flex_none().text_size(z(11.)).text_color(p.subtle).child(t.subagent_steps.len().to_string())))
@@ -288,7 +287,7 @@ impl Moe {
                 };
             }
             if total > crate::panels::SUBS_SHOWN {
-                let sid = s.id;
+                let sid = s.id();
                 let label = if open { i.t("subagents-less") } else { i.ta("subagents-more", &[("n", hidden.into())]) };
                 content = content.child(
                     h_flex()
@@ -379,10 +378,10 @@ impl Moe {
     // ---- chat ------------------------------------------------------------
 
     /// Contexto, expanded: what fills the window, by category (Claude's /context).
-    fn context_breakdown(&self, s: &Session, p: &Pal) -> AnyElement {
+    fn context_breakdown(&self, s: &dyn SessionRead, p: &Pal) -> AnyElement {
         let i = &self.i18n;
         let p = *p;
-        let Some(c) = &s.t.context else {
+        let Some(c) = &s.transcript().context else {
             return div().px(z(4.)).pb(z(6.)).text_size(z(13.)).text_color(p.subtle).child(i.t("ctx-after-turn")).into_any_element();
         };
         let max = c.max.max(1) as f64;
@@ -423,16 +422,16 @@ impl Moe {
     }
 
     /// Conectores, expanded: the agent's MCP servers with their state.
-    fn connectors_list(&self, s: &Session, p: &Pal, cx: &mut Context<Self>) -> AnyElement {
+    fn connectors_list(&self, s: &dyn SessionRead, p: &Pal, cx: &mut Context<Self>) -> AnyElement {
         let i = &self.i18n;
         let p = *p;
-        let sid = s.id;
-        let servers: Vec<moe_core::McpServer> = if s.t.mcp.is_empty() {
+        let sid = s.id();
+        let servers: Vec<moe_core::McpServer> = if s.transcript().mcp.is_empty() {
             let mut v: Vec<moe_core::McpServer> = self.host.plugins.mcp_servers().iter().filter_map(|m| m["name"].as_str()).map(|n| moe_core::McpServer { name: n.into(), status: "pending".into(), error: None }).collect();
             v.push(moe_core::McpServer { name: "moe".into(), status: "pending".into(), error: None });
             v
         } else {
-            s.t.mcp.clone()
+            s.transcript().mcp.clone()
         };
         let more = self.open.contains(&(sid, MCP_MORE_KEY));
         let n = servers.len();

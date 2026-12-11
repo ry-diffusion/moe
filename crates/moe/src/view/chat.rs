@@ -168,7 +168,7 @@ impl Moe {
     }
 
     pub(super) fn chat(&mut self, p: &Pal, gutter: gpui::Pixels, cx: &mut Context<Self>) -> AnyElement {
-        let Some(sid) = self.host.current else { return self.hero(p, cx) };
+        let Some(sid) = self.current_id() else { return self.hero(p, cx) };
         let Some(s) = self.sessions().get(sid) else { return self.hero(p, cx) };
         if !s.transcript_loaded() {
             return v_flex().flex_1().items_center().justify_center().child(div().text_color(p.muted).child(self.i18n.t("loading-conversation"))).into_any_element();

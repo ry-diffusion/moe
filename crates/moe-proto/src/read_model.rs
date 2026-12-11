@@ -12,6 +12,33 @@ use std::time::{Instant, SystemTime};
 
 use moe_core::{Img, Transcript};
 
+/// A model the agent offers, with the efforts it takes.
+#[derive(Clone, Debug, PartialEq)]
+pub struct ModelOpt {
+    pub id: String,
+    pub name: String,
+    pub efforts: Vec<String>,
+}
+
+/// Where a Claude session stands on compacting its context while idle.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum IdleCompactState {
+    /// Armed: will run `/compact` at `SystemTime` (before the 1h prompt cache expires).
+    Scheduled(SystemTime),
+    /// Currently running idle compaction.
+    Running,
+    /// Enabled for this Claude session; will arm once context reaches `min_tokens`.
+    BelowThreshold { min_tokens: u64 },
+    /// Paused because Claude's 5h or 7d usage limit is >= 90%.
+    NearLimit,
+    /// Already compacted while idle since the last user turn.
+    Done,
+    /// Explicitly disabled in `~/.claude/settings.json` or env.
+    Disabled,
+    /// Not applicable (non-Claude, 5m cache, busy, or cache already expired).
+    Inactive,
+}
+
 /// A prompt typed while the agent was busy, waiting its turn.
 pub struct QueuedRead<'a> {
     pub id: u64,
@@ -20,6 +47,8 @@ pub struct QueuedRead<'a> {
     /// Set for notices Moe wrote itself; those are not shown as the user's bubble.
     pub system: Option<&'a str>,
     pub steering: bool,
+    /// An edit or a send-now is already in flight for it.
+    pub changing: bool,
 }
 
 /// One session as a screen sees it.
@@ -60,6 +89,16 @@ pub trait SessionRead {
     fn profile_id(&self) -> Option<&str>;
     /// The model the session chose.
     fn model(&self) -> Option<&str>;
+    /// The reasoning effort the session chose.
+    fn effort(&self) -> Option<&str>;
+    /// The permission mode (`default`, `acceptEdits`, ...).
+    fn perm_mode(&self) -> &str;
+    /// The models the agent listed for this session (a placeholder list until it connects).
+    fn models(&self) -> &[ModelOpt];
+    /// The engine can no longer be switched: connected, running or already took a turn.
+    fn engine_locked(&self) -> bool;
+    /// Idle-compaction state; `near_limit` is whether the plan limits are close to full.
+    fn idle_compact_state(&self, enabled: bool, near_limit: bool, now: SystemTime) -> IdleCompactState;
     /// The messages waiting locally or for the agent to confirm them.
     fn queued(&self) -> Box<dyn Iterator<Item = QueuedRead<'_>> + '_>;
 }

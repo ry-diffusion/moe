@@ -57,9 +57,9 @@ impl Moe {
         let i = &self.i18n;
         let p = *p;
         let open = self.sidebar_open;
-        let has_session = self.host.current.is_some() && self.board.is_none();
+        let has_session = self.current_id().is_some() && self.board.is_none();
         let iopen = self.inspector_open && has_session;
-        let folder = self.cur().map_or(self.cwd.as_path(), |s| s.cwd.as_path());
+        let folder = self.current().map_or(self.cwd.as_path(), |s| s.cwd());
         let project = self.board.as_deref().or_else(|| {
             self.host.projects.iter().find(|path| {
                 path.as_path() == folder || self.host.worktrees.get(*path).is_some_and(|trees| trees.iter().any(|tree| tree.path == folder))
@@ -69,11 +69,11 @@ impl Moe {
         let title = if self.board.is_some() {
             i.t("m-board")
         } else {
-            self.cur().map_or_else(|| project.clone(), |s| {
+            self.current().map_or_else(|| project.clone(), |s| {
                 let raw = s.display_title();
                 if raw.is_empty() {
                     i.t("untitled")
-                } else if s.role == "coordinator" && is_orchestrator_title(raw) {
+                } else if s.role() == "coordinator" && is_orchestrator_title(raw) {
                     i.t("orchestrator")
                 } else {
                     raw.to_string()
@@ -81,9 +81,9 @@ impl Moe {
             })
         };
         // Orchestrator ↔ Board: shown on a project's board and on its orchestrator chat.
-        let orch_switch: Option<(PathBuf, bool)> = match (&self.board, self.cur()) {
+        let orch_switch: Option<(PathBuf, bool)> = match (&self.board, self.current()) {
             (Some(b), _) => Some((b.clone(), true)),
-            (None, Some(s)) if s.role == "coordinator" => Some((s.cwd.clone(), false)),
+            (None, Some(s)) if s.role() == "coordinator" => Some((s.cwd().to_path_buf(), false)),
             _ => None,
         };
         let entity = cx.entity();
@@ -120,7 +120,7 @@ impl Moe {
                         .font_weight(FontWeight::SEMIBOLD)
                         .text_color(p.text)
                         .child(title)
-                        .when_some(self.cur().and_then(|s| leading_card_id(s)).and_then(|cid| self.card_popover_for(cid)), |d, pop| {
+                        .when_some(self.current().and_then(leading_card_id).and_then(|cid| self.card_popover_for(cid)), |d, pop| {
                             d.tooltip(move |_, cx| cx.new(|_| pop.clone()).into())
                         })
                         // Double-click renames, like Claude.
@@ -203,9 +203,9 @@ impl Moe {
                 .into_any_element()
         };
         let (back, fwd) = (self.can_go(true), self.can_go(false));
-        let side_on = self.host.current.and_then(|s| self.layout_of(s)).is_some_and(crate::tiles::Layout::side_open);
+        let side_on = self.current_id().and_then(|s| self.layout_of(s)).is_some_and(crate::tiles::Layout::side_open);
         let plugin_views = self.plugin_views_snapshot();
-        let active_plugin_view = self.host.current.and_then(|s| self.shown_plugin_key(s, &plugin_views));
+        let active_plugin_view = self.current_id().and_then(|s| self.shown_plugin_key(s, &plugin_views));
         let (plugin_buttons, pending_busy): (Vec<(String, String, String, &'static str, Option<Hsla>, bool, bool)>, bool) = {
             let sh = self.host.plugins.shared.lock().unwrap();
             let btns: Vec<_> = sh
@@ -221,7 +221,7 @@ impl Moe {
             let pending = sh.busy.iter().any(|pl| !sh.views.keys().any(|(vp, _)| vp == pl));
             (btns, pending)
         };
-        let cur_sid = self.host.current;
+        let cur_sid = self.current_id();
         #[cfg(target_os = "macos")]
         let left_pad = 82.;
         #[cfg(not(target_os = "macos"))]
