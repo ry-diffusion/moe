@@ -1540,7 +1540,10 @@ mod tests {
         // Re-linking refreshes instead of duplicating; a u64 hash survives the i64 column.
         db.link_frame(&f(a, 4, 9)).unwrap();
         let got = db.card_frames(a).unwrap();
-        assert_eq!(got.iter().map(|x| (x.frame, x.revision)).collect::<Vec<_>>(), [(4, 9), (5, 1)]);
+        // The list is ordered by `linked_at` (a relink refreshes it, in seconds), so compare by frame to not depend on the clock.
+        let mut pairs = got.iter().map(|x| (x.frame, x.revision)).collect::<Vec<_>>();
+        pairs.sort_unstable();
+        assert_eq!(pairs, [(4, 9), (5, 1)]);
         db.link_frame(&f(a, 6, u64::MAX)).unwrap();
         assert_eq!(db.card_frames(a).unwrap()[2].revision, u64::MAX);
         assert!(db.unlink_frame(a, "/d/x.figcraft", 4).unwrap() && !db.unlink_frame(a, "/d/x.figcraft", 4).unwrap());
