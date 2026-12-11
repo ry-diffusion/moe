@@ -1288,3 +1288,76 @@ impl Moe {
         self.host.keep_awake_bridge()
     }
 }
+
+impl Moe {
+    // ---- startup, accounts, search snapshots and models (card #464) ----
+    /// Loads the sessions of earlier launches (newest first, in the user's drag order) into the Host.
+    pub(crate) fn door_restore_saved_sessions(&mut self) {
+        let mut n = self.host.next_id;
+        let saved = moe_host::store::load_rows(|| {
+            n += 1;
+            n - 1
+        });
+        self.host.next_id = n;
+        self.host.sessions = saved;
+    }
+
+    /// Notes a keystroke for the autopilot's quiet window.
+    pub(crate) fn door_note_input(&mut self) {
+        self.host.autopilot.last_input = Some(std::time::Instant::now());
+    }
+
+    /// Sessions still on the placeholder model list get the discovered one.
+    pub(crate) fn door_fill_placeholder_models(&mut self, agent: moe_acp::AgentKind, models: Vec<moe_host::session::ModelOpt>) {
+        for s in &mut self.host.sessions {
+            if s.agent == agent && moe_host::session::is_placeholder_models(&s.models) {
+                s.models.clone_from(&models);
+            }
+        }
+    }
+
+    /// The model list of the first session of `agent` that has a real one.
+    pub(crate) fn door_session_models(&self, agent: moe_acp::AgentKind) -> Option<Vec<moe_host::session::ModelOpt>> {
+        self.host.sessions.iter().find(|s| s.agent == agent && !moe_host::session::is_placeholder_models(&s.models)).map(|s| s.models.clone())
+    }
+
+    pub(crate) fn door_council_decisions(&self, project: &str) -> Vec<moe_db::CouncilDecision> {
+        self.host.council_cache.get(project).cloned().unwrap_or_default()
+    }
+
+    pub(crate) fn door_profile_env(&self, agent: moe_acp::AgentKind, profile_id: &str) -> Vec<(String, String)> {
+        self.host.agent_profiles.iter().find(|p| p.id == profile_id && p.agent_kind() == Some(agent)).and_then(moe_host::accounts::AgentProfile::env_pair).into_iter().collect()
+    }
+
+    pub(crate) fn door_profile_label(&self, agent: moe_acp::AgentKind, profile_id: &str) -> Option<String> {
+        self.host.agent_profiles.iter().find(|p| p.id == profile_id && p.agent_kind() == Some(agent)).map(|p| p.label.clone())
+    }
+
+    pub(crate) fn door_limits_for(&self, agent: moe_acp::AgentKind, profile_id: Option<&str>) -> Option<moe_host::limits::PlanLimits> {
+        self.host.limits_for(agent, profile_id).cloned()
+    }
+
+    /// Makes a new account profile and launches its CLI login; None when none can be made.
+    pub(crate) fn door_add_agent_profile(&mut self, agent: moe_acp::AgentKind) -> bool {
+        let Some(profile) = moe_host::accounts::create_profile(agent, &self.host.agent_profiles, None) else { return false };
+        if let Err(e) = moe_host::accounts::launch_profile_login(&profile) {
+            tracing::warn!(profile = %profile.id, error = %e, "could not launch profile login");
+        }
+        self.host.agent_profiles.push(profile);
+        moe_host::accounts::save_profiles(&self.host.agent_profiles);
+        self.host.limits_fetched = None;
+        true
+    }
+
+    pub(crate) fn door_remove_agent_profile(&mut self, id: &str) {
+        self.host.agent_profiles.retain(|p| p.id != id);
+        moe_host::accounts::save_profiles(&self.host.agent_profiles);
+        self.host.profile_limits.retain(|(_, pid), _| pid.as_deref() != Some(id));
+    }
+
+    /// Brings the search snapshots up to date with the sessions (all, or only the archived ones); the vec goes in and comes back.
+    pub(crate) fn door_refresh_search_snapshots(&self, mut snaps: Vec<crate::search::SnapSession>, archived_only: bool) -> Vec<crate::search::SnapSession> {
+        crate::search::refresh_snapshots(&mut snaps, self.host.sessions.iter().filter(|s| !archived_only || s.archived));
+        snaps
+    }
+}
