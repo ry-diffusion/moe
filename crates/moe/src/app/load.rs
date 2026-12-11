@@ -81,7 +81,7 @@ impl Moe {
         self.launched = true;
         self.door_fill_branches(probe.branches);
         // Agents that kept running under their holders while Moe was closed.
-        let alive: Vec<u64> = self.sessions().all().filter(|s| probe.alive.contains(s.key())).map(|s| s.id()).collect();
+        let alive: Vec<u64> = self.sessions().all().filter(|s| probe.alive.contains(s.key())).map(moe_proto::SessionRead::id).collect();
         for id in alive {
             self.reattach(id, cx);
         }
