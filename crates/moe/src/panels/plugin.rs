@@ -157,7 +157,7 @@ impl Moe {
     }
 
     pub(crate) fn plugin_views_snapshot(&self) -> Vec<((String, String), moe_plugins::wit_ui::View)> {
-        self.host.plugins.shared.lock().unwrap().views.iter().map(|(k, v)| (k.clone(), v.clone())).collect()
+        self.with_plugin_shared(|sh| sh.views.iter().map(|(k, v)| (k.clone(), v.clone())).collect())
     }
 
     pub(super) fn active_plugin_view<'a>(
@@ -195,7 +195,7 @@ impl Moe {
         let p = *p;
         let mono = cx.theme().mono_font_family.clone();
         let Some(((plugin, view_id), view)) = self.active_plugin_view(sid, plugin_views) else {
-            let busy = self.host.plugins.busy_plugins();
+            let busy = self.busy_plugins();
             return div()
                 .id("plugin-view-empty")
                 .size_full()
@@ -215,7 +215,7 @@ impl Moe {
                 .into_any_element();
         };
 
-        let is_busy = self.host.plugins.is_busy(plugin);
+        let is_busy = self.plugin_is_busy(plugin);
         let mut body = v_flex().w_full().min_w_0().p(z(12.)).gap(z(14.));
 
         if is_busy && view.sections.is_empty() {

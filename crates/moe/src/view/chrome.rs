@@ -61,8 +61,8 @@ impl Moe {
         let iopen = self.inspector_open && has_session;
         let folder = self.current().map_or(self.cwd.as_path(), |s| s.cwd());
         let project = self.board.as_deref().or_else(|| {
-            self.host.projects.iter().find(|path| {
-                path.as_path() == folder || self.host.worktrees.get(*path).is_some_and(|trees| trees.iter().any(|tree| tree.path == folder))
+            self.projects().iter().find(|path| {
+                path.as_path() == folder || self.worktrees_of(path).iter().any(|tree| tree.path == folder)
             }).map(PathBuf::as_path)
         }).unwrap_or(folder);
         let project = self.project_name(project);
@@ -87,10 +87,10 @@ impl Moe {
             _ => None,
         };
         let entity = cx.entity();
-        let awake_mode = self.host.keep_awake_mode;
+        let awake_mode = self.mirror.keep_awake_mode;
         let awake_names: Vec<(moe_host::keep_awake::KeepAwakeMode, String)> =
             moe_host::keep_awake::KeepAwakeMode::ALL.into_iter().map(|m| (m, i.t(&format!("keep-awake-{}", m.code())))).collect();
-        let awake_line = self.host.keep_awake.is_some().then(|| i.ta("m-keep-awake-on", &[("n", self.host.keep_awake_count.into())]));
+        let awake_line = self.keep_awake_hold().map(|n| i.ta("m-keep-awake-on", &[("n", n.into())]));
         let view_mode = self.view_mode;
         let editors: Vec<&'static str> = installed_editors(cx).to_vec();
         let tr: Vec<String> = [
@@ -207,7 +207,7 @@ impl Moe {
         let plugin_views = self.plugin_views_snapshot();
         let active_plugin_view = self.current_id().and_then(|s| self.shown_plugin_key(s, &plugin_views));
         let (plugin_buttons, pending_busy): (Vec<(String, String, String, &'static str, Option<Hsla>, bool, bool)>, bool) = {
-            let sh = self.host.plugins.shared.lock().unwrap();
+            self.with_plugin_shared(|sh| {
             let btns: Vec<_> = sh
                 .views
                 .iter()
@@ -220,6 +220,7 @@ impl Moe {
                 .collect();
             let pending = sh.busy.iter().any(|pl| !sh.views.keys().any(|(vp, _)| vp == pl));
             (btns, pending)
+            })
         };
         let cur_sid = self.current_id();
         #[cfg(target_os = "macos")]

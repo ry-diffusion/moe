@@ -60,7 +60,7 @@ impl Moe {
 
     pub(crate) fn layout_mut(&mut self, sid: u64) -> &mut Layout {
         if !self.layouts.contains_key(&sid) {
-            let key = self.host.sessions.iter().find(|s| s.id == sid).map_or_default(|s| s.key.clone());
+            let key = self.session_key_of(sid);
             let saved = moe_host::store::read("tiles", |db| db.setting(&format!("tiles:{key}"))).flatten().and_then(|t| serde_json::from_str::<Layout>(&t).ok());
             let mut layout = saved.unwrap_or_default();
             layout.alloc_ids();
@@ -74,7 +74,7 @@ impl Moe {
             return;
         }
         self.panels.last_save = Some(Instant::now());
-        let key = self.host.sessions.iter().find(|s| s.id == sid).map_or_default(|s| s.key.clone());
+        let key = self.session_key_of(sid);
         if let Some(l) = self.layouts.get(&sid) {
             let json = serde_json::to_string(l).unwrap_or_default();
             moe_host::store::send("tiles", move |db| db.set_setting(&format!("tiles:{key}"), &json));
@@ -87,7 +87,7 @@ impl Moe {
 
     /// Opens or closes a pane in the current session (Claude's toggleSidePane).
     pub fn toggle_pane(&mut self, pane: Pane, window: &mut Window, cx: &mut Context<Self>) {
-        let Some(sid) = self.host.current else { return };
+        let Some(sid) = self.current_id() else { return };
         let flex = self.pane_flex;
         let opened = self.layout_mut(sid).toggle(pane, flex);
         tracing::info!(?pane, opened, "pane toggled");
@@ -109,7 +109,7 @@ impl Moe {
 
     /// Hides or restores the whole dock for the selected session.
     pub fn toggle_side_area(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let Some(sid) = self.host.current else { return };
+        let Some(sid) = self.current_id() else { return };
         let flex = self.pane_flex;
         let layout = self.layout_mut(sid);
         layout.toggle_side(flex);
@@ -404,7 +404,7 @@ impl Moe {
                 }
                 let resize = move |this: &mut Self, point, done, cx: &mut Context<Self>| {
                     let Some(d) = this.panels.split_drag else { return };
-                    if d.session != sid || d.stack != stack || this.host.current != Some(sid) {
+                    if d.session != sid || d.stack != stack || this.current_id() != Some(sid) {
                         return;
                     }
                     if done {
@@ -473,7 +473,7 @@ impl Moe {
         let active = layout.active_side_pane().unwrap_or(Pane::Picker);
         let plugin_views = self.plugin_views_snapshot();
         let split_tip = self.i18n.t("panel-dock-split");
-        let busy_plugins = self.host.plugins.busy_plugins();
+        let busy_plugins = self.busy_plugins();
         let active_view = self.active_plugin_view(sid, &plugin_views).map(|(k, _)| k.clone());
         // One tab per pane; the plugin pane gets one tab per plugin view, so there's a single bar.
         let mut tabs: Vec<(String, &'static str, String, bool, Option<(String, String)>, bool, Option<moe_plugins::wit_ui::Color>, Pane)> = vec![];
@@ -582,7 +582,7 @@ impl Moe {
                 (pl.clone(), id.clone(), v.title.clone(), on)
             })
             .collect();
-        let busy_plugins = self.host.plugins.busy_plugins();
+        let busy_plugins = self.busy_plugins();
         let (place_entity, place_tr) = (cx.entity(), self.placement_labels());
         let place_now = self.layout_of(sid).map_or(Placement::Dock, |l| l.placement(pane));
         let (dock_tabs, dock_split) = dock.unzip();
@@ -772,7 +772,7 @@ impl Moe {
 
     fn pane_choices(&self, sid: u64) -> Vec<Pane> {
         let mut panes = Pane::MENU.to_vec();
-        if self.host.sessions.iter().any(|s| s.id == sid && !s.t.artifacts.is_empty()) {
+        if self.sessions().get(sid).is_some_and(|s| !s.transcript().artifacts.is_empty()) {
             panes.push(Pane::Artifact);
         }
         panes

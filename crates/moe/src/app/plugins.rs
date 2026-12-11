@@ -7,6 +7,32 @@ use super::*;
 
 
 impl Moe {
+    /// Reads the plugin host's shared UI state under its lock: the one door the views use for bands, panels, views
+    /// and load state, so they name no `Host` (ADR 0055, card #484).
+    pub fn with_plugin_shared<R>(&self, f: impl FnOnce(&moe_plugins::Shared) -> R) -> R {
+        f(&self.host.plugins.shared.lock().unwrap())
+    }
+
+    /// Plugins with work in flight.
+    pub fn busy_plugins(&self) -> std::collections::HashSet<String> {
+        self.host.plugins.busy_plugins()
+    }
+
+    /// True while `plugin` has work in flight.
+    pub fn plugin_is_busy(&self, plugin: &str) -> bool {
+        self.host.plugins.is_busy(plugin)
+    }
+
+    /// The MCP servers plugins declare (JSON, as the plugin host reports them).
+    pub fn plugin_mcp_servers(&self) -> Vec<serde_json::Value> {
+        self.host.plugins.mcp_servers()
+    }
+
+    /// Takes the notification changes plugins queued since the last call.
+    pub(crate) fn take_plugin_notes(&self) -> Vec<moe_plugins::NoteOp> {
+        self.host.plugins.take_notes()
+    }
+
     /// Runs what plugins asked for and repaints when their UI changed.
     pub(super) fn pump_plugins(&mut self, cx: &mut Context<Self>) {
         if self.pump_toasts() {
