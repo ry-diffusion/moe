@@ -171,8 +171,15 @@ pub fn run_model(prompt: &str) -> Result<String, String> {
     run_claude(MODEL, prompt, TIMEOUT)
 }
 
+/// Set by headless test harnesses: a board move in a test must not shell out to the real `claude`, which can sit
+/// for the whole timeout on a machine with no network and stall every serial test behind it.
+pub static NO_MODEL_CALLS: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
 /// A one-shot, tool-less `claude -p` call (also the FSD council's members, #152).
 pub fn run_claude(model: &str, prompt: &str, timeout: Duration) -> Result<String, String> {
+    if NO_MODEL_CALLS.load(std::sync::atomic::Ordering::Relaxed) {
+        return Err("model calls are off".into());
+    }
     let bin = moe_acp::which("claude").ok_or("the claude CLI was not found")?;
     let mut command = Command::new(bin);
     command
