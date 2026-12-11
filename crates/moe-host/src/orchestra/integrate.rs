@@ -547,7 +547,7 @@ mod tests {
                     slowest = slowest.max(t.elapsed());
                     answers += 1;
                 }
-                Err(_) => panic!("integrate did not finish"),
+                Err(std::sync::mpsc::RecvTimeoutError::Timeout | std::sync::mpsc::RecvTimeoutError::Disconnected) => panic!("integrate did not finish"),
             }
         };
         assert!(answers > 10, "the mailbox kept answering while the gate ran ({answers})");
