@@ -10,8 +10,7 @@
 use std::path::Path;
 
 use gpui::Context;
-use moe_proto::{Command, ErrorCode, ProtoError};
-use serde_json::{Map, Value, json};
+use moe_proto::{Command, CouncilPick, ErrorCode, ProtoError, Reply, SettingsValues};
 
 use super::*;
 
@@ -27,43 +26,41 @@ fn project_of(project: &str) -> Result<&Path, Failure> {
 
 impl Moe {
     /// Serves one settings write command for the user's own UI or a remote client.
-    pub fn settings_command(&mut self, cmd: &Command, cx: &mut Context<Self>) -> Result<Value, Failure> {
-        let mut values = Map::new();
+    pub fn settings_command(&mut self, cmd: &Command, cx: &mut Context<Self>) -> Result<Reply, Failure> {
+        let mut values = SettingsValues::default();
         let project = match cmd {
             Command::SetAutopilot { project, on } => {
                 moe_host::orchestra::set_autopilot(project_of(project)?, *on);
                 self.autopilot_soon(cx);
                 cx.notify();
-                values.insert("autopilot".into(), (*on).into());
+                values.autopilot = Some(*on);
                 Some(project)
             }
             Command::SetGate { on } => {
                 moe_host::orchestra::set_gate_enabled(*on);
                 self.autopilot_soon(cx);
                 cx.notify();
-                values.insert("gate".into(), (*on).into());
+                values.gate = Some(*on);
                 None
             }
             Command::SetFsd { project, on } => {
                 self.toggle_fsd(project_of(project)?, *on, cx);
-                values.insert("fsd".into(), (*on).into());
+                values.fsd = Some(*on);
                 Some(project)
             }
             Command::SetCouncilPick { project, role, agent, model } => {
                 let path = project_of(project)?;
                 moe_host::settings::check_council_pick(role, agent.as_deref(), model.as_deref()).map_err(bad)?;
-                let (ka, km) = (format!("council_{role}_agent"), format!("council_{role}_model"));
-                moe_host::orchestra::set_project_pick(path, &ka, agent.as_deref());
-                moe_host::orchestra::set_project_pick(path, &km, model.as_deref());
+                moe_host::orchestra::set_project_pick(path, &format!("council_{role}_agent"), agent.as_deref());
+                moe_host::orchestra::set_project_pick(path, &format!("council_{role}_model"), model.as_deref());
                 self.board_changed(cx);
-                values.insert(ka, json!(agent));
-                values.insert(km, json!(model));
+                values.council.insert(role.clone(), CouncilPick { agent: agent.clone(), model: model.clone() });
                 Some(project)
             }
             other => return Err(ProtoError::new(ErrorCode::UnknownCommand, format!("{} is not a settings write command", other.kind()))),
         };
         self.hub.settings_changed(project.cloned(), values.clone());
-        Ok(Value::Object(values))
+        Ok(Reply::Settings(values))
     }
 
     /// The Autopilot dialog's switches and pickers: a settings command through the in-process client, as for any client.
@@ -108,7 +105,7 @@ mod tests {
     type Vcx = gpui::VisualTestContext;
 
     fn run(m: &gpui::Entity<super::Moe>, vcx: &mut Vcx, cmd: Command) -> Result<Value, ProtoError> {
-        m.update(vcx, |m, cx| m.ui_command(cmd, cx))
+        m.update(vcx, |m, cx| m.ui_command(cmd, cx)).map(|r| crate::client::payload_json(&r))
     }
 
     /// A client that follows the board, so it is told of settings changes.
@@ -122,7 +119,7 @@ mod tests {
     fn settings_events(envs: Vec<Envelope>) -> Vec<(Option<String>, Value)> {
         envs.into_iter()
             .filter_map(|e| match e.event {
-                Event::SettingsChanged { project, values } => Some((project, Value::Object(values))),
+                Event::SettingsChanged { project, values } => Some((project, serde_json::to_value(values).unwrap())),
                 _ => None,
             })
             .collect()
@@ -246,7 +243,7 @@ mod tests {
 
     fn reply_of(c: &mut Transport, id: moe_proto::RequestId) -> Option<Result<Value, ProtoError>> {
         c.poll().into_iter().find_map(|e| match e.event {
-            Event::Reply { id: rid, data } if rid == id => Some(Ok(data)),
+            Event::Reply { id: rid, reply } if rid == id => Some(Ok(crate::client::payload_json(&reply))),
             Event::Error { id: Some(rid), error } if rid == id => Some(Err(error)),
             _ => None,
         })

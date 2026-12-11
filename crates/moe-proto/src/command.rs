@@ -1,6 +1,6 @@
 use serde::{Deserialize, Serialize};
 
-use crate::{Delivery, ImageRef, Lane, Remember, SessionStatus};
+use crate::{Answers, Delivery, ImageRef, Lane, Remember, SessionStatus};
 
 /// Client to daemon. On the wire it is the `type` and `data` of a [`crate::CommandFrame`].
 ///
@@ -98,7 +98,7 @@ pub enum Command {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         option_id: Option<String>,
         #[serde(default, skip_serializing_if = "Option::is_none")]
-        answers: Option<serde_json::Map<String, serde_json::Value>>,
+        answers: Option<Answers>,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         remember: Option<Remember>,
     },

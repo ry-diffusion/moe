@@ -1,0 +1,45 @@
+{
+  "data": {
+    "data": {
+      "items": [
+        {
+          "index": 4,
+          "item": {
+            "Agent": {
+              "images": [],
+              "text": "Done."
+            }
+          }
+        }
+      ],
+      "loaded": true,
+      "session": {
+        "agent": "claude",
+        "cwd": "/work/demo",
+        "last_message": "Working on it.",
+        "parent": "d4e5f6",
+        "plan": [
+          {
+            "content": "Read the tests",
+            "status": "done"
+          },
+          {
+            "content": "Fix it",
+            "status": "running"
+          }
+        ],
+        "session_id": "a1b2c3",
+        "status": "running",
+        "title": "Fix the parser",
+        "tokens": 12345,
+        "turns": 3
+      }
+    },
+    "id": "c-1",
+    "kind": "session"
+  },
+  "seq": 42,
+  "ts": 1780000000000,
+  "type": "result",
+  "v": 1
+}

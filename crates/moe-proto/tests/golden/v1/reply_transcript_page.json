@@ -1,0 +1,26 @@
+{
+  "data": {
+    "data": {
+      "has_more": true,
+      "items": [
+        {
+          "index": 4,
+          "item": {
+            "Agent": {
+              "images": [],
+              "text": "Done."
+            }
+          }
+        }
+      ],
+      "loaded": true,
+      "total": 5
+    },
+    "id": "c-1",
+    "kind": "transcript_page"
+  },
+  "seq": 42,
+  "ts": 1780000000000,
+  "type": "result",
+  "v": 1
+}

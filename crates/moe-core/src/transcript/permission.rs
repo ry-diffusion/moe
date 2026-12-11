@@ -191,13 +191,13 @@ impl Permission {
 
     /// `AskUserQuestion`'s `answers` (`{question: label}`, multi-select labels joined by ", " as the CLI does).
     /// None until every question has a pick or was skipped; "Other" left empty answers "Something else".
-    pub fn answers(&self) -> Option<serde_json::Map<String, Value>> {
+    pub fn answers(&self) -> Option<std::collections::BTreeMap<String, String>> {
         self.questions
             .iter()
             .enumerate()
             .map(|(q, x)| {
                 if self.skipped.get(q).copied().unwrap_or(false) {
-                    return Some((x.question.clone(), Value::String(NO_PREFERENCE.into())));
+                    return Some((x.question.clone(), NO_PREFERENCE.to_string()));
                 }
                 let mut picks = self.picked.get(q)?.clone();
                 picks.sort_unstable();
@@ -209,7 +209,7 @@ impl Permission {
                         None => None,
                     })
                     .collect();
-                (!labels.is_empty()).then(|| (x.question.clone(), Value::String(labels.join(", "))))
+                (!labels.is_empty()).then(|| (x.question.clone(), labels.join(", ")))
             })
             .collect()
     }
