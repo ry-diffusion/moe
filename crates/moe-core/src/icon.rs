@@ -32,7 +32,7 @@ pub enum ProjectIcon {
 /// Best icon for the project at `dir`, without network access.
 pub fn discover(dir: &Path) -> Option<ProjectIcon> {
     let found = conventional_file(dir)
-        .or_else(|| appiconset_png(dir, 0))
+        .or_else(|| appiconset_png(dir, 0, &mut APPICONSET_BUDGET.clone()))
         .or_else(|| href_file(dir))
         .map(ProjectIcon::File)
         .or_else(|| github_avatar(dir).map(ProjectIcon::Remote));
@@ -59,10 +59,19 @@ fn conventional_file(dir: &Path) -> Option<PathBuf> {
     STEMS.iter().flat_map(|s| EXTENSIONS.iter().map(move |e| dir.join(format!("{s}.{e}")))).find(|p| is_image(p))
 }
 
+/// Most directory entries the asset catalog walk looks at in one search.
+const APPICONSET_BUDGET: u32 = 2000;
+
 /// Xcode asset catalogs: the largest PNG of the first `*.appiconset` (shallow walk).
-fn appiconset_png(dir: &Path, depth: u8) -> Option<PathBuf> {
+fn appiconset_png(dir: &Path, depth: u8, budget: &mut u32) -> Option<PathBuf> {
     let mut subdirs = Vec::new();
     for entry in std::fs::read_dir(dir).ok()?.flatten() {
+        // The depth is bounded but the width is not: a project in the home folder or on a big cache would hold
+        // the thread for minutes. Entries visited, over the whole walk.
+        if *budget == 0 {
+            return None;
+        }
+        *budget -= 1;
         let path = entry.path();
         let name = entry.file_name().to_string_lossy().into_owned();
         if !path.is_dir() || name.starts_with('.') || SKIP_DIRS.contains(&name.as_str()) {
@@ -83,7 +92,7 @@ fn appiconset_png(dir: &Path, depth: u8) -> Option<PathBuf> {
         }
     }
     subdirs.sort();
-    subdirs.into_iter().find_map(|d| appiconset_png(&d, depth + 1))
+    subdirs.into_iter().find_map(|d| appiconset_png(&d, depth + 1, budget))
 }
 
 fn href_file(dir: &Path) -> Option<PathBuf> {
@@ -197,6 +206,23 @@ mod tests {
     use std::fs;
 
     const PNG: &[u8] = b"\x89PNG\r\n\x1a\n0000";
+
+    #[test]
+    fn a_wide_folder_stops_the_asset_catalog_walk_at_the_entry_budget() {
+        let d = tmp("wide");
+        for i in 0..(APPICONSET_BUDGET + 500) {
+            fs::create_dir_all(d.join(format!("a{i:05}"))).unwrap();
+        }
+        // The only catalog sits past the budget (entries are visited in directory order, the catalog last by name).
+        put(&d, "zz/Assets.xcassets/AppIcon.appiconset/icon.png", PNG);
+        let mut budget = APPICONSET_BUDGET;
+        assert_eq!(appiconset_png(&d, 0, &mut budget), None);
+        assert_eq!(budget, 0, "the walk used the whole budget instead of reading every entry");
+        // A normal tree is still found.
+        let ok = tmp("narrow");
+        put(&ok, "App/Assets.xcassets/AppIcon.appiconset/icon.png", PNG);
+        assert!(appiconset_png(&ok, 0, &mut APPICONSET_BUDGET.clone()).is_some());
+    }
 
     fn tmp(name: &str) -> moe_tmp::TempPath {
         moe_tmp::TempPath::dir(&format!("moe-icon-{name}"))
