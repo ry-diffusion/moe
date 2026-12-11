@@ -206,6 +206,39 @@ fn the_reattach_plan_is_decided_on_the_actor() {
     assert!(h.call("unloaded", |host| host.begin_reattach(1)).unwrap().is_none());
 }
 
+/// Card #508: the reattach lands on the actor under the generation guard (ADR 0031/0033/0042). A stale landing changes and parks
+/// nothing; a current failure frees the session, drops the agent session and parks one outcome for the shell; a superseded attach
+/// only clears the in-flight mark.
+#[test]
+fn a_reattach_lands_on_the_actor_only_for_the_current_generation() {
+    let actor = actor_with(&["r"]);
+    let h = actor.handle();
+    let err = || Some(Err(moe_acp::AcpError::Hold("no holder".into())));
+    // Mark one in flight by hand (the holder does not exist in a test), then take the generation.
+    let generation = h
+        .call("in flight", |host| {
+            host.sessions[0].reattaching = true;
+            host.sessions[0].running = true;
+            host.sessions[0].acp_id = Some("acp".into());
+            host.sessions[0].connection.advance()
+        })
+        .unwrap();
+    // A landing for an older generation: nothing changes, nothing is parked.
+    h.call("stale", move |host| host.reattach_landed(1, generation - 1, err())).unwrap();
+    let (reattaching, running, parked) = h.call("after stale", |host| (host.sessions[0].reattaching, host.sessions[0].running, host.take_done().reattached.len())).unwrap();
+    assert!(reattaching && running && parked == 0, "a superseded connection changes nothing: {reattaching} {running} {parked} gen {generation}");
+    // The current one failed: the session is idle, has no agent session, and one outcome is parked.
+    h.call("failed", move |host| host.reattach_landed(1, generation, err())).unwrap();
+    let (reattaching, running, acp, parked) = h.call("after failure", |host| (host.sessions[0].reattaching, host.sessions[0].running, host.sessions[0].acp_id.clone(), host.take_done().reattached)).unwrap();
+    assert!(!reattaching && !running && acp.is_none());
+    assert_eq!(parked.len(), 1);
+    assert!(parked[0].events.is_none() && parked[0].sid == 1 && parked[0].generation == generation);
+    // The attach never started because the connection moved on: only the in-flight mark clears.
+    h.call("again", |host| host.sessions[0].reattaching = true).unwrap();
+    h.call("superseded", move |host| host.reattach_landed(1, generation, None)).unwrap();
+    assert!(!h.call("after", |host| host.sessions[0].reattaching).unwrap());
+}
+
 /// `now` interrupts a running turn, `next` joins it (steer) where the agent can, `later` waits; an idle session just sends.
 #[test]
 fn steer_priority_now_next_later_is_decided_on_the_actor() {

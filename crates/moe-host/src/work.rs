@@ -24,6 +24,14 @@ pub struct Loaded {
     pub probe: Option<Box<dyn std::any::Any + Send>>,
 }
 
+/// The outcome of a reattach the Host decided (the generation was current when it landed).
+pub struct Reattached {
+    pub sid: u64,
+    pub generation: u64,
+    /// The event stream of the attached agent; `None` when the attach failed (the session is idle, the queue flushes and reconnects).
+    pub events: Option<futures::channel::mpsc::UnboundedReceiver<moe_acp::Event>>,
+}
+
 /// Parked results, drained by the UI on [`Change::Done`].
 #[derive(Default)]
 pub struct Done {
@@ -32,6 +40,13 @@ pub struct Done {
     pub settings: Option<(Option<Vec<(String, String)>>, u64)>,
     pub sleeps: Vec<SleepProbed>,
     pub loaded: Vec<Loaded>,
+    /// Reattaches that landed (card #508): the Host already checked the generation and took the client; the shell flushes the queue
+    /// and listens to the event stream.
+    pub reattached: Vec<Reattached>,
+    /// Automatic continues that go out now (card #508): the shell sends the text.
+    pub retry_sends: Vec<crate::retry_host::RetrySend>,
+    /// A transient failure that gets no continue: the orchestrator is told (card #508).
+    pub retry_notices: Vec<(u64, crate::retry::Transient, bool)>,
 }
 
 impl Host {
