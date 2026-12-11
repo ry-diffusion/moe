@@ -168,7 +168,7 @@ impl Moe {
     /// Turns a plugin on/off and restarts the plugin host so it takes effect.
     pub fn set_plugin_enabled(&mut self, name: &str, on: bool, cx: &mut Context<Self>) {
         self.door_set_plugin_enabled(name, on, self.i18n.lang.code());
-        self.sync_plugin_mirror();
+        self.sync_plugin_mirror_later(cx);
         self.save_settings();
         self.toasts.retain_app();
         cx.notify();

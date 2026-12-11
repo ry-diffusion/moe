@@ -1716,6 +1716,21 @@ pub(crate) struct MirrorFacts {
 
 impl Moe {
     // ---- projects and the mirror (card #464) ----
+    /// `door_mirror_facts`, answered later (card #507): the handlers that change a mirrored fact ask for it without waiting.
+    pub(crate) fn door_mirror_facts_async(&self) -> impl std::future::Future<Output = Option<MirrorFacts>> + Send + 'static + use<> {
+        self.hcall_async("door_mirror_facts_async", move |host| MirrorFacts {
+            projects: host.projects.clone(),
+            perm_rules: host.perm_rules.clone(),
+            profiles: host.agent_profiles.clone(),
+            keep_awake_mode: host.keep_awake_mode,
+            limit_mode: host.limit_mode,
+        })
+    }
+
+    pub(crate) fn door_plugin_manifests_async(&self) -> impl std::future::Future<Output = Option<Vec<moe_plugins::Manifest>>> + Send + 'static + use<> {
+        self.hcall_async("door_plugin_manifests_async", move |host| host.plugins.plugins())
+    }
+
     pub(crate) fn door_mirror_facts(&self) -> MirrorFacts {
         self.hread("door_mirror_facts", move |host| {
         MirrorFacts {
@@ -1746,16 +1761,15 @@ impl Moe {
         });
     }
 
-    pub(crate) fn door_add_project(&mut self, p: std::path::PathBuf) -> bool {
-        self.hcall("door_add_project", move |host| {
-        host.add_project(p)
-        })
+    /// Whether the project was new (card #507: posted now, answered later; `None` when the Host is gone).
+    pub(crate) fn door_add_project(&self, p: std::path::PathBuf) -> impl std::future::Future<Output = Option<bool>> + Send + 'static + use<> {
+        self.hcall_async("door_add_project", move |host| host.add_project(p))
     }
 
-    pub(crate) fn door_icon_begin(&mut self, project: &std::path::Path) -> bool {
-        self.hcall("door_icon_begin", move |host| {
-        host.icon_begin(project)
-        })
+    /// Whether the icon lookup of `project` was reserved now (false: already asked for).
+    pub(crate) fn door_icon_begin(&self, project: &std::path::Path) -> impl std::future::Future<Output = Option<bool>> + Send + 'static + use<> {
+        let project = project.to_path_buf();
+        self.hcall_async("door_icon_begin", move |host| host.icon_begin(&project))
     }
 
     pub(crate) fn door_icon_found(&self, project: std::path::PathBuf, found: Option<std::path::PathBuf>) {
@@ -1778,10 +1792,10 @@ impl Moe {
         self.snap.project_icon_file(project)
     }
 
-    pub(crate) fn door_rename_project(&mut self, project: &std::path::Path, name: &str) {
+    pub(crate) fn door_rename_project(&self, project: &std::path::Path, name: &str) {
         let project = project.to_path_buf();
         let name = name.to_owned();
-        self.hcall("door_rename_project", move |host| {
+        self.hpost("door_rename_project", move |host| {
             let project = project.as_path();
             let name = name.as_str();
         host.rename_project(project, name);
@@ -1796,18 +1810,16 @@ impl Moe {
         });
     }
 
-    pub(crate) fn door_remove_project(&mut self, project: &std::path::Path) {
+    pub(crate) fn door_remove_project(&self, project: &std::path::Path) {
         let project = project.to_path_buf();
-        self.hcall("door_remove_project", move |host| {
+        self.hpost("door_remove_project", move |host| {
             let project = project.as_path();
         host.remove_project(project);
         });
     }
 
-    pub(crate) fn door_plan_new_project(&self, picked: std::path::PathBuf) -> (std::path::PathBuf, moe_host::projects::NewProjectAction) {
-        self.hread("door_plan_new_project", move |host| {
-        host.plan_new_project(picked)
-        })
+    pub(crate) fn door_plan_new_project(&self, picked: std::path::PathBuf) -> impl std::future::Future<Output = Option<(std::path::PathBuf, moe_host::projects::NewProjectAction)>> + Send + 'static + use<> {
+        self.hcall_async("door_plan_new_project", move |host| host.plan_new_project(picked))
     }
 }
 

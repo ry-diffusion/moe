@@ -6,7 +6,7 @@
 use std::path::Path;
 
 /// Door methods that wait for the mailbox, as of the last commit. Lower it when a commit removes one.
-const BASELINE: usize = 178;
+const BASELINE: usize = 172;
 
 fn door() -> String {
     std::fs::read_to_string(Path::new(env!("CARGO_MANIFEST_DIR")).join("src/app/host_door.rs")).expect("host_door.rs")

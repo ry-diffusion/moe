@@ -27,6 +27,24 @@ impl Moe {
     /// the writers, never by a view.
     pub fn sync_mirror(&mut self) {
         let f = self.door_mirror_facts();
+        self.apply_mirror_facts(&f);
+    }
+
+    /// `sync_mirror` for a handler: asks the Host without waiting and copies the facts in when they arrive (card #507).
+    pub fn sync_mirror_later(&self, cx: &mut gpui::Context<Self>) {
+        let facts = self.door_mirror_facts_async();
+        cx.spawn(async move |this, cx| {
+            let Some(f) = facts.await else { return };
+            this.update(cx, |this, cx| {
+                this.apply_mirror_facts(&f);
+                cx.notify();
+            })
+            .ok();
+        })
+        .detach();
+    }
+
+    fn apply_mirror_facts(&mut self, f: &crate::app::host_door::MirrorFacts) {
         replace(&mut self.mirror.projects, &f.projects);
         replace(&mut self.mirror.perm_rules, &f.perm_rules);
         let profiles: Vec<ProfileInfo> = f.profiles.iter().map(profile_info).collect();
@@ -41,6 +59,23 @@ impl Moe {
         if self.mirror.plugins.as_slice() != now.as_slice() {
             self.mirror.plugins = Arc::new(now);
         }
+    }
+
+    /// `sync_plugin_mirror` for a handler: no wait (card #507).
+    pub fn sync_plugin_mirror_later(&self, cx: &mut gpui::Context<Self>) {
+        let manifests = self.door_plugin_manifests_async();
+        cx.spawn(async move |this, cx| {
+            let Some(manifests) = manifests.await else { return };
+            this.update(cx, |this, cx| {
+                let now: Vec<PluginInfo> = manifests.into_iter().map(plugin_info).collect();
+                if this.mirror.plugins.as_slice() != now.as_slice() {
+                    this.mirror.plugins = Arc::new(now);
+                    cx.notify();
+                }
+            })
+            .ok();
+        })
+        .detach();
     }
 
     /// True once per stretch when the laptop is unplugged while a keep-awake guard is held (the host decides and
