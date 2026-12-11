@@ -139,20 +139,20 @@ impl Moe {
         let cards = self.cards_in_order();
         let name = |p: &str| Path::new(p).file_name().map_or_else(|| p.to_string(), |n| n.to_string_lossy().into_owned());
         let mut sessions = vec![];
-        for s in self.host.sessions.iter().filter(|s| !s.archived) {
+        for s in self.sessions().all().filter(|s| !s.archived()) {
             let active = s.working();
-            let waiting = s.t.items.iter().any(|it| matches!(it, moe_core::Item::Permission(p) if p.answer.is_none()));
+            let waiting = s.transcript().items.iter().any(|it| matches!(it, moe_core::Item::Permission(p) if p.answer.is_none()));
             if !(active || waiting) {
                 continue;
             }
-            let card = s.card_id.and_then(|id| cards.iter().find(|c| c.id == id));
-            let project = card.map_or_else(|| s.cwd.to_string_lossy().into_owned(), |c| c.project.clone());
-            sessions.push(SessionRow { id: s.id, title: s.title.clone(), project: name(&project), worker: s.role == "worker", active, waiting });
+            let card = s.card_id().and_then(|id| cards.iter().find(|c| c.id == id));
+            let project = card.map_or_else(|| s.cwd().to_string_lossy().into_owned(), |c| c.project.clone());
+            sessions.push(SessionRow { id: s.id(), title: s.title().to_string(), project: name(&project), worker: s.role() == "worker", active, waiting });
         }
         let needs_you = cards
             .iter()
             .filter(|c| c.lane == "needs_you")
-            .map(|c| CardRow { id: c.id, title: c.title.clone(), session: self.host.sessions.iter().find(|s| c.session_key.as_deref() == Some(s.key.as_str())).map(|s| s.id) })
+            .map(|c| CardRow { id: c.id, title: c.title.clone(), session: c.session_key.as_deref().and_then(|k| self.sessions().by_key(k)).map(moe_proto::SessionRead::id) })
             .collect();
         // As the board: cards in WIP over each such project's limit.
         let mut by_project: Vec<(&str, usize)> = vec![];
@@ -318,10 +318,10 @@ mod native {
         let keys = cx
             .update(|cx| {
                 let moe = cx.try_global::<CurrentMoe>().and_then(|g| g.0.upgrade());
-                let loaded: Vec<String> = moe.map_or_default(|m| m.read(cx).host.sessions.iter().map(|s| s.key.clone()).collect());
+                let loaded: Vec<String> = moe.map_or_default(|m| m.read(cx).session_keys());
                 let mut all = loaded.clone();
                 if let Some(m) = cx.try_global::<CurrentMoe>().and_then(|g| g.0.upgrade()) {
-                    m.read(cx).host.sessions.iter().for_each(moe_host::session::stop_agent);
+                    m.read(cx).stop_all_agents();
                 }
                 for k in orphan_holders(&loaded, sock_keys(&moe_acp::hold::run_dir())) {
                     let key = k.clone();
@@ -461,10 +461,10 @@ mod windows_tray {
         }
         let keys = cx.update(|cx| {
             let moe = cx.try_global::<CurrentMoe>().and_then(|g| g.0.upgrade());
-            let loaded: Vec<String> = moe.map(|m| m.read(cx).host.sessions.iter().map(|s| s.key.clone()).collect()).unwrap_or_default();
+            let loaded: Vec<String> = moe.map(|m| m.read(cx).session_keys()).unwrap_or_default();
             let mut all = loaded.clone();
             if let Some(m) = cx.try_global::<CurrentMoe>().and_then(|g| g.0.upgrade()) {
-                m.read(cx).host.sessions.iter().for_each(moe_host::session::stop_agent);
+                m.read(cx).stop_all_agents();
             }
             for k in orphan_holders(&loaded, sock_keys(&moe_acp::hold::run_dir())) {
                 let key = k.clone();

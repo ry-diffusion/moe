@@ -619,6 +619,9 @@ impl moe_proto::SessionRead for Session {
     fn display_title(&self) -> &str {
         Session::display_title(self)
     }
+    fn title(&self) -> &str {
+        &self.title
+    }
     fn running(&self) -> bool {
         self.running
     }
