@@ -10,6 +10,9 @@ use serde_json::{Value, json};
 
 use crate::{Acp, AdapterError, Backend, Choice, Done, Result, permission_options};
 
+/// Claude Code settings passed with `--settings`: empty commit and PR attribution (and the older key).
+const NO_ATTRIBUTION: &str = r#"{"attribution":{"commit":"","pr":""},"includeCoAuthoredBy":false}"#;
+
 struct Turn {
     done: Option<Done>,
     cancelled: bool,
@@ -204,6 +207,10 @@ impl Claude {
             "--allow-dangerously-skip-permissions",
             // Echoes each user message (with our uuid) when the CLI takes it in: how a steer is known to have joined.
             "--replay-user-messages",
+            // No Co-Authored-By / "Generated with" trailers. A flag setting, so it holds even for lean agents,
+            // which skip the user's settings.json (`--setting-sources project,local`).
+            "--settings",
+            NO_ATTRIBUTION,
         ]);
         if !servers.is_empty() {
             cmd.args(["--mcp-config", &json!({"mcpServers": servers}).to_string()]);
