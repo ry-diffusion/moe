@@ -90,3 +90,34 @@ fn coordinator_notices_are_saved_and_restored(cx: &mut TestAppContext) {
         m.persist_pending();
     });
 }
+
+/// The agent event's UI effects (card #501, ADR 0061): the Host decides, the shell runs them inside the same `on_event`
+/// call as before, so nothing shows later than it did.
+#[gpui::test]
+fn a_question_card_takes_the_keyboard_in_the_same_event(cx: &mut TestAppContext) {
+    let (m, vcx) = moe(cx);
+    let id = add_session(&m, vcx, "fx-q", "chat", "/tmp/fx");
+    m.update(vcx, |m, cx| {
+        assert_eq!(m.ask_autofocus, None);
+        let plain = moe_acp::Event::Permission { id: serde_json::json!(1), params: serde_json::json!({"toolCall": {"title": "Bash"}, "options": []}) };
+        m.on_event(id, plain, cx);
+        assert_eq!(m.ask_autofocus, None, "a plain permission does not take the keyboard");
+        let ask = moe_acp::Event::Permission { id: serde_json::json!(2), params: serde_json::json!({"toolCall": {"title": "Ask", "_meta": {"moe": {"questions": []}}}, "options": []}) };
+        m.on_event(id, ask, cx);
+        assert_eq!(m.ask_autofocus, Some(id), "set by the event itself");
+    });
+}
+
+#[gpui::test]
+fn a_rejected_rate_limit_puts_the_agent_to_sleep_in_the_same_event(cx: &mut TestAppContext) {
+    let (m, vcx) = moe(cx);
+    let id = add_session(&m, vcx, "fx-r", "chat", "/tmp/fx2");
+    let key = moe_core::sleep::key("claude", None);
+    m.update(vcx, |m, cx| {
+        assert!(m.host.sleeps.until(&key).is_none());
+        let reset = crate::app::sleep::now_secs() + 3600;
+        let ev = moe_acp::Event::Update(serde_json::json!({"update": {"sessionUpdate": "session_info_update", "_meta": {"moe": {"rateLimit": {"rateLimitType": "five_hour", "status": "rejected", "resetsAt": reset}}}}}));
+        m.on_event(id, ev, cx);
+        assert!(m.host.sleeps.until(&key).is_some(), "the quota hit ran inside the event");
+    });
+}
