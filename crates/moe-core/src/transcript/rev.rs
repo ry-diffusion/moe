@@ -421,10 +421,6 @@ mod tests {
         Item::Error { text: i.to_string() }
     }
 
-    fn texts(it: &Items) -> Vec<String> {
-        it.iter().map(|x| if let Item::Error { text } = x { text.clone() } else { String::new() }).collect()
-    }
-
     /// Every operation gives what the same operation on a plain `Vec` gives, across block edges.
     #[test]
     fn blocks_behave_like_a_vec() {
@@ -484,12 +480,12 @@ mod tests {
         let snap = live.clone();
         assert_eq!(live.shared_blocks(&snap), 41, "nothing is copied by taking a snapshot");
         // The streaming case: the last item grows while the reader holds the snapshot.
-        live.last_mut().map(|i| *i = n(9));
+        *live.last_mut().expect("items") = n(9);
         assert_eq!(live.shared_blocks(&snap), 40, "only the block of the last item was cloned");
         live.push(n(10));
         assert_eq!(live.shared_blocks(&snap), 40);
         // An update to an old item (a tool result) clones its block alone.
-        live.get_mut(BLOCK * 3 + 1).map(|i| *i = n(11));
+        *live.get_mut(BLOCK * 3 + 1).expect("item") = n(11);
         assert_eq!(live.shared_blocks(&snap), 39);
         assert_eq!(snap.len(), BLOCK * 40 + 5, "the snapshot still sees what it saw");
         assert_eq!(snap[BLOCK * 3 + 1], n(BLOCK * 3 + 1));

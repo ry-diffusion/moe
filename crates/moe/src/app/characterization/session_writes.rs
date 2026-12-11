@@ -19,7 +19,7 @@ fn rs_files(dir: &Path, out: &mut Vec<PathBuf>) {
                 continue;
             }
             rs_files(&p, out);
-        } else if p.extension().is_some_and(|x| x == "rs") && !p.file_name().is_some_and(|n| n == "host_sessions.rs") {
+        } else if p.extension().is_some_and(|x| x == "rs") && p.file_name().is_none_or(|n| n != "host_sessions.rs") {
             // host_sessions.rs is a test-only module (declared under cfg(test)): its setup edits sessions on purpose.
             out.push(p);
         }
@@ -37,8 +37,8 @@ fn session_writes_outside_the_host_only_go_down() {
     let mut files = Vec::new();
     rs_files(&src, &mut files);
     let count: usize = files.iter().map(|f| count_in(&std::fs::read_to_string(f).unwrap_or_default())).sum();
-    assert!(count <= BASELINE, "{count} ways to get a `&mut Session` in the shell, the baseline is {BASELINE}: add a `SessionEdit` in moe-host/src/edit.rs and call `Moe::edit` (ADR 0055)");
-    assert_eq!(count, BASELINE, "{count} ways to get a `&mut Session`: lower BASELINE in {} to {count}", file!());
+    // BASELINE is 0, the floor: any count above it is a regression, and the ratchet cannot be stale.
+    assert_eq!(count, BASELINE, "{count} ways to get a `&mut Session` in the shell, the baseline is {BASELINE}: add a `SessionEdit` in moe-host/src/edit.rs and call `Moe::edit` (ADR 0055)");
 }
 
 #[test]
