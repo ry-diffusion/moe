@@ -42,7 +42,7 @@ impl Moe {
     /// Which sessions were cut by the limit is saved with the sleep, so a restart still
     /// continues them on wake (ADR 0002).
     pub(super) fn save_cuts(&self) {
-        let keys: Vec<&str> = self.sessions().all().filter(|s| s.sleep_cut()).map(|s| s.key()).collect();
+        let keys: Vec<&str> = self.sessions().all().filter(|s| s.sleep_cut()).map(moe_proto::SessionRead::key).collect();
         let json = serde_json::json!(keys).to_string();
         store::send("save sleep cuts", move |db| db.set_setting("sleep_cut", &json));
     }
@@ -161,7 +161,7 @@ impl Moe {
 
     /// The "Wake now" action of a sleeping session's agent.
     pub fn wake_now(&mut self, sid: u64, cx: &mut Context<Self>) {
-        if let Some(key) = self.sessions().get(sid).map(|s| key_of(s)) {
+        if let Some(key) = self.sessions().get(sid).map(key_of) {
             self.wake_agent(&key, cx);
         }
     }
