@@ -96,6 +96,7 @@ impl Moe {
             .and_then(|s| s.card_id)
             .and_then(|id| moe_host::store::read("session card", |db| db.card(id)))
             .map(|c| (std::path::PathBuf::from(c.project), c.id));
+        let worktree_project = worktree.as_ref().map(|(p, _)| p.clone());
         // Workers and reviewers of a card run lean unless the project opted out (ADR 0037); chat and coordinator keep the full config.
         let lean_project = self.host.sessions.iter().find(|s| s.id == sid)
             .filter(|s| agent == AgentKind::Claude && matches!(s.role.as_str(), "worker" | "reviewer"))
@@ -104,8 +105,12 @@ impl Moe {
             .map(|c| std::path::PathBuf::from(c.project))
             .filter(|p| moe_host::orchestra::lean_agents(p));
         let keep = lean_project.as_deref().map_or_default(moe_host::orchestra::lean_keep);
+        // The signature setting (card #496): the card's project when there is one, else the session's own folder, so a chat in a
+        // project follows that project's override. Every role goes through here (chat, workers, reviewers, council, coordinator).
+        let signature_project = worktree_project.clone().unwrap_or_else(|| cwd.clone());
+        let attribution = moe_host::attribution::effective(Some(&signature_project)).to_meta();
         let Some(s) = self.session_mut(sid) else { return };
-        let meta = json!({"model": s.model, "effort": s.effort, "thinking": thinking, "resume": s.t.resume, "permission_mode": s.perm_mode, "lean": lean_project.is_some(), "keep_mcp": keep});
+        let meta = json!({"model": s.model, "effort": s.effort, "thinking": thinking, "resume": s.t.resume, "permission_mode": s.perm_mode, "lean": lean_project.is_some(), "keep_mcp": keep, "attribution": attribution});
         // Antigravity resumes with session/load and replays its history: drop the replay.
         s.replaying = s.agent == AgentKind::Agy && s.t.resume.is_some();
         let key = s.key.clone();

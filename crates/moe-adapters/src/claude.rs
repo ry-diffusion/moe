@@ -10,8 +10,15 @@ use serde_json::{Value, json};
 
 use crate::{Acp, AdapterError, Backend, Choice, Done, Result, permission_options};
 
-/// Claude Code settings passed with `--settings`: empty commit and PR attribution (and the older key).
-const NO_ATTRIBUTION: &str = r#"{"attribution":{"commit":"","pr":""},"includeCoAuthoredBy":false}"#;
+/// The `--settings` value for the signature setting (card #496), or `None` to leave Claude's own default alone.
+/// Empty strings switch the trailer and the footer off (and `includeCoAuthoredBy: false` the older key); custom text
+/// replaces them. A flag setting, so it holds for lean agents too, which skip the user's settings.json.
+fn attribution_settings(a: &moe_acp::Attribution) -> Option<String> {
+    match a {
+        moe_acp::Attribution::Agent => None,
+        other => Some(json!({"attribution": {"commit": other.commit_text(), "pr": other.pr_text()}, "includeCoAuthoredBy": false}).to_string()),
+    }
+}
 
 struct Turn {
     done: Option<Done>,
@@ -173,6 +180,58 @@ fn try_write_line(w: &Mutex<ChildStdin>, v: &Value) -> std::io::Result<()> {
     writeln!(w, "{v}").and_then(|()| w.flush())
 }
 
+/// The arguments `claude` starts with: the stream-json protocol, Moe's MCPs, the lean flags and the user's choices.
+fn claude_args(servers: &serde_json::Map<String, Value>, choice: &Choice) -> Vec<String> {
+    let mut args: Vec<String> = [
+        "-p",
+        "--input-format",
+        "stream-json",
+        "--output-format",
+        "stream-json",
+        "--verbose",
+        "--include-partial-messages",
+        // Claude Code predicts the next user prompt after each turn (a `prompt_suggestion` message).
+        "--prompt-suggestions",
+        "true",
+        "--permission-prompt-tool",
+        "stdio",
+        // Lets a later set_permission_mode bypassPermissions through (Claude Desktop passes it too).
+        "--allow-dangerously-skip-permissions",
+        // Echoes each user message (with our uuid) when the CLI takes it in: how a steer is known to have joined.
+        "--replay-user-messages",
+    ]
+    .map(String::from)
+    .to_vec();
+    // The signature setting (card #496): none, custom text, or (agent default) nothing passed.
+    if let Some(settings) = attribution_settings(&choice.attribution) {
+        args.extend(["--settings".into(), settings]);
+    }
+    if !servers.is_empty() {
+        args.extend(["--mcp-config".into(), json!({"mcpServers": servers}).to_string()]);
+    }
+    if choice.lean {
+        // Lean agent (ADR 0037): only the MCPs above, no skills/commands, and no user-level settings (plugins, hooks).
+        args.extend(["--strict-mcp-config", "--disable-slash-commands", "--setting-sources", "project,local"].map(String::from));
+    }
+    if let Some(m) = &choice.model {
+        args.extend(["--model".into(), m.clone()]);
+    }
+    if let Some(e) = &choice.effort {
+        args.extend(["--effort".into(), e.clone()]);
+    }
+    if let Some(m) = &choice.permission_mode {
+        args.extend(["--permission-mode".into(), m.clone()]);
+    }
+    if let Some(r) = &choice.resume {
+        tracing::info!(session = %r, "resuming claude session");
+        args.extend(["--resume".into(), r.clone()]);
+    }
+    // Without this, -p sends no thinking text at all (Claude Desktop passes it too).
+    let thinking = choice.thinking.as_deref().filter(|t| matches!(*t, "summarized" | "highlights" | "omitted")).unwrap_or("summarized");
+    args.extend(["--thinking-display".into(), thinking.into()]);
+    args
+}
+
 impl Claude {
     pub fn start(acp: Acp, sid: String, cwd: &Path, mcp: &[(String, String, Vec<String>, Vec<(String, String)>)], choice: &Choice) -> Result<Arc<Self>> {
         let bin = moe_acp::which("claude").ok_or(AdapterError::NotFound("claude"))?;
@@ -190,51 +249,7 @@ impl Claude {
             keep_user_mcp(&mut servers, &choice.keep_mcp, &claude_json(std::env::var_os("CLAUDE_CONFIG_DIR")));
         }
         let mut cmd = Command::new(&bin);
-        cmd.args([
-            "-p",
-            "--input-format",
-            "stream-json",
-            "--output-format",
-            "stream-json",
-            "--verbose",
-            "--include-partial-messages",
-            // Claude Code predicts the next user prompt after each turn (a `prompt_suggestion` message).
-            "--prompt-suggestions",
-            "true",
-            "--permission-prompt-tool",
-            "stdio",
-            // Lets a later set_permission_mode bypassPermissions through (Claude Desktop passes it too).
-            "--allow-dangerously-skip-permissions",
-            // Echoes each user message (with our uuid) when the CLI takes it in: how a steer is known to have joined.
-            "--replay-user-messages",
-            // No Co-Authored-By / "Generated with" trailers. A flag setting, so it holds even for lean agents,
-            // which skip the user's settings.json (`--setting-sources project,local`).
-            "--settings",
-            NO_ATTRIBUTION,
-        ]);
-        if !servers.is_empty() {
-            cmd.args(["--mcp-config", &json!({"mcpServers": servers}).to_string()]);
-        }
-        if choice.lean {
-            // Lean agent (ADR 0037): only the MCPs above, no skills/commands, and no user-level settings (plugins, hooks).
-            cmd.args(["--strict-mcp-config", "--disable-slash-commands", "--setting-sources", "project,local"]);
-        }
-        if let Some(m) = &choice.model {
-            cmd.args(["--model", m]);
-        }
-        if let Some(e) = &choice.effort {
-            cmd.args(["--effort", e]);
-        }
-        if let Some(m) = &choice.permission_mode {
-            cmd.args(["--permission-mode", m]);
-        }
-        if let Some(r) = &choice.resume {
-            tracing::info!(session = %r, "resuming claude session");
-            cmd.args(["--resume", r]);
-        }
-        // Without this, -p sends no thinking text at all (Claude Desktop passes it too).
-        let thinking = choice.thinking.as_deref().filter(|t| matches!(*t, "summarized" | "highlights" | "omitted")).unwrap_or("summarized");
-        cmd.args(["--thinking-display", thinking]).current_dir(cwd).env("PATH", moe_acp::search_path()).stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::inherit());
+        cmd.args(claude_args(&servers, choice)).current_dir(cwd).env("PATH", moe_acp::search_path()).stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::inherit());
         moe_acp::configure_background_command(&mut cmd);
         let mut child = cmd.spawn()?;
         tracing::info!(bin = %bin.display(), cwd = %cwd.display(), mcp = servers.len(), "claude started");
@@ -1049,6 +1064,41 @@ fn plugin_text(text: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn settings_of(a: moe_acp::Attribution, lean: bool) -> Option<Value> {
+        let args = claude_args(&serde_json::Map::new(), &Choice { lean, attribution: a, ..Choice::default() });
+        let at = args.iter().position(|x| x == "--settings")?;
+        Some(serde_json::from_str(&args[at + 1]).unwrap())
+    }
+
+    #[test]
+    fn the_signature_setting_reaches_claude_in_each_option_lean_or_not() {
+        use moe_acp::Attribution;
+        for lean in [false, true] {
+            // Nenhuma: empty commit and PR attribution, and the older key off.
+            let none = settings_of(Attribution::None, lean).expect("none passes --settings");
+            assert_eq!(none, json!({"attribution": {"commit": "", "pr": ""}, "includeCoAuthoredBy": false}));
+            // Padrão do agente: nothing is passed, so Claude's own behaviour stands.
+            assert_eq!(settings_of(Attribution::Agent, lean), None);
+            // Texto próprio: the user's two lines.
+            let custom = settings_of(Attribution::Custom { commit: "Co-Authored-By: Me <me@x>".into(), pr: "feito com Moe".into() }, lean).unwrap();
+            assert_eq!(custom, json!({"attribution": {"commit": "Co-Authored-By: Me <me@x>", "pr": "feito com Moe"}, "includeCoAuthoredBy": false}));
+            // The lean flags are still there next to it, and the default Choice signs nothing.
+            let args = claude_args(&serde_json::Map::new(), &Choice { lean, ..Choice::default() });
+            assert_eq!(args.iter().any(|a| a == "--setting-sources"), lean);
+            assert!(args.iter().any(|a| a == "--settings"));
+        }
+    }
+
+    #[test]
+    fn the_signature_setting_travels_through_the_session_meta() {
+        let meta = json!({"_meta": {"moe": {"lean": true, "attribution": moe_acp::Attribution::Custom { commit: "c".into(), pr: "p".into() }.to_meta()}}});
+        let c = Choice::from_meta(&meta);
+        assert_eq!(c.attribution, moe_acp::Attribution::Custom { commit: "c".into(), pr: "p".into() });
+        assert!(claude_args(&serde_json::Map::new(), &c).contains(&"--settings".to_string()));
+        // A caller that sends no attribution (older host, bench) gets none, not the agent's signature.
+        assert_eq!(Choice::from_meta(&json!({})).attribution, moe_acp::Attribution::None);
+    }
 
     fn scratch(name: &str, file: &str, body: &str) -> moe_tmp::TempPath {
         let d = moe_tmp::TempPath::new(&format!("moe-lean-{name}"), "");
