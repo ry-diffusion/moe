@@ -5,7 +5,7 @@ use moe_host::orchestra::leases::{lease_tick_job, release_orphaned_job};
 impl Moe {
     /// Brings an automatically archived session back (before a message reaches it); the host decides and writes.
     pub fn auto_unarchive(&mut self, sid: u64, cx: &mut Context<Self>) {
-        if self.host.auto_unarchive(sid) {
+        if self.door_auto_unarchive(sid) {
             cx.notify();
         }
     }
@@ -23,18 +23,18 @@ impl Moe {
         }
         let now = std::time::SystemTime::now();
         let idle_on = self.idle_compaction_enabled;
-        let due = self.host.idle_compactions_due(idle_on, now);
+        let due = self.door_idle_compactions_due(idle_on, now);
         for sid in due.compact {
             self.start_idle_compaction(sid, cx);
         }
-        self.host.halt_idle_agents(idle_on, now);
+        self.door_halt_idle_agents(idle_on, now);
         self.stop_finished_agents(None, cx);
         if due.any_scheduled {
             cx.notify();
         }
         self.wake_due(cx);
         self.retry_tick(cx);
-        let beats = self.host.lease_beats(now);
+        let beats = self.door_lease_beats(now);
         self.release_orphaned_leases(cx);
         self.lease_tick(beats, cx);
         self.autopilot_tick(cx);
@@ -43,13 +43,13 @@ impl Moe {
     /// The awaited check-and-set runs off the UI thread ([`moe_host::orchestra::leases::lease_tick_job`]); the UI
     /// thread only reacts to the cards that expired.
     fn lease_tick(&mut self, beats: Vec<(i64, i64)>, cx: &mut Context<Self>) {
-        if !self.host.lease_tick_begin() {
+        if !self.door_lease_tick_begin() {
             return;
         }
         cx.spawn(async move |this, cx| {
             let expired = lease_tick_job(beats).await;
             let _ = this.update(cx, |this, cx| {
-                this.host.lease_tick_end();
+                this.door_lease_tick_end();
                 this.leases_expired(expired, cx);
             });
         })
@@ -57,7 +57,7 @@ impl Moe {
     }
 
     fn leases_expired(&mut self, expired: Vec<i64>, cx: &mut Context<Self>) {
-        for e in self.host.expired_leases(expired) {
+        for e in self.door_expired_leases(expired) {
             for wid in e.workers {
                 self.stop_fenced_worker(wid, cx);
             }
@@ -88,14 +88,14 @@ impl Moe {
 
     /// Stops the idle agents of cards past their work lane and archives the ones whose role is over (host).
     pub fn stop_finished_agents(&mut self, card_id: Option<i64>, cx: &mut Context<Self>) {
-        if self.host.stop_finished_agents(card_id, self.auto_archive) {
+        if self.door_stop_finished_agents(card_id, self.auto_archive) {
             cx.notify();
         }
     }
 
     /// A worker whose card waits in `needs_you` starts a new turn: the card goes back to `building`.
     pub fn worker_resumed(&mut self, sid: u64, cx: &mut Context<Self>) {
-        if let Some(id) = self.host.worker_resumed(sid) {
+        if let Some(id) = self.door_worker_resumed(sid) {
             let _ = self.move_card(id, "building", Some("o worker retomou"), cx);
         }
     }
