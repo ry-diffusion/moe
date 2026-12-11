@@ -519,33 +519,14 @@ impl Moe {
             .gap(z(5.))
             .border_r_1()
             .border_color(p.line)
-            .child(
-                h_flex()
-                    .id("rail-new")
-                    .w_full()
-                    .h(z(ROW_H))
-                    .px(z(8.))
-                    .gap(z(8.))
-                    .items_center()
-                    .rounded(z(7.))
-                    .cursor_pointer()
-                    .text_size(z(14.))
-                    .text_color(p.muted)
-                    .hover(move |st| st.bg(p.hover).text_color(p.text))
-                    .tooltip({
-                        let tip = format!("{} (⇧⌘N)", i.t("new-project"));
-                        move |window, cx| gpui::component::tooltip::Tooltip::new(tip.clone()).build(window, cx)
-                    })
-                    .child(icon_slot(icon(ph!("folder-plus"), IC_MD, p.muted)))
-                    .child(i.t("new-project"))
-                    .on_click(cx.listener(|this, _, _, cx| this.new_project(cx))),
-            )
             .child({
                 let q_now = self.sidebar_search.read(cx).value().to_string();
+                let plus = sidebar_top::new_button(i.t("new-menu"), p, sidebar_top::new_menu(cx.entity()));
                 let search_focus = gpui::Focusable::focus_handle(self.sidebar_search.read(cx), cx);
-                h_flex()
+                let search_box = h_flex()
                     .w_full()
                     .id("sb-search-wrap")
+                    .debug_selector(|| "sb-search-wrap".into())
                     .track_focus(&search_focus)
                     .h(z(ROW_H))
                     .px(z(8.))
@@ -572,7 +553,8 @@ impl Moe {
                                     cx.notify();
                                 })),
                         )
-                    })
+                    });
+                sidebar_top::top_row(search_box, plus)
             })
             .child({
                 let q_raw = self.sidebar_search.read(cx).value().to_string();
@@ -590,12 +572,7 @@ impl Moe {
                                 .items_center()
                                 .text_size(z(12.5))
                                 .text_color(p.muted)
-                                .child(div().flex_1().child(i.t("projects")))
-                                .child(
-                                    cds_icon_btn("add-project", ph!("plus"), IC_SM, false, true, format!("{} (⇧⌘N)", i.t("new-project")), p)
-                                        .size(z(22.))
-                                        .on_click(cx.listener(|this, _, _, cx| this.new_project(cx))),
-                                ),
+                                .child(div().flex_1().child(i.t("projects"))),
                         )
                         .child(div().id("projects").track_scroll(&self.projects_scroll).flex_1().min_h_0().overflow_y_scroll().pb(z(12.))
                         // Archived replaces the project list: appended below it, it opened off-screen and the click looked dead.

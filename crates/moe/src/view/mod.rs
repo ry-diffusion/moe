@@ -38,6 +38,7 @@ mod popovers;
 mod session_index;
 mod sidebar;
 mod sidebar_menus;
+mod sidebar_top;
 mod tools;
 
 use popovers::ContextPopover;
