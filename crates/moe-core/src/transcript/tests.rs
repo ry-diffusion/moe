@@ -183,7 +183,7 @@ fn chunks_merge_and_tools_update_in_place() {
     t.apply(&up(json!({"sessionUpdate": "tool_call", "toolCallId": "3", "title": "moe: integrate", "kind": "other", "status": "in_progress", "rawInput": {"card": 33}, "_meta": {"moe": {"server": "moe", "tool": "integrate"}}})));
     t.apply(&up(json!({"sessionUpdate": "tool_call_update", "toolCallId": "3", "status": "completed"})));
     let moe = t.tools().nth(2).unwrap();
-    assert_eq!((moe.name.as_deref(), moe.input.as_ref().map(|i| i["card"].clone())), (Some("integrate"), Some(json!(33))));
+    assert_eq!((moe.name.as_deref(), moe.input.as_ref().and_then(|i| i.i64_field("card"))), (Some("integrate"), Some(33)));
     assert_eq!(t.tools().next().unwrap().name, None);
 }
 
@@ -509,7 +509,7 @@ fn plain_acp_mcp_tools_and_permissions_get_pretty_labels_and_metadata() {
     assert_eq!(moe_call.server.as_deref(), Some("moe"));
     assert_eq!(moe_call.name.as_deref(), Some("integrate"));
     assert_eq!(moe_call.title, "moe: integrate");
-    assert_eq!(moe_call.input.as_ref().and_then(|v| v["card"].as_i64()), Some(162));
+    assert_eq!(moe_call.input.as_ref().and_then(|v| v.i64_field("card")), Some(162));
 
     let Item::Tool(bb_call) = &t.items[1] else { panic!("expected backboard tool") };
     assert_eq!(bb_call.server.as_deref(), Some("backboard"));
@@ -543,4 +543,26 @@ fn rpc_id_keeps_its_wire_shape() {
         assert_eq!(RpcId::from_json(&json), id);
         assert_eq!(id.to_json(), json);
     }
+}
+
+/// A Tool saved before `ToolInput` existed: `input` is a bare JSON value. It decodes, reads back through the accessors
+/// and serializes to the same JSON (card #498; the wire and the SQLite format do not change).
+#[test]
+fn a_tool_saved_before_tool_input_still_decodes_and_round_trips() {
+    let saved = json!({
+        "id": "9", "title": "moe: integrate", "kind": "other", "status": "Done", "command": null,
+        "output": "ok", "diffs": [], "images": [], "server": "moe", "name": "integrate",
+        "input": {"card": 33, "file_path": "a.rs"}, "subagent_steps": []
+    });
+    let t: Tool = serde_json::from_value(saved.clone()).expect("old Tool decodes");
+    let input = t.input.as_ref().expect("input kept");
+    assert_eq!(input.i64_field("card"), Some(33));
+    assert_eq!(input.str_field("file_path"), Some("a.rs"));
+    assert_eq!(input.str_field("missing"), None);
+    let back = serde_json::to_value(&t).unwrap();
+    assert_eq!(back["input"], saved["input"]);
+    // Absent stays absent.
+    let none: Tool = serde_json::from_value(json!({"id": "1", "title": "t", "kind": "other", "status": "Done", "command": null, "output": "", "diffs": [], "images": [], "subagent_steps": []})).unwrap();
+    assert!(none.input.is_none());
+    assert!(serde_json::to_value(&none).unwrap().get("input").is_none());
 }
