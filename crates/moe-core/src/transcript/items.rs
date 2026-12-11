@@ -144,11 +144,77 @@ impl Img {
     }
 }
 
+/// What a [`FileRef`] points at. Unknown kinds from a newer build read as `Other`, so an old build
+/// still opens a transcript a newer one wrote.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub enum FileKind {
+    #[default]
+    File,
+    Dir,
+    #[serde(other)]
+    Other,
+}
+
+/// A file or folder attached to a message by path (card #493). Only the path travels to the agent
+/// (an ACP `resource_link`); Moe never reads the content. `size` and `kind` come from one `stat` at
+/// attach time and are only for the chip.
+// shortcut: in remote mode (ADR 0049) a client-local file must become an `UploadBlob` first and
+// the daemon-side path replaces `path`; today the path is used as is, so it only works locally.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct FileRef {
+    /// Absolute path.
+    pub path: String,
+    #[serde(default)]
+    pub name: String,
+    /// Bytes; 0 for a folder.
+    #[serde(default)]
+    pub size: u64,
+    #[serde(default)]
+    pub kind: FileKind,
+    /// Moe could not open the path when it was attached, so the agent probably cannot either.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub unreachable: bool,
+}
+
+impl FileRef {
+    /// Describes `path` with one `stat` (and an open to see whether it is reachable); never reads content.
+    pub fn describe(path: &std::path::Path) -> Self {
+        let meta = std::fs::metadata(path);
+        let is_dir = meta.as_ref().is_ok_and(std::fs::Metadata::is_dir);
+        let reachable = if is_dir { std::fs::read_dir(path).is_ok() } else { std::fs::File::open(path).is_ok() };
+        let abs = std::path::absolute(path).unwrap_or_else(|_| path.to_path_buf());
+        Self {
+            name: abs.file_name().map_or_else(|| abs.display().to_string(), |n| n.to_string_lossy().into_owned()),
+            path: abs.display().to_string(),
+            size: if is_dir { 0 } else { meta.as_ref().map_or(0, std::fs::Metadata::len) },
+            kind: if is_dir { FileKind::Dir } else { FileKind::File },
+            unreachable: !reachable,
+        }
+    }
+
+    /// The ACP `resource_link` block that hands the path to the agent.
+    pub fn block(&self) -> serde_json::Value {
+        let uri = format!("file://{}", self.path.split('/').map(percent).collect::<Vec<_>>().join("/"));
+        serde_json::json!({"type": "resource_link", "uri": uri, "name": self.name})
+    }
+}
+
+fn percent(s: &str) -> String {
+    let mut out = String::new();
+    for b in s.bytes() {
+        if b.is_ascii_alphanumeric() || b"-._~".contains(&b) { out.push(b as char) } else { out.push_str(&format!("%{b:02X}")) }
+    }
+    out
+}
+
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub enum Item {
     User {
         text: String,
         images: Vec<Img>,
+        /// Files and folders attached by path (card #493); absent in older transcripts.
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        files: Vec<FileRef>,
         /// Unix seconds when sent (0 for replayed history).
         #[serde(default)]
         at: u64,

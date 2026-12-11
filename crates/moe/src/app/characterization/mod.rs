@@ -8,6 +8,7 @@
 
 mod board;
 mod derive_cache;
+mod files;
 mod host_reads;
 mod mirror;
 mod frame_cost;

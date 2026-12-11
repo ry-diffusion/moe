@@ -41,7 +41,7 @@ impl Moe {
                 self.persist_pending();
             }
             Some(Next::System { text, kind }) => self.sent_from_queue(sid, |this, cx| this.send_system(sid, text, &kind, cx), cx),
-            Some(Next::User { text, images }) => self.sent_from_queue(sid, |this, cx| this.send_user(sid, text, images, cx), cx),
+            Some(Next::User { text, images, files }) => self.sent_from_queue(sid, |this, cx| this.send_user_files(sid, text, images, files, cx), cx),
         }
     }
 
@@ -54,7 +54,7 @@ impl Moe {
 
     pub(super) fn steer(&mut self, sid: u64, mid: u64, now: bool, cx: &mut Context<Self>) {
         self.auto_unarchive(sid, cx);
-        let Some(req) = self.host.begin_steer(sid, mid, |m| steer_blocks(&m.text, &m.images)) else { return };
+        let Some(req) = self.host.begin_steer(sid, mid, |m| steer_blocks(&m.text, &m.images, &m.files)) else { return };
         let rx = req.client.steer(&req.acp, &req.blocks, mid, now);
         let generation = req.generation;
         cx.spawn(async move |this, cx| {
@@ -113,6 +113,7 @@ impl Moe {
         let draft = self.composer.read(cx).value().to_string();
         let text = [message.text, draft].into_iter().filter(|t| !t.is_empty()).collect::<Vec<_>>().join("\n\n");
         self.restore_attachments(message.images, false);
+        self.files.extend(message.files);
         self.composer.update(cx, |s, cx| {
             crate::app::fill_composer(s, text, window, cx);
         });
@@ -127,13 +128,14 @@ impl Moe {
 
 /// Content blocks for `_moe/steer`: appends each design reference's `prompt_block` to the text,
 /// matching `send_user_inner`, followed by the image blocks.
-fn steer_blocks(text: &str, images: &[Img]) -> Vec<serde_json::Value> {
+fn steer_blocks(text: &str, images: &[Img], files: &[moe_core::FileRef]) -> Vec<serde_json::Value> {
     let mut blocks = Vec::new();
     let sent = crate::design_ref::prompt_text_with_designs(text, images);
     if !sent.is_empty() {
         blocks.push(json!({"type": "text", "text": sent}));
     }
     blocks.extend(images.iter().map(Img::to_block));
+    blocks.extend(files.iter().map(moe_core::FileRef::block));
     blocks
 }
 
@@ -161,7 +163,7 @@ mod tests {
 
     #[test]
     fn steer_blocks_appends_design_prompt_block_with_text() {
-        let blocks = steer_blocks("Make this pill-shaped", &[design_img()]);
+        let blocks = steer_blocks("Make this pill-shaped", &[design_img()], &[]);
         assert_eq!(blocks.len(), 2);
         assert_eq!(blocks[0]["type"], "text");
         let sent = blocks[0]["text"].as_str().expect("text block");
@@ -177,7 +179,7 @@ mod tests {
 
     #[test]
     fn steer_blocks_emits_design_prompt_block_without_user_text() {
-        let blocks = steer_blocks("", &[design_img()]);
+        let blocks = steer_blocks("", &[design_img()], &[]);
         assert_eq!(blocks.len(), 2);
         let sent = blocks[0]["text"].as_str().expect("text block");
         assert!(sent.starts_with("[Design reference]\n"));
@@ -188,12 +190,12 @@ mod tests {
 
     #[test]
     fn steer_blocks_keeps_plain_messages_unchanged() {
-        let blocks = steer_blocks("Hello", &[Img::new("image/png", vec![1, 2, 3])]);
+        let blocks = steer_blocks("Hello", &[Img::new("image/png", vec![1, 2, 3])], &[]);
         assert_eq!(blocks.len(), 2);
         assert_eq!(blocks[0], serde_json::json!({"type": "text", "text": "Hello"}));
         assert_eq!(blocks[1]["type"], "image");
 
-        let only_img = steer_blocks("", &[Img::new("image/png", vec![1, 2, 3])]);
+        let only_img = steer_blocks("", &[Img::new("image/png", vec![1, 2, 3])], &[]);
         assert_eq!(only_img.len(), 1);
         assert_eq!(only_img[0]["type"], "image");
     }

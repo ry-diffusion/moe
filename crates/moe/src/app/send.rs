@@ -14,7 +14,7 @@ use super::*;
 
 impl Moe {
     pub fn pick_images(&mut self, cx: &mut Context<Self>) {
-        let rx = moe_ui::platform::platform(cx).pick_paths(cx, moe_ui::platform::PickPaths { files: true, directories: false, multiple: true, prompt: Some(self.i18n.t("attach")) });
+        let rx = moe_ui::platform::platform(cx).pick_paths(cx, moe_ui::platform::PickPaths { files: true, directories: true, multiple: true, prompt: Some(self.i18n.t("attach")) });
         cx.spawn(async move |this, cx| {
             if let Some(paths) = rx.await {
                 this.update(cx, |this, cx| this.attach_paths(&paths, cx)).ok();
@@ -23,20 +23,29 @@ impl Moe {
         .detach();
     }
 
-    /// Images become attachments; other files are mentioned by path in the composer.
+    /// Images become attachments (thumbnail, sent as an image); every other file or folder becomes a
+    /// chip that sends its path (card #493).
     pub fn attach_paths(&mut self, paths: &[PathBuf], cx: &mut Context<Self>) {
-        for p in paths {
-            if let Some(mime) = Img::mime_for(p) { match std::fs::read(p) {
-                Ok(b) => self.attachments.push(Img::new(mime, b)),
-                Err(e) => tracing::warn!(path = %p.display(), error = %e, "could not read image"),
-            } } else { tracing::info!(path = %p.display(), "dropped non-image file ignored") }
+        let (images, files) = classify_paths(paths, |p| std::fs::read(p));
+        self.attachments.extend(images);
+        for f in files {
+            if !self.files.iter().any(|x| x.path == f.path) {
+                self.files.push(f);
+            }
         }
         cx.notify();
     }
 
-    /// ⌘V with an image on the clipboard attaches it. Returns false to let the input paste text.
+    /// ⌘V with files or an image on the clipboard attaches them. Returns false to let the input paste text.
     pub fn paste_image(&mut self, cx: &mut Context<Self>) -> bool {
         let Some(item) = moe_ui::platform::platform(cx).read_clipboard(cx) else { return false };
+        // Files copied in Finder come with the path as text too: the files win.
+        let copied: Vec<PathBuf> = item.entries().iter().filter_map(|e| if let ClipboardEntry::ExternalPaths(p) = e { Some(p.paths().to_vec()) } else { None }).flatten().collect();
+        if !copied.is_empty() {
+            tracing::info!(n = copied.len(), "files pasted");
+            self.attach_paths(&copied, cx);
+            return true;
+        }
         let mut any = false;
         for e in item.entries() {
             if let ClipboardEntry::Image(img) = e {
@@ -68,19 +77,19 @@ impl Moe {
 
     /// Busy session: the message joins the running turn (steer, ADR 0012); agy can't steer,
     /// so it queues and goes out when the turn ends.
-    pub(super) fn queue_message(&mut self, sid: u64, text: String, images: Vec<Img>, defer: bool, cx: &mut Context<Self>) {
+    pub(super) fn queue_message(&mut self, sid: u64, text: String, images: Vec<Img>, files: Vec<moe_core::FileRef>, defer: bool, cx: &mut Context<Self>) {
         let Some(key) = self.host.sessions.iter().find(|s| s.id == sid).map(|s| s.key.clone()) else { return };
         let images = images.into_iter().map(|i| self.stash_image(i)).collect();
         // ⌘Enter defers (`later`); Enter joins the running turn (`next`).
         let priority = Some(if defer { moe_proto::Delivery::Later } else { moe_proto::Delivery::Next });
-        let _ = self.ui_command(moe_proto::Command::Send { session_id: key, message: text, priority, images }, cx);
+        let _ = self.ui_command(moe_proto::Command::Send { session_id: key, message: text, priority, images, files }, cx);
         self.jump_to_latest(cx);
     }
 
     /// Line comments from the Changes panel, as one prompt: queued/steered when the agent is busy.
     pub fn send_review(&mut self, sid: u64, text: String, cx: &mut Context<Self>) {
         if self.is_busy(sid) {
-            self.queue_message(sid, text, vec![], false, cx);
+            self.queue_message(sid, text, vec![], vec![], false, cx);
         } else {
             self.send_user(sid, text, vec![], cx);
         }
@@ -88,7 +97,7 @@ impl Moe {
 
     pub(crate) fn submit_message(&mut self, window: &mut Window, defer: bool, cx: &mut Context<Self>) {
         let text = self.composer.read(cx).value().trim().to_string();
-        if text.is_empty() && self.attachments.is_empty() && self.design_refs.list.is_empty() {
+        if text.is_empty() && self.attachments.is_empty() && self.files.is_empty() && self.design_refs.list.is_empty() {
             return;
         }
         // Typed into a session whose transcript has not loaded: keep the text, nothing goes out yet.
@@ -134,13 +143,14 @@ impl Moe {
         // Busy: like Claude Desktop, the message joins the running turn (steer, ADR 0012); agy
         // can't steer, so it queues and goes out when the turn ends.
         let images = self.take_attachments();
-        if text.is_empty() && images.is_empty() {
+        let files = std::mem::take(&mut self.files);
+        if text.is_empty() && images.is_empty() && files.is_empty() {
             return;
         }
         if let Some(id) = self.host.current
             && self.is_busy(id)
         {
-            self.queue_message(id, text, images, defer, cx);
+            self.queue_message(id, text, images, files, defer, cx);
             return;
         }
         let key = if let Some(key) = self.cur().map(|s| s.key.clone()) {
@@ -152,7 +162,7 @@ impl Moe {
         };
         self.jump_to_latest(cx);
         let images = images.into_iter().map(|i| self.stash_image(i)).collect();
-        let _ = self.ui_command(moe_proto::Command::Send { session_id: key, message: text, priority: None, images }, cx);
+        let _ = self.ui_command(moe_proto::Command::Send { session_id: key, message: text, priority: None, images, files }, cx);
     }
 
     pub(crate) fn notify_simple(&mut self, id: &str, title: String, body: Option<String>, color: moe_plugins::wit_ui::Color, cx: &mut Context<Self>) {
@@ -228,14 +238,19 @@ impl Moe {
     /// A message from the user (or another session): resets the orchestrator's round count
     /// and captures a hidden git checkpoint of the working tree in the background (ADR 0020).
     pub fn send_user(&mut self, sid: u64, text: String, images: Vec<Img>, cx: &mut Context<Self>) {
-        self.send_user_inner(sid, text, images, None, cx);
+        self.send_user_inner(sid, text, images, vec![], None, cx);
     }
 
-    fn send_user_inner(&mut self, sid: u64, text: String, images: Vec<Img>, system: Option<&str>, cx: &mut Context<Self>) {
+    /// [`Self::send_user`] with files and folders attached by path.
+    pub fn send_user_files(&mut self, sid: u64, text: String, images: Vec<Img>, files: Vec<moe_core::FileRef>, cx: &mut Context<Self>) {
+        self.send_user_inner(sid, text, images, files, None, cx);
+    }
+
+    fn send_user_inner(&mut self, sid: u64, text: String, images: Vec<Img>, files: Vec<moe_core::FileRef>, system: Option<&str>, cx: &mut Context<Self>) {
         let _g = crate::slow::guard("send_user");
         // Its transcript is still loading: the message waits in the queue and goes out once it is in.
         if self.host.must_wait_for_load(sid) {
-            self.host.hold_message(sid, text, images, system);
+            self.host.hold_message(sid, text, images, files, system);
             self.persist_pending();
             self.ensure_loaded(sid, cx);
             return;
@@ -243,13 +258,13 @@ impl Moe {
         self.auto_unarchive(sid, cx);
         // Its agent sleeps on a plan limit: the message waits in the queue until it wakes.
         if self.sleeping_until(sid).is_some() {
-            self.host.hold_message(sid, text, images, system);
+            self.host.hold_message(sid, text, images, files, system);
             self.persist_pending();
             cx.notify();
             return;
         }
         let designs_text = crate::design_ref::prompt_text_with_designs(&text, &images);
-        let Some(built) = self.host.build_prompt(sid, text, images, system, designs_text) else { return };
+        let Some(built) = self.host.build_prompt(sid, text, images, files, system, designs_text) else { return };
         let BuiltPrompt { mut blocks, handoff, encode, checkpoint } = built;
         if let Some((ckpt_dir, ref_name)) = checkpoint {
             cx.background_executor()
@@ -284,7 +299,7 @@ impl Moe {
     /// A message Moe writes to an agent (instructions, briefs, [moe] notes): sent like a
     /// user message, shown as a compact row of kind `kind`.
     pub fn send_system(&mut self, sid: u64, text: String, kind: &str, cx: &mut Context<Self>) {
-        self.send_user_inner(sid, text, vec![], Some(kind), cx);
+        self.send_user_inner(sid, text, vec![], vec![], Some(kind), cx);
     }
 
     pub(super) fn send_blocks(&mut self, sid: u64, blocks: Vec<Value>, cx: &mut Context<Self>) {
@@ -565,3 +580,19 @@ impl Moe {
     }
 }
 
+
+/// Splits dropped, picked or pasted paths: images are read as today (they go out as images); every
+/// other file or folder is described with one `stat` and never read (card #493).
+pub(crate) fn classify_paths(paths: &[PathBuf], mut read: impl FnMut(&std::path::Path) -> std::io::Result<Vec<u8>>) -> (Vec<Img>, Vec<moe_core::FileRef>) {
+    let (mut images, mut files) = (vec![], vec![]);
+    for p in paths {
+        match Img::mime_for(p).filter(|_| !p.is_dir()) {
+            Some(mime) => match read(p) {
+                Ok(b) => images.push(Img::new(mime, b)),
+                Err(e) => tracing::warn!(path = %p.display(), error = %e, "could not read image"),
+            },
+            None => files.push(moe_core::FileRef::describe(p)),
+        }
+    }
+    (images, files)
+}

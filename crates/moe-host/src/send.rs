@@ -67,9 +67,9 @@ pub enum AfterTurn {
 
 impl Host {
     /// Puts a message at the end of the queue, or first when it is a migration handoff.
-    pub fn hold_message(&mut self, sid: u64, text: String, images: Vec<Img>, system: Option<&str>) {
+    pub fn hold_message(&mut self, sid: u64, text: String, images: Vec<Img>, files: Vec<moe_core::FileRef>, system: Option<&str>) {
         let Some(s) = self.session_mut(sid) else { return };
-        let message = PendingMessage::new(text, images, system);
+        let message = PendingMessage::new(text, images, system).with_files(files);
         if system == Some("migrate") {
             s.queued.insert(0, message);
         } else {
@@ -84,7 +84,7 @@ impl Host {
 
     /// Builds the prompt of a user or system message and writes it in the transcript. `designs_text` is the text with
     /// its design references (the shell's), `fork_preamble` the conversation a fork carries.
-    pub fn build_prompt(&mut self, sid: u64, text: String, images: Vec<Img>, system: Option<&str>, designs_text: String) -> Option<BuiltPrompt> {
+    pub fn build_prompt(&mut self, sid: u64, text: String, images: Vec<Img>, files: Vec<moe_core::FileRef>, system: Option<&str>, designs_text: String) -> Option<BuiltPrompt> {
         let handoff = system == Some("migrate");
         let s = self.session_mut(sid)?;
         if s.title.is_empty() {
@@ -110,7 +110,9 @@ impl Host {
         let msg_idx = s.t.items.len();
         let checkpoint = system.is_none().then(|| (s.cwd.clone(), crate::checkpoint::ref_name(&s.key, msg_idx)));
         let encode = (!images.is_empty()).then(|| (images.clone(), s.reserve_slot()));
-        s.t.push_user(text, images);
+        // Only the path goes to the agent: a `resource_link` per file, never the content (card #493).
+        blocks.extend(files.iter().map(moe_core::FileRef::block));
+        s.t.push_user_files(text, images, files);
         if let Some(kind) = system
             && let Some(Item::User { system, .. }) = s.t.items.last_mut()
         {
@@ -321,12 +323,33 @@ mod tests {
         h
     }
 
+    /// Card #493: attached files go out as one `resource_link` each (the path, never the content) and show in
+    /// the transcript as chips. The paths do not exist: sending must not open or read them.
+    #[test]
+    fn files_become_resource_links_in_the_prompt_and_files_in_the_transcript_without_reading_them() {
+        let mut h = host();
+        let files = vec![
+            moe_core::FileRef { path: "/nowhere/report.pdf".into(), name: "report.pdf".into(), size: 10, ..Default::default() },
+            moe_core::FileRef { path: "/nowhere/src dir".into(), name: "src dir".into(), kind: moe_core::FileKind::Dir, ..Default::default() },
+        ];
+        let built = h.build_prompt(1, "read these".into(), vec![], files.clone(), None, "read these".into()).expect("built");
+        let kinds: Vec<&str> = built.blocks.iter().map(|b| b["type"].as_str().unwrap()).collect();
+        assert_eq!(kinds, ["text", "resource_link", "resource_link"]);
+        assert_eq!(built.blocks[1]["uri"], "file:///nowhere/report.pdf");
+        assert_eq!(built.blocks[2]["uri"], "file:///nowhere/src%20dir");
+        assert!(built.encode.is_none(), "files are not images: nothing to encode");
+        assert!(matches!(h.sessions[0].t.items.last(), Some(moe_core::Item::User { files: f, .. }) if *f == files));
+        // Queued, a message keeps its files too.
+        h.hold_message(1, "later".into(), vec![], files.clone(), None);
+        assert_eq!(h.sessions[0].queued[0].files, files);
+    }
+
     #[test]
     fn a_held_message_goes_last_and_a_migration_handoff_first() {
         let mut h = host();
-        h.hold_message(1, "a".into(), vec![], None);
-        h.hold_message(1, "handoff".into(), vec![], Some("migrate"));
-        h.hold_message(1, "b".into(), vec![], None);
+        h.hold_message(1, "a".into(), vec![], vec![], None);
+        h.hold_message(1, "handoff".into(), vec![], vec![], Some("migrate"));
+        h.hold_message(1, "b".into(), vec![], vec![], None);
         let order: Vec<&str> = h.sessions[0].queued.iter().map(|m| m.text.as_str()).collect();
         assert_eq!(order, ["handoff", "a", "b"]);
         h.sessions[0].transcript_loaded = false;
@@ -337,7 +360,7 @@ mod tests {
     fn a_prompt_title_rounds_and_the_transcript_follow_the_message() {
         let mut h = host();
         h.sessions[0].rounds = 3;
-        let built = h.build_prompt(1, "fix the bug\nplease".into(), vec![], None, "fix the bug\nplease".into()).expect("built");
+        let built = h.build_prompt(1, "fix the bug\nplease".into(), vec![], vec![], None, "fix the bug\nplease".into()).expect("built");
         let s = &h.sessions[0];
         assert_eq!((s.title.as_str(), s.rounds), ("fix the bug", 0));
         assert_eq!(built.blocks[0]["text"], "fix the bug\nplease");
@@ -345,10 +368,10 @@ mod tests {
         assert!(built.encode.is_none() && !built.handoff);
         assert!(matches!(s.t.items.last(), Some(Item::User { system: None, .. })));
         // A system message is marked, takes no checkpoint, and a handoff says so.
-        let sys = h.build_prompt(1, "note".into(), vec![], Some("migrate"), "note".into()).expect("built");
+        let sys = h.build_prompt(1, "note".into(), vec![], vec![], Some("migrate"), "note".into()).expect("built");
         assert!(sys.checkpoint.is_none() && sys.handoff);
         assert!(matches!(h.sessions[0].t.items.last(), Some(Item::User { system: Some(k), .. }) if k == "migrate"));
-        assert!(h.build_prompt(9, "x".into(), vec![], None, "x".into()).is_none());
+        assert!(h.build_prompt(9, "x".into(), vec![], vec![], None, "x".into()).is_none());
     }
 
     #[test]
@@ -356,12 +379,12 @@ mod tests {
         let mut h = host();
         h.sessions[0].fork_context = true;
         h.sessions[0].t.push_user("earlier".into(), vec![]);
-        let first = h.build_prompt(1, "now".into(), vec![], None, "now".into()).unwrap();
+        let first = h.build_prompt(1, "now".into(), vec![], vec![], None, "now".into()).unwrap();
         let text = first.blocks[0]["text"].as_str().unwrap();
         assert!(text.starts_with("This conversation continues an earlier one") && text.ends_with("---\n\nnow"), "{text}");
         assert!(!h.sessions[0].fork_context);
         h.sessions[0].preamble = Some("instructions".into());
-        let second = h.build_prompt(1, "go".into(), vec![], None, "go".into()).unwrap();
+        let second = h.build_prompt(1, "go".into(), vec![], vec![], None, "go".into()).unwrap();
         assert_eq!(second.blocks[0]["text"], "instructions\n\n---\n\ngo");
         assert!(h.sessions[0].preamble.is_none());
     }

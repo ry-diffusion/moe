@@ -132,7 +132,7 @@ fn commands() -> Vec<Command> {
             effort: Some(s("high")),
             perm_mode: Some(s("default")),
         },
-        Command::Send { session_id: s("a1b2c3"), message: s("Also run the lints."), priority: Some(Delivery::Later), images: vec![image] },
+        Command::Send { session_id: s("a1b2c3"), message: s("Also run the lints."), priority: Some(Delivery::Later), images: vec![image], files: vec![] },
         Command::Steer { session_id: s("a1b2c3"), message: s("Use the other approach.") },
         Command::Cancel { session_id: s("a1b2c3") },
         Command::AnswerPermission { session_id: s("a1b2c3"), index: 12, option_id: Some(s("allow")), answers: None, remember: None },
@@ -358,7 +358,7 @@ fn unknown_fields_are_ignored() {
 /// Images are stored and sent as `{mime, sha256}`; the bytes travel through blobs.
 #[test]
 fn an_item_with_an_image_goes_by_hash() {
-    let item = Item::User { text: s("look"), images: vec![moe_core::Img::new("image/png", vec![1, 2, 3])], at: 5, system: None };
+    let item = Item::User { text: s("look"), images: vec![moe_core::Img::new("image/png", vec![1, 2, 3])], files: vec![], at: 5, system: None };
     let v = serde_json::to_value(ev(Event::ItemAppended { session_id: s("a"), index: 0, item })).unwrap();
     let img = &v["data"]["item"]["User"]["images"][0];
     assert_eq!(img["mime"], "image/png");
