@@ -35,5 +35,10 @@ fn open_long_session_first_frame(cx: &mut gpui::TestAppContext) {
         m.update(vcx, |_, cx| cx.notify());
         vcx.run_until_parked();
     }
-    println!("open_long: first frame {first:?}, next 20 frames {:?}", again.elapsed());
+    let next = again.elapsed();
+    println!("open_long: first frame {first:?}, next 20 frames {next:?}");
+    // Budget: about 10x what a debug build takes on a quiet machine (first frame ~10ms, 20 frames ~50ms). A regression
+    // that makes opening a long session really slower trips it; machine noise does not.
+    assert!(first < std::time::Duration::from_millis(500), "first frame {first:?} is over the 500ms budget");
+    assert!(next < std::time::Duration::from_millis(2000), "20 frames {next:?} are over the 2s budget");
 }
