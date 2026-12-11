@@ -950,7 +950,7 @@ impl Render for SettingsWindow {
                 SettingField::switch(move |_| moe_host::orchestra::notices::batching_enabled(&get_p), move |v, _| moe_host::orchestra::notices::set_batching(&set_p, v)),
             ));
         }
-        let agents_page = SettingPage::new(i.t("set-agents")).icon(Icon::empty().path(ph!("terminal-window"))).groups([roles_group, limit_group, notices_group, agents]);
+        let agents_page = SettingPage::new(i.t("set-agents")).icon(Icon::empty().path(ph!("terminal-window"))).groups([roles_group, limit_group, notices_group, crate::settings_signature::group(i, &projects), agents]);
 
         let sidebar_style = gpui::StyleRefinement::default()
             .bg(p.chrome)
