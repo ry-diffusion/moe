@@ -1,7 +1,7 @@
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
-use crate::{CardView, ErrorCode, Item, Permission, SessionInfo, SessionStatus};
+use crate::{CardView, Item, ProtoError, Reply, RequestId, SettingsValues, Permission, SessionInfo, SessionStatus};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -41,7 +41,7 @@ pub enum Event {
     SettingsChanged {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         project: Option<String>,
-        values: serde_json::Map<String, Value>,
+        values: SettingsValues,
     },
     /// The host's load, sent only while a client shows the Task Manager.
     ResourceSample { cpu_percent: f64, mem_bytes: u64, processes: u32 },
@@ -69,13 +69,17 @@ pub enum Event {
     Resync { head_seq: u64 },
     /// The successful answer to the command `id`.
     #[serde(rename = "result")]
-    Reply { id: String, data: Value },
+    Reply {
+        id: RequestId,
+        #[serde(flatten)]
+        reply: Reply,
+    },
     /// A refused command (`id` is its id) or a connection-level problem (`id` absent).
     Error {
         #[serde(default, skip_serializing_if = "Option::is_none")]
-        id: Option<String>,
-        code: ErrorCode,
-        message: String,
+        id: Option<RequestId>,
+        #[serde(flatten)]
+        error: ProtoError,
     },
     /// An event kind from a newer daemon. Never serialized meaningfully; produced by [`Event::decode`]
     /// (and so by [`crate::Envelope`]) for a `type` this version does not know.
@@ -86,9 +90,24 @@ pub enum Event {
 impl Event {
     /// Decodes `{"type":..,"data":..}` leniently: an unknown `type` becomes [`Event::Unknown`];
     /// a known `type` with a bad `data` is still an error.
-    pub fn decode(v: Value) -> Result<Event, serde_json::Error> {
+    pub fn decode(json: &str) -> Result<Event, serde_json::Error> {
+        Self::decode_value(serde_json::from_str(json)?)
+    }
+
+    /// [`Self::decode`] for a body that was parsed already (the envelope's flattened event). The `Value` stays here, in
+    /// the implementation: no public type or signature carries one (ADR 0058, the ratchet in `tests/typed.rs`).
+    pub(crate) fn decode_value(v: Value) -> Result<Event, serde_json::Error> {
         let known = v.get("type").and_then(Value::as_str).is_some_and(|t| Self::KINDS.contains(&t));
-        if known { serde_json::from_value(v) } else { Ok(Event::Unknown) }
+        if !known {
+            return Ok(Event::Unknown);
+        }
+        // A `result` from before replies were typed has no `kind`, and a newer daemon may add a `kind`: either is an answer
+        // whose shape this client cannot read.
+        if v["type"] == "result" && !v["data"].get("kind").and_then(Value::as_str).is_some_and(|k| Reply::KINDS.contains(&k)) {
+            let id = serde_json::from_value(v["data"]["id"].clone())?;
+            return Ok(Event::Reply { id, reply: Reply::Unknown });
+        }
+        serde_json::from_value(v)
     }
 
     /// Every `type` string a client of this version knows, in declaration order.

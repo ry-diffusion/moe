@@ -1,0 +1,14 @@
+{
+  "data": {
+    "data": {
+      "council_product_agent": "claude",
+      "council_product_model": null
+    },
+    "id": "c-1",
+    "kind": "settings"
+  },
+  "seq": 42,
+  "ts": 1780000000000,
+  "type": "result",
+  "v": 1
+}

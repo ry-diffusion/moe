@@ -13,8 +13,7 @@ use std::path::PathBuf;
 
 use gpui::Context;
 use moe_core::{Img, Item};
-use moe_proto::{Command, ErrorCode, ImageRef};
-use serde_json::{Value, json};
+use moe_proto::{Answered, Archived, BlobStored, Command, Delivered as DeliveredReply, ErrorCode, ImageRef, MessageReply, ProtoError, Reply, SessionStarted};
 
 use moe_host::mcp_rules::Delivery as How;
 use moe_host::write::{AnswerPlan, Failure, bad, delivered, missing, priority_code, refused};
@@ -118,34 +117,34 @@ impl Moe {
     }
 
     /// Serves one session write command. `caller` is the session on whose behalf it runs (`None`: the user's own UI).
-    pub fn write_command(&mut self, cmd: &Command, caller: Option<u64>, cx: &mut Context<Self>) -> Result<Value, Failure> {
+    pub fn write_command(&mut self, cmd: &Command, caller: Option<u64>, cx: &mut Context<Self>) -> Result<Reply, Failure> {
         let id_of = |m: &Self, key: &str| m.resolve_session(key, caller).map_err(missing);
         match cmd {
             Command::NewSession { title, prompt, agent, cwd, model, effort, perm_mode } => {
                 let key = self.start_session(caller, title.as_deref(), prompt.clone(), agent.as_deref(), Some(PathBuf::from(cwd)), cx);
                 self.host.apply_new_session_choices(&key, model, effort, perm_mode);
-                Ok(json!({"session_id": key, "status": "started"}))
+                Ok(SessionStarted { session_id: key, status: "started".into() }.into())
             }
             Command::Send { session_id, message, priority, images } => {
                 let id = id_of(self, session_id)?;
                 let images = images.iter().map(|r| self.host.take_stashed(r)).collect::<Result<Vec<_>, _>>()?;
                 let d = self.deliver_message(caller, caller.is_none(), id, message.clone(), images, priority_code(*priority), cx).map_err(refused)?;
-                Ok(json!({"delivery": d.kind, "message": d.text}))
+                Ok(DeliveredReply { delivery: d.kind.to_string(), message: d.text }.into())
             }
             Command::Steer { session_id, message } => {
                 let id = id_of(self, session_id)?;
                 let d = self.deliver_message(caller, caller.is_none(), id, message.clone(), vec![], "next", cx).map_err(refused)?;
-                Ok(json!({"delivery": d.kind, "message": d.text}))
+                Ok(DeliveredReply { delivery: d.kind.to_string(), message: d.text }.into())
             }
             Command::Cancel { session_id } => {
                 let id = id_of(self, session_id)?;
                 let text = self.stop_session(caller, id, false, "", cx).map_err(refused)?;
-                Ok(json!({"message": text}))
+                Ok(MessageReply { message: text }.into())
             }
             Command::Stop { session_id, end, reason } => {
                 let id = id_of(self, session_id)?;
                 let text = self.stop_session(caller, id, end.unwrap_or(false), reason.as_deref().unwrap_or("stopped by its orchestrator"), cx).map_err(refused)?;
-                Ok(json!({"message": text}))
+                Ok(MessageReply { message: text }.into())
             }
             Command::AnswerPermission { session_id, index, option_id, answers, remember } => {
                 let id = id_of(self, session_id)?;
@@ -153,48 +152,54 @@ impl Moe {
                     AnswerPlan::Option(option) => self.apply_permission_answer(id, *index, option, cx),
                     AnswerPlan::Questions => {
                         if let Some(answers) = answers {
-                            self.apply_answers(id, *index, answers.clone());
+                            self.apply_answers(id, *index, answers);
                         }
                         cx.notify();
                     }
                     AnswerPlan::Rule(verdict) => self.apply_rule_answer(id, *index, verdict, cx),
                 }
-                Ok(json!({"answered": true}))
+                Ok(Answered { answered: true }.into())
             }
             Command::Archive { session_id, session_ids } => {
                 let ids = std::iter::once(session_id).chain(session_ids).map(|k| id_of(self, k)).collect::<Result<Vec<_>, _>>()?;
                 self.archive_sessions(ids.clone(), cx);
                 let archived = self.host.sessions.iter().find(|s| s.id == ids[0]).is_some_and(|s| s.archived);
-                Ok(json!({"archived": archived}))
+                Ok(Archived { archived }.into())
             }
             Command::UploadBlob { mime, data } => {
                 let img = Img::from_b64(mime, data).ok_or_else(|| bad("data is not base64"))?;
                 let r = self.stash_image(img);
-                Ok(json!({"sha256": r.sha256}))
+                Ok(BlobStored { sha256: r.sha256 }.into())
             }
-            other => Err((ErrorCode::UnknownCommand, format!("{} is not a session write command", other.kind()))),
+            other => Err(ProtoError::new(ErrorCode::UnknownCommand, format!("{} is not a session write command", other.kind()))),
         }
     }
 
     /// Runs `cmd` through the in-process client and returns its reply: a send, a pump and a poll on the shared hub,
     /// done before this returns. The UI uses it where it used to call `Moe` directly.
-    pub(crate) fn ui_command(&mut self, cmd: Command, cx: &mut Context<Self>) -> Result<Value, Failure> {
+    pub(crate) fn ui_command(&mut self, cmd: Command, cx: &mut Context<Self>) -> Result<Reply, Failure> {
         let mut client = self.ui_client.take().unwrap_or_else(|| self.hub.connect());
         let id = client.send(cmd);
         self.pump_in_process(cx);
-        let mut out = Err((ErrorCode::Internal, "the host did not answer".to_string()));
+        let mut out = Err(ProtoError::new(ErrorCode::Internal, "the host did not answer"));
         for env in client.poll() {
             match env.event {
-                moe_proto::Event::Reply { id: rid, data } if rid == id => out = Ok(data),
-                moe_proto::Event::Error { id: Some(rid), code, message } if rid == id => out = Err((code, message)),
+                moe_proto::Event::Reply { id: rid, reply } if rid == id => out = Ok(reply),
+                moe_proto::Event::Error { id: Some(rid), error } if rid == id => out = Err(error),
                 _ => {}
             }
         }
         self.ui_client = Some(client);
-        if let Err((code, message)) = &out {
+        if let Err(ProtoError { code, message }) = &out {
             tracing::warn!(?code, %message, "in-process command refused");
         }
         out
+    }
+
+    /// [`Self::ui_command`] with the answer as the type the command is documented to return (`call::<Moved>(MoveCard {..})`).
+    /// A reply of another kind is an `Internal` error, never a value the caller must pick apart.
+    pub(crate) fn call<R: moe_proto::Response>(&mut self, cmd: Command, cx: &mut Context<Self>) -> Result<R, Failure> {
+        self.ui_command(cmd, cx)?.into_response()
     }
 
     /// The permission buttons: answers option `option` of permission item `idx` through the client.
@@ -249,8 +254,8 @@ mod tests {
         m.update(vcx, |m, _| m.host.sessions.iter().find(|s| s.id == id).map_or_default(|s| s.queued.iter().map(|q| (q.text.clone(), q.system.clone())).collect()))
     }
 
-    fn run(m: &gpui::Entity<Moe>, vcx: &mut gpui::VisualTestContext, cmd: Command, caller: Option<u64>) -> Result<Value, (ErrorCode, String)> {
-        m.update(vcx, |m, cx| m.write_command(&cmd, caller, cx))
+    fn run(m: &gpui::Entity<Moe>, vcx: &mut gpui::VisualTestContext, cmd: Command, caller: Option<u64>) -> Result<Value, ProtoError> {
+        m.update(vcx, |m, cx| m.write_command(&cmd, caller, cx)).map(|r| crate::client::payload_json(&r))
     }
 
     /// Two running workers of one coordinator: one is driven through the MCP tool, the other through the command.
@@ -292,7 +297,7 @@ mod tests {
         let e = mcp_call(&m, vcx, "send_message", json!({"session_id": ka, "message": "x", "priority": "soon"}), "wp-boss").unwrap_err();
         assert!(e.starts_with("priority must be"), "{e}");
         let cmd = |k: &str| Command::Send { session_id: k.into(), message: "x".into(), priority: None, images: vec![] };
-        assert_eq!(run(&m, vcx, cmd("nobody"), Some(boss)).unwrap_err().0, ErrorCode::NotFound);
+        assert_eq!(run(&m, vcx, cmd("nobody"), Some(boss)).unwrap_err().code, ErrorCode::NotFound);
         // What was queued is saved in pending_queues (ADR 0038) by key, for both.
         let snap = moe_host::store::load_pending();
         assert_eq!(snap.queued[&ka].len(), snap.queued[&kb].len());
@@ -305,7 +310,7 @@ mod tests {
         let stranger = add_session(&m, vcx, "wq-worker", "worker", "/tmp/w347");
         // The role gate: a worker may only stop itself.
         let e = mcp_call(&m, vcx, "stop_session", json!({"session_id": ka}), "wq-worker").unwrap_err();
-        let (code, msg) = run(&m, vcx, Command::Stop { session_id: kb.clone(), end: None, reason: None }, Some(stranger)).unwrap_err();
+        let moe_proto::ProtoError { code, message: msg } = run(&m, vcx, Command::Stop { session_id: kb.clone(), end: None, reason: None }, Some(stranger)).unwrap_err();
         assert_eq!((code, norm(&msg, b)), (ErrorCode::Forbidden, norm(&e, a)));
         // Cancel, then end.
         let mcp = mcp_call(&m, vcx, "stop_session", json!({"session_id": ka}), "wq-boss").unwrap();
@@ -351,8 +356,8 @@ mod tests {
             let b = m.ui_command(Command::Send { session_id: "wu-k".into(), message: "two".into(), priority: Some(Priority::Later), images: vec![] }, cx);
             (a, b)
         });
-        assert_eq!(sent.0.unwrap()["delivery"], "steered");
-        assert_eq!(sent.1.unwrap()["delivery"], "queued");
+        assert_eq!(crate::client::payload_json(&sent.0.unwrap())["delivery"], "steered");
+        assert_eq!(crate::client::payload_json(&sent.1.unwrap())["delivery"], "queued");
         assert_eq!(queued(&m, vcx, id), [("one".to_string(), None), ("two".to_string(), None)]);
         let n_images = m.update(vcx, |m, _| m.host.sessions.iter().find(|s| s.id == id).unwrap().queued[0].images.iter().map(|i| i.sha256().to_string()).collect::<Vec<_>>());
         assert_eq!(n_images, [sha]);
@@ -364,7 +369,7 @@ mod tests {
         assert_eq!(queued(&m, vcx, id), [("one".to_string(), None), ("two".to_string(), None)]);
         // An image that was never uploaded is refused, nothing is queued.
         let e = m.update(vcx, |m, cx| m.ui_command(Command::Send { session_id: "wu-k".into(), message: "x".into(), priority: None, images: vec![ImageRef { mime: "image/png".into(), sha256: "0".repeat(64) }] }, cx)).unwrap_err();
-        assert_eq!(e.0, ErrorCode::BadRequest);
+        assert_eq!(e.code, ErrorCode::BadRequest);
         assert_eq!(queued(&m, vcx, id).len(), 2);
         m.update(vcx, |m, _| {
             m.session_mut(id).unwrap().queued.clear();
@@ -385,7 +390,7 @@ mod tests {
         let got = m.update(vcx, |m, _| m.host.sessions.iter().find(|s| s.id == id).unwrap().queued[0].images.iter().map(|i| i.bytes.to_vec()).collect::<Vec<_>>());
         assert_eq!(got, [vec![9u8, 8, 7]]);
         let e = run(&m, vcx, Command::UploadBlob { mime: "image/png".into(), data: "!!".into() }, None).unwrap_err();
-        assert_eq!(e.0, ErrorCode::BadRequest);
+        assert_eq!(e.code, ErrorCode::BadRequest);
         m.update(vcx, |m, _| {
             m.session_mut(id).unwrap().queued.clear();
             m.persist_pending();
@@ -431,17 +436,17 @@ mod tests {
         let got = pull(&m, vcx, &mut client);
         let kinds: Vec<_> = got.iter().map(|e| e.event.kind()).collect();
         assert_eq!(kinds, ["result", "item_appended", "item_updated"], "{kinds:?}");
-        assert!(matches!(&got[0].event, Event::Reply { id, data } if *id == cid && data["answered"] == true));
+        assert!(matches!(&got[0].event, Event::Reply { id, reply: moe_proto::Reply::Answered(moe_proto::Answered { answered: true }) } if *id == cid));
         let Event::ItemUpdated { index: 0, item: Item::Permission(p), .. } = &got[2].event else { panic!("{:?}", got[2].event) };
         assert_eq!(p.answer.as_deref(), Some("Allow"));
         // Answered once: a second answer, an unknown option and a non-permission item are refused.
         for (index, option, code) in [(0, "yes", ErrorCode::Conflict), (1, "yes", ErrorCode::NotFound)] {
             let e = run(&m, vcx, Command::AnswerPermission { session_id: "wr-k".into(), index, option_id: Some(option.into()), answers: None, remember: None }, None).unwrap_err();
-            assert_eq!(e.0, code);
+            assert_eq!(e.code, code);
         }
         set(&m, vcx, id, |s| s.t.items.push(perm_item("Run rm")));
         let e = run(&m, vcx, Command::AnswerPermission { session_id: "wr-k".into(), index: 2, option_id: Some("maybe".into()), answers: None, remember: None }, None).unwrap_err();
-        assert_eq!(e.0, ErrorCode::BadRequest);
+        assert_eq!(e.code, ErrorCode::BadRequest);
         // The permission button path (the UI) answers by option position through the client.
         m.update(vcx, |m, cx| m.answer_permission(id, 2, 1, cx));
         let answer = m.update(vcx, |m, _| match &m.host.sessions.iter().find(|s| s.id == id).unwrap().t.items[2] {
@@ -485,13 +490,12 @@ mod tests {
             s.t.items.push(bash_item());
             s.t.items.push(bash_item());
         });
-        let ans = |index, option_id: Option<&str>, answers: Option<serde_json::Map<String, Value>>, remember| Command::AnswerPermission { session_id: "wa-k".into(), index, option_id: option_id.map(Into::into), answers, remember };
-        let mut form = serde_json::Map::new();
-        form.insert("Which database?".into(), json!("Postgres"));
+        let ans = |index, option_id: Option<&str>, answers: Option<moe_proto::Answers>, remember| Command::AnswerPermission { session_id: "wa-k".into(), index, option_id: option_id.map(Into::into), answers, remember };
+        let form: moe_proto::Answers = [("Which database?".to_string(), "Postgres".to_string())].into_iter().collect();
         // Exactly one way to answer; a form needs questions.
-        assert_eq!(run(&m, vcx, ans(0, Some("yes"), Some(form.clone()), None), None).unwrap_err().0, ErrorCode::BadRequest);
-        assert_eq!(run(&m, vcx, ans(0, None, None, None), None).unwrap_err().0, ErrorCode::BadRequest);
-        assert_eq!(run(&m, vcx, ans(1, None, Some(form.clone()), None), None).unwrap_err().0, ErrorCode::BadRequest);
+        assert_eq!(run(&m, vcx, ans(0, Some("yes"), Some(form.clone()), None), None).unwrap_err().code, ErrorCode::BadRequest);
+        assert_eq!(run(&m, vcx, ans(0, None, None, None), None).unwrap_err().code, ErrorCode::BadRequest);
+        assert_eq!(run(&m, vcx, ans(1, None, Some(form.clone()), None), None).unwrap_err().code, ErrorCode::BadRequest);
         run(&m, vcx, ans(0, None, Some(form), None), None).unwrap();
         assert_eq!(answer_of(&m, vcx, id, 0).as_deref(), Some("Postgres"));
         // "Never" stores a deny rule for this project and rejects the request.
@@ -524,7 +528,7 @@ mod tests {
         // Every one archived: the set unarchives.
         m.update(vcx, |m, cx| m.archive_via_client(ids.clone(), cx));
         assert_eq!(archived(&m, vcx), [false, false, false]);
-        assert_eq!(run(&m, vcx, Command::Archive { session_id: "nobody".into(), session_ids: vec![] }, None).unwrap_err().0, ErrorCode::NotFound);
+        assert_eq!(run(&m, vcx, Command::Archive { session_id: "nobody".into(), session_ids: vec![] }, None).unwrap_err().code, ErrorCode::NotFound);
     }
 
     /// The pump costs a check when nothing is queued and nobody follows: the composer's client adds no per-frame work.

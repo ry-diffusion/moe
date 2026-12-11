@@ -7,12 +7,12 @@ use std::path::PathBuf;
 
 use moe_acp::AgentKind;
 use moe_core::{Img, Item};
-use moe_proto::{Delivery as Priority, ErrorCode, ImageRef};
+use moe_proto::{Delivery as Priority, ErrorCode, ImageRef, ProtoError};
 
 use crate::host::Host;
 use crate::mcp_rules::{Delivery, delivery, may_stop};
 
-pub type Failure = (ErrorCode, String);
+pub type Failure = ProtoError;
 
 /// Uploaded images the host keeps until a `Send` picks them up (a client uploads, then sends).
 const STASH_MAX: usize = 32;
@@ -26,11 +26,11 @@ pub fn priority_code(p: Option<Priority>) -> &'static str {
 }
 
 pub fn bad(e: impl Into<String>) -> Failure {
-    (ErrorCode::BadRequest, e.into())
+    ProtoError::new(ErrorCode::BadRequest, e)
 }
 
 pub fn missing(e: impl Into<String>) -> Failure {
-    (ErrorCode::NotFound, e.into())
+    ProtoError::new(ErrorCode::NotFound, e)
 }
 
 /// A refusal from a shared function, as a protocol error: the role gate is `Forbidden`, a bad argument `BadRequest`.
@@ -42,7 +42,7 @@ pub fn refused(e: String) -> Failure {
     } else {
         ErrorCode::NotFound
     };
-    (code, e)
+    ProtoError::new(code, e)
 }
 
 /// What a stop targets: whether its turn runs and the card of a worker.
@@ -140,7 +140,7 @@ impl Host {
         let s = self.session(sid).ok_or_else(|| missing("no such session"))?;
         let Some(Item::Permission(p)) = s.t.items.get(index) else { return Err(missing(format!("item {index} is not a permission request"))) };
         if p.answer.is_some() {
-            return Err((ErrorCode::Conflict, "already answered".into()));
+            return Err(ProtoError::new(ErrorCode::Conflict, "already answered"));
         }
         match (option_id, answers, remember) {
             (Some(option_id), false, None) => p.options.iter().position(|o| o.id == option_id).map(AnswerPlan::Option).ok_or_else(|| bad(format!("no option {option_id:?}"))),
@@ -181,9 +181,9 @@ mod tests {
 
     #[test]
     fn refusals_map_to_protocol_codes() {
-        assert_eq!(refused("session 1 may only stop itself".into()).0, ErrorCode::Forbidden);
-        assert_eq!(refused("priority must be now, next or later, not \"x\"".into()).0, ErrorCode::BadRequest);
-        assert_eq!(refused("no such session".into()).0, ErrorCode::NotFound);
+        assert_eq!(refused("session 1 may only stop itself".into()).code, ErrorCode::Forbidden);
+        assert_eq!(refused("priority must be now, next or later, not \"x\"".into()).code, ErrorCode::BadRequest);
+        assert_eq!(refused("no such session".into()).code, ErrorCode::NotFound);
         assert_eq!(priority_code(None), "next");
     }
 
@@ -193,7 +193,7 @@ mod tests {
         let img = Img::new("image/png", b"hi".to_vec());
         let r = h.stash_image(img);
         assert!(h.take_stashed(&r).is_ok());
-        assert_eq!(h.take_stashed(&r).unwrap_err().0, ErrorCode::BadRequest, "an image is picked up once");
+        assert_eq!(h.take_stashed(&r).unwrap_err().code, ErrorCode::BadRequest, "an image is picked up once");
         for n in 0..=STASH_MAX {
             h.stash_image(Img::new("image/png", n.to_le_bytes().to_vec()));
         }
@@ -205,7 +205,7 @@ mod tests {
         let h = Host::new();
         assert_eq!(h.delivery_how(true, 1, "next").unwrap_err(), "no such session");
         assert_eq!(h.stop_target(None, 1).unwrap_err(), "no such session");
-        assert_eq!(h.answer_plan(1, 0, None, false, None).unwrap_err().0, ErrorCode::NotFound);
+        assert_eq!(h.answer_plan(1, 0, None, false, None).unwrap_err().code, ErrorCode::NotFound);
         assert_eq!(h.sender_label(None), "another session");
     }
 }

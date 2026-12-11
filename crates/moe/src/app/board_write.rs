@@ -14,13 +14,12 @@
 //! atomic check-and-set on moe-io that decides who owns the card (the #314 rule), never a `send`.
 
 use gpui::Context;
-use moe_proto::{Command, ErrorCode};
-use serde_json::{Value, json};
+use moe_proto::{CardNote, Command, ErrorCode, Lane, Moved, ProtoError, Reply};
 
 use super::*;
 use moe_host::orchestra::cards::{MoveArgs, moved_message, tool_allowed};
 
-type Failure = (ErrorCode, String);
+type Failure = ProtoError;
 
 /// A refusal from the shared board functions, as a protocol error.
 fn board_failure(e: String) -> Failure {
@@ -33,7 +32,7 @@ fn board_failure(e: String) -> Failure {
     } else {
         ErrorCode::BadRequest
     };
-    (code, e)
+    ProtoError::new(code, e)
 }
 
 impl Moe {
@@ -44,7 +43,7 @@ impl Moe {
 
     /// Serves one board write command. `caller` is the session on whose behalf it runs (`None`: the user's own UI);
     /// `epoch` is the lease epoch a host-side caller holds (see the module doc).
-    pub fn board_command(&mut self, cmd: &Command, caller: Option<u64>, epoch: Option<i64>, cx: &mut Context<Self>) -> Result<Value, Failure> {
+    pub fn board_command(&mut self, cmd: &Command, caller: Option<u64>, epoch: Option<i64>, cx: &mut Context<Self>) -> Result<Reply, Failure> {
         match cmd {
             Command::MoveCard { card, lane, note, depends_on, project: _ } => {
                 let lane = lane.code();
@@ -61,15 +60,15 @@ impl Moe {
                     self.finish_inline(step, cx).map_err(board_failure)?
                 };
                 let now = self.cached_card(*card).map_or_else(|| lane.to_string(), |c| c.lane);
-                Ok(json!({"card": card, "lane": now, "message": message}))
+                Ok(Moved { card: *card, lane: Lane::from_code(&now).ok_or_else(|| ProtoError::new(ErrorCode::Internal, format!("card is in an unknown lane {now}")))?, message }.into())
             }
-            Command::DecideCard { card, text, project: _ } => Ok(json!({"card": card, "message": Self::decide_card(*card, text)})),
+            Command::DecideCard { card, text, project: _ } => Ok(CardNote { card: *card, message: Self::decide_card(*card, text) }.into()),
             Command::AcknowledgeConsequences { card, project: _ } => {
                 let c = self.cached_card(*card).ok_or_else(|| board_failure("no such card".into()))?;
                 let message = moe_host::orchestra::acknowledge_consequences(&c).map_err(board_failure)?;
-                Ok(json!({"card": card, "message": message}))
+                Ok(CardNote { card: *card, message }.into())
             }
-            other => Err((ErrorCode::UnknownCommand, format!("{} is not a board write command", other.kind()))),
+            other => Err(ProtoError::new(ErrorCode::UnknownCommand, format!("{} is not a board write command", other.kind()))),
         }
     }
 
@@ -87,7 +86,7 @@ impl Moe {
     pub fn move_card_via_client(&mut self, id: i64, lane: &str, cx: &mut Context<Self>) -> Result<(), String> {
         let lane = moe_proto::Lane::from_code(lane).ok_or("move refused (bad lane)")?;
         let cmd = Command::MoveCard { card: id, lane, note: None, depends_on: None, project: None };
-        self.ui_command(cmd, cx).map(|_| ()).map_err(|(_, e)| e)
+        self.ui_command(cmd, cx).map(|_| ()).map_err(|e| e.message)
     }
 }
 
@@ -106,8 +105,8 @@ mod tests {
 
     const TTL: Duration = Duration::from_secs(600);
 
-    fn run(m: &gpui::Entity<Moe>, vcx: &mut gpui::VisualTestContext, cmd: Command, caller: Option<u64>, epoch: Option<i64>) -> Result<Value, (ErrorCode, String)> {
-        m.update(vcx, |m, cx| m.board_command(&cmd, caller, epoch, cx))
+    fn run(m: &gpui::Entity<Moe>, vcx: &mut gpui::VisualTestContext, cmd: Command, caller: Option<u64>, epoch: Option<i64>) -> Result<Value, ProtoError> {
+        m.update(vcx, |m, cx| m.board_command(&cmd, caller, epoch, cx)).map(|r| crate::client::payload_json(&r))
     }
 
     fn mv(card: i64, lane: Lane, note: Option<&str>) -> Command {
@@ -136,7 +135,7 @@ mod tests {
         let before = db_card(id);
         assert_eq!((before.lane.as_str(), before.session_key.clone(), before.lease_epoch), ("inbox", None, epoch + 1));
 
-        let (code, msg) = run(&m, vcx, mv(id, Lane::Building, None), Some(w), Some(epoch)).unwrap_err();
+        let moe_proto::ProtoError { code, message: msg } = run(&m, vcx, mv(id, Lane::Building, None), Some(w), Some(epoch)).unwrap_err();
         assert_eq!((code, msg.as_str()), (ErrorCode::Conflict, "move refused (stale lease epoch or bad lane)"));
         assert_eq!(db_card(id), before, "a refused move changes nothing");
         // Through the MCP tool: the same refusal, the same words.
@@ -145,15 +144,15 @@ mod tests {
         // A stale epoch also stops a depends_on rewrite (the lease is checked first).
         let other = new_card("/nonexistent/348-stale", "dep");
         let with_deps = Command::MoveCard { card: id, lane: Lane::Building, note: None, depends_on: Some(vec![other]), project: None };
-        let (code, msg) = run(&m, vcx, with_deps, Some(w), Some(epoch)).unwrap_err();
+        let moe_proto::ProtoError { code, message: msg } = run(&m, vcx, with_deps, Some(w), Some(epoch)).unwrap_err();
         assert_eq!(code, ErrorCode::Conflict);
         assert!(msg.contains("stale lease epoch"), "{msg}");
         assert_eq!(moe_host::store::with("test: deps", |db| db.card_deps(id)).unwrap().len(), 0);
         // A worker with no epoch, and a worker on another card.
-        let (code, _) = run(&m, vcx, mv(id, Lane::NeedsYou, None), Some(w), None).unwrap_err();
+        let moe_proto::ProtoError { code, message: _ } = run(&m, vcx, mv(id, Lane::NeedsYou, None), Some(w), None).unwrap_err();
         assert_eq!(code, ErrorCode::Conflict);
         let (stranger, _, _) = leased(&m, vcx, "/nonexistent/348-stale", "stale-x");
-        let (code, _) = run(&m, vcx, mv(stranger, Lane::NeedsYou, None), Some(w), Some(1)).unwrap_err();
+        let moe_proto::ProtoError { code, message: _ } = run(&m, vcx, mv(stranger, Lane::NeedsYou, None), Some(w), Some(1)).unwrap_err();
         assert_eq!(code, ErrorCode::Forbidden);
         // The right epoch (a live lease) goes.
         let (live, lw, le) = leased(&m, vcx, "/nonexistent/348-stale", "stale-live");
@@ -179,7 +178,7 @@ mod tests {
         assert_eq!((state(a).0, state(a).3), (state(b).0, state(b).3));
         assert_eq!(state(a).2 - ea, state(b).2 - eb);
         let e = mcp_call(&m, vcx, "board_move", json!({"card": a, "lane": "ready", "epoch": ea}), "mv-a").unwrap_err();
-        let (code, msg) = run(&m, vcx, mv(b, Lane::Ready, None), Some(wb), Some(eb)).unwrap_err();
+        let moe_proto::ProtoError { code, message: msg } = run(&m, vcx, mv(b, Lane::Ready, None), Some(wb), Some(eb)).unwrap_err();
         assert_eq!((code, msg.replace(&b.to_string(), "<id>")), (ErrorCode::Forbidden, e.replace(&a.to_string(), "<id>")));
 
         // The orchestrator: no epoch, and a send-back to the inbox ends the lease on both.
@@ -196,7 +195,7 @@ mod tests {
         assert_eq!(r["lane"], "inbox");
         assert_eq!(m.update(vcx, |m, _| m.cached_card(c).unwrap().lane), "inbox", "the cache changed at once");
         assert_eq!((state(c).0, state(c).1, state(c).3), ("inbox".to_string(), None, Some("ui".to_string())));
-        assert_eq!(run(&m, vcx, mv(9_999_999, Lane::Inbox, None), None, None).unwrap_err().0, ErrorCode::NotFound);
+        assert_eq!(run(&m, vcx, mv(9_999_999, Lane::Inbox, None), None, None).unwrap_err().code, ErrorCode::NotFound);
     }
 
     #[gpui::test]
@@ -250,7 +249,7 @@ mod tests {
         let r = run(&m, vcx, Command::AcknowledgeConsequences { card: calm, project: None }, None, None).unwrap();
         assert!(r["message"].as_str().unwrap().contains("needs no acknowledgement"));
         assert_eq!(marks(calm).len(), 0);
-        assert_eq!(run(&m, vcx, Command::AcknowledgeConsequences { card: nothing, project: None }, None, None).unwrap_err().0, ErrorCode::NotFound);
+        assert_eq!(run(&m, vcx, Command::AcknowledgeConsequences { card: nothing, project: None }, None, None).unwrap_err().code, ErrorCode::NotFound);
     }
 
     /// WIP is what it was (#343): the leased cards in building and `needs_you`. Moves through the command change the

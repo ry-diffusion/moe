@@ -10,18 +10,17 @@ use std::path::Path;
 use std::sync::Arc;
 
 use moe_host::read::host_sessions_enabled;
-use moe_proto::{CardView, Command, ErrorCode};
-use serde_json::Value;
+use moe_proto::{CardView, Command, ErrorCode, ProtoError, Reply};
 
 use super::*;
 use crate::client::{BoardMirror, Client, FIRST_PAGE, SeenSession, SessionMirror, Transport};
 use moe_host::orchestra::Shown;
 
-type Failure = (ErrorCode, String);
+type Failure = ProtoError;
 
 impl Moe {
     /// Serves one read command. `caller` is the session on whose behalf it runs (`None` for the user's own UI).
-    pub fn read_command(&self, cmd: &Command, caller: Option<u64>) -> Result<Value, Failure> {
+    pub fn read_command(&self, cmd: &Command, caller: Option<u64>) -> Result<Reply, Failure> {
         self.host.read_command(cmd, caller, self.hub.board_version())
     }
 
@@ -40,7 +39,7 @@ impl Moe {
             if let Some(sid) = self.host.unloaded_target(&cmd) {
                 let gone = tries > 0 && self.host.sessions.iter().any(|s| s.id == sid && !s.transcript_loading && !s.transcript_loaded);
                 if gone {
-                    self.hub.reply(cid, id, Err((ErrorCode::NotFound, "the stored transcript was not found".into())), ts);
+                    self.hub.reply(cid, id, Err(ProtoError::new(ErrorCode::NotFound, "the stored transcript was not found")), ts);
                 } else {
                     self.ensure_loaded(sid, cx);
                     self.hub.defer((cid, id, cmd, tries.saturating_add(1)));
@@ -214,7 +213,7 @@ mod tests {
     use crate::app::characterization::{add_session, adopt_card, mcp_call, moe, new_card};
 
     fn ask(m: &gpui::Entity<Moe>, vcx: &mut gpui::VisualTestContext, cmd: Command, caller: Option<u64>) -> Value {
-        m.update(vcx, |m, _| m.read_command(&cmd, caller)).expect("read command")
+        crate::client::payload_json(&m.update(vcx, |m, _| m.read_command(&cmd, caller)).expect("read command"))
     }
 
     fn give_history(m: &gpui::Entity<Moe>, vcx: &mut gpui::VisualTestContext, id: u64, parent: u64) {
