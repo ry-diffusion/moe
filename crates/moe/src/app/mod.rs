@@ -562,8 +562,8 @@ impl Moe {
     }
 
     /// The extra agent accounts (ADR 0018), borrowed from the host's list.
-    pub fn agent_profiles(&self) -> &[moe_host::accounts::AgentProfile] {
-        &self.host.agent_profiles
+    pub fn agent_profiles(&self) -> &[moe_ui::mirror::ProfileInfo] {
+        &self.mirror.agent_profiles
     }
 
     /// The council decisions of `project`, as the autopilot dialog lists them.

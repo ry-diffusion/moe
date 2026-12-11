@@ -316,6 +316,17 @@ impl Moe {
         self.host.current = None;
     }
 
+    /// The stable key of session `sid`, empty when it is not loaded.
+    pub fn session_key_of(&self, sid: u64) -> String {
+        self.sessions().get(sid).map_or_default(|s| s.key().to_string())
+    }
+
+    /// What a side chat forks from: the main session's agent, folder, title and a markdown of its conversation.
+    pub fn side_fork_source(&self, main: u64) -> Option<(moe_acp::AgentKind, std::path::PathBuf, String, String)> {
+        let m = self.host.sessions.iter().find(|s| s.id == main)?;
+        Some((m.agent, m.cwd.clone(), m.display_title().to_string(), moe_host::sessions::transcript_markdown(m)))
+    }
+
     /// The id of the session on screen (the selection), as the views read it.
     pub fn current_id(&self) -> Option<u64> {
         self.host.current
