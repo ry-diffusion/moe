@@ -16,7 +16,7 @@ impl Moe {
     /// Puts back what a previous run left pending, as the Host does at startup. Tests simulate a restart with it.
     #[cfg(test)]
     pub(super) fn restore_pending(&mut self) {
-        self.with_host(|h| h.restore_pending());
+        self.with_host(moe_host::host::Host::restore_pending);
     }
 
     /// Sends what `restore_pending` brought back to the sessions that are idle.

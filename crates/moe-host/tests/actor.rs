@@ -709,9 +709,9 @@ fn the_startup_restores_the_saved_sessions_and_loads_their_transcripts_on_the_ac
     let actor = actor_with(&[]);
     let h = actor.handle();
     let mut changes = h.call("subscribe", |host| host.changes.subscribe()).unwrap();
-    h.post(|host| host.startup());
+    h.post(Host::startup);
     // The restore is on the actor: it is there, still loading, when the barrier returns.
-    let (restored, loading) = h.read("restored", |host| host.sessions.iter().find(|s| s.key == "startup-509").map(|s| (true, s.transcript_loading)).unwrap_or_default()).unwrap();
+    let (restored, loading) = h.read("restored", |host| host.sessions.iter().find(|s| s.key == "startup-509").map_or_default(|s| (true, s.transcript_loading))).unwrap();
     assert!(restored && loading, "the saved session is back and its transcript is being read");
     let loaded = loop {
         let Some(moe_host::host::Change::Done) = futures::executor::block_on(changes.next()) else { continue };

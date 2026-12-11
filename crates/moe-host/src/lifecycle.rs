@@ -111,7 +111,7 @@ impl Host {
 
     fn arm_session_tick(&self) {
         let Some(me) = self.mailbox.clone() else { return };
-        self.runtime.after(SESSION_TICK, move || me.post_named("session_tick", |h| h.session_tick())).detach();
+        self.runtime.after(SESSION_TICK, move || me.post_named("session_tick", Host::session_tick)).detach();
     }
 
     /// One session tick: repaints the elapsed times while something works (and once more when it stops).
@@ -126,7 +126,7 @@ impl Host {
 
     fn arm_plugin_tick(&self) {
         let Some(me) = self.mailbox.clone() else { return };
-        self.runtime.after(PLUGIN_TICK, move || me.post_named("plugin_timer", |h| h.plugin_timer())).detach();
+        self.runtime.after(PLUGIN_TICK, move || me.post_named("plugin_timer", Host::plugin_timer)).detach();
     }
 
     /// One plugin tick: takes what plugins asked for (a send only goes out to an idle session that exists) and parks it for the shell
