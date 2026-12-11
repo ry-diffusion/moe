@@ -984,7 +984,7 @@ fn write_save_hinted(db: &mut Db, written: &mut Written, chunked: bool, row: &mu
         hashes.push(h);
     }
     row.transcript = serde_json::to_string(&t.clone_without_items()).unwrap_or_else(|_| "{}".into());
-    let blobs_of: Vec<&moe_core::Img> = if dirty.is_some() { images_in(&fresh) } else { images_in(&[t.items.as_slice()]) };
+    let blobs_of: Vec<&moe_core::Img> = if dirty.is_some() { images_in(&fresh) } else { images_in(&[&t.items[..]]) };
     let blobs: Vec<(&str, &str, &[u8])> = blobs_of.iter().map(|i| (i.sha256(), i.mime.as_str(), &*i.bytes)).collect();
     let changed: Vec<(usize, &str)> = bodies.iter().map(|(i, b)| (*i, b.as_str())).collect();
     let bytes = row.transcript.len() + changed.iter().map(|(_, b)| b.len()).sum::<usize>();
@@ -1224,7 +1224,7 @@ pub fn load_transcripts(db: &Db, keys: &[String]) -> moe_db::Result<Vec<LoadedTr
             let mut inline_empty = false;
             let parsed = serde_json::from_str::<Transcript>(&row).and_then(|mut t| {
                 inline_empty = t.items.is_empty();
-                t.items = merge_items(std::mem::take(&mut t.items), &slices)?;
+                t.items = merge_items(t.items.take(), &slices)?.into();
                 Ok(t)
             });
             let t = match parsed {
@@ -1421,7 +1421,7 @@ mod tests {
     fn load(db: &Db, key: &str) -> Transcript {
         let row = db.sessions().unwrap().into_iter().find(|r| r.key == key).unwrap();
         let mut t: Transcript = serde_json::from_str(&row.transcript).unwrap();
-        t.items = merge_items(std::mem::take(&mut t.items), &db.all_chunks().unwrap().remove(key).unwrap_or_default()).unwrap();
+        t.items = merge_items(t.items.take(), &db.all_chunks().unwrap().remove(key).unwrap_or_default()).unwrap().into();
         let blobs = db.get_blobs(&t.unresolved_hashes()).unwrap();
         t.resolve_images(|h| blobs.get(h).cloned());
         t

@@ -1,3 +1,5 @@
+use std::sync::Arc;
+
 use super::{ContextUsage, Img, Item, McpServer, Step, StepStatus, Tool, ToolStatus, Transcript, Value, fill_tool, merge_commands, now_ms};
 
 pub(super) fn block_text(b: &Value) -> Option<String> {
@@ -173,7 +175,14 @@ impl Transcript {
                     _ => self.items.push(Item::Compact { done, from, to, idle }),
                 }
             }
-            "plugin_ui" => self.above_prompt = u["tree"].as_object().map(|_| u["tree"].clone()),
+            "plugin_ui" => {
+                // An update that repeats the payload keeps the pointer the screens cached their analysis under.
+                self.above_prompt = match (u["tree"].as_object(), self.above_prompt.take()) {
+                    (None, _) => None,
+                    (Some(_), Some(old)) if *old == u["tree"] => Some(old),
+                    (Some(_), _) => Some(Arc::new(u["tree"].clone())),
+                };
+            }
             "session_info_update" => {
                 if let Some(t) = u["title"].as_str() {
                     self.title = Some(t.to_string());

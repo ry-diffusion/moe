@@ -146,6 +146,12 @@ pub struct Moe {
     textures: HashMap<usize, (Arc<[u8]>, Arc<gpui::Image>)>,
     /// Inspector "Review" totals per session, keyed by a cheap transcript fingerprint.
     review_cache: std::cell::RefCell<HashMap<u64, (cache::ReviewKey, std::rc::Rc<Vec<(String, usize, usize)>>)>>,
+    /// Per session: the items revision and the positions of its subagent tool calls (the inspector's list).
+    /// Per session: the items revision and the chat rows built from them.
+    /// The band's analysis, kept while its payload is the same `Arc`.
+    band_cache: std::cell::RefCell<Option<std::rc::Rc<crate::view::BandInfo>>>,
+    rows_cache: std::cell::RefCell<HashMap<u64, (u64, std::rc::Rc<Vec<(usize, usize)>>)>>,
+    agent_tools_cache: std::cell::RefCell<HashMap<u64, (u64, std::rc::Rc<Vec<usize>>)>>,
     segments_cache: HashMap<(u64, usize), (usize, Arc<Vec<moe_core::Segment>>)>,
     composer_empty: bool,
     notify_scheduled: bool,
@@ -359,6 +365,9 @@ impl Moe {
             toasts: crate::toast::Toasts::default(),
             textures: HashMap::new(),
             review_cache: std::cell::RefCell::default(),
+            agent_tools_cache: std::cell::RefCell::default(),
+            rows_cache: std::cell::RefCell::default(),
+            band_cache: std::cell::RefCell::default(),
             segments_cache: HashMap::new(),
             composer_empty: true,
             notify_scheduled: false,
