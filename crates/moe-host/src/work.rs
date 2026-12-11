@@ -53,6 +53,8 @@ pub struct Done {
     pub reattached: Vec<Reattached>,
     /// Connects that landed (card #514): the Host opened the session and saved it; the shell flushes the queue and listens.
     pub connected: Vec<Connected>,
+    /// Migrations the Host decided (card #514): the shell sends the handoff, cancels a turn, refreshes the board.
+    pub migrated: Vec<crate::migrate::Migrated>,
     /// Automatic continues that go out now (card #508): the shell sends the text.
     pub retry_sends: Vec<crate::retry_host::RetrySend>,
     /// A transient failure that gets no continue: the orchestrator is told (card #508).

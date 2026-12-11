@@ -520,6 +520,10 @@ fn the_language_of_the_host_follows_the_setting_with_one_instance() {
     h.post(|host| host.set_lang(moe_i18n::Lang::En));
     let t = h.read("t", |host| host.i18n.t("connect-hint")).unwrap();
     assert!(t.starts_with("If the agent"), "{t}");
+    // The text the migration answers an open permission with is the Host's too.
+    assert_eq!(h.read("t", |host| host.i18n.t("migrate-permission-expired")).unwrap(), "Expired on migration");
+    h.post(|host| host.set_lang(moe_i18n::Lang::PtBr));
+    assert_eq!(h.read("t", |host| host.i18n.t("migrate-permission-expired")).unwrap(), "Expirada na migração");
 }
 
 /// Card #514: a connect lands on the actor under the generation guard (ADR 0031/0033). A superseded open changes and parks nothing; the
