@@ -141,7 +141,7 @@ impl Transcript {
                     });
                 // One plan per turn: replace the one since the last user message.
                 let turn_start = self.items.iter().rposition(|i| matches!(i, Item::User { .. })).unwrap_or(0);
-                if let Some(Item::Plan(p)) = self.items[turn_start..].iter_mut().rev().find(|i| matches!(i, Item::Plan(_))) {
+                if let Some(Item::Plan(p)) = self.items.iter_mut_from(turn_start).rev().find(|i| matches!(i, Item::Plan(_))) {
                     *p = steps;
                 } else {
                     self.items.push(Item::Plan(steps));
@@ -237,7 +237,7 @@ impl Transcript {
         // Running tools of a finished turn never got their last update. The turn starts after the
         // previous turn end, not at the last user message: a steer adds one mid-turn.
         let from = self.items.iter().rposition(|i| matches!(i, Item::TurnEnd { .. })).map_or(0, |i| i + 1);
-        for i in &mut self.items[from..] {
+        for i in self.items.iter_mut_from(from) {
             if let Item::Tool(t) = i
                 && matches!(t.status, ToolStatus::Pending | ToolStatus::Running)
             {

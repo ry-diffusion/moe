@@ -160,7 +160,7 @@ impl Host {
     pub fn fork_seed(&self, sid: u64, upto: Option<usize>) -> Option<ForkSeed> {
         let s = self.session(sid)?;
         let items = match upto {
-            Some(idx) => s.t.items[..=idx.min(s.t.items.len().saturating_sub(1))].to_vec(),
+            Some(idx) => s.t.items.range(0..idx.min(s.t.items.len().saturating_sub(1)) + 1).cloned().collect(),
             None => s.t.items.to_vec(),
         };
         Some(ForkSeed { agent: s.agent, cwd: s.cwd.clone(), title: s.display_title().to_string(), items })

@@ -118,7 +118,7 @@ impl Host {
                 let total = s.t.items.len();
                 let end = before.unwrap_or(total).min(total);
                 let start = end.saturating_sub((*limit).min(PAGE_MAX));
-                let items: Vec<IndexedItem> = s.t.items[start..end].iter().enumerate().map(|(i, item)| IndexedItem { index: start + i, item: item.clone() }).collect();
+                let items: Vec<IndexedItem> = s.t.items.range(start..end).enumerate().map(|(i, item)| IndexedItem { index: start + i, item: item.clone() }).collect();
                 Ok(TranscriptPage { items, total, has_more: start > 0, loaded: s.transcript_loaded }.into())
             }
             Command::BoardSnapshot { project, card, lanes, all } => {

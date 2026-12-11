@@ -313,12 +313,12 @@ static SEEDED: LazyLock<Mutex<std::collections::HashMap<String, Vec<u64>>>> = La
 /// trusted; the rest, or a session whose row changed since `load_rows`, stays dirty.
 pub fn seed_loaded(key: &str, t: &Transcript, seed: Seed) {
     let Some(row_text) = LOADED_ROW.lock().unwrap_or_else(std::sync::PoisonError::into_inner).remove(key) else { return };
-    if seed.slices.len() != t.items.chunks(CHUNK).count() {
+    if seed.slices.len() != t.items.blocks().len() {
         return;
     }
     let mut sent = vec![];
     let mut hashes = vec![];
-    for (c, h) in t.items.chunks(CHUNK).zip(&seed.slices) {
+    for (c, h) in t.items.blocks().zip(&seed.slices) {
         // A slice the load does not vouch for must not look "unchanged": an empty entry never equals a real one,
         // and hash 0 never equals a real hash, so the writer rewrites it.
         sent.push(if h.is_some() { c.to_vec() } else { vec![] });
@@ -332,7 +332,7 @@ pub fn seed_loaded(key: &str, t: &Transcript, seed: Seed) {
 /// Whether the writer was already sent exactly these items (nothing changed since the last save).
 fn items_in_sync(key: &str, t: &Transcript) -> bool {
     let sent = SENT.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
-    sent.get(key).is_some_and(|c| c.len() == t.items.chunks(CHUNK).count() && t.items.chunks(CHUNK).zip(c).all(|(a, b)| a == b.as_slice()))
+    sent.get(key).is_some_and(|c| c.len() == t.items.blocks().len() && t.items.blocks().zip(c).all(|(a, b)| a == b.as_slice()))
 }
 
 /// What a quit save decided, for the log and the tests.
@@ -507,7 +507,7 @@ fn snapshot(key: &str, t: &Transcript) -> Snapshot {
 fn diff_slices(cache: &mut Vec<Vec<moe_core::Item>>, t: &Transcript) -> (Transcript, usize, Vec<Option<Vec<moe_core::Item>>>) {
     let slices: Vec<Option<Vec<moe_core::Item>>> = t
         .items
-        .chunks(CHUNK)
+        .blocks()
         .enumerate()
         .map(|(i, c)| {
             if cache.get(i).is_some_and(|old| old.as_slice() == c) {
@@ -547,7 +547,7 @@ fn merge_partial(earlier: &mut Snapshot, later: &mut Snapshot) {
         }
         // A skipped full save already moved the main thread's view: the later partial must carry what it changed.
         (Snapshot::Full(t) | Snapshot::Hinted(t, _), Snapshot::Partial { slices: l, .. }) => {
-            for (slot, chunk) in l.iter_mut().zip(t.items.chunks(CHUNK)) {
+            for (slot, chunk) in l.iter_mut().zip(t.items.blocks()) {
                 if slot.is_none() {
                     *slot = Some(chunk.to_vec());
                 }
@@ -851,6 +851,8 @@ pub fn read_async<T: Send + 'static>(what: &'static str, f: impl FnOnce(&Db) -> 
 
 /// Items per stored slice: a save rewrites the slices that changed (usually the last one).
 const CHUNK: usize = 50;
+// The stored slices are the transcript's own blocks (a save reads them with no copy): the sizes must stay equal.
+const _: () = assert!(CHUNK == moe_core::ITEM_BLOCK);
 
 /// Copies moe.db once, before the first session goes into slices (older builds cannot read
 /// them). False when the copy failed: then nothing is migrated and saves stay inline.
@@ -969,7 +971,7 @@ fn write_save_hinted(db: &mut Db, written: &mut Written, chunked: bool, row: &mu
     let mut hashes = Vec::with_capacity(t.items.len().div_ceil(CHUNK));
     let mut bodies: Vec<(usize, String)> = vec![];
     let mut fresh: Vec<&[moe_core::Item]> = vec![];
-    for (i, c) in t.items.chunks(CHUNK).enumerate() {
+    for (i, c) in t.items.blocks().enumerate() {
         let known = old.and_then(|o| o.get(i)).copied();
         if let (Some(h), Some(false)) = (known, dirty.and_then(|d| d.get(i)).copied()) {
             hashes.push(h);
@@ -984,7 +986,7 @@ fn write_save_hinted(db: &mut Db, written: &mut Written, chunked: bool, row: &mu
         hashes.push(h);
     }
     row.transcript = serde_json::to_string(&t.clone_without_items()).unwrap_or_else(|_| "{}".into());
-    let blobs_of: Vec<&moe_core::Img> = if dirty.is_some() { images_in(&fresh) } else { images_in(&[&t.items[..]]) };
+    let blobs_of: Vec<&moe_core::Img> = if dirty.is_some() { images_in(&fresh) } else { images_in(&t.items.blocks().collect::<Vec<_>>()) };
     let blobs: Vec<(&str, &str, &[u8])> = blobs_of.iter().map(|i| (i.sha256(), i.mime.as_str(), &*i.bytes)).collect();
     let changed: Vec<(usize, &str)> = bodies.iter().map(|(i, b)| (*i, b.as_str())).collect();
     let bytes = row.transcript.len() + changed.iter().map(|(_, b)| b.len()).sum::<usize>();
@@ -1268,7 +1270,7 @@ pub fn load_transcripts(db: &Db, keys: &[String]) -> moe_db::Result<Vec<LoadedTr
     // every fix-up above shows as a dirty slice instead of being hidden (card #336).
     for l in &mut out {
         let (Ok(t), Some((true, stored))) = (&l.t, bodies.get(&l.key)) else { continue };
-        let slices: Vec<Option<u64>> = t.items.chunks(CHUNK).enumerate().map(|(i, c)| stored.get(i).filter(|b| serde_json::to_string(c).is_ok_and(|e| e == **b)).map(|b| hash_of(b))).collect();
+        let slices: Vec<Option<u64>> = t.items.blocks().enumerate().map(|(i, c)| stored.get(i).filter(|b| serde_json::to_string(c).is_ok_and(|e| e == **b)).map(|b| hash_of(b))).collect();
         // Slices on disk that the items no longer fill (a fix-up removed some) are not a clean state.
         if stored.len() == slices.len() {
             l.seed = Some(Seed { rest_json: rest_json(t), slices });

@@ -94,12 +94,12 @@ pub fn frees_target(before: &str, after: &str) -> bool {
     before != after && matches!(after, "ready" | "done" | "inbox" | "wontdo")
 }
 
-pub fn needs_brief(archived: bool, items: &[moe_core::Item]) -> bool {
+pub fn needs_brief(archived: bool, items: &moe_core::Items) -> bool {
     !archived && first_turn_never_started(items)
 }
 
 /// Nothing but what Moe itself sent: the agent never answered, so the first turn never started.
-pub fn first_turn_never_started(items: &[moe_core::Item]) -> bool {
+pub fn first_turn_never_started(items: &moe_core::Items) -> bool {
     items.iter().all(|i| matches!(i, moe_core::Item::User { .. }))
 }
 
@@ -361,11 +361,11 @@ mod tests {
     fn a_first_turn_that_never_started_is_resumed() {
         use moe_core::Item;
         let brief = Item::User { text: "brief".into(), images: vec![], files: vec![], at: 0, system: Some("worker".into()) };
-        assert!(first_turn_never_started(&[]), "empty transcript");
-        assert!(first_turn_never_started(std::slice::from_ref(&brief)), "brief only");
-        assert!(!first_turn_never_started(&[brief, Item::Agent { text: "on it".into(), images: vec![] }]), "agent output");
-        assert!(needs_brief(false, &[]));
-        assert!(!needs_brief(true, &[]), "archived");
+        assert!(first_turn_never_started(&moe_core::Items::default()), "empty transcript");
+        assert!(first_turn_never_started(&vec![brief.clone()].into()), "brief only");
+        assert!(!first_turn_never_started(&vec![brief, Item::Agent { text: "on it".into(), images: vec![] }].into()), "agent output");
+        assert!(needs_brief(false, &moe_core::Items::default()));
+        assert!(!needs_brief(true, &moe_core::Items::default()), "archived");
     }
 
     #[test]
