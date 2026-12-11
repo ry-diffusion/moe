@@ -36,6 +36,7 @@ mod items;
 mod markdown;
 pub(crate) mod morph;
 mod popovers;
+mod progress_chip;
 mod session_index;
 mod sidebar;
 mod sidebar_menus;
@@ -406,7 +407,7 @@ impl Render for Moe {
                         d.child(div().h_full().pt(z(BAR_H)).child(div().h_full().bg(p.content).child(self.inspector(&p, viewport, cx))))
                     }),
             )
-            .child(div().absolute().top_0().left_0().right_0().child(self.title_bar(&p, cx)))
+            .child(div().absolute().top_0().left_0().right_0().child(self.title_bar(&p, viewport, cx)))
             .child(self.toast_stack(&p, cx))
             .child(morph::layer(cx))
             .when(booting, |d| d.child(self.splash(&p)))

@@ -365,7 +365,7 @@ impl Moe {
             list_key: None,
             follow: true,
             open: HashSet::new(),
-            toasts: crate::toast::Toasts::default(),
+            toasts: crate::toast::Toasts::new(s.progress_in_header.unwrap_or(true)),
             textures: HashMap::new(),
             review_cache: std::cell::RefCell::default(),
             agent_tools_cache: std::cell::RefCell::default(),

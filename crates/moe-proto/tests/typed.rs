@@ -86,9 +86,8 @@ fn the_scan_catches_what_it_should() {
 }
 
 /// Types the protocol carries from `moe-core` that still hold a `Value`. The list can only shrink: a new entry fails review.
-/// shortcut: `Tool.input` is the raw argument of an external MCP tool (arbitrary JSON); the opaque `ToolInput` newtype that
-/// removes it is a follow-up card of #491.
-const CORE_EXCEPTIONS: &[&str] = &["Tool.input"];
+/// Empty since card #498: `Tool.input` is the opaque `ToolInput` newtype, so no moe-core type on the wire holds a `Value`.
+const CORE_EXCEPTIONS: &[&str] = &[];
 
 #[test]
 fn the_moe_core_exceptions_are_the_named_ones() {
@@ -104,7 +103,9 @@ fn the_moe_core_exceptions_are_the_named_ones() {
                 ty = rest.split(|c: char| !c.is_alphanumeric()).next().unwrap_or("").to_string();
             }
             // `above_prompt` is `#[serde(skip)]`: it never goes on the wire.
-            if t.starts_with("pub ") && !t.starts_with("pub fn") && !t.contains("above_prompt") && names_value_or_map(t) {
+            // A tuple newtype's inner field is private unless written `(pub ...)`: `ToolInput(Value)` is the opaque shape (card #498).
+            let private_newtype = (t.starts_with("pub struct ") || t.starts_with("pub enum ")) && !t.contains("(pub ");
+            if t.starts_with("pub ") && !t.starts_with("pub fn") && !t.contains("above_prompt") && !private_newtype && names_value_or_map(t) {
                 found.push(format!("{ty}.{}", t.trim_start_matches("pub ").split(':').next().unwrap_or("")));
             }
         }
