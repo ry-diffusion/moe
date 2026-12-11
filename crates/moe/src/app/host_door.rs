@@ -52,3 +52,19 @@ impl Moe {
         }
     }
 }
+
+impl Moe {
+    // ---- queue (ADR 0038) ----
+    pub(super) fn door_persist_pending(&mut self) {
+        self.host.persist_pending();
+    }
+
+    pub(super) fn door_restore_pending(&mut self) {
+        self.host.restore_pending();
+    }
+
+    /// The coordinators that have notices waiting.
+    pub(super) fn door_coord_queue_ids(&self) -> Vec<u64> {
+        self.host.coord_queue.keys().copied().collect()
+    }
+}

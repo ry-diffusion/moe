@@ -108,6 +108,8 @@ pub trait SessionRead {
     fn idle_compact_state(&self, enabled: bool, near_limit: bool, now: SystemTime) -> IdleCompactState;
     /// The messages waiting locally or for the agent to confirm them.
     fn queued(&self) -> Box<dyn Iterator<Item = QueuedRead<'_>> + '_>;
+    /// Something waits to be sent: a queued message or a prompt typed before the agent connected.
+    fn has_unsent(&self) -> bool;
 }
 
 /// All the sessions a screen can see.
