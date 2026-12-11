@@ -308,9 +308,7 @@ fn a_call_from_the_actors_own_thread_is_refused_instead_of_waiting_for_itself() 
             nested.is_err() || matches!(nested, Ok(None))
         })
     }));
-    match outcome {
-        Ok(v) => assert_eq!(v, Some(true), "the nested call must be refused with None"),
-        Err(_) => panic!("the outer job must survive: the nested panic is caught inside it"),
-    }
+    let v = outcome.unwrap_or_else(|_| panic!("the outer job must survive: the nested panic is caught inside it"));
+    assert_eq!(v, Some(true), "the nested call must be refused with None");
     assert_eq!(h.call("after", |h| h.sessions.len()), Some(1), "the actor is still alive and serving");
 }
