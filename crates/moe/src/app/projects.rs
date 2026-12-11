@@ -10,6 +10,7 @@ impl Moe {
     /// its icon and worktrees right away (startup only does that for the projects it loaded).
     pub fn add_project(&mut self, p: PathBuf, cx: &mut Context<Self>) {
         if self.host.add_project(p.clone()) {
+            self.sync_mirror();
             self.save_settings();
             self.discover_worktrees(p, cx);
         }
@@ -226,6 +227,7 @@ impl Moe {
     /// Takes the project out of the sidebar (its folder and sessions stay on disk).
     pub fn remove_project(&mut self, project: &std::path::Path, cx: &mut Context<Self>) {
         self.host.remove_project(project);
+        self.sync_mirror();
         self.save_settings();
         cx.notify();
     }

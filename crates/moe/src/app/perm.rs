@@ -12,12 +12,14 @@ impl Moe {
     pub(super) fn apply_rule_answer(&mut self, sid: u64, idx: usize, verdict: Verdict, cx: &mut Context<Self>) {
         let project = self.project_of(sid).map_or_default(|p| p.display().to_string());
         if self.host.apply_rule_answer(sid, idx, verdict, &project, &self.i18n) {
+            self.sync_mirror();
             cx.notify();
         }
     }
 
     pub fn set_perm_rules(&mut self, rules: Vec<PermRule>, cx: &mut Context<Self>) {
         self.host.set_perm_rules(rules);
+        self.sync_mirror();
         cx.notify();
     }
 }
