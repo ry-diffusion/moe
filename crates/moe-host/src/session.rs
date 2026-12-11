@@ -628,6 +628,9 @@ impl moe_proto::SessionRead for Session {
     fn connecting(&self) -> bool {
         self.connecting
     }
+    fn turn_active(&self) -> bool {
+        Session::turn_active(self)
+    }
     fn working(&self) -> bool {
         Session::working(self)
     }
@@ -832,6 +835,8 @@ mod tests {
         s.connecting = false;
         s.t.awake = Some(1);
         check(&s, false, true); // woken by a background task: working, but no prompt in flight
+        // The side panel's "thinking" indicator reads turn_active through the trait: it must not show for a background wake.
+        assert!(!moe_proto::SessionRead::turn_active(&s) && moe_proto::SessionRead::working(&s));
         s.running = true;
         check(&s, true, true);
     }
