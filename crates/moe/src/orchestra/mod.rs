@@ -31,12 +31,12 @@ pub(crate) mod leases;
 impl Moe {
     /// The project's coordinator session, if the orchestrator is on.
     pub fn coordinator(&self, project: &Path) -> Option<u64> {
-        self.host.coordinator(project)
+        self.door_coordinator(project)
     }
 
     /// The project a session works for: its card's, or its folder.
     pub(crate) fn project_of(&self, sid: u64) -> Option<PathBuf> {
-        self.host.project_of(sid)
+        self.door_project_of(sid)
     }
 
     pub fn board_cards(project: &Path) -> Vec<Card> {

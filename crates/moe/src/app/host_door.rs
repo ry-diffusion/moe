@@ -469,3 +469,127 @@ impl Moe {
         self.host.plugins.shared.lock().unwrap().loading.clone()
     }
 }
+
+// ---- orchestration (card #463, ADR 0061): integrate, consequences, council, leases, board ----
+// Each call is one Command for the mailbox in #502: owned arguments, owned results, nothing borrowed from the Host.
+impl Moe {
+    // integrate (ADR 0041, 0043)
+    pub(crate) fn door_integrated(&mut self, id: i64, project: &std::path::Path, r: Result<String, String>) -> moe_host::orchestra::integrate::IntegrateOutcome {
+        self.host.integrated(id, project, r)
+    }
+
+    pub(crate) fn door_take_adr_commits(&mut self) -> Vec<(std::path::PathBuf, Option<i64>, moe_host::orchestra::AdrCommit)> {
+        self.host.take_adr_commits()
+    }
+
+    pub(crate) fn door_integrated_cleanup(&mut self, id: i64, project: &std::path::Path) -> Option<moe_host::orchestra::integrate::Sweep> {
+        self.host.integrated_cleanup(id, project)
+    }
+
+    /// Whether an integrate is running (the target sweep leaves integrate targets alone meanwhile, card #495).
+    pub(crate) fn door_integrating(&self) -> bool {
+        self.host.integrating.is_some()
+    }
+
+    // who is who
+    pub(crate) fn door_coordinator(&self, project: &std::path::Path) -> Option<u64> {
+        self.host.coordinator(project)
+    }
+
+    pub(crate) fn door_project_of(&self, sid: u64) -> Option<std::path::PathBuf> {
+        self.host.project_of(sid)
+    }
+
+    // consequences (ADR 0030, 0052)
+    pub(crate) fn door_consequences_begin(&mut self, card: &moe_db::Card, want_diff: bool, retry: bool, force: bool, revs: Option<&moe_host::orchestra::consequences::Revs>) -> Option<moe_host::orchestra::consequences::CheckStart> {
+        self.host.consequences_begin(card, want_diff, retry, force, revs)
+    }
+
+    pub(crate) fn door_consequences_checked(&mut self, start: &moe_host::orchestra::consequences::CheckStart, want_diff: bool, resolved: Option<moe_host::orchestra::consequences::DiffRevision>, check: moe_host::orchestra::consequences::Check) -> moe_host::orchestra::consequences::CheckNext {
+        self.host.consequences_checked(start, want_diff, resolved, check)
+    }
+
+    pub(crate) fn door_consequences_computed(&mut self, id: i64, spec_at_start: &str, outcome: moe_host::orchestra::consequences::Outcome) -> Option<(moe_db::Card, &'static str, String)> {
+        self.host.consequences_computed(id, spec_at_start, outcome)
+    }
+
+    pub(crate) fn door_unreported_notice(&mut self, card: &moe_db::Card, kind: &'static str, why: &str) -> Option<String> {
+        self.host.unreported_notice(card, kind, why)
+    }
+
+    pub(crate) fn door_consequences_gate_step(&mut self, card: &moe_db::Card, acknowledged: bool) -> moe_host::orchestra::consequences::GateStep {
+        self.host.consequences_gate_step(card, acknowledged)
+    }
+
+    // council (ADR 0029, 0043 budget)
+    pub(crate) fn door_council_admit(&mut self, project: &std::path::Path, card: Option<moe_db::Card>, subject: moe_host::orchestra::council::Subject, question: String) -> moe_host::orchestra::council::Admit {
+        self.host.council_admit(project, card, subject, question)
+    }
+
+    pub(crate) fn door_council_finished(&mut self, job: moe_host::orchestra::council::Job, r: Result<moe_host::orchestra::council::Outcome, String>) -> moe_host::orchestra::council::Action {
+        self.host.council_finished(job, r)
+    }
+
+    pub(crate) fn door_resume_plan(&self, card: &moe_db::Card) -> moe_host::orchestra::council::ResumePlan {
+        self.host.resume_plan(card)
+    }
+
+    pub(crate) fn door_overturn_check(&self, id: i64) -> Result<(moe_db::CouncilDecision, String), moe_host::orchestra::council::OverturnRefusal> {
+        self.host.overturn_check(id)
+    }
+
+    pub(crate) fn door_overturned(&mut self, d: &moe_db::CouncilDecision, id: i64) -> moe_host::orchestra::council::OverturnPlan {
+        self.host.overturned(d, id)
+    }
+
+    /// The question the council would be asked for a worker's tool-permission prompt (`idx` of its transcript) and the
+    /// worker's card; `None` when the prompt is not the council's to answer (not a worker, answered, a question, or a tool
+    /// the guardrails keep for the user).
+    pub(crate) fn door_permission_question(&self, sid: u64, idx: usize) -> Option<(String, Option<i64>)> {
+        let s = self.host.sessions.iter().find(|s| s.id == sid).filter(|s| s.role == "worker")?;
+        let Some(moe_core::Item::Permission(p)) = s.t.items.get(idx).filter(|it| matches!(it, moe_core::Item::Permission(p) if p.answer.is_none() && p.questions.is_empty())) else { return None };
+        // Default-deny: Bash, network and MCP tools can publish or delete; the user answers those.
+        if !p.tool.as_deref().is_some_and(moe_core::council::permission_eligible) {
+            return None;
+        }
+        let question = format!("{} to run the tool {} on: {}", moe_host::orchestra::council::PERMISSION_QUESTION, p.tool.as_deref().unwrap_or(&p.title), p.command.as_deref().or(p.target.as_deref()).unwrap_or(&p.title));
+        Some((question, s.card_id))
+    }
+
+    // leases (#314: the check-and-set stays in moe-host's lease_tick_job)
+    pub(crate) fn door_auto_unarchive(&mut self, sid: u64) -> bool {
+        self.host.auto_unarchive(sid)
+    }
+
+    pub(crate) fn door_idle_compactions_due(&self, idle_on: bool, now: std::time::SystemTime) -> moe_host::orchestra::leases::IdleDue {
+        self.host.idle_compactions_due(idle_on, now)
+    }
+
+    pub(crate) fn door_halt_idle_agents(&mut self, idle_on: bool, now: std::time::SystemTime) {
+        self.host.halt_idle_agents(idle_on, now);
+    }
+
+    pub(crate) fn door_lease_beats(&self, now: std::time::SystemTime) -> Vec<(i64, i64)> {
+        self.host.lease_beats(now)
+    }
+
+    pub(crate) fn door_lease_tick_begin(&mut self) -> bool {
+        self.host.lease_tick_begin()
+    }
+
+    pub(crate) fn door_lease_tick_end(&mut self) {
+        self.host.lease_tick_end();
+    }
+
+    pub(crate) fn door_expired_leases(&self, expired: Vec<i64>) -> Vec<moe_host::orchestra::leases::Expired> {
+        self.host.expired_leases(expired)
+    }
+
+    pub(crate) fn door_stop_finished_agents(&mut self, card_id: Option<i64>, auto: bool) -> bool {
+        self.host.stop_finished_agents(card_id, auto)
+    }
+
+    pub(crate) fn door_worker_resumed(&mut self, sid: u64) -> Option<i64> {
+        self.host.worker_resumed(sid)
+    }
+}

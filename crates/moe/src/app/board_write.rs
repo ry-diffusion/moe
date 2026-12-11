@@ -38,7 +38,7 @@ fn board_failure(e: String) -> Failure {
 impl Moe {
     /// Whether an integrate is running: the target sweep leaves integrate targets alone meanwhile (card #495).
     pub(crate) fn integrate_running(&self) -> bool {
-        self.host.integrating.is_some()
+        self.door_integrating()
     }
 
     /// Serves one board write command. `caller` is the session on whose behalf it runs (`None`: the user's own UI);
