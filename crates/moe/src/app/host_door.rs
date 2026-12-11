@@ -170,3 +170,92 @@ impl Moe {
         self.host.agent_profiles.clone()
     }
 }
+
+impl Moe {
+    // ---- connect and the turn's end ----
+    /// The MCP servers the plugins add to every agent.
+    pub(super) fn door_plugin_mcp_servers(&self) -> Vec<serde_json::Value> {
+        self.host.plugins.mcp_servers()
+    }
+
+    pub(super) fn door_connect_allowed(&self, sid: u64) -> bool {
+        self.host.connect_allowed(sid)
+    }
+
+    pub(super) fn door_is_current_connection(&self, sid: u64, generation: u64) -> bool {
+        moe_host::connect::is_current_connection(&self.host.sessions, sid, generation)
+    }
+
+    pub(super) fn door_begin_reattach(&mut self, sid: u64) -> Option<moe_host::connect::ReattachPlan> {
+        self.host.begin_reattach(sid)
+    }
+
+    pub(super) fn door_reattach_superseded(&mut self, sid: u64, generation: u64) {
+        self.host.reattach_superseded(sid, generation);
+    }
+
+    /// The holder answered: true while the connection is still the current one.
+    pub(super) fn door_reattached(&mut self, sid: u64, generation: u64, client: std::sync::Arc<moe_acp::Client>) -> bool {
+        self.host.reattached(sid, generation, client)
+    }
+
+    pub(super) fn door_reattach_failed(&mut self, sid: u64, generation: u64) {
+        self.host.reattach_failed(sid, generation);
+    }
+
+    pub(super) fn door_apply_opened(&mut self, sid: u64, opened: Result<(std::sync::Arc<moe_acp::Client>, String, serde_json::Value), moe_acp::AcpError>, hint: &str) -> moe_host::connect::Opened {
+        self.host.apply_opened(sid, opened, hint)
+    }
+
+    /// Plugins (e.g. Backboard) hear that session `sid` started; they never block the chat.
+    pub(super) fn door_emit_session_start(&mut self, sid: u64) {
+        if let Some(s) = self.host.session(sid) {
+            self.host.plugins.emit(moe_plugins::wit::Event::SessionStart(moe_host::plugin_glue::wit_session(s)));
+        }
+    }
+
+    pub(super) fn door_observe_agent_event(&mut self, sid: u64, ev: &moe_acp::Event) -> Vec<moe_host::agent_event::UiEffect> {
+        self.host.observe_agent_event(sid, ev)
+    }
+
+    pub(super) fn door_take_agent_event(&mut self, sid: u64, ev: moe_acp::Event, lang: moe_i18n::Lang) -> moe_host::connect::Applied {
+        self.host.take_agent_event(sid, ev, lang)
+    }
+
+    pub(super) fn door_turn_already_closed(&self, sid: u64) -> bool {
+        self.host.turn_already_closed(sid)
+    }
+
+    pub(super) fn door_take_user_stopped(&mut self, sid: u64) -> bool {
+        self.host.take_user_stopped(sid)
+    }
+
+    pub(super) fn door_is_idle_compacting(&self, sid: u64) -> bool {
+        self.host.is_idle_compacting(sid)
+    }
+
+    pub(super) fn door_end_turn_state(&mut self, sid: u64, cancelled: bool, failed: bool, was_idle_compact: bool) -> Option<u64> {
+        self.host.end_turn_state(sid, cancelled, failed, was_idle_compact)
+    }
+
+    pub(super) fn door_settle_idle_compaction(&mut self, sid: u64, error: Option<&str>) {
+        self.host.settle_idle_compaction(sid, error);
+    }
+
+    pub(super) fn door_push_turn_error(&mut self, sid: u64, msg: &str) {
+        self.host.push_turn_error(sid, msg);
+    }
+
+    pub(super) fn door_record_turn_end(&mut self, sid: u64, resp: &serde_json::Value, secs: u64) -> Option<(Option<String>, String, std::path::PathBuf)> {
+        self.host.record_turn_end(sid, resp, secs)
+    }
+
+    pub(super) fn door_after_turn(&mut self, sid: u64, stop: &str, asleep: bool) -> moe_host::send::AfterTurn {
+        self.host.after_turn(sid, stop, asleep)
+    }
+
+    /// Some agent is asleep on a plan limit.
+    pub(super) fn door_any_asleep(&self) -> bool {
+        !self.host.sleeps.is_empty()
+    }
+}
