@@ -9,10 +9,8 @@
 //! envelopes, one `BoardVersion` per change set) happens when the consumer pulls, so a burst of
 //! card edits is one batch and the UI thread is never notified more than it already is.
 
-use std::cell::RefCell;
 use std::collections::{HashMap, VecDeque};
-use std::rc::Rc;
-use std::sync::Arc;
+use std::sync::{Arc, Mutex, MutexGuard};
 
 use moe_proto::{BoardSnapshotReply, TranscriptPage, CardView, Command, Envelope, Event, PROTOCOL, ProtoError, Reply, RequestId, SettingsValues};
 
@@ -116,12 +114,17 @@ pub struct SeenSession {
 
 /// The host's end: records changes and answers commands. Cheap to clone (a shared handle).
 #[derive(Clone, Default)]
-pub struct Hub(Rc<RefCell<Shared>>);
+pub struct Hub(Arc<Mutex<Shared>>);
 
 impl Hub {
+    /// The shared state. A panic while it was held cannot leave it half-written in a way that matters (plain queues), so a poisoned lock is used as is.
+    fn lock(&self) -> MutexGuard<'_, Shared> {
+        self.0.lock().unwrap_or_else(std::sync::PoisonError::into_inner)
+    }
+
     /// A client wired to this host with no subscription.
     pub fn connect(&self) -> Transport {
-        let mut s = self.0.borrow_mut();
+        let mut s = self.lock();
         s.next_client += 1;
         let cid = s.next_client;
         s.clients.insert(cid, ClientState::default());
@@ -130,12 +133,12 @@ impl Hub {
 
     /// True while a client follows the board; the host skips the change records otherwise.
     pub fn board_watched(&self) -> bool {
-        self.0.borrow().board_subs > 0
+        self.lock().board_subs > 0
     }
 
     /// Records a changed card for the next batch.
     pub fn card_changed(&self, card: CardView) {
-        let mut s = self.0.borrow_mut();
+        let mut s = self.lock();
         if s.board_subs == 0 {
             return;
         }
@@ -147,7 +150,7 @@ impl Hub {
 
     /// Records that cards changed in a way events do not describe (a card left the board).
     pub fn board_resync(&self) {
-        let mut s = self.0.borrow_mut();
+        let mut s = self.lock();
         if s.board_subs > 0 {
             s.resync = true;
         }
@@ -156,7 +159,7 @@ impl Hub {
     /// Records a settings change for the next batch (`SettingsChanged`). Like cards, it is kept only while a client
     /// follows the board.
     pub fn settings_changed(&self, project: Option<String>, values: SettingsValues) {
-        let mut s = self.0.borrow_mut();
+        let mut s = self.lock();
         if s.board_subs > 0 {
             s.settings.push((project, values));
         }
@@ -165,7 +168,7 @@ impl Hub {
     /// Moves recorded changes into the outbox as one batch: a `SettingsChanged` per settings change, a `CardChanged`
     /// per card and one `BoardVersion` (or a `Resync`). A no-op when nothing was recorded.
     pub fn flush(&self, ts: u64) {
-        let mut s = self.0.borrow_mut();
+        let mut s = self.lock();
         for (project, values) in std::mem::take(&mut s.settings) {
             s.emit(ts, Event::SettingsChanged { project, values }, Audience::Board);
         }
@@ -189,7 +192,7 @@ impl Hub {
 
     /// Commands waiting for the host, with their ids.
     pub fn take_commands(&self) -> Vec<(u64, RequestId, Command)> {
-        self.0.borrow_mut().inbox.drain(..).collect()
+        self.lock().inbox.drain(..).collect()
     }
 
     /// Answers command `id` of client `cid`.
@@ -198,7 +201,7 @@ impl Hub {
             Ok(reply) => Event::Reply { id, reply },
             Err(error) => Event::Error { id: Some(id), error },
         };
-        let mut s = self.0.borrow_mut();
+        let mut s = self.lock();
         s.seq += 1;
         let env = Envelope { v: PROTOCOL, seq: s.seq, ts, event };
         if let Some(c) = s.clients.get_mut(&cid) {
@@ -208,29 +211,29 @@ impl Hub {
 
     /// The board version a snapshot is taken at.
     pub fn board_version(&self) -> u64 {
-        self.0.borrow().board_version
+        self.lock().board_version
     }
 
     /// Nothing queued: the pump returns at once.
     pub fn idle(&self) -> bool {
-        let s = self.0.borrow();
+        let s = self.lock();
         s.inbox.is_empty() && s.deferred.is_empty() && s.cards.is_empty() && s.settings.is_empty() && !s.resync && s.session_subs == 0
     }
 
     /// Parks a read until its session's transcript is in memory; `take_deferred` hands it back.
     pub fn defer(&self, parked: Deferred) {
-        self.0.borrow_mut().deferred.push(parked);
+        self.lock().deferred.push(parked);
     }
 
     /// Every parked read, for the host to try again (it parks again what still waits).
     pub fn take_deferred(&self) -> Vec<Deferred> {
-        std::mem::take(&mut self.0.borrow_mut().deferred)
+        std::mem::take(&mut self.lock().deferred)
     }
 
     /// Tells the session followers to refetch everything they hold (the host lost track of what
     /// they know, e.g. after a reattach rebuilt the sessions).
     pub fn resync_sessions(&self, ts: u64) {
-        let mut s = self.0.borrow_mut();
+        let mut s = self.lock();
         s.seen.clear();
         let head_seq = s.seq;
         s.emit(ts, Event::Resync { head_seq }, Audience::Sessions);
@@ -238,13 +241,13 @@ impl Hub {
 
     /// True while a client follows sessions: only then does the host diff them.
     pub fn sessions_watched(&self) -> bool {
-        self.0.borrow().session_subs > 0
+        self.lock().session_subs > 0
     }
 
     /// Lets the host compare sessions with what the followers were told. The closure returns the
     /// events for the changes it found; they go out as one batch.
     pub fn diff_sessions(&self, ts: u64, f: impl FnOnce(&mut HashMap<String, SeenSession>) -> Vec<Event>) {
-        let mut s = self.0.borrow_mut();
+        let mut s = self.lock();
         let events = f(&mut s.seen);
         for event in events {
             s.emit(ts, event, Audience::Sessions);
@@ -265,7 +268,7 @@ impl InProcess {
     pub fn follow_board(&mut self) {
         if !self.board {
             self.board = true;
-            let mut s = self.hub.0.borrow_mut();
+            let mut s = self.hub.lock();
             s.board_subs += 1;
             if let Some(c) = s.clients.get_mut(&self.cid) {
                 c.board = true;
@@ -279,7 +282,7 @@ impl InProcess {
     pub fn follow_sessions(&mut self) {
         if !self.sessions {
             self.sessions = true;
-            let mut s = self.hub.0.borrow_mut();
+            let mut s = self.hub.lock();
             s.session_subs += 1;
             if let Some(c) = s.clients.get_mut(&self.cid) {
                 c.sessions = true;
@@ -290,7 +293,7 @@ impl InProcess {
 
 impl Drop for InProcess {
     fn drop(&mut self) {
-        let mut s = self.hub.0.borrow_mut();
+        let mut s = self.hub.lock();
         s.clients.remove(&self.cid);
         if self.board {
             s.board_subs = s.board_subs.saturating_sub(1);
@@ -306,14 +309,14 @@ impl Drop for InProcess {
 
 impl Client for InProcess {
     fn send(&mut self, cmd: Command) -> RequestId {
-        let mut s = self.hub.0.borrow_mut();
+        let mut s = self.hub.lock();
         s.next_id += 1;
         let id = RequestId(s.next_id);
         s.inbox.push_back((self.cid, id, cmd));
         id
     }
     fn poll(&mut self) -> Vec<Envelope> {
-        self.hub.0.borrow_mut().clients.get_mut(&self.cid).map_or_default(|c| c.out.drain(..).collect())
+        self.hub.lock().clients.get_mut(&self.cid).map_or_default(|c| c.out.drain(..).collect())
     }
 }
 
@@ -592,6 +595,14 @@ pub(crate) fn payload_json(r: &Reply) -> serde_json::Value {
 mod tests {
     use super::*;
     use moe_proto::Lane;
+
+    /// Card #500: the Hub crosses threads (the session actor on the Runtime thread answers through it).
+    #[test]
+    fn the_hub_and_its_clients_are_send() {
+        fn is_send<T: Send>() {}
+        is_send::<Hub>();
+        is_send::<Transport>();
+    }
 
     fn card(id: i64, lane: Lane, urgent: bool) -> CardView {
         CardView {
