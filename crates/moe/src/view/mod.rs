@@ -440,14 +440,24 @@ mod session_reads_ratchet {
     /// `host.sessions` reads under `crates/moe/src/view`, comment lines excluded.
     const BYPASS_READS: usize = 0;
 
+    fn rust_files(dir: &std::path::Path, out: &mut Vec<std::path::PathBuf>) {
+        for e in std::fs::read_dir(dir).expect("the views directory") {
+            let p = e.expect("entry").path();
+            if p.is_dir() {
+                rust_files(&p, out);
+            } else if p.extension().is_some_and(|x| x == "rs") {
+                out.push(p);
+            }
+        }
+    }
+
     fn count() -> usize {
-        let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src/view");
-        std::fs::read_dir(&dir)
-            .expect("the views directory")
-            .map(|e| e.expect("entry").path())
-            .filter(|p| p.extension().is_some_and(|x| x == "rs"))
+        let mut files = Vec::new();
+        rust_files(&std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src/view"), &mut files);
+        files
+            .iter()
             .map(|p| {
-                let src = std::fs::read_to_string(&p).expect("a view file");
+                let src = std::fs::read_to_string(p).expect("a view file");
                 // The test module of this file names the pattern in its own text.
                 let src = src.split("mod session_reads_ratchet").next().unwrap_or_default();
                 let code: String = src.lines().filter(|l| !l.trim_start().starts_with("//")).collect::<Vec<_>>().join("\n");
