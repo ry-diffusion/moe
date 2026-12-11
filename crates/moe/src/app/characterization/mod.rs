@@ -13,6 +13,7 @@ mod host_reads;
 mod mirror;
 mod frame_cost;
 mod nav;
+mod render_waits;
 mod open_long;
 mod send;
 mod host_access;
@@ -89,6 +90,7 @@ pub(crate) fn moe(cx: &mut TestAppContext) -> (Entity<Moe>, &mut VisualTestConte
     // would wait on ourselves for ever, turning a failure into a hang.
     HELD.with(|h| drop(h.borrow_mut().take()));
     HELD.with(|h| *h.borrow_mut() = Some(ONE_AT_A_TIME.lock().unwrap_or_else(std::sync::PoisonError::into_inner)));
+    moe_host::actor::PANIC_ON_RENDER_WAIT.store(true, std::sync::atomic::Ordering::Relaxed);
     moe_host::orchestra::consequences::NO_MODEL_CALLS.store(true, std::sync::atomic::Ordering::Relaxed);
     // Moe's own io threads (moe-io, moe-io-read) wake foreground tasks: not deterministic, and meant to be.
     cx.executor().allow_parking();

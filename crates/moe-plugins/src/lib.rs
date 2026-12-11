@@ -133,6 +133,13 @@ pub struct Shared {
     pub ready: bool,
 }
 
+impl Shared {
+    /// The MCP servers the plugins add to every agent, as the agents' launch config reads them.
+    pub fn mcp_servers(&self) -> Vec<serde_json::Value> {
+        self.mcp.iter().map(|(_, s)| serde_json::json!({"name": s.name, "command": s.command, "args": s.args, "env": s.env.iter().map(|(k, v)| serde_json::json!({"name": k, "value": v})).collect::<Vec<_>>()})).collect()
+    }
+}
+
 enum Msg {
     Emit { event: Arc<wit::Event>, only: Option<String> },
     Stop,
@@ -993,12 +1000,7 @@ impl Host {
 
     /// Plugin MCP servers as ACP `McpServer` entries.
     pub fn mcp_servers(&self) -> Vec<serde_json::Value> {
-        self.shared
-            .lock().unwrap_or_else(PoisonError::into_inner)
-            .mcp
-            .iter()
-            .map(|(_, s)| serde_json::json!({"name": s.name, "command": s.command, "args": s.args, "env": s.env.iter().map(|(k, v)| serde_json::json!({"name": k, "value": v})).collect::<Vec<_>>()}))
-            .collect()
+        self.shared.lock().unwrap_or_else(PoisonError::into_inner).mcp_servers()
     }
 
     pub fn set_lang(&self, lang: &str) {
