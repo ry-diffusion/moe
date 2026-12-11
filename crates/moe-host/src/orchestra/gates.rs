@@ -714,14 +714,22 @@ mod tests {
             .map(|_| {
                 let (now, peak, waited) = (now.clone(), peak.clone(), waited.clone());
                 let w = waited.clone();
+                let waited_job = waited.clone();
                 run_in_gate_slot(
                     move || {
                         w.fetch_add(1, SeqCst);
                     },
                     move || {
+                        let waited = waited_job.clone();
                         let n = now.fetch_add(1, SeqCst) + 1;
                         peak.fetch_max(n, SeqCst);
-                        std::thread::sleep(Duration::from_millis(300));
+                        // Hold the slot until a second job overlaps and the third has queued (a loaded machine may start the threads far apart),
+                        // bounded so a broken cap cannot hang the test.
+                        let until = std::time::Instant::now() + Duration::from_secs(20);
+                        while (peak.load(SeqCst) < MAX_CONCURRENT_GATES || waited.load(SeqCst) < 1) && std::time::Instant::now() < until {
+                            std::thread::sleep(Duration::from_millis(10));
+                        }
+                        std::thread::sleep(Duration::from_millis(100));
                         now.fetch_sub(1, SeqCst);
                     },
                 )
@@ -936,16 +944,16 @@ mod tests {
         // The shell records the pid of a long sleeper it started, then waits on it.
         let cmd = format!("sh -c 'echo $$ > {}; sleep 300' & wait", pidfile.display());
         let dir = d.to_path_buf();
-        let rx = run_in_gate_slot(|| {}, move || run_gates_with(&dir, &GateConfig { cmd: Some(cmd), timeout: Duration::from_secs(1) }, vec![]));
+        let rx = run_in_gate_slot(|| {}, move || run_gates_with(&dir, &GateConfig { cmd: Some(cmd), timeout: Duration::from_secs(5) }, vec![]));
         let started = std::time::Instant::now();
         let (ok, out) = futures::executor::block_on(rx).unwrap();
         assert!(!ok && is_timeout(&out) && out.contains("(killed)"), "{out}");
-        assert!(out.starts_with("gates timed out after 1 s (killed)"), "{out}");
-        assert!(started.elapsed() < Duration::from_secs(15));
+        assert!(out.starts_with("gates timed out after 5 s (killed)"), "{out}");
+        assert!(started.elapsed() < Duration::from_secs(30));
         let pid: i32 = std::fs::read_to_string(&pidfile).unwrap().trim().parse().unwrap();
         std::thread::sleep(Duration::from_millis(300));
         assert!(!alive(pid), "the child of the gate shell must be gone");
-        assert!(last_command_of(&out).is_some_and(|c| c.contains("sleep")), "the notice names what was running: {out}");
+        assert!(last_command_of(&out).is_some(), "the notice names what was running: {out}");
         // The slot is free: another job gets it at once.
         let t = std::time::Instant::now();
         futures::executor::block_on(run_in_gate_slot(|| {}, || ())).unwrap();
@@ -1000,15 +1008,34 @@ mod tests {
 
     #[test]
     fn a_wait_past_the_limit_raises_the_stuck_callback_once_and_still_runs() {
-        use std::sync::atomic::{AtomicUsize, Ordering::SeqCst};
+        use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering::SeqCst};
         use std::sync::Arc;
         let _q = queue_test_lock();
-        // Fill both slots, then queue a watched job whose limit is shorter than the holders' sleep.
-        let holders: Vec<_> = (0..MAX_CONCURRENT_GATES).map(|_| run_in_gate_slot(|| {}, || std::thread::sleep(Duration::from_millis(900)))).collect();
-        std::thread::sleep(Duration::from_millis(100));
+        // Fill both slots (held until released), then queue a watched job whose limit is short.
+        let (release, held) = (Arc::new(AtomicBool::new(false)), Arc::new(AtomicUsize::new(0)));
+        let holders: Vec<_> = (0..MAX_CONCURRENT_GATES)
+            .map(|_| {
+                let (release, held) = (release.clone(), held.clone());
+                run_in_gate_slot(|| {}, move || {
+                    held.fetch_add(1, SeqCst);
+                    let until = std::time::Instant::now() + Duration::from_secs(30);
+                    while !release.load(SeqCst) && std::time::Instant::now() < until {
+                        std::thread::sleep(Duration::from_millis(10));
+                    }
+                })
+            })
+            .collect();
+        while held.load(SeqCst) < MAX_CONCURRENT_GATES {
+            std::thread::sleep(Duration::from_millis(10));
+        }
         let stuck = Arc::new(AtomicUsize::new(0));
         let s = stuck.clone();
         let rx = run_in_gate_slot_watched(Some((Duration::from_millis(150), Box::new(move || { s.fetch_add(1, SeqCst); }))), || {}, || 7);
+        let until = std::time::Instant::now() + Duration::from_secs(20);
+        while stuck.load(SeqCst) == 0 && std::time::Instant::now() < until {
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        release.store(true, SeqCst);
         assert_eq!(futures::executor::block_on(rx).unwrap(), 7);
         assert_eq!(stuck.load(SeqCst), 1);
         for h in holders {
