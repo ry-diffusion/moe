@@ -73,7 +73,14 @@ pub enum TranscriptView {
 pub struct Moe {
     pub i18n: I18n,
     /// The host's state and runtime (card #353): sessions, queues, notices. No GPUI inside.
-    pub(in crate::app) host: moe_host::host::Host,
+    /// The mailbox of the Host's own thread (card #502, ADR 0055): the shell never holds the Host.
+    pub(in crate::app) host: moe_host::actor::HostHandle,
+    /// Owns the Host's thread; dropped with the app.
+    _host_actor: moe_host::actor::HostActor,
+    /// The sessions as the actor last published them: what a render reads, with no wait.
+    pub(in crate::app) snap: Arc<moe_host::actor::Snapshot>,
+    /// The plugin host's shared state, taken once at start (its own lock, not the mailbox).
+    pub(in crate::app) plugin_shared: Arc<std::sync::Mutex<moe_plugins::Shared>>,
     /// What the settings, projects and plugin views read instead of `host` (ADR 0055, card #461).
     pub mirror: moe_ui::mirror::ShellMirror,
     pub composer: Entity<TextareaState>,
@@ -174,8 +181,10 @@ pub struct Moe {
     board_client: Option<(crate::client::Transport, crate::client::BoardMirror)>,
     /// The session follower and the mirror its events keep (ADR 0049, phase 1.6). Built on first use, only with `MOE_HOST_SESSIONS`.
     session_client: Option<(crate::client::Transport, crate::client::SessionMirror)>,
-    /// The client the composer and the permission buttons issue commands through.
-    ui_client: Option<crate::client::Transport>,
+    /// `board_prefs` read once per board change (or every 3 s), kept by the shell: the render reads it.
+    pub(in crate::app) board_prefs_cache: std::cell::RefCell<HashMap<PathBuf, (u64, Instant, moe_host::host::BoardPrefs)>>,
+    /// The commands clients sent the hub that the shell must run (they spawn GPUI work): the actor queues them, the shell drains them on `Change::Hub`.
+    hub_shell: Arc<moe_host::hub_serve::Shell>,
     /// Images uploaded (or attached in the composer) that a `Send` has not picked up yet.
     /// Cards whose linked frame moved past its linked fingerprint: the frame to compare (doc, frame).
     pub design_changed: std::collections::HashMap<i64, (String, i64)>,
@@ -304,28 +313,39 @@ impl Moe {
         let (builtin_dir, user_dir) = (moe_host::plugin_glue::builtin_plugins_dir(), moe_plugins::plugins_dir());
         let plugins = moe_plugins::Host::start(&builtin_dir, &user_dir, &s.plugins, &s.plugin_approved, lang.code());
         let cwd = s.cwd.clone().filter(|p| p.is_dir()).unwrap_or_else(moe_db::home_dir);
+        let plugin_shared = plugins.shared.clone();
+        let mut h = moe_host::host::Host::with_plugins(plugins);
+        h.plugin_overrides = s.plugins.clone();
+        h.plugin_approved = s.plugin_approved.clone();
+        h.perm_rules = moe_host::perm::load_rules();
+        h.check_watches = moe_host::checks::load();
+        h.keep_awake_mode = s.keep_awake.unwrap_or_default();
+        h.sleeps = moe_host::store::read("load sleeps", |db| db.setting("sleeps")).flatten().map_or_default(|t| moe_core::sleep::Sleeps::from_json(&t));
+        h.limit_mode = moe_core::sleep::LimitMode::from_code(s.limit_mode.as_deref());
+        h.auto_continue = s.auto_continue.unwrap_or(false);
+        h.agent_profiles = moe_host::accounts::load_profiles();
+        h.project_names = s.names.clone();
+        h.custom_icons = s.icons.clone();
+        h.projects.clone_from(&s.projects);
+        h.cards_by_id = Arc::new(boot.cards.iter().map(|c| (c.id, c.clone())).collect());
+        h.cards_sorted = Arc::new(moe_host::board::sorted_cards(boot.cards.iter().cloned()));
+        h.card_meta = Arc::new(boot.meta);
+        h.council_cache = Arc::new(boot.council);
+        let host_actor = moe_host::actor::HostActor::start(h);
+        // The in-process hub is served on the actor's thread after each message (card #502): a client's command wakes it.
+        let (hub, hub_shell) = (crate::client::Hub::default(), Arc::new(std::sync::Mutex::new(Vec::new())));
+        {
+            let wake = host_actor.handle();
+            hub.set_waker(move || wake.wake());
+            let (serve_hub, serve_shell) = (hub.clone(), hub_shell.clone());
+            host_actor.handle().set_hook(move |host| host.serve_hub(&serve_hub, &serve_shell));
+        }
         let mut me = Moe {
             i18n,
-            host: {
-                let mut h = moe_host::host::Host::with_plugins(plugins);
-                h.plugin_overrides = s.plugins.clone();
-                h.plugin_approved = s.plugin_approved.clone();
-                h.perm_rules = moe_host::perm::load_rules();
-                h.check_watches = moe_host::checks::load();
-                h.keep_awake_mode = s.keep_awake.unwrap_or_default();
-                h.sleeps = moe_host::store::read("load sleeps", |db| db.setting("sleeps")).flatten().map_or_default(|t| moe_core::sleep::Sleeps::from_json(&t));
-                h.limit_mode = moe_core::sleep::LimitMode::from_code(s.limit_mode.as_deref());
-                h.auto_continue = s.auto_continue.unwrap_or(false);
-                h.agent_profiles = moe_host::accounts::load_profiles();
-                h.project_names = s.names.clone();
-                h.custom_icons = s.icons.clone();
-                h.projects.clone_from(&s.projects);
-                h.cards_by_id = Arc::new(boot.cards.iter().map(|c| (c.id, c.clone())).collect());
-                h.cards_sorted = Arc::new(moe_host::board::sorted_cards(boot.cards.iter().cloned()));
-                h.card_meta = Arc::new(boot.meta);
-                h.council_cache = Arc::new(boot.council);
-                h
-            },
+            host: host_actor.handle(),
+            snap: host_actor.handle().snapshot(),
+            plugin_shared,
+            _host_actor: host_actor,
             composer,
             attachments: vec![],
             files: vec![],
@@ -387,10 +407,11 @@ impl Moe {
             cq_open: std::collections::HashSet::new(),
             design_pick: None,
             board_version: 0,
-            hub: crate::client::Hub::default(),
+            hub,
             board_client: None,
             session_client: None,
-            ui_client: None,
+            hub_shell: hub_shell.clone(),
+            board_prefs_cache: std::cell::RefCell::default(),
             board_lanes_scroll: gpui::ScrollHandle::new(),
             launched: false,
             loop_guard: moe_core::loopguard::LoopGuard::default(),

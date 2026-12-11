@@ -507,4 +507,75 @@ mod tests {
         let IntegrateRefusal::Said(e) = h.request_integrate(31, project).unwrap_err() else { panic!("serial") };
         assert!(e.contains("another card is being integrated"), "{e}");
     }
+    /// Card #502: the same, with the Host on its own thread. The shell asks the mailbox (as a handler would) while the gate runs,
+    /// no answer waits for it, and the result comes back as a message the shell is handed (an Event), never as a return value
+    /// the UI waits on. The gate runs on the Host's runtime, off the actor thread.
+    #[test]
+    fn integrate_on_the_actor_never_blocks_the_ui_and_the_result_arrives_by_event() {
+        use crate::actor::HostActor;
+        let _q = super::super::gates::queue_test_lock();
+        let d = repo("actor-slow-gate");
+        let actor = HostActor::start(Host::new());
+        let h = actor.handle();
+        let job = job_for(&d);
+        let (tx, rx) = std::sync::mpsc::channel();
+        let started = std::time::Instant::now();
+        // The shell's one message: "integrate this". The actor starts the job on its runtime and answers at once.
+        h.call("integrate", move |host| {
+            host.runtime
+                .spawn(async move {
+                    let r = job.run_with(|_| {
+                        std::thread::sleep(std::time::Duration::from_millis(600));
+                        (true, "slow gates passed".into())
+                    })
+                    .await;
+                    tx.send(r).ok();
+                })
+                .detach();
+        })
+        .unwrap();
+        assert!(started.elapsed() < std::time::Duration::from_millis(300), "the message that starts an integrate returns at once");
+        let mut slowest = std::time::Duration::ZERO;
+        let mut answers = 0;
+        // The result is a message handed to the shell, as an Event would be; the shell asks the mailbox meanwhile.
+        let result = loop {
+            match rx.recv_timeout(std::time::Duration::from_millis(5)) {
+                Ok(r) => break r,
+                Err(_) if started.elapsed() < std::time::Duration::from_secs(30) => {
+                    let t = std::time::Instant::now();
+                    h.read("ui keeps asking", |host| host.cached_card(404)).unwrap();
+                    slowest = slowest.max(t.elapsed());
+                    answers += 1;
+                }
+                Err(std::sync::mpsc::RecvTimeoutError::Timeout | std::sync::mpsc::RecvTimeoutError::Disconnected) => panic!("integrate did not finish"),
+            }
+        };
+        assert!(answers > 10, "the mailbox kept answering while the gate ran ({answers})");
+        assert!(slowest < std::time::Duration::from_millis(100), "no answer waited for the gate ({slowest:?})");
+        assert_eq!(result.as_deref(), Ok("slow gates passed"));
+        assert!(d.join("b").exists(), "the card's work is merged into the base");
+    }
+
+    /// ADR 0043 on the actor: a gate result is tied to the HEAD it tested. An assessment made against another base, or another card
+    /// tip, is refused with the refresh marker before any gate runs, and the checkout is left where it was.
+    #[test]
+    fn the_gate_is_tied_to_the_head_it_tested_through_the_actor() {
+        use crate::actor::HostActor;
+        let d = repo("actor-head");
+        let actor = HostActor::start(Host::new());
+        let h = actor.handle();
+        let revision = DiffRevision::for_branches(&d, "main", "feat").unwrap();
+        sh(&d, &["commit", "--allow-empty", "-qm", "new base"]);
+        let head = sh(&d, &["rev-parse", "HEAD"]);
+        let dir = d.to_path_buf();
+        let (r, was) = h
+            .call("integrate stale", move |_| {
+                let r = integrate_with(&dir, "feat", Some("main".into()), Some(&revision), |_| panic!("a stale assessment reached the gates"));
+                (r, sh(&dir, &["rev-parse", "HEAD"]))
+            })
+            .unwrap();
+        assert_eq!(r.unwrap_err(), REFRESH_CONSEQUENCES);
+        assert_eq!(was, head, "nothing was merged");
+    }
+
 }

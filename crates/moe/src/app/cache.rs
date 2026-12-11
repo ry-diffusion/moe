@@ -169,8 +169,11 @@ impl Moe {
     /// Settings live in SQLite, so they're read once per board change (or every 3 s, for the global picks the
     /// settings window sets) instead of on every frame.
     pub fn board_prefs(&self, project: &std::path::Path) -> moe_host::host::BoardPrefs {
-        if let Some(p) = self.door_board_prefs_cached(project, self.board_version) {
-            return p;
+        if let Some((v, at, p)) = self.board_prefs_cache.borrow().get(project)
+            && *v == self.board_version
+            && at.elapsed() < std::time::Duration::from_secs(3)
+        {
+            return p.clone();
         }
         // A project that picked its own agent doesn't inherit the global model.
         let model = |agent: &str, model: &str| if project_pick(project, agent).is_some() { project_pick(project, model) } else { effective_pick(project, model) };
@@ -184,7 +187,7 @@ impl Moe {
             reviewer_model: project_pick(project, "reviewer_model"),
             base: base_branch(project),
         };
-        self.door_board_prefs_store(project, self.board_version, p.clone());
+        self.board_prefs_cache.borrow_mut().insert(project.to_path_buf(), (self.board_version, Instant::now(), p.clone()));
         p
     }
 

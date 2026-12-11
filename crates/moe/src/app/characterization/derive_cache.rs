@@ -23,10 +23,12 @@ fn the_review_follows_the_transcript_and_is_not_rebuilt_while_it_is_still(cx: &m
         assert_eq!(*after, vec![("a.rs".to_string(), 1, 1)], "a new tool shows in the next derivation");
         // A tool that grows in place (a second diff on the same item) changes the review though the item count does not.
         let sid = id;
-        let s = m.session_mut(sid).unwrap();
-        if let Some(moe_core::Item::Tool(t)) = s.t.items.get_mut(0) {
-            let d = t.diffs[0].clone();
-            t.diffs.push(d);
+        {
+            let mut s = m.session_mut(sid).unwrap();
+            if let Some(moe_core::Item::Tool(t)) = s.t.items.get_mut(0) {
+                let d = t.diffs[0].clone();
+                t.diffs.push(d);
+            }
         }
         let grown = m.review(m.sessions().get(id).unwrap());
         assert_eq!(*grown, vec![("a.rs".to_string(), 2, 2)]);

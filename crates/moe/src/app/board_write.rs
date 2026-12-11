@@ -289,11 +289,11 @@ mod tests {
         let project = "/nonexistent/348-ui";
         let id = new_card(project, "drag me");
         adopt_card(&m, vcx, id);
-        let first = m.update(vcx, |m, cx| m.board_cards_via_client(std::path::Path::new(project), cx));
+        let first = crate::app::characterization::board_cards(&m, vcx, project);
         assert!(first.iter().any(|c| c.id == id && c.lane == Lane::Inbox));
         m.update(vcx, |m, cx| m.move_card_via_client(id, "building", cx)).unwrap();
         assert_eq!(m.update(vcx, |m, _| m.cached_card(id).unwrap().lane), "building", "the cache changed at once");
-        let cards = m.update(vcx, |m, cx| m.board_cards_via_client(std::path::Path::new(project), cx));
+        let cards = crate::app::characterization::board_cards(&m, vcx, project);
         assert_eq!(cards.iter().find(|c| c.id == id).unwrap().lane, Lane::Building, "the mirror heard CardChanged");
         assert_eq!(db_card(id).lane, "building");
         assert!(m.update(vcx, |m, cx| m.move_card_via_client(id, "sideways", cx)).is_err(), "a bad lane is refused");

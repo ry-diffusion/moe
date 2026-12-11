@@ -16,13 +16,14 @@ fn open_long_session_first_frame(cx: &mut gpui::TestAppContext) {
     let (m, vcx) = moe(cx);
     let id = add_session(&m, vcx, "open-long", "chat", "/tmp/open-long");
     m.update(vcx, |m, _| {
-        let s = m.session_mut(id).unwrap();
+        let mut s = m.session_mut(id).unwrap();
         for i in 0..ITEMS / 2 {
             s.t.push_user(format!("question {i}"), vec![]);
             s.t.items.push(Item::Agent { text: format!("answer {i}: {}", "word ".repeat(40)), images: vec![] });
         }
         s.transcript_loaded = true;
-        m.host.current = Some(id);
+        drop(s);
+        m.with_host(|h| h.current = Some(id));
     });
     let first = Instant::now();
     m.update(vcx, |_, cx| cx.notify());

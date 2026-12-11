@@ -39,7 +39,7 @@ fn queued_messages_keep_order_survive_a_restart_and_the_migrate_handoff_goes_fir
     let (m, vcx) = moe(cx);
     let id = add_session(&m, vcx, "snd-k", "chat", "/tmp/snd");
     m.update(vcx, |m, _| {
-        m.host.sleeps.put(&moe_core::sleep::key("claude", None), i64::MAX / 2);
+        m.with_host(|h| h.sleeps.put(&moe_core::sleep::key("claude", None), i64::MAX / 2));
     });
     m.update(vcx, |m, cx| {
         m.send_user(id, "first".into(), vec![], cx);
@@ -47,7 +47,7 @@ fn queued_messages_keep_order_survive_a_restart_and_the_migrate_handoff_goes_fir
         m.send_system(id, "[moe] note".into(), "note", cx);
         m.send_system(id, "handoff".into(), "migrate", cx);
     });
-    let order = |m: &mut crate::app::Moe| m.host.sessions.iter().find(|s| s.id == id).unwrap().queued.iter().map(|q| (q.text.clone(), q.system.clone())).collect::<Vec<_>>();
+    let order = |m: &mut crate::app::Moe| m.with_host(|h| h.sessions.iter().find(|s| s.id == id).unwrap().queued.iter().map(|q| (q.text.clone(), q.system.clone())).collect::<Vec<_>>());
     let want = vec![("handoff".to_string(), Some("migrate".to_string())), ("first".into(), None), ("second".into(), None), ("[moe] note".into(), Some("note".into()))];
     assert_eq!(m.update(vcx, |m, _| order(m)), want);
 
@@ -78,18 +78,18 @@ fn coordinator_notices_are_saved_and_restored(cx: &mut TestAppContext) {
     let (m, vcx) = moe(cx);
     let id = add_session(&m, vcx, "snd-c", "coordinator", "/tmp/snd");
     m.update(vcx, |m, _| {
-        m.host.coord_queue.insert(id, vec!["card #1 moved".into(), "card #2 moved".into()]);
+        m.with_host(|h| h.coord_queue.insert(id, vec!["card #1 moved".into(), "card #2 moved".into()]));
         m.persist_pending();
     });
     moe_host::store::flush();
     assert_eq!(moe_host::store::load_pending().coord_queue["snd-c"], ["card #1 moved", "card #2 moved"]);
     m.update(vcx, |m, _| {
-        m.host.coord_queue.clear();
+        m.with_host(|h| h.coord_queue.clear());
         m.restore_pending();
     });
-    assert_eq!(m.update(vcx, |m, _| m.host.coord_queue.get(&id).cloned()), Some(vec!["card #1 moved".to_string(), "card #2 moved".to_string()]));
+    assert_eq!(m.update(vcx, |m, _| m.with_host(|h| h.coord_queue.get(&id).cloned())), Some(vec!["card #1 moved".to_string(), "card #2 moved".to_string()]));
     m.update(vcx, |m, _| {
-        m.host.coord_queue.clear();
+        m.with_host(|h| h.coord_queue.clear());
         m.persist_pending();
     });
 }
@@ -117,12 +117,12 @@ fn a_rejected_rate_limit_puts_the_agent_to_sleep_in_the_same_event(cx: &mut Test
     let id = add_session(&m, vcx, "fx-r", "chat", "/tmp/fx2");
     let key = moe_core::sleep::key("claude", None);
     m.update(vcx, |m, cx| {
-        m.host.limit_mode = moe_core::sleep::LimitMode::Sleep;
-        m.host.sleeps.clear(&key);
+        m.with_host(|h| h.limit_mode = moe_core::sleep::LimitMode::Sleep);
+        m.with_host(|h| h.sleeps.clear(&key));
         let reset = crate::app::sleep::now_secs() + 3600;
         let ev = moe_acp::Event::Update(serde_json::json!({"update": {"sessionUpdate": "session_info_update", "_meta": {"moe": {"rateLimit": {"rateLimitType": "five_hour", "status": "rejected", "resetsAt": reset}}}}}));
         m.on_event(id, ev, cx);
-        assert!(m.host.sleeps.until(&key).is_some(), "the quota hit ran inside the event");
+        assert!(m.with_host(|h| h.sleeps.until(&key).is_some()), "the quota hit ran inside the event");
     });
 }
 
@@ -147,7 +147,7 @@ fn a_big_send_does_not_hold_the_ui_thread(cx: &mut TestAppContext) {
     });
     assert!(took < limit, "send_user held the UI thread for {took:?}");
 
-    m.update(vcx, |m, _| m.host.sleeps.put(&moe_core::sleep::key("claude", None), i64::MAX / 2));
+    m.update(vcx, |m, _| m.with_host(|h| h.sleeps.put(&moe_core::sleep::key("claude", None), i64::MAX / 2)));
     // The held send only stages the queue on this thread; base64, JSON and the write run on moe-io (card #504), so
     // the same big payload has a much tighter limit, in debug too.
     let held_limit = std::time::Duration::from_millis(50);

@@ -18,7 +18,6 @@ use moe_proto::{Answered, Archived, BlobStored, Command, Delivered as DeliveredR
 use moe_host::mcp_rules::Delivery as How;
 use moe_host::write::{AnswerPlan, Failure, bad, delivered, missing, priority_code, refused};
 use super::*;
-use crate::client::Client;
 use moe_host::session::PendingMessage;
 
 /// What `deliver_message` did: the kind (`sent`, `steered`, `queued`, `interrupted`, or `held` when the loop guard
@@ -165,21 +164,11 @@ impl Moe {
         }
     }
 
-    /// Runs `cmd` through the in-process client and returns its reply: a send, a pump and a poll on the shared hub,
-    /// done before this returns. The UI uses it where it used to call `Moe` directly.
+    /// Runs `cmd` the way a client's command is run and returns its reply, done before this returns. The shell's own writes and
+    /// settings take no round trip through the hub (a pump on the UI thread was removed with the owner swap, card #502): the
+    /// command goes straight to the code that answers it. The UI uses it where it used to call `Moe` directly.
     pub(crate) fn ui_command(&mut self, cmd: Command, cx: &mut Context<Self>) -> Result<Reply, Failure> {
-        let mut client = self.ui_client.take().unwrap_or_else(|| self.hub.connect());
-        let id = client.send(cmd);
-        self.pump_in_process(cx);
-        let mut out = Err(ProtoError::new(ErrorCode::Internal, "the host did not answer"));
-        for env in client.poll() {
-            match env.event {
-                moe_proto::Event::Reply { id: rid, reply } if rid == id => out = Ok(reply),
-                moe_proto::Event::Error { id: Some(rid), error } if rid == id => out = Err(error),
-                _ => {}
-            }
-        }
-        self.ui_client = Some(client);
+        let out = self.shell_command(0, moe_proto::RequestId(0), &cmd, cx).unwrap_or_else(|| Err(ProtoError::new(ErrorCode::Internal, "the command answers later")));
         if let Err(ProtoError { code, message }) = &out {
             tracing::warn!(?code, %message, "in-process command refused");
         }
@@ -230,6 +219,7 @@ impl Moe {
 mod tests {
     use gpui::TestAppContext;
     use moe_core::Permission;
+    use crate::client::Client;
     use moe_proto::{Command, Delivery as Priority, ErrorCode, Event};
     use serde_json::{Value, json};
 
@@ -237,11 +227,11 @@ mod tests {
     use crate::app::characterization::{add_session, mcp_call, moe};
 
     fn set(m: &gpui::Entity<Moe>, vcx: &mut gpui::VisualTestContext, id: u64, f: impl FnOnce(&mut moe_host::session::Session)) {
-        m.update(vcx, |m, _| f(m.session_mut(id).expect("session")));
+        m.update(vcx, |m, _| f(&mut m.session_mut(id).expect("session")));
     }
 
     fn queued(m: &gpui::Entity<Moe>, vcx: &mut gpui::VisualTestContext, id: u64) -> Vec<(String, Option<String>)> {
-        m.update(vcx, |m, _| m.host.sessions.iter().find(|s| s.id == id).map_or_default(|s| s.queued.iter().map(|q| (q.text.clone(), q.system.clone())).collect()))
+        m.update(vcx, |m, _| m.with_host(|h| h.sessions.iter().find(|s| s.id == id).map_or_default(|s| s.queued.iter().map(|q| (q.text.clone(), q.system.clone())).collect())))
     }
 
     fn run(m: &gpui::Entity<Moe>, vcx: &mut gpui::VisualTestContext, cmd: Command, caller: Option<u64>) -> Result<Value, ProtoError> {
@@ -309,7 +299,7 @@ mod tests {
         let mcp = mcp_call(&m, vcx, "stop_session", json!({"session_id": ka, "end": true}), "wq-boss").unwrap();
         let ours = run(&m, vcx, Command::Stop { session_id: kb.clone(), end: Some(true), reason: None }, Some(boss)).unwrap();
         assert_eq!(norm(&mcp, a), norm(ours["message"].as_str().unwrap(), b));
-        let state = |m: &gpui::Entity<Moe>, vcx: &mut gpui::VisualTestContext, id| m.update(vcx, |m, _| m.host.sessions.iter().find(|s| s.id == id).map(|s| (s.archived, s.running)).unwrap());
+        let state = |m: &gpui::Entity<Moe>, vcx: &mut gpui::VisualTestContext, id| m.update(vcx, |m, _| m.with_host(|h| h.sessions.iter().find(|s| s.id == id).map(|s| (s.archived, s.running)).unwrap()));
         assert_eq!((state(&m, vcx, a), state(&m, vcx, b)), ((true, false), (true, false)));
         // `Cancel` is `Stop` without `end`.
         set(&m, vcx, stranger, |s| s.running = true);
@@ -325,7 +315,7 @@ mod tests {
         let mcp: Value = serde_json::from_str(&mcp_call(&m, vcx, "start_session", json!({"prompt": "do it", "title": "T"}), "wn-boss").unwrap()).unwrap();
         let ours = run(&m, vcx, Command::NewSession { title: Some("T".into()), prompt: Some("do it".into()), agent: None, cwd: "/tmp".into(), model: None, effort: None, perm_mode: None }, Some(boss)).unwrap();
         assert_eq!(mcp["status"], ours["status"]);
-        let find = |m: &gpui::Entity<Moe>, vcx: &mut gpui::VisualTestContext, k: &str| m.update(vcx, |m, _| m.host.sessions.iter().find(|s| s.key == k).map(|s| (s.title.clone(), s.parent, s.queued.len())));
+        let find = |m: &gpui::Entity<Moe>, vcx: &mut gpui::VisualTestContext, k: &str| m.update(vcx, |m, _| m.with_host(|h| h.sessions.iter().find(|s| s.key == k).map(|s| (s.title.clone(), s.parent, s.queued.len()))));
         let (x, y) = (find(&m, vcx, mcp["session_id"].as_str().unwrap()), find(&m, vcx, ours["session_id"].as_str().unwrap()));
         assert_eq!(x, y);
         assert_eq!(x.unwrap().1, Some(boss));
@@ -349,7 +339,7 @@ mod tests {
         assert_eq!(crate::client::payload_json(&sent.0.unwrap())["delivery"], "steered");
         assert_eq!(crate::client::payload_json(&sent.1.unwrap())["delivery"], "queued");
         assert_eq!(queued(&m, vcx, id), [("one".to_string(), None), ("two".to_string(), None)]);
-        let n_images = m.update(vcx, |m, _| m.host.sessions.iter().find(|s| s.id == id).unwrap().queued[0].images.iter().map(|i| i.sha256().to_string()).collect::<Vec<_>>());
+        let n_images = m.update(vcx, |m, _| m.with_host(|h| h.sessions.iter().find(|s| s.id == id).unwrap().queued[0].images.iter().map(|i| i.sha256().to_string()).collect::<Vec<_>>()));
         assert_eq!(n_images, [sha]);
         // A crash after the queue was saved and before delivery: the restart gives it back in order.
         m.update(vcx, |m, _| {
@@ -377,7 +367,7 @@ mod tests {
         let up = run(&m, vcx, Command::UploadBlob { mime: "image/png".into(), data }, None).unwrap();
         let sha = up["sha256"].as_str().unwrap().to_string();
         run(&m, vcx, Command::Send { session_id: "wb-k".into(), message: "see".into(), priority: Some(Priority::Later), images: vec![ImageRef { mime: "image/png".into(), sha256: sha.clone() }], files: vec![] }, None).unwrap();
-        let got = m.update(vcx, |m, _| m.host.sessions.iter().find(|s| s.id == id).unwrap().queued[0].images.iter().map(|i| i.bytes.to_vec()).collect::<Vec<_>>());
+        let got = m.update(vcx, |m, _| m.with_host(|h| h.sessions.iter().find(|s| s.id == id).unwrap().queued[0].images.iter().map(|i| i.bytes.to_vec()).collect::<Vec<_>>()));
         assert_eq!(got, [vec![9u8, 8, 7]]);
         let e = run(&m, vcx, Command::UploadBlob { mime: "image/png".into(), data: "!!".into() }, None).unwrap_err();
         assert_eq!(e.code, ErrorCode::BadRequest);
@@ -409,7 +399,7 @@ mod tests {
             t
         });
         let pull = |m: &gpui::Entity<Moe>, vcx: &mut gpui::VisualTestContext, client: &mut crate::client::Transport| {
-            m.update(vcx, Moe::pump_in_process);
+            crate::app::characterization::settle(m, vcx);
             client.poll()
         };
         pull(&m, vcx, &mut client);
@@ -425,9 +415,9 @@ mod tests {
         set(&m, vcx, id, |s| s.t.items.push(moe_core::Item::Chapter { title: "later".into() }));
         let got = pull(&m, vcx, &mut client);
         let kinds: Vec<_> = got.iter().map(|e| e.event.kind()).collect();
-        assert_eq!(kinds, ["result", "item_appended", "item_updated"], "{kinds:?}");
-        assert!(matches!(&got[0].event, Event::Reply { id, reply: moe_proto::Reply::Answered(moe_proto::Answered { answered: true }) } if *id == cid));
-        let Event::ItemUpdated { index: 0, item: Item::Permission(p), .. } = &got[2].event else { panic!("{:?}", got[2].event) };
+        assert_eq!(kinds, ["item_appended", "item_updated", "result"], "{kinds:?}");
+        assert!(matches!(&got[2].event, Event::Reply { id, reply: moe_proto::Reply::Answered(moe_proto::Answered { answered: true }) } if *id == cid));
+        let Event::ItemUpdated { index: 0, item: Item::Permission(p), .. } = &got[1].event else { panic!("{:?}", got[1].event) };
         assert_eq!(p.answer.as_deref(), Some("Allow"));
         // Answered once: a second answer, an unknown option and a non-permission item are refused.
         for (index, option, code) in [(0, "yes", ErrorCode::Conflict), (1, "yes", ErrorCode::NotFound)] {
@@ -439,7 +429,7 @@ mod tests {
         assert_eq!(e.code, ErrorCode::BadRequest);
         // The permission button path (the UI) answers by option position through the client.
         m.update(vcx, |m, cx| m.answer_permission(id, 2, 1, cx));
-        let answer = m.update(vcx, |m, _| match &m.host.sessions.iter().find(|s| s.id == id).unwrap().t.items[2] {
+        let answer = m.update(vcx, |m, _| match &m.with_host(|h| h.sessions.iter().find(|s| s.id == id).unwrap().t.items[2].clone()) {
             Item::Permission(p) => p.answer.clone(),
             _ => None,
         });
@@ -464,7 +454,7 @@ mod tests {
     }
 
     fn answer_of(m: &gpui::Entity<Moe>, vcx: &mut gpui::VisualTestContext, id: u64, idx: usize) -> Option<String> {
-        m.update(vcx, |m, _| match &m.host.sessions.iter().find(|s| s.id == id).unwrap().t.items[idx] {
+        m.update(vcx, |m, _| match &m.with_host(|h| h.sessions.iter().find(|s| s.id == id).unwrap().t.items[idx].clone()) {
             Item::Permission(p) => p.answer.clone(),
             _ => None,
         })
@@ -491,14 +481,14 @@ mod tests {
         // "Never" stores a deny rule for this project and rejects the request.
         run(&m, vcx, ans(1, None, None, Some(moe_proto::Remember::Never)), None).unwrap();
         assert_eq!(answer_of(&m, vcx, id, 1).as_deref().map(str::is_empty), Some(false));
-        let rules = m.update(vcx, |m, _| m.host.perm_rules.len());
+        let rules = m.update(vcx, |m, _| m.with_host(|h| h.perm_rules.len()));
         assert_eq!(rules, 1);
         // The button path (answer_with_rule) is the same command.
         m.update(vcx, |m, cx| m.answer_with_rule(id, 2, moe_core::permrules::Verdict::Allow, cx));
         assert!(answer_of(&m, vcx, id, 2).is_some());
         m.update(vcx, |m, _| {
-            m.host.perm_rules.clear();
-            moe_host::perm::save_rules(&m.host.perm_rules);
+            m.with_host(|h| h.perm_rules.clear());
+            moe_host::perm::save_rules(&m.with_host(|h| h.perm_rules.clone()));
         });
     }
 
@@ -508,7 +498,7 @@ mod tests {
     fn archive_through_the_client_keeps_the_bulk_semantics(cx: &mut TestAppContext) {
         let (m, vcx) = moe(cx);
         let ids: Vec<u64> = ["wz-a", "wz-b", "wz-c"].map(|k| add_session(&m, vcx, k, "chat", "/tmp/w347")).to_vec();
-        let archived = |m: &gpui::Entity<Moe>, vcx: &mut gpui::VisualTestContext| m.update(vcx, |m, _| ids.iter().map(|i| m.host.sessions.iter().find(|s| s.id == *i).unwrap().archived).collect::<Vec<_>>());
+        let archived = |m: &gpui::Entity<Moe>, vcx: &mut gpui::VisualTestContext| m.update(vcx, |m, _| ids.iter().map(|i| m.with_host(|h| h.sessions.iter().find(|s| s.id == *i).unwrap().archived)).collect::<Vec<_>>());
         // Single: archive, then unarchive.
         let r = run(&m, vcx, Command::Archive { session_id: "wz-a".into(), session_ids: vec![] }, None).unwrap();
         assert_eq!((r["archived"].clone(), archived(&m, vcx)), (json!(true), vec![true, false, false]));
@@ -519,16 +509,5 @@ mod tests {
         m.update(vcx, |m, cx| m.archive_via_client(ids.clone(), cx));
         assert_eq!(archived(&m, vcx), [false, false, false]);
         assert_eq!(run(&m, vcx, Command::Archive { session_id: "nobody".into(), session_ids: vec![] }, None).unwrap_err().code, ErrorCode::NotFound);
-    }
-
-    /// The pump costs a check when nothing is queued and nobody follows: the composer's client adds no per-frame work.
-    #[gpui::test]
-    fn an_idle_pump_is_free(cx: &mut TestAppContext) {
-        let (m, vcx) = moe(cx);
-        m.update(vcx, |m, cx| {
-            assert!(m.hub.idle());
-            m.pump_in_process(cx);
-            assert!(m.hub.idle());
-        });
     }
 }
