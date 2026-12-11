@@ -28,12 +28,51 @@ pub struct Toast {
     pub at: u64,
 }
 
-#[derive(Default)]
+/// Where a notification is drawn (ADR 0059).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Route {
+    /// A compact item in the title bar.
+    Bar,
+    /// A card in the bottom-right stack (ADR 0014).
+    Toast,
+}
+
+/// Progress without buttons goes to the title bar; everything else is a toast. With `header` off, all toasts.
+/// A notice whose progress ends routes to `Toast` on its own, so the final state follows the toast rules.
+pub fn route(n: &Notification, header: bool) -> Route {
+    if header && !matches!(n.progress, Progress::None) && n.buttons.is_empty() { Route::Bar } else { Route::Toast }
+}
+
 pub struct Toasts {
     items: Vec<Toast>,
+    /// The "progress in the title bar" setting (ADR 0059).
+    header: bool,
+}
+
+impl Default for Toasts {
+    fn default() -> Self {
+        Self::new(true)
+    }
 }
 
 impl Toasts {
+    pub fn new(header: bool) -> Self {
+        Self { items: Vec::new(), header }
+    }
+
+    pub fn header(&self) -> bool {
+        self.header
+    }
+
+    pub fn set_header(&mut self, on: bool) {
+        self.header = on;
+    }
+
+    /// The progress items for the title bar, oldest first (stable order for the popover).
+    pub fn bar_items(&self) -> Vec<&Toast> {
+        self.items.iter().filter(|t| route(&t.n, self.header) == Route::Bar).collect()
+    }
+
     /// Shows a toast, or updates in place the one with the same (plugin, id).
     pub fn set(&mut self, plugin: &str, id: &str, n: Notification, now: u64) {
         match self.items.iter_mut().find(|t| t.plugin == plugin && t.id == id) {
@@ -66,10 +105,12 @@ impl Toasts {
         self.items.len() != before
     }
 
-    /// Newest first (by first appearance), at most `MAX_VISIBLE`, and how many are hidden.
+    /// The toast stack: newest first (by first appearance), at most `MAX_VISIBLE`, and how many are hidden.
+    /// Bar items are not here.
     pub fn visible(&self) -> (Vec<&Toast>, usize) {
-        let shown: Vec<&Toast> = self.items.iter().rev().take(MAX_VISIBLE).collect();
-        (shown, self.items.len().saturating_sub(MAX_VISIBLE))
+        let all: Vec<&Toast> = self.items.iter().rev().filter(|t| route(&t.n, self.header) == Route::Toast).collect();
+        let more = all.len().saturating_sub(MAX_VISIBLE);
+        (all.into_iter().take(MAX_VISIBLE).collect(), more)
     }
 }
 
@@ -227,7 +268,7 @@ mod tests {
 
     #[test]
     fn sticky_and_progress_stay_until_updated_without_progress() {
-        let mut t = Toasts::default();
+        let mut t = Toasts::new(false); // ADR 0014 placement: progress is a toast here
         t.set("a", "s", n("sticky", true, Progress::None), 0);
         t.set("a", "p", n("busy", false, Progress::Indeterminate), 0);
         t.set("a", "f", n("half", false, Progress::Fraction(0.5)), 0);
@@ -262,5 +303,54 @@ mod tests {
         t.dismiss("a", "5");
         t.dismiss("a", "nope");
         assert_eq!((titles(&t)[0].as_str(), t.visible().1), ("t4", 1));
+    }
+
+    fn with_buttons(mut x: Notification) -> Notification {
+        x.buttons = vec![moe_plugins::wit_ui::Button { label: "Open".into(), action: "open".into() }];
+        x
+    }
+
+    #[test]
+    fn route_is_a_pure_function_of_progress_and_buttons() {
+        assert_eq!(route(&n("ci", true, Progress::Indeterminate), true), Route::Bar);
+        assert_eq!(route(&n("ci", false, Progress::Fraction(0.4)), true), Route::Bar);
+        assert_eq!(route(&with_buttons(n("ci", true, Progress::Indeterminate)), true), Route::Toast, "buttons stay a toast");
+        assert_eq!(route(&n("note", false, Progress::None), true), Route::Toast, "no progress stays a toast");
+        assert_eq!(route(&n("ci", true, Progress::Indeterminate), false), Route::Toast, "setting off: ADR 0014");
+    }
+
+    #[test]
+    fn progress_shows_in_the_bar_and_not_as_a_toast() {
+        let mut t = Toasts::default();
+        t.set("scm", "ci", n("CI running", true, Progress::Indeterminate), 0);
+        t.set("a", "b", with_buttons(n("deploy", true, Progress::Fraction(0.5))), 0);
+        t.set("a", "p", n("plain", false, Progress::None), 0);
+        assert_eq!(t.bar_items().iter().map(|x| x.n.title.as_str()).collect::<Vec<_>>(), ["CI running"]);
+        assert_eq!(titles(&t), ["plain", "deploy"]);
+    }
+
+    #[test]
+    fn finished_leaves_the_bar_and_a_red_final_is_a_toast() {
+        let mut t = Toasts::default();
+        t.set("scm", "ci", n("CI running", true, Progress::Indeterminate), 0);
+        let mut red = n("CI failed", true, Progress::None);
+        red.color = Color::Red;
+        t.set("scm", "ci", red, 10);
+        assert!(t.bar_items().is_empty());
+        assert_eq!(titles(&t), ["CI failed"]);
+        assert!(!t.expire(10 + 10 * LIFETIME_MS), "sticky red stays");
+        // A plain final fades; a dismiss clears the bar item.
+        t.set("a", "x", n("x", false, Progress::Fraction(0.1)), 0);
+        t.dismiss("a", "x");
+        assert!(t.bar_items().is_empty());
+    }
+
+    #[test]
+    fn turning_the_setting_off_puts_progress_back_in_the_stack() {
+        let mut t = Toasts::default();
+        t.set("scm", "ci", n("CI running", true, Progress::Indeterminate), 0);
+        t.set_header(false);
+        assert!(t.bar_items().is_empty());
+        assert_eq!(titles(&t), ["CI running"]);
     }
 }

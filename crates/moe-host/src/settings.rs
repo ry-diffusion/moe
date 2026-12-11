@@ -84,6 +84,9 @@ pub struct Settings {
     /// "off", "`while_agents_run`" (default) or "always"; the old manual toggle was a bool under this key.
     #[serde(serialize_with = "ser_keep_awake", deserialize_with = "de_keep_awake")]
     pub keep_awake: Option<KeepAwakeMode>,
+    /// Plugin progress notices show in the title bar instead of a toast (card #485, ADR 0059); on unless set to false.
+    #[serde(deserialize_with = "lenient")]
+    pub progress_in_header: Option<bool>,
 }
 
 /// A value of the right type, else the default.
@@ -423,6 +426,7 @@ mod format_tests {
             limit_mode: Some("migrate".into()),
             auto_archive: Some(true),
             io_warning: Some(false),
+            progress_in_header: Some(false),
             auto_continue: Some(true),
             collapsed: vec![PathBuf::from("/x")],
             appearance: Some("dark".into()),
@@ -432,7 +436,7 @@ mod format_tests {
     }
 
     /// What older versions wrote for `full()`: this text is frozen, a refactor must not change it.
-    const FULL_JSON: &str = "{\"lang\":\"pt-BR\",\"agent\":\"claude\",\"cwd\":\"/\",\"level\":\"highlights\",\"projects\":[\"/\"],\"plugins\":{\"a\":true,\"b\":false},\"plugin_approved\":{\"a\":[\"exec\",\"net\"]},\"thinking\":true,\"thinking_display\":\"summarized\",\"perm_mode\":\"plan\",\"inspector\":false,\"sidebar\":true,\"notifications\":false,\"names\":{\"/\":\"Root\"},\"icons\":{\"/\":\"rocket\"},\"feat_blast_radius\":true,\"start_figcraft\":false,\"design_thumb_h\":96.5,\"limit_mode\":\"migrate\",\"appearance\":\"dark\",\"auto_archive\":true,\"io_warning\":false,\"auto_continue\":true,\"push_url\":\"https://ntfy.sh/t\",\"collapsed\":[\"/x\"],\"keep_awake\":\"always\"}";
+    const FULL_JSON: &str = "{\"lang\":\"pt-BR\",\"agent\":\"claude\",\"cwd\":\"/\",\"level\":\"highlights\",\"projects\":[\"/\"],\"plugins\":{\"a\":true,\"b\":false},\"plugin_approved\":{\"a\":[\"exec\",\"net\"]},\"thinking\":true,\"thinking_display\":\"summarized\",\"perm_mode\":\"plan\",\"inspector\":false,\"sidebar\":true,\"notifications\":false,\"names\":{\"/\":\"Root\"},\"icons\":{\"/\":\"rocket\"},\"feat_blast_radius\":true,\"start_figcraft\":false,\"design_thumb_h\":96.5,\"limit_mode\":\"migrate\",\"appearance\":\"dark\",\"auto_archive\":true,\"io_warning\":false,\"auto_continue\":true,\"push_url\":\"https://ntfy.sh/t\",\"collapsed\":[\"/x\"],\"keep_awake\":\"always\",\"progress_in_header\":false}";
 
     #[test]
     fn save_writes_the_same_bytes_as_before() {
@@ -440,7 +444,7 @@ mod format_tests {
         assert_eq!(Settings::default().to_json(), DEFAULT_JSON);
     }
 
-    const DEFAULT_JSON: &str = "{\"lang\":null,\"agent\":null,\"cwd\":null,\"level\":null,\"projects\":[],\"plugins\":{},\"plugin_approved\":{},\"thinking\":null,\"thinking_display\":null,\"perm_mode\":null,\"inspector\":null,\"sidebar\":null,\"notifications\":null,\"names\":{},\"icons\":{},\"feat_blast_radius\":null,\"start_figcraft\":null,\"design_thumb_h\":null,\"limit_mode\":null,\"appearance\":null,\"auto_archive\":null,\"io_warning\":null,\"auto_continue\":null,\"push_url\":null,\"collapsed\":[],\"keep_awake\":null}";
+    const DEFAULT_JSON: &str = "{\"lang\":null,\"agent\":null,\"cwd\":null,\"level\":null,\"projects\":[],\"plugins\":{},\"plugin_approved\":{},\"thinking\":null,\"thinking_display\":null,\"perm_mode\":null,\"inspector\":null,\"sidebar\":null,\"notifications\":null,\"names\":{},\"icons\":{},\"feat_blast_radius\":null,\"start_figcraft\":null,\"design_thumb_h\":null,\"limit_mode\":null,\"appearance\":null,\"auto_archive\":null,\"io_warning\":null,\"auto_continue\":null,\"push_url\":null,\"collapsed\":[],\"keep_awake\":null,\"progress_in_header\":null}";
 
     #[test]
     fn an_old_file_loads_to_the_same_struct() {

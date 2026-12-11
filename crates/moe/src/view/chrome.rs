@@ -53,7 +53,7 @@ pub(super) fn cds_icon_btn(
 impl Moe {
     // ---- top ---------------------------------------------------------------
 
-    pub(super) fn title_bar(&self, p: &Pal, cx: &mut Context<Self>) -> impl IntoElement {
+    pub(super) fn title_bar(&self, p: &Pal, viewport: gpui::Pixels, cx: &mut Context<Self>) -> impl IntoElement {
         let i = &self.i18n;
         let p = *p;
         let open = self.sidebar_open;
@@ -223,6 +223,15 @@ impl Moe {
             })
         };
         let cur_sid = self.current_id();
+        // Plugin progress notices (ADR 0059): memory only, between the title and the controls.
+        let progress_chip = {
+            let items = self.toasts.bar_items();
+            (!items.is_empty()).then(|| {
+                let one = i.ta("progress-one", &[("title", items[0].n.title.as_str().into())]);
+                let many = i.ta("progress-many", &[("n", (items.len() as i64).into())]);
+                super::progress_chip::progress_chip(&items, viewport < z(super::progress_chip::NARROW_PX), many, one, cx.entity(), p)
+            })
+        };
         #[cfg(target_os = "macos")]
         let left_pad = 82.;
         #[cfg(not(target_os = "macos"))]
@@ -239,6 +248,7 @@ impl Moe {
                 .child(
                     h_flex().flex_1().min_w_0().h_full().pl(z(12.)).pr(z(10.)).gap(z(8.))
                         .child(div().flex_1().min_w_0().child(title_el))
+                        .children(progress_chip)
                         .when(self.io_slow, |d| {
                             // Memory only: the stats were read on the plugin tick (card #302).
                             let rows = moe_host::iostats::slowest(6).into_iter().map(|s| (s.what, i.ta("slow-io-row", &[("ms", s.max_ms.into()), ("n", s.count.into())]))).collect();
