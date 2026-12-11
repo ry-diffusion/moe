@@ -1,0 +1,297 @@
+//! Card #502 (ADR 0055 stage (a), ADR 0061): the Host lives on its own thread and everything else talks to it by message. These
+//! tests hold the mailbox to its rules and run the invariants of the old in-entity Host through the actor: the generation guards
+//! (ADR 0031/0033), the reattach plan (ADR 0042), steer priority now/next/later, the lease epoch fence, the files an old build wrote.
+
+use std::sync::atomic::{AtomicUsize, Ordering};
+use std::time::{Duration, Instant};
+
+use moe_acp::AgentKind;
+use moe_core::Level;
+use moe_host::actor::{HostActor, HostHandle};
+use moe_host::host::Host;
+use moe_host::mcp_rules::Delivery;
+use moe_host::session::Session;
+
+fn session(id: u64, key: &str) -> Session {
+    let mut s = Session::new(id, AgentKind::Claude, ".".into(), Level::Off);
+    s.key = key.into();
+    s
+}
+
+fn actor_with(keys: &[&str]) -> HostActor {
+    let mut h = Host::new();
+    for (i, k) in keys.iter().enumerate() {
+        h.sessions.push(session(i as u64 + 1, k));
+    }
+    HostActor::start(h)
+}
+
+// ---- the mailbox ----
+
+#[test]
+fn messages_run_one_at_a_time_in_order_on_the_actor_thread() {
+    let actor = actor_with(&[]);
+    let h = actor.handle();
+    let order = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
+    for n in 0..20 {
+        let o = order.clone();
+        h.post(move |_| o.lock().unwrap().push(n));
+    }
+    let name = h.call("order", |_| std::thread::current().name().map(str::to_string)).unwrap();
+    assert_eq!(name.as_deref(), Some("moe-host-actor"));
+    assert_eq!(*order.lock().unwrap(), (0..20).collect::<Vec<_>>(), "FIFO: the call came after the posts");
+    assert_ne!(std::thread::current().name(), name.as_deref(), "not the caller's thread");
+}
+
+#[test]
+fn a_call_may_borrow_from_the_callers_stack() {
+    let actor = actor_with(&["a"]);
+    let h = actor.handle();
+    let wanted = String::from("a");
+    let found = h.read("borrow", |host| host.sessions.iter().any(|s| s.key == wanted)).unwrap();
+    assert!(found);
+    let mut local = vec![1, 2, 3];
+    let n = h.call("borrow mut", |_| local.push(4)).map(|()| local.len());
+    assert_eq!(n, Some(4));
+}
+
+#[test]
+fn the_snapshot_holds_the_change_when_the_call_returns() {
+    let actor = actor_with(&["a", "b"]);
+    let h = actor.handle();
+    for round in 0..200 {
+        h.call("rename", move |host| host.sessions[0].title = format!("t{round}")).unwrap();
+        assert_eq!(h.snapshot().sessions[0].title, format!("t{round}"), "published before the caller was woken");
+    }
+}
+
+#[test]
+fn a_read_does_not_republish_and_a_call_does() {
+    let actor = actor_with(&["a"]);
+    let h = actor.handle();
+    let before = h.snapshot();
+    h.read("noop", |_| ()).unwrap();
+    assert!(std::sync::Arc::ptr_eq(&before, &h.snapshot()));
+    h.call("noop", |_| ()).unwrap();
+    assert!(!std::sync::Arc::ptr_eq(&before, &h.snapshot()));
+}
+
+#[test]
+fn a_panic_in_a_message_reaches_the_caller_and_the_actor_keeps_serving() {
+    let actor = actor_with(&["a"]);
+    let h = actor.handle();
+    let caught = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| h.call("boom", |_| panic!("boom"))));
+    assert!(caught.is_err(), "the caller sees the panic, as it did when Host was in the entity");
+    assert_eq!(h.read("still here", |host| host.sessions.len()), Some(1));
+}
+
+#[test]
+fn a_message_that_waits_too_long_in_the_mailbox_is_cancelled_and_never_runs() {
+    let actor = HostActor::start_with_budget(Host::new(), Duration::from_millis(80));
+    let h = actor.handle();
+    let (release, hold) = std::sync::mpsc::channel::<()>();
+    h.post(move |_| {
+        hold.recv().ok();
+    });
+    let ran = std::sync::Arc::new(AtomicUsize::new(0));
+    let r = ran.clone();
+    let started = Instant::now();
+    let out = h.call("late", move |_| {
+        r.fetch_add(1, Ordering::SeqCst);
+    });
+    assert!(out.is_none(), "the caller gave up");
+    assert!(started.elapsed() < Duration::from_secs(2));
+    release.send(()).unwrap();
+    // The actor is free again and the cancelled message is skipped.
+    assert_eq!(h.read("after", |_| 7), Some(7));
+    assert_eq!(ran.load(Ordering::SeqCst), 0, "a cancelled message never runs (its borrows are gone)");
+}
+
+#[test]
+fn a_call_on_a_stopped_actor_is_refused_not_hung() {
+    let actor = actor_with(&[]);
+    let h: HostHandle = actor.handle();
+    drop(actor);
+    assert!(h.call("gone", |_| ()).is_none());
+    assert!(h.read("gone", |_| ()).is_none());
+}
+
+#[test]
+fn the_hook_runs_after_each_message_and_on_a_wake() {
+    let actor = actor_with(&[]);
+    let h = actor.handle();
+    let n = std::sync::Arc::new(AtomicUsize::new(0));
+    let c = n.clone();
+    h.set_hook(move |_| {
+        c.fetch_add(1, Ordering::SeqCst);
+    });
+    h.call("one", |_| ()).unwrap();
+    h.call("two", |_| ()).unwrap();
+    assert_eq!(n.load(Ordering::SeqCst), 2);
+    h.wake();
+    h.read("sync", |_| ()).unwrap();
+    assert_eq!(n.load(Ordering::SeqCst), 4, "the wake ran the hook, and so did the read after it");
+    h.call_quiet("quiet", |_| ()).unwrap();
+    assert_eq!(n.load(Ordering::SeqCst), 4, "a quiet call skips the hook");
+}
+
+#[test]
+fn a_wait_inside_a_frame_is_counted() {
+    let actor = actor_with(&[]);
+    let h = actor.handle();
+    let before = moe_host::actor::render_waits();
+    h.read("outside a frame", |_| ()).unwrap();
+    assert_eq!(moe_host::actor::render_waits(), before);
+    {
+        let _frame = moe_host::actor::render_scope();
+        h.read("inside a frame", |_| ()).unwrap();
+    }
+    assert_eq!(moe_host::actor::render_waits(), before + 1);
+    assert!(moe_host::actor::render_wait_names().contains(&"inside a frame"));
+}
+
+#[test]
+fn the_mailbox_reports_its_latency_and_depth() {
+    let actor = actor_with(&[]);
+    let h = actor.handle();
+    moe_host::actor::take_stats();
+    for _ in 0..50 {
+        h.read("stat", |_| ()).unwrap();
+    }
+    let s = moe_host::actor::take_stats();
+    assert!(s.calls >= 50 && s.max_queue >= 1, "{s:?}");
+}
+
+// ---- the invariants, through the actor ----
+
+/// ADR 0031/0033: the callbacks of a replaced connection change nothing; only the current generation acts.
+#[test]
+fn generation_guards_hold_on_the_actor() {
+    let actor = actor_with(&["g"]);
+    let h = actor.handle();
+    let old = h
+        .call("supersede", |host| {
+            host.sessions[0].reattaching = true;
+            let old = host.sessions[0].connection.generation();
+            host.sessions[0].connection.advance();
+            host.reattach_superseded(1, old);
+            assert!(host.sessions[0].reattaching, "someone else owns the state now");
+            host.sessions[0].acp_id = Some("a".into());
+            host.sessions[0].running = true;
+            host.reattach_failed(1, old);
+            assert!(host.sessions[0].running && host.sessions[0].acp_id.is_some(), "a stale failure changes nothing");
+            old
+        })
+        .unwrap();
+    let now = h.call("current", |host| host.sessions[0].connection.generation()).unwrap();
+    assert!(now > old);
+    let (stale, fresh) = h.read("is_current", |host| (moe_host::connect::is_current_connection(&host.sessions, 1, old), moe_host::connect::is_current_connection(&host.sessions, 1, now))).unwrap();
+    assert!(!stale && fresh);
+    h.call("fail now", move |host| host.reattach_failed(1, now)).unwrap();
+    let s = h.snapshot();
+    assert!(!s.sessions[0].running && !s.sessions[0].reattaching && s.sessions[0].acp_id.is_none(), "the current generation's failure clears the state");
+}
+
+/// ADR 0042: a reattach needs an agent session, a live holder and a loaded transcript; without them it does nothing, and the
+/// plan is decided on the actor with nothing left half-set.
+#[test]
+fn the_reattach_plan_is_decided_on_the_actor() {
+    let actor = actor_with(&["r"]);
+    let h = actor.handle();
+    assert!(h.call("no acp id", |host| host.begin_reattach(1)).unwrap().is_none());
+    h.call("acp id", |host| host.sessions[0].acp_id = Some("acp".into())).unwrap();
+    assert!(h.call("no holder", |host| host.begin_reattach(1)).unwrap().is_none(), "no holder is alive for this key");
+    assert!(!h.snapshot().sessions[0].reattaching, "nothing was left marked in flight");
+    h.call("unloaded", |host| host.sessions[0].transcript_loaded = false).unwrap();
+    assert!(h.call("unloaded", |host| host.begin_reattach(1)).unwrap().is_none());
+}
+
+/// `now` interrupts a running turn, `next` joins it (steer) where the agent can, `later` waits; an idle session just sends.
+#[test]
+fn steer_priority_now_next_later_is_decided_on_the_actor() {
+    let actor = actor_with(&["claude", "agy"]);
+    let h = actor.handle();
+    h.call("setup", |host| {
+        host.sessions[0].running = true;
+        host.sessions[1].agent = AgentKind::Agy;
+        host.sessions[1].running = true;
+    })
+    .unwrap();
+    let ask = |id: u64, p: &'static str| h.read("delivery", move |host| host.delivery_how(false, id, p)).unwrap();
+    assert_eq!(ask(1, "now"), Ok(Delivery::Interrupt));
+    assert_eq!(ask(1, "next"), Ok(Delivery::Steer));
+    assert_eq!(ask(1, "later"), Ok(Delivery::Queue));
+    assert_eq!(ask(2, "next"), Ok(Delivery::Queue), "agy speaks plain ACP: no steer, so next waits for the turn's end");
+    assert!(ask(1, "soon").is_err());
+    h.call("idle", |host| host.sessions[0].running = false).unwrap();
+    for p in ["now", "next", "later"] {
+        assert_eq!(ask(1, p), Ok(Delivery::Send), "idle: a turn of its own");
+    }
+}
+
+/// #314: a worker or reviewer holding an older lease epoch than the card's current one is fenced out before anything is written, even
+/// when it races the re-lease: the actor takes one message at a time, so the check and the write never interleave with another.
+#[test]
+fn the_lease_epoch_fence_is_a_check_and_set_on_the_actor() {
+    use moe_host::orchestra::cards::set_deps_fenced;
+    let actor = actor_with(&[]);
+    let h = actor.handle();
+    let db = std::sync::Arc::new(std::sync::Mutex::new(moe_db::Db::memory().unwrap()));
+    let mk = |t: &str| db.lock().unwrap().add_card(&moe_db::NewCard { project: "p".into(), title: t.into(), ..Default::default() }).unwrap();
+    let (a, b, c) = (mk("a"), mk("b"), mk("c"));
+    db.lock().unwrap().set_card_deps(c, &[a]).unwrap();
+    let e1 = db.lock().unwrap().lease(c, "w1", None, None, Duration::from_secs(60)).unwrap();
+    assert_eq!(db.lock().unwrap().expire_leases(i64::MAX / 2).unwrap().len(), 1);
+    let e2 = db.lock().unwrap().lease(c, "w2", None, None, Duration::from_secs(60)).unwrap();
+    assert!(e2 > e1);
+    // The fenced worker's writes race each other from four threads; every one goes through the mailbox and every one is refused.
+    let refused = std::sync::Arc::new(AtomicUsize::new(0));
+    let threads: Vec<_> = (0..4)
+        .map(|_| {
+            let (h, db, refused) = (h.clone(), db.clone(), refused.clone());
+            std::thread::spawn(move || {
+                for _ in 0..25 {
+                    let r = h.call("stale write", |_| set_deps_fenced(&mut db.lock().unwrap(), "worker", c, Some(e1), &[b])).unwrap();
+                    if r.is_err() {
+                        refused.fetch_add(1, Ordering::SeqCst);
+                    }
+                }
+            })
+        })
+        .collect();
+    for t in threads {
+        t.join().unwrap();
+    }
+    assert_eq!(refused.load(Ordering::SeqCst), 100, "a stale epoch never wins");
+    assert_eq!(db.lock().unwrap().card_deps(c).unwrap(), vec![a], "dependencies untouched");
+    // The current holder writes, and a missing epoch or an unknown card fails closed.
+    assert!(h.call("current", |_| set_deps_fenced(&mut db.lock().unwrap(), "worker", c, Some(e2), &[b])).unwrap().is_ok());
+    assert!(h.call("no epoch", |_| set_deps_fenced(&mut db.lock().unwrap(), "worker", c, None, &[])).unwrap().is_err());
+    assert!(h.call("unknown", |_| set_deps_fenced(&mut db.lock().unwrap(), "reviewer", 9_999, Some(1), &[])).unwrap().is_err());
+    assert_eq!(db.lock().unwrap().card_deps(c).unwrap(), vec![b]);
+}
+
+// ---- what an old build wrote ----
+
+/// ADR 0035/0038/0045, card #500: the pre-card-500 database still reads through the actor, item for item, and its pending queues
+/// land on the sessions the same way.
+#[test]
+fn the_pre_card_500_fixture_loads_through_the_actor() {
+    let fixture = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/pre-card-500.db");
+    let dir = moe_tmp::TempPath::dir("moe-actor-fixture");
+    let copy = dir.path().join("moe.db");
+    std::fs::copy(&fixture, &copy).unwrap();
+    let actor = actor_with(&["fixture-session"]);
+    let h = actor.handle();
+    let n = h
+        .call("load fixture", move |host| {
+            let db = moe_db::Db::open(&copy).unwrap();
+            let loaded = moe_host::store::load_transcripts(&db, &["fixture-session".to_string()]).unwrap().remove(0);
+            host.sessions[0].transcript_loaded = false;
+            assert!(host.sessions[0].apply_transcript(loaded.t));
+            host.sessions[0].t.items.len()
+        })
+        .unwrap();
+    assert_eq!(n, 120);
+    assert_eq!(h.snapshot().sessions[0].t.items.len(), 120, "the snapshot shares the blocks the actor holds");
+}

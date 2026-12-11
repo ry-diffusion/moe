@@ -217,6 +217,7 @@ impl<R> Drop for DropGuard<R> {
 /// The shell's end of the mailbox. Cheap to clone; every clone talks to the same actor.
 #[derive(Clone)]
 pub struct HostHandle {
+    budget: Duration,
     tx: Sender<Msg>,
     snapshot: Arc<RwLock<Arc<Snapshot>>>,
     queued: Arc<AtomicU64>,
@@ -231,6 +232,11 @@ pub struct HostActor {
 impl HostActor {
     /// Moves `host` onto its own thread. The first snapshot is published before this returns.
     pub fn start(host: Host) -> Self {
+        Self::start_with_budget(host, QUEUE_BUDGET)
+    }
+
+    /// [`Self::start`] with another queue budget (the tests shorten it).
+    pub fn start_with_budget(host: Host, budget: Duration) -> Self {
         let (tx, rx) = channel::<Msg>();
         let snapshot = Arc::new(RwLock::new(Arc::new(Snapshot::of(&host))));
         let queued = Arc::new(AtomicU64::new(0));
@@ -266,7 +272,7 @@ impl HostActor {
             })
             .map_err(|e| tracing::error!(error = %e, "host actor thread did not start"))
             .ok();
-        Self { handle: HostHandle { tx, snapshot, queued }, thread }
+        Self { handle: HostHandle { budget, tx, snapshot, queued }, thread }
     }
 
     pub fn handle(&self) -> HostHandle {
@@ -276,6 +282,7 @@ impl HostActor {
 
 impl Drop for HostActor {
     fn drop(&mut self) {
+        self.handle.queued.fetch_add(1, Ordering::Relaxed);
         self.handle.tx.send(Msg::Stop).ok();
         if let Some(t) = self.thread.take() {
             t.join().ok();
@@ -399,7 +406,7 @@ impl HostHandle {
                 State::Cancelled => unreachable!("only this thread cancels"),
                 State::Pending => {
                     *g = State::Pending;
-                    let left = QUEUE_BUDGET.saturating_sub(started.elapsed());
+                    let left = self.budget.saturating_sub(started.elapsed());
                     if left.is_zero() {
                         *g = State::Cancelled;
                         tracing::error!(name, waited_ms = started.elapsed().as_millis() as u64, "host call gave up in the mailbox; it will not run");
@@ -423,3 +430,4 @@ impl HostHandle {
         out
     }
 }
+

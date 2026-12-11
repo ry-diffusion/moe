@@ -399,52 +399,59 @@ impl Session {
     /// live connection state (the generation lock, send slots). The transcript's items are shared blocks, so
     /// this copies pointers, not the conversation (ADR 0060).
     pub fn read_copy(&self) -> Session {
-        let mut c = Session::new(self.id, self.agent, self.cwd.clone(), self.level);
-        c.title.clone_from(&self.title);
-        c.t = self.t.clone();
-        c.transcript_unreadable = self.transcript_unreadable;
-        c.transcript_loaded = self.transcript_loaded;
-        c.transcript_loading = self.transcript_loading;
-        c.client.clone_from(&self.client);
-        c.acp_id.clone_from(&self.acp_id);
-        c.connecting = self.connecting;
-        c.reattaching = self.reattaching;
-        c.running = self.running;
-        c.turn_started = self.turn_started;
-        c.applying_model = self.applying_model;
-        c.rounds = self.rounds;
-        c.queue.clone_from(&self.queue);
-        c.parent = self.parent;
-        c.branch_name.clone_from(&self.branch_name);
-        c.models.clone_from(&self.models);
-        c.model.clone_from(&self.model);
-        c.effort.clone_from(&self.effort);
-        c.choice_dirty = self.choice_dirty;
-        c.last_activity = self.last_activity;
-        c.failed = self.failed;
-        c.connect_retried = self.connect_retried;
-        c.key.clone_from(&self.key);
-        c.archived = self.archived;
-        c.replaying = self.replaying;
-        c.fork_context = self.fork_context;
-        c.inject_memory = self.inject_memory;
-        c.perm_mode.clone_from(&self.perm_mode);
-        c.role.clone_from(&self.role);
-        c.card_id = self.card_id;
-        c.worktree.clone_from(&self.worktree);
-        c.last_seq = self.last_seq;
-        c.queued.clone_from(&self.queued);
-        c.queue_collapsed = self.queue_collapsed;
-        c.preamble.clone_from(&self.preamble);
-        c.idle_compacted_at = self.idle_compacted_at;
-        c.idle_compact_failed_at = self.idle_compact_failed_at;
-        c.idle_compact_failures = self.idle_compact_failures;
-        c.idle_compacting = self.idle_compacting;
-        c.sleep_cut = self.sleep_cut;
-        c.user_stopped = self.user_stopped;
-        c.profile_id.clone_from(&self.profile_id);
-        c.title_locked = self.title_locked;
-        c
+        Session {
+            id: self.id,
+            agent: self.agent,
+            cwd: self.cwd.clone(),
+            title: self.title.clone(),
+            t: self.t.clone(),
+            transcript_unreadable: self.transcript_unreadable,
+            transcript_loaded: self.transcript_loaded,
+            transcript_loading: self.transcript_loading,
+            connection: AgentConnection::default(),
+            client: self.client.clone(),
+            acp_id: self.acp_id.clone(),
+            connecting: self.connecting,
+            reattaching: self.reattaching,
+            running: self.running,
+            turn_started: self.turn_started,
+            applying_model: self.applying_model,
+            rounds: self.rounds,
+            level: self.level,
+            queue: self.queue.clone(),
+            parent: self.parent,
+            branch_name: self.branch_name.clone(),
+            models: self.models.clone(),
+            model: self.model.clone(),
+            effort: self.effort.clone(),
+            choice_dirty: self.choice_dirty,
+            last_activity: self.last_activity,
+            failed: self.failed,
+            connect_retried: self.connect_retried,
+            key: self.key.clone(),
+            archived: self.archived,
+            replaying: self.replaying,
+            fork_context: self.fork_context,
+            inject_memory: self.inject_memory,
+            perm_mode: self.perm_mode.clone(),
+            role: self.role.clone(),
+            card_id: self.card_id,
+            worktree: self.worktree.clone(),
+            last_seq: self.last_seq,
+            queued: self.queued.clone(),
+            send_slots: std::collections::VecDeque::new(),
+            next_slot: 0,
+            queue_collapsed: self.queue_collapsed,
+            preamble: self.preamble.clone(),
+            idle_compacted_at: self.idle_compacted_at,
+            idle_compact_failed_at: self.idle_compact_failed_at,
+            idle_compact_failures: self.idle_compact_failures,
+            idle_compacting: self.idle_compacting,
+            sleep_cut: self.sleep_cut,
+            user_stopped: self.user_stopped,
+            profile_id: self.profile_id.clone(),
+            title_locked: self.title_locked,
+        }
     }
 
     /// Reserves the next place in the send order for a prompt that is still being encoded.
