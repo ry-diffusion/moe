@@ -322,7 +322,7 @@ impl Moe {
         };
         let node = d.node_id();
         let scale = render_scale(d.size.0, d.size.1);
-        let root = self.host.current.and_then(|s| self.project_of(s)).unwrap_or_else(|| self.cwd.clone());
+        let root = self.current_id().and_then(|s| self.project_of(s)).unwrap_or_else(|| self.cwd.clone());
         let doc = d.meta.doc.clone();
         cx.spawn(async move |this, cx| {
             let f = Arc::new(cx.background_executor().spawn(async move { fetch(&root, &doc, node, scale) }).await);
@@ -337,7 +337,7 @@ impl Moe {
             if let Some(pending) = pending {
                 let _ = pending.wh.update(cx, |_, window, cx| {
                     let _ = this.update(cx, |this, cx| {
-                        if this.host.current == pending.sid {
+                        if this.current_id() == pending.sid {
                             this.submit_message(window, pending.defer, cx);
                         }
                     });

@@ -83,7 +83,7 @@ impl Moe {
     /// Applies plugin notification changes and expires old toasts; true when the stack changed.
     pub(crate) fn pump_toasts(&mut self) -> bool {
         let now = self.boot_started.elapsed().as_millis() as u64;
-        let ops = self.host.plugins.take_notes();
+        let ops = self.take_plugin_notes();
         let mut changed = !ops.is_empty();
         for op in ops {
             self.toasts.apply(op, now);

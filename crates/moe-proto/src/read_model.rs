@@ -71,6 +71,8 @@ pub trait SessionRead {
     fn title(&self) -> &str;
     fn running(&self) -> bool;
     fn connecting(&self) -> bool;
+    /// A prompt is in flight: the turn is running or the agent is still connecting.
+    fn turn_active(&self) -> bool;
     /// A turn in flight, or the agent woken by a background task.
     fn working(&self) -> bool;
     /// Real conversation or activity, not an empty shell.

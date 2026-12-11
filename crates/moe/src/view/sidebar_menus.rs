@@ -15,7 +15,7 @@ fn migrate_options(moe: &Moe) -> Vec<MigrateOpt> {
     let mut out: Vec<MigrateOpt> = vec![];
     for a in AgentKind::ALL {
         let models = moe.models_for(a);
-        let extras: Vec<&moe_host::accounts::AgentProfile> = moe.agent_profiles().iter().filter(|p| p.agent_kind() == Some(a)).collect();
+        let extras: Vec<&moe_ui::mirror::ProfileInfo> = moe.agent_profiles().iter().filter(|p| AgentKind::from_code(&p.agent) == Some(a)).collect();
         let def_header = if extras.is_empty() { a.name().to_string() } else { format!("{} ({default_lbl})", a.name()) };
         out.push((a, None, def_header, models.clone()));
         for prof in extras {
@@ -336,14 +336,14 @@ mod tests {
             vcx.run_until_parked();
             calls() - before
         };
-        m.update(vcx, |m, _| m.host.projects.clear());
+        m.update(vcx, |m, _| m.set_projects_for_test(vec![]));
         // The first frames after startup can schedule a follow-up frame (settings and board loads landing under load),
         // which counts an extra composer `models_for`. Settle them first so both measured renders are steady-state.
         for _ in 0..3 {
             render(&m, vcx);
         }
         let none = render(&m, vcx);
-        m.update(vcx, |m, _| m.host.projects = (0..5).map(|n| format!("/tmp/p352-{n}").into()).collect());
+        m.update(vcx, |m, _| m.set_projects_for_test((0..5).map(|n| format!("/tmp/p352-{n}").into()).collect()));
         let five = render(&m, vcx);
         assert_eq!(five, none, "five project rows must cost no more models_for calls than none");
         let before = calls();
