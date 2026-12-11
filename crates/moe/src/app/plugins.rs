@@ -82,33 +82,8 @@ impl Moe {
         if self.door_settings_stale() {
             self.refresh_settings();
         }
-        // Poll Claude plan usage limits on startup and every 3 minutes in the background.
-        if self.door_limits_due() {
-            self.refresh_claude_limits(cx);
-        }
-    }
-
-    pub fn refresh_claude_limits(&mut self, cx: &mut Context<Self>) {
-        let Some(profiles) = self.door_limits_begin() else { return };
-        cx.spawn(async move |this, cx| {
-            let (fetched, idle_on) = cx.background_executor().spawn(async move { (moe_host::board::fetch_limits(&profiles), moe_host::session::idle_compaction_enabled()) }).await;
-            let _ = this.update(cx, |this, cx| {
-                let mut changed = this.idle_compaction_enabled != idle_on;
-                this.idle_compaction_enabled = idle_on;
-                let applied = this.door_apply_limits(fetched, super::sleep::now_secs());
-                changed |= applied.changed;
-                for (kind, pid) in applied.hit {
-                    this.quota_hit(kind, pid.as_deref(), cx);
-                }
-                for (kind, pid) in applied.free {
-                    this.quota_free_seen(kind, pid.as_deref(), cx);
-                }
-                if changed {
-                    cx.notify();
-                }
-            });
-        })
-        .detach();
+        // Poll plan usage limits on startup and every 3 minutes: the Host fetches and applies them (card #509).
+        self.door_poll_limits_if_due();
     }
 
     /// Reads the board once (cards plus batched events, frames, blockers, council), rebuilds every
