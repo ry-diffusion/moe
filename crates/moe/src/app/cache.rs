@@ -19,25 +19,22 @@ pub struct CardBrief {
 impl Moe {
     /// A card's project, branch and whether it is done, from the cards cache (a borrow of the cache, no copy of the card).
     pub fn card_brief(&self, id: i64) -> Option<CardBrief> {
-        let c = self.host.cards_by_id.get(&id)?;
-        Some(CardBrief { project: PathBuf::from(&c.project), branch: c.branch.clone().unwrap_or_default(), done: c.lane == "done" })
+        self.door_card_brief(id)
     }
 
     /// The title of a card, from the cards cache.
-    pub fn card_title(&self, id: i64) -> Option<&str> {
-        self.host.cards_by_id.get(&id).map(|c| c.title.as_str())
+    pub fn card_title(&self, id: i64) -> Option<String> {
+        self.door_card_title(id)
     }
 
     /// A card's lane and the flags its badge shows: (lane, sent back, in review, being integrated).
-    pub fn card_badge_state(&self, id: i64) -> Option<(&str, bool, bool, bool)> {
-        let c = self.host.cards_by_id.get(&id)?;
-        let (back, reviewing) = self.host.card_flags.get(&id).copied().unwrap_or_default();
-        Some((c.lane.as_str(), back, reviewing, self.host.integrating == Some(id)))
+    pub fn card_badge_state(&self, id: i64) -> Option<(String, bool, bool, bool)> {
+        self.door_card_badge_state(id)
     }
 
     /// The persona name of the worker on `card_id`, if it has one.
-    pub fn persona_name(&self, card_id: i64) -> Option<&str> {
-        self.host.personas_by_card.get(&card_id).map(|p| p.name.as_str())
+    pub fn persona_name(&self, card_id: i64) -> Option<String> {
+        self.door_persona_name(card_id)
     }
 
     /// The projects the sidebar lists, from the mirror (a borrow, replaced only when the list changes).
@@ -46,13 +43,13 @@ impl Moe {
     }
 
     /// The git worktrees of `project`.
-    pub fn worktrees_of(&self, project: &std::path::Path) -> &[moe_host::projects::Worktree] {
-        self.host.worktrees.get(project).map_or(&[], Vec::as_slice)
+    pub fn worktrees_of(&self, project: &std::path::Path) -> Vec<moe_host::projects::Worktree> {
+        self.door_worktrees_of(project)
     }
 
     /// The keep-awake guard: `Some(sessions holding it)` while one is held.
     pub fn keep_awake_hold(&self) -> Option<usize> {
-        self.host.keep_awake.is_some().then_some(self.host.keep_awake_count)
+        self.door_keep_awake_hold()
     }
 
     /// Sets the project list the way a test needs it, mirror included.

@@ -933,3 +933,34 @@ impl Moe {
         self.host.watches_remove(ids)
     }
 }
+
+impl Moe {
+    // ---- what the sidebar and the task manager read of the cards cache (card #464) ----
+    pub(crate) fn door_card_brief(&self, id: i64) -> Option<super::cache::CardBrief> {
+        let c = self.host.cards_by_id.get(&id)?;
+        Some(super::cache::CardBrief { project: std::path::PathBuf::from(&c.project), branch: c.branch.clone().unwrap_or_default(), done: c.lane == "done" })
+    }
+
+    pub(crate) fn door_card_title(&self, id: i64) -> Option<String> {
+        self.host.cards_by_id.get(&id).map(|c| c.title.clone())
+    }
+
+    /// (lane, sent back, in review, being integrated)
+    pub(crate) fn door_card_badge_state(&self, id: i64) -> Option<(String, bool, bool, bool)> {
+        let c = self.host.cards_by_id.get(&id)?;
+        let (back, reviewing) = self.host.card_flags.get(&id).copied().unwrap_or_default();
+        Some((c.lane.clone(), back, reviewing, self.host.integrating == Some(id)))
+    }
+
+    pub(crate) fn door_persona_name(&self, card: i64) -> Option<String> {
+        self.host.personas_by_card.get(&card).map(|p| p.name.clone())
+    }
+
+    pub(crate) fn door_worktrees_of(&self, project: &std::path::Path) -> Vec<moe_host::projects::Worktree> {
+        self.host.worktrees.get(project).cloned().unwrap_or_default()
+    }
+
+    pub(crate) fn door_keep_awake_hold(&self) -> Option<usize> {
+        self.host.keep_awake.is_some().then_some(self.host.keep_awake_count)
+    }
+}
