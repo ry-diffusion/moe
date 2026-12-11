@@ -142,6 +142,14 @@ pub(crate) fn moe(cx: &mut TestAppContext) -> (Entity<Moe>, &mut VisualTestConte
     (view, vcx)
 }
 
+/// What `pending_queues` holds on disk once every message posted so far ran and the writer drained: the barrier is an empty call
+/// that only returns after the posts before it, then the moe-io flush (card #505; no sleeps).
+pub(crate) fn pending_on_disk(m: &Entity<Moe>, vcx: &mut VisualTestContext) -> moe_host::pending::Snapshot {
+    assert!(m.update(vcx, |m, _| m.barrier()), "the host actor is gone");
+    moe_host::store::flush();
+    moe_host::store::load_pending()
+}
+
 /// Adds a session with `key` and `role` to the entity; returns its id.
 pub(crate) fn add_session(moe: &Entity<Moe>, vcx: &mut VisualTestContext, key: &str, role: &str, cwd: &str) -> u64 {
     moe.update(vcx, |m, _| {

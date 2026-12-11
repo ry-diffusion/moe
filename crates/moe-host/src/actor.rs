@@ -231,8 +231,34 @@ impl<R> Drop for DropGuard<R> {
 pub struct HostHandle {
     budget: Duration,
     tx: Sender<Msg>,
-    snapshot: Arc<RwLock<Arc<Snapshot>>>,
+    publisher: Publisher,
     queued: Arc<AtomicU64>,
+}
+
+type Notifier = Arc<dyn Fn() + Send + Sync>;
+
+/// Where the actor puts the snapshot, counts the versions and tells the shell a new one is there (card #505).
+#[derive(Clone)]
+struct Publisher {
+    snapshot: Arc<RwLock<Arc<Snapshot>>>,
+    version: Arc<AtomicU64>,
+    notifier: Arc<Mutex<Option<Notifier>>>,
+}
+
+impl Publisher {
+    /// Stores a fresh snapshot of `h` and bumps the version.
+    fn store(&self, h: &Host) {
+        *self.snapshot.write().unwrap_or_else(std::sync::PoisonError::into_inner) = Arc::new(Snapshot::of(h));
+        self.version.fetch_add(1, Ordering::Release);
+    }
+
+    /// Wakes the shell, if it asked to be woken: it re-reads the snapshot on its own thread.
+    fn notify(&self) {
+        let n = self.notifier.lock().unwrap_or_else(std::sync::PoisonError::into_inner).clone();
+        if let Some(n) = n {
+            n();
+        }
+    }
 }
 
 /// Owns the thread. Dropping it stops the actor after the messages already queued (the Host drops there, on its own thread).
@@ -250,9 +276,9 @@ impl HostActor {
     /// [`Self::start`] with another queue budget (the tests shorten it).
     pub fn start_with_budget(host: Host, budget: Duration) -> Self {
         let (tx, rx) = channel::<Msg>();
-        let snapshot = Arc::new(RwLock::new(Arc::new(Snapshot::of(&host))));
+        let publisher = Publisher { snapshot: Arc::new(RwLock::new(Arc::new(Snapshot::of(&host)))), version: Arc::new(AtomicU64::new(0)), notifier: Arc::default() };
         let queued = Arc::new(AtomicU64::new(0));
-        let (snap, q) = (snapshot.clone(), queued.clone());
+        let (snap, q) = (publisher.clone(), queued.clone());
         let thread = std::thread::Builder::new()
             .name("moe-host-actor".into())
             .spawn(move || {
@@ -270,10 +296,13 @@ impl HostActor {
                             }
                         }
                         Msg::Run { job, publish, hook: run_hook } => {
-                            job(&mut host);
+                            // A posted message nobody waits for: a panic in it must not end the actor.
+                            if catch_unwind(AssertUnwindSafe(|| job(&mut host))).is_err() {
+                                tracing::error!("a posted host message panicked; the actor goes on");
+                            }
                             if publish {
-                                let next = Arc::new(Snapshot::of(&host));
-                                *snap.write().unwrap_or_else(std::sync::PoisonError::into_inner) = next;
+                                snap.store(&host);
+                                snap.notify();
                             }
                             if run_hook && let Some(h) = hook.as_mut() {
                                 h(&mut host);
@@ -285,7 +314,7 @@ impl HostActor {
             })
             .map_err(|e| tracing::error!(error = %e, "host actor thread did not start"))
             .ok();
-        Self { handle: HostHandle { budget, tx, snapshot, queued }, thread }
+        Self { handle: HostHandle { budget, tx, publisher, queued }, thread }
     }
 
     pub fn handle(&self) -> HostHandle {
@@ -317,7 +346,7 @@ fn erase<'a>(job: Box<dyn FnOnce(&mut Host) + Send + 'a>) -> Job {
 impl HostHandle {
     /// The sessions as the actor last published them. Never waits: this is what a render reads.
     pub fn snapshot(&self) -> Arc<Snapshot> {
-        self.snapshot.read().unwrap_or_else(std::sync::PoisonError::into_inner).clone()
+        self.publisher.snapshot.read().unwrap_or_else(std::sync::PoisonError::into_inner).clone()
     }
 
     /// Runs `f` on the actor and waits for its answer (a handler, never a render). The sessions are republished afterwards.
@@ -351,12 +380,52 @@ impl HostHandle {
         }
     }
 
+    /// [`Self::post`] with the name of the door method, for the log when the message panics.
+    pub fn post_named(&self, name: &'static str, f: impl FnOnce(&mut Host) + Send + 'static) {
+        self.post(move |h| {
+            if catch_unwind(AssertUnwindSafe(|| f(h))).is_err() {
+                tracing::error!(name, "a posted host message panicked");
+            }
+        });
+    }
+
     /// Runs `f` on the actor without waiting. The sessions are republished after it.
     pub fn post(&self, f: impl FnOnce(&mut Host) + Send + 'static) {
         self.queued.fetch_add(1, Ordering::Relaxed);
         if self.tx.send(Msg::Run { job: Box::new(f), publish: true, hook: true }).is_err() {
             self.queued.fetch_sub(1, Ordering::Relaxed);
         }
+    }
+
+    /// How many snapshots the actor has published. A shell that missed a wake-up (or got them out of order) compares it with the
+    /// version of the snapshot it holds and re-reads: the snapshot is the truth, the wake-up is only a hint (card #505).
+    pub fn version(&self) -> u64 {
+        self.publisher.version.load(Ordering::Acquire)
+    }
+
+    /// Registers what runs (on the actor's thread, so keep it tiny and never wait in it) after a posted message published a snapshot.
+    pub fn set_notifier(&self, f: impl Fn() + Send + Sync + 'static) {
+        *self.publisher.notifier.lock().unwrap_or_else(std::sync::PoisonError::into_inner) = Some(Arc::new(f));
+    }
+
+    /// Like [`Self::call`] but with an owned message and no wait: the answer is a future the shell awaits inside a `cx.spawn`, the way a
+    /// remote client awaits the typed `Response`. The snapshot is republished before the answer is sent. `None` when the actor is gone.
+    pub fn call_async<R: Send + 'static>(&self, name: &'static str, f: impl FnOnce(&mut Host) -> R + Send + 'static) -> impl std::future::Future<Output = Option<R>> + Send + 'static {
+        let (tx, rx) = futures::channel::oneshot::channel();
+        let publisher = self.publisher.clone();
+        let sent = self.queued.fetch_add(1, Ordering::Relaxed) + 1;
+        MAX_QUEUE.fetch_max(sent, Ordering::Relaxed);
+        let job = move |h: &mut Host| {
+            let r = f(h);
+            publisher.store(h);
+            tx.send(r).ok();
+            publisher.notify();
+        };
+        if self.tx.send(Msg::Run { job: Box::new(job), publish: false, hook: true }).is_err() {
+            self.queued.fetch_sub(1, Ordering::Relaxed);
+            tracing::error!(name, "host actor is gone; async call dropped");
+        }
+        async move { rx.await.ok() }
     }
 
     fn send_and_wait<R: Send>(&self, name: &'static str, publish: bool, hook_after: bool, f: impl FnOnce(&mut Host) -> R + Send) -> Option<R> {
@@ -379,7 +448,7 @@ impl HostHandle {
         let slot = Arc::new(Slot { state: Mutex::new(State::Pending), cv: Condvar::new() });
         let guard = DropGuard(slot.clone());
         let s = slot.clone();
-        let snapshot = self.snapshot.clone();
+        let publisher = self.publisher.clone();
         let job = move |h: &mut Host| {
             let _guard = guard;
             {
@@ -392,7 +461,7 @@ impl HostHandle {
             let r = catch_unwind(AssertUnwindSafe(|| f(h)));
             // Published before the caller is woken: it reads the snapshot as soon as it has its answer.
             if publish {
-                *snapshot.write().unwrap_or_else(std::sync::PoisonError::into_inner) = Arc::new(Snapshot::of(h));
+                publisher.store(h);
             }
             let mut g = s.state.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
             *g = match r {

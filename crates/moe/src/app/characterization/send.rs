@@ -52,7 +52,7 @@ fn queued_messages_keep_order_survive_a_restart_and_the_migrate_handoff_goes_fir
     assert_eq!(m.update(vcx, |m, _| order(m)), want);
 
     moe_host::store::flush();
-    let snap = moe_host::store::load_pending();
+    let snap = crate::app::characterization::pending_on_disk(&m, vcx);
     let saved: Vec<(String, Option<String>)> = snap.queued["snd-k"].iter().map(|q| (q.text.clone(), q.system.clone())).collect();
     assert_eq!(saved, want, "what is saved is what is queued");
 
@@ -69,7 +69,7 @@ fn queued_messages_keep_order_survive_a_restart_and_the_migrate_handoff_goes_fir
         m.persist_pending();
     });
     moe_host::store::flush();
-    assert!(moe_host::store::load_pending().queued.is_empty());
+    assert!(crate::app::characterization::pending_on_disk(&m, vcx).queued.is_empty());
 }
 
 /// Coordinator notices are saved with the queues, keyed by the coordinator's session key, and come back as notices.
@@ -82,7 +82,7 @@ fn coordinator_notices_are_saved_and_restored(cx: &mut TestAppContext) {
         m.persist_pending();
     });
     moe_host::store::flush();
-    assert_eq!(moe_host::store::load_pending().coord_queue["snd-c"], ["card #1 moved", "card #2 moved"]);
+    assert_eq!(crate::app::characterization::pending_on_disk(&m, vcx).coord_queue["snd-c"], ["card #1 moved", "card #2 moved"]);
     m.update(vcx, |m, _| {
         m.with_host(|h| h.coord_queue.clear());
         m.restore_pending();

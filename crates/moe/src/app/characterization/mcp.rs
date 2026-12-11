@@ -189,7 +189,7 @@ fn send_message_next_later_now_on_a_running_session(cx: &mut TestAppContext) {
     assert!(q.iter().all(|(_, sys)| sys.as_deref() == Some("note")), "an agent's message is a note, not the user's bubble");
 
     // ADR 0038: the queue is in the `pending_queues` setting, by session key.
-    let snap = moe_host::store::load_pending();
+    let snap = crate::app::characterization::pending_on_disk(&m, vcx);
     let saved: Vec<&str> = snap.queued["sm-kid"].iter().map(|s| s.text.rsplit('\n').next().unwrap()).collect();
     assert_eq!(saved, ["three", "one", "two"]);
     assert!(snap.queued["sm-kid"].iter().all(|s| s.system.as_deref() == Some("note")));
