@@ -22,7 +22,7 @@ fn tool(id: usize, title: &str) -> serde_json::Value {
 fn band() -> serde_json::Value {
     let text = |t: &str| serde_json::json!({"type": "Text", "props": {}, "children": [t]});
     let btn = |l: &str, h: u64| serde_json::json!({"type": "Button", "props": {}, "press": {"plugin": "p", "handle": h}, "children": [l]});
-    let mut kids: Vec<serde_json::Value> = (0..12).map(|i| serde_json::json!({"type": "Box", "props": {"flexDirection": "row"}, "children": [text(&format!("metric {i}")), text("value")]})).collect();
+    let mut kids: Vec<serde_json::Value> = (0..60).map(|i| serde_json::json!({"type": "Box", "props": {"flexDirection": "row"}, "children": [text(&format!("metric {i}")), text("value")]})).collect();
     kids.push(serde_json::json!({"type": "Box", "props": {"flexDirection": "row"}, "children": [btn("Open", 1), btn("Dismiss", 2)]}));
     serde_json::json!({"type": "Box", "props": {"flexDirection": "column"}, "children": kids})
 }
@@ -77,7 +77,7 @@ fn frame_cost_700_sessions_long_transcript(cx: &mut gpui::TestAppContext) {
             s.t.items.push(Item::Agent { text: format!("answer {i}: {}", "word ".repeat(30)), images: vec![] });
             s.t.apply(&tool(i, if i % 9 == 0 { "Agent: look" } else { "Edit" }));
         }
-        s.t.above_prompt = Some(band());
+        s.t.apply(&serde_json::json!({"sessionId": "s", "update": {"sessionUpdate": "plugin_ui", "tree": band()}}));
         m.host.current = Some(cur);
         cur
     });

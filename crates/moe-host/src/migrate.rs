@@ -238,7 +238,7 @@ mod tests {
         s.turn_started = Some(std::time::Instant::now());
         s.last_seq = 11_355;
         s.t.resume = Some("claude-thread".into());
-        s.t.above_prompt = Some(serde_json::json!({"type": "Text", "props": {"text": "Ponytail stats"}}));
+        s.t.above_prompt = Some(std::sync::Arc::new(serde_json::json!({"type": "Text", "props": {"text": "Ponytail stats"}})));
         s.t.push_user("Original message".into(), vec![]);
         s.t.push_permission(serde_json::json!(1), &serde_json::json!({"toolCall": {"title": "Old permission"}}));
         s.t.push_permission(serde_json::json!(2), &serde_json::json!({"toolCall": {"title": "Answered permission"}}));

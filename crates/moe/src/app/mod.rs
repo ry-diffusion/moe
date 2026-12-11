@@ -148,6 +148,8 @@ pub struct Moe {
     review_cache: std::cell::RefCell<HashMap<u64, (cache::ReviewKey, std::rc::Rc<Vec<(String, usize, usize)>>)>>,
     /// Per session: the items revision and the positions of its subagent tool calls (the inspector's list).
     /// Per session: the items revision and the chat rows built from them.
+    /// The band's analysis, kept while its payload is the same `Arc`.
+    band_cache: std::cell::RefCell<Option<std::rc::Rc<crate::view::BandInfo>>>,
     rows_cache: std::cell::RefCell<HashMap<u64, (u64, std::rc::Rc<Vec<(usize, usize)>>)>>,
     agent_tools_cache: std::cell::RefCell<HashMap<u64, (u64, std::rc::Rc<Vec<usize>>)>>,
     segments_cache: HashMap<(u64, usize), (usize, Arc<Vec<moe_core::Segment>>)>,
@@ -363,6 +365,7 @@ impl Moe {
             review_cache: std::cell::RefCell::default(),
             agent_tools_cache: std::cell::RefCell::default(),
             rows_cache: std::cell::RefCell::default(),
+            band_cache: std::cell::RefCell::default(),
             segments_cache: HashMap::new(),
             composer_empty: true,
             notify_scheduled: false,

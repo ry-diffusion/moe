@@ -22,6 +22,7 @@ mod ask;
 mod bands;
 mod card_badge;
 mod chat;
+pub(crate) use bands::BandInfo;
 pub(crate) use chat::transcript_rows;
 mod chrome;
 mod composer;

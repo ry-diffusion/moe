@@ -70,3 +70,38 @@ fn the_chat_rows_follow_the_transcript(cx: &mut gpui::TestAppContext) {
         assert_eq!(*m.chat_rows(m.sessions().get(id).unwrap()), vec![(0, 1)]);
     });
 }
+
+fn plugin_ui(tree: serde_json::Value) -> serde_json::Value {
+    serde_json::json!({"sessionId": "s", "update": {"sessionUpdate": "plugin_ui", "tree": tree}})
+}
+
+#[gpui::test]
+fn the_band_analysis_follows_the_payload(cx: &mut gpui::TestAppContext) {
+    let (m, vcx) = moe(cx);
+    let id = add_session(&m, vcx, "d481-band", "chat", "/w");
+    let text = |t: &str| serde_json::json!({"type": "Text", "props": {}, "children": [t]});
+    let btn = serde_json::json!({"type": "Button", "props": {}, "press": {"plugin": "p", "handle": 1}, "children": ["Go"]});
+    let note = serde_json::json!({"type": "Box", "props": {"flexDirection": "row"}, "children": [text("copy"), btn]});
+    let plain = serde_json::json!({"type": "Box", "props": {"flexDirection": "row"}, "children": [text("only copy")]});
+    let md = serde_json::json!({"type": "Box", "props": {"flexDirection": "column"}, "children": [{"type": "Markdown", "children": ["# x"]}]});
+    m.update(vcx, |m, _| {
+        let band = |m: &crate::app::Moe| m.sessions().get(id).unwrap().transcript().above_prompt.clone().unwrap();
+        m.session_mut(id).unwrap().t.apply(&plugin_ui(note.clone()));
+        let (a, ia) = (band(m), m.band_info(&band(m)));
+        assert!(ia.facts_of(&a).is_note && !ia.facts_of(&a).rich);
+        // The agent repeats the payload: same pointer, the analysis is not redone.
+        m.session_mut(id).unwrap().t.apply(&plugin_ui(note.clone()));
+        assert!(Rc::ptr_eq(&ia, &m.band_info(&band(m))));
+        // A different payload gets its own analysis.
+        m.session_mut(id).unwrap().t.apply(&plugin_ui(plain.clone()));
+        let (b, ib) = (band(m), m.band_info(&band(m)));
+        assert!(!Rc::ptr_eq(&ia, &ib));
+        assert!(!ib.facts_of(&b).is_note && ib.facts_of(&b).text_row);
+        m.session_mut(id).unwrap().t.apply(&plugin_ui(md.clone()));
+        let (c, ic) = (band(m), m.band_info(&band(m)));
+        assert!(ic.facts_of(&c).rich && !ic.facts_of(&c).text_row);
+        // Cleared and back: never the old analysis.
+        m.session_mut(id).unwrap().t.apply(&plugin_ui(serde_json::Value::Null));
+        assert!(m.sessions().get(id).unwrap().transcript().above_prompt.is_none());
+    });
+}
