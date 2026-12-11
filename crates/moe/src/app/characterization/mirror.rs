@@ -17,7 +17,8 @@ fn the_mirror_follows_the_writers(cx: &mut TestAppContext) {
     std::fs::create_dir_all(&tmp).unwrap();
     m.update(vcx, |m, cx| {
         m.add_project(tmp.clone(), cx);
-        assert!(m.mirror.projects.contains(&tmp) && *m.mirror.projects == m.host.projects);
+        let host_projects = m.with_host(|h| h.projects.clone());
+        assert!(m.mirror.projects.contains(&tmp) && *m.mirror.projects == host_projects);
         let first = m.mirror.projects.clone();
         m.add_project(tmp.clone(), cx);
         assert!(Arc::ptr_eq(&first, &m.mirror.projects), "a no-op write keeps the Arc");
@@ -31,7 +32,7 @@ fn the_mirror_follows_the_writers(cx: &mut TestAppContext) {
         m.set_keep_awake_mode(KeepAwakeMode::Always, cx);
         assert_eq!(m.mirror.keep_awake_mode, KeepAwakeMode::Always);
         m.set_limit_mode(LimitMode::Migrate, cx);
-        assert_eq!((m.mirror.limit_mode, m.host.limit_mode), (LimitMode::Migrate, LimitMode::Migrate));
+        assert_eq!((m.mirror.limit_mode, m.with_host(|h| h.limit_mode)), (LimitMode::Migrate, LimitMode::Migrate));
         m.set_perm_rules(vec![], cx);
     });
 }
