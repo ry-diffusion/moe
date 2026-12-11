@@ -259,3 +259,100 @@ impl Moe {
         !self.host.sleeps.is_empty()
     }
 }
+
+impl Moe {
+    // ---- sessions: the read-model and the edit door, and what the session screens ask ----
+    /// The read model of the sessions (card #460). #502 replaces what is behind it with the session mirror.
+    pub(super) fn door_sessions(&self) -> &dyn moe_proto::SessionsRead {
+        &self.host
+    }
+
+    pub(super) fn door_current_id(&self) -> Option<u64> {
+        self.host.current
+    }
+
+    pub(super) fn door_set_current(&mut self, id: Option<u64>) {
+        self.host.current = id;
+    }
+
+    /// The session on screen as the Host's own type. Kept for the callers that still read `Session` fields; they move to
+    /// `current()` (a read model) as they are touched.
+    pub(super) fn door_cur(&self) -> Option<&moe_host::session::Session> {
+        self.host.current.and_then(|id| self.host.session(id))
+    }
+
+    pub(super) fn door_edit(&mut self, sid: u64, edit: super::SessionEdit) -> Option<super::Edited> {
+        self.host.edit(sid, edit)
+    }
+
+    pub(super) fn door_save_all(&self) -> moe_host::store::QuitStats {
+        self.host.save_all()
+    }
+
+    pub(super) fn door_save(&self, sid: u64) {
+        self.host.save(sid);
+    }
+
+    pub(super) fn door_rename_session(&mut self, id: u64, title: &str) {
+        self.host.rename_session(id, title);
+    }
+
+    pub(super) fn door_fork_seed(&self, sid: u64, upto: Option<usize>) -> Option<moe_host::sessions::ForkSeed> {
+        self.host.fork_seed(sid, upto)
+    }
+
+    pub(super) fn door_plant_fork(&mut self, id: u64, seed: moe_host::sessions::ForkSeed) {
+        self.host.plant_fork(id, seed);
+    }
+
+    pub(super) fn door_rewind_session(&mut self, sid: u64, idx: usize) {
+        self.host.rewind_session(sid, idx);
+    }
+
+    pub(super) fn door_halt_session(&mut self, sid: u64) {
+        self.host.halt_session(sid);
+    }
+
+    pub(super) fn door_stop_all_agents(&self) {
+        self.host.sessions.iter().for_each(moe_host::session::stop_agent);
+    }
+
+    /// What a side chat forks from: the main session's agent, folder, title and a markdown of its conversation.
+    pub(super) fn door_side_fork_source(&self, main: u64) -> Option<(moe_acp::AgentKind, std::path::PathBuf, String, String)> {
+        let m = self.host.session(main)?;
+        Some((m.agent, m.cwd.clone(), m.display_title().to_string(), moe_host::sessions::transcript_markdown(m)))
+    }
+
+    pub(super) fn door_archive_sessions(&mut self, ids: &[u64]) {
+        self.host.archive_sessions(ids);
+    }
+
+    pub(super) fn door_delete_sessions(&mut self, ids: Vec<u64>) -> moe_host::sessions::Deleted {
+        self.host.delete_sessions(ids)
+    }
+
+    pub(super) fn door_move_session(&mut self, moved: u64, before: u64) -> bool {
+        self.host.move_session(moved, before)
+    }
+
+    pub(super) fn door_in_worktree(&self, cwd: &std::path::Path) -> bool {
+        self.host.in_worktree(cwd)
+    }
+
+    pub(super) fn door_insert_session(&mut self, agent: moe_acp::AgentKind, cwd: std::path::PathBuf, parent: Option<u64>, branch: Option<String>, level: moe_core::Level, mode: &str) -> u64 {
+        self.host.insert_session(agent, cwd, parent, branch, level, mode)
+    }
+
+    /// Plugins hear that session `sid` took the focus.
+    pub(super) fn door_emit_focus(&mut self, sid: u64) {
+        if let Some(s) = self.host.session(sid) {
+            self.host.plugins.emit(moe_plugins::wit::Event::Focus(moe_host::plugin_glue::wit_session(s)));
+        }
+    }
+
+    /// The notices held for coordinator `id` go with its /clear.
+    pub(super) fn door_forget_coord_notices(&mut self, id: u64) {
+        self.host.coord_queue.remove(&id);
+        self.host.coord_later.remove(&id);
+    }
+}
