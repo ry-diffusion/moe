@@ -86,9 +86,8 @@ fn the_scan_catches_what_it_should() {
 }
 
 /// Types the protocol carries from `moe-core` that still hold a `Value`. The list can only shrink: a new entry fails review.
-/// shortcut: `Tool.input` is the raw argument of an external MCP tool (arbitrary JSON); the opaque `ToolInput` newtype that
-/// removes it is a follow-up card of #491.
-const CORE_EXCEPTIONS: &[&str] = &["Tool.input"];
+/// Empty since card #498: `Tool.input` is the opaque `ToolInput` newtype, so no moe-core type on the wire holds a `Value`.
+const CORE_EXCEPTIONS: &[&str] = &[];
 
 #[test]
 fn the_moe_core_exceptions_are_the_named_ones() {
