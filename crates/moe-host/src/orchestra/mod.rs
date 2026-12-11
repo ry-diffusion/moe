@@ -22,6 +22,7 @@ pub mod picks;
 pub mod prompts;
 pub mod resume;
 pub mod state;
+pub mod target_sweep;
 pub mod tmp_sweep;
 pub mod worktree;
 

@@ -775,6 +775,7 @@ autopilot-off = Autopilot desligado
 autopilot-tip = Autopilot: o Moe integra cards prontos, inicia o próximo card da caixa de entrada quando um worker fica livre e, no projeto do próprio Moe, recompila e reinicia o app num momento calmo. Só chama você quando algo precisa de você. Cards com muito atrito ou impacto irreversível esperam por você antes de um worker começar.
 autopilot-disk-low = Autopilot pausado: pouco disco
 autopilot-disk-low-body = Só { $gb } GB livres; nenhum worker começa e nada integra até haver { $need } GB.
+autopilot-disk-low-body-freed = Só { $gb } GB livres ({ $freed } GB de builds antigos acabaram de ser limpos); nenhum worker começa e nada integra até haver { $need } GB.
 autopilot-landed = { $n ->
     [one] 1 mudança entrou
    *[other] { $n } mudanças entraram

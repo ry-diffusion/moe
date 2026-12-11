@@ -37,6 +37,11 @@ fn board_failure(e: String) -> Failure {
 }
 
 impl Moe {
+    /// Whether an integrate is running: the target sweep leaves integrate targets alone meanwhile (card #495).
+    pub(crate) fn integrate_running(&self) -> bool {
+        self.host.integrating.is_some()
+    }
+
     /// Serves one board write command. `caller` is the session on whose behalf it runs (`None`: the user's own UI);
     /// `epoch` is the lease epoch a host-side caller holds (see the module doc).
     pub fn board_command(&mut self, cmd: &Command, caller: Option<u64>, epoch: Option<i64>, cx: &mut Context<Self>) -> Result<Value, Failure> {
