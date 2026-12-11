@@ -233,7 +233,7 @@ impl Host {
 
     /// Starts the limits poll when it is due (startup, then every 3 minutes): the fetch runs off the actor and lands in [`Self::limits_polled`].
     pub fn poll_limits_if_due(&mut self) {
-        if !self.limits_fetched.is_none_or(|t| t.elapsed() >= std::time::Duration::from_secs(180)) {
+        if self.limits_fetched.is_some_and(|t| t.elapsed() < std::time::Duration::from_secs(180)) {
             return;
         }
         let Some(profiles) = self.limits_begin() else { return };
