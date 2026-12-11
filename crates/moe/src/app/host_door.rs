@@ -770,3 +770,118 @@ impl Moe {
         self.host.restart_now(|| quiet)
     }
 }
+
+impl Moe {
+    // ---- cards, spawn and the board tools (ADR 0051) ----
+    pub(crate) fn door_move_card_unfenced(&mut self, id: i64, lane: &str, note: Option<&str>) -> Result<(moe_db::Card, moe_db::Card), String> {
+        self.host.move_card_unfenced(id, lane, note)
+    }
+
+    pub(crate) fn door_put_card_in_cache(&mut self, card: &moe_db::Card) {
+        self.host.put_card_in_cache(card);
+    }
+
+    /// A card from the cache; the database only when the cache has not seen it yet.
+    pub(crate) fn door_cached_card(&self, id: i64) -> Option<moe_db::Card> {
+        self.host.cached_card(id)
+    }
+
+    pub(crate) fn door_plan_card_move(&mut self, before: &moe_db::Card, card: &moe_db::Card, note: Option<&str>) -> moe_host::orchestra::cards::MovePlan {
+        self.host.plan_card_move(before, card, note)
+    }
+
+    pub(crate) fn door_halt_fenced_worker(&mut self, wid: u64) {
+        self.host.halt_fenced_worker(wid);
+    }
+
+    /// Plugins with the "board" permission hear a move.
+    pub(crate) fn door_plugins_card_moved(&self, card: &moe_db::Card, from: &str) {
+        self.host.plugins.card_moved(card, from);
+    }
+
+    /// A live, unarchived reviewer session works on `card`.
+    pub(crate) fn door_reviewer_live(&self, card: i64) -> bool {
+        self.host.sessions.iter().any(|s| s.role == "reviewer" && s.card_id == Some(card) && !s.archived && s.client.is_some())
+    }
+
+    /// The idle workers whose card is still in building and may have lost its last `board_move` (restart resume).
+    pub(crate) fn door_workers_to_nudge(&self) -> Vec<u64> {
+        let cards = &self.host.cards_by_id;
+        self.host
+            .sessions
+            .iter()
+            .filter(|s| s.role == "worker")
+            .filter_map(|s| {
+                let cid = s.card_id?;
+                let card = cards.get(&cid)?;
+                let owns = card.session_key.as_deref() == Some(s.key.as_str());
+                moe_host::orchestra::resume::should_nudge_worker(&card.lane, owns, s.running, !s.queued.is_empty(), !moe_host::orchestra::cards::needs_brief(s.archived, &s.t.items), s.archived).then_some(s.id)
+            })
+            .collect()
+    }
+
+    /// The workers that never got their first turn (no holder, no ACP session, no agent output), with their card.
+    pub(crate) fn door_unbriefed_workers(&self) -> Vec<(u64, i64)> {
+        self.host.sessions.iter().filter(|s| s.role == "worker" && s.acp_id.is_none() && s.queued.is_empty() && moe_host::orchestra::cards::needs_brief(s.archived, &s.t.items) && !moe_acp::hold::alive(&s.key)).filter_map(|s| Some((s.id, s.card_id?))).collect()
+    }
+
+    /// The session's role (`None` when there is no such session).
+    pub(crate) fn door_session_role(&self, sid: u64) -> Option<String> {
+        self.host.sessions.iter().find(|s| s.id == sid).map(|s| s.role.clone())
+    }
+
+    pub(crate) fn door_session_card(&self, sid: u64) -> Option<i64> {
+        self.host.sessions.iter().find(|s| s.id == sid).and_then(|s| s.card_id)
+    }
+
+    pub(crate) fn door_session_agent(&self, sid: u64) -> Option<moe_acp::AgentKind> {
+        self.host.sessions.iter().find(|s| s.id == sid).map(|s| s.agent)
+    }
+
+    pub(crate) fn door_session_key(&self, sid: u64) -> Option<String> {
+        self.host.sessions.iter().find(|s| s.id == sid).map(|s| s.key.clone())
+    }
+
+    /// A worker whose worktree could not be made: Autopilot must not retry the card, and the session goes (store row too).
+    pub(crate) fn door_undo_worker_spawn(&mut self, sid: u64, card: i64) {
+        self.host.autopilot.spawn_failed.insert(card);
+        if let Some(s) = self.host.sessions.iter().find(|s| s.id == sid) {
+            moe_host::store::delete(&s.key);
+        }
+        self.host.sessions.retain(|s| s.id != sid);
+    }
+
+    pub(crate) fn door_request_integrate(&mut self, id: i64, project: &std::path::Path) -> Result<moe_host::orchestra::integrate::IntegrateJob, moe_host::orchestra::integrate::IntegrateRefusal> {
+        self.host.request_integrate(id, project)
+    }
+
+    pub(crate) fn door_projects(&self) -> Vec<std::path::PathBuf> {
+        self.host.projects.clone()
+    }
+
+    pub(crate) fn door_cards_view(&self, cards: &[moe_db::Card], query: &moe_host::orchestra::BoardQuery) -> serde_json::Value {
+        moe_host::orchestra::cards_view(cards, &self.host.sessions, query)
+    }
+
+    pub(crate) fn door_recent_head(&self, project: &std::path::Path) -> Option<String> {
+        self.host.autopilot.recent_head(project)
+    }
+
+    pub(crate) fn door_recent_data_free(&self) -> Option<u64> {
+        self.host.autopilot.recent_data_free()
+    }
+
+    /// The card an integrate is merging now, if any.
+    pub(crate) fn door_integrating_card(&self) -> Option<i64> {
+        self.host.integrating
+    }
+
+    /// An ADR written while an integrate holds the checkout: committed right after it (ADR 0041).
+    pub(crate) fn door_defer_adr_commit(&mut self, project: std::path::PathBuf, card: Option<i64>, commit: moe_host::orchestra::AdrCommit) {
+        self.host.adr_deferred.push((project, card, commit));
+    }
+
+    pub(crate) fn door_spawn_refusal(&self, project: &std::path::Path, card: &moe_db::Card, free: Option<u64>) -> Result<(), String> {
+        self.host.spawn_refusal(project, card, free)
+    }
+}
