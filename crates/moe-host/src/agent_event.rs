@@ -78,7 +78,7 @@ mod tests {
         let q = Event::Permission { id: json!(1), params: json!({"toolCall": {"_meta": {"moe": {"questions": []}}}}) };
         assert_eq!(h.observe_agent_event(1, &q), vec![UiEffect::AskAutofocus(1)]);
         let plain = Event::Permission { id: json!(2), params: json!({"toolCall": {}}) };
-        assert!(h.observe_agent_event(1, &plain).is_empty());
+        assert_eq!(h.observe_agent_event(1, &plain), vec![]);
     }
 
     #[test]
@@ -89,14 +89,14 @@ mod tests {
         assert_eq!(fx, vec![UiEffect::QuotaHit { agent: AgentKind::Claude, profile: None }]);
         assert!(h.profile_limits.contains_key(&(AgentKind::Claude, None)));
         let ok = Event::Update(json!({"update": {"sessionUpdate": "session_info_update", "_meta": {"moe": {"rateLimit": {"status": "allowed"}}}}}));
-        assert!(h.observe_agent_event(1, &ok).is_empty());
+        assert_eq!(h.observe_agent_event(1, &ok), vec![]);
     }
 
     #[test]
     fn other_updates_ask_for_nothing() {
         let mut h = host();
         let chunk = Event::Update(json!({"update": {"sessionUpdate": "agent_message_chunk", "content": {"type": "text", "text": "x"}}}));
-        assert!(h.observe_agent_event(1, &chunk).is_empty());
-        assert!(h.observe_agent_event(9, &Event::Loaded).is_empty());
+        assert_eq!(h.observe_agent_event(1, &chunk), vec![]);
+        assert_eq!(h.observe_agent_event(9, &Event::Loaded), vec![]);
     }
 }
