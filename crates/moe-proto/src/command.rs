@@ -82,6 +82,9 @@ pub enum Command {
         priority: Option<Delivery>,
         #[serde(default, skip_serializing_if = "Vec::is_empty")]
         images: Vec<ImageRef>,
+        /// Files and folders by path (card #493); the agent gets a `resource_link`, never the content.
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        files: Vec<moe_core::FileRef>,
     },
     /// Join the running turn: `send` with `priority: next`, kept as its own command because
     /// the UI has a steer action.

@@ -289,12 +289,12 @@ mod tests {
     fn handoff_uses_only_recent_post_compaction_context_and_respects_idle_flag() {
         let mut t = Transcript::default();
         // Ancient task before compaction must NOT leak into the migrated handoff.
-        t.items.push(Item::User { text: "Build the old GitLab plugin".into(), images: vec![], at: 1, system: None });
+        t.items.push(Item::User { text: "Build the old GitLab plugin".into(), images: vec![], files: vec![], at: 1, system: None });
         t.items.push(Item::Agent { text: "Old GitLab plugin finished.".into(), images: vec![] });
         t.items.push(Item::Compact { done: true, from: 120_000, to: Some(15_000), idle: false });
 
         // Recent active work after compaction.
-        t.items.push(Item::User { text: "Add dark mode toggle".into(), images: vec![], at: 2, system: None });
+        t.items.push(Item::User { text: "Add dark mode toggle".into(), images: vec![], files: vec![], at: 2, system: None });
         t.items.push(Item::Plan(vec![
             Step { content: "Add theme state".into(), status: StepStatus::Done },
             Step { content: "Wire settings button".into(), status: StepStatus::Running },
@@ -316,7 +316,7 @@ mod tests {
             subagent_steps: vec![],
         }));
         t.items.push(Item::Agent { text: "Added theme enum and persistence.".into(), images: vec![] });
-        t.items.push(Item::User { text: "Now finish the settings button please".into(), images: vec![], at: 3, system: None });
+        t.items.push(Item::User { text: "Now finish the settings button please".into(), images: vec![], files: vec![], at: 3, system: None });
 
         let card = CardContext {
             id: 76,
@@ -342,7 +342,7 @@ mod tests {
     #[test]
     fn continuation_resumes_active_workers_and_keeps_idle_chats_paused() {
         let mut t = Transcript::default();
-        t.items.push(Item::User { text: "Do the spike".into(), images: vec![], at: 1, system: None });
+        t.items.push(Item::User { text: "Do the spike".into(), images: vec![], files: vec![], at: 1, system: None });
         t.items.push(Item::Error { text: "You've hit your usage limit. Try again at 9:11 PM.".into() });
 
         // Worker with card in building resumes even when not currently running (e.g. after quota error).
@@ -370,7 +370,7 @@ mod tests {
         ));
         // Normal idle chat or idle coordinator stays paused so old tasks are never restarted.
         let mut done_t = Transcript::default();
-        done_t.items.push(Item::User { text: "Old question".into(), images: vec![], at: 1, system: None });
+        done_t.items.push(Item::User { text: "Old question".into(), images: vec![], files: vec![], at: 1, system: None });
         done_t.items.push(Item::Agent { text: "Done.".into(), images: vec![] });
         assert!(!should_continue_after_migration(&done_t, &ContinuationContext { role: "chat", ..Default::default() }));
         assert!(!should_continue_after_migration(&done_t, &ContinuationContext { role: "coordinator", ..Default::default() }));

@@ -160,7 +160,7 @@ impl Moe {
         let i = &self.i18n;
         let p = *p;
         let running = self.current().is_some_and(moe_proto::SessionRead::running);
-        let empty = self.composer.read(cx).value().trim().is_empty() && self.attachments.is_empty() && self.design_refs.list.is_empty();
+        let empty = self.composer.read(cx).value().trim().is_empty() && self.attachments.is_empty() && self.files.is_empty() && self.design_refs.list.is_empty();
         let send_tip = i.t(if running { "queue-send" } else { "u-send" });
         let stop_tip = i.t("m-stop");
         let stop = div()
@@ -226,8 +226,30 @@ impl Moe {
                     .with_animation(eid("att", n as u64), Animation::new(Duration::from_millis(240)).with_easing(ease_out_quint()), gpui::Styled::opacity),
             );
         }
+        let mut atts = atts;
+        for (n, f) in self.files.iter().enumerate() {
+            let rm = div()
+                .id(eid("frm", n as u64))
+                .size(z(20.))
+                .flex_none()
+                .rounded_full()
+                .flex()
+                .items_center()
+                .justify_center()
+                .cursor_pointer()
+                .hover(move |st| st.bg(p.hover))
+                .child(icon(ph!("x"), IC_XS, p.subtle))
+                .on_click(cx.listener(move |this, _, _, cx| {
+                    cx.stop_propagation();
+                    if n < this.files.len() {
+                        this.files.remove(n);
+                    }
+                    cx.notify();
+                }));
+            atts = atts.child(super::file_chip::file_chip(eid("fchip", n as u64), f, i, &p, Some(rm.into_any_element())));
+        }
         let atts = atts.children(self.design_chips(&p, cx));
-        let has_atts = !self.attachments.is_empty() || !self.design_refs.list.is_empty();
+        let has_atts = !self.attachments.is_empty() || !self.files.is_empty() || !self.design_refs.list.is_empty();
         let typed = self.composer.read(cx).value().to_string();
         // "/" lists the agent's commands and skills (slash.rs); Up/Down/Enter/Tab/Esc are caught below.
         let mark = crate::slash::popup(&typed).map_or('/', |(m, _)| m);
@@ -296,6 +318,8 @@ impl Moe {
                     .bg(p.card)
                     .shadow(p.card_shadow())
                     .overflow_hidden()
+                    // Files dragged over the composer: the border says it takes them.
+                    .drag_over::<ExternalPaths>(move |st, _, _, _| st.border_color(p.acc).bg(p.acc.opacity(0.06)))
                     .on_drop(cx.listener(|this, paths: &ExternalPaths, _, cx| this.attach_paths(paths.paths(), cx)))
                     .capture_action(cx.listener(|this, _: &input::MoveUp, _, cx| this.slash_key(cx, |t, cx| t.slash_move(-1, cx))))
                     .capture_action(cx.listener(|this, _: &input::MoveDown, _, cx| this.slash_key(cx, |t, cx| t.slash_move(1, cx))))

@@ -1400,7 +1400,7 @@ mod tests {
         let path = backup_unreadable_transcript(&dir, "abc/123", raw).unwrap();
         assert_eq!(std::fs::read_to_string(&path).unwrap(), raw);
         let mut s = Session::new(1, AgentKind::Claude, PathBuf::from("/tmp"), Level::default());
-        s.t.items.push(moe_core::Item::User { text: "new turn".into(), images: vec![], at: 0, system: None });
+        s.t.items.push(moe_core::Item::User { text: "new turn".into(), images: vec![], files: vec![], at: 0, system: None });
         assert!(row_of(&s, None).is_some(), "backed-up session saves new turns");
         let _ = std::fs::remove_dir_all(&dir);
     }
@@ -2111,7 +2111,7 @@ mod tests {
     }
 
     fn user(text: &str) -> moe_core::Item {
-        moe_core::Item::User { text: text.into(), images: vec![], at: 0, system: None }
+        moe_core::Item::User { text: text.into(), images: vec![], files: vec![], at: 0, system: None }
     }
 
     /// An older build saves the row inline after slices exist: the longer source wins, in both directions.

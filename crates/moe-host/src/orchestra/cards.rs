@@ -360,7 +360,7 @@ mod tests {
     #[test]
     fn a_first_turn_that_never_started_is_resumed() {
         use moe_core::Item;
-        let brief = Item::User { text: "brief".into(), images: vec![], at: 0, system: Some("worker".into()) };
+        let brief = Item::User { text: "brief".into(), images: vec![], files: vec![], at: 0, system: Some("worker".into()) };
         assert!(first_turn_never_started(&[]), "empty transcript");
         assert!(first_turn_never_started(std::slice::from_ref(&brief)), "brief only");
         assert!(!first_turn_never_started(&[brief, Item::Agent { text: "on it".into(), images: vec![] }]), "agent output");

@@ -308,9 +308,9 @@ mod tests {
     #[test]
     fn migration_restores_role_instructions_separately_from_recent_chat() {
         let mut t = moe_core::Transcript::default();
-        t.items.push(Item::User { text: "orchestrator rules".into(), images: vec![], at: 0, system: Some("orchestrator".into()) });
-        t.items.push(Item::User { text: "worker contract".into(), images: vec![], at: 0, system: Some("worker".into()) });
-        t.items.push(Item::User { text: "recent handoff".into(), images: vec![], at: 0, system: Some("migrate".into()) });
+        t.items.push(Item::User { text: "orchestrator rules".into(), images: vec![], files: vec![], at: 0, system: Some("orchestrator".into()) });
+        t.items.push(Item::User { text: "worker contract".into(), images: vec![], files: vec![], at: 0, system: Some("worker".into()) });
+        t.items.push(Item::User { text: "recent handoff".into(), images: vec![], files: vec![], at: 0, system: Some("migrate".into()) });
         assert_eq!(role_instructions("coordinator", &t).as_deref(), Some("orchestrator rules"));
         assert_eq!(role_instructions("worker", &t).as_deref(), Some("worker contract"));
         assert_eq!(role_instructions("reviewer", &t).as_deref(), Some("worker contract"));

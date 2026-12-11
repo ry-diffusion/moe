@@ -44,6 +44,7 @@ pub struct QueuedRead<'a> {
     pub id: u64,
     pub text: &'a str,
     pub images: &'a [Img],
+    pub files: &'a [moe_core::FileRef],
     /// Set for notices Moe wrote itself; those are not shown as the user's bubble.
     pub system: Option<&'a str>,
     pub steering: bool,
