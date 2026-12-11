@@ -1581,10 +1581,9 @@ impl Moe {
         })
     }
 
-    pub(crate) fn door_card_target(&self, id: i64) -> moe_host::plugin_glue::CardTarget {
-        self.hread("door_card_target", move |host| {
-        host.card_target(id)
-        })
+    /// Where a click on `card #id` goes. Posted now, answered later (card #507); `None` when the Host is gone.
+    pub(crate) fn door_card_target(&self, id: i64) -> impl std::future::Future<Output = Option<moe_host::plugin_glue::CardTarget>> + Send + 'static + use<> {
+        self.hcall_async("door_card_target", move |host| host.card_target(id))
     }
 
     pub(crate) fn door_plugin_action(&self, plugin: &str, action: String) {
@@ -1620,19 +1619,22 @@ pub(crate) struct HostSettings {
 
 impl Moe {
     // ---- settings writes (card #464) ----
-    pub(crate) fn door_host_settings(&self) -> HostSettings {
-        self.hread("door_host_settings", move |host| {
-        HostSettings {
-            projects: host.projects.clone(),
-            plugins: host.plugin_overrides.clone(),
-            plugin_approved: host.plugin_approved.clone(),
-            names: host.project_names.clone(),
-            icons: host.custom_icons.clone(),
-            limit_mode: host.limit_mode,
-            auto_continue: host.auto_continue,
-            keep_awake: host.keep_awake_mode,
-        }
-        })
+    /// Saves the settings: `build` gets the Host's half (projects, plugins, names, icons, limit mode...) on the actor and returns the
+    /// whole; the shell hands its own half over inside the closure, owned. Posted, nothing to wait for (card #507).
+    pub(crate) fn door_save_settings(&self, build: impl FnOnce(HostSettings) -> moe_host::settings::Settings + Send + 'static) {
+        self.hpost("door_save_settings", move |host| {
+            build(HostSettings {
+                projects: host.projects.clone(),
+                plugins: host.plugin_overrides.clone(),
+                plugin_approved: host.plugin_approved.clone(),
+                names: host.project_names.clone(),
+                icons: host.custom_icons.clone(),
+                limit_mode: host.limit_mode,
+                auto_continue: host.auto_continue,
+                keep_awake: host.keep_awake_mode,
+            })
+            .save();
+        });
     }
 
     pub(crate) fn door_set_keep_awake_mode(&self, mode: moe_host::keep_awake::KeepAwakeMode) {
@@ -1656,10 +1658,15 @@ impl Moe {
     }
 
     /// `Some(save)` when the pick went to the open session (`save` is the session to persist), `None` when it is for the next new one.
-    #[allow(clippy::option_option)] // mirrors `Host::set_choice`: None = for the next new session, Some(None) = open session, nothing to save
-    pub(crate) fn door_set_choice(&mut self, model: Option<String>, effort: Option<String>) -> Option<Option<u64>> {
-        self.hcall("door_set_choice", move |host| {
-        host.set_choice(&model, &effort)
+    /// `Host::set_choice`: `None` = for the next new session, `Some(None)` = the open session, nothing to save. The Host saves the session. The outer `None` is a Host that is gone.
+    #[allow(clippy::option_option)]
+    pub(crate) fn door_set_choice(&self, model: Option<String>, effort: Option<String>) -> impl std::future::Future<Output = Option<Option<Option<u64>>>> + Send + 'static + use<> {
+        self.hcall_async("door_set_choice", move |host| {
+            let chosen = host.set_choice(&model, &effort);
+            if let Some(Some(sid)) = chosen {
+                host.save(sid);
+            }
+            chosen
         })
     }
 
@@ -1677,10 +1684,12 @@ impl Moe {
         });
     }
 
-    pub(crate) fn door_set_agent_unstarted(&mut self, agent: moe_acp::AgentKind, models: Vec<moe_host::session::ModelOpt>) -> Option<u64> {
-        self.hcall("door_set_agent_unstarted", move |host| {
-        host.set_agent_unstarted(agent, models)
-        })
+    pub(crate) fn door_set_agent_unstarted(&self, agent: moe_acp::AgentKind, models: Vec<moe_host::session::ModelOpt>) {
+        self.hpost("door_set_agent_unstarted", move |host| {
+            if let Some(id) = host.set_agent_unstarted(agent, models) {
+                host.save(id);
+            }
+        });
     }
 
     pub(crate) fn door_set_auto_continue(&self, on: bool) {
