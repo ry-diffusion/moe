@@ -337,6 +337,11 @@ mod tests {
             calls() - before
         };
         m.update(vcx, |m, _| m.host.projects.clear());
+        // The first frames after startup can schedule a follow-up frame (settings and board loads landing under load),
+        // which counts an extra composer `models_for`. Settle them first so both measured renders are steady-state.
+        for _ in 0..3 {
+            render(&m, vcx);
+        }
         let none = render(&m, vcx);
         m.update(vcx, |m, _| m.host.projects = (0..5).map(|n| format!("/tmp/p352-{n}").into()).collect());
         let five = render(&m, vcx);
