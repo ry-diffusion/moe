@@ -6,6 +6,8 @@
 use std::path::Path;
 
 /// Door methods that wait for the mailbox, as of the last commit. Lower it when a commit removes one.
+/// History: 230 (#502) -> 181 (#505, posts) -> 172 (#507: the UI's actions await in a spawn; what is left is the lifecycle and the
+/// orchestration of #508, the Commands that answer in the same call, and the reads of startup and the ticks).
 const BASELINE: usize = 172;
 
 fn door() -> String {
