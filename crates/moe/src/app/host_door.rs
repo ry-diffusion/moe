@@ -1142,3 +1142,77 @@ impl Moe {
         self.host.auto_continue
     }
 }
+
+/// What the shell's mirror copies from the Host (card #464), owned.
+pub(crate) struct MirrorFacts {
+    pub projects: Vec<std::path::PathBuf>,
+    pub perm_rules: Vec<moe_core::permrules::PermRule>,
+    pub profiles: Vec<moe_host::accounts::AgentProfile>,
+    pub keep_awake_mode: moe_host::keep_awake::KeepAwakeMode,
+    pub limit_mode: moe_core::sleep::LimitMode,
+}
+
+impl Moe {
+    // ---- projects and the mirror (card #464) ----
+    pub(crate) fn door_mirror_facts(&self) -> MirrorFacts {
+        MirrorFacts {
+            projects: self.host.projects.clone(),
+            perm_rules: self.host.perm_rules.clone(),
+            profiles: self.host.agent_profiles.clone(),
+            keep_awake_mode: self.host.keep_awake_mode,
+            limit_mode: self.host.limit_mode,
+        }
+    }
+
+    pub(crate) fn door_plugin_manifests(&self) -> Vec<moe_plugins::Manifest> {
+        self.host.plugins.plugins()
+    }
+
+    pub(crate) fn door_take_lid_warning(&mut self) -> bool {
+        self.host.take_lid_warning()
+    }
+
+    pub(crate) fn door_set_limit_mode(&mut self, mode: moe_core::sleep::LimitMode) {
+        self.host.limit_mode = mode;
+    }
+
+    pub(crate) fn door_add_project(&mut self, p: std::path::PathBuf) -> bool {
+        self.host.add_project(p)
+    }
+
+    pub(crate) fn door_icon_begin(&mut self, project: &std::path::Path) -> bool {
+        self.host.icon_begin(project)
+    }
+
+    pub(crate) fn door_icon_found(&mut self, project: std::path::PathBuf, found: Option<std::path::PathBuf>) {
+        self.host.icon_found(project, found);
+    }
+
+    pub(crate) fn door_worktrees_found(&mut self, project: std::path::PathBuf, found: Vec<moe_host::projects::Worktree>) {
+        self.host.worktrees_found(project, found);
+    }
+
+    pub(crate) fn door_project_name(&self, project: &std::path::Path) -> String {
+        self.host.project_name(project)
+    }
+
+    pub(crate) fn door_project_icon_file(&self, project: &std::path::Path) -> Option<std::path::PathBuf> {
+        self.host.project_icon_file(project)
+    }
+
+    pub(crate) fn door_rename_project(&mut self, project: &std::path::Path, name: &str) {
+        self.host.rename_project(project, name);
+    }
+
+    pub(crate) fn door_set_project_icon(&mut self, project: &std::path::Path, icon: Option<std::path::PathBuf>) {
+        self.host.set_project_icon(project, icon);
+    }
+
+    pub(crate) fn door_remove_project(&mut self, project: &std::path::Path) {
+        self.host.remove_project(project);
+    }
+
+    pub(crate) fn door_plan_new_project(&self, picked: std::path::PathBuf) -> (std::path::PathBuf, moe_host::projects::NewProjectAction) {
+        self.host.plan_new_project(picked)
+    }
+}
