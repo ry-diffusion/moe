@@ -61,20 +61,18 @@ impl Render for ProgressList {
                                     .children(body.map(|b| div().text_size(z(12.)).text_color(p.muted).child(b))),
                             )
                             .child(
-                                div()
-                                    .id(SharedString::from(format!("tb-progress-x-{plugin}-{id}")))
-                                    .cursor_pointer()
-                                    .p(z(2.))
-                                    .rounded(z(6.))
-                                    .hover(move |s| s.bg(p.hover))
-                                    .tooltip(move |w, cx| gpui::component::tooltip::Tooltip::new(close_tip.clone()).build(w, cx))
+                                // A real button: focusable, Enter/Space work, and the tooltip is its label.
+                                div().debug_selector({ let sel = format!("tb-progress-x-{plugin}-{id}"); move || sel.clone() }).child(Button::new(SharedString::from(format!("tb-progress-x-{plugin}-{id}")))
+                                    .ghost()
+                                    .xsmall()
+                                    .tooltip(close_tip)
+                                    .child(svg().path(ph!("x")).size(z(12.)).text_color(p.subtle))
                                     .on_click(move |_, _, cx| {
                                         m.update(cx, |this, cx| {
                                             this.toasts.dismiss(&pl, &i2);
                                             cx.notify();
                                         });
-                                    })
-                                    .child(svg().path(ph!("x")).size(z(12.)).text_color(p.subtle)),
+                                    })),
                             ),
                     )
                     .children(thin_bar(&p, progress, color))
@@ -226,13 +224,33 @@ mod tests {
         vcx.simulate_keystrokes("enter");
         vcx.run_until_parked();
         assert!(vcx.debug_bounds("tb-progress-list").is_some(), "Enter on the focused chip opens the list");
-        // Dismissing a row takes the item out of the bar.
-        m.update(vcx, |m, cx| {
-            m.toasts.dismiss("scm", "a");
-            cx.notify();
-        });
+    }
+
+    /// The list on its own, so its close buttons are the only tab stops: Tab onto one, Enter dismisses that row.
+    #[gpui::test]
+    fn a_rows_close_button_dismisses_it_from_the_keyboard(cx: &mut TestAppContext) {
+        let m = {
+            let (m, vcx) = moe(cx);
+            set(&m, vcx, &["a", "b"]);
+            m
+        };
+        let (_, vcx) = cx.add_window_view(|_, _| ProgressList { moe: m.clone() });
         vcx.run_until_parked();
-        assert_eq!(m.read_with(vcx, |m, _| m.toasts.bar_items().len()), 1);
+        assert!(vcx.debug_bounds("tb-progress-list").is_some());
+        let enter = |vcx: &mut VisualTestContext| {
+            let keystroke = gpui::Keystroke::parse("enter").unwrap();
+            vcx.simulate_event(gpui::KeyDownEvent { keystroke: keystroke.clone(), is_held: false, prefer_character_input: false });
+            vcx.simulate_event(gpui::KeyUpEvent { keystroke });
+            vcx.run_until_parked();
+        };
+        vcx.update(gpui::Window::focus_next);
+        vcx.run_until_parked();
+        enter(vcx);
+        assert_eq!(m.read_with(vcx, |m, _| m.toasts.bar_items().len()), 1, "Enter on a close button dismisses its row");
+        vcx.update(gpui::Window::focus_next);
+        vcx.run_until_parked();
+        enter(vcx);
+        assert_eq!(m.read_with(vcx, |m, _| m.toasts.bar_items().len()), 0, "and the next one too");
     }
 
     #[test]
