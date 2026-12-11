@@ -82,14 +82,14 @@ impl Moe {
         let extra_env = self.profile_env(agent, profile_id.as_deref());
         let worktree = self.sessions().get(sid)
             .filter(|s| matches!(s.role(), "worker" | "reviewer") && s.worktree() == Some(s.cwd()))
-            .and_then(|s| s.card_id())
+            .and_then(moe_proto::SessionRead::card_id)
             .and_then(|id| moe_host::store::read("session card", |db| db.card(id)))
             .map(|c| (std::path::PathBuf::from(c.project), c.id));
         let worktree_project = worktree.as_ref().map(|(p, _)| p.clone());
         // Workers and reviewers of a card run lean unless the project opted out (ADR 0037); chat and coordinator keep the full config.
         let lean_project = self.sessions().get(sid)
             .filter(|s| agent == AgentKind::Claude && matches!(s.role(), "worker" | "reviewer"))
-            .and_then(|s| s.card_id())
+            .and_then(moe_proto::SessionRead::card_id)
             .and_then(|id| moe_host::store::read("session card", |db| db.card(id)))
             .map(|c| std::path::PathBuf::from(c.project))
             .filter(|p| moe_host::orchestra::lean_agents(p));
