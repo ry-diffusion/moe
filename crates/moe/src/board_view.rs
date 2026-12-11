@@ -307,7 +307,7 @@ impl Moe {
     pub(crate) fn show_board(&mut self, project: PathBuf, cx: &mut Context<Self>) {
         tracing::info!(project = %project.display(), "board opened");
         self.board = Some(project);
-        self.host.current = None;
+        self.deselect();
         let (cards, revs) = self.refresh_board();
         self.ensure_consequences(&cards, &revs, cx);
         cx.notify();
@@ -326,23 +326,23 @@ impl Moe {
         let wip_max = prefs.wip_max;
         let waiting = cards.iter().filter(|c| c.in_wip() && c.lane == moe_proto::Lane::NeedsYou).count();
         let gates = moe_host::orchestra::gates_running();
-        let coord = self.coordinator(project).and_then(|c| self.host.sessions.iter().find(|s| s.id == c));
-        let (coord_id, coord_busy) = (coord.map(|c| c.id), coord.is_some_and(moe_host::session::Session::working));
+        let coord = self.coordinator(project).and_then(|c| self.sessions().get(c));
+        let (coord_id, coord_busy) = (coord.map(moe_proto::SessionRead::id), coord.is_some_and(moe_proto::SessionRead::working));
 
         // The orchestrator's state and sanitized preview line.
         let (state, line, is_error) = match coord {
             None => (i.t("orch-off"), i.t("orch-off-hint"), false),
-            Some(c) if c.connecting => (i.t("orch-starting"), String::new(), false),
+            Some(c) if c.connecting() => (i.t("orch-starting"), String::new(), false),
             Some(c) => {
-                let latest = c.t.items.iter().rev().find_map(|item| match item {
+                let latest = c.transcript().items.iter().rev().find_map(|item| match item {
                     Item::Error { text: err } if !err.trim().is_empty() => Some((err.as_str(), true)),
                     Item::Agent { text, .. } if !text.trim().is_empty() => Some((text.as_str(), false)),
                     _ => None,
                 });
                 let (raw, item_err) = latest.unwrap_or(("", false));
                 let (clean, text_err) = clean_status_line(raw);
-                let has_err = !c.running && (c.failed || item_err || text_err);
-                let label = if c.running {
+                let has_err = !c.running() && (c.failed() || item_err || text_err);
+                let label = if c.running() {
                     i.t("orch-working")
                 } else if has_err {
                     i.t("orch-error")
@@ -936,8 +936,8 @@ impl Moe {
         let p = *p;
         let i = &self.i18n;
         let mono = cx.theme().mono_font_family.clone();
-        let worker = c.worker.as_ref().and_then(|k| self.host.sessions.iter().find(|s| &s.key == k));
-        let wid = worker.map(|w| w.id);
+        let worker = c.worker.as_deref().and_then(|k| self.sessions().by_key(k));
+        let wid = worker.map(moe_proto::SessionRead::id);
         let (id, title) = (c.id, c.title.clone());
 
         // Top metadata row: #id, urgent pill, attempt badge, external tracker icon.
@@ -962,10 +962,9 @@ impl Moe {
                     .child(i.t("card-urgent")),
             );
         }
-        let meta = self.host.card_meta.get(&id).cloned().unwrap_or_default();
-        let blockers = meta.blockers;
+        let blockers = &c.blockers;
         if !blockers.is_empty() && c.lane != moe_proto::Lane::Done {
-            let refs = blockers.iter().map(|(bid, _)| format!("#{bid}")).collect::<Vec<_>>().join(", ");
+            let refs = blockers.iter().map(|b| format!("#{}", b.id)).collect::<Vec<_>>().join(", ");
             top_meta = top_meta.child(
                 div()
                     .px(z(6.))
@@ -978,8 +977,8 @@ impl Moe {
                     .child(i.ta("card-waits-for", &[("deps", refs.into())])),
             );
         }
-        let report = self.host.cards_by_id.get(&c.id).and_then(|full| moe_host::orchestra::shown_report(full)).map(|(_, r)| r);
-        let open = self.host.consequences.open.contains(&id);
+        let report = c.consequences.clone();
+        let open = self.cq_open.contains(&id);
         if let Some(r) = &report {
             let color = match r.badge() {
                 moe_core::consequences::Badge::Low => p.green,
@@ -1003,8 +1002,8 @@ impl Moe {
                     })
                     .on_mouse_down(gpui::MouseButton::Left, |_, _, cx| cx.stop_propagation())
                     .on_click(cx.listener(move |this, _, _, cx| {
-                        if !this.host.consequences.open.remove(&id) {
-                            this.host.consequences.open.insert(id);
+                        if !this.cq_open.remove(&id) {
+                            this.cq_open.insert(id);
                         }
                         cx.stop_propagation();
                         cx.notify();
@@ -1030,8 +1029,8 @@ impl Moe {
         }
 
         // The FigCraft frames this card implements, and whether the review checked them (ADR 0028).
-        let frames = meta.frames;
-        let checked = meta.design_checked;
+        let frames = &c.frames;
+        let checked = c.design_checked;
         let changed = self.design_changed.get(&id).cloned();
         let (changed_l, compare_l) = (i.t("card-design-changed"), i.t("card-design-compare"));
         let chips = (!frames.is_empty()).then(|| {
@@ -1102,23 +1101,23 @@ impl Moe {
 
         // Live worker footer: agent icon, state, plan progress bar, and sanitized last line.
         let worker_footer = worker.map(|w| {
-            let asleep = self.sleeping_until(w.id);
+            let asleep = self.sleeping_until(w.id());
             let state = if let Some(until) = asleep {
                 i.ta("sleep-badge", &[("at", Self::sleep_clock(until).into())])
-            } else if w.connecting {
+            } else if w.connecting() {
                 i.t("worker-starting")
-            } else if w.running {
-                let mins = w.turn_started.map_or(0, |t| t.elapsed().as_secs() / 60);
+            } else if w.running() {
+                let mins = w.turn_started().map_or(0, |t| t.elapsed().as_secs() / 60);
                 if mins > 0 { i.ta("worker-working-for", &[("m", mins.into())]) } else { i.t("worker-working") }
             } else {
                 i.t("worker-idle")
             };
             // The worker's persona (ADR 0046): its name leads the state, its character and lesson count are the tooltip.
-            let persona = self.host.personas_by_card.get(&id).cloned();
+            let persona = c.persona.clone();
             let persona_tip = persona.as_ref().map(|pv| i.ta("persona-tip", &[("name", pv.name.clone().into()), ("character", pv.character.clone().into()), ("n", pv.lessons.into())]));
             let state = persona.as_ref().map_or_else(|| state.clone(), |pv| format!("{} · {state}", pv.name));
-            let plan = w.t.plan().map(|pl| (pl.iter().filter(|s| matches!(s.status, moe_core::StepStatus::Done)).count(), pl.len()));
-            let raw_last = w.t.last_agent_text().unwrap_or_default();
+            let plan = w.transcript().plan().map(|pl| (pl.iter().filter(|s| matches!(s.status, moe_core::StepStatus::Done)).count(), pl.len()));
+            let raw_last = w.transcript().last_agent_text().unwrap_or_default();
             let (last, last_err) = clean_status_line(raw_last);
             let active = w.working();
 
@@ -1136,7 +1135,7 @@ impl Moe {
                         .gap(z(6.))
                         .text_size(z(11.5))
                         .text_color(if active { p.text } else { p.subtle })
-                        .child(img(format!("agents/{}.svg", w.agent.code())).size(z(13.)).flex_none())
+                        .child(img(format!("agents/{}.svg", w.agent_code())).size(z(13.)).flex_none())
                         .when(active, |d| d.child(div().flex_none().size(z(6.)).rounded_full().bg(p.acc)))
                         .when(asleep.is_some(), |d| d.child(crate::view::icon(ph!("clock"), 12., p.amber)))
                         .child(
