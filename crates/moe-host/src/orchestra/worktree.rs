@@ -190,6 +190,8 @@ pub struct WorktreeScripts {
     pub timeout: Option<u64>,
     /// Seconds the gates command may take (default 1200).
     pub gates_timeout: Option<u64>,
+    /// A card waiting for a gate slot longer than `gates_timeout` × this raises a coordinator notice (default 1.5).
+    pub gate_slot_wait_factor: Option<f64>,
     /// Maximum consecutive auto-heal rounds on failed gates before escalating to `needs_you` (default 3, max 10).
     pub max_heal_attempts: Option<u32>,
     /// Free GB below which Autopilot starts no worker and integrates nothing (default: a cold worker build plus 2 GB; ADR 0036).

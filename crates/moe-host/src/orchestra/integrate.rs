@@ -147,7 +147,8 @@ impl IntegrateJob {
 
     async fn run_inner<G: FnOnce(&Path) -> (bool, String) + Send + 'static>(self, make_gates: impl FnOnce(&Path) -> G + Send + 'static) -> Result<String, String> {
         let id = self.card;
-        let rx = super::run_in_gate_slot(
+        let rx = super::run_in_gate_slot_watched(
+            Some(super::slot_watchdog(&self.project, id)),
             move || {
                 let note = super::waiting_for_slot_note();
                 crate::store::log_card("gate log", id, "gate", &note);
@@ -432,6 +433,7 @@ mod tests {
     /// thread (standing in for the UI) keeps answering while they run, and the result comes back when they end.
     #[test]
     fn a_slow_gate_does_not_block_the_caller() {
+        let _q = super::super::gates::queue_test_lock();
         let d = repo("slow-gate");
         let host = Host::new();
         let job = job_for(&d);
