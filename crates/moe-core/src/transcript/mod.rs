@@ -13,6 +13,7 @@ use crate::orchestrator::Decision;
 mod apply;
 mod items;
 mod permission;
+mod rev;
 mod tasks;
 #[cfg(test)]
 mod tests;
@@ -21,13 +22,14 @@ mod tools;
 use apply::{block_image, block_text, command_of};
 
 pub use items::*;
+pub use rev::Items;
 pub use permission::*;
 pub use tasks::*;
 pub use tools::*;
 
 #[derive(Clone, Debug, Default, Serialize, Deserialize)]
 pub struct Transcript {
-    pub items: Vec<Item>,
+    pub items: Items,
     pub usage: Usage,
     /// Title the agent gave the session, if any.
     pub title: Option<String>,
@@ -41,7 +43,8 @@ pub struct Transcript {
     pub artifacts: Vec<crate::Artifact>,
     /// The agent's plugin band (Claude Code mods' `AbovePrompt` tree); redrawn live, not saved.
     #[serde(skip)]
-    pub above_prompt: Option<Value>,
+    /// Shared, so a screen can tell "the same payload" by pointer instead of walking it (card #481).
+    pub above_prompt: Option<Arc<Value>>,
     /// The agent's MCP servers and their state (Claude's `mcp_status`), for Conectores.
     #[serde(default)]
     pub mcp: Vec<McpServer>,
@@ -84,7 +87,7 @@ impl Transcript {
     /// fields are `serde(skip)`, so they are left at their defaults). Costs nothing per item.
     pub fn clone_without_items(&self) -> Self {
         Self {
-            items: vec![],
+            items: Items::default(),
             usage: self.usage.clone(),
             title: self.title.clone(),
             commands: self.commands.clone(),

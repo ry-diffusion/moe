@@ -143,6 +143,69 @@ fn has_rich_node(v: &serde_json::Value) -> bool {
         || v["children"].as_array().is_some_and(|kids| kids.iter().any(has_rich_node))
 }
 
+/// What the band's analysis found out about each node, worked out once per payload (card #481). `ui_node` used to
+/// re-walk the same `Value` every frame to decide how to draw a node (is it a note, a row of copy, does it hold
+/// markdown); the answers only change when the payload does. Keyed by the node's address, which is stable because the
+/// entry keeps the payload alive and nothing mutates it; a node it does not know (a clone `note_title` made) is
+/// worked out on the spot.
+pub(crate) struct BandInfo {
+    root: std::sync::Arc<serde_json::Value>,
+    facts: std::collections::HashMap<*const serde_json::Value, Facts>,
+}
+
+#[derive(Clone, Copy)]
+pub(crate) struct Facts {
+    pub(crate) rich: bool,
+    pub(crate) is_note: bool,
+    pub(crate) text_row: bool,
+}
+
+/// A `Box` that is a row of only copy: drawn as one wrapping paragraph.
+fn is_text_row(node: &serde_json::Value) -> bool {
+    let row = node["props"]["flexDirection"] != "column";
+    let mut texts = node["children"].as_array().into_iter().flatten().filter(|v| solid(v)).peekable();
+    row && texts.peek().is_some() && texts.all(|v| v.is_string() || (v["type"] == "Text" && v["props"]["wrap"] != "truncate-end"))
+}
+
+impl BandInfo {
+    pub(crate) fn new(root: std::sync::Arc<serde_json::Value>) -> Self {
+        fn walk(v: &serde_json::Value, out: &mut std::collections::HashMap<*const serde_json::Value, Facts>) -> bool {
+            let mut rich = matches!(v["type"].as_str(), Some("Markdown" | "Code" | "Svg"));
+            for c in v["children"].as_array().into_iter().flatten() {
+                rich |= walk(c, out);
+            }
+            let is_box = v["type"] == "Box";
+            out.insert(v, Facts { rich, is_note: is_box && note_split(v).is_some(), text_row: is_box && is_text_row(v) });
+            rich
+        }
+        let mut facts = std::collections::HashMap::new();
+        walk(&root, &mut facts);
+        Self { root, facts }
+    }
+
+    pub(crate) fn payload(&self) -> &std::sync::Arc<serde_json::Value> {
+        &self.root
+    }
+
+    /// The facts of a node, as computed now (what the cache holds when it knows the node).
+    #[cfg(test)]
+    pub(crate) fn facts_of(&self, v: &serde_json::Value) -> Facts {
+        self.facts.get(&std::ptr::from_ref(v)).copied().unwrap_or_else(|| Facts { rich: has_rich_node(v), is_note: note_split(v).is_some(), text_row: is_text_row(v) })
+    }
+
+    pub(crate) fn rich(&self, v: &serde_json::Value) -> bool {
+        self.facts.get(&std::ptr::from_ref(v)).map_or_else(|| has_rich_node(v), |f| f.rich)
+    }
+
+    fn is_note(&self, v: &serde_json::Value) -> bool {
+        self.facts.get(&std::ptr::from_ref(v)).map_or_else(|| note_split(v).is_some(), |f| f.is_note)
+    }
+
+    fn text_row(&self, v: &serde_json::Value) -> bool {
+        self.facts.get(&std::ptr::from_ref(v)).map_or_else(|| is_text_row(v), |f| f.text_row)
+    }
+}
+
 impl Moe {
     // ---- bottom: plugin bands + composer -----------------------------------
 
@@ -150,9 +213,10 @@ impl Moe {
     /// The agent's plugin band, drawn from the tree Claude Code's engine renders for
     /// Claude Desktop (Box / Text / Button / Svg); presses go back by handle.
     pub(super) fn agent_band(&self, p: &Pal, gutter: gpui::Pixels, cx: &mut Context<Self>) -> AnyElement {
-        let Some(tree) = self.current().and_then(|s| s.transcript().above_prompt.as_ref()) else { return div().into_any_element() };
+        let Some(tree) = self.current().and_then(|s| s.transcript().above_prompt.clone()) else { return div().into_any_element() };
+        let info = self.band_info(&tree);
         let mut n = 0;
-        let Some(body) = self.ui_node(tree, &mut n, p, cx) else { return div().into_any_element() };
+        let Some(body) = self.ui_node(&info, &tree, &mut n, p, cx) else { return div().into_any_element() };
         div()
             .w_full()
             .max_w(z(COLUMN) + gutter * 2.)
@@ -169,7 +233,7 @@ impl Moe {
     /// wrapping under the copy when narrow). role=dismiss leaves the actions as the × at the
     /// right; for the you-should-know plugin (Desktop's keepsButtonsInView) dimColor buttons go
     /// into a ⋯ menu and the first word run becomes the title line above text-secondary copy.
-    fn ui_note(&self, node: &serde_json::Value, n: &mut u64, p: &Pal, cx: &mut Context<Self>) -> Option<AnyElement> {
+    fn ui_note(&self, info: &BandInfo, node: &serde_json::Value, n: &mut u64, p: &Pal, cx: &mut Context<Self>) -> Option<AnyElement> {
         use serde_json::Value;
         let (copy, btns) = note_split(node)?;
         let keeps = btns.iter().any(|b| b["press"]["plugin"].as_str().is_some_and(|s| s.contains("you-should-know")));
@@ -177,7 +241,7 @@ impl Moe {
         let (more, acts): (Vec<&Value>, Vec<&Value>) = btns.iter().filter(|b| b["props"]["role"] != "dismiss").partition(|b| keeps && b["props"]["dimColor"] == true);
 
         let gap = z(8.); // --cds-gap-sm
-        let mut actions = h_flex().flex_none().flex_wrap().items_center().gap(gap).max_w_full().children(acts.iter().filter_map(|b| self.ui_node(b, n, p, cx)));
+        let mut actions = h_flex().flex_none().flex_wrap().items_center().gap(gap).max_w_full().children(acts.iter().filter_map(|b| self.ui_node(info, b, n, p, cx)));
         if !more.is_empty() {
             *n += 1;
             let entity = cx.entity();
@@ -202,14 +266,14 @@ impl Moe {
                 .max_h(z(180.))
                 .overflow_y_scroll()
                 .text_color(p.muted)
-                .child(if has_rich_node(&first) {
-                    self.ui_node(&first, n, p, cx).unwrap_or_else(|| ui_paragraph(&[&first], p))
+                .child(if info.rich(&first) {
+                    self.ui_node(info, &first, n, p, cx).unwrap_or_else(|| ui_paragraph(&[&first], p))
                 } else {
                     ui_paragraph(&[&first], p)
                 });
             for c in &copy[1..] {
-                if has_rich_node(c) {
-                    if let Some(el) = self.ui_node(c, n, p, cx) {
+                if info.rich(c) {
+                    if let Some(el) = self.ui_node(info, c, n, p, cx) {
                         body = body.child(el);
                     }
                 } else {
@@ -219,11 +283,11 @@ impl Moe {
             inner = inner
                 .child(div().font_weight(FontWeight::SEMIBOLD).text_color(p.text).child(title))
                 .child(body);
-        } else if copy.iter().any(|c| has_rich_node(c)) {
+        } else if copy.iter().any(|c| info.rich(c)) {
             let mut body = v_flex().id(eid("note-copy", *n)).w_full().min_w_0().gap(z(6.)).max_h(z(180.)).overflow_y_scroll();
             for c in &copy {
-                if has_rich_node(c) {
-                    if let Some(el) = self.ui_node(c, n, p, cx) {
+                if info.rich(c) {
+                    if let Some(el) = self.ui_node(info, c, n, p, cx) {
                         body = body.child(el);
                     }
                 } else {
@@ -236,19 +300,20 @@ impl Moe {
         }
         let inner = inner.child(actions).into_any_element();
         Some(match dismiss {
-            Some(x) => h_flex().w_full().items_start().gap(z(5.)).child(inner).child(div().flex_none().ml(z(5.)).children(self.ui_node(x, n, p, cx))).into_any_element(),
+            Some(x) => h_flex().w_full().items_start().gap(z(5.)).child(inner).child(div().flex_none().ml(z(5.)).children(self.ui_node(info, x, n, p, cx))).into_any_element(),
             None => inner,
         })
     }
 
-    fn ui_node(&self, node: &serde_json::Value, n: &mut u64, p: &Pal, cx: &mut Context<Self>) -> Option<AnyElement> {
+    fn ui_node(&self, info: &BandInfo, node: &serde_json::Value, n: &mut u64, p: &Pal, cx: &mut Context<Self>) -> Option<AnyElement> {
         if let Some(s) = node.as_str() {
             return Some(div().child(s.to_string()).into_any_element());
         }
         let props = &node["props"];
-        let kids = |me: &Self, n: &mut u64, cx: &mut Context<Self>| -> Vec<AnyElement> { node["children"].as_array().into_iter().flatten().filter_map(|c| me.ui_node(c, n, p, cx)).collect() };
+        let kids = |me: &Self, n: &mut u64, cx: &mut Context<Self>| -> Vec<AnyElement> { node["children"].as_array().into_iter().flatten().filter_map(|c| me.ui_node(info, c, n, p, cx)).collect() };
         if node["type"] == "Box"
-            && let Some(note) = self.ui_note(node, n, p, cx)
+            && info.is_note(node)
+            && let Some(note) = self.ui_note(info, node, n, p, cx)
         {
             return Some(note);
         }
@@ -258,8 +323,8 @@ impl Moe {
                 let row = props["flexDirection"] != "column";
                 // A row of only texts is one line of copy: one paragraph that wraps (GPUI never
                 // shrinks a text item below its one-line width, so separate items overflowed).
-                let texts: Vec<&serde_json::Value> = node["children"].as_array().into_iter().flatten().filter(|v| solid(v)).collect();
-                if row && !texts.is_empty() && texts.iter().all(|v| v.is_string() || (v["type"] == "Text" && v["props"]["wrap"] != "truncate-end")) {
+                if info.text_row(node) {
+                    let texts: Vec<&serde_json::Value> = node["children"].as_array().into_iter().flatten().filter(|v| solid(v)).collect();
                     return Some(ui_paragraph(&texts, p));
                 }
                 let gap = z(props["gap"].as_f64().unwrap_or(0.) as f32 * 6.);
@@ -540,5 +605,27 @@ mod note_tests {
         assert!(text.contains("Details about the behavior."));
         assert!(text.contains("step 1 -> step 2"));
         assert!(text.contains("Closing caption."));
+    }
+
+    fn each<'a>(v: &'a serde_json::Value, out: &mut Vec<&'a serde_json::Value>) {
+        out.push(v);
+        v["children"].as_array().into_iter().flatten().for_each(|c| each(c, out));
+    }
+
+    #[test]
+    fn the_analysis_of_every_node_agrees_with_working_it_out_again() {
+        let note = serde_json::json!({"type": "Box", "props": {"flexDirection": "row"}, "children": [
+            {"type": "Text", "props": {}, "children": ["copy"]}, btn("Go", &serde_json::json!({}))]});
+        let rich = serde_json::json!({"type": "Box", "props": {"flexDirection": "column"}, "children": [note.clone(), {"type": "Markdown", "children": ["# x"]}, {"type": "Box", "props": {}, "children": ["a", " ", {"type": "Text", "props": {"wrap": "truncate-end"}}]}]});
+        let info = super::BandInfo::new(std::sync::Arc::new(rich));
+        let mut nodes = vec![];
+        each(info.payload(), &mut nodes);
+        assert!(nodes.len() > 8);
+        for v in nodes {
+            let f = info.facts[&std::ptr::from_ref(v)];
+            assert_eq!(f.rich, super::has_rich_node(v));
+            assert_eq!(f.is_note, v["type"] == "Box" && note_split(v).is_some());
+            assert_eq!(f.text_row, v["type"] == "Box" && super::is_text_row(v));
+        }
     }
 }
