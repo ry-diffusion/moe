@@ -607,16 +607,17 @@ mod note_tests {
         assert!(text.contains("Closing caption."));
     }
 
+    fn each<'a>(v: &'a serde_json::Value, out: &mut Vec<&'a serde_json::Value>) {
+        out.push(v);
+        v["children"].as_array().into_iter().flatten().for_each(|c| each(c, out));
+    }
+
     #[test]
     fn the_analysis_of_every_node_agrees_with_working_it_out_again() {
         let note = serde_json::json!({"type": "Box", "props": {"flexDirection": "row"}, "children": [
             {"type": "Text", "props": {}, "children": ["copy"]}, btn("Go", &serde_json::json!({}))]});
         let rich = serde_json::json!({"type": "Box", "props": {"flexDirection": "column"}, "children": [note.clone(), {"type": "Markdown", "children": ["# x"]}, {"type": "Box", "props": {}, "children": ["a", " ", {"type": "Text", "props": {"wrap": "truncate-end"}}]}]});
         let info = super::BandInfo::new(std::sync::Arc::new(rich));
-        fn each<'a>(v: &'a serde_json::Value, out: &mut Vec<&'a serde_json::Value>) {
-            out.push(v);
-            v["children"].as_array().into_iter().flatten().for_each(|c| each(c, out));
-        }
         let mut nodes = vec![];
         each(info.payload(), &mut nodes);
         assert!(nodes.len() > 8);
