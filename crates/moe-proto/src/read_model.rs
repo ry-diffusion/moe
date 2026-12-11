@@ -81,6 +81,8 @@ pub trait SessionRead {
     fn failed(&self) -> bool;
     /// The saved transcript has been read in.
     fn transcript_loaded(&self) -> bool;
+    /// The saved transcript is being read in now.
+    fn transcript_loading(&self) -> bool;
     fn transcript(&self) -> &Transcript;
     /// `claude`, `codex`, `agy`.
     fn agent_code(&self) -> &'static str;

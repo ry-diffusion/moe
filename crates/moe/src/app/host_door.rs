@@ -68,3 +68,24 @@ impl Moe {
         self.host.coord_queue.keys().copied().collect()
     }
 }
+
+impl Moe {
+    // ---- read ----
+    pub(super) fn door_read_command(&self, cmd: &moe_proto::Command, caller: Option<u64>) -> Result<moe_proto::Reply, moe_proto::ProtoError> {
+        self.host.read_command(cmd, caller, self.hub.board_version())
+    }
+
+    /// The session a read waits on while its transcript is not in memory.
+    pub(super) fn door_unloaded_target(&self, cmd: &moe_proto::Command) -> Option<u64> {
+        self.host.unloaded_target(cmd)
+    }
+
+    /// The protocol's view of session `sid`.
+    pub(super) fn door_session_info(&self, sid: u64, cut: Option<usize>) -> Option<moe_proto::SessionInfo> {
+        self.host.session(sid).map(|s| self.host.session_info(s, cut))
+    }
+
+    pub(super) fn door_card_view(&self, card: &moe_db::Card, shown: &moe_host::orchestra::Shown) -> moe_proto::CardView {
+        self.host.card_view(card, shown)
+    }
+}
