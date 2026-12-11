@@ -1331,7 +1331,11 @@ static PENDING_LAST: Mutex<Option<String>> = Mutex::new(None);
 
 /// Records what the database already holds, so the first save of an unchanged queue is skipped.
 pub fn note_pending_saved(json: String) {
-    *PENDING_LAST.lock().unwrap_or_else(std::sync::PoisonError::into_inner) = Some(json);
+    // On moe-io, in order with the saves already queued, so it cannot overtake one and desync the dedupe.
+    send("note pending saved", move |_| {
+        *PENDING_LAST.lock().unwrap_or_else(std::sync::PoisonError::into_inner) = Some(json);
+        Ok(())
+    });
 }
 
 /// Saves the pending queues (card #504): base64, JSON and the write run on moe-io, in queue order with every other

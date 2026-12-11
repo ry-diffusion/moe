@@ -137,8 +137,6 @@ fn a_big_send_does_not_hold_the_ui_thread(cx: &mut TestAppContext) {
     let images = |n: usize| (0..n).map(|i| moe_core::Img::new("image/png", vec![i as u8; 3 << 20])).collect::<Vec<_>>();
     // The stall detector's 100 ms is for release. A debug build runs the base64 of 18 MB of images about 10x slower,
     // so the debug limit is 1.5 s: it still fails if a send ever does the encoding, the disk or a wait on this thread.
-    // The held send serializes its queue (`persist_pending`, base64 + JSON) on this thread today: ~0.8 s in debug.
-    // shortcut: that save moves to moe-io when the actor owns it (#502).
     let limit = std::time::Duration::from_millis(if cfg!(debug_assertions) { 1500 } else { 100 });
 
     let (imgs, t) = (images(6), text.clone());
@@ -150,13 +148,15 @@ fn a_big_send_does_not_hold_the_ui_thread(cx: &mut TestAppContext) {
     assert!(took < limit, "send_user held the UI thread for {took:?}");
 
     m.update(vcx, |m, _| m.host.sleeps.put(&moe_core::sleep::key("claude", None), i64::MAX / 2));
-    // Fewer images here: the queue is base64'd on this thread (see above), and a loaded CI machine must not turn it into a flake.
-    let (imgs, t) = (images(1), text);
+    // The held send only stages the queue on this thread; base64, JSON and the write run on moe-io (card #504), so
+    // the same big payload has a much tighter limit, in debug too.
+    let held_limit = std::time::Duration::from_millis(50);
+    let (imgs, t) = (images(6), text);
     let took = m.update(vcx, |m, cx| {
         let t0 = std::time::Instant::now();
         m.send_user(id, t, imgs, cx);
         m.persist_pending();
         t0.elapsed()
     });
-    assert!(took < limit, "a held send held the UI thread for {took:?}");
+    assert!(took < held_limit, "a held send held the UI thread for {took:?}");
 }
