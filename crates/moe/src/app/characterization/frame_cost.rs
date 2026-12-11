@@ -83,7 +83,7 @@ fn frame_cost_700_sessions_long_transcript(cx: &mut gpui::TestAppContext) {
     });
     assert!(m.update(vcx, |m, _| m.sessions().get(current).is_some()));
     let mut times = vec![];
-    for _ in 0..FRAMES + 1 {
+    for _ in 0..=FRAMES {
         let t = Instant::now();
         m.update(vcx, |_, cx| cx.notify());
         vcx.run_until_parked();
