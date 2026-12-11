@@ -292,50 +292,11 @@ impl Moe {
 
 impl Moe {
     // ---- migrate (ADR 0017/0018) ----
-    pub(crate) fn door_migration_before(&self, sid: u64) -> Option<moe_host::migrate::Before> {
-        self.hread("door_migration_before", move |host| {
-        host.migration_before(sid)
-        })
-    }
-
-    pub(crate) fn door_switch_model_in_place(&mut self, sid: u64, target_model: Option<String>, from_label: &str, to_label: &str, was_running: bool) {
-        let from_label = from_label.to_owned();
-        let to_label = to_label.to_owned();
-        self.hcall("door_switch_model_in_place", move |host| {
-            let from_label = from_label.as_str();
-            let to_label = to_label.as_str();
-        host.switch_model_in_place(sid, target_model, from_label, to_label, was_running);
-        });
-    }
-
-    /// Cancels the turn the agent is running now, without the bookkeeping of a user stop.
-    pub(crate) fn door_cancel_agent_turn(&self, sid: u64) {
-        self.hpost("door_cancel_agent_turn", move |host| {
-        if let Some(s) = host.session(sid)
-            && let (Some(c), Some(a)) = (&s.client, &s.acp_id)
-        {
-            c.cancel(a);
-        }
-        });
-    }
-
     /// The coordinator's prompt for a migration: the board of `cwd` with the sessions on it.
     pub(crate) fn door_coordinator_prompt(&self, cwd: &std::path::Path, cards: &[moe_db::Card]) -> String {
         self.hread("door_coordinator_prompt", move |host| {
         let board = moe_host::orchestra::cards_json(cards, &host.sessions);
         moe_host::orchestra::coordinator_prompt(cwd, &board)
-        })
-    }
-
-    pub(crate) fn door_role_instructions_of(&self, sid: u64, role: &str) -> Option<String> {
-        self.hread("door_role_instructions_of", move |host| {
-        host.role_instructions_of(sid, role)
-        })
-    }
-
-    pub(crate) fn door_swap_engine(&mut self, m: moe_host::migrate::CrossMigration, instructions: Option<String>, git_summary: Option<&str>, expired: &str) -> Option<String> {
-        self.hcall("door_swap_engine", move |host| {
-        host.swap_engine(m, instructions, git_summary, expired)
         })
     }
 
@@ -357,6 +318,11 @@ impl Moe {
     /// The MCP servers the plugins add to every agent.
     pub(crate) fn door_plugin_mcp_servers(&self) -> Vec<serde_json::Value> {
         self.snap.plugin_shared.lock().unwrap_or_else(std::sync::PoisonError::into_inner).mcp_servers()
+    }
+
+    /// Posted (card #514): the Host migrates the session whole (decision, swap, handoff, cuts, save).
+    pub(crate) fn door_migrate(&self, sid: u64, target_agent: moe_acp::AgentKind, target_profile: Option<String>, target_model: Option<String>) {
+        self.hpost("door_migrate", move |host| host.migrate_session(sid, target_agent, target_profile, target_model));
     }
 
     /// Posted (card #514): the Host connects the session whole and decides the outcome.

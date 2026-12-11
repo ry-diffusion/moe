@@ -53,6 +53,9 @@ impl Moe {
                 cx.notify();
             }
         }
+        for m in done.migrated {
+            self.apply_migrated(m, cx);
+        }
         for c in done.connected {
             self.apply_connected(c, cx);
         }
