@@ -110,7 +110,123 @@ pub struct Before {
     pub role: String,
 }
 
+/// What the Host decided about a migration, parked for the shell (card #514): it only does what needs its own state.
+#[derive(Debug, Default)]
+pub struct Migrated {
+    pub sid: u64,
+    /// The handoff text to send as a system message of kind `migrate` (a cross-engine migration).
+    pub handoff: Option<String>,
+    /// The model switched in place while a turn ran: the shell cancels that turn (it owns the stuck-turn timer).
+    pub cancel_turn: bool,
+    /// A question card was waiting on the old engine: the shell drops the keyboard focus it asked for.
+    pub clear_ask_autofocus: bool,
+}
+
 impl Host {
+    /// Best known model list for `agent` (the shell's old `models_for`, now on the Host).
+    pub fn models_for(&self, agent: AgentKind) -> Vec<crate::session::ModelOpt> {
+        if let Some(m) = self.discovered_models.get(&agent)
+            && !crate::session::is_placeholder_models(m)
+        {
+            return m.clone();
+        }
+        self.sessions.iter().find(|s| s.agent == agent && !crate::session::is_placeholder_models(&s.models)).map_or_else(|| crate::session::default_models(agent), |s| s.models.clone())
+    }
+
+    fn profile_label(&self, agent: AgentKind, profile_id: Option<&str>) -> Option<String> {
+        let pid = profile_id?;
+        self.agent_profiles.iter().find(|p| p.id == pid && p.agent_kind() == Some(agent)).map(|p| p.label.clone())
+    }
+
+    /// Migrates one session to `(target_agent, target_profile, target_model)` in place (card #514), whole on the actor: the decision,
+    /// the engine swap, the handoff, the sleep cuts and the save. The `git status` runs off the actor and the swap lands back on it.
+    /// What only the shell can do (send the handoff, cancel a running turn, refresh the board) is parked in `Done::migrated`.
+    pub fn migrate_session(&mut self, sid: u64, target_agent: AgentKind, target_profile: Option<String>, target_model: Option<String>) {
+        let target_models = self.models_for(target_agent);
+        let Some(Before { agent: old_agent, profile: old_profile, model: old_model, models: old_models, running: was_running, connecting: was_connecting, sleep_cut: was_sleep_cut, failed: last_failed, has_parent, cwd, card_id, role }) = self.migration_before(sid) else { return };
+        let was_active = was_running || was_connecting;
+        let same_engine = old_agent == target_agent;
+        let same_profile = old_profile == target_profile;
+        let same_model = target_model.as_deref().is_none_or(|m| old_model.as_deref() == Some(m));
+        if same_engine && same_profile && same_model {
+            return;
+        }
+        let old_prof_lbl = self.profile_label(old_agent, old_profile.as_deref());
+        let new_prof_lbl = self.profile_label(target_agent, target_profile.as_deref());
+        let from_label = engine_label(old_agent, old_prof_lbl.as_deref(), old_model.as_deref(), &old_models);
+        let to_label = engine_label(target_agent, new_prof_lbl.as_deref(), target_model.as_deref(), &target_models);
+
+        // If this is a project's orchestrator, keep its saved preference in sync.
+        if role == "coordinator" {
+            crate::orchestra::set_project_pick(&cwd, "orch_agent", Some(target_agent.code()));
+            crate::orchestra::set_project_pick(&cwd, "orch_model", target_model.as_deref());
+        }
+
+        // Same engine AND same profile, and the engine supports a live model switch: the model changes now.
+        if same_engine && same_profile && matches!(old_agent, AgentKind::Claude | AgentKind::Codex) {
+            self.switch_model_in_place(sid, target_model, &from_label, &to_label, was_running);
+            tracing::info!(sid, %from_label, %to_label, was_running, "session switched model in place");
+            self.save(sid);
+            self.park_migrated(Migrated { sid, cancel_turn: was_running, ..Migrated::default() });
+            return;
+        }
+
+        // Cross-engine or cross-account profile: cancel the outgoing turn and kill the old holder immediately, so the replacement starts
+        // right away without concurrent writers.
+        if was_running
+            && let Some(s) = self.session(sid)
+            && let (Some(c), Some(a)) = (&s.client, &s.acp_id)
+        {
+            c.cancel(a);
+        }
+        let card = card_id.and_then(|cid| crate::store::read("card", |db| db.card(cid)));
+        let card_lane = card.as_ref().map(|c| c.lane.clone());
+        let card_ctx = card.map(|c| CardContext { id: c.id, title: c.title, spec: c.spec, note: c.note, branch: c.branch });
+        let m = CrossMigration { sid, role, has_parent, was_active, was_sleep_cut, last_failed, from_label, to_label, target_agent, target_profile, target_models, target_model, card_lane, card_ctx, cwd: cwd.clone() };
+        let Some(me) = self.mailbox.clone() else {
+            self.finish_migration(m, None);
+            return;
+        };
+        // `git status` runs off the actor; the handoff is built and parked when it returns.
+        self.runtime
+            .spawn(async move {
+                let git_summary = smol::unblock(move || git_state_summary(&cwd)).await;
+                me.post_named("finish_migration", move |h| h.finish_migration(m, git_summary));
+            })
+            .detach();
+    }
+
+    /// The second half of a cross-engine migration: swaps the engine and parks the handoff.
+    pub fn finish_migration(&mut self, m: CrossMigration, git_summary: Option<String>) {
+        let (sid, role, cwd, was_sleep_cut, from_label, to_label) = (m.sid, m.role.clone(), m.cwd.clone(), m.was_sleep_cut, m.from_label.clone(), m.to_label.clone());
+        let instructions = if role == "coordinator" {
+            let board = crate::orchestra::cards_json(&crate::orchestra::board_cards(&cwd), &self.sessions);
+            Some(crate::orchestra::coordinator_prompt(&cwd, &board))
+        } else {
+            self.role_instructions_of(sid, &role)
+        };
+        let expired = self.i18n.t("migrate-permission-expired");
+        let Some(handoff) = self.swap_engine(m, instructions, git_summary.as_deref(), &expired) else { return };
+        if was_sleep_cut {
+            self.save_cuts();
+        }
+        tracing::info!(sid, %from_label, %to_label, "session migrated with handoff");
+        self.save(sid);
+        self.park_migrated(Migrated { sid, handoff: Some(handoff), clear_ask_autofocus: true, ..Migrated::default() });
+    }
+
+    /// The sessions left cut by a sleep, saved for the next run.
+    pub fn save_cuts(&self) {
+        let keys: Vec<&str> = self.sessions.iter().filter(|s| s.sleep_cut).map(|s| s.key.as_str()).collect();
+        let json = serde_json::json!(keys).to_string();
+        crate::store::send("save sleep cuts", move |db| db.set_setting("sleep_cut", &json));
+    }
+
+    fn park_migrated(&mut self, m: Migrated) {
+        self.done.lock().unwrap_or_else(std::sync::PoisonError::into_inner).migrated.push(m);
+        self.changes.notify(crate::host::Change::Done);
+    }
+
     pub fn migration_before(&self, sid: u64) -> Option<Before> {
         let s = self.session(sid)?;
         Some(Before {

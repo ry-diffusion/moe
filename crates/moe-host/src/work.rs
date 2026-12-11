@@ -32,6 +32,14 @@ pub struct Reattached {
     pub events: Option<futures::channel::mpsc::UnboundedReceiver<moe_acp::Event>>,
 }
 
+/// The outcome of a connect the Host decided: the session is open, the agent is attached.
+pub struct Connected {
+    pub sid: u64,
+    pub generation: u64,
+    /// The event stream of the agent: the shell flushes the queue and listens.
+    pub events: futures::channel::mpsc::UnboundedReceiver<moe_acp::Event>,
+}
+
 /// Parked results, drained by the UI on [`Change::Done`].
 #[derive(Default)]
 pub struct Done {
@@ -43,6 +51,10 @@ pub struct Done {
     /// Reattaches that landed (card #508): the Host already checked the generation and took the client; the shell flushes the queue
     /// and listens to the event stream.
     pub reattached: Vec<Reattached>,
+    /// Connects that landed (card #514): the Host opened the session and saved it; the shell flushes the queue and listens.
+    pub connected: Vec<Connected>,
+    /// Migrations the Host decided (card #514): the shell sends the handoff, cancels a turn, refreshes the board.
+    pub migrated: Vec<crate::migrate::Migrated>,
     /// Automatic continues that go out now (card #508): the shell sends the text.
     pub retry_sends: Vec<crate::retry_host::RetrySend>,
     /// A transient failure that gets no continue: the orchestrator is told (card #508).

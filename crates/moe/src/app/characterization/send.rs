@@ -161,3 +161,90 @@ fn a_big_send_does_not_hold_the_ui_thread(cx: &mut TestAppContext) {
     });
     assert!(took < held_limit, "a held send held the UI thread for {took:?}");
 }
+
+/// Card #514: a migration runs on the Host actor. The swap, the save and the handoff text are decided there; the shell only sends what
+/// the Host parked, and the handoff goes to the front of what was queued (the existing rule), in the Host's language.
+#[gpui::test]
+fn a_migration_decided_on_the_host_sends_its_handoff_first(cx: &mut TestAppContext) {
+    let (m, vcx) = moe(cx);
+    let id = add_session(&m, vcx, "mig-k", "chat", "/tmp/mig");
+    m.update(vcx, |m, _| {
+        m.with_host(|h| {
+            h.sleeps.put(&moe_core::sleep::key("codex", None), i64::MAX / 2);
+            h.set_lang(moe_i18n::Lang::En);
+        });
+    });
+    m.update(vcx, |m, cx| {
+        m.send_user(id, "first".into(), vec![], cx);
+        m.send_user(id, "second".into(), vec![], cx);
+    });
+    settle(&m, vcx);
+    // The second half of a cross-engine migration (the `git status` came back): it runs whole on the actor.
+    m.update(vcx, |m, _| {
+        m.with_host(|h| {
+            let cm = moe_host::migrate::CrossMigration {
+                sid: id,
+                role: "chat".into(),
+                has_parent: false,
+                was_active: false,
+                was_sleep_cut: false,
+                last_failed: false,
+                from_label: "Claude".into(),
+                to_label: "Codex".into(),
+                target_agent: AgentKind::Codex,
+                target_profile: None,
+                target_models: moe_host::session::default_models(AgentKind::Codex),
+                target_model: None,
+                card_lane: None,
+                card_ctx: None,
+                cwd: "/tmp/mig".into(),
+            };
+            h.finish_migration(cm, None);
+        });
+    });
+    settle(&m, vcx);
+    let (agent, queue) = m.update(vcx, |m, _| m.with_host(|h| {
+        let s = h.sessions.iter().find(|s| s.id == id).unwrap();
+        (s.agent, s.queued.iter().map(|q| (q.text.clone(), q.system.clone())).collect::<Vec<_>>())
+    }));
+    assert_eq!(agent, AgentKind::Codex, "the Host swapped the engine");
+    // Today's text and order, unchanged: the handoff names both engines and carries the context, and it is the head of the queue.
+    assert_eq!(queue[0].1.as_deref(), Some("migrate"), "the handoff goes first: {queue:?}");
+    assert!(queue[0].0.starts_with("[moe] Session migrated from Claude to Codex while idle."), "{queue:?}");
+    assert!(queue[0].0.contains("**User**: first") && queue[0].0.contains("**User**: second"), "{queue:?}");
+}
+
+/// Card #514: a model change on the same engine and account is decided on the Host and takes effect in place; migrating to what the
+/// session already is changes nothing.
+#[gpui::test]
+fn a_model_switch_in_place_is_decided_on_the_host(cx: &mut TestAppContext) {
+    let (m, vcx) = moe(cx);
+    let id = add_session(&m, vcx, "mig-m", "chat", "/tmp/mig-m");
+    let model = |m: &mut crate::app::Moe| m.with_host(|h| h.sessions.iter().find(|s| s.id == id).unwrap().model.clone());
+    m.update(vcx, |m, cx| m.migrate_session_to_profile(id, AgentKind::Claude, None, Some("sonnet".into()), cx));
+    settle(&m, vcx);
+    assert_eq!(m.update(vcx, |m, _| model(m)).as_deref(), Some("sonnet"));
+    let agent_before = m.update(vcx, |m, _| m.with_host(|h| h.sessions.iter().find(|s| s.id == id).unwrap().agent));
+    m.update(vcx, |m, cx| m.migrate_session_to_profile(id, AgentKind::Claude, None, Some("sonnet".into()), cx));
+    settle(&m, vcx);
+    assert_eq!(m.update(vcx, |m, _| model(m)).as_deref(), Some("sonnet"));
+    assert_eq!(agent_before, AgentKind::Claude);
+}
+
+/// Card #514: what the window edits (`thinking_display`) reaches the Host and what the Host discovered (models) reaches the picker, both
+/// through the published snapshot, and the next connect reads the Host's value.
+#[gpui::test]
+fn the_window_setting_and_the_discovered_models_travel_through_the_host_snapshot(cx: &mut TestAppContext) {
+    let (m, vcx) = moe(cx);
+    m.update(vcx, |m, cx| {
+        m.door_set_thinking_display("omitted".into());
+        m.door_models_discovered(vec![(AgentKind::Agy, vec![moe_host::session::ModelOpt { id: "gpt-found".into(), name: "Found".into(), efforts: vec![] }])]);
+        cx.notify();
+    });
+    settle(&m, vcx);
+    m.update(vcx, super::super::Moe::refresh_snapshot);
+    assert_eq!(m.update(vcx, |m, _| m.thinking_display().to_string()), "omitted");
+    assert_eq!(m.update(vcx, |m, _| m.with_host(|h| h.thinking_display.clone())), "omitted", "the next connect reads this one");
+    let ids: Vec<String> = m.update(vcx, |m, _| m.models_for(AgentKind::Agy).into_iter().map(|x| x.id).collect());
+    assert_eq!(ids, ["gpt-found"]);
+}

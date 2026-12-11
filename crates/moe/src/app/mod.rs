@@ -80,7 +80,6 @@ pub struct Moe {
     /// The sessions as the actor last published them: what a render reads, with no wait.
     pub(in crate::app) snap: Arc<moe_host::actor::Snapshot>,
     /// The plugin host's shared state, taken once at start (its own lock, not the mailbox).
-    pub(in crate::app) plugin_shared: Arc<std::sync::Mutex<moe_plugins::Shared>>,
     /// What the settings, projects and plugin views read instead of `host` (ADR 0055, card #461).
     pub mirror: moe_ui::mirror::ShellMirror,
     pub composer: Entity<TextareaState>,
@@ -108,14 +107,12 @@ pub struct Moe {
     /// ntfy topic URL for phone pushes (secret, never logged); `None` = off.
     pub push_url: Option<String>,
     /// Claude's --thinking-display: summarized, highlights or omitted.
-    pub thinking_display: String,
     /// Permission mode for the next new session.
     pub new_perm_mode: String,
     /// Model/effort picked before the next session exists.
     pub new_model: Option<String>,
     pub new_effort: Option<String>,
     /// Models discovered per agent (from local caches, `agy models`, or live ACP sessions).
-    pub discovered_models: HashMap<AgentKind, Vec<moe_host::session::ModelOpt>>,
     /// Startup screen until plugins are ready.
     pub booting: bool,
     pub boot_started: Instant,
@@ -313,8 +310,9 @@ impl Moe {
         let (builtin_dir, user_dir) = (moe_host::plugin_glue::builtin_plugins_dir(), moe_plugins::plugins_dir());
         let plugins = moe_plugins::Host::start(&builtin_dir, &user_dir, &s.plugins, &s.plugin_approved, lang.code());
         let cwd = s.cwd.clone().filter(|p| p.is_dir()).unwrap_or_else(moe_db::home_dir);
-        let plugin_shared = plugins.shared.clone();
         let mut h = moe_host::host::Host::with_plugins(plugins);
+        h.thinking_display = s.thinking_display.clone().unwrap_or_else(|| "summarized".into());
+        h.set_lang(lang);
         h.plugin_overrides = s.plugins.clone();
         h.plugin_approved = s.plugin_approved.clone();
         h.perm_rules = moe_host::perm::load_rules();
@@ -344,7 +342,6 @@ impl Moe {
             i18n,
             host: host_actor.handle(),
             snap: host_actor.handle().snapshot(),
-            plugin_shared,
             _host_actor: host_actor,
             composer,
             attachments: vec![],
@@ -363,11 +360,9 @@ impl Moe {
             thinking_expanded: s.thinking.unwrap_or(false),
             notifications: s.notifications.unwrap_or(true),
             push_url: s.push_url.clone().filter(|u| crate::push::valid_url(u).is_ok()),
-            thinking_display: s.thinking_display.clone().unwrap_or_else(|| "summarized".into()),
             new_model: None,
             new_perm_mode: s.perm_mode.clone().unwrap_or_else(|| "default".into()),
             new_effort: None,
-            discovered_models: HashMap::new(),
             booting: true,
             boot_started: Instant::now(),
             nav: moe_ui::nav::Nav::decode(&moe_host::store::setting(NAV_KEY).unwrap_or_default()),
@@ -560,10 +555,7 @@ impl Moe {
                 .await;
             if !found.is_empty() {
                 let _ = this.update(cx, |this, cx| {
-                    for (agent, models) in found {
-                        this.discovered_models.entry(agent).or_insert_with(|| models.clone());
-                        this.door_fill_placeholder_models(agent, models);
-                    }
+                    this.door_models_discovered(found.into_iter().collect());
                     this.board_version += 1;
                     cx.notify();
                 });
@@ -583,12 +575,6 @@ impl Moe {
     /// The council decisions of `project`, as the autopilot dialog lists them.
     pub fn council_decisions(&self, project: &str) -> Vec<moe_db::CouncilDecision> {
         self.door_council_decisions(project)
-    }
-
-    /// Extra env vars for spawning an agent under `profile_id` (`CLAUDE_CONFIG_DIR` / `CODEX_HOME`).
-    pub fn profile_env(&self, agent: AgentKind, profile_id: Option<&str>) -> Vec<(String, String)> {
-        let Some(pid) = profile_id else { return vec![] };
-        self.door_profile_env(agent, pid)
     }
 
     /// Display label for `profile_id`, if it refers to an extra profile of `agent`.
@@ -775,15 +761,7 @@ impl Moe {
     pub fn models_for(&self, agent: AgentKind) -> Vec<moe_host::session::ModelOpt> {
         #[cfg(test)]
         MODELS_FOR_CALLS.with(|c| c.set(c.get() + 1));
-        if let Some(m) = self.discovered_models.get(&agent)
-            && !moe_host::session::is_placeholder_models(m)
-        {
-            return m.clone();
-        }
-        if let Some(models) = self.door_session_models(agent) {
-            return models;
-        }
-        moe_host::session::default_models(agent)
+        self.snap.models_for(agent)
     }
 }
 
