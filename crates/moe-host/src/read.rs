@@ -42,6 +42,11 @@ pub fn card_view_of(c: &moe_db::Card, shown: &Shown) -> CardView {
         project: c.project.clone(),
         created_at: c.created_at,
         external_id: c.external_id.clone(),
+        blockers: vec![],
+        frames: vec![],
+        design_checked: false,
+        sent_back: false,
+        persona: None,
     }
 }
 

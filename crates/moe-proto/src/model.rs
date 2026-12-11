@@ -140,6 +140,47 @@ pub struct CardView {
     /// Id in an outside tracker (`backboard:42`). Additive in v1: absent means none.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub external_id: Option<String>,
+    /// Open blockers (`card_deps` rows still open). Additive in v1: empty when none or unknown.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub blockers: Vec<Blocker>,
+    /// `FigCraft` frames the card implements (ADR 0028). Additive in v1.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub frames: Vec<FrameRef>,
+    /// The review checked the linked design. Additive in v1.
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub design_checked: bool,
+    /// The card's latest move sent it back to building. Additive in v1.
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub sent_back: bool,
+    /// The persona working the card (ADR 0046). Additive in v1: absent means none.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub persona: Option<PersonaRef>,
+}
+
+/// A card this one waits for.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Blocker {
+    pub id: i64,
+    pub title: String,
+}
+
+/// A `FigCraft` frame linked to a card.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct FrameRef {
+    pub doc: String,
+    pub frame: i64,
+    pub name: String,
+    pub page: String,
+    /// Document revision seen when linked.
+    pub revision: u64,
+}
+
+/// What the board shows of a worker's persona: its name and the tooltip facts.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PersonaRef {
+    pub name: String,
+    pub character: String,
+    pub lessons: u32,
 }
 
 /// An image attached to a message: bytes travel once through `upload_blob`/`get_blob`, items
@@ -148,6 +189,11 @@ pub struct CardView {
 pub struct ImageRef {
     pub mime: String,
     pub sha256: String,
+}
+
+#[allow(clippy::trivially_copy_pass_by_ref)] // serde's skip_serializing_if hands a reference
+fn is_false(b: &bool) -> bool {
+    !*b
 }
 
 #[allow(clippy::trivially_copy_pass_by_ref)] // serde's skip_serializing_if hands a reference
