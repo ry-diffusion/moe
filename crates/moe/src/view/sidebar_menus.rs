@@ -344,6 +344,10 @@ mod tests {
         }
         let none = render(&m, vcx);
         m.update(vcx, |m, _| m.set_projects_for_test((0..5).map(|n| format!("/tmp/p352-{n}").into()).collect()));
+        // New project rows start their icon and worktree lookups once; those land as a single extra frame, so settle before measuring.
+        for _ in 0..3 {
+            render(&m, vcx);
+        }
         let five = render(&m, vcx);
         assert_eq!(five, none, "five project rows must cost no more models_for calls than none");
         let before = calls();
