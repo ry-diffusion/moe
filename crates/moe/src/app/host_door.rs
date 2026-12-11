@@ -250,9 +250,7 @@ impl Moe {
     // ---- connect and the turn's end ----
     /// The MCP servers the plugins add to every agent.
     pub(crate) fn door_plugin_mcp_servers(&self) -> Vec<serde_json::Value> {
-        self.hread("door_plugin_mcp_servers", move |host| {
-        host.plugins.mcp_servers()
-        })
+        self.plugin_shared.lock().unwrap_or_else(std::sync::PoisonError::into_inner).mcp_servers()
     }
 
     pub(crate) fn door_connect_allowed(&self, sid: u64) -> bool {
@@ -512,9 +510,7 @@ impl Moe {
     // ---- sleep (card #151) ----
     /// When the agent account of session `sid` wakes up, if it sleeps.
     pub(crate) fn door_sleep_until(&self, sid: u64) -> Option<i64> {
-        self.hread("door_sleep_until", move |host| {
-        host.session(sid).and_then(|s| host.sleep_until_of(s))
-        })
+        self.snap.sleep_until(sid)
     }
 
     pub(crate) fn door_sleep_until_key(&self, key: &str) -> Option<i64> {
@@ -633,28 +629,20 @@ impl Moe {
 impl Moe {
     // ---- the screens' reads of cards, personas and plugins ----
     pub(crate) fn door_cards_by_id(&self) -> std::sync::Arc<std::collections::HashMap<i64, moe_db::Card>> {
-        self.hread("door_cards_by_id", move |host| {
-        host.cards_by_id.clone()
-        })
+        self.snap.cards_by_id.clone()
     }
 
     pub(crate) fn door_card(&self, id: i64) -> Option<moe_db::Card> {
-        self.hread("door_card", move |host| {
-        host.cards_by_id.get(&id).cloned()
-        })
+        self.snap.cards_by_id.get(&id).cloned()
     }
 
     pub(crate) fn door_persona(&self, card: i64) -> Option<moe_host::orchestra::personas::PersonaView> {
-        self.hread("door_persona", move |host| {
-        host.personas_by_card.get(&card).cloned()
-        })
+        self.snap.personas_by_card.get(&card).cloned()
     }
 
     /// The plugin that is loading now, for the splash.
     pub(crate) fn door_plugins_loading(&self) -> Option<String> {
-        self.hread("door_plugins_loading", move |host| {
-        host.plugins.shared.lock().unwrap().loading.clone()
-        })
+        self.plugin_shared.lock().unwrap_or_else(std::sync::PoisonError::into_inner).loading.clone()
     }
 }
 
@@ -689,9 +677,7 @@ impl Moe {
 
     // who is who
     pub(crate) fn door_coordinator(&self, project: &std::path::Path) -> Option<u64> {
-        self.hread("door_coordinator", move |host| {
-        host.coordinator(project)
-        })
+        self.snap.coordinator(project)
     }
 
     pub(crate) fn door_project_of(&self, sid: u64) -> Option<std::path::PathBuf> {
@@ -1311,43 +1297,31 @@ impl Moe {
 impl Moe {
     // ---- what the sidebar and the task manager read of the cards cache (card #464) ----
     pub(crate) fn door_card_brief(&self, id: i64) -> Option<super::cache::CardBrief> {
-        self.hread("door_card_brief", move |host| {
-        let c = host.cards_by_id.get(&id)?;
+        let c = self.snap.cards_by_id.get(&id)?;
         Some(super::cache::CardBrief { project: std::path::PathBuf::from(&c.project), branch: c.branch.clone().unwrap_or_default(), done: c.lane == "done" })
-        })
     }
 
     pub(crate) fn door_card_title(&self, id: i64) -> Option<String> {
-        self.hread("door_card_title", move |host| {
-        host.cards_by_id.get(&id).map(|c| c.title.clone())
-        })
+        self.snap.cards_by_id.get(&id).map(|c| c.title.clone())
     }
 
     /// (lane, sent back, in review, being integrated)
     pub(crate) fn door_card_badge_state(&self, id: i64) -> Option<(String, bool, bool, bool)> {
-        self.hread("door_card_badge_state", move |host| {
-        let c = host.cards_by_id.get(&id)?;
-        let (back, reviewing) = host.card_flags.get(&id).copied().unwrap_or_default();
-        Some((c.lane.clone(), back, reviewing, host.integrating == Some(id)))
-        })
+        let c = self.snap.cards_by_id.get(&id)?;
+        let (back, reviewing) = self.snap.card_flags.get(&id).copied().unwrap_or_default();
+        Some((c.lane.clone(), back, reviewing, self.snap.integrating == Some(id)))
     }
 
     pub(crate) fn door_persona_name(&self, card: i64) -> Option<String> {
-        self.hread("door_persona_name", move |host| {
-        host.personas_by_card.get(&card).map(|p| p.name.clone())
-        })
+        self.snap.personas_by_card.get(&card).map(|p| p.name.clone())
     }
 
     pub(crate) fn door_worktrees_of(&self, project: &std::path::Path) -> Vec<moe_host::projects::Worktree> {
-        self.hread("door_worktrees_of", move |host| {
-        host.worktrees.get(project).cloned().unwrap_or_default()
-        })
+        self.snap.worktrees.get(project).cloned().unwrap_or_default()
     }
 
     pub(crate) fn door_keep_awake_hold(&self) -> Option<usize> {
-        self.hread("door_keep_awake_hold", move |host| {
-        host.keep_awake.is_some().then_some(host.keep_awake_count)
-        })
+        self.snap.keep_awake_hold
     }
 }
 
@@ -1418,9 +1392,7 @@ impl Moe {
     }
 
     pub(crate) fn door_cards_sorted(&self) -> std::sync::Arc<Vec<moe_db::Card>> {
-        self.hread("door_cards_sorted", move |host| {
-        host.cards_sorted.clone()
-        })
+        self.snap.cards_sorted.clone()
     }
 }
 
@@ -1432,15 +1404,11 @@ impl Moe {
     }
 
     pub(crate) fn door_busy_plugins(&self) -> std::collections::HashSet<String> {
-        self.hread("door_busy_plugins", move |host| {
-        host.plugins.busy_plugins()
-        })
+        self.plugin_shared.lock().unwrap_or_else(std::sync::PoisonError::into_inner).busy.clone()
     }
 
     pub(crate) fn door_plugin_is_busy(&self, plugin: &str) -> bool {
-        self.hread("door_plugin_is_busy", move |host| {
-        host.plugins.is_busy(plugin)
-        })
+        self.plugin_shared.lock().unwrap_or_else(std::sync::PoisonError::into_inner).busy.contains(plugin)
     }
 
     pub(crate) fn door_take_plugin_notes(&self) -> Vec<moe_plugins::NoteOp> {
@@ -1656,15 +1624,11 @@ impl Moe {
     }
 
     pub(crate) fn door_project_name(&self, project: &std::path::Path) -> String {
-        self.hread("door_project_name", move |host| {
-        host.project_name(project)
-        })
+        self.snap.project_name(project)
     }
 
     pub(crate) fn door_project_icon_file(&self, project: &std::path::Path) -> Option<std::path::PathBuf> {
-        self.hread("door_project_icon_file", move |host| {
-        host.project_icon_file(project)
-        })
+        self.snap.project_icon_file(project)
     }
 
     pub(crate) fn door_rename_project(&mut self, project: &std::path::Path, name: &str) {
@@ -1824,9 +1788,7 @@ impl Moe {
 
     /// The model list of the first session of `agent` that has a real one.
     pub(crate) fn door_session_models(&self, agent: moe_acp::AgentKind) -> Option<Vec<moe_host::session::ModelOpt>> {
-        self.hread("door_session_models", move |host| {
-        host.sessions.iter().find(|s| s.agent == agent && !moe_host::session::is_placeholder_models(&s.models)).map(|s| s.models.clone())
-        })
+        self.snap.session_models(agent)
     }
 
     pub(crate) fn door_council_decisions(&self, project: &str) -> Vec<moe_db::CouncilDecision> {
@@ -1848,9 +1810,7 @@ impl Moe {
     }
 
     pub(crate) fn door_limits_for(&self, agent: moe_acp::AgentKind, profile_id: Option<&str>) -> Option<moe_host::limits::PlanLimits> {
-        self.hread("door_limits_for", move |host| {
-        host.limits_for(agent, profile_id).cloned()
-        })
+        self.snap.limits_for(agent, profile_id).cloned()
     }
 
     /// Makes a new account profile and launches its CLI login; None when none can be made.

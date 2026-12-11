@@ -35,6 +35,42 @@ static SLOW_CALLS: AtomicU64 = AtomicU64::new(0);
 static MAX_WAIT_US: AtomicU64 = AtomicU64::new(0);
 static MAX_QUEUE: AtomicU64 = AtomicU64::new(0);
 
+thread_local! {
+    static IN_RENDER: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+/// Tests turn this on: a wait inside a frame then panics at the call, naming the method, in whichever test drew the frame.
+pub static PANIC_ON_RENDER_WAIT: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+static RENDER_WAITS: AtomicU64 = AtomicU64::new(0);
+
+/// Marks the current thread as drawing a frame until the guard drops: a call that waits for the mailbox meanwhile is counted
+/// by [`render_waits`] and logged, because a render must read the published snapshot, never wait (card #502).
+pub fn render_scope() -> RenderScope {
+    RenderScope(IN_RENDER.with(|r| r.replace(true)))
+}
+
+pub struct RenderScope(bool);
+
+impl Drop for RenderScope {
+    fn drop(&mut self) {
+        IN_RENDER.with(|r| r.set(self.0));
+    }
+}
+
+static RENDER_WAIT_NAMES: Mutex<Vec<&'static str>> = Mutex::new(Vec::new());
+
+/// The names of the calls that waited inside a frame, for the failure message of the test that holds [`render_waits`] to 0.
+pub fn render_wait_names() -> Vec<&'static str> {
+    let mut v = RENDER_WAIT_NAMES.lock().unwrap_or_else(std::sync::PoisonError::into_inner).clone();
+    v.sort_unstable();
+    v.dedup();
+    v
+}
+
+/// Calls that waited for the actor while a frame was being drawn. Must stay 0.
+pub fn render_waits() -> u64 {
+    RENDER_WAITS.load(Ordering::Relaxed)
+}
+
 /// How many calls have waited for the actor since the process started. A render must not change it.
 pub fn blocking_calls() -> u64 {
     BLOCKING_CALLS.load(Ordering::Relaxed)
@@ -53,11 +89,24 @@ pub fn take_stats() -> MailboxStats {
     MailboxStats { calls: BLOCKING_CALLS.swap(0, Ordering::Relaxed), slow: SLOW_CALLS.swap(0, Ordering::Relaxed), max_wait_us: MAX_WAIT_US.swap(0, Ordering::Relaxed), max_queue: MAX_QUEUE.swap(0, Ordering::Relaxed) }
 }
 
-/// What the shell reads of the sessions without asking the actor: copies the actor published (the transcripts share their blocks).
+/// What the shell reads without asking the actor: copies the actor published after its last change. The transcripts share their
+/// blocks (ADR 0060) and the card caches are `Arc`s, so a publish copies pointers and a few small maps, not the conversation.
 #[derive(Default)]
 pub struct Snapshot {
     pub sessions: Vec<Session>,
     pub current: Option<u64>,
+    pub cards_by_id: Arc<std::collections::HashMap<i64, moe_db::Card>>,
+    pub cards_sorted: Arc<Vec<moe_db::Card>>,
+    pub personas_by_card: Arc<std::collections::HashMap<i64, crate::orchestra::personas::PersonaView>>,
+    pub card_flags: Arc<std::collections::HashMap<i64, (bool, bool)>>,
+    pub integrating: Option<i64>,
+    pub keep_awake_hold: Option<usize>,
+    pub sleeps: moe_core::sleep::Sleeps,
+    pub profile_limits: std::collections::HashMap<(moe_acp::AgentKind, Option<String>), crate::limits::PlanLimits>,
+    pub project_names: std::collections::BTreeMap<String, String>,
+    pub custom_icons: std::collections::BTreeMap<String, String>,
+    pub project_icons: std::collections::HashMap<std::path::PathBuf, Option<std::path::PathBuf>>,
+    pub worktrees: std::collections::HashMap<std::path::PathBuf, Vec<crate::projects::Worktree>>,
 }
 
 impl moe_proto::SessionsRead for Snapshot {
@@ -74,10 +123,56 @@ impl moe_proto::SessionsRead for Snapshot {
 
 impl Snapshot {
     fn of(h: &Host) -> Self {
-        Self { sessions: h.sessions.iter().map(Session::read_copy).collect(), current: h.current }
+        Self {
+            sessions: h.sessions.iter().map(Session::read_copy).collect(),
+            current: h.current,
+            cards_by_id: h.cards_by_id.clone(),
+            cards_sorted: h.cards_sorted.clone(),
+            personas_by_card: h.personas_by_card.clone(),
+            card_flags: h.card_flags.clone(),
+            integrating: h.integrating,
+            keep_awake_hold: h.keep_awake.is_some().then_some(h.keep_awake_count),
+            sleeps: h.sleeps.clone(),
+            profile_limits: h.profile_limits.clone(),
+            project_names: h.project_names.clone(),
+            custom_icons: h.custom_icons.clone(),
+            project_icons: h.project_icons.clone(),
+            worktrees: h.worktrees.clone(),
+        }
     }
+
     pub fn session(&self, id: u64) -> Option<&Session> {
         self.sessions.iter().find(|s| s.id == id)
+    }
+
+    /// The project's coordinator session (`Host::coordinator`).
+    pub fn coordinator(&self, project: &std::path::Path) -> Option<u64> {
+        self.sessions.iter().find(|s| s.role == "coordinator" && s.cwd == project && !s.archived).map(|s| s.id)
+    }
+
+    /// `Host::project_name`.
+    pub fn project_name(&self, project: &std::path::Path) -> String {
+        self.project_names.get(&project.display().to_string()).cloned().unwrap_or_else(|| project.file_name().map_or_else(|| project.display().to_string(), |n| n.to_string_lossy().into_owned()))
+    }
+
+    /// `Host::project_icon_file`.
+    pub fn project_icon_file(&self, project: &std::path::Path) -> Option<std::path::PathBuf> {
+        self.custom_icons.get(&project.display().to_string()).map(std::path::PathBuf::from).filter(|p| p.is_file()).or_else(|| self.project_icons.get(project).cloned().flatten())
+    }
+
+    /// `Host::sleep_until_of`, for session `sid`.
+    pub fn sleep_until(&self, sid: u64) -> Option<i64> {
+        self.session(sid).and_then(|s| self.sleeps.until(&moe_core::sleep::key(s.agent.code(), s.profile_id.as_deref())))
+    }
+
+    /// `Host::limits_for`.
+    pub fn limits_for(&self, agent: moe_acp::AgentKind, profile_id: Option<&str>) -> Option<&crate::limits::PlanLimits> {
+        crate::board::pick_limits(&self.profile_limits, agent, profile_id)
+    }
+
+    /// The models of the first live session of `agent` that has a real list.
+    pub fn session_models(&self, agent: moe_acp::AgentKind) -> Option<Vec<crate::session::ModelOpt>> {
+        self.sessions.iter().find(|s| s.agent == agent && !crate::session::is_placeholder_models(&s.models)).map(|s| s.models.clone())
     }
 }
 
@@ -212,10 +307,20 @@ impl HostHandle {
 
     fn send_and_wait<R: Send>(&self, name: &'static str, publish: bool, f: impl FnOnce(&mut Host) -> R + Send) -> Option<R> {
         BLOCKING_CALLS.fetch_add(1, Ordering::Relaxed);
+        if IN_RENDER.with(std::cell::Cell::get) {
+            RENDER_WAITS.fetch_add(1, Ordering::Relaxed);
+            let mut names = RENDER_WAIT_NAMES.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+            if !names.contains(&name) {
+                names.push(name);
+            }
+            tracing::error!(name, "a host call waited for the mailbox inside a render");
+            assert!(!PANIC_ON_RENDER_WAIT.load(Ordering::Relaxed), "host call `{name}` waited for the mailbox inside a render: read the snapshot or a mirror");
+        }
         let started = Instant::now();
         let slot = Arc::new(Slot { state: Mutex::new(State::Pending), cv: Condvar::new() });
         let guard = DropGuard(slot.clone());
         let s = slot.clone();
+        let snapshot = self.snapshot.clone();
         let job = move |h: &mut Host| {
             let _guard = guard;
             {
@@ -226,6 +331,10 @@ impl HostHandle {
                 *g = State::Running;
             }
             let r = catch_unwind(AssertUnwindSafe(|| f(h)));
+            // Published before the caller is woken: it reads the snapshot as soon as it has its answer.
+            if publish {
+                *snapshot.write().unwrap_or_else(std::sync::PoisonError::into_inner) = Arc::new(Snapshot::of(h));
+            }
             let mut g = s.state.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
             *g = match r {
                 Ok(v) => State::Done(v),
@@ -235,7 +344,7 @@ impl HostHandle {
         };
         let depth = self.queued.fetch_add(1, Ordering::Relaxed) + 1;
         MAX_QUEUE.fetch_max(depth, Ordering::Relaxed);
-        if self.tx.send(Msg::Run { job: erase(Box::new(job)), publish }).is_err() {
+        if self.tx.send(Msg::Run { job: erase(Box::new(job)), publish: false }).is_err() {
             self.queued.fetch_sub(1, Ordering::Relaxed);
             tracing::error!(name, "host actor is gone; call dropped");
             return None;
