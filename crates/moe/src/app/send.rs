@@ -14,7 +14,7 @@ use super::*;
 
 impl Moe {
     pub fn pick_images(&mut self, cx: &mut Context<Self>) {
-        let rx = moe_ui::platform::platform(cx).pick_paths(cx, moe_ui::platform::PickPaths { files: true, directories: false, multiple: true, prompt: Some(self.i18n.t("attach")) });
+        let rx = moe_ui::platform::platform(cx).pick_paths(cx, moe_ui::platform::PickPaths { files: true, directories: true, multiple: true, prompt: Some(self.i18n.t("attach")) });
         cx.spawn(async move |this, cx| {
             if let Some(paths) = rx.await {
                 this.update(cx, |this, cx| this.attach_paths(&paths, cx)).ok();
