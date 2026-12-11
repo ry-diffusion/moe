@@ -128,3 +128,45 @@ impl Moe {
         self.host.answer_plan(sid, index, option_id, answers, remember)
     }
 }
+
+impl Moe {
+    // ---- migrate (ADR 0017/0018) ----
+    pub(super) fn door_migration_before(&self, sid: u64) -> Option<moe_host::migrate::Before> {
+        self.host.migration_before(sid)
+    }
+
+    pub(super) fn door_switch_model_in_place(&mut self, sid: u64, target_model: Option<String>, from_label: &str, to_label: &str, was_running: bool) {
+        self.host.switch_model_in_place(sid, target_model, from_label, to_label, was_running);
+    }
+
+    /// Cancels the turn the agent is running now, without the bookkeeping of a user stop.
+    pub(super) fn door_cancel_agent_turn(&self, sid: u64) {
+        if let Some(s) = self.host.session(sid)
+            && let (Some(c), Some(a)) = (&s.client, &s.acp_id)
+        {
+            c.cancel(a);
+        }
+    }
+
+    /// The coordinator's prompt for a migration: the board of `cwd` with the sessions on it.
+    pub(super) fn door_coordinator_prompt(&self, cwd: &std::path::Path, cards: &[moe_db::Card]) -> String {
+        let board = moe_host::orchestra::cards_json(cards, &self.host.sessions);
+        moe_host::orchestra::coordinator_prompt(cwd, &board)
+    }
+
+    pub(super) fn door_role_instructions_of(&self, sid: u64, role: &str) -> Option<String> {
+        self.host.role_instructions_of(sid, role)
+    }
+
+    pub(super) fn door_swap_engine(&mut self, m: moe_host::migrate::CrossMigration, instructions: Option<String>, git_summary: Option<&str>, expired: &str) -> Option<String> {
+        self.host.swap_engine(m, instructions, git_summary, expired)
+    }
+
+    pub(super) fn door_limit_mode(&self) -> moe_core::sleep::LimitMode {
+        self.host.limit_mode
+    }
+
+    pub(super) fn door_agent_profiles(&self) -> Vec<moe_host::accounts::AgentProfile> {
+        self.host.agent_profiles.clone()
+    }
+}

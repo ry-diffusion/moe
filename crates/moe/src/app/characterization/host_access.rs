@@ -6,11 +6,11 @@
 use std::path::{Path, PathBuf};
 
 /// Occurrences in the shell's non-test code, as of the last commit. Lower it when a slice removes accesses.
-const BASELINE: usize = 351;
+const BASELINE: usize = 339;
 
 /// The session areas of the shell (card #503), as slices land: no `.host.` may come back in these, whatever the baseline
 /// says. Each slice adds its file; the card is done when all of connect, migrate, retry, load, read, write, send and queue are here.
-const SESSION_AREAS: [&str; 5] = ["retry.rs", "load.rs", "queue.rs", "read.rs", "write.rs"];
+const SESSION_AREAS: [&str; 6] = ["retry.rs", "load.rs", "queue.rs", "read.rs", "write.rs", "migrate.rs"];
 
 fn rs_files(dir: &Path, out: &mut Vec<PathBuf>) {
     for e in std::fs::read_dir(dir).expect("read src dir").flatten() {
