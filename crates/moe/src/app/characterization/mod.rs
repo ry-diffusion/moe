@@ -15,6 +15,7 @@ mod frame_cost;
 mod nav;
 mod open_long;
 mod send;
+mod host_access;
 mod session_writes;
 mod sessions;
 
