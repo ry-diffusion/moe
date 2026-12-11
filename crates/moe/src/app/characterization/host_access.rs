@@ -6,11 +6,14 @@
 use std::path::{Path, PathBuf};
 
 /// Occurrences in the shell's non-test code, as of the last commit. Lower it when a slice removes accesses.
-const BASELINE: usize = 202;
+const BASELINE: usize = 176;
 
 /// The session areas of the shell (card #503), as slices land: no `.host.` may come back in these, whatever the baseline
 /// says. Each slice adds its file; the card is done when all of connect, migrate, retry, load, read, write, send and queue are here.
 const SESSION_AREAS: [&str; 14] = ["app/retry.rs", "app/load.rs", "app/queue.rs", "app/read.rs", "app/write.rs", "app/migrate.rs", "app/send.rs", "app/connect.rs", "app/sessions.rs", "app/sleep.rs", "view/chat.rs", "view/markdown.rs", "view/popovers.rs", "view/tools.rs"];
+
+/// The orchestration files of the shell (card #463), as slices land: no `.host.` may come back in these (use the door).
+const ORCHESTRA_AREAS: [&str; 6] = ["orchestra/integrate.rs", "orchestra/mod.rs", "orchestra/consequences.rs", "orchestra/council.rs", "orchestra/leases.rs", "app/board_write.rs"];
 
 fn rs_files(dir: &Path, out: &mut Vec<PathBuf>) {
     for e in std::fs::read_dir(dir).expect("read src dir").flatten() {
@@ -53,6 +56,13 @@ fn the_session_areas_do_not_touch_the_host() {
     let src = Path::new(env!("CARGO_MANIFEST_DIR")).join("src");
     let bad: Vec<_> = per_file().into_iter().filter(|(f, _)| f.strip_prefix(&src).is_ok_and(|r| SESSION_AREAS.iter().any(|a| r == Path::new(a)))).collect();
     assert!(bad.is_empty(), "session areas must use read-models, SessionEdit or typed Commands, not `.host.`: {bad:?}");
+}
+
+#[test]
+fn the_orchestration_areas_do_not_touch_the_host() {
+    let src = Path::new(env!("CARGO_MANIFEST_DIR")).join("src");
+    let bad: Vec<_> = per_file().into_iter().filter(|(f, _)| f.strip_prefix(&src).is_ok_and(|r| ORCHESTRA_AREAS.iter().any(|a| r == Path::new(a)))).collect();
+    assert!(bad.is_empty(), "orchestration areas must go through the door (`door_*`), not `.host.`: {bad:?}");
 }
 
 /// `host_sessions.rs` is a test-only module, so the ratchet skips it; it still must not reach into the Host.

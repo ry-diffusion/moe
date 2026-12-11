@@ -10,16 +10,16 @@ impl Moe {
     /// An integrate ended: the host applies it ([`moe_host::orchestra::integrate::IntegrateOutcome`]); the shell moves
     /// the card, tells the coordinator and runs the cleanups off the UI thread.
     pub(super) fn integrated(&mut self, id: i64, project: &Path, r: Result<String, String>, cx: &mut Context<Self>) {
-        let outcome = self.host.integrated(id, project, r);
+        let outcome = self.door_integrated(id, project, r);
         // Success or failure, the checkout is free again: commit the ADRs that waited.
-        for (p, card, commit) in self.host.take_adr_commits() {
+        for (p, card, commit) in self.door_take_adr_commits() {
             super::spawn_adr_commit(p, card, commit, cx);
         }
         match outcome {
             IntegrateOutcome::Landed { .. } => {
                 self.autopilot_landed(id, project);
                 let _ = self.move_card(id, "done", Some("merged and gates pass on the whole"), cx);
-                if let Some(Sweep { project, worktree, branch }) = self.host.integrated_cleanup(id, project) {
+                if let Some(Sweep { project, worktree, branch }) = self.door_integrated_cleanup(id, project) {
                     cx.background_executor().spawn(async move {
                         let _ = remove_worktree(&project, &worktree, &branch, id);
                     }).detach();
