@@ -26,17 +26,18 @@ impl Moe {
     /// Brings the mirror up to date with the host. Cheap when nothing changed (small list compares); called by
     /// the writers, never by a view.
     pub fn sync_mirror(&mut self) {
-        replace(&mut self.mirror.projects, &self.host.projects);
-        replace(&mut self.mirror.perm_rules, &self.host.perm_rules);
-        let profiles: Vec<ProfileInfo> = self.host.agent_profiles.iter().map(profile_info).collect();
+        let f = self.door_mirror_facts();
+        replace(&mut self.mirror.projects, &f.projects);
+        replace(&mut self.mirror.perm_rules, &f.perm_rules);
+        let profiles: Vec<ProfileInfo> = f.profiles.iter().map(profile_info).collect();
         replace(&mut self.mirror.agent_profiles, &profiles);
-        self.mirror.keep_awake_mode = self.host.keep_awake_mode;
-        self.mirror.limit_mode = self.host.limit_mode;
+        self.mirror.keep_awake_mode = f.keep_awake_mode;
+        self.mirror.limit_mode = f.limit_mode;
     }
 
     /// The plugin list, which the plugin host owns behind a lock: copied when a plugin tick reports a change.
     pub fn sync_plugin_mirror(&mut self) {
-        let now: Vec<PluginInfo> = self.host.plugins.plugins().into_iter().map(plugin_info).collect();
+        let now: Vec<PluginInfo> = self.door_plugin_manifests().into_iter().map(plugin_info).collect();
         if self.mirror.plugins.as_slice() != now.as_slice() {
             self.mirror.plugins = Arc::new(now);
         }
@@ -45,12 +46,12 @@ impl Moe {
     /// True once per stretch when the laptop is unplugged while a keep-awake guard is held (the host decides and
     /// clears its flag). Lives here so the orchestra view code reads no `Host` (ADR 0055, card #461).
     pub fn lid_warning_due(&mut self) -> bool {
-        self.host.take_lid_warning()
+        self.door_take_lid_warning()
     }
 
     /// Sets how a quota hit is handled (the settings window's choice).
     pub fn set_limit_mode(&mut self, mode: LimitMode, cx: &mut gpui::Context<Self>) {
-        self.host.limit_mode = mode;
+        self.door_set_limit_mode(mode);
         self.save_settings();
         self.sync_mirror();
         cx.notify();

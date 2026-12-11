@@ -10,27 +10,27 @@ impl Moe {
     /// Reads the plugin host's shared UI state under its lock: the one door the views use for bands, panels, views
     /// and load state, so they name no `Host` (ADR 0055, card #484).
     pub fn with_plugin_shared<R>(&self, f: impl FnOnce(&moe_plugins::Shared) -> R) -> R {
-        f(&self.host.plugins.shared.lock().unwrap())
+        f(&self.door_plugin_shared().lock().unwrap())
     }
 
     /// Plugins with work in flight.
     pub fn busy_plugins(&self) -> std::collections::HashSet<String> {
-        self.host.plugins.busy_plugins()
+        self.door_busy_plugins()
     }
 
     /// True while `plugin` has work in flight.
     pub fn plugin_is_busy(&self, plugin: &str) -> bool {
-        self.host.plugins.is_busy(plugin)
+        self.door_plugin_is_busy(plugin)
     }
 
     /// The MCP servers plugins declare (JSON, as the plugin host reports them).
     pub fn plugin_mcp_servers(&self) -> Vec<serde_json::Value> {
-        self.host.plugins.mcp_servers()
+        self.door_plugin_mcp_servers()
     }
 
     /// Takes the notification changes plugins queued since the last call.
     pub(crate) fn take_plugin_notes(&self) -> Vec<moe_plugins::NoteOp> {
-        self.host.plugins.take_notes()
+        self.door_take_plugin_notes()
     }
 
     /// Runs what plugins asked for and repaints when their UI changed.
@@ -38,12 +38,12 @@ impl Moe {
         if self.pump_toasts() {
             cx.notify();
         }
-        let tick = self.host.plugin_tick();
+        let tick = self.door_plugin_tick();
         for c in tick.commands {
             tracing::info!(?c, "plugin command");
             match c {
                 moe_plugins::Command::Send { session, text } => {
-                    if self.host.plugin_send_ok(session) {
+                    if self.door_plugin_send_ok(session) {
                         self.send_user(session, text, vec![], cx);
                     } else {
                         tracing::warn!(session, "plugin send dropped: no such idle session");
@@ -56,7 +56,7 @@ impl Moe {
                     }
                 }
                 moe_plugins::Command::OpenView { plugin, id } => {
-                    if let Some(sid) = self.host.current {
+                    if let Some(sid) = self.door_current_id() {
                         self.show_plugin_view(sid, plugin, id, cx);
                     }
                 }
@@ -79,23 +79,23 @@ impl Moe {
         if tick.repaint || tick.reload_cards {
             cx.notify();
         }
-        if self.host.settings_refreshed.elapsed() >= moe_host::store::SETTING_TTL {
+        if self.door_settings_stale() {
             self.refresh_settings();
         }
         // Poll Claude plan usage limits on startup and every 3 minutes in the background.
-        if self.host.limits_fetched.is_none_or(|t| t.elapsed() >= Duration::from_secs(180)) {
+        if self.door_limits_due() {
             self.refresh_claude_limits(cx);
         }
     }
 
     pub fn refresh_claude_limits(&mut self, cx: &mut Context<Self>) {
-        let Some(profiles) = self.host.limits_begin() else { return };
+        let Some(profiles) = self.door_limits_begin() else { return };
         cx.spawn(async move |this, cx| {
-            let (fetched, idle_on) = cx.background_executor().spawn(async move { (moe_host::host::Host::fetch_limits(&profiles), moe_host::session::idle_compaction_enabled()) }).await;
+            let (fetched, idle_on) = cx.background_executor().spawn(async move { (moe_host::board::fetch_limits(&profiles), moe_host::session::idle_compaction_enabled()) }).await;
             let _ = this.update(cx, |this, cx| {
                 let mut changed = this.idle_compaction_enabled != idle_on;
                 this.idle_compaction_enabled = idle_on;
-                let applied = this.host.apply_limits(fetched, super::sleep::now_secs());
+                let applied = this.door_apply_limits(fetched, super::sleep::now_secs());
                 changed |= applied.changed;
                 for (kind, pid) in applied.hit {
                     this.quota_hit(kind, pid.as_deref(), cx);
@@ -126,7 +126,7 @@ impl Moe {
     /// Installs `snap` in the caches; the card list comes back so callers need not read it again.
     pub(crate) fn apply_board_snapshot(&mut self, snap: moe_host::board::BoardSnapshot) -> (Vec<moe_db::Card>, moe_host::orchestra::Revs) {
         // One change set: the cards that differ from the cache go to the board's followers, a vanished card asks them to resync.
-        let applied = self.host.apply_board_snapshot(snap, self.hub.board_watched());
+        let applied = self.door_apply_board_snapshot(snap, self.hub.board_watched());
         for c in &applied.changed {
             self.publish_card(c);
         }
@@ -138,7 +138,7 @@ impl Moe {
 
     /// Opens the worker session for card `#id`, or its project board if no worker session exists.
     pub fn open_card_ref(&mut self, id: i64, cx: &mut Context<Self>) {
-        match self.host.card_target(id) {
+        match self.door_card_target(id) {
             moe_host::plugin_glue::CardTarget::Session(wid) => self.select(wid, cx),
             moe_host::plugin_glue::CardTarget::Board(proj) => self.open_board(proj, cx),
             moe_host::plugin_glue::CardTarget::Nothing => {}
@@ -156,12 +156,12 @@ impl Moe {
     }
 
     pub fn plugin_action(&self, plugin: &str, action: String) {
-        self.host.plugin_action(plugin, action);
+        self.door_plugin_action(plugin, action);
     }
 
     /// Turns a plugin on/off and restarts the plugin host so it takes effect.
     pub fn set_plugin_enabled(&mut self, name: &str, on: bool, cx: &mut Context<Self>) {
-        self.host.set_plugin_enabled(name, on, self.i18n.lang.code());
+        self.door_set_plugin_enabled(name, on, self.i18n.lang.code());
         self.sync_plugin_mirror();
         self.save_settings();
         self.toasts.retain_app();

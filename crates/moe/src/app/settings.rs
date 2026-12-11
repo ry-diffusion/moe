@@ -10,41 +10,42 @@ use super::*;
 impl Moe {
     pub fn save_settings(&self) {
         crate::push::configure(self.push_url.as_deref());
+        let h = self.door_host_settings();
         Settings {
             lang: Some(self.i18n.lang.code().into()),
             agent: Some(self.agent.code().into()),
             cwd: Some(self.cwd.clone()),
             level: Some(self.level.code().into()),
-            projects: self.host.projects.clone(),
-            plugins: self.host.plugin_overrides.clone(),
-            plugin_approved: self.host.plugin_approved.clone(),
+            projects: h.projects,
+            plugins: h.plugins,
+            plugin_approved: h.plugin_approved,
             thinking: Some(self.thinking_expanded),
             thinking_display: Some(self.thinking_display.clone()),
             perm_mode: Some(self.new_perm_mode.clone()),
             inspector: Some(self.inspector_open),
             sidebar: Some(self.sidebar_open),
             notifications: Some(self.notifications),
-            names: self.host.project_names.clone(),
-            icons: self.host.custom_icons.clone(),
+            names: h.names,
+            icons: h.icons,
             feat_blast_radius: Some(self.feat_blast_radius),
             start_figcraft: Some(self.start_figcraft),
             design_thumb_h: self.design_thumb_h,
-            limit_mode: Some(self.host.limit_mode.code().into()),
+            limit_mode: Some(h.limit_mode.code().into()),
             auto_archive: Some(self.auto_archive),
             io_warning: Some(self.io_warning),
             progress_in_header: Some(self.toasts.header()),
-            auto_continue: Some(self.host.auto_continue),
+            auto_continue: Some(h.auto_continue),
             appearance: Some(self.appearance.clone()),
             collapsed: { let mut c: Vec<_> = self.collapsed.iter().cloned().collect(); c.sort(); c },
             push_url: self.push_url.clone(),
-            keep_awake: Some(self.host.keep_awake_mode),
+            keep_awake: Some(h.keep_awake),
         }
         .save();
     }
 
     pub fn set_keep_awake_mode(&mut self, mode: moe_host::keep_awake::KeepAwakeMode, cx: &mut Context<Self>) {
         tracing::info!(mode = mode.code(), "keep awake mode");
-        self.host.keep_awake_mode = mode;
+        self.door_set_keep_awake_mode(mode);
         self.sync_mirror();
         self.save_settings();
         self.keep_awake_tick();
@@ -53,12 +54,12 @@ impl Moe {
 
     /// Holds or drops the keep-awake guard for the mode and the agents working now (run on the leases tick).
     pub fn keep_awake_tick(&mut self) {
-        self.host.keep_awake_tick();
+        self.door_keep_awake_tick();
     }
 
     pub fn set_perm_mode(&mut self, mode: String, cx: &mut Context<Self>) {
         tracing::info!(%mode, "permission mode");
-        self.host.set_perm_mode(&mode);
+        self.door_set_perm_mode(&mode);
         self.new_perm_mode = mode;
         self.save_settings();
         cx.notify();
@@ -75,7 +76,7 @@ impl Moe {
     /// prompt) or for the next new one.
     pub fn set_choice(&mut self, model: Option<String>, effort: Option<String>, cx: &mut Context<Self>) {
         tracing::info!(?model, ?effort, "model picked");
-        if let Some(save) = self.host.set_choice(&model, &effort) {
+        if let Some(save) = self.door_set_choice(model.clone(), effort.clone()) {
             if let Some(sid) = save {
                 self.save(sid);
             }
@@ -114,7 +115,7 @@ impl Moe {
 
     pub fn set_lang(&mut self, lang: Lang, _window: &mut Window, cx: &mut Context<Self>) {
         self.i18n = I18n::new(lang);
-        self.host.plugins.set_lang(lang.code());
+        self.door_plugins_set_lang(lang.code());
         cx.set_menus(crate::menus(&self.i18n));
         self.save_settings();
         cx.notify();
@@ -129,7 +130,7 @@ impl Moe {
 
     pub fn set_level(&mut self, level: Level, cx: &mut Context<Self>) {
         self.level = level;
-        self.host.set_level(level);
+        self.door_set_level(level);
         self.save_settings();
         cx.notify();
     }
@@ -137,7 +138,7 @@ impl Moe {
     pub fn set_agent(&mut self, agent: AgentKind, cx: &mut Context<Self>) {
         self.agent = agent;
         let models = self.models_for(agent);
-        if let Some(id) = self.host.set_agent_unstarted(agent, models) {
+        if let Some(id) = self.door_set_agent_unstarted(agent, models) {
             self.save(id);
         }
         self.save_settings();

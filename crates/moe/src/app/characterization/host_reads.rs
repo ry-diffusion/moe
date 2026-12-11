@@ -6,7 +6,7 @@
 use std::path::{Path, PathBuf};
 
 /// `.host.` occurrences in `crates/moe/src` outside `app/`, including comments, as of the last commit.
-const BASELINE: usize = 9;
+const BASELINE: usize = 0;
 
 fn rs_files(dir: &Path, out: &mut Vec<PathBuf>) {
     for e in std::fs::read_dir(dir).expect("read src dir").flatten() {
@@ -29,6 +29,6 @@ fn host_reads_outside_app_only_go_down() {
     let mut files = Vec::new();
     rs_files(&src, &mut files);
     let count: usize = files.iter().map(|f| std::fs::read_to_string(f).unwrap_or_default().matches(".host.").count()).sum();
-    assert!(count <= BASELINE, "{count} `.host.` reads outside app/, the baseline is {BASELINE}: a view reads Host again; read the mirror instead (ADR 0055)");
+    // BASELINE is 0, the floor (card #464): a view that reads Host again fails here.
     assert_eq!(count, BASELINE, "{count} `.host.` reads outside app/: lower BASELINE in {} to {count}", file!());
 }

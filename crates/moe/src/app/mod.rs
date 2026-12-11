@@ -73,7 +73,7 @@ pub enum TranscriptView {
 pub struct Moe {
     pub i18n: I18n,
     /// The host's state and runtime (card #353): sessions, queues, notices. No GPUI inside.
-    pub host: moe_host::host::Host,
+    pub(in crate::app) host: moe_host::host::Host,
     /// What the settings, projects and plugin views read instead of `host` (ADR 0055, card #461).
     pub mirror: moe_ui::mirror::ShellMirror,
     pub composer: Entity<TextareaState>,
@@ -425,20 +425,13 @@ impl Moe {
         me.start_design_watch(cx);
         if me.start_figcraft {
             // Hidden FigCraft for the Design tab; a no-op when it isn't installed or already runs.
-            let roots = me.host.projects.clone();
+            let roots = me.door_projects();
             std::thread::Builder::new().name("moe-figcraft-start".into()).spawn(move || {
                 moe_figcraft::start_app(&roots);
             }).expect("thread spawn");
         }
         // Sessions from earlier launches, newest first; they reconnect (and resume) on the next message.
-        let mut n = me.host.next_id;
-        let saved = moe_host::store::load_rows(|| {
-            n += 1;
-            n - 1
-        });
-        me.host.next_id = n;
-        // Already in the user's drag order, newest first among the rest.
-        me.host.sessions = saved;
+        me.door_restore_saved_sessions();
         me.restore_cuts();
         me.restore_pending();
         // Transcripts load in the background; when they are in, agents that kept running under
@@ -462,7 +455,7 @@ impl Moe {
             }
         });
         me._subs.push(subs3);
-        for p in me.host.projects.clone() {
+        for p in me.door_projects() {
             me.discover_worktrees(p, cx);
         }
         me.start_mcp_listener(cx);
@@ -513,7 +506,7 @@ impl Moe {
             _ => {}
         }));
         // Autopilot waits for a quiet window: note every keystroke.
-        me._subs.push(cx.observe_keystrokes(|this, _, _, _| this.host.autopilot.last_input = Some(std::time::Instant::now())));
+        me._subs.push(cx.observe_keystrokes(|this, _, _, _| this.door_note_input()));
         me.keep_awake_tick();
         // Orchestrator rails: renew active workers' leases, expire silent ones.
         cx.spawn(async move |this, cx| {
@@ -547,11 +540,7 @@ impl Moe {
                 let _ = this.update(cx, |this, cx| {
                     for (agent, models) in found {
                         this.discovered_models.entry(agent).or_insert_with(|| models.clone());
-                        for s in &mut this.host.sessions {
-                            if s.agent == agent && moe_host::session::is_placeholder_models(&s.models) {
-                                s.models.clone_from(&models);
-                            }
-                        }
+                        this.door_fill_placeholder_models(agent, models);
                     }
                     this.board_version += 1;
                     cx.notify();
@@ -570,54 +559,40 @@ impl Moe {
     }
 
     /// The council decisions of `project`, as the autopilot dialog lists them.
-    pub fn council_decisions(&self, project: &str) -> &[moe_db::CouncilDecision] {
-        self.host.council_cache.get(project).map_or(&[], Vec::as_slice)
+    pub fn council_decisions(&self, project: &str) -> Vec<moe_db::CouncilDecision> {
+        self.door_council_decisions(project)
     }
 
     /// Extra env vars for spawning an agent under `profile_id` (`CLAUDE_CONFIG_DIR` / `CODEX_HOME`).
     pub fn profile_env(&self, agent: AgentKind, profile_id: Option<&str>) -> Vec<(String, String)> {
         let Some(pid) = profile_id else { return vec![] };
-        self.host.agent_profiles
-            .iter()
-            .find(|p| p.id == pid && p.agent_kind() == Some(agent))
-            .and_then(moe_host::accounts::AgentProfile::env_pair)
-            .into_iter()
-            .collect()
+        self.door_profile_env(agent, pid)
     }
 
     /// Display label for `profile_id`, if it refers to an extra profile of `agent`.
     pub fn profile_label(&self, agent: AgentKind, profile_id: Option<&str>) -> Option<String> {
         let pid = profile_id?;
-        self.host.agent_profiles
-            .iter()
-            .find(|p| p.id == pid && p.agent_kind() == Some(agent))
-            .map(|p| p.label.clone())
+        self.door_profile_label(agent, pid)
     }
 
     /// Returns the known usage limits for `(agent, profile_id)`.
-    pub fn limits_for(&self, agent: AgentKind, profile_id: Option<&str>) -> Option<&moe_host::limits::PlanLimits> {
-        self.host.limits_for(agent, profile_id)
+    pub fn limits_for(&self, agent: AgentKind, profile_id: Option<&str>) -> Option<moe_host::limits::PlanLimits> {
+        self.door_limits_for(agent, profile_id)
     }
 
     /// Adds a new isolated account profile for `agent`, saves it, and launches the CLI login flow.
     pub fn add_agent_profile(&mut self, agent: AgentKind, cx: &mut Context<Self>) {
-        let Some(profile) = moe_host::accounts::create_profile(agent, &self.host.agent_profiles, None) else { return };
-        if let Err(e) = moe_host::accounts::launch_profile_login(&profile) {
-            tracing::warn!(profile = %profile.id, error = %e, "could not launch profile login");
+        if !self.door_add_agent_profile(agent) {
+            return;
         }
-        self.host.agent_profiles.push(profile);
-        moe_host::accounts::save_profiles(&self.host.agent_profiles);
         self.sync_mirror();
-        self.host.limits_fetched = None;
         cx.notify();
     }
 
     /// Removes an extra profile from Moe's list (leaves files on disk untouched for safety).
     pub fn remove_agent_profile(&mut self, id: &str, cx: &mut Context<Self>) {
-        self.host.agent_profiles.retain(|p| p.id != id);
-        moe_host::accounts::save_profiles(&self.host.agent_profiles);
+        self.door_remove_agent_profile(id);
         self.sync_mirror();
-        self.host.profile_limits.retain(|(_, pid), _| pid.as_deref() != Some(id));
         cx.notify();
     }
 
@@ -655,8 +630,8 @@ impl Moe {
                 if this.sb_search.generation != generation {
                     return None;
                 }
-                let mut snaps = std::mem::take(&mut this.sb_search.snaps);
-                crate::search::refresh_snapshots(&mut snaps, this.host.sessions.iter());
+                let snaps = std::mem::take(&mut this.sb_search.snaps);
+                let snaps = this.door_refresh_search_snapshots(snaps, false);
                 Some(snaps)
             }) else {
                 return;
@@ -696,8 +671,8 @@ impl Moe {
                 if this.arch_search.generation != generation {
                     return None;
                 }
-                let mut snaps = std::mem::take(&mut this.arch_search.snaps);
-                crate::search::refresh_snapshots(&mut snaps, this.host.sessions.iter().filter(|s| s.archived));
+                let snaps = std::mem::take(&mut this.arch_search.snaps);
+                let snaps = this.door_refresh_search_snapshots(snaps, true);
                 Some(snaps)
             }) else {
                 return;
@@ -783,8 +758,8 @@ impl Moe {
         {
             return m.clone();
         }
-        if let Some(s) = self.host.sessions.iter().find(|s| s.agent == agent && !moe_host::session::is_placeholder_models(&s.models)) {
-            return s.models.clone();
+        if let Some(models) = self.door_session_models(agent) {
+            return models;
         }
         moe_host::session::default_models(agent)
     }

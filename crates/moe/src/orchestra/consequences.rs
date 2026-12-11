@@ -2,7 +2,6 @@ use std::path::Path;
 use gpui::Context;
 use moe_db::Card;
 use crate::app::Moe;
-use moe_host::host::Host;
 use moe_host::orchestra::consequences::{Revs, check_request, run_compute, DiffRevision, CheckNext, GateStep};
 
 impl Moe {
@@ -50,7 +49,7 @@ impl Moe {
     /// Runs on every board change: no git, fs or report-context work here, only the cached spec check.
     /// `all` is the board the caller just read: one read per board change.
     pub(crate) fn ensure_consequences(&mut self, all: &[Card], revs: &Revs, cx: &mut Context<Self>) {
-        for (card, want_diff) in Host::cards_to_check(all) {
+        for (card, want_diff) in moe_host::orchestra::consequences::cards_to_check(all) {
             self.request_consequences(card, want_diff, false, false, Some(revs), cx);
         }
     }

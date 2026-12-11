@@ -885,3 +885,480 @@ impl Moe {
         self.host.spawn_refusal(project, card, free)
     }
 }
+
+impl Moe {
+    // ---- GitHub check monitors (card #464) ----
+    pub(crate) fn door_watch_session_key(&self, sid: u64) -> Result<String, String> {
+        self.host.watch_session_key(sid)
+    }
+
+    pub(crate) fn door_watches_of(&self, session: &str) -> Vec<moe_host::checks::Watch> {
+        self.host.watches_of(session)
+    }
+
+    pub(crate) fn door_watch_stop(&mut self, session: &str, id: &str) -> Result<(), String> {
+        self.host.watch_stop(session, id)
+    }
+
+    pub(crate) fn door_watch_start(&mut self, session: &str, repo: &str, pr: u64, on_finish: &str) -> Result<moe_host::check_watches::WatchStart, String> {
+        self.host.watch_start(session, repo, pr, on_finish)
+    }
+
+    pub(crate) fn door_start_check_timer(&self) {
+        self.host.start_check_timer();
+    }
+
+    /// Probes the watches still waiting, on the host runtime.
+    pub(crate) fn door_probe_pending_checks(&self) {
+        self.host.probe_checks(self.host.watches_pending());
+    }
+
+    pub(crate) fn door_apply_check_results(&mut self, results: Vec<(String, Result<Option<String>, String>)>) -> Result<(), String> {
+        self.host.apply_check_results(results)
+    }
+
+    pub(crate) fn door_watches_all(&self) -> Vec<moe_host::checks::Watch> {
+        self.host.watches_all()
+    }
+
+    pub(crate) fn door_watch_session(&self, key: &str, marker: &str) -> Option<moe_host::check_watches::WatchSession> {
+        self.host.watch_session(key, marker)
+    }
+
+    pub(crate) fn door_watches_save(&self) -> Result<(), String> {
+        self.host.watches_save()
+    }
+
+    pub(crate) fn door_watches_remove(&mut self, ids: &[String]) -> Result<(), String> {
+        self.host.watches_remove(ids)
+    }
+}
+
+impl Moe {
+    // ---- what the sidebar and the task manager read of the cards cache (card #464) ----
+    pub(crate) fn door_card_brief(&self, id: i64) -> Option<super::cache::CardBrief> {
+        let c = self.host.cards_by_id.get(&id)?;
+        Some(super::cache::CardBrief { project: std::path::PathBuf::from(&c.project), branch: c.branch.clone().unwrap_or_default(), done: c.lane == "done" })
+    }
+
+    pub(crate) fn door_card_title(&self, id: i64) -> Option<String> {
+        self.host.cards_by_id.get(&id).map(|c| c.title.clone())
+    }
+
+    /// (lane, sent back, in review, being integrated)
+    pub(crate) fn door_card_badge_state(&self, id: i64) -> Option<(String, bool, bool, bool)> {
+        let c = self.host.cards_by_id.get(&id)?;
+        let (back, reviewing) = self.host.card_flags.get(&id).copied().unwrap_or_default();
+        Some((c.lane.clone(), back, reviewing, self.host.integrating == Some(id)))
+    }
+
+    pub(crate) fn door_persona_name(&self, card: i64) -> Option<String> {
+        self.host.personas_by_card.get(&card).map(|p| p.name.clone())
+    }
+
+    pub(crate) fn door_worktrees_of(&self, project: &std::path::Path) -> Vec<moe_host::projects::Worktree> {
+        self.host.worktrees.get(project).cloned().unwrap_or_default()
+    }
+
+    pub(crate) fn door_keep_awake_hold(&self) -> Option<usize> {
+        self.host.keep_awake.is_some().then_some(self.host.keep_awake_count)
+    }
+}
+
+impl Moe {
+    // ---- caches, frames and the settings refresh (card #464) ----
+    #[cfg(test)]
+    pub(crate) fn door_set_projects(&mut self, projects: Vec<std::path::PathBuf>) {
+        self.host.projects = projects;
+    }
+
+    /// One repaint after `d` (the 60 fps coalescing of streaming updates).
+    pub(crate) fn door_frame_after(&mut self, d: std::time::Duration) {
+        self.host.frame_after(d);
+    }
+
+    /// The 1 s tick: a wake whose closing result never came and has been silent for 10 minutes ends. True while any session still works.
+    pub(crate) fn door_tick_sessions(&mut self) -> bool {
+        let mut more = false;
+        for s in &mut self.host.sessions {
+            if s.t.awake.is_some() && s.last_activity.elapsed().is_ok_and(|d| d > std::time::Duration::from_secs(600)) {
+                tracing::warn!(sid = s.id, "agent awake with no output for 10 min; treating its work as ended");
+                s.t.awake = None;
+            }
+            more |= s.working();
+        }
+        more
+    }
+
+    /// The cached board prefs of `project`, while they are of this board `version` and younger than 3 s.
+    pub(crate) fn door_board_prefs_cached(&self, project: &std::path::Path, version: u64) -> Option<moe_host::host::BoardPrefs> {
+        let cache = self.host.board_prefs.borrow();
+        let (v, t, p) = cache.get(project)?;
+        (*v == version && t.elapsed() < std::time::Duration::from_secs(3)).then(|| p.clone())
+    }
+
+    pub(crate) fn door_board_prefs_store(&self, project: &std::path::Path, version: u64, p: moe_host::host::BoardPrefs) {
+        self.host.board_prefs.borrow_mut().insert(project.to_path_buf(), (version, std::time::Instant::now(), p));
+    }
+
+    /// Starts a settings refresh unless one is in flight; true when the read was started.
+    pub(crate) fn door_refresh_settings(&mut self) -> bool {
+        if self.host.settings_inflight {
+            return false;
+        }
+        self.host.settings_inflight = true;
+        self.host.settings_refreshed = std::time::Instant::now();
+        self.host.load_settings_bg(moe_host::store::settings_generation());
+        true
+    }
+
+    /// The settings cache is older than its TTL.
+    pub(crate) fn door_settings_stale(&self) -> bool {
+        self.host.settings_refreshed.elapsed() >= moe_host::store::SETTING_TTL
+    }
+
+    pub(crate) fn door_cards_sorted(&self) -> std::sync::Arc<Vec<moe_db::Card>> {
+        self.host.cards_sorted.clone()
+    }
+}
+
+impl Moe {
+    // ---- plugins, limits and the board snapshot (ADR 0014/0015, card #464) ----
+    /// The plugin host's shared UI state (bands, panels, views, load state): an owned handle, locked by the caller.
+    pub(crate) fn door_plugin_shared(&self) -> std::sync::Arc<std::sync::Mutex<moe_plugins::Shared>> {
+        self.host.plugins.shared.clone()
+    }
+
+    pub(crate) fn door_busy_plugins(&self) -> std::collections::HashSet<String> {
+        self.host.plugins.busy_plugins()
+    }
+
+    pub(crate) fn door_plugin_is_busy(&self, plugin: &str) -> bool {
+        self.host.plugins.is_busy(plugin)
+    }
+
+    pub(crate) fn door_take_plugin_notes(&self) -> Vec<moe_plugins::NoteOp> {
+        self.host.plugins.take_notes()
+    }
+
+    pub(crate) fn door_plugin_tick(&mut self) -> moe_host::plugin_glue::PluginTick {
+        self.host.plugin_tick()
+    }
+
+    pub(crate) fn door_plugin_send_ok(&self, session: u64) -> bool {
+        self.host.plugin_send_ok(session)
+    }
+
+    pub(crate) fn door_limits_due(&self) -> bool {
+        self.host.limits_fetched.is_none_or(|t| t.elapsed() >= std::time::Duration::from_secs(180))
+    }
+
+    pub(crate) fn door_limits_begin(&mut self) -> Option<Vec<moe_host::accounts::AgentProfile>> {
+        self.host.limits_begin()
+    }
+
+    pub(crate) fn door_apply_limits(&mut self, fetched: moe_host::board::LimitsFetch, now: i64) -> moe_host::board::LimitsApplied {
+        self.host.apply_limits(fetched, now)
+    }
+
+    pub(crate) fn door_apply_board_snapshot(&mut self, snap: moe_host::board::BoardSnapshot, watched: bool) -> moe_host::board::Applied {
+        self.host.apply_board_snapshot(snap, watched)
+    }
+
+    pub(crate) fn door_card_target(&self, id: i64) -> moe_host::plugin_glue::CardTarget {
+        self.host.card_target(id)
+    }
+
+    pub(crate) fn door_plugin_action(&self, plugin: &str, action: String) {
+        self.host.plugin_action(plugin, action);
+    }
+
+    pub(crate) fn door_set_plugin_enabled(&mut self, name: &str, on: bool, lang: &str) {
+        self.host.set_plugin_enabled(name, on, lang);
+    }
+}
+
+/// The part of the saved settings the Host owns, as plain owned data (card #464): the shell adds its own window state.
+pub(crate) struct HostSettings {
+    pub projects: Vec<std::path::PathBuf>,
+    pub plugins: std::collections::BTreeMap<String, bool>,
+    pub plugin_approved: std::collections::BTreeMap<String, Vec<String>>,
+    pub names: std::collections::BTreeMap<String, String>,
+    pub icons: std::collections::BTreeMap<String, String>,
+    pub limit_mode: moe_core::sleep::LimitMode,
+    pub auto_continue: bool,
+    pub keep_awake: moe_host::keep_awake::KeepAwakeMode,
+}
+
+impl Moe {
+    // ---- settings writes (card #464) ----
+    pub(crate) fn door_host_settings(&self) -> HostSettings {
+        HostSettings {
+            projects: self.host.projects.clone(),
+            plugins: self.host.plugin_overrides.clone(),
+            plugin_approved: self.host.plugin_approved.clone(),
+            names: self.host.project_names.clone(),
+            icons: self.host.custom_icons.clone(),
+            limit_mode: self.host.limit_mode,
+            auto_continue: self.host.auto_continue,
+            keep_awake: self.host.keep_awake_mode,
+        }
+    }
+
+    pub(crate) fn door_set_keep_awake_mode(&mut self, mode: moe_host::keep_awake::KeepAwakeMode) {
+        self.host.keep_awake_mode = mode;
+    }
+
+    pub(crate) fn door_keep_awake_tick(&mut self) {
+        self.host.keep_awake_tick();
+    }
+
+    pub(crate) fn door_set_perm_mode(&mut self, mode: &str) {
+        self.host.set_perm_mode(mode);
+    }
+
+    /// `Some(save)` when the pick went to the open session (`save` is the session to persist), `None` when it is for the next new one.
+    #[allow(clippy::option_option)] // mirrors `Host::set_choice`: None = for the next new session, Some(None) = open session, nothing to save
+    pub(crate) fn door_set_choice(&mut self, model: Option<String>, effort: Option<String>) -> Option<Option<u64>> {
+        self.host.set_choice(&model, &effort)
+    }
+
+    pub(crate) fn door_plugins_set_lang(&self, lang: &str) {
+        self.host.plugins.set_lang(lang);
+    }
+
+    pub(crate) fn door_set_level(&mut self, level: moe_core::Level) {
+        self.host.set_level(level);
+    }
+
+    pub(crate) fn door_set_agent_unstarted(&mut self, agent: moe_acp::AgentKind, models: Vec<moe_host::session::ModelOpt>) -> Option<u64> {
+        self.host.set_agent_unstarted(agent, models)
+    }
+
+    pub(crate) fn door_set_auto_continue(&mut self, on: bool) {
+        self.host.auto_continue = on;
+    }
+
+    pub(crate) fn door_auto_continue(&self) -> bool {
+        self.host.auto_continue
+    }
+}
+
+/// What the shell's mirror copies from the Host (card #464), owned.
+pub(crate) struct MirrorFacts {
+    pub projects: Vec<std::path::PathBuf>,
+    pub perm_rules: Vec<moe_core::permrules::PermRule>,
+    pub profiles: Vec<moe_host::accounts::AgentProfile>,
+    pub keep_awake_mode: moe_host::keep_awake::KeepAwakeMode,
+    pub limit_mode: moe_core::sleep::LimitMode,
+}
+
+impl Moe {
+    // ---- projects and the mirror (card #464) ----
+    pub(crate) fn door_mirror_facts(&self) -> MirrorFacts {
+        MirrorFacts {
+            projects: self.host.projects.clone(),
+            perm_rules: self.host.perm_rules.clone(),
+            profiles: self.host.agent_profiles.clone(),
+            keep_awake_mode: self.host.keep_awake_mode,
+            limit_mode: self.host.limit_mode,
+        }
+    }
+
+    pub(crate) fn door_plugin_manifests(&self) -> Vec<moe_plugins::Manifest> {
+        self.host.plugins.plugins()
+    }
+
+    pub(crate) fn door_take_lid_warning(&mut self) -> bool {
+        self.host.take_lid_warning()
+    }
+
+    pub(crate) fn door_set_limit_mode(&mut self, mode: moe_core::sleep::LimitMode) {
+        self.host.limit_mode = mode;
+    }
+
+    pub(crate) fn door_add_project(&mut self, p: std::path::PathBuf) -> bool {
+        self.host.add_project(p)
+    }
+
+    pub(crate) fn door_icon_begin(&mut self, project: &std::path::Path) -> bool {
+        self.host.icon_begin(project)
+    }
+
+    pub(crate) fn door_icon_found(&mut self, project: std::path::PathBuf, found: Option<std::path::PathBuf>) {
+        self.host.icon_found(project, found);
+    }
+
+    pub(crate) fn door_worktrees_found(&mut self, project: std::path::PathBuf, found: Vec<moe_host::projects::Worktree>) {
+        self.host.worktrees_found(project, found);
+    }
+
+    pub(crate) fn door_project_name(&self, project: &std::path::Path) -> String {
+        self.host.project_name(project)
+    }
+
+    pub(crate) fn door_project_icon_file(&self, project: &std::path::Path) -> Option<std::path::PathBuf> {
+        self.host.project_icon_file(project)
+    }
+
+    pub(crate) fn door_rename_project(&mut self, project: &std::path::Path, name: &str) {
+        self.host.rename_project(project, name);
+    }
+
+    pub(crate) fn door_set_project_icon(&mut self, project: &std::path::Path, icon: Option<std::path::PathBuf>) {
+        self.host.set_project_icon(project, icon);
+    }
+
+    pub(crate) fn door_remove_project(&mut self, project: &std::path::Path) {
+        self.host.remove_project(project);
+    }
+
+    pub(crate) fn door_plan_new_project(&self, picked: std::path::PathBuf) -> (std::path::PathBuf, moe_host::projects::NewProjectAction) {
+        self.host.plan_new_project(picked)
+    }
+}
+
+impl Moe {
+    // ---- permission rules, MCP and the host's change channel (card #464) ----
+    pub(crate) fn door_apply_rule_answer(&mut self, sid: u64, idx: usize, verdict: moe_core::permrules::Verdict, project: &str, lang: moe_i18n::Lang) -> bool {
+        self.host.apply_rule_answer(sid, idx, verdict, project, &moe_i18n::I18n::new(lang))
+    }
+
+    pub(crate) fn door_set_perm_rules(&mut self, rules: Vec<moe_core::permrules::PermRule>) {
+        self.host.set_perm_rules(rules);
+    }
+
+    pub(crate) fn door_resolve_session(&self, v: &str, caller: Option<u64>) -> Result<u64, String> {
+        self.host.resolve_session(v, caller)
+    }
+
+    pub(crate) fn door_list_sessions_data(&self, caller: Option<u64>, a: moe_host::mcp_rules::ListArgs<'_>) -> Result<(Option<String>, Vec<moe_proto::SessionInfo>), String> {
+        self.host.list_sessions_data(caller, &a)
+    }
+
+    pub(crate) fn door_session_data(&self, id: u64) -> Result<moe_proto::SessionInfo, String> {
+        self.host.session_data(id)
+    }
+
+    pub(crate) fn door_authenticate_call(&self, tool: &str, from: Option<&str>, token: Option<&str>) -> moe_host::mcp_rules::Caller {
+        self.host.authenticate_call(tool, from, token)
+    }
+
+    pub(crate) fn door_may_dismiss(&self, from: Option<u64>, id: u64) -> Result<(), String> {
+        self.host.may_dismiss(from, id)
+    }
+
+    pub(crate) fn door_publish_artifact(&mut self, from: Option<u64>, a: serde_json::Value) -> Result<String, String> {
+        self.host.publish_artifact(from, &a)
+    }
+
+    pub(crate) fn door_transcript_tool(&mut self, tool: &str, from: Option<u64>, a: serde_json::Value) -> Result<String, String> {
+        self.host.transcript_tool(tool, from, &a)
+    }
+
+    pub(crate) fn door_subscribe_changes(&self) -> futures::channel::mpsc::UnboundedReceiver<moe_host::host::Change> {
+        self.host.changes.subscribe()
+    }
+
+    pub(crate) fn door_take_done(&mut self) -> moe_host::work::Done {
+        self.host.take_done()
+    }
+
+    pub(crate) fn door_settings_landed(&mut self) {
+        self.host.settings_inflight = false;
+    }
+}
+
+impl Moe {
+    // ---- the background-tasks panel and keep-awake across a restart (card #464) ----
+    /// The children of `sid` (id, title, status, working) and its own background tasks.
+    pub(crate) fn door_tasks_panel(&self, sid: u64) -> (Vec<(u64, String, &'static str, bool)>, Vec<moe_core::BgTask>) {
+        let kids = self
+            .host
+            .sessions
+            .iter()
+            .filter(|s| s.parent == Some(sid) && !s.archived && s.role != "side")
+            .map(|s| (s.id, s.display_title().to_string(), s.status(), s.working()))
+            .collect();
+        let tasks = self.host.sessions.iter().find(|s| s.id == sid).map_or_default(|s| s.t.tasks.clone());
+        (kids, tasks)
+    }
+
+    /// Holds the keep-awake bridge across the gap of a restart (ADR 0054); true when one is held.
+    pub(crate) fn door_keep_awake_bridge(&self) -> bool {
+        self.host.keep_awake_bridge()
+    }
+}
+
+impl Moe {
+    // ---- startup, accounts, search snapshots and models (card #464) ----
+    /// Loads the sessions of earlier launches (newest first, in the user's drag order) into the Host.
+    pub(crate) fn door_restore_saved_sessions(&mut self) {
+        let mut n = self.host.next_id;
+        let saved = moe_host::store::load_rows(|| {
+            n += 1;
+            n - 1
+        });
+        self.host.next_id = n;
+        self.host.sessions = saved;
+    }
+
+    /// Notes a keystroke for the autopilot's quiet window.
+    pub(crate) fn door_note_input(&mut self) {
+        self.host.autopilot.last_input = Some(std::time::Instant::now());
+    }
+
+    /// Sessions still on the placeholder model list get the discovered one.
+    pub(crate) fn door_fill_placeholder_models(&mut self, agent: moe_acp::AgentKind, models: Vec<moe_host::session::ModelOpt>) {
+        for s in &mut self.host.sessions {
+            if s.agent == agent && moe_host::session::is_placeholder_models(&s.models) {
+                s.models.clone_from(&models);
+            }
+        }
+    }
+
+    /// The model list of the first session of `agent` that has a real one.
+    pub(crate) fn door_session_models(&self, agent: moe_acp::AgentKind) -> Option<Vec<moe_host::session::ModelOpt>> {
+        self.host.sessions.iter().find(|s| s.agent == agent && !moe_host::session::is_placeholder_models(&s.models)).map(|s| s.models.clone())
+    }
+
+    pub(crate) fn door_council_decisions(&self, project: &str) -> Vec<moe_db::CouncilDecision> {
+        self.host.council_cache.get(project).cloned().unwrap_or_default()
+    }
+
+    pub(crate) fn door_profile_env(&self, agent: moe_acp::AgentKind, profile_id: &str) -> Vec<(String, String)> {
+        self.host.agent_profiles.iter().find(|p| p.id == profile_id && p.agent_kind() == Some(agent)).and_then(moe_host::accounts::AgentProfile::env_pair).into_iter().collect()
+    }
+
+    pub(crate) fn door_profile_label(&self, agent: moe_acp::AgentKind, profile_id: &str) -> Option<String> {
+        self.host.agent_profiles.iter().find(|p| p.id == profile_id && p.agent_kind() == Some(agent)).map(|p| p.label.clone())
+    }
+
+    pub(crate) fn door_limits_for(&self, agent: moe_acp::AgentKind, profile_id: Option<&str>) -> Option<moe_host::limits::PlanLimits> {
+        self.host.limits_for(agent, profile_id).cloned()
+    }
+
+    /// Makes a new account profile and launches its CLI login; None when none can be made.
+    pub(crate) fn door_add_agent_profile(&mut self, agent: moe_acp::AgentKind) -> bool {
+        let Some(profile) = moe_host::accounts::create_profile(agent, &self.host.agent_profiles, None) else { return false };
+        if let Err(e) = moe_host::accounts::launch_profile_login(&profile) {
+            tracing::warn!(profile = %profile.id, error = %e, "could not launch profile login");
+        }
+        self.host.agent_profiles.push(profile);
+        moe_host::accounts::save_profiles(&self.host.agent_profiles);
+        self.host.limits_fetched = None;
+        true
+    }
+
+    pub(crate) fn door_remove_agent_profile(&mut self, id: &str) {
+        self.host.agent_profiles.retain(|p| p.id != id);
+        moe_host::accounts::save_profiles(&self.host.agent_profiles);
+        self.host.profile_limits.retain(|(_, pid), _| pid.as_deref() != Some(id));
+    }
+
+    /// Brings the search snapshots up to date with the sessions (all, or only the archived ones); the vec goes in and comes back.
+    pub(crate) fn door_refresh_search_snapshots(&self, mut snaps: Vec<crate::search::SnapSession>, archived_only: bool) -> Vec<crate::search::SnapSession> {
+        crate::search::refresh_snapshots(&mut snaps, self.host.sessions.iter().filter(|s| !archived_only || s.archived));
+        snaps
+    }
+}
