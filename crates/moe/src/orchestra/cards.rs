@@ -98,7 +98,7 @@ impl Moe {
 
     /// A worker that lost its card: stop its agent so it can't keep writing to the worktree (conversation kept).
     pub(crate) fn stop_fenced_worker(&mut self, wid: u64, cx: &mut Context<Self>) {
-        if self.door_sessions().get(wid).is_some_and(|s| s.running()) {
+        if self.door_sessions().get(wid).is_some_and(moe_proto::SessionRead::running) {
             self.cancel_turn(wid, cx);
         }
         self.door_halt_fenced_worker(wid);

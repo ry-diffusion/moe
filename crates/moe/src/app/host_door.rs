@@ -665,7 +665,7 @@ impl Moe {
 
     pub(crate) fn door_worker_turn(&self, sid: u64) -> Option<WorkerTurn> {
         let s = self.host.sessions.iter().find(|s| s.id == sid)?;
-        Some(WorkerTurn { key: s.key.clone(), tokens: s.t.usage.tokens as u64, last: s.t.last_agent_text().unwrap_or_default().to_string(), sleep_cut: s.sleep_cut, card_id: s.card_id })
+        Some(WorkerTurn { key: s.key.clone(), tokens: s.t.usage.tokens, last: s.t.last_agent_text().unwrap_or_default().to_string(), sleep_cut: s.sleep_cut, card_id: s.card_id })
     }
 }
 
