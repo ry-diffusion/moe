@@ -1646,7 +1646,7 @@ mod tests {
         assert!(db.events(id).unwrap().iter().any(|e| e.kind == "lease"));
     }
 
-    /// Card #486: gate → needs_you → moved by hand to building leaves no holder and no lease; the tick sends it back
+    /// Card #486: gate → `needs_you` → moved by hand to building leaves no holder and no lease; the tick sends it back
     /// to the inbox (once, after the grace) and the next spawn leases it, so exactly one worker holds it.
     #[test]
     fn building_without_holder_or_lease_goes_back_to_the_inbox_and_respawns_once() {
