@@ -76,9 +76,9 @@ fn the_343_fold_gives_identical_items_through_the_host(cx: &mut TestAppContext) 
     }
     deliver(&m, vcx, id, events, 1);
     let (base, got) = mirror_items(&m, vcx, "h349-fold");
-    let host = m.update(vcx, |m, _| m.host.sessions.iter().find(|s| s.id == id).unwrap().t.items.clone());
+    let host = m.update(vcx, |m, _| m.host.sessions.iter().find(|s| s.id == id).unwrap().t.items.to_vec());
     assert_eq!(base, 0);
-    assert_eq!(got, reference.items, "the client sees what the fold alone gives");
+    assert_eq!(got, reference.items.to_vec(), "the client sees what the fold alone gives");
     assert_eq!(got, host, "and what the host holds");
     assert!(got.len() >= 5, "{got:?}");
     // The facts follow too.
@@ -127,15 +127,15 @@ fn a_reattach_after_a_restart_gives_the_same_transcript(cx: &mut TestAppContext)
     m.update(vcx, Moe::sync_session_mirror);
     deliver(&m, vcx, id, tail, saved_at + 1);
     let (base, got) = mirror_items(&m, vcx, "h349-restart");
-    assert_eq!((base, &got), (0, &reference.items), "the same transcript as a run nobody restarted");
-    let host = m.update(vcx, |m, _| m.host.sessions.iter().find(|s| s.id == id).unwrap().t.items.clone());
-    assert_eq!(host, reference.items);
+    assert_eq!((base, &got), (0, &reference.items.to_vec()), "the same transcript as a run nobody restarted");
+    let host = m.update(vcx, |m, _| m.host.sessions.iter().find(|s| s.id == id).unwrap().t.items.to_vec());
+    assert_eq!(host, reference.items.to_vec());
     // A resync (the host lost track of what followers know) refetches and lands on the same items.
     m.update(vcx, |m, cx| {
         m.hub.resync_sessions(0);
         m.sync_session_mirror(cx);
     });
-    assert_eq!(mirror_items(&m, vcx, "h349-restart").1, reference.items);
+    assert_eq!(mirror_items(&m, vcx, "h349-restart").1, reference.items.to_vec());
 }
 
 /// A long transcript reaches the client by pages: the newest first, older ones on request, never more than the cap.
@@ -150,7 +150,7 @@ fn a_long_transcript_pages_correctly(cx: &mut TestAppContext) {
             t.push_user(format!("m{i}"), vec![]);
         }
     });
-    let want = m.update(vcx, |m, _| m.host.sessions.iter().find(|s| s.id == id).unwrap().t.items.clone());
+    let want = m.update(vcx, |m, _| m.host.sessions.iter().find(|s| s.id == id).unwrap().t.items.to_vec());
     let (base, first) = mirror_items(&m, vcx, "h349-long");
     assert_eq!((base, first.len()), (n - FIRST_PAGE, FIRST_PAGE), "the first fetch is the newest page only, not the whole transcript");
     assert_eq!(first, want[n - FIRST_PAGE..]);
@@ -177,7 +177,7 @@ fn a_long_transcript_pages_correctly(cx: &mut TestAppContext) {
     }
     assert_eq!(rounds, 2, "157 items behind the first page, in pages of 100: two more fetches");
     let (base, all) = mirror_items(&m, vcx, "h349-long");
-    let want = m.update(vcx, |m, _| m.host.sessions.iter().find(|s| s.id == id).unwrap().t.items.clone());
+    let want = m.update(vcx, |m, _| m.host.sessions.iter().find(|s| s.id == id).unwrap().t.items.to_vec());
     assert_eq!((base, all), (0, want));
     // The host never answers with more than its cap, whatever the client asks for.
     let page = m.update(vcx, |m, _| m.read_command(&Command::GetTranscriptPage { session_id: "h349-long".into(), before: None, limit: 100_000 }, None)).unwrap();
@@ -197,7 +197,7 @@ fn an_unloaded_session_loads_on_demand_and_pages(cx: &mut TestAppContext) {
             s.t.push_user(format!("old {i}"), vec![]);
         }
     });
-    let want = m.update(vcx, |m, _| m.host.sessions.iter().find(|s| s.id == id).unwrap().t.items.clone());
+    let want = m.update(vcx, |m, _| m.host.sessions.iter().find(|s| s.id == id).unwrap().t.items.to_vec());
     m.update(vcx, |m, _| moe_host::store::save_full(m.host.sessions.iter().find(|s| s.id == id).unwrap(), None));
     moe_host::store::flush();
     // Archived at launch: row only, transcript not read.

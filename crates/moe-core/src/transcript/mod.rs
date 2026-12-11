@@ -13,6 +13,7 @@ use crate::orchestrator::Decision;
 mod apply;
 mod items;
 mod permission;
+mod rev;
 mod tasks;
 #[cfg(test)]
 mod tests;
@@ -21,13 +22,14 @@ mod tools;
 use apply::{block_image, block_text, command_of};
 
 pub use items::*;
+pub use rev::Items;
 pub use permission::*;
 pub use tasks::*;
 pub use tools::*;
 
 #[derive(Clone, Debug, Default, Serialize, Deserialize)]
 pub struct Transcript {
-    pub items: Vec<Item>,
+    pub items: Items,
     pub usage: Usage,
     /// Title the agent gave the session, if any.
     pub title: Option<String>,
@@ -84,7 +86,7 @@ impl Transcript {
     /// fields are `serde(skip)`, so they are left at their defaults). Costs nothing per item.
     pub fn clone_without_items(&self) -> Self {
         Self {
-            items: vec![],
+            items: Items::default(),
             usage: self.usage.clone(),
             title: self.title.clone(),
             commands: self.commands.clone(),

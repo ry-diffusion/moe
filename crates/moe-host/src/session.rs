@@ -778,7 +778,7 @@ mod tests {
         s.accept_steer(id);
         s.accept_steer(id);
         assert_eq!(s.queued.len(), 1);
-        assert!(matches!(s.t.items.as_slice(), [moe_core::Item::User { images, .. }] if images.len() == 1));
+        assert!(matches!(&s.t.items[..], [moe_core::Item::User { images, .. }] if images.len() == 1));
     }
 
     #[test]
