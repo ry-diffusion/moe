@@ -23,6 +23,45 @@ impl Moe {
         Some(CardBrief { project: PathBuf::from(&c.project), branch: c.branch.clone().unwrap_or_default(), done: c.lane == "done" })
     }
 
+    /// The title of a card, from the cards cache.
+    pub fn card_title(&self, id: i64) -> Option<&str> {
+        self.host.cards_by_id.get(&id).map(|c| c.title.as_str())
+    }
+
+    /// A card's lane and the flags its badge shows: (lane, sent back, in review, being integrated).
+    pub fn card_badge_state(&self, id: i64) -> Option<(&str, bool, bool, bool)> {
+        let c = self.host.cards_by_id.get(&id)?;
+        let (back, reviewing) = self.host.card_flags.get(&id).copied().unwrap_or_default();
+        Some((c.lane.as_str(), back, reviewing, self.host.integrating == Some(id)))
+    }
+
+    /// The persona name of the worker on `card_id`, if it has one.
+    pub fn persona_name(&self, card_id: i64) -> Option<&str> {
+        self.host.personas_by_card.get(&card_id).map(|p| p.name.as_str())
+    }
+
+    /// The projects the sidebar lists, from the mirror (a borrow, replaced only when the list changes).
+    pub fn projects(&self) -> &[PathBuf] {
+        &self.mirror.projects
+    }
+
+    /// The git worktrees of `project`.
+    pub fn worktrees_of(&self, project: &std::path::Path) -> &[moe_host::projects::Worktree] {
+        self.host.worktrees.get(project).map_or(&[], Vec::as_slice)
+    }
+
+    /// The keep-awake guard: `Some(sessions holding it)` while one is held.
+    pub fn keep_awake_hold(&self) -> Option<usize> {
+        self.host.keep_awake.is_some().then_some(self.host.keep_awake_count)
+    }
+
+    /// Sets the project list the way a test needs it, mirror included.
+    #[cfg(test)]
+    pub fn set_projects_for_test(&mut self, projects: Vec<PathBuf>) {
+        self.host.projects = projects;
+        self.sync_mirror();
+    }
+
     pub fn texture_cached(&self, img: &Img) -> Option<Arc<gpui::Image>> {
         self.textures.get(&(Arc::as_ptr(&img.bytes).cast::<u8>() as usize)).map(|(_, t)| t.clone())
     }
