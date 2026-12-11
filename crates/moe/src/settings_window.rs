@@ -132,7 +132,7 @@ impl SettingsWindow {
                 let m = main.read(cx);
                 let fp = SettingsFingerprint::capture(m);
                 let changed = this.last_fp.as_ref().is_some_and(|prev| prev.profiles != fp.profiles);
-                let profs = if changed { Some(m.mirror.agent_profiles.to_vec()) } else { None };
+                let profs = if changed { Some(crate::app::mirror::agent_profiles(&m.mirror)) } else { None };
                 (fp, changed, profs)
             };
             if this.last_fp.as_ref() != Some(&next_fp) {
@@ -149,7 +149,7 @@ impl SettingsWindow {
         // accounts whenever the window comes back to the foreground.
         let _sub_focus = cx.observe_window_activation(window, |this, window, cx| {
             if window.is_window_active() {
-                let profs = this.main.read(cx).mirror.agent_profiles.to_vec();
+                let profs = crate::app::mirror::agent_profiles(&this.main.read(cx).mirror);
                 this.spawn_probe(profs, cx);
             }
         });
@@ -157,7 +157,7 @@ impl SettingsWindow {
         // Settings window opens instantaneously without stalling on PATH / filesystem / SQLite I/O.
         let main_for_init = main.clone();
         cx.spawn(async move |weak, cx| {
-            let profiles = main_for_init.read_with(cx, |m, _| m.mirror.agent_profiles.to_vec());
+            let profiles = main_for_init.read_with(cx, |m, _| crate::app::mirror::agent_profiles(&m.mirror));
             let (probe, picks) = cx
                 .background_executor()
                 .spawn(async move { (SettingsProbe::collect(profiles), RolePicks::load()) })
@@ -825,7 +825,7 @@ impl Render for SettingsWindow {
             i.t("set-account-signin"),
             i.t("set-account-remove"),
         );
-        let extra_profiles = m.mirror.agent_profiles.to_vec();
+        let extra_profiles = crate::app::mirror::agent_profiles(&m.mirror);
         let moe_for_profiles = self.main.clone();
         let probe = &self.probe;
         let mut agents = SettingGroup::new().title(i.t("set-cli-status")).description(i.t("set-agents-hint"));

@@ -3,46 +3,10 @@
 
 use std::time::{Duration, Instant};
 
-use serde_json::Value;
-
 /// How long the guard outlives the last working agent, so gaps between turns don't flap it.
 pub const QUIET_HOLD: Duration = Duration::from_secs(120);
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
-pub enum KeepAwakeMode {
-    Off,
-    #[default]
-    WhileAgentsRun,
-    Always,
-}
-
-impl KeepAwakeMode {
-    pub const ALL: [Self; 3] = [Self::Off, Self::WhileAgentsRun, Self::Always];
-
-    pub fn code(self) -> &'static str {
-        match self {
-            Self::Off => "off",
-            Self::WhileAgentsRun => "while_agents_run",
-            Self::Always => "always",
-        }
-    }
-
-    pub fn from_code(code: &str) -> Option<Self> {
-        Self::ALL.into_iter().find(|m| m.code() == code)
-    }
-
-    /// The mode for a saved `keep_awake` value. A missing value gets the default. The old manual toggle
-    /// (a boolean under the same key, which Moe never wrote itself) is read as a fallback: on means
-    /// Always, off stays Off, so only users with no earlier choice get the new default.
-    pub fn from_value(v: &Value) -> Self {
-        match v {
-            Value::String(s) => Self::from_code(s).unwrap_or_default(),
-            Value::Bool(true) => Self::Always,
-            Value::Bool(false) => Self::Off,
-            _ => Self::default(),
-        }
-    }
-}
+pub use moe_core::keep_awake::KeepAwakeMode;
 
 /// Whether the guard should be held now. `working` counts agents really working plus gate/integrate runs;
 /// `quiet_since` is when that count last dropped to zero.
@@ -145,7 +109,7 @@ pub fn clamshell_sleep_since<'a>(lines: impl IntoIterator<Item = &'a str>, since
 #[cfg(test)]
 mod tests {
     use super::*;
-    use serde_json::json;
+    use serde_json::{Value, json};
 
     #[test]
     fn each_mode() {
