@@ -77,7 +77,7 @@ impl Moe {
             return;
         }
         let mcp = self.mcp_servers(sid, token);
-        let thinking = self.thinking_display.clone();
+        let thinking = self.snap.thinking_display.clone();
         let Some(Edited::Connect(moe_host::edit::ConnectStart { generation, connection, agent, cwd, profile_id })) = self.edit(sid, SessionEdit::BeginConnect) else { return };
         let extra_env = self.profile_env(agent, profile_id.as_deref());
         let worktree = self.sessions().get(sid)
@@ -192,10 +192,7 @@ impl Moe {
         let hint = self.i18n.t("connect-hint");
         match self.door_apply_opened(sid, opened, &hint) {
             Opened::Gone => return,
-            Opened::Ready { discovered } => {
-                if let Some((agent, models)) = discovered {
-                    self.discovered_models.insert(agent, models);
-                }
+            Opened::Ready { .. } => {
                 // Plugins (e.g. Backboard) hear about it; they never block the chat.
                 self.door_emit_session_start(sid);
                 // The acp id is the resume token: without a save a crash before the first turn ends loses it.

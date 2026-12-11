@@ -115,6 +115,26 @@ impl Host {
         true
     }
 
+    /// The lists found at startup (Codex's cache, `agy models`): a list an agent already gave wins, and sessions still on the placeholder
+    /// list take the new one (card #514).
+    pub fn models_discovered(&mut self, found: Vec<(AgentKind, Vec<ModelOpt>)>) {
+        for (agent, models) in found {
+            self.discovered_models.entry(agent).or_insert_with(|| models.clone());
+            for s in &mut self.sessions {
+                if s.agent == agent && is_placeholder_models(&s.models) {
+                    s.models.clone_from(&models);
+                }
+            }
+        }
+    }
+
+    /// The language changed: the Host's texts follow (one instance, built here, never per call).
+    pub fn set_lang(&mut self, lang: moe_i18n::Lang) {
+        if self.i18n.lang != lang {
+            self.i18n = moe_i18n::I18n::new(lang);
+        }
+    }
+
     /// After a restart: marks a session with a live holder as reattaching and returns what to attach. `None` when it
     /// has nothing to reattach to (no transcript yet, already connected, no agent session, no holder).
     pub fn begin_reattach(&mut self, sid: u64) -> Option<ReattachPlan> {
@@ -229,6 +249,10 @@ impl Host {
                     s.t.resume = Some(id);
                 }
                 let discovered = (!is_placeholder_models(&models)).then_some((agent, models));
+                // The picker's list for this engine is the one the agent just gave (card #514: the Host owns it, the snapshot publishes it).
+                if let Some((agent, models)) = &discovered {
+                    self.discovered_models.insert(*agent, models.clone());
+                }
                 Opened::Ready { discovered }
             }
             Err(e) => {

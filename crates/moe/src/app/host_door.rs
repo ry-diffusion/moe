@@ -356,7 +356,7 @@ impl Moe {
     // ---- connect and the turn's end ----
     /// The MCP servers the plugins add to every agent.
     pub(crate) fn door_plugin_mcp_servers(&self) -> Vec<serde_json::Value> {
-        self.plugin_shared.lock().unwrap_or_else(std::sync::PoisonError::into_inner).mcp_servers()
+        self.snap.plugin_shared.lock().unwrap_or_else(std::sync::PoisonError::into_inner).mcp_servers()
     }
 
     pub(crate) fn door_connect_allowed(&self, sid: u64) -> bool {
@@ -744,7 +744,7 @@ impl Moe {
 
     /// The plugin that is loading now, for the splash.
     pub(crate) fn door_plugins_loading(&self) -> Option<String> {
-        self.plugin_shared.lock().unwrap_or_else(std::sync::PoisonError::into_inner).loading.clone()
+        self.snap.plugin_shared.lock().unwrap_or_else(std::sync::PoisonError::into_inner).loading.clone()
     }
 }
 
@@ -1497,15 +1497,15 @@ impl Moe {
     // ---- plugins, limits and the board snapshot (ADR 0014/0015, card #464) ----
     /// The plugin host's shared UI state (bands, panels, views, load state): an owned handle, locked by the caller.
     pub(crate) fn door_plugin_shared(&self) -> std::sync::Arc<std::sync::Mutex<moe_plugins::Shared>> {
-        self.plugin_shared.clone()
+        self.snap.plugin_shared.clone()
     }
 
     pub(crate) fn door_busy_plugins(&self) -> std::collections::HashSet<String> {
-        self.plugin_shared.lock().unwrap_or_else(std::sync::PoisonError::into_inner).busy.clone()
+        self.snap.plugin_shared.lock().unwrap_or_else(std::sync::PoisonError::into_inner).busy.clone()
     }
 
     pub(crate) fn door_plugin_is_busy(&self, plugin: &str) -> bool {
-        self.plugin_shared.lock().unwrap_or_else(std::sync::PoisonError::into_inner).busy.contains(plugin)
+        self.snap.plugin_shared.lock().unwrap_or_else(std::sync::PoisonError::into_inner).busy.contains(plugin)
     }
 
     pub(crate) fn door_take_plugin_notes(&self) -> Vec<moe_plugins::NoteOp> {
@@ -1584,6 +1584,7 @@ pub(crate) struct HostSettings {
     pub limit_mode: moe_core::sleep::LimitMode,
     pub auto_continue: bool,
     pub keep_awake: moe_host::keep_awake::KeepAwakeMode,
+    pub thinking_display: String,
 }
 
 impl Moe {
@@ -1601,6 +1602,7 @@ impl Moe {
                 limit_mode: host.limit_mode,
                 auto_continue: host.auto_continue,
                 keep_awake: host.keep_awake_mode,
+                thinking_display: host.thinking_display.clone(),
             })
             .save();
         });
@@ -1639,11 +1641,19 @@ impl Moe {
         })
     }
 
+    /// Posted (card #514): the window's choice reaches the Host, which the next connect and the saved settings read.
+    pub(crate) fn door_set_thinking_display(&self, value: String) {
+        self.hpost("door_set_thinking_display", move |host| host.thinking_display = value);
+    }
+
     pub(crate) fn door_plugins_set_lang(&self, lang: &str) {
         let lang = lang.to_owned();
         self.hpost("door_plugins_set_lang", move |host| {
             let lang = lang.as_str();
         host.plugins.set_lang(lang);
+        if let Some(l) = moe_i18n::Lang::from_code(lang) {
+            host.set_lang(l);
+        }
         });
     }
 
@@ -1912,20 +1922,12 @@ impl Moe {
     }
 
     /// Sessions still on the placeholder model list get the discovered one.
-    pub(crate) fn door_fill_placeholder_models(&mut self, agent: moe_acp::AgentKind, models: Vec<moe_host::session::ModelOpt>) {
-        self.hcall("door_fill_placeholder_models", move |host| {
-        for s in &mut host.sessions {
-            if s.agent == agent && moe_host::session::is_placeholder_models(&s.models) {
-                s.models.clone_from(&models);
-            }
-        }
-        });
+    /// Posted (card #514): the lists found at startup land on the Host, which publishes them in the snapshot.
+    pub(crate) fn door_models_discovered(&self, found: Vec<(moe_acp::AgentKind, Vec<moe_host::session::ModelOpt>)>) {
+        self.hpost("door_models_discovered", move |host| host.models_discovered(found));
     }
 
     /// The model list of the first session of `agent` that has a real one.
-    pub(crate) fn door_session_models(&self, agent: moe_acp::AgentKind) -> Option<Vec<moe_host::session::ModelOpt>> {
-        self.snap.session_models(agent)
-    }
 
     pub(crate) fn door_council_decisions(&self, project: &str) -> Vec<moe_db::CouncilDecision> {
         self.hread("door_council_decisions", move |host| {

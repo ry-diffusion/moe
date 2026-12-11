@@ -461,3 +461,63 @@ fn a_queued_message_is_delivered_exactly_once_across_a_reattach() {
     assert_eq!(delivered.load(Ordering::SeqCst), 1, "delivered once, never twice");
     assert!(h.snapshot().sessions[0].queued.is_empty());
 }
+
+// ---- card #514: the state connect depends on lives on the Host and reaches the shell by the snapshot ----
+
+#[test]
+fn thinking_display_set_from_the_window_reaches_the_host_and_the_snapshot() {
+    let actor = actor_with(&[]);
+    let h = actor.handle();
+    assert_eq!(h.snapshot().thinking_display, "summarized", "the default of the setting");
+    h.post(|host| host.thinking_display = "omitted".into());
+    h.read("barrier", |_| ()).unwrap();
+    assert_eq!(h.snapshot().thinking_display, "omitted");
+    // What the next connect reads is the Host's own value, the same one the settings are saved from.
+    assert_eq!(h.read("next connect", |host| host.thinking_display.clone()).unwrap(), "omitted");
+}
+
+#[test]
+fn discovered_models_reach_the_picker_by_the_snapshot_and_a_live_list_wins() {
+    let actor = actor_with(&["a"]);
+    let h = actor.handle();
+    let fallback = h.snapshot().models_for(AgentKind::Codex);
+    assert_eq!(fallback, moe_host::session::default_models(AgentKind::Codex), "nothing found yet: the built-in list");
+    let found = vec![moe_host::session::ModelOpt { id: "gpt-x".into(), name: "GPT X".into(), efforts: vec![] }];
+    let f = found.clone();
+    h.post(move |host| host.models_discovered(vec![(AgentKind::Codex, f)]));
+    h.read("barrier", |_| ()).unwrap();
+    let ids = |v: Vec<moe_host::session::ModelOpt>| v.into_iter().map(|m| m.id).collect::<Vec<_>>();
+    assert_eq!(ids(h.snapshot().models_for(AgentKind::Codex)), ["gpt-x"]);
+    // An agent that connects and lists its models replaces the discovered list for its engine.
+    let live = vec![moe_host::session::ModelOpt { id: "gpt-live".into(), name: "Live".into(), efforts: vec![] }];
+    h.post(move |host| {
+        host.discovered_models.insert(AgentKind::Codex, live);
+    });
+    h.read("barrier", |_| ()).unwrap();
+    assert_eq!(ids(h.snapshot().models_for(AgentKind::Codex)), ["gpt-live"]);
+    // Later discovery never overwrites it (a startup race).
+    h.post(move |host| host.models_discovered(vec![(AgentKind::Codex, found)]));
+    h.read("barrier", |_| ()).unwrap();
+    assert_eq!(ids(h.snapshot().models_for(AgentKind::Codex)), ["gpt-live"]);
+}
+
+#[test]
+fn the_plugins_shared_state_is_published_by_the_host() {
+    let actor = actor_with(&[]);
+    let h = actor.handle();
+    let published = h.snapshot().plugin_shared.clone();
+    let owned = h.read("shared", |host| host.plugins.shared.clone()).unwrap();
+    assert!(std::sync::Arc::ptr_eq(&published, &owned), "the views and the connect read the one the Host owns");
+}
+
+#[test]
+fn the_language_of_the_host_follows_the_setting_with_one_instance() {
+    let actor = actor_with(&[]);
+    let h = actor.handle();
+    h.post(|host| host.set_lang(moe_i18n::Lang::PtBr));
+    let t = h.read("t", |host| host.i18n.t("connect-hint")).unwrap();
+    assert!(t.starts_with("Se o agente"), "{t}");
+    h.post(|host| host.set_lang(moe_i18n::Lang::En));
+    let t = h.read("t", |host| host.i18n.t("connect-hint")).unwrap();
+    assert!(t.starts_with("If the agent"), "{t}");
+}
