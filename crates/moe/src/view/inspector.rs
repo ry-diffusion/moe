@@ -34,7 +34,7 @@ impl Moe {
         // Review: every diff of the session, per file.
         let files = self.review(s);
         let (add, rem) = files.iter().fold((0, 0), |acc, f| (acc.0 + f.1, acc.1 + f.2));
-        let children: Vec<&Session> = self.host.sessions.iter().filter(|c| c.parent == Some(s.id) && c.role != "side").collect();
+        let children: Vec<&dyn SessionRead> = self.sessions().children(s.id).collect();
         let panels: Vec<((String, String), moe_plugins::wit_ui::Panel)> = self.host.plugins.shared.lock().unwrap().panels.iter().map(|(k, v)| (k.clone(), v.clone())).collect();
         let cost = u.cost.as_ref().map(|(a, c)| if c == "USD" { format!("{}{a:.2}", '$') } else { format!("{a:.2} {c}") });
         let home = moe_db::home_dir().display().to_string();
@@ -196,20 +196,20 @@ impl Moe {
         let own: Vec<&moe_core::Tool> = s.t.tools().filter(|t| t.title.starts_with("Agent: ")).collect();
         if !children.is_empty() || !own.is_empty() {
             use crate::panels::{SubEntry, SubKey, fold_subs};
-            let child_ids = Arc::new(children.iter().map(|c| c.id).collect::<Vec<_>>());
+            let child_ids = Arc::new(children.iter().map(|c| c.id()).collect::<Vec<_>>());
             let mut entries: Vec<SubEntry> = own
                 .iter()
                 .rev()
                 .map(|t| SubEntry { key: SubKey::Own(t.id.clone()), running: s.running && matches!(t.status, moe_core::ToolStatus::Running | moe_core::ToolStatus::Pending), at: s.last_activity })
                 .collect();
-            entries.extend(children.iter().map(|c| SubEntry { key: SubKey::Session(c.id), running: c.working(), at: c.last_activity }));
+            entries.extend(children.iter().map(|c| SubEntry { key: SubKey::Session(c.id()), running: c.working(), at: c.last_activity() }));
             let total = entries.len();
             let open = self.panels.subs_open.contains(&s.id);
             let (rows, hidden) = fold_subs(entries, open);
             content = content.child(div().h(z(1.)).my(z(8.)).bg(p.line)).child(section(i.ta("subagents", &[("n", total.into())])));
             for r in rows {
                 content = match r.key {
-                    SubKey::Session(id) => match children.iter().find(|c| c.id == id) {
+                    SubKey::Session(id) => match children.iter().find(|c| c.id() == id) {
                         Some(c) => content.child(self.session_row(*c, 4., &child_ids, p, cx)),
                         None => content,
                     },

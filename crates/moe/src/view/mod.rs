@@ -438,7 +438,7 @@ pub(crate) fn step_status_icon(id: impl Into<ElementId>, size: f32, st: &moe_cor
 #[cfg(test)]
 mod session_reads_ratchet {
     /// `host.sessions` reads under `crates/moe/src/view`, comment lines excluded.
-    const BYPASS_READS: usize = 4;
+    const BYPASS_READS: usize = 0;
 
     fn count() -> usize {
         let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src/view");
@@ -460,7 +460,7 @@ mod session_reads_ratchet {
     #[test]
     fn views_read_sessions_through_the_accessor() {
         let n = count();
-        assert!(n <= BYPASS_READS, "{n} `host.sessions` reads in the views, the ratchet allows {BYPASS_READS}: read through `Moe::sessions()`");
-        assert_eq!(n, BYPASS_READS, "the views now have {n} `host.sessions` reads: lower BYPASS_READS to {n} so it cannot rise again");
+        // Equal, not just "at most": a read removed must lower the constant in the same commit, so it can never creep back.
+        assert_eq!(n, BYPASS_READS, "{n} `host.sessions` reads in the views, the ratchet holds {BYPASS_READS}: read through `Moe::sessions()`, and lower BYPASS_READS when a read goes");
     }
 }

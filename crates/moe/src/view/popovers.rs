@@ -448,17 +448,17 @@ impl Moe {
         let worker = card
             .session_key
             .as_ref()
-            .and_then(|k| self.host.sessions.iter().find(|s| &s.key == k))
-            .or_else(|| self.host.sessions.iter().find(|s| s.card_id == Some(id) && !s.archived))
+            .and_then(|k| self.sessions().by_key(k))
+            .or_else(|| self.sessions().all().find(|s| s.card_id() == Some(id) && !s.archived()))
             .map(|w| {
-                let st = if w.connecting {
+                let st = if w.connecting() {
                     i.t("worker-starting")
-                } else if w.running {
+                } else if w.running() {
                     i.t("worker-working")
                 } else {
                     i.t("worker-idle")
                 };
-                (w.agent.code().to_string(), st, w.working())
+                (w.agent_code().to_string(), st, w.working())
             });
         Some(CardPopover {
             id: card.id,
