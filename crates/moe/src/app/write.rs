@@ -279,7 +279,7 @@ mod tests {
         let cmd = |k: &str| Command::Send { session_id: k.into(), message: "x".into(), priority: None, images: vec![], files: vec![] };
         assert_eq!(run(&m, vcx, cmd("nobody"), Some(boss)).unwrap_err().code, ErrorCode::NotFound);
         // What was queued is saved in pending_queues (ADR 0038) by key, for both.
-        let snap = moe_host::store::load_pending();
+        let snap = crate::app::characterization::pending_on_disk(&m, vcx);
         assert_eq!(snap.queued[&ka].len(), snap.queued[&kb].len());
     }
 

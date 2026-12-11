@@ -312,3 +312,119 @@ fn a_call_from_the_actors_own_thread_is_refused_instead_of_waiting_for_itself() 
     assert_eq!(v, Some(true), "the nested call must be refused with None");
     assert_eq!(h.call("after", |h| h.sessions.len()), Some(1), "the actor is still alive and serving");
 }
+
+// ---- card #505: posting, async answers and the mirror ----
+
+/// A posted message publishes a snapshot and wakes the shell once per message; the version only goes up.
+#[test]
+fn a_post_publishes_and_wakes_the_shell() {
+    let actor = actor_with(&["a"]);
+    let h = actor.handle();
+    let wakes = std::sync::Arc::new(AtomicUsize::new(0));
+    let w = wakes.clone();
+    h.set_notifier(move || {
+        w.fetch_add(1, Ordering::SeqCst);
+    });
+    let v0 = h.version();
+    h.post(|host| host.sessions[0].title = "posted".into());
+    h.call("barrier", |_| ()).unwrap();
+    assert_eq!(h.snapshot().sessions[0].title, "posted");
+    assert!(h.version() > v0);
+    assert_eq!(wakes.load(Ordering::SeqCst), 1, "one wake for the one post (the call is not a post)");
+}
+
+/// The wake-up is only a hint: a shell that lost every one of them (or got them late) re-reads the snapshot by its version and sees the
+/// last state, never an older one.
+#[test]
+fn the_mirror_converges_when_the_wakes_are_lost_or_late() {
+    let actor = actor_with(&["a"]);
+    let h = actor.handle();
+    h.set_notifier(|| {}); // every wake-up is lost
+    let held = h.snapshot();
+    let held_version = h.version();
+    for n in 0..50 {
+        h.post(move |host| host.sessions[0].title = format!("t{n}"));
+    }
+    h.call("barrier", |_| ()).unwrap();
+    assert_eq!(held.sessions[0].title, "", "the copy the shell held is old");
+    assert_ne!(h.version(), held_version, "the version says the shell's copy is behind");
+    let fresh = h.snapshot();
+    assert_eq!(fresh.sessions[0].title, "t49", "the next read is the last state, whatever the order the wakes arrived in");
+    // A late wake that re-reads an already current snapshot changes nothing.
+    assert_eq!(h.snapshot().sessions[0].title, "t49");
+    let versions: Vec<u64> = (0..3).map(|_| h.version()).collect();
+    assert!(versions.windows(2).all(|w| w[0] <= w[1]));
+}
+
+/// `call_async` does not wait; its answer arrives, and the snapshot already holds the change when it does (no stale frame).
+#[test]
+fn call_async_delivers_its_answer_with_the_snapshot_already_fresh() {
+    let actor = actor_with(&["a"]);
+    let h = actor.handle();
+    let before = moe_host::actor::blocking_calls();
+    let fut = h.call_async("rename", |host| {
+        host.sessions[0].title = "async".into();
+        7_u32
+    });
+    assert_eq!(moe_host::actor::blocking_calls(), before, "posting the message did not wait");
+    let answer = futures::executor::block_on(fut);
+    assert_eq!(answer, Some(7));
+    assert_eq!(h.snapshot().sessions[0].title, "async");
+}
+
+#[test]
+fn call_async_on_a_stopped_actor_answers_none() {
+    let actor = actor_with(&[]);
+    let h = actor.handle();
+    drop(actor);
+    assert_eq!(futures::executor::block_on(h.call_async("late", |_| 1)), None);
+}
+
+#[test]
+fn a_panic_in_a_posted_message_does_not_end_the_actor() {
+    let actor = actor_with(&["a"]);
+    let h = actor.handle();
+    h.post(|_| panic!("boom in a post"));
+    assert_eq!(h.call("after", |h| h.sessions.len()), Some(1));
+}
+
+/// A queued message leaves the queue once: posts that race for it around a reattach (which holds the queue back while it is in flight)
+/// deliver it exactly once.
+#[test]
+fn a_queued_message_is_delivered_exactly_once_across_a_reattach() {
+    use moe_host::session::PendingMessage;
+    let actor = actor_with(&["q"]);
+    let h = actor.handle();
+    h.call("queue", |host| {
+        host.sessions[0].queued.push(PendingMessage::new("hello".into(), vec![], None));
+        // A reattach in flight: the transcript is not loaded yet, which holds the queue back.
+        host.sessions[0].transcript_loaded = false;
+        host.sessions[0].reattaching = true;
+    })
+    .unwrap();
+    let delivered = std::sync::Arc::new(AtomicUsize::new(0));
+    let try_flush = |h: &HostHandle| {
+        let d = delivered.clone();
+        h.post(move |host| {
+            if host.next_queued(1, false).is_some() {
+                d.fetch_add(1, Ordering::SeqCst);
+            }
+        });
+    };
+    for _ in 0..3 {
+        try_flush(&h);
+    }
+    h.call("barrier", |_| ()).unwrap();
+    assert_eq!(delivered.load(Ordering::SeqCst), 0, "held back while the reattach is in flight");
+    let generation = h.call("gen", |host| host.sessions[0].connection.generation()).unwrap();
+    h.post(move |host| {
+        host.reattach_superseded(1, generation);
+        host.sessions[0].transcript_loaded = true;
+    });
+    for _ in 0..5 {
+        try_flush(&h);
+    }
+    h.call("barrier", |_| ()).unwrap();
+    assert_eq!(delivered.load(Ordering::SeqCst), 1, "delivered once, never twice");
+    assert!(h.snapshot().sessions[0].queued.is_empty());
+}
