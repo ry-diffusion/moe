@@ -1877,8 +1877,6 @@ impl Moe {
         self.hpost("door_models_discovered", move |host| host.models_discovered(found));
     }
 
-    /// The model list of the first session of `agent` that has a real one.
-
     pub(crate) fn door_council_decisions(&self, project: &str) -> Vec<moe_db::CouncilDecision> {
         self.hread("door_council_decisions", move |host| {
         host.council_cache.get(project).cloned().unwrap_or_default()
