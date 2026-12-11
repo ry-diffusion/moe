@@ -8,7 +8,7 @@ use serde_json::{Value, json};
 use super::*;
 
 pub(super) use moe_host::send::AfterTurn;
-pub(super) use moe_host::connect::{Applied, Opened, ReattachPlan, connect_timeout};
+pub(super) use moe_host::connect::{Applied, Opened, connect_timeout};
 
 pub(super) async fn consume_agent_events(
     this: gpui::WeakEntity<Moe>,
@@ -169,46 +169,19 @@ impl Moe {
 
     /// After a restart: picks up an agent still running under its holder, replaying what
     /// it said since the transcript was last saved. No new ACP session is opened.
-    pub fn reattach(&mut self, sid: u64, cx: &mut Context<Self>) {
-        let Some(ReattachPlan { sock, from, generation, connection }) = self.door_begin_reattach(sid) else { return };
-        cx.spawn(async move |this, cx| {
-            let attached = cx.background_executor().spawn(async move {
-                connection.with_holder(generation, || Client::attach(&sock, from))
-            }).await;
-            let Some(attached) = attached else {
-                this.update(cx, |this, _| this.door_reattach_superseded(sid, generation)).ok();
-                return;
-            };
-            let rx = match attached {
-                Ok((c, rx)) => {
-                    let current = this.update(cx, |this, cx| {
-                        if !this.door_reattached(sid, generation, c) {
-                            return false;
-                        }
-                        // What was queued while the attach was in flight goes out now, once.
-                        this.send_queued(sid, cx);
-                        cx.notify();
-                        true
-                    });
-                    if !matches!(current, Ok(true)) {
-                        return;
-                    }
-                    rx
-                }
-                Err(e) => {
-                    tracing::warn!(sid, error = %e, "reattach failed");
-                    this.update(cx, |this, cx| {
-                        this.door_reattach_failed(sid, generation);
-                        this.send_queued(sid, cx);
-                        cx.notify();
-                    })
-                    .ok();
-                    return;
-                }
-            };
-            consume_agent_events(this, sid, generation, cx, rx).await;
-        })
-        .detach();
+    pub fn reattach(&mut self, sid: u64, _cx: &mut Context<Self>) {
+        self.door_reattach(sid);
+    }
+
+    /// The Host decided a reattach (card #508): what was queued while the attach was in flight goes out now, once, and the shell
+    /// listens to the agent's events.
+    pub(super) fn apply_reattached(&mut self, done: moe_host::work::Reattached, cx: &mut Context<Self>) {
+        let moe_host::work::Reattached { sid, generation, events } = done;
+        self.send_queued(sid, cx);
+        cx.notify();
+        if let Some(rx) = events {
+            cx.spawn(async move |this, cx| consume_agent_events(this, sid, generation, cx, rx).await).detach();
+        }
     }
 
     pub(super) fn is_current_connection(&self, sid: u64, generation: u64) -> bool {

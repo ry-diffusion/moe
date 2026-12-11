@@ -371,29 +371,9 @@ impl Moe {
         })
     }
 
-    pub(crate) fn door_begin_reattach(&mut self, sid: u64) -> Option<moe_host::connect::ReattachPlan> {
-        self.hcall("door_begin_reattach", move |host| {
-        host.begin_reattach(sid)
-        })
-    }
-
-    pub(crate) fn door_reattach_superseded(&self, sid: u64, generation: u64) {
-        self.hpost("door_reattach_superseded", move |host| {
-        host.reattach_superseded(sid, generation);
-        });
-    }
-
-    /// The holder answered: true while the connection is still the current one.
-    pub(crate) fn door_reattached(&mut self, sid: u64, generation: u64, client: std::sync::Arc<moe_acp::Client>) -> bool {
-        self.hcall("door_reattached", move |host| {
-        host.reattached(sid, generation, client)
-        })
-    }
-
-    pub(crate) fn door_reattach_failed(&self, sid: u64, generation: u64) {
-        self.hpost("door_reattach_failed", move |host| {
-        host.reattach_failed(sid, generation);
-        });
+    /// Posted (card #508): the Host marks the session, attaches and decides; the shell hears by `Done`.
+    pub(crate) fn door_reattach(&self, sid: u64) {
+        self.hpost("door_reattach", move |host| host.reattach(sid));
     }
 
     pub(crate) fn door_apply_opened(&mut self, sid: u64, opened: Result<(std::sync::Arc<moe_acp::Client>, String, serde_json::Value), moe_acp::AcpError>, hint: &str) -> moe_host::connect::Opened {
