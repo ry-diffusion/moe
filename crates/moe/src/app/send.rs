@@ -500,7 +500,7 @@ impl Moe {
         if verdict == Verdict::Escalate {
             let sent = crate::text::cut_chars(msg, 300);
             let text = self.i18n.ta("loop-needs-you", &[("from", key.clone().into()), ("to", title.clone().into()), ("sent", sent.into()), ("reply", reply.clone().into())]);
-            self.needs_user(card.or_else(|| from.and_then(|f| self.sessions().get(f)).and_then(|s| s.card_id())), text, cx);
+            self.needs_user(card.or_else(|| from.and_then(|f| self.sessions().get(f)).and_then(moe_proto::SessionRead::card_id)), text, cx);
         }
         Some(self.i18n.ta("loop-blocked", &[("to", title.into()), ("reply", reply.into())]))
     }
