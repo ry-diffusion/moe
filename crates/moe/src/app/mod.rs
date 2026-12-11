@@ -73,7 +73,7 @@ pub enum TranscriptView {
 pub struct Moe {
     pub i18n: I18n,
     /// The host's state and runtime (card #353): sessions, queues, notices. No GPUI inside.
-    pub host: moe_host::host::Host,
+    pub(in crate::app) host: moe_host::host::Host,
     /// What the settings, projects and plugin views read instead of `host` (ADR 0055, card #461).
     pub mirror: moe_ui::mirror::ShellMirror,
     pub composer: Entity<TextareaState>,

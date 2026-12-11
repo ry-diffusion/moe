@@ -168,4 +168,39 @@ mod tests {
         let t = h.plugin_tick();
         assert_eq!(t.commands.len(), 0);
     }
+
+    /// Card #464: plugin approvals (ADR 0015) and permission rules (#66) written by the Host's settings path read back
+    /// unchanged after a restart: a second Host built from what the store holds sees the same lists.
+    #[test]
+    fn approvals_and_permission_rules_survive_a_restart() {
+        use crate::settings::Settings;
+        use moe_core::permrules::{PermRule, Verdict};
+        use std::collections::BTreeMap;
+        let _g = crate::store::STORE_TESTS.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+        let mut h = Host::new();
+        h.plugin_overrides.insert("tool".into(), true);
+        h.plugin_approved.insert("tool".into(), vec!["read:/".into(), "exec:/bin/sh".into()]);
+        h.plugin_approved.insert("quiet".into(), vec![]);
+        let rules = vec![
+            PermRule { verdict: Verdict::Allow, tool: "Bash".into(), pattern: Some("cargo test*".into()), project: Some("/p/a".into()) },
+            PermRule { verdict: Verdict::Deny, tool: "Bash".into(), pattern: Some("rm -rf*".into()), project: None },
+        ];
+        h.set_perm_rules(rules.clone());
+        Settings { plugins: h.plugin_overrides.clone(), plugin_approved: h.plugin_approved.clone(), ..Settings::default() }.save();
+        crate::store::flush();
+
+        // The restart: nothing of `h` is used, only what the store holds.
+        drop(h);
+        let loaded = Settings::load();
+        let mut h2 = Host::new();
+        h2.plugin_overrides = loaded.plugins;
+        h2.plugin_approved = loaded.plugin_approved;
+        h2.perm_rules = crate::perm::load_rules();
+        assert_eq!(h2.plugin_approved, BTreeMap::from([("quiet".to_string(), vec![]), ("tool".to_string(), vec!["read:/".to_string(), "exec:/bin/sh".to_string()])]));
+        assert_eq!(h2.plugin_overrides.get("tool"), Some(&true));
+        assert_eq!(h2.perm_rules, rules);
+        crate::perm::save_rules(&[]);
+        Settings::default().save();
+        crate::store::flush();
+    }
 }

@@ -81,6 +81,32 @@ fn the_test_only_session_module_does_not_touch_the_host() {
     assert_eq!(text.matches(".host.").count(), 0, "host_sessions.rs must use read-models and Moe::edit");
 }
 
+/// ADR 0061 / #464: `Moe::host` is visible to `app/` only (a compile-time wall for views, panels and `main.rs`), and the
+/// shell names the `Host` type nowhere but the field and its constructor in `app/mod.rs`. #502 deletes the field; this
+/// is as close to "crates/moe cannot name Host" as the entity allows until then.
+#[test]
+fn the_shell_names_the_host_type_only_in_the_entity() {
+    let src = Path::new(env!("CARGO_MANIFEST_DIR")).join("src");
+    let mut files = Vec::new();
+    rs_files(&src, &mut files);
+    let mut bad = Vec::new();
+    for f in files {
+        let rel = f.strip_prefix(&src).unwrap_or(&f).to_path_buf();
+        if rel == Path::new("app/mod.rs") {
+            continue;
+        }
+        let text = std::fs::read_to_string(&f).unwrap_or_default();
+        let end = text.find("#[cfg(test)]\nmod ").unwrap_or(text.len());
+        let prod = &text[..end];
+        if prod.contains("host::Host") || prod.contains("&Host") || prod.contains(": Host") || prod.contains("<Host>") {
+            bad.push(rel);
+        }
+    }
+    assert!(bad.is_empty(), "only app/mod.rs may name moe_host::host::Host: {bad:?}");
+    let modrs = std::fs::read_to_string(src.join("app/mod.rs")).unwrap();
+    assert!(modrs.contains("pub(in crate::app) host:"), "Moe::host must stay visible to app/ only");
+}
+
 #[test]
 fn the_ratchet_sees_what_it_should() {
     assert_eq!(count_in("self.host.sessions\n    .host.current"), 2);
