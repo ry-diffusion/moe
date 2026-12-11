@@ -53,3 +53,20 @@ fn the_subagent_list_follows_the_transcript(cx: &mut gpui::TestAppContext) {
         assert!(m.agent_tools(m.sessions().get(id).unwrap()).is_empty());
     });
 }
+
+#[gpui::test]
+fn the_chat_rows_follow_the_transcript(cx: &mut gpui::TestAppContext) {
+    let (m, vcx) = moe(cx);
+    let id = add_session(&m, vcx, "d481-rows", "chat", "/w");
+    m.update(vcx, |m, _| {
+        m.session_mut(id).unwrap().t.push_user("hi".into(), vec![]);
+        let one = m.chat_rows(m.sessions().get(id).unwrap());
+        assert_eq!(*one, vec![(0, 1)]);
+        assert!(Rc::ptr_eq(&one, &m.chat_rows(m.sessions().get(id).unwrap())), "nothing changed: not walked again");
+        m.session_mut(id).unwrap().t.apply(&tool("1", "Read", None));
+        m.session_mut(id).unwrap().t.apply(&tool("2", "Read", None));
+        assert_eq!(*m.chat_rows(m.sessions().get(id).unwrap()), vec![(0, 1), (1, 3)], "a run of tools is one row");
+        m.session_mut(id).unwrap().t.items.truncate(1);
+        assert_eq!(*m.chat_rows(m.sessions().get(id).unwrap()), vec![(0, 1)]);
+    });
+}
