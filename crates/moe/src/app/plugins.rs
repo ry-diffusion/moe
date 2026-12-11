@@ -138,11 +138,17 @@ impl Moe {
 
     /// Opens the worker session for card `#id`, or its project board if no worker session exists.
     pub fn open_card_ref(&mut self, id: i64, cx: &mut Context<Self>) {
-        match self.door_card_target(id) {
-            moe_host::plugin_glue::CardTarget::Session(wid) => self.select(wid, cx),
-            moe_host::plugin_glue::CardTarget::Board(proj) => self.open_board(proj, cx),
-            moe_host::plugin_glue::CardTarget::Nothing => {}
-        }
+        let target = self.door_card_target(id);
+        cx.spawn(async move |this, cx| {
+            let Some(target) = target.await else { return };
+            this.update(cx, |this, cx| match target {
+                moe_host::plugin_glue::CardTarget::Session(wid) => this.select(wid, cx),
+                moe_host::plugin_glue::CardTarget::Board(proj) => this.open_board(proj, cx),
+                moe_host::plugin_glue::CardTarget::Nothing => {}
+            })
+            .ok();
+        })
+        .detach();
     }
 
     /// A click on something a plugin drew.
