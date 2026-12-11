@@ -514,7 +514,8 @@ impl Moe {
                     if !codex.is_empty() {
                         map.insert(AgentKind::Codex, codex);
                     }
-                    let agy = moe_host::session::discover_agy_models();
+                    // Headless tests never shell out to the real `agy`: it can take seconds per `Moe::new`.
+                    let agy = if cfg!(test) { Vec::new() } else { moe_host::session::discover_agy_models() };
                     if !agy.is_empty() {
                         map.insert(AgentKind::Agy, agy);
                     }

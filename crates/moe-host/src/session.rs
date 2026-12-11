@@ -287,11 +287,26 @@ pub fn parse_agy_models_output(stdout: &str) -> Vec<ModelOpt> {
 /// Queries `agy models` to discover the user's available Antigravity models.
 pub fn discover_agy_models() -> Vec<ModelOpt> {
     let Some(bin) = moe_acp::which("agy") else { return vec![] };
-    let Ok(out) = std::process::Command::new(bin).arg("models").output() else { return vec![] };
-    if !out.status.success() {
+    // `agy models` can hang (no network, not logged in, a starved machine): bound it, or the startup discovery
+    // (and every headless test that builds a `Moe`) waits for ever.
+    let Ok(mut child) = std::process::Command::new(bin).arg("models").stdin(std::process::Stdio::null()).stdout(std::process::Stdio::piped()).stderr(std::process::Stdio::null()).spawn() else { return vec![] };
+    let Some(stdout) = child.stdout.take() else { return vec![] };
+    let (tx, rx) = std::sync::mpsc::channel();
+    std::thread::spawn(move || {
+        let mut text = String::new();
+        let _ = std::io::Read::read_to_string(&mut { stdout }, &mut text);
+        let _ = tx.send(text);
+    });
+    let Ok(text) = rx.recv_timeout(std::time::Duration::from_secs(15)) else {
+        tracing::warn!("agy models did not answer in 15 s; killed");
+        let _ = child.kill();
+        let _ = child.wait();
+        return vec![];
+    };
+    if !child.wait().is_ok_and(|s| s.success()) {
         return vec![];
     }
-    parse_agy_models_output(&String::from_utf8_lossy(&out.stdout))
+    parse_agy_models_output(&text)
 }
 
 /// ACP-like `models` from a session/new result.
