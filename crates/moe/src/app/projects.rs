@@ -9,7 +9,7 @@ impl Moe {
     /// Adds a project folder (no-op when known, or a worker's worktree), remembers it, and finds
     /// its icon and worktrees right away (startup only does that for the projects it loaded).
     pub fn add_project(&mut self, p: PathBuf, cx: &mut Context<Self>) {
-        if self.host.add_project(p.clone()) {
+        if self.door_add_project(p.clone()) {
             self.sync_mirror();
             self.save_settings();
             self.discover_worktrees(p, cx);
@@ -19,14 +19,14 @@ impl Moe {
     /// Finds the project's icon in the background (files first, then the GitHub owner's
     /// avatar, downloaded once into ~/Library/Caches/Moe/icons).
     pub fn discover_icon(&mut self, project: PathBuf, cx: &mut Context<Self>) {
-        if !self.host.icon_begin(&project) {
+        if !self.door_icon_begin(&project) {
             return;
         }
         let p = project.clone();
         cx.spawn(async move |this, cx| {
             let found = cx.background_executor().spawn(async move { resolve_icon(&p) }).await;
             this.update(cx, |this, cx| {
-                this.host.icon_found(project, found);
+                this.door_icon_found(project, found);
                 cx.notify();
             })
             .ok();
@@ -41,7 +41,7 @@ impl Moe {
         cx.spawn(async move |this, cx| {
             let found = cx.background_executor().spawn(async move { list_worktrees(&p) }).await;
             this.update(cx, |this, cx| {
-                this.host.worktrees_found(project, found);
+                this.door_worktrees_found(project, found);
                 cx.notify();
             })
             .ok();
@@ -75,7 +75,7 @@ impl Moe {
     }
 
     pub fn commit_changes(&mut self, cx: &mut Context<Self>) {
-        let Some(id) = self.host.current else { return };
+        let Some(id) = self.door_current_id() else { return };
         self.send_user(id, "Commit the current changes: review the diff, group them sensibly, write clear commit messages, and commit. Do not push.".into(), vec![], cx);
     }
 
@@ -127,12 +127,12 @@ impl Moe {
 
     /// The project's name in the sidebar: the user's, else its folder's.
     pub fn project_name(&self, project: &std::path::Path) -> String {
-        self.host.project_name(project)
+        self.door_project_name(project)
     }
 
     /// The project's icon: the user's pick, else the discovered one.
     pub fn project_icon_file(&self, project: &std::path::Path) -> Option<PathBuf> {
-        self.host.project_icon_file(project)
+        self.door_project_icon_file(project)
     }
 
     /// Editar projeto: display name (saved on Salvar or Enter) and icon (applied at once).
@@ -201,7 +201,7 @@ impl Moe {
     }
 
     pub fn rename_project(&mut self, project: &std::path::Path, name: &str, cx: &mut Context<Self>) {
-        self.host.rename_project(project, name);
+        self.door_rename_project(project, name);
         self.save_settings();
         cx.notify();
     }
@@ -219,14 +219,14 @@ impl Moe {
     }
 
     pub fn set_project_icon(&mut self, project: &std::path::Path, icon: Option<PathBuf>, cx: &mut Context<Self>) {
-        self.host.set_project_icon(project, icon);
+        self.door_set_project_icon(project, icon);
         self.save_settings();
         cx.notify();
     }
 
     /// Takes the project out of the sidebar (its folder and sessions stay on disk).
     pub fn remove_project(&mut self, project: &std::path::Path, cx: &mut Context<Self>) {
-        self.host.remove_project(project);
+        self.door_remove_project(project);
         self.sync_mirror();
         self.save_settings();
         cx.notify();
@@ -256,7 +256,7 @@ impl Moe {
 
     fn apply_new_project(&mut self, picked: PathBuf, cx: &mut Context<Self>) {
         // A known project keeps its stored form, so its orchestrator is found, not duplicated.
-        let (p, action) = self.host.plan_new_project(picked);
+        let (p, action) = self.door_plan_new_project(picked);
         match action {
             NewProjectAction::Refuse => {}
             NewProjectAction::StartOrchestrator | NewProjectAction::AddAndStartOrchestrator => {
