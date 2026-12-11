@@ -16,7 +16,7 @@ use crate::theme::{Pal, z};
 use super::*;
 
 /// Transcript rows as item ranges: a run of tool calls is one row ("Worked for …"), turn ends have none.
-pub(crate) fn transcript_rows(items: &[Item]) -> Vec<(usize, usize)> {
+pub(crate) fn transcript_rows(items: &moe_core::Items) -> Vec<(usize, usize)> {
     let mut rows = vec![];
     let mut i = 0;
     while i < items.len() {
@@ -361,8 +361,8 @@ impl Moe {
         let animate_from = if s.running() { total.saturating_sub(2) } else { total };
         let it = &items[start];
         let row = if matches!(it, Item::Tool(_)) {
-            match &items[start..end] {
-                [Item::Tool(tool)] => self.tool(s, start, tool, p, cx),
+            match it {
+                Item::Tool(tool) if end - start == 1 => self.tool(s, start, tool, p, cx),
                 _ => self.steps(s, start, end, p, cx),
             }
         } else {
@@ -517,7 +517,7 @@ mod list_tests {
     #[test]
     fn tool_runs_group_and_turn_end_has_no_row() {
         let items = vec![Item::Chapter { title: "a".into() }, tool(), tool(), Item::Chapter { title: "b".into() }, tool(), Item::TurnEnd { secs: 1, stop: String::new() }];
-        assert_eq!(transcript_rows(&items), vec![(0, 1), (1, 3), (3, 4), (4, 5)]);
+        assert_eq!(transcript_rows(&items.clone().into()), vec![(0, 1), (1, 3), (3, 4), (4, 5)]);
     }
 
     pub(super) fn named(server: &str, name: &str) -> Item {
@@ -531,12 +531,12 @@ mod list_tests {
     fn moe_cards_are_their_own_rows_and_split_groups() {
         let bash = || named("shell", "bash");
         let items = vec![bash(), bash(), named("moe", "board_add"), bash(), bash()];
-        assert_eq!(transcript_rows(&items), vec![(0, 2), (2, 3), (3, 5)]);
+        assert_eq!(transcript_rows(&items.clone().into()), vec![(0, 2), (2, 3), (3, 5)]);
         let items = vec![named("moe", "board_add"), named("moe", "board_move")];
-        assert_eq!(transcript_rows(&items), vec![(0, 1), (1, 2)]);
+        assert_eq!(transcript_rows(&items.clone().into()), vec![(0, 1), (1, 2)]);
         // Unmapped moe tools and other servers' tools keep grouping.
         let items = vec![named("moe", "nope"), named("other", "board_add"), named("moe", "board_add")];
-        assert_eq!(transcript_rows(&items), vec![(0, 2), (2, 3)]);
+        assert_eq!(transcript_rows(&items.clone().into()), vec![(0, 2), (2, 3)]);
     }
 
     #[test]

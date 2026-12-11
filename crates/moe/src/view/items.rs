@@ -259,7 +259,7 @@ impl Moe {
                 .into_any_element(),
             Item::Error { text } => self.error_card(s, idx, text, &p, cx),
             Item::TurnEnd { secs, stop } => {
-                let plan = s.transcript().items[..idx].iter().rev().take_while(|x| !matches!(x, Item::User { .. })).find_map(|x| if let Item::Plan(p) = x { Some(p) } else { None });
+                let plan = s.transcript().items.range(0..idx).rev().take_while(|x| !matches!(x, Item::User { .. })).find_map(|x| if let Item::Plan(p) = x { Some(p) } else { None });
                 h_flex()
                     .gap(z(6.))
                     .text_size(z(13.))
@@ -295,7 +295,7 @@ impl Moe {
             _ => (text.trim().to_string(), vec![]),
         };
         let retry_idx = (!s.running()).then(|| {
-            s.transcript().items[..idx].iter().rposition(|it| matches!(it, Item::User { system: None, .. }))
+            s.transcript().items.range(0..idx).rposition(|it| matches!(it, Item::User { system: None, .. }))
         }).flatten();
         let copy_str = text.trim().to_string();
         h_flex()
@@ -451,10 +451,10 @@ impl Moe {
     pub(super) fn steps(&self, s: &dyn SessionRead, from: usize, to: usize, p: &Pal, cx: &mut Context<Self>) -> AnyElement {
         let i = &self.i18n;
         let (sid, k, p) = (s.id(), key(s.id(), from), *p);
-        let items = &s.transcript().items[from..to];
-        let tools: Vec<&Tool> = items.iter().filter_map(|x| if let Item::Tool(t) = x { Some(t) } else { None }).collect();
+        let items = s.transcript().items.range(from..to);
+        let tools: Vec<&Tool> = items.clone().filter_map(|x| if let Item::Tool(t) = x { Some(t) } else { None }).collect();
         // The turn this group belongs to ended if a TurnEnd follows before the next user message.
-        let ended = s.transcript().items[to..].iter().take_while(|x| !matches!(x, Item::User { .. })).find_map(|x| if let Item::TurnEnd { secs, .. } = x { Some(*secs) } else { None });
+        let ended = s.transcript().items.skip_to(to).take_while(|x| !matches!(x, Item::User { .. })).find_map(|x| if let Item::TurnEnd { secs, .. } = x { Some(*secs) } else { None });
         // Only the newest group is live; earlier ones in a running turn are settled.
         let live = ended.is_none() && s.running() && to == s.transcript().items.len();
         // Groups share the first row's transcript index, but disclosure states are independent.
@@ -494,7 +494,7 @@ impl Moe {
             .on_click(cx.listener(move |this, _, _, cx| this.toggle_open(sid, group, cx)));
         let mut list = v_flex().pt(z(4.)).pl(z(10.)).gap(z(2.)).border_l_1().border_color(p.line);
         if open {
-            for (n, it) in items.iter().enumerate() {
+            for (n, it) in items.clone().enumerate() {
                 if let Item::Tool(t) = it {
                     list = list.child(self.tool(s, from + n, t, &p, cx));
                 }

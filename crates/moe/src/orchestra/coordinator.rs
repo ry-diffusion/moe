@@ -2,8 +2,8 @@ use std::path::{Path, PathBuf};
 use std::time::Duration;
 use gpui::Context;
 use moe_db::Card;
-use moe_core::Item;
 use crate::app::Moe;
+use moe_host::edit::{Assign, SessionEdit};
 use moe_host::store;
 use moe_host::orchestra::{notices, is_worker_worktree, cards_json, role_pick, coordinator_prompt, LEASE, short};
 use moe_host::orchestra::coordinator::{compaction_followup, CompactionFollowup, budget_stops_worker};
@@ -33,14 +33,7 @@ impl Moe {
         let agent = agent.unwrap_or(self.agent);
         let id = self.create_session(agent, project.clone(), None, cx);
         let title = self.i18n.t("orchestrator");
-        if let Some(s) = self.session_mut(id) {
-            s.role = "coordinator".into();
-            s.title = title;
-            s.level = moe_core::Level::Off;
-            if model.is_some() {
-                s.model = model;
-            }
-        }
+        self.edit(id, SessionEdit::Assign(Assign { role: Some("coordinator"), title: Some(title), level: Some(moe_core::Level::Off), model, ..Default::default() }));
         self.save(id);
         tracing::info!(id, project = %project.display(), "orchestrator started");
         let instructions = coordinator_prompt(&project, &board_now);
@@ -48,19 +41,13 @@ impl Moe {
             // One message: the instructions ride ahead of the user's request (two prompts in
             // a row would start two turns); the transcript shows both, the request as a bubble.
             Some(r) => {
-                if let Some(s) = self.session_mut(id) {
-                    s.t.items.push(Item::User { text: instructions.clone(), images: vec![], files: vec![], at: moe_db::now() as u64, system: Some("orchestrator".into()) });
-                    s.preamble = Some(instructions);
-                }
+                self.edit(id, SessionEdit::Assign(Assign { brief: Some(instructions), ..Default::default() }));
                 self.send_user(id, r.to_string(), vec![], cx);
             }
             // Opened from the sidebar: nothing is sent until the user writes; their first
             // message carries the instructions (no turn spent on a greeting).
             None => {
-                if let Some(s) = self.session_mut(id) {
-                    s.t.items.push(Item::User { text: instructions.clone(), images: vec![], files: vec![], at: moe_db::now() as u64, system: Some("orchestrator".into()) });
-                    s.preamble = Some(instructions);
-                }
+                self.edit(id, SessionEdit::Assign(Assign { brief: Some(instructions), ..Default::default() }));
             }
         }
         // create_session selects the new session; stay where the user was.
@@ -85,12 +72,10 @@ impl Moe {
         }
         let instructions = coordinator_prompt(&project, &cards_json(&Self::board_cards(&project), &self.host.sessions));
         let title = self.i18n.t("orchestrator");
-        let Some(s) = self.session_mut(id) else { return };
-        s.role = "coordinator".into();
-        s.title = title;
-        s.level = moe_core::Level::Off;
-        s.t.items.push(Item::User { text: instructions.clone(), images: vec![], files: vec![], at: moe_db::now() as u64, system: Some("orchestrator".into()) });
-        s.preamble = Some(instructions);
+        let promoted = Assign { role: Some("coordinator"), title: Some(title), level: Some(moe_core::Level::Off), brief: Some(instructions), ..Default::default() };
+        if self.edit(id, SessionEdit::Assign(promoted)).is_none() {
+            return;
+        }
         self.save(id);
         tracing::info!(id, project = %project.display(), "session promoted to orchestrator");
         self.board_changed(cx);
@@ -100,9 +85,7 @@ impl Moe {
     /// running keep their cards until they finish.
     pub fn stop_orchestrator(&mut self, project: &Path, cx: &mut Context<Self>) {
         let Some(cid) = self.coordinator(project) else { return };
-        if let Some(s) = self.session_mut(cid) {
-            s.halt_and_archive();
-        }
+        self.edit(cid, SessionEdit::HaltAndArchive);
         self.host.forget_coordinator(cid);
         self.save(cid);
         tracing::info!(project = %project.display(), cid, "orchestrator stopped");

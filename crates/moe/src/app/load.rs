@@ -44,9 +44,7 @@ impl Moe {
     /// opened), then reattaches, resumes and delivers what was pending.
     pub(super) fn load_transcripts_at_launch(&mut self) {
         let keys: Vec<String> = self.host.sessions.iter().filter(|s| !s.archived && !s.transcript_loaded).map(|s| s.key.clone()).collect();
-        for s in self.host.sessions.iter_mut().filter(|s| keys.contains(&s.key)) {
-            s.transcript_loading = true;
-        }
+        self.host.mark_loading(&keys);
         // The probe (a socket connect per session, git for rows without a branch) runs beside the read.
         let probe_for: Vec<(String, std::path::PathBuf, bool, bool)> = self.host.sessions.iter().map(|s| (s.key.clone(), s.cwd.clone(), s.archived, s.branch_name.is_none())).collect();
         self.host.load_transcripts_bg("load transcripts", keys, Some(move || launch_probe(&probe_for)));
@@ -54,33 +52,14 @@ impl Moe {
 
     /// Opens a session whose transcript is not in yet: loads it now.
     pub(super) fn ensure_loaded(&mut self, sid: u64, cx: &mut Context<Self>) {
-        let Some(s) = self.session_mut(sid) else { return };
-        if s.transcript_loaded || s.transcript_loading {
-            return;
-        }
-        s.transcript_loading = true;
-        let keys = vec![s.key.clone()];
+        let Some(Edited::Key(Some(key))) = self.edit(sid, SessionEdit::BeginLoad) else { return };
+        let keys = vec![key];
         self.host.load_transcripts_bg::<()>("load transcript", keys, None::<fn()>);
         cx.notify();
     }
 
     pub(super) fn apply_loaded(&mut self, loaded: Vec<LoadedTranscript>, cx: &mut Context<Self>) {
-        let mut ids = vec![];
-        for l in loaded {
-            if let Some(s) = self.host.sessions.iter_mut().find(|s| s.key == l.key) {
-                // What the load read is on disk as it is: a restart need not save it again (card #336).
-                if s.apply_transcript(l.t)
-                    && let Some(seed) = l.seed
-                {
-                    moe_host::store::seed_loaded(&s.key, &s.t, seed);
-                }
-                ids.push(s.id);
-            }
-        }
-        // A session that was not found in the database stays unloaded and unsaved: nothing to overwrite.
-        for s in &mut self.host.sessions {
-            s.transcript_loading = false;
-        }
+        let ids = self.host.apply_loaded(loaded);
         // Reads parked for a transcript that just came in.
         if moe_host::read::host_sessions_enabled() {
             self.sync_session_mirror(cx);

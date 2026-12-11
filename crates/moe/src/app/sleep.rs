@@ -1,13 +1,11 @@
 //! Session sleeping (card #151): a plan limit pauses every session of that agent account
 //! and wakes them when the quota resets. The decisions live in `moe_core::sleep`.
 
-use std::collections::BTreeSet;
-use std::path::PathBuf;
 
 use gpui::Context;
 use moe_core::sleep::{self, LimitMode, Sleeper, Wake};
 
-use super::Moe;
+use super::{Moe, SessionEdit};
 use moe_host::session::Session;
 use moe_host::store;
 
@@ -59,9 +57,7 @@ impl Moe {
     /// Marks the sessions a previous run left cut (called once after the sessions load).
     pub(super) fn restore_cuts(&mut self) {
         let keys: Vec<String> = store::read("load sleep cuts", |db| db.setting("sleep_cut")).flatten().and_then(|t| serde_json::from_str(&t).ok()).unwrap_or_default();
-        for s in self.host.sessions.iter_mut().filter(|s| keys.contains(&s.key)) {
-            s.sleep_cut = true;
-        }
+        self.host.restore_cuts(&keys);
     }
 
     /// A turn failed with `msg`: a plan limit puts the agent to sleep (or raises the migrate
@@ -93,10 +89,7 @@ impl Moe {
                 self.sleep_agent(agent, profile.as_deref(), until, cx);
             }
         }
-        if self.host.sleeps.until(&sleep::key(agent.code(), profile.as_deref())).is_some()
-            && let Some(s) = self.session_mut(sid)
-        {
-            s.sleep_cut = true;
+        if self.host.sleeps.until(&sleep::key(agent.code(), profile.as_deref())).is_some() && self.edit(sid, SessionEdit::SetSleepCut(true)).is_some() {
             self.save_cuts();
         }
     }
@@ -139,17 +132,7 @@ impl Moe {
         if change != sleep::SleepChange::Same {
             self.save_sleeps();
         }
-        let mut projects = BTreeSet::new();
-        let mut n = 0;
-        for s in self.host.sessions.iter_mut().filter(|s| !s.archived && s.role != "side" && s.agent == agent && s.profile_id.as_deref() == profile) {
-            n += 1;
-            s.sleep_cut |= s.turn_active();
-            if let Some(c) = s.card_id.and_then(|c| store::read("card", |db| db.card(c)))
-                && matches!(s.role.as_str(), "worker" | "reviewer")
-            {
-                projects.insert(PathBuf::from(c.project));
-            }
-        }
+        let (n, projects) = self.host.cut_sessions_asleep(agent, profile);
         self.save_cuts();
         tracing::info!(agent = agent.code(), ?profile, until, sessions = n, first, "agent asleep on its plan limit");
         self.toasts.dismiss(crate::toast::APP, &format!("quota-{}", agent.code()));
@@ -178,9 +161,7 @@ impl Moe {
         let plan = sleep::wake_plan(&roster, key);
         tracing::info!(key, sessions = plan.len(), "agent awake; its sessions resume");
         for (sid, action) in plan {
-            if let Some(s) = self.session_mut(sid) {
-                s.sleep_cut = false;
-            }
+            self.edit(sid, SessionEdit::SetSleepCut(false));
             match action {
                 Wake::Queued => self.send_queued(sid, cx),
                 Wake::Continue => self.send_user(sid, "continue".into(), vec![], cx),
