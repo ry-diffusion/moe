@@ -39,7 +39,7 @@ impl Moe {
             self.host.autopilot.rerun = true;
             return;
         }
-        moe_host::orchestra::tmp_sweep::sweep_if_due();
+        moe_host::orchestra::tmp_sweep::sweep_if_due(self.integrate_running());
         cx.spawn(async move |this, cx| {
             let reads = store::read_async("autopilot tick", |db| load_tick(&DbSource(db))).await.unwrap_or_default();
             let reads = Arc::new(reads);
@@ -88,10 +88,20 @@ impl Moe {
         let limit = match self.host.autopilot_spawn_gate(project, &probe, &cards, data_free) {
             SpawnGate::Stop => return,
             SpawnGate::DiskLow { free, min } => {
-                let body = self.i18n.ta("autopilot-disk-low-body", &[("gb", ((free >> 30) as i64).into()), ("need", ((min >> 30) as i64).into())]);
-                let title = self.i18n.t("autopilot-disk-low");
-                self.notify_user(&title, &body, 0);
-                self.notify("autopilot-disk-low", Notification { title, body: Some(body), color: Color::Amber, progress: Progress::None, sticky: true, buttons: vec![] });
+                // Free what can be freed first (finished cards' targets, idle integrate targets), then say how much (card #495).
+                let busy = self.integrate_running();
+                cx.spawn(async move |this, cx| {
+                    let freed = cx.background_executor().spawn(async move { moe_host::orchestra::target_sweep::sweep_now(busy) }).await;
+                    let _ = this.update(cx, |this, _| {
+                        let (gb, freed_gb) = ((free >> 30) as i64, format!("{:.1}", freed as f64 / (1u64 << 30) as f64));
+                        let key = if freed > 0 { "autopilot-disk-low-body-freed" } else { "autopilot-disk-low-body" };
+                        let body = this.i18n.ta(key, &[("gb", gb.into()), ("need", ((min >> 30) as i64).into()), ("freed", freed_gb.into())]);
+                        let title = this.i18n.t("autopilot-disk-low");
+                        this.notify_user(&title, &body, 0);
+                        this.notify("autopilot-disk-low", Notification { title, body: Some(body), color: Color::Amber, progress: Progress::None, sticky: true, buttons: vec![] });
+                    });
+                })
+                .detach();
                 return;
             }
             SpawnGate::Go { limit, disk_back } => {

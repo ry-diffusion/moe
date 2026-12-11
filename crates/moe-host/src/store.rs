@@ -1550,8 +1550,14 @@ mod tests {
     fn quitting_with_unchanged_sessions_issues_zero_row_writes() {
         let (mut db, _p) = temp_db("quit-unchanged");
         let keys: Vec<String> = (0..50).map(|i| format!("quit-unchanged-{i}")).collect();
-        seed_rows(&mut db, &keys);
+        // One set of sessions for the seed and the quit: `last_activity` is the creation second, and two sets built a
+        // second apart differ in that column (a flake of 1 run in ~6 under load).
         let sessions: Vec<Session> = keys.iter().map(|k| unloaded(k, "t")).collect();
+        for s in &sessions {
+            let mut row = row_fields(s, None);
+            let mut t = Transcript::default();
+            write_save(&mut db, &mut Written::new(), true, &mut row, &mut t).unwrap();
+        }
         let list: Vec<(&Session, Option<&str>)> = sessions.iter().map(|s| (s, None)).collect();
         // First quit of the run: nothing is known, so every row is a candidate...
         let (rows, fulls) = plan_quit(&list);

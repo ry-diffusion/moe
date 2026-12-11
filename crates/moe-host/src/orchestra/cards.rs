@@ -87,8 +87,11 @@ pub fn moved_from<'a>(before: &'a str, card: &Card) -> Option<&'a str> {
     (before != card.lane).then_some(before)
 }
 
+/// A card that lands in ready, done, inbox or wontdo needs no build target, whatever lane it came from (card #495:
+/// the 47 GB one sat in a worktree whose card went to done from a lane the old rule did not list). Validating keeps
+/// its target: the gates and the reviewer build there (ADR 0036). Idempotent: nothing is left to delete the second time.
 pub fn frees_target(before: &str, after: &str) -> bool {
-    matches!(before, "building" | "validating") && matches!(after, "ready" | "done" | "inbox")
+    before != after && matches!(after, "ready" | "done" | "inbox" | "wontdo")
 }
 
 pub fn needs_brief(archived: bool, items: &[moe_core::Item]) -> bool {
@@ -333,7 +336,7 @@ mod tests {
 
     #[test]
     fn target_is_freed_only_when_leaving_work_and_a_full_disk_is_not_a_gate_failure() {
-        for (b, a, want) in [("validating", "ready", true), ("building", "inbox", true), ("validating", "done", true), ("validating", "building", false), ("building", "validating", false), ("ready", "done", false), ("validating", "needs_you", false)] {
+        for (b, a, want) in [("validating", "ready", true), ("building", "inbox", true), ("validating", "done", true), ("validating", "building", false), ("building", "validating", false), ("ready", "done", true), ("needs_you", "done", true), ("needs_you", "ready", true), ("building", "wontdo", true), ("done", "done", false), ("validating", "needs_you", false), ("needs_you", "building", false)] {
             assert_eq!(super::frees_target(b, a), want, "{b} -> {a}");
         }
         // gates_done sends this output to needs_you before bump_heal_attempts, so no heal round is counted
@@ -767,6 +770,42 @@ mod plan_tests {
         assert!(h.plan_card_move(&before, &after, Some("fix it")).send_back.is_none());
         h.sessions[0].running = false;
         assert!(h.plan_card_move(&before, &after, None).send_back.is_none());
+    }
+
+    /// Card #495: every way out of the work lanes, planned by the host and run on fake worktrees in a temp dir, loses
+    /// the target and keeps the worktree; a build alive in it keeps the target.
+    #[test]
+    fn every_exit_path_cleans_the_target_and_a_live_build_keeps_it() {
+        use crate::orchestra::{Cleaned, clean_target_with};
+        let mut h = Host::new();
+        let root = crate::settings::data_dir().join("worktrees").join(format!("moe-test-exit-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        let fake = |n: &str| {
+            let wt = root.join(n);
+            std::fs::create_dir_all(wt.join("target/debug")).unwrap();
+            std::fs::write(wt.join("Cargo.toml"), "").unwrap();
+            std::fs::write(wt.join("target/debug/x"), "xx").unwrap();
+            wt
+        };
+        let paths = [("building", "ready"), ("validating", "ready"), ("validating", "done"), ("needs_you", "done"), ("ready", "done"), ("building", "done"), ("building", "inbox"), ("validating", "inbox"), ("needs_you", "inbox"), ("building", "wontdo"), ("needs_you", "wontdo"), ("done", "wontdo")];
+        for (i, (from, to)) in paths.into_iter().enumerate() {
+            let wt = fake(&format!("card-{i}"));
+            let (before, mut after) = (card(from), card(to));
+            after.worktree = Some(wt.display().to_string());
+            let plan = h.plan_card_move(&before, &after, None);
+            let dir = plan.free_target.unwrap_or_else(|| panic!("{from} -> {to} must free the target"));
+            assert_eq!(clean_target_with(&dir, &|_| true), Cleaned::Live, "{from} -> {to}: a live build is never cleaned");
+            assert!(wt.join("target/debug/x").exists());
+            assert_eq!(clean_target_with(&dir, &|_| false), Cleaned::Removed(2), "{from} -> {to}");
+            assert!(!wt.join("target").exists() && wt.join("Cargo.toml").exists(), "{from} -> {to}: the worktree stays, without its target");
+        }
+        // the lanes that still need the target do not free it
+        for (from, to) in [("building", "validating"), ("validating", "building"), ("building", "needs_you"), ("ready", "building")] {
+            let mut after = card(to);
+            after.worktree = Some("/tmp/wt".into());
+            assert_eq!(h.plan_card_move(&card(from), &after, None).free_target, None, "{from} -> {to}");
+        }
+        let _ = std::fs::remove_dir_all(&root);
     }
 
     #[test]
