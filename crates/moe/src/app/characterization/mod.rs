@@ -82,9 +82,10 @@ impl Drop for SessionGuard<'_> {
 }
 
 /// Lets the Host's thread serve everything queued for it (a client's command, a recorded change), then lets the shell run what that
-/// produced (`Change::Hub`). Twice: the shell's answer to a command can queue work for the Host again.
+/// produced (`Change::Hub`). Several rounds: the shell's answer to a command can queue work for the Host again, and an action the UI posted
+/// (card #507) continues in a spawn once the Host answers and may post the next step of its chain. No sleeps.
 pub(crate) fn settle(m: &Entity<Moe>, vcx: &mut VisualTestContext) {
-    for _ in 0..2 {
+    for _ in 0..6 {
         m.update(vcx, |m, _| m.host.read("test: settle", |_| ()));
         vcx.run_until_parked();
     }

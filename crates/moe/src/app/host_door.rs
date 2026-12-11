@@ -74,8 +74,59 @@ impl Moe {
     #[cfg_attr(not(test), allow(dead_code))]
     /// A message with an answer that does not wait: the future resolves with the actor's reply, to be awaited inside a `cx.spawn`
     /// (card #505). The snapshot is already republished when it resolves.
-    pub(crate) fn hcall_async<R: Send + 'static>(&self, name: &'static str, f: impl FnOnce(&mut moe_host::host::Host) -> R + Send + 'static) -> impl std::future::Future<Output = Option<R>> + Send + 'static {
+    pub(crate) fn hcall_async<R: Send + 'static, F: FnOnce(&mut moe_host::host::Host) -> R + Send + 'static>(&self, name: &'static str, f: F) -> impl std::future::Future<Output = Option<R>> + Send + 'static + use<R, F> {
         self.host.call_async(name, f)
+    }
+}
+
+/// What the Host decided for a message the user sent (card #507): the one actor message holds it back, unarchives, and builds the prompt,
+/// so two sends for one session decide in the order they were posted.
+pub(crate) enum SendPrep {
+    /// The transcript is still loading: the message waits in the queue (saved) and the load was started.
+    Loading,
+    /// The agent sleeps on a plan limit: the message waits in the queue (saved).
+    Held,
+    /// The prompt was built and written in the transcript; `None` when the session is gone.
+    Built { unarchived: bool, built: Option<moe_host::send::BuiltPrompt> },
+}
+
+/// Starts the transcript load of `sid` when it is not loaded (the actor's side of `ensure_loaded`).
+fn begin_load(host: &mut moe_host::host::Host, sid: u64) {
+    if let Some(super::Edited::Key(Some(key))) = host.edit(sid, super::SessionEdit::BeginLoad) {
+        host.load_transcripts_bg::<()>("load transcript", vec![key], None::<fn()>);
+    }
+}
+
+impl Moe {
+    /// `SessionEdit`, answered later (card #507): posted now, in order, and awaited inside a `cx.spawn`; the UI thread never waits.
+    pub(crate) fn door_edit_async(&self, sid: u64, edit: super::SessionEdit) -> impl std::future::Future<Output = Option<super::Edited>> + Send + 'static + use<> {
+        let reply = self.hcall_async("door_edit_async", move |host| host.edit(sid, edit));
+        async move { reply.await.flatten() }
+    }
+
+    /// Marks `sid`'s transcript loading and reads it off-thread; nothing to wait for.
+    pub(crate) fn door_ensure_loaded(&self, sid: u64) {
+        self.hpost("door_ensure_loaded", move |host| begin_load(host, sid));
+    }
+
+    /// The decision of `send_user`: hold while loading or asleep, otherwise unarchive and build the prompt. Posted now, answered later.
+    pub(crate) fn door_prepare_send(&self, sid: u64, text: String, images: Vec<moe_core::Img>, files: Vec<moe_core::FileRef>, system: Option<String>) -> impl std::future::Future<Output = Option<SendPrep>> + Send + 'static + use<> {
+        self.hcall_async("door_prepare_send", move |host| {
+            if host.must_wait_for_load(sid) {
+                host.hold_message(sid, text, images, files, system.as_deref());
+                host.persist_pending();
+                begin_load(host, sid);
+                return SendPrep::Loading;
+            }
+            let unarchived = host.auto_unarchive(sid);
+            if host.session(sid).is_some_and(|s| host.sleep_until_of(s).is_some()) {
+                host.hold_message(sid, text, images, files, system.as_deref());
+                host.persist_pending();
+                return SendPrep::Held;
+            }
+            let designs_text = crate::design_ref::prompt_text_with_designs(&text, &images);
+            SendPrep::Built { unarchived, built: host.build_prompt(sid, text, images, files, system.as_deref(), designs_text) }
+        })
     }
 }
 
@@ -110,13 +161,6 @@ impl Moe {
         self.hcall("door_load_transcripts", move |host| {
             host.mark_loading(&keys);
             host.load_transcripts_bg(what, keys, probe);
-        });
-    }
-
-    /// Reads `keys` without marking them (`SessionEdit::BeginLoad` already did).
-    pub(crate) fn door_load_marked(&self, what: &'static str, keys: Vec<String>) {
-        self.hpost("door_load_marked", move |host| {
-        host.load_transcripts_bg::<()>(what, keys, None::<fn()>);
         });
     }
 
