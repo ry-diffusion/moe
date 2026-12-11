@@ -618,6 +618,10 @@ fn run_gates_with(dir: &Path, config: &GateConfig, env: Vec<(&'static str, Strin
             (false, format!("$ {cmd}\n{summary}"))
         }
         Err(e) if e.contains("timed out after") => {
+            // Only a timeout kills the process group (done by the platform runner, ADR 0021); a gate that ends by
+            // itself is never touched. No gate may leave a process alive on purpose (decision log, card #480). One
+            // case is fine: the sccache server is started by a rustc inside the gate, so it dies with the group,
+            // and it restarts by itself on the next sccache call.
             // The whole process group was killed (so the slot frees now); this is not a code failure.
             let last = last_cmd.lock().unwrap_or_else(std::sync::PoisonError::into_inner).clone();
             tracing::warn!(dir = %dir.display(), last = ?last, "gates timed out; process group killed");
