@@ -246,7 +246,7 @@ mod tests {
         let end = Instant::now() + Duration::from_secs(10);
         loop {
             vcx.run_until_parked();
-            crate::app::characterization::settle(&m, vcx);
+            crate::app::characterization::settle(m, vcx);
             if let Some(r) = reply_of(c, id) {
                 return r;
             }
