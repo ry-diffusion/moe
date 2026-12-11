@@ -1,14 +1,12 @@
-use std::sync::Arc;
-
 use futures::channel::mpsc;
 use gpui::Context;
-use moe_acp::{AgentKind, Client, Event};
+use moe_acp::Event;
 use serde_json::{Value, json};
 
 use super::*;
 
 pub(super) use moe_host::send::AfterTurn;
-pub(super) use moe_host::connect::{Applied, Opened, connect_timeout};
+pub(super) use moe_host::connect::Applied;
 
 pub(super) async fn consume_agent_events(
     this: gpui::WeakEntity<Moe>,
@@ -34,136 +32,10 @@ pub(super) async fn consume_agent_events(
 impl Moe {
     // ---- agent side ---------------------------------------------------------
 
-    fn mcp_servers(&self, sid: u64, token: Option<String>) -> Vec<Value> {
-        let mut v = self.door_plugin_mcp_servers();
-        match std::env::current_exe() {
-            Ok(exe) => {
-                let key = self.session_key_of(sid);
-                if let Some(token) = token {
-                    v.push(moe_mcp::server_entry(&exe, &key, &token));
-                } else {
-                    tracing::warn!(sid, "no session token; sessions MCP not offered to this agent");
-                }
-            }
-            Err(e) => tracing::warn!(error = %e, "no current exe; sessions MCP not offered"),
-        }
-        v
-    }
-
+    /// Posted (card #514): the Host connects the session whole (token, what the agent is told, holder, open, the generation guard); the shell
+    /// hears by `Done` when it landed.
     pub(super) fn connect(&mut self, sid: u64, cx: &mut Context<Self>) {
-        let Some(key) = self.sessions().get(sid).map(|s| s.key().to_string()) else { return };
-        if !self.connect_allowed(sid) {
-            return;
-        }
-        // Connecting from now on (as it always was after this check): sends queue while the token is minted.
-        self.edit(sid, SessionEdit::SetConnecting(true));
-        // Minted at the first connect and kept (a reattached agent still holds the one it started with): an
-        // insert whose result is the token, so an awaited call on moe-io, never a sync write on the UI thread.
-        cx.spawn(async move |this, cx| {
-            let token = moe_host::store::call("session token", move |db| db.ensure_session_token(&key, &moe_mcp::new_token())).await;
-            let _ = this.update(cx, |this, cx| this.connect_with_token(sid, token, cx));
-        })
-        .detach();
-    }
-
-    fn connect_allowed(&self, sid: u64) -> bool {
-        self.door_connect_allowed(sid)
-    }
-
-    fn connect_with_token(&mut self, sid: u64, token: Option<String>, cx: &mut Context<Self>) {
-        // The token call was awaited: the session may be gone or already connected meanwhile.
-        if self.sessions().get(sid).is_none() || !self.connect_allowed(sid) {
-            self.edit(sid, SessionEdit::SetConnecting(false));
-            return;
-        }
-        let mcp = self.mcp_servers(sid, token);
-        let thinking = self.snap.thinking_display.clone();
-        let Some(Edited::Connect(moe_host::edit::ConnectStart { generation, connection, agent, cwd, profile_id })) = self.edit(sid, SessionEdit::BeginConnect) else { return };
-        let extra_env = self.profile_env(agent, profile_id.as_deref());
-        let worktree = self.sessions().get(sid)
-            .filter(|s| matches!(s.role(), "worker" | "reviewer") && s.worktree() == Some(s.cwd()))
-            .and_then(moe_proto::SessionRead::card_id)
-            .and_then(|id| moe_host::store::read("session card", |db| db.card(id)))
-            .map(|c| (std::path::PathBuf::from(c.project), c.id));
-        let worktree_project = worktree.as_ref().map(|(p, _)| p.clone());
-        // Workers and reviewers of a card run lean unless the project opted out (ADR 0037); chat and coordinator keep the full config.
-        let lean_project = self.sessions().get(sid)
-            .filter(|s| agent == AgentKind::Claude && matches!(s.role(), "worker" | "reviewer"))
-            .and_then(moe_proto::SessionRead::card_id)
-            .and_then(|id| moe_host::store::read("session card", |db| db.card(id)))
-            .map(|c| std::path::PathBuf::from(c.project))
-            .filter(|p| moe_host::orchestra::lean_agents(p));
-        let keep = lean_project.as_deref().map_or_default(moe_host::orchestra::lean_keep);
-        // The signature setting (card #496): the card's project when there is one, else the session's own folder, so a chat in a
-        // project follows that project's override. Every role goes through here (chat, workers, reviewers, council, coordinator).
-        let signature_project = worktree_project.clone().unwrap_or_else(|| cwd.clone());
-        let attribution = moe_host::attribution::effective(Some(&signature_project)).to_meta();
-        let Some(Edited::Meta(m)) = self.edit(sid, SessionEdit::ConnectMeta) else { return };
-        let meta = json!({"model": m.model, "effort": m.effort, "thinking": thinking, "resume": m.resume, "permission_mode": m.perm_mode, "lean": lean_project.is_some(), "keep_mcp": keep, "attribution": attribution});
-        let key = m.key;
-        let (tx, rx) = mpsc::unbounded::<Event>();
-        let loaded = tx.clone();
-        cx.spawn(async move |this, cx| {
-            // The agent runs under its own detached `moe hold`, so it outlives this app
-            // (restart, update, crash); events reach us through the holder's socket.
-            let k = key.clone();
-            let c2 = cwd.clone();
-            let env_hold = extra_env.clone();
-            let held = cx.background_executor().spawn(async move {
-                connection.with_holder(generation, || {
-                    if let Some((project, card)) = worktree {
-                        moe_host::orchestra::restore_session_worktree(&project, card, &c2).map_err(moe_acp::AcpError::Hold)?;
-                    }
-                    moe_acp::hold::spawn_with_env(&k, agent, &c2, &env_hold).and_then(|sock| Client::attach(&sock, 0))
-                })
-            }).await;
-            let Some(held) = held else { return };
-            if !matches!(this.update(cx, |this, _| this.is_current_connection(sid, generation)), Ok(true)) {
-                return;
-            }
-            let client = match held {
-                Ok((c, mut events)) => {
-                    let fwd = tx.clone();
-                    cx.background_executor()
-                        .spawn(async move {
-                            while let Some(e) = events.next().await {
-                                if fwd.unbounded_send(e).is_err() {
-                                    break;
-                                }
-                            }
-                        })
-                        .detach();
-                    Ok(c)
-                }
-                Err(e) => {
-                    tracing::warn!(sid, error = %e, "agent holder unavailable; running the agent inside Moe (it stops when Moe quits)");
-                    // Spawning a process blocks: do it on the background executor.
-                    let cwd = cwd.clone();
-                    cx.background_executor().spawn(async move { Client::spawn_with_env(agent, &cwd, tx, &extra_env) }).await
-                }
-            };
-            let opened = cx
-                .background_executor()
-                .spawn(async move {
-                    let c = client?;
-                    let (id, result) = c.open_session_within(connect_timeout(agent), &cwd, mcp, meta).await?;
-                    let _ = loaded.unbounded_send(Event::Loaded);
-                    Ok::<_, moe_acp::AcpError>((c, id, result))
-                })
-                .await;
-            let current = this.update(cx, |this, cx| {
-                if !this.is_current_connection(sid, generation) {
-                    return false;
-                }
-                this.connected(sid, opened, cx);
-                true
-            });
-            if !matches!(current, Ok(true)) {
-                return;
-            }
-            consume_agent_events(this, sid, generation, cx, rx).await;
-        })
-        .detach();
+        self.door_connect(sid);
         cx.notify();
     }
 
@@ -188,20 +60,12 @@ impl Moe {
         self.door_is_current_connection(sid, generation)
     }
 
-    fn connected(&mut self, sid: u64, opened: Result<(Arc<Client>, String, Value), moe_acp::AcpError>, cx: &mut Context<Self>) {
-        let hint = self.i18n.t("connect-hint");
-        match self.door_apply_opened(sid, opened, &hint) {
-            Opened::Gone => return,
-            Opened::Ready { .. } => {
-                // Plugins (e.g. Backboard) hear about it; they never block the chat.
-                self.door_emit_session_start(sid);
-                // The acp id is the resume token: without a save a crash before the first turn ends loses it.
-                self.save(sid);
-                self.send_queued(sid, cx);
-            }
-            Opened::Failed => self.persist_pending(),
-        }
+    /// The Host opened the session (card #514): what queued while it connected goes out now, once, and the shell listens to the agent.
+    pub(super) fn apply_connected(&mut self, done: moe_host::work::Connected, cx: &mut Context<Self>) {
+        let moe_host::work::Connected { sid, generation, events } = done;
+        self.send_queued(sid, cx);
         cx.notify();
+        cx.spawn(async move |this, cx| consume_agent_events(this, sid, generation, cx, events).await).detach();
     }
 
     pub(super) fn on_event(&mut self, sid: u64, ev: Event, cx: &mut Context<Self>) {

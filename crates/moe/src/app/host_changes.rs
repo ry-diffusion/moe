@@ -53,6 +53,9 @@ impl Moe {
                 cx.notify();
             }
         }
+        for c in done.connected {
+            self.apply_connected(c, cx);
+        }
         for r in done.reattached {
             self.apply_reattached(r, cx);
         }
