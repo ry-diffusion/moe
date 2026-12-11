@@ -95,6 +95,16 @@ pub enum SessionEdit {
     Assign(Assign),
     /// The worker's brief never went out: takes the unsent row back so the resend does not show it twice.
     PopUnsentBrief,
+    /// The queue's next message, when the agent is idle (`Host::next_queued`). `Edited::Next`.
+    NextQueued { asleep: bool },
+    /// Starts a steer of queued message `mid`; `blocks_of` builds its content blocks. `Edited::Steer`.
+    BeginSteer { mid: u64, blocks_of: fn(&PendingMessage) -> Vec<Value> },
+    /// The agent answered a steer (card #503: the continuation of the shell's spawn, typed). `Edited::SteerDone`.
+    SteerReply { generation: u64, mid: u64, reply: Result<Value, moe_acp::AcpError> },
+    /// What the user's action on queued message `mid` needs next. `Edited::Plan`.
+    PlanQueueAction { mid: u64, action: crate::queue::QueueAction },
+    /// The agent answered a change of steer. `Edited::ChangeDone`.
+    ChangeReply { generation: u64, mid: u64, action: crate::queue::QueueAction, reply: Result<Value, moe_acp::AcpError> },
 }
 
 /// What a [`SessionEdit`] hands back, when it has something to.
@@ -107,6 +117,11 @@ pub enum Edited {
     Ask(AskDone),
     Connect(ConnectStart),
     Meta(ConnectMeta),
+    Next(Option<crate::queue::Next>),
+    Steer(Option<crate::queue::SteerRequest>),
+    SteerDone(crate::queue::SteerDone),
+    Plan(crate::queue::QueuePlan),
+    ChangeDone(crate::queue::ChangeDone),
 }
 
 /// The result of an [`AskEdit`].
@@ -146,6 +161,15 @@ fn brief_row(text: &str) -> Item {
 impl Host {
     /// Applies `edit` to session `sid`. `None` when there is no such session.
     pub fn edit(&mut self, sid: u64, edit: SessionEdit) -> Option<Edited> {
+        // The queue's edits are the Host's own logic (`queue.rs`), which takes the whole Host.
+        let edit = match edit {
+            SessionEdit::NextQueued { asleep } => return self.session(sid).is_some().then(|| Edited::Next(self.next_queued(sid, asleep))),
+            SessionEdit::BeginSteer { mid, blocks_of } => return self.session(sid).is_some().then(|| Edited::Steer(self.begin_steer(sid, mid, blocks_of))),
+            SessionEdit::SteerReply { generation, mid, reply } => return self.session(sid).is_some().then(|| Edited::SteerDone(self.finish_steer(sid, generation, mid, reply))),
+            SessionEdit::PlanQueueAction { mid, action } => return self.session(sid).is_some().then(|| Edited::Plan(self.plan_queue_action(sid, mid, action))),
+            SessionEdit::ChangeReply { generation, mid, action, reply } => return self.session(sid).is_some().then(|| Edited::ChangeDone(self.finish_change(sid, generation, mid, action, reply))),
+            other => other,
+        };
         let s = self.sessions.iter_mut().find(|s| s.id == sid)?;
         Some(match edit {
             SessionEdit::ToggleQueueCollapsed => {
@@ -332,6 +356,8 @@ impl Host {
                 }
                 Edited::Done
             }
+            // Taken above, before the session is borrowed.
+            SessionEdit::NextQueued { .. } | SessionEdit::BeginSteer { .. } | SessionEdit::SteerReply { .. } | SessionEdit::PlanQueueAction { .. } | SessionEdit::ChangeReply { .. } => unreachable!("handled before the borrow"),
         })
     }
 

@@ -695,6 +695,10 @@ impl moe_proto::SessionRead for Session {
     fn idle_compact_state(&self, enabled: bool, near_limit: bool, now: std::time::SystemTime) -> moe_proto::IdleCompactState {
         self.idle_compact_state_near(enabled, near_limit, now)
     }
+    fn has_unsent(&self) -> bool {
+        !self.queued.is_empty() || !self.queue.is_empty()
+    }
+
     fn queued(&self) -> Box<dyn Iterator<Item = moe_proto::QueuedRead<'_>> + '_> {
         Box::new(self.queued.iter().map(|m| moe_proto::QueuedRead { id: m.id, text: &m.text, images: &m.images, files: &m.files, system: m.system.as_deref(), steering: m.steering, changing: m.changing }))
     }
