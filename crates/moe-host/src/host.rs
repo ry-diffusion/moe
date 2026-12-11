@@ -159,6 +159,12 @@ pub struct Host {
     pub retry_last_pass: i64,
     /// A reachability probe for the due continues is running (shell only).
     pub retry_probing: bool,
+    /// How the agent shows its thinking (`summarized`, `highlights`, `omitted`): the setting `thinking_display`, read by every connect (card #514).
+    pub thinking_display: String,
+    /// The model lists found for Codex and Antigravity (and the live ones of a connected agent): feed the picker through the snapshot (card #514).
+    pub discovered_models: HashMap<moe_acp::AgentKind, Vec<crate::session::ModelOpt>>,
+    /// The language the Host writes in (the connect hint, the migration handoff), one instance recreated when the setting changes (card #514).
+    pub i18n: moe_i18n::I18n,
     /// The actor's own mailbox, set when the actor starts: background work (a timer, a probe) posts its result back through it.
     pub mailbox: Option<crate::actor::HostHandle>,
     // ---- cards (card #449, stage 2) ----
@@ -276,6 +282,9 @@ impl Host {
             retries: HashMap::new(),
             retry_last_pass: 0,
             retry_probing: false,
+            thinking_display: "summarized".into(),
+            discovered_models: HashMap::new(),
+            i18n: moe_i18n::I18n::new(moe_i18n::Lang::En),
             mailbox: None,
             cards_by_id: Arc::default(),
             personas_by_card: Arc::default(),

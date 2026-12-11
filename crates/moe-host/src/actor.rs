@@ -93,7 +93,6 @@ pub fn take_stats() -> MailboxStats {
 
 /// What the shell reads without asking the actor: copies the actor published after its last change. The transcripts share their
 /// blocks (ADR 0060) and the card caches are `Arc`s, so a publish copies pointers and a few small maps, not the conversation.
-#[derive(Default)]
 pub struct Snapshot {
     pub sessions: Vec<Session>,
     pub current: Option<u64>,
@@ -109,6 +108,12 @@ pub struct Snapshot {
     pub custom_icons: std::collections::BTreeMap<String, String>,
     pub project_icons: std::collections::HashMap<std::path::PathBuf, Option<std::path::PathBuf>>,
     pub worktrees: std::collections::HashMap<std::path::PathBuf, Vec<crate::projects::Worktree>>,
+    /// The setting `thinking_display` (card #514): the window shows it, the next connect uses it.
+    pub thinking_display: String,
+    /// The model lists found for each engine (card #514); the picker reads them through [`Snapshot::models_for`].
+    pub discovered_models: std::collections::HashMap<moe_acp::AgentKind, Vec<crate::session::ModelOpt>>,
+    /// What the plugins show and what they add to every agent (card #514): the Host owns it, the views read panels and bands from it.
+    pub plugin_shared: Arc<Mutex<moe_plugins::Shared>>,
 }
 
 impl moe_proto::SessionsRead for Snapshot {
@@ -140,6 +145,9 @@ impl Snapshot {
             custom_icons: h.custom_icons.clone(),
             project_icons: h.project_icons.clone(),
             worktrees: h.worktrees.clone(),
+            thinking_display: h.thinking_display.clone(),
+            discovered_models: h.discovered_models.clone(),
+            plugin_shared: h.plugins.shared.clone(),
         }
     }
 
@@ -180,6 +188,16 @@ impl Snapshot {
     /// `Host::limits_for`.
     pub fn limits_for(&self, agent: moe_acp::AgentKind, profile_id: Option<&str>) -> Option<&crate::limits::PlanLimits> {
         crate::board::pick_limits(&self.profile_limits, agent, profile_id)
+    }
+
+    /// Best known model list for `agent`: the discovered ones first, then a live session's, the built-in list last (was the shell's `models_for`).
+    pub fn models_for(&self, agent: moe_acp::AgentKind) -> Vec<crate::session::ModelOpt> {
+        if let Some(m) = self.discovered_models.get(&agent)
+            && !crate::session::is_placeholder_models(m)
+        {
+            return m.clone();
+        }
+        self.session_models(agent).unwrap_or_else(|| crate::session::default_models(agent))
     }
 
     /// The models of the first live session of `agent` that has a real list.
