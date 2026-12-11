@@ -2,10 +2,10 @@ use std::path::{Path, PathBuf};
 use std::time::Duration;
 use gpui::Context;
 use moe_db::Card;
-use crate::app::Moe;
+use crate::app::{Moe, WorkerTurn};
 use moe_host::edit::{Assign, SessionEdit};
 use moe_host::store;
-use moe_host::orchestra::{notices, is_worker_worktree, cards_json, role_pick, coordinator_prompt, LEASE, short};
+use moe_host::orchestra::{notices, is_worker_worktree, role_pick, coordinator_prompt, LEASE, short};
 use moe_host::orchestra::coordinator::{compaction_followup, CompactionFollowup, budget_stops_worker};
 
 impl Moe {
@@ -26,8 +26,8 @@ impl Moe {
 
     /// Creates the project's coordinator without leaving the current view.
     fn spawn_coordinator(&mut self, project: PathBuf, request: Option<&str>, cx: &mut Context<Self>) -> u64 {
-        let (current, board, nav) = (self.host.current, self.board.clone(), self.nav.clone());
-        let board_now = cards_json(&Self::board_cards(&project), &self.host.sessions);
+        let (current, board, nav) = (self.door_current_id(), self.board.clone(), self.nav.clone());
+        let board_now = self.door_cards_json(&Self::board_cards(&project));
         // The project's (or global) main agent and model, if the user picked them.
         let (agent, model) = role_pick(&project, "orch");
         let agent = agent.unwrap_or(self.agent);
@@ -51,7 +51,7 @@ impl Moe {
             }
         }
         // create_session selects the new session; stay where the user was.
-        self.host.current = current;
+        self.door_set_current(current);
         self.board = board;
         self.nav = nav;
         self.save_nav();
@@ -62,7 +62,7 @@ impl Moe {
     /// Makes a chat session its project's orchestrator, keeping its conversation. A previous
     /// coordinator of the project is stopped and archived; the instructions ride on the next message.
     pub fn promote_to_orchestrator(&mut self, id: u64, cx: &mut Context<Self>) {
-        let Some(project) = self.host.sessions.iter().find(|s| s.id == id && s.role == "chat").map(|s| s.cwd.clone()) else { return };
+        let Some(project) = self.door_chat_cwd(id) else { return };
         if is_worker_worktree(&project) {
             tracing::warn!(project = %project.display(), "no orchestrator for a worker's worktree");
             return;
@@ -70,7 +70,7 @@ impl Moe {
         if self.coordinator(&project).is_some() {
             self.stop_orchestrator(&project, cx);
         }
-        let instructions = coordinator_prompt(&project, &cards_json(&Self::board_cards(&project), &self.host.sessions));
+        let instructions = coordinator_prompt(&project, &self.door_cards_json(&Self::board_cards(&project)));
         let title = self.i18n.t("orchestrator");
         let promoted = Assign { role: Some("coordinator"), title: Some(title), level: Some(moe_core::Level::Off), brief: Some(instructions), ..Default::default() };
         if self.edit(id, SessionEdit::Assign(promoted)).is_none() {
@@ -86,7 +86,7 @@ impl Moe {
     pub fn stop_orchestrator(&mut self, project: &Path, cx: &mut Context<Self>) {
         let Some(cid) = self.coordinator(project) else { return };
         self.edit(cid, SessionEdit::HaltAndArchive);
-        self.host.forget_coordinator(cid);
+        self.door_forget_coordinator(cid);
         self.save(cid);
         tracing::info!(project = %project.display(), cid, "orchestrator stopped");
         self.board_changed(cx);
@@ -99,7 +99,7 @@ impl Moe {
             tracing::debug!(project = %project.display(), urgent, "coordinator notice dropped: the project has no live coordinator");
             return;
         };
-        self.host.queue_notice(cid, text, urgent);
+        self.door_queue_notice(cid, text, urgent);
         self.flush_coordinator(cid, cx);
     }
 
@@ -114,7 +114,7 @@ impl Moe {
             Ok(d) => d,
             Err(full) => return self.notify_coordinator(project, full, false, cx),
         };
-        if self.host.hold_routine(cid, key, line) {
+        if self.door_hold_routine(cid, key, line) {
             cx.spawn(async move |this, cx| {
                 cx.background_executor().timer(delay).await;
                 let _ = this.update(cx, |this, cx| this.flush_routine(cid, delay, cx));
@@ -125,18 +125,18 @@ impl Moe {
 
     /// The digest delay ran out: send it alone. A digest sent meanwhile restarted the clock, so a stale timer does nothing.
     fn flush_routine(&mut self, cid: u64, delay: Duration, cx: &mut Context<Self>) {
-        if self.host.routine_due(cid, delay) {
+        if self.door_routine_due(cid, delay) {
             self.flush_coordinator(cid, cx);
         }
     }
 
     /// Sends queued [moe] notes once the coordinator is idle.
     pub fn flush_coordinator(&mut self, cid: u64, cx: &mut Context<Self>) {
-        let Some(text) = self.host.take_notices(cid) else { return };
+        let Some(text) = self.door_take_notices(cid) else { return };
         self.send_system(cid, text, "note", cx);
         // Cleared only after the hand-over: a crash before this keeps the notes stored.
         self.save(cid);
-        self.host.persist_pending();
+        self.door_persist_pending();
     }
 
     /// After any card change: refresh cache, repaint and let plugins (Backboard) sync.
@@ -152,19 +152,17 @@ impl Moe {
     /// `send` that has not landed and put the old lane back), off the UI thread. Bursts coalesce into one more
     /// read. A snapshot read before an in-place edit of the cards cache is dropped and read again.
     fn refresh_board_async(&mut self, cx: &mut Context<Self>) {
-        if self.host.board_inflight {
-            self.host.board_again = true;
+        if !self.door_board_refresh_request() {
             return;
         }
-        self.host.board_inflight = true;
         cx.spawn(async move |this, cx| {
             loop {
-                let Ok(edits) = this.update(cx, |this, _| this.host.card_edits) else { return };
+                let Ok(edits) = this.update(cx, |this, _| this.door_card_edits()) else { return };
                 let snap = moe_host::store::call("board snapshot", |db| moe_host::board::build_board_snapshot(db)).await;
                 let again = this.update(cx, |this, cx| {
-                    let mut again = std::mem::take(&mut this.host.board_again);
+                    let (current, mut again) = this.door_board_snapshot_landed(edits);
                     match snap {
-                        Some(snap) if edits == this.host.card_edits => {
+                        Some(snap) if current => {
                             let (cards, revs) = this.apply_board_snapshot(snap);
                             this.ensure_consequences(&cards, &revs, cx);
                             this.autopilot_soon(cx);
@@ -173,7 +171,7 @@ impl Moe {
                         None => {}
                     }
                     if !again {
-                        this.host.board_inflight = false;
+                        this.door_board_refresh_end();
                     }
                     cx.notify();
                     again
@@ -189,9 +187,8 @@ impl Moe {
     /// An idle compaction ended: flush notices that waited in the queue meanwhile and stop
     /// finished agents (the rest of `orchestra_turn_end` is for real turns only).
     pub fn orchestra_compaction_end(&mut self, sid: u64, cx: &mut Context<Self>) {
-        let Some(s) = self.host.sessions.iter().find(|s| s.id == sid) else { return };
-        let card = s.card_id;
-        match compaction_followup(&s.role) {
+        let Some((role, card)) = self.door_role_and_card(sid) else { return };
+        match compaction_followup(&role) {
             CompactionFollowup::FlushNotices => self.flush_coordinator(sid, cx),
             CompactionFollowup::StopFinished => self.stop_finished_agents(card, cx),
             CompactionFollowup::Nothing => {}
@@ -200,17 +197,16 @@ impl Moe {
 
     /// Turn-end bookkeeping for workers and coordinators.
     pub fn orchestra_turn_end(&mut self, sid: u64, cx: &mut Context<Self>) {
-        let Some(s) = self.host.sessions.iter().find(|s| s.id == sid) else { return };
-        match s.role.as_str() {
+        let Some((role, card)) = self.door_role_and_card(sid) else { return };
+        match role.as_str() {
             "coordinator" => self.flush_coordinator(sid, cx),
             // A reviewer is done once its card left validating: stop it, and archive it (Settings).
             "reviewer" => {
-                let card = s.card_id;
                 self.stop_finished_agents(card, cx);
             }
             "worker" => {
-                let (key, tokens, last, sleep_cut) = (s.key.clone(), s.t.usage.tokens, s.t.last_agent_text().unwrap_or_default().to_string(), s.sleep_cut);
-                let Some(c) = s.card_id.and_then(|c| self.cached_card(c)) else { return };
+                let Some(WorkerTurn { key, tokens, last, sleep_cut, card_id }) = self.door_worker_turn(sid) else { return };
+                let Some(c) = card_id.and_then(|c| self.cached_card(c)) else { return };
                 if c.session_key.as_deref() != Some(key.as_str()) {
                     self.worker_turn_tail(c, sid, sleep_cut, &last, cx);
                     return;
