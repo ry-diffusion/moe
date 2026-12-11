@@ -13,6 +13,7 @@ pub mod agent_event;
 pub mod attribution;
 pub mod board;
 pub mod checkpoint;
+pub mod check_watches;
 pub mod checks;
 pub mod connect;
 pub mod design_link;

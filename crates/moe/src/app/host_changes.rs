@@ -10,7 +10,7 @@ use super::Moe;
 impl Moe {
     /// Listens to the host's changes for as long as the entity lives.
     pub(super) fn listen_to_host(&self, cx: &mut Context<Self>) {
-        let mut changes = self.host.changes.subscribe();
+        let mut changes = self.door_subscribe_changes();
         cx.spawn(async move |this, cx| {
             while let Some(change) = changes.next().await {
                 if this.update(cx, |this, cx| this.on_host_change(change, cx)).is_err() {
@@ -35,12 +35,12 @@ impl Moe {
 
     /// Applies what the host's background work parked since the last time.
     fn apply_done(&mut self, cx: &mut Context<Self>) {
-        let done = self.host.take_done();
+        let done = self.door_take_done();
         if !done.checks.is_empty() {
             self.apply_check_results(done.checks, cx);
         }
         if let Some((rows, started)) = done.settings {
-            self.host.settings_inflight = false;
+            self.door_settings_landed();
             if let Some(rows) = rows {
                 moe_host::store::apply_settings(rows, started);
                 // Picks or toggles changed by another process show on the next frame.

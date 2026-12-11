@@ -87,20 +87,20 @@ impl Moe {
     }
 
     pub(super) fn resolve_session(&self, v: &str, caller: Option<u64>) -> Result<u64, String> {
-        self.host.resolve_session(v, caller)
+        self.door_resolve_session(v, caller)
     }
 
     pub(super) fn list_sessions_data(&self, caller: Option<u64>, a: &ListArgs) -> Result<(Option<String>, Vec<moe_proto::SessionInfo>), String> {
-        self.host.list_sessions_data(caller, a)
+        self.door_list_sessions_data(caller, *a)
     }
 
     pub(super) fn session_data(&self, id: u64) -> Result<moe_proto::SessionInfo, String> {
-        self.host.session_data(id)
+        self.door_session_data(id)
     }
 
     /// Who made an MCP call, proven by its token (see [`authenticate`]).
     fn authenticate_call(&self, req: &moe_mcp::Request) -> Caller {
-        self.host.authenticate_call(&req.tool, req.from.as_deref(), req.token.as_deref())
+        self.door_authenticate_call(&req.tool, req.from.as_deref(), req.token.as_deref())
     }
 
     /// The session that made an MCP call, if it proved which one it is.
@@ -171,13 +171,13 @@ impl Moe {
             }
             "dismiss_task" => {
                 let id = target("session_id")?;
-                self.host.may_dismiss(from, id)?;
+                self.door_may_dismiss(from, id)?;
                 // Today's meaning, kept: dismissing deletes the session. Now through the one delete path.
                 self.delete_sessions(vec![id], cx);
                 Ok(format!("session {id} dismissed"))
             }
             "artifact" => {
-                let msg = self.host.publish_artifact(from, a)?;
+                let msg = self.door_publish_artifact(from, a.clone())?;
                 if let Some(sid) = from {
                     self.save(sid);
                 }
@@ -185,7 +185,7 @@ impl Moe {
                 Ok(msg)
             }
             "update_plan" | "mark_chapter" | "wrap_up" => {
-                let msg = self.host.transcript_tool(&req.tool, from, a)?;
+                let msg = self.door_transcript_tool(&req.tool, from, a.clone())?;
                 cx.notify();
                 Ok(msg)
             }

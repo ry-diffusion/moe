@@ -6,7 +6,7 @@
 use std::path::{Path, PathBuf};
 
 /// Occurrences in the shell's non-test code, as of the last commit. Lower it when a slice removes accesses.
-const BASELINE: usize = 101;
+const BASELINE: usize = 0;
 
 /// The session areas of the shell (card #503), as slices land: no `.host.` may come back in these, whatever the baseline
 /// says. Each slice adds its file; the card is done when all of connect, migrate, retry, load, read, write, send and queue are here.
@@ -30,7 +30,16 @@ fn rs_files(dir: &Path, out: &mut Vec<PathBuf>) {
 }
 
 fn count_in(text: &str) -> usize {
-    let prod = text.split("#[cfg(test)]").next().unwrap_or_default();
+    // Only an inline test MODULE (`mod t {`) ends the production code: a `#[cfg(test)]` on a single item, a `use` or a
+    // `mod x;` declaration (app/mod.rs) leaves the rest counted.
+    let end = text
+        .match_indices("#[cfg(test)]")
+        .find(|(i, m)| {
+            let rest = text[i + m.len()..].trim_start();
+            rest.starts_with("mod ") && rest.find(['{', ';']).is_some_and(|k| rest.as_bytes()[k] == b'{')
+        })
+        .map_or(text.len(), |(i, _)| i);
+    let prod = &text[..end];
     // `.host.` also written as `\n    .host.` after a line break (rustfmt chains): count the token, not the spelling.
     prod.matches(".host.").count()
 }
@@ -72,10 +81,38 @@ fn the_test_only_session_module_does_not_touch_the_host() {
     assert_eq!(text.matches(".host.").count(), 0, "host_sessions.rs must use read-models and Moe::edit");
 }
 
+/// ADR 0061 / #464: `Moe::host` is visible to `app/` only (a compile-time wall for views, panels and `main.rs`), and the
+/// shell names the `Host` type nowhere but the field and its constructor in `app/mod.rs`. #502 deletes the field; this
+/// is as close to "crates/moe cannot name Host" as the entity allows until then.
+#[test]
+fn the_shell_names_the_host_type_only_in_the_entity() {
+    let src = Path::new(env!("CARGO_MANIFEST_DIR")).join("src");
+    let mut files = Vec::new();
+    rs_files(&src, &mut files);
+    let mut bad = Vec::new();
+    for f in files {
+        let rel = f.strip_prefix(&src).unwrap_or(&f).to_path_buf();
+        if rel == Path::new("app/mod.rs") {
+            continue;
+        }
+        let text = std::fs::read_to_string(&f).unwrap_or_default();
+        let end = text.find("#[cfg(test)]\nmod ").unwrap_or(text.len());
+        let prod = &text[..end];
+        if prod.contains("host::Host") || prod.contains("&Host") || prod.contains(": Host") || prod.contains("<Host>") {
+            bad.push(rel);
+        }
+    }
+    assert!(bad.is_empty(), "only app/mod.rs may name moe_host::host::Host: {bad:?}");
+    let modrs = std::fs::read_to_string(src.join("app/mod.rs")).unwrap();
+    assert!(modrs.contains("pub(in crate::app) host:"), "Moe::host must stay visible to app/ only");
+}
+
 #[test]
 fn the_ratchet_sees_what_it_should() {
     assert_eq!(count_in("self.host.sessions\n    .host.current"), 2);
     assert_eq!(count_in("fn a() {}\n#[cfg(test)]\nmod t { m.host.x }"), 0, "test code is not counted");
+    assert_eq!(count_in("#[cfg(test)]\nmod h;\nfn f() { self.host.x }"), 1, "a `mod x;` declaration does not end the code");
+    assert_eq!(count_in("#[cfg(test)]\nuse a::B;\nfn f() { self.host.x }\n#[cfg(test)]\nmod t { m.host.y }"), 1, "a cfg(test) item before the code does not hide it");
 }
 
 /// Informative only: how many methods the door (`app/host_door.rs`) has. It grows while the areas are cleaned, and each is

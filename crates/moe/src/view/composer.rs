@@ -445,7 +445,7 @@ impl Moe {
         let i = &self.i18n;
         let now = std::time::SystemTime::now();
         let label = i.t("idle-compact-label");
-        match s.idle_compact_state(self.idle_compaction_enabled, self.limits_for(Self::agent_of(s), s.profile_id()).is_some_and(moe_host::limits::PlanLimits::near_limit), now) {
+        match s.idle_compact_state(self.idle_compaction_enabled, self.limits_for(Self::agent_of(s), s.profile_id()).is_some_and(|l| l.near_limit()), now) {
             IdleCompactState::Scheduled(at) => {
                 let rem = at.duration_since(now).unwrap_or_default().as_secs();
                 let val = if rem < 60 {

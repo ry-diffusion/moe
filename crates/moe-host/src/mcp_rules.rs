@@ -74,6 +74,7 @@ pub fn cut_text(t: &str, max: usize) -> String {
 }
 
 /// The arguments of `list_sessions`, from MCP or from `Command::ListSessions`.
+#[derive(Clone, Copy)]
 pub struct ListArgs<'a> {
     pub all: Option<bool>,
     pub status: Option<&'a str>,

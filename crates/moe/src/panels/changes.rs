@@ -227,7 +227,7 @@ impl Moe {
 
     pub(super) fn changes_panel(&mut self, sid: u64, p: &Pal, cx: &mut Context<Self>) -> AnyElement {
         let p = *p;
-        let cwd = self.host.sessions.iter().find(|s| s.id == sid).map_or_else(|| self.cwd.clone(), |s| s.cwd.clone());
+        let cwd = self.sessions().get(sid).map_or_else(|| self.cwd.clone(), |s| s.cwd().to_path_buf());
         let scope = (sid, cwd.clone());
         if self.panels.changes_scope.as_ref() != Some(&scope) {
             self.panels.changes_scope = Some(scope);

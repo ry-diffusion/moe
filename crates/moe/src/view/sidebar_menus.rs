@@ -336,15 +336,17 @@ mod tests {
             vcx.run_until_parked();
             calls() - before
         };
+        // A late reply from a std thread adds a frame to one render only; a per-row cost is in every render, so the minimum of 5 keeps it.
+        let steady = |m: &gpui::Entity<Moe>, vcx: &mut gpui::VisualTestContext| (0..5).map(|_| render(m, vcx)).min().unwrap_or_default();
         m.update(vcx, |m, _| m.set_projects_for_test(vec![]));
         // The first frames after startup can schedule a follow-up frame (settings and board loads landing under load),
         // which counts an extra composer `models_for`. Settle them first so both measured renders are steady-state.
         for _ in 0..3 {
             render(&m, vcx);
         }
-        let none = render(&m, vcx);
+        let none = steady(&m, vcx);
         m.update(vcx, |m, _| m.set_projects_for_test((0..5).map(|n| format!("/tmp/p352-{n}").into()).collect()));
-        let five = render(&m, vcx);
+        let five = steady(&m, vcx);
         assert_eq!(five, none, "five project rows must cost no more models_for calls than none");
         let before = calls();
         let _ = Moe::orch_menu(m.clone(), std::path::Path::new("/tmp/p352-0"), false);

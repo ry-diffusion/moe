@@ -503,10 +503,10 @@ impl Render for SettingsWindow {
                     SettingItem::new(
                         i.t("set-auto-continue"),
                         SettingField::switch(
-                            move |cx| ac_get.read(cx).host.auto_continue,
+                            move |cx| ac_get.read(cx).door_auto_continue(),
                             move |v, cx| {
                                 ac_set.update(cx, |m, cx| {
-                                    m.host.auto_continue = v;
+                                    m.door_set_auto_continue(v);
                                     m.save_settings();
                                     cx.notify();
                                 });

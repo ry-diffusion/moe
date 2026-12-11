@@ -1,6 +1,6 @@
 use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
 use gpui::Context;
 use moe_core::Img;
@@ -19,25 +19,22 @@ pub struct CardBrief {
 impl Moe {
     /// A card's project, branch and whether it is done, from the cards cache (a borrow of the cache, no copy of the card).
     pub fn card_brief(&self, id: i64) -> Option<CardBrief> {
-        let c = self.host.cards_by_id.get(&id)?;
-        Some(CardBrief { project: PathBuf::from(&c.project), branch: c.branch.clone().unwrap_or_default(), done: c.lane == "done" })
+        self.door_card_brief(id)
     }
 
     /// The title of a card, from the cards cache.
-    pub fn card_title(&self, id: i64) -> Option<&str> {
-        self.host.cards_by_id.get(&id).map(|c| c.title.as_str())
+    pub fn card_title(&self, id: i64) -> Option<String> {
+        self.door_card_title(id)
     }
 
     /// A card's lane and the flags its badge shows: (lane, sent back, in review, being integrated).
-    pub fn card_badge_state(&self, id: i64) -> Option<(&str, bool, bool, bool)> {
-        let c = self.host.cards_by_id.get(&id)?;
-        let (back, reviewing) = self.host.card_flags.get(&id).copied().unwrap_or_default();
-        Some((c.lane.as_str(), back, reviewing, self.host.integrating == Some(id)))
+    pub fn card_badge_state(&self, id: i64) -> Option<(String, bool, bool, bool)> {
+        self.door_card_badge_state(id)
     }
 
     /// The persona name of the worker on `card_id`, if it has one.
-    pub fn persona_name(&self, card_id: i64) -> Option<&str> {
-        self.host.personas_by_card.get(&card_id).map(|p| p.name.as_str())
+    pub fn persona_name(&self, card_id: i64) -> Option<String> {
+        self.door_persona_name(card_id)
     }
 
     /// The projects the sidebar lists, from the mirror (a borrow, replaced only when the list changes).
@@ -46,19 +43,19 @@ impl Moe {
     }
 
     /// The git worktrees of `project`.
-    pub fn worktrees_of(&self, project: &std::path::Path) -> &[moe_host::projects::Worktree] {
-        self.host.worktrees.get(project).map_or(&[], Vec::as_slice)
+    pub fn worktrees_of(&self, project: &std::path::Path) -> Vec<moe_host::projects::Worktree> {
+        self.door_worktrees_of(project)
     }
 
     /// The keep-awake guard: `Some(sessions holding it)` while one is held.
     pub fn keep_awake_hold(&self) -> Option<usize> {
-        self.host.keep_awake.is_some().then_some(self.host.keep_awake_count)
+        self.door_keep_awake_hold()
     }
 
     /// Sets the project list the way a test needs it, mirror included.
     #[cfg(test)]
     pub fn set_projects_for_test(&mut self, projects: Vec<PathBuf>) {
-        self.host.projects = projects;
+        self.door_set_projects(projects);
         self.sync_mirror();
     }
 
@@ -114,7 +111,7 @@ impl Moe {
             return;
         }
         self.notify_scheduled = true;
-        self.host.frame_after(Duration::from_millis(16));
+        self.door_frame_after(Duration::from_millis(16));
     }
 
     /// Refresh elapsed times and expire stale background activity.
@@ -128,16 +125,7 @@ impl Moe {
                 cx.background_executor().timer(Duration::from_secs(1)).await;
                 let more = this
                     .update(cx, |this, cx| {
-                        let mut more = false;
-                        for s in &mut this.host.sessions {
-                            // A wake whose closing result never came: 10 min of silence ends it, so the
-                            // tick and the idle-agent TTL don't wait on it forever.
-                            if s.t.awake.is_some() && s.last_activity.elapsed().is_ok_and(|d| d > Duration::from_secs(600)) {
-                                tracing::warn!(sid = s.id, "agent awake with no output for 10 min; treating its work as ended");
-                                s.t.awake = None;
-                            }
-                            more |= s.working();
-                        }
+                        let more = this.door_tick_sessions();
                         cx.notify();
                         if !more {
                             this.ticking = false;
@@ -181,11 +169,8 @@ impl Moe {
     /// Settings live in SQLite, so they're read once per board change (or every 3 s, for the global picks the
     /// settings window sets) instead of on every frame.
     pub fn board_prefs(&self, project: &std::path::Path) -> moe_host::host::BoardPrefs {
-        if let Some((v, t, p)) = self.host.board_prefs.borrow().get(project)
-            && *v == self.board_version
-            && t.elapsed() < Duration::from_secs(3)
-        {
-            return p.clone();
+        if let Some(p) = self.door_board_prefs_cached(project, self.board_version) {
+            return p;
         }
         // A project that picked its own agent doesn't inherit the global model.
         let model = |agent: &str, model: &str| if project_pick(project, agent).is_some() { project_pick(project, model) } else { effective_pick(project, model) };
@@ -199,30 +184,24 @@ impl Moe {
             reviewer_model: project_pick(project, "reviewer_model"),
             base: base_branch(project),
         };
-        self.host.board_prefs.borrow_mut().insert(project.to_path_buf(), (self.board_version, Instant::now(), p.clone()));
+        self.door_board_prefs_store(project, self.board_version, p.clone());
         p
     }
 
     /// Refreshes the settings cache from the database on the moe-io-read thread (never blocks the UI). Runs on
     /// every board change and every `SETTING_TTL`; one at a time.
     pub(crate) fn refresh_settings(&mut self) {
-        if self.host.settings_inflight {
-            return;
-        }
-        self.host.settings_inflight = true;
-        self.host.settings_refreshed = Instant::now();
-        let started = moe_host::store::settings_generation();
-        self.host.load_settings_bg(started);
+        self.door_refresh_settings();
     }
 
     /// The project's cards from the in-memory cache (refreshed on every card change), in the board's order.
     /// Every cached card, urgent first, then oldest first (the order `Db::cards` returns).
     pub fn cards_in_order(&self) -> Arc<Vec<moe_db::Card>> {
-        self.host.cards_sorted.clone()
+        self.door_cards_sorted()
     }
 
     pub fn project_cards(&self, project: &std::path::Path) -> Vec<moe_db::Card> {
-        self.host.project_cards(project)
+        self.door_project_cards(project)
     }
 
     pub fn review(&self, s: &dyn moe_proto::SessionRead) -> std::rc::Rc<Vec<(String, usize, usize)>> {

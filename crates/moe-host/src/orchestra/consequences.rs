@@ -471,11 +471,12 @@ pub enum GateStep {
     Hold { question: String, council: bool, reply: String },
 }
 
+/// The cards a board change looks at (inbox, and ready ones against git), never a worker's own worktree.
+pub fn cards_to_check(all: &[Card]) -> impl Iterator<Item = (&Card, bool)> {
+    all.iter().filter(|c| matches!(c.lane.as_str(), "inbox" | "ready")).filter(|c| !super::is_worker_worktree(Path::new(&c.project))).map(|c| (c, c.lane == "ready"))
+}
+
 impl Host {
-    /// The cards a board change looks at (inbox, and ready ones against git), never a worker's own worktree.
-    pub fn cards_to_check(all: &[Card]) -> impl Iterator<Item = (&Card, bool)> {
-        all.iter().filter(|c| matches!(c.lane.as_str(), "inbox" | "ready")).filter(|c| !super::is_worker_worktree(Path::new(&c.project))).map(|c| (c, c.lane == "ready"))
-    }
 
     /// Whether a report check starts for `card` (unless cached, running, failed or too recent), and if so marks it running.
     /// The main thread does only the spec cache check (one read, none with preloaded `revs`).
@@ -681,7 +682,7 @@ mod host_tests {
     fn a_board_change_checks_inbox_cards_and_ready_cards_against_git() {
         let c = |id, lane: &str, project: &str| Card { id, lane: lane.into(), project: project.into(), ..Default::default() };
         let all = [c(1, "inbox", "/p"), c(2, "ready", "/p"), c(3, "building", "/p"), c(4, "ready", "/p/.moe-worktrees/x")];
-        let got: Vec<_> = Host::cards_to_check(&all).map(|(c, diff)| (c.id, diff)).collect();
+        let got: Vec<_> = cards_to_check(&all).map(|(c, diff)| (c.id, diff)).collect();
         assert!(got.starts_with(&[(1, false), (2, true)]) && !got.iter().any(|(id, _)| *id == 3), "{got:?}");
     }
 
