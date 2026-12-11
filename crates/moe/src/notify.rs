@@ -176,7 +176,7 @@ impl Moe {
         let needs_you = cards
             .iter()
             .filter(|c| c.lane == "needs_you")
-            .map(|c| CardRow { id: c.id, title: c.title.clone(), session: c.session_key.as_deref().and_then(|k| self.sessions().by_key(k)).map(|s| s.id()) })
+            .map(|c| CardRow { id: c.id, title: c.title.clone(), session: c.session_key.as_deref().and_then(|k| self.sessions().by_key(k)).map(moe_proto::SessionRead::id) })
             .collect();
         Input { enabled: self.notifications, focused, current: self.current_id().filter(|_| self.board.is_none()), sessions, needs_you }
     }

@@ -1118,6 +1118,7 @@ impl Moe {
     }
 
     /// `Some(save)` when the pick went to the open session (`save` is the session to persist), `None` when it is for the next new one.
+    #[allow(clippy::option_option)] // mirrors `Host::set_choice`: None = for the next new session, Some(None) = open session, nothing to save
     pub(crate) fn door_set_choice(&mut self, model: Option<String>, effort: Option<String>) -> Option<Option<u64>> {
         self.host.set_choice(&model, &effort)
     }
