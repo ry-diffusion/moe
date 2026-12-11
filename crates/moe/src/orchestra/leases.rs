@@ -15,6 +15,9 @@ impl Moe {
     /// what needs GPUI.
     pub fn leases_tick(&mut self, cx: &mut Context<Self>) {
         self.keep_awake_tick();
+        if self.host.take_lid_warning() && self.notifications {
+            crate::notify::post(&crate::notify::Note { title: self.i18n.t("lid-warning-title"), body: self.i18n.t("lid-warning-body"), target: crate::notify::Target::Lid });
+        }
         let now = std::time::SystemTime::now();
         let idle_on = self.idle_compaction_enabled;
         let due = self.host.idle_compactions_due(idle_on, now);

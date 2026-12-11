@@ -46,6 +46,8 @@ pub struct Input {
 pub enum Target {
     Session(u64),
     Card(i64),
+    /// The closed-lid warning: nothing to open (card #459).
+    Lid,
 }
 
 impl Target {
@@ -53,10 +55,14 @@ impl Target {
         match self {
             Target::Session(n) => format!("s:{n}"),
             Target::Card(n) => format!("c:{n}"),
+            Target::Lid => "lid".into(),
         }
     }
 
     pub fn parse(id: &str) -> Option<Self> {
+        if id == "lid" {
+            return Some(Target::Lid);
+        }
         match id.split_once(':')? {
             ("s", n) => n.parse().ok().map(Target::Session),
             ("c", n) => n.parse().ok().map(Target::Card),
@@ -305,6 +311,7 @@ mod native {
                                 m.select(id, cx);
                             }
                             Target::Card(id) => m.open_card_ref(id, cx),
+                            Target::Lid => {}
                         });
                     }
                 });
@@ -356,6 +363,7 @@ mod windows_notify {
                                 m.select(id, cx);
                             }
                             Target::Card(id) => m.open_card_ref(id, cx),
+                            Target::Lid => {}
                         });
                     }
                 });
@@ -471,7 +479,7 @@ mod tests {
         let long = format!("a\n\nb {}", "x".repeat(300));
         let b = short(&long);
         assert!(b.starts_with("a b xxx") && b.ends_with('…') && b.chars().count() == 141);
-        for t in [Target::Session(3), Target::Card(9)] {
+        for t in [Target::Session(3), Target::Card(9), Target::Lid] {
             assert_eq!(Target::parse(&t.id()), Some(t));
         }
         assert_eq!(Target::parse("x:1"), None);
