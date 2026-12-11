@@ -43,7 +43,8 @@ pub struct Transcript {
     pub artifacts: Vec<crate::Artifact>,
     /// The agent's plugin band (Claude Code mods' `AbovePrompt` tree); redrawn live, not saved.
     #[serde(skip)]
-    pub above_prompt: Option<Value>,
+    /// Shared, so a screen can tell "the same payload" by pointer instead of walking it (card #481).
+    pub above_prompt: Option<Arc<Value>>,
     /// The agent's MCP servers and their state (Claude's `mcp_status`), for Conectores.
     #[serde(default)]
     pub mcp: Vec<McpServer>,

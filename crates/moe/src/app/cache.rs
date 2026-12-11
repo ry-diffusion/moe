@@ -199,6 +199,18 @@ impl Moe {
         rows
     }
 
+    /// The analysis of the current band, rebuilt only when its payload is a different one.
+    pub fn band_info(&self, tree: &Arc<serde_json::Value>) -> std::rc::Rc<crate::view::BandInfo> {
+        if let Some(info) = self.band_cache.borrow().as_ref()
+            && Arc::ptr_eq(info.payload(), tree)
+        {
+            return info.clone();
+        }
+        let info = std::rc::Rc::new(crate::view::BandInfo::new(tree.clone()));
+        *self.band_cache.borrow_mut() = Some(info.clone());
+        info
+    }
+
     /// Positions of the session's subagent (`Agent: …`) tool calls in its items, derived again only when the items change.
     pub fn agent_tools(&self, s: &dyn moe_proto::SessionRead) -> std::rc::Rc<Vec<usize>> {
         let t = s.transcript();
