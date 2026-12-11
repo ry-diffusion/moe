@@ -30,7 +30,9 @@ fn rs_files(dir: &Path, out: &mut Vec<PathBuf>) {
 }
 
 fn count_in(text: &str) -> usize {
-    let prod = text.split("#[cfg(test)]").next().unwrap_or_default();
+    // Only a test MODULE ends the production code: a `#[cfg(test)]` on a single item (a `use`, a helper) leaves the rest counted.
+    let end = text.match_indices("#[cfg(test)]").find(|(i, m)| text[i + m.len()..].trim_start().starts_with("mod ")).map_or(text.len(), |(i, _)| i);
+    let prod = &text[..end];
     // `.host.` also written as `\n    .host.` after a line break (rustfmt chains): count the token, not the spelling.
     prod.matches(".host.").count()
 }
@@ -76,6 +78,7 @@ fn the_test_only_session_module_does_not_touch_the_host() {
 fn the_ratchet_sees_what_it_should() {
     assert_eq!(count_in("self.host.sessions\n    .host.current"), 2);
     assert_eq!(count_in("fn a() {}\n#[cfg(test)]\nmod t { m.host.x }"), 0, "test code is not counted");
+    assert_eq!(count_in("#[cfg(test)]\nuse a::B;\nfn f() { self.host.x }\n#[cfg(test)]\nmod t { m.host.y }"), 1, "a cfg(test) item before the code does not hide it");
 }
 
 /// Informative only: how many methods the door (`app/host_door.rs`) has. It grows while the areas are cleaned, and each is

@@ -369,3 +369,8 @@ mod sorted_tests {
         assert_eq!(ids, [4, 2, 3, 1]);
     }
 }
+
+/// Reads off the UI thread: fetches the limits of every account. Blocking. Free function so the shell names no `Host`.
+pub fn fetch_limits(profiles: &[crate::accounts::AgentProfile]) -> LimitsFetch {
+    Host::fetch_limits(profiles)
+}

@@ -964,3 +964,116 @@ impl Moe {
         self.host.keep_awake.is_some().then_some(self.host.keep_awake_count)
     }
 }
+
+impl Moe {
+    // ---- caches, frames and the settings refresh (card #464) ----
+    #[cfg(test)]
+    pub(crate) fn door_set_projects(&mut self, projects: Vec<std::path::PathBuf>) {
+        self.host.projects = projects;
+    }
+
+    /// One repaint after `d` (the 60 fps coalescing of streaming updates).
+    pub(crate) fn door_frame_after(&mut self, d: std::time::Duration) {
+        self.host.frame_after(d);
+    }
+
+    /// The 1 s tick: a wake whose closing result never came and has been silent for 10 minutes ends. True while any session still works.
+    pub(crate) fn door_tick_sessions(&mut self) -> bool {
+        let mut more = false;
+        for s in &mut self.host.sessions {
+            if s.t.awake.is_some() && s.last_activity.elapsed().is_ok_and(|d| d > std::time::Duration::from_secs(600)) {
+                tracing::warn!(sid = s.id, "agent awake with no output for 10 min; treating its work as ended");
+                s.t.awake = None;
+            }
+            more |= s.working();
+        }
+        more
+    }
+
+    /// The cached board prefs of `project`, while they are of this board `version` and younger than 3 s.
+    pub(crate) fn door_board_prefs_cached(&self, project: &std::path::Path, version: u64) -> Option<moe_host::host::BoardPrefs> {
+        let cache = self.host.board_prefs.borrow();
+        let (v, t, p) = cache.get(project)?;
+        (*v == version && t.elapsed() < std::time::Duration::from_secs(3)).then(|| p.clone())
+    }
+
+    pub(crate) fn door_board_prefs_store(&self, project: &std::path::Path, version: u64, p: moe_host::host::BoardPrefs) {
+        self.host.board_prefs.borrow_mut().insert(project.to_path_buf(), (version, std::time::Instant::now(), p));
+    }
+
+    /// Starts a settings refresh unless one is in flight; true when the read was started.
+    pub(crate) fn door_refresh_settings(&mut self) -> bool {
+        if self.host.settings_inflight {
+            return false;
+        }
+        self.host.settings_inflight = true;
+        self.host.settings_refreshed = std::time::Instant::now();
+        self.host.load_settings_bg(moe_host::store::settings_generation());
+        true
+    }
+
+    /// The settings cache is older than its TTL.
+    pub(crate) fn door_settings_stale(&self) -> bool {
+        self.host.settings_refreshed.elapsed() >= moe_host::store::SETTING_TTL
+    }
+
+    pub(crate) fn door_cards_sorted(&self) -> std::sync::Arc<Vec<moe_db::Card>> {
+        self.host.cards_sorted.clone()
+    }
+}
+
+impl Moe {
+    // ---- plugins, limits and the board snapshot (ADR 0014/0015, card #464) ----
+    /// The plugin host's shared UI state (bands, panels, views, load state): an owned handle, locked by the caller.
+    pub(crate) fn door_plugin_shared(&self) -> std::sync::Arc<std::sync::Mutex<moe_plugins::Shared>> {
+        self.host.plugins.shared.clone()
+    }
+
+    pub(crate) fn door_busy_plugins(&self) -> std::collections::HashSet<String> {
+        self.host.plugins.busy_plugins()
+    }
+
+    pub(crate) fn door_plugin_is_busy(&self, plugin: &str) -> bool {
+        self.host.plugins.is_busy(plugin)
+    }
+
+    pub(crate) fn door_take_plugin_notes(&self) -> Vec<moe_plugins::NoteOp> {
+        self.host.plugins.take_notes()
+    }
+
+    pub(crate) fn door_plugin_tick(&mut self) -> moe_host::plugin_glue::PluginTick {
+        self.host.plugin_tick()
+    }
+
+    pub(crate) fn door_plugin_send_ok(&self, session: u64) -> bool {
+        self.host.plugin_send_ok(session)
+    }
+
+    pub(crate) fn door_limits_due(&self) -> bool {
+        self.host.limits_fetched.is_none_or(|t| t.elapsed() >= std::time::Duration::from_secs(180))
+    }
+
+    pub(crate) fn door_limits_begin(&mut self) -> Option<Vec<moe_host::accounts::AgentProfile>> {
+        self.host.limits_begin()
+    }
+
+    pub(crate) fn door_apply_limits(&mut self, fetched: moe_host::board::LimitsFetch, now: i64) -> moe_host::board::LimitsApplied {
+        self.host.apply_limits(fetched, now)
+    }
+
+    pub(crate) fn door_apply_board_snapshot(&mut self, snap: moe_host::board::BoardSnapshot, watched: bool) -> moe_host::board::Applied {
+        self.host.apply_board_snapshot(snap, watched)
+    }
+
+    pub(crate) fn door_card_target(&self, id: i64) -> moe_host::plugin_glue::CardTarget {
+        self.host.card_target(id)
+    }
+
+    pub(crate) fn door_plugin_action(&self, plugin: &str, action: String) {
+        self.host.plugin_action(plugin, action);
+    }
+
+    pub(crate) fn door_set_plugin_enabled(&mut self, name: &str, on: bool, lang: &str) {
+        self.host.set_plugin_enabled(name, on, lang);
+    }
+}
