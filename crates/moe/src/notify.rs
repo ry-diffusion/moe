@@ -254,6 +254,10 @@ mod native {
     }
 
     pub(super) fn send(n: &Note) {
+        // Same guard as `setup`: a Moe started while bundle.sh rewrites the app has no bundle id and aborted here.
+        if !bundled() {
+            return;
+        }
         let c = UNMutableNotificationContent::new();
         c.setTitle(&NSString::from_str(&n.title));
         c.setBody(&NSString::from_str(&n.body));
