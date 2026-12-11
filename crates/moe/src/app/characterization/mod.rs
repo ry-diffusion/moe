@@ -27,10 +27,53 @@ use super::Moe;
 use moe_host::session::Session;
 
 impl Moe {
-    /// Test setup only: tests put a session in a state a launch would not. The shell proper has no `&mut Session`;
+    /// Test setup only: runs `f` on the Host's thread, where the state lives (card #502, ADR 0055).
+    pub(crate) fn with_host<R: Send>(&mut self, f: impl FnOnce(&mut moe_host::host::Host) -> R + Send) -> R {
+        self.hcall("test: with_host", f)
+    }
+
+    /// Test setup only: tests put a session in a state a launch would not. The session is taken out of the Host's thread
+    /// for the guard's life and put back (in the same place) when it drops. The shell proper has no `&mut Session`;
     /// it names the change with `Moe::edit` (card #462, and the ratchet in `session_writes.rs`).
-    pub(crate) fn session_mut(&mut self, id: u64) -> Option<&mut Session> {
-        self.host.sessions.iter_mut().find(|s| s.id == id)
+    pub(crate) fn session_mut(&mut self, id: u64) -> Option<SessionGuard<'_>> {
+        let taken = self.with_host(|h| {
+            let i = h.sessions.iter().position(|s| s.id == id)?;
+            let (agent, cwd, level) = (h.sessions[i].agent, h.sessions[i].cwd.clone(), h.sessions[i].level);
+            Some(std::mem::replace(&mut h.sessions[i], Session::new(id, agent, cwd, level)))
+        })?;
+        Some(SessionGuard { moe: self, s: Some(taken) })
+    }
+}
+
+/// A session borrowed from the Host's thread for a test (see [`Moe::session_mut`]).
+pub(crate) struct SessionGuard<'a> {
+    moe: &'a mut Moe,
+    s: Option<Session>,
+}
+
+impl std::ops::Deref for SessionGuard<'_> {
+    type Target = Session;
+    fn deref(&self) -> &Session {
+        self.s.as_ref().expect("held")
+    }
+}
+
+impl std::ops::DerefMut for SessionGuard<'_> {
+    fn deref_mut(&mut self) -> &mut Session {
+        self.s.as_mut().expect("held")
+    }
+}
+
+impl Drop for SessionGuard<'_> {
+    fn drop(&mut self) {
+        if let Some(s) = self.s.take() {
+            let id = s.id;
+            self.moe.with_host(move |h| {
+                if let Some(slot) = h.sessions.iter_mut().find(|x| x.id == id) {
+                    *slot = s;
+                }
+            });
+        }
     }
 }
 
@@ -55,8 +98,8 @@ pub(crate) fn moe(cx: &mut TestAppContext) -> (Entity<Moe>, &mut VisualTestConte
     let (view, vcx) = cx.add_window_view(Moe::new);
     // Sessions other tests saved into the shared database are not this test's.
     view.update(vcx, |m, _| {
-        m.host.sessions.clear();
-        m.host.current = None;
+        m.with_host(|h| h.sessions.clear());
+        m.with_host(|h| h.current = None);
         m.nav = moe_ui::nav::Nav::default();
     });
     vcx.run_until_parked();
@@ -66,12 +109,12 @@ pub(crate) fn moe(cx: &mut TestAppContext) -> (Entity<Moe>, &mut VisualTestConte
 /// Adds a session with `key` and `role` to the entity; returns its id.
 pub(crate) fn add_session(moe: &Entity<Moe>, vcx: &mut VisualTestContext, key: &str, role: &str, cwd: &str) -> u64 {
     moe.update(vcx, |m, _| {
-        let id = m.host.next_id;
-        m.host.next_id += 1;
+        let id = m.with_host(|h| h.next_id);
+        m.with_host(|h| h.next_id += 1);
         let mut s = Session::new(id, AgentKind::Claude, cwd.into(), Level::default());
         s.key = key.into();
         s.role = role.into();
-        m.host.sessions.push(s);
+        m.with_host(|h| h.sessions.push(s));
         id
     })
 }
@@ -85,10 +128,13 @@ pub(crate) fn new_card(project: &str, title: &str) -> i64 {
 pub(crate) fn adopt_card(moe: &Entity<Moe>, vcx: &mut VisualTestContext, id: i64) -> moe_db::Card {
     let card = moe_host::store::with("test: read card", |db| db.card(id)).expect("card read");
     moe.update(vcx, |m, _| {
-        std::sync::Arc::make_mut(&mut m.host.cards_by_id).insert(id, card.clone());
-        let sorted = std::sync::Arc::make_mut(&mut m.host.cards_sorted);
-        sorted.retain(|c| c.id != id);
-        sorted.push(card.clone());
+        let card2 = card.clone();
+        m.with_host(move |h| {
+            std::sync::Arc::make_mut(&mut h.cards_by_id).insert(id, card2.clone());
+            let sorted = std::sync::Arc::make_mut(&mut h.cards_sorted);
+            sorted.retain(|c| c.id != id);
+            sorted.push(card2);
+        });
     });
     card
 }

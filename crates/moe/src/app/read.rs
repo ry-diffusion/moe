@@ -218,7 +218,7 @@ mod tests {
 
     fn give_history(m: &gpui::Entity<Moe>, vcx: &mut gpui::VisualTestContext, id: u64, parent: u64) {
         m.update(vcx, |m, _| {
-            let s = m.session_mut(id).unwrap();
+            let mut s = m.session_mut(id).unwrap();
             s.parent = Some(parent);
             s.title = "Kid".into();
             s.t.apply(&json!({"update": {"sessionUpdate": "plan", "entries": [{"content": "a", "status": "completed"}, {"content": "b", "status": "in_progress"}]}}));
@@ -239,7 +239,7 @@ mod tests {
         assert_eq!(mcp["last_message"].as_str().map(str::len), Some(450), "whole, never cut");
         // The item pages are the same transcript, newest page first.
         let page = ask(&m, vcx, Command::GetTranscriptPage { session_id: "par-kid".into(), before: None, limit: 1 }, Some(boss));
-        let total = m.update(vcx, |m, _| m.host.sessions.iter().find(|s| s.id == kid).unwrap().t.items.len());
+        let total = m.update(vcx, |m, _| m.with_host(|h| h.sessions.iter().find(|s| s.id == kid).unwrap().t.items.len()));
         assert_eq!(page["total"], total);
         assert_eq!(page["items"].as_array().unwrap().len(), 1);
         assert_eq!(page["items"][0]["index"], total - 1);
@@ -355,7 +355,7 @@ mod tests {
         assert!(first.iter().any(|e| matches!(e, moe_proto::Event::SessionUpserted { session } if session.session_id == "ev-s")));
         assert!(pull(&m, vcx).is_empty(), "nothing changed, nothing sent");
         m.update(vcx, |m, _| {
-            let s = m.session_mut(id).unwrap();
+            let mut s = m.session_mut(id).unwrap();
             s.running = true;
             s.t.items.push(moe_core::Item::Chapter { title: "one".into() });
             s.t.items.push(moe_core::Item::Chapter { title: "two".into() });

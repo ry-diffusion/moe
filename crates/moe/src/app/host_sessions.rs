@@ -106,7 +106,7 @@ fn a_reattach_after_a_restart_gives_the_same_transcript(cx: &mut TestAppContext)
     let saved_at = events.len() as u64;
     deliver(&m, vcx, id, events, 1);
     // Saved with the replay point, then the process goes away.
-    m.update(vcx, |m, _| moe_host::store::save_full(m.session_mut(id).unwrap(), None));
+    m.update(vcx, |m, _| moe_host::store::save_full(&m.session_mut(id).unwrap(), None));
     moe_host::store::flush();
     let row = moe_host::store::read("saved row", moe_db::Db::sessions).unwrap().into_iter().find(|r| r.key == "h349-restart").expect("saved");
     assert_eq!(row.last_seq, i64::try_from(saved_at).unwrap(), "the replay point is saved with the transcript");
@@ -192,17 +192,17 @@ fn an_unloaded_session_loads_on_demand_and_pages(cx: &mut TestAppContext) {
     let (m, vcx) = moe(cx);
     let id = add_session(&m, vcx, "h349-archived", "chat", "/tmp/h349");
     m.update(vcx, |m, _| {
-        let s = m.session_mut(id).unwrap();
+        let mut s = m.session_mut(id).unwrap();
         for i in 0..130 {
             s.t.push_user(format!("old {i}"), vec![]);
         }
     });
     let want = m.update(vcx, |m, _| m.sessions().get(id).unwrap().transcript().items.to_vec());
-    m.update(vcx, |m, _| moe_host::store::save_full(m.session_mut(id).unwrap(), None));
+    m.update(vcx, |m, _| moe_host::store::save_full(&m.session_mut(id).unwrap(), None));
     moe_host::store::flush();
     // Archived at launch: row only, transcript not read.
     m.update(vcx, |m, _| {
-        let s = m.session_mut(id).unwrap();
+        let mut s = m.session_mut(id).unwrap();
         s.t = moe_core::Transcript::default();
         s.transcript_loaded = false;
     });
