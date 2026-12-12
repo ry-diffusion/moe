@@ -8,7 +8,11 @@ const USAGE: &str = "usage: moe-daemon run [--expect-data-dir-under <dir>] [--li
        moe-daemon revoke <device>|all                revoke a device (by id, id prefix or name), or every device
        moe-daemon grant <device> read|control        change a device's scope
        moe-daemon audit [<lines>]                    the newest lines of the remote-access audit log
-       moe-daemon install [--dry-run] [--no-start] [--unit-dir <dir>]   (Linux: a systemd --user service, Restart=on-failure)
+       moe-daemon install [--dry-run] [--no-start] [--unit-dir <dir>] [--listen [<port>]]
+                                                     (Linux: a systemd --user service, Restart=on-failure; --listen runs `run --listen <port>`,
+                                                     default port 47421, needs a device paired first, loopback only)
+
+       moe-daemon uninstall [--dry-run] [--unit-dir <dir>]   (Linux: the rollback of install: disable --now, remove the unit)
 
        moe-daemon proto dump <file>   print a protocol frame saved as bytes (a golden fixture, a captured frame) as readable Debug text
 
@@ -47,10 +51,37 @@ fn main() -> Result<()> {
                     "--dry-run" => opts.dry_run = true,
                     "--no-start" => opts.no_start = true,
                     "--unit-dir" => opts.unit_dir = Some(rest.next().ok_or_else(|| eyre!(USAGE))?.into()),
+                    "--listen" => {
+                        let next = rest.as_slice().first();
+                        opts.listen = Some(match next.filter(|n| !n.starts_with("--")) {
+                            Some(p) => {
+                                let port = p.parse::<u16>().map_err(|_| eyre!("invalid port {p}: use 1 to 65535"))?;
+                                rest.next();
+                                port
+                            }
+                            None => moe_daemon::service::DEFAULT_LISTEN_PORT,
+                        });
+                    }
                     _ => return Err(eyre!("unknown argument {a}\n{USAGE}")),
                 }
             }
+            if opts.listen.is_some() && !opts.dry_run && cfg!(target_os = "linux") {
+                opts.paired_devices = Some(moe_daemon::cli::open_auth().map_err(|e| eyre!(e))?.device_count());
+            }
             print!("{}", moe_daemon::service::install(&opts).map_err(|e| eyre!("{e}"))?);
+            Ok(())
+        }
+        Some("uninstall") => {
+            let mut opts = moe_daemon::service::UninstallOptions::default();
+            let mut rest = args[1..].iter();
+            while let Some(a) = rest.next() {
+                match a.as_str() {
+                    "--dry-run" => opts.dry_run = true,
+                    "--unit-dir" => opts.unit_dir = Some(rest.next().ok_or_else(|| eyre!(USAGE))?.into()),
+                    _ => return Err(eyre!("unknown argument {a}\n{USAGE}")),
+                }
+            }
+            print!("{}", moe_daemon::service::uninstall(&opts).map_err(|e| eyre!("{e}"))?);
             Ok(())
         }
         Some("proto") => match (args.get(1).map(String::as_str), args.get(2)) {
