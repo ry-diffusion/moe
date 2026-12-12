@@ -1,0 +1,219 @@
+//! `spawn_worker` whole on the Host actor (card #533, ADR 0051, 0052, 0055). The refusals, the consequences gate, the worker's session, its
+//! lease, the worktree and the brief are all decided and done here; the shell neither opens the session nor sends the brief. The session shows
+//! in the sidebar through the snapshot. The caller (the MCP tool, or Autopilot on the Host) gets the answer through a channel.
+
+use std::path::{Path, PathBuf};
+
+use futures::channel::oneshot;
+use moe_acp::AgentKind;
+use serde_json::json;
+
+use crate::edit::{Assign, SessionEdit};
+use crate::host::Host;
+use crate::store;
+use super::{base_branch, ensure_worktree, role_pick, setup_worktree, worker_prompt, worktree_dir, LEASE};
+
+/// What the Host starts a session with when nothing else says (what the user last picked in the window). The shell posts it when the
+/// user changes it; a Host with no window keeps the defaults.
+#[derive(Clone, Debug)]
+pub struct NewSessionDefaults {
+    pub agent: AgentKind,
+    pub level: moe_core::Level,
+    pub perm_mode: String,
+}
+
+impl Default for NewSessionDefaults {
+    fn default() -> Self {
+        Self { agent: AgentKind::Claude, level: moe_core::Level::default(), perm_mode: "default".into() }
+    }
+}
+
+/// A request to start a worker on a card.
+#[derive(Clone, Debug)]
+pub struct SpawnRequest {
+    pub project: PathBuf,
+    pub card: i64,
+    pub brief: String,
+    pub acknowledged: bool,
+    pub agent: Option<AgentKind>,
+    /// The session that asked (an MCP caller); `None` for Autopilot.
+    pub from: Option<u64>,
+    /// Free bytes of Moe's data volume, when the caller read them.
+    pub free: Option<u64>,
+}
+
+/// The answer: the worker's JSON, or the text of a hold or a refusal.
+pub type SpawnReply = Result<String, String>;
+
+impl Host {
+    /// `spawn_worker`, decided on the actor. The answer arrives on the channel: at once for a refusal or a hold, after the lease for a start.
+    pub fn spawn_worker(&mut self, req: SpawnRequest) -> oneshot::Receiver<SpawnReply> {
+        let (tx, rx) = oneshot::channel();
+        self.spawn_worker_to(req, tx);
+        rx
+    }
+
+    /// The order the refusals always came in: caller, lane, disk, WIP, blockers, a live session, then the consequences gate and the base branch.
+    fn spawn_worker_to(&mut self, req: SpawnRequest, tx: oneshot::Sender<SpawnReply>) {
+        let SpawnRequest { project, card: id, brief, acknowledged, agent: agent_arg, from, free } = req;
+        let caller_role = from.and_then(|f| self.session(f)).map(|s| s.role.clone());
+        if caller_role.as_deref() == Some("worker") {
+            let _ = tx.send(Err("spawn depth is 1: a worker cannot spawn workers. Ask the orchestrator with a note on your card.".into()));
+            return;
+        }
+        let Some(card) = self.cached_card(id) else {
+            let _ = tx.send(Err("no such card".into()));
+            return;
+        };
+        if let Err(e) = self.spawn_refusal(&project, &card, free) {
+            let _ = tx.send(Err(e));
+            return;
+        }
+        // Every refusal is behind us. Kept so Autopilot can re-spawn the card with its last brief, including after the gate below holds it.
+        store::log_card("brief", id, "brief", &brief);
+        // One actor message: the gate and what follows it cannot be interleaved with another spawn, so the slot checked above is the slot taken.
+        match self.consequences_gate(&card, acknowledged) {
+            Err(e) => {
+                let _ = tx.send(Err(e));
+            }
+            Ok(Some(held)) => {
+                let _ = tx.send(Ok(held));
+            }
+            Ok(None) => self.spawn_worker_go(&project, &card, brief, agent_arg, from, tx),
+        }
+    }
+
+    /// Past the gate: the base branch, the session, the card's cache entry and the lease (an awaited write on moe-io, never on the actor).
+    fn spawn_worker_go(&mut self, project: &Path, card: &moe_db::Card, brief: String, agent_arg: Option<AgentKind>, from: Option<u64>, tx: oneshot::Sender<SpawnReply>) {
+        let id = card.id;
+        let Some(base) = base_branch(project) else {
+            let _ = tx.send(Err("no base branch yet: ask the user which branch the work starts from and merges into (suggest develop or main), then call set_base_branch".into()));
+            return;
+        };
+        let Some(me) = self.mailbox.clone() else {
+            let _ = tx.send(Err("the host has no mailbox".into()));
+            return;
+        };
+        // Paths are known up front; the git work (worktree add) runs off the actor below.
+        let (dir, branch) = (worktree_dir(project, id), format!("moe/card-{id}"));
+        let caller_agent = from.and_then(|f| self.session(f)).map(|s| s.agent);
+        // The user's pick for workers (project override, else global) wins over the orchestrator's.
+        let (picked, raw_model) = role_pick(project, "worker");
+        let agent = picked.or(agent_arg).or(caller_agent).unwrap_or(self.new_session.agent);
+        let model = raw_model.filter(|_| picked.is_some_and(|p| p == agent));
+        // Autopilot spawns with no caller; the worker still nests under the orchestrator in the sidebar.
+        let parent = from.or_else(|| self.coordinator(project));
+        // A worker's worktree is never a project of its own (`add_project` skips it), so the sidebar's project list does not change here.
+        let (level, mode) = (self.new_session.level, self.new_session.perm_mode.clone());
+        let sid = self.insert_session(agent, dir.clone(), parent, Some(branch.clone()), level, &mode);
+        let skey = self.session(sid).map_or_default(|s| s.key.clone());
+        self.edit(sid, SessionEdit::Assign(Assign { role: Some("worker"), level: Some(moe_core::Level::Off), model, card_id: Some(id), branch_name: Some(branch.clone()), worktree: Some(dir.clone()), title: Some(format!("#{id} {}", card.title)), ..Default::default() }));
+        self.save(sid);
+        // Until the lease lands the cache already shows the holder (and the building lane): a second spawn sees the slot taken and the card as held.
+        let mut held = card.clone();
+        held.session_key = Some(skey.clone());
+        if held.lane == "inbox" {
+            held.lane = "building".into();
+        }
+        self.put_card_in_cache(&held);
+        let (project, prev_lane, dir_s, card2) = (project.to_path_buf(), card.lane.clone(), dir.display().to_string(), card.clone());
+        let branch2 = branch.clone();
+        self.runtime
+            .spawn(async move {
+                let skey2 = skey.clone();
+                let epoch = store::call("lease", move |db| db.lease(id, &skey2, Some(&branch2), Some(&dir_s), LEASE)).await;
+                // Before the brief is built: the worker's prompt carries its persona (ADR 0046). A write, so on moe-io too.
+                if epoch.is_some() {
+                    let _ = store::call("persona assign", move |db| super::personas::assign_in(db, &card2)).await;
+                }
+                me.post_named("worker_leased", move |h| h.worker_leased(WorkerLeased { sid, id, project, base, branch, dir, prev_lane, epoch, brief, skey }, tx));
+            })
+            .detach();
+    }
+
+    /// The lease answered (one actor message): the brief goes out, or the spawn is undone.
+    fn worker_leased(&mut self, l: WorkerLeased, tx: oneshot::Sender<SpawnReply>) {
+        let WorkerLeased { sid, id, project, base, branch, dir, prev_lane, epoch, brief, skey } = l;
+        let Some(epoch) = epoch else {
+            tracing::warn!(card = id, sid, "spawn_worker: could not lease the card");
+            self.board_dirty();
+            let _ = tx.send(Err("could not lease the card".into()));
+            return;
+        };
+        // The lease moved the card inbox → building behind move_card's back: plugins hear it too.
+        if let Some(card) = self.cached_card(id)
+            && let Some(from) = super::cards::moved_from(&prev_lane, &card)
+        {
+            self.plugins.card_moved(&card, from);
+        }
+        self.start_worker_brief(sid, id, project, base, epoch, brief);
+        self.board_dirty();
+        tracing::info!(card = id, sid, %branch, epoch, "worker spawned");
+        let _ = tx.send(Ok(json!({"session_id": skey, "card": id, "branch": branch, "worktree": dir, "epoch": epoch}).to_string()));
+    }
+
+    /// Sets the card's worktree up off the actor, then sends the worker its brief. Also run on launch for a worker whose first turn never
+    /// started (Moe restarted seconds after the spawn).
+    pub fn start_worker_brief(&mut self, sid: u64, id: i64, proj: PathBuf, base: String, epoch: i64, brief: String) {
+        let Some(card) = self.cached_card(id) else { return };
+        let Some(me) = self.mailbox.clone() else { return };
+        let (dir, branch) = (worktree_dir(&proj, id), format!("moe/card-{id}"));
+        // The consequences report's mitigations ride along with every brief (ADR 0030).
+        let mitigations = super::shown_report(&card).map_or_default(|(_, r)| r.brief_block());
+        let prompt = worker_prompt(&card, &dir, &branch, epoch, &format!("{brief}{mitigations}"), super::personas::for_card(id).as_ref());
+        // FigCraft is read alongside the worktree setup, with its own timeout: it never delays or blocks the spawn.
+        let frames = store::read("card frames", |db| db.card_frames(id)).unwrap_or_default();
+        self.runtime
+            .spawn(async move {
+                let design_project = proj.clone();
+                let design = smol::unblock(move || crate::design_link::design_section(&design_project, &frames));
+                let r = smol::unblock(move || ensure_worktree(&proj, id, &base).map(|(_, _, created)| (created, setup_worktree(&proj, &dir, &branch, id, created)))).await;
+                match r {
+                    Ok((_, failed)) => {
+                        if let Some(e) = failed {
+                            store::log_card("setup note", id, "note", &e);
+                        }
+                        let prompt = prompt + &design.await;
+                        me.post_named("worker_brief", move |h| h.send_system(sid, prompt, "worker"));
+                    }
+                    Err(e) => me.post_named("worker_not_started", move |h| h.worker_not_started(sid, id, &e)),
+                }
+            })
+            .detach();
+    }
+
+    /// The worktree could not be made: the worker never started, so its lease and session go and the card returns to the inbox with the reason.
+    pub fn worker_not_started(&mut self, sid: u64, card: i64, err: &str) {
+        tracing::error!(sid, card, error = %err, "worker worktree failed; spawn undone");
+        // Autopilot must not retry this card in a loop; the orchestrator hears it through the move below.
+        self.autopilot.spawn_failed.insert(card);
+        if let Some(s) = self.session(sid) {
+            store::delete(&s.key.clone());
+        }
+        self.sessions.retain(|s| s.id != sid);
+        store::send("release", move |db| db.release(card));
+        match self.move_card_planned(card, "inbox", Some(&format!("worker could not start: {err}"))) {
+            Ok(moved) => self.park_card_moved(moved),
+            Err(e) => tracing::warn!(card, error = %e, "worker_not_started: the card was not moved"),
+        }
+        self.board_dirty();
+    }
+
+    /// The defaults a new session starts with (what the user last picked): posted by the shell.
+    pub fn set_new_session_defaults(&mut self, defaults: NewSessionDefaults) {
+        self.new_session = defaults;
+    }
+}
+
+struct WorkerLeased {
+    sid: u64,
+    id: i64,
+    project: PathBuf,
+    base: String,
+    branch: String,
+    dir: PathBuf,
+    prev_lane: String,
+    epoch: Option<i64>,
+    brief: String,
+    skey: String,
+}

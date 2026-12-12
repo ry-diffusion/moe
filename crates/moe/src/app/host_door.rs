@@ -890,6 +890,7 @@ impl Moe {
     }
 
     /// The card goes into the Host's cache in place, posted: later messages (the mailbox is FIFO) see it.
+    #[cfg(test)]
     pub(crate) fn door_put_card_in_cache(&self, card: &moe_db::Card) {
         let card = card.clone();
         self.hpost("door_put_card_in_cache", move |host| host.put_card_in_cache(&card));
@@ -969,17 +970,6 @@ impl Moe {
         })
     }
 
-    /// A worker whose worktree could not be made: Autopilot must not retry the card, and the session goes (store row too).
-    pub(crate) fn door_undo_worker_spawn(&self, sid: u64, card: i64) {
-        self.hpost("door_undo_worker_spawn", move |host| {
-        host.autopilot.spawn_failed.insert(card);
-        if let Some(s) = host.sessions.iter().find(|s| s.id == sid) {
-            moe_host::store::delete(&s.key);
-        }
-        host.sessions.retain(|s| s.id != sid);
-        });
-    }
-
     pub(crate) fn door_projects(&self) -> Vec<std::path::PathBuf> {
         self.hread("door_projects", move |host| {
         host.projects.clone()
@@ -1018,11 +1008,17 @@ impl Moe {
         });
     }
 
-    pub(crate) fn door_spawn_refusal(&self, project: &std::path::Path, card: &moe_db::Card, free: Option<u64>) -> Result<(), String> {
-        self.hread("door_spawn_refusal", move |host| {
-        host.spawn_refusal(project, card, free)
-        })
+    /// A worker whose first turn never started gets its brief again: the Host sets the worktree up and sends it (card #533). Posted.
+    pub(crate) fn door_start_worker_brief(&self, sid: u64, id: i64, proj: std::path::PathBuf, base: String, epoch: i64, brief: String) {
+        self.hpost("door_start_worker_brief", move |host| host.start_worker_brief(sid, id, proj, base, epoch, brief));
     }
+
+    /// What a session Moe starts on its own begins with (the agent, level and permission mode the user last picked), posted when it changes.
+    pub(crate) fn door_new_session_defaults(&self) {
+        let defaults = moe_host::orchestra::spawn::NewSessionDefaults { agent: self.agent, level: self.level, perm_mode: self.new_perm_mode.clone() };
+        self.hpost("door_new_session_defaults", move |host| host.set_new_session_defaults(defaults));
+    }
+
 }
 
 impl Moe {
