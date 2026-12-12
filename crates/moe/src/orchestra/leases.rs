@@ -64,9 +64,8 @@ impl Moe {
 
     /// Stops the idle agents of cards past their work lane and archives the ones whose role is over (host).
     pub fn stop_finished_agents(&mut self, card_id: Option<i64>, cx: &mut Context<Self>) {
-        if self.door_stop_finished_agents(card_id, self.auto_archive) {
-            cx.notify();
-        }
+        self.door_stop_finished_agents(card_id, self.auto_archive);
+        cx.notify();
     }
 }
 #[cfg(test)]

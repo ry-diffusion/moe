@@ -1234,26 +1234,23 @@ impl Moe {
     }
 
     pub(crate) fn door_profile_label(&self, agent: moe_acp::AgentKind, profile_id: &str) -> Option<String> {
-        self.hread("door_profile_label", move |host| {
-        host.agent_profiles.iter().find(|p| p.id == profile_id && p.agent_kind() == Some(agent)).map(|p| p.label.clone())
-        })
+        self.snap.agent_profiles.iter().find(|p| p.id == profile_id && p.agent_kind() == Some(agent)).map(|p| p.label.clone())
     }
 
     pub(crate) fn door_limits_for(&self, agent: moe_acp::AgentKind, profile_id: Option<&str>) -> Option<moe_host::limits::PlanLimits> {
         self.snap.limits_for(agent, profile_id).cloned()
     }
 
-    /// Makes a new account profile and launches its CLI login; None when none can be made.
-    pub(crate) fn door_add_agent_profile(&mut self, agent: moe_acp::AgentKind) -> bool {
-        self.hcall("door_add_agent_profile", move |host| {
-        let Some(profile) = moe_host::accounts::create_profile(agent, &host.agent_profiles, None) else { return false };
+    /// Makes a new account profile and launches its CLI login (card #538: posted; the profile reaches the settings window with the next snapshot).
+    pub(crate) fn door_add_agent_profile(&self, agent: moe_acp::AgentKind) {
+        self.hpost("door_add_agent_profile", move |host| {
+        let Some(profile) = moe_host::accounts::create_profile(agent, &host.agent_profiles, None) else { return };
         if let Err(e) = moe_host::accounts::launch_profile_login(&profile) {
             tracing::warn!(profile = %profile.id, error = %e, "could not launch profile login");
         }
         host.agent_profiles.push(profile);
         moe_host::accounts::save_profiles(&host.agent_profiles);
         host.limits_fetched = None;
-        true
         })
     }
 
@@ -1269,18 +1266,18 @@ impl Moe {
 
     /// Brings the search snapshots up to date with the sessions (all, or only the archived ones); the vec goes in and comes back.
     pub(crate) fn door_refresh_search_snapshots(&self, mut snaps: Vec<crate::search::SnapSession>, archived_only: bool) -> Vec<crate::search::SnapSession> {
-        self.hread("door_refresh_search_snapshots", move |host| {
-        crate::search::refresh_snapshots(&mut snaps, host.sessions.iter().filter(|s| !archived_only || s.archived));
+        // From the snapshot (card #538): a search shows what the last published state has, and the next keystroke refreshes again.
+        crate::search::refresh_snapshots(&mut snaps, self.snap.sessions.iter().filter(|s| !archived_only || s.archived));
         snaps
-        })
     }
 }
 
 impl Moe {
-    pub(crate) fn door_stop_finished_agents(&mut self, card_id: Option<i64>, auto: bool) -> bool {
-        self.hcall("door_stop_finished_agents", move |host| {
-        host.stop_finished_agents(card_id, auto)
-        })
+    /// Posted (card #538): the Host stops and archives on its own state; the sidebar changes with the next snapshot.
+    pub(crate) fn door_stop_finished_agents(&self, card_id: Option<i64>, auto: bool) {
+        self.hpost("door_stop_finished_agents", move |host| {
+        host.stop_finished_agents(card_id, auto);
+        });
     }
 }
 
