@@ -337,8 +337,13 @@ impl Moe {
 
     /// Sends the orchestrator's pending suggestion (Lite mode, or after the round limit).
     pub fn send_suggestion(&mut self, sid: u64, idx: usize, cx: &mut Context<Self>) {
-        let Some(Edited::Prompt(Some(prompt))) = self.edit(sid, SessionEdit::TakeSuggestion { idx }) else { return };
-        self.send_blocks(sid, vec![json!({"type": "text", "text": prompt})], cx);
+        // The Host marks the suggestion sent and answers with its prompt; the send continues when the answer lands (card #554).
+        let taken = self.door_edit_async(sid, SessionEdit::TakeSuggestion { idx });
+        cx.spawn(async move |this, cx| {
+            let Some(Edited::Prompt(Some(prompt))) = taken.await else { return };
+            this.update(cx, |this, cx| this.send_blocks(sid, vec![json!({"type": "text", "text": prompt})], cx)).ok();
+        })
+        .detach();
     }
 }
 
