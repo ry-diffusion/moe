@@ -243,6 +243,19 @@ fn the_daemon_creates_a_session_over_mcp_and_saves_it_on_sigterm() {
     let key = serde_json::from_str::<Value>(started["ok"].as_str().unwrap_or_else(|| panic!("start_session failed: {started}\n{}", d.log()))).unwrap()["session_id"].as_str().unwrap().to_string();
     let listed = mcp(&home.sock(), &json!({"tool": "list_sessions", "args": {"all": true}, "from": "h", "token": "seedtoken"}));
     assert!(listed["ok"].as_str().unwrap().contains(&key), "the new session is listed: {listed}");
+    // The tools the desktop and the daemon share (card #541): an in-session tool edits the caller's transcript, and dismiss_task deletes a child.
+    let plan = mcp(&home.sock(), &json!({"tool": "update_plan", "args": {"items": [{"content": "one", "status": "pending"}]}, "from": "h", "token": "seedtoken"}));
+    assert_eq!(plan["ok"], "ok", "{plan}\n{}", d.log());
+    let art = mcp(&home.sock(), &json!({"tool": "artifact", "args": {"title": "T", "content": "body"}, "from": "h", "token": "seedtoken"}));
+    assert!(art["ok"].as_str().is_some_and(|t| t.contains("Artifact T v1")), "{art}");
+    let outsider = mcp(&home.sock(), &json!({"tool": "update_plan", "args": {}}));
+    assert!(outsider["err"].is_string(), "a caller with no proof is refused: {outsider}");
+    let child = mcp(&home.sock(), &json!({"tool": "start_session", "args": {"title": "to dismiss", "cwd": cwd}, "from": "h", "token": "seedtoken"}));
+    let child_key = serde_json::from_str::<Value>(child["ok"].as_str().unwrap()).unwrap()["session_id"].as_str().unwrap().to_string();
+    let dismissed = mcp(&home.sock(), &json!({"tool": "dismiss_task", "args": {"session_id": child_key}, "from": "h", "token": "seedtoken"}));
+    assert!(dismissed["ok"].as_str().is_some_and(|t| t.ends_with("dismissed")), "{dismissed}");
+    let after = mcp(&home.sock(), &json!({"tool": "list_sessions", "args": {"all": true}, "from": "h", "token": "seedtoken"}));
+    assert!(!after["ok"].as_str().unwrap().contains(&child_key), "the dismissed session is gone: {after}");
     // A caller with no proof is the untrusted role: it cannot start one. A tool the daemon does not serve says so.
     let refused = mcp(&home.sock(), &json!({"tool": "start_session", "args": {"title": "x", "prompt": "y"}}));
     assert!(refused["err"].as_str().unwrap().contains("cannot call start_session"), "{refused}");

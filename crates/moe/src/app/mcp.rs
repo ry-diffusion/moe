@@ -4,7 +4,6 @@ use futures::channel::mpsc;
 use gpui::Context;
 use serde_json::json;
 use super::*;
-use moe_host::mcp_rules::Caller;
 use moe_host::mcp::{McpPrepared, Planned};
 
 impl Moe {
@@ -114,21 +113,28 @@ impl Moe {
         if let Err(e) = prep.refused {
             return McpStep::Now(Err(e));
         }
-        match req.tool.as_str() {
-            "watch_pr" => return self.watch_pr_step(req, &prep.auth),
-            "list_sessions" | "get_session" => return McpStep::Now(prep.text.unwrap_or_else(|| Err("no answer".into()))),
-            // The Host runs them and saves the session; nothing waits for it on the UI thread.
-            "artifact" => {
-                tracing::info!(tool = %req.tool, from = ?req.from, "sessions MCP call (answered by the Host)");
-                let answer = self.door_publish_artifact(prep.auth.session, req.args.clone());
-                return McpStep::Actor(Box::pin(async move { answer.await.unwrap_or_else(|| Err("moe is closing".into())) }));
-            }
-            "update_plan" | "mark_chapter" | "wrap_up" => {
-                tracing::info!(tool = %req.tool, from = ?req.from, "sessions MCP call (answered by the Host)");
-                let answer = self.door_transcript_tool(&req.tool, prep.auth.session, req.args.clone());
-                return McpStep::Actor(Box::pin(async move { answer.await.unwrap_or_else(|| Err("moe is closing".into())) }));
-            }
-            _ => {}
+        // The tools that are plain Host calls are one handler for this window and the daemon (card #541); the window only applies the effects.
+        // The sessions reads are already answered by the Host's prepare message: nothing to wait for.
+        if matches!(req.tool.as_str(), "list_sessions" | "get_session") {
+            return McpStep::Now(prep.text.unwrap_or_else(|| Err("no answer".into())));
+        }
+        if moe_host::mcp_serve::serves(&req.tool) {
+            tracing::info!(tool = %req.tool, from = ?req.from, "sessions MCP call (answered by the Host)");
+            let (host, tool, args) = (self.host.clone(), req.tool.clone(), req.args.clone());
+            let (tx, rx) = futures::channel::oneshot::channel();
+            cx.spawn(async move |this, cx| {
+                let served = moe_host::mcp_serve::serve_prepared(host, tool, args, prep).await;
+                let text = match served {
+                    None => Err("no answer".to_string()),
+                    Some(moe_host::mcp_serve::Served { text, effects }) => {
+                        let _ = this.update(cx, |this, cx| this.apply_ui_effects(effects, cx));
+                        text
+                    }
+                };
+                let _ = tx.send(text);
+            })
+            .detach();
+            return McpStep::Actor(Box::pin(async move { rx.await.unwrap_or_else(|_| Err("moe is closing".into())) }));
         }
         if !Self::is_deferred_tool(&req.tool) {
             return McpStep::Now(self.handle_mcp(req, prep, cx));
@@ -138,12 +144,14 @@ impl Moe {
         step.unwrap_or_else(|e| McpStep::Now(Err(e)))
     }
 
-    /// `watch_pr` is one message to the Host, which reads and changes the live registry (card #535): the reply goes out when it answers.
-    fn watch_pr_step(&self, req: &moe_mcp::Request, auth: &Caller) -> McpStep {
-        tracing::info!(tool = %req.tool, from = ?req.from, "sessions MCP call (answered by the Host)");
-        let Some(sid) = auth.session else { return McpStep::Now(Err("this tool only works from inside a Moe session".into())) };
-        let answer = self.door_watch_pr(sid, req.args.clone());
-        McpStep::Actor(Box::pin(async move { answer.await.unwrap_or_else(|| Err("moe is closing".into())) }))
+    /// What only a window does after a shared MCP tool ran (card #541).
+    fn apply_ui_effects(&mut self, effects: Vec<moe_host::mcp_serve::UiEffect>, cx: &mut Context<Self>) {
+        for effect in effects {
+            match effect {
+                moe_host::mcp_serve::UiEffect::Deleted(deleted) => self.forget_deleted(deleted),
+            }
+        }
+        cx.notify();
     }
 
     fn handle_mcp(&mut self, req: &moe_mcp::Request, prep: McpPrepared, cx: &mut Context<Self>) -> Result<String, String> {
@@ -153,7 +161,7 @@ impl Moe {
         // Targets by key or alias only: a numeric id from before a restart would silently name another session (resolved by the Host).
         let target = prep.target.unwrap_or_else(|| Err("session_id is required".into()));
         match req.tool.as_str() {
-            "watch_pr" | "list_sessions" | "get_session" | "artifact" | "update_plan" | "mark_chapter" | "wrap_up" => Err(format!("{} answers through the Host actor (handle_mcp_step)", req.tool)),
+            t if moe_host::mcp_serve::serves(t) => Err(format!("{t} answers through the shared Host handler (handle_mcp_step)")),
             "send_message" => {
                 let id = target?;
                 let msg = a["message"].as_str().ok_or("message is required")?;
@@ -176,12 +184,6 @@ impl Moe {
                 let reason = a["reason"].as_str().unwrap_or("stopped by its orchestrator");
                 let stop = prep.stop.unwrap_or_else(|| Err("no stop target".into()))?;
                 Ok(self.stop_planned(from, id, stop, end, reason, cx))
-            }
-            "dismiss_task" => {
-                let id = target?;
-                // Today's meaning, kept: dismissing deletes the session. Now through the one delete path.
-                self.delete_sessions(vec![id], cx);
-                Ok(format!("session {id} dismissed"))
             }
             "restart_app" => {
                 tracing::info!(?from, "restart requested by an agent");

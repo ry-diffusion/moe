@@ -33,6 +33,7 @@ pub mod lifecycle;
 pub mod limits;
 pub mod mcp;
 pub mod mcp_rules;
+pub mod mcp_serve;
 pub mod memory;
 pub mod migrate;
 pub mod moe_cards;

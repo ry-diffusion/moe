@@ -424,14 +424,17 @@ impl Moe {
     /// in-memory trace gone: selection, Back/Forward history, caches and pending queues (ADR 0038).
     /// The rows leave the sidebar at once; the traces go when the Host has deleted (card #536).
     pub fn delete_sessions(&mut self, ids: Vec<u64>, cx: &mut Context<Self>) {
-        self.door_delete_sessions(ids, cx, |this, deleted, _cx| {
-            let moe_host::sessions::Deleted { ids: drop_set, keys, .. } = deleted;
-            let gone_keys: HashSet<&str> = keys.iter().map(String::as_str).collect();
-            this.nav.forget(|e| matches!(e, Screen::Session(k) if gone_keys.contains(k.as_str())));
-            this.save_nav();
-            this.forget_session_caches(&drop_set);
-            drop_selection(&mut this.selected_sessions, &mut this.last_selected_session, &drop_set);
-        });
+        self.door_delete_sessions(ids, cx, |this, deleted, _cx| this.forget_deleted(deleted));
+    }
+
+    /// The window's own traces of sessions the Host deleted: navigation, caches and selection.
+    pub(super) fn forget_deleted(&mut self, deleted: moe_host::sessions::Deleted) {
+        let moe_host::sessions::Deleted { ids: drop_set, keys, .. } = deleted;
+        let gone_keys: HashSet<&str> = keys.iter().map(String::as_str).collect();
+        self.nav.forget(|e| matches!(e, Screen::Session(k) if gone_keys.contains(k.as_str())));
+        self.save_nav();
+        self.forget_session_caches(&drop_set);
+        drop_selection(&mut self.selected_sessions, &mut self.last_selected_session, &drop_set);
     }
 
     // ---- user actions -------------------------------------------------------
