@@ -1,10 +1,8 @@
 //! Card #507: the UI's actions post to the Host and continue in a spawn when it answers; the UI thread never waits for the actor.
 //!
-//! The actor is made busy on purpose (a message that holds it until the test lets go: a channel, no sleeps), so the timing claim is
-//! measured against a real wait, not assumed. Once the actor is released and every posted message ran (`settle`: the barrier, then the
+//! The actor is made busy on purpose (a message that holds it until the test lets go: a channel, no sleeps). "Does not wait" is
+//! proved without a clock: each action returns while the actor is held, and `blocking_calls` (the waits this thread made on the actor) did not move. Once the actor is released and every posted message ran (`settle`: the barrier, then the
 //! foreground tasks), the result is in the Host, in the snapshot the shell draws from, and in the order the actions were made.
-
-use std::time::{Duration, Instant};
 
 use gpui::{Entity, TestAppContext, VisualTestContext};
 use moe_host::queue::QueueAction;
@@ -12,9 +10,6 @@ use moe_host::session::PendingMessage;
 
 use super::{add_session, moe, settle};
 use crate::app::Moe;
-
-/// A 60 Hz frame. The limit is the same in debug: a click posts a message and returns.
-const FRAME: Duration = Duration::from_millis(16);
 
 /// Holds the actor until the returned sender is used (or dropped).
 fn busy_actor(m: &Entity<Moe>, vcx: &mut VisualTestContext) -> std::sync::mpsc::Sender<()> {
@@ -35,9 +30,9 @@ fn sleep_the_agent(m: &Entity<Moe>, vcx: &mut VisualTestContext) {
     m.update(vcx, |m, _| m.with_host(|h| h.sleeps.put(&moe_core::sleep::key("claude", None), i64::MAX / 2)));
 }
 
-/// Every action of the card, with the actor held: each returns inside a frame. After the release the effects are all there.
+/// Every action of the card, with the actor held: each returns with the actor held and makes no wait on it. After the release the effects are all there.
 #[gpui::test]
-fn a_click_stays_under_a_frame_with_the_actor_busy_and_the_result_arrives(cx: &mut TestAppContext) {
+fn a_click_does_not_wait_with_the_actor_busy_and_the_result_arrives(cx: &mut TestAppContext) {
     let (m, vcx) = moe(cx);
     let id = add_session(&m, vcx, "aa-k", "chat", "/tmp/aa");
     sleep_the_agent(&m, vcx);
@@ -61,11 +56,11 @@ fn a_click_stays_under_a_frame_with_the_actor_busy_and_the_result_arrives(cx: &m
     let before = m.update(vcx, |m, _| m.snap.clone());
 
     let release = busy_actor(&m, vcx);
-    let mut took: Vec<(&str, Duration)> = vec![];
-    let mut time = |what: &'static str, f: &mut dyn FnMut()| {
-        let t0 = Instant::now();
+    // The actor is held: an action that waited for it would never return, and one that only counted a wait is caught here.
+    let time = |what: &'static str, f: &mut dyn FnMut()| {
+        let waits = moe_host::actor::blocking_calls();
         f();
-        took.push((what, t0.elapsed()));
+        assert_eq!(moe_host::actor::blocking_calls(), waits, "{what} waited for the busy actor");
     };
     time("send_user", &mut || m.update(vcx, |m, cx| m.send_user(id, "sent".into(), vec![], cx)));
     time("send_system", &mut || m.update(vcx, |m, cx| m.send_system(id, "[moe] note".into(), "note", cx)));
@@ -83,9 +78,6 @@ fn a_click_stays_under_a_frame_with_the_actor_busy_and_the_result_arrives(cx: &m
     time("set_plugin_enabled", &mut || m.update(vcx, |m, cx| m.set_plugin_enabled("nope", false, cx)));
     time("open_card_ref", &mut || m.update(vcx, |m, cx| m.open_card_ref(9_999_999, cx)));
     time("remove_project", &mut || m.update(vcx, |m, cx| m.remove_project(&project, cx)));
-    for (what, t) in &took {
-        assert!(*t < FRAME, "{what} held the UI thread for {t:?} with the actor busy (a frame is {FRAME:?})");
-    }
 
     // Let the actor go: the barrier inside `settle` is the first thing it answers after every action above, in the order they were made.
     release.send(()).unwrap();
@@ -154,7 +146,7 @@ fn send_now_goes_first_and_the_rest_keep_their_order(cx: &mut TestAppContext) {
     assert_eq!(queued(&m, vcx, id), ["three", "two"]);
 }
 
-/// Card #510: dragging a card to another lane and switching session do not wait for the actor (a frame, actor held); once it answers, the
+/// Card #510: dragging a card to another lane and switching session do not wait for the actor (no wait counted, actor held); once it answers, the
 /// board shows the new lane and the Host's current session is the one picked, in the order the picks were made.
 #[gpui::test]
 fn a_card_drag_and_a_session_switch_do_not_wait_for_the_actor(cx: &mut TestAppContext) {
@@ -165,17 +157,14 @@ fn a_card_drag_and_a_session_switch_do_not_wait_for_the_actor(cx: &mut TestAppCo
     let first = add_session(&m, vcx, "nav-a", "chat", "/tmp/nav-a");
     let second = add_session(&m, vcx, "nav-b", "chat", "/tmp/nav-b");
     let release = busy_actor(&m, vcx);
-    let t0 = Instant::now();
+    let waits = moe_host::actor::blocking_calls();
     m.update(vcx, |m, cx| m.move_card_via_client(card, "building", cx)).unwrap();
-    let drag = t0.elapsed();
-    let t0 = Instant::now();
+    assert_eq!(moe_host::actor::blocking_calls(), waits, "the drag waited for the busy actor");
     m.update(vcx, |m, cx| {
         m.select(first, cx);
         m.select(second, cx);
     });
-    let switch = t0.elapsed();
-    assert!(drag < FRAME, "the drag held the UI thread for {drag:?} with the actor busy");
-    assert!(switch < FRAME, "switching session held the UI thread for {switch:?} with the actor busy");
+    assert_eq!(moe_host::actor::blocking_calls(), waits, "switching session waited for the busy actor");
     assert_eq!(m.update(vcx, |m, _| m.current().map(moe_proto::SessionRead::id)), Some(second), "the shell shows the pick while the Host is busy");
     release.send(()).unwrap();
     settle(&m, vcx);
