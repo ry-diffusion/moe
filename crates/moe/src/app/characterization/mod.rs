@@ -26,6 +26,7 @@ mod sessions;
 mod optimistic_536;
 mod optimistic_552;
 mod held_host_554;
+mod composer_545;
 
 use gpui::{Entity, TestAppContext, VisualTestContext};
 use moe_acp::AgentKind;
@@ -105,6 +106,11 @@ pub(crate) fn settle(m: &Entity<Moe>, vcx: &mut VisualTestContext) {
 pub(crate) fn finish<T: 'static>(m: &Entity<Moe>, vcx: &mut VisualTestContext, task: gpui::Task<T>) -> T {
     settle(m, vcx);
     vcx.foreground_executor().block_test(task)
+}
+
+/// Runs session write commands the way the composer does: all issued, then all answered (card #545).
+pub(crate) fn ui_writes(m: &Entity<Moe>, vcx: &mut VisualTestContext, cmds: Vec<moe_proto::Command>) -> Vec<Result<moe_proto::Reply, moe_proto::ProtoError>> {
+    cmds.into_iter().map(|c| m.update(vcx, |m, cx| m.ui_command(c, cx))).collect()
 }
 
 /// The Host's thread has served everything queued for it so far (nothing of the shell's runs).
