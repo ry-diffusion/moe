@@ -5,25 +5,40 @@ use moe_host::edit::{Assign, SessionEdit};
 use moe_host::orchestra::{is_worker_worktree, role_pick, coordinator_prompt};
 
 impl Moe {
-    /// Switches the orchestrator on for a project (or opens its coordinator).
-    pub fn start_orchestrator(&mut self, project: PathBuf, cx: &mut Context<Self>) -> Option<u64> {
+    /// Switches the orchestrator on for a project (or opens its coordinator). A new one is created when the board is read, off the UI
+    /// thread, and selected when it exists.
+    pub fn start_orchestrator(&mut self, project: PathBuf, cx: &mut Context<Self>) {
         if is_worker_worktree(&project) {
             tracing::warn!(project = %project.display(), "no orchestrator for a worker's worktree");
-            return None;
+            return;
         }
         if let Some(id) = self.coordinator(&project) {
             self.select(id, cx);
-            return Some(id);
+            return;
         }
-        let id = self.spawn_coordinator(project, None, cx);
-        self.select(id, cx);
-        Some(id)
+        let created = self.spawn_coordinator(project, None, cx);
+        cx.spawn(async move |this, cx| {
+            if let Some(id) = created.await {
+                let _ = this.update(cx, |this, cx| this.select(id, cx));
+            }
+        })
+        .detach();
     }
 
-    /// Creates the project's coordinator without leaving the current view.
-    fn spawn_coordinator(&mut self, project: PathBuf, request: Option<&str>, cx: &mut Context<Self>) -> u64 {
+    /// Creates the project's coordinator without leaving the current view. The id comes by the future: the board is read first, off the UI
+    /// thread, and the session is made when it is here (`None`: the Host is gone).
+    pub(crate) fn spawn_coordinator(&mut self, project: PathBuf, request: Option<String>, cx: &mut Context<Self>) -> gpui::Task<Option<u64>> {
+        cx.spawn(async move |this, cx| {
+            let p = project.clone();
+            let cards = moe_host::store::call("coordinator cards", move |db| db.cards(Some(&moe_host::orchestra::project_key(&p)))).await.unwrap_or_default();
+            let board_now = this.update(cx, |this, _| this.door_cards_json(cards)).ok()?.await?;
+            this.update(cx, |this, cx| this.create_coordinator(project, request, &board_now, cx)).ok()
+        })
+    }
+
+    /// The session itself, once the board is known. The user stays where they are *now*, not where they were when they asked.
+    fn create_coordinator(&mut self, project: PathBuf, request: Option<String>, board_now: &serde_json::Value, cx: &mut Context<Self>) -> u64 {
         let (current, board, nav) = (self.door_current_id(), self.board.clone(), self.nav.clone());
-        let board_now = self.door_cards_json(&Self::board_cards(&project));
         // The project's (or global) main agent and model, if the user picked them.
         let (agent, model) = role_pick(&project, "orch");
         let agent = agent.unwrap_or(self.agent);
@@ -32,13 +47,13 @@ impl Moe {
         self.edit(id, SessionEdit::Assign(Assign { role: Some("coordinator"), title: Some(title), level: Some(moe_core::Level::Off), model, ..Default::default() }));
         self.save(id);
         tracing::info!(id, project = %project.display(), "orchestrator started");
-        let instructions = coordinator_prompt(&project, &board_now);
+        let instructions = coordinator_prompt(&project, board_now);
         match request {
             // One message: the instructions ride ahead of the user's request (two prompts in
             // a row would start two turns); the transcript shows both, the request as a bubble.
             Some(r) => {
                 self.edit(id, SessionEdit::Assign(Assign { brief: Some(instructions), ..Default::default() }));
-                self.send_user(id, r.to_string(), vec![], cx);
+                self.send_user(id, r, vec![], cx);
             }
             // Opened from the sidebar: nothing is sent until the user writes; their first
             // message carries the instructions (no turn spent on a greeting).
@@ -66,15 +81,24 @@ impl Moe {
         if self.coordinator(&project).is_some() {
             self.stop_orchestrator(&project, cx);
         }
-        let instructions = coordinator_prompt(&project, &self.door_cards_json(&Self::board_cards(&project)));
-        let title = self.i18n.t("orchestrator");
-        let promoted = Assign { role: Some("coordinator"), title: Some(title), level: Some(moe_core::Level::Off), brief: Some(instructions), ..Default::default() };
-        if self.edit(id, SessionEdit::Assign(promoted)).is_none() {
-            return;
-        }
-        self.save(id);
-        tracing::info!(id, project = %project.display(), "session promoted to orchestrator");
-        self.board_changed(cx);
+        cx.spawn(async move |this, cx| {
+            let p = project.clone();
+            let cards = moe_host::store::call("coordinator cards", move |db| db.cards(Some(&moe_host::orchestra::project_key(&p)))).await.unwrap_or_default();
+            let Some(board) = this.update(cx, |this, _| this.door_cards_json(cards)).ok()?.await else { return Some(()) };
+            this.update(cx, |this, cx| {
+                let instructions = coordinator_prompt(&project, &board);
+                let title = this.i18n.t("orchestrator");
+                let promoted = Assign { role: Some("coordinator"), title: Some(title), level: Some(moe_core::Level::Off), brief: Some(instructions), ..Default::default() };
+                if this.edit(id, SessionEdit::Assign(promoted)).is_none() {
+                    return;
+                }
+                this.save(id);
+                tracing::info!(id, project = %project.display(), "session promoted to orchestrator");
+                this.board_changed(cx);
+            })
+            .ok()
+        })
+        .detach();
     }
 
     /// Switches the orchestrator off: its session is stopped and archived; workers already
