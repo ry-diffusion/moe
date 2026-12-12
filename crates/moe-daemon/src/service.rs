@@ -133,6 +133,55 @@ pub fn install(opts: &InstallOptions) -> Result<String, String> {
     Ok(report)
 }
 
+#[derive(Debug, Default)]
+pub struct UninstallOptions {
+    /// Print the plan; remove nothing, run nothing.
+    pub dry_run: bool,
+    /// Where the unit file is; default `<XDG config>/systemd/user`. systemd is not told when this is given.
+    pub unit_dir: Option<std::path::PathBuf>,
+}
+
+/// `moe-daemon uninstall`: the rollback of `install`. Stops and disables the unit, removes its file, reloads systemd. Holders keep running
+/// (ADR 0003). Removing a unit that is not there is not an error.
+#[cfg(target_os = "linux")]
+pub fn uninstall(opts: &UninstallOptions) -> Result<String, String> {
+    use std::process::Command;
+
+    let dir = opts.unit_dir.clone().or_else(|| dirs::config_dir().map(|d| d.join("systemd/user"))).ok_or("no config directory (is HOME set?)")?;
+    let path = dir.join(UNIT_NAME);
+    let mut report = format!("unit file: {}\n", path.display());
+    if opts.dry_run {
+        report += &format!("dry run: would run `systemctl --user disable --now {UNIT_NAME}`, remove {} and reload systemd; nothing changed.\n", path.display());
+        return Ok(report);
+    }
+    let real = opts.unit_dir.is_none();
+    if real {
+        // Best effort: a unit that was never enabled makes `disable` fail, and the file still has to go.
+        match Command::new("systemctl").args(["--user", "disable", "--now", UNIT_NAME]).output() {
+            Ok(o) if o.status.success() => report += "stopped and disabled.\n",
+            Ok(o) => report += &format!("systemctl disable: {}\n", String::from_utf8_lossy(&o.stderr).trim()),
+            Err(e) => report += &format!("systemctl: {e}\n"),
+        }
+    }
+    match std::fs::remove_file(&path) {
+        Ok(()) => report += "unit file removed.\n",
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => report += "no unit file to remove.\n",
+        Err(e) => return Err(format!("remove {}: {e}", path.display())),
+    }
+    if real {
+        let o = Command::new("systemctl").args(["--user", "daemon-reload"]).output().map_err(|e| format!("systemctl: {e}"))?;
+        if !o.status.success() {
+            return Err(format!("systemctl --user daemon-reload: {}", String::from_utf8_lossy(&o.stderr).trim()));
+        }
+    }
+    Ok(report)
+}
+
+#[cfg(not(target_os = "linux"))]
+pub fn uninstall(_opts: &UninstallOptions) -> Result<String, String> {
+    Err("`uninstall` removes a systemd user service and only runs on Linux".into())
+}
+
 #[cfg(not(target_os = "linux"))]
 pub fn install(_opts: &InstallOptions) -> Result<String, String> {
     Err("`install` writes a systemd user service and only runs on Linux (macOS keeps launchd, ADR 0038/0042)".into())
@@ -202,6 +251,20 @@ mod tests {
     fn install_dry_run_with_listen_shows_the_unit() {
         let report = install(&InstallOptions { dry_run: true, listen: Some(47421), ..Default::default() }).unwrap();
         assert!(report.contains("run --listen 47421") && report.contains("dry run"), "{report}");
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn uninstall_removes_the_unit_from_a_temp_dir_and_dry_run_keeps_it() {
+        let dir = std::env::temp_dir().join(format!("moe-uninstall-{}", std::process::id()));
+        install(&InstallOptions { unit_dir: Some(dir.clone()), ..Default::default() }).unwrap();
+        let dry = uninstall(&UninstallOptions { dry_run: true, unit_dir: Some(dir.clone()) }).unwrap();
+        assert!(dry.contains("dry run") && dir.join(UNIT_NAME).exists());
+        let done = uninstall(&UninstallOptions { unit_dir: Some(dir.clone()), ..Default::default() }).unwrap();
+        assert!(done.contains("unit file removed") && !dir.join(UNIT_NAME).exists());
+        let again = uninstall(&UninstallOptions { unit_dir: Some(dir.clone()), ..Default::default() }).unwrap();
+        assert!(again.contains("no unit file"));
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     /// Writes into a temporary directory only (no systemd call with `--unit-dir`); runs on Linux.

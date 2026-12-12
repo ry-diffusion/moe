@@ -12,6 +12,8 @@ const USAGE: &str = "usage: moe-daemon run [--expect-data-dir-under <dir>] [--li
                                                      (Linux: a systemd --user service, Restart=on-failure; --listen runs `run --listen <port>`,
                                                      default port 47421, needs a device paired first, loopback only)
 
+       moe-daemon uninstall [--dry-run] [--unit-dir <dir>]   (Linux: the rollback of install: disable --now, remove the unit)
+
        moe-daemon proto dump <file>   print a protocol frame saved as bytes (a golden fixture, a captured frame) as readable Debug text
 
 Runs Moe's core with no window: the Host, the store, plugins and the sessions MCP socket. No network listener is opened unless you pass
@@ -67,6 +69,19 @@ fn main() -> Result<()> {
                 opts.paired_devices = Some(moe_daemon::cli::open_auth().map_err(|e| eyre!(e))?.device_count());
             }
             print!("{}", moe_daemon::service::install(&opts).map_err(|e| eyre!("{e}"))?);
+            Ok(())
+        }
+        Some("uninstall") => {
+            let mut opts = moe_daemon::service::UninstallOptions::default();
+            let mut rest = args[1..].iter();
+            while let Some(a) = rest.next() {
+                match a.as_str() {
+                    "--dry-run" => opts.dry_run = true,
+                    "--unit-dir" => opts.unit_dir = Some(rest.next().ok_or_else(|| eyre!(USAGE))?.into()),
+                    _ => return Err(eyre!("unknown argument {a}\n{USAGE}")),
+                }
+            }
+            print!("{}", moe_daemon::service::uninstall(&opts).map_err(|e| eyre!("{e}"))?);
             Ok(())
         }
         Some("proto") => match (args.get(1).map(String::as_str), args.get(2)) {
