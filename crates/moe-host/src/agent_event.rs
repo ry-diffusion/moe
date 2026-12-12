@@ -29,6 +29,10 @@ pub enum UiEffect {
     RestartAnnounce { n: usize },
     /// The announced restart was cancelled: the app is busy again (card #533).
     RestartCancelled,
+    /// The disk got low and Autopilot stopped spawning (card #533): `freed` bytes were swept first; the toast and the notification say how much is free and needed.
+    AutopilotDiskLow { free: u64, min: u64, freed: u64 },
+    /// The disk is back above the minimum: the low-disk toast goes (card #533).
+    AutopilotDiskBack,
     /// Relaunch the app now (card #533). The window saves and relaunches; the Host already decided.
     Restart,
 }

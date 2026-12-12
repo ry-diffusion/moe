@@ -22,7 +22,9 @@ use std::path::Path;
 // #533a: 110 -> 104 (the end of a tick runs whole on the actor: the batch toast, bundle.sh, the announce and the restart are decided on the Host; what
 // needs the window comes back as UiEffects, and the window's half of "quiet" is posted).
 // #533b: 104 -> 103 (spawn_worker runs whole on the actor: the refusals, the gate, the session, the lease, the worktree and the brief; the worker's session reaches the sidebar through the snapshot).
-const BASELINE: usize = 103;
+// #533c: 103 -> 93 (the Autopilot tick runs whole on the actor: soon, begin and end, the probes, the decisions per project, the integrate and the spawn;
+// the window posts the trigger and shows the UiEffects).
+const BASELINE: usize = 93;
 
 fn door() -> String {
     std::fs::read_to_string(Path::new(env!("CARGO_MANIFEST_DIR")).join("src/app/host_door.rs")).expect("host_door.rs")
