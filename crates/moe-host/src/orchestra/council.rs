@@ -507,6 +507,19 @@ impl Host {
         card.session_key.as_ref().and_then(|k| self.sessions.iter().find(|s| &s.key == k && s.role == "worker" && !s.archived)).map(|s| s.id)
     }
 
+    /// The question the council would be asked for a worker's tool-permission prompt (`idx` of its transcript) and the worker's card; `None`
+    /// when the prompt is not the council's to answer (not a worker, answered, a question, or a tool the guardrails keep for the user).
+    pub fn permission_question(&self, sid: u64, idx: usize) -> Option<(String, Option<i64>)> {
+        let s = self.sessions.iter().find(|s| s.id == sid).filter(|s| s.role == "worker")?;
+        let Some(moe_core::Item::Permission(p)) = s.t.items.get(idx).filter(|it| matches!(it, moe_core::Item::Permission(p) if p.answer.is_none() && p.questions.is_empty())) else { return None };
+        // Default-deny: Bash, network and MCP tools can publish or delete; the user answers those.
+        if !p.tool.as_deref().is_some_and(moe_core::council::permission_eligible) {
+            return None;
+        }
+        let question = format!("{} to run the tool {} on: {}", PERMISSION_QUESTION, p.tool.as_deref().unwrap_or(&p.title), p.command.as_deref().or(p.target.as_deref()).unwrap_or(&p.title));
+        Some((question, s.card_id))
+    }
+
     /// Checks an overturn before the atomic flip: the decision and its project, or why it is refused.
     pub fn overturn_check(&self, id: i64) -> Result<(moe_db::CouncilDecision, String), OverturnRefusal> {
         let Some((d, project)) = store::read("council decision", |db| db.council_decision(id)).flatten() else {

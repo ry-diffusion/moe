@@ -563,14 +563,6 @@ impl Moe {
         });
     }
 
-    /// The card the council is about is the Host's own, looked up in the message (its cache is never read from the UI thread).
-    pub(crate) fn door_council_start(&self, project: std::path::PathBuf, card: Option<i64>, subject: moe_host::orchestra::council::Subject, question: String) {
-        self.hpost("door_council_start", move |host| {
-        let card = card.and_then(|id| host.cached_card(id));
-        host.council_start(&project, card, subject, question);
-        });
-    }
-
     pub(crate) fn door_overturn_check(&self, id: i64) -> Result<(moe_db::CouncilDecision, String), moe_host::orchestra::council::OverturnRefusal> {
         self.hread("door_overturn_check", move |host| {
         host.overturn_check(id)
@@ -583,20 +575,14 @@ impl Moe {
         })
     }
 
-    /// The question the council would be asked for a worker's tool-permission prompt (`idx` of its transcript) and the
-    /// worker's card; `None` when the prompt is not the council's to answer (not a worker, answered, a question, or a tool
-    /// the guardrails keep for the user).
-    pub(crate) fn door_permission_question(&self, sid: u64, idx: usize) -> Option<(String, Option<i64>)> {
-        self.hread("door_permission_question", move |host| {
-        let s = host.sessions.iter().find(|s| s.id == sid).filter(|s| s.role == "worker")?;
-        let Some(moe_core::Item::Permission(p)) = s.t.items.get(idx).filter(|it| matches!(it, moe_core::Item::Permission(p) if p.answer.is_none() && p.questions.is_empty())) else { return None };
-        // Default-deny: Bash, network and MCP tools can publish or delete; the user answers those.
-        if !p.tool.as_deref().is_some_and(moe_core::council::permission_eligible) {
-            return None;
-        }
-        let question = format!("{} to run the tool {} on: {}", moe_host::orchestra::council::PERMISSION_QUESTION, p.tool.as_deref().unwrap_or(&p.title), p.command.as_deref().or(p.target.as_deref()).unwrap_or(&p.title));
-        Some((question, s.card_id))
-        })
+    /// A worker's tool-permission prompt goes to the council (card #537): posted. The Host decides on its own sessions whether the prompt is the
+    /// council's to answer (see `Host::permission_question`), and starts the council; the shell waits for nothing.
+    pub(crate) fn door_council_permission(&self, project: std::path::PathBuf, sid: u64, idx: usize) {
+        self.hpost("door_council_permission", move |host| {
+            let Some((question, card_id)) = host.permission_question(sid, idx) else { return };
+            let card = card_id.and_then(|id| host.cached_card(id));
+            host.council_start(&project, card, moe_host::orchestra::council::Subject::Permission { sid, idx }, question);
+        });
     }
 
     // leases (#314: the check-and-set stays in moe-host's lease_tick_job)
