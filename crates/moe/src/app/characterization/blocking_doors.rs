@@ -58,7 +58,9 @@ use std::path::Path;
 // #537c: 43 -> 41 (AnswerPermission is one Host message that decides the plan and applies it, answered by a future; the rule persists on the Host).
 // #537d: 41 -> 38 (an agent event is one Host message, awaited by its consumer's task: the connection check, the Host's half and the fold).
 // #537e: 38 -> 37 (the change channel is subscribed by a message awaited in the listener's task).
-const BASELINE: usize = 37;
+// #537f: 37 -> 31 (a sessions-MCP call is prepared by one Host message in the listener's task: the caller, the role guard, the target, and list_sessions, get_session and the dismiss check;
+// artifact, update_plan, mark_chapter and wrap_up are Host messages answered by a future, and the Host saves the session).
+const BASELINE: usize = 31;
 
 fn door() -> String {
     std::fs::read_to_string(Path::new(env!("CARGO_MANIFEST_DIR")).join("src/app/host_door.rs")).expect("host_door.rs")

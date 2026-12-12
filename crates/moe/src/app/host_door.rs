@@ -1162,43 +1162,31 @@ impl Moe {
         })
     }
 
-    pub(crate) fn door_list_sessions_data(&self, caller: Option<u64>, a: moe_host::mcp_rules::ListArgs<'_>) -> Result<(Option<String>, Vec<moe_proto::SessionInfo>), String> {
-        self.hread("door_list_sessions_data", move |host| {
-        host.list_sessions_data(caller, &a)
+    /// The Host's half of a sessions-MCP call, as one message (card #537): the caller, the role guard, the target and the read-only tools.
+    pub(crate) fn door_mcp_prepare(&self, req: &moe_mcp::Request) -> impl std::future::Future<Output = Option<moe_host::mcp::McpPrepared>> + Send + 'static + use<> {
+        let (tool, args, from, token) = (req.tool.clone(), req.args.clone(), req.from.clone(), req.token.clone());
+        self.hcall_async("door_mcp_prepare", move |host| host.mcp_prepare(&tool, &args, from.as_deref(), token.as_deref()))
+    }
+
+    /// `artifact` as one message (card #537): the Host publishes it and saves the session that made it.
+    pub(crate) fn door_publish_artifact(&self, from: Option<u64>, a: serde_json::Value) -> impl std::future::Future<Output = Option<Result<String, String>>> + Send + 'static + use<> {
+        self.hcall_async("door_publish_artifact", move |host| {
+            let r = host.publish_artifact(from, &a);
+            if r.is_ok()
+                && let Some(sid) = from
+            {
+                host.save(sid);
+            }
+            r
         })
     }
 
-    pub(crate) fn door_session_data(&self, id: u64) -> Result<moe_proto::SessionInfo, String> {
-        self.hread("door_session_data", move |host| {
-        host.session_data(id)
-        })
+    /// `update_plan`, `mark_chapter` and `wrap_up` as one message (card #537).
+    pub(crate) fn door_transcript_tool(&self, tool: &str, from: Option<u64>, a: serde_json::Value) -> impl std::future::Future<Output = Option<Result<String, String>>> + Send + 'static + use<> {
+        let tool = tool.to_owned();
+        self.hcall_async("door_transcript_tool", move |host| host.transcript_tool(&tool, from, &a))
     }
 
-    pub(crate) fn door_authenticate_call(&self, tool: &str, from: Option<&str>, token: Option<&str>) -> moe_host::mcp_rules::Caller {
-        self.hread("door_authenticate_call", move |host| {
-        host.authenticate_call(tool, from, token)
-        })
-    }
-
-    pub(crate) fn door_may_dismiss(&self, from: Option<u64>, id: u64) -> Result<(), String> {
-        self.hread("door_may_dismiss", move |host| {
-        host.may_dismiss(from, id)
-        })
-    }
-
-    pub(crate) fn door_publish_artifact(&mut self, from: Option<u64>, a: serde_json::Value) -> Result<String, String> {
-        self.hcall("door_publish_artifact", move |host| {
-        host.publish_artifact(from, &a)
-        })
-    }
-
-    pub(crate) fn door_transcript_tool(&mut self, tool: &str, from: Option<u64>, a: serde_json::Value) -> Result<String, String> {
-        self.hcall("door_transcript_tool", move |host| {
-        host.transcript_tool(tool, from, &a)
-        })
-    }
-
-    /// The host's change channel, asked as a message (card #537): the listener awaits it in its own task.
     pub(crate) fn door_subscribe_changes(&self) -> impl std::future::Future<Output = Option<futures::channel::mpsc::UnboundedReceiver<moe_host::host::Change>>> + Send + 'static + use<> {
         self.hcall_async("door_subscribe_changes", move |host| host.changes.subscribe())
     }

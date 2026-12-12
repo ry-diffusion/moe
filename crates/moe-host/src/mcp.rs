@@ -17,6 +17,19 @@ pub fn is_deferred_tool(tool: &str) -> bool {
     matches!(tool, "board_list" | "board_add" | "board_move" | "board_link_design" | "board_design_reply" | "set_base_branch" | "adr" | "spawn_worker" | "integrate")
 }
 
+/// Everything a sessions-MCP call needs from the Host before the shell touches it (card #537): decided in one actor message, so the UI thread
+/// never waits for it. The caller is proven, the role guard has run, and a tool that is only a read of the sessions is already answered.
+#[derive(Debug)]
+pub struct McpPrepared {
+    pub auth: Caller,
+    /// The role guard's refusal, if any: the call ends here.
+    pub refused: Result<(), String>,
+    /// The session the tool names by `session_id`, resolved for the caller; for `dismiss_task` also checked with `may_dismiss`.
+    pub target: Option<Result<u64, String>>,
+    /// The finished answer of `list_sessions` and `get_session`.
+    pub text: Option<Result<String, String>>,
+}
+
 /// The one role guard of the sessions MCP; `board_tool` keeps only the own-card/epoch check.
 pub fn check_role(tool: &str, args: &Value, role: &str) -> Result<(), String> {
     let card = args["card"].as_i64().or_else(|| args["card"].as_str().and_then(|s| s.trim_start_matches('#').parse().ok()));
@@ -45,6 +58,34 @@ impl Host {
             tracing::warn!(tool, ?from, has_token = token.is_some(), "sessions MCP caller is not a proven session; limited to the untrusted role");
         }
         c
+    }
+
+    /// The Host's half of a sessions-MCP call (card #537): who called, the role guard, the target session and the tools that only read sessions.
+    pub fn mcp_prepare(&self, tool: &str, args: &Value, from: Option<&str>, token: Option<&str>) -> McpPrepared {
+        let auth = self.authenticate_call(tool, from, token);
+        let refused = check_role(tool, args, &auth.role);
+        let mut prepared = McpPrepared { auth, refused, target: None, text: None };
+        if prepared.refused.is_err() {
+            return prepared;
+        }
+        let caller = prepared.auth.session;
+        let target = || args["session_id"].as_str().ok_or_else(|| "session_id is required".to_string()).and_then(|v| self.resolve_session(v, caller));
+        match tool {
+            "list_sessions" => {
+                let q = ListArgs { all: args["all"].as_bool(), status: args["status"].as_str(), project: args["project"].as_str(), session_id: args["session_id"].as_str() };
+                prepared.text = Some(self.list_sessions_data(caller, &q).map(|(note, list)| match note {
+                    Some(n) => format!("{n}\n{}", serde_json::to_string_pretty(&list).unwrap_or_default()),
+                    None => serde_json::to_string_pretty(&list).unwrap_or_default(),
+                }));
+            }
+            "get_session" => {
+                prepared.text = Some(target().and_then(|id| self.session_data(id)).map(|info| serde_json::to_string_pretty(&info).unwrap_or_default()));
+            }
+            "send_message" | "stop_session" => prepared.target = Some(target()),
+            "dismiss_task" => prepared.target = Some(target().and_then(|id| self.may_dismiss(caller, id).map(|()| id))),
+            _ => {}
+        }
+        prepared
     }
 
     /// A session as the protocol and the sessions MCP show it. `session_id` is its key: numeric ids are
