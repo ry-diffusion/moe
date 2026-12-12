@@ -69,7 +69,10 @@ use std::path::Path;
 // #538a: 31 -> 27 (chat_cwd, reviewer_live, workers_to_nudge and unbriefed_workers read the snapshot: the launch resume and the promotion decide on the last published state).
 // #538b: 27 -> 23 (profile_label and the search snapshots read the snapshot; adding an account and stopping the finished agents are posted).
 // #538c: 23 -> 20 (auto_continue is in the snapshot; the keep-awake bridge is posted and drained by the barrier before the restart; the lid warning is asked by a future in the tick's spawn).
-const BASELINE: usize = 20;
+// #538d: 20 -> 12 (council decisions, plugin notes and manifests read the snapshot; auto_unarchive is posted; apply_loaded is awaited in a spawn; recent_head and
+// recent_data_free are futures awaited by the MCP job off the UI thread; save_all is the quit's own wait, `block_on` of a future, not a door). Left: the ten of #545,
+// door_edit and door_insert_session.
+const BASELINE: usize = 12;
 
 fn door() -> String {
     std::fs::read_to_string(Path::new(env!("CARGO_MANIFEST_DIR")).join("src/app/host_door.rs")).expect("host_door.rs")

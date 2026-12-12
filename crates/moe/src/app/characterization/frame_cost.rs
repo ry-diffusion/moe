@@ -35,8 +35,7 @@ fn frame_cost_700_sessions_long_transcript(cx: &mut gpui::TestAppContext) {
         m.with_host(|h| h.projects = projects.iter().map(|p| std::path::PathBuf::from(*p)).collect());
         let mut coords = vec![];
         let add = |m: &mut crate::app::Moe, role: &str, cwd: &str, parent: Option<u64>, branch: Option<&str>| {
-            let id = m.with_host(|h| h.next_id);
-            m.with_host(|h| h.next_id += 1);
+            let id = m.with_host(|h| h.next_id.fetch_add(1, std::sync::atomic::Ordering::Relaxed));
             let mut s = Session::new(id, AgentKind::Claude, cwd.into(), Level::default());
             s.key = format!("fc-{id}");
             s.role = role.into();

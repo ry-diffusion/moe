@@ -191,8 +191,7 @@ pub(crate) fn pending_on_disk(m: &Entity<Moe>, vcx: &mut VisualTestContext) -> m
 /// Adds a session with `key` and `role` to the entity; returns its id.
 pub(crate) fn add_session(moe: &Entity<Moe>, vcx: &mut VisualTestContext, key: &str, role: &str, cwd: &str) -> u64 {
     moe.update(vcx, |m, _| {
-        let id = m.with_host(|h| h.next_id);
-        m.with_host(|h| h.next_id += 1);
+        let id = m.with_host(|h| h.next_id.fetch_add(1, std::sync::atomic::Ordering::Relaxed));
         let mut s = Session::new(id, AgentKind::Claude, cwd.into(), Level::default());
         s.key = key.into();
         s.role = role.into();

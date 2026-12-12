@@ -78,8 +78,13 @@ impl Host {
 
     /// A new session at the top of the list, in `mode` (the one the user chose: workers and reviewers too).
     pub fn insert_session(&mut self, agent: AgentKind, cwd: PathBuf, parent: Option<u64>, branch: Option<String>, level: Level, mode: &str) -> u64 {
-        let id = self.next_id;
-        self.next_id += 1;
+        let id = self.next_id.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        self.insert_session_with(id, agent, cwd, parent, branch, level, mode)
+    }
+
+    /// [`Self::insert_session`] with an id the shell reserved on the handle (card #538), so it knew the id before the actor ran.
+    #[allow(clippy::too_many_arguments)]
+    pub fn insert_session_with(&mut self, id: u64, agent: AgentKind, cwd: PathBuf, parent: Option<u64>, branch: Option<String>, level: Level, mode: &str) -> u64 {
         let mut s = Session::new(id, agent, cwd, level);
         s.parent = parent;
         s.branch_name = branch;
@@ -232,7 +237,7 @@ mod tests {
             s.key = format!("sess450-{k}");
             h.sessions.push(s);
         }
-        h.next_id = 4;
+        h.next_id.store(4, std::sync::atomic::Ordering::Relaxed);
         h
     }
 
@@ -249,7 +254,7 @@ mod tests {
     fn a_new_session_goes_on_top_with_the_chosen_mode() {
         let mut h = host();
         let id = h.insert_session(AgentKind::Codex, "/tmp/x".into(), Some(2), Some("br".into()), Level::Off, "acceptEdits");
-        assert_eq!((id, h.next_id), (4, 5));
+        assert_eq!((id, h.next_id.load(std::sync::atomic::Ordering::Relaxed)), (4, 5));
         let s = &h.sessions[0];
         assert_eq!((s.id, s.parent, s.branch_name.as_deref(), s.perm_mode.as_str()), (4, Some(2), Some("br"), "acceptEdits"));
     }

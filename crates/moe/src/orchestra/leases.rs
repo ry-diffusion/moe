@@ -4,9 +4,8 @@ use crate::app::Moe;
 impl Moe {
     /// Brings an automatically archived session back (before a message reaches it); the host decides and writes.
     pub fn auto_unarchive(&mut self, sid: u64, cx: &mut Context<Self>) {
-        if self.door_auto_unarchive(sid) {
-            cx.notify();
-        }
+        self.door_auto_unarchive(sid);
+        cx.notify();
     }
 
     /// Every minute: renew leases of workers that are active, expire silent ones, and stop agents idle past

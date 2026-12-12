@@ -131,6 +131,8 @@ pub struct Snapshot {
     pub limit_mode: moe_core::sleep::LimitMode,
     /// The setting `auto_continue` (card #538): the settings window shows it.
     pub auto_continue: bool,
+    /// The council decisions per project (card #538): the autopilot dialog lists them.
+    pub council_cache: Arc<std::collections::HashMap<String, Vec<moe_db::CouncilDecision>>>,
 }
 
 impl moe_proto::SessionsRead for Snapshot {
@@ -172,6 +174,7 @@ impl Snapshot {
             keep_awake_mode: h.keep_awake_mode,
             limit_mode: h.limit_mode,
             auto_continue: h.auto_continue,
+            council_cache: h.council_cache.clone(),
         }
     }
 
@@ -275,6 +278,7 @@ pub struct HostHandle {
     tx: Sender<Msg>,
     publisher: Publisher,
     queued: Arc<AtomicU64>,
+    ids: Arc<AtomicU64>,
 }
 
 type Notifier = Arc<dyn Fn() + Send + Sync>;
@@ -318,10 +322,11 @@ impl HostActor {
     /// [`Self::start`] with another queue budget (the tests shorten it).
     pub fn start_with_budget(host: Host, budget: Duration) -> Self {
         let (tx, rx) = channel::<Msg>();
+        let ids = host.next_id.clone();
         let publisher = Publisher { snapshot: Arc::new(RwLock::new(Arc::new(Snapshot::of(&host)))), version: Arc::new(AtomicU64::new(0)), notifier: Arc::default() };
         let queued = Arc::new(AtomicU64::new(0));
         let (snap, q) = (publisher.clone(), queued.clone());
-        let me = HostHandle { budget, tx: tx.clone(), publisher: publisher.clone(), queued: queued.clone() };
+        let me = HostHandle { budget, tx: tx.clone(), publisher: publisher.clone(), queued: queued.clone(), ids: ids.clone() };
         let thread = std::thread::Builder::new()
             .name("moe-host-actor".into())
             .spawn(move || {
@@ -358,7 +363,7 @@ impl HostActor {
             })
             .map_err(|e| tracing::error!(error = %e, "host actor thread did not start"))
             .ok();
-        Self { handle: HostHandle { budget, tx, publisher, queued }, thread }
+        Self { handle: HostHandle { budget, tx, publisher, queued, ids }, thread }
     }
 
     pub fn handle(&self) -> HostHandle {
@@ -388,6 +393,12 @@ fn erase<'a>(job: Box<dyn FnOnce(&mut Host) + Send + 'a>) -> Job {
 }
 
 impl HostHandle {
+    /// A session id no other session has, without waiting for the actor (card #538): the shell shows the new session at once and the
+    /// Host inserts it with this id (`Host::insert_session_with`) in order with every other message.
+    pub fn reserve_session_id(&self) -> u64 {
+        self.ids.fetch_add(1, Ordering::Relaxed)
+    }
+
     /// The sessions as the actor last published them. Never waits: this is what a render reads.
     pub fn snapshot(&self) -> Arc<Snapshot> {
         self.publisher.snapshot.read().unwrap_or_else(std::sync::PoisonError::into_inner).clone()

@@ -141,8 +141,8 @@ impl Moe {
 
 impl Moe {
     // ---- load ----
-    pub(crate) fn door_apply_loaded(&mut self, loaded: Vec<moe_host::store::LoadedTranscript>) -> Vec<u64> {
-        self.hcall("door_apply_loaded", move |host| {
+    pub(crate) fn door_apply_loaded(&self, loaded: Vec<moe_host::store::LoadedTranscript>) -> impl std::future::Future<Output = Option<Vec<u64>>> + Send + 'static + use<> {
+        self.hcall_async("door_apply_loaded", move |host| {
         host.apply_loaded(loaded)
         })
     }
@@ -343,9 +343,9 @@ impl Moe {
     pub(crate) fn door_save_all(&self) -> moe_host::store::QuitStats {
         // Every post made before the quit (a queue to persist, a save) runs first: the mailbox is FIFO, the barrier makes it explicit.
         self.barrier();
-        self.hread("door_save_all", move |host| {
-        host.save_all()
-        })
+        // The quit is the one place the process waits for the Host on purpose: it must not leave before the last save landed. Not a render
+        // and not a handler of a frame, so the wait is not the UI's latency.
+        futures::executor::block_on(self.hcall_async("door_save_all", move |host| host.save_all())).unwrap_or_default()
     }
 
     pub(crate) fn door_save(&self, sid: u64) {
@@ -565,10 +565,11 @@ impl Moe {
     }
 
     // leases (#314: the check-and-set stays in moe-host's lease_tick_job)
-    pub(crate) fn door_auto_unarchive(&mut self, sid: u64) -> bool {
-        self.hcall("door_auto_unarchive", move |host| {
-        host.auto_unarchive(sid)
-        })
+    /// Posted (card #538): in order with the delivery that follows it on the mailbox.
+    pub(crate) fn door_auto_unarchive(&self, sid: u64) {
+        self.hpost("door_auto_unarchive", move |host| {
+        host.auto_unarchive(sid);
+        });
     }
 
 
@@ -753,16 +754,17 @@ impl Moe {
         self.snap.clone()
     }
 
-    pub(crate) fn door_recent_head(&self, project: &std::path::Path) -> Option<String> {
-        self.hread("door_recent_head", move |host| {
-        host.autopilot.recent_head(project)
-        })
+    /// The branch the last autopilot tick read (card #538): a future, awaited by the job that needs it off the UI thread.
+    pub(crate) fn door_recent_head(&self, project: &std::path::Path) -> impl std::future::Future<Output = Option<String>> + Send + 'static + use<> {
+        let project = project.to_path_buf();
+        let answer = self.hcall_async("door_recent_head", move |host| host.autopilot.recent_head(&project));
+        async move { answer.await.flatten() }
     }
 
-    pub(crate) fn door_recent_data_free(&self) -> Option<u64> {
-        self.hread("door_recent_data_free", move |host| {
-        host.autopilot.recent_data_free()
-        })
+    /// The free bytes the last autopilot tick read: a future, awaited off the UI thread.
+    pub(crate) fn door_recent_data_free(&self) -> impl std::future::Future<Output = Option<u64>> + Send + 'static + use<> {
+        let answer = self.hcall_async("door_recent_data_free", move |host| host.autopilot.recent_data_free());
+        async move { answer.await.flatten() }
     }
 
     /// A written ADR: the Host commits it or holds it behind an integrate, on its own state (posted, never awaited).
@@ -890,9 +892,8 @@ impl Moe {
     }
 
     pub(crate) fn door_take_plugin_notes(&self) -> Vec<moe_plugins::NoteOp> {
-        self.hread("door_take_plugin_notes", move |host| {
-        host.plugins.take_notes()
-        })
+        // The notes live in the plugins' shared state, a Mutex the snapshot carries: no wasm runs inside its critical sections.
+        std::mem::take(&mut self.snap.plugin_shared.lock().unwrap_or_else(std::sync::PoisonError::into_inner).notes)
     }
 
     /// A board snapshot read at `edits` goes into the Host's caches, if it is still current, in ONE message: checked and applied between two
@@ -1053,9 +1054,7 @@ impl Moe {
     }
 
     pub(crate) fn door_plugin_manifests(&self) -> Vec<moe_plugins::Manifest> {
-        self.hread("door_plugin_manifests", move |host| {
-        host.plugins.plugins()
-        })
+        self.snap.plugin_shared.lock().unwrap_or_else(std::sync::PoisonError::into_inner).plugins.clone()
     }
 
     /// Asked of the Host without waiting (card #538): true once per stretch, answered later; `None` when the Host is gone.
@@ -1229,9 +1228,7 @@ impl Moe {
     }
 
     pub(crate) fn door_council_decisions(&self, project: &str) -> Vec<moe_db::CouncilDecision> {
-        self.hread("door_council_decisions", move |host| {
-        host.council_cache.get(project).cloned().unwrap_or_default()
-        })
+        self.snap.council_cache.get(project).cloned().unwrap_or_default()
     }
 
     pub(crate) fn door_profile_label(&self, agent: moe_acp::AgentKind, profile_id: &str) -> Option<String> {

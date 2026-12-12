@@ -18,19 +18,27 @@ impl Moe {
 
     pub(super) fn apply_loaded(&mut self, loaded: Vec<LoadedTranscript>, cx: &mut Context<Self>) {
         let ids = self.door_apply_loaded(loaded);
-        // Reads parked for a transcript that just came in: the actor serves them after this message.
-        if moe_host::read::host_sessions_enabled() {
-            self.sync_session_mirror(cx);
-        }
-        if !self.launched {
-            return;
-        }
-        // Opened mid-run (archived): attach if its agent lives on, and send what waited for it.
-        for id in ids {
-            self.reattach(id, cx);
-            self.send_queued(id, cx);
-        }
-        cx.notify();
+        // The Host takes the transcripts in order with every other message (card #538); the window follows when it answers.
+        cx.spawn(async move |this, cx| {
+            let Some(ids) = ids.await else { return };
+            this.update(cx, |this, cx| {
+                // Reads parked for a transcript that just came in: the actor serves them after this message.
+                if moe_host::read::host_sessions_enabled() {
+                    this.sync_session_mirror(cx);
+                }
+                if !this.launched {
+                    return;
+                }
+                // Opened mid-run (archived): attach if its agent lives on, and send what waited for it.
+                for id in ids {
+                    this.reattach(id, cx);
+                    this.send_queued(id, cx);
+                }
+                cx.notify();
+            })
+            .ok();
+        })
+        .detach();
     }
 
     /// After the launch load: what used to run in `Moe::new` once the transcripts were in memory.
