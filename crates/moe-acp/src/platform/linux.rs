@@ -137,8 +137,13 @@ mod tests {
     #[test]
     fn setsid_child_leads_its_own_session() {
         let mut cmd = Command::new("/bin/sh");
-        cmd.args(["-c", "exit 0"]);
-        let mut child = spawn_setsid(&mut cmd).unwrap();
-        child.wait().unwrap();
+        cmd.args(["-c", "echo $$ $(ps -o sid= -p $$)"]).stdout(Stdio::piped());
+        let child = spawn_setsid(&mut cmd).unwrap();
+        let out = child.wait_with_output().unwrap();
+        let text = String::from_utf8_lossy(&out.stdout);
+        let mut it = text.split_whitespace();
+        let (pid, sid) = (it.next().unwrap(), it.next().unwrap());
+        assert_eq!(pid, sid, "the child must be its own session leader: {text}");
+        assert_ne!(sid, std::process::id().to_string());
     }
 }
