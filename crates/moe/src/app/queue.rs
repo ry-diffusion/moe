@@ -23,10 +23,7 @@ impl Moe {
 
     /// Sends what `restore_pending` brought back to the sessions that are idle.
     pub(super) fn deliver_restored(&mut self, cx: &mut Context<Self>) {
-        let coords: Vec<u64> = self.door_coord_queue_ids();
-        for cid in coords {
-            self.flush_coordinator(cid, cx);
-        }
+        self.door_flush_restored_coordinators();
         let ids: Vec<u64> = self.sessions().all().filter(|s| s.has_unsent()).map(moe_proto::SessionRead::id).collect();
         for sid in ids {
             self.send_queued(sid, cx);

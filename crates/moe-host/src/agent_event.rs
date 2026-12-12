@@ -17,6 +17,8 @@ pub enum UiEffect {
     AskAutofocus(u64),
     /// The agent said its quota is rejected: the shell sleeps the agent or suggests a migration.
     QuotaHit { agent: AgentKind, profile: Option<String> },
+    /// The session moved to another engine (card #512): a question card that waited on the old one no longer takes the keyboard.
+    ClearAskAutofocus(u64),
     /// An integrate ended (card #511): the toast says the card landed, or why it did not (`note`).
     Integrated { card: i64, landed: bool, note: String },
 }

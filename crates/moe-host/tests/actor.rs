@@ -582,7 +582,7 @@ fn actions_for_a_session_the_host_does_not_have_are_refused_quietly() {
     h.post(|host| host.migrate_session(99, AgentKind::Codex, None, None));
     h.post(|host| host.connect_landed(99, 1, Err(moe_acp::AcpError::Hold("x".into())), futures::channel::mpsc::unbounded().1));
     h.read("barrier", |_| ()).unwrap();
-    let (n, parked) = h.read("state", |host| { let done = host.done.lock().unwrap(); (host.sessions.len(), done.migrated.len() + done.connected.len()) }).unwrap();
+    let (n, parked) = h.read("state", |host| { let done = host.done.lock().unwrap(); (host.sessions.len(), done.turn_ends.len() + done.connected.len() + done.ui_effects.len()) }).unwrap();
     assert_eq!((n, parked), (1, 0));
     assert!(h.call("still serving", |_| true).unwrap(), "the actor is alive");
 }
