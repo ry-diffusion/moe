@@ -115,7 +115,7 @@ impl Moe {
     pub(super) fn finish_rename(&mut self, cx: &mut Context<Self>) {
         let Some(id) = self.renaming.take() else { return };
         let v = self.rename_input.read(cx).value().trim().to_string();
-        self.door_rename_session(id, &v);
+        self.door_rename_session(id, &v, cx);
         cx.notify();
     }
 

@@ -25,6 +25,7 @@ mod connect;
 mod host_changes;
 mod host_door;
 mod load;
+mod optimistic;
 pub mod mirror;
 mod mcp;
 mod migrate;
@@ -83,6 +84,10 @@ pub struct Moe {
     /// The session the user just picked, `(token, id)`, shown until a snapshot with that token lands (card #510): a click never waits for the actor.
     pub(in crate::app) current_pending: std::cell::Cell<Option<(u64, Option<u64>)>>,
     pub(in crate::app) current_seq: u64,
+    /// Session edits shown before the Host answered (card #536), and the sessions with them laid over the snapshot.
+    pub(in crate::app) opt_pending: Vec<(u64, optimistic::Opt)>,
+    pub(in crate::app) opt_view: Option<optimistic::Overlaid>,
+    pub(in crate::app) opt_seq: u64,
     /// The plugin host's shared state, taken once at start (its own lock, not the mailbox).
     /// What the settings, projects and plugin views read instead of `host` (ADR 0055, card #461).
     pub mirror: moe_ui::mirror::ShellMirror,
@@ -336,6 +341,9 @@ impl Moe {
             snap: host_actor.handle().snapshot(),
             current_pending: std::cell::Cell::new(None),
             current_seq: 0,
+            opt_pending: Vec::new(),
+            opt_view: None,
+            opt_seq: 0,
             _host_actor: host_actor,
             composer,
             attachments: vec![],

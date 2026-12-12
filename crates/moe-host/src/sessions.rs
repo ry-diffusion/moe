@@ -143,17 +143,22 @@ impl Host {
         true
     }
 
-    /// The user named the session: the title is locked against the agent's own.
-    pub fn rename_session(&mut self, id: u64, title: &str) {
-        if let Some(s) = self.session_mut(id)
+    /// The user named the session: the title is locked against the agent's own. False when nothing was renamed (no such session, or an
+    /// empty title): the shell shows the rename at once and takes it back on a refusal (card #536).
+    pub fn rename_session(&mut self, id: u64, title: &str) -> bool {
+        let applied = if let Some(s) = self.session_mut(id)
             && !title.is_empty()
         {
             tracing::info!(id, title, "session renamed");
             s.title = title.to_string();
             s.t.title = None;
             s.title_locked = true;
-        }
+            true
+        } else {
+            false
+        };
         self.save(id);
+        applied
     }
 
     /// The conversation of `sid` up to and including message `upto` (all of it when `None`), to start a fork from.
