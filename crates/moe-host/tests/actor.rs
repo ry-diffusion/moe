@@ -769,6 +769,11 @@ fn the_mirror_facts_travel_in_the_snapshot() {
 
 // ---- card #510: leases, the card move and the navigation run on the actor ----
 
+/// The store is one per test binary and `expire_leases` is global: a test that expires leases "ten thousand seconds from now" also expires every
+/// other `building` card with a lease, whatever test made it. The tests that lease a card and then read its epoch hold this for their whole body,
+/// so the expiry of one never lands between the lease and the moves of another (card #537: the race test saw both owners fenced).
+static LEASED_CARDS: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
 fn new_card_in(project: &str, title: &str) -> i64 {
     moe_host::store::with("test: add card", |db| db.add_card(&moe_db::NewCard { project: project.into(), title: title.into(), ..Default::default() })).expect("card added")
 }
@@ -778,6 +783,7 @@ fn new_card_in(project: &str, title: &str) -> i64 {
 #[test]
 fn an_expired_lease_goes_back_to_the_inbox_and_the_actor_parks_what_it_owes() {
     use futures::StreamExt as _;
+    let _leased = LEASED_CARDS.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
     let id = new_card_in("/tmp/lease-510-expiry", "expiring");
     let epoch = moe_host::store::with("test: lease", |db| db.lease(id, "w510", Some("moe/card-510"), Some("/tmp/wt-510"), Duration::from_secs(600))).unwrap();
     let mut worker = session(1, "w510");
@@ -828,6 +834,7 @@ fn two_lease_passes_in_a_row_start_one_job() {
 /// fences the other (the epoch moves on with the winner). `std::sync::Barrier` lines the two up; no sleeps.
 #[test]
 fn two_owners_of_one_epoch_race_and_only_one_wins() {
+    let _leased = LEASED_CARDS.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
     let id = new_card_in("/tmp/lease-510-cas", "race");
     let epoch = moe_host::store::with("test: lease", |db| db.lease(id, "owner", None, None, Duration::from_secs(600))).unwrap();
     for round in 0..8 {
