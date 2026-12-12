@@ -192,9 +192,11 @@ impl Moe {
         });
     }
 
-    pub(crate) fn door_read_command(&self, cmd: &moe_proto::Command, caller: Option<u64>) -> Result<moe_proto::Reply, moe_proto::ProtoError> {
+    /// A read command, answered by a future (card #545): the Host builds the reply in the mailbox's order, the shell awaits it in a spawn.
+    pub(crate) fn door_read_command(&self, cmd: moe_proto::Command, caller: Option<u64>) -> impl std::future::Future<Output = Result<moe_proto::Reply, moe_proto::ProtoError>> + Send + 'static + use<> {
         let version = self.hub.board_version();
-        self.hread("door_read_command", move |host| host.read_command(cmd, caller, version))
+        let answer = self.hcall_async("door_read_command", move |host| host.read_command(&cmd, caller, version));
+        async move { answer.await.unwrap_or_else(|| Err(moe_proto::ProtoError::new(moe_proto::ErrorCode::Internal, "moe is closing"))) }
     }
 
     /// A card changed: the Host builds its board view (it keeps the blockers, frames and persona beside the card) and records it for the

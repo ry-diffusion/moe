@@ -19,9 +19,11 @@ use moe_host::orchestra::Shown;
 type Failure = ProtoError;
 
 impl Moe {
-    /// Serves one read command. `caller` is the session on whose behalf it runs (`None` for the user's own UI).
-    pub fn read_command(&self, cmd: &Command, caller: Option<u64>) -> Result<Reply, Failure> {
-        self.door_read_command(cmd, caller)
+    /// Serves one read command as a task. `caller` is the session on whose behalf it runs (`None` for the user's own UI). The Host answers
+    /// in the mailbox's order; the UI thread never waits for it (card #545).
+    pub fn read_command(&self, cmd: &Command, caller: Option<u64>, cx: &mut Context<Self>) -> gpui::Task<Result<Reply, Failure>> {
+        let answer = self.door_read_command(cmd.clone(), caller);
+        cx.spawn(async move |_, _| answer.await)
     }
 
     /// The commands the actor handed to the shell (writes, board and settings commands spawn GPUI work, so they run here), answered on
@@ -76,7 +78,20 @@ impl Moe {
                 self.council_overturn(cid, id, *decision, cx);
                 return None;
             }
-            _ => self.read_command(cmd, None),
+            // A read: the Host answers in the mailbox's order and the task replies on the hub (card #545).
+            _ => {
+                let answer = self.read_command(cmd, None, cx);
+                cx.spawn(async move |this, cx| {
+                    let r = answer.await;
+                    let _ = this.update(cx, |this, _| {
+                        let ts = u64::try_from(moe_db::now()).unwrap_or(0) * 1000;
+                        this.hub.reply(cid, id, r, ts);
+                        this.hub.flush(ts);
+                    });
+                })
+                .detach();
+                return None;
+            }
         })
     }
 
@@ -153,7 +168,8 @@ mod tests {
     use crate::app::characterization::{add_session, adopt_card, mcp_call, moe, new_card};
 
     fn ask(m: &gpui::Entity<Moe>, vcx: &mut gpui::VisualTestContext, cmd: Command, caller: Option<u64>) -> Value {
-        crate::client::payload_json(&m.update(vcx, |m, _| m.read_command(&cmd, caller)).expect("read command"))
+        let task = m.update(vcx, |m, cx| m.read_command(&cmd, caller, cx));
+        crate::client::payload_json(&crate::app::characterization::finish(m, vcx, task).expect("read command"))
     }
 
     fn give_history(m: &gpui::Entity<Moe>, vcx: &mut gpui::VisualTestContext, id: u64, parent: u64) {
