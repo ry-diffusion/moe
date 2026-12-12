@@ -181,6 +181,8 @@ pub struct Host {
     pub personas_by_card: Arc<HashMap<i64, crate::orchestra::personas::PersonaView>>,
     /// The same cards, urgent first then oldest first, sorted once when the cache is built (pollers read it every 500 ms).
     pub cards_sorted: Arc<Vec<moe_db::Card>>,
+    /// What a session Moe starts on its own begins with: the agent, level and permission mode the user last picked (card #533).
+    pub new_session: crate::orchestra::spawn::NewSessionDefaults,
     /// Per card, rebuilt with the cache: (sent back to building, a reviewer is open). Feeds the sidebar badges.
     pub card_flags: Arc<HashMap<i64, (bool, bool)>>,
     /// Per card, rebuilt with the cache: blockers, frames and design check the board draws (no DB read per repaint).
@@ -300,6 +302,7 @@ impl Host {
             cards_by_id: Arc::default(),
             personas_by_card: Arc::default(),
             cards_sorted: Arc::default(),
+            new_session: crate::orchestra::spawn::NewSessionDefaults::default(),
             card_flags: Arc::default(),
             card_meta: Arc::default(),
             council_cache: Arc::default(),

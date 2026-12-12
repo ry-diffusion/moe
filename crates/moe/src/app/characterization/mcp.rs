@@ -23,6 +23,9 @@ pub(crate) fn call(m: &Entity<Moe>, vcx: &mut VisualTestContext, r: &moe_mcp::Re
         McpStep::Later(work) => {
             let start = work();
             let mut rx = m.update(vcx, |m, cx| start(m, cx))?;
+            // The Host decides on its own thread (card #533: `spawn_worker` is its message): the barrier returns once it has answered, then the
+            // window's task that awaits the answer is run.
+            m.update(vcx, |m, _| m.barrier());
             vcx.run_until_parked();
             rx.try_recv().ok().flatten().unwrap_or_else(|| Err("no reply yet".into()))
         }

@@ -83,6 +83,7 @@ impl Moe {
         tracing::info!(%mode, "permission mode");
         self.door_set_perm_mode(&mode);
         self.new_perm_mode = mode;
+        self.door_new_session_defaults();
         self.save_settings();
         cx.notify();
     }
@@ -158,6 +159,7 @@ impl Moe {
 
     pub fn set_level(&mut self, level: Level, cx: &mut Context<Self>) {
         self.level = level;
+        self.door_new_session_defaults();
         self.door_set_level(level);
         self.save_settings();
         cx.notify();
@@ -165,6 +167,7 @@ impl Moe {
 
     pub fn set_agent(&mut self, agent: AgentKind, cx: &mut Context<Self>) {
         self.agent = agent;
+        self.door_new_session_defaults();
         let models = self.models_for(agent);
         // The Host changes the session that has not started and saves it (posted; it needs no answer).
         self.door_set_agent_unstarted(agent, models);

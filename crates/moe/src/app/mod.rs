@@ -531,6 +531,7 @@ impl Moe {
             this.door_note_input();
             this.post_window_quiet(cx);
         }));
+        me.door_new_session_defaults();
         me.keep_awake_tick();
         // Orchestrator rails: renew active workers' leases, expire silent ones.
         cx.spawn(async move |this, cx| {
