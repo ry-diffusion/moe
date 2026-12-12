@@ -818,7 +818,7 @@ mod plan_tests {
         assert_eq!(h.unbriefed_workers(), vec![(1, 9)], "brief truly undelivered: still resumed");
         // An unreadable transcript says nothing either.
         h.sessions[0].transcript_unreadable = true;
-        assert!(h.unbriefed_workers().is_empty());
+        assert!(h.unbriefed_workers().is_empty(), "unreadable transcript: not resumed");
     }
 
     #[test]
