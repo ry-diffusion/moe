@@ -216,6 +216,17 @@ impl Host {
     }
 }
 
+/// A new session as the Host will hold it (card #552): the shell builds it to show at once (`Opt::Insert`) and hands the same one
+/// (same key) to the actor, so what is shown and what is published are the one session.
+#[allow(clippy::too_many_arguments)]
+pub fn fresh_session(id: u64, agent: AgentKind, cwd: PathBuf, parent: Option<u64>, branch: Option<String>, level: Level, mode: &str) -> Session {
+    let mut s = Session::new(id, agent, cwd, level);
+    s.parent = parent;
+    s.branch_name = branch;
+    s.perm_mode = mode.to_string();
+    s
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -293,15 +304,4 @@ mod tests {
         assert!(md.contains("**You:** hello"));
         assert!(fork_preamble(&h.sessions[0]).contains("forked"));
     }
-}
-
-/// A new session as the Host will hold it (card #552): the shell builds it to show at once (`Opt::Insert`) and hands the same one
-/// (same key) to the actor, so what is shown and what is published are the one session.
-#[allow(clippy::too_many_arguments)]
-pub fn fresh_session(id: u64, agent: AgentKind, cwd: PathBuf, parent: Option<u64>, branch: Option<String>, level: Level, mode: &str) -> Session {
-    let mut s = Session::new(id, agent, cwd, level);
-    s.parent = parent;
-    s.branch_name = branch;
-    s.perm_mode = mode.to_string();
-    s
 }
