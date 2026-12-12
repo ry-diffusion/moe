@@ -4,7 +4,7 @@ use moe_core::Img;
 use serde_json::json;
 
 use moe_host::session::PendingMessage;
-use moe_host::queue::{ChangeDone, Next, QueuePlan, SteerDone};
+use moe_host::queue::{ChangeDone, QueuePlan, SteerDone};
 use super::*;
 
 impl Moe {
@@ -31,32 +31,10 @@ impl Moe {
         self.persist_pending();
     }
 
-    /// Sends the session's oldest local message once the agent is idle (the host decides which, see `Host::next_queued`).
-    pub fn send_queued(&mut self, sid: u64, cx: &mut Context<Self>) {
-        let next = self.door_next_queued(sid);
-        cx.spawn(async move |this, cx| {
-            let Some(Edited::Next(Some(next))) = next.await else { return };
-            this.update(cx, |this, cx| this.send_next(sid, next, cx)).ok();
-        })
-        .detach();
-    }
-
-    fn send_next(&mut self, sid: u64, next: Next, cx: &mut Context<Self>) {
-        match next {
-            Next::Blocks(blocks) => {
-                self.send_blocks_next(sid, blocks, true, cx);
-                self.persist_pending();
-            }
-            Next::System { text, kind } => self.sent_from_queue(sid, |this, cx| this.send_system(sid, text, &kind, cx), cx),
-            Next::User { text, images, files } => self.sent_from_queue(sid, |this, cx| this.send_user_files(sid, text, images, files, cx), cx),
-        }
-    }
-
-    fn sent_from_queue(&mut self, sid: u64, send: impl FnOnce(&mut Self, &mut Context<Self>), cx: &mut Context<Self>) {
-        send(self, cx);
-        // Cleared only now: the message is in the transcript (or back in the queue).
-        self.save(sid);
-        self.persist_pending();
+    /// Sends the session's oldest local message once the agent is idle: one message to the Host, which decides which (see `Host::next_queued`),
+    /// hands it over and saves (card #534).
+    pub fn send_queued(&mut self, sid: u64, _cx: &mut Context<Self>) {
+        self.door_send_queued(sid);
     }
 
     pub(super) fn steer(&mut self, sid: u64, mid: u64, now: bool, cx: &mut Context<Self>) {

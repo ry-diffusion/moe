@@ -1,11 +1,8 @@
 use std::path::{Path, PathBuf};
 use gpui::Context;
-use moe_db::Card;
-use crate::app::{Moe, WorkerTurn};
+use crate::app::Moe;
 use moe_host::edit::{Assign, SessionEdit};
-use moe_host::store;
-use moe_host::orchestra::{is_worker_worktree, role_pick, coordinator_prompt, LEASE, short};
-use moe_host::orchestra::coordinator::{compaction_followup, CompactionFollowup, budget_stops_worker};
+use moe_host::orchestra::{is_worker_worktree, role_pick, coordinator_prompt};
 
 impl Moe {
     /// Switches the orchestrator on for a project (or opens its coordinator).
@@ -105,11 +102,6 @@ impl Moe {
         self.hpost("note_routine", move |host| host.note_routine(&project, key, line, full));
     }
 
-    /// Sends queued [moe] notes once the coordinator is idle.
-    pub fn flush_coordinator(&mut self, cid: u64, _cx: &mut Context<Self>) {
-        self.hpost("flush_coordinator", move |host| host.flush_coordinator(cid));
-    }
-
     /// After any card change: refresh cache, repaint and let plugins (Backboard) sync.
     pub fn board_changed(&mut self, cx: &mut Context<Self>) {
         let _g = crate::slow::guard("board_changed");
@@ -153,93 +145,5 @@ impl Moe {
             }
         })
         .detach();
-    }
-
-    /// An idle compaction ended: flush notices that waited in the queue meanwhile and stop
-    /// finished agents (the rest of `orchestra_turn_end` is for real turns only).
-    pub fn orchestra_compaction_end(&mut self, sid: u64, cx: &mut Context<Self>) {
-        let Some((role, card)) = self.door_role_and_card(sid) else { return };
-        match compaction_followup(&role) {
-            CompactionFollowup::FlushNotices => self.flush_coordinator(sid, cx),
-            CompactionFollowup::StopFinished => self.stop_finished_agents(card, cx),
-            CompactionFollowup::Nothing => {}
-        }
-    }
-
-    /// Turn-end bookkeeping for workers and coordinators.
-    pub fn orchestra_turn_end(&mut self, sid: u64, cx: &mut Context<Self>) {
-        let Some((role, card)) = self.door_role_and_card(sid) else { return };
-        match role.as_str() {
-            "coordinator" => self.flush_coordinator(sid, cx),
-            // A reviewer is done once its card left validating: stop it, and archive it (Settings).
-            "reviewer" => {
-                self.stop_finished_agents(card, cx);
-            }
-            "worker" => {
-                let Some(WorkerTurn { key, tokens, last, sleep_cut, card_id }) = self.door_worker_turn(sid) else { return };
-                let Some(c) = card_id.and_then(|c| self.cached_card(c)) else { return };
-                if c.session_key.as_deref() != Some(key.as_str()) {
-                    self.worker_turn_tail(c, sid, sleep_cut, &last, cx);
-                    return;
-                }
-                // Lease renewal and the spent-token total are one awaited write on moe-io (the budget decision
-                // reads its result); the UI thread continues when it lands.
-                cx.spawn(async move |this, cx| {
-                    let (cid, epoch, k) = (c.id, c.lease_epoch, key.clone());
-                    let spent = store::call("turn end lease", move |db| {
-                        let _ = db.heartbeat(cid, epoch, LEASE);
-                        db.add_spent_session(cid, &k, tokens as i64)
-                    })
-                    .await;
-                    let _ = this.update(cx, move |this, cx| {
-                        let mut c = c;
-                        if let Some(spent) = spent {
-                            c.spent_tokens = spent;
-                        }
-                        if budget_stops_worker(&c.lane, c.spent_tokens, c.budget_tokens) {
-                            tracing::warn!(card = c.id, spent = c.spent_tokens, budget = ?c.budget_tokens, "token budget spent at turn end; stopping the worker");
-                            let note = format!("the card's token budget is spent ({} / {}); a person decides whether to raise it or take over", c.spent_tokens, c.budget_tokens.unwrap_or_default());
-                            let _ = this.move_card(c.id, "needs_you", Some(&note), cx);
-                        }
-                        this.worker_turn_tail(c, sid, sleep_cut, &last, cx);
-                    });
-                })
-                .detach();
-            }
-            _ => {}
-        }
-    }
-
-    /// The notice and cleanup after a worker's turn on `c`.
-    fn worker_turn_tail(&mut self, c: Card, sid: u64, sleep_cut: bool, last: &str, cx: &mut Context<Self>) {
-        if !sleep_cut || self.sleeping_until(sid).is_none() {
-            let full = format!("worker of card #{} \"{}\" ended a turn (card in {}): {}", c.id, c.title, c.lane, short(last, 500));
-            self.note_routine(&PathBuf::from(&c.project), format!("turn #{}", c.id), format!("#{} worker ended a turn in {}: {}", c.id, c.lane, short(last, 200)), full, cx);
-        }
-        self.stop_finished_agents(Some(c.id), cx);
-        self.board_changed(cx);
-    }
-}
-#[cfg(test)]
-mod budget_turn_tests {
-    use super::budget_stops_worker;
-
-    #[test]
-    fn over_budget_at_turn_end_moves_building_card_to_needs_you() {
-        assert!(budget_stops_worker("building", 500, Some(500)));
-        assert!(!budget_stops_worker("building", 499, Some(500)));
-        assert!(!budget_stops_worker("building", 900, None));
-        assert!(!budget_stops_worker("validating", 900, Some(500)), "gates and reviewer own that lane");
-    }
-}
-#[cfg(test)]
-mod compaction_tests {
-    use super::{CompactionFollowup, compaction_followup};
-
-    #[test]
-    fn compaction_end_flushes_coordinator_notices_and_stops_finished_workers() {
-        assert_eq!(compaction_followup("coordinator"), CompactionFollowup::FlushNotices);
-        assert_eq!(compaction_followup("worker"), CompactionFollowup::StopFinished);
-        assert_eq!(compaction_followup("chat"), CompactionFollowup::Nothing);
     }
 }

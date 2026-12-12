@@ -24,7 +24,6 @@ mod checks;
 mod connect;
 mod host_changes;
 mod host_door;
-pub(crate) use host_door::WorkerTurn;
 mod load;
 pub mod mirror;
 mod mcp;
@@ -482,6 +481,7 @@ impl Moe {
         for p in me.door_projects() {
             me.discover_worktrees(p, cx);
         }
+        me.door_set_auto_archive(me.auto_archive);
         me.start_mcp_listener(cx);
         me.listen_to_host(cx);
         me.start_check_monitor();

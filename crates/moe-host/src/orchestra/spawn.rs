@@ -141,10 +141,17 @@ impl Host {
             return;
         };
         // The lease moved the card inbox → building behind move_card's back: plugins hear it too.
-        if let Some(card) = self.cached_card(id)
-            && let Some(from) = super::cards::moved_from(&prev_lane, &card)
-        {
-            self.plugins.card_moved(&card, from);
+        if let Some(card) = self.cached_card(id) {
+            if let Some(from) = super::cards::moved_from(&prev_lane, &card) {
+                self.plugins.card_moved(&card, from);
+            }
+            // The cache holds the epoch the lease took, so the turn end of this worker renews that lease (card #534): with no window nothing else
+            // refreshes the cache from the database, and a heartbeat with the epoch the card had before the lease would renew nothing.
+            if card.lease_epoch != epoch {
+                let mut leased = card;
+                leased.lease_epoch = epoch;
+                self.put_card_in_cache(&leased);
+            }
         }
         self.start_worker_brief(sid, id, project, base, epoch, brief);
         self.board_dirty();
@@ -196,6 +203,43 @@ impl Host {
             Ok(moved) => self.park_card_moved(moved),
             Err(e) => tracing::warn!(card, error = %e, "worker_not_started: the card was not moved"),
         }
+        self.board_dirty();
+    }
+
+    /// A session Moe starts on its own (the clean-context reviewer; the worker's is `spawn_worker_go`, card #533): it takes neither the screen nor
+    /// the model the user is picking. `branch` is the one the caller knows (a card's), so no git runs here (card #534).
+    pub fn create_background_session(&mut self, agent: AgentKind, cwd: PathBuf, parent: Option<u64>, branch: Option<String>) -> u64 {
+        // The user's worktrees are listed under their project, not as projects of their own (`add_project` skips a worker's worktree).
+        if !self.in_worktree(&cwd) && self.add_project(cwd.clone()) {
+            self.park_ui_effect(crate::agent_event::UiEffect::ProjectAdded(cwd.clone()));
+        }
+        // Workers and reviewers too: an agent Moe starts works in the mode the user chose.
+        let (level, mode) = (self.new_session.level, self.new_session.perm_mode.clone());
+        self.insert_session(agent, cwd, parent, branch, level, &mode)
+    }
+
+    /// The gates passed: a reviewer with a clean context reads the diff (card #534, whole on the actor). With no worktree to read, the card goes
+    /// to `ready`. The reviewer's session shows in the sidebar through the snapshot, and its brief goes out like any message.
+    pub fn spawn_reviewer(&mut self, card: &moe_db::Card) {
+        let Some(dir) = card.worktree.clone().map(PathBuf::from).filter(|d| d.is_dir()) else {
+            match self.move_card_planned(card.id, "ready", Some("gates passed (no worktree to review)")) {
+                Ok(moved) => self.park_card_moved(moved),
+                Err(e) => tracing::warn!(card = card.id, error = %e, "the card without a worktree was not moved to ready"),
+            }
+            return;
+        };
+        let project = PathBuf::from(&card.project);
+        let base = base_branch(&project).unwrap_or_else(|| "HEAD~1".into());
+        let parent = self.coordinator(&project);
+        let orch = parent.and_then(|c| self.session(c)).map_or(self.new_session.agent, |s| s.agent);
+        let (agent, model) = super::cards::reviewer_pick(super::project_pick(&project, "reviewer_agent").as_deref(), super::project_pick(&project, "reviewer_model"), orch);
+        let sid = self.create_background_session(agent, dir, parent, card.branch.clone());
+        self.edit(sid, SessionEdit::Assign(Assign { role: Some("reviewer"), model, level: Some(moe_core::Level::Off), card_id: Some(card.id), title: Some(format!("#{} {}", card.id, card.title)), ..Default::default() }));
+        self.save(sid);
+        tracing::info!(card = card.id, sid, "clean-context reviewer started");
+        let frames = store::read("card frames", |db| db.card_frames(card.id)).unwrap_or_default();
+        let prompt = super::reviewer_prompt(card, &base, card.lease_epoch, &super::consequences::spec_mitigations(card), super::personas::for_card(card.id).as_ref().map(|p| p.name.as_str())) + &crate::design_link::review_instructions(&frames);
+        self.send_system(sid, prompt, "worker");
         self.board_dirty();
     }
 

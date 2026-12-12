@@ -212,6 +212,8 @@ impl Host {
         let (tx, rx) = futures::channel::mpsc::unbounded::<Event>();
         let loaded = tx.clone();
         let runtime = self.runtime.executor();
+        #[cfg(any(test, feature = "test-support"))]
+        let fake_agent = self.agent_command.clone();
         self.runtime
             .spawn(async move {
                 // The agent runs under its own detached `moe hold`, so it outlives this app (restart, update, crash); events reach us through the holder's socket.
@@ -220,6 +222,12 @@ impl Host {
                     connection.with_holder(generation, || {
                         if let Some((project, card)) = worktree {
                             crate::orchestra::restore_session_worktree(&project, card, &c2).map_err(AcpError::Hold)?;
+                        }
+                        #[cfg(any(test, feature = "test-support"))]
+                        if let Some(fake) = fake_agent {
+                            // A test's agent, started in place of the holder: the same client and the same event stream the connect uses below.
+                            let (etx, erx) = futures::channel::mpsc::unbounded::<Event>();
+                            return Client::spawn_command_with_env(&fake.bin, &fake.args, &c2, etx, &env_hold).map(|c| (c, erx));
                         }
                         moe_acp::hold::spawn_with_env(&k, agent, &c2, &env_hold).and_then(|sock| Client::attach(&sock, 0))
                     })
@@ -280,6 +288,9 @@ impl Host {
                 self.save(sid);
                 self.done.lock().unwrap_or_else(std::sync::PoisonError::into_inner).connected.push(crate::work::Connected { sid, generation, events });
                 self.changes.notify(crate::host::Change::Done);
+                // What queued while the agent connected (a worker's brief, a message sent meanwhile) goes out now, once, here and nowhere else
+                // (card #534): the daemon has no window to do it.
+                self.send_queued(sid);
             }
             Opened::Failed => self.persist_pending(),
         }
@@ -346,6 +357,7 @@ impl Host {
         };
         self.done.lock().unwrap_or_else(std::sync::PoisonError::into_inner).reattached.push(crate::work::Reattached { sid, generation, events });
         self.changes.notify(crate::host::Change::Done);
+        self.send_queued(sid);
     }
 
     /// The attach was superseded (stopped, migrated): whoever took over owns the state; just do not stay stuck.
