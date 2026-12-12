@@ -6,6 +6,7 @@
 
 mod mcp;
 mod pump;
+pub mod service;
 
 use std::path::PathBuf;
 

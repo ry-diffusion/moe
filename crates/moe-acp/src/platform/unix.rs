@@ -24,6 +24,8 @@ pub enum DetachedChild {
     Std(Child),
     #[cfg(target_os = "macos")]
     Launchd(macos::Job),
+    #[cfg(target_os = "linux")]
+    Systemd(super::linux::Unit),
 }
 
 impl DetachedChild {
@@ -32,6 +34,8 @@ impl DetachedChild {
             Self::Std(c) => c.id(),
             #[cfg(target_os = "macos")]
             Self::Launchd(j) => j.pid,
+            #[cfg(target_os = "linux")]
+            Self::Systemd(u) => u.pid,
         }
     }
 
@@ -40,6 +44,8 @@ impl DetachedChild {
             Self::Std(c) => c.try_wait(),
             #[cfg(target_os = "macos")]
             Self::Launchd(j) => Ok(j.exit_status()),
+            #[cfg(target_os = "linux")]
+            Self::Systemd(u) => Ok(u.exit_status()),
         }
     }
 
@@ -50,6 +56,10 @@ impl DetachedChild {
         if let Self::Launchd(j) = self {
             j.bootout_if_finished();
         }
+        #[cfg(target_os = "linux")]
+        if let Self::Systemd(u) = self {
+            u.cleanup();
+        }
     }
 
     pub fn wait(&mut self) -> std::io::Result<std::process::ExitStatus> {
@@ -58,6 +68,13 @@ impl DetachedChild {
             #[cfg(target_os = "macos")]
             Self::Launchd(j) => loop {
                 if let Some(status) = j.exit_status() {
+                    return Ok(status);
+                }
+                std::thread::sleep(std::time::Duration::from_secs(1));
+            },
+            #[cfg(target_os = "linux")]
+            Self::Systemd(u) => loop {
+                if let Some(status) = u.exit_status() {
                     return Ok(status);
                 }
                 std::thread::sleep(std::time::Duration::from_secs(1));
@@ -74,10 +91,24 @@ pub fn spawn_detached(mut cmd: Command, log: &Path) -> std::io::Result<DetachedC
         Ok(job) => return Ok(DetachedChild::Launchd(job)),
         Err(e) => tracing::warn!(error = %e, "launchd holder spawn failed; falling back to a plain spawn (the Dock may keep a ghost icon after a restart)"),
     }
+    #[cfg(target_os = "linux")]
+    if super::linux::strategy() == super::systemd::HolderStrategy::SystemdRun {
+        match super::linux::submit(&cmd, log) {
+            Ok(unit) => return Ok(DetachedChild::Systemd(unit)),
+            Err(e) => tracing::warn!(error = %e, "systemd-run holder spawn failed; falling back to setsid"),
+        }
+    }
     let log = std::fs::OpenOptions::new().create(true).append(true).open(log)?;
     cmd.stdin(std::process::Stdio::null()).stdout(log.try_clone()?).stderr(log);
-    cmd.process_group(0);
-    cmd.spawn().map(DetachedChild::Std)
+    #[cfg(target_os = "linux")]
+    {
+        super::linux::spawn_setsid(&mut cmd).map(DetachedChild::Std)
+    }
+    #[cfg(not(target_os = "linux"))]
+    {
+        cmd.process_group(0);
+        cmd.spawn().map(DetachedChild::Std)
+    }
 }
 
 /// macOS keeps an exited app's Dock icon (`exited-with-subordinates` in `lsappinfo`) while any process
@@ -406,7 +437,14 @@ pub fn restrict_dir_permissions(dir: &Path) -> std::io::Result<()> {
 }
 
 pub fn socket_id(path: &Path) -> Option<SocketId> {
-    std::fs::symlink_metadata(path).ok().map(|m| m.ino())
+    // The inode alone is not an identity: ext4 hands a freed inode number to the very next file, so an old holder finishing would unlink the
+    // fresh holder's socket (seen on Linux, card #490). The birth time (statx) tells the two apart; hashed in with the inode.
+    use std::hash::{Hash as _, Hasher as _};
+    let m = std::fs::symlink_metadata(path).ok()?;
+    let born = m.created().ok().and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok()).map(|d| d.as_nanos());
+    let mut h = std::collections::hash_map::DefaultHasher::new();
+    (m.dev(), m.ino(), born).hash(&mut h);
+    Some(h.finish())
 }
 
 pub fn remove_if_same_id(path: &Path, id: SocketId) {
