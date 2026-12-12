@@ -437,7 +437,14 @@ pub fn restrict_dir_permissions(dir: &Path) -> std::io::Result<()> {
 }
 
 pub fn socket_id(path: &Path) -> Option<SocketId> {
-    std::fs::symlink_metadata(path).ok().map(|m| m.ino())
+    // The inode alone is not an identity: ext4 hands a freed inode number to the very next file, so an old holder finishing would unlink the
+    // fresh holder's socket (seen on Linux, card #490). The birth time (statx) tells the two apart; hashed in with the inode.
+    use std::hash::{Hash as _, Hasher as _};
+    let m = std::fs::symlink_metadata(path).ok()?;
+    let born = m.created().ok().and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok()).map(|d| d.as_nanos());
+    let mut h = std::collections::hash_map::DefaultHasher::new();
+    (m.dev(), m.ino(), born).hash(&mut h);
+    Some(h.finish())
 }
 
 pub fn remove_if_same_id(path: &Path, id: SocketId) {
