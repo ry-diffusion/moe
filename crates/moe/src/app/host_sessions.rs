@@ -172,7 +172,8 @@ fn a_long_transcript_pages_correctly(cx: &mut TestAppContext) {
     let want = m.update(vcx, |m, _| m.sessions().get(id).unwrap().transcript().items.to_vec());
     assert_eq!((base, all), (0, want));
     // The host never answers with more than its cap, whatever the client asks for.
-    let page = m.update(vcx, |m, _| m.read_command(&Command::GetTranscriptPage { session_id: "h349-long".into(), before: None, limit: 100_000 }, None)).unwrap();
+    let task = m.update(vcx, |m, cx| m.read_command(&Command::GetTranscriptPage { session_id: "h349-long".into(), before: None, limit: 100_000 }, None, cx));
+    let page = crate::app::characterization::finish(&m, vcx, task).unwrap();
     let page = page.into_response::<moe_proto::TranscriptPage>().unwrap();
     assert_eq!(page.items.len(), 200);
     assert!(page.has_more);
