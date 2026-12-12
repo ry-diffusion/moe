@@ -430,10 +430,9 @@ impl Moe {
         })
     }
 
+    /// From the snapshot: the worktrees are published with it, so no wait (card #536).
     pub(crate) fn door_in_worktree(&self, cwd: &std::path::Path) -> bool {
-        self.hread("door_in_worktree", move |host| {
-        host.in_worktree(cwd)
-        })
+        self.snap.worktrees.values().flatten().any(|w| w.path == cwd)
     }
 
     pub(crate) fn door_insert_session(&mut self, agent: moe_acp::AgentKind, cwd: std::path::PathBuf, parent: Option<u64>, branch: Option<String>, level: moe_core::Level, mode: &str) -> u64 {
