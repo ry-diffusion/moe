@@ -32,13 +32,6 @@ pub(super) async fn consume_agent_events(
 impl Moe {
     // ---- agent side ---------------------------------------------------------
 
-    /// Posted (card #514): the Host connects the session whole (token, what the agent is told, holder, open, the generation guard); the shell
-    /// hears by `Done` when it landed.
-    pub(super) fn connect(&mut self, sid: u64, cx: &mut Context<Self>) {
-        self.door_connect(sid);
-        cx.notify();
-    }
-
     /// After a restart: picks up an agent still running under its holder, replaying what
     /// it said since the transcript was last saved. No new ACP session is opened.
     pub fn reattach(&mut self, sid: u64, _cx: &mut Context<Self>) {
@@ -115,11 +108,16 @@ impl Moe {
     }
 
     /// The shell's half of an agent event (card #501): what the Host asked to be shown.
-    fn run_ui_effect(&mut self, effect: moe_host::agent_event::UiEffect, cx: &mut Context<Self>) {
+    pub(super) fn run_ui_effect(&mut self, effect: moe_host::agent_event::UiEffect, cx: &mut Context<Self>) {
         use moe_host::agent_event::UiEffect;
         match effect {
             // A question card takes the keyboard when it shows (see `render`).
             UiEffect::AskAutofocus(sid) => self.ask_autofocus = Some(sid),
+            UiEffect::ClearAskAutofocus(sid) => {
+                if self.ask_autofocus == Some(sid) {
+                    self.ask_autofocus = None;
+                }
+            }
             UiEffect::QuotaHit { agent, profile } => self.quota_hit(agent, profile.as_deref(), cx),
             effect @ UiEffect::Integrated { .. } => self.integrate_toast(effect, cx),
         }

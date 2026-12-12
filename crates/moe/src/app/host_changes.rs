@@ -66,8 +66,8 @@ impl Moe {
         if done.board_dirty {
             self.board_changed(cx);
         }
-        for m in done.migrated {
-            self.apply_migrated(m, cx);
+        for (sid, r) in done.turn_ends {
+            self.turn_done(sid, r, cx);
         }
         for c in done.connected {
             self.apply_connected(c, cx);
@@ -85,13 +85,7 @@ impl Moe {
             self.apply_integrated(end, cx);
         }
         for effect in done.ui_effects {
-            self.integrate_toast(effect, cx);
-        }
-        for (project, text) in done.coordinator_notes {
-            self.notify_coordinator(&project, text, false, cx);
-        }
-        for (wid, text) in done.system_messages {
-            self.send_system(wid, text, "note", cx);
+            self.run_ui_effect(effect, cx);
         }
         for tick in done.plugin_ticks {
             self.apply_plugin_tick(tick, cx);

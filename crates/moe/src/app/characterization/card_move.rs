@@ -108,7 +108,7 @@ fn a_worker_that_resumes_takes_its_card_back_to_building_on_the_actor(cx: &mut T
     m.update(vcx, |m, _| m.session_mut(w).unwrap().card_id = Some(id));
     let release = busy_actor(&m, vcx);
     let t0 = Instant::now();
-    m.update(vcx, |m, cx| m.worker_resumed(w, cx));
+    m.update(vcx, |m, _| m.hpost("test: resumed", move |h| h.worker_resumed_moves(w)));
     assert!(t0.elapsed() < FRAME, "the resume held the UI thread with the actor busy");
     release.send(()).unwrap();
     settle(&m, vcx);

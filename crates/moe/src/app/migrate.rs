@@ -33,23 +33,6 @@ impl Moe {
         cx.notify();
     }
 
-    /// What the Host decided for a migration (card #514): the handoff goes out as a `migrate` system message, a model switched mid-turn
-    /// cancels that turn, and the board is refreshed.
-    pub(super) fn apply_migrated(&mut self, m: moe_host::migrate::Migrated, cx: &mut Context<Self>) {
-        let moe_host::migrate::Migrated { sid, handoff, cancel_turn, clear_ask_autofocus } = m;
-        if clear_ask_autofocus && self.ask_autofocus == Some(sid) {
-            self.ask_autofocus = None;
-        }
-        if cancel_turn {
-            self.cancel_turn(sid, cx);
-        }
-        if let Some(handoff) = handoff {
-            self.send_system(sid, handoff, "migrate", cx);
-        }
-        self.board_changed(cx);
-        cx.notify();
-    }
-
     /// Migrates all sessions matching `scope` to `(target_agent, target_model)`.
     pub fn migrate_batch(&mut self, scope: BatchScope, target_agent: AgentKind, target_model: Option<String>, cx: &mut Context<Self>) {
         let candidates: Vec<SessionCandidate> = self

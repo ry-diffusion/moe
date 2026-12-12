@@ -60,16 +60,12 @@ pub struct Done {
     pub reattached: Vec<Reattached>,
     /// Connects that landed (card #514): the Host opened the session and saved it; the shell flushes the queue and listens.
     pub connected: Vec<Connected>,
-    /// Migrations the Host decided (card #514): the shell sends the handoff, cancels a turn, refreshes the board.
-    pub migrated: Vec<crate::migrate::Migrated>,
+    /// Turns that ended (card #512): the Host delivered the prompt and heard the agent; the shell runs what follows a turn (`turn_done`).
+    pub turn_ends: Vec<(u64, Result<serde_json::Value, moe_acp::AcpError>)>,
     /// Automatic continues that go out now (card #508): the shell sends the text.
     pub retry_sends: Vec<crate::retry_host::RetrySend>,
     /// A transient failure that gets no continue: the orchestrator is told (card #508).
     pub retry_notices: Vec<(u64, crate::retry::Transient, bool)>,
-    /// A system message the Host owes a worker (card #511: the council's answer to its question): the shell sends it.
-    pub system_messages: Vec<(u64, String)>,
-    /// Notices for a project's orchestrator (card #511): a card that goes on without its consequences report.
-    pub coordinator_notes: Vec<(std::path::PathBuf, String)>,
     /// Integrates that ended (card #511): the Host moved the card and swept; the shell runs the ADR commits that waited.
     pub integrated: Vec<crate::orchestra::integrate::IntegrateEnd>,
     /// What the Host asks the window to show (card #511): the integrate's toast.
@@ -85,6 +81,12 @@ impl Host {
     /// Parks a card move the Host made on its own (card #511): the shell runs what follows it when [`Change::Done`] lands.
     pub fn park_card_moved(&self, moved: crate::orchestra::cards::CardMoved) {
         self.done.lock().unwrap_or_else(std::sync::PoisonError::into_inner).card_moves.push(moved);
+        self.changes.notify(Change::Done);
+    }
+
+    /// Asks the window to show something (card #512): the shell runs the effect when [`Change::Done`] lands.
+    pub fn park_ui_effect(&self, effect: crate::agent_event::UiEffect) {
+        self.done.lock().unwrap_or_else(std::sync::PoisonError::into_inner).ui_effects.push(effect);
         self.changes.notify(Change::Done);
     }
 

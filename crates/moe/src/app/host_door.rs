@@ -84,24 +84,6 @@ impl Moe {
     }
 }
 
-/// What the Host decided for a message the user sent (card #507): the one actor message holds it back, unarchives, and builds the prompt,
-/// so two sends for one session decide in the order they were posted.
-pub(crate) enum SendPrep {
-    /// The transcript is still loading: the message waits in the queue (saved) and the load was started.
-    Loading,
-    /// The agent sleeps on a plan limit: the message waits in the queue (saved).
-    Held,
-    /// The prompt was built and written in the transcript; `None` when the session is gone.
-    Built { unarchived: bool, built: Option<moe_host::send::BuiltPrompt> },
-}
-
-/// Starts the transcript load of `sid` when it is not loaded (the actor's side of `ensure_loaded`).
-fn begin_load(host: &mut moe_host::host::Host, sid: u64) {
-    if let Some(super::Edited::Key(Some(key))) = host.edit(sid, super::SessionEdit::BeginLoad) {
-        host.load_transcripts_bg::<()>("load transcript", vec![key], None::<fn()>);
-    }
-}
-
 impl Moe {
     /// `SessionEdit`, answered later (card #507): posted now, in order, and awaited inside a `cx.spawn`; the UI thread never waits.
     pub(crate) fn door_edit_async(&self, sid: u64, edit: super::SessionEdit) -> impl std::future::Future<Output = Option<super::Edited>> + Send + 'static + use<> {
@@ -109,29 +91,14 @@ impl Moe {
         async move { reply.await.flatten() }
     }
 
-    /// Marks `sid`'s transcript loading and reads it off-thread; nothing to wait for.
-    pub(crate) fn door_ensure_loaded(&self, sid: u64) {
-        self.hpost("door_ensure_loaded", move |host| begin_load(host, sid));
+    /// After a restart: the Host sends what the coordinators had waiting (card #512).
+    pub(crate) fn door_flush_restored_coordinators(&self) {
+        self.hpost("flush_restored_coordinators", moe_host::host::Host::flush_restored_coordinators);
     }
 
-    /// The decision of `send_user`: hold while loading or asleep, otherwise unarchive and build the prompt. Posted now, answered later.
-    pub(crate) fn door_prepare_send(&self, sid: u64, text: String, images: Vec<moe_core::Img>, files: Vec<moe_core::FileRef>, system: Option<String>) -> impl std::future::Future<Output = Option<SendPrep>> + Send + 'static + use<> {
-        self.hcall_async("door_prepare_send", move |host| {
-            if host.must_wait_for_load(sid) {
-                host.hold_message(sid, text, images, files, system.as_deref());
-                host.persist_pending();
-                begin_load(host, sid);
-                return SendPrep::Loading;
-            }
-            let unarchived = host.auto_unarchive(sid);
-            if host.session(sid).is_some_and(|s| host.sleep_until_of(s).is_some()) {
-                host.hold_message(sid, text, images, files, system.as_deref());
-                host.persist_pending();
-                return SendPrep::Held;
-            }
-            let designs_text = crate::design_ref::prompt_text_with_designs(&text, &images);
-            SendPrep::Built { unarchived, built: host.build_prompt(sid, text, images, files, system.as_deref(), designs_text) }
-        })
+    /// Marks `sid`'s transcript loading and reads it off-thread; nothing to wait for.
+    pub(crate) fn door_ensure_loaded(&self, sid: u64) {
+        self.hpost("door_ensure_loaded", move |host| host.begin_load(sid));
     }
 }
 
@@ -213,16 +180,6 @@ impl Moe {
         });
     }
 
-    /// The coordinators that have notices waiting.
-    pub(crate) fn door_coord_queue_ids(&self) -> Vec<u64> {
-        self.hread("door_coord_queue_ids", move |host| {
-        host.coord_queue.keys().copied().collect()
-        })
-    }
-}
-
-impl Moe {
-    // ---- read ----
     pub(crate) fn door_read_command(&self, cmd: &moe_proto::Command, caller: Option<u64>) -> Result<moe_proto::Reply, moe_proto::ProtoError> {
         let version = self.hub.board_version();
         self.hread("door_read_command", move |host| host.read_command(cmd, caller, version))
@@ -331,11 +288,6 @@ impl Moe {
     /// Posted (card #514): the Host migrates the session whole (decision, swap, handoff, cuts, save).
     pub(crate) fn door_migrate(&self, sid: u64, target_agent: moe_acp::AgentKind, target_profile: Option<String>, target_model: Option<String>) {
         self.hpost("door_migrate", move |host| host.migrate_session(sid, target_agent, target_profile, target_model));
-    }
-
-    /// Posted (card #514): the Host connects the session whole and decides the outcome.
-    pub(crate) fn door_connect(&self, sid: u64) {
-        self.hpost("door_connect", move |host| host.connect(sid));
     }
 
     pub(crate) fn door_is_current_connection(&self, sid: u64, generation: u64) -> bool {
@@ -754,30 +706,6 @@ impl Moe {
         });
     }
 
-    pub(crate) fn door_queue_notice(&self, cid: u64, text: String, urgent: bool) {
-        self.hpost("door_queue_notice", move |host| {
-        host.queue_notice(cid, text, urgent);
-        });
-    }
-
-    pub(crate) fn door_hold_routine(&mut self, cid: u64, key: String, line: String) -> bool {
-        self.hcall("door_hold_routine", move |host| {
-        host.hold_routine(cid, key, line)
-        })
-    }
-
-    pub(crate) fn door_routine_due(&mut self, cid: u64, delay: std::time::Duration) -> bool {
-        self.hcall("door_routine_due", move |host| {
-        host.routine_due(cid, delay)
-        })
-    }
-
-    pub(crate) fn door_take_notices(&mut self, cid: u64) -> Option<String> {
-        self.hcall("door_take_notices", move |host| {
-        host.take_notices(cid)
-        })
-    }
-
     /// Asks for a board read: true when the caller starts one, false when one is in flight (it will run once more).
     pub(crate) fn door_board_refresh_request(&mut self) -> bool {
         self.hcall("door_board_refresh_request", move |host| {
@@ -992,11 +920,6 @@ impl Moe {
     pub(crate) fn door_put_card_in_cache(&self, card: &moe_db::Card) {
         let card = card.clone();
         self.hpost("door_put_card_in_cache", move |host| host.put_card_in_cache(&card));
-    }
-
-    /// A worker whose card waits in `needs_you` started a turn: the Host moves the card to `building`; the shell hears it by `Done`.
-    pub(crate) fn door_worker_resumed(&self, sid: u64) {
-        self.hpost("door_worker_resumed", move |host| host.worker_resumed_moves(sid));
     }
 
     pub(crate) fn door_halt_fenced_worker(&self, wid: u64) {
