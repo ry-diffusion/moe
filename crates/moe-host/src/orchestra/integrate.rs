@@ -253,6 +253,28 @@ impl Host {
         }
     }
 
+    /// A written ADR: committed right now off the actor, or kept for after the integrate that holds the checkout (ADR 0041). The
+    /// decision reads `integrating` on the actor itself, so a stale view in the shell can never commit in the middle of a merge (card #513).
+    /// Returns true when it was deferred.
+    pub fn adr_written(&mut self, project: PathBuf, card: Option<i64>, commit: super::AdrCommit) -> bool {
+        if super::adr::adr_decision(self.integrating) == super::adr::AdrDecision::Defer {
+            self.adr_deferred.push((project, card, commit));
+            return true;
+        }
+        let spawned = std::thread::Builder::new().name("moe-adr-commit".into()).spawn(move || {
+            if let Err(e) = super::adr::commit_adr_retrying(&project, &commit) {
+                tracing::warn!(error = %e, "ADR commit failed");
+                if let Some(c) = card {
+                    crate::store::log_card("adr note", c, "note", &format!("ADR commit failed, commit it by hand: {e}"));
+                }
+            }
+        });
+        if let Err(e) = spawned {
+            tracing::error!(error = %e, "ADR commit thread did not start");
+        }
+        false
+    }
+
     /// The ADR commits that waited behind the integrate: the checkout is free again.
     pub fn take_adr_commits(&mut self) -> Vec<(PathBuf, Option<i64>, super::AdrCommit)> {
         std::mem::take(&mut self.adr_deferred)
