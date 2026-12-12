@@ -1,0 +1,9 @@
+HelloFrame {
+    hello: Hello {
+        protocol: ProtoVersion(
+            1,
+        ),
+        client: Web,
+        resume_from: None,
+    },
+}

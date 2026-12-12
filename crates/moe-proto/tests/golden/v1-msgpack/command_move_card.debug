@@ -1,0 +1,23 @@
+CommandFrame {
+    v: ProtoVersion(
+        1,
+    ),
+    id: RequestId(
+        1,
+    ),
+    command: MoveCard {
+        card: 7,
+        lane: Ready,
+        note: Some(
+            "Verified.",
+        ),
+        depends_on: Some(
+            [
+                3,
+            ],
+        ),
+        project: Some(
+            "/work/demo",
+        ),
+    },
+}

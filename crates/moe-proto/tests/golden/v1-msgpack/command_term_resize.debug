@@ -1,0 +1,13 @@
+CommandFrame {
+    v: ProtoVersion(
+        1,
+    ),
+    id: RequestId(
+        1,
+    ),
+    command: TermResize {
+        tab: "t-1",
+        cols: 120,
+        rows: 40,
+    },
+}

@@ -57,6 +57,59 @@ impl Host {
     }
 }
 
+impl Host {
+    /// The hub turn of a Host with no shell (the daemon, card #488): [`Self::serve_hub`], then the commands it handed to the shell are
+    /// answered here, then the sessions are diffed again so what a command changed reaches the followers in the same turn. The in-process
+    /// client of the desktop and a WebSocket connection of the daemon are both clients of the same hub, so both get these answers.
+    pub fn serve_hub_headless(&mut self, hub: &Hub, shell: &Shell) {
+        self.serve_hub(hub, shell);
+        let queued = std::mem::take(&mut *shell.lock().unwrap_or_else(std::sync::PoisonError::into_inner));
+        if queued.is_empty() {
+            return;
+        }
+        let ts = u64::try_from(moe_db::now()).unwrap_or(0) * 1000;
+        for (cid, id, cmd) in queued {
+            tracing::debug!(%id, kind = cmd.kind(), "daemon command");
+            let r = self.headless_command(&cmd);
+            if let Err(e) = &r {
+                tracing::info!(%id, kind = cmd.kind(), code = ?e.code, message = %e.message, "daemon command refused");
+            }
+            hub.reply(cid, id, r, ts);
+        }
+        self.serve_hub(hub, shell);
+    }
+
+    /// The commands the daemon serves without a window: `Send` to a session (a turn of its own when idle, the queue when busy). Every other
+    /// command the shell owns answers `not_available` until the daemon's dispatch lands (cards #540/#541): never a panic, never silence.
+    fn headless_command(&mut self, cmd: &Command) -> Result<moe_proto::Reply, ProtoError> {
+        use crate::mcp_rules::Delivery;
+        use crate::write::{delivered, missing, priority_code, refused};
+        let unavailable = |what: &str| ProtoError::new(ErrorCode::NotAvailable, format!("{what}: {}", crate::read::NOT_AVAILABLE));
+        match cmd {
+            Command::Send { session_id, message, priority, images, files } => {
+                if !images.is_empty() {
+                    return Err(unavailable("send with images"));
+                }
+                let id = self.resolve_session(session_id, None).map_err(missing)?;
+                let how = self.delivery_how(true, id, priority_code(*priority)).map_err(refused)?;
+                match how {
+                    Delivery::Send => self.send_prompt(id, message.clone(), Vec::new(), files.clone(), None),
+                    Delivery::Queue => {
+                        let message = crate::session::PendingMessage::new(message.clone(), Vec::new(), None).with_files(files.clone());
+                        self.edit(id, SessionEdit::Enqueue { message, place: crate::edit::Place::Back }).ok_or_else(|| missing("no such session"))?;
+                        self.persist_pending();
+                    }
+                    Delivery::Steer => return Err(unavailable("send into a running turn")),
+                    Delivery::Interrupt => return Err(unavailable("send with priority now")),
+                }
+                let (kind, text) = delivered(how, id);
+                Ok(moe_proto::Delivered { delivery: kind.to_string(), message: text }.into())
+            }
+            other => Err(unavailable(other.kind())),
+        }
+    }
+}
+
 /// The commands that spawn GPUI work or settle on the shell's tasks: the actor passes them on.
 pub fn is_shell_command(cmd: &Command) -> bool {
     matches!(

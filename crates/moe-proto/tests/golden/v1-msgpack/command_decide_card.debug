@@ -1,0 +1,15 @@
+CommandFrame {
+    v: ProtoVersion(
+        1,
+    ),
+    id: RequestId(
+        1,
+    ),
+    command: DecideCard {
+        card: 7,
+        text: "Use a flag.",
+        project: Some(
+            "/work/demo",
+        ),
+    },
+}

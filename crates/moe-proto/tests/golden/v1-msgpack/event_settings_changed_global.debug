@@ -1,0 +1,22 @@
+Envelope {
+    v: ProtoVersion(
+        1,
+    ),
+    seq: 42,
+    ts: 1780000000000,
+    event: SettingsChanged {
+        project: None,
+        values: SettingsValues {
+            autopilot: None,
+            gate: Some(
+                false,
+            ),
+            fsd: None,
+            council_overturned: None,
+            council: {},
+            attribution: None,
+            attribution_commit: None,
+            attribution_pr: None,
+        },
+    },
+}

@@ -1,0 +1,73 @@
+Envelope {
+    v: ProtoVersion(
+        1,
+    ),
+    seq: 42,
+    ts: 1780000000000,
+    event: CardChanged {
+        card: CardView {
+            id: 7,
+            title: "Add the thing",
+            lane: NeedsYou,
+            urgent: true,
+            spec: "Done when the thing works.",
+            note: "Waiting on a decision.",
+            worker: Some(
+                "a1b2c3",
+            ),
+            branch: Some(
+                "moe/card-7",
+            ),
+            attempts: 2,
+            tokens: 900,
+            depends_on: [
+                3,
+                5,
+            ],
+            consequences: Some(
+                Report {
+                    affected: [
+                        Affected {
+                            who: "users",
+                            how: "see a new button",
+                        },
+                    ],
+                    axes: [
+                        Axis {
+                            score: 0,
+                            reason: "axis 0",
+                        },
+                        Axis {
+                            score: 1,
+                            reason: "axis 1",
+                        },
+                        Axis {
+                            score: 2,
+                            reason: "axis 2",
+                        },
+                        Axis {
+                            score: 3,
+                            reason: "axis 3",
+                        },
+                        Axis {
+                            score: 4,
+                            reason: "axis 4",
+                        },
+                    ],
+                    mitigations: [
+                        "ship behind a flag",
+                    ],
+                    irreversible: false,
+                },
+            ),
+            project: "",
+            created_at: 0,
+            external_id: None,
+            blockers: [],
+            frames: [],
+            design_checked: false,
+            sent_back: false,
+            persona: None,
+        },
+    },
+}

@@ -1,0 +1,11 @@
+HelloFrame {
+    hello: Hello {
+        protocol: ProtoVersion(
+            1,
+        ),
+        client: Desktop,
+        resume_from: Some(
+            41,
+        ),
+    },
+}

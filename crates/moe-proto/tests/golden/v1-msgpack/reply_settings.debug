@@ -1,0 +1,31 @@
+Envelope {
+    v: ProtoVersion(
+        1,
+    ),
+    seq: 42,
+    ts: 1780000000000,
+    event: Reply {
+        id: RequestId(
+            1,
+        ),
+        reply: Settings(
+            SettingsValues {
+                autopilot: None,
+                gate: None,
+                fsd: None,
+                council_overturned: None,
+                council: {
+                    "product": CouncilPick {
+                        agent: Some(
+                            "claude",
+                        ),
+                        model: None,
+                    },
+                },
+                attribution: None,
+                attribution_commit: None,
+                attribution_pr: None,
+            },
+        ),
+    },
+}
