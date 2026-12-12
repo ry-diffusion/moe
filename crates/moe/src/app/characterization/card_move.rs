@@ -1,16 +1,14 @@
-//! Card #510: dragging a card and switching sessions never wait for the actor. The actor is held on purpose (a channel, no sleeps), so the
-//! 16 ms claim is measured against a real wait. The board shows the new lane at once (a guess), the Host confirms it, or the guess is undone.
+//! Card #510: dragging a card and switching sessions never wait for the actor. The actor is held on purpose (a channel, no sleeps), and "does
+//! not wait" is proved by `blocking_calls` not moving, with no clock. The board shows the new lane at once (a guess), the Host confirms it, or the guess is undone.
 
 use std::path::Path;
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
 use gpui::{Entity, TestAppContext, VisualTestContext};
 use moe_proto::Lane;
 
 use super::{adopt_card, add_session, db_card, moe, new_card, settle};
 use crate::app::Moe;
-
-const FRAME: Duration = Duration::from_millis(16);
 
 fn busy_actor(m: &Entity<Moe>, vcx: &mut VisualTestContext) -> std::sync::mpsc::Sender<()> {
     let (release, held) = std::sync::mpsc::channel::<()>();
@@ -43,10 +41,9 @@ fn a_drag_does_not_wait_for_the_actor_and_the_board_shows_the_new_lane(cx: &mut 
     let project = "/nonexistent/510-drag";
     let id = on_board(&m, vcx, project, "drag");
     let release = busy_actor(&m, vcx);
-    let t0 = Instant::now();
+    let waits = moe_host::actor::blocking_calls();
     m.update(vcx, |m, cx| m.move_card_via_client(id, "building", cx)).unwrap();
-    let took = t0.elapsed();
-    assert!(took < FRAME, "the drop held the UI thread for {took:?} with the actor busy");
+    assert_eq!(moe_host::actor::blocking_calls(), waits, "the drop waited for the busy actor");
     assert_eq!(shown(&m, vcx, project, id), Some(Lane::Building), "the board shows the lane before the Host answered");
     release.send(()).unwrap();
     settle(&m, vcx);
@@ -83,11 +80,10 @@ fn switching_session_does_not_wait_for_the_actor(cx: &mut TestAppContext) {
     let a = add_session(&m, vcx, "nav-a", "chat", "/tmp/510a");
     let b = add_session(&m, vcx, "nav-b", "chat", "/tmp/510b");
     let release = busy_actor(&m, vcx);
-    let t0 = Instant::now();
+    let waits = moe_host::actor::blocking_calls();
     m.update(vcx, |m, _| m.door_set_current(Some(a)));
     m.update(vcx, |m, _| m.door_set_current(Some(b)));
-    let took = t0.elapsed();
-    assert!(took < FRAME, "two clicks held the UI thread for {took:?} with the actor busy");
+    assert_eq!(moe_host::actor::blocking_calls(), waits, "two clicks waited for the busy actor");
     assert_eq!(m.update(vcx, |m, _| m.door_current_id()), Some(b), "the shell shows the last pick at once");
     release.send(()).unwrap();
     settle(&m, vcx);
@@ -107,9 +103,9 @@ fn a_worker_that_resumes_takes_its_card_back_to_building_on_the_actor(cx: &mut T
     let w = add_session(&m, vcx, "res-w", "worker", project);
     m.update(vcx, |m, _| m.session_mut(w).unwrap().card_id = Some(id));
     let release = busy_actor(&m, vcx);
-    let t0 = Instant::now();
+    let waits = moe_host::actor::blocking_calls();
     m.update(vcx, |m, _| m.hpost("test: resumed", move |h| h.worker_resumed_moves(w)));
-    assert!(t0.elapsed() < FRAME, "the resume held the UI thread with the actor busy");
+    assert_eq!(moe_host::actor::blocking_calls(), waits, "the resume waited for the busy actor");
     release.send(()).unwrap();
     settle(&m, vcx);
     assert_eq!(db_card(id).lane, "building");
