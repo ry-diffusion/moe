@@ -20,7 +20,7 @@ pub const DONE_AFTER_SECS: u64 = 6 * 3600;
 /// N: an integrate target of a project with no integrate for 7 days is deleted. A target that cold gives little
 /// warmth (a week of dependency and toolchain drift), while it is 5 to 6 GB per project that integrated once.
 pub const INTEGRATE_IDLE_SECS: u64 = 7 * 24 * 3600;
-/// A `needs_you` card whose worker is closed keeps its target this long (ADR 0065): the user may answer within a day and
+/// A `needs_you` card with no worker activity keeps its target this long (ADR 0065): the user may answer within a day and
 /// the card returns to building; after that it is a parked card holding gigabytes.
 pub const NEEDS_YOU_AFTER_SECS: u64 = 24 * 3600;
 
@@ -28,7 +28,7 @@ pub const NEEDS_YOU_AFTER_SECS: u64 = 24 * 3600;
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Policy {
     pub done_after: u64,
-    /// How long a `needs_you` card with a closed worker keeps its target.
+    /// How long a `needs_you` card with no worker activity keeps its target.
     pub needs_you_after: u64,
     pub integrate_idle: u64,
 }
@@ -46,10 +46,8 @@ pub struct CardRef {
     pub lane: String,
     pub worktree: Option<PathBuf>,
     pub updated_at: i64,
-    /// Its worker session is open (not archived, not removed). Only read for `needs_you`.
-    pub worker_open: bool,
     /// The last sign of life of its worker: the later of the card's `updated_at` and the worker session's last
-    /// activity. The clock of the `needs_you` rule (ADR 0065).
+    /// activity (an active worker keeps touching it). The clock of the `needs_you` rule (ADR 0065).
     pub worker_idle_since: i64,
 }
 
@@ -75,15 +73,15 @@ pub fn card_target_due(lane: &str, updated_at: i64, now: u64, after: u64) -> boo
 }
 
 /// Whether a card's worktree target is due under `policy` (ADR 0065). ready and inbox: always (the exit clean again,
-/// the next pass after a build ended); done/wontdo: after `done_after`; `needs_you`: only with its worker closed and
-/// for longer than `needs_you_after`. building and validating: never.
+/// the next pass after a build ended); done/wontdo: after `done_after`; `needs_you`: when it has been idle for
+/// at least `needs_you_after`. building and validating: never.
 pub fn lane_target_due(c: &CardRef, now: u64, policy: Policy) -> bool {
     match c.lane.as_str() {
         "ready" | "inbox" => true,
         "done" | "wontdo" => card_target_due(&c.lane, c.updated_at, now, policy.done_after),
         "needs_you" => {
             let at = u64::try_from(c.worker_idle_since).unwrap_or(u64::MAX);
-            !c.worker_open && at <= now && now - at >= policy.needs_you_after
+            at <= now && now - at >= policy.needs_you_after
         }
         _ => false,
     }
@@ -188,7 +186,6 @@ pub fn sweep_stale_targets(now: u64, policy: Policy, integrate_busy: bool) -> u6
                     lane: c.lane,
                     worktree: c.worktree.map(PathBuf::from),
                     updated_at: c.updated_at,
-                    worker_open: s.is_some_and(|s| !s.archived),
                     worker_idle_since: c.updated_at.max(s.map_or(0, |s| s.last_activity)),
                 }
             })
@@ -233,7 +230,7 @@ mod tests {
     }
 
     fn card(id: i64, lane: &str, wt: &Path, age: u64) -> CardRef {
-        CardRef { id, lane: lane.into(), worktree: Some(wt.to_path_buf()), updated_at: (NOW - age) as i64, worker_open: false, worker_idle_since: (NOW - age) as i64 }
+        CardRef { id, lane: lane.into(), worktree: Some(wt.to_path_buf()), updated_at: (NOW - age) as i64, worker_idle_since: (NOW - age) as i64 }
     }
 
     fn never(_: &Path) -> bool {
@@ -273,31 +270,30 @@ mod tests {
     }
 
     #[test]
-    fn needs_you_is_swept_only_with_a_closed_worker_idle_for_24h_or_at_once_when_urgent() {
+    fn needs_you_is_swept_after_24h_idle_or_at_once_when_urgent_and_a_live_build_is_kept() {
         let none = std::env::temp_dir().join("moe-test-no-integrate-root");
-        let ws: Vec<PathBuf> = (0..4).map(|i| worktree("needs", 30 + i)).collect();
-        let mut old_closed = card(30, "needs_you", &ws[0], NEEDS_YOU_AFTER_SECS + HOUR);
-        let mut fresh_closed = card(31, "needs_you", &ws[1], HOUR);
-        let mut old_open = card(32, "needs_you", &ws[2], 100 * HOUR);
-        old_open.worker_open = true;
-        // the card is old, but its closed worker was active an hour ago: the clock reads the worker
-        let mut recent_worker = card(33, "needs_you", &ws[3], 100 * HOUR);
-        recent_worker.worker_idle_since = (NOW - HOUR) as i64;
-        old_closed.worker_open = false;
-        fresh_closed.worker_open = false;
-        let cards = [old_closed, fresh_closed, old_open, recent_worker];
+        let ws: Vec<PathBuf> = (0..3).map(|i| worktree("needs", 30 + i)).collect();
+        // closed but not archived, idle for more than 24 h (the #494 case): due
+        let idle = card(30, "needs_you", &ws[0], NEEDS_YOU_AFTER_SECS + HOUR);
+        // a worker that is active (or was an hour ago) moves the clock: kept
+        let mut active = card(31, "needs_you", &ws[1], 100 * HOUR);
+        active.worker_idle_since = (NOW - HOUR) as i64;
+        let fresh = card(32, "needs_you", &ws[2], HOUR);
+        let cards = [idle, active, fresh];
         let r = sweep(&cards, &none, NOW, Policy::ROUTINE, false, &|_| true);
-        assert_eq!((r.bytes(), r.kept_live.len()), (0, 1), "a live build is kept, only the due card is even tried");
+        assert_eq!((r.bytes(), r.kept_live.len()), (0, 1), "a live build is kept");
         let r = sweep(&cards, &none, NOW, Policy::ROUTINE, false, &never);
         eprintln!("freed {} bytes in {} paths", r.bytes(), r.freed.len());
-        assert!(!ws[0].join("target").exists(), "closed for more than 24 h: gone");
-        assert!(ws[1].join("target").exists() && ws[3].join("target").exists(), "closed for less than 24 h: kept");
-        assert!(ws[2].join("target").exists(), "an open worker keeps it, however old");
+        assert!(!ws[0].join("target").exists(), "idle 24 h or more: gone");
+        assert!(ws[1].join("target").exists() && ws[2].join("target").exists(), "recent activity: kept");
         assert_eq!(r.bytes(), 1000);
-        // urgent: every closed worker's card at once, the open one still kept
+        // urgent: at once, a live build still kept
+        let r = sweep(&cards, &none, NOW, Policy::URGENT, false, &|d| d == ws[1]);
+        assert!(ws[1].join("target").exists() && !ws[2].join("target").exists());
+        assert_eq!((r.bytes(), r.kept_live.len()), (1000, 1));
         let r = sweep(&cards, &none, NOW, Policy::URGENT, false, &never);
-        assert!(!ws[1].join("target").exists() && !ws[3].join("target").exists() && ws[2].join("target").exists());
-        assert_eq!(r.bytes(), 2000);
+        assert!(!ws[1].join("target").exists());
+        assert_eq!(r.bytes(), 1000);
         for w in &ws {
             cleanup(w);
         }
@@ -305,10 +301,11 @@ mod tests {
 
     #[test]
     fn the_lane_rule() {
-        let c = |lane: &str| CardRef { id: 1, lane: lane.into(), worktree: None, updated_at: 0, worker_open: false, worker_idle_since: 0 };
-        for lane in ["ready", "inbox", "done", "wontdo", "needs_you"] {
+        let c = |lane: &str| CardRef { id: 1, lane: lane.into(), worktree: None, updated_at: 0, worker_idle_since: 0 };
+        for lane in ["ready", "inbox", "done", "wontdo"] {
             assert!(lane_target_due(&c(lane), NOW, Policy::ROUTINE), "{lane}");
         }
+        assert!(lane_target_due(&c("needs_you"), NOW, Policy::URGENT));
         for lane in ["building", "validating"] {
             assert!(!lane_target_due(&c(lane), NOW, Policy::URGENT), "{lane}");
         }
