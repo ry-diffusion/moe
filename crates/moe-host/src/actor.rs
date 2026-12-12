@@ -36,8 +36,8 @@ static MAX_WAIT_US: AtomicU64 = AtomicU64::new(0);
 static MAX_QUEUE: AtomicU64 = AtomicU64::new(0);
 
 thread_local! {
-    /// Waits made by this thread only: a test that runs beside others holds its own thread to zero with it (the global count is shared).
-    static THREAD_BLOCKING: std::cell::Cell<u64> = const { std::cell::Cell::new(0) };
+    /// Waits made by THIS thread: [`blocking_calls`] reads it, so tests running in parallel never move each other's count.
+    static THREAD_WAITS: std::cell::Cell<u64> = const { std::cell::Cell::new(0) };
     static IN_RENDER: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
     /// True on the actor's own thread: a call that waits from there would wait for itself, forever.
     static ON_ACTOR: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
@@ -75,14 +75,10 @@ pub fn render_waits() -> u64 {
     RENDER_WAITS.load(Ordering::Relaxed)
 }
 
-/// How many calls have waited for the actor since the process started. A render must not change it.
+/// How many calls the CURRENT thread has made that waited for the actor. A render must not change it. Per thread, so a parallel
+/// test's calls never show up here (the process-wide total is in [`take_stats`]).
 pub fn blocking_calls() -> u64 {
-    BLOCKING_CALLS.load(Ordering::Relaxed)
-}
-
-/// Like [`blocking_calls`], for the calling thread alone.
-pub fn blocking_calls_on_this_thread() -> u64 {
-    THREAD_BLOCKING.with(std::cell::Cell::get)
+    THREAD_WAITS.with(std::cell::Cell::get)
 }
 
 /// The mailbox's latency and depth since the last [`take_stats`], for the measurements.
@@ -476,7 +472,7 @@ impl HostHandle {
             return None;
         }
         BLOCKING_CALLS.fetch_add(1, Ordering::Relaxed);
-        THREAD_BLOCKING.with(|c| c.set(c.get() + 1));
+        THREAD_WAITS.with(|c| c.set(c.get() + 1));
         if IN_RENDER.with(std::cell::Cell::get) {
             RENDER_WAITS.fetch_add(1, Ordering::Relaxed);
             let mut names = RENDER_WAIT_NAMES.lock().unwrap_or_else(std::sync::PoisonError::into_inner);

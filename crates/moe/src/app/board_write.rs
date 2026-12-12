@@ -73,7 +73,7 @@ impl Moe {
         match step {
             McpStep::Now(r) => r,
             McpStep::Background(job) => job()(self, cx),
-            McpStep::Later(_) => Err("this step answers later; it has no inline form".into()),
+            McpStep::Later(_) | McpStep::Actor(_) => Err("this step answers later; it has no inline form".into()),
         }
     }
 

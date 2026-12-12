@@ -394,13 +394,12 @@ fn the_mirror_converges_when_the_wakes_are_lost_or_late() {
 fn call_async_delivers_its_answer_with_the_snapshot_already_fresh() {
     let actor = actor_with(&["a"]);
     let h = actor.handle();
-    let before = moe_host::actor::blocking_calls_on_this_thread();
+    let before = moe_host::actor::blocking_calls();
     let fut = h.call_async("rename", |host| {
         host.sessions[0].title = "async".into();
         7_u32
     });
-    // This thread's count, not the global one: the other tests of this binary wait on their own threads at the same time.
-    assert_eq!(moe_host::actor::blocking_calls_on_this_thread(), before, "posting the message did not wait");
+    assert_eq!(moe_host::actor::blocking_calls(), before, "posting the message did not wait");
     let answer = futures::executor::block_on(fut);
     assert_eq!(answer, Some(7));
     assert_eq!(h.snapshot().sessions[0].title, "async");
