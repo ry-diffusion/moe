@@ -14,7 +14,7 @@ use crate::session::Session;
 
 /// The tools whose answer needs git, `df` or file reads: they reply through a background step.
 pub fn is_deferred_tool(tool: &str) -> bool {
-    matches!(tool, "board_list" | "board_add" | "board_move" | "set_base_branch" | "adr" | "spawn_worker" | "integrate")
+    matches!(tool, "board_list" | "board_add" | "board_move" | "board_link_design" | "board_design_reply" | "set_base_branch" | "adr" | "spawn_worker" | "integrate")
 }
 
 /// The one role guard of the sessions MCP; `board_tool` keeps only the own-card/epoch check.
@@ -153,7 +153,7 @@ mod tests {
 
     #[test]
     fn only_the_git_and_disk_tools_are_deferred() {
-        for t in ["board_list", "board_add", "board_move", "set_base_branch", "adr", "spawn_worker", "integrate"] {
+        for t in ["board_list", "board_add", "board_move", "board_link_design", "board_design_reply", "set_base_branch", "adr", "spawn_worker", "integrate"] {
             assert!(is_deferred_tool(t), "{t}");
         }
         for t in ["send_message", "list_sessions"] {

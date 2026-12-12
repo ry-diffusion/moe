@@ -33,8 +33,7 @@ impl Moe {
     pub(crate) fn council_permission(&mut self, sid: u64, idx: usize) {
         let Some(project) = self.project_of(sid) else { return };
         let Some((question, card_id)) = self.door_permission_question(sid, idx) else { return };
-        let card = card_id.and_then(|id| self.cached_card(id));
-        self.door_council_start(project, card, Subject::Permission { sid, idx }, question);
+        self.door_council_start(project, card_id, Subject::Permission { sid, idx }, question);
     }
 
     /// Overturn (the `CouncilOverturn` command): the decision is marked, the card (if any) goes back to `needs_you` for

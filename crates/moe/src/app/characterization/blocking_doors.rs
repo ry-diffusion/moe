@@ -34,7 +34,8 @@ use std::path::Path;
 // #540a: 62 -> 61 (the board snapshot is applied on the Host by the refresh loop, awaited in the spawn; the sync refresh_board is gone).
 // #540b: 61 -> 60 (spawn_coordinator and promote_to_orchestrator read the board on moe-io and build its JSON on the Host, answered by a future; start_orchestrator selects the new id when it lands).
 // #540c: 60 -> 58 (board_command answers by a future: the user move and the fenced landing are messages awaited in a spawn; the snapshot is checked and applied in one message).
-const BASELINE: usize = 58;
+// #540d: 58 -> 57 (cached_card is gone: the gates, the resume, the council and the design tools ask the Host as a message and decide on the answer; board_list reads its cards and WIP off the UI thread).
+const BASELINE: usize = 57;
 
 fn door() -> String {
     std::fs::read_to_string(Path::new(env!("CARGO_MANIFEST_DIR")).join("src/app/host_door.rs")).expect("host_door.rs")

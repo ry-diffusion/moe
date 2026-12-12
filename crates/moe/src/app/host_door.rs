@@ -538,8 +538,10 @@ impl Moe {
         });
     }
 
-    pub(crate) fn door_council_start(&self, project: std::path::PathBuf, card: Option<moe_db::Card>, subject: moe_host::orchestra::council::Subject, question: String) {
+    /// The card the council is about is the Host's own, looked up in the message (its cache is never read from the UI thread).
+    pub(crate) fn door_council_start(&self, project: std::path::PathBuf, card: Option<i64>, subject: moe_host::orchestra::council::Subject, question: String) {
         self.hpost("door_council_start", move |host| {
+        let card = card.and_then(|id| host.cached_card(id));
         host.council_start(&project, card, subject, question);
         });
     }
@@ -679,13 +681,11 @@ impl Moe {
     // ---- cards, spawn and the board tools (ADR 0051) ----
 
 
-    /// A card from the cache; the database only when the cache has not seen it yet.
-    pub(crate) fn door_cached_card(&self, id: i64) -> Option<moe_db::Card> {
-        self.hread("door_cached_card", move |host| {
-        host.cached_card(id)
-        })
+    /// A card as the Host has it now (its cache, the database on a miss), asked as a message and answered later: the decisions that need the
+    /// current value wait for this in a spawn, never for the mailbox on the UI thread. `None` when the Host is gone, `Some(None)` for no such card.
+    pub(crate) fn door_card_now(&self, id: i64) -> impl std::future::Future<Output = Option<Option<moe_db::Card>>> + Send + 'static + use<> {
+        self.hcall_async("door_card_now", move |host| host.cached_card(id))
     }
-
 
     /// A card a fenced write moved: into the cache, and the plan and board view of what follows (one message).
     pub(crate) fn door_card_landed(&self, before: &moe_db::Card, card: &moe_db::Card, note: Option<&str>) -> impl std::future::Future<Output = Option<(moe_host::orchestra::cards::MovePlan, moe_proto::CardView)>> + Send + 'static + use<> {
