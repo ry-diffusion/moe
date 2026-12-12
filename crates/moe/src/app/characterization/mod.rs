@@ -37,7 +37,10 @@ use moe_host::session::Session;
 impl Moe {
     /// Test setup only: runs `f` on the Host's thread, where the state lives (card #502, ADR 0055).
     pub(crate) fn with_host<R: Send>(&mut self, f: impl FnOnce(&mut moe_host::host::Host) -> R + Send) -> R {
-        self.hcall("test: with_host", f)
+        // The test helper of the handle, not the door: a test never counts in the ratchet and does not hold `call` open (card #554).
+        let r = self.host.test_call("test: with_host", f).unwrap_or_else(|| panic!("the host actor is unavailable (with_host)"));
+        self.door_take_snapshot();
+        r
     }
 
     /// Test setup only: tests put a session in a state a launch would not. The session is taken out of the Host's thread
@@ -92,7 +95,7 @@ impl Drop for SessionGuard<'_> {
 /// (card #507) continues in a spawn once the Host answers and may post the next step of its chain. No sleeps.
 pub(crate) fn settle(m: &Entity<Moe>, vcx: &mut VisualTestContext) {
     for _ in 0..6 {
-        m.update(vcx, |m, _| m.host.read("test: settle", |_| ()));
+        m.update(vcx, |m, _| m.host.test_read("test: settle", |_| ()));
         vcx.run_until_parked();
     }
 }
@@ -106,7 +109,7 @@ pub(crate) fn finish<T: 'static>(m: &Entity<Moe>, vcx: &mut VisualTestContext, t
 
 /// The Host's thread has served everything queued for it so far (nothing of the shell's runs).
 pub(crate) fn served(m: &Entity<Moe>, vcx: &mut VisualTestContext) {
-    m.update(vcx, |m, _| m.host.read("test: served", |_| ()));
+    m.update(vcx, |m, _| m.host.test_read("test: served", |_| ()));
 }
 
 /// The board view's cards of `project` once the host has answered: the first call asks, the actor serves, the next call folds

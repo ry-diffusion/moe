@@ -34,7 +34,8 @@ impl Moe {
     /// and before the writer closes, so a post of the queue made just before leaving is not lost. Tests use it as their barrier.
     /// False when the actor is gone.
     pub(crate) fn barrier(&self) -> bool {
-        self.host.read("barrier", |_| ()).is_some()
+        // A message that answers when the actor reaches it: everything posted before it has run. Not `call`/`read` of the handle (card #554).
+        futures::executor::block_on(self.host.call_async("barrier", |_| ())).is_some()
     }
 
     /// Takes the snapshot the actor published last, without drawing.
