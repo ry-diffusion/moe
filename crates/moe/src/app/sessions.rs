@@ -496,7 +496,7 @@ impl Moe {
         }
         // Workers and reviewers too: an agent Moe starts works in the mode the user chose.
         let (level, mode) = (self.level, self.new_perm_mode.clone());
-        let id = self.door_insert_session(agent, cwd, parent, branch, level, &mode);
+        let id = self.door_insert_session(agent, cwd, parent, branch, level, &mode, cx);
         cx.notify();
         id
     }
