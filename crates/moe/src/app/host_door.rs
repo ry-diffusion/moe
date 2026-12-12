@@ -1249,7 +1249,7 @@ impl Moe {
         host.agent_profiles.push(profile);
         moe_host::accounts::save_profiles(&host.agent_profiles);
         host.limits_fetched = None;
-        })
+        });
     }
 
     pub(crate) fn door_remove_agent_profile(&self, id: &str) {
