@@ -64,14 +64,19 @@ fn barrier(h: &HostHandle) {
     h.read("barrier", |_| ()).expect("the actor answers");
 }
 
-/// Waits for the end of `n` turns, parked by the Host for whoever listens (the shell, or nobody).
-fn wait_turns(h: &HostHandle, changes: &mut futures::channel::mpsc::UnboundedReceiver<Change>, n: usize) -> Vec<(u64, Result<serde_json::Value, moe_acp::AcpError>)> {
-    let mut ends = vec![];
-    while ends.len() < n {
-        let Some(Change::Done) = futures::executor::block_on(changes.next()) else { continue };
-        ends.extend(h.read("take", Host::take_done).unwrap().turn_ends);
+/// Waits until session `sid` has ended its turn: the Host closes it on the actor (card #534) and says so with `Change::Sessions`. A turn that
+/// never ends fails the test after a timeout instead of hanging it.
+fn wait_turn_end(h: &HostHandle, changes: &mut futures::channel::mpsc::UnboundedReceiver<Change>, sid: u64) {
+    loop {
+        if h.read("idle", move |host| host.session(sid).is_some_and(|s| !s.running && s.turn_started.is_none())).unwrap() {
+            return;
+        }
+        let next = smol::block_on(smol::future::or(async { changes.next().await }, async {
+            smol::Timer::after(std::time::Duration::from_secs(30)).await;
+            None
+        }));
+        assert!(next.is_some(), "the turn of session {sid} never ended");
     }
-    ends
 }
 
 /// A system message reaches the agent and its turn ends, with nobody but the Host in the process: the autopilot's brief, a migration's
@@ -87,13 +92,10 @@ fn a_system_message_reaches_the_agent_and_ends_its_turn_with_no_shell() {
     let h = actor.handle();
     let mut changes = h.call("subscribe", |host| host.changes.subscribe()).unwrap();
     h.post(|host| host.send_system(1, "[moe] the brief of card 512".into(), "brief"));
-    let ends = wait_turns(&h, &mut changes, 1);
-    assert_eq!(ends.len(), 1);
-    assert_eq!(ends[0].0, 1);
-    assert_eq!(ends[0].1.as_ref().unwrap()["stopReason"], "end_turn");
+    wait_turn_end(&h, &mut changes, 1);
     assert!(fake.prompts().contains("the brief of card 512"), "{}", fake.prompts());
     let running = h.read("running", |host| host.session(1).map(|s| s.running)).unwrap();
-    assert_eq!(running, Some(true), "the Host marked it running; the end of the turn is the shell's `turn_done` (or the daemon's)");
+    assert_eq!(running, Some(false), "the Host ended the turn itself (card #534): nobody else is listening");
 }
 
 /// A notice for the orchestrator is queued, flushed to the idle coordinator and delivered by the Host: it reaches the agent as one `[moe]`
@@ -123,8 +125,7 @@ fn a_notice_reaches_the_idle_coordinator_urgent_first_and_the_queue_empties() {
         host.session_mut(2).unwrap().running = false;
         host.flush_coordinator(2);
     });
-    let ends = wait_turns(&h, &mut changes, 1);
-    assert_eq!(ends[0].0, 2);
+    wait_turn_end(&h, &mut changes, 2);
     let sent = fake.prompts();
     assert!(sent.contains("[moe] URGENT: the disk is full") && sent.contains("[moe] a worker ended a turn"), "{sent}");
     assert!(sent.find("URGENT").unwrap() < sent.find("a worker ended").unwrap());
@@ -162,5 +163,4 @@ fn a_message_for_an_unknown_session_is_refused_quietly() {
         host.cancel_turn(99);
     });
     barrier(&h);
-    assert!(h.read("done", |host| host.take_done().turn_ends.is_empty()).unwrap());
 }

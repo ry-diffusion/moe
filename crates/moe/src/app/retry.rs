@@ -3,16 +3,12 @@
 //! when the Host parks a continue or a notice, sends the text and shows it.
 
 use gpui::Context;
-use moe_host::retry::{TurnFailure, Transient};
+use moe_host::retry::Transient;
 use moe_host::retry_host::{self, RetrySend, now_secs};
 
 use super::Moe;
 
 impl Moe {
-    /// A worker or orchestrator turn ended (not an idle compaction): the Host books the continue or parks the notice.
-    pub(super) fn transient_turn_end(&mut self, sid: u64, failure: Option<&TurnFailure>, stopped: bool, _cx: &mut Context<Self>) {
-        self.door_retry_turn_ended(sid, failure, stopped, now_secs());
-    }
 
     /// Asks the Host to send the continues that are due (the minute tick calls it). Never waits.
     pub fn retry_tick(&mut self, _cx: &mut Context<Self>) {

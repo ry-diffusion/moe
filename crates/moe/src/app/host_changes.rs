@@ -66,9 +66,6 @@ impl Moe {
         if done.board_dirty {
             self.board_changed(cx);
         }
-        for (sid, r) in done.turn_ends {
-            self.turn_done(sid, r, cx);
-        }
         for c in done.connected {
             self.apply_connected(c, cx);
         }

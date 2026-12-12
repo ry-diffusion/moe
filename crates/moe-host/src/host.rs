@@ -267,6 +267,21 @@ pub struct Host {
     pub changes: Changes,
     /// Results of background work waiting for the UI to apply them (see `work.rs`).
     pub done: Arc<Mutex<crate::work::Done>>,
+    /// Finished workers and reviewers archive themselves (the setting `auto_archive`): the shell posts it when it changes and with every
+    /// minute pass, so a turn that ends with no window decides with the same value (card #534).
+    pub auto_archive: bool,
+    /// Tests only (`test-support`): the command the connect runs instead of an agent under a holder, so the real connect talks to a fake
+    /// agent (card #534). Never present in a release build.
+    #[cfg(any(test, feature = "test-support"))]
+    pub agent_command: Option<AgentCommand>,
+}
+
+/// A program the connect starts in place of the agent (tests only, see [`Host::agent_command`]).
+#[cfg(any(test, feature = "test-support"))]
+#[derive(Clone, Debug)]
+pub struct AgentCommand {
+    pub bin: String,
+    pub args: Vec<String>,
 }
 
 impl Default for Host {
@@ -351,6 +366,9 @@ impl Host {
             runtime: Runtime::start(),
             changes: Changes::default(),
             done: Arc::default(),
+            auto_archive: true,
+            #[cfg(any(test, feature = "test-support"))]
+            agent_command: None,
         }
     }
 

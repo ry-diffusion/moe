@@ -247,6 +247,7 @@ impl Host {
     /// comes back as a mailbox message, so the flag "a heartbeat job is queued?" is decided inside one message and two passes never stack.
     /// What only the shell can do (start a compaction, fence a worker, notify, repaint) is parked in [`crate::work::Done`].
     pub fn minute_pass(&mut self, idle_on: bool, auto_archive: bool, now: SystemTime) {
+        self.auto_archive = auto_archive;
         let due = self.idle_compactions_due(idle_on, now);
         self.halt_idle_agents(idle_on, now);
         let archived = self.stop_finished_agents(None, auto_archive);

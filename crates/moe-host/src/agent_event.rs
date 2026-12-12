@@ -33,6 +33,12 @@ pub enum UiEffect {
     AutopilotDiskLow { free: u64, min: u64, freed: u64 },
     /// The disk is back above the minimum: the low-disk toast goes (card #533).
     AutopilotDiskBack,
+    /// A session started on a folder that was not a project yet (card #534): the project was added; the window saves the settings and looks for its worktrees.
+    ProjectAdded(std::path::PathBuf),
+    /// A turn ended in `dir` (card #534): the inspector's uncommitted-changes count for that folder is read again.
+    RefreshGit(std::path::PathBuf),
+    /// Something needs the user and no card carries it (card #534): a toast with `text`.
+    NeedsYou { text: String },
     /// Relaunch the app now (card #533). The window saves and relaunches; the Host already decided.
     Restart,
 }
