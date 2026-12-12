@@ -5,8 +5,14 @@
 # reusing every compiled dependency (ADR 0008, ADR 0013).
 set -eu
 
-[ "$(uname -s)" = "Darwin" ] || exit 0
-[ -x /bin/cp ] || exit 0
+# macOS clones with APFS (`cp -c`); Linux clones with a reflink where the filesystem has one (btrfs, xfs). `--reflink=always` fails where it
+# cannot, and the script then leaves a clean target/ (ADR 0049 section 6): `--reflink=auto` would silently copy gigabytes instead.
+case "$(uname -s)" in
+    Darwin) CP=/bin/cp; CP_ARGS="-cRp" ;;
+    Linux) CP=$(command -v cp) || exit 0; CP_ARGS="-a --reflink=always" ;;
+    *) exit 0 ;;
+esac
+[ -x "$CP" ] || exit 0
 [ -n "${MOE_PROJECT:-}" ] || exit 0
 [ -f "Cargo.toml" ] || exit 0
 [ -d "$MOE_PROJECT/target" ] || exit 0
@@ -44,7 +50,8 @@ PY
 
 [ -n "$NAMES" ] || exit 0
 
-if ! /bin/cp -cRp "$MOE_PROJECT/target" "./target"; then
+# shellcheck disable=SC2086 # CP_ARGS is a fixed list of flags
+if ! "$CP" $CP_ARGS "$MOE_PROJECT/target" "./target"; then
     rm -rf "./target"
     exit 0
 fi

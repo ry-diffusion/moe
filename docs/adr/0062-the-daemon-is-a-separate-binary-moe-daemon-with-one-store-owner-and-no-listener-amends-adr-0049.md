@@ -28,3 +28,7 @@ ADR 0049 names a `moe daemon` that does not link GPUI. The `moe` binary is the G
 ## Consequences
 
 Easier: the Linux build is a plain Rust binary; the headless core is proven by a test that starts a real process. Harder: until the effects of item 6 move to the Host, an autopilot-driven daemon would run workers whose lease expiry is only logged, so **Autopilot must not be turned on for any project on a daemon until card #541 lands** (it is off by default; `moe-daemon run --help` says so) and this phase ships no installer or service unit (card 2d). Rollback: delete the crate; the only edit in the shell is `boot_host` (a move of code) and the ownership check at the start of `main`.
+
+## Update (card #490)
+
+The Linux arms of ADR 0049 section 6 now exist: `moe-daemon install` writes a `systemd --user` service (`Restart=on-failure`, `KillMode=process`) and warns when `loginctl` linger is off; holders start as transient `systemd-run --user` units when a user manager answers, else with `setsid` (`moe-acp/src/platform/{linux,systemd}.rs`, decisions pure in `systemd.rs`); the worktree setup clones `target/` with `cp --reflink=always` on Linux. The Linux-only tests run in the `linux` CI job. Autopilot is still off on a daemon until #541.
