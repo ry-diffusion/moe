@@ -52,7 +52,10 @@ impl Host {
     /// emptied here; the caller saves the session and calls [`Host::persist_pending`] after the hand-over (a crash
     /// before that keeps the notes stored).
     pub fn take_notices(&mut self, cid: u64) -> Option<String> {
-        if !self.sessions.iter().any(|s| s.id == cid && !s.running && !s.connecting) {
+        // Idle means no turn, connect or reattach in flight and a transcript to write into. A coordinator that is still reattaching
+        // to its held agent has no client yet: a notice taken now would be buffered and the Host would start a second connect.
+        // It stays queued (and stored) until the link lands, which flushes it (ADR 0066).
+        if !self.sessions.iter().any(|s| s.id == cid && !s.turn_active() && s.can_send()) {
             return None;
         }
         let notes = self.coord_queue.remove(&cid).unwrap_or_default();
