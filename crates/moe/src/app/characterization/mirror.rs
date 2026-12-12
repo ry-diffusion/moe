@@ -35,15 +35,16 @@ fn the_mirror_follows_the_writers(cx: &mut TestAppContext) {
 
         let rule = PermRule { verdict: Verdict::Allow, tool: "Bash".into(), pattern: Some("ls *".into()), project: None };
         m.set_perm_rules(vec![rule.clone()], cx);
-        assert_eq!(*m.mirror.perm_rules, vec![rule]);
-
         m.set_keep_awake_mode(KeepAwakeMode::Always, cx);
+        m.set_limit_mode(LimitMode::Migrate, cx);
+        // Card #509: the facts travel in the snapshot the actor publishes after each write; the mirror follows when the shell takes it.
     });
     settle(&m, vcx);
     m.update(vcx, |m, cx| {
+        assert_eq!(*m.mirror.perm_rules, vec![PermRule { verdict: Verdict::Allow, tool: "Bash".into(), pattern: Some("ls *".into()), project: None }]);
         assert_eq!(m.mirror.keep_awake_mode, KeepAwakeMode::Always);
-        m.set_limit_mode(LimitMode::Migrate, cx);
         assert_eq!((m.mirror.limit_mode, m.with_host(|h| h.limit_mode)), (LimitMode::Migrate, LimitMode::Migrate));
         m.set_perm_rules(vec![], cx);
     });
+    settle(&m, vcx);
 }

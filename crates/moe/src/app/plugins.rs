@@ -33,22 +33,28 @@ impl Moe {
         self.door_take_plugin_notes()
     }
 
-    /// Runs what plugins asked for and repaints when their UI changed.
+    /// The 250 ms tick of the shell's own part: toast expiry and the end of the startup screen. The plugin tick itself runs on the
+    /// Host's actor (card #509) and arrives by `Done` (see `apply_plugin_tick`).
     pub(super) fn pump_plugins(&mut self, cx: &mut Context<Self>) {
         if self.pump_toasts() {
             cx.notify();
         }
-        let tick = self.door_plugin_tick();
+        // The session rows are read before the first frame (`Moe::new`) and plugins load in the background (card #319):
+        // the splash only holds for a beat, never for wasm compilation. Bands, panels and menus appear when a plugin is up.
+        if self.booting && self.boot_started.elapsed() > Duration::from_millis(900) {
+            tracing::info!(ms = self.boot_started.elapsed().as_millis() as u64, "startup screen done");
+            self.booting = false;
+            cx.notify();
+        }
+    }
+
+    /// What the plugins asked for since the last tick (the Host dropped the sends to sessions that are not idle): runs the commands and
+    /// repaints when their UI changed.
+    pub(super) fn apply_plugin_tick(&mut self, tick: moe_host::plugin_glue::PluginTick, cx: &mut Context<Self>) {
         for c in tick.commands {
             tracing::info!(?c, "plugin command");
             match c {
-                moe_plugins::Command::Send { session, text } => {
-                    if self.door_plugin_send_ok(session) {
-                        self.send_user(session, text, vec![], cx);
-                    } else {
-                        tracing::warn!(session, "plugin send dropped: no such idle session");
-                    }
-                }
+                moe_plugins::Command::Send { session, text } => self.send_user(session, text, vec![], cx),
                 moe_plugins::Command::Copy(t) => cx.write_to_clipboard(ClipboardItem::new_string(t)),
                 moe_plugins::Command::Open(p) => {
                     if let Err(e) = moe_ui::platform::platform(cx).open_path(std::ffi::OsStr::new(&p)) {
@@ -62,13 +68,6 @@ impl Moe {
                 }
             }
         }
-        // The session rows are read before the first frame (`Moe::new`) and plugins load in the background (card #319):
-        // the splash only holds for a beat, never for wasm compilation. Bands, panels and menus appear when a plugin is up.
-        if self.booting && self.boot_started.elapsed() > Duration::from_millis(900) {
-            tracing::info!(ms = self.boot_started.elapsed().as_millis() as u64, "startup screen done");
-            self.booting = false;
-            cx.notify();
-        }
         // Busy toggles and band changes only repaint; the cards cache reloads when a plugin changed cards.
         if tick.reload_cards {
             self.refresh_cards_cache();
@@ -79,36 +78,6 @@ impl Moe {
         if tick.repaint || tick.reload_cards {
             cx.notify();
         }
-        if self.door_settings_stale() {
-            self.refresh_settings();
-        }
-        // Poll Claude plan usage limits on startup and every 3 minutes in the background.
-        if self.door_limits_due() {
-            self.refresh_claude_limits(cx);
-        }
-    }
-
-    pub fn refresh_claude_limits(&mut self, cx: &mut Context<Self>) {
-        let Some(profiles) = self.door_limits_begin() else { return };
-        cx.spawn(async move |this, cx| {
-            let (fetched, idle_on) = cx.background_executor().spawn(async move { (moe_host::board::fetch_limits(&profiles), moe_host::session::idle_compaction_enabled()) }).await;
-            let _ = this.update(cx, |this, cx| {
-                let mut changed = this.idle_compaction_enabled != idle_on;
-                this.idle_compaction_enabled = idle_on;
-                let applied = this.door_apply_limits(fetched, super::sleep::now_secs());
-                changed |= applied.changed;
-                for (kind, pid) in applied.hit {
-                    this.quota_hit(kind, pid.as_deref(), cx);
-                }
-                for (kind, pid) in applied.free {
-                    this.quota_free_seen(kind, pid.as_deref(), cx);
-                }
-                if changed {
-                    cx.notify();
-                }
-            });
-        })
-        .detach();
     }
 
     /// Reads the board once (cards plus batched events, frames, blockers, council), rebuilds every
