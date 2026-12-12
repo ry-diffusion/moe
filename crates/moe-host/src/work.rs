@@ -45,6 +45,14 @@ pub struct Done {
     /// Limits polls that landed (card #509): the shell takes the idle-compaction flag and repaints.
     pub limits_polled: Vec<crate::sleep_host::LimitsPolled>,
     pub loaded: Vec<Loaded>,
+    /// The minute pass (card #510): sessions whose idle compaction is due, the shell starts them.
+    pub idle_compactions: Vec<u64>,
+    /// Something the minute pass changed that the window shows (a countdown, an archive): repaint.
+    pub repaint: bool,
+    /// Leases that expired (card #510): the Host named what each owes; the shell fences the workers, frees the target and notifies.
+    pub leases_expired: Vec<crate::orchestra::leases::Expired>,
+    /// The board changed under the shell (an orphaned lease released): re-read it.
+    pub board_dirty: bool,
     /// Reattaches that landed (card #508): the Host already checked the generation and took the client; the shell flushes the queue
     /// and listens to the event stream.
     pub reattached: Vec<Reattached>,

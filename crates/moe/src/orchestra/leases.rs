@@ -1,6 +1,5 @@
 use gpui::Context;
 use crate::app::Moe;
-use moe_host::orchestra::leases::{lease_tick_job, release_orphaned_job};
 
 impl Moe {
     /// Brings an automatically archived session back (before a message reaches it); the host decides and writes.
@@ -21,43 +20,26 @@ impl Moe {
         for (project, text) in moe_host::orchestra::drain_gate_notices() {
             self.notify_coordinator(&project, text, true, cx);
         }
-        let now = std::time::SystemTime::now();
-        let idle_on = self.idle_compaction_enabled;
-        let due = self.door_idle_compactions_due(idle_on, now);
-        for sid in due.compact {
-            self.start_idle_compaction(sid, cx);
-        }
-        self.door_halt_idle_agents(idle_on, now);
-        self.stop_finished_agents(None, cx);
-        if due.any_scheduled {
-            cx.notify();
-        }
+        // The Host decides the whole minute (idle compactions, idle and finished agents, the lease check-and-set); what only the
+        // shell can do comes back by `Done` (see `apply_minute`).
+        self.door_minute_pass(self.idle_compaction_enabled, self.auto_archive, std::time::SystemTime::now());
         self.wake_due(cx);
         self.retry_tick(cx);
-        let beats = self.door_lease_beats(now);
-        self.release_orphaned_leases(cx);
-        self.lease_tick(beats, cx);
         self.autopilot_tick(cx);
     }
 
-    /// The awaited check-and-set runs off the UI thread ([`moe_host::orchestra::leases::lease_tick_job`]); the UI
-    /// thread only reacts to the cards that expired.
-    fn lease_tick(&mut self, beats: Vec<(i64, i64)>, cx: &mut Context<Self>) {
-        if !self.door_lease_tick_begin() {
-            return;
+    /// What the minute pass parked (card #510): the compactions that are due and a repaint.
+    pub(crate) fn apply_minute(&mut self, compactions: Vec<u64>, repaint: bool, cx: &mut Context<Self>) {
+        for sid in compactions {
+            self.start_idle_compaction(sid, cx);
         }
-        cx.spawn(async move |this, cx| {
-            let expired = lease_tick_job(beats).await;
-            let _ = this.update(cx, |this, cx| {
-                this.door_lease_tick_end();
-                this.leases_expired(expired, cx);
-            });
-        })
-        .detach();
+        if repaint {
+            cx.notify();
+        }
     }
 
-    fn leases_expired(&mut self, expired: Vec<i64>, cx: &mut Context<Self>) {
-        for e in self.door_expired_leases(expired) {
+    pub(crate) fn leases_expired(&mut self, expired: Vec<moe_host::orchestra::leases::Expired>, cx: &mut Context<Self>) {
+        for e in expired {
             for wid in e.workers {
                 self.stop_fenced_worker(wid, cx);
             }
@@ -76,14 +58,8 @@ impl Moe {
     /// The one rule for a worker that is archived, ended or removed: a card it left in `needs_you` stops holding a
     /// WIP slot (other lanes expire through their lease). A lease write, awaited on moe-io; the board refreshes when it
     /// released something.
-    pub fn release_orphaned_leases(&mut self, cx: &mut Context<Self>) {
-        cx.spawn(async move |this, cx| {
-            let released = release_orphaned_job().await;
-            if !released.is_empty() {
-                let _ = this.update(cx, crate::app::Moe::board_changed);
-            }
-        })
-        .detach();
+    pub fn release_orphaned_leases(&mut self, _cx: &mut Context<Self>) {
+        self.door_release_orphaned_leases();
     }
 
     /// Stops the idle agents of cards past their work lane and archives the ones whose role is over (host).
