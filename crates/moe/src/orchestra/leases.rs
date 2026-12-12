@@ -14,9 +14,18 @@ impl Moe {
     /// what needs GPUI.
     pub fn leases_tick(&mut self, cx: &mut Context<Self>) {
         self.keep_awake_tick();
-        if self.lid_warning_due() && self.notifications {
-            crate::notify::post(&crate::notify::Note { title: self.i18n.t("lid-warning-title"), body: self.i18n.t("lid-warning-body"), target: crate::notify::Target::Lid });
-        }
+        let lid = self.lid_warning_due();
+        cx.spawn(async move |this, cx| {
+            if lid.await == Some(true) {
+                this.update(cx, |this, _| {
+                    if this.notifications {
+                        crate::notify::post(&crate::notify::Note { title: this.i18n.t("lid-warning-title"), body: this.i18n.t("lid-warning-body"), target: crate::notify::Target::Lid });
+                    }
+                })
+                .ok();
+            }
+        })
+        .detach();
         for (project, text) in moe_host::orchestra::drain_gate_notices() {
             self.notify_coordinator(&project, text, true, cx);
         }

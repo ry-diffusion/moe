@@ -68,7 +68,8 @@ use std::path::Path;
 //   door_add_agent_profile, door_refresh_search_snapshots, door_stop_finished_agents.
 // #538a: 31 -> 27 (chat_cwd, reviewer_live, workers_to_nudge and unbriefed_workers read the snapshot: the launch resume and the promotion decide on the last published state).
 // #538b: 27 -> 23 (profile_label and the search snapshots read the snapshot; adding an account and stopping the finished agents are posted).
-const BASELINE: usize = 23;
+// #538c: 23 -> 20 (auto_continue is in the snapshot; the keep-awake bridge is posted and drained by the barrier before the restart; the lid warning is asked by a future in the tick's spawn).
+const BASELINE: usize = 20;
 
 fn door() -> String {
     std::fs::read_to_string(Path::new(env!("CARGO_MANIFEST_DIR")).join("src/app/host_door.rs")).expect("host_door.rs")
