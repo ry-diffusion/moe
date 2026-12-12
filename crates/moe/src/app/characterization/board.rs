@@ -158,3 +158,27 @@ fn spawn_coordinator_returns_its_id_asynchronously(cx: &mut TestAppContext) {
     let id = super::finish(&m, vcx, task).expect("the host answered");
     assert_eq!(m.update(vcx, |m, _| m.coordinator(&project)), Some(id));
 }
+
+/// Card #540: `/clear` on a coordinator reads the board on moe-io and builds the prompt on the Host. The UI call waits for neither: the
+/// conversation is cleared, with the fresh briefing, when the answer lands.
+#[gpui::test]
+fn clearing_a_coordinator_builds_its_briefing_off_the_ui_thread(cx: &mut TestAppContext) {
+    let (m, vcx) = moe(cx);
+    let project = "/nonexistent/540-clear";
+    new_card(project, "the card the briefing names");
+    let boss = super::add_session(&m, vcx, "clear-boss", "coordinator", project);
+    let waits = moe_host::actor::blocking_calls();
+    m.update(vcx, |m, cx| m.clear_session(boss, cx));
+    assert_eq!(moe_host::actor::blocking_calls(), waits, "the call did not wait for the mailbox");
+    // The board read is a job on moe-io and its wake-up reaches the executor from that thread: settle until the chain (read, Host, edit) is through.
+    let mut preamble = None;
+    for _ in 0..50 {
+        moe_host::store::with("test: drain", |_| Ok(()));
+        super::settle(&m, vcx);
+        preamble = m.update(vcx, |m, _| m.with_host(|h| h.sessions.iter().find(|s| s.id == boss).and_then(|s| s.preamble.clone())));
+        if preamble.is_some() {
+            break;
+        }
+    }
+    assert!(preamble.is_some_and(|p| p.contains("the card the briefing names")), "the briefing carries the board as it is now");
+}

@@ -259,10 +259,10 @@ impl Moe {
 impl Moe {
     // ---- migrate (ADR 0017/0018) ----
     /// The coordinator's prompt for a migration: the board of `cwd` with the sessions on it.
-    pub(crate) fn door_coordinator_prompt(&self, cwd: &std::path::Path, cards: &[moe_db::Card]) -> String {
-        self.hread("door_coordinator_prompt", move |host| {
-        let board = moe_host::orchestra::cards_json(cards, &host.sessions);
-        moe_host::orchestra::coordinator_prompt(cwd, &board)
+    pub(crate) fn door_coordinator_prompt(&self, cwd: std::path::PathBuf, cards: Vec<moe_db::Card>) -> impl std::future::Future<Output = Option<String>> + Send + 'static + use<> {
+        self.hcall_async("door_coordinator_prompt", move |host| {
+            let board = moe_host::orchestra::cards_json(&cards, &host.sessions);
+            moe_host::orchestra::coordinator_prompt(&cwd, &board)
         })
     }
 

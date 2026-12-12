@@ -35,7 +35,8 @@ use std::path::Path;
 // #540b: 61 -> 60 (spawn_coordinator and promote_to_orchestrator read the board on moe-io and build its JSON on the Host, answered by a future; start_orchestrator selects the new id when it lands).
 // #540c: 60 -> 58 (board_command answers by a future: the user move and the fenced landing are messages awaited in a spawn; the snapshot is checked and applied in one message).
 // #540d: 58 -> 57 (cached_card is gone: the gates, the resume, the council and the design tools ask the Host as a message and decide on the answer; board_list reads its cards and WIP off the UI thread).
-const BASELINE: usize = 57;
+// #540e: 57 -> 56 (/clear on a coordinator reads the board on moe-io and builds its briefing on the Host, awaited in a spawn).
+const BASELINE: usize = 56;
 
 fn door() -> String {
     std::fs::read_to_string(Path::new(env!("CARGO_MANIFEST_DIR")).join("src/app/host_door.rs")).expect("host_door.rs")
