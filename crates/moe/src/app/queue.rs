@@ -13,9 +13,12 @@ impl Moe {
         self.door_persist_pending();
     }
 
-    /// Puts back what a previous run left pending (once, after the sessions load); see `Host::restore_pending`.
+    /// Puts back what a previous run left pending, as the Host does at startup. Tests simulate a restart with it.
+    #[cfg(test)]
     pub(super) fn restore_pending(&mut self) {
-        self.door_restore_pending();
+        self.with_host(|h| {
+            h.restore_pending();
+        });
     }
 
     /// Sends what `restore_pending` brought back to the sessions that are idle.

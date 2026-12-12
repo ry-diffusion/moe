@@ -408,7 +408,6 @@ impl Moe {
         })
         .detach();
         self.worker_resumed(sid, cx);
-        self.ensure_ticking(cx);
         cx.notify();
     }
 

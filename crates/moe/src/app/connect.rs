@@ -101,7 +101,6 @@ impl Moe {
         }
         // Work the agent does on its own (a background task woke it) counts as activity.
         self.edit(sid, SessionEdit::TouchActivityIfAwake);
-        self.ensure_ticking(cx);
         // The host path (ADR 0049, 1.6): what the fold just changed reaches the client mirror as events.
         if moe_host::read::host_sessions_enabled() {
             self.sync_session_mirror(cx);
@@ -187,8 +186,8 @@ impl Moe {
         let Some((limit_text, stop, cwd)) = self.door_record_turn_end(sid, &resp, secs) else { return };
         if let Some(text) = limit_text {
             self.turn_failed(sid, &text, None, cx);
-        } else if self.door_any_asleep() {
-            self.save_cuts();
+        } else {
+            self.door_save_cuts_if_asleep();
         }
         self.save(sid);
         self.transient_turn_end(sid, failure.as_ref(), stopped || cancelled, cx);

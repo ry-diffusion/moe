@@ -174,9 +174,16 @@ fn a_migration_decided_on_the_host_sends_its_handoff_first(cx: &mut TestAppConte
             h.set_lang(moe_i18n::Lang::En);
         });
     });
-    m.update(vcx, |m, cx| {
-        m.send_user(id, "first".into(), vec![], cx);
-        m.send_user(id, "second".into(), vec![], cx);
+    // Two messages the user already sent and that wait in the queue: set up on the Host, not by `send_user`, which races the connect
+    // that a send starts (whether the text reached the transcript before the migration depended on how fast the connect failed).
+    m.update(vcx, |m, _| {
+        m.with_host(|h| {
+            let s = h.sessions.iter_mut().find(|s| s.id == id).unwrap();
+            for text in ["first", "second"] {
+                s.t.push_user(text.into(), vec![]);
+                s.queued.push(moe_host::session::PendingMessage::new(text.into(), vec![], None));
+            }
+        });
     });
     settle(&m, vcx);
     // The second half of a cross-engine migration (the `git status` came back): it runs whole on the actor.

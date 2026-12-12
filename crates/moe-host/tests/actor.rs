@@ -586,3 +586,183 @@ fn actions_for_a_session_the_host_does_not_have_are_refused_quietly() {
     assert_eq!((n, parked), (1, 0));
     assert!(h.call("still serving", |_| true).unwrap(), "the actor is alive");
 }
+
+// ---- card #509: sleep, limits and the probe run whole on the actor ----
+
+const NOW: i64 = 1_800_000_000;
+
+fn sleep_effects(h: &HostHandle) -> Vec<moe_host::sleep_host::SleepEffect> {
+    h.call("effects", |host| host.take_done().sleep_effects).unwrap()
+}
+
+/// A plan limit on a running turn puts the agent to sleep and cuts the turn; the wake sends "continue" to the cut session, once.
+/// The mailbox is FIFO, so `call` is the barrier: no sleeps.
+#[test]
+fn a_quota_limit_puts_the_agent_to_sleep_and_the_wake_continues_the_cut_turn() {
+    use moe_core::sleep::Wake;
+    use moe_host::sleep_host::SleepEffect;
+    let actor = actor_with(&["a", "b"]);
+    let h = actor.handle();
+    h.call("running", |host| host.sessions[0].running = true).unwrap();
+    h.post(|host| host.turn_failed(1, "You've hit your usage limit", None, NOW));
+    let (until, cut, idle_cut) = h.read("state", |host| (host.sleeps.until("claude"), host.sessions[0].sleep_cut, host.sessions[1].sleep_cut)).unwrap();
+    assert!(until.is_some_and(|u| u > NOW), "{until:?}");
+    assert!(cut && !idle_cut, "only the running turn is cut");
+    let effects = sleep_effects(&h);
+    assert!(matches!(effects.as_slice(), [SleepEffect::Asleep { first: true, sessions: 2, .. }]), "{effects:?}");
+    // A second failure of the same account is not a first sleep: no second note to the orchestrator.
+    h.post(|host| host.turn_failed(2, "You've hit your usage limit", None, NOW + 1));
+    let effects = sleep_effects(&h);
+    assert!(effects.iter().all(|e| !matches!(e, SleepEffect::Asleep { first: true, .. })), "{effects:?}");
+
+    // The turn ended (the cut one is no longer running): waking sends "continue" to it and clears the sleep.
+    h.call("ended", |host| host.sessions[0].running = false).unwrap();
+    h.post(|host| host.wake_now(1));
+    let (until, cut) = h.read("state", |host| (host.sleeps.until("claude"), host.sessions[0].sleep_cut)).unwrap();
+    assert_eq!((until, cut), (None, false));
+    let effects = sleep_effects(&h);
+    // Session 2 failed while the account slept, so its turn was cut too: both continue, in id order.
+    assert!(matches!(effects.as_slice(), [SleepEffect::Send { sid: 1, wake: Wake::Continue }, SleepEffect::Send { sid: 2, wake: Wake::Continue }]), "{effects:?}");
+    // Waking again changes nothing.
+    h.post(|host| host.wake_now(1));
+    assert!(sleep_effects(&h).is_empty());
+}
+
+#[test]
+fn in_migrate_mode_a_quota_limit_asks_for_the_toast_and_does_not_sleep() {
+    use moe_host::sleep_host::SleepEffect;
+    let actor = actor_with(&["a"]);
+    let h = actor.handle();
+    h.post(|host| host.limit_mode = moe_core::sleep::LimitMode::Migrate);
+    h.post(|host| host.turn_failed(1, "You've hit your usage limit", None, NOW));
+    assert_eq!(h.read("until", |host| host.sleeps.until("claude")).unwrap(), None);
+    let effects = sleep_effects(&h);
+    assert!(matches!(effects.as_slice(), [SleepEffect::SuggestMigration { agent: AgentKind::Claude, profile: None }]), "{effects:?}");
+}
+
+/// The probe answers on the actor: a window still blocked pushes the sleep back; no blocking window (or no answer) wakes; an answer for
+/// a sleep that changed meanwhile is dropped.
+#[test]
+fn the_probe_answer_pushes_the_sleep_back_or_wakes_it_on_the_actor() {
+    let actor = actor_with(&["a"]);
+    let h = actor.handle();
+    h.call("asleep", |host| {
+        host.sleeps.put("claude", NOW - 10);
+        host.sleep_probing.insert("claude".into());
+    })
+    .unwrap();
+    // The sleep was moved since the probe started: its answer is ignored, the flag clears.
+    h.post(|host| host.sleep_probed("claude".into(), NOW - 99, None, NOW));
+    let (until, probing) = h.read("state", |host| (host.sleeps.until("claude"), host.sleep_probing.contains("claude"))).unwrap();
+    assert_eq!((until, probing), (Some(NOW - 10), false));
+    // No limits came back: the agent wakes.
+    h.post(|host| host.sleep_probed("claude".into(), NOW - 10, None, NOW));
+    assert_eq!(h.read("until", |host| host.sleeps.until("claude")).unwrap(), None);
+}
+
+#[test]
+fn a_due_sleep_of_an_unknown_agent_wakes_without_a_probe_and_the_flag_is_a_cas() {
+    let actor = actor_with(&[]);
+    let h = actor.handle();
+    h.call("ghost", |host| {
+        host.sleeps.put("ghost", NOW - 3600);
+        host.wake_due(NOW);
+    })
+    .unwrap();
+    assert_eq!(h.read("state", |host| (host.sleeps.until("ghost"), host.sleep_probing.len())).unwrap(), (None, 0));
+    // A probe already running for the key: a second tick starts nothing.
+    let n = h
+        .call("busy", |host| {
+            host.sleeps.put("claude", NOW - 3600);
+            host.sleep_probing.insert("claude".into());
+            host.wake_due(NOW);
+            host.sleeps.until("claude")
+        })
+        .unwrap();
+    assert_eq!(n, Some(NOW - 3600));
+}
+
+/// An action for a session the Host does not have yet (the UI was faster than the Host): refused quietly, no panic.
+#[test]
+fn sleep_actions_for_a_session_the_host_does_not_have_are_refused_quietly() {
+    let actor = actor_with(&[]);
+    let h = actor.handle();
+    h.post(|host| host.wake_now(404));
+    h.post(|host| host.turn_failed(404, "You've hit your usage limit", None, NOW));
+    assert!(h.read("barrier", |host| host.sleeps.is_empty()).unwrap());
+    assert!(sleep_effects(&h).is_empty());
+}
+
+// ---- card #509: startup, ticks and the mirror's facts run on the actor ----
+
+/// The startup restores the saved sessions on the actor and reads their transcripts off it; the shell hears by `Done`. The wait is the
+/// Host's own change channel, not a sleep.
+#[test]
+fn the_startup_restores_the_saved_sessions_and_loads_their_transcripts_on_the_actor() {
+    use futures::StreamExt as _;
+    moe_host::lifecycle::NO_TIMERS.store(true, Ordering::Relaxed);
+    let mut saved = session(900, "startup-509");
+    saved.t.push_user("before the restart".into(), vec![]);
+    moe_host::store::save(&saved, None);
+    moe_host::store::flush();
+
+    let actor = actor_with(&[]);
+    let h = actor.handle();
+    let mut changes = h.call("subscribe", |host| host.changes.subscribe()).unwrap();
+    h.post(Host::startup);
+    // The restore is on the actor: it is there, still loading, when the barrier returns.
+    let (restored, loading) = h.read("restored", |host| host.sessions.iter().find(|s| s.key == "startup-509").map_or_default(|s| (true, s.transcript_loading))).unwrap();
+    assert!(restored && loading, "the saved session is back and its transcript is being read");
+    let loaded = loop {
+        let Some(moe_host::host::Change::Done) = futures::executor::block_on(changes.next()) else { continue };
+        let done = h.call("take", |host| host.take_done()).unwrap();
+        if let Some(l) = done.loaded.into_iter().next() {
+            break l;
+        }
+    };
+    assert!(loaded.probe.is_some_and(|p| p.is::<moe_host::lifecycle::LaunchProbe>()), "the launch probe ran beside the read");
+    let n = h
+        .call("apply", move |host| {
+            host.apply_loaded(loaded.transcripts);
+            host.sessions.iter().find(|s| s.key == "startup-509").map(|s| (s.transcript_loaded, s.t.items.len()))
+        })
+        .unwrap();
+    assert_eq!(n, Some((true, 1)));
+    assert!(!h.read("timers", |host| host.timers_started).unwrap(), "the tests' switch kept the timers off");
+}
+
+/// The 1 s tick ends a wake that has been silent for 10 minutes, and says whether anything still works.
+#[test]
+fn the_session_tick_ends_a_silent_wake_and_reports_work_on_the_actor() {
+    let actor = actor_with(&["a", "b"]);
+    let h = actor.handle();
+    let (before, after, quiet) = h
+        .call("tick", |host| {
+            host.sessions[0].t.awake = Some(1);
+            host.sessions[0].last_activity = std::time::SystemTime::now() - Duration::from_secs(601);
+            host.sessions[1].t.awake = Some(2);
+            let before = host.tick_sessions();
+            let after = host.sessions[0].t.awake;
+            host.sessions[1].t.awake = None;
+            (before, after, host.tick_sessions())
+        })
+        .unwrap();
+    assert!(before, "the recent wake still works");
+    assert_eq!(after, None, "the silent one ended");
+    assert!(!quiet);
+}
+
+/// What the shell's mirror copies travels in the snapshot the actor publishes, so nothing asks the actor for it.
+#[test]
+fn the_mirror_facts_travel_in_the_snapshot() {
+    let actor = actor_with(&[]);
+    let h = actor.handle();
+    h.post(|host| {
+        host.limit_mode = moe_core::sleep::LimitMode::Migrate;
+        host.projects.push("/tmp/p-509".into());
+    });
+    h.read("barrier", |_| ()).unwrap();
+    let snap = h.snapshot();
+    assert_eq!(snap.limit_mode, moe_core::sleep::LimitMode::Migrate);
+    assert!(snap.projects.iter().any(|p| p.ends_with("p-509")));
+}

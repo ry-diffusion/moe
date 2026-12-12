@@ -114,6 +114,12 @@ pub struct Snapshot {
     pub discovered_models: std::collections::HashMap<moe_acp::AgentKind, Vec<crate::session::ModelOpt>>,
     /// What the plugins show and what they add to every agent (card #514): the Host owns it, the views read panels and bands from it.
     pub plugin_shared: Arc<Mutex<moe_plugins::Shared>>,
+    /// What the shell's mirror copies (card #509): the project folders, the permission rules, the agent accounts and two modes.
+    pub projects: Vec<std::path::PathBuf>,
+    pub perm_rules: Vec<moe_core::permrules::PermRule>,
+    pub agent_profiles: Vec<crate::accounts::AgentProfile>,
+    pub keep_awake_mode: crate::keep_awake::KeepAwakeMode,
+    pub limit_mode: moe_core::sleep::LimitMode,
 }
 
 impl moe_proto::SessionsRead for Snapshot {
@@ -148,6 +154,11 @@ impl Snapshot {
             thinking_display: h.thinking_display.clone(),
             discovered_models: h.discovered_models.clone(),
             plugin_shared: h.plugins.shared.clone(),
+            projects: h.projects.clone(),
+            perm_rules: h.perm_rules.clone(),
+            agent_profiles: h.agent_profiles.clone(),
+            keep_awake_mode: h.keep_awake_mode,
+            limit_mode: h.limit_mode,
         }
     }
 

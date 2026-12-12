@@ -23,34 +23,23 @@ pub fn agent_profiles(m: &moe_ui::mirror::ShellMirror) -> Vec<AgentProfile> {
 }
 
 impl Moe {
-    /// Brings the mirror up to date with the host. Cheap when nothing changed (small list compares); called by
-    /// the writers, never by a view.
+    /// Brings the mirror up to date with the snapshot the Host published (card #509: the facts travel in it, nothing asks the actor).
+    /// Cheap when nothing changed (small list compares); called by the writers and on every snapshot refresh, never by a view.
     pub fn sync_mirror(&mut self) {
-        let f = self.door_mirror_facts();
-        self.apply_mirror_facts(&f);
-    }
-
-    /// `sync_mirror` for a handler: asks the Host without waiting and copies the facts in when they arrive (card #507).
-    pub fn sync_mirror_later(&self, cx: &mut gpui::Context<Self>) {
-        let facts = self.door_mirror_facts_async();
-        cx.spawn(async move |this, cx| {
-            let Some(f) = facts.await else { return };
-            this.update(cx, |this, cx| {
-                this.apply_mirror_facts(&f);
-                cx.notify();
-            })
-            .ok();
-        })
-        .detach();
-    }
-
-    fn apply_mirror_facts(&mut self, f: &crate::app::host_door::MirrorFacts) {
-        replace(&mut self.mirror.projects, &f.projects);
-        replace(&mut self.mirror.perm_rules, &f.perm_rules);
-        let profiles: Vec<ProfileInfo> = f.profiles.iter().map(profile_info).collect();
+        let snap = self.snap.clone();
+        replace(&mut self.mirror.projects, &snap.projects);
+        replace(&mut self.mirror.perm_rules, &snap.perm_rules);
+        let profiles: Vec<ProfileInfo> = snap.agent_profiles.iter().map(profile_info).collect();
         replace(&mut self.mirror.agent_profiles, &profiles);
-        self.mirror.keep_awake_mode = f.keep_awake_mode;
-        self.mirror.limit_mode = f.limit_mode;
+        self.mirror.keep_awake_mode = snap.keep_awake_mode;
+        self.mirror.limit_mode = snap.limit_mode;
+    }
+
+    /// `sync_mirror` for a handler that only posted its change: the actor republishes after it and wakes the shell, which syncs from the
+    /// new snapshot (`refresh_snapshot`); this folds in what is already there and repaints.
+    pub fn sync_mirror_later(&mut self, cx: &mut gpui::Context<Self>) {
+        self.sync_mirror();
+        cx.notify();
     }
 
     /// The plugin list, which the plugin host owns behind a lock: copied when a plugin tick reports a change.

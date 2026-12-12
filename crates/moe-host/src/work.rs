@@ -8,15 +8,7 @@ use std::time::Duration;
 
 use crate::checks::{self, Watch};
 use crate::host::{Change, Host};
-use crate::limits::PlanLimits;
 use crate::store::{self, LoadedTranscript};
-
-/// What an agent's quota probe found, for the sleep keyed `key` whose reset was `expected_reset`.
-pub struct SleepProbed {
-    pub key: String,
-    pub expected_reset: i64,
-    pub limits: Option<PlanLimits>,
-}
 
 /// A transcript read, with whatever the caller probed beside it (an opaque payload the shell downcasts).
 pub struct Loaded {
@@ -46,7 +38,12 @@ pub struct Done {
     pub checks: Vec<(String, Result<Option<String>, String>)>,
     /// `Some(None)`: the read ran and failed; the in-flight flag must still clear.
     pub settings: Option<(Option<Vec<(String, String)>>, u64)>,
-    pub sleeps: Vec<SleepProbed>,
+    /// What the Host did to the sleeps (card #509): the shell shows the toast, tells the orchestrator and sends what a woken session sends.
+    pub sleep_effects: Vec<crate::sleep_host::SleepEffect>,
+    /// Plugin ticks with something to run or draw (card #509): the shell runs the commands and repaints.
+    pub plugin_ticks: Vec<crate::plugin_glue::PluginTick>,
+    /// Limits polls that landed (card #509): the shell takes the idle-compaction flag and repaints.
+    pub limits_polled: Vec<crate::sleep_host::LimitsPolled>,
     pub loaded: Vec<Loaded>,
     /// Reattaches that landed (card #508): the Host already checked the generation and took the client; the shell flushes the queue
     /// and listens to the event stream.
@@ -107,19 +104,6 @@ impl Host {
             .spawn(async move {
                 let rows = store::load_settings().await;
                 done.lock().unwrap_or_else(std::sync::PoisonError::into_inner).settings = Some((rows, started));
-                changes.notify(Change::Done);
-            })
-            .detach();
-    }
-
-    /// Asks the agent's account for its limits (blocking calls, run off the host thread) and parks the answer.
-    pub fn probe_sleep(&self, key: String, expected_reset: i64, fetch: impl FnOnce() -> Option<PlanLimits> + Send + 'static) {
-        let done = self.done.clone();
-        let changes = self.changes.clone();
-        self.runtime
-            .spawn(async move {
-                let limits = smol::unblock(fetch).await;
-                done.lock().unwrap_or_else(std::sync::PoisonError::into_inner).sleeps.push(SleepProbed { key, expected_reset, limits });
                 changes.notify(Change::Done);
             })
             .detach();

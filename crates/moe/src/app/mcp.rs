@@ -248,7 +248,7 @@ mod tests {
     fn a_coordinator_running_since_before_the_upgrade_keeps_its_role() {
         // At launch: "old" (live holder, old env) is left tokenless, "idle" (no agent) is minted.
         let rows = [("old", false, true), ("idle", false, false), ("gone", true, false)];
-        assert_eq!(super::super::startup_token_keys(&rows), ["idle"]);
+        assert_eq!(moe_host::lifecycle::startup_token_keys(&rows), ["idle"]);
         let sessions = [(1, "old", "coordinator"), (2, "idle", "coordinator")];
         let tokens = vec![("idle".to_string(), "ti".to_string())];
         // The running coordinator calls with its key only: it keeps coordinator, so it can still orchestrate.
