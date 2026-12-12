@@ -120,7 +120,7 @@ impl Moe {
             cx.background_executor().spawn(async move { clean_target(&w) }).detach();
         }
         if plan.consequences {
-            self.consequences_before_integrate(&card, false, cx);
+            self.consequences_before_integrate(&card, false);
         }
         if let Some(wid) = plan.stop_worker {
             tracing::info!(card = id, sid = wid, "card back to inbox: stopping the old worker's agent");
@@ -559,7 +559,7 @@ impl Moe {
                     Ok(job) => job,
                     Err(IntegrateRefusal::Said(e)) => return Err(e),
                     Err(IntegrateRefusal::NeedsReport(card, msg)) => {
-                        self.consequences_before_integrate(&card, true, cx);
+                        self.consequences_before_integrate(&card, true);
                         return Err(msg);
                     }
                 };
@@ -771,18 +771,50 @@ impl Moe {
         // Every refusal is behind us. Kept so Autopilot can re-spawn the card with its last
         // brief, including after the consequences gate below holds it for an answer.
         moe_host::store::log_card("brief", id, "brief", &brief);
+        // The gate is decided on the Host (card #511) and answers when the actor has it: nothing here waits. What follows it runs when the
+        // answer lands, and re-checks the refusals first: a second spawn that went through the same tick meanwhile has taken the slot.
+        let gate = self.consequences_gate(&card, a["acknowledged"].as_bool().unwrap_or(false));
+        let (tx, rx) = futures::channel::oneshot::channel();
+        let project = project.to_path_buf();
+        let agent_arg = a["agent"].as_str().and_then(AgentKind::from_code);
+        cx.spawn(async move |this, cx| {
+            let gated = gate.await;
+            let _ = this.update(cx, move |this, cx| match gated {
+                Err(e) => {
+                    let _ = tx.send(Err(e));
+                }
+                Ok(Some(held)) => {
+                    let _ = tx.send(Ok(held));
+                }
+                Ok(None) => match this.spawn_worker_go(&project, id, brief, agent_arg, from, free, cx) {
+                    Ok(inner) => {
+                        cx.spawn(async move |_, _| {
+                            let _ = tx.send(inner.await.unwrap_or_else(|_| Err("moe is closing".into())));
+                        })
+                        .detach();
+                    }
+                    Err(e) => {
+                        let _ = tx.send(Err(e));
+                    }
+                },
+            });
+        })
+        .detach();
+        Ok(rx)
+    }
+
+    /// `spawn_worker` past the consequences gate: the card is read again, the refusals run again (the gate answered a moment later), then the
+    /// base branch, the session and the lease.
+    fn spawn_worker_go(&mut self, project: &Path, id: i64, brief: String, agent_arg: Option<AgentKind>, from: Option<u64>, free: Option<u64>, cx: &mut Context<Self>) -> Result<futures::channel::oneshot::Receiver<Result<String, String>>, String> {
+        let card = self.cached_card(id).ok_or("no such card")?;
+        self.door_spawn_refusal(project, &card, free)?;
         let caller_agent = from.and_then(|f| self.door_session_agent(f));
-        if let Some(held) = self.consequences_gate(&card, a["acknowledged"].as_bool().unwrap_or(false), cx)? {
-            let (tx, rx) = futures::channel::oneshot::channel();
-            let _ = tx.send(Ok(held));
-            return Ok(rx);
-        }
         let base = base_branch(project).ok_or("no base branch yet: ask the user which branch the work starts from and merges into (suggest develop or main), then call set_base_branch")?;
         // Paths are known up front; the git work (worktree add) runs in the background below.
         let (dir, branch) = (worktree_dir(project, id), format!("moe/card-{id}"));
         // The user's pick for workers (project override, else global) wins over the orchestrator's.
         let (picked, raw_model) = role_pick(project, "worker");
-        let agent = picked.or_else(|| a["agent"].as_str().and_then(AgentKind::from_code)).or(caller_agent).unwrap_or(self.agent);
+        let agent = picked.or(agent_arg).or(caller_agent).unwrap_or(self.agent);
         let model = raw_model.filter(|_| picked.is_some_and(|p| p == agent));
         // Autopilot spawns with no caller; the worker still nests under the orchestrator in the sidebar.
         let parent = from.or_else(|| self.coordinator(project));

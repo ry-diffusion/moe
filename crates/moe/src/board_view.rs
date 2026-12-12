@@ -309,7 +309,7 @@ impl Moe {
         self.board = Some(project);
         self.deselect();
         let (cards, revs) = self.refresh_board();
-        self.ensure_consequences(&cards, &revs, cx);
+        self.ensure_consequences(&cards, &revs);
         cx.notify();
     }
 
