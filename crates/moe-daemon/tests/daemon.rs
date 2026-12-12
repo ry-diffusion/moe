@@ -81,8 +81,13 @@ struct Daemon {
 
 impl Daemon {
     fn start(home: &Home, tag: &str) -> Self {
+        Self::start_with(home, tag, &[])
+    }
+
+    fn start_with(home: &Home, tag: &str, extra: &[&str]) -> Self {
         let stderr = home.root.join(format!("{tag}.stderr"));
         let mut cmd = home.command();
+        cmd.args(extra);
         cmd.stdout(Stdio::piped()).stderr(Stdio::from(std::fs::File::create(&stderr).unwrap()));
         let mut child = cmd.spawn().expect("start moe-daemon");
         let out = child.stdout.take().unwrap();
@@ -303,36 +308,94 @@ fn a_data_dir_outside_the_expected_one_opens_nothing() {
     assert!(!home.data_dir().exists(), "the data directory was not even created");
 }
 
-/// Card #488 (ADR 0063): with `remote.enabled` the daemon of a test build serves protocol v1 over WebSocket, on 127.0.0.1 only. The listener
-/// exists only in this build (`test-listener`, which this crate's tests enable); a shipped daemon cannot open it until card #489. Ping and a
-/// command the daemon does not serve yet both come back typed, over `MessagePack` in binary frames.
+impl Home {
+    /// A `moe-daemon` subcommand (`pair`, `devices`, `revoke`, ...) on this HOME.
+    fn cli(&self, args: &[&str]) -> Command {
+        let mut c = Command::new(BIN);
+        c.args(args).env("HOME", &*self.root).env("MOE_SOCK", self.sock());
+        for var in ["XDG_DATA_HOME", "XDG_STATE_HOME", "XDG_CACHE_HOME", "XDG_CONFIG_HOME"] {
+            c.env_remove(var);
+        }
+        c.stdin(Stdio::null());
+        c
+    }
+
+    /// Pairs a device straight into this HOME's store: its token.
+    fn seed_device(&self, name: &str, scope: &str) -> String {
+        let db = moe_db::Db::open(&self.db_path()).expect("seed db");
+        let token = moe_daemon::secret::Token::generate().unwrap();
+        let now = moe_db::now();
+        db.add_device(&moe_db::DeviceRow { id: format!("d-{name}"), name: name.into(), token_hash: token.hash().as_hex().into(), scope: scope.into(), created_at: now, last_seen: now, last_addr: None }).unwrap();
+        token.expose().to_string()
+    }
+}
+
+fn upgrade(addr: &str, path: &str, token: Option<&str>) -> Result<tungstenite::WebSocket<std::net::TcpStream>, u16> {
+    use tungstenite::client::IntoClientRequest as _;
+    let tcp = std::net::TcpStream::connect(addr).unwrap();
+    tcp.set_read_timeout(Some(Duration::from_secs(20))).unwrap();
+    let mut req = format!("ws://{addr}{path}").into_client_request().unwrap();
+    if let Some(t) = token {
+        req.headers_mut().insert("Authorization", format!("Bearer {t}").parse().unwrap());
+    }
+    tungstenite::client(req, tcp).map(|(ws, _)| ws).map_err(|e| match e {
+        tungstenite::HandshakeError::Failure(tungstenite::Error::Http(r)) => r.status().as_u16(),
+        other => panic!("{other:?}"),
+    })
+}
+
+/// Cards #488 and #489: `--listen` is the only way to a listener. With no device paired the daemon refuses to open it and says why; with one it
+/// binds 127.0.0.1 only, every request needs the device's token, and a `moe-daemon revoke` run from another process closes the open socket.
 #[test]
-fn a_test_build_serves_v1_on_loopback_when_remote_is_enabled_and_answers_typed() {
+fn listen_needs_a_paired_device_binds_loopback_only_and_a_revoke_from_the_shell_closes_the_socket() {
     use moe_proto::{ClientKind, Command as Cmd, CommandFrame, Envelope, ErrorCode, Event, Hello, HelloFrame, PROTOCOL, Reply, RequestId, WelcomeFrame};
 
     if !real_binary() {
         return;
     }
+    // 1. No device: no listener, and the ready line says why. (The old `remote.enabled` setting opens nothing either.)
     let home = Home::new("n");
     {
         let db = moe_db::Db::open(&home.db_path()).expect("seed db");
         db.set_setting("remote.enabled", "true").unwrap();
     }
-    let mut d = Daemon::start(&home, "net");
+    {
+        let mut d = Daemon::start(&home, "off");
+        let ready = d.event("ready", 60);
+        assert_eq!(ready["remote_enabled"], false, "{ready}");
+        d.sigterm();
+        d.event("stopped", 30);
+        d.wait_exit(30);
+    }
+    {
+        let mut d = Daemon::start_with(&home, "refused", &["--listen"]);
+        let ready = d.event("ready", 60);
+        assert_eq!(ready["remote_enabled"], false, "{ready}");
+        assert!(ready["remote_refused"].as_str().is_some_and(|r| r.contains("no device is paired")), "{ready}");
+        assert_eq!(network_sockets(d.child.id()), Vec::<String>::new(), "no device, no socket");
+        d.sigterm();
+        d.event("stopped", 30);
+        d.wait_exit(30);
+    }
+
+    // 2. A paired device: the listener opens, on loopback.
+    let token = home.seed_device("laptop", "control");
+    let mut d = Daemon::start_with(&home, "net", &["--listen"]);
     let ready = d.event("ready", 60);
     assert_eq!(ready["remote_enabled"], true, "{ready}\n{}", d.log());
     let addr = ready["remote_addr"].as_str().expect("the ready line says where it listens").to_string();
     assert!(addr.starts_with("127.0.0.1:"), "{addr}");
-
-    // Every network socket the daemon has is on loopback.
     let socks = network_sockets(d.child.id());
     assert!(!socks.is_empty() && socks.iter().all(|l| l.contains("127.0.0.1") && !l.contains("*:") && !l.contains("0.0.0.0")), "{socks:?}");
 
-    let tcp = std::net::TcpStream::connect(&addr).unwrap();
-    tcp.set_read_timeout(Some(Duration::from_secs(20))).unwrap();
-    let (mut ws, _) = tungstenite::client(format!("ws://{addr}/v1"), tcp).expect("upgrade");
-    let mut send = |bytes: Vec<u8>| ws.send(tungstenite::Message::Binary(bytes.into())).unwrap();
-    send(HelloFrame { hello: Hello { protocol: PROTOCOL, client: ClientKind::Desktop, resume_from: None } }.to_wire().unwrap());
+    // Nothing is served without the token.
+    assert_eq!(upgrade(&addr, "/v1", None).err(), Some(401));
+    assert_eq!(upgrade(&addr, "/v1/pair", None).err(), Some(404), "the pairing handshake is not on the daemon's listener");
+    assert_eq!(upgrade(&addr, "/", Some(&token)).err(), Some(404));
+
+    let mut ws = upgrade(&addr, "/v1", Some(&token)).expect("upgrade with the device token");
+    let send = |ws: &mut tungstenite::WebSocket<std::net::TcpStream>, bytes: Vec<u8>| ws.send(tungstenite::Message::Binary(bytes.into())).unwrap();
+    send(&mut ws, HelloFrame { hello: Hello { protocol: PROTOCOL, client: ClientKind::Desktop, resume_from: None } }.to_wire().unwrap());
     let read = |ws: &mut tungstenite::WebSocket<std::net::TcpStream>| loop {
         if let tungstenite::Message::Binary(b) = ws.read().expect("a frame") {
             return b.to_vec();
@@ -340,9 +403,8 @@ fn a_test_build_serves_v1_on_loopback_when_remote_is_enabled_and_answers_typed()
     };
     let welcome = WelcomeFrame::from_wire(&read(&mut ws)).unwrap().welcome;
     assert_eq!((welcome.protocol_min, welcome.protocol_max), (PROTOCOL, PROTOCOL));
-    ws.send(tungstenite::Message::Binary(CommandFrame { v: PROTOCOL, id: RequestId(1), command: Cmd::Ping }.to_wire().unwrap().into())).unwrap();
-    ws.send(tungstenite::Message::Binary(CommandFrame { v: PROTOCOL, id: RequestId(2), command: Cmd::TermOpen { cwd: None, title: None } }.to_wire().unwrap().into())).unwrap();
-    // The two answers may arrive in either order of the host's turn; each is under the id the client chose.
+    send(&mut ws, CommandFrame { v: PROTOCOL, id: RequestId(1), command: Cmd::Ping }.to_wire().unwrap());
+    send(&mut ws, CommandFrame { v: PROTOCOL, id: RequestId(2), command: Cmd::SetGate { on: false } }.to_wire().unwrap());
     let mut got = std::collections::HashMap::new();
     while got.len() < 2 {
         let env = Envelope::from_wire(&read(&mut ws)).unwrap();
@@ -353,12 +415,82 @@ fn a_test_build_serves_v1_on_loopback_when_remote_is_enabled_and_answers_typed()
         }
     }
     assert_eq!(got[&RequestId(1)], Ok(Reply::Pong));
-    let refused = got[&RequestId(2)].clone().unwrap_err();
-    assert_eq!(refused.code, ErrorCode::NotAvailable, "{refused}");
-    assert!(refused.message.contains("not available in the daemon yet"), "{refused}");
+    assert_eq!(got[&RequestId(2)].clone().unwrap_err().code, ErrorCode::Forbidden, "settings writes are local-only");
 
-    drop(ws);
+    // 3. `moe-daemon revoke` in another process: the open socket closes, and the token is dead.
+    let out = home.cli(&["revoke", "laptop"]).output().unwrap();
+    assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
+    loop {
+        match ws.read() {
+            Ok(tungstenite::Message::Close(_)) | Err(_) => break,
+            Ok(_) => {}
+        }
+    }
+    assert_eq!(upgrade(&addr, "/v1", Some(&token)).err(), Some(401));
+    let audit = String::from_utf8_lossy(&home.cli(&["audit"]).output().unwrap().stdout).into_owned();
+    assert!(audit.contains("revoke") && audit.contains("host") && audit.contains("set_gate") && audit.contains("denied"), "{audit}");
+    assert!(!audit.contains(&token), "the audit never shows a token");
+
     d.sigterm();
     d.event("stopped", 30);
     assert!(d.wait_exit(30).success(), "clean exit\n{}", d.log());
+    assert!(!d.log().contains(&token), "the token is not in the daemon's log");
+}
+
+/// `moe-daemon pair`: prints a code on the console, serves the handshake on loopback, and a device that sends the code gets a token and
+/// control. The code works once; the process says who paired and exits; `devices` and `grant` act on the store.
+#[test]
+fn the_pair_command_prints_a_code_and_a_device_pairs_over_the_websocket() {
+    use moe_proto::pair::{PairFrame, PairRequest, PairedFrame};
+
+    if !real_binary() {
+        return;
+    }
+    let home = Home::new("p");
+    let mut child = home.cli(&["pair"]).stdout(Stdio::piped()).stderr(Stdio::piped()).spawn().unwrap();
+    let mut lines = BufReader::new(child.stdout.take().unwrap()).lines();
+    let (mut code, mut addr) = (None, None);
+    while code.is_none() || addr.is_none() {
+        let l = lines.next().expect("the pair command keeps talking").unwrap();
+        if code.is_none()
+            && let Some(rest) = l.strip_prefix("    ")
+        {
+            code = Some(rest.trim().to_string());
+        }
+        if let Some(i) = l.find("ws://") {
+            addr = Some(l[i + 5..].split('/').next().unwrap().to_string());
+        }
+    }
+    let (code, addr) = (code.unwrap(), addr.unwrap());
+    assert_eq!(code.replace('-', "").len(), 26, "128 bits in 26 base32 characters: {code}");
+    assert!(addr.starts_with("127.0.0.1:"), "{addr}");
+
+    let mut ws = upgrade(&addr, "/v1/pair", None).expect("the pairing route is open to the code holder");
+    ws.send(tungstenite::Message::Binary(PairFrame { pair: PairRequest { code: code.clone(), name: "my phone".into() } }.to_wire().unwrap().into())).unwrap();
+    let paired = loop {
+        if let tungstenite::Message::Binary(b) = ws.read().unwrap() {
+            break PairedFrame::from_wire(&b).unwrap().paired;
+        }
+    };
+    assert_eq!(paired.scope, "control");
+    let rest: Vec<String> = lines.map_while(Result::ok).collect();
+    assert!(rest.iter().any(|l| l.starts_with("Paired: my phone")), "{rest:?}");
+    assert!(child.wait().unwrap().success());
+    let stdout_text = rest.join("\n");
+    assert!(!stdout_text.contains(&paired.token), "the token is never printed on the host");
+
+    // The host lists it, and `grant` changes its scope.
+    let devices = String::from_utf8_lossy(&home.cli(&["devices"]).output().unwrap().stdout).into_owned();
+    assert!(devices.contains("my phone") && devices.contains("control") && !devices.contains(&paired.token), "{devices}");
+    assert!(home.cli(&["grant", "my phone", "read"]).status().unwrap().success());
+    assert!(String::from_utf8_lossy(&home.cli(&["devices"]).output().unwrap().stdout).contains("read"));
+    assert!(!home.cli(&["grant", "my phone", "root"]).status().unwrap().success());
+    // The store holds the hash, not the token.
+    let db = moe_db::Db::open(&home.db_path()).unwrap();
+    let row = db.devices().unwrap().remove(0);
+    assert_ne!(row.token_hash, paired.token);
+    assert_eq!(row.token_hash, moe_daemon::secret::sha256_hex(paired.token.as_bytes()));
+    // `pair --read` makes a read-only device (the second code, a second process).
+    assert!(home.cli(&["revoke", "all"]).status().unwrap().success());
+    assert_eq!(db.devices().unwrap().len(), 0);
 }

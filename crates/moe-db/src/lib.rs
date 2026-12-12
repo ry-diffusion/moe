@@ -12,8 +12,10 @@
 //! WAL mode and a busy timeout let them share the file.
 
 pub mod codec;
+mod devices;
 pub mod objects;
 mod storage;
+pub use devices::{AuditRow, DeviceRow};
 pub use storage::Progress;
 
 use std::path::{Path, PathBuf};
@@ -368,6 +370,11 @@ const MIGRATIONS: &[Migration] = &[
         )?;
         Ok(())
     },
+    // 6 -> 7: `devices` (paired remote devices, token hashes only) and the append-only `audit_log` (card #489, ADR 0049 section 7, ADR 0064). Additive.
+    |conn| {
+        conn.execute_batch(devices::SCHEMA)?;
+        Ok(())
+    },
 ];
 
 /// The `user_version` that introduced compressed rows and object files.
@@ -659,6 +666,7 @@ impl Db {
     pub fn memory() -> Result<Self> {
         let conn = Connection::open_in_memory()?;
         conn.execute_batch(SCHEMA)?;
+        conn.execute_batch(devices::SCHEMA)?;
         Ok(Db { conn, objects: None, blob_cursor: String::new() })
     }
 
@@ -2186,6 +2194,9 @@ mod tests {
 
     /// What a database stamped at `v` looks like: the effects of the steps after `v` are missing.
     fn rewind_to(conn: &Connection, v: i64) {
+        if v < 7 {
+            conn.execute_batch("DROP TRIGGER audit_log_no_update; DROP TRIGGER audit_log_no_delete; DROP TABLE audit_log; DROP TABLE devices").unwrap();
+        }
         if v < 6 {
             conn.execute_batch("DROP TABLE personas").unwrap();
         }
@@ -2208,7 +2219,7 @@ mod tests {
     #[test]
     fn the_version_numbers_are_pinned_to_the_steps_they_always_meant() {
         assert_eq!(SCHEMA_VERSION, MIGRATIONS.len() as i64);
-        assert_eq!(SCHEMA_VERSION, 6, "append a step, then update this and the rewind helper");
+        assert_eq!(SCHEMA_VERSION, 7, "append a step, then update this and the rewind helper");
     }
 
     #[test]

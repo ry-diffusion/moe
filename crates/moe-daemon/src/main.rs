@@ -2,16 +2,26 @@
 
 use color_eyre::eyre::{Result, eyre};
 
-const USAGE: &str = "usage: moe-daemon run [--expect-data-dir-under <dir>]
+const USAGE: &str = "usage: moe-daemon run [--expect-data-dir-under <dir>] [--listen [<port>]]
+       moe-daemon pair [--read] [--port <port>]      print a one-time pairing code (text and QR) and pair one device
+       moe-daemon devices                            list paired devices
+       moe-daemon revoke <device>|all                revoke a device (by id, id prefix or name), or every device
+       moe-daemon grant <device> read|control        change a device's scope
+       moe-daemon audit [<lines>]                    the newest lines of the remote-access audit log
        moe-daemon install [--dry-run] [--no-start] [--unit-dir <dir>]   (Linux: a systemd --user service, Restart=on-failure)
 
        moe-daemon proto dump <file>   print a protocol frame saved as bytes (a golden fixture, a captured frame) as readable Debug text
 
-Runs Moe's core with no window: the Host, the store, plugins and the sessions MCP socket. No network listener is opened: the protocol
-server (`/v1`, WebSocket on 127.0.0.1) is built only into test builds until authentication lands (card #489).
+Runs Moe's core with no window: the Host, the store, plugins and the sessions MCP socket. No network listener is opened unless you pass
+--listen: then the protocol server (`/v1`, WebSocket) binds 127.0.0.1 only, and only when at least one device is paired (`moe-daemon pair`).
+Every request needs a device's token. Reach it from another machine through an SSH tunnel or a mesh such as Tailscale.
 Stops on SIGTERM or SIGINT after saving; agent holders keep running.
 
   --expect-data-dir-under <dir>  exit before opening anything if the data directory is not inside <dir>
+  --listen [<port>]              open the protocol server on 127.0.0.1 (a free port when none is given)
+
+A device paired with `pair` can run commands on this machine (scope control); `pair --read` makes a device that only watches.
+The code is printed on this console and works once, for 2 minutes.
 
 WARNING: do not turn Autopilot on for any project while a daemon runs, until card #541 lands. The daemon applies only part of what the
 Host parks (card moves, integrate follow-ups, plugin commands, sleep and retry effects), so Autopilot would run workers it cannot finish.
@@ -51,12 +61,57 @@ fn main() -> Result<()> {
             }
             _ => Err(eyre!(USAGE)),
         },
+        Some("pair") => {
+            let mut opts = moe_daemon::cli::PairOptions { scope: moe_daemon::policy::Scope::Control, port: 0 };
+            let mut rest = args[1..].iter();
+            while let Some(a) = rest.next() {
+                match a.as_str() {
+                    "--read" => opts.scope = moe_daemon::policy::Scope::Read,
+                    "--port" => opts.port = rest.next().and_then(|p| p.parse().ok()).ok_or_else(|| eyre!(USAGE))?,
+                    _ => return Err(eyre!("unknown argument {a}\n{USAGE}")),
+                }
+            }
+            let auth = moe_daemon::cli::open_auth().map_err(|e| eyre!(e))?;
+            moe_daemon::cli::pair(&auth, &opts, &mut std::io::stdout()).map_err(|e| eyre!(e))?;
+            Ok(())
+        }
+        Some("devices") => {
+            let auth = moe_daemon::cli::open_auth().map_err(|e| eyre!(e))?;
+            Ok(moe_daemon::cli::devices(&auth, &mut std::io::stdout())?)
+        }
+        Some("revoke") => {
+            let auth = moe_daemon::cli::open_auth().map_err(|e| eyre!(e))?;
+            match args.get(1).map(String::as_str) {
+                Some("all") => moe_daemon::cli::revoke_all(&auth, &mut std::io::stdout()).map_err(|e| eyre!(e)),
+                Some(device) => moe_daemon::cli::revoke(&auth, device, &mut std::io::stdout()).map_err(|e| eyre!(e)),
+                None => Err(eyre!(USAGE)),
+            }
+        }
+        Some("grant") => match (args.get(1), args.get(2)) {
+            (Some(device), Some(scope)) => {
+                let auth = moe_daemon::cli::open_auth().map_err(|e| eyre!(e))?;
+                moe_daemon::cli::grant(&auth, device, scope, &mut std::io::stdout()).map_err(|e| eyre!(e))
+            }
+            _ => Err(eyre!(USAGE)),
+        },
+        Some("audit") => {
+            let limit = args.get(1).and_then(|n| n.parse().ok()).unwrap_or(50);
+            let auth = moe_daemon::cli::open_auth().map_err(|e| eyre!(e))?;
+            Ok(moe_daemon::cli::audit(&auth, limit, &mut std::io::stdout())?)
+        }
         Some("run") => {
             let mut opts = moe_daemon::Options::default();
             let mut rest = args[1..].iter();
             while let Some(a) = rest.next() {
                 match a.as_str() {
                     "--expect-data-dir-under" => opts.expect_data_dir_under = Some(rest.next().ok_or_else(|| eyre!(USAGE))?.into()),
+                    "--listen" => {
+                        let port = rest.as_slice().first().and_then(|p| p.parse::<u16>().ok());
+                        if port.is_some() {
+                            rest.next();
+                        }
+                        opts.listen = Some(port.unwrap_or(0));
+                    }
                     _ => return Err(eyre!("unknown argument {a}\n{USAGE}")),
                 }
             }
@@ -69,6 +124,5 @@ fn main() -> Result<()> {
 
 /// Logs to stderr (a service manager collects it); `RUST_LOG` filters.
 fn init_tracing() {
-    let filter = tracing_subscriber::EnvFilter::try_from_default_env().unwrap_or_else(|_| tracing_subscriber::EnvFilter::new("info"));
-    tracing_subscriber::fmt().with_env_filter(filter).with_writer(std::io::stderr).init();
+    tracing_subscriber::fmt().with_env_filter(moe_daemon::log_filter("info")).with_writer(std::io::stderr).init();
 }
