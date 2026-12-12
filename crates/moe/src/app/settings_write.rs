@@ -193,14 +193,16 @@ mod tests {
         assert_eq!(refused(run(&m, vcx, Command::SetAutopilot { project: " ".into(), on: true })), ErrorCode::BadRequest);
 
         // Every accepted change was announced, in order, with the project (the gate is global).
-        let events = settings_events(c.poll());
-        // The follower's events arrive on the next flush: pump once.
-        let events = if events.is_empty() {
+        // The follower's events arrive in batches, on the actor's flushes: collect them (pumping between polls) until all nine are in, or a
+        // bounded number of rounds passed. A single poll saw 8 of 9 under load.
+        let mut events = settings_events(c.poll());
+        for _ in 0..50 {
+            if events.len() >= 9 {
+                break;
+            }
             crate::app::characterization::settle(&m, vcx);
-            settings_events(c.poll())
-        } else {
-            events
-        };
+            events.extend(settings_events(c.poll()));
+        }
         assert_eq!(events.len(), 9, "{events:?}");
         assert_eq!(events[0], (Some(p.to_string()), json!({"autopilot": false})));
         assert_eq!(events[4], (None, json!({"gate": false})));
