@@ -193,9 +193,8 @@ mod tests {
         assert_eq!(refused(run(&m, vcx, Command::SetAutopilot { project: " ".into(), on: true })), ErrorCode::BadRequest);
 
         // Every accepted change was announced, in order, with the project (the gate is global).
-        // The follower's events arrive in batches, on the actor's flushes: collect them (pumping between polls) until all nine are in, or a
-        // bounded number of rounds passed. A single poll saw 8 of 9 under load.
         let mut events = settings_events(c.poll());
+        // The follower's events arrive on the next flushes (a partial batch is possible): pump until all nine are in.
         for _ in 0..50 {
             if events.len() >= 9 {
                 break;

@@ -250,6 +250,9 @@ pub enum McpStep {
     /// Like `Background`, but the main-thread half only starts the work (an awaited write on moe-io) and hands
     /// back the receiver of the reply, which goes out when that work completes.
     Later(Box<dyn FnOnce() -> McpStart + Send>),
+    /// The Host decides it on its own thread (card #535): the answer is a future that resolves when the actor has run the message. The
+    /// UI thread never waits for it.
+    Actor(std::pin::Pin<Box<dyn std::future::Future<Output = Result<String, String>> + Send>>),
 }
 
 /// The main-thread half of a [`McpStep::Later`] call.

@@ -165,22 +165,36 @@ impl Host {
         let Some(card) = self.cached_card(id) else { return };
         let Some(me) = self.mailbox.clone() else { return };
         let (dir, branch) = (worktree_dir(&proj, id), format!("moe/card-{id}"));
+        let (dir2, branch2) = (dir.clone(), branch.clone());
         // The consequences report's mitigations ride along with every brief (ADR 0030).
         let mitigations = super::shown_report(&card).map_or_default(|(_, r)| r.brief_block());
-        let prompt = worker_prompt(&card, &dir, &branch, epoch, &format!("{brief}{mitigations}"), super::personas::for_card(id).as_ref());
+        let (brief, persona) = (format!("{brief}{mitigations}"), super::personas::for_card(id));
         // FigCraft is read alongside the worktree setup, with its own timeout: it never delays or blocks the spawn.
         let frames = store::read("card frames", |db| db.card_frames(id)).unwrap_or_default();
         self.runtime
             .spawn(async move {
                 let design_project = proj.clone();
                 let design = smol::unblock(move || crate::design_link::design_section(&design_project, &frames));
-                let r = smol::unblock(move || ensure_worktree(&proj, id, &base).map(|(_, _, created)| (created, setup_worktree(&proj, &dir, &branch, id, created)))).await;
+                let r = smol::unblock(move || {
+                    ensure_worktree(&proj, id, &base).map(|(_, _, created)| {
+                        let failed = setup_worktree(&proj, &dir, &branch, id, created);
+                        // Only a reused worktree can be behind: a new one was just cut from the base.
+                        let sync = if created { super::BaseSync::default() } else { super::sync_with_base(&dir, &branch, &base, id) };
+                        (failed, sync)
+                    })
+                })
+                .await;
                 match r {
-                    Ok((_, failed)) => {
+                    Ok((failed, sync)) => {
                         if let Some(e) = failed {
                             store::log_card("setup note", id, "note", &e);
                         }
-                        let prompt = prompt + &design.await;
+                        if let Some(n) = &sync.note {
+                            store::log_card("base sync note", id, "note", n);
+                        }
+                        // Built after the base sync: the memory block is read from the tree the worker will see.
+                        let prompt = worker_prompt(&card, &dir2, &branch2, epoch, &brief, persona.as_ref());
+                        let prompt = prompt + &sync.brief_line.unwrap_or_default() + &design.await;
                         me.post_named("worker_brief", move |h| h.send_system(sid, prompt, "worker"));
                     }
                     Err(e) => me.post_named("worker_not_started", move |h| h.worker_not_started(sid, id, &e)),

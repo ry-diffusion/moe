@@ -185,10 +185,11 @@ impl Moe {
         self.hread("door_read_command", move |host| host.read_command(cmd, caller, version))
     }
 
-    pub(crate) fn door_card_view(&self, card: &moe_db::Card, shown: &moe_host::orchestra::Shown) -> moe_proto::CardView {
-        self.hread("door_card_view", move |host| {
-        host.card_view(card, shown)
-        })
+    /// A card changed: the Host builds its board view (it keeps the blockers, frames and persona beside the card) and records it for the
+    /// clients following the board. Posted (card #535): the view is built where its parts live and nobody waits for it.
+    pub(crate) fn door_publish_card(&self, card: &moe_db::Card, shown: moe_host::orchestra::Shown) {
+        let (card, hub) = (card.clone(), self.hub.clone());
+        self.hpost("door_publish_card", move |host| hub.card_changed(host.card_view(&card, &shown)));
     }
 }
 
@@ -266,15 +267,11 @@ impl Moe {
     }
 
     pub(crate) fn door_limit_mode(&self) -> moe_core::sleep::LimitMode {
-        self.hread("door_limit_mode", move |host| {
-        host.limit_mode
-        })
+        self.snap.limit_mode
     }
 
     pub(crate) fn door_agent_profiles(&self) -> Vec<moe_host::accounts::AgentProfile> {
-        self.hread("door_agent_profiles", move |host| {
-        host.agent_profiles.clone()
-        })
+        self.snap.agent_profiles.clone()
     }
 }
 
@@ -621,30 +618,27 @@ impl Moe {
         });
     }
 
-    /// Asks for a board read: true when the caller starts one, false when one is in flight (it will run once more).
-    pub(crate) fn door_board_refresh_request(&mut self) -> bool {
-        self.hcall("door_board_refresh_request", move |host| {
-        if host.board_inflight {
-            host.board_again = true;
-            return false;
-        }
-        host.board_inflight = true;
-        true
+    /// Asks for a board read (card #535): true when the caller starts one, false when one is in flight (it will run once more). A decision
+    /// on the live flags, so it is one message answered later, in order with the posts before it.
+    pub(crate) fn door_board_refresh_request(&self) -> impl std::future::Future<Output = Option<bool>> + Send + 'static + use<> {
+        self.hcall_async("door_board_refresh_request", move |host| {
+            if host.board_inflight {
+                host.board_again = true;
+                return false;
+            }
+            host.board_inflight = true;
+            true
         })
     }
 
-    /// The count of in-place edits of the cards cache: a snapshot read before one is stale.
-    pub(crate) fn door_card_edits(&self) -> u64 {
-        self.hread("door_card_edits", move |host| {
-        host.card_edits
-        })
+    /// The count of in-place edits of the cards cache: a snapshot read before one is stale. Answered later.
+    pub(crate) fn door_card_edits(&self) -> impl std::future::Future<Output = Option<u64>> + Send + 'static + use<> {
+        self.hcall_async("door_card_edits", move |host| host.card_edits)
     }
 
-    /// A snapshot read at `edits` landed: whether it still is current, and whether another read was asked meanwhile.
-    pub(crate) fn door_board_snapshot_landed(&mut self, edits: u64) -> (bool, bool) {
-        self.hcall("door_board_snapshot_landed", move |host| {
-        (edits == host.card_edits, std::mem::take(&mut host.board_again))
-        })
+    /// A snapshot read at `edits` landed: whether it still is current, and whether another read was asked meanwhile. Answered later.
+    pub(crate) fn door_board_snapshot_landed(&self, edits: u64) -> impl std::future::Future<Output = Option<(bool, bool)>> + Send + 'static + use<> {
+        self.hcall_async("door_board_snapshot_landed", move |host| (edits == host.card_edits, std::mem::take(&mut host.board_again)))
     }
 
     pub(crate) fn door_board_refresh_end(&self) {
@@ -657,10 +651,11 @@ impl Moe {
 
 impl Moe {
     // ---- autopilot (ADR 0052) ----
+    /// The project's cards in the board's order, from the snapshot: for display only (card #535). A decision that needs the live board is
+    /// a message to the Host (`Host::project_cards` on the actor).
     pub(crate) fn door_project_cards(&self, project: &std::path::Path) -> Vec<moe_db::Card> {
-        self.hread("door_project_cards", move |host| {
-        host.project_cards(project)
-        })
+        let key = moe_host::orchestra::project_key(project);
+        self.snap.cards_sorted.iter().filter(|c| c.project == key).cloned().collect()
     }
 
     /// What only the window knows about being quiet (card #533): posted when the composer or a popup changes, so the Host decides alone.
@@ -766,33 +761,24 @@ impl Moe {
 
     /// The session's role (`None` when there is no such session).
     pub(crate) fn door_session_role(&self, sid: u64) -> Option<String> {
-        self.hread("door_session_role", move |host| {
-        host.sessions.iter().find(|s| s.id == sid).map(|s| s.role.clone())
-        })
+        self.snap.session(sid).map(|s| s.role.clone())
     }
 
     pub(crate) fn door_session_card(&self, sid: u64) -> Option<i64> {
-        self.hread("door_session_card", move |host| {
-        host.sessions.iter().find(|s| s.id == sid).and_then(|s| s.card_id)
-        })
+        self.snap.session(sid).and_then(|s| s.card_id)
     }
 
     pub(crate) fn door_session_key(&self, sid: u64) -> Option<String> {
-        self.hread("door_session_key", move |host| {
-        host.sessions.iter().find(|s| s.id == sid).map(|s| s.key.clone())
-        })
+        self.snap.session(sid).map(|s| s.key.clone())
     }
 
     pub(crate) fn door_projects(&self) -> Vec<std::path::PathBuf> {
-        self.hread("door_projects", move |host| {
-        host.projects.clone()
-        })
+        self.snap.projects.clone()
     }
 
-    pub(crate) fn door_cards_view(&self, cards: &[moe_db::Card], query: &moe_host::orchestra::BoardQuery) -> serde_json::Value {
-        self.hread("door_cards_view", move |host| {
-        moe_host::orchestra::cards_view(cards, &host.sessions, query)
-        })
+    /// The sessions as the last snapshot has them, for a view built off the UI thread (the board list's worker status): display only.
+    pub(crate) fn door_snapshot(&self) -> Arc<moe_host::actor::Snapshot> {
+        self.snap.clone()
     }
 
     pub(crate) fn door_recent_head(&self, project: &std::path::Path) -> Option<String> {
@@ -807,17 +793,10 @@ impl Moe {
         })
     }
 
-    /// The card an integrate is merging now, if any.
-    pub(crate) fn door_integrating_card(&self) -> Option<i64> {
-        self.hread("door_integrating_card", move |host| {
-        host.integrating
-        })
-    }
-
-    /// An ADR written while an integrate holds the checkout: committed right after it (ADR 0041).
-    pub(crate) fn door_defer_adr_commit(&self, project: std::path::PathBuf, card: Option<i64>, commit: moe_host::orchestra::AdrCommit) {
-        self.hpost("door_defer_adr_commit", move |host| {
-        host.adr_deferred.push((project, card, commit));
+    /// A written ADR: the Host commits it or holds it behind an integrate, on its own state (posted, never awaited).
+    pub(crate) fn door_adr_written(&self, project: std::path::PathBuf, card: Option<i64>, commit: moe_host::orchestra::AdrCommit) {
+        self.hpost("door_adr_written", move |host| {
+            host.adr_written(project, card, commit);
         });
     }
 
@@ -836,28 +815,10 @@ impl Moe {
 
 impl Moe {
     // ---- GitHub check monitors (card #464) ----
-    pub(crate) fn door_watch_session_key(&self, sid: u64) -> Result<String, String> {
-        self.hread("door_watch_session_key", move |host| {
-        host.watch_session_key(sid)
-        })
-    }
-
-    pub(crate) fn door_watches_of(&self, session: &str) -> Vec<moe_host::checks::Watch> {
-        self.hread("door_watches_of", move |host| {
-        host.watches_of(session)
-        })
-    }
-
-    pub(crate) fn door_watch_stop(&mut self, session: &str, id: &str) -> Result<(), String> {
-        self.hcall("door_watch_stop", move |host| {
-        host.watch_stop(session, id)
-        })
-    }
-
-    pub(crate) fn door_watch_start(&mut self, session: &str, repo: &str, pr: u64, on_finish: &str) -> Result<moe_host::check_watches::WatchStart, String> {
-        self.hcall("door_watch_start", move |host| {
-        host.watch_start(session, repo, pr, on_finish)
-        })
+    /// `watch_pr` whole on the Host (card #535): the key of the caller, then list, stop or start, on the live registry. The answer
+    /// arrives later; the MCP reply goes out when it does.
+    pub(crate) fn door_watch_pr(&self, sid: u64, args: serde_json::Value) -> impl std::future::Future<Output = Option<Result<String, String>>> + Send + 'static + use<> {
+        self.hcall_async("door_watch_pr", move |host| host.watch_pr(sid, &args))
     }
 
     pub(crate) fn door_start_check_timer(&self) {
@@ -873,34 +834,19 @@ impl Moe {
         });
     }
 
-    pub(crate) fn door_apply_check_results(&mut self, results: Vec<(String, Result<Option<String>, String>)>) -> Result<(), String> {
-        self.hcall("door_apply_check_results", move |host| {
-        host.apply_check_results(results)
-        })
+    /// Probe results applied and the delivery decided on the Host, in one message (card #535): which finished watches send a note and
+    /// which are dropped. The shell sends the notes, which needs the window. Answered later.
+    pub(crate) fn door_check_results(&self, results: Vec<(String, Result<Option<String>, String>)>) -> impl std::future::Future<Output = Option<Result<moe_host::check_watches::CheckDelivery, String>>> + Send + 'static + use<> {
+        self.hcall_async("door_check_results", move |host| host.check_results(results))
     }
 
-    pub(crate) fn door_watches_all(&self) -> Vec<moe_host::checks::Watch> {
-        self.hread("door_watches_all", move |host| {
-        host.watches_all()
-        })
-    }
-
-    pub(crate) fn door_watch_session(&self, key: &str, marker: &str) -> Option<moe_host::check_watches::WatchSession> {
-        self.hread("door_watch_session", move |host| {
-        host.watch_session(key, marker)
-        })
-    }
-
-    pub(crate) fn door_watches_save(&self) -> Result<(), String> {
-        self.hread("door_watches_save", move |host| {
-        host.watches_save()
-        })
-    }
-
-    pub(crate) fn door_watches_remove(&mut self, ids: &[String]) -> Result<(), String> {
-        self.hcall("door_watches_remove", move |host| {
-        host.watches_remove(ids)
-        })
+    /// Drops the watches whose note went out (or whose session is gone), posted: it runs after the notes that were sent before it.
+    pub(crate) fn door_watches_remove(&self, ids: Vec<String>) {
+        self.hpost("door_watches_remove", move |host| {
+            if let Err(error) = host.watches_remove(&ids) {
+                tracing::error!(%error, "could not remove completed check monitors");
+            }
+        });
     }
 }
 

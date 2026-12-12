@@ -10,8 +10,7 @@ use moe_host::edit::SessionEdit;
 use moe_host::store;
 use moe_host::orchestra::UNTRUSTED;
 use moe_host::orchestra::cards::{moved_from, head_of_guarded, card_dir, gates_in_flight, result_is_current, decide_gate_failure, GateFailureAction, own_card_only, BoardListInputs, board_reads_job, board_list_body, MoveArgs, check_registered_project, is_wrong_repo_note, set_deps_fenced, moved_message};
-use moe_host::orchestra::{short, run_gates, run_in_gate_slot_watched, slot_watchdog, judge_gate_result, GateVerdict, stuck_infra_notice, waiting_for_slot_note, base_branch, project_key, git, wip_limit, list_adrs, write_adr, adr_decision, AdrDecision, adr_on_base, set_base_branch, LEASE, setup_worktree, clean_target, max_heal_attempts, extract_gate_failure};
-use super::spawn_adr_commit;
+use moe_host::orchestra::{short, run_gates, run_in_gate_slot_watched, slot_watchdog, judge_gate_result, GateVerdict, stuck_infra_notice, waiting_for_slot_note, base_branch, project_key, git, wip_limit, list_adrs, write_adr, adr_on_base, set_base_branch, LEASE, setup_worktree, clean_target, max_heal_attempts, extract_gate_failure};
 
 
 
@@ -507,17 +506,21 @@ impl Moe {
         match tool {
             "board_list" => {
                 let cards = Self::board_cards(&project);
-                let inputs = BoardListInputs {
+                let (snap, query) = (self.door_snapshot(), moe_host::orchestra::BoardQuery::from_args(a));
+                let mut inputs = BoardListInputs {
                     project: project.clone(),
                     base: base_branch(&project),
                     wip: store::read("wip", |db| db.wip(&project_key(&project))).unwrap_or(0),
                     wip_limit: wip_limit(&project),
                     projects: self.door_projects(),
-                    cards: self.door_cards_view(&cards, &moe_host::orchestra::BoardQuery::from_args(a)),
+                    cards: serde_json::Value::Null,
                 };
                 let recent_head = self.door_recent_head(&project);
                 Ok(McpStep::Background(Box::new(move || {
                     let p = project.clone();
+                    // The cards' view reads the database for dependencies, so it is built here, off the UI thread; the workers' status comes
+                    // from the snapshot (display only).
+                    inputs.cards = moe_host::orchestra::cards_view(&cards, &snap.sessions, &query);
                     let reads = board_reads_job(recent_head, move || git(&project, &["symbolic-ref", "--short", "HEAD"]).ok(), move || list_adrs(&p))();
                     Box::new(move |_, _| Ok(board_list_body(&inputs, reads)))
                 })))
@@ -583,7 +586,7 @@ impl Moe {
                 Ok(McpStep::Background(Box::new(move || {
                     let written = write_adr(&project, &a);
                     let on_base = written.is_ok() && adr_on_base(&project, base.as_deref());
-                    Box::new(move |this, cx| {
+                    Box::new(move |this, _cx| {
                         let (file, commit) = written?;
                         if let Some(c) = a["card"].as_i64() {
                             moe_host::store::log_card("decision", c, "decision", &format!("ADR {}", file.display()));
@@ -592,13 +595,9 @@ impl Moe {
                             return Ok(format!("ADR written: {} (not committed: the checkout is not on the base branch; commit it with the work)", file.display()));
                         }
                         let card = a["card"].as_i64();
-                        if adr_decision(this.door_integrating_card()) == AdrDecision::Defer {
-                            // An integrate is mid-merge in this checkout (index.lock): commit once it ends.
-                            this.door_defer_adr_commit(project.clone(), card, commit);
-                            return Ok(format!("ADR written: {} (an integrate is running; it is committed right after, a failure is logged as a note on the card)", file.display()));
-                        }
-                        spawn_adr_commit(project.clone(), card, commit, cx);
-                        Ok(format!("ADR written: {} (committing in the background; a failure is logged as a note on the card)", file.display()))
+                        // The Host decides on its own state (an integrate holds the checkout: commit once it ends).
+                        this.door_adr_written(project.clone(), card, commit);
+                        Ok(format!("ADR written: {} (committed in the background, or right after an integrate that holds the checkout; a failure is logged as a note on the card)", file.display()))
                     })
                 })))
             }

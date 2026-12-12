@@ -20,6 +20,11 @@ pub(crate) fn call(m: &Entity<Moe>, vcx: &mut VisualTestContext, r: &moe_mcp::Re
             let finish = work();
             m.update(vcx, |m, cx| finish(m, cx))
         }
+        McpStep::Actor(answer) => {
+            // The Host answers on its own thread: the barrier returns once it has, then the future is polled.
+            m.update(vcx, |m, _| m.barrier());
+            futures::executor::block_on(answer)
+        }
         McpStep::Later(work) => {
             let start = work();
             let mut rx = m.update(vcx, |m, cx| start(m, cx))?;
