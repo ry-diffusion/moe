@@ -527,7 +527,10 @@ impl Moe {
             _ => {}
         }));
         // Autopilot waits for a quiet window: note every keystroke.
-        me._subs.push(cx.observe_keystrokes(|this, _, _, _| this.door_note_input()));
+        me._subs.push(cx.observe_keystrokes(|this, _, _, cx| {
+            this.door_note_input();
+            this.post_window_quiet(cx);
+        }));
         me.keep_awake_tick();
         // Orchestrator rails: renew active workers' leases, expire silent ones.
         cx.spawn(async move |this, cx| {

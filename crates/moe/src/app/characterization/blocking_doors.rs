@@ -19,7 +19,9 @@ use std::path::Path;
 // #511c: 119 -> 114 (integrate on the actor: request, the end, the ADR commits, the cleanup and the running flag, which is read from the snapshot; the result arrives by Done and a toast).
 // #512a: 114 -> 110 (the coordinator's notices run whole on the actor: hold_routine, routine_due, take_notices and the queue ids are no door any more; a
 // message's delivery (send_system, the images, the prompt) and a migration's end are the Host's, posted, never awaited).
-const BASELINE: usize = 110;
+// #533a: 110 -> 104 (the end of a tick runs whole on the actor: the batch toast, bundle.sh, the announce and the restart are decided on the Host; what
+// needs the window comes back as UiEffects, and the window's half of "quiet" is posted).
+const BASELINE: usize = 104;
 
 fn door() -> String {
     std::fs::read_to_string(Path::new(env!("CARGO_MANIFEST_DIR")).join("src/app/host_door.rs")).expect("host_door.rs")
