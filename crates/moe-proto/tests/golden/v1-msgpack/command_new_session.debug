@@ -1,0 +1,29 @@
+CommandFrame {
+    v: ProtoVersion(
+        1,
+    ),
+    id: RequestId(
+        1,
+    ),
+    command: NewSession {
+        title: Some(
+            "Try it",
+        ),
+        prompt: Some(
+            "Look at the parser.",
+        ),
+        agent: Some(
+            "codex",
+        ),
+        cwd: "/work/demo",
+        model: Some(
+            "some-model",
+        ),
+        effort: Some(
+            "high",
+        ),
+        perm_mode: Some(
+            "default",
+        ),
+    },
+}

@@ -72,6 +72,24 @@ struct Shared {
     deferred: Vec<Deferred>,
     /// Wakes the host's thread when work is queued for it (card #502): the host serves the hub there, not in a pump.
     waker: Option<Arc<dyn Fn() + Send + Sync>>,
+    /// Card #488: how many of the latest events are kept for `resume_from` (0: none, the in-process default). While it is above zero the host
+    /// records board and session changes even when no client follows, so a client that is between two connections misses nothing it could not
+    /// be told about: either the ring still holds it or the client gets a `Resync`.
+    retain: usize,
+    /// The latest events (not replies) with who they were for, oldest first; at most `retain`.
+    ring: VecDeque<(Audience, Envelope)>,
+    /// The highest `seq` that left the ring. A `resume_from` below it has a gap.
+    evicted: u64,
+}
+
+impl Shared {
+    fn watching_board(&self) -> bool {
+        self.board_subs > 0 || self.retain > 0
+    }
+
+    fn watching_sessions(&self) -> bool {
+        self.session_subs > 0 || self.retain > 0
+    }
 }
 
 #[derive(Default)]
@@ -82,7 +100,7 @@ struct ClientState {
 }
 
 /// Who an event is for.
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, PartialEq, Eq)]
 enum Audience {
     Board,
     Sessions,
@@ -92,6 +110,14 @@ impl Shared {
     fn emit(&mut self, ts: u64, event: Event, to: Audience) {
         self.seq += 1;
         let env = Envelope { v: PROTOCOL, seq: self.seq, ts, event };
+        if self.retain > 0 {
+            if self.ring.len() >= self.retain
+                && let Some((_, old)) = self.ring.pop_front()
+            {
+                self.evicted = old.seq;
+            }
+            self.ring.push_back((to, env.clone()));
+        }
         for c in self.clients.values_mut().filter(|c| match to {
             Audience::Board => c.board,
             Audience::Sessions => c.sessions,
@@ -136,6 +162,25 @@ impl Hub {
         }
     }
 
+    /// Keeps the latest `capacity` events for `resume_from` (card #488, the WebSocket server) and makes the host record changes even with no
+    /// follower. 0 turns it off again. Replies are never kept: they belong to one connection.
+    pub fn retain_events(&self, capacity: usize) {
+        let mut s = self.lock();
+        s.retain = capacity;
+        while s.ring.len() > capacity {
+            if let Some((_, old)) = s.ring.pop_front() {
+                s.evicted = old.seq;
+            }
+        }
+        drop(s);
+        self.wake();
+    }
+
+    /// The `seq` of the last envelope this run sent (0 before the first).
+    pub fn head_seq(&self) -> u64 {
+        self.lock().seq
+    }
+
     /// A client wired to this host with no subscription.
     pub fn connect(&self) -> Transport {
         let mut s = self.lock();
@@ -147,14 +192,14 @@ impl Hub {
 
     /// True while a client follows the board; the host skips the change records otherwise.
     pub fn board_watched(&self) -> bool {
-        self.lock().board_subs > 0
+        self.lock().watching_board()
     }
 
     /// Records a changed card for the next batch.
     pub fn card_changed(&self, card: CardView) {
         {
             let mut s = self.lock();
-            if s.board_subs == 0 {
+            if !s.watching_board() {
                 return;
             }
             match s.cards.iter_mut().find(|c| c.id == card.id) {
@@ -169,7 +214,7 @@ impl Hub {
     pub fn board_resync(&self) {
         {
             let mut s = self.lock();
-            if s.board_subs == 0 {
+            if !s.watching_board() {
                 return;
             }
             s.resync = true;
@@ -182,7 +227,7 @@ impl Hub {
     pub fn settings_changed(&self, project: Option<String>, values: SettingsValues) {
         {
             let mut s = self.lock();
-            if s.board_subs == 0 {
+            if !s.watching_board() {
                 return;
             }
             s.settings.push((project, values));
@@ -234,6 +279,17 @@ impl Hub {
         }
     }
 
+    /// Queues `event` for client `cid` alone with the next `seq` (a refusal that is not the answer to a command, such as a frame the server could
+    /// not read). It takes a place in the sequence like a reply, so a resume never skips an event behind it.
+    pub fn tell(&self, cid: u64, event: Event, ts: u64) {
+        let mut s = self.lock();
+        s.seq += 1;
+        let env = Envelope { v: PROTOCOL, seq: s.seq, ts, event };
+        if let Some(c) = s.clients.get_mut(&cid) {
+            c.out.push_back(env);
+        }
+    }
+
     /// The board version a snapshot is taken at.
     pub fn board_version(&self) -> u64 {
         self.lock().board_version
@@ -242,7 +298,7 @@ impl Hub {
     /// Nothing queued: the pump returns at once.
     pub fn idle(&self) -> bool {
         let s = self.lock();
-        s.inbox.is_empty() && s.deferred.is_empty() && s.cards.is_empty() && s.settings.is_empty() && !s.resync && s.session_subs == 0
+        s.inbox.is_empty() && s.deferred.is_empty() && s.cards.is_empty() && s.settings.is_empty() && !s.resync && !s.watching_sessions()
     }
 
     /// Parks a read until its session's transcript is in memory; `take_deferred` hands it back.
@@ -266,7 +322,7 @@ impl Hub {
 
     /// True while a client follows sessions: only then does the host diff them.
     pub fn sessions_watched(&self) -> bool {
-        self.lock().session_subs > 0
+        self.lock().watching_sessions()
     }
 
     /// Lets the host compare sessions with what the followers were told. The closure returns the
@@ -289,6 +345,11 @@ pub struct InProcess {
 }
 
 impl InProcess {
+    /// This client's id in the hub, for [`Hub::tell`].
+    pub fn client_id(&self) -> u64 {
+        self.cid
+    }
+
     /// Starts recording board changes for this client. Idempotent.
     pub fn follow_board(&mut self) {
         if !self.board {
@@ -299,6 +360,63 @@ impl InProcess {
                 c.board = true;
             }
         }
+    }
+}
+
+/// What `attach` found for a client that asked to resume.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Resumed {
+    /// A fresh start: nothing replayed; the client fetches snapshots and continues from `head_seq`.
+    Fresh,
+    /// `n` events after `resume_from` were queued for the client, oldest first.
+    Replayed(usize),
+    /// `resume_from` is older than the ring (or from another run): a `Resync` was queued instead.
+    Resync,
+}
+
+impl InProcess {
+    /// Follows the board and the sessions and, with `resume_from`, queues what the client missed, all under one lock so no event falls in
+    /// between. Returns the head `seq` at that moment and what was queued. Needs [`Hub::retain_events`] to replay anything.
+    pub fn attach(&mut self, resume_from: Option<u64>, ts: u64) -> (u64, Resumed) {
+        let (board, sessions) = (!self.board, !self.sessions);
+        self.board = true;
+        self.sessions = true;
+        let mut s = self.hub.lock();
+        if board {
+            s.board_subs += 1;
+        }
+        if sessions {
+            s.session_subs += 1;
+        }
+        let cid = self.cid;
+        if let Some(c) = s.clients.get_mut(&cid) {
+            (c.board, c.sessions) = (true, true);
+        }
+        let head = s.seq;
+        let outcome = match resume_from {
+            None => Resumed::Fresh,
+            Some(from) if from == head => Resumed::Replayed(0),
+            // Ahead of this run: the client's seq is from an earlier run of the daemon.
+            Some(from) if from > head || from < s.evicted || s.retain == 0 => Resumed::Resync,
+            Some(from) => {
+                let missed: Vec<Envelope> = s.ring.iter().filter(|(_, e)| e.seq > from).map(|(_, e)| e.clone()).collect();
+                let n = missed.len();
+                if let Some(c) = s.clients.get_mut(&cid) {
+                    c.out.extend(missed);
+                }
+                Resumed::Replayed(n)
+            }
+        };
+        if outcome == Resumed::Resync {
+            s.seq += 1;
+            let env = Envelope { v: PROTOCOL, seq: s.seq, ts, event: Event::Resync { head_seq: head } };
+            if let Some(c) = s.clients.get_mut(&cid) {
+                c.out.push_back(env);
+            }
+        }
+        drop(s);
+        self.hub.wake();
+        (head, outcome)
     }
 }
 
@@ -327,7 +445,7 @@ impl Drop for InProcess {
         }
         if self.sessions {
             s.session_subs = s.session_subs.saturating_sub(1);
-            if s.session_subs == 0 {
+            if s.session_subs == 0 && s.retain == 0 {
                 s.seen.clear();
             }
         }

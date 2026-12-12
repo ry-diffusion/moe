@@ -1,0 +1,22 @@
+CommandFrame {
+    v: ProtoVersion(
+        1,
+    ),
+    id: RequestId(
+        1,
+    ),
+    command: Send {
+        session_id: "a1b2c3",
+        message: "Also run the lints.",
+        priority: Some(
+            Later,
+        ),
+        images: [
+            ImageRef {
+                mime: "image/png",
+                sha256: "0f0e0d0c0b0a09080706050403020100ffeeddccbbaa99887766554433221100",
+            },
+        ],
+        files: [],
+    },
+}

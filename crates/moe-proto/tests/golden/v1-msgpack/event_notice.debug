@@ -1,0 +1,17 @@
+Envelope {
+    v: ProtoVersion(
+        1,
+    ),
+    seq: 42,
+    ts: 1780000000000,
+    event: Notice {
+        level: Warn,
+        title: "Disk is low",
+        body: Some(
+            "2 GB left.",
+        ),
+        session_id: Some(
+            "a1b2c3",
+        ),
+    },
+}

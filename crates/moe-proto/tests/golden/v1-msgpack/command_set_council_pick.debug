@@ -1,0 +1,18 @@
+CommandFrame {
+    v: ProtoVersion(
+        1,
+    ),
+    id: RequestId(
+        1,
+    ),
+    command: SetCouncilPick {
+        project: "/work/demo",
+        role: "risk",
+        agent: Some(
+            "codex",
+        ),
+        model: Some(
+            "some-model",
+        ),
+    },
+}

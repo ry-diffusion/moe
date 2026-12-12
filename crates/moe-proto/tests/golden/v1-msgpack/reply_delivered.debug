@@ -1,0 +1,18 @@
+Envelope {
+    v: ProtoVersion(
+        1,
+    ),
+    seq: 42,
+    ts: 1780000000000,
+    event: Reply {
+        id: RequestId(
+            1,
+        ),
+        reply: Delivered(
+            Delivered {
+                delivery: "queued",
+                message: "queued: session 1 reads it when its turn ends",
+            },
+        ),
+    },
+}

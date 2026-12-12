@@ -313,6 +313,7 @@ fn error_codes() {
         ErrorCode::RateLimited,
         ErrorCode::Busy,
         ErrorCode::Internal,
+        ErrorCode::NotAvailable,
     ];
     golden("error_codes", &all.to_vec());
 }
