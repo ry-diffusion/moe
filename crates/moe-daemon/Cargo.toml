@@ -27,19 +27,18 @@ moe-plugins.workspace = true
 moe-proto.workspace = true
 dirs.workspace = true
 signal-hook = "0.4"
-tungstenite = { workspace = true, optional = true }
-
-[features]
-# The listener binds only with this on, and only tests turn it on (the self dev-dependency below). Until card #489 (auth) lands there is no
-# way to open the network server in a build that ships (ADR 0063).
-test-listener = ["dep:tungstenite"]
+tungstenite.workspace = true
+sha2.workspace = true
+base64.workspace = true
+# Constant-time comparison of token hashes (ADR 0049 section 7.7).
+subtle = "2"
+# The pairing code as a QR on the host's console.
+qrcode = { version = "0.14", default-features = false }
 
 [dev-dependencies]
 moe-tmp = { path = "../moe-tmp" }
 rusqlite.workspace = true
-moe-daemon = { path = ".", features = ["test-listener"] }
 rmp-serde.workspace = true
-tungstenite.workspace = true
 
 [lints]
 workspace = true
