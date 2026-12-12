@@ -157,6 +157,28 @@ impl Host {
         }
     }
 
+    /// `AnswerPermission` as one actor message (card #537): the plan is decided and applied where the sessions live, in the order the answers
+    /// were posted. An option answers the agent, a form answers its questions, a remembered answer stores the rule (saved) and answers.
+    /// `project` is the session's project path and `skipped` the label of an unanswered question: the shell's, taken from its own state.
+    #[allow(clippy::too_many_arguments)]
+    pub fn answer_permission(&mut self, sid: u64, index: usize, option_id: Option<String>, answers: Option<moe_proto::Answers>, remember: Option<moe_proto::Remember>, project: &str, skipped: String, i: &moe_i18n::I18n) -> Result<(), Failure> {
+        use crate::edit::SessionEdit;
+        match self.answer_plan(sid, index, option_id.as_deref(), answers.is_some(), remember)? {
+            AnswerPlan::Option(option) => {
+                self.edit(sid, SessionEdit::AnswerPermission { idx: index, option });
+            }
+            AnswerPlan::Questions => {
+                if let Some(answers) = answers {
+                    self.edit(sid, SessionEdit::AnswerQuestions { idx: index, answers, skipped_label: skipped });
+                }
+            }
+            AnswerPlan::Rule(verdict) => {
+                self.apply_rule_answer(sid, index, verdict, project, i);
+            }
+        }
+        Ok(())
+    }
+
     /// Keeps an image for the `Send` that names it by hash. In process the image keeps its design metadata.
     pub fn stash_image(&mut self, img: Img) -> ImageRef {
         let r = ImageRef { mime: img.mime.clone(), sha256: img.sha256().to_string() };

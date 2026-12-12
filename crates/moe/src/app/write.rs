@@ -16,7 +16,7 @@ use moe_core::{Img, Item};
 use moe_proto::{Answered, Archived, BlobStored, Command, Delivered as DeliveredReply, ErrorCode, ImageRef, MessageReply, ProtoError, Reply, SessionStarted};
 
 use moe_host::mcp_rules::Delivery as How;
-use moe_host::write::{AnswerPlan, Failure, bad, delivered, missing, priority_code, refused};
+use moe_host::write::{Failure, bad, delivered, missing, priority_code, refused};
 use super::*;
 use moe_host::session::PendingMessage;
 
@@ -135,20 +135,6 @@ impl Moe {
                 let text = self.stop_session(caller, id, end.unwrap_or(false), reason.as_deref().unwrap_or("stopped by its orchestrator"), cx).map_err(refused)?;
                 Ok(MessageReply { message: text }.into())
             }
-            Command::AnswerPermission { session_id, index, option_id, answers, remember } => {
-                let id = id_of(self, session_id)?;
-                match self.door_answer_plan(id, *index, option_id.as_deref(), answers.is_some(), *remember)? {
-                    AnswerPlan::Option(option) => self.apply_permission_answer(id, *index, option, cx),
-                    AnswerPlan::Questions => {
-                        if let Some(answers) = answers {
-                            self.apply_answers(id, *index, answers);
-                        }
-                        cx.notify();
-                    }
-                    AnswerPlan::Rule(verdict) => self.apply_rule_answer(id, *index, verdict, cx),
-                }
-                Ok(Answered { answered: true }.into())
-            }
             Command::Archive { session_id, session_ids } => {
                 let ids = std::iter::once(session_id).chain(session_ids).map(|k| id_of(self, k)).collect::<Result<Vec<_>, _>>()?;
                 self.archive_sessions(ids.clone(), cx);
@@ -162,6 +148,28 @@ impl Moe {
             }
             other => Err(ProtoError::new(ErrorCode::UnknownCommand, format!("{} is not a session write command", other.kind()))),
         }
+    }
+
+    /// `AnswerPermission` (card #537): the Host decides the plan and applies it in one message, in the order the answers were posted; the
+    /// reply is a future, so the UI thread never waits for the actor. `caller` is the session answering on its own behalf (`None`: the user).
+    pub fn answer_permission_command(&mut self, cmd: &Command, caller: Option<u64>, cx: &mut Context<Self>) -> gpui::Task<Result<Reply, Failure>> {
+        let Command::AnswerPermission { session_id, index, option_id, answers, remember } = cmd else {
+            return cx.spawn(async move |_, _| Err(ProtoError::new(ErrorCode::UnknownCommand, "not AnswerPermission")));
+        };
+        let id = match self.resolve_session(session_id, caller) {
+            Ok(id) => id,
+            Err(e) => return cx.spawn(async move |_, _| Err(missing(e))),
+        };
+        let project = self.project_of(id).map_or_default(|p| p.display().to_string());
+        let done = self.door_answer_permission(id, *index, option_id.clone(), answers.clone(), *remember, project, self.i18n.t("ask-skipped"), self.i18n.lang);
+        cx.spawn(async move |this, cx| {
+            let r = done.await.unwrap_or_else(|| Err(ProtoError::new(ErrorCode::Internal, "moe is closing")));
+            let _ = this.update(cx, |this, cx| {
+                this.sync_mirror();
+                cx.notify();
+            });
+            r.map(|()| Answered { answered: true }.into())
+        })
     }
 
     /// Runs `cmd` the way a client's command is run and returns its reply, done before this returns. The shell's own writes and
@@ -188,7 +196,7 @@ impl Moe {
             && let Some(o) = p.options.get(option)
         {
             let cmd = Command::AnswerPermission { session_id: s.key().to_string(), index: idx, option_id: Some(o.id.clone()), answers: None, remember: None };
-            let _ = self.ui_command(cmd, cx);
+            self.answer_permission_command(&cmd, None, cx).detach();
         }
         cx.notify();
     }
@@ -200,7 +208,7 @@ impl Moe {
         let Some(key) = self.sessions().get(sid).map(|s| s.key().to_string()) else { return };
         let remember = Some(if verdict == moe_core::permrules::Verdict::Allow { moe_proto::Remember::Always } else { moe_proto::Remember::Never });
         let cmd = Command::AnswerPermission { session_id: key, index: idx, option_id: None, answers: None, remember };
-        let _ = self.ui_command(cmd, cx);
+        self.answer_permission_command(&cmd, None, cx).detach();
         cx.notify();
     }
 
@@ -235,6 +243,10 @@ mod tests {
     }
 
     fn run(m: &gpui::Entity<Moe>, vcx: &mut gpui::VisualTestContext, cmd: Command, caller: Option<u64>) -> Result<Value, ProtoError> {
+        if matches!(cmd, Command::AnswerPermission { .. }) {
+            let task = m.update(vcx, |m, cx| m.answer_permission_command(&cmd, caller, cx));
+            return crate::app::characterization::finish(m, vcx, task).map(|r| crate::client::payload_json(&r));
+        }
         m.update(vcx, |m, cx| m.write_command(&cmd, caller, cx)).map(|r| crate::client::payload_json(&r))
     }
 
