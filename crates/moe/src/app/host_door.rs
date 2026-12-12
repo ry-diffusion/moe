@@ -422,19 +422,28 @@ impl Moe {
     }
 
     pub(crate) fn door_current_id(&self) -> Option<u64> {
-        self.snap.current
+        match self.current_pending.get() {
+            Some((token, pick)) if token > self.snap.current_token => pick,
+            _ => self.snap.current,
+        }
     }
 
     pub(crate) fn door_set_current(&mut self, id: Option<u64>) {
-        self.hcall("door_set_current", move |host| {
-        host.current = id;
+        // Posted, not called (card #510): a click does not wait for the actor. The shell shows its pick until the snapshot that
+        // carries the token arrives; the Host runs the picks in the order they were posted.
+        self.current_seq += 1;
+        let token = self.current_seq;
+        self.current_pending.set(Some((token, id)));
+        self.hpost("door_set_current", move |host| {
+            host.current = id;
+            host.current_token = token;
         });
     }
 
     /// The session on screen as the Host's own type. Kept for the callers that still read `Session` fields; they move to
     /// `current()` (a read model) as they are touched.
     pub(crate) fn door_cur(&self) -> Option<&moe_host::session::Session> {
-        self.snap.current.and_then(|id| self.snap.session(id))
+        self.door_current_id().and_then(|id| self.snap.session(id))
     }
 
     pub(crate) fn door_edit(&mut self, sid: u64, edit: super::SessionEdit) -> Option<super::Edited> {
@@ -734,41 +743,21 @@ impl Moe {
         })
     }
 
-    pub(crate) fn door_idle_compactions_due(&self, idle_on: bool, now: std::time::SystemTime) -> moe_host::orchestra::leases::IdleDue {
-        self.hread("door_idle_compactions_due", move |host| {
-        host.idle_compactions_due(idle_on, now)
-        })
+
+    /// The minute pass on the Host (card #510): posted, the shell hears the rest by `Done`.
+    pub(crate) fn door_minute_pass(&self, idle_on: bool, auto_archive: bool, now: std::time::SystemTime) {
+        self.hpost("door_minute_pass", move |host| host.minute_pass(idle_on, auto_archive, now));
     }
 
-    pub(crate) fn door_halt_idle_agents(&self, idle_on: bool, now: std::time::SystemTime) {
-        self.hpost("door_halt_idle_agents", move |host| {
-        host.halt_idle_agents(idle_on, now);
-        });
+    /// The cards no live session holds are released on the Host; the board is re-read when it released one.
+    pub(crate) fn door_release_orphaned_leases(&self) {
+        self.hpost("door_release_orphaned_leases", move |host| host.release_orphans());
     }
 
-    pub(crate) fn door_lease_beats(&self, now: std::time::SystemTime) -> Vec<(i64, i64)> {
-        self.hread("door_lease_beats", move |host| {
-        host.lease_beats(now)
-        })
-    }
 
-    pub(crate) fn door_lease_tick_begin(&mut self) -> bool {
-        self.hcall("door_lease_tick_begin", move |host| {
-        host.lease_tick_begin()
-        })
-    }
 
-    pub(crate) fn door_lease_tick_end(&self) {
-        self.hpost("door_lease_tick_end", move |host| {
-        host.lease_tick_end();
-        });
-    }
 
-    pub(crate) fn door_expired_leases(&self, expired: Vec<i64>) -> Vec<moe_host::orchestra::leases::Expired> {
-        self.hread("door_expired_leases", move |host| {
-        host.expired_leases(expired)
-        })
-    }
+
 
     pub(crate) fn door_stop_finished_agents(&mut self, card_id: Option<i64>, auto: bool) -> bool {
         self.hcall("door_stop_finished_agents", move |host| {
@@ -776,11 +765,6 @@ impl Moe {
         })
     }
 
-    pub(crate) fn door_worker_resumed(&mut self, sid: u64) -> Option<i64> {
-        self.hcall("door_worker_resumed", move |host| {
-        host.worker_resumed(sid)
-        })
-    }
 }
 
 /// What a worker's turn end needs from its session, owned (card #463).
@@ -1036,19 +1020,7 @@ impl Moe {
 
 impl Moe {
     // ---- cards, spawn and the board tools (ADR 0051) ----
-    pub(crate) fn door_move_card_unfenced(&mut self, id: i64, lane: &str, note: Option<&str>) -> Result<(moe_db::Card, moe_db::Card), String> {
-        self.hcall("door_move_card_unfenced", move |host| {
-        host.move_card_unfenced(id, lane, note)
-        })
-    }
 
-    pub(crate) fn door_put_card_in_cache(&mut self, card: &moe_db::Card) {
-        let card = card.clone();
-        self.hcall("door_put_card_in_cache", move |host| {
-            let card = &card;
-        host.put_card_in_cache(card);
-        });
-    }
 
     /// A card from the cache; the database only when the cache has not seen it yet.
     pub(crate) fn door_cached_card(&self, id: i64) -> Option<moe_db::Card> {
@@ -1057,10 +1029,26 @@ impl Moe {
         })
     }
 
-    pub(crate) fn door_plan_card_move(&mut self, before: &moe_db::Card, card: &moe_db::Card, note: Option<&str>) -> moe_host::orchestra::cards::MovePlan {
-        self.hcall("door_plan_card_move", move |host| {
-        host.plan_card_move(before, card, note)
-        })
+
+    /// A move from the UI, whole on the Host: the cache, the queued write and the plan of what follows (one message).
+    pub(crate) fn door_move_card(&mut self, id: i64, lane: &str, note: Option<&str>) -> Result<moe_host::orchestra::cards::CardMoved, String> {
+        self.hcall("door_move_card", move |host| host.move_card_planned(id, lane, note))
+    }
+
+    /// A card a fenced write moved: into the cache, and the plan and board view of what follows (one message).
+    pub(crate) fn door_card_landed(&mut self, before: &moe_db::Card, card: &moe_db::Card, note: Option<&str>) -> (moe_host::orchestra::cards::MovePlan, moe_proto::CardView) {
+        self.hcall("door_card_landed", move |host| host.card_landed(before, card, note))
+    }
+
+    /// The card goes into the Host's cache in place, posted: later messages (the mailbox is FIFO) see it.
+    pub(crate) fn door_put_card_in_cache(&self, card: &moe_db::Card) {
+        let card = card.clone();
+        self.hpost("door_put_card_in_cache", move |host| host.put_card_in_cache(&card));
+    }
+
+    /// A worker whose card waits in `needs_you` started a turn: the Host moves the card to `building`; the shell hears it by `Done`.
+    pub(crate) fn door_worker_resumed(&self, sid: u64) {
+        self.hpost("door_worker_resumed", move |host| host.worker_resumed_moves(sid));
     }
 
     pub(crate) fn door_halt_fenced_worker(&self, wid: u64) {

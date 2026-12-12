@@ -96,6 +96,8 @@ pub fn take_stats() -> MailboxStats {
 pub struct Snapshot {
     pub sessions: Vec<Session>,
     pub current: Option<u64>,
+    /// The last `set_current` the actor ran (card #510): the shell shows its own pick until a snapshot carries this token.
+    pub current_token: u64,
     pub cards_by_id: Arc<std::collections::HashMap<i64, moe_db::Card>>,
     pub cards_sorted: Arc<Vec<moe_db::Card>>,
     pub personas_by_card: Arc<std::collections::HashMap<i64, crate::orchestra::personas::PersonaView>>,
@@ -139,6 +141,7 @@ impl Snapshot {
         Self {
             sessions: h.sessions.iter().map(Session::read_copy).collect(),
             current: h.current,
+            current_token: h.current_token,
             cards_by_id: h.cards_by_id.clone(),
             cards_sorted: h.cards_sorted.clone(),
             personas_by_card: h.personas_by_card.clone(),

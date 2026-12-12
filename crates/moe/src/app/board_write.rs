@@ -82,8 +82,17 @@ impl Moe {
         }
     }
 
-    /// The board view's drag-and-drop and lane menus: `MoveCard` through the in-process client.
+    /// The board view's drag-and-drop and lane menus (card #510): the move runs on the Host and the shell goes on; the board shows the
+    /// new lane when the Host answers. Only a bad lane is refused here; a card the Host does not know is logged when it lands.
     pub fn move_card_via_client(&mut self, id: i64, lane: &str, cx: &mut Context<Self>) -> Result<(), String> {
+        moe_proto::Lane::from_code(lane).ok_or("move refused (bad lane)")?;
+        self.move_card_async(id, lane, None, cx);
+        Ok(())
+    }
+
+    /// The synchronous door, kept as the fallback until the async one has been on parity for a release: `MoveCard` through the client.
+    #[allow(dead_code)]
+    pub fn move_card_via_client_sync(&mut self, id: i64, lane: &str, cx: &mut Context<Self>) -> Result<(), String> {
         let lane = moe_proto::Lane::from_code(lane).ok_or("move refused (bad lane)")?;
         let cmd = Command::MoveCard { card: id, lane, note: None, depends_on: None, project: None };
         self.ui_command(cmd, cx).map(|_| ()).map_err(|e| e.message)
@@ -292,11 +301,15 @@ mod tests {
         let first = crate::app::characterization::board_cards(&m, vcx, project);
         assert!(first.iter().any(|c| c.id == id && c.lane == Lane::Inbox));
         m.update(vcx, |m, cx| m.move_card_via_client(id, "building", cx)).unwrap();
-        assert_eq!(m.update(vcx, |m, _| m.cached_card(id).unwrap().lane), "building", "the cache changed at once");
+        crate::app::characterization::settle(&m, vcx);
+        assert_eq!(m.update(vcx, |m, _| m.cached_card(id).unwrap().lane), "building", "the cache changed once the Host answered");
         let cards = crate::app::characterization::board_cards(&m, vcx, project);
         assert_eq!(cards.iter().find(|c| c.id == id).unwrap().lane, Lane::Building, "the mirror heard CardChanged");
         assert_eq!(db_card(id).lane, "building");
         assert!(m.update(vcx, |m, cx| m.move_card_via_client(id, "sideways", cx)).is_err(), "a bad lane is refused");
-        assert!(m.update(vcx, |m, cx| m.move_card_via_client(9_999_999, "inbox", cx)).is_err());
+        // A card the Host does not know is refused on the Host: it is logged, and nothing changes.
+        m.update(vcx, |m, cx| m.move_card_via_client(9_999_999, "inbox", cx)).unwrap();
+        crate::app::characterization::settle(&m, vcx);
+        assert!(m.update(vcx, |m, _| m.cached_card(9_999_999)).is_none());
     }
 }
