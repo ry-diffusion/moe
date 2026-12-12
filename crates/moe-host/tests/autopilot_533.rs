@@ -29,7 +29,7 @@ fn effects(h: &HostHandle, changes: &mut futures::channel::mpsc::UnboundedReceiv
     let mut got = vec![];
     while got.len() < want {
         let Some(Change::Done) = futures::executor::block_on(changes.next()) else { continue };
-        got.extend(h.read("take", |host| host.take_done()).unwrap().ui_effects);
+        got.extend(h.read("take", Host::take_done).unwrap().ui_effects);
     }
     got
 }
