@@ -69,7 +69,7 @@ impl Moe {
 
     /// True once per stretch when the laptop is unplugged while a keep-awake guard is held (the host decides and
     /// clears its flag). Lives here so the orchestra view code reads no `Host` (ADR 0055, card #461).
-    pub fn lid_warning_due(&mut self) -> bool {
+    pub fn lid_warning_due(&self) -> impl std::future::Future<Output = Option<bool>> + Send + 'static + use<> {
         self.door_take_lid_warning()
     }
 

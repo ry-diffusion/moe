@@ -594,10 +594,7 @@ impl Moe {
 
     /// Adds a new isolated account profile for `agent`, saves it, and launches the CLI login flow.
     pub fn add_agent_profile(&mut self, agent: AgentKind, cx: &mut Context<Self>) {
-        if !self.door_add_agent_profile(agent) {
-            return;
-        }
-        self.sync_mirror();
+        self.door_add_agent_profile(agent);
         cx.notify();
     }
 

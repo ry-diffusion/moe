@@ -60,7 +60,19 @@ use std::path::Path;
 // #537e: 38 -> 37 (the change channel is subscribed by a message awaited in the listener's task).
 // #537f: 37 -> 31 (a sessions-MCP call is prepared by one Host message in the listener's task: the caller, the role guard, the target, and list_sessions, get_session and the dismiss check;
 // artifact, update_plan, mark_chapter and wrap_up are Host messages answered by a future, and the Host saves the session).
-const BASELINE: usize = 31;
+// #538 (g4), reordered with #545: of the 31, ten are #545's (read_command, delivery_how, sender_label, start_target, stop_target, resolve_session,
+// stash_image, take_stashed, name_new_session, apply_new_session_choices); the 21 of this card, which take the ratchet from 31 to 10:
+//   door_edit, door_insert_session, door_apply_loaded, door_save_all, door_auto_unarchive, door_chat_cwd, door_reviewer_live,
+//   door_workers_to_nudge, door_unbriefed_workers, door_recent_head, door_recent_data_free, door_take_plugin_notes, door_auto_continue,
+//   door_plugin_manifests, door_take_lid_warning, door_keep_awake_bridge, door_council_decisions, door_profile_label,
+//   door_add_agent_profile, door_refresh_search_snapshots, door_stop_finished_agents.
+// #538a: 31 -> 27 (chat_cwd, reviewer_live, workers_to_nudge and unbriefed_workers read the snapshot: the launch resume and the promotion decide on the last published state).
+// #538b: 27 -> 23 (profile_label and the search snapshots read the snapshot; adding an account and stopping the finished agents are posted).
+// #538c: 23 -> 20 (auto_continue is in the snapshot; the keep-awake bridge is posted and drained by the barrier before the restart; the lid warning is asked by a future in the tick's spawn).
+// #538d: 20 -> 12 (council decisions, plugin notes and manifests read the snapshot; auto_unarchive is posted; apply_loaded is awaited in a spawn; recent_head and
+// recent_data_free are futures awaited by the MCP job off the UI thread; save_all is the quit's own wait, `block_on` of a future, not a door). Left: the ten of #545,
+// door_edit and door_insert_session.
+const BASELINE: usize = 12;
 
 fn door() -> String {
     std::fs::read_to_string(Path::new(env!("CARGO_MANIFEST_DIR")).join("src/app/host_door.rs")).expect("host_door.rs")

@@ -150,7 +150,8 @@ pub struct Host {
     pub current: Option<u64>,
     /// Which shell pick `current` holds (card #510): published in the snapshot so the shell knows when its post landed.
     pub current_token: u64,
-    pub next_id: u64,
+    /// The next session id, shared with the handle (card #538): the shell reserves an id without waiting for the actor.
+    pub next_id: Arc<std::sync::atomic::AtomicU64>,
     /// [moe] notes waiting for a busy coordinator, per coordinator session.
     pub coord_queue: HashMap<u64, Vec<String>>,
     /// Routine notes held back for a digest (when the first one arrived, the notes), per coordinator (card #214).
@@ -302,7 +303,7 @@ impl Host {
             sessions: vec![],
             current: None,
             current_token: 0,
-            next_id: 1,
+            next_id: Arc::new(std::sync::atomic::AtomicU64::new(1)),
             coord_queue: HashMap::new(),
             coord_later: HashMap::new(),
             pending_empty: false,
