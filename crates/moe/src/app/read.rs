@@ -109,7 +109,7 @@ impl Moe {
     /// Records a card change for the clients following the board; free when none does.
     pub(crate) fn publish_card(&self, c: &moe_db::Card) {
         if self.hub.board_watched() {
-            self.hub.card_changed(self.door_card_view(c, &Shown::Lean));
+            self.door_publish_card(c, Shown::Lean);
         }
     }
 }
