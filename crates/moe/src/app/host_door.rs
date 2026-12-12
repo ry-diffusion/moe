@@ -396,9 +396,10 @@ impl Moe {
         });
     }
 
-    pub(crate) fn door_rewind_session(&mut self, sid: u64, idx: usize) {
-        self.hcall("door_rewind_session", move |host| {
-        host.rewind_session(sid, idx);
+    /// Posted (card #536): the composer is filled from the snapshot's copy of the message, the Host cuts the conversation and saves.
+    pub(crate) fn door_rewind_session(&self, sid: u64, idx: usize) {
+        self.hpost("door_rewind_session", move |host| {
+            host.rewind_session(sid, idx);
         });
     }
 
@@ -413,6 +414,7 @@ impl Moe {
         });
     }
 
+    /// What a side chat forks from: the main session's agent, folder, title and a markdown of its conversation.
     /// What a side chat forks from: the main session's agent, folder, title and a markdown of its conversation.
     pub(crate) fn door_side_fork_source(&self, main: u64) -> Option<(moe_acp::AgentKind, std::path::PathBuf, String, String)> {
         self.hread("door_side_fork_source", move |host| {
