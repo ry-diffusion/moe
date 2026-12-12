@@ -389,10 +389,10 @@ impl Moe {
         self.snap.session(sid).map(|s| moe_host::sessions::fork_seed_of(s, upto))
     }
 
-    pub(crate) fn door_plant_fork(&mut self, id: u64, seed: moe_host::sessions::ForkSeed) {
-        self.hcall("door_plant_fork", move |host| {
-        host.plant_fork(id, seed);
-        });
+    /// Posted (card #536): the new session exists already (its id came back from the insert), so the Host plants the conversation in it
+    /// in the mailbox's order, before anything the shell posts next for it.
+    pub(crate) fn door_plant_fork(&self, id: u64, seed: moe_host::sessions::ForkSeed) {
+        self.hpost("door_plant_fork", move |host| host.plant_fork(id, seed));
     }
 
     /// Posted (card #536): the composer is filled from the snapshot's copy of the message, the Host cuts the conversation and saves.
