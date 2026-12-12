@@ -73,7 +73,7 @@ impl Moe {
             self.refresh_board_async(cx);
         }
         if tick.repaint {
-            self.sync_plugin_mirror();
+            self.sync_plugin_mirror_later(cx);
         }
         if tick.repaint || tick.reload_cards {
             cx.notify();
