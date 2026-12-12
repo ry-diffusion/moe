@@ -765,12 +765,6 @@ impl Moe {
 
 impl Moe {
     // ---- GitHub check monitors (card #464) ----
-    /// `watch_pr` whole on the Host (card #535): the key of the caller, then list, stop or start, on the live registry. The answer
-    /// arrives later; the MCP reply goes out when it does.
-    pub(crate) fn door_watch_pr(&self, sid: u64, args: serde_json::Value) -> impl std::future::Future<Output = Option<Result<String, String>>> + Send + 'static + use<> {
-        self.hcall_async("door_watch_pr", move |host| host.watch_pr(sid, &args))
-    }
-
     pub(crate) fn door_start_check_timer(&self) {
         self.hpost("door_start_check_timer", move |host| {
         host.start_check_timer();
@@ -1129,24 +1123,7 @@ impl Moe {
         self.hcall_async("door_mcp_prepare", move |host| host.mcp_prepare(&tool, &args, from.as_deref(), token.as_deref()))
     }
 
-    /// `artifact` as one message (card #537): the Host publishes it and saves the session that made it.
-    pub(crate) fn door_publish_artifact(&self, from: Option<u64>, a: serde_json::Value) -> impl std::future::Future<Output = Option<Result<String, String>>> + Send + 'static + use<> {
-        self.hcall_async("door_publish_artifact", move |host| {
-            let r = host.publish_artifact(from, &a);
-            if r.is_ok()
-                && let Some(sid) = from
-            {
-                host.save(sid);
-            }
-            r
-        })
-    }
 
-    /// `update_plan`, `mark_chapter` and `wrap_up` as one message (card #537).
-    pub(crate) fn door_transcript_tool(&self, tool: &str, from: Option<u64>, a: serde_json::Value) -> impl std::future::Future<Output = Option<Result<String, String>>> + Send + 'static + use<> {
-        let tool = tool.to_owned();
-        self.hcall_async("door_transcript_tool", move |host| host.transcript_tool(&tool, from, &a))
-    }
 
     pub(crate) fn door_subscribe_changes(&self) -> impl std::future::Future<Output = Option<futures::channel::mpsc::UnboundedReceiver<moe_host::host::Change>>> + Send + 'static + use<> {
         self.hcall_async("door_subscribe_changes", move |host| host.changes.subscribe())
