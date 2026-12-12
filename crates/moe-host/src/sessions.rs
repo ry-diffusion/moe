@@ -82,8 +82,10 @@ impl Host {
 
     /// Archives every session in `ids`, or unarchives them all when each one already is archived. One target for the
     /// whole set. An archived session needs no running agent; unarchiving resumes it on demand.
-    pub fn archive_sessions(&mut self, ids: &[u64]) {
+    /// False when none of the ids is a session: the shell shows the archive at once and takes it back on a refusal (card #536).
+    pub fn archive_sessions(&mut self, ids: &[u64]) -> bool {
         let target = archive_target(self.sessions.iter().filter(|s| ids.contains(&s.id)).map(|s| s.archived));
+        let any = self.sessions.iter().any(|s| ids.contains(&s.id));
         for id in ids {
             if let Some(s) = self.session_mut(*id) {
                 s.archived = target;
@@ -101,6 +103,7 @@ impl Host {
                 self.current = None;
             }
         }
+        any
     }
 
     /// Deletes sessions for good: agent stopped, rows and slices dropped through `store::delete` (which forgets the save

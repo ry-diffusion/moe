@@ -48,3 +48,83 @@ fn a_refused_rename_goes_back(cx: &mut TestAppContext) {
     settle(&m, vcx);
     m.update(vcx, |m, _| assert!(m.opt_pending.is_empty() && m.sessions().get(9_999_999).is_none()));
 }
+
+/// What a restart would load: the rows of the database, read after the writer has drained.
+fn on_disk(key: &str) -> Option<moe_host::session::Session> {
+    moe_host::store::flush();
+    let mut n = 1_000_000;
+    moe_host::store::load_rows(|| {
+        n += 1;
+        n
+    })
+    .into_iter()
+    .find(|s| s.key == key)
+}
+
+#[gpui::test]
+fn an_archive_shows_at_once_and_survives_a_restart(cx: &mut TestAppContext) {
+    let (m, vcx) = moe(cx);
+    let a = add_session(&m, vcx, "s536-aa", "chat", "/tmp/s536-a");
+    let b = add_session(&m, vcx, "s536-ab", "chat", "/tmp/s536-a");
+    m.update(vcx, |m, _| m.with_host(|h| h.save(a)));
+    m.update(vcx, |m, _| m.with_host(|h| h.save(b)));
+    settle(&m, vcx);
+    m.update(vcx, |m, cx| {
+        m.archive_sessions(vec![a], cx);
+        assert!(m.sessions().get(a).unwrap().archived(), "shown before the Host answered");
+        assert!(!m.snap.session(a).unwrap().archived);
+        assert!(!m.sessions().get(b).unwrap().archived());
+    });
+    settle(&m, vcx);
+    m.update(vcx, |m, _| {
+        assert!(m.opt_pending.is_empty() && m.snap.session(a).unwrap().archived);
+    });
+    assert!(on_disk("s536-aa").is_some_and(|s| s.archived), "the archive is in the database a restart loads");
+    assert!(on_disk("s536-ab").is_some_and(|s| !s.archived));
+    // Archiving what is archived brings it back, through the same door.
+    m.update(vcx, |m, cx| m.archive_sessions(vec![a], cx));
+    settle(&m, vcx);
+    assert!(on_disk("s536-aa").is_some_and(|s| !s.archived));
+}
+
+#[gpui::test]
+fn a_delete_hides_at_once_forgets_when_it_lands_and_survives_a_restart(cx: &mut TestAppContext) {
+    let (m, vcx) = moe(cx);
+    let a = add_session(&m, vcx, "s536-da", "chat", "/tmp/s536-d");
+    let b = add_session(&m, vcx, "s536-db", "chat", "/tmp/s536-d");
+    m.update(vcx, |m, _| {
+        m.with_host(|h| h.save(a));
+        m.with_host(|h| h.save(b));
+    });
+    settle(&m, vcx);
+    assert!(on_disk("s536-da").is_some());
+    m.update(vcx, |m, cx| {
+        m.selected_sessions.insert(a);
+        m.delete_sessions(vec![a], cx);
+        assert!(m.sessions().get(a).is_none(), "hidden before the Host answered");
+        assert!(m.sessions().all().all(|s| s.id() != a));
+        assert!(m.snap.session(a).is_some());
+        assert!(m.sessions().get(b).is_some());
+    });
+    settle(&m, vcx);
+    m.update(vcx, |m, _| {
+        assert!(m.opt_pending.is_empty() && m.snap.session(a).is_none());
+        assert!(!m.selected_sessions.contains(&a), "the shell's traces went when the Host answered");
+    });
+    assert!(on_disk("s536-da").is_none(), "gone from the database");
+    assert!(on_disk("s536-db").is_some());
+}
+
+#[gpui::test]
+fn a_delete_of_nothing_the_host_has_shows_the_rows_again(cx: &mut TestAppContext) {
+    let (m, vcx) = moe(cx);
+    let a = add_session(&m, vcx, "s536-dc", "chat", "/tmp/s536-d");
+    settle(&m, vcx);
+    m.update(vcx, |m, cx| {
+        let token = m.opt_begin(crate::app::optimistic::Opt::Delete { ids: vec![a] });
+        assert!(m.sessions().get(a).is_none());
+        m.opt_settle(token, async { Some(false) }, cx);
+    });
+    settle(&m, vcx);
+    m.update(vcx, |m, _| assert!(m.sessions().get(a).is_some(), "refused: the row is back"));
+}
