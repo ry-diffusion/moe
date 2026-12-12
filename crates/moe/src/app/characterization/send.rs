@@ -95,21 +95,21 @@ fn coordinator_notices_are_saved_and_restored(cx: &mut TestAppContext) {
     });
 }
 
-/// The agent event's UI effects (card #501, ADR 0061): the Host decides, the shell runs them inside the same `on_event`
-/// call as before, so nothing shows later than it did.
+/// The agent event's UI effects (card #501, ADR 0061): the Host decides, the shell runs them when the Host's answer to the
+/// event lands (card #537), in the same task as the event.
 #[gpui::test]
 fn a_question_card_takes_the_keyboard_in_the_same_event(cx: &mut TestAppContext) {
     let (m, vcx) = moe(cx);
     let id = add_session(&m, vcx, "fx-q", "chat", "/tmp/fx");
-    m.update(vcx, |m, cx| {
-        assert_eq!(m.ask_autofocus, None);
-        let plain = moe_acp::Event::Permission { id: serde_json::json!(1), params: serde_json::json!({"toolCall": {"title": "Bash"}, "options": []}) };
-        m.on_event(id, plain, cx);
-        assert_eq!(m.ask_autofocus, None, "a plain permission does not take the keyboard");
-        let ask = moe_acp::Event::Permission { id: serde_json::json!(2), params: serde_json::json!({"toolCall": {"title": "Ask", "_meta": {"moe": {"questions": []}}}, "options": []}) };
-        m.on_event(id, ask, cx);
-        assert_eq!(m.ask_autofocus, Some(id), "set by the event itself");
-    });
+    m.update(vcx, |m, _| assert_eq!(m.ask_autofocus, None));
+    let plain = moe_acp::Event::Permission { id: serde_json::json!(1), params: serde_json::json!({"toolCall": {"title": "Bash"}, "options": []}) };
+    let task = m.update(vcx, |m, cx| m.on_event(id, plain, cx));
+    super::finish(&m, vcx, task);
+    m.update(vcx, |m, _| assert_eq!(m.ask_autofocus, None, "a plain permission does not take the keyboard"));
+    let ask = moe_acp::Event::Permission { id: serde_json::json!(2), params: serde_json::json!({"toolCall": {"title": "Ask", "_meta": {"moe": {"questions": []}}}, "options": []}) };
+    let task = m.update(vcx, |m, cx| m.on_event(id, ask, cx));
+    super::finish(&m, vcx, task);
+    m.update(vcx, |m, _| assert_eq!(m.ask_autofocus, Some(id), "set by the event's effect, when the Host's answer lands"));
 }
 
 #[gpui::test]
@@ -117,14 +117,15 @@ fn a_rejected_rate_limit_puts_the_agent_to_sleep_in_the_same_event(cx: &mut Test
     let (m, vcx) = moe(cx);
     let id = add_session(&m, vcx, "fx-r", "chat", "/tmp/fx2");
     let key = moe_core::sleep::key("claude", None);
-    m.update(vcx, |m, cx| {
+    let task = m.update(vcx, |m, cx| {
         m.with_host(|h| h.limit_mode = moe_core::sleep::LimitMode::Sleep);
         m.with_host(|h| h.sleeps.clear(&key));
         let reset = crate::app::sleep::now_secs() + 3600;
         let ev = moe_acp::Event::Update(serde_json::json!({"update": {"sessionUpdate": "session_info_update", "_meta": {"moe": {"rateLimit": {"rateLimitType": "five_hour", "status": "rejected", "resetsAt": reset}}}}}));
-        m.on_event(id, ev, cx);
-        assert!(m.with_host(|h| h.sleeps.until(&key).is_some()), "the quota hit ran inside the event");
+        m.on_event(id, ev, cx)
     });
+    super::finish(&m, vcx, task);
+    m.update(vcx, |m, _| assert!(m.with_host(|h| h.sleeps.until(&key).is_some()), "the quota hit ran with the event"));
 }
 
 /// No UI freeze on a big send (card #501): the call on the UI thread, with a 4 MB message and big images (base64

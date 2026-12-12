@@ -284,29 +284,16 @@ impl Moe {
         self.hpost("door_migrate", move |host| host.migrate_session(sid, target_agent, target_profile, target_model));
     }
 
-    pub(crate) fn door_is_current_connection(&self, sid: u64, generation: u64) -> bool {
-        self.hread("door_is_current_connection", move |host| {
-        moe_host::connect::is_current_connection(&host.sessions, sid, generation)
-        })
-    }
-
     /// Posted (card #508): the Host marks the session, attaches and decides; the shell hears by `Done`.
     pub(crate) fn door_reattach(&self, sid: u64) {
         self.hpost("door_reattach", move |host| host.reattach(sid));
     }
 
-    pub(crate) fn door_observe_agent_event(&mut self, sid: u64, ev: &moe_acp::Event) -> Vec<moe_host::agent_event::UiEffect> {
-        self.hcall("door_observe_agent_event", move |host| {
-        host.observe_agent_event(sid, ev)
-        })
+    /// An agent event, whole, as one message (card #537): `None` when a newer connection took over, else the Host's effects for the shell
+    /// and what the fold did. The consumer awaits it in its own task, event by event, so the order of the agent's events holds.
+    pub(crate) fn door_take_event(&self, sid: u64, generation: u64, ev: moe_acp::Event, lang: moe_i18n::Lang) -> impl std::future::Future<Output = Option<Option<(Vec<moe_host::agent_event::UiEffect>, moe_host::connect::Applied)>>> + Send + 'static + use<> {
+        self.hcall_async("door_take_event", move |host| host.take_event(sid, generation, ev, lang))
     }
-
-    pub(crate) fn door_take_agent_event(&mut self, sid: u64, ev: moe_acp::Event, lang: moe_i18n::Lang) -> moe_host::connect::Applied {
-        self.hcall("door_take_agent_event", move |host| {
-        host.take_agent_event_ending_turns(sid, ev, lang)
-        })
-    }
-
 }
 
 impl Moe {
