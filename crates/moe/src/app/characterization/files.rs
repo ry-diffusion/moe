@@ -102,10 +102,8 @@ fn a_queued_message_carries_its_files_and_saves_them(cx: &mut TestAppContext) {
     let id = add_session(&m, vcx, "f493-k", "chat", "/tmp/f493");
     m.update(vcx, |m, _| m.session_mut(id).unwrap().running = true);
     let file = FileRef { path: "/nowhere/spec.pdf".into(), name: "spec.pdf".into(), size: 9, ..Default::default() };
-    let sent = m.update(vcx, |m, cx| {
-        m.ui_command(Command::Send { session_id: "f493-k".into(), message: "read it".into(), priority: Some(Priority::Later), images: vec![], files: vec![file.clone()] }, cx)
-    });
-    assert!(sent.is_ok());
+    let sent = super::ui_writes(&m, vcx, vec![Command::Send { session_id: "f493-k".into(), message: "read it".into(), priority: Some(Priority::Later), images: vec![], files: vec![file.clone()] }]);
+    assert!(sent[0].is_ok());
     let queued = m.update(vcx, |m, _| m.with_host(|h| h.sessions.iter().find(|s| s.id == id).unwrap().queued[0].files.clone()));
     assert_eq!(queued, std::slice::from_ref(&file));
     let snap = crate::app::characterization::pending_on_disk(&m, vcx);

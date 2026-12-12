@@ -43,7 +43,22 @@ impl Moe {
     /// Runs a command the shell owns: the answer, or `None` when it answers later by itself (`CouncilOverturn`).
     pub(crate) fn shell_command(&mut self, cid: u64, id: RequestId, cmd: &Command, cx: &mut Context<Self>) -> Option<Result<Reply, Failure>> {
         Some(match cmd {
-            Command::NewSession { .. } | Command::Send { .. } | Command::Steer { .. } | Command::Cancel { .. } | Command::Stop { .. } | Command::Archive { .. } | Command::UploadBlob { .. } => self.write_command(cmd, None, cx),
+            // Answered at once: the new session is inserted optimistically (card #552).
+            Command::NewSession { .. } => self.new_session_command(cmd, None, cx),
+            // Answered by the task, in the order the commands were issued, when the Host has decided and the shell has applied it (card #545).
+            Command::Send { .. } | Command::Steer { .. } | Command::Cancel { .. } | Command::Stop { .. } | Command::Archive { .. } | Command::UploadBlob { .. } => {
+                let answer = self.write_command(cmd, None, cx);
+                cx.spawn(async move |this, cx| {
+                    let r = answer.await;
+                    let _ = this.update(cx, |this, _| {
+                        let ts = u64::try_from(moe_db::now()).unwrap_or(0) * 1000;
+                        this.hub.reply(cid, id, r, ts);
+                        this.hub.flush(ts);
+                    });
+                })
+                .detach();
+                return None;
+            }
             // Answered by the task, when the Host has decided and applied it (card #537).
             Command::AnswerPermission { .. } => {
                 let answer = self.answer_permission_command(cmd, None, cx);

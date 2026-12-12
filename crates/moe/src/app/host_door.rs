@@ -209,17 +209,7 @@ impl Moe {
 
 impl Moe {
     // ---- write ----
-    pub(crate) fn door_delivery_how(&self, user: bool, id: u64, priority: &str) -> Result<moe_host::mcp_rules::Delivery, String> {
-        self.hread("door_delivery_how", move |host| {
-        host.delivery_how(user, id, priority)
-        })
-    }
 
-    pub(crate) fn door_sender_label(&self, from: Option<u64>) -> String {
-        self.hread("door_sender_label", move |host| {
-        host.sender_label(from)
-        })
-    }
 
     pub(crate) fn door_start_target(&self, from: Option<u64>, agent: Option<&str>, cwd: Option<std::path::PathBuf>, default_agent: moe_acp::AgentKind, default_cwd: &std::path::Path) -> (moe_acp::AgentKind, std::path::PathBuf) {
         self.hread("door_start_target", move |host| {
@@ -237,23 +227,22 @@ impl Moe {
         });
     }
 
-    pub(crate) fn door_stop_target(&self, from: Option<u64>, id: u64) -> Result<moe_host::write::StopTarget, String> {
-        self.hread("door_stop_target", move |host| {
-        host.stop_target(from, id)
-        })
+
+    /// Keeps an image for the `Send` that names it by hash. Posted: the reference is the image's hash, known here, and a `Send` issued after it
+    /// is planned after it in the mailbox (card #545).
+    pub(crate) fn door_stash_image(&self, img: moe_core::Img) -> moe_proto::ImageRef {
+        let r = moe_proto::ImageRef { mime: img.mime.clone(), sha256: img.sha256().to_string() };
+        self.hpost("door_stash_image", move |host| {
+            host.stash_image(img);
+        });
+        r
     }
 
-    pub(crate) fn door_stash_image(&mut self, img: moe_core::Img) -> moe_proto::ImageRef {
-        self.hcall("door_stash_image", move |host| {
-        host.stash_image(img)
-        })
+    /// The Host's half of a session write command, as one message answered by a future (card #545).
+    pub(crate) fn door_plan_write(&self, cmd: moe_proto::Command, caller: Option<u64>) -> impl std::future::Future<Output = Option<Result<moe_host::write::WritePlan, moe_proto::ProtoError>>> + Send + 'static + use<> {
+        self.hcall_async("door_plan_write", move |host| host.plan_write(&cmd, caller))
     }
 
-    pub(crate) fn door_take_stashed(&mut self, r: &moe_proto::ImageRef) -> Result<moe_core::Img, moe_proto::ProtoError> {
-        self.hcall("door_take_stashed", move |host| {
-        host.take_stashed(r)
-        })
-    }
 
     pub(crate) fn door_apply_new_session_choices(&mut self, key: &str, model: Option<String>, effort: Option<String>, perm_mode: Option<String>) {
         let key = key.to_owned();
@@ -1160,11 +1149,6 @@ impl Moe {
         });
     }
 
-    pub(crate) fn door_resolve_session(&self, v: &str, caller: Option<u64>) -> Result<u64, String> {
-        self.hread("door_resolve_session", move |host| {
-        host.resolve_session(v, caller)
-        })
-    }
 
     /// The Host's half of a sessions-MCP call, as one message (card #537): the caller, the role guard, the target and the read-only tools.
     pub(crate) fn door_mcp_prepare(&self, req: &moe_mcp::Request) -> impl std::future::Future<Output = Option<moe_host::mcp::McpPrepared>> + Send + 'static + use<> {

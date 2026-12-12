@@ -110,7 +110,9 @@ pub(crate) fn finish<T: 'static>(m: &Entity<Moe>, vcx: &mut VisualTestContext, t
 
 /// Runs session write commands the way the composer does: all issued, then all answered (card #545).
 pub(crate) fn ui_writes(m: &Entity<Moe>, vcx: &mut VisualTestContext, cmds: Vec<moe_proto::Command>) -> Vec<Result<moe_proto::Reply, moe_proto::ProtoError>> {
-    cmds.into_iter().map(|c| m.update(vcx, |m, cx| m.ui_command(c, cx))).collect()
+    let tasks: Vec<_> = cmds.into_iter().map(|c| m.update(vcx, |m, cx| m.write_command(&c, None, cx))).collect();
+    settle(m, vcx);
+    tasks.into_iter().map(|t| finish(m, vcx, t)).collect()
 }
 
 /// The Host's thread has served everything queued for it so far (nothing of the shell's runs).
