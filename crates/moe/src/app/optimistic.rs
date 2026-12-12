@@ -12,11 +12,34 @@ use moe_proto::{SessionRead, SessionsRead};
 use super::Moe;
 
 /// One edit the shell shows before the Host has answered.
-#[derive(Clone, Debug)]
+#[derive(Clone)]
 pub(crate) enum Opt {
     Rename { id: u64, title: String },
     Archive { ids: Vec<u64>, target: bool },
     Delete { ids: Vec<u64> },
+    /// A session the shell created: shown at the top at once, until the Host has published it (card #552). `prev` is the session on screen
+    /// before it took the focus, where the focus goes back if the Host does not take the insert.
+    Insert { session: Arc<Session>, prev: Option<u64> },
+}
+
+impl std::fmt::Debug for Opt {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Opt::Rename { id, title } => f.debug_struct("Rename").field("id", id).field("title", title).finish(),
+            Opt::Archive { ids, target } => f.debug_struct("Archive").field("ids", ids).field("target", target).finish(),
+            Opt::Delete { ids } => f.debug_struct("Delete").field("ids", ids).finish(),
+            Opt::Insert { session, prev } => f.debug_struct("Insert").field("id", &session.id).field("prev", prev).finish(),
+        }
+    }
+}
+
+impl Opt {
+    fn inserted_id(&self) -> Option<u64> {
+        match self {
+            Opt::Insert { session, .. } => Some(session.id),
+            _ => None,
+        }
+    }
 }
 
 /// The snapshot with the pending edits laid over it: the sessions an edit touches are copies, the rest are the snapshot's own.
@@ -24,11 +47,13 @@ pub(crate) struct Overlaid {
     snap: Arc<Snapshot>,
     patched: HashMap<u64, Session>,
     gone: HashSet<u64>,
+    /// The sessions an `Insert` shows that the snapshot does not have yet, newest first (each inserts at the top).
+    inserted: Vec<u64>,
 }
 
 impl Overlaid {
     pub(crate) fn build(snap: &Arc<Snapshot>, pending: &[(u64, Opt)]) -> Self {
-        let mut o = Self { snap: snap.clone(), patched: HashMap::new(), gone: HashSet::new() };
+        let mut o = Self { snap: snap.clone(), patched: HashMap::new(), gone: HashSet::new(), inserted: Vec::new() };
         for (_, op) in pending {
             match op {
                 Opt::Rename { id, title } => {
@@ -46,6 +71,13 @@ impl Overlaid {
                     }
                 }
                 Opt::Delete { ids } => o.gone.extend(ids.iter().copied()),
+                Opt::Insert { session, .. } => {
+                    // Once the snapshot has it, the snapshot's is the session: no second row, no flicker.
+                    if o.snap.session(session.id).is_none() && !o.patched.contains_key(&session.id) {
+                        o.patched.insert(session.id, session.read_copy());
+                        o.inserted.insert(0, session.id);
+                    }
+                }
             }
         }
         o
@@ -73,10 +105,13 @@ impl SessionsRead for Overlaid {
         self.session(id).map(|s| s as &dyn SessionRead)
     }
     fn by_key(&self, key: &str) -> Option<&dyn SessionRead> {
-        self.snap.sessions.iter().find(|s| s.key == key).and_then(|s| self.get(s.id))
+        let id = self.inserted.iter().find(|id| self.patched.get(id).is_some_and(|s| s.key == key)).copied();
+        id.or_else(|| self.snap.sessions.iter().find(|s| s.key == key).map(|s| s.id)).and_then(|id| self.get(id))
     }
     fn all(&self) -> Box<dyn Iterator<Item = &dyn SessionRead> + '_> {
-        Box::new(self.snap.sessions.iter().filter_map(|s| self.get(s.id)))
+        let new = self.inserted.iter().filter(|id| self.snap.session(**id).is_none());
+        let ids = new.copied().chain(self.snap.sessions.iter().map(|s| s.id));
+        Box::new(ids.filter_map(|id| self.get(id)))
     }
 }
 
@@ -98,6 +133,21 @@ impl Moe {
             tracing::warn!(?op, "the host refused a session edit: rolled back");
         }
         self.door_take_snapshot();
+        if !accepted && let Some(id) = op.inserted_id().filter(|id| self.sessions().get(*id).is_none()) {
+            self.opt_forget_inserted(id, &op);
+        }
+    }
+
+    /// The Host did not take an insert: nothing of the ghost stays. Whoever was looking at it goes back to the session they had, or to none.
+    fn opt_forget_inserted(&mut self, id: u64, op: &Opt) {
+        self.selected_sessions.remove(&id);
+        if self.door_current_id() == Some(id) {
+            let prev = match op {
+                Opt::Insert { prev, .. } => prev.filter(|p| *p != id && self.sessions().get(*p).is_some()),
+                _ => None,
+            };
+            self.door_set_current(prev);
+        }
     }
 
     /// After the snapshot changed, or an edit began or ended.

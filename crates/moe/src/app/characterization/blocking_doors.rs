@@ -72,7 +72,8 @@ use std::path::Path;
 // #538d: 20 -> 12 (council decisions, plugin notes and manifests read the snapshot; auto_unarchive is posted; apply_loaded is awaited in a spawn; recent_head and
 // recent_data_free are futures awaited by the MCP job off the UI thread; save_all is the quit's own wait, `block_on` of a future, not a door). Left: the ten of #545,
 // door_edit and door_insert_session.
-const BASELINE: usize = 12;
+// #552a: 12 -> 11 (insert_session is optimistic: `Opt::Insert` shows the new session at once, the Host adopts it in the mailbox's order, a refusal takes it back and the focus goes to the session before).
+const BASELINE: usize = 11;
 
 fn door() -> String {
     std::fs::read_to_string(Path::new(env!("CARGO_MANIFEST_DIR")).join("src/app/host_door.rs")).expect("host_door.rs")
