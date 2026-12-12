@@ -342,12 +342,6 @@ impl Moe {
         })
     }
 
-    pub(crate) fn door_edit(&mut self, sid: u64, edit: super::SessionEdit) -> Option<super::Edited> {
-        self.hcall("door_edit", move |host| {
-        host.edit(sid, edit)
-        })
-    }
-
     pub(crate) fn door_save_all(&self) -> moe_host::store::QuitStats {
         // Every post made before the quit (a queue to persist, a save) runs first: the mailbox is FIFO, the barrier makes it explicit.
         self.barrier();
