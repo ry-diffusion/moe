@@ -5,7 +5,7 @@
 //! daemon blocks on it on its connection thread and the shell spawns it. What only a window can do (forget a deleted session in
 //! the navigation, caches and selection) is returned as a [`UiEffect`] that the daemon ignores and the shell applies.
 //!
-//! A tool this handler does not serve returns `None`: the shell keeps its own arm for it (start_session, send_message ...) and the daemon
+//! A tool this handler does not serve returns `None`: the shell keeps its own arm for it (`start_session`, `send_message` and others) and the daemon
 //! answers "not available in the daemon yet" until that tool moves here too.
 
 use serde_json::Value;
