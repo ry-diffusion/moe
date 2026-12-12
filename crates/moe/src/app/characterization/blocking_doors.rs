@@ -54,7 +54,8 @@ use std::path::Path;
 //                door_transcript_tool, door_subscribe_changes.
 // Not this card: door_edit and door_insert_session (#538), and the 23 that are the lifecycle, the startup reads, plugins, keep-awake and profiles.
 // #537a: 46 -> 45 (the council for a worker's permission prompt is one posted message; the question is built on the Host).
-const BASELINE: usize = 45;
+// #537b: 45 -> 43 (overturn: the check and the plan are messages awaited in the command's spawn).
+const BASELINE: usize = 43;
 
 fn door() -> String {
     std::fs::read_to_string(Path::new(env!("CARGO_MANIFEST_DIR")).join("src/app/host_door.rs")).expect("host_door.rs")
