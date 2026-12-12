@@ -55,13 +55,6 @@ impl Moe {
         }
     }
 
-    /// The one rule for a worker that is archived, ended or removed: a card it left in `needs_you` stops holding a
-    /// WIP slot (other lanes expire through their lease). A lease write, awaited on moe-io; the board refreshes when it
-    /// released something.
-    pub fn release_orphaned_leases(&mut self, _cx: &mut Context<Self>) {
-        self.door_release_orphaned_leases();
-    }
-
     /// Stops the idle agents of cards past their work lane and archives the ones whose role is over (host).
     pub fn stop_finished_agents(&mut self, card_id: Option<i64>, cx: &mut Context<Self>) {
         if self.door_stop_finished_agents(card_id, self.auto_archive) {

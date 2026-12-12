@@ -422,18 +422,34 @@ impl Moe {
         })
     }
 
-    /// Waits: the reply of `Command::Archive` reports the state the archive left (kept for #507, which gives it an async answer).
-    pub(crate) fn door_archive_sessions(&mut self, ids: &[u64]) {
+    /// Shown at once, decided on the Host, taken back if it refuses (card #536). One target for the whole set, as the Host computes it
+    /// (`archive_target`): the sidebar shows the same. The leases of what was archived are released after it, in the mailbox's order.
+    pub(crate) fn door_archive_sessions(&mut self, ids: &[u64], cx: &mut gpui::Context<Self>) {
+        let target = moe_host::sessions::archive_target(ids.iter().filter_map(|id| self.sessions().get(*id)).map(|s| s.archived()));
         let ids = ids.to_vec();
-        self.hcall("door_archive_sessions", move |host| {
-            host.archive_sessions(&ids);
-        });
+        let token = self.opt_begin(super::optimistic::Opt::Archive { ids: ids.clone(), target });
+        let reply = self.hcall_async("door_archive_sessions", move |host| host.archive_sessions(&ids));
+        self.door_release_orphaned_leases();
+        self.opt_settle(token, reply, cx);
     }
 
-    pub(crate) fn door_delete_sessions(&mut self, ids: Vec<u64>) -> moe_host::sessions::Deleted {
-        self.hcall("door_delete_sessions", move |host| {
-        host.delete_sessions(ids)
+    /// Hidden at once, deleted on the Host; `done` runs with what it removed when the Host answers (the shell forgets its own traces),
+    /// and a refusal (nothing deleted) shows the rows again (card #536).
+    pub(crate) fn door_delete_sessions(&mut self, ids: Vec<u64>, cx: &mut gpui::Context<Self>, done: impl FnOnce(&mut Self, moe_host::sessions::Deleted, &mut gpui::Context<Self>) + 'static) {
+        let token = self.opt_begin(super::optimistic::Opt::Delete { ids: ids.clone() });
+        let reply = self.hcall_async("door_delete_sessions", move |host| host.delete_sessions(ids));
+        cx.spawn(async move |this, cx| {
+            let deleted = reply.await;
+            this.update(cx, |this, cx| {
+                this.opt_end(token, deleted.as_ref().is_some_and(|d| !d.ids.is_empty()));
+                if let Some(d) = deleted.filter(|d| !d.ids.is_empty()) {
+                    done(this, d, cx);
+                }
+                cx.notify();
+            })
+            .ok();
         })
+        .detach();
     }
 
     pub(crate) fn door_move_session(&mut self, moved: u64, before: u64) -> bool {
