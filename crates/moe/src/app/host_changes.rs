@@ -55,6 +55,14 @@ impl Moe {
                 cx.notify();
             }
         }
+        self.apply_minute(done.idle_compactions, done.repaint, cx);
+        let expired = done.leases_expired;
+        if !expired.is_empty() {
+            self.leases_expired(expired, cx);
+        }
+        if done.board_dirty {
+            self.board_changed(cx);
+        }
         for m in done.migrated {
             self.apply_migrated(m, cx);
         }

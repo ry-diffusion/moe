@@ -242,6 +242,73 @@ impl Host {
         self.lease_tick_inflight = false;
     }
 
+    /// The minute pass, whole on the actor (card #510): the idle compactions that are due, the idle agents that stop, the finished
+    /// agents, then the leases. The heartbeats and the expiry are one awaited check-and-set on moe-io (#314) run off the actor; its result
+    /// comes back as a mailbox message, so the flag "a heartbeat job is queued?" is decided inside one message and two passes never stack.
+    /// What only the shell can do (start a compaction, fence a worker, notify, repaint) is parked in [`crate::work::Done`].
+    pub fn minute_pass(&mut self, idle_on: bool, auto_archive: bool, now: SystemTime) {
+        let due = self.idle_compactions_due(idle_on, now);
+        self.halt_idle_agents(idle_on, now);
+        let archived = self.stop_finished_agents(None, auto_archive);
+        if !due.compact.is_empty() || due.any_scheduled || archived {
+            let mut done = self.done.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+            done.idle_compactions.extend(due.compact);
+            done.repaint = true;
+            drop(done);
+            self.changes.notify(crate::host::Change::Done);
+        }
+        self.lease_pass(now);
+    }
+
+    /// The lease half of the minute pass: the orphans are released and the beats go out with the expiry, each one an awaited write on
+    /// moe-io off the actor. The order is the one the shell had: beats read, orphans, then the tick (which does not stack).
+    pub fn lease_pass(&mut self, now: SystemTime) {
+        let beats = self.lease_beats(now);
+        self.release_orphans();
+        let Some(me) = self.mailbox.clone() else {
+            tracing::debug!("lease pass skipped: the host has no mailbox");
+            return;
+        };
+        if !self.lease_tick_begin() {
+            return;
+        }
+        self.runtime
+            .spawn(async move {
+                let expired = lease_tick_job(beats).await;
+                me.post_named("lease_landed", move |h| h.lease_landed(expired));
+            })
+            .detach();
+    }
+
+    /// Releases the cards no live session holds any more (an awaited write on moe-io, off the actor); the board is re-read when it
+    /// released something.
+    pub fn release_orphans(&self) {
+        let Some(me) = self.mailbox.clone() else { return };
+        self.runtime
+            .spawn(async move {
+                if !release_orphaned_job().await.is_empty() {
+                    me.post_named("orphans_released", Host::board_dirty);
+                }
+            })
+            .detach();
+    }
+
+    /// The tick's write landed: the slot is free again and what each expired card owes is parked for the shell.
+    pub fn lease_landed(&mut self, expired: Vec<i64>) {
+        self.lease_tick_end();
+        let owed = self.expired_leases(expired);
+        if !owed.is_empty() {
+            self.done.lock().unwrap_or_else(std::sync::PoisonError::into_inner).leases_expired.extend(owed);
+            self.changes.notify(crate::host::Change::Done);
+        }
+    }
+
+    /// The board changed under the shell (a lease released): it re-reads the board and repaints.
+    pub fn board_dirty(&mut self) {
+        self.done.lock().unwrap_or_else(std::sync::PoisonError::into_inner).board_dirty = true;
+        self.changes.notify(crate::host::Change::Done);
+    }
+
     /// What each expired card owes (fencing: the old worker is stopped, its epoch can no longer write).
     pub fn expired_leases(&self, expired: Vec<i64>) -> Vec<Expired> {
         expired

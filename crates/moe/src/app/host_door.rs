@@ -734,41 +734,21 @@ impl Moe {
         })
     }
 
-    pub(crate) fn door_idle_compactions_due(&self, idle_on: bool, now: std::time::SystemTime) -> moe_host::orchestra::leases::IdleDue {
-        self.hread("door_idle_compactions_due", move |host| {
-        host.idle_compactions_due(idle_on, now)
-        })
+
+    /// The minute pass on the Host (card #510): posted, the shell hears the rest by `Done`.
+    pub(crate) fn door_minute_pass(&self, idle_on: bool, auto_archive: bool, now: std::time::SystemTime) {
+        self.hpost("door_minute_pass", move |host| host.minute_pass(idle_on, auto_archive, now));
     }
 
-    pub(crate) fn door_halt_idle_agents(&self, idle_on: bool, now: std::time::SystemTime) {
-        self.hpost("door_halt_idle_agents", move |host| {
-        host.halt_idle_agents(idle_on, now);
-        });
+    /// The cards no live session holds are released on the Host; the board is re-read when it released one.
+    pub(crate) fn door_release_orphaned_leases(&self) {
+        self.hpost("door_release_orphaned_leases", move |host| host.release_orphans());
     }
 
-    pub(crate) fn door_lease_beats(&self, now: std::time::SystemTime) -> Vec<(i64, i64)> {
-        self.hread("door_lease_beats", move |host| {
-        host.lease_beats(now)
-        })
-    }
 
-    pub(crate) fn door_lease_tick_begin(&mut self) -> bool {
-        self.hcall("door_lease_tick_begin", move |host| {
-        host.lease_tick_begin()
-        })
-    }
 
-    pub(crate) fn door_lease_tick_end(&self) {
-        self.hpost("door_lease_tick_end", move |host| {
-        host.lease_tick_end();
-        });
-    }
 
-    pub(crate) fn door_expired_leases(&self, expired: Vec<i64>) -> Vec<moe_host::orchestra::leases::Expired> {
-        self.hread("door_expired_leases", move |host| {
-        host.expired_leases(expired)
-        })
-    }
+
 
     pub(crate) fn door_stop_finished_agents(&mut self, card_id: Option<i64>, auto: bool) -> bool {
         self.hcall("door_stop_finished_agents", move |host| {

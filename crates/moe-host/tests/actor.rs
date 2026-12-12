@@ -766,3 +766,91 @@ fn the_mirror_facts_travel_in_the_snapshot() {
     assert_eq!(snap.limit_mode, moe_core::sleep::LimitMode::Migrate);
     assert!(snap.projects.iter().any(|p| p.ends_with("p-509")));
 }
+
+// ---- card #510: leases, the card move and the navigation run on the actor ----
+
+fn new_card_in(project: &str, title: &str) -> i64 {
+    moe_host::store::with("test: add card", |db| db.add_card(&moe_db::NewCard { project: project.into(), title: title.into(), ..Default::default() })).expect("card added")
+}
+
+/// A lease that ran out goes back to the inbox with the epoch bumped, and its landing on the actor parks what the card owes for the shell
+/// (the worker to fence, the target to free, the notice). The write is the awaited check-and-set on moe-io (#314), the landing is one message.
+#[test]
+fn an_expired_lease_goes_back_to_the_inbox_and_the_actor_parks_what_it_owes() {
+    use futures::StreamExt as _;
+    let id = new_card_in("/tmp/lease-510-expiry", "expiring");
+    let epoch = moe_host::store::with("test: lease", |db| db.lease(id, "w510", Some("moe/card-510"), Some("/tmp/wt-510"), Duration::from_secs(600))).unwrap();
+    let mut worker = session(1, "w510");
+    worker.role = "worker".into();
+    worker.card_id = Some(id);
+    let mut host = Host::new();
+    host.sessions.push(worker);
+    let actor = HostActor::start(host);
+    let h = actor.handle();
+    let mut changes = h.call("subscribe", |host| host.changes.subscribe()).unwrap();
+    // The card is in the actor's cache as the board snapshot would have it (building, held).
+    let card = moe_host::store::with("test: card", |db| db.card(id)).unwrap();
+    h.post(move |host| host.put_card_in_cache(&card));
+    // The silent lease expires on moe-io: an awaited write, never a send.
+    let expired = smol::block_on(moe_host::store::call("test: expire", |db| db.expire_leases(moe_db::now() + 10_000))).unwrap();
+    assert!(expired.contains(&id));
+    let back = moe_host::store::with("test: reload", |db| db.card(id)).unwrap();
+    assert_eq!((back.lane.as_str(), back.session_key, back.lease_epoch), ("inbox", None, epoch + 1));
+    // It lands on the actor as one message; the tick's slot is free again afterwards.
+    h.post(move |host| {
+        assert!(host.lease_tick_begin(), "the pass claims the slot");
+        host.lease_landed(expired);
+    });
+    let owed = loop {
+        let Some(moe_host::host::Change::Done) = futures::executor::block_on(changes.next()) else { continue };
+        let owed = h.call("take", |host| host.take_done().leases_expired).unwrap();
+        if !owed.is_empty() {
+            break owed;
+        }
+    };
+    let e = owed.iter().find(|e| e.card == id).expect("the expired card is parked");
+    assert_eq!(e.workers, vec![1], "the worker of the card is named so the shell fences it");
+    assert!(h.read("slot", |host| !host.lease_tick_inflight).unwrap(), "the tick does not stay claimed");
+    assert!(e.notice.as_ref().is_some_and(|(_, text, _)| text.contains("lost the lease")));
+}
+
+/// The tick does not stack a second heartbeat job: the flag is decided inside one message.
+#[test]
+fn two_lease_passes_in_a_row_start_one_job() {
+    let actor = actor_with(&[]);
+    let h = actor.handle();
+    let (first, second) = h.call("two", |host| (host.lease_tick_begin(), host.lease_tick_begin())).unwrap();
+    assert_eq!((first, second), (true, false));
+    h.call("end", |host| host.lease_tick_end()).unwrap();
+}
+
+/// Two owners that hold the same epoch both try to take the card back to the inbox at once: the check-and-set on moe-io lets one win and
+/// fences the other (the epoch moves on with the winner). `std::sync::Barrier` lines the two up; no sleeps.
+#[test]
+fn two_owners_of_one_epoch_race_and_only_one_wins() {
+    let id = new_card_in("/tmp/lease-510-cas", "race");
+    let epoch = moe_host::store::with("test: lease", |db| db.lease(id, "owner", None, None, Duration::from_secs(600))).unwrap();
+    for round in 0..8 {
+        let gate = std::sync::Arc::new(std::sync::Barrier::new(2));
+        let id = if round == 0 { id } else {
+            let id = new_card_in("/tmp/lease-510-cas", "race again");
+            moe_host::store::with("test: lease", |db| db.lease(id, "owner", None, None, Duration::from_secs(600))).unwrap();
+            id
+        };
+        let epoch = moe_host::store::with("test: epoch", |db| db.card(id)).unwrap().lease_epoch;
+        let tries: Vec<_> = (0..2)
+            .map(|n| {
+                let gate = gate.clone();
+                std::thread::spawn(move || {
+                    gate.wait();
+                    smol::block_on(moe_host::store::call("test: fenced move", move |db| db.move_card(id, "inbox", Some(epoch), Some(&format!("owner {n}")))))
+                })
+            })
+            .collect();
+        let won = tries.into_iter().map(|t| t.join().unwrap()).filter(Option::is_some).count();
+        assert_eq!(won, 1, "round {round}: exactly one owner of epoch {epoch} wins");
+        let after = moe_host::store::with("test: after", |db| db.card(id)).unwrap();
+        assert_eq!(after.lease_epoch, epoch + 1, "the winner's move bumped the epoch");
+    }
+    let _ = epoch;
+}
