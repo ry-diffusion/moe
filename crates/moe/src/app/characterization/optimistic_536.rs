@@ -128,3 +128,50 @@ fn a_delete_of_nothing_the_host_has_shows_the_rows_again(cx: &mut TestAppContext
     settle(&m, vcx);
     m.update(vcx, |m, _| assert!(m.sessions().get(a).is_some(), "refused: the row is back"));
 }
+
+#[gpui::test]
+fn a_fork_and_a_rewind_show_in_the_sidebar_and_the_chat_through_the_snapshot(cx: &mut TestAppContext) {
+    let (m, vcx) = moe(cx);
+    let a = add_session(&m, vcx, "s536-fa", "chat", "/tmp/s536-f");
+    m.update(vcx, |m, _| {
+        m.with_host(|h| h.session_mut(a).unwrap().t.push_user("one".into(), vec![]));
+        m.with_host(|h| h.session_mut(a).unwrap().t.push_user("two".into(), vec![]));
+    });
+    settle(&m, vcx);
+    let new = m.update(vcx, |m, cx| {
+        let before: std::collections::HashSet<u64> = m.sessions().all().map(|s| s.id()).collect();
+        m.fork_at(a, 0, cx);
+        // The new row is the Host's insert (it answers the id); what the fork planted in it comes by the snapshot.
+        m.sessions().all().map(|s| s.id()).find(|id| !before.contains(id)).expect("the fork's session exists")
+    });
+    settle(&m, vcx);
+    m.update(vcx, |m, _| {
+        let f = m.sessions().get(new).unwrap();
+        assert!(f.display_title().ends_with("(fork)"), "the sidebar shows it");
+        assert_eq!(f.transcript().items.len(), 1, "the chat has the conversation up to the message");
+        assert_eq!(m.current_id(), Some(new), "and it is on screen");
+        assert_eq!(m.sessions().get(a).unwrap().transcript().items.len(), 2, "the original is untouched");
+    });
+    m.update(vcx, |m, _| m.door_rewind_session(a, 1));
+    settle(&m, vcx);
+    m.update(vcx, |m, _| {
+        let s = m.sessions().get(a).unwrap();
+        assert_eq!(s.transcript().items.len(), 1, "the chat shows the rewind");
+    });
+}
+
+#[gpui::test]
+fn a_move_reorders_the_sidebar_and_a_halt_stops_nothing_else(cx: &mut TestAppContext) {
+    let (m, vcx) = moe(cx);
+    let (a, b, c) = (add_session(&m, vcx, "s536-ma", "chat", "/tmp/s536-m"), add_session(&m, vcx, "s536-mb", "chat", "/tmp/s536-m"), add_session(&m, vcx, "s536-mc", "chat", "/tmp/s536-m"));
+    settle(&m, vcx);
+    let order = |m: &mut crate::app::Moe| -> Vec<u64> { m.sessions().all().map(|s| s.id()).filter(|id| [a, b, c].contains(id)).collect() };
+    let before = m.update(vcx, |m, _| order(m));
+    assert_eq!(before, [a, b, c]);
+    m.update(vcx, |m, cx| m.move_session(c, a, cx));
+    settle(&m, vcx);
+    assert_eq!(m.update(vcx, |m, _| order(m)), [c, a, b]);
+    m.update(vcx, |m, _| m.door_halt_session(b));
+    settle(&m, vcx);
+    m.update(vcx, |m, _| assert!(m.sessions().get(b).is_some() && !m.sessions().get(b).unwrap().running()));
+}
