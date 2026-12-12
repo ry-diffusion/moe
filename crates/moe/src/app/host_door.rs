@@ -451,10 +451,11 @@ impl Moe {
         .detach();
     }
 
-    pub(crate) fn door_move_session(&mut self, moved: u64, before: u64) -> bool {
-        self.hcall("door_move_session", move |host| {
-        host.move_session(moved, before)
-        })
+    /// Posted (card #536): the Host reorders and remembers it, the sidebar takes the new order from the snapshot.
+    pub(crate) fn door_move_session(&self, moved: u64, before: u64) {
+        self.hpost("door_move_session", move |host| {
+            host.move_session(moved, before);
+        });
     }
 
     /// From the snapshot: the worktrees are published with it, so no wait (card #536).
