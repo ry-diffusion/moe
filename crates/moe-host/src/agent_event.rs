@@ -44,6 +44,18 @@ pub enum UiEffect {
 }
 
 impl Host {
+    /// An agent event from connection `generation`, whole, as one actor message (card #537): refused (`None`) when a newer connection took
+    /// over, else the Host's half (live limits, the effects the shell is asked to run) and the fold into the transcript. Messages are served
+    /// in order, so the events of one agent are folded in the order they arrived.
+    pub fn take_event(&mut self, sid: u64, generation: u64, ev: Event, lang: moe_i18n::Lang) -> Option<(Vec<UiEffect>, crate::connect::Applied)> {
+        if !crate::connect::is_current_connection(&self.sessions, sid, generation) {
+            return None;
+        }
+        let effects = self.observe_agent_event(sid, &ev);
+        let applied = self.take_agent_event_ending_turns(sid, ev, lang);
+        Some((effects, applied))
+    }
+
     /// First phase of an agent event: updates the live plan limits (Claude's and Codex's rate limits) and returns the UI
     /// effects the event asks for, in the order the shell runs them. Does not touch the transcript.
     pub fn observe_agent_event(&mut self, sid: u64, ev: &Event) -> Vec<UiEffect> {
