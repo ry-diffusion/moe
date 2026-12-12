@@ -1,28 +1,72 @@
-//! The daemon's network server: protocol v1 as WebSocket on `/v1` (ADR 0049 section 3, ADR 0063, card #488).
+//! The daemon's network server: protocol v1 as WebSocket (ADR 0049 section 3, ADR 0063, card #488) behind authentication (ADR 0049
+//! section 7, ADR 0064, card #489).
 //!
-//! **It cannot be turned on in a build that ships.** Until card #489 (authentication) lands the listener exists only under the
-//! `test-listener` cargo feature, which only this crate's own tests enable (a dev-dependency on itself). Without the feature [`start`]
-//! is a stub that answers [`BindError::NeedsAuth`], and the WebSocket stack is not even compiled in. With it, the address is still fixed:
-//! `127.0.0.1`, and [`ensure_loopback`] refuses anything else.
+//! **Nothing here is served without authentication.** Every path is a row of [`ROUTES`], and [`admit`] is the one function that lets a
+//! connection past the HTTP upgrade: it runs first, outside everything a route does, and decides from the route's [`Access`]. `/v1` needs a
+//! device's token in the upgrade request (never in a first message); `/v1/pair` is the pairing handshake, the only path without a token,
+//! served only by `moe-daemon pair` (it needs a live one-time code on the host's console). A path that is not in [`ROUTES`] is a 404 before
+//! anything is read. The test `every_route_needs_auth_or_is_the_pairing_handshake` enumerates [`ROUTES`] and fails when a row is added
+//! without auth.
+//!
+//! The address is fixed: `127.0.0.1`, and [`ensure_loopback`] refuses anything else (reach it from elsewhere through an SSH tunnel or a
+//! mesh, ADR 0049 section 7.3).
 //!
 //! A connection is a client of the same [`moe_host::hub::Hub`] the desktop's in-process client uses: the server decodes a frame into a
-//! `Command`, `Client::send`s it and writes the `Envelope`s `Client::poll` returns. The Host's one handler (`serve_hub`, and for the commands
-//! the shell owns `serve_hub_headless`) answers both, so the two paths cannot drift. The server adds only what a network needs: the
-//! handshake, the wire encoding (`moe_proto::wire`), the ring buffer behind `resume_from` (kept by the hub, which owns `seq`) and streams.
+//! `Command`, checks the device's scope and limits, `Client::send`s it and writes the `Envelope`s `Client::poll` returns. The server adds
+//! what a network needs: authentication, the handshake, the wire encoding (`moe_proto::wire`), the ring behind `resume_from` (kept by
+//! the hub, which owns `seq`), streams, and the audit of every command.
 
 use std::net::{IpAddr, Ipv4Addr, SocketAddr};
+use std::sync::Arc;
+use std::time::Duration;
 
-/// The only path served.
+use crate::auth::Auth;
+
+/// The path of the protocol.
 pub const PATH: &str = "/v1";
+/// The path of the pairing handshake.
+pub const PAIR_PATH: &str = "/v1/pair";
 /// How many events the ring keeps for `resume_from` by default.
 pub const DEFAULT_RING: usize = 1024;
-/// Open connections at once; the next one is refused with a 503. A listener with no auth keeps its blast radius small.
+/// Open connections at once, authenticated or not; the next one is refused with a 503.
 pub const MAX_CONNECTIONS: usize = 16;
+/// The most a frame may carry (ADR 0049 section 7.7). A bigger one closes the connection with 1009.
+pub const MAX_FRAME: usize = 1024 * 1024;
+
+/// What a route asks of the caller before anything runs.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Access {
+    /// A device's token in the `Authorization` header of the upgrade.
+    Token,
+    /// The one-time pairing code, sent in the first message of the handshake; served only by `moe-daemon pair`.
+    PairingCode,
+}
+
+#[derive(Clone, Copy, Debug)]
+pub struct Route {
+    pub path: &'static str,
+    pub access: Access,
+}
+
+/// Every path the server answers, and what each needs. A path that is not here is a 404.
+pub const ROUTES: &[Route] = &[Route { path: PATH, access: Access::Token }, Route { path: PAIR_PATH, access: Access::PairingCode }];
+
+/// Which routes this server answers. The main daemon serves the token routes; `moe-daemon pair` serves only the pairing one, for as
+/// long as its code lives.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Role {
+    Main,
+    Pairing,
+}
+
+impl Role {
+    fn serves(self, a: Access) -> bool {
+        matches!((self, a), (Role::Main, Access::Token) | (Role::Pairing, Access::PairingCode))
+    }
+}
 
 #[derive(Debug)]
 pub enum BindError {
-    /// This build has no network server: it needs authentication (card #489) first.
-    NeedsAuth,
     /// The address is not `127.0.0.1`.
     NotLoopback(SocketAddr),
     Io(std::io::Error),
@@ -31,7 +75,6 @@ pub enum BindError {
 impl std::fmt::Display for BindError {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
-            BindError::NeedsAuth => write!(f, "this build has no network server: it waits for authentication (card #489)"),
             BindError::NotLoopback(a) => write!(f, "refusing to listen on {a}: the server binds 127.0.0.1 only"),
             BindError::Io(e) => write!(f, "bind: {e}"),
         }
@@ -45,66 +88,61 @@ pub fn ensure_loopback(addr: SocketAddr) -> Result<SocketAddr, BindError> {
     if addr.ip() == IpAddr::V4(Ipv4Addr::LOCALHOST) { Ok(addr) } else { Err(BindError::NotLoopback(addr)) }
 }
 
-#[cfg(feature = "test-listener")]
-pub use server::{Config, Server, StreamHandler, start};
+pub use server::{Server, StreamHandler, start};
 
-/// Without the `test-listener` feature there is no server: nothing to bind, and the answer says why.
-#[cfg(not(feature = "test-listener"))]
-pub struct Server(std::convert::Infallible);
+/// The project folders a remote client may name as a working directory. `None` means no folder is allowed.
+pub type RootsFn = Arc<dyn Fn() -> Vec<std::path::PathBuf> + Send + Sync>;
 
-#[cfg(not(feature = "test-listener"))]
-impl Server {
-    pub fn addr(&self) -> SocketAddr {
-        match self.0 {}
+/// What a server needs. There is no `Default`: a server cannot be built without its [`Auth`].
+#[derive(Clone)]
+pub struct Config {
+    pub auth: Arc<Auth>,
+    pub role: Role,
+    /// Events kept for `resume_from`.
+    pub ring: usize,
+    pub streams: Option<StreamHandler>,
+    pub project_roots: Option<RootsFn>,
+    /// How often an open connection looks at the device store again (a revoke made by another process shows within this).
+    pub revalidate: Duration,
+}
+
+impl Config {
+    pub fn new(auth: Arc<Auth>, role: Role) -> Self {
+        Self { auth, role, ring: DEFAULT_RING, streams: None, project_roots: None, revalidate: Duration::from_secs(1) }
     }
 }
 
-#[cfg(not(feature = "test-listener"))]
-pub fn start(_hub: moe_host::hub::Hub, _port: u16) -> Result<Server, BindError> {
-    Err(BindError::NeedsAuth)
-}
-
-#[cfg(feature = "test-listener")]
 mod server {
     use std::collections::HashMap;
     use std::io::ErrorKind;
-    use std::net::{Ipv4Addr, SocketAddr, TcpListener, TcpStream};
+    use std::net::{IpAddr, Ipv4Addr, SocketAddr, TcpListener, TcpStream};
     use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
     use std::sync::{Arc, Mutex};
     use std::thread::JoinHandle;
     use std::time::{Duration, Instant};
 
     use moe_host::hub::{Client as _, Hub, Transport};
+    use moe_proto::pair::{PairFrame, Paired, PairedFrame};
     use moe_proto::wire::{Frame, StreamFrame};
-    use moe_proto::{CommandFrame, Envelope, ErrorCode, Event, HelloFrame, PROTOCOL, ProtoError, RequestId, Welcome, WelcomeFrame};
-    use tungstenite::protocol::CloseFrame;
+    use moe_proto::{Command, CommandFrame, DeviceInfo, DevicesReply, Envelope, ErrorCode, Event, HelloFrame, PROTOCOL, ProtoError, Reply, RequestId, Welcome, WelcomeFrame};
     use tungstenite::protocol::frame::coding::CloseCode;
+    use tungstenite::protocol::{CloseFrame, WebSocketConfig};
     use tungstenite::{Error as WsError, Message, WebSocket};
 
-    use super::{BindError, DEFAULT_RING, MAX_CONNECTIONS, PATH, ensure_loopback};
+    use super::{Access, BindError, Config, MAX_CONNECTIONS, MAX_FRAME, ROUTES, ensure_loopback};
+    use crate::audit::AuditResult;
+    use crate::auth::{AdminError, Auth, AuthError, PairError, Session};
+    use crate::policy::{self, Scope};
+    use crate::secret::sha256_hex;
 
-    /// How long a connection waits for a frame before it looks at its outbox again. The hub has no per-client wake-up; the server polls, which is
-    /// good enough for a listener that only tests can open. The async server of the authenticated phase replaces this wait with a wake-up.
+    /// How long a connection waits for a frame before it looks at its outbox again. The hub has no per-client wake-up; the server polls.
     const POLL: Duration = Duration::from_millis(20);
-    /// A client that does not say hello within this is dropped.
+    /// A client that does not say hello (or, when pairing, send its code) within this is dropped.
     const HELLO_WITHIN: Duration = Duration::from_secs(5);
 
     /// What serves the bytes of a stream the client sent: the frames to send back, if any. The daemon has no stream to attach to yet (terminals
     /// and port forwarding wait for cards #540/#541), so without a handler a stream frame is refused with `not_available`.
     pub type StreamHandler = Arc<dyn Fn(StreamFrame) -> Vec<StreamFrame> + Send + Sync>;
-
-    #[derive(Clone)]
-    pub struct Config {
-        /// Events kept for `resume_from`.
-        pub ring: usize,
-        pub streams: Option<StreamHandler>,
-    }
-
-    impl Default for Config {
-        fn default() -> Self {
-            Self { ring: DEFAULT_RING, streams: None }
-        }
-    }
 
     /// The running server. Dropping it stops the accept loop and every connection.
     pub struct Server {
@@ -130,6 +168,7 @@ mod server {
         let addr = ensure_loopback(listener.local_addr().map_err(BindError::Io)?)?;
         hub.retain_events(cfg.ring.max(1));
         let (stop, conns, open) = (Arc::new(AtomicBool::new(false)), Arc::new(Mutex::new(Vec::<JoinHandle<()>>::new())), Arc::new(AtomicUsize::new(0)));
+        let role = cfg.role;
         let cfg = Arc::new(cfg);
         let accept = {
             let (stop, conns) = (stop.clone(), conns.clone());
@@ -164,7 +203,7 @@ mod server {
                 })
                 .map_err(BindError::Io)?
         };
-        tracing::info!(%addr, "protocol v1 listener open (tests only, no auth)");
+        tracing::info!(%addr, role = ?role, "protocol v1 listener open (every route needs auth or is the pairing handshake)");
         Ok(Server { addr, stop, accept: Some(accept), conns })
     }
 
@@ -194,15 +233,24 @@ mod server {
 
     type Ws = WebSocket<TcpStream>;
 
-    /// One frame: `Ok(None)` when none came within [`POLL`]; `Err` when the connection is over.
-    fn next(ws: &mut Ws) -> Result<Option<Message>, ()> {
+    /// Why a read gave no frame.
+    enum Ended {
+        /// The peer is gone or sent something broken.
+        Gone,
+        /// A frame over [`MAX_FRAME`].
+        TooBig,
+    }
+
+    /// One frame: `Ok(None)` when none came within [`POLL`].
+    fn next(ws: &mut Ws) -> Result<Option<Message>, Ended> {
         match ws.read() {
             Ok(m) => Ok(Some(m)),
             Err(WsError::Io(e)) if matches!(e.kind(), ErrorKind::WouldBlock | ErrorKind::TimedOut) => Ok(None),
-            Err(WsError::ConnectionClosed | WsError::AlreadyClosed) => Err(()),
+            Err(WsError::ConnectionClosed | WsError::AlreadyClosed) => Err(Ended::Gone),
+            Err(WsError::Capacity(_)) => Err(Ended::TooBig),
             Err(e) => {
                 tracing::debug!(error = %e, "websocket read ended");
-                Err(())
+                Err(Ended::Gone)
             }
         }
     }
@@ -230,8 +278,7 @@ mod server {
     fn refuse(ws: &mut Ws, code: ErrorCode, message: String, close_with: CloseCode) {
         let env = Envelope { v: PROTOCOL, seq: 0, ts: now_ms(), event: Event::Error { id: None, error: ProtoError::new(code, message) } };
         let _ = send_envelope(ws, &env);
-        let reason = code_name(code);
-        close(ws, close_with, reason);
+        close(ws, close_with, code_name(code));
     }
 
     /// The `snake_case` name of `code`, for a close frame's reason.
@@ -239,36 +286,137 @@ mod server {
         match code {
             ErrorCode::UnsupportedProtocol => "unsupported_protocol",
             ErrorCode::BadRequest => "bad_request",
+            ErrorCode::Unauthorized => "unauthorized",
+            ErrorCode::Forbidden => "forbidden",
+            ErrorCode::RateLimited => "rate_limited",
             _ => "error",
+        }
+    }
+
+    type Refusal = tungstenite::http::Response<Option<String>>;
+
+    fn http(status: u16, retry_after_ms: Option<u64>) -> Refusal {
+        let mut r = tungstenite::http::Response::builder().status(status);
+        if let Some(ms) = retry_after_ms {
+            r = r.header("Retry-After", ms.div_ceil(1000).to_string());
+        }
+        r.body(None).unwrap_or_default()
+    }
+
+    /// Who got past the upgrade.
+    enum Admitted {
+        Device(Session),
+        Pairing,
+    }
+
+    /// **The auth layer.** It is the only way past the HTTP upgrade, it runs before any route's own code, and a route has no say in it: the
+    /// decision comes from the route's [`Access`] alone. A path outside [`ROUTES`], or a route this server's role does not serve, is a 404.
+    /// A browser (any request with an `Origin`) is refused: the browser client and its cookie arrive with the wasm phase (ADR 0049
+    /// section 7.8), and until then a foreign page must not be able to open this socket.
+    #[allow(clippy::result_large_err)] // the error is tungstenite's: a whole HTTP response
+    fn admit(cfg: &Config, req: &tungstenite::handshake::server::Request, addr: IpAddr) -> Result<Admitted, Refusal> {
+        let Some(route) = ROUTES.iter().find(|r| r.path == req.uri().path() && cfg.role.serves(r.access)) else { return Err(http(404, None)) };
+        if req.headers().contains_key("origin") {
+            tracing::info!(%addr, "upgrade refused: browser origin");
+            return Err(http(403, None));
+        }
+        match route.access {
+            Access::Token => {
+                let header = req.headers().get("authorization").and_then(|v| v.to_str().ok());
+                match cfg.auth.authenticate(addr, header) {
+                    Ok(s) => Ok(Admitted::Device(s)),
+                    Err(AuthError::Blocked(ms)) => Err(http(429, Some(ms))),
+                    Err(AuthError::TooManyConnections) => Err(http(429, None)),
+                    Err(AuthError::Invalid | AuthError::Expired) => Err(http(401, None)),
+                    Err(AuthError::Internal) => Err(http(500, None)),
+                }
+            }
+            Access::PairingCode => match cfg.auth.pair_blocked(addr) {
+                Some(ms) => Err(http(429, Some(ms))),
+                None => Ok(Admitted::Pairing),
+            },
         }
     }
 
     fn connection(stream: TcpStream, hub: &Hub, cfg: &Config, stop: &AtomicBool) {
         let _ = stream.set_nodelay(true);
         let _ = stream.set_read_timeout(Some(HELLO_WITHIN));
+        let Ok(peer) = stream.peer_addr() else { return };
+        let mut admitted = None;
+        let config = WebSocketConfig::default().max_message_size(Some(MAX_FRAME)).max_frame_size(Some(MAX_FRAME));
         // The callback's error type is tungstenite's: a whole HTTP response.
         #[allow(clippy::result_large_err)]
-        let check_path = |req: &tungstenite::handshake::server::Request, resp: tungstenite::handshake::server::Response| {
-            if req.uri().path() == PATH {
+        let check = |req: &tungstenite::handshake::server::Request, resp: tungstenite::handshake::server::Response| match admit(cfg, req, peer.ip()) {
+            Ok(a) => {
+                admitted = Some(a);
                 Ok(resp)
-            } else {
-                Err(tungstenite::http::Response::builder().status(404).body(Some(format!("only {PATH} is served"))).unwrap_or_default())
             }
+            Err(r) => Err(r),
         };
-        let mut ws = match tungstenite::accept_hdr(stream, check_path) {
+        let mut ws = match tungstenite::accept_hdr_with_config(stream, check, Some(config)) {
             Ok(ws) => ws,
             Err(e) => return tracing::debug!(error = %e, "websocket upgrade refused"),
         };
         let _ = ws.get_ref().set_read_timeout(Some(POLL));
+        match admitted {
+            Some(Admitted::Device(session)) => serve_device(ws, session, hub, cfg, stop),
+            Some(Admitted::Pairing) => serve_pairing(ws, peer.ip(), cfg, stop),
+            None => close(&mut ws, CloseCode::Policy, "unauthorized"),
+        }
+    }
 
+    /// The pairing handshake: one `PairFrame` in, one `PairedFrame` or an error out, then the connection closes.
+    fn serve_pairing(mut ws: Ws, addr: IpAddr, cfg: &Config, stop: &AtomicBool) {
+        let deadline = Instant::now() + HELLO_WITHIN;
+        let request = loop {
+            if stop.load(Ordering::Acquire) || Instant::now() > deadline {
+                return close(&mut ws, CloseCode::Away, "no pairing request");
+            }
+            match next(&mut ws) {
+                Err(_) => return,
+                Ok(None | Some(Message::Ping(_) | Message::Pong(_))) => {}
+                Ok(Some(Message::Binary(b))) => match PairFrame::from_wire(&b) {
+                    Ok(f) => break f.pair,
+                    Err(e) => return refuse(&mut ws, ErrorCode::BadRequest, format!("the first frame must be a pairing request: {e}"), CloseCode::Protocol),
+                },
+                Ok(Some(Message::Close(_))) => return,
+                Ok(Some(_)) => return refuse(&mut ws, ErrorCode::BadRequest, "every frame is binary".into(), CloseCode::Protocol),
+            }
+        };
+        match cfg.auth.pair(addr, &request.code, &request.name) {
+            Ok(p) => {
+                let frame = PairedFrame { paired: Paired { device_id: p.device_id, token: p.token.expose().to_string(), scope: p.scope.as_str().into() } };
+                if let Ok(b) = frame.to_wire() {
+                    let _ = send_bytes(&mut ws, b);
+                }
+                close(&mut ws, CloseCode::Normal, "paired");
+            }
+            Err(PairError::Blocked(ms)) => refuse(&mut ws, ErrorCode::RateLimited, format!("too many pairing attempts; try again in {} s", ms.div_ceil(1000)), CloseCode::Policy),
+            Err(PairError::Refused) => refuse(&mut ws, ErrorCode::Unauthorized, "the code is not valid: wrong, expired or already used".into(), CloseCode::Policy),
+            Err(PairError::BadName) => refuse(&mut ws, ErrorCode::BadRequest, "the device name must be 1 to 64 characters".into(), CloseCode::Protocol),
+            Err(PairError::Internal) => refuse(&mut ws, ErrorCode::Internal, "pairing failed on the host".into(), CloseCode::Error),
+        }
+    }
+
+    /// A command sent to the Host whose answer is still to come: what the audit line will say.
+    struct Pending {
+        theirs: RequestId,
+        kind: &'static str,
+        target: Option<String>,
+        digest: String,
+    }
+
+    fn serve_device(mut ws: Ws, session: Session, hub: &Hub, cfg: &Config, stop: &AtomicBool) {
+        let auth = session.auth().clone();
         // The handshake: the client's hello first.
         let deadline = Instant::now() + HELLO_WITHIN;
         let hello = loop {
-            if stop.load(Ordering::Acquire) || Instant::now() > deadline {
+            if stop.load(Ordering::Acquire) || session.is_closed() || Instant::now() > deadline {
                 return close(&mut ws, CloseCode::Away, "no hello");
             }
             match next(&mut ws) {
-                Err(()) => return,
+                Err(Ended::Gone) => return,
+                Err(Ended::TooBig) => return close(&mut ws, CloseCode::Size, "frame_too_large"),
                 Ok(None) => {}
                 Ok(Some(Message::Binary(b))) => match HelloFrame::from_wire(&b) {
                     Ok(h) => break h.hello,
@@ -292,83 +440,171 @@ mod server {
         // Attach to the hub: follow, and replay or resync, under one lock; then the welcome goes first.
         let Transport::InProcess(mut client) = hub.connect();
         let (head_seq, resumed) = client.attach(hello.resume_from, now_ms());
-        tracing::info!(client = ?hello.client, version = version.0, head_seq, ?resumed, "client connected");
+        tracing::info!(device = %session.device_id, client = ?hello.client, version = version.0, head_seq, ?resumed, "client connected");
         let welcome = WelcomeFrame { welcome: Welcome { protocol_min: *served.start(), protocol_max: *served.end(), head_seq } };
         if !welcome.to_wire().is_ok_and(|b| send_bytes(&mut ws, b).is_ok()) {
             return;
         }
 
         // Hub ids are the hub's; the client's are its own, put back in the answer.
-        let mut asked: HashMap<RequestId, RequestId> = HashMap::new();
+        let mut asked: HashMap<RequestId, Pending> = HashMap::new();
+        let mut looked = Instant::now();
         loop {
             if stop.load(Ordering::Acquire) {
-                return close(&mut ws, CloseCode::Away, "daemon stopping");
+                close(&mut ws, CloseCode::Away, "daemon stopping");
+                break;
             }
+            // A revoke closes the socket now (same process) or within `revalidate` (another process).
+            if session.is_closed() || (looked.elapsed() >= cfg.revalidate && session.scope_now().is_err()) {
+                close(&mut ws, CloseCode::Policy, "revoked");
+                break;
+            }
+            looked = if looked.elapsed() >= cfg.revalidate { Instant::now() } else { looked };
             for mut env in client.poll() {
                 match &mut env.event {
                     Event::Reply { id, .. } | Event::Error { id: Some(id), .. } => {
-                        if let Some(theirs) = asked.remove(id) {
-                            *id = theirs;
+                        if let Some(p) = asked.remove(id) {
+                            let result = if matches!(env.event, Event::Reply { .. }) { AuditResult::Ok } else { AuditResult::Error };
+                            auth.audit_for(&session, p.kind, result, p.target, Some(p.digest));
+                            if let Event::Reply { id, .. } | Event::Error { id: Some(id), .. } = &mut env.event {
+                                *id = p.theirs;
+                            }
                         }
                     }
                     _ => {}
                 }
                 if send_envelope(&mut ws, &env).is_err() {
-                    return;
+                    break;
                 }
             }
             let message = match next(&mut ws) {
-                Err(()) => return,
+                Err(Ended::Gone) => break,
+                Err(Ended::TooBig) => {
+                    auth.audit_for(&session, "frame", AuditResult::Denied, Some("too_large".into()), None);
+                    close(&mut ws, CloseCode::Size, "frame_too_large");
+                    break;
+                }
                 Ok(None) => continue,
                 Ok(Some(m)) => m,
             };
-            let refused = |client: &moe_host::hub::InProcess, id: Option<RequestId>, error: ProtoError| hub.tell(client.client_id(), Event::Error { id, error }, now_ms());
+            let tell = |client: &moe_host::hub::InProcess, event: Event| hub.tell(client.client_id(), event, now_ms());
+            let refused = |client: &moe_host::hub::InProcess, id: Option<RequestId>, error: ProtoError| tell(client, Event::Error { id, error });
             match message {
-                Message::Binary(b) => match Frame::parse(&b) {
-                    Ok(Frame::Stream(frame)) => match &cfg.streams {
-                        Some(handler) => {
-                            for out in handler(frame) {
-                                if send_bytes(&mut ws, out.encode()).is_err() {
-                                    return;
+                Message::Binary(b) => {
+                    let digest = sha256_hex(&b);
+                    match Frame::parse(&b) {
+                        Ok(Frame::Stream(frame)) => {
+                            // Streams are terminals and forwarded ports: control only, and counted like a command.
+                            let Ok(scope) = session.scope_now() else { break };
+                            if scope != Scope::Control {
+                                auth.audit_for(&session, "stream", AuditResult::Denied, Some(format!("stream:{}", frame.stream)), Some(digest));
+                                refused(&client, None, ProtoError::new(ErrorCode::Forbidden, "streams need the control scope; this device is read-only"));
+                            } else if !session.take_command() {
+                                auth.audit_for(&session, "stream", AuditResult::RateLimited, Some(format!("stream:{}", frame.stream)), Some(digest));
+                                refused(&client, None, ProtoError::new(ErrorCode::RateLimited, "too many frames"));
+                            } else {
+                                match &cfg.streams {
+                                    Some(handler) => {
+                                        for out in handler(frame) {
+                                            if send_bytes(&mut ws, out.encode()).is_err() {
+                                                break;
+                                            }
+                                        }
+                                    }
+                                    None => refused(&client, None, ProtoError::new(ErrorCode::NotAvailable, format!("streams: {}", moe_host::read::NOT_AVAILABLE))),
                                 }
                             }
                         }
-                        None => refused(&client, None, ProtoError::new(ErrorCode::NotAvailable, format!("streams: {}", moe_host::read::NOT_AVAILABLE))),
-                    },
-                    Ok(Frame::Message(_)) => match CommandFrame::from_wire(&b) {
-                        Ok(frame) if frame.v != version => refused(&client, Some(frame.id), ProtoError::new(ErrorCode::UnsupportedProtocol, format!("this connection speaks protocol {}", version.0))),
-                        Ok(frame) => {
-                            let ours = client.send(frame.command);
-                            asked.insert(ours, frame.id);
-                        }
-                        Err((id, error)) => refused(&client, id, error),
-                    },
-                    Err(e) => refused(&client, None, ProtoError::new(ErrorCode::BadRequest, e.to_string())),
-                },
-                Message::Close(_) => return,
+                        Ok(Frame::Message(_)) => match CommandFrame::from_wire(&b) {
+                            Ok(frame) if frame.v != version => refused(&client, Some(frame.id), ProtoError::new(ErrorCode::UnsupportedProtocol, format!("this connection speaks protocol {}", version.0))),
+                            Ok(frame) => {
+                                let (kind, target) = (frame.command.kind(), policy::target_of(&frame.command));
+                                let deny = |code: ErrorCode, result: AuditResult, message: String| {
+                                    auth.audit_for(&session, kind, result, target.clone(), Some(digest.clone()));
+                                    refused(&client, Some(frame.id), ProtoError::new(code, message));
+                                };
+                                let Ok(scope) = session.scope_now() else { break };
+                                if !session.take_command() {
+                                    deny(ErrorCode::RateLimited, AuditResult::RateLimited, "too many commands; slow down".into());
+                                } else if let Some(why) = policy::refusal(scope, &frame.command) {
+                                    deny(ErrorCode::Forbidden, AuditResult::Denied, why);
+                                } else if let Some(cwd) = policy::cwd_of(&frame.command).filter(|cwd| !inside_a_project(cfg, cwd)) {
+                                    deny(ErrorCode::Forbidden, AuditResult::Denied, format!("{cwd} is not a project folder; a free-form working directory is available only on the host itself"));
+                                } else if let Some(reply) = device_admin(&auth, &session, &frame.command) {
+                                    let result = if reply.is_ok() { AuditResult::Ok } else { AuditResult::Denied };
+                                    auth.audit_for(&session, kind, result, target, Some(digest));
+                                    tell(&client, match reply {
+                                        Ok(reply) => Event::Reply { id: frame.id, reply },
+                                        Err(error) => Event::Error { id: Some(frame.id), error },
+                                    });
+                                } else {
+                                    let ours = client.send(frame.command);
+                                    asked.insert(ours, Pending { theirs: frame.id, kind, target, digest });
+                                }
+                            }
+                            Err((id, error)) => refused(&client, id, error),
+                        },
+                        Err(e) => refused(&client, None, ProtoError::new(ErrorCode::BadRequest, e.to_string())),
+                    }
+                }
+                Message::Close(_) => break,
                 Message::Ping(_) | Message::Pong(_) | Message::Frame(_) => {}
                 Message::Text(_) => {
                     refused(&client, None, ProtoError::new(ErrorCode::BadRequest, "every frame is binary; text frames are not part of the protocol"));
                     for env in client.poll() {
                         let _ = send_envelope(&mut ws, &env);
                     }
-                    return close(&mut ws, CloseCode::Protocol, "bad_request");
+                    close(&mut ws, CloseCode::Protocol, "bad_request");
+                    break;
                 }
             }
+        }
+        // What the Host did not answer before this connection ended is in the log as such.
+        for (_, p) in asked {
+            auth.audit_for(&session, p.kind, AuditResult::Unanswered, p.target, Some(p.digest));
+        }
+    }
+
+    /// `cwd` is a project folder or inside one. The remote client never picks any other directory (ADR 0049 section 7.12).
+    fn inside_a_project(cfg: &Config, cwd: &str) -> bool {
+        let path = std::path::Path::new(cwd);
+        // A `..` could walk out of the folder it starts in; no remote path needs one.
+        if !path.is_absolute() || path.components().any(|c| matches!(c, std::path::Component::ParentDir)) {
+            return false;
+        }
+        cfg.project_roots.as_ref().is_some_and(|roots| roots().iter().any(|r| path.starts_with(r)))
+    }
+
+    /// The commands about devices, answered here (the Host knows nothing of them). `None` for every other command.
+    fn device_admin(auth: &Auth, session: &Session, cmd: &Command) -> Option<Result<Reply, ProtoError>> {
+        let failed = |e: AdminError| match e {
+            AdminError::NotFound => ProtoError::new(ErrorCode::NotFound, "no such device"),
+            AdminError::Ambiguous => ProtoError::new(ErrorCode::BadRequest, "more than one device fits"),
+            AdminError::SelfGrant => ProtoError::new(ErrorCode::Forbidden, "a device cannot change its own scope"),
+            AdminError::BadScope => ProtoError::new(ErrorCode::BadRequest, "the scope is read or control"),
+            AdminError::Internal => ProtoError::new(ErrorCode::Internal, "the device store failed"),
+        };
+        match cmd {
+            Command::ListDevices => Some(Ok(Reply::Devices(DevicesReply { devices: auth.devices().into_iter().map(|d| DeviceInfo { device_id: d.id, scope: d.scope.as_str().into() }).collect() }))),
+            Command::RevokeDevice { device_id } => Some(auth.revoke(device_id, &session.actor()).map(|_| Reply::Ack).map_err(failed)),
+            Command::GrantScope { device_id, scope } => Some(auth.grant(device_id, scope, &session.actor()).map(|_| Reply::Ack).map_err(failed)),
+            _ => None,
         }
     }
 
     #[cfg(test)]
     mod tests {
         use super::*;
+        use crate::net::Role;
 
         #[test]
         fn only_127_0_0_1_binds() {
+            let auth = crate::auth::Auth::new(moe_db::Db::memory().unwrap(), crate::auth::system_clock(), crate::auth::AuthConfig::default(), None);
             for bad in ["0.0.0.0:0", "192.168.1.5:0", "[::]:0", "[::1]:0", "10.0.0.1:7000", "127.0.0.2:0"] {
                 let addr: SocketAddr = bad.parse().unwrap();
-                assert!(matches!(bind(addr, Hub::default(), Config::default()), Err(BindError::NotLoopback(a)) if a == addr), "{bad} must be refused");
+                assert!(matches!(bind(addr, Hub::default(), Config::new(auth.clone(), Role::Main)), Err(BindError::NotLoopback(a)) if a == addr), "{bad} must be refused");
             }
-            let server = start(Hub::default(), 0, Config::default()).unwrap();
+            let server = start(Hub::default(), 0, Config::new(auth, Role::Main)).unwrap();
             assert_eq!(server.addr().ip(), std::net::IpAddr::V4(Ipv4Addr::LOCALHOST));
         }
     }
