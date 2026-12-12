@@ -421,13 +421,12 @@ impl Moe {
     }
 
     /// Shown at once, decided on the Host, taken back if it refuses (card #536). One target for the whole set, as the Host computes it
-    /// (`archive_target`): the sidebar shows the same. The leases of what was archived are released after it, in the mailbox's order.
+    /// (`archive_target`): the sidebar shows the same.
     pub(crate) fn door_archive_sessions(&mut self, ids: &[u64], cx: &mut gpui::Context<Self>) {
         let target = moe_host::sessions::archive_target(ids.iter().filter_map(|id| self.sessions().get(*id)).map(moe_proto::SessionRead::archived));
         let ids = ids.to_vec();
         let token = self.opt_begin(super::optimistic::Opt::Archive { ids: ids.clone(), target });
         let reply = self.hcall_async("door_archive_sessions", move |host| host.archive_sessions(&ids));
-        self.door_release_orphaned_leases();
         self.opt_settle(token, reply, cx);
     }
 

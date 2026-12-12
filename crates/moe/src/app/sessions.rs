@@ -413,6 +413,8 @@ impl Moe {
     /// never un-archives the rows that were already archived.
     pub fn archive_sessions(&mut self, ids: Vec<u64>, cx: &mut Context<Self>) {
         self.door_archive_sessions(&ids, cx);
+        // Posted after the archive, so the Host runs it after: a card an archived worker left in needs_you stops holding a WIP slot.
+        self.release_orphaned_leases(cx);
         self.selected_sessions.clear();
         cx.notify();
     }
