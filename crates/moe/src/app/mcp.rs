@@ -103,10 +103,6 @@ impl Moe {
         .detach();
     }
 
-    pub(super) fn resolve_session(&self, v: &str, caller: Option<u64>) -> Result<u64, String> {
-        self.door_resolve_session(v, caller)
-    }
-
     /// The tools whose answer needs git, `df` or file reads: they reply through [`McpStep::Background`].
     fn is_deferred_tool(tool: &str) -> bool {
         moe_host::mcp::is_deferred_tool(tool)

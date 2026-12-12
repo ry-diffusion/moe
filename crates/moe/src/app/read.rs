@@ -19,9 +19,11 @@ use moe_host::orchestra::Shown;
 type Failure = ProtoError;
 
 impl Moe {
-    /// Serves one read command. `caller` is the session on whose behalf it runs (`None` for the user's own UI).
-    pub fn read_command(&self, cmd: &Command, caller: Option<u64>) -> Result<Reply, Failure> {
-        self.door_read_command(cmd, caller)
+    /// Serves one read command as a task. `caller` is the session on whose behalf it runs (`None` for the user's own UI). The Host answers
+    /// in the mailbox's order; the UI thread never waits for it (card #545).
+    pub fn read_command(&self, cmd: &Command, caller: Option<u64>, cx: &mut Context<Self>) -> gpui::Task<Result<Reply, Failure>> {
+        let answer = self.door_read_command(cmd.clone(), caller);
+        cx.spawn(async move |_, _| answer.await)
     }
 
     /// The commands the actor handed to the shell (writes, board and settings commands spawn GPUI work, so they run here), answered on
@@ -41,7 +43,22 @@ impl Moe {
     /// Runs a command the shell owns: the answer, or `None` when it answers later by itself (`CouncilOverturn`).
     pub(crate) fn shell_command(&mut self, cid: u64, id: RequestId, cmd: &Command, cx: &mut Context<Self>) -> Option<Result<Reply, Failure>> {
         Some(match cmd {
-            Command::NewSession { .. } | Command::Send { .. } | Command::Steer { .. } | Command::Cancel { .. } | Command::Stop { .. } | Command::Archive { .. } | Command::UploadBlob { .. } => self.write_command(cmd, None, cx),
+            // Answered at once: the new session is inserted optimistically (card #552).
+            Command::NewSession { .. } => self.new_session_command(cmd, None, cx),
+            // Answered by the task, in the order the commands were issued, when the Host has decided and the shell has applied it (card #545).
+            Command::Send { .. } | Command::Steer { .. } | Command::Cancel { .. } | Command::Stop { .. } | Command::Archive { .. } | Command::UploadBlob { .. } => {
+                let answer = self.write_command(cmd, None, cx);
+                cx.spawn(async move |this, cx| {
+                    let r = answer.await;
+                    let _ = this.update(cx, |this, _| {
+                        let ts = u64::try_from(moe_db::now()).unwrap_or(0) * 1000;
+                        this.hub.reply(cid, id, r, ts);
+                        this.hub.flush(ts);
+                    });
+                })
+                .detach();
+                return None;
+            }
             // Answered by the task, when the Host has decided and applied it (card #537).
             Command::AnswerPermission { .. } => {
                 let answer = self.answer_permission_command(cmd, None, cx);
@@ -76,7 +93,20 @@ impl Moe {
                 self.council_overturn(cid, id, *decision, cx);
                 return None;
             }
-            _ => self.read_command(cmd, None),
+            // A read: the Host answers in the mailbox's order and the task replies on the hub (card #545).
+            _ => {
+                let answer = self.read_command(cmd, None, cx);
+                cx.spawn(async move |this, cx| {
+                    let r = answer.await;
+                    let _ = this.update(cx, |this, _| {
+                        let ts = u64::try_from(moe_db::now()).unwrap_or(0) * 1000;
+                        this.hub.reply(cid, id, r, ts);
+                        this.hub.flush(ts);
+                    });
+                })
+                .detach();
+                return None;
+            }
         })
     }
 
@@ -153,7 +183,8 @@ mod tests {
     use crate::app::characterization::{add_session, adopt_card, mcp_call, moe, new_card};
 
     fn ask(m: &gpui::Entity<Moe>, vcx: &mut gpui::VisualTestContext, cmd: Command, caller: Option<u64>) -> Value {
-        crate::client::payload_json(&m.update(vcx, |m, _| m.read_command(&cmd, caller)).expect("read command"))
+        let task = m.update(vcx, |m, cx| m.read_command(&cmd, caller, cx));
+        crate::client::payload_json(&crate::app::characterization::finish(m, vcx, task).expect("read command"))
     }
 
     fn give_history(m: &gpui::Entity<Moe>, vcx: &mut gpui::VisualTestContext, id: u64, parent: u64) {
@@ -179,7 +210,7 @@ mod tests {
         assert_eq!(mcp["last_message"].as_str().map(str::len), Some(450), "whole, never cut");
         // The item pages are the same transcript, newest page first.
         let page = ask(&m, vcx, Command::GetTranscriptPage { session_id: "par-kid".into(), before: None, limit: 1 }, Some(boss));
-        let total = m.update(vcx, |m, _| m.with_host(|h| h.sessions.iter().find(|s| s.id == kid).unwrap().t.items.len()));
+        let total = m.update(vcx, |m, _| m.with_host(move |h| h.sessions.iter().find(|s| s.id == kid).unwrap().t.items.len()));
         assert_eq!(page["total"], total);
         assert_eq!(page["items"].as_array().unwrap().len(), 1);
         assert_eq!(page["items"][0]["index"], total - 1);

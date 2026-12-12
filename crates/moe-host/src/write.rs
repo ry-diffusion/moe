@@ -45,11 +45,29 @@ pub fn refused(e: String) -> Failure {
     ProtoError::new(code, e)
 }
 
+/// [`Host::start_target`] over the parent's agent and folder, which the shell reads from the snapshot (card #545).
+pub fn start_target_of(parent: Option<(AgentKind, PathBuf)>, agent: Option<&str>, cwd: Option<PathBuf>, default_agent: AgentKind, default_cwd: &std::path::Path) -> (AgentKind, PathBuf) {
+    let agent = agent.and_then(AgentKind::from_code).or(parent.as_ref().map(|p| p.0)).unwrap_or(default_agent);
+    let cwd = cwd.filter(|p| p.is_dir()).or(parent.map(|p| p.1)).unwrap_or_else(|| default_cwd.to_path_buf());
+    (agent, cwd)
+}
+
 /// What a stop targets: whether its turn runs and the card of a worker.
 #[derive(Debug, PartialEq, Eq)]
 pub struct StopTarget {
     pub running: bool,
     pub card: Option<i64>,
+}
+
+/// What the Host decided for a session write command (card #545): the session resolved, the stash picked up, how a message is delivered,
+/// who it is from, and the target of a stop. The shell applies it, in the order the commands were issued.
+pub enum WritePlan {
+    /// `Send` or `Steer`: the message goes to `id` by `how`, with the images taken out of the stash.
+    Deliver { id: u64, how: Delivery, sender: String, images: Vec<Img> },
+    /// `Cancel` or `Stop`: the session and what it holds.
+    Stop { id: u64, target: StopTarget },
+    /// `Archive`: the sessions, all resolved.
+    Archive { ids: Vec<u64> },
 }
 
 /// What an answer to a permission request asks for, after the request was checked.
@@ -102,10 +120,8 @@ impl Host {
     /// Where a new session starts: the agent asked for, else its parent's, else the default; the folder asked for
     /// when it exists, else its parent's, else the default.
     pub fn start_target(&self, from: Option<u64>, agent: Option<&str>, cwd: Option<PathBuf>, default_agent: AgentKind, default_cwd: &std::path::Path) -> (AgentKind, PathBuf) {
-        let parent = from.and_then(|f| self.session(f));
-        let agent = agent.and_then(AgentKind::from_code).or(parent.map(|p| p.agent)).unwrap_or(default_agent);
-        let cwd = cwd.filter(|p| p.is_dir()).or(parent.map(|p| p.cwd.clone())).unwrap_or_else(|| default_cwd.to_path_buf());
-        (agent, cwd)
+        let parent = from.and_then(|f| self.session(f)).map(|p| (p.agent, p.cwd.clone()));
+        start_target_of(parent, agent, cwd, default_agent, default_cwd)
     }
 
     /// A new session's title: the one given, else the first 70 characters of its prompt.
@@ -183,6 +199,38 @@ impl Host {
         Ok(())
     }
 
+    /// The Host's half of `Send`, `Steer`, `Cancel`, `Stop` and `Archive`, as one actor message (card #545): the session is named by key or alias
+    /// and resolved for `caller` (`None`: the user), the images a `Send` names are taken out of the stash, and the delivery and the sender
+    /// or the stop target are decided where the sessions live. Any other command is not a session write.
+    pub fn plan_write(&mut self, cmd: &moe_proto::Command, caller: Option<u64>) -> Result<WritePlan, Failure> {
+        use moe_proto::Command;
+        let user = caller.is_none();
+        let sender = |h: &Self| if user { String::new() } else { h.sender_label(caller) };
+        match cmd {
+            Command::Send { session_id, priority, images, .. } => {
+                let id = self.resolve_session(session_id, caller).map_err(missing)?;
+                let images = images.iter().map(|r| self.take_stashed(r)).collect::<Result<Vec<_>, _>>()?;
+                let how = self.delivery_how(user, id, priority_code(*priority)).map_err(refused)?;
+                Ok(WritePlan::Deliver { id, how, sender: sender(self), images })
+            }
+            Command::Steer { session_id, .. } => {
+                let id = self.resolve_session(session_id, caller).map_err(missing)?;
+                let how = self.delivery_how(user, id, "next").map_err(refused)?;
+                Ok(WritePlan::Deliver { id, how, sender: sender(self), images: vec![] })
+            }
+            Command::Cancel { session_id } | Command::Stop { session_id, .. } => {
+                let id = self.resolve_session(session_id, caller).map_err(missing)?;
+                let target = self.stop_target(caller, id).map_err(refused)?;
+                Ok(WritePlan::Stop { id, target })
+            }
+            Command::Archive { session_id, session_ids } => {
+                let ids = std::iter::once(session_id).chain(session_ids).map(|k| self.resolve_session(k, caller).map_err(missing)).collect::<Result<Vec<_>, _>>()?;
+                Ok(WritePlan::Archive { ids })
+            }
+            other => Err(ProtoError::new(ErrorCode::UnknownCommand, format!("{} is not a session write command", other.kind()))),
+        }
+    }
+
     /// Keeps an image for the `Send` that names it by hash. In process the image keeps its design metadata.
     pub fn stash_image(&mut self, img: Img) -> ImageRef {
         let r = ImageRef { mime: img.mime.clone(), sha256: img.sha256().to_string() };
@@ -233,5 +281,17 @@ mod tests {
         assert_eq!(h.stop_target(None, 1).unwrap_err(), "no such session");
         assert_eq!(h.answer_plan(1, 0, None, false, None).unwrap_err().code, ErrorCode::NotFound);
         assert_eq!(h.sender_label(None), "another session");
+    }
+
+    #[test]
+    fn a_write_plan_refuses_an_unknown_session_and_keeps_the_stash_for_a_send_that_names_one() {
+        let mut h = Host::new();
+        let send = |key: &str, images| moe_proto::Command::Send { session_id: key.into(), message: "x".into(), priority: None, images, files: vec![] };
+        let r = h.stash_image(Img::new("image/png", b"hi".to_vec()));
+        // The session is resolved first: the image stays in the stash when the send names nobody.
+        assert_eq!(h.plan_write(&send("nobody", vec![r.clone()]), None).err().unwrap().code, ErrorCode::NotFound);
+        assert_eq!(h.blob_stash.len(), 1);
+        assert_eq!(h.plan_write(&moe_proto::Command::Cancel { session_id: "nobody".into() }, None).err().unwrap().code, ErrorCode::NotFound);
+        assert_eq!(h.plan_write(&moe_proto::Command::Ping, None).err().unwrap().code, ErrorCode::UnknownCommand);
     }
 }

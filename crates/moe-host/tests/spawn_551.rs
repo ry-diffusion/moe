@@ -40,7 +40,7 @@ fn inbox_card(project: &Path, title: &str) -> moe_db::Card {
 }
 
 fn barrier(h: &HostHandle) {
-    h.read("barrier", |_| ()).expect("the actor answers");
+    h.test_read("barrier", |_| ()).expect("the actor answers");
 }
 
 /// Runs `f` on its own thread and gives up on it after `secs`: a pipe nobody opens fails the test instead of hanging it.
@@ -127,7 +127,7 @@ fn spawning_an_acknowledged_needs_you_card_opens_the_turn_and_moves_it_to_buildi
     host.agent_command = Some(agent.command());
     let actor = HostActor::start(host);
     let h = actor.handle();
-    let mut changes = h.call("subscribe", |host| host.changes.subscribe()).unwrap();
+    let mut changes = h.test_call("subscribe", |host| host.changes.subscribe()).unwrap();
     let mut high = moe_core::consequences::Report::default();
     high.axes[0].score = 4;
     let (rev, json) = (moe_host::orchestra::consequences::spec_key(&card), serde_json::to_string(&high).unwrap());
@@ -135,12 +135,12 @@ fn spawning_an_acknowledged_needs_you_card_opens_the_turn_and_moves_it_to_buildi
     h.post(move |host| host.put_card_in_cache(&card));
     // First the plain spawn: the gate holds the card in needs_you.
     let first = SpawnRequest { project: p.clone(), card: id, brief: "make it so".into(), acknowledged: false, agent: None, from: None, free: None };
-    let held = h.call("spawn", move |host| host.spawn_worker(first)).unwrap();
+    let held = h.test_call("spawn", move |host| host.spawn_worker(first)).unwrap();
     futures::executor::block_on(held).expect("answers").expect("held");
     moe_host::store::flush();
     assert_eq!(moe_host::store::with("test: card", move |db| db.card(id)).unwrap().lane, "needs_you");
     let req = SpawnRequest { project: p.clone(), card: id, brief: "make it so".into(), acknowledged: true, agent: None, from: None, free: None };
-    let rx = h.call("spawn", move |host| host.spawn_worker(req)).unwrap();
+    let rx = h.test_call("spawn", move |host| host.spawn_worker(req)).unwrap();
     futures::executor::block_on(rx).expect("answers").expect("went through");
     let prompt = agent.wait_seen();
     assert!(prompt.contains("make it so"), "{prompt}");

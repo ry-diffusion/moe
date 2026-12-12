@@ -21,7 +21,7 @@ fn moe_project(tag: &str) -> std::path::PathBuf {
 }
 
 fn barrier(h: &HostHandle) {
-    h.read("barrier", |_| ()).expect("the actor answers");
+    h.test_read("barrier", |_| ()).expect("the actor answers");
 }
 
 /// Waits for `Change::Done` until `want` effects have been parked, and returns them.
@@ -29,7 +29,7 @@ fn effects(h: &HostHandle, changes: &mut futures::channel::mpsc::UnboundedReceiv
     let mut got = vec![];
     while got.len() < want {
         let Some(Change::Done) = futures::executor::block_on(changes.next()) else { continue };
-        got.extend(h.read("take", Host::take_done).unwrap().ui_effects);
+        got.extend(h.test_read("take", Host::take_done).unwrap().ui_effects);
     }
     got
 }
@@ -52,7 +52,7 @@ fn start(project: &std::path::Path, build: Result<(), String>) -> (HostActor, Ho
 fn a_landed_moe_card_builds_announces_and_asks_the_window_to_restart() {
     let project = moe_project("restart");
     let (_actor, h, calls) = start(&project, Ok(()));
-    let mut changes = h.call("subscribe", |host| host.changes.subscribe()).unwrap();
+    let mut changes = h.test_call("subscribe", |host| host.changes.subscribe()).unwrap();
     // 1. the build runs on the Host's runtime, through the hook; the landed card is shown when it is ready.
     h.post(Host::restart_pass);
     let first = effects(&h, &mut changes, 1);
@@ -69,7 +69,7 @@ fn a_landed_moe_card_builds_announces_and_asks_the_window_to_restart() {
 fn text_in_the_composer_cancels_the_announced_restart() {
     let project = moe_project("typed");
     let (_actor, h, _calls) = start(&project, Ok(()));
-    let mut changes = h.call("subscribe", |host| host.changes.subscribe()).unwrap();
+    let mut changes = h.test_call("subscribe", |host| host.changes.subscribe()).unwrap();
     // A long announce time, so the Host's own timer never fires inside the test: the test calls `restart_due` itself.
     h.post(|host| host.autopilot.hooks.as_mut().unwrap().announce = std::time::Duration::from_secs(600));
     h.post(Host::restart_pass);
@@ -86,11 +86,11 @@ fn text_in_the_composer_cancels_the_announced_restart() {
 fn a_failed_build_is_reported_and_nothing_restarts() {
     let project = moe_project("failed");
     let (_actor, h, calls) = start(&project, Err("boom".into()));
-    let mut changes = h.call("subscribe", |host| host.changes.subscribe()).unwrap();
+    let mut changes = h.test_call("subscribe", |host| host.changes.subscribe()).unwrap();
     h.post(Host::restart_pass);
     assert_eq!(effects(&h, &mut changes, 1), [UiEffect::AutopilotBuildFailed { error: "boom".into() }]);
     barrier(&h);
     assert_eq!(calls.load(Ordering::SeqCst), 1);
-    assert!(h.read("landed", |host| host.autopilot.landed.is_empty()).unwrap(), "a failed build forgets what landed");
-    assert!(h.read("restart", |host| host.autopilot.restart_at.is_none()).unwrap());
+    assert!(h.test_read("landed", |host| host.autopilot.landed.is_empty()).unwrap(), "a failed build forgets what landed");
+    assert!(h.test_read("restart", |host| host.autopilot.restart_at.is_none()).unwrap());
 }

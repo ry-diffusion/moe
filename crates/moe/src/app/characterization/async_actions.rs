@@ -23,11 +23,11 @@ fn busy_actor(m: &Entity<Moe>, vcx: &mut VisualTestContext) -> std::sync::mpsc::
 }
 
 fn queued(m: &Entity<Moe>, vcx: &mut VisualTestContext, id: u64) -> Vec<String> {
-    m.update(vcx, |m, _| m.with_host(|h| h.sessions.iter().find(|s| s.id == id).map_or_default(|s| s.queued.iter().map(|q| q.text.clone()).collect())))
+    m.update(vcx, |m, _| m.with_host(move |h| h.sessions.iter().find(|s| s.id == id).map_or_default(|s| s.queued.iter().map(|q| q.text.clone()).collect())))
 }
 
 fn sleep_the_agent(m: &Entity<Moe>, vcx: &mut VisualTestContext) {
-    m.update(vcx, |m, _| m.with_host(|h| h.sleeps.put(&moe_core::sleep::key("claude", None), i64::MAX / 2)));
+    m.update(vcx, |m, _| m.with_host(move |h| h.sleeps.put(&moe_core::sleep::key("claude", None), i64::MAX / 2)));
 }
 
 /// Every action of the card, with the actor held: each returns with the actor held and makes no wait on it. After the release the effects are all there.

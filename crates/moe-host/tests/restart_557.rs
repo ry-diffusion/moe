@@ -57,7 +57,7 @@ impl Drop for Fake {
 /// never ends fails the test after a timeout instead of hanging it.
 fn wait_turn_end(h: &HostHandle, changes: &mut futures::channel::mpsc::UnboundedReceiver<Change>, sid: u64) {
     loop {
-        if h.read("idle", move |host| host.session(sid).is_some_and(|s| !s.running && s.turn_started.is_none())).unwrap() {
+        if h.test_read("idle", move |host| host.session(sid).is_some_and(|s| !s.running && s.turn_started.is_none())).unwrap() {
             return;
         }
         let next = smol::block_on(smol::future::or(async { changes.next().await }, async {
@@ -86,6 +86,7 @@ fn count(text: &str, needle: &str) -> usize {
 #[test]
 fn a_pending_digest_item_survives_a_restart_and_is_delivered_exactly_once() {
     let _one = ONE_AT_A_TIME.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+    moe_host::store::flush(); // an earlier test's save may still be in the writer's queue
     let fake = Fake::start("moe-557-restart");
     // The first run: the item is held, then saved. Its host is dropped: the process ended.
     {
@@ -104,14 +105,14 @@ fn a_pending_digest_item_survives_a_restart_and_is_delivered_exactly_once() {
         b
     });
     let h = actor.handle();
-    let mut changes = h.call("subscribe", |host| host.changes.subscribe()).unwrap();
+    let mut changes = h.test_call("subscribe", |host| host.changes.subscribe()).unwrap();
     h.post(Host::flush_restored_coordinators);
     wait_turn_end(&h, &mut changes, 9);
     h.post(|host| {
         host.flush_restored_coordinators();
         host.flush_coordinator(9);
     });
-    h.read("barrier", |_| ()).unwrap();
+    h.test_read("barrier", |_| ()).unwrap();
     let sent = fake.prompts();
     assert_eq!(count(&sent, "#552 → done"), 1, "delivered once: {sent}");
     assert_eq!(count(&sent, "#554 → needs_you"), 1, "delivered once: {sent}");
@@ -124,6 +125,7 @@ fn a_pending_digest_item_survives_a_restart_and_is_delivered_exactly_once() {
 #[test]
 fn an_idle_coordinator_wakes_when_a_notice_is_queued_for_it() {
     let _one = ONE_AT_A_TIME.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+    moe_host::store::flush(); // an earlier test's save may still be in the writer's queue
     let fake = Fake::start("moe-557-wake");
     let project = fake.dir.to_path_buf();
     let actor = HostActor::start({
@@ -134,11 +136,11 @@ fn an_idle_coordinator_wakes_when_a_notice_is_queued_for_it() {
         h
     });
     let h = actor.handle();
-    let mut changes = h.call("subscribe", |host| host.changes.subscribe()).unwrap();
+    let mut changes = h.test_call("subscribe", |host| host.changes.subscribe()).unwrap();
     let p = project.clone();
     h.post(move |host| host.notify_coordinator(&p, "card #554 needs you".into(), true));
-    h.read("barrier", |_| ()).unwrap();
-    let state = h.read("state", |host| (host.coord_queue.get(&2).cloned().unwrap_or_default(), host.session(2).unwrap().queue.len())).unwrap();
+    h.test_read("barrier", |_| ()).unwrap();
+    let state = h.test_read("state", |host| (host.coord_queue.get(&2).cloned().unwrap_or_default(), host.session(2).unwrap().queue.len())).unwrap();
     assert_eq!(state, (vec!["URGENT: card #554 needs you".to_string()], 0), "kept queued, not buffered for a client that is not there");
     assert_eq!(fake.prompts(), "");
     // The reattach lands: the session is idle and linked, and `send_queued` (what every landing calls) wakes it.
@@ -148,7 +150,7 @@ fn an_idle_coordinator_wakes_when_a_notice_is_queued_for_it() {
     });
     wait_turn_end(&h, &mut changes, 2);
     assert_eq!(count(&fake.prompts(), "card #554 needs you"), 1, "{}", fake.prompts());
-    assert!(h.read("queue", |host| host.coord_queue.get(&2).is_none_or(Vec::is_empty)).unwrap());
+    assert!(h.test_read("queue", |host| host.coord_queue.get(&2).is_none_or(Vec::is_empty)).unwrap());
 }
 
 /// `pending_queues` exactly as a build before this card saved it (no `files`, no `retries`): a worker's queued message and buffered
@@ -160,7 +162,10 @@ const OLD_ROWS: &str = r##"{"queued":{"worker-557":[{"text":"after the build","i
 #[test]
 fn rows_saved_by_the_old_format_restore_and_deliver_with_nothing_lost() {
     let _one = ONE_AT_A_TIME.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+    moe_host::store::flush(); // an earlier test's save may still be in the writer's queue
     let fake = Fake::start("moe-557-old-rows");
+    // What an earlier test of this binary saved is still in the writer's queue when the lock changes hands: let it land first, or it overwrites the row below.
+    moe_host::store::flush();
     moe_host::store::with("test: old pending rows", |db| db.set_setting("pending_queues", OLD_ROWS)).expect("the temp store takes the row");
     let actor = HostActor::start({
         let mut h = Host::new();
@@ -173,13 +178,13 @@ fn rows_saved_by_the_old_format_restore_and_deliver_with_nothing_lost() {
         h
     });
     let h = actor.handle();
-    let mut changes = h.call("subscribe", |host| host.changes.subscribe()).unwrap();
-    let worker = h.read("worker", |host| host.session(5).map(|s| (s.queued.iter().map(|m| (m.text.clone(), m.system.clone())).collect::<Vec<_>>(), s.queue.len()))).unwrap();
+    let mut changes = h.test_call("subscribe", |host| host.changes.subscribe()).unwrap();
+    let worker = h.test_read("worker", |host| host.session(5).map(|s| (s.queued.iter().map(|m| (m.text.clone(), m.system.clone())).collect::<Vec<_>>(), s.queue.len()))).unwrap();
     assert_eq!(worker, Some((vec![("after the build".to_string(), None), ("a note".to_string(), Some("note".to_string()))], 1)), "the worker's rows are all back, in order");
     h.post(Host::flush_restored_coordinators);
     wait_turn_end(&h, &mut changes, 4);
     h.post(Host::flush_restored_coordinators);
-    h.read("barrier", |_| ()).unwrap();
+    h.test_read("barrier", |_| ()).unwrap();
     let sent = fake.prompts();
     assert_eq!(count(&sent, "card #554 needs you"), 1, "{sent}");
     assert_eq!(count(&sent, "#552 → done"), 1, "{sent}");
@@ -196,6 +201,7 @@ fn rows_saved_by_the_old_format_restore_and_deliver_with_nothing_lost() {
 #[test]
 fn an_idle_coordinator_does_not_hold_the_sleep_assertion() {
     let _one = ONE_AT_A_TIME.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+    moe_host::store::flush(); // an earlier test's save may still be in the writer's queue
     let fake = Fake::start("moe-557-awake");
     let mut h = Host::new();
     h.sessions.push(coordinator(2, "coord-557-awake", &fake));

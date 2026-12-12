@@ -74,7 +74,12 @@ use std::path::Path;
 // door_edit and door_insert_session.
 // #552a: 12 -> 11 (insert_session is optimistic: `Opt::Insert` shows the new session at once, the Host adopts it in the mailbox's order, a refusal takes it back and the focus goes to the session before).
 // #554: 11 -> 10 (door_edit is gone: an edit nobody reads is posted, one with an answer is awaited in a spawn; Enqueue checks the session on the snapshot). Left: the ten of #545.
-const BASELINE: usize = 10;
+// #545a: 10 -> 9 (a read command is a future: the Host answers in the mailbox's order, the hub's reply is sent by the task).
+// #545b: 9 -> 3 (Send, Steer, Cancel, Stop and Archive are one Host message that plans them, answered by a future and applied by a queue in the order they were issued:
+// the session, the stash, the delivery, the sender and the stop target are no door any more; the stash upload is posted). Left: start_target, name_new_session, apply_new_session_choices.
+// #545d: the handle has no `call`, `read` or `call_quiet` (the tests have `test_call`, `test_read`, `test_call_quiet`), `hcall`/`hread` are gone, and the one `unsafe` of the actor with them.
+// #545c: 3 -> 0 (NewSession: the target is decided from the snapshot's parent, the title and the choices are posted after the optimistic insert). The ratchet is at the floor.
+const BASELINE: usize = 0;
 
 fn door() -> String {
     std::fs::read_to_string(Path::new(env!("CARGO_MANIFEST_DIR")).join("src/app/host_door.rs")).expect("host_door.rs")
@@ -87,10 +92,14 @@ fn door_methods_that_wait_for_the_mailbox_only_go_down() {
     assert_eq!(count, BASELINE, "{count} door methods wait for the actor: lower BASELINE in {} to {count} (never raise it)", file!());
 }
 
-/// Only the door talks to the mailbox: nothing else in the shell calls `call`, `read` or `post` on the handle, so the count above is the
-/// whole of what can make the UI wait.
+/// The shell has no way to wait for the mailbox (card #545): no `hcall`/`hread`, no `panic!` in the door, and none of the handle's blocking
+/// methods called from anywhere but a test (`test_call`, `test_read`, `test_call_quiet`) or the quit's own `block_on` of a future.
 #[test]
-fn only_the_door_waits_for_the_mailbox() {
+fn the_shell_has_no_wait_for_the_mailbox_and_no_panic_over_it() {
+    let text = door();
+    for gone in ["fn hcall(", "fn hread(", "fn hcall<", "fn hread<", "panic!(", ".unwrap_or_else(|| panic", "host.call(", "host.read(", "host.call_quiet("] {
+        assert!(!text.contains(gone), "app/host_door.rs still has `{gone}`: a slow Host must delay the UI's answer, never drop the UI");
+    }
     let src = Path::new(env!("CARGO_MANIFEST_DIR")).join("src");
     let mut bad = vec![];
     let mut stack = vec![src.clone()];
@@ -99,15 +108,15 @@ fn only_the_door_waits_for_the_mailbox() {
             let p = e.path();
             if p.is_dir() {
                 stack.push(p);
-            } else if p.extension().is_some_and(|x| x == "rs") && !p.ends_with("app/host_door.rs") && !p.to_string_lossy().contains("characterization") {
+            } else if p.extension().is_some_and(|x| x == "rs") && !p.to_string_lossy().contains("characterization") {
                 let t = std::fs::read_to_string(&p).unwrap_or_default();
                 // The test modules at the bottom of a file are cut: they set state up through `with_host`.
                 let live = t.split("#[cfg(test)]").next().unwrap_or_default();
-                if live.contains("host.call(") || live.contains("host.read(") || live.contains("host.post(") || live.contains("host.call_quiet(") {
+                if ["host.call(", "host.read(", "host.call_quiet(", "host.test_call(", "host.test_read(", "host.test_call_quiet("].iter().any(|w| live.contains(w)) {
                     bad.push(p.strip_prefix(&src).unwrap().to_path_buf());
                 }
             }
         }
     }
-    assert!(bad.is_empty(), "only app/host_door.rs may wait for the Host's mailbox: {bad:?}");
+    assert!(bad.is_empty(), "the shell must not wait for the Host's mailbox: {bad:?}");
 }

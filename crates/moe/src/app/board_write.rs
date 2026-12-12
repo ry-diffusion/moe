@@ -223,7 +223,7 @@ mod tests {
         let (c, _, _) = leased(&m, vcx, "/nonexistent/348-mv", "mv-c");
         let r = run(&m, vcx, mv(c, Lane::Inbox, Some("ui")), None, None).unwrap();
         assert_eq!(r["lane"], "inbox");
-        assert_eq!(m.update(vcx, |m, _| m.with_host(|h| h.cached_card(c)).unwrap().lane), "inbox", "the cache changed at once");
+        assert_eq!(m.update(vcx, |m, _| m.with_host(move |h| h.cached_card(c)).unwrap().lane), "inbox", "the cache changed at once");
         assert_eq!((state(c).0, state(c).1, state(c).3), ("inbox".to_string(), None, Some("ui".to_string())));
         assert_eq!(run(&m, vcx, mv(9_999_999, Lane::Inbox, None), None, None).unwrap_err().code, ErrorCode::NotFound);
     }
@@ -266,7 +266,7 @@ mod tests {
             moe_host::store::with("test: events", |db| db.events(id)).unwrap().into_iter().filter(|e| e.kind == "decision" && e.text.starts_with("consequences acknowledged")).map(|e| e.text).collect::<Vec<_>>()
         };
         let (via_gate, via_command, calm, nothing) = (mk("ack-gate", 4), mk("ack-gate", 4), mk("ack-calm", 1), new_card("/nonexistent/348-ack", "no report"));
-        let card = m.update(vcx, |m, _| m.with_host(|h| h.cached_card(via_gate)).unwrap());
+        let card = m.update(vcx, |m, _| m.with_host(move |h| h.cached_card(via_gate)).unwrap());
         let gate = m.update(vcx, |m, _| m.consequences_gate(&card, true));
         futures::executor::block_on(gate).unwrap();
         let r = run(&m, vcx, Command::AcknowledgeConsequences { card: via_command, project: None }, None, None).unwrap();
@@ -345,7 +345,7 @@ mod tests {
         assert!(first.iter().any(|c| c.id == id && c.lane == Lane::Inbox));
         m.update(vcx, |m, cx| m.move_card_via_client(id, "building", cx)).unwrap();
         crate::app::characterization::settle(&m, vcx);
-        assert_eq!(m.update(vcx, |m, _| m.with_host(|h| h.cached_card(id)).unwrap().lane), "building", "the cache changed once the Host answered");
+        assert_eq!(m.update(vcx, |m, _| m.with_host(move |h| h.cached_card(id)).unwrap().lane), "building", "the cache changed once the Host answered");
         let cards = crate::app::characterization::board_cards(&m, vcx, project);
         assert_eq!(cards.iter().find(|c| c.id == id).unwrap().lane, Lane::Building, "the mirror heard CardChanged");
         assert_eq!(db_card(id).lane, "building");
@@ -353,6 +353,6 @@ mod tests {
         // A card the Host does not know is refused on the Host: it is logged, and nothing changes.
         m.update(vcx, |m, cx| m.move_card_via_client(9_999_999, "inbox", cx)).unwrap();
         crate::app::characterization::settle(&m, vcx);
-        assert!(m.update(vcx, |m, _| m.with_host(|h| h.cached_card(9_999_999))).is_none());
+        assert!(m.update(vcx, |m, _| m.with_host(move |h| h.cached_card(9_999_999))).is_none());
     }
 }

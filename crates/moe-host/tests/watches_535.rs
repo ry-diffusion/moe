@@ -53,7 +53,7 @@ fn a_finished_watch_is_delivered_once_and_an_orphan_is_dropped() {
     assert_eq!(res.1.notes.len(), 1);
     assert!(res.1.notes[0].message.contains("passed"));
     assert_eq!(res.1.remove.len(), 2, "the delivered one and the orphan");
-    assert!(h.read("barrier", |_| ()).is_some());
+    assert!(h.test_read("barrier", |_| ()).is_some());
 }
 
 #[test]
