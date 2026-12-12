@@ -64,6 +64,12 @@ impl Moe {
                         })
                         .detach();
                     }
+                    Ok(McpStep::Actor(answer)) => {
+                        cx.spawn(async move |_cx| {
+                            let _ = call.reply.send(answer.await);
+                        })
+                        .detach();
+                    }
                     Ok(McpStep::Later(work)) => {
                         let this = this.clone();
                         cx.spawn(async move |cx| {
@@ -116,6 +122,9 @@ impl Moe {
     /// Entry of the sessions MCP: the slow tools hand their reads to the background executor,
     /// every other tool answers at once.
     fn handle_mcp_step(&mut self, req: &moe_mcp::Request, cx: &mut Context<Self>) -> McpStep {
+        if req.tool == "watch_pr" {
+            return self.watch_pr_step(req);
+        }
         if !Self::is_deferred_tool(&req.tool) {
             return McpStep::Now(self.handle_mcp(req, cx));
         }
@@ -123,6 +132,18 @@ impl Moe {
         let auth = self.authenticate_call(req);
         let step = Self::check_mcp_role(req, &auth).and_then(|()| self.board_deferred(&req.tool, &req.args, auth.session));
         step.unwrap_or_else(|e| McpStep::Now(Err(e)))
+    }
+
+    /// `watch_pr` is one message to the Host, which reads and changes the live registry (card #535): the reply goes out when it answers.
+    fn watch_pr_step(&self, req: &moe_mcp::Request) -> McpStep {
+        tracing::info!(tool = %req.tool, from = ?req.from, "sessions MCP call (answered by the Host)");
+        let auth = self.authenticate_call(req);
+        if let Err(e) = Self::check_mcp_role(req, &auth) {
+            return McpStep::Now(Err(e));
+        }
+        let Some(sid) = auth.session else { return McpStep::Now(Err("this tool only works from inside a Moe session".into())) };
+        let answer = self.door_watch_pr(sid, req.args.clone());
+        McpStep::Actor(Box::pin(async move { answer.await.unwrap_or_else(|| Err("moe is closing".into())) }))
     }
 
     /// The one role guard of the sessions MCP; `board_tool` keeps only the own-card/epoch check.
@@ -151,7 +172,7 @@ impl Moe {
                 let id = target("session_id")?;
                 Ok(serde_json::to_string_pretty(&self.session_data(id)?).unwrap_or_default())
             }
-            "watch_pr" => self.watch_pr(from.ok_or("this tool only works from inside a Moe session")?, a),
+            "watch_pr" => Err("watch_pr answers through the Host actor (handle_mcp_step)".into()),
             "send_message" => {
                 let id = target("session_id")?;
                 let msg = a["message"].as_str().ok_or("message is required")?;
