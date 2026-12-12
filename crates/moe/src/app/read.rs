@@ -42,7 +42,20 @@ impl Moe {
     pub(crate) fn shell_command(&mut self, cid: u64, id: RequestId, cmd: &Command, cx: &mut Context<Self>) -> Option<Result<Reply, Failure>> {
         Some(match cmd {
             Command::NewSession { .. } | Command::Send { .. } | Command::Steer { .. } | Command::Cancel { .. } | Command::Stop { .. } | Command::AnswerPermission { .. } | Command::Archive { .. } | Command::UploadBlob { .. } => self.write_command(cmd, None, cx),
-            Command::MoveCard { .. } | Command::DecideCard { .. } | Command::AcknowledgeConsequences { .. } => self.board_command(cmd, None, None, cx),
+            // Answered by the task, when the Host has decided (the command is a future, ADR 0058).
+            Command::MoveCard { .. } | Command::DecideCard { .. } | Command::AcknowledgeConsequences { .. } => {
+                let answer = self.board_command(cmd, None, None, cx);
+                cx.spawn(async move |this, cx| {
+                    let r = answer.await;
+                    let _ = this.update(cx, |this, _| {
+                        let ts = u64::try_from(moe_db::now()).unwrap_or(0) * 1000;
+                        this.hub.reply(cid, id, r, ts);
+                        this.hub.flush(ts);
+                    });
+                })
+                .detach();
+                return None;
+            }
             Command::SetAutopilot { .. } | Command::SetGate { .. } | Command::SetFsd { .. } | Command::SetCouncilPick { .. } => self.settings_command(cmd, cx),
             // Answered by the awaited task, after the flip landed (see `council_overturn`).
             Command::CouncilOverturn { decision } => {

@@ -37,44 +37,76 @@ fn board_failure(e: String) -> Failure {
 
 impl Moe {
     /// Serves one board write command. `caller` is the session on whose behalf it runs (`None`: the user's own UI);
-    /// `epoch` is the lease epoch a host-side caller holds (see the module doc).
-    pub fn board_command(&mut self, cmd: &Command, caller: Option<u64>, epoch: Option<i64>, cx: &mut Context<Self>) -> Result<Reply, Failure> {
+    /// `epoch` is the lease epoch a host-side caller holds (see the module doc). The reply is a typed future (ADR 0058): nothing here
+    /// waits for the Host or for moe-io, the UI thread starts the work and the task answers when it is done.
+    pub fn board_command(&mut self, cmd: &Command, caller: Option<u64>, epoch: Option<i64>, cx: &mut Context<Self>) -> gpui::Task<Result<Reply, Failure>> {
         match cmd {
             Command::MoveCard { card, lane, note, depends_on, project: _ } => {
-                let lane = lane.code();
-                if caller.is_some() {
-                    let role = self.caller_role(caller);
-                    let from_lane = self.cached_card(*card).map(|c| c.lane);
-                    tool_allowed(&role, "board_move", from_lane.as_deref(), Some(lane)).map_err(board_failure)?;
-                }
-                let message = if caller.is_none() && epoch.is_none() && depends_on.is_none() {
-                    // The user's move: the cache changes now, the write is queued behind it (cache first, then send).
-                    moved_message(&self.move_card(*card, lane, note.as_deref(), cx).map_err(board_failure)?)
-                } else {
-                    let step = self.move_step(caller, caller.is_none(), MoveArgs { id: *card, lane: lane.to_string(), epoch, note: note.clone(), deps: depends_on.clone() }).map_err(board_failure)?;
-                    self.finish_inline(step, cx).map_err(board_failure)?
-                };
-                let now = self.cached_card(*card).map_or_else(|| lane.to_string(), |c| c.lane);
-                Ok(Moved { card: *card, lane: Lane::from_code(&now).ok_or_else(|| ProtoError::new(ErrorCode::Internal, format!("card is in an unknown lane {now}")))?, message }.into())
+                let (card, lane, note, depends_on) = (*card, lane.code(), note.clone(), depends_on.clone());
+                let role = caller.is_some().then(|| self.caller_role(caller));
+                // The user's move: the Host's cache changes first and the write is queued behind it (one message, `move_card_task`).
+                let plain = caller.is_none() && epoch.is_none() && depends_on.is_none();
+                cx.spawn(async move |this, cx| {
+                    let gone = || ProtoError::new(ErrorCode::Internal, "moe is closing");
+                    if let Some(role) = role {
+                        // The gate decides on the lane the Host has now, asked as a message, never from the snapshot.
+                        let from_lane = this.update(cx, |this, _| this.hcall_async("board_move_from", move |host| host.cached_card(card).map(|c| c.lane))).map_err(|_| gone())?;
+                        let from_lane = from_lane.await.ok_or_else(gone)?;
+                        tool_allowed(&role, "board_move", from_lane.as_deref(), Some(lane)).map_err(board_failure)?;
+                    }
+                    let message = if plain {
+                        let moved = this.update(cx, |this, cx| this.move_card_task(card, lane, note.as_deref(), cx)).map_err(|_| gone())?;
+                        moved_message(&moved.await.map_err(board_failure)?)
+                    } else {
+                        let done = this
+                            .update(cx, |this, cx| {
+                                let step = this.move_step(caller, caller.is_none(), MoveArgs { id: card, lane: lane.to_string(), epoch, note, deps: depends_on }).map_err(board_failure)?;
+                                Ok::<_, Failure>(this.finish_step(step, cx))
+                            })
+                            .map_err(|_| gone())??;
+                        done.await.map_err(board_failure)?
+                    };
+                    let now = this.update(cx, |this, _| this.hcall_async("board_move_now", move |host| host.cached_card(card).map(|c| c.lane))).map_err(|_| gone())?;
+                    let now = now.await.ok_or_else(gone)?.unwrap_or_else(|| lane.to_string());
+                    Ok(Moved { card, lane: Lane::from_code(&now).ok_or_else(|| ProtoError::new(ErrorCode::Internal, format!("card is in an unknown lane {now}")))?, message }.into())
+                })
             }
-            Command::DecideCard { card, text, project: _ } => Ok(CardNote { card: *card, message: Self::decide_card(*card, text) }.into()),
+            Command::DecideCard { card, text, project: _ } => gpui::Task::ready(Ok(CardNote { card: *card, message: Self::decide_card(*card, text) }.into())),
             Command::AcknowledgeConsequences { card, project: _ } => {
-                let c = self.cached_card(*card).ok_or_else(|| board_failure("no such card".into()))?;
-                let message = moe_host::orchestra::acknowledge_consequences(&c).map_err(board_failure)?;
-                Ok(CardNote { card: *card, message }.into())
+                let id = *card;
+                let reply = self.hcall_async("board_acknowledge", move |host| {
+                    let c = host.cached_card(id).ok_or_else(|| "no such card".to_string())?;
+                    moe_host::orchestra::acknowledge_consequences(&c)
+                });
+                cx.spawn(async move |_this, _cx| {
+                    let message = reply.await.ok_or_else(|| ProtoError::new(ErrorCode::Internal, "moe is closing"))?.map_err(board_failure)?;
+                    Ok(CardNote { card: id, message }.into())
+                })
             }
-            other => Err(ProtoError::new(ErrorCode::UnknownCommand, format!("{} is not a board write command", other.kind()))),
+            other => gpui::Task::ready(Err(ProtoError::new(ErrorCode::UnknownCommand, format!("{} is not a board write command", other.kind())))),
         }
     }
 
-    /// Runs an MCP step to its end on the spot: the MCP door hands `Background` to the executor, the command door has
-    /// no reply to hold open, so it runs both halves here. Only the steps a board command makes need this.
-    fn finish_inline(&mut self, step: McpStep, cx: &mut Context<Self>) -> Result<String, String> {
-        match step {
-            McpStep::Now(r) => r,
-            McpStep::Background(job) => job()(self, cx),
-            McpStep::Later(_) | McpStep::Actor(_) => Err("this step answers later; it has no inline form".into()),
-        }
+    /// Runs an MCP step to its end, off the UI thread: the reply of a board command is the step's answer, delivered by the task.
+    fn finish_step(&mut self, step: McpStep, cx: &mut Context<Self>) -> gpui::Task<Result<String, String>> {
+        cx.spawn(async move |this, cx| {
+            let closing = || "moe is closing".to_string();
+            match step {
+                McpStep::Now(r) => r,
+                McpStep::Actor(answer) => answer.await,
+                McpStep::Background(work) => {
+                    let finish = cx.background_executor().spawn(async move { work() }).await;
+                    this.update(cx, |this, cx| finish(this, cx)).unwrap_or_else(|_| Err(closing()))
+                }
+                McpStep::Later(work) => {
+                    let start = cx.background_executor().spawn(async move { work() }).await;
+                    match this.update(cx, |this, cx| start(this, cx)).unwrap_or_else(|_| Err(closing())) {
+                        Ok(rx) => rx.await.unwrap_or_else(|_| Err(closing())),
+                        Err(e) => Err(e),
+                    }
+                }
+            }
+        })
     }
 
     /// The board view's drag-and-drop and lane menus (card #510): the move runs on the Host and the shell goes on; the board shows the
@@ -83,14 +115,6 @@ impl Moe {
         moe_proto::Lane::from_code(lane).ok_or("move refused (bad lane)")?;
         self.move_card_async(id, lane, None, cx);
         Ok(())
-    }
-
-    /// The synchronous door, kept as the fallback until the async one has been on parity for a release: `MoveCard` through the client.
-    #[allow(dead_code)]
-    pub fn move_card_via_client_sync(&mut self, id: i64, lane: &str, cx: &mut Context<Self>) -> Result<(), String> {
-        let lane = moe_proto::Lane::from_code(lane).ok_or("move refused (bad lane)")?;
-        let cmd = Command::MoveCard { card: id, lane, note: None, depends_on: None, project: None };
-        self.ui_command(cmd, cx).map(|_| ()).map_err(|e| e.message)
     }
 }
 
@@ -110,7 +134,8 @@ mod tests {
     const TTL: Duration = Duration::from_secs(600);
 
     fn run(m: &gpui::Entity<Moe>, vcx: &mut gpui::VisualTestContext, cmd: Command, caller: Option<u64>, epoch: Option<i64>) -> Result<Value, ProtoError> {
-        m.update(vcx, |m, cx| m.board_command(&cmd, caller, epoch, cx)).map(|r| crate::client::payload_json(&r))
+        let task = m.update(vcx, |m, cx| m.board_command(&cmd, caller, epoch, cx));
+        crate::app::characterization::finish(m, vcx, task).map(|r| crate::client::payload_json(&r))
     }
 
     fn mv(card: i64, lane: Lane, note: Option<&str>) -> Command {
@@ -135,7 +160,8 @@ mod tests {
         let (m, vcx) = moe(cx);
         let (id, w, epoch) = leased(&m, vcx, "/nonexistent/348-stale", "stale-w");
         // The user takes the card back: the lease ends and the epoch moves on.
-        m.update(vcx, |m, cx| m.move_card(id, "inbox", Some("take it back"), cx)).unwrap();
+        let task = m.update(vcx, |m, cx| m.move_card_task(id, "inbox", Some("take it back"), cx));
+        crate::app::characterization::finish(&m, vcx, task).unwrap();
         let before = db_card(id);
         assert_eq!((before.lane.as_str(), before.session_key.clone(), before.lease_epoch), ("inbox", None, epoch + 1));
 
@@ -255,6 +281,27 @@ mod tests {
         assert!(r["message"].as_str().unwrap().contains("needs no acknowledgement"));
         assert_eq!(marks(calm).len(), 0);
         assert_eq!(run(&m, vcx, Command::AcknowledgeConsequences { card: nothing, project: None }, None, None).unwrap_err().code, ErrorCode::NotFound);
+    }
+
+    /// Card #540: a board command answers by its future. Starting it (move, decide, acknowledge) waits for no mailbox, and the reply
+    /// is the same typed one, once the Host has answered.
+    #[gpui::test]
+    fn a_board_command_answers_by_its_future_without_the_ui_waiting(cx: &mut TestAppContext) {
+        let (m, vcx) = moe(cx);
+        let project = "/nonexistent/540-async";
+        let (a, b) = (new_card(project, "a"), new_card(project, "b"));
+        adopt_card(&m, vcx, a);
+        adopt_card(&m, vcx, b);
+        let waits = moe_host::actor::blocking_calls();
+        let (mv_task, decide_task, ack_task) = m.update(vcx, |m, cx| {
+            (m.board_command(&mv(a, Lane::Building, None), None, None, cx), m.board_command(&Command::DecideCard { card: b, text: "go".into(), project: None }, None, None, cx), m.board_command(&Command::AcknowledgeConsequences { card: 9_999_999, project: None }, None, None, cx))
+        });
+        assert_eq!(moe_host::actor::blocking_calls(), waits, "starting the commands did not wait for the mailbox");
+        let moved = crate::client::payload_json(&crate::app::characterization::finish(&m, vcx, mv_task).unwrap());
+        assert_eq!((moved["card"].as_i64(), moved["lane"].as_str()), (Some(a), Some("building")));
+        let decided = crate::client::payload_json(&crate::app::characterization::finish(&m, vcx, decide_task).unwrap());
+        assert_eq!(decided["card"].as_i64(), Some(b));
+        assert_eq!(crate::app::characterization::finish(&m, vcx, ack_task).unwrap_err().code, ErrorCode::NotFound);
     }
 
     /// WIP is what it was (#343): the leased cards in building and `needs_you`. Moves through the command change the

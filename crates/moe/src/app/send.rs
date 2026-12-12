@@ -380,16 +380,24 @@ impl Moe {
 
     /// Asks the user: moves the card to `needs_you` with `text` as the note, or raises a toast without one.
     pub(super) fn needs_user(&mut self, card: Option<i64>, text: String, cx: &mut Context<Self>) {
-        if let Some(c) = card
-            && self.move_card(c, "needs_you", Some(&text), cx).is_ok()
-        {
-            if let Some(card) = moe_host::store::read("card", |db| db.card(c)) {
-                self.council_consider(&card, moe_host::orchestra::Subject::Escalation, text);
-            }
-            return;
-        }
-        let title = self.i18n.t("needs-you-toast");
-        self.notify_simple("needs-you", title, Some(text), moe_plugins::wit_ui::Color::Amber, cx);
+        let moved = card.map(|c| (c, self.move_card_task(c, "needs_you", Some(&text), cx)));
+        cx.spawn(async move |this, cx| {
+            let escalated = match moved {
+                Some((c, moved)) => moved.await.is_ok().then_some(c),
+                None => None,
+            };
+            let _ = this.update(cx, |this, cx| {
+                if let Some(c) = escalated {
+                    if let Some(card) = moe_host::store::read("card", |db| db.card(c)) {
+                        this.council_consider(&card, moe_host::orchestra::Subject::Escalation, text);
+                    }
+                    return;
+                }
+                let title = this.i18n.t("needs-you-toast");
+                this.notify_simple("needs-you", title, Some(text), moe_plugins::wit_ui::Color::Amber, cx);
+            });
+        })
+        .detach();
     }
 }
 

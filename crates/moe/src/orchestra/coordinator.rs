@@ -150,19 +150,8 @@ impl Moe {
                 let Ok(edits) = this.update(cx, |this, _| this.door_card_edits()) else { return };
                 let Some(edits) = edits.await else { return };
                 let snap = moe_host::store::call("board snapshot", |db| moe_host::board::build_board_snapshot(db)).await;
-                let Ok(landed) = this.update(cx, |this, _| this.door_board_snapshot_landed(edits)) else { return };
-                let (current, mut again) = landed.await.unwrap_or((false, false));
-                let applied = match snap {
-                    Some(snap) if current => {
-                        let Ok(applied) = this.update(cx, |this, _| this.door_apply_board_snapshot(snap, this.hub.board_watched())) else { return };
-                        applied.await
-                    }
-                    Some(_) => {
-                        again = true;
-                        None
-                    }
-                    None => None,
-                };
+                let Ok(landed) = this.update(cx, |this, _| this.door_apply_board_snapshot(snap, edits, this.hub.board_watched())) else { return };
+                let (applied, again) = landed.await.unwrap_or((None, false));
                 let again = this.update(cx, |this, cx| {
                     if let Some(applied) = applied {
                         this.publish_applied(&applied);

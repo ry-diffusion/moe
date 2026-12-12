@@ -635,11 +635,6 @@ impl Moe {
         self.hcall_async("door_card_edits", move |host| host.card_edits)
     }
 
-    /// A snapshot read at `edits` landed: whether it still is current, and whether another read was asked meanwhile. Answered later.
-    pub(crate) fn door_board_snapshot_landed(&self, edits: u64) -> impl std::future::Future<Output = Option<(bool, bool)>> + Send + 'static + use<> {
-        self.hcall_async("door_board_snapshot_landed", move |host| (edits == host.card_edits, std::mem::take(&mut host.board_again)))
-    }
-
     pub(crate) fn door_board_refresh_end(&self) {
         self.hpost("door_board_refresh_end", move |host| {
         host.board_inflight = false;
@@ -692,14 +687,10 @@ impl Moe {
     }
 
 
-    /// A move from the UI, whole on the Host: the cache, the queued write and the plan of what follows (one message).
-    pub(crate) fn door_move_card(&mut self, id: i64, lane: &str, note: Option<&str>) -> Result<moe_host::orchestra::cards::CardMoved, String> {
-        self.hcall("door_move_card", move |host| host.move_card_planned(id, lane, note))
-    }
-
     /// A card a fenced write moved: into the cache, and the plan and board view of what follows (one message).
-    pub(crate) fn door_card_landed(&mut self, before: &moe_db::Card, card: &moe_db::Card, note: Option<&str>) -> (moe_host::orchestra::cards::MovePlan, moe_proto::CardView) {
-        self.hcall("door_card_landed", move |host| host.card_landed(before, card, note))
+    pub(crate) fn door_card_landed(&self, before: &moe_db::Card, card: &moe_db::Card, note: Option<&str>) -> impl std::future::Future<Output = Option<(moe_host::orchestra::cards::MovePlan, moe_proto::CardView)>> + Send + 'static + use<> {
+        let (before, card, note) = (before.clone(), card.clone(), note.map(str::to_string));
+        self.hcall_async("door_card_landed", move |host| host.card_landed(&before, &card, note.as_deref()))
     }
 
     /// The card goes into the Host's cache in place, posted: later messages (the mailbox is FIFO) see it.
@@ -922,9 +913,23 @@ impl Moe {
         })
     }
 
-    /// The snapshot goes into the Host's caches in one message; the change set comes back to the spawn that asked, never to a wait.
-    pub(crate) fn door_apply_board_snapshot(&self, snap: moe_host::board::BoardSnapshot, watched: bool) -> impl std::future::Future<Output = Option<moe_host::board::Applied>> + Send + 'static + use<> {
-        self.hcall_async("door_apply_board_snapshot", move |host| host.apply_board_snapshot(snap, watched))
+    /// A board snapshot read at `edits` goes into the Host's caches, if it is still current, in ONE message: checked and applied between two
+    /// other messages (a user's move edits the cache) it would put an older lane back. Answers the change set (none when the read failed or
+    /// went stale) and whether another read was asked meanwhile.
+    pub(crate) fn door_apply_board_snapshot(&self, snap: Option<moe_host::board::BoardSnapshot>, edits: u64, watched: bool) -> impl std::future::Future<Output = Option<(Option<moe_host::board::Applied>, bool)>> + Send + 'static + use<> {
+        self.hcall_async("door_apply_board_snapshot", move |host| {
+            let current = edits == host.card_edits;
+            let mut again = std::mem::take(&mut host.board_again);
+            let applied = match snap {
+                Some(snap) if current => Some(host.apply_board_snapshot(snap, watched)),
+                Some(_) => {
+                    again = true;
+                    None
+                }
+                None => None,
+            };
+            (applied, again)
+        })
     }
 
     /// Where a click on `card #id` goes. Posted now, answered later (card #507); `None` when the Host is gone.

@@ -15,13 +15,21 @@ use moe_host::orchestra::{short, run_gates, run_in_gate_slot_watched, slot_watch
 
 
 impl Moe {
-    /// Moves a card from the UI (no lease epoch): the host changes the cards cache now and queues the write on moe-io,
-    /// then the shell reacts (gates, notes, plugins). A move that carries a lease epoch is a fenced check-and-set: it
-    /// goes through `move_step`, never through here.
-    pub fn move_card(&mut self, id: i64, lane: &str, note: Option<&str>, cx: &mut Context<Self>) -> Result<Card, String> {
-        let _g = crate::slow::guard("move_card");
-        let moved = self.door_move_card(id, lane, note)?;
-        Ok(self.after_card_moved(moved, cx))
+    /// Moves a card from the UI (no lease epoch): the Host changes the cards cache, queues the write on moe-io and plans what follows, in one
+    /// message; the shell reacts (gates, notes, plugins) when the answer lands. The card (as it is after the move) comes by the task, which
+    /// the UI never waits for; a caller that does not care detaches it. A move that carries a lease epoch is a fenced check-and-set: it goes
+    /// through `move_step`, never through here.
+    pub(crate) fn move_card_task(&mut self, id: i64, lane: &str, note: Option<&str>, cx: &mut Context<Self>) -> gpui::Task<Result<Card, String>> {
+        let (lane_w, note_w) = (lane.to_string(), note.map(str::to_string));
+        let reply = self.hcall_async("move_card", move |host| host.move_card_planned(id, &lane_w, note_w.as_deref()));
+        cx.spawn(async move |this, cx| {
+            let moved = reply.await.ok_or_else(|| "moe is closing".to_string())??;
+            this.update(cx, |this, cx| {
+                this.door_take_snapshot();
+                this.after_card_moved(moved, cx)
+            })
+            .map_err(|_| "moe is closing".to_string())
+        })
     }
 
     /// A move the Host made (its cache, the queued write and the plan, in one message): the board view goes to the mirrors and the shell
@@ -47,7 +55,6 @@ impl Moe {
     /// The async door of a user's move (card #510): the Host moves and plans in one message, the shell runs what follows when the
     /// answer lands. Nothing here waits: a busy actor delays the confirmation, never the click.
     pub(crate) fn move_card_async(&mut self, id: i64, lane: &str, note: Option<&str>, cx: &mut Context<Self>) {
-        let (lane_w, note_w) = (lane.to_string(), note.map(str::to_string));
         // Optimistic: the board shows the new lane now; the Host's answer confirms it (its event replaces the guess) or the guess is undone.
         let guess = moe_proto::Lane::from_code(lane).and_then(|new| {
             let bc = self.board_client.as_mut()?;
@@ -56,28 +63,17 @@ impl Moe {
         if guess.is_some() {
             cx.notify();
         }
-        let reply = self.hcall_async("move_card", move |host| host.move_card_planned(id, &lane_w, note_w.as_deref()));
-        cx.spawn(async move |this, cx| match reply.await {
-            Some(Ok(moved)) => {
+        let moved = self.move_card_task(id, lane, note, cx);
+        cx.spawn(async move |this, cx| {
+            let Err(e) = moved.await else { return };
+            tracing::warn!(card = id, error = %e, "card not moved");
+            if let Some((new, old)) = guess {
                 let _ = this.update(cx, |this, cx| {
-                    this.door_take_snapshot();
-                    this.after_card_moved(moved, cx);
+                    if let Some(bc) = this.board_client.as_mut() {
+                        bc.1.undo_lane(id, new, old);
+                    }
+                    cx.notify();
                 });
-            }
-            refused => {
-                if let Some(Err(e)) = &refused {
-                    tracing::warn!(card = id, error = %e, "card not moved");
-                } else {
-                    tracing::warn!(card = id, "card not moved: the host is gone");
-                }
-                if let Some((new, old)) = guess {
-                    let _ = this.update(cx, |this, cx| {
-                        if let Some(bc) = this.board_client.as_mut() {
-                            bc.1.undo_lane(id, new, old);
-                        }
-                        cx.notify();
-                    });
-                }
             }
         })
         .detach();
@@ -204,7 +200,7 @@ impl Moe {
                 moe_host::store::log_card("gate log", card.id, "gate", &format!("Moe restarted mid-integrate: {done}; the card stays {}", card.lane));
             }
             Err(why) => {
-                let _ = self.move_card(card.id, "needs_you", Some(&why), cx);
+                self.move_card_task(card.id, "needs_you", Some(&why), cx).detach();
             }
         }
     }
@@ -240,7 +236,7 @@ impl Moe {
                 self.spawn_reviewer(&card, cx);
             }
             r::ValidatingPlan::NeedsYou(note) => {
-                let _ = self.move_card(card.id, "needs_you", Some(&note), cx);
+                self.move_card_task(card.id, "needs_you", Some(&note), cx).detach();
             }
         }
     }
@@ -329,7 +325,7 @@ impl Moe {
             // A full disk is not the code's fault: no heal round, no attempt counted; a person frees space and re-moves it.
             GateVerdict::NoSpace => {
                 tracing::warn!(card = id, "gates stopped: {out}");
-                let _ = self.move_card(id, "needs_you", Some(&format!("{out}. Free some disk and move the card back to validating; the code was not judged.")), cx);
+                self.move_card_task(id, "needs_you", Some(&format!("{out}. Free some disk and move the card back to validating; the code was not judged.")), cx).detach();
                 return;
             }
             // A killed timeout is not the code's fault either: no heal attempt is counted (ADR 0023). Once more, then a notice.
@@ -343,7 +339,7 @@ impl Moe {
                 tracing::warn!(card = id, ?last_command, "gates timed out twice in a row; stuck on infrastructure");
                 let notice = stuck_infra_notice(id, last_command.as_deref());
                 let project = PathBuf::from(&card.project);
-                let _ = self.move_card(id, "needs_you", Some(&notice), cx);
+                self.move_card_task(id, "needs_you", Some(&notice), cx).detach();
                 self.notify_coordinator(&project, notice, true, cx);
                 return;
             }
@@ -373,17 +369,17 @@ impl Moe {
             GateFailureAction::AutoHeal => {
                 tracing::info!(card = id, attempt, limit, "gates failed; auto-heal round");
                 let note = format!("gates failed (auto-heal {attempt}/{limit}):\n{excerpt}");
-                let _ = self.move_card(id, "building", Some(&note), cx);
+                self.move_card_task(id, "building", Some(&note), cx).detach();
             }
             GateFailureAction::EscalateLimit => {
                 tracing::warn!(card = id, attempt, limit, "gates keep failing; escalating to the user");
                 let note = format!("gates failed {attempt} times in a row (auto-heal limit {limit}); a person needs to look:\n{excerpt}");
-                let _ = self.move_card(id, "needs_you", Some(&note), cx);
+                self.move_card_task(id, "needs_you", Some(&note), cx).detach();
             }
             GateFailureAction::EscalateBudget => {
                 tracing::warn!(card = id, spent = card.spent_tokens, budget = ?card.budget_tokens, "gates failed with the token budget spent; escalating");
                 let note = format!("gates failed and the card's token budget is spent ({} / {}); a person needs to look:\n{excerpt}", card.spent_tokens, card.budget_tokens.unwrap_or_default());
-                let _ = self.move_card(id, "needs_you", Some(&note), cx);
+                self.move_card_task(id, "needs_you", Some(&note), cx).detach();
             }
         }
     }
@@ -652,7 +648,7 @@ impl Moe {
         let wrong_repo = caller_role == "worker" && note.as_deref().is_some_and(is_wrong_repo_note);
         let role = caller_role.clone();
         let (lane_w, note_w) = (lane, note.clone());
-        Ok(McpStep::Background(Box::new(move || {
+        Ok(McpStep::Later(Box::new(move || {
             let moved = futures::executor::block_on(store::call("move card", move |db| {
                 // A fenced worker (stale or missing epoch) must not rewrite dependencies: the lease is checked first.
                 if let Some(deps) = &deps
@@ -665,18 +661,32 @@ impl Moe {
             }));
             Box::new(move |this, cx| {
                 let (before, c) = moved.ok_or("could not update depends_on (check for missing card or cycle)")??;
-                // The fenced write landed: cache, plan and board view in one message to the Host.
-                let (plan, view) = this.door_card_landed(&before, &c, note.as_deref());
-                this.hub.card_changed(view);
-                let c = this.after_card_move_planned(before, c, plan, note.as_deref(), cx);
-                let wrong_repo = c.lane == "needs_you" && wrong_repo;
-                if wrong_repo {
-                    store::log_card("re-route note", id, "note", "worker asked to re-file this card in another repo; the orchestrator re-creates it there");
-                }
-                if c.lane == "needs_you" && caller_role == "worker" && !wrong_repo && let Some(q) = note.clone() {
-                    this.council_consider(&c, moe_host::orchestra::council::Subject::Escalation, q);
-                }
-                Ok(moved_message(&c))
+                // The fenced write landed: the cache, the plan and the board view are one message to the Host, answered to this spawn.
+                let landed = this.door_card_landed(&before, &c, note.as_deref());
+                let (tx, rx) = futures::channel::oneshot::channel();
+                cx.spawn(async move |this, cx| {
+                    let reply = match landed.await {
+                        Some((plan, view)) => this
+                            .update(cx, |this, cx| {
+                                this.door_take_snapshot();
+                                this.hub.card_changed(view);
+                                let c = this.after_card_move_planned(before, c, plan, note.as_deref(), cx);
+                                let wrong_repo = c.lane == "needs_you" && wrong_repo;
+                                if wrong_repo {
+                                    store::log_card("re-route note", id, "note", "worker asked to re-file this card in another repo; the orchestrator re-creates it there");
+                                }
+                                if c.lane == "needs_you" && caller_role == "worker" && !wrong_repo && let Some(q) = note.clone() {
+                                    this.council_consider(&c, moe_host::orchestra::council::Subject::Escalation, q);
+                                }
+                                Ok(moved_message(&c))
+                            })
+                            .unwrap_or_else(|_| Err("moe is closing".into())),
+                        None => Err("moe is closing".into()),
+                    };
+                    let _ = tx.send(reply);
+                })
+                .detach();
+                Ok(rx)
             })
         })))
     }

@@ -118,7 +118,8 @@ fn ui_move_against_a_fenced_worker_move(cx: &mut TestAppContext) {
     assert_eq!(db_card(id).lane, "needs_you");
 
     // UI move to the inbox: cache first, database after the writer drains.
-    let moved = m.update(vcx, |m, cx| m.move_card(id, "inbox", Some("take it back"), cx)).unwrap();
+    let task = m.update(vcx, |m, cx| m.move_card_task(id, "inbox", Some("take it back"), cx));
+    let moved = super::finish(&m, vcx, task).unwrap();
     assert_eq!((moved.lane.as_str(), moved.session_key.clone(), moved.lease_epoch), ("inbox", None, epoch + 1));
     assert_eq!(m.update(vcx, |m, _| m.cached_card(id).unwrap().lane), "inbox");
     let c = db_card(id);
@@ -154,7 +155,6 @@ fn spawn_coordinator_returns_its_id_asynchronously(cx: &mut TestAppContext) {
     assert!(m.update(vcx, |m, _| m.coordinator(&project)).is_none(), "no session yet: the call did not wait for the board");
     // The board read is a job on moe-io; this one queues behind it, so it has run when this returns.
     moe_host::store::with("test: drain", |_| Ok(()));
-    super::settle(&m, vcx);
-    let id = vcx.foreground_executor().block_test(task).expect("the host answered");
+    let id = super::finish(&m, vcx, task).expect("the host answered");
     assert_eq!(m.update(vcx, |m, _| m.coordinator(&project)), Some(id));
 }

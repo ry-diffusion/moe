@@ -74,7 +74,7 @@ impl Moe {
     fn council_overturned(&mut self, d: &moe_db::CouncilDecision, id: i64, cx: &mut Context<Self>) {
         let plan = self.door_overturned(d, id);
         if let Some((c, note)) = plan.card {
-            let _ = self.move_card(c.id, "needs_you", Some(&note), cx);
+            self.move_card_task(c.id, "needs_you", Some(&note), cx).detach();
         }
         if let Some((wid, msg)) = plan.worker {
             self.send_system(wid, msg, "note", cx);
