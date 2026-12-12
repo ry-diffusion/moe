@@ -51,6 +51,8 @@ windows-sys = { version = "0.61", features = [
 
 [dev-dependencies]
 moe-tmp = { path = "../moe-tmp" }
+# Integration tests (tests/*.rs) build this crate without cfg(test): the feature keeps them on the in-memory store, never the user's moe.db.
+moe-host = { path = ".", features = ["test-support"] }
 
 [lints]
 workspace = true
