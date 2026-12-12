@@ -32,8 +32,7 @@ impl Moe {
     /// A tool-permission prompt of a worker in an FSD project.
     pub(crate) fn council_permission(&mut self, sid: u64, idx: usize) {
         let Some(project) = self.project_of(sid) else { return };
-        let Some((question, card_id)) = self.door_permission_question(sid, idx) else { return };
-        self.door_council_start(project, card_id, Subject::Permission { sid, idx }, question);
+        self.door_council_permission(project, sid, idx);
     }
 
     /// Overturn (the `CouncilOverturn` command): the decision is marked, the card (if any) goes back to `needs_you` for
