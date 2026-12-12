@@ -849,29 +849,14 @@ impl Moe {
         })
     }
 
-    pub(crate) fn door_take_batch_toast(&mut self) -> Option<Vec<(i64, String, bool)>> {
-        self.hcall("door_take_batch_toast", move |host| {
-        host.take_batch_toast()
-        })
+    /// The end of a tick: the batch toast, the build and the guarded restart run on the Host and come back as UiEffects (card #533). Posted, never awaited.
+    pub(crate) fn door_restart_pass(&self) {
+        self.hpost("door_restart_pass", |host| host.restart_pass());
     }
 
-    /// What the Host knows about being quiet (the window adds what it knows).
-    pub(crate) fn door_quiet_base(&self, fresh_board: bool) -> moe_host::orchestra::autopilot::Quiet {
-        self.hread("door_quiet_base", move |host| {
-        host.quiet_base(fresh_board)
-        })
-    }
-
-    pub(crate) fn door_restart_step(&mut self, quiet: moe_host::orchestra::autopilot::Quiet) -> moe_host::orchestra::autopilot::RestartStep {
-        self.hcall("door_restart_step", move |host| {
-        host.restart_step(|| quiet)
-        })
-    }
-
-    pub(crate) fn door_bundle_finished(&mut self, n: usize, r: Result<(), String>) -> moe_host::orchestra::autopilot::BundleNext {
-        self.hcall("door_bundle_finished", move |host| {
-        host.bundle_finished(n, r)
-        })
+    /// What only the window knows about being quiet (card #533): posted when the composer or a popup changes, so the Host decides alone.
+    pub(crate) fn door_window_quiet(&self, typed_text: bool, popup_open: bool) {
+        self.hpost("door_window_quiet", move |host| host.set_window_quiet(moe_host::orchestra::state::WindowQuiet { typed_text, popup_open }));
     }
 
     pub(crate) fn door_autopilot_postpone(&self) {
@@ -880,18 +865,6 @@ impl Moe {
         });
     }
 
-    /// Whether a restart is scheduled (it may have been postponed or handled meanwhile).
-    pub(crate) fn door_restart_pending(&self) -> bool {
-        self.hread("door_restart_pending", move |host| {
-        host.autopilot.restart_at.is_some()
-        })
-    }
-
-    pub(crate) fn door_restart_now(&mut self, quiet: moe_host::orchestra::autopilot::Quiet) -> moe_host::orchestra::autopilot::RestartNow {
-        self.hcall("door_restart_now", move |host| {
-        host.restart_now(|| quiet)
-        })
-    }
 }
 
 impl Moe {

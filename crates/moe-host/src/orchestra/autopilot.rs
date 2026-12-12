@@ -663,6 +663,90 @@ impl Host {
     }
 }
 
+/// The real build: `./bundle.sh` in the project, `Err` with the tail of stderr.
+pub fn run_bundle_sh(project: &Path) -> Result<(), String> {
+    std::process::Command::new("./bundle.sh").current_dir(project).output().map_err(|e| e.to_string()).and_then(|o| if o.status.success() { Ok(()) } else { Err(super::short(&String::from_utf8_lossy(&o.stderr), 400)) })
+}
+
+impl Host {
+    fn restart_hooks(&self) -> crate::orchestra::state::RestartHooks {
+        self.autopilot.hooks.clone().unwrap_or_else(|| crate::orchestra::state::RestartHooks { bundle: std::sync::Arc::new(run_bundle_sh), announce: ANNOUNCE })
+    }
+
+    /// The window's half of being quiet, posted by the shell when a composer or a popup changes (card #533).
+    pub fn set_window_quiet(&mut self, w: crate::orchestra::state::WindowQuiet) {
+        self.autopilot.window = w;
+    }
+
+    fn quiet_now(&self, fresh_board: bool) -> Quiet {
+        let w = self.autopilot.window;
+        Quiet { typed_text: w.typed_text, popup_open: w.popup_open, ..self.quiet_base(fresh_board) }
+    }
+
+    /// The end of a tick, whole on the actor (card #533): the batch toast, `bundle.sh` on the runtime and the guarded, announced restart.
+    /// What needs the window arrives as a [`UiEffect`](crate::agent_event::UiEffect); nothing here waits and nothing here relaunches.
+    pub fn restart_pass(&mut self) {
+        use crate::agent_event::UiEffect;
+        if let Some(mine) = self.take_batch_toast() {
+            self.park_landed(mine);
+        }
+        let quiet = self.quiet_now(false);
+        match self.restart_step(|| quiet) {
+            RestartStep::Nothing => {}
+            RestartStep::Bundle { project, n } => {
+                let Some(me) = self.mailbox.clone() else {
+                    self.autopilot.bundling = false;
+                    return;
+                };
+                let bundle = self.restart_hooks().bundle;
+                self.runtime
+                    .spawn(async move {
+                        let r = smol::unblock(move || bundle(&project)).await;
+                        me.post_named("bundle_end", move |h| h.bundle_end(n, r));
+                    })
+                    .detach();
+            }
+            RestartStep::Announce { n } => {
+                self.park_ui_effect(UiEffect::RestartAnnounce { n });
+                if let Some(me) = self.mailbox.clone() {
+                    self.runtime.after(self.restart_hooks().announce, move || me.post_named("restart_due", Host::restart_due)).detach();
+                }
+            }
+        }
+    }
+
+    fn park_landed(&self, cards: Vec<(i64, String, bool)>) {
+        if !cards.is_empty() {
+            self.park_ui_effect(crate::agent_event::UiEffect::AutopilotLanded { cards });
+        }
+    }
+
+    /// `bundle.sh` ended for `n` landed cards.
+    pub fn bundle_end(&mut self, n: usize, r: Result<(), String>) {
+        match self.bundle_finished(n, r) {
+            // A card landed while it ran: it is not in this build; the next tick builds again.
+            BundleNext::Rebuild => {}
+            BundleNext::Built(landed) => self.park_landed(landed),
+            BundleNext::Failed(error) => self.park_ui_effect(crate::agent_event::UiEffect::AutopilotBuildFailed { error }),
+        }
+    }
+
+    /// The announce time is up: restart, cancel (the app is busy again) or nothing (postponed meanwhile).
+    pub fn restart_due(&mut self) {
+        use crate::agent_event::UiEffect;
+        // Postponed or already handled: no need to read the board.
+        if self.autopilot.restart_at.is_none() {
+            return;
+        }
+        let quiet = self.quiet_now(true);
+        match self.restart_now(|| quiet) {
+            RestartNow::Skip => {}
+            RestartNow::Cancelled(_) => self.park_ui_effect(UiEffect::RestartCancelled),
+            RestartNow::Go => self.park_ui_effect(UiEffect::Restart),
+        }
+    }
+}
+
 #[cfg(test)]
 mod host_tests {
     use super::*;

@@ -7,7 +7,8 @@ use serde_json::json;
 use crate::app::Moe;
 use moe_host::store;
 use moe_host::orchestra::{project_key, short};
-use moe_host::orchestra::autopilot::{load_tick, DbSource, Snapshot, TickReads, wip_of, SpawnGate, RestartStep, BundleNext, RestartNow, ANNOUNCE, RESTART_TOAST, Quiet};
+use moe_host::agent_event::UiEffect;
+use moe_host::orchestra::autopilot::{load_tick, DbSource, Snapshot, TickReads, wip_of, SpawnGate, RESTART_TOAST};
 
 impl Moe {
     /// Runs soon, not now: callers are mid-change (`board_changed` fires inside spawn and move).
@@ -139,48 +140,37 @@ impl Moe {
         }
     }
 
-    /// The batch toast, bundle.sh and the guarded restart (Moe's own project only).
+    /// The end of a tick: the batch toast, `bundle.sh` and the guarded restart are the Host's (card #533); what needs the window comes back as a
+    /// [`UiEffect`](moe_host::agent_event::UiEffect) ([`Self::autopilot_effect`]).
     fn autopilot_restart(&mut self, cx: &mut Context<Self>) {
-        if let Some(mine) = self.door_take_batch_toast() {
-            self.landed_toast(&mine);
-        }
-        let quiet = self.quiet(false, cx);
-        match self.door_restart_step(quiet) {
-            RestartStep::Nothing => {}
-            RestartStep::Bundle { project, n } => {
-                cx.spawn(async move |this, cx| {
-                    let r = cx
-                        .background_executor()
-                        .spawn(async move { std::process::Command::new("./bundle.sh").current_dir(&project).output().map_err(|e| e.to_string()).and_then(|o| if o.status.success() { Ok(()) } else { Err(short(&String::from_utf8_lossy(&o.stderr), 400)) }) })
-                        .await;
-                    let _ = this.update(cx, |this, cx| this.bundle_done(n, r, cx));
-                })
-                .detach();
+        self.post_window_quiet(cx);
+        self.door_restart_pass();
+    }
+
+    /// What only the window knows about being quiet, posted to the Host (it decides the restart alone).
+    pub(crate) fn post_window_quiet(&self, cx: &Context<Self>) {
+        let typed = !self.composer.read(cx).value().trim().is_empty();
+        self.door_window_quiet(typed, self.slash_open || self.chat_find_open || self.design_pick.is_some());
+    }
+
+    /// The window's half of the build and the restart: toasts, notifications and the relaunch itself.
+    pub(crate) fn autopilot_effect(&mut self, effect: UiEffect, cx: &mut Context<Self>) {
+        match effect {
+            UiEffect::AutopilotLanded { cards } => self.landed_toast(&cards),
+            UiEffect::AutopilotBuildFailed { error } => {
+                let title = self.i18n.t("autopilot-build-failed");
+                self.notify_user(&title, &error, 0);
+                self.notify("autopilot-build-failed", Notification { title, body: Some(error), color: Color::Red, progress: Progress::None, sticky: true, buttons: vec![] });
             }
-            RestartStep::Announce { n } => {
+            UiEffect::RestartAnnounce { n } => {
                 let title = self.i18n.ta("autopilot-restart-toast", &[("n", (n as i64).into())]);
                 let button = Button { label: self.i18n.t("autopilot-postpone"), action: "autopilot-postpone".into() };
                 self.notify(RESTART_TOAST, Notification { title, body: None, color: Color::Accent, progress: Progress::Indeterminate, sticky: true, buttons: vec![button] });
-                cx.spawn(async move |this, cx| {
-                    cx.background_executor().timer(ANNOUNCE).await;
-                    let _ = this.update(cx, Moe::autopilot_restart_now);
-                })
-                .detach();
-                cx.notify();
             }
-        }
-    }
-
-    fn bundle_done(&mut self, n: usize, r: Result<(), String>, cx: &mut Context<Self>) {
-        match self.door_bundle_finished(n, r) {
-            // A card landed while it ran: it is not in this build; build again.
-            BundleNext::Rebuild => {}
-            BundleNext::Built(landed) => self.landed_toast(&landed),
-            BundleNext::Failed(e) => {
-                let title = self.i18n.t("autopilot-build-failed");
-                self.notify_user(&title, &e, 0);
-                self.notify("autopilot-build-failed", Notification { title, body: Some(e), color: Color::Red, progress: Progress::None, sticky: true, buttons: vec![] });
-            }
+            UiEffect::RestartCancelled => self.toasts.dismiss(crate::toast::APP, RESTART_TOAST),
+            // `restart` saves once (card #335).
+            UiEffect::Restart => cx.defer(crate::restart),
+            _ => {}
         }
         cx.notify();
     }
@@ -201,26 +191,6 @@ impl Moe {
         self.door_autopilot_postpone();
         self.toasts.dismiss(crate::toast::APP, RESTART_TOAST);
         cx.notify();
-    }
-
-    fn autopilot_restart_now(&mut self, cx: &mut Context<Self>) {
-        // Postponed or already handled: no need to read the board.
-        if !self.door_restart_pending() {
-            return;
-        }
-        let quiet = self.quiet(true, cx);
-        match self.door_restart_now(quiet) {
-            RestartNow::Skip => {}
-            RestartNow::Cancelled(_) => self.toasts.dismiss(crate::toast::APP, RESTART_TOAST),
-            // `restart` saves once (card #335).
-            RestartNow::Go => cx.defer(crate::restart),
-        }
-    }
-
-    /// What the window knows about being quiet, added to what the host knows ([`Host::quiet_base`]).
-    fn quiet(&self, fresh_board: bool, cx: &Context<Self>) -> Quiet {
-        let typed = !self.composer.read(cx).value().trim().is_empty();
-        Quiet { typed_text: typed, popup_open: self.slash_open || self.chat_find_open || self.design_pick.is_some(), ..self.door_quiet_base(fresh_board) }
     }
 
     /// A macOS notification (and a log line) for something that needs the person.
