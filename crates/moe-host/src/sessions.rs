@@ -35,6 +35,15 @@ pub fn archive_target(archived: impl Iterator<Item = bool>) -> bool {
     !archived.fold(None, |all: Option<bool>, a| Some(all.unwrap_or(true) && a)).unwrap_or(false)
 }
 
+/// The seed of a fork out of a session as the shell reads it from the snapshot (card #536): no wait for the actor.
+pub fn fork_seed_of(s: &Session, upto: Option<usize>) -> ForkSeed {
+    let items = match upto {
+        Some(idx) => s.t.items.range(0..idx.min(s.t.items.len().saturating_sub(1)) + 1).cloned().collect(),
+        None => s.t.items.to_vec(),
+    };
+    ForkSeed { agent: s.agent, cwd: s.cwd.clone(), title: s.display_title().to_string(), items }
+}
+
 /// What a fork starts from: where, with which agent and the conversation so far.
 pub struct ForkSeed {
     pub agent: AgentKind,
@@ -82,8 +91,10 @@ impl Host {
 
     /// Archives every session in `ids`, or unarchives them all when each one already is archived. One target for the
     /// whole set. An archived session needs no running agent; unarchiving resumes it on demand.
-    pub fn archive_sessions(&mut self, ids: &[u64]) {
+    /// False when none of the ids is a session: the shell shows the archive at once and takes it back on a refusal (card #536).
+    pub fn archive_sessions(&mut self, ids: &[u64]) -> bool {
         let target = archive_target(self.sessions.iter().filter(|s| ids.contains(&s.id)).map(|s| s.archived));
+        let any = self.sessions.iter().any(|s| ids.contains(&s.id));
         for id in ids {
             if let Some(s) = self.session_mut(*id) {
                 s.archived = target;
@@ -101,6 +112,7 @@ impl Host {
                 self.current = None;
             }
         }
+        any
     }
 
     /// Deletes sessions for good: agent stopped, rows and slices dropped through `store::delete` (which forgets the save
@@ -143,27 +155,27 @@ impl Host {
         true
     }
 
-    /// The user named the session: the title is locked against the agent's own.
-    pub fn rename_session(&mut self, id: u64, title: &str) {
-        if let Some(s) = self.session_mut(id)
+    /// The user named the session: the title is locked against the agent's own. False when nothing was renamed (no such session, or an
+    /// empty title): the shell shows the rename at once and takes it back on a refusal (card #536).
+    pub fn rename_session(&mut self, id: u64, title: &str) -> bool {
+        let applied = if let Some(s) = self.session_mut(id)
             && !title.is_empty()
         {
             tracing::info!(id, title, "session renamed");
             s.title = title.to_string();
             s.t.title = None;
             s.title_locked = true;
-        }
+            true
+        } else {
+            false
+        };
         self.save(id);
+        applied
     }
 
     /// The conversation of `sid` up to and including message `upto` (all of it when `None`), to start a fork from.
     pub fn fork_seed(&self, sid: u64, upto: Option<usize>) -> Option<ForkSeed> {
-        let s = self.session(sid)?;
-        let items = match upto {
-            Some(idx) => s.t.items.range(0..idx.min(s.t.items.len().saturating_sub(1)) + 1).cloned().collect(),
-            None => s.t.items.to_vec(),
-        };
-        Some(ForkSeed { agent: s.agent, cwd: s.cwd.clone(), title: s.display_title().to_string(), items })
+        self.session(sid).map(|s| fork_seed_of(s, upto))
     }
 
     /// Puts the seed's conversation in the new session; its first message carries it as context.

@@ -28,6 +28,14 @@ static DB: LazyLock<Mutex<Option<Db>>> = LazyLock::new(|| {
     })
 });
 
+/// Tests that restart the app on a file: the store's connection becomes `db` (a temp file), and the next call opens the file again.
+/// Only for a test binary of its own: the in-memory database is shared by every test of a binary.
+#[cfg(any(test, feature = "test-support"))]
+pub fn replace_db_for_test(db: Db) {
+    flush();
+    *DB.lock().unwrap_or_else(std::sync::PoisonError::into_inner) = Some(db);
+}
+
 /// Debug builds: the labels already reported as sync DB access on the UI thread.
 #[cfg(debug_assertions)]
 static UI_SEEN: LazyLock<Mutex<std::collections::HashSet<String>>> = LazyLock::new(Default::default);
