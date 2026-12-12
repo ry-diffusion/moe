@@ -119,7 +119,9 @@ pub struct BaseSync {
 /// time, before the worker reads anything: such a branch moves to the current `base` (a fast-forward, `git reset --hard` on a clean
 /// checkout; the old SHA stays in the reflog). A dirty checkout, a build running in it, or a different branch checked out is left
 /// untouched and noted. A branch with its own commits is never touched: the brief says how far the base went since the merge-base
-/// (the same merge-base, so the count matches). Blocking; every failure is logged and leaves the worktree as it was.
+/// (the same merge-base, so the count matches). Live leases and sessions are not checked here: `spawn_refusal` refuses them before every
+/// `spawn_worker`, and this runs after the spawn's own lease, so a check here would refuse the worker being started (council, card #539).
+/// Blocking; every failure is logged and leaves the worktree as it was.
 pub fn sync_with_base(dir: &Path, branch: &str, base: &str, card: i64) -> BaseSync {
     sync_with_base_using(dir, branch, base, card, &super::target_sweep::cargo_lock_held)
 }
