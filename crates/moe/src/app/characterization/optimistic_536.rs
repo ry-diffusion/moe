@@ -139,10 +139,10 @@ fn a_fork_and_a_rewind_show_in_the_sidebar_and_the_chat_through_the_snapshot(cx:
     });
     settle(&m, vcx);
     let new = m.update(vcx, |m, cx| {
-        let before: std::collections::HashSet<u64> = m.sessions().all().map(|s| s.id()).collect();
+        let before: std::collections::HashSet<u64> = m.sessions().all().map(moe_proto::SessionRead::id).collect();
         m.fork_at(a, 0, cx);
         // The new row is the Host's insert (it answers the id); what the fork planted in it comes by the snapshot.
-        m.sessions().all().map(|s| s.id()).find(|id| !before.contains(id)).expect("the fork's session exists")
+        m.sessions().all().map(moe_proto::SessionRead::id).find(|id| !before.contains(id)).expect("the fork's session exists")
     });
     settle(&m, vcx);
     m.update(vcx, |m, _| {
@@ -165,7 +165,7 @@ fn a_move_reorders_the_sidebar_and_a_halt_stops_nothing_else(cx: &mut TestAppCon
     let (m, vcx) = moe(cx);
     let (a, b, c) = (add_session(&m, vcx, "s536-ma", "chat", "/tmp/s536-m"), add_session(&m, vcx, "s536-mb", "chat", "/tmp/s536-m"), add_session(&m, vcx, "s536-mc", "chat", "/tmp/s536-m"));
     settle(&m, vcx);
-    let order = |m: &mut crate::app::Moe| -> Vec<u64> { m.sessions().all().map(|s| s.id()).filter(|id| [a, b, c].contains(id)).collect() };
+    let order = |m: &mut crate::app::Moe| -> Vec<u64> { m.sessions().all().map(moe_proto::SessionRead::id).filter(|id| [a, b, c].contains(id)).collect() };
     let before = m.update(vcx, |m, _| order(m));
     assert_eq!(before, [a, b, c]);
     m.update(vcx, |m, cx| m.move_session(c, a, cx));
