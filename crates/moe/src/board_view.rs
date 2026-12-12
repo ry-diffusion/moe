@@ -308,8 +308,8 @@ impl Moe {
         tracing::info!(project = %project.display(), "board opened");
         self.board = Some(project);
         self.deselect();
-        let (cards, revs) = self.refresh_board();
-        self.ensure_consequences(&cards, &revs);
+        // Read off the UI thread; the loop applies it on the Host, asks for the reports and repaints.
+        self.refresh_board_async(cx);
         cx.notify();
     }
 

@@ -503,10 +503,23 @@ impl Moe {
     /// with fresh instructions and the current board, sent with the next message.
     pub fn clear_session(&mut self, id: u64, cx: &mut Context<Self>) {
         let coordinator = self.sessions().get(id).is_some_and(|s| s.role() == "coordinator");
-        let instructions = coordinator.then(|| {
-            let cwd = self.sessions().get(id).map_or_default(|s| s.cwd().to_path_buf());
-            self.door_coordinator_prompt(&cwd, &Self::board_cards(&cwd))
-        });
+        if !coordinator {
+            self.clear_with(id, None, false, cx);
+            return;
+        }
+        // The board is read on moe-io and the prompt is built on the Host; the session is cleared when both are here.
+        let cwd = self.sessions().get(id).map_or_default(|s| s.cwd().to_path_buf());
+        cx.spawn(async move |this, cx| {
+            let p = cwd.clone();
+            let cards = moe_host::store::call("coordinator cards", move |db| db.cards(Some(&moe_host::orchestra::project_key(&p)))).await.unwrap_or_default();
+            let Ok(prompt) = this.update(cx, |this, _| this.door_coordinator_prompt(cwd, cards)) else { return };
+            let Some(prompt) = prompt.await else { return };
+            let _ = this.update(cx, |this, cx| this.clear_with(id, Some(prompt), true, cx));
+        })
+        .detach();
+    }
+
+    fn clear_with(&mut self, id: u64, instructions: Option<String>, coordinator: bool, cx: &mut Context<Self>) {
         if self.edit(id, SessionEdit::Clear { instructions }).is_none() {
             return;
         }

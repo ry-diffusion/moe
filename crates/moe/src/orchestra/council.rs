@@ -33,8 +33,7 @@ impl Moe {
     pub(crate) fn council_permission(&mut self, sid: u64, idx: usize) {
         let Some(project) = self.project_of(sid) else { return };
         let Some((question, card_id)) = self.door_permission_question(sid, idx) else { return };
-        let card = card_id.and_then(|id| self.cached_card(id));
-        self.door_council_start(project, card, Subject::Permission { sid, idx }, question);
+        self.door_council_start(project, card_id, Subject::Permission { sid, idx }, question);
     }
 
     /// Overturn (the `CouncilOverturn` command): the decision is marked, the card (if any) goes back to `needs_you` for
@@ -74,13 +73,13 @@ impl Moe {
     fn council_overturned(&mut self, d: &moe_db::CouncilDecision, id: i64, cx: &mut Context<Self>) {
         let plan = self.door_overturned(d, id);
         if let Some((c, note)) = plan.card {
-            let _ = self.move_card(c.id, "needs_you", Some(&note), cx);
+            self.move_card_task(c.id, "needs_you", Some(&note), cx).detach();
         }
         if let Some((wid, msg)) = plan.worker {
             self.send_system(wid, msg, "note", cx);
         }
         // The decision list the board draws is cached: rebuild it, also when no card moved.
-        self.refresh_cards_cache();
+        self.refresh_board_async(cx);
         cx.notify();
     }
 }

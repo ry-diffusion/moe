@@ -70,7 +70,7 @@ impl Moe {
         }
         // Busy toggles and band changes only repaint; the cards cache reloads when a plugin changed cards.
         if tick.reload_cards {
-            self.refresh_cards_cache();
+            self.refresh_board_async(cx);
         }
         if tick.repaint {
             self.sync_plugin_mirror();
@@ -80,29 +80,15 @@ impl Moe {
         }
     }
 
-    /// Reads the board once (cards plus batched events, frames, blockers, council), rebuilds every
-    /// cache from it and returns the fresh cards (urgent first, oldest first) for the steps that follow.
-    pub fn refresh_cards_cache(&mut self) -> Vec<moe_db::Card> {
-        self.refresh_board().0
-    }
-
-    /// Like `refresh_cards_cache`, with the report revisions the same read loaded.
-    pub fn refresh_board(&mut self) -> (Vec<moe_db::Card>, moe_host::orchestra::Revs) {
-        let snap = moe_host::board::load_board_snapshot();
-        self.apply_board_snapshot(snap)
-    }
-
-    /// Installs `snap` in the caches; the card list comes back so callers need not read it again.
-    pub(crate) fn apply_board_snapshot(&mut self, snap: moe_host::board::BoardSnapshot) -> (Vec<moe_db::Card>, moe_host::orchestra::Revs) {
-        // One change set: the cards that differ from the cache go to the board's followers, a vanished card asks them to resync.
-        let applied = self.door_apply_board_snapshot(snap, self.hub.board_watched());
+    /// Publishes what a board snapshot changed (the Host applied it): the cards that differ go to the board's followers, a vanished card
+    /// asks them to resync.
+    pub(crate) fn publish_applied(&mut self, applied: &moe_host::board::Applied) {
         for c in &applied.changed {
             self.publish_card(c);
         }
         if applied.resync {
             self.hub.board_resync();
         }
-        (applied.cards, applied.revs)
     }
 
     /// Opens the worker session for card `#id`, or its project board if no worker session exists.

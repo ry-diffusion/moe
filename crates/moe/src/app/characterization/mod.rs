@@ -94,6 +94,13 @@ pub(crate) fn settle(m: &Entity<Moe>, vcx: &mut VisualTestContext) {
     }
 }
 
+/// The answer of a task the shell started (card #540: a board command, a spawned coordinator): the Host and the shell run what was
+/// queued, then the task is polled to its end. No sleeps.
+pub(crate) fn finish<T: 'static>(m: &Entity<Moe>, vcx: &mut VisualTestContext, task: gpui::Task<T>) -> T {
+    settle(m, vcx);
+    vcx.foreground_executor().block_test(task)
+}
+
 /// The Host's thread has served everything queued for it so far (nothing of the shell's runs).
 pub(crate) fn served(m: &Entity<Moe>, vcx: &mut VisualTestContext) {
     m.update(vcx, |m, _| m.host.read("test: served", |_| ()));

@@ -118,9 +118,10 @@ fn ui_move_against_a_fenced_worker_move(cx: &mut TestAppContext) {
     assert_eq!(db_card(id).lane, "needs_you");
 
     // UI move to the inbox: cache first, database after the writer drains.
-    let moved = m.update(vcx, |m, cx| m.move_card(id, "inbox", Some("take it back"), cx)).unwrap();
+    let task = m.update(vcx, |m, cx| m.move_card_task(id, "inbox", Some("take it back"), cx));
+    let moved = super::finish(&m, vcx, task).unwrap();
     assert_eq!((moved.lane.as_str(), moved.session_key.clone(), moved.lease_epoch), ("inbox", None, epoch + 1));
-    assert_eq!(m.update(vcx, |m, _| m.cached_card(id).unwrap().lane), "inbox");
+    assert_eq!(m.update(vcx, |m, _| m.with_host(|h| h.cached_card(id)).unwrap().lane), "inbox");
     let c = db_card(id);
     assert_eq!((c.lane.as_str(), c.session_key, c.lease_epoch, c.note.as_deref()), ("inbox", None, epoch + 1, Some("take it back")));
 
@@ -139,7 +140,45 @@ fn cached_card_falls_back_to_the_database_on_a_miss(cx: &mut TestAppContext) {
     let cached = new_card("/nonexistent/343-cc", "cached");
     let only_db = new_card("/nonexistent/343-cc", "only in the database");
     adopt_card(&m, vcx, cached);
-    assert_eq!(m.update(vcx, |m, _| m.cached_card(cached)).map(|c| c.title), Some("cached".to_string()));
-    assert_eq!(m.update(vcx, |m, _| m.cached_card(only_db)).map(|c| c.title), Some("only in the database".to_string()));
-    assert!(m.update(vcx, |m, _| m.cached_card(9_999_999)).is_none(), "unknown id: None, no recursion");
+    assert_eq!(m.update(vcx, |m, _| m.with_host(|h| h.cached_card(cached))).map(|c| c.title), Some("cached".to_string()));
+    assert_eq!(m.update(vcx, |m, _| m.with_host(|h| h.cached_card(only_db))).map(|c| c.title), Some("only in the database".to_string()));
+    assert!(m.update(vcx, |m, _| m.with_host(|h| h.cached_card(9_999_999))).is_none(), "unknown id: None, no recursion");
+}
+
+/// Card #540: `spawn_coordinator` answers by a future. The call returns before the board is read (nothing exists yet, the UI did not wait),
+/// and the id arrives once moe-io and the Host have answered.
+#[gpui::test]
+fn spawn_coordinator_returns_its_id_asynchronously(cx: &mut TestAppContext) {
+    let (m, vcx) = moe(cx);
+    let project = std::path::PathBuf::from("/nonexistent/540-coord");
+    let task = m.update(vcx, |m, cx| m.spawn_coordinator(project.clone(), None, cx));
+    assert!(m.update(vcx, |m, _| m.coordinator(&project)).is_none(), "no session yet: the call did not wait for the board");
+    // The board read is a job on moe-io; this one queues behind it, so it has run when this returns.
+    moe_host::store::with("test: drain", |_| Ok(()));
+    let id = super::finish(&m, vcx, task).expect("the host answered");
+    assert_eq!(m.update(vcx, |m, _| m.coordinator(&project)), Some(id));
+}
+
+/// Card #540: `/clear` on a coordinator reads the board on moe-io and builds the prompt on the Host. The UI call waits for neither: the
+/// conversation is cleared, with the fresh briefing, when the answer lands.
+#[gpui::test]
+fn clearing_a_coordinator_builds_its_briefing_off_the_ui_thread(cx: &mut TestAppContext) {
+    let (m, vcx) = moe(cx);
+    let project = "/nonexistent/540-clear";
+    new_card(project, "the card the briefing names");
+    let boss = super::add_session(&m, vcx, "clear-boss", "coordinator", project);
+    let waits = moe_host::actor::blocking_calls();
+    m.update(vcx, |m, cx| m.clear_session(boss, cx));
+    assert_eq!(moe_host::actor::blocking_calls(), waits, "the call did not wait for the mailbox");
+    // The board read is a job on moe-io and its wake-up reaches the executor from that thread: settle until the chain (read, Host, edit) is through.
+    let mut preamble = None;
+    for _ in 0..50 {
+        moe_host::store::with("test: drain", |_| Ok(()));
+        super::settle(&m, vcx);
+        preamble = m.update(vcx, |m, _| m.with_host(|h| h.sessions.iter().find(|s| s.id == boss).and_then(|s| s.preamble.clone())));
+        if preamble.is_some() {
+            break;
+        }
+    }
+    assert!(preamble.is_some_and(|p| p.contains("the card the briefing names")), "the briefing carries the board as it is now");
 }
