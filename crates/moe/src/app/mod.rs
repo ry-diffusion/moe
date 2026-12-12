@@ -192,6 +192,8 @@ pub struct Moe {
     pub(in crate::app) board_prefs_cache: std::cell::RefCell<HashMap<PathBuf, (u64, Instant, moe_host::host::BoardPrefs)>>,
     /// The commands clients sent the hub that the shell must run (they spawn GPUI work): the actor queues them, the shell drains them on `Change::Hub`.
     hub_shell: Arc<moe_host::hub_serve::Shell>,
+    /// The session write commands waiting for their turn (card #545): one at a time, in the order they were issued.
+    write_queue: write::WriteQueue,
     /// Images uploaded (or attached in the composer) that a `Send` has not picked up yet.
     /// Cards whose linked frame moved past its linked fingerprint: the frame to compare (doc, frame).
     pub design_changed: std::collections::HashMap<i64, (String, i64)>,
@@ -408,6 +410,7 @@ impl Moe {
             board_client: None,
             session_client: None,
             hub_shell: hub_shell.clone(),
+            write_queue: write::WriteQueue::default(),
             board_prefs_cache: std::cell::RefCell::default(),
             board_lanes_scroll: gpui::ScrollHandle::new(),
             launched: false,

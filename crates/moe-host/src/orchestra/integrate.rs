@@ -649,7 +649,7 @@ mod tests {
         let (tx, rx) = std::sync::mpsc::channel();
         let started = std::time::Instant::now();
         // The shell's one message: "integrate this". The actor starts the job on its runtime and answers at once.
-        h.call("integrate", move |host| {
+        h.test_call("integrate", move |host| {
             host.runtime
                 .spawn(async move {
                     let r = job.run_with(|_| {
@@ -671,7 +671,7 @@ mod tests {
                 Ok(r) => break r,
                 Err(_) if started.elapsed() < std::time::Duration::from_secs(30) => {
                     let t = std::time::Instant::now();
-                    h.read("ui keeps asking", |host| host.cached_card(404)).unwrap();
+                    h.test_read("ui keeps asking", |host| host.cached_card(404)).unwrap();
                     slowest = slowest.max(t.elapsed());
                     answers += 1;
                 }
@@ -697,7 +697,7 @@ mod tests {
         let head = sh(&d, &["rev-parse", "HEAD"]);
         let dir = d.to_path_buf();
         let (r, was) = h
-            .call("integrate stale", move |_| {
+            .test_call("integrate stale", move |_| {
                 let r = integrate_with(&dir, "feat", Some("main".into()), Some(&revision), |_| panic!("a stale assessment reached the gates"));
                 (r, sh(&dir, &["rev-parse", "HEAD"]))
             })
@@ -724,7 +724,7 @@ mod tests {
         use futures::StreamExt as _;
         loop {
             let Some(crate::host::Change::Done) = futures::executor::block_on(changes.next()) else { continue };
-            let done = h.read("take", Host::take_done).unwrap();
+            let done = h.test_read("take", Host::take_done).unwrap();
             if until(&done) {
                 return done;
             }
@@ -742,11 +742,11 @@ mod tests {
         let (id, card, revision) = ready_card(&d);
         let actor = HostActor::start(Host::new());
         let h = actor.handle();
-        let mut changes = h.call("subscribe", |host| host.changes.subscribe()).unwrap();
+        let mut changes = h.test_call("subscribe", |host| host.changes.subscribe()).unwrap();
         let gate = std::sync::Arc::new(std::sync::Barrier::new(2));
         let (g, project) = (gate.clone(), d.to_path_buf());
         let said = h
-            .call("integrate", move |host| {
+            .test_call("integrate", move |host| {
                 host.put_card_in_cache(&card);
                 host.consequences.resolved.insert(id, revision);
                 host.integrate_start_with(id, &project, Box::new(move |job| Box::pin(job.run_with(move |_| {
@@ -758,8 +758,8 @@ mod tests {
         assert!(said.is_ok_and(|m| m.contains("integrating card")), "the Host agreed and started it");
         assert_eq!(h.snapshot().integrating, Some(id), "the merge lock is published");
         // The gate is held: the UI's questions are answered meanwhile, and the result has not arrived.
-        assert_eq!(h.read("ui", |host| host.cached_card(id).map(|c| c.lane)).unwrap().as_deref(), Some("ready"));
-        assert!(h.read("take", Host::take_done).unwrap().integrated.is_empty(), "no end yet");
+        assert_eq!(h.test_read("ui", move |host| host.cached_card(id).map(|c| c.lane)).unwrap().as_deref(), Some("ready"));
+        assert!(h.test_read("take", Host::take_done).unwrap().integrated.is_empty(), "no end yet");
         gate.wait();
         let done = wait_done(&h, &mut changes, |d| !d.integrated.is_empty());
         assert_eq!(done.card_moves.iter().map(|m| (m.card.id, m.card.lane.as_str())).collect::<Vec<_>>(), [(id, "done")]);
@@ -780,9 +780,9 @@ mod tests {
         let head = sh(&d, &["rev-parse", "HEAD"]);
         let actor = HostActor::start(Host::new());
         let h = actor.handle();
-        let mut changes = h.call("subscribe", |host| host.changes.subscribe()).unwrap();
+        let mut changes = h.test_call("subscribe", |host| host.changes.subscribe()).unwrap();
         let project = d.to_path_buf();
-        h.call("integrate", move |host| {
+        h.test_call("integrate", move |host| {
             host.put_card_in_cache(&card);
             host.consequences.resolved.insert(id, revision);
             host.integrate_start_with(id, &project, Box::new(|job| Box::pin(job.run_with(|_| panic!("a gate of an old head reached the gates")))))
@@ -806,7 +806,7 @@ mod tests {
         std::fs::write(target.join("big"), "x").unwrap();
         let actor = HostActor::start(Host::new());
         let h = actor.handle();
-        let mut changes = h.call("subscribe", |host| host.changes.subscribe()).unwrap();
+        let mut changes = h.test_call("subscribe", |host| host.changes.subscribe()).unwrap();
         let (project, err) = (d.to_path_buf(), format!("gates failed after the merge (merge undone):\n{NO_SPACE}: 1.0 GB livres (gates: x)"));
         h.post(move |host| {
             // A coordinator mid-turn: the notice waits in its queue instead of going out.
@@ -826,7 +826,7 @@ mod tests {
         // mailbox (a read answers after everything before it) until the queue holds it.
         let deadline = std::time::Instant::now() + std::time::Duration::from_secs(30);
         let told = loop {
-            let q = h.read("queue", |host| host.coord_queue.get(&2).cloned().unwrap_or_default()).unwrap();
+            let q = h.test_read("queue", |host| host.coord_queue.get(&2).cloned().unwrap_or_default()).unwrap();
             if !q.is_empty() || std::time::Instant::now() > deadline {
                 break q;
             }

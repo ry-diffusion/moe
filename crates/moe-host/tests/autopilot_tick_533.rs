@@ -52,7 +52,7 @@ fn card_with_brief(project: &Path, title: &str, report: &moe_core::consequences:
 fn start() -> (HostActor, HostHandle, futures::channel::mpsc::UnboundedReceiver<Change>) {
     let actor = HostActor::start(Host::new());
     let h = actor.handle();
-    let changes = h.call("subscribe", |host| host.changes.subscribe()).unwrap();
+    let changes = h.test_call("subscribe", |host| host.changes.subscribe()).unwrap();
     (actor, h, changes)
 }
 
@@ -64,14 +64,14 @@ fn the_tick_spawns_the_worker_from_the_stored_brief_with_no_shell() {
     let (_actor, h, mut changes) = start();
     h.post(Host::autopilot_tick);
     // The worker's session appears in the Host's list on its own, and carries the stored brief once its worktree is made.
-    let brief_seen = |h: &HostHandle| h.read("rows", move |host| host.sessions.iter().find(|s| s.card_id == Some(id)).map(|s| format!("{:?}", s.t.items))).unwrap();
+    let brief_seen = |h: &HostHandle| h.test_read("rows", move |host| host.sessions.iter().find(|s| s.card_id == Some(id)).map(|s| format!("{:?}", s.t.items))).unwrap();
     loop {
         if brief_seen(&h).is_some_and(|rows| rows.contains("the stored brief, word for word")) {
             break;
         }
         let Some(_) = futures::executor::block_on(changes.next()) else { panic!("the Host stopped before the worker got its brief") };
     }
-    let (role, key) = h.read("worker", move |host| host.sessions.iter().find(|s| s.card_id == Some(id)).map(|s| (s.role.clone(), s.key.clone()))).unwrap().unwrap();
+    let (role, key) = h.test_read("worker", move |host| host.sessions.iter().find(|s| s.card_id == Some(id)).map(|s| (s.role.clone(), s.key.clone()))).unwrap().unwrap();
     assert_eq!(role, "worker");
     moe_host::store::flush();
     let leased = moe_host::store::with("test: card", move |db| db.card(id)).unwrap();
@@ -91,11 +91,11 @@ fn a_high_card_the_gate_holds_is_held_and_no_worker_starts() {
     // The gate holds it: the card goes to needs_you (parked for the shell) and no session is made.
     loop {
         let Some(Change::Done) = futures::executor::block_on(changes.next()) else { continue };
-        let done = h.read("take", Host::take_done).unwrap();
+        let done = h.test_read("take", Host::take_done).unwrap();
         if let Some(m) = done.card_moves.iter().find(|m| m.card.id == id) {
             assert_eq!(m.card.lane, "needs_you");
             break;
         }
     }
-    assert!(h.read("sessions", move |host| host.sessions.iter().all(|s| s.card_id != Some(id))).unwrap(), "no worker was started for a held card");
+    assert!(h.test_read("sessions", move |host| host.sessions.iter().all(|s| s.card_id != Some(id))).unwrap(), "no worker was started for a held card");
 }

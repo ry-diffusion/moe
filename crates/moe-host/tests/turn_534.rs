@@ -43,7 +43,7 @@ fn inbox_card(project: &Path, title: &str) -> moe_db::Card {
 }
 
 fn barrier(h: &HostHandle) {
-    h.read("barrier", |_| ()).expect("the actor answers");
+    h.test_read("barrier", |_| ()).expect("the actor answers");
 }
 
 /// Runs `f` on its own thread and gives up on it after `secs`: a pipe nobody opens fails the test instead of hanging it.
@@ -129,17 +129,17 @@ fn a_host_with_no_shell_takes_a_card_from_the_inbox_to_a_worker_that_ended_a_tur
     host.agent_command = Some(agent.command());
     let actor = HostActor::start(host);
     let h = actor.handle();
-    let mut changes = h.call("subscribe", |host| host.changes.subscribe()).unwrap();
+    let mut changes = h.test_call("subscribe", |host| host.changes.subscribe()).unwrap();
     h.post(move |host| host.put_card_in_cache(&card));
     let req = SpawnRequest { project: p.clone(), card: id, brief: "make it so".into(), acknowledged: false, agent: None, from: None, free: None };
-    let rx = h.call("spawn", move |host| host.spawn_worker(req)).unwrap();
+    let rx = h.test_call("spawn", move |host| host.spawn_worker(req)).unwrap();
     let reply = futures::executor::block_on(rx).expect("the Host answers").expect("the spawn went through");
     let epoch = serde_json::from_str::<serde_json::Value>(&reply).unwrap()["epoch"].as_i64().unwrap();
 
     // The brief reaches the agent through the real connect: the session connected, and the Host itself sent what waited for it.
     let prompt = agent.wait_seen();
     assert!(prompt.contains("make it so"), "the brief is what the agent got: {prompt}");
-    assert!(h.read("running", move |host| host.sessions.iter().any(|s| s.card_id == Some(id) && s.running)).unwrap(), "the turn is open while the agent holds it");
+    assert!(h.test_read("running", move |host| host.sessions.iter().any(|s| s.card_id == Some(id) && s.running)).unwrap(), "the turn is open while the agent holds it");
 
     // The lease is short now; the end of the turn must renew it to the full lease, and only the Host is there to do it.
     moe_host::store::flush();
@@ -148,7 +148,7 @@ fn a_host_with_no_shell_takes_a_card_from_the_inbox_to_a_worker_that_ended_a_tur
     let before = moe_host::store::with("test: card", move |db| db.card(id)).unwrap().lease_until.expect("leased");
     agent.go();
     loop {
-        if h.read("take", |host| host.take_done().board_dirty).unwrap() && h.read("idle", move |host| host.sessions.iter().any(|s| s.card_id == Some(id) && !s.running && s.turn_started.is_none())).unwrap() {
+        if h.test_read("take", |host| host.take_done().board_dirty).unwrap() && h.test_read("idle", move |host| host.sessions.iter().any(|s| s.card_id == Some(id) && !s.running && s.turn_started.is_none())).unwrap() {
             // `board_dirty` is parked by the spawn too: the lease only counts once it moved.
             moe_host::store::flush();
             let now = moe_host::store::with("test: card", move |db| db.card(id)).unwrap();
@@ -160,7 +160,7 @@ fn a_host_with_no_shell_takes_a_card_from_the_inbox_to_a_worker_that_ended_a_tur
         next_change(&mut changes, "the turn end of the worker never renewed the lease");
     }
     // Nothing stays queued, nothing is held back.
-    let (queued, buffered) = h.read("queues", move |host| host.sessions.iter().find(|s| s.card_id == Some(id)).map(|s| (s.queued.len(), s.queue.len())).unwrap()).unwrap();
+    let (queued, buffered) = h.test_read("queues", move |host| host.sessions.iter().find(|s| s.card_id == Some(id)).map(|s| (s.queued.len(), s.queue.len())).unwrap()).unwrap();
     assert_eq!((queued, buffered), (0, 0));
 }
 
@@ -220,7 +220,7 @@ fn queued_messages_leave_in_order_and_exactly_once_across_the_turn_end() {
         h
     });
     let h = actor.handle();
-    let mut changes = h.call("subscribe", |host| host.changes.subscribe()).unwrap();
+    let mut changes = h.test_call("subscribe", |host| host.changes.subscribe()).unwrap();
     // Three held messages and a first one in flight: the idle session takes the oldest, each turn end takes the next.
     h.post(|host| {
         for text in ["one", "two", "three"] {
@@ -233,7 +233,7 @@ fn queued_messages_leave_in_order_and_exactly_once_across_the_turn_end() {
         host.send_queued(1);
     });
     loop {
-        let done = h.read("state", |host| host.session(1).is_some_and(|s| s.queued.is_empty() && !s.running && s.turn_started.is_none())).unwrap();
+        let done = h.test_read("state", |host| host.session(1).is_some_and(|s| s.queued.is_empty() && !s.running && s.turn_started.is_none())).unwrap();
         if done && echo.prompts().len() == 3 {
             break;
         }
@@ -277,7 +277,7 @@ fn the_host_starts_a_reviewer_for_a_card_with_no_shell() {
         host.spawn_reviewer(&card);
     });
     barrier(&h);
-    let (role, card_id, held) = h.read("reviewer", |host| host.sessions.iter().find(|s| s.role == "reviewer").map(|s| (s.role.clone(), s.card_id, !s.queue.is_empty() || s.connecting))).unwrap().expect("a reviewer session exists");
+    let (role, card_id, held) = h.test_read("reviewer", |host| host.sessions.iter().find(|s| s.role == "reviewer").map(|s| (s.role.clone(), s.card_id, !s.queue.is_empty() || s.connecting))).unwrap().expect("a reviewer session exists");
     assert_eq!((role.as_str(), card_id), ("reviewer", Some(id)));
     assert!(held, "its brief waits for the agent to connect");
     assert!(h.snapshot().sessions.iter().any(|s| s.card_id == Some(id)), "published in the snapshot");
@@ -289,6 +289,6 @@ fn the_host_starts_a_reviewer_for_a_card_with_no_shell() {
         host.spawn_reviewer(&bare);
     });
     barrier(&h);
-    let moved = h.read("moves", |host| host.take_done().card_moves.iter().any(|m| m.card.lane == "ready")).unwrap();
+    let moved = h.test_read("moves", |host| host.take_done().card_moves.iter().any(|m| m.card.lane == "ready")).unwrap();
     assert!(moved, "{bid} went to ready");
 }

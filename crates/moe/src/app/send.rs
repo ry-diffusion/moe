@@ -77,7 +77,7 @@ impl Moe {
         let images = images.into_iter().map(|i| self.stash_image(i)).collect();
         // ⌘Enter defers (`later`); Enter joins the running turn (`next`).
         let priority = Some(if defer { moe_proto::Delivery::Later } else { moe_proto::Delivery::Next });
-        let _ = self.ui_command(moe_proto::Command::Send { session_id: key, message: text, priority, images, files }, cx);
+        self.ui_write(moe_proto::Command::Send { session_id: key, message: text, priority, images, files }, cx);
         self.jump_to_latest(cx);
     }
 
@@ -157,7 +157,7 @@ impl Moe {
         };
         self.jump_to_latest(cx);
         let images = images.into_iter().map(|i| self.stash_image(i)).collect();
-        let _ = self.ui_command(moe_proto::Command::Send { session_id: key, message: text, priority: None, images, files }, cx);
+        self.ui_write(moe_proto::Command::Send { session_id: key, message: text, priority: None, images, files }, cx);
     }
 
     pub(crate) fn notify_simple(&mut self, id: &str, title: String, body: Option<String>, color: moe_plugins::wit_ui::Color, cx: &mut Context<Self>) {
@@ -268,7 +268,7 @@ impl Moe {
             Some(m) if !m.take_back_failed => self.queue_action(id, m.id, moe_host::queue::QueueAction::TakeBack, window, cx),
             _ if s.running => {
                 let key = s.key.clone();
-                let _ = self.ui_command(moe_proto::Command::Cancel { session_id: key }, cx);
+                self.ui_write(moe_proto::Command::Cancel { session_id: key }, cx);
             }
             _ => {}
         }

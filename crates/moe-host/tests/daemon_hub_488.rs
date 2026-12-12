@@ -66,12 +66,12 @@ fn session(id: u64, key: &str, cwd: &std::path::Path, fake: &Fake) -> Session {
 }
 
 fn barrier(h: &HostHandle) {
-    h.read("barrier", |_| ()).expect("the actor answers");
+    h.test_read("barrier", |_| ()).expect("the actor answers");
 }
 
 fn wait_turn_end(h: &HostHandle, changes: &mut futures::channel::mpsc::UnboundedReceiver<Change>, sid: u64) {
     loop {
-        if h.read("idle", move |host| host.session(sid).is_some_and(|s| !s.running && s.turn_started.is_none())).unwrap() {
+        if h.test_read("idle", move |host| host.session(sid).is_some_and(|s| !s.running && s.turn_started.is_none())).unwrap() {
             return;
         }
         let next = smol::block_on(smol::future::or(async { changes.next().await }, async {
@@ -116,7 +116,7 @@ fn a_send_over_the_hub_reaches_the_agent_and_the_followers_see_the_item() {
     let fake = Fake::start("moe-488-send");
     let (actor, hub) = daemon_host(&fake);
     let h = actor.handle();
-    let mut changes = h.call("subscribe", |host| host.changes.subscribe()).unwrap();
+    let mut changes = h.test_call("subscribe", |host| host.changes.subscribe()).unwrap();
     let Transport::InProcess(mut client) = hub.connect();
     let (_, resumed) = client.attach(None, 0);
     assert_eq!(resumed, moe_host::hub::Resumed::Fresh);

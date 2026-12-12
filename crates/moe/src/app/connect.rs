@@ -67,7 +67,7 @@ impl Moe {
     /// The test door of [`Self::agent_event`]: the event of the session's current connection; the task ends when the Host answered.
     #[cfg(test)]
     pub(super) fn on_event(&mut self, sid: u64, ev: Event, cx: &mut Context<Self>) -> gpui::Task<bool> {
-        let generation = self.with_host(|h| h.session(sid).map_or(0, |s| s.connection.generation()));
+        let generation = self.with_host(move |h| h.session(sid).map_or(0, |s| s.connection.generation()));
         self.agent_event(sid, generation, ev, cx)
     }
 

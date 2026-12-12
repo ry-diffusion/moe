@@ -10,6 +10,8 @@ use std::time::{Duration, SystemTime};
 use futures::StreamExt as _;
 use futures::channel::oneshot;
 use moe_host::actor::HostHandle;
+
+use crate::ask::Ask as _;
 use moe_host::connect::{Applied, is_current_connection};
 use moe_host::host::{Change, Host};
 use moe_host::work::Done;

@@ -12,7 +12,7 @@ fn new_card(project: &str, title: &str) -> i64 {
 }
 
 fn barrier(h: &HostHandle) {
-    h.read("barrier", |_| ()).expect("the actor answers");
+    h.test_read("barrier", |_| ()).expect("the actor answers");
 }
 
 fn events(card: i64) -> Vec<(String, String)> {
@@ -41,7 +41,7 @@ fn the_daily_council_budget_is_respected_on_the_actor() {
     let h = actor.handle();
     h.post(move |host| host.council_consider(card, Subject::Escalation, "may I use a new crate?".into()));
     barrier(&h);
-    assert_eq!(h.read("inflight", |host| host.council.inflight).unwrap(), 0, "no council was admitted");
+    assert_eq!(h.test_read("inflight", |host| host.council.inflight).unwrap(), 0, "no council was admitted");
     assert!(events(id).iter().any(|(k, t)| k == "note" && t.contains("the daily council budget is spent")), "{:?}", events(id));
 }
 
@@ -75,7 +75,7 @@ fn a_council_that_ends_moves_the_card_on_the_actor_and_parks_it_for_the_shell() 
     card.lane = "needs_you".into();
     let actor = HostActor::start(Host::new());
     let h = actor.handle();
-    let mut changes = h.call("subscribe", |host| host.changes.subscribe()).unwrap();
+    let mut changes = h.test_call("subscribe", |host| host.changes.subscribe()).unwrap();
     let cached = card.clone();
     h.post(move |host| {
         host.put_card_in_cache(&cached);
@@ -84,14 +84,14 @@ fn a_council_that_ends_moves_the_card_on_the_actor_and_parks_it_for_the_shell() 
     });
     let done = loop {
         let Some(Change::Done) = futures::executor::block_on(changes.next()) else { continue };
-        let done = h.read("take", Host::take_done).unwrap();
+        let done = h.test_read("take", Host::take_done).unwrap();
         if !done.card_moves.is_empty() {
             break done;
         }
     };
     assert_eq!(done.card_moves[0].card.lane, "inbox");
     assert!(done.board_dirty, "the board is re-read");
-    assert_eq!(h.read("inflight", |host| host.council.inflight).unwrap(), 0);
+    assert_eq!(h.test_read("inflight", |host| host.council.inflight).unwrap(), 0);
     assert!(events(id).iter().any(|(k, _)| k == "decision"), "the acknowledgement is logged for the gate");
 }
 
@@ -111,9 +111,9 @@ fn a_council_that_says_no_moves_nothing() {
         host.council_done(approved_gate_job(card), Ok(outcome('A')));
     });
     barrier(&h);
-    let done = h.read("take", Host::take_done).unwrap();
+    let done = h.test_read("take", Host::take_done).unwrap();
     assert!(done.card_moves.is_empty());
-    assert_eq!(h.read("lane", move |host| host.cached_card(id).map(|c| c.lane)).unwrap().as_deref(), Some("needs_you"));
+    assert_eq!(h.test_read("lane", move |host| host.cached_card(id).map(|c| c.lane)).unwrap().as_deref(), Some("needs_you"));
 }
 
 // ---- consequences ----
@@ -139,7 +139,7 @@ fn the_consequences_report_holds_a_high_card_without_acknowledged() {
     let actor = HostActor::start(Host::new());
     let h = actor.handle();
     let (c0, c1) = (cards[0].clone(), cards[1].clone());
-    let (without, with) = h.call("gate", move |host| {
+    let (without, with) = h.test_call("gate", move |host| {
         host.put_card_in_cache(&c0);
         host.put_card_in_cache(&c1);
         (host.consequences_gate(&c0, false), host.consequences_gate(&c1, true))
@@ -147,7 +147,7 @@ fn the_consequences_report_holds_a_high_card_without_acknowledged() {
     let reply = without.expect("a gate answer").expect("held, not a failure");
     assert!(reply.contains("acknowledged=true"), "{reply}");
     assert_eq!(with, Ok(None), "acknowledged: the card starts");
-    let done = h.read("take", Host::take_done).unwrap();
+    let done = h.test_read("take", Host::take_done).unwrap();
     assert_eq!(done.card_moves.len(), 1, "only the unacknowledged card was held");
     assert_eq!((done.card_moves[0].card.id, done.card_moves[0].card.lane.as_str()), (held, "needs_you"));
 }
@@ -171,7 +171,7 @@ fn a_card_without_its_report_tells_the_orchestrator_once() {
         host.proceed_unreported(&card, "spec", "the claude CLI was not found");
     });
     barrier(&h);
-    let queue = h.read("queue", |host| host.coord_queue.get(&2).cloned().unwrap_or_default()).unwrap();
+    let queue = h.test_read("queue", |host| host.coord_queue.get(&2).cloned().unwrap_or_default()).unwrap();
     assert_eq!(queue.len(), 1, "told once per card and kind");
     assert!(queue[0].contains(&format!("#{id}")));
 }

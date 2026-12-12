@@ -9,21 +9,6 @@ use std::sync::Arc;
 use super::Moe;
 
 impl Moe {
-    /// A message that changes the Host: waits for the actor (a handler, never a render), then takes the sessions it published.
-    pub(crate) fn hcall<R: Send>(&mut self, name: &'static str, f: impl FnOnce(&mut moe_host::host::Host) -> R + Send) -> R {
-        let r = self.host.call(name, f).unwrap_or_else(|| panic!("the host actor is unavailable ({name})"));
-        self.snap = self.host.snapshot();
-        self.opt_rebuild();
-        r
-    }
-
-    /// A message that only reads the Host. Not for the render: it waits for the mailbox.
-    pub(crate) fn hread<R: Send>(&self, name: &'static str, f: impl FnOnce(&moe_host::host::Host) -> R + Send) -> R {
-        self.host.read(name, f).unwrap_or_else(|| panic!("the host actor is unavailable ({name})"))
-    }
-}
-
-impl Moe {
     /// A message that changes the Host and does not wait (card #505): owned and `'static`, run on the actor in order. The shell does not
     /// touch `self.snap` here: the actor republishes and wakes the UI, which re-reads the snapshot (see `watch_host`).
     pub(crate) fn hpost(&self, name: &'static str, f: impl FnOnce(&mut moe_host::host::Host) + Send + 'static) {
@@ -192,9 +177,11 @@ impl Moe {
         });
     }
 
-    pub(crate) fn door_read_command(&self, cmd: &moe_proto::Command, caller: Option<u64>) -> Result<moe_proto::Reply, moe_proto::ProtoError> {
+    /// A read command, answered by a future (card #545): the Host builds the reply in the mailbox's order, the shell awaits it in a spawn.
+    pub(crate) fn door_read_command(&self, cmd: moe_proto::Command, caller: Option<u64>) -> impl std::future::Future<Output = Result<moe_proto::Reply, moe_proto::ProtoError>> + Send + 'static + use<> {
         let version = self.hub.board_version();
-        self.hread("door_read_command", move |host| host.read_command(cmd, caller, version))
+        let answer = self.hcall_async("door_read_command", move |host| host.read_command(&cmd, caller, version));
+        async move { answer.await.unwrap_or_else(|| Err(moe_proto::ProtoError::new(moe_proto::ErrorCode::Internal, "moe is closing"))) }
     }
 
     /// A card changed: the Host builds its board view (it keeps the blockers, frames and persona beside the card) and records it for the
@@ -207,58 +194,34 @@ impl Moe {
 
 impl Moe {
     // ---- write ----
-    pub(crate) fn door_delivery_how(&self, user: bool, id: u64, priority: &str) -> Result<moe_host::mcp_rules::Delivery, String> {
-        self.hread("door_delivery_how", move |host| {
-        host.delivery_how(user, id, priority)
-        })
+
+
+    /// A new session's title, from the one given or its prompt. Posted: the insert of the session is before it in the mailbox (card #552).
+    pub(crate) fn door_name_new_session(&self, id: u64, title: Option<&str>, prompt: Option<&str>) {
+        let (title, prompt) = (title.map(str::to_owned), prompt.map(str::to_owned));
+        self.hpost("door_name_new_session", move |host| host.name_new_session(id, title.as_deref(), prompt.as_deref()));
     }
 
-    pub(crate) fn door_sender_label(&self, from: Option<u64>) -> String {
-        self.hread("door_sender_label", move |host| {
-        host.sender_label(from)
-        })
-    }
-
-    pub(crate) fn door_start_target(&self, from: Option<u64>, agent: Option<&str>, cwd: Option<std::path::PathBuf>, default_agent: moe_acp::AgentKind, default_cwd: &std::path::Path) -> (moe_acp::AgentKind, std::path::PathBuf) {
-        self.hread("door_start_target", move |host| {
-        host.start_target(from, agent, cwd, default_agent, default_cwd)
-        })
-    }
-
-    pub(crate) fn door_name_new_session(&mut self, id: u64, title: Option<&str>, prompt: Option<&str>) {
-        let title = title.map(str::to_owned);
-        let prompt = prompt.map(str::to_owned);
-        self.hcall("door_name_new_session", move |host| {
-            let title = title.as_deref();
-            let prompt = prompt.as_deref();
-        host.name_new_session(id, title, prompt);
+    /// Keeps an image for the `Send` that names it by hash. Posted: the reference is the image's hash, known here, and a `Send` issued after it
+    /// is planned after it in the mailbox (card #545).
+    pub(crate) fn door_stash_image(&self, img: moe_core::Img) -> moe_proto::ImageRef {
+        let r = moe_proto::ImageRef { mime: img.mime.clone(), sha256: img.sha256().to_string() };
+        self.hpost("door_stash_image", move |host| {
+            host.stash_image(img);
         });
+        r
     }
 
-    pub(crate) fn door_stop_target(&self, from: Option<u64>, id: u64) -> Result<moe_host::write::StopTarget, String> {
-        self.hread("door_stop_target", move |host| {
-        host.stop_target(from, id)
-        })
+    /// The Host's half of a session write command, as one message answered by a future (card #545).
+    pub(crate) fn door_plan_write(&self, cmd: moe_proto::Command, caller: Option<u64>) -> impl std::future::Future<Output = Option<Result<moe_host::write::WritePlan, moe_proto::ProtoError>>> + Send + 'static + use<> {
+        self.hcall_async("door_plan_write", move |host| host.plan_write(&cmd, caller))
     }
 
-    pub(crate) fn door_stash_image(&mut self, img: moe_core::Img) -> moe_proto::ImageRef {
-        self.hcall("door_stash_image", move |host| {
-        host.stash_image(img)
-        })
-    }
 
-    pub(crate) fn door_take_stashed(&mut self, r: &moe_proto::ImageRef) -> Result<moe_core::Img, moe_proto::ProtoError> {
-        self.hcall("door_take_stashed", move |host| {
-        host.take_stashed(r)
-        })
-    }
-
-    pub(crate) fn door_apply_new_session_choices(&mut self, key: &str, model: Option<String>, effort: Option<String>, perm_mode: Option<String>) {
+    /// `NewSession`'s model, effort and permission mode, posted after the insert of the session.
+    pub(crate) fn door_apply_new_session_choices(&self, key: &str, model: Option<String>, effort: Option<String>, perm_mode: Option<String>) {
         let key = key.to_owned();
-        self.hcall("door_apply_new_session_choices", move |host| {
-            let key = key.as_str();
-        host.apply_new_session_choices(key, &model, &effort, &perm_mode);
-        });
+        self.hpost("door_apply_new_session_choices", move |host| host.apply_new_session_choices(&key, &model, &effort, &perm_mode));
     }
 }
 
@@ -1158,11 +1121,6 @@ impl Moe {
         });
     }
 
-    pub(crate) fn door_resolve_session(&self, v: &str, caller: Option<u64>) -> Result<u64, String> {
-        self.hread("door_resolve_session", move |host| {
-        host.resolve_session(v, caller)
-        })
-    }
 
     /// The Host's half of a sessions-MCP call, as one message (card #537): the caller, the role guard, the target and the read-only tools.
     pub(crate) fn door_mcp_prepare(&self, req: &moe_mcp::Request) -> impl std::future::Future<Output = Option<moe_host::mcp::McpPrepared>> + Send + 'static + use<> {
@@ -1322,7 +1280,7 @@ mod tests {
         m.update(vcx, |m, _| {
             m.host.set_notifier(|| {}); // every wake-up is lost
             m.hpost("test: post", move |h| h.sessions.iter_mut().find(|s| s.id == id).unwrap().title = "lost".into());
-            m.host.read("test: barrier", |_| ()); // the actor has run the post (a read leaves `snap` alone)
+            m.host.test_read("test: barrier", |_| ()); // the actor has run the post (a read leaves `snap` alone)
         });
         let stale = m.update(vcx, |m, _| m.snap.session(id).is_some_and(|s| s.title == "lost"));
         assert!(!stale, "no wake-up came: the shell still holds the old copy");

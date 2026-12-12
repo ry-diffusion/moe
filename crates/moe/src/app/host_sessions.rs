@@ -96,6 +96,9 @@ fn a_reattach_after_a_restart_gives_the_same_transcript(cx: &mut TestAppContext)
     // The uninterrupted run, for reference.
     let mut reference = moe_core::Transcript::default();
     reference.push_user("go".into(), vec![]);
+    // The user's line carries the second it was typed at; the reference is built a moment later, maybe across a second boundary: it is the same line.
+    let typed = m.update(vcx, |m, _| m.sessions().get(id).unwrap().transcript().items[0].clone());
+    reference.items[0] = typed;
     for e in &events {
         if let Event::Update(p) = e {
             reference.apply(p);
@@ -172,7 +175,8 @@ fn a_long_transcript_pages_correctly(cx: &mut TestAppContext) {
     let want = m.update(vcx, |m, _| m.sessions().get(id).unwrap().transcript().items.to_vec());
     assert_eq!((base, all), (0, want));
     // The host never answers with more than its cap, whatever the client asks for.
-    let page = m.update(vcx, |m, _| m.read_command(&Command::GetTranscriptPage { session_id: "h349-long".into(), before: None, limit: 100_000 }, None)).unwrap();
+    let task = m.update(vcx, |m, cx| m.read_command(&Command::GetTranscriptPage { session_id: "h349-long".into(), before: None, limit: 100_000 }, None, cx));
+    let page = crate::app::characterization::finish(&m, vcx, task).unwrap();
     let page = page.into_response::<moe_proto::TranscriptPage>().unwrap();
     assert_eq!(page.items.len(), 200);
     assert!(page.has_more);
@@ -252,7 +256,7 @@ fn a_stale_generation_callback_is_ignored(cx: &mut TestAppContext) {
     assert_eq!(count(&m, vcx), 1, "a stale event changes nothing");
     assert!(tx.is_closed(), "and its consumer is gone");
     m.update(vcx, |m, _| {
-        assert!(!m.with_host(|h| moe_host::connect::is_current_connection(&h.sessions, id, generation)) && m.with_host(|h| moe_host::connect::is_current_connection(&h.sessions, id, newer)));
+        assert!(!m.with_host(move |h| moe_host::connect::is_current_connection(&h.sessions, id, generation)) && m.with_host(move |h| moe_host::connect::is_current_connection(&h.sessions, id, newer)));
         let c = m.session_mut(id).unwrap().connection.clone();
         assert_eq!(c.with_holder(generation, || "ran"), None, "stale lifecycle work does not touch the holder");
         assert_eq!(c.with_holder(newer, || "ran"), Some("ran"));
