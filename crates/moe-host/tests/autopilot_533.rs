@@ -54,12 +54,12 @@ fn a_landed_moe_card_builds_announces_and_asks_the_window_to_restart() {
     let (_actor, h, calls) = start(&project, Ok(()));
     let mut changes = h.call("subscribe", |host| host.changes.subscribe()).unwrap();
     // 1. the build runs on the Host's runtime, through the hook; the landed card is shown when it is ready.
-    h.post(|host| host.restart_pass());
+    h.post(Host::restart_pass);
     let first = effects(&h, &mut changes, 1);
     assert_eq!(first, [UiEffect::AutopilotLanded { cards: vec![(1, "landed".into(), true)] }]);
     assert_eq!(calls.load(Ordering::SeqCst), 1, "one build, through the hook");
     // 2. the next pass announces; the (zero) announce time passes on the runtime and the Host asks for the relaunch. Nothing relaunched here.
-    h.post(|host| host.restart_pass());
+    h.post(Host::restart_pass);
     let second = effects(&h, &mut changes, 2);
     assert_eq!(second, [UiEffect::RestartAnnounce { n: 1 }, UiEffect::Restart]);
     assert_eq!(calls.load(Ordering::SeqCst), 1, "the build was not run again");
@@ -72,9 +72,9 @@ fn text_in_the_composer_cancels_the_announced_restart() {
     let mut changes = h.call("subscribe", |host| host.changes.subscribe()).unwrap();
     // A long announce time, so the Host's own timer never fires inside the test: the test calls `restart_due` itself.
     h.post(|host| host.autopilot.hooks.as_mut().unwrap().announce = std::time::Duration::from_secs(600));
-    h.post(|host| host.restart_pass());
+    h.post(Host::restart_pass);
     effects(&h, &mut changes, 1);
-    h.post(|host| host.restart_pass());
+    h.post(Host::restart_pass);
     // The user types between the announce and the restart: the window posts it, the Host cancels.
     h.post(|host| host.set_window_quiet(WindowQuiet { typed_text: true, popup_open: false }));
     h.post(Host::restart_due);
@@ -87,7 +87,7 @@ fn a_failed_build_is_reported_and_nothing_restarts() {
     let project = moe_project("failed");
     let (_actor, h, calls) = start(&project, Err("boom".into()));
     let mut changes = h.call("subscribe", |host| host.changes.subscribe()).unwrap();
-    h.post(|host| host.restart_pass());
+    h.post(Host::restart_pass);
     assert_eq!(effects(&h, &mut changes, 1), [UiEffect::AutopilotBuildFailed { error: "boom".into() }]);
     barrier(&h);
     assert_eq!(calls.load(Ordering::SeqCst), 1);
