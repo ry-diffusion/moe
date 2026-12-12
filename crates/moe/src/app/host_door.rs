@@ -1125,6 +1125,11 @@ impl Moe {
 
 
 
+    /// The Host-only MCP tools, one handler for this window and the daemon (card #541). The future owns what it needs, so the UI never waits.
+    pub(crate) fn door_serve_mcp(&self, tool: String, args: serde_json::Value, prep: moe_host::mcp::McpPrepared) -> impl std::future::Future<Output = Option<moe_host::mcp_serve::Served>> + Send + 'static + use<> {
+        moe_host::mcp_serve::serve_prepared(self.host.clone(), tool, args, prep)
+    }
+
     pub(crate) fn door_subscribe_changes(&self) -> impl std::future::Future<Output = Option<futures::channel::mpsc::UnboundedReceiver<moe_host::host::Change>>> + Send + 'static + use<> {
         self.hcall_async("door_subscribe_changes", move |host| host.changes.subscribe())
     }

@@ -120,10 +120,10 @@ impl Moe {
         }
         if moe_host::mcp_serve::serves(&req.tool) {
             tracing::info!(tool = %req.tool, from = ?req.from, "sessions MCP call (answered by the Host)");
-            let (host, tool, args) = (self.host.clone(), req.tool.clone(), req.args.clone());
+            let served = self.door_serve_mcp(req.tool.clone(), req.args.clone(), prep);
             let (tx, rx) = futures::channel::oneshot::channel();
             cx.spawn(async move |this, cx| {
-                let served = moe_host::mcp_serve::serve_prepared(host, tool, args, prep).await;
+                let served = served.await;
                 let text = match served {
                     None => Err("no answer".to_string()),
                     Some(moe_host::mcp_serve::Served { text, effects }) => {
