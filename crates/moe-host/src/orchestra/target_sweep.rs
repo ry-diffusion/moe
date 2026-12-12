@@ -20,7 +20,7 @@ pub const DONE_AFTER_SECS: u64 = 6 * 3600;
 /// N: an integrate target of a project with no integrate for 7 days is deleted. A target that cold gives little
 /// warmth (a week of dependency and toolchain drift), while it is 5 to 6 GB per project that integrated once.
 pub const INTEGRATE_IDLE_SECS: u64 = 7 * 24 * 3600;
-/// A needs_you card whose worker is closed keeps its target this long (ADR 0065): the user may answer within a day and
+/// A `needs_you` card whose worker is closed keeps its target this long (ADR 0065): the user may answer within a day and
 /// the card returns to building; after that it is a parked card holding gigabytes.
 pub const NEEDS_YOU_AFTER_SECS: u64 = 24 * 3600;
 
@@ -28,7 +28,7 @@ pub const NEEDS_YOU_AFTER_SECS: u64 = 24 * 3600;
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Policy {
     pub done_after: u64,
-    /// How long a needs_you card with a closed worker keeps its target.
+    /// How long a `needs_you` card with a closed worker keeps its target.
     pub needs_you_after: u64,
     pub integrate_idle: u64,
 }
@@ -46,10 +46,10 @@ pub struct CardRef {
     pub lane: String,
     pub worktree: Option<PathBuf>,
     pub updated_at: i64,
-    /// Its worker session is open (not archived, not removed). Only read for needs_you.
+    /// Its worker session is open (not archived, not removed). Only read for `needs_you`.
     pub worker_open: bool,
     /// The last sign of life of its worker: the later of the card's `updated_at` and the worker session's last
-    /// activity. The clock of the needs_you rule (ADR 0065).
+    /// activity. The clock of the `needs_you` rule (ADR 0065).
     pub worker_idle_since: i64,
 }
 
@@ -75,7 +75,7 @@ pub fn card_target_due(lane: &str, updated_at: i64, now: u64, after: u64) -> boo
 }
 
 /// Whether a card's worktree target is due under `policy` (ADR 0065). ready and inbox: always (the exit clean again,
-/// the next pass after a build ended); done/wontdo: after `done_after`; needs_you: only with its worker closed and
+/// the next pass after a build ended); done/wontdo: after `done_after`; `needs_you`: only with its worker closed and
 /// for longer than `needs_you_after`. building and validating: never.
 pub fn lane_target_due(c: &CardRef, now: u64, policy: Policy) -> bool {
     match c.lane.as_str() {
