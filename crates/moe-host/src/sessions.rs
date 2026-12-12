@@ -53,6 +53,7 @@ pub struct ForkSeed {
 }
 
 /// What deleting sessions removed, for the shell to forget in its own state.
+#[derive(Debug)]
 pub struct Deleted {
     pub ids: HashSet<u64>,
     pub keys: Vec<String>,

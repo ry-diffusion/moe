@@ -6,14 +6,18 @@
 use std::path::{Path, PathBuf};
 
 use moe_host::actor::HostHandle;
-use moe_host::mcp_rules::ListArgs;
 use serde_json::json;
 
 use crate::DaemonError;
 use crate::ask::Ask as _;
 
-/// Tools the daemon serves. Everything else answers [`unavailable`].
-pub const SERVED: [&str; 4] = ["list_sessions", "get_session", "start_session", "spawn_task"];
+/// Tools the daemon serves besides the shared handler's ([`moe_host::mcp_serve::SERVED`]). Everything else answers [`unavailable`].
+pub const OWN: [&str; 2] = ["start_session", "spawn_task"];
+
+/// Whether the daemon answers `tool`.
+pub fn serves(tool: &str) -> bool {
+    OWN.contains(&tool) || moe_host::mcp_serve::serves(tool)
+}
 
 fn unavailable(tool: &str) -> String {
     format!("{tool} is not available in the daemon yet (ADR 0062); the desktop app serves it")
@@ -30,40 +34,30 @@ pub fn listen(sock: &Path, host: HostHandle, default_cwd: PathBuf) -> Result<(),
 /// One call, on the connection's own thread: the slow parts (git) run here, the decisions on the Host's.
 pub fn handle(h: &HostHandle, default_cwd: &Path, req: &moe_mcp::Request) -> Result<String, String> {
     tracing::info!(tool = %req.tool, from = ?req.from, "sessions MCP call");
-    if !SERVED.contains(&req.tool.as_str()) {
+    if !serves(&req.tool) {
         return Err(unavailable(&req.tool));
     }
     let (tool, args, from, token) = (req.tool.clone(), req.args.clone(), req.from.clone(), req.token.clone());
-    let caller = h
-        .read("mcp_auth", {
-            let (tool, from, token) = (tool.clone(), from.clone(), token.clone());
-            move |host| host.authenticate_call(&tool, from.as_deref(), token.as_deref())
+    // The caller's proof, the role guard and the target are one Host message, as in the desktop.
+    let prep = h
+        .call("mcp_prepare", {
+            let (tool, args) = (tool.clone(), args.clone());
+            move |host| host.mcp_prepare(&tool, &args, from.as_deref(), token.as_deref())
         })
         .ok_or("the daemon is stopping")?;
-    moe_host::mcp::check_role(&tool, &args, &caller.role)?;
-    let from = caller.session;
-    match tool.as_str() {
-        "list_sessions" => {
-            let a = args.clone();
-            let (note, list) = h
-                .read("mcp_list_sessions", move |host| {
-                    let q = ListArgs { all: a["all"].as_bool(), status: a["status"].as_str(), project: a["project"].as_str(), session_id: a["session_id"].as_str() };
-                    host.list_sessions_data(from, &q)
-                })
-                .ok_or("the daemon is stopping")??;
-            let body = serde_json::to_string_pretty(&list).unwrap_or_default();
-            Ok(note.map_or(body.clone(), |n| format!("{n}\n{body}")))
-        }
-        "get_session" => {
-            let key = args["session_id"].as_str().ok_or("session_id is required")?.to_string();
-            h.read("mcp_get_session", move |host| {
-                let id = host.resolve_session(&key, from)?;
-                host.session_data(id).map(|s| serde_json::to_string_pretty(&s).unwrap_or_default())
-            })
-            .ok_or("the daemon is stopping")?
-        }
-        _ => start_session(h, default_cwd, &args, from),
+    if let Err(e) = &prep.refused {
+        return Err(e.clone());
     }
+    let caller = prep.auth.session;
+    if moe_host::mcp_serve::serves(&tool) {
+        // The same handler as the desktop's; a window-only effect has no window here and is logged.
+        let served = futures::executor::block_on(moe_host::mcp_serve::serve_prepared(h.clone(), tool.clone(), args, prep)).ok_or("no answer")?;
+        for effect in &served.effects {
+            tracing::debug!(?effect, tool = %tool, "window-only effect ignored by the daemon");
+        }
+        return served.text;
+    }
+    start_session(h, default_cwd, &args, caller)
 }
 
 /// `start_session`: a session in `cwd` (the caller's by default), with the prompt sent when one is given (like the protocol's `NewSession`,
