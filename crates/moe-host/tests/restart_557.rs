@@ -86,6 +86,7 @@ fn count(text: &str, needle: &str) -> usize {
 #[test]
 fn a_pending_digest_item_survives_a_restart_and_is_delivered_exactly_once() {
     let _one = ONE_AT_A_TIME.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+    moe_host::store::flush(); // an earlier test's save may still be in the writer's queue
     let fake = Fake::start("moe-557-restart");
     // The first run: the item is held, then saved. Its host is dropped: the process ended.
     {
@@ -124,6 +125,7 @@ fn a_pending_digest_item_survives_a_restart_and_is_delivered_exactly_once() {
 #[test]
 fn an_idle_coordinator_wakes_when_a_notice_is_queued_for_it() {
     let _one = ONE_AT_A_TIME.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+    moe_host::store::flush(); // an earlier test's save may still be in the writer's queue
     let fake = Fake::start("moe-557-wake");
     let project = fake.dir.to_path_buf();
     let actor = HostActor::start({
@@ -160,7 +162,10 @@ const OLD_ROWS: &str = r##"{"queued":{"worker-557":[{"text":"after the build","i
 #[test]
 fn rows_saved_by_the_old_format_restore_and_deliver_with_nothing_lost() {
     let _one = ONE_AT_A_TIME.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+    moe_host::store::flush(); // an earlier test's save may still be in the writer's queue
     let fake = Fake::start("moe-557-old-rows");
+    // What an earlier test of this binary saved is still in the writer's queue when the lock changes hands: let it land first, or it overwrites the row below.
+    moe_host::store::flush();
     moe_host::store::with("test: old pending rows", |db| db.set_setting("pending_queues", OLD_ROWS)).expect("the temp store takes the row");
     let actor = HostActor::start({
         let mut h = Host::new();
@@ -196,6 +201,7 @@ fn rows_saved_by_the_old_format_restore_and_deliver_with_nothing_lost() {
 #[test]
 fn an_idle_coordinator_does_not_hold_the_sleep_assertion() {
     let _one = ONE_AT_A_TIME.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+    moe_host::store::flush(); // an earlier test's save may still be in the writer's queue
     let fake = Fake::start("moe-557-awake");
     let mut h = Host::new();
     h.sessions.push(coordinator(2, "coord-557-awake", &fake));
