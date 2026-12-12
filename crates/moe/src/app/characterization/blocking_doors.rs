@@ -43,7 +43,8 @@ use std::path::Path;
 // #536e: 51 -> 50 (rewind is posted; the composer is filled from the snapshot copy of the message).
 // #536f: 50 -> 49 (the side chat reads its fork source from the snapshot).
 // #536g: 49 -> 48 (the drag-reorder is posted; the sidebar takes the order from the snapshot).
-const BASELINE: usize = 48;
+// #536h: 48 -> 47 (a fork's seed is cut from the snapshot's session).
+const BASELINE: usize = 47;
 
 fn door() -> String {
     std::fs::read_to_string(Path::new(env!("CARGO_MANIFEST_DIR")).join("src/app/host_door.rs")).expect("host_door.rs")

@@ -384,10 +384,9 @@ impl Moe {
         self.opt_settle(token, reply, cx);
     }
 
+    /// From the snapshot (card #536): what a fork starts from.
     pub(crate) fn door_fork_seed(&self, sid: u64, upto: Option<usize>) -> Option<moe_host::sessions::ForkSeed> {
-        self.hread("door_fork_seed", move |host| {
-        host.fork_seed(sid, upto)
-        })
+        self.snap.session(sid).map(|s| moe_host::sessions::fork_seed_of(s, upto))
     }
 
     pub(crate) fn door_plant_fork(&mut self, id: u64, seed: moe_host::sessions::ForkSeed) {
