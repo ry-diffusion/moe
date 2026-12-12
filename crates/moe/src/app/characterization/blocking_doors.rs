@@ -26,7 +26,8 @@ use std::path::Path;
 // the window posts the trigger and shows the UiEffects).
 // #534: 93 -> 84 (the reviewer's spawn is the Host's too; the end of a turn runs whole on the actor: turn_done, send_queued and orchestra_turn_end are Host code, so the eight reads and calls the shell
 // made in them are no door any more; an orphan turn end from a replay ends on the Host; what the Host connects or reattaches it flushes itself).
-const BASELINE: usize = 84;
+// #513a: 84 -> 77 (the plain reads come from the snapshot: role, card, key, projects, limit mode, profiles; the ADR commit is the Host's decision, posted).
+const BASELINE: usize = 77;
 
 fn door() -> String {
     std::fs::read_to_string(Path::new(env!("CARGO_MANIFEST_DIR")).join("src/app/host_door.rs")).expect("host_door.rs")

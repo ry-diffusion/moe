@@ -193,14 +193,15 @@ mod tests {
         assert_eq!(refused(run(&m, vcx, Command::SetAutopilot { project: " ".into(), on: true })), ErrorCode::BadRequest);
 
         // Every accepted change was announced, in order, with the project (the gate is global).
-        let events = settings_events(c.poll());
-        // The follower's events arrive on the next flush: pump once.
-        let events = if events.is_empty() {
+        let mut events = settings_events(c.poll());
+        // The follower's events arrive on the next flushes (a partial batch is possible): pump until all nine are in.
+        for _ in 0..50 {
+            if events.len() >= 9 {
+                break;
+            }
             crate::app::characterization::settle(&m, vcx);
-            settings_events(c.poll())
-        } else {
-            events
-        };
+            events.extend(settings_events(c.poll()));
+        }
         assert_eq!(events.len(), 9, "{events:?}");
         assert_eq!(events[0], (Some(p.to_string()), json!({"autopilot": false})));
         assert_eq!(events[4], (None, json!({"gate": false})));

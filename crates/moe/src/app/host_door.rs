@@ -266,15 +266,11 @@ impl Moe {
     }
 
     pub(crate) fn door_limit_mode(&self) -> moe_core::sleep::LimitMode {
-        self.hread("door_limit_mode", move |host| {
-        host.limit_mode
-        })
+        self.snap.limit_mode
     }
 
     pub(crate) fn door_agent_profiles(&self) -> Vec<moe_host::accounts::AgentProfile> {
-        self.hread("door_agent_profiles", move |host| {
-        host.agent_profiles.clone()
-        })
+        self.snap.agent_profiles.clone()
     }
 }
 
@@ -766,27 +762,19 @@ impl Moe {
 
     /// The session's role (`None` when there is no such session).
     pub(crate) fn door_session_role(&self, sid: u64) -> Option<String> {
-        self.hread("door_session_role", move |host| {
-        host.sessions.iter().find(|s| s.id == sid).map(|s| s.role.clone())
-        })
+        self.snap.session(sid).map(|s| s.role.clone())
     }
 
     pub(crate) fn door_session_card(&self, sid: u64) -> Option<i64> {
-        self.hread("door_session_card", move |host| {
-        host.sessions.iter().find(|s| s.id == sid).and_then(|s| s.card_id)
-        })
+        self.snap.session(sid).and_then(|s| s.card_id)
     }
 
     pub(crate) fn door_session_key(&self, sid: u64) -> Option<String> {
-        self.hread("door_session_key", move |host| {
-        host.sessions.iter().find(|s| s.id == sid).map(|s| s.key.clone())
-        })
+        self.snap.session(sid).map(|s| s.key.clone())
     }
 
     pub(crate) fn door_projects(&self) -> Vec<std::path::PathBuf> {
-        self.hread("door_projects", move |host| {
-        host.projects.clone()
-        })
+        self.snap.projects.clone()
     }
 
     pub(crate) fn door_cards_view(&self, cards: &[moe_db::Card], query: &moe_host::orchestra::BoardQuery) -> serde_json::Value {
@@ -807,17 +795,10 @@ impl Moe {
         })
     }
 
-    /// The card an integrate is merging now, if any.
-    pub(crate) fn door_integrating_card(&self) -> Option<i64> {
-        self.hread("door_integrating_card", move |host| {
-        host.integrating
-        })
-    }
-
-    /// An ADR written while an integrate holds the checkout: committed right after it (ADR 0041).
-    pub(crate) fn door_defer_adr_commit(&self, project: std::path::PathBuf, card: Option<i64>, commit: moe_host::orchestra::AdrCommit) {
-        self.hpost("door_defer_adr_commit", move |host| {
-        host.adr_deferred.push((project, card, commit));
+    /// A written ADR: the Host commits it or holds it behind an integrate, on its own state (posted, never awaited).
+    pub(crate) fn door_adr_written(&self, project: std::path::PathBuf, card: Option<i64>, commit: moe_host::orchestra::AdrCommit) {
+        self.hpost("door_adr_written", move |host| {
+            host.adr_written(project, card, commit);
         });
     }
 
