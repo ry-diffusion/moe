@@ -152,7 +152,7 @@ fn the_consequences_report_holds_a_high_card_without_acknowledged() {
     assert_eq!((done.card_moves[0].card.id, done.card_moves[0].card.lane.as_str()), (held, "needs_you"));
 }
 
-/// A card that goes on without its report tells the orchestrator once, through `Done`: the Host decides, the shell owns the session.
+/// A card that goes on without its report tells the orchestrator once (card #512: the Host queues the notice for the coordinator itself).
 #[test]
 fn a_card_without_its_report_tells_the_orchestrator_once() {
     let project = "/tmp/p-511-conseq-unreported";
@@ -160,12 +160,18 @@ fn a_card_without_its_report_tells_the_orchestrator_once() {
     let card = moe_host::store::with("test: card", |db| db.card(id)).unwrap();
     let actor = HostActor::start(Host::new());
     let h = actor.handle();
+    // A coordinator that is mid-turn: the notice waits in its queue (where a test can read it) instead of going out.
     h.post(move |host| {
+        let mut s = moe_host::session::Session::new(2, moe_acp::AgentKind::Claude, project.into(), moe_core::Level::default());
+        s.role = "coordinator".into();
+        s.key = "coord-512".into();
+        s.running = true;
+        host.sessions.push(s);
         host.proceed_unreported(&card, "spec", "the claude CLI was not found");
         host.proceed_unreported(&card, "spec", "the claude CLI was not found");
     });
     barrier(&h);
-    let done = h.read("take", Host::take_done).unwrap();
-    assert_eq!(done.coordinator_notes.len(), 1, "told once per card and kind");
-    assert!(done.coordinator_notes[0].1.contains(&format!("#{id}")));
+    let queue = h.read("queue", |host| host.coord_queue.get(&2).cloned().unwrap_or_default()).unwrap();
+    assert_eq!(queue.len(), 1, "told once per card and kind");
+    assert!(queue[0].contains(&format!("#{id}")));
 }

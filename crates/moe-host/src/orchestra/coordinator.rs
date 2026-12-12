@@ -63,6 +63,57 @@ impl Host {
         Some(notes.into_iter().map(|n| format!("[moe] {n}")).collect::<Vec<_>>().join("\n"))
     }
 
+    /// Tells the project's coordinator something (card #512, whole on the actor): queued, then flushed when it is idle. Urgent first.
+    pub fn notify_coordinator(&mut self, project: &Path, text: String, urgent: bool) {
+        let Some(cid) = self.coordinator(project) else {
+            tracing::debug!(project = %project.display(), urgent, "coordinator notice dropped: the project has no live coordinator");
+            return;
+        };
+        self.queue_notice(cid, text, urgent);
+        self.flush_coordinator(cid);
+    }
+
+    /// Holds a routine event for the digest instead of waking the coordinator. It goes out with the next waking notice, or alone after the
+    /// project's delay (a timer on the runtime). Batching off: wakes at once.
+    pub fn note_routine(&mut self, project: &Path, key: String, line: String, full: String) {
+        let Some(cid) = self.coordinator(project) else {
+            tracing::debug!(project = %project.display(), key, "routine notice dropped: the project has no live coordinator");
+            return;
+        };
+        let delay = match notices::route(notices::batch_delay(project), full) {
+            Ok(d) => d,
+            Err(full) => return self.notify_coordinator(project, full, false),
+        };
+        if self.hold_routine(cid, key, line)
+            && let Some(me) = self.mailbox.clone()
+        {
+            self.runtime.after(delay, move || me.post_named("flush_routine", move |h| h.flush_routine(cid, delay))).detach();
+        }
+    }
+
+    /// The digest delay ran out: send it alone. A digest sent meanwhile restarted the clock, so a stale timer does nothing.
+    pub fn flush_routine(&mut self, cid: u64, delay: Duration) {
+        if self.routine_due(cid, delay) {
+            self.flush_coordinator(cid);
+        }
+    }
+
+    /// Sends the queued `[moe]` notes once the coordinator is idle. Cleared only after the hand-over: a crash before it keeps them stored.
+    pub fn flush_coordinator(&mut self, cid: u64) {
+        let Some(text) = self.take_notices(cid) else { return };
+        self.send_system(cid, text, "note");
+        self.save(cid);
+        self.persist_pending();
+    }
+
+    /// After a restart: sends what the coordinators had waiting in their queues (restored from `pending_queues`).
+    pub fn flush_restored_coordinators(&mut self) {
+        let coords: Vec<u64> = self.coord_queue.keys().copied().collect();
+        for cid in coords {
+            self.flush_coordinator(cid);
+        }
+    }
+
     /// The orchestrator was switched off: nothing queued for it stays.
     pub fn forget_coordinator(&mut self, cid: u64) {
         self.coord_queue.remove(&cid);

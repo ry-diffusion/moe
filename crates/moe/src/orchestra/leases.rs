@@ -68,12 +68,6 @@ impl Moe {
             cx.notify();
         }
     }
-
-    /// A worker whose card waits in `needs_you` starts a new turn: the card goes back to `building`.
-    pub fn worker_resumed(&mut self, sid: u64, cx: &mut Context<Self>) {
-        let _ = cx;
-        self.door_worker_resumed(sid);
-    }
 }
 #[cfg(test)]
 mod tests {

@@ -110,15 +110,15 @@ pub struct Before {
     pub role: String,
 }
 
-/// What the Host decided about a migration, parked for the shell (card #514): it only does what needs its own state.
+/// What the Host decided about a migration (card #512: it carries it out itself, nothing is parked for the shell).
 #[derive(Debug, Default)]
 pub struct Migrated {
     pub sid: u64,
     /// The handoff text to send as a system message of kind `migrate` (a cross-engine migration).
     pub handoff: Option<String>,
-    /// The model switched in place while a turn ran: the shell cancels that turn (it owns the stuck-turn timer).
+    /// The model switched in place while a turn ran: that turn is cancelled.
     pub cancel_turn: bool,
-    /// A question card was waiting on the old engine: the shell drops the keyboard focus it asked for.
+    /// A question card was waiting on the old engine: the window drops the keyboard focus it asked for.
     pub clear_ask_autofocus: bool,
 }
 
@@ -222,9 +222,20 @@ impl Host {
         crate::store::send("save sleep cuts", move |db| db.set_setting("sleep_cut", &json));
     }
 
+    /// What follows a migration, on the actor (card #512): the old turn is cancelled, the handoff is sent as a `migrate` system message,
+    /// the window is told to drop the focus of a question that waited on the old engine, and the board is re-read.
     fn park_migrated(&mut self, m: Migrated) {
-        self.done.lock().unwrap_or_else(std::sync::PoisonError::into_inner).migrated.push(m);
-        self.changes.notify(crate::host::Change::Done);
+        let Migrated { sid, handoff, cancel_turn, clear_ask_autofocus } = m;
+        if clear_ask_autofocus {
+            self.park_ui_effect(crate::agent_event::UiEffect::ClearAskAutofocus(sid));
+        }
+        if cancel_turn {
+            self.cancel_turn(sid);
+        }
+        if let Some(handoff) = handoff {
+            self.send_system(sid, handoff, "migrate");
+        }
+        self.board_dirty();
     }
 
     pub fn migration_before(&self, sid: u64) -> Option<Before> {

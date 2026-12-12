@@ -1,11 +1,10 @@
 use std::path::{Path, PathBuf};
-use std::time::Duration;
 use gpui::Context;
 use moe_db::Card;
 use crate::app::{Moe, WorkerTurn};
 use moe_host::edit::{Assign, SessionEdit};
 use moe_host::store;
-use moe_host::orchestra::{notices, is_worker_worktree, role_pick, coordinator_prompt, LEASE, short};
+use moe_host::orchestra::{is_worker_worktree, role_pick, coordinator_prompt, LEASE, short};
 use moe_host::orchestra::coordinator::{compaction_followup, CompactionFollowup, budget_stops_worker};
 
 impl Moe {
@@ -92,51 +91,23 @@ impl Moe {
         self.board_changed(cx);
     }
 
-    /// Tells the project's coordinator something; queued while it works, urgent first.
-    pub fn notify_coordinator(&mut self, project: &Path, text: String, urgent: bool, cx: &mut Context<Self>) {
+    /// Tells the project's coordinator something; queued while it works, urgent first. The Host queues, saves and sends it (card #512).
+    pub fn notify_coordinator(&mut self, project: &Path, text: String, urgent: bool, _cx: &mut Context<Self>) {
         let _g = crate::slow::guard("notify_coordinator");
-        let Some(cid) = self.coordinator(project) else {
-            tracing::debug!(project = %project.display(), urgent, "coordinator notice dropped: the project has no live coordinator");
-            return;
-        };
-        self.door_queue_notice(cid, text, urgent);
-        self.flush_coordinator(cid, cx);
+        let project = project.to_path_buf();
+        self.hpost("notify_coordinator", move |host| host.notify_coordinator(&project, text, urgent));
     }
 
     /// Holds a routine event for the digest instead of waking the coordinator. Goes out with the
-    /// next waking notice, or alone after the project's delay. Batching off: wakes at once.
-    pub fn note_routine(&mut self, project: &Path, key: String, line: String, full: String, cx: &mut Context<Self>) {
-        let Some(cid) = self.coordinator(project) else {
-            tracing::debug!(project = %project.display(), key, "routine notice dropped: the project has no live coordinator");
-            return;
-        };
-        let delay = match notices::route(notices::batch_delay(project), full) {
-            Ok(d) => d,
-            Err(full) => return self.notify_coordinator(project, full, false, cx),
-        };
-        if self.door_hold_routine(cid, key, line) {
-            cx.spawn(async move |this, cx| {
-                cx.background_executor().timer(delay).await;
-                let _ = this.update(cx, |this, cx| this.flush_routine(cid, delay, cx));
-            })
-            .detach();
-        }
-    }
-
-    /// The digest delay ran out: send it alone. A digest sent meanwhile restarted the clock, so a stale timer does nothing.
-    fn flush_routine(&mut self, cid: u64, delay: Duration, cx: &mut Context<Self>) {
-        if self.door_routine_due(cid, delay) {
-            self.flush_coordinator(cid, cx);
-        }
+    /// next waking notice, or alone after the project's delay (the Host's timer). Batching off: wakes at once.
+    pub fn note_routine(&mut self, project: &Path, key: String, line: String, full: String, _cx: &mut Context<Self>) {
+        let project = project.to_path_buf();
+        self.hpost("note_routine", move |host| host.note_routine(&project, key, line, full));
     }
 
     /// Sends queued [moe] notes once the coordinator is idle.
-    pub fn flush_coordinator(&mut self, cid: u64, cx: &mut Context<Self>) {
-        let Some(text) = self.door_take_notices(cid) else { return };
-        self.send_system(cid, text, "note", cx);
-        // Cleared only after the hand-over: a crash before this keeps the notes stored.
-        self.save(cid);
-        self.door_persist_pending();
+    pub fn flush_coordinator(&mut self, cid: u64, _cx: &mut Context<Self>) {
+        self.hpost("flush_coordinator", move |host| host.flush_coordinator(cid));
     }
 
     /// After any card change: refresh cache, repaint and let plugins (Backboard) sync.

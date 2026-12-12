@@ -367,10 +367,9 @@ impl Host {
         }
     }
 
-    /// A notice for a project's orchestrator, parked for the shell (it owns the session).
+    /// A notice for a project's orchestrator (card #512: the Host queues and sends it itself).
     pub fn park_coordinator_note(&mut self, project: PathBuf, text: String) {
-        self.done.lock().unwrap_or_else(std::sync::PoisonError::into_inner).coordinator_notes.push((project, text));
-        self.changes.notify(crate::host::Change::Done);
+        self.notify_coordinator(&project, text, false);
     }
 }
 
@@ -788,6 +787,12 @@ mod tests {
         let mut changes = h.call("subscribe", |host| host.changes.subscribe()).unwrap();
         let (project, err) = (d.to_path_buf(), format!("gates failed after the merge (merge undone):\n{NO_SPACE}: 1.0 GB livres (gates: x)"));
         h.post(move |host| {
+            // A coordinator mid-turn: the notice waits in its queue instead of going out.
+            let mut s = crate::session::Session::new(2, moe_acp::AgentKind::Claude, project.clone(), moe_core::Level::default());
+            s.role = "coordinator".into();
+            s.key = "coord-512".into();
+            s.running = true;
+            host.sessions.push(s);
             host.integrating = Some(9);
             host.integrate_end(9, &project, Err(err));
         });
@@ -795,9 +800,18 @@ mod tests {
         let end = wait_done(&h, &mut changes, |d| !d.integrated.is_empty());
         assert!(matches!(end.ui_effects.as_slice(), [crate::agent_event::UiEffect::Integrated { landed: false, .. }]));
         assert!(end.card_moves.is_empty(), "a full disk leaves the card ready");
-        let told = wait_done(&h, &mut changes, |d| !d.coordinator_notes.is_empty());
+        // The notice is queued for the coordinator by the message that follows the sweep: there is no Change for it, so the test asks the
+        // mailbox (a read answers after everything before it) until the queue holds it.
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(30);
+        let told = loop {
+            let q = h.read("queue", |host| host.coord_queue.get(&2).cloned().unwrap_or_default()).unwrap();
+            if !q.is_empty() || std::time::Instant::now() > deadline {
+                break q;
+            }
+            std::thread::yield_now();
+        };
         assert!(!target.exists(), "the private target is gone before the orchestrator hears of it");
-        assert!(told.coordinator_notes[0].1.contains(NO_SPACE));
+        assert!(told.first().is_some_and(|n| n.contains(NO_SPACE)), "{told:?}");
     }
 
 }

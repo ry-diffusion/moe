@@ -482,8 +482,7 @@ impl Host {
                     && let Some(wid) = plan.worker
                 {
                     let text = format!("[moe] The council answered your question (the user can overturn it). Continue with it:\n{}", short(&record, 3000));
-                    self.done.lock().unwrap_or_else(std::sync::PoisonError::into_inner).system_messages.push((wid, text));
-                    self.changes.notify(crate::host::Change::Done);
+                    self.send_system(wid, text, "note");
                 }
             }
         }
