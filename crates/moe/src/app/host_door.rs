@@ -402,10 +402,9 @@ impl Moe {
         });
     }
 
-    pub(crate) fn door_halt_session(&mut self, sid: u64) {
-        self.hcall("door_halt_session", move |host| {
-        host.halt_session(sid);
-        });
+    /// Posted: the Host stops the agent and saves, in the mailbox's order (card #536).
+    pub(crate) fn door_halt_session(&self, sid: u64) {
+        self.hpost("door_halt_session", move |host| host.halt_session(sid));
     }
 
     pub(crate) fn door_stop_all_agents(&self) {

@@ -39,7 +39,8 @@ use std::path::Path;
 // #536a: 56 -> 55 (in_worktree is read from the snapshot's worktrees).
 // #536b: 55 -> 54 (rename is optimistic: shown at once over the snapshot, posted, taken back if the Host refuses).
 // #536c: 54 -> 52 (archive and delete are optimistic: hidden or archived at once over the snapshot, posted, taken back if the Host refuses; the traces of a delete go when it answers).
-const BASELINE: usize = 52;
+// #536d: 52 -> 51 (halt is posted).
+const BASELINE: usize = 51;
 
 fn door() -> String {
     std::fs::read_to_string(Path::new(env!("CARGO_MANIFEST_DIR")).join("src/app/host_door.rs")).expect("host_door.rs")
