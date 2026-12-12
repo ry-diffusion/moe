@@ -1,13 +1,19 @@
 //! Moe's core with no window (ADR 0049 phase 2, ADR 0062, card #487).
 //!
 //! [`run`] starts what a desktop launch starts, minus the UI: the store, the plugin host, the [`moe_host::actor::HostActor`] with the
-//! Host's own timers, a pump for what the Host parks in `Done`, and the sessions MCP socket. The network server of card #488 ([`net`]) exists only
-//! in test builds until authentication lands (card #489); a shipped daemon binds nothing. It stops on
+//! Host's own timers, a pump for what the Host parks in `Done`, and the sessions MCP socket. The network server ([`net`], cards #488 and
+//! #489) opens only with `--listen`, on loopback, with a paired device, and every route needs a device token. It stops on
 //! SIGTERM or SIGINT with the quit routine of the app (`lifecycle::quit_save`); holders keep running (ADR 0003).
 
+pub mod audit;
+pub mod auth;
+pub mod cli;
+pub mod limits;
 mod mcp;
 pub mod net;
+pub mod policy;
 mod pump;
+pub mod secret;
 pub mod service;
 
 use std::path::PathBuf;
@@ -21,6 +27,9 @@ pub struct Options {
     /// Refuse to start unless the data directory resolved from the environment is inside this one. The tests always pass a temporary
     /// HOME here, so no run of them can open the user's real `moe.db`.
     pub expect_data_dir_under: Option<PathBuf>,
+    /// `--listen [port]`: open the protocol server on `127.0.0.1` (`Some(0)` picks a free port). Off by default, and with no setting or
+    /// environment variable that turns it on (ADR 0049 section 7.1). It opens only when at least one device is paired.
+    pub listen: Option<u16>,
 }
 
 #[derive(Debug)]
@@ -51,11 +60,16 @@ impl std::fmt::Display for DaemonError {
 
 impl std::error::Error for DaemonError {}
 
-/// The setting that turns the network server on (off by default). Even when it is `true`, a build without the `test-listener` feature opens no
-/// listener (see [`net`]); it logs why and carries on.
-pub const REMOTE_SETTING: &str = "remote.enabled";
-/// The port of the server, when it is on: `0` (the default) picks a free one. The address is always `127.0.0.1`.
-pub const REMOTE_PORT_SETTING: &str = "remote.port";
+/// The log filter of the daemon: `RUST_LOG` (or `default`), and then, whatever it says, no log lines from the WebSocket library. At `trace` it
+/// prints the payload of every frame it sends and receives, which would put a device's token (the pairing reply) and the hello of every
+/// client in the log (ADR 0049 section 7.5: tokens never reach a log).
+pub fn log_filter(default: &str) -> tracing_subscriber::EnvFilter {
+    let base = tracing_subscriber::EnvFilter::try_from_default_env().unwrap_or_else(|_| tracing_subscriber::EnvFilter::new(default));
+    match "tungstenite=off".parse() {
+        Ok(off) => base.add_directive(off),
+        Err(_) => base,
+    }
+}
 
 /// Runs until SIGTERM or SIGINT. Prints one JSON line on stdout when ready (`{"event":"ready",...}`) and one when it has saved and is stopping.
 pub fn run(opts: &Options) -> Result<(), DaemonError> {
@@ -83,7 +97,6 @@ pub fn run(opts: &Options) -> Result<(), DaemonError> {
     moe_host::store::prefill_settings();
     let settings = moe_host::settings::Settings::load();
     let lang = settings.lang.as_deref().and_then(moe_i18n::Lang::from_code).unwrap_or(moe_i18n::Lang::En);
-    let remote = moe_host::store::setting(REMOTE_SETTING).is_some_and(|v| v == "true");
     let plugins = moe_plugins::Host::start(&moe_host::plugin_glue::builtin_plugins_dir(), &moe_plugins::plugins_dir(), &settings.plugins, &settings.plugin_approved, lang.code());
     let host = moe_host::lifecycle::boot_host(&settings, lang, plugins, moe_host::board::load_board_snapshot());
     let default_cwd = settings.cwd.clone().filter(|p| p.is_dir()).unwrap_or_else(moe_db::home_dir);
@@ -105,14 +118,12 @@ pub fn run(opts: &Options) -> Result<(), DaemonError> {
 
     // 5. The sessions MCP socket.
     mcp::listen(&sock, handle.clone(), default_cwd)?;
-    // 5b. The network server: only when asked for, and only in a build that has one (test builds, until card #489).
-    let server = if remote {
-        let port = moe_host::store::setting(REMOTE_PORT_SETTING).and_then(|p| p.parse::<u16>().ok()).unwrap_or(0);
-        start_server(&hub, port)
-    } else {
-        None
+    // 5b. The network server: only when asked for with `--listen`, only on loopback, and only when a device is paired (ADR 0049 section 7.1).
+    let (server, refused) = match opts.listen {
+        None => (None, None),
+        Some(port) => start_server(&hub, &handle, port, &data_dir),
     };
-    println!("{}", serde_json::json!({"event": "ready", "pid": std::process::id(), "data_dir": data_dir, "socket": sock, "remote_enabled": server.is_some(), "remote_addr": server_addr(server.as_ref())}));
+    println!("{}", serde_json::json!({"event": "ready", "pid": std::process::id(), "data_dir": data_dir, "socket": sock, "remote_enabled": server.is_some(), "remote_addr": server_addr(server.as_ref()), "remote_refused": refused}));
 
     // 6. Until a signal.
     let signal = signals.forever().next();
@@ -128,23 +139,28 @@ pub fn run(opts: &Options) -> Result<(), DaemonError> {
     Ok(())
 }
 
-#[cfg(feature = "test-listener")]
-fn start_server(hub: &moe_host::hub::Hub, port: u16) -> Option<net::Server> {
-    match net::start(hub.clone(), port, net::Config::default()) {
-        Ok(s) => Some(s),
-        Err(e) => {
-            tracing::warn!(error = %e, "remote.enabled is set but the network server did not start");
-            None
-        }
+/// Opens the server, or says why not. It needs a device already paired: with none, every token would be refused anyway, and a listener
+/// nobody can use is a surface for nothing.
+fn start_server(hub: &moe_host::hub::Hub, handle: &moe_host::actor::HostHandle, port: u16, data_dir: &std::path::Path) -> (Option<net::Server>, Option<String>) {
+    let refuse = |why: String| {
+        tracing::warn!("--listen given, but no listener is opened: {why}");
+        (None, Some(why))
+    };
+    let db = match moe_db::Db::open_default() {
+        Ok(db) => db,
+        Err(e) => return refuse(format!("the device store did not open: {e}")),
+    };
+    let auth = auth::Auth::new(db, auth::system_clock(), auth::AuthConfig::default(), Some(cli::audit_file(data_dir)));
+    if auth.device_count() == 0 {
+        return refuse("no device is paired; run `moe-daemon pair` first".into());
     }
-}
-
-#[cfg(not(feature = "test-listener"))]
-fn start_server(hub: &moe_host::hub::Hub, port: u16) -> Option<net::Server> {
-    if let Err(e) = net::start(hub.clone(), port) {
-        tracing::warn!(error = %e, "remote.enabled is set, but no listener is opened");
+    let mut cfg = net::Config::new(auth, net::Role::Main);
+    let h = handle.clone();
+    cfg.project_roots = Some(std::sync::Arc::new(move || h.call("project_roots", |host| host.projects.clone()).unwrap_or_default()));
+    match net::start(hub.clone(), port, cfg) {
+        Ok(s) => (Some(s), None),
+        Err(e) => refuse(format!("bind: {e}")),
     }
-    None
 }
 
 fn server_addr(server: Option<&net::Server>) -> Option<String> {
