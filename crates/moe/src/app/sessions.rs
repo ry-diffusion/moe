@@ -115,7 +115,7 @@ impl Moe {
     pub(super) fn finish_rename(&mut self, cx: &mut Context<Self>) {
         let Some(id) = self.renaming.take() else { return };
         let v = self.rename_input.read(cx).value().trim().to_string();
-        self.door_rename_session(id, &v);
+        self.door_rename_session(id, &v, cx);
         cx.notify();
     }
 
@@ -412,23 +412,26 @@ impl Moe {
     /// One target for the whole set: a mixed selection (a shift-click range over archived rows)
     /// never un-archives the rows that were already archived.
     pub fn archive_sessions(&mut self, ids: Vec<u64>, cx: &mut Context<Self>) {
-        self.door_archive_sessions(&ids);
-        self.selected_sessions.clear();
+        self.door_archive_sessions(&ids, cx);
+        // Posted after the archive, so the Host runs it after: a card an archived worker left in needs_you stops holding a WIP slot.
         self.release_orphaned_leases(cx);
+        self.selected_sessions.clear();
         cx.notify();
     }
 
     /// Deletes sessions for good: agent stopped, rows and slices dropped through `store::delete`
     /// (which forgets the save bookkeeping, so nothing re-seeds or resurrects them), and every
     /// in-memory trace gone: selection, Back/Forward history, caches and pending queues (ADR 0038).
+    /// The rows leave the sidebar at once; the traces go when the Host has deleted (card #536).
     pub fn delete_sessions(&mut self, ids: Vec<u64>, cx: &mut Context<Self>) {
-        let moe_host::sessions::Deleted { ids: drop_set, keys, .. } = self.door_delete_sessions(ids);
-        let gone_keys: HashSet<&str> = keys.iter().map(String::as_str).collect();
-        self.nav.forget(|e| matches!(e, Screen::Session(k) if gone_keys.contains(k.as_str())));
-        self.save_nav();
-        self.forget_session_caches(&drop_set);
-        drop_selection(&mut self.selected_sessions, &mut self.last_selected_session, &drop_set);
-        cx.notify();
+        self.door_delete_sessions(ids, cx, |this, deleted, _cx| {
+            let moe_host::sessions::Deleted { ids: drop_set, keys, .. } = deleted;
+            let gone_keys: HashSet<&str> = keys.iter().map(String::as_str).collect();
+            this.nav.forget(|e| matches!(e, Screen::Session(k) if gone_keys.contains(k.as_str())));
+            this.save_nav();
+            this.forget_session_caches(&drop_set);
+            drop_selection(&mut this.selected_sessions, &mut this.last_selected_session, &drop_set);
+        });
     }
 
     // ---- user actions -------------------------------------------------------
@@ -459,9 +462,8 @@ impl Moe {
 
     /// Drag-reorder in the sidebar: puts `moved` right before `before`, and remembers it.
     pub fn move_session(&mut self, moved: u64, before: u64, cx: &mut Context<Self>) {
-        if self.door_move_session(moved, before) {
-            cx.notify();
-        }
+        self.door_move_session(moved, before);
+        cx.notify();
     }
 
     pub fn create_session(&mut self, agent: AgentKind, cwd: PathBuf, parent: Option<u64>, cx: &mut Context<Self>) -> u64 {

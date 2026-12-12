@@ -13,6 +13,7 @@ impl Moe {
     pub(crate) fn hcall<R: Send>(&mut self, name: &'static str, f: impl FnOnce(&mut moe_host::host::Host) -> R + Send) -> R {
         let r = self.host.call(name, f).unwrap_or_else(|| panic!("the host actor is unavailable ({name})"));
         self.snap = self.host.snapshot();
+        self.opt_rebuild();
         r
     }
 
@@ -39,6 +40,7 @@ impl Moe {
     /// Takes the snapshot the actor published last, without drawing.
     pub(crate) fn door_take_snapshot(&mut self) {
         self.snap = self.host.snapshot();
+        self.opt_rebuild();
     }
 
     /// Re-reads the snapshot the actor published and draws it. The wake-up is a hint, the snapshot is the truth: calling this twice,
@@ -47,6 +49,7 @@ impl Moe {
         let fresh = self.host.snapshot();
         if !Arc::ptr_eq(&fresh, &self.snap) {
             self.snap = fresh;
+            self.opt_rebuild();
             self.sync_mirror();
             cx.notify();
         }
@@ -316,7 +319,10 @@ impl Moe {
     // ---- sessions: the read-model and the edit door, and what the session screens ask ----
     /// The read model of the sessions (card #460). #502 replaces what is behind it with the session mirror.
     pub(crate) fn door_sessions(&self) -> &dyn moe_proto::SessionsRead {
-        &*self.snap
+        match &self.opt_view {
+            Some(v) => v,
+            None => &*self.snap,
+        }
     }
 
     pub(crate) fn door_current_id(&self) -> Option<u64> {
@@ -341,7 +347,10 @@ impl Moe {
     /// The session on screen as the Host's own type. Kept for the callers that still read `Session` fields; they move to
     /// `current()` (a read model) as they are touched.
     pub(crate) fn door_cur(&self) -> Option<&moe_host::session::Session> {
-        self.door_current_id().and_then(|id| self.snap.session(id))
+        self.door_current_id().and_then(|id| match &self.opt_view {
+            Some(v) => v.session(id),
+            None => self.snap.session(id),
+        })
     }
 
     pub(crate) fn door_edit(&mut self, sid: u64, edit: super::SessionEdit) -> Option<super::Edited> {
@@ -364,36 +373,38 @@ impl Moe {
         });
     }
 
-    pub(crate) fn door_rename_session(&mut self, id: u64, title: &str) {
+    /// Shown at once, decided on the Host, taken back if it refuses (card #536): the sidebar and the header never wait for the actor.
+    pub(crate) fn door_rename_session(&mut self, id: u64, title: &str, cx: &mut gpui::Context<Self>) {
+        if title.is_empty() {
+            return;
+        }
         let title = title.to_owned();
-        self.hcall("door_rename_session", move |host| {
-            let title = title.as_str();
-        host.rename_session(id, title);
-        });
+        let token = self.opt_begin(super::optimistic::Opt::Rename { id, title: title.clone() });
+        let reply = self.hcall_async("door_rename_session", move |host| host.rename_session(id, &title));
+        self.opt_settle(token, reply, cx);
     }
 
+    /// From the snapshot (card #536): what a fork starts from.
     pub(crate) fn door_fork_seed(&self, sid: u64, upto: Option<usize>) -> Option<moe_host::sessions::ForkSeed> {
-        self.hread("door_fork_seed", move |host| {
-        host.fork_seed(sid, upto)
-        })
+        self.snap.session(sid).map(|s| moe_host::sessions::fork_seed_of(s, upto))
     }
 
-    pub(crate) fn door_plant_fork(&mut self, id: u64, seed: moe_host::sessions::ForkSeed) {
-        self.hcall("door_plant_fork", move |host| {
-        host.plant_fork(id, seed);
+    /// Posted (card #536): the new session exists already (its id came back from the insert), so the Host plants the conversation in it
+    /// in the mailbox's order, before anything the shell posts next for it.
+    pub(crate) fn door_plant_fork(&self, id: u64, seed: moe_host::sessions::ForkSeed) {
+        self.hpost("door_plant_fork", move |host| host.plant_fork(id, seed));
+    }
+
+    /// Posted (card #536): the composer is filled from the snapshot's copy of the message, the Host cuts the conversation and saves.
+    pub(crate) fn door_rewind_session(&self, sid: u64, idx: usize) {
+        self.hpost("door_rewind_session", move |host| {
+            host.rewind_session(sid, idx);
         });
     }
 
-    pub(crate) fn door_rewind_session(&mut self, sid: u64, idx: usize) {
-        self.hcall("door_rewind_session", move |host| {
-        host.rewind_session(sid, idx);
-        });
-    }
-
-    pub(crate) fn door_halt_session(&mut self, sid: u64) {
-        self.hcall("door_halt_session", move |host| {
-        host.halt_session(sid);
-        });
+    /// Posted: the Host stops the agent and saves, in the mailbox's order (card #536).
+    pub(crate) fn door_halt_session(&self, sid: u64) {
+        self.hpost("door_halt_session", move |host| host.halt_session(sid));
     }
 
     pub(crate) fn door_stop_all_agents(&self) {
@@ -403,37 +414,51 @@ impl Moe {
     }
 
     /// What a side chat forks from: the main session's agent, folder, title and a markdown of its conversation.
+    /// From the snapshot (card #536): the main session's agent, folder, title and a markdown of its conversation.
     pub(crate) fn door_side_fork_source(&self, main: u64) -> Option<(moe_acp::AgentKind, std::path::PathBuf, String, String)> {
-        self.hread("door_side_fork_source", move |host| {
-        let m = host.session(main)?;
+        let m = self.snap.session(main)?;
         Some((m.agent, m.cwd.clone(), m.display_title().to_string(), moe_host::sessions::transcript_markdown(m)))
-        })
     }
 
-    /// Waits: the reply of `Command::Archive` reports the state the archive left (kept for #507, which gives it an async answer).
-    pub(crate) fn door_archive_sessions(&mut self, ids: &[u64]) {
+    /// Shown at once, decided on the Host, taken back if it refuses (card #536). One target for the whole set, as the Host computes it
+    /// (`archive_target`): the sidebar shows the same.
+    pub(crate) fn door_archive_sessions(&mut self, ids: &[u64], cx: &mut gpui::Context<Self>) {
+        let target = moe_host::sessions::archive_target(ids.iter().filter_map(|id| self.sessions().get(*id)).map(moe_proto::SessionRead::archived));
         let ids = ids.to_vec();
-        self.hcall("door_archive_sessions", move |host| {
-            host.archive_sessions(&ids);
+        let token = self.opt_begin(super::optimistic::Opt::Archive { ids: ids.clone(), target });
+        let reply = self.hcall_async("door_archive_sessions", move |host| host.archive_sessions(&ids));
+        self.opt_settle(token, reply, cx);
+    }
+
+    /// Hidden at once, deleted on the Host; `done` runs with what it removed when the Host answers (the shell forgets its own traces),
+    /// and a refusal (nothing deleted) shows the rows again (card #536).
+    pub(crate) fn door_delete_sessions(&mut self, ids: Vec<u64>, cx: &mut gpui::Context<Self>, done: impl FnOnce(&mut Self, moe_host::sessions::Deleted, &mut gpui::Context<Self>) + 'static) {
+        let token = self.opt_begin(super::optimistic::Opt::Delete { ids: ids.clone() });
+        let reply = self.hcall_async("door_delete_sessions", move |host| host.delete_sessions(ids));
+        cx.spawn(async move |this, cx| {
+            let deleted = reply.await;
+            this.update(cx, |this, cx| {
+                this.opt_end(token, deleted.as_ref().is_some_and(|d| !d.ids.is_empty()));
+                if let Some(d) = deleted.filter(|d| !d.ids.is_empty()) {
+                    done(this, d, cx);
+                }
+                cx.notify();
+            })
+            .ok();
+        })
+        .detach();
+    }
+
+    /// Posted (card #536): the Host reorders and remembers it, the sidebar takes the new order from the snapshot.
+    pub(crate) fn door_move_session(&self, moved: u64, before: u64) {
+        self.hpost("door_move_session", move |host| {
+            host.move_session(moved, before);
         });
     }
 
-    pub(crate) fn door_delete_sessions(&mut self, ids: Vec<u64>) -> moe_host::sessions::Deleted {
-        self.hcall("door_delete_sessions", move |host| {
-        host.delete_sessions(ids)
-        })
-    }
-
-    pub(crate) fn door_move_session(&mut self, moved: u64, before: u64) -> bool {
-        self.hcall("door_move_session", move |host| {
-        host.move_session(moved, before)
-        })
-    }
-
+    /// From the snapshot: the worktrees are published with it, so no wait (card #536).
     pub(crate) fn door_in_worktree(&self, cwd: &std::path::Path) -> bool {
-        self.hread("door_in_worktree", move |host| {
-        host.in_worktree(cwd)
-        })
+        self.snap.worktrees.values().flatten().any(|w| w.path == cwd)
     }
 
     pub(crate) fn door_insert_session(&mut self, agent: moe_acp::AgentKind, cwd: std::path::PathBuf, parent: Option<u64>, branch: Option<String>, level: moe_core::Level, mode: &str) -> u64 {
