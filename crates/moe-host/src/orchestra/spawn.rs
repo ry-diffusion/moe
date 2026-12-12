@@ -174,13 +174,24 @@ impl Host {
             .spawn(async move {
                 let design_project = proj.clone();
                 let design = smol::unblock(move || crate::design_link::design_section(&design_project, &frames));
-                let r = smol::unblock(move || ensure_worktree(&proj, id, &base).map(|(_, _, created)| (created, setup_worktree(&proj, &dir, &branch, id, created)))).await;
+                let r = smol::unblock(move || {
+                    ensure_worktree(&proj, id, &base).map(|(_, _, created)| {
+                        let failed = setup_worktree(&proj, &dir, &branch, id, created);
+                        // Only a reused worktree can be behind: a new one was just cut from the base.
+                        let sync = if created { super::BaseSync::default() } else { super::sync_with_base(&dir, &branch, &base, id) };
+                        (failed, sync)
+                    })
+                })
+                .await;
                 match r {
-                    Ok((_, failed)) => {
+                    Ok((failed, sync)) => {
                         if let Some(e) = failed {
                             store::log_card("setup note", id, "note", &e);
                         }
-                        let prompt = prompt + &design.await;
+                        if let Some(n) = &sync.note {
+                            store::log_card("base sync note", id, "note", n);
+                        }
+                        let prompt = prompt + &sync.brief_line.unwrap_or_default() + &design.await;
                         me.post_named("worker_brief", move |h| h.send_system(sid, prompt, "worker"));
                     }
                     Err(e) => me.post_named("worker_not_started", move |h| h.worker_not_started(sid, id, &e)),
