@@ -658,8 +658,7 @@ impl Host {
     /// owns the orchestrator's session.
     pub fn proceed_unreported(&mut self, card: &Card, kind: &'static str, why: &str) {
         if let Some(text) = self.unreported_notice(card, kind, why) {
-            self.done.lock().unwrap_or_else(std::sync::PoisonError::into_inner).coordinator_notes.push((PathBuf::from(&card.project), text));
-            self.changes.notify(crate::host::Change::Done);
+            self.park_coordinator_note(PathBuf::from(&card.project), text);
         }
     }
 

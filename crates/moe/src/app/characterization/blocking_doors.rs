@@ -16,7 +16,8 @@ use std::path::Path;
 // #510b: 130 -> 127 (the user's move, the resumed worker and the fenced landing are one actor message each; the pick of a session is posted).
 // #511a: 127 -> 124 (the council runs whole on the actor: admit, finished and the resume plan; the model calls run off it).
 // #511b: 124 -> 119 (consequences on the actor: begin, checked, computed, the unreported notice and the gate, which now answers when the actor has it).
-const BASELINE: usize = 119;
+// #511c: 119 -> 114 (integrate on the actor: request, the end, the ADR commits, the cleanup and the running flag, which is read from the snapshot; the result arrives by Done and a toast).
+const BASELINE: usize = 114;
 
 fn door() -> String {
     std::fs::read_to_string(Path::new(env!("CARGO_MANIFEST_DIR")).join("src/app/host_door.rs")).expect("host_door.rs")

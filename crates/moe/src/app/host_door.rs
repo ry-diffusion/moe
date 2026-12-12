@@ -624,29 +624,9 @@ impl Moe {
 // Each call is one Command for the mailbox in #502: owned arguments, owned results, nothing borrowed from the Host.
 impl Moe {
     // integrate (ADR 0041, 0043)
-    pub(crate) fn door_integrated(&mut self, id: i64, project: &std::path::Path, r: Result<String, String>) -> moe_host::orchestra::integrate::IntegrateOutcome {
-        self.hcall("door_integrated", move |host| {
-        host.integrated(id, project, r)
-        })
-    }
-
-    pub(crate) fn door_take_adr_commits(&mut self) -> Vec<(std::path::PathBuf, Option<i64>, moe_host::orchestra::AdrCommit)> {
-        self.hcall("door_take_adr_commits", move |host| {
-        host.take_adr_commits()
-        })
-    }
-
-    pub(crate) fn door_integrated_cleanup(&mut self, id: i64, project: &std::path::Path) -> Option<moe_host::orchestra::integrate::Sweep> {
-        self.hcall("door_integrated_cleanup", move |host| {
-        host.integrated_cleanup(id, project)
-        })
-    }
-
-    /// Whether an integrate is running (the target sweep leaves integrate targets alone meanwhile, card #495).
+    /// Whether an integrate is running (the target sweep leaves integrate targets alone meanwhile, card #495): read from the published snapshot.
     pub(crate) fn door_integrating(&self) -> bool {
-        self.hread("door_integrating", move |host| {
-        host.integrating.is_some()
-        })
+        self.snap.integrating.is_some()
     }
 
     // who is who
@@ -847,15 +827,6 @@ impl Moe {
 
 impl Moe {
     // ---- autopilot (ADR 0052) ----
-    pub(crate) fn door_autopilot_landed(&self, id: i64, project: &std::path::Path) {
-        let project = project.to_path_buf();
-        self.hpost("door_autopilot_landed", move |host| {
-            let project = project.as_path();
-        host.autopilot_landed(id, project);
-        });
-    }
-
-    /// A deferred tick is wanted: true when the caller schedules it, false when one is queued already.
     pub(crate) fn door_autopilot_soon_begin(&mut self) -> bool {
         self.hcall("door_autopilot_soon_begin", move |host| {
         !std::mem::replace(&mut host.autopilot.queued, true)
@@ -1111,12 +1082,6 @@ impl Moe {
         }
         host.sessions.retain(|s| s.id != sid);
         });
-    }
-
-    pub(crate) fn door_request_integrate(&mut self, id: i64, project: &std::path::Path) -> Result<moe_host::orchestra::integrate::IntegrateJob, moe_host::orchestra::integrate::IntegrateRefusal> {
-        self.hcall("door_request_integrate", move |host| {
-        host.request_integrate(id, project)
-        })
     }
 
     pub(crate) fn door_projects(&self) -> Vec<std::path::PathBuf> {

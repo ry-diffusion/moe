@@ -1,45 +1,37 @@
 use std::path::Path;
 
 use gpui::Context;
-use moe_host::orchestra::integrate::{IntegrateOutcome, Sweep};
+use moe_host::agent_event::UiEffect;
+use moe_host::orchestra::integrate::IntegrateEnd;
 
 use crate::app::Moe;
-use moe_host::orchestra::{clean_integrate_target, remove_worktree};
 
 impl Moe {
-    /// An integrate ended: the host applies it ([`moe_host::orchestra::integrate::IntegrateOutcome`]); the shell moves
-    /// the card, tells the coordinator and runs the cleanups off the UI thread.
-    pub(super) fn integrated(&mut self, id: i64, project: &Path, r: Result<String, String>, cx: &mut Context<Self>) {
-        let outcome = self.door_integrated(id, project, r);
-        // Success or failure, the checkout is free again: commit the ADRs that waited.
-        for (p, card, commit) in self.door_take_adr_commits() {
+    /// Asks the Host to integrate card `id` (card #511, ADR 0051): the Host decides, starts the merge and the gates on its runtime and answers
+    /// with the refusal or "integrating ...". Nothing here waits; the end comes back through `Done` ([`Self::apply_integrated`]).
+    pub(crate) fn integrate_async(&self, id: i64, project: &Path) -> impl std::future::Future<Output = Result<String, String>> + Send + 'static + use<> {
+        let project = project.to_path_buf();
+        let reply = self.hcall_async("integrate", move |host| host.integrate_start(id, &project));
+        async move { reply.await.unwrap_or_else(|| Err("moe is closing".into())) }
+    }
+
+    /// An integrate ended and the Host applied it (the moves, the sweeps, the report, the notice to the orchestrator): the shell commits the
+    /// ADRs that waited for the checkout, now free again.
+    pub(crate) fn apply_integrated(&mut self, end: IntegrateEnd, cx: &mut Context<Self>) {
+        for (p, card, commit) in end.adr_commits {
             super::spawn_adr_commit(p, card, commit, cx);
         }
-        match outcome {
-            IntegrateOutcome::Landed { .. } => {
-                self.autopilot_landed(id, project);
-                let _ = self.move_card(id, "done", Some("merged and gates pass on the whole"), cx);
-                if let Some(Sweep { project, worktree, branch }) = self.door_integrated_cleanup(id, project) {
-                    cx.background_executor().spawn(async move {
-                        let _ = remove_worktree(&project, &worktree, &branch, id);
-                    }).detach();
-                }
-            }
-            IntegrateOutcome::RefreshReport => {
-                if let Some(card) = self.cached_card(id) {
-                    self.consequences_before_integrate(&card, false);
-                }
-            }
-            IntegrateOutcome::NoSpace { note } => {
-                // The private target is the biggest thing Moe owns here: drop it so the room comes back (ADR 0041).
-                let p = project.to_path_buf();
-                cx.background_executor().spawn(async move { clean_integrate_target(&p) }).detach();
-                self.notify_coordinator(project, format!("[moe] {note}"), false, cx);
-            }
-            IntegrateOutcome::SendBack { note } => {
-                let _ = self.move_card(id, "building", Some(&note), cx);
-            }
-        }
         cx.notify();
+    }
+
+    /// The toast of an integrate (a [`UiEffect`] the Host asked for).
+    pub(crate) fn integrate_toast(&mut self, effect: UiEffect, cx: &mut Context<Self>) {
+        let UiEffect::Integrated { card, landed, note } = effect else { return };
+        let (title, body, color) = if landed {
+            (self.i18n.ta("integrate-landed", &[("n", card.into())]), None, moe_plugins::wit_ui::Color::Green)
+        } else {
+            (self.i18n.ta("integrate-failed", &[("n", card.into())]), Some(note), moe_plugins::wit_ui::Color::Amber)
+        };
+        self.notify_simple("integrate-ended", title, body, color, cx);
     }
 }
