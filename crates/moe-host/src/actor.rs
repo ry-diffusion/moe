@@ -421,6 +421,19 @@ impl HostHandle {
         self.send_and_wait(name, false, true, move |h| f(h))
     }
 
+    /// Tests only (card #554): [`Self::call`] for a test that sets the Host up or waits for it, so the tests do not hold `call` open once the
+    /// shell's own doors stop using it (#545). Not for the shell.
+    #[doc(hidden)]
+    pub fn test_call<R: Send>(&self, name: &'static str, f: impl FnOnce(&mut Host) -> R + Send) -> Option<R> {
+        self.send_and_wait(name, true, true, f)
+    }
+
+    /// Tests only: [`Self::read`] for a test that waits for the mailbox to drain (the barrier of `settle` and `served`). Not for the shell.
+    #[doc(hidden)]
+    pub fn test_read<R: Send>(&self, name: &'static str, f: impl FnOnce(&Host) -> R + Send) -> Option<R> {
+        self.send_and_wait(name, false, true, move |h| f(h))
+    }
+
     /// Registers `f` to run on the actor after every message and every [`Self::wake`].
     pub fn set_hook(&self, f: impl FnMut(&mut Host) + Send + 'static) {
         self.queued.fetch_add(1, Ordering::Relaxed);

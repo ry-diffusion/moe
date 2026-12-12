@@ -344,14 +344,14 @@ impl Moe {
 
     /// Collapses or expands the queued messages of a session (a write the composer asks for).
     pub fn toggle_queue_collapsed(&mut self, sid: u64, cx: &mut Context<Self>) {
-        if self.edit(sid, SessionEdit::ToggleQueueCollapsed).is_some() {
-            cx.notify();
-        }
+        self.post_edit(sid, SessionEdit::ToggleQueueCollapsed);
+        cx.notify();
     }
 
-    /// Changes session `sid` by naming the change; the host applies it (card #462). The shell holds no `&mut Session`.
-    pub fn edit(&mut self, sid: u64, edit: SessionEdit) -> Option<Edited> {
-        self.door_edit(sid, edit)
+    /// Changes session `sid` by naming the change; the host applies it (card #462). The shell holds no `&mut Session` and never waits: a
+    /// change whose answer nobody reads is posted here, one with an answer is awaited in a spawn (`door_edit_async`, card #554).
+    pub fn post_edit(&self, sid: u64, edit: SessionEdit) {
+        self.door_edit_post(sid, edit);
     }
 
     pub fn toggle_open(&mut self, sid: u64, idx: usize, cx: &mut Context<Self>) {
@@ -471,7 +471,7 @@ impl Moe {
         let id = self.create_background_session(agent, cwd, parent, branch, cx);
         if parent.is_none() {
             let (model, effort) = (self.new_model.take(), self.new_effort.take());
-            self.edit(id, SessionEdit::SetChoice { model, effort });
+            self.post_edit(id, SessionEdit::SetChoice { model, effort });
             if let Some(key) = self.sessions().get(id).map(|s| s.key().to_string()) {
                 let at = self.current_screen();
                 self.nav.record(&at, Screen::Session(key));
@@ -522,16 +522,24 @@ impl Moe {
     }
 
     fn clear_with(&mut self, id: u64, instructions: Option<String>, coordinator: bool, cx: &mut Context<Self>) {
-        if self.edit(id, SessionEdit::Clear { instructions }).is_none() {
-            return;
-        }
-        self.door_forget_coord_notices(id);
-        self.persist_pending();
-        self.open.retain(|(sid, _)| *sid != id);
-        tracing::info!(id, coordinator, "session cleared");
-        self.forget_session_caches(&HashSet::from([id]));
-        self.save(id);
-        cx.notify();
+        let cleared = self.door_edit_async(id, SessionEdit::Clear { instructions });
+        cx.spawn(async move |this, cx| {
+            // None: the Host has no such session. What follows posts to the Host, after the clear in the mailbox's order.
+            if cleared.await.is_none() {
+                return;
+            }
+            this.update(cx, |this, cx| {
+                this.door_forget_coord_notices(id);
+                this.persist_pending();
+                this.open.retain(|(sid, _)| *sid != id);
+                tracing::info!(id, coordinator, "session cleared");
+                this.forget_session_caches(&HashSet::from([id]));
+                this.save(id);
+                cx.notify();
+            })
+            .ok();
+        })
+        .detach();
     }
 }
 

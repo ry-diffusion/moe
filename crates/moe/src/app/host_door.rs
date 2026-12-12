@@ -34,7 +34,8 @@ impl Moe {
     /// and before the writer closes, so a post of the queue made just before leaving is not lost. Tests use it as their barrier.
     /// False when the actor is gone.
     pub(crate) fn barrier(&self) -> bool {
-        self.host.read("barrier", |_| ()).is_some()
+        // A message that answers when the actor reaches it: everything posted before it has run. Not `call`/`read` of the handle (card #554).
+        futures::executor::block_on(self.host.call_async("barrier", |_| ())).is_some()
     }
 
     /// Takes the snapshot the actor published last, without drawing.
@@ -91,6 +92,14 @@ impl Moe {
     pub(crate) fn door_edit_async(&self, sid: u64, edit: super::SessionEdit) -> impl std::future::Future<Output = Option<super::Edited>> + Send + 'static + use<> {
         let reply = self.hcall_async("door_edit_async", move |host| host.edit(sid, edit));
         async move { reply.await.flatten() }
+    }
+
+    /// `SessionEdit` nobody waits for (card #554): posted in the mailbox's order, the actor republishes and wakes the UI. For the edits whose
+    /// `Edited` the caller ignores; a later post of the shell (a save, the queue to persist) runs after it.
+    pub(crate) fn door_edit_post(&self, sid: u64, edit: super::SessionEdit) {
+        self.hpost("door_edit_post", move |host| {
+            host.edit(sid, edit);
+        });
     }
 
     /// After a restart: the Host sends what the coordinators had waiting (card #512).
@@ -331,12 +340,6 @@ impl Moe {
         self.door_current_id().and_then(|id| match &self.opt_view {
             Some(v) => v.session(id),
             None => self.snap.session(id),
-        })
-    }
-
-    pub(crate) fn door_edit(&mut self, sid: u64, edit: super::SessionEdit) -> Option<super::Edited> {
-        self.hcall("door_edit", move |host| {
-        host.edit(sid, edit)
         })
     }
 

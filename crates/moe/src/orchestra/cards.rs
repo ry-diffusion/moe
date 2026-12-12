@@ -456,7 +456,7 @@ impl Moe {
                     }
                     let (Some(base), Some(brief)) = (base_branch(std::path::Path::new(&card.project)), moe_host::orchestra::autopilot::last_brief(id)) else { continue };
                     // The unsent brief is already in the transcript; sending it again must not show it twice.
-                    this.edit(sid, SessionEdit::PopUnsentBrief);
+                    this.post_edit(sid, SessionEdit::PopUnsentBrief);
                     tracing::info!(sid, card = id, "resuming a worker whose brief never went out");
                     this.door_start_worker_brief(sid, id, PathBuf::from(&card.project), base, card.lease_epoch, brief);
                 }

@@ -96,7 +96,7 @@ impl Moe {
             self.council_permission(sid, idx);
         }
         // Work the agent does on its own (a background task woke it) counts as activity.
-        self.edit(sid, SessionEdit::TouchActivityIfAwake);
+        self.post_edit(sid, SessionEdit::TouchActivityIfAwake);
         // The host path (ADR 0049, 1.6): what the fold just changed reaches the client mirror as events.
         if moe_host::read::host_sessions_enabled() {
             self.sync_session_mirror(cx);
@@ -140,8 +140,15 @@ impl Moe {
     /// Fires a silent `/compact` while a Claude session is idle (just before the 1h prompt cache expires).
     pub fn start_idle_compaction(&mut self, sid: u64, cx: &mut Context<Self>) {
         let asleep = self.sleeping_until(sid).is_some();
-        let Some(Edited::Started(true)) = self.edit(sid, SessionEdit::StartIdleCompaction { asleep }) else { return };
-        self.send_blocks(sid, vec![json!({"type": "text", "text": "/compact"})], cx);
-        cx.notify();
+        let started = self.door_edit_async(sid, SessionEdit::StartIdleCompaction { asleep });
+        cx.spawn(async move |this, cx| {
+            let Some(Edited::Started(true)) = started.await else { return };
+            this.update(cx, |this, cx| {
+                this.send_blocks(sid, vec![json!({"type": "text", "text": "/compact"})], cx);
+                cx.notify();
+            })
+            .ok();
+        })
+        .detach();
     }
 }

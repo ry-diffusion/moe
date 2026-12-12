@@ -65,7 +65,7 @@ impl Moe {
             let id = self.create_session(agent, cwd, Some(main), cx);
             // Claude's /btw: a quiet fork on a small model, no orchestrator, never
             // auto-approved, and nothing it says goes back to the main conversation.
-            self.edit(id, moe_host::edit::SessionEdit::Assign(moe_host::edit::Assign {
+            self.post_edit(id, moe_host::edit::SessionEdit::Assign(moe_host::edit::Assign {
                 role: Some("side"),
                 title: Some(format!("↳ {title}")),
                 level: Some(moe_core::Level::Off),
