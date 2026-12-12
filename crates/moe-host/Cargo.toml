@@ -15,6 +15,7 @@ test-support = ["moe-db/test-support"]
 serde.workspace = true
 serde_json.workspace = true
 tracing.workspace = true
+thiserror.workspace = true
 jiff.workspace = true
 sha2.workspace = true
 base64.workspace = true

@@ -315,25 +315,7 @@ impl Moe {
         let (builtin_dir, user_dir) = (moe_host::plugin_glue::builtin_plugins_dir(), moe_plugins::plugins_dir());
         let plugins = moe_plugins::Host::start(&builtin_dir, &user_dir, &s.plugins, &s.plugin_approved, lang.code());
         let cwd = s.cwd.clone().filter(|p| p.is_dir()).unwrap_or_else(moe_db::home_dir);
-        let mut h = moe_host::host::Host::with_plugins(plugins);
-        h.thinking_display = s.thinking_display.clone().unwrap_or_else(|| "summarized".into());
-        h.set_lang(lang);
-        h.plugin_overrides = s.plugins.clone();
-        h.plugin_approved = s.plugin_approved.clone();
-        h.perm_rules = moe_host::perm::load_rules();
-        h.check_watches = moe_host::checks::load();
-        h.keep_awake_mode = s.keep_awake.unwrap_or_default();
-        h.sleeps = moe_host::store::read("load sleeps", |db| db.setting("sleeps")).flatten().map_or_default(|t| moe_core::sleep::Sleeps::from_json(&t));
-        h.limit_mode = moe_core::sleep::LimitMode::from_code(s.limit_mode.as_deref());
-        h.auto_continue = s.auto_continue.unwrap_or(false);
-        h.agent_profiles = moe_host::accounts::load_profiles();
-        h.project_names = s.names.clone();
-        h.custom_icons = s.icons.clone();
-        h.projects.clone_from(&s.projects);
-        h.cards_by_id = Arc::new(boot.cards.iter().map(|c| (c.id, c.clone())).collect());
-        h.cards_sorted = Arc::new(moe_host::board::sorted_cards(boot.cards.iter().cloned()));
-        h.card_meta = Arc::new(boot.meta);
-        h.council_cache = Arc::new(boot.council);
+        let h = moe_host::lifecycle::boot_host(&s, lang, plugins, boot);
         let done = h.done.clone();
         let host_actor = moe_host::actor::HostActor::start(h);
         // The in-process hub is served on the actor's thread after each message (card #502): a client's command wakes it.
