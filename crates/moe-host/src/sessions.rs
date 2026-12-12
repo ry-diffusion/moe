@@ -85,11 +85,13 @@ impl Host {
     /// [`Self::insert_session`] with an id the shell reserved on the handle (card #538), so it knew the id before the actor ran.
     #[allow(clippy::too_many_arguments)]
     pub fn insert_session_with(&mut self, id: u64, agent: AgentKind, cwd: PathBuf, parent: Option<u64>, branch: Option<String>, level: Level, mode: &str) -> u64 {
-        let mut s = Session::new(id, agent, cwd, level);
-        s.parent = parent;
-        s.branch_name = branch;
-        s.perm_mode = mode.to_string();
-        tracing::info!(id, agent = agent.code(), cwd = %s.cwd.display(), ?parent, "session created");
+        self.adopt_session(fresh_session(id, agent, cwd, parent, branch, level, mode))
+    }
+
+    /// Puts a session the shell built (`fresh_session`, card #552) at the top of the list: the shell showed its read copy already, with the same key.
+    pub fn adopt_session(&mut self, s: Session) -> u64 {
+        let id = s.id;
+        tracing::info!(id, agent = s.agent.code(), cwd = %s.cwd.display(), parent = ?s.parent, "session created");
         self.sessions.insert(0, s);
         id
     }
@@ -212,6 +214,17 @@ impl Host {
         }
         self.save(sid);
     }
+}
+
+/// A new session as the Host will hold it (card #552): the shell builds it to show at once (`Opt::Insert`) and hands the same one
+/// (same key) to the actor, so what is shown and what is published are the one session.
+#[allow(clippy::too_many_arguments)]
+pub fn fresh_session(id: u64, agent: AgentKind, cwd: PathBuf, parent: Option<u64>, branch: Option<String>, level: Level, mode: &str) -> Session {
+    let mut s = Session::new(id, agent, cwd, level);
+    s.parent = parent;
+    s.branch_name = branch;
+    s.perm_mode = mode.to_string();
+    s
 }
 
 #[cfg(test)]
