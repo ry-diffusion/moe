@@ -121,7 +121,7 @@ fn ui_move_against_a_fenced_worker_move(cx: &mut TestAppContext) {
     let task = m.update(vcx, |m, cx| m.move_card_task(id, "inbox", Some("take it back"), cx));
     let moved = super::finish(&m, vcx, task).unwrap();
     assert_eq!((moved.lane.as_str(), moved.session_key.clone(), moved.lease_epoch), ("inbox", None, epoch + 1));
-    assert_eq!(m.update(vcx, |m, _| m.cached_card(id).unwrap().lane), "inbox");
+    assert_eq!(m.update(vcx, |m, _| m.with_host(|h| h.cached_card(id)).unwrap().lane), "inbox");
     let c = db_card(id);
     assert_eq!((c.lane.as_str(), c.session_key, c.lease_epoch, c.note.as_deref()), ("inbox", None, epoch + 1, Some("take it back")));
 
@@ -140,9 +140,9 @@ fn cached_card_falls_back_to_the_database_on_a_miss(cx: &mut TestAppContext) {
     let cached = new_card("/nonexistent/343-cc", "cached");
     let only_db = new_card("/nonexistent/343-cc", "only in the database");
     adopt_card(&m, vcx, cached);
-    assert_eq!(m.update(vcx, |m, _| m.cached_card(cached)).map(|c| c.title), Some("cached".to_string()));
-    assert_eq!(m.update(vcx, |m, _| m.cached_card(only_db)).map(|c| c.title), Some("only in the database".to_string()));
-    assert!(m.update(vcx, |m, _| m.cached_card(9_999_999)).is_none(), "unknown id: None, no recursion");
+    assert_eq!(m.update(vcx, |m, _| m.with_host(|h| h.cached_card(cached))).map(|c| c.title), Some("cached".to_string()));
+    assert_eq!(m.update(vcx, |m, _| m.with_host(|h| h.cached_card(only_db))).map(|c| c.title), Some("only in the database".to_string()));
+    assert!(m.update(vcx, |m, _| m.with_host(|h| h.cached_card(9_999_999))).is_none(), "unknown id: None, no recursion");
 }
 
 /// Card #540: `spawn_coordinator` answers by a future. The call returns before the board is read (nothing exists yet, the UI did not wait),
