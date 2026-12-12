@@ -45,6 +45,14 @@ use std::path::Path;
 // #536g: 49 -> 48 (the drag-reorder is posted; the sidebar takes the order from the snapshot).
 // #536h: 48 -> 47 (a fork's seed is cut from the snapshot's session).
 // #536i: 47 -> 46 (planting a fork's conversation is posted).
+// #537 (g3), the doors of this card, counted in host_door.rs (46 wait today; the spec said ~15, they are 21):
+//   permissions: door_permission_question, door_apply_rule_answer, door_answer_plan;
+//   overturn:    door_overturn_check, door_overturned;
+//   agent:       door_is_current_connection, door_observe_agent_event, door_take_agent_event;
+//   MCP:         door_read_command, door_delivery_how, door_sender_label, door_start_target, door_stop_target, door_resolve_session,
+//                door_list_sessions_data, door_session_data, door_authenticate_call, door_may_dismiss, door_publish_artifact,
+//                door_transcript_tool, door_subscribe_changes.
+// Not this card: door_edit and door_insert_session (#538), and the 23 that are the lifecycle, the startup reads, plugins, keep-awake and profiles.
 const BASELINE: usize = 46;
 
 fn door() -> String {
