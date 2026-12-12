@@ -563,16 +563,14 @@ impl Moe {
         });
     }
 
-    pub(crate) fn door_overturn_check(&self, id: i64) -> Result<(moe_db::CouncilDecision, String), moe_host::orchestra::council::OverturnRefusal> {
-        self.hread("door_overturn_check", move |host| {
-        host.overturn_check(id)
-        })
+    /// Checks an overturn before the atomic flip, answered by a future (card #537): the decision and its project, or why it is refused.
+    pub(crate) fn door_overturn_check(&self, id: i64) -> impl std::future::Future<Output = Option<Result<(moe_db::CouncilDecision, String), moe_host::orchestra::council::OverturnRefusal>>> + Send + 'static + use<> {
+        self.hcall_async("door_overturn_check", move |host| host.overturn_check(id))
     }
 
-    pub(crate) fn door_overturned(&mut self, d: &moe_db::CouncilDecision, id: i64) -> moe_host::orchestra::council::OverturnPlan {
-        self.hcall("door_overturned", move |host| {
-        host.overturned(d, id)
-        })
+    /// The flip landed: what it does to the card and the worker, decided on the Host and answered by a future (card #537).
+    pub(crate) fn door_overturned(&self, d: moe_db::CouncilDecision, id: i64) -> impl std::future::Future<Output = Option<moe_host::orchestra::council::OverturnPlan>> + Send + 'static + use<> {
+        self.hcall_async("door_overturned", move |host| host.overturned(&d, id))
     }
 
     /// A worker's tool-permission prompt goes to the council (card #537): posted. The Host decides on its own sessions whether the prompt is the
