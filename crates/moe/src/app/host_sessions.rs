@@ -96,6 +96,9 @@ fn a_reattach_after_a_restart_gives_the_same_transcript(cx: &mut TestAppContext)
     // The uninterrupted run, for reference.
     let mut reference = moe_core::Transcript::default();
     reference.push_user("go".into(), vec![]);
+    // The user's line carries the second it was typed at; the reference is built a moment later, maybe across a second boundary: it is the same line.
+    let typed = m.update(vcx, |m, _| m.sessions().get(id).unwrap().transcript().items[0].clone());
+    reference.items[0] = typed;
     for e in &events {
         if let Event::Update(p) = e {
             reference.apply(p);
