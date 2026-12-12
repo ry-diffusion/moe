@@ -3,6 +3,7 @@
 use color_eyre::eyre::{Result, eyre};
 
 const USAGE: &str = "usage: moe-daemon run [--expect-data-dir-under <dir>]
+       moe-daemon install [--dry-run] [--no-start] [--unit-dir <dir>]   (Linux: a systemd --user service, Restart=on-failure)
 
 Runs Moe's core with no window: the Host, the store, plugins and the sessions MCP socket. No network listener is opened.
 Stops on SIGTERM or SIGINT after saving; agent holders keep running.
@@ -23,6 +24,20 @@ fn main() -> Result<()> {
         }
         Some("--version" | "-V") => {
             println!("moe-daemon {}", moe_core::version::full());
+            Ok(())
+        }
+        Some("install") => {
+            let mut opts = moe_daemon::service::InstallOptions::default();
+            let mut rest = args[1..].iter();
+            while let Some(a) = rest.next() {
+                match a.as_str() {
+                    "--dry-run" => opts.dry_run = true,
+                    "--no-start" => opts.no_start = true,
+                    "--unit-dir" => opts.unit_dir = Some(rest.next().ok_or_else(|| eyre!(USAGE))?.into()),
+                    _ => return Err(eyre!("unknown argument {a}\n{USAGE}")),
+                }
+            }
+            print!("{}", moe_daemon::service::install(&opts).map_err(|e| eyre!("{e}"))?);
             Ok(())
         }
         Some("run") => {
