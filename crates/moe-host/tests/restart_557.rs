@@ -150,3 +150,61 @@ fn an_idle_coordinator_wakes_when_a_notice_is_queued_for_it() {
     assert_eq!(count(&fake.prompts(), "card #554 needs you"), 1, "{}", fake.prompts());
     assert!(h.read("queue", |host| host.coord_queue.get(&2).is_none_or(Vec::is_empty)).unwrap());
 }
+
+/// `pending_queues` exactly as a build before this card saved it (no `files`, no `retries`): a worker's queued message and buffered
+/// prompt, a stored notice and a stored digest for the coordinator.
+const OLD_ROWS: &str = r##"{"queued":{"worker-557":[{"text":"after the build","images":[]},{"text":"a note","images":[],"system":"note"}]},"prompts":{"worker-557":[[{"text":"p1","type":"text"}]]},"coord_queue":{"coord-557-old":["card #554 needs you"]},"coord_later":{"coord-557-old":[{"key":"552","line":"#552 → done"}]}}"##;
+
+/// The new build reads rows an old one wrote (temp store, never the user's moe.db): nothing is lost, the notice and the digest each reach the
+/// agent once, what the new build saves back has the old shape, and a build that only knows the old shape reads it.
+#[test]
+fn rows_saved_by_the_old_format_restore_and_deliver_with_nothing_lost() {
+    let _one = ONE_AT_A_TIME.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+    let fake = Fake::start("moe-557-old-rows");
+    moe_host::store::with("test: old pending rows", |db| db.set_setting("pending_queues", OLD_ROWS)).expect("the temp store takes the row");
+    let actor = HostActor::start({
+        let mut h = Host::new();
+        h.sessions.push(coordinator(4, "coord-557-old", &fake));
+        let mut w = Session::new(5, AgentKind::Claude, fake.dir.to_path_buf(), Level::Off);
+        w.key = "worker-557".into();
+        w.transcript_loaded = false;
+        h.sessions.push(w);
+        h.restore_pending();
+        h
+    });
+    let h = actor.handle();
+    let mut changes = h.call("subscribe", |host| host.changes.subscribe()).unwrap();
+    let worker = h.read("worker", |host| host.session(5).map(|s| (s.queued.iter().map(|m| (m.text.clone(), m.system.clone())).collect::<Vec<_>>(), s.queue.len()))).unwrap();
+    assert_eq!(worker, Some((vec![("after the build".to_string(), None), ("a note".to_string(), Some("note".to_string()))], 1)), "the worker's rows are all back, in order");
+    h.post(Host::flush_restored_coordinators);
+    wait_turn_end(&h, &mut changes, 4);
+    h.post(Host::flush_restored_coordinators);
+    h.read("barrier", |_| ()).unwrap();
+    let sent = fake.prompts();
+    assert_eq!(count(&sent, "card #554 needs you"), 1, "{sent}");
+    assert_eq!(count(&sent, "#552 → done"), 1, "{sent}");
+    moe_host::store::flush();
+    let saved: serde_json::Value = serde_json::from_str(&moe_host::store::load_pending().to_json()).unwrap();
+    let keys: Vec<&str> = saved.as_object().unwrap().keys().map(String::as_str).collect();
+    assert!(keys.iter().all(|k| ["queued", "prompts", "coord_queue", "coord_later", "retries"].contains(k)), "no new top-level key: {keys:?}");
+    assert!(saved["queued"]["worker-557"].as_array().is_some_and(|m| m.len() == 2), "the worker's messages are still stored: {saved}");
+    assert!(saved.get("coord_queue").is_none_or(|c| c.get("coord-557-old").is_none()), "the delivered notice is cleared: {saved}");
+}
+
+/// ADR 0054: an idle coordinator does not hold the Mac awake, whether or not notices wait for it; a working one does, and it lets go when the
+/// turn ends.
+#[test]
+fn an_idle_coordinator_does_not_hold_the_sleep_assertion() {
+    let _one = ONE_AT_A_TIME.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+    let fake = Fake::start("moe-557-awake");
+    let mut h = Host::new();
+    h.sessions.push(coordinator(2, "coord-557-awake", &fake));
+    assert_eq!(h.keep_awake_working(), 0, "idle, nothing queued");
+    h.coord_queue.insert(2, vec!["a notice that waits".into()]);
+    assert_eq!(h.keep_awake_working(), 0, "idle with a notice queued (queued, not sent)");
+    h.coord_queue.clear();
+    h.sessions[0].running = true;
+    assert_eq!(h.keep_awake_working(), 1, "a turn in flight holds it");
+    h.sessions[0].running = false;
+    assert_eq!(h.keep_awake_working(), 0, "the turn ended");
+}
