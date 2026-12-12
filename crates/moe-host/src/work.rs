@@ -60,8 +60,6 @@ pub struct Done {
     pub reattached: Vec<Reattached>,
     /// Connects that landed (card #514): the Host opened the session and saved it; the shell flushes the queue and listens.
     pub connected: Vec<Connected>,
-    /// Turns that ended (card #512): the Host delivered the prompt and heard the agent; the shell runs what follows a turn (`turn_done`).
-    pub turn_ends: Vec<(u64, Result<serde_json::Value, moe_acp::AcpError>)>,
     /// Automatic continues that go out now (card #508): the shell sends the text.
     pub retry_sends: Vec<crate::retry_host::RetrySend>,
     /// A transient failure that gets no continue: the orchestrator is told (card #508).

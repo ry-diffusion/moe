@@ -6,11 +6,11 @@ use moe_db::{Card, NewCard};
 use serde_json::Value;
 
 use crate::app::{McpStep, Moe};
-use moe_host::edit::{Assign, SessionEdit};
+use moe_host::edit::SessionEdit;
 use moe_host::store;
 use moe_host::orchestra::UNTRUSTED;
-use moe_host::orchestra::cards::{moved_from, head_of_guarded, card_dir, gates_in_flight, reviewer_pick, result_is_current, decide_gate_failure, GateFailureAction, own_card_only, BoardListInputs, board_reads_job, board_list_body, MoveArgs, check_registered_project, is_wrong_repo_note, set_deps_fenced, moved_message};
-use moe_host::orchestra::{short, run_gates, run_in_gate_slot_watched, slot_watchdog, judge_gate_result, GateVerdict, stuck_infra_notice, waiting_for_slot_note, base_branch, reviewer_prompt, project_key, git, wip_limit, list_adrs, write_adr, adr_decision, AdrDecision, adr_on_base, set_base_branch, project_pick, LEASE, setup_worktree, clean_target, max_heal_attempts, extract_gate_failure};
+use moe_host::orchestra::cards::{moved_from, head_of_guarded, card_dir, gates_in_flight, result_is_current, decide_gate_failure, GateFailureAction, own_card_only, BoardListInputs, board_reads_job, board_list_body, MoveArgs, check_registered_project, is_wrong_repo_note, set_deps_fenced, moved_message};
+use moe_host::orchestra::{short, run_gates, run_in_gate_slot_watched, slot_watchdog, judge_gate_result, GateVerdict, stuck_infra_notice, waiting_for_slot_note, base_branch, project_key, git, wip_limit, list_adrs, write_adr, adr_decision, AdrDecision, adr_on_base, set_base_branch, LEASE, setup_worktree, clean_target, max_heal_attempts, extract_gate_failure};
 use super::spawn_adr_commit;
 
 
@@ -293,24 +293,9 @@ impl Moe {
         .detach();
     }
 
-    fn spawn_reviewer(&mut self, card: &Card, cx: &mut Context<Self>) {
-        let Some(dir) = card.worktree.clone().map(PathBuf::from).filter(|d| d.is_dir()) else {
-            let _ = self.move_card(card.id, "ready", Some("gates passed (no worktree to review)"), cx);
-            return;
-        };
-        let project = PathBuf::from(&card.project);
-        let base = base_branch(&project).unwrap_or_else(|| "HEAD~1".into());
-        let parent = self.coordinator(&project);
-        let orch = parent.and_then(|c| self.door_session_agent(c)).unwrap_or(self.agent);
-        let (agent, model) = reviewer_pick(project_pick(&project, "reviewer_agent").as_deref(), project_pick(&project, "reviewer_model"), orch);
-        let sid = self.create_background_session(agent, dir, parent, card.branch.clone(), cx);
-        self.edit(sid, SessionEdit::Assign(Assign { role: Some("reviewer"), model, level: Some(moe_core::Level::Off), card_id: Some(card.id), title: Some(format!("#{} {}", card.id, card.title)), ..Default::default() }));
-        self.save(sid);
-        tracing::info!(card = card.id, sid, "clean-context reviewer started");
-        let frames = store::read("card frames", |db| db.card_frames(card.id)).unwrap_or_default();
-        let prompt = reviewer_prompt(card, &base, card.lease_epoch, &moe_host::orchestra::spec_mitigations(card), moe_host::orchestra::personas::for_card(card.id).as_ref().map(|p| p.name.as_str())) + &moe_host::design_link::review_instructions(&frames);
-        self.send_system(sid, prompt, "worker", cx);
-        self.board_changed(cx);
+    /// The gates passed: the Host starts the clean-context reviewer (card #534). Posted; it never waits.
+    fn spawn_reviewer(&mut self, card: &Card, _cx: &mut Context<Self>) {
+        self.door_spawn_reviewer(card.clone());
     }
 
     /// `now`: the worktree's HEAD when the gates ended, read in the background by the caller.

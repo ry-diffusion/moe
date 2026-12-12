@@ -481,8 +481,8 @@ impl Moe {
         id
     }
 
-    /// A session Moe starts on its own (the clean-context reviewer; the worker's is the Host's, `Host::spawn_worker`, card #533): it neither takes the screen nor the
-    /// model the user is picking in the composer.
+    /// A session the window starts and needs an id for at once (`create_session`: the user's chat, the orchestrator). The ones Moe starts on its own are
+    /// the Host's, with no window: the worker's (`Host::spawn_worker`, card #533) and the reviewer's (`Host::spawn_reviewer`, card #534).
     /// `branch` is the branch the session works on, known by the caller (a card's branch): reading it
     /// here would run git on the main thread.
     pub fn create_background_session(&mut self, agent: AgentKind, cwd: PathBuf, parent: Option<u64>, branch: Option<String>, cx: &mut Context<Self>) -> u64 {
