@@ -13,6 +13,7 @@ impl Moe {
     pub(crate) fn hcall<R: Send>(&mut self, name: &'static str, f: impl FnOnce(&mut moe_host::host::Host) -> R + Send) -> R {
         let r = self.host.call(name, f).unwrap_or_else(|| panic!("the host actor is unavailable ({name})"));
         self.snap = self.host.snapshot();
+        self.opt_rebuild();
         r
     }
 
@@ -39,6 +40,7 @@ impl Moe {
     /// Takes the snapshot the actor published last, without drawing.
     pub(crate) fn door_take_snapshot(&mut self) {
         self.snap = self.host.snapshot();
+        self.opt_rebuild();
     }
 
     /// Re-reads the snapshot the actor published and draws it. The wake-up is a hint, the snapshot is the truth: calling this twice,
@@ -47,6 +49,7 @@ impl Moe {
         let fresh = self.host.snapshot();
         if !Arc::ptr_eq(&fresh, &self.snap) {
             self.snap = fresh;
+            self.opt_rebuild();
             self.sync_mirror();
             cx.notify();
         }
@@ -316,7 +319,10 @@ impl Moe {
     // ---- sessions: the read-model and the edit door, and what the session screens ask ----
     /// The read model of the sessions (card #460). #502 replaces what is behind it with the session mirror.
     pub(crate) fn door_sessions(&self) -> &dyn moe_proto::SessionsRead {
-        &*self.snap
+        match &self.opt_view {
+            Some(v) => v,
+            None => &*self.snap,
+        }
     }
 
     pub(crate) fn door_current_id(&self) -> Option<u64> {
@@ -341,7 +347,10 @@ impl Moe {
     /// The session on screen as the Host's own type. Kept for the callers that still read `Session` fields; they move to
     /// `current()` (a read model) as they are touched.
     pub(crate) fn door_cur(&self) -> Option<&moe_host::session::Session> {
-        self.door_current_id().and_then(|id| self.snap.session(id))
+        self.door_current_id().and_then(|id| match &self.opt_view {
+            Some(v) => v.session(id),
+            None => self.snap.session(id),
+        })
     }
 
     pub(crate) fn door_edit(&mut self, sid: u64, edit: super::SessionEdit) -> Option<super::Edited> {
@@ -364,12 +373,15 @@ impl Moe {
         });
     }
 
-    pub(crate) fn door_rename_session(&mut self, id: u64, title: &str) {
+    /// Shown at once, decided on the Host, taken back if it refuses (card #536): the sidebar and the header never wait for the actor.
+    pub(crate) fn door_rename_session(&mut self, id: u64, title: &str, cx: &mut gpui::Context<Self>) {
+        if title.is_empty() {
+            return;
+        }
         let title = title.to_owned();
-        self.hcall("door_rename_session", move |host| {
-            let title = title.as_str();
-        host.rename_session(id, title);
-        });
+        let token = self.opt_begin(super::optimistic::Opt::Rename { id, title: title.clone() });
+        let reply = self.hcall_async("door_rename_session", move |host| host.rename_session(id, &title));
+        self.opt_settle(token, reply, cx);
     }
 
     pub(crate) fn door_fork_seed(&self, sid: u64, upto: Option<usize>) -> Option<moe_host::sessions::ForkSeed> {

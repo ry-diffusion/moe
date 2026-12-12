@@ -37,7 +37,8 @@ use std::path::Path;
 // #540d: 58 -> 57 (cached_card is gone: the gates, the resume, the council and the design tools ask the Host as a message and decide on the answer; board_list reads its cards and WIP off the UI thread).
 // #540e: 57 -> 56 (/clear on a coordinator reads the board on moe-io and builds its briefing on the Host, awaited in a spawn).
 // #536a: 56 -> 55 (in_worktree is read from the snapshot's worktrees).
-const BASELINE: usize = 55;
+// #536b: 55 -> 54 (rename is optimistic: shown at once over the snapshot, posted, taken back if the Host refuses).
+const BASELINE: usize = 54;
 
 fn door() -> String {
     std::fs::read_to_string(Path::new(env!("CARGO_MANIFEST_DIR")).join("src/app/host_door.rs")).expect("host_door.rs")
