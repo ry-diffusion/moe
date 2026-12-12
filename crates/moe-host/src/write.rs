@@ -159,10 +159,14 @@ impl Host {
 
     /// `AnswerPermission` as one actor message (card #537): the plan is decided and applied where the sessions live, in the order the answers
     /// were posted. An option answers the agent, a form answers its questions, a remembered answer stores the rule (saved) and answers.
-    /// `project` is the session's project path and `skipped` the label of an unanswered question: the shell's, taken from its own state.
+    /// The session is named by key or alias and resolved here, for `caller` (`None`: the user); `skipped` is the label of an unanswered
+    /// question, the shell's.
     #[allow(clippy::too_many_arguments)]
-    pub fn answer_permission(&mut self, sid: u64, index: usize, option_id: Option<String>, answers: Option<moe_proto::Answers>, remember: Option<moe_proto::Remember>, project: &str, skipped: String, i: &moe_i18n::I18n) -> Result<(), Failure> {
+    pub fn answer_permission(&mut self, session: &str, caller: Option<u64>, index: usize, option_id: Option<String>, answers: Option<moe_proto::Answers>, remember: Option<moe_proto::Remember>, skipped: String, i: &moe_i18n::I18n) -> Result<(), Failure> {
         use crate::edit::SessionEdit;
+        let sid = self.resolve_session(session, caller).map_err(missing)?;
+        let project = self.project_of(sid).map_or_default(|p| p.display().to_string());
+        let project = project.as_str();
         match self.answer_plan(sid, index, option_id.as_deref(), answers.is_some(), remember)? {
             AnswerPlan::Option(option) => {
                 self.edit(sid, SessionEdit::AnswerPermission { idx: index, option });
