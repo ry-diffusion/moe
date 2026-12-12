@@ -91,18 +91,18 @@ impl Moe {
     /// calling session, gated by [`may_stop`]; `None` is the user. Shared by `stop_session`, `Stop` and `Cancel`.
     pub(super) fn stop_session(&mut self, from: Option<u64>, id: u64, end: bool, reason: &str, cx: &mut Context<Self>) -> Result<String, String> {
         let target = self.door_stop_target(from, id)?;
-        self.stop_planned(from, id, target, end, reason, cx)
+        Ok(self.stop_planned(from, id, target, end, reason, cx))
     }
 
     /// [`Self::stop_session`] once the Host has checked the caller and named the target (the sessions MCP gets both in its prepare message).
-    pub(super) fn stop_planned(&mut self, from: Option<u64>, id: u64, target: moe_host::write::StopTarget, end: bool, reason: &str, cx: &mut Context<Self>) -> Result<String, String> {
+    pub(super) fn stop_planned(&mut self, from: Option<u64>, id: u64, target: moe_host::write::StopTarget, end: bool, reason: &str, cx: &mut Context<Self>) -> String {
         let moe_host::write::StopTarget { running, card } = target;
         tracing::info!(sid = id, end, reason, from = ?from, "stop_session");
         if running {
             self.cancel_turn(id, cx);
         }
         if !end {
-            return Ok(if running { format!("cancelled: session {id}'s turn stops (closed locally in 5 s if the agent doesn't answer)") } else { format!("session {id} was not running") });
+            return if running { format!("cancelled: session {id}'s turn stops (closed locally in 5 s if the agent doesn't answer)") } else { format!("session {id} was not running") };
         }
         self.edit(id, SessionEdit::HaltAndArchive);
         self.save(id);
@@ -111,7 +111,7 @@ impl Moe {
             self.move_card_task(c.id, "inbox", Some(&format!("worker ended: {reason}")), cx).detach();
         }
         cx.notify();
-        Ok(format!("ended: session {id} stopped and archived{}", card.map_or(String::new(), |c| format!("; card #{c} back to the inbox"))))
+        format!("ended: session {id} stopped and archived{}", card.map_or(String::new(), |c| format!("; card #{c} back to the inbox")))
     }
 
     pub(crate) fn stash_image(&mut self, img: Img) -> ImageRef {

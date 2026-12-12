@@ -439,7 +439,9 @@ fn mcp_tools_do_not_make_the_ui_wait_for_a_busy_host(cx: &mut TestAppContext) {
     session_mut(&m, vcx, kid, |s| s.parent = Some(boss));
     let (hold, held) = std::sync::mpsc::channel::<()>();
     let waits = moe_host::actor::blocking_calls();
-    m.update(vcx, |m, _| m.hpost("test: the Host is busy", move |_| drop(held.recv())));
+    m.update(vcx, |m, _| m.hpost("test: the Host is busy", move |_| {
+        held.recv().ok();
+    }));
     let asks = [req("list_sessions", json!({}), Some("mn-boss")), req("get_session", json!({"session_id": "mn-kid"}), Some("mn-boss")), req("send_message", json!({"session_id": "mn-kid", "message": "hi"}), Some("mn-boss"))];
     let mut pending: Vec<_> = asks.iter().map(|r| Box::pin(m.update(vcx, |m, _| m.door_mcp_prepare(r)))).collect();
     assert_eq!(moe_host::actor::blocking_calls(), waits, "asking the Host did not wait for its mailbox");

@@ -179,7 +179,7 @@ impl Moe {
                 let end = a["end"].as_bool().unwrap_or(false);
                 let reason = a["reason"].as_str().unwrap_or("stopped by its orchestrator");
                 let stop = prep.stop.unwrap_or_else(|| Err("no stop target".into()))?;
-                self.stop_planned(from, id, stop, end, reason, cx)
+                Ok(self.stop_planned(from, id, stop, end, reason, cx))
             }
             "dismiss_task" => {
                 let id = target?;
