@@ -747,6 +747,166 @@ impl Host {
     }
 }
 
+impl Host {
+    /// Runs soon, not now: callers are mid-change (a board change fires inside a spawn or a move). One tick is queued however many ask (card #533).
+    pub fn autopilot_soon(&mut self) {
+        if std::mem::replace(&mut self.autopilot.queued, true) {
+            return;
+        }
+        let Some(me) = self.mailbox.clone() else {
+            self.autopilot.queued = false;
+            return;
+        };
+        self.runtime
+            .spawn(async move {
+                me.post_named("autopilot_soon", |h| {
+                    h.autopilot.queued = false;
+                    h.autopilot_tick();
+                });
+            })
+            .detach();
+    }
+
+    /// Every minute and after each board change, whole on the actor (card #533). One batched read (cards, report revisions, blockers, design
+    /// holds) and the slow probes (git, `df`) run off the actor; the decisions then run on it over those two snapshots, without touching the
+    /// database again. A tick asked while one runs makes it run once more when it ends.
+    pub fn autopilot_tick(&mut self) {
+        if std::mem::replace(&mut self.autopilot.ticking, true) {
+            self.autopilot.rerun = true;
+            return;
+        }
+        super::tmp_sweep::sweep_if_due(self.integrating.is_some());
+        let Some(me) = self.mailbox.clone() else {
+            self.autopilot.ticking = false;
+            return;
+        };
+        self.runtime
+            .spawn(async move {
+                let reads = std::sync::Arc::new(store::read_async("autopilot tick", |db| load_tick(&DbSource(db))).await.unwrap_or_default());
+                me.post_named("autopilot_read", move |h| h.autopilot_read(reads));
+            })
+            .detach();
+    }
+
+    /// The tick's reads landed: the reports that are due start, and the probes the projects need run off the actor.
+    fn autopilot_read(&mut self, reads: std::sync::Arc<TickReads>) {
+        self.consequences_ensure(&reads.cards, &reads.revs);
+        let wanted = self.probe_requests(&reads);
+        let Some(me) = self.mailbox.clone() else {
+            self.autopilot.ticking = false;
+            return;
+        };
+        self.runtime
+            .spawn(async move {
+                let snapshot = smol::unblock(move || Snapshot::gather(wanted)).await;
+                me.post_named("autopilot_decide", move |h| h.autopilot_decide(snapshot, &reads));
+            })
+            .detach();
+    }
+
+    /// The probes landed: every project that has Autopilot on is decided, then the end of the tick (the build and the restart) runs.
+    fn autopilot_decide(&mut self, snapshot: Snapshot, reads: &TickReads) {
+        let (projects, data_free) = self.autopilot_probed(snapshot);
+        for project in projects {
+            // The project may have switched autopilot off while the snapshot was gathered.
+            if self.autopilot_on(&project) {
+                self.autopilot_project(&project, reads, data_free);
+            }
+        }
+        self.restart_pass();
+        self.autopilot.ticking = false;
+        if std::mem::take(&mut self.autopilot.rerun) {
+            self.autopilot_tick();
+        }
+    }
+
+    /// One project: integrate a ready card, free the disk or announce it low, and spawn the next worker from the stored brief.
+    fn autopilot_project(&mut self, project: &Path, reads: &TickReads, data_free: Option<u64>) {
+        use crate::agent_event::UiEffect;
+        let Some(probe) = self.autopilot.probes.get(project).cloned() else { return };
+        let key = project_key(project);
+        let cards: Vec<Card> = reads.cards.iter().filter(|c| c.project == key).cloned().collect();
+        // a. integrate one ready card (the Host decides which, and why a project waits)
+        if let Some(id) = self.autopilot_integrate_step(project, &probe, &cards, reads) {
+            // Started on the runtime; the spawn pass below sees the merge lock (it is one actor message after the other).
+            match self.integrate_start(id, project) {
+                Ok(m) => tracing::info!(card = id, "autopilot: integrating: {m}"),
+                Err(e) => self.autopilot_skip(project, &format!("integrate #{id}: {}", super::short(&e, 160))),
+            }
+        }
+        // c. spawn into free slots, d. disk
+        let limit = match self.autopilot_spawn_gate(project, &probe, &cards, data_free) {
+            SpawnGate::Stop => return,
+            SpawnGate::DiskLow { free, min } => {
+                // Free what can be freed first (finished cards' targets, idle integrate targets), then say how much (card #495).
+                let (busy, me) = (self.integrating.is_some(), self.mailbox.clone());
+                if let Some(me) = me {
+                    self.runtime
+                        .spawn(async move {
+                            let freed = smol::unblock(move || super::target_sweep::sweep_now(busy)).await;
+                            me.post_named("autopilot_disk_low", move |h| h.park_ui_effect(UiEffect::AutopilotDiskLow { free, min, freed }));
+                        })
+                        .detach();
+                }
+                return;
+            }
+            SpawnGate::Go { limit, disk_back } => {
+                if disk_back {
+                    self.park_ui_effect(UiEffect::AutopilotDiskBack);
+                }
+                limit
+            }
+        };
+        // One pass: the gate answers and the lease lands after it, so the next worker is picked by the tick the landing runs (card #511).
+        if wip_of(&cards) >= limit {
+            return;
+        }
+        let pass = self.autopilot_spawn_pass(&cards, reads);
+        for notice in pass.notices {
+            self.notify_coordinator(project, notice, false);
+        }
+        let Some((id, brief)) = pass.pick else { return };
+        let request = super::spawn::SpawnRequest { project: project.to_path_buf(), card: id, brief, acknowledged: false, agent: None, from: None, free: data_free };
+        let reply = self.spawn_worker(request);
+        let (project, me) = (project.to_path_buf(), self.mailbox.clone());
+        self.runtime
+            .spawn(async move {
+                match reply.await {
+                    // Ok also answers a card the consequences gate held (nothing was created): "spawned" only when the reply carries a session (card #486).
+                    Ok(Ok(reply)) if reply_has_session(&reply) => tracing::info!(card = id, "autopilot: worker spawned from the stored brief"),
+                    Ok(Ok(_)) => tracing::info!(card = id, "autopilot: no worker created, the card is held for an answer"),
+                    Ok(Err(e)) => {
+                        tracing::warn!(card = id, error = %e, "autopilot: spawn failed");
+                        if let Some(me) = me {
+                            me.post_named("autopilot_skip", move |h| h.autopilot_skip(&project, &format!("spawn #{id}: {}", super::short(&e, 160))));
+                        }
+                    }
+                    Err(_) => {}
+                }
+            })
+            .detach();
+        // The gate answered and the lease lands a moment later: the cards cache does not show this holder yet, so another pass would pick the same
+        // card. The worker's landing is a board change, and that runs the next tick (card #511).
+    }
+}
+
+/// Whether a `spawn_worker` reply describes a created session (a gate hold is plain text, not that JSON).
+pub fn reply_has_session(reply: &str) -> bool {
+    serde_json::from_str::<serde_json::Value>(reply).is_ok_and(|v| v["session_id"].as_str().is_some_and(|k| !k.is_empty()))
+}
+
+#[cfg(test)]
+mod reply_tests {
+    use super::reply_has_session;
+
+    #[test]
+    fn only_a_reply_with_a_session_counts_as_spawned() {
+        assert!(reply_has_session(r#"{"session_id":"abc","card":1}"#));
+        assert!(!reply_has_session(r#"{"session_id":"","card":1}"#));
+        assert!(!reply_has_session("Held: the consequences need an answer"));
+    }
+}
+
 #[cfg(test)]
 mod host_tests {
     use super::*;
