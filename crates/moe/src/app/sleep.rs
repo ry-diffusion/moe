@@ -22,10 +22,11 @@ impl Moe {
         sleep::clock(until, None)
     }
 
-    /// A turn failed with `msg`: the Host decides (a plan limit puts the agent to sleep; any other failure of a sleeping agent's session
-    /// marks the turn as cut so it continues on wake) and parks what the shell shows.
+    /// Tests: a turn failed with `msg` (the Host decides this itself at the end of a turn, card #534).
+    #[cfg(test)]
     pub(super) fn turn_failed(&mut self, sid: u64, msg: &str, reported_at: Option<i64>, _cx: &mut Context<Self>) {
-        self.door_turn_failed(sid, msg.to_owned(), reported_at);
+        let msg = msg.to_owned();
+        self.hpost("test turn_failed", move |host| host.turn_failed(sid, &msg, reported_at, now_secs()));
     }
 
     /// A rejected `rate_limit_event` saw `(agent, profile)` blocked.

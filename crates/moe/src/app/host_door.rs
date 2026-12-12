@@ -3,7 +3,6 @@
 //! each with a Command on the mailbox, and no area file changes. The areas (connect, migrate, retry, load, read, write,
 //! send, queue) never write `.host.`; the ratchet in `characterization/host_access.rs` keeps it so.
 
-use moe_host::retry::TurnFailure;
 
 use std::sync::Arc;
 
@@ -103,13 +102,19 @@ impl Moe {
 }
 
 impl Moe {
-    /// The next queued message of `sid`, decided on the Host (it also reads whether the agent sleeps): posted now, answered later.
-    pub(crate) fn door_next_queued(&self, sid: u64) -> impl std::future::Future<Output = Option<super::Edited>> + Send + 'static + use<> {
-        let reply = self.hcall_async("door_next_queued", move |host| {
-            let asleep = host.session(sid).is_some_and(|s| host.sleep_until_of(s).is_some());
-            host.edit(sid, super::SessionEdit::NextQueued { asleep })
-        });
-        async move { reply.await.flatten() }
+    /// The session's oldest local message goes out when the agent is idle: one posted message, decided and sent on the Host (card #534).
+    pub(crate) fn door_send_queued(&self, sid: u64) {
+        self.hpost("door_send_queued", move |host| host.send_queued(sid));
+    }
+
+    /// The gates passed: the Host starts the reviewer (card #534). Posted.
+    pub(crate) fn door_spawn_reviewer(&self, card: moe_db::Card) {
+        self.hpost("door_spawn_reviewer", move |host| host.spawn_reviewer(&card));
+    }
+
+    /// The setting `auto_archive`, for the turn ends the Host handles with no window (card #534). Posted.
+    pub(crate) fn door_set_auto_archive(&self, on: bool) {
+        self.hpost("door_set_auto_archive", move |host| host.auto_archive = on);
     }
 
     /// A steer starts: the session comes back from the archive when it was put there, then the Host builds the request. Whether it was
@@ -124,11 +129,6 @@ impl Moe {
 
 impl Moe {
     // ---- retry (card #458) ----
-    /// Posted (card #508): the Host books the continue or parks the notice; the shell hears by `Done`.
-    pub(crate) fn door_retry_turn_ended(&self, sid: u64, failure: Option<&TurnFailure>, stopped: bool, now: i64) {
-        let failure = failure.cloned();
-        self.hpost("door_retry_turn_ended", move |host| host.retry_turn_ended(sid, failure.as_ref(), stopped, now));
-    }
 
     /// Posted: the probe, the decision and the booking all happen on the actor.
     pub(crate) fn door_retry_tick(&self, now: i64) {
@@ -309,61 +309,10 @@ impl Moe {
 
     pub(crate) fn door_take_agent_event(&mut self, sid: u64, ev: moe_acp::Event, lang: moe_i18n::Lang) -> moe_host::connect::Applied {
         self.hcall("door_take_agent_event", move |host| {
-        host.take_agent_event(sid, ev, lang)
+        host.take_agent_event_ending_turns(sid, ev, lang)
         })
     }
 
-    pub(crate) fn door_turn_already_closed(&self, sid: u64) -> bool {
-        self.hread("door_turn_already_closed", move |host| {
-        host.turn_already_closed(sid)
-        })
-    }
-
-    pub(crate) fn door_take_user_stopped(&mut self, sid: u64) -> bool {
-        self.hcall("door_take_user_stopped", move |host| {
-        host.take_user_stopped(sid)
-        })
-    }
-
-    pub(crate) fn door_is_idle_compacting(&self, sid: u64) -> bool {
-        self.hread("door_is_idle_compacting", move |host| {
-        host.is_idle_compacting(sid)
-        })
-    }
-
-    pub(crate) fn door_end_turn_state(&mut self, sid: u64, cancelled: bool, failed: bool, was_idle_compact: bool) -> Option<u64> {
-        self.hcall("door_end_turn_state", move |host| {
-        host.end_turn_state(sid, cancelled, failed, was_idle_compact)
-        })
-    }
-
-    pub(crate) fn door_settle_idle_compaction(&self, sid: u64, error: Option<&str>) {
-        let error = error.map(str::to_owned);
-        self.hpost("door_settle_idle_compaction", move |host| {
-            let error = error.as_deref();
-        host.settle_idle_compaction(sid, error);
-        });
-    }
-
-    pub(crate) fn door_push_turn_error(&self, sid: u64, msg: &str) {
-        let msg = msg.to_owned();
-        self.hpost("door_push_turn_error", move |host| {
-            let msg = msg.as_str();
-        host.push_turn_error(sid, msg);
-        });
-    }
-
-    pub(crate) fn door_record_turn_end(&mut self, sid: u64, resp: &serde_json::Value, secs: u64) -> Option<(Option<String>, String, std::path::PathBuf)> {
-        self.hcall("door_record_turn_end", move |host| {
-        host.record_turn_end(sid, resp, secs)
-        })
-    }
-
-    pub(crate) fn door_after_turn(&mut self, sid: u64, stop: &str, asleep: bool) -> moe_host::send::AfterTurn {
-        self.hcall("door_after_turn", move |host| {
-        host.after_turn(sid, stop, asleep)
-        })
-    }
 }
 
 impl Moe {
@@ -521,11 +470,6 @@ impl Moe {
         self.snap.sleep_until(sid)
     }
 
-    /// Posted (card #509): the Host decides what a failed turn means for the sleeps.
-    pub(crate) fn door_turn_failed(&self, sid: u64, msg: String, reported_at: Option<i64>) {
-        self.hpost("door_turn_failed", move |host| host.turn_failed(sid, &msg, reported_at, super::sleep::now_secs()));
-    }
-
     /// Posted: a rejected `rate_limit_event` saw `(agent, profile)` blocked.
     pub(crate) fn door_quota_hit(&self, agent: moe_acp::AgentKind, profile: Option<String>) {
         self.hpost("door_quota_hit", move |host| host.quota_hit(agent, profile.as_deref(), super::sleep::now_secs()));
@@ -539,15 +483,6 @@ impl Moe {
     /// Posted: the minute tick wakes the agents whose reset has passed (the probe runs off the actor).
     pub(crate) fn door_wake_due(&self) {
         self.hpost("door_wake_due", move |host| host.wake_due(super::sleep::now_secs()));
-    }
-
-    /// Posted: saves the cuts when some agent sleeps.
-    pub(crate) fn door_save_cuts_if_asleep(&self) {
-        self.hpost("door_save_cuts_if_asleep", move |host| {
-            if !host.sleeps.is_empty() {
-                host.save_cuts();
-            }
-        });
     }
 
 }
@@ -663,21 +598,6 @@ impl Moe {
 
 
 
-    pub(crate) fn door_stop_finished_agents(&mut self, card_id: Option<i64>, auto: bool) -> bool {
-        self.hcall("door_stop_finished_agents", move |host| {
-        host.stop_finished_agents(card_id, auto)
-        })
-    }
-
-}
-
-/// What a worker's turn end needs from its session, owned (card #463).
-pub(crate) struct WorkerTurn {
-    pub key: String,
-    pub tokens: u64,
-    pub last: String,
-    pub sleep_cut: bool,
-    pub card_id: Option<i64>,
 }
 
 impl Moe {
@@ -733,19 +653,6 @@ impl Moe {
         });
     }
 
-    /// The role and card of session `sid`.
-    pub(crate) fn door_role_and_card(&self, sid: u64) -> Option<(String, Option<i64>)> {
-        self.hread("door_role_and_card", move |host| {
-        host.sessions.iter().find(|s| s.id == sid).map(|s| (s.role.clone(), s.card_id))
-        })
-    }
-
-    pub(crate) fn door_worker_turn(&self, sid: u64) -> Option<WorkerTurn> {
-        self.hread("door_worker_turn", move |host| {
-        let s = host.sessions.iter().find(|s| s.id == sid)?;
-        Some(WorkerTurn { key: s.key.clone(), tokens: s.t.usage.tokens, last: s.t.last_agent_text().unwrap_or_default().to_string(), sleep_cut: s.sleep_cut, card_id: s.card_id })
-        })
-    }
 }
 
 impl Moe {
@@ -867,12 +774,6 @@ impl Moe {
     pub(crate) fn door_session_card(&self, sid: u64) -> Option<i64> {
         self.hread("door_session_card", move |host| {
         host.sessions.iter().find(|s| s.id == sid).and_then(|s| s.card_id)
-        })
-    }
-
-    pub(crate) fn door_session_agent(&self, sid: u64) -> Option<moe_acp::AgentKind> {
-        self.hread("door_session_agent", move |host| {
-        host.sessions.iter().find(|s| s.id == sid).map(|s| s.agent)
         })
     }
 
@@ -1453,6 +1354,14 @@ impl Moe {
         self.hread("door_refresh_search_snapshots", move |host| {
         crate::search::refresh_snapshots(&mut snaps, host.sessions.iter().filter(|s| !archived_only || s.archived));
         snaps
+        })
+    }
+}
+
+impl Moe {
+    pub(crate) fn door_stop_finished_agents(&mut self, card_id: Option<i64>, auto: bool) -> bool {
+        self.hcall("door_stop_finished_agents", move |host| {
+        host.stop_finished_agents(card_id, auto)
         })
     }
 }

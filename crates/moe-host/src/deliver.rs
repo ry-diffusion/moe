@@ -1,7 +1,7 @@
 //! Delivery whole on the Host actor (card #512, ADR 0052, ADR 0055): a message to an agent is prepared, its images are encoded, its prompt is
 //! built and handed to the agent here, with no shell. The autopilot's brief, a coordinator's notice and a migration's handoff all go out
 //! this way, so a Host with no window can talk to its agents (the daemon, #487). The shell posts one message (`send_prompt`,
-//! `send_system`, `send_blocks`) and hears the end of the turn by [`crate::work::Done::turn_ends`].
+//! `send_system`, `send_blocks`) and the Host ends the turn itself (`crate::turn`, card #534).
 //!
 //! What waits runs off the actor and comes back as a message: the checkpoint capture and the base64 of the images (`smol::unblock`), the
 //! model request of Agy and the prompt itself (the runtime). Each continuation re-checks the generation (ADR 0031/0033) when it lands.
@@ -159,10 +159,10 @@ impl Host {
         self.worker_resumed_moves(sid);
     }
 
-    /// A turn ended (the agent answered, failed, or was closed locally): the shell runs what follows it (`Done::turn_ends`).
+    /// A turn ended (the agent answered, failed, or was closed locally): everything that follows it runs here, on the actor (card #534).
     pub fn turn_ended(&mut self, sid: u64, result: Result<Value, AcpError>) {
-        self.done.lock().unwrap_or_else(std::sync::PoisonError::into_inner).turn_ends.push((sid, result));
-        self.changes.notify(Change::Done);
+        self.turn_done(sid, result);
+        self.changes.notify(Change::Sessions);
     }
 
     /// Cancels `sid`'s turn (the stop button, `stop_session`, a model switched mid-turn). If the agent has not ended it within

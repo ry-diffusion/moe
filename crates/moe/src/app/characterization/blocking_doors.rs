@@ -24,7 +24,9 @@ use std::path::Path;
 // #533b: 104 -> 103 (spawn_worker runs whole on the actor: the refusals, the gate, the session, the lease, the worktree and the brief; the worker's session reaches the sidebar through the snapshot).
 // #533c: 103 -> 93 (the Autopilot tick runs whole on the actor: soon, begin and end, the probes, the decisions per project, the integrate and the spawn;
 // the window posts the trigger and shows the UiEffects).
-const BASELINE: usize = 93;
+// #534: 93 -> 84 (the reviewer's spawn is the Host's too; the end of a turn runs whole on the actor: turn_done, send_queued and orchestra_turn_end are Host code, so the eight reads and calls the shell
+// made in them are no door any more; an orphan turn end from a replay ends on the Host; what the Host connects or reattaches it flushes itself).
+const BASELINE: usize = 84;
 
 fn door() -> String {
     std::fs::read_to_string(Path::new(env!("CARGO_MANIFEST_DIR")).join("src/app/host_door.rs")).expect("host_door.rs")

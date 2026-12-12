@@ -5,7 +5,6 @@ use moe_core::{Img, Item};
 use serde_json::{Value, json};
 
 use crate::slash::MoeCmd;
-use moe_host::session::PendingMessage;
 use super::*;
 
 impl Moe {
@@ -260,10 +259,6 @@ impl Moe {
         self.hpost("send_blocks", move |host| host.send_blocks(sid, blocks));
     }
 
-    pub(super) fn send_blocks_next(&mut self, sid: u64, blocks: Vec<Value>, first: bool, _cx: &mut Context<Self>) {
-        self.hpost("send_blocks_next", move |host| host.send_blocks_next(sid, blocks, first));
-    }
-
     pub fn stop(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let Some(s) = self.cur() else { return };
         let id = s.id;
@@ -395,32 +390,6 @@ impl Moe {
         }
         let title = self.i18n.t("needs-you-toast");
         self.notify_simple("needs-you", title, Some(text), moe_plugins::wit_ui::Color::Amber, cx);
-    }
-
-    /// Auto-continue stopped at its round limit: when the agent's last message waits for an
-    /// answer, the parent orchestrator (or the card, or a toast) gets the question.
-    pub(super) fn round_limit_question(&mut self, sid: u64, cx: &mut Context<Self>) {
-        let Some(s) = self.sessions().get(sid) else { return };
-        let Some(q) = s.transcript().last_agent_text().and_then(moe_core::loopguard::question) else { return };
-        let (title, parent, card) = (s.display_title().to_string(), s.parent(), s.card_id());
-        let q = crate::text::cut_chars(&q, 600);
-        tracing::info!(sid, "round limit stopped a session with a pending question");
-        let text = self.i18n.ta("limit-asks", &[("title", title.into()), ("question", q.into())]);
-        match parent.filter(|p| self.sessions().get(*p).is_some()) {
-            // A busy parent reads it when its turn ends (send_queued), instead of a second concurrent prompt.
-            Some(p) => {
-                let text = format!("[moe] {text}");
-                if self.sessions().get(p).is_some_and(|s| s.turn_active() || s.queued().next().is_some()) {
-                    self.edit(p, SessionEdit::Enqueue { message: PendingMessage::new(text, vec![], Some("note")), place: Place::Back });
-                    self.persist_pending();
-                    cx.notify();
-                } else {
-                    self.send_system(p, text, "note", cx);
-                }
-            }
-            None if card.is_some() => self.needs_user(card, text, cx),
-            None => {}
-        }
     }
 }
 
