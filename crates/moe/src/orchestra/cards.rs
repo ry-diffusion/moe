@@ -442,8 +442,9 @@ impl Moe {
     /// On launch: a worker that never got its first turn (no holder, no ACP session, no agent output) gets its brief again.
     pub(crate) fn resume_unbriefed_workers(&mut self, cx: &mut Context<Self>) {
         let todo = self.door_unbriefed_workers();
-        let cards: Vec<_> = todo.iter().map(|&(_, id)| self.door_card_now(id)).collect();
         cx.spawn(async move |this, cx| {
+            let todo = todo.await;
+            let Ok(cards) = this.update(cx, |this, _| todo.iter().map(|&(_, id)| this.door_card_now(id)).collect::<Vec<_>>()) else { return };
             let mut found = Vec::with_capacity(todo.len());
             for ((sid, id), card) in todo.into_iter().zip(cards) {
                 found.push((sid, id, card.await.flatten()));
