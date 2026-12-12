@@ -41,7 +41,8 @@ use std::path::Path;
 // #536c: 54 -> 52 (archive and delete are optimistic: hidden or archived at once over the snapshot, posted, taken back if the Host refuses; the traces of a delete go when it answers).
 // #536d: 52 -> 51 (halt is posted).
 // #536e: 51 -> 50 (rewind is posted; the composer is filled from the snapshot copy of the message).
-const BASELINE: usize = 50;
+// #536f: 50 -> 49 (the side chat reads its fork source from the snapshot).
+const BASELINE: usize = 49;
 
 fn door() -> String {
     std::fs::read_to_string(Path::new(env!("CARGO_MANIFEST_DIR")).join("src/app/host_door.rs")).expect("host_door.rs")
