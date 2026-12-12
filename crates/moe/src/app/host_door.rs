@@ -650,10 +650,11 @@ impl Moe {
 
 impl Moe {
     // ---- autopilot (ADR 0052) ----
+    /// The project's cards in the board's order, from the snapshot: for display only (card #535). A decision that needs the live board is
+    /// a message to the Host (`Host::project_cards` on the actor).
     pub(crate) fn door_project_cards(&self, project: &std::path::Path) -> Vec<moe_db::Card> {
-        self.hread("door_project_cards", move |host| {
-        host.project_cards(project)
-        })
+        let key = moe_host::orchestra::project_key(project);
+        self.snap.cards_sorted.iter().filter(|c| c.project == key).cloned().collect()
     }
 
     /// What only the window knows about being quiet (card #533): posted when the composer or a popup changes, so the Host decides alone.
@@ -774,10 +775,9 @@ impl Moe {
         self.snap.projects.clone()
     }
 
-    pub(crate) fn door_cards_view(&self, cards: &[moe_db::Card], query: &moe_host::orchestra::BoardQuery) -> serde_json::Value {
-        self.hread("door_cards_view", move |host| {
-        moe_host::orchestra::cards_view(cards, &host.sessions, query)
-        })
+    /// The sessions as the last snapshot has them, for a view built off the UI thread (the board list's worker status): display only.
+    pub(crate) fn door_snapshot(&self) -> Arc<moe_host::actor::Snapshot> {
+        self.snap.clone()
     }
 
     pub(crate) fn door_recent_head(&self, project: &std::path::Path) -> Option<String> {
