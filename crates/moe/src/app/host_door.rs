@@ -851,7 +851,7 @@ impl Moe {
 
     /// The end of a tick: the batch toast, the build and the guarded restart run on the Host and come back as UiEffects (card #533). Posted, never awaited.
     pub(crate) fn door_restart_pass(&self) {
-        self.hpost("door_restart_pass", |host| host.restart_pass());
+        self.hpost("door_restart_pass", moe_host::host::Host::restart_pass);
     }
 
     /// What only the window knows about being quiet (card #533): posted when the composer or a popup changes, so the Host decides alone.
