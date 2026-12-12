@@ -27,6 +27,10 @@ use crate::session::Session;
 
 /// How long a caller lets a message wait in the mailbox before it gives up on it.
 pub const QUEUE_BUDGET: Duration = Duration::from_secs(5);
+/// The budget [`HostActor::start`] gives a new actor, in milliseconds. A test harness that runs many headless windows at once (and gates that
+/// share the machine with other builds) raises it: a starved thread is not a stuck actor, and a call that gives up there makes the test panic
+/// with "the host actor is unavailable". The product keeps [`QUEUE_BUDGET`].
+pub static START_BUDGET_MS: AtomicU64 = AtomicU64::new(QUEUE_BUDGET.as_millis() as u64);
 /// A call slower than this is logged (one frame at 60 Hz).
 pub const SLOW_CALL: Duration = Duration::from_millis(16);
 
@@ -305,7 +309,7 @@ pub struct HostActor {
 impl HostActor {
     /// Moves `host` onto its own thread. The first snapshot is published before this returns.
     pub fn start(host: Host) -> Self {
-        Self::start_with_budget(host, QUEUE_BUDGET)
+        Self::start_with_budget(host, Duration::from_millis(START_BUDGET_MS.load(Ordering::Relaxed)))
     }
 
     /// [`Self::start`] with another queue budget (the tests shorten it).

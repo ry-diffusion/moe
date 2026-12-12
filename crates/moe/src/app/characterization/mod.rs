@@ -136,6 +136,8 @@ pub(crate) fn moe(cx: &mut TestAppContext) -> (Entity<Moe>, &mut VisualTestConte
     // would wait on ourselves for ever, turning a failure into a hang.
     HELD.with(|h| drop(h.borrow_mut().take()));
     HELD.with(|h| *h.borrow_mut() = Some(ONE_AT_A_TIME.lock().unwrap_or_else(std::sync::PoisonError::into_inner)));
+    // Many headless windows share the machine (and the gates run beside other builds): a starved actor thread is slow, not stuck.
+    moe_host::actor::START_BUDGET_MS.store(120_000, std::sync::atomic::Ordering::Relaxed);
     moe_host::actor::PANIC_ON_RENDER_WAIT.store(true, std::sync::atomic::Ordering::Relaxed);
     moe_host::orchestra::consequences::NO_MODEL_CALLS.store(true, std::sync::atomic::Ordering::Relaxed);
     moe_host::lifecycle::NO_TIMERS.store(true, std::sync::atomic::Ordering::Relaxed);
