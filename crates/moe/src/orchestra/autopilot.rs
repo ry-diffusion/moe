@@ -22,9 +22,13 @@ impl Moe {
     }
 
     /// What only the window knows about being quiet, posted to the Host (it decides the restart alone).
-    pub(crate) fn post_window_quiet(&self, cx: &Context<Self>) {
+    /// Posted only when the value changes, so a keystroke that changes nothing is not a message in the mailbox.
+    pub(crate) fn post_window_quiet(&mut self, cx: &Context<Self>) {
         let typed = !self.composer.read(cx).value().trim().is_empty();
-        self.door_window_quiet(typed, self.slash_open || self.chat_find_open || self.design_pick.is_some());
+        let now = (typed, self.slash_open || self.chat_find_open || self.design_pick.is_some());
+        if changed(&mut self.window_quiet_sent, now) {
+            self.door_window_quiet(now.0, now.1);
+        }
     }
 
     /// The window's half of the build and the restart: toasts, notifications and the relaunch itself.
@@ -83,6 +87,27 @@ impl Moe {
         }
     }
 }
+/// Records `now` as sent and says whether it differs from what was sent before (the first one always does).
+fn changed(sent: &mut Option<(bool, bool)>, now: (bool, bool)) -> bool {
+    sent.replace(now) != Some(now)
+}
+
+#[cfg(test)]
+mod quiet_tests {
+    use super::changed;
+
+    #[test]
+    fn the_windows_quiet_is_posted_only_when_it_changes() {
+        let mut sent = None;
+        assert!(changed(&mut sent, (false, false)), "the first value is always posted");
+        assert!(!changed(&mut sent, (false, false)), "a keystroke that changes nothing posts nothing");
+        assert!(changed(&mut sent, (true, false)), "typing posts");
+        assert!(!changed(&mut sent, (true, false)));
+        assert!(changed(&mut sent, (true, true)), "a popup opening posts");
+        assert!(changed(&mut sent, (false, false)), "going back posts");
+    }
+}
+
 #[cfg(test)]
 mod tests {
     #[allow(clippy::wildcard_imports)]
