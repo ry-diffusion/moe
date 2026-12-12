@@ -481,7 +481,7 @@ impl Moe {
         id
     }
 
-    /// A session Moe starts on its own (worker, reviewer): it neither takes the screen nor the
+    /// A session Moe starts on its own (the clean-context reviewer; the worker's is the Host's, `Host::spawn_worker`, card #533): it neither takes the screen nor the
     /// model the user is picking in the composer.
     /// `branch` is the branch the session works on, known by the caller (a card's branch): reading it
     /// here would run git on the main thread.
