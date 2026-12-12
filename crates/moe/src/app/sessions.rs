@@ -526,16 +526,24 @@ impl Moe {
     }
 
     fn clear_with(&mut self, id: u64, instructions: Option<String>, coordinator: bool, cx: &mut Context<Self>) {
-        if self.edit(id, SessionEdit::Clear { instructions }).is_none() {
-            return;
-        }
-        self.door_forget_coord_notices(id);
-        self.persist_pending();
-        self.open.retain(|(sid, _)| *sid != id);
-        tracing::info!(id, coordinator, "session cleared");
-        self.forget_session_caches(&HashSet::from([id]));
-        self.save(id);
-        cx.notify();
+        let cleared = self.door_edit_async(id, SessionEdit::Clear { instructions });
+        cx.spawn(async move |this, cx| {
+            // None: the Host has no such session. What follows posts to the Host, after the clear in the mailbox's order.
+            if cleared.await.is_none() {
+                return;
+            }
+            this.update(cx, |this, cx| {
+                this.door_forget_coord_notices(id);
+                this.persist_pending();
+                this.open.retain(|(sid, _)| *sid != id);
+                tracing::info!(id, coordinator, "session cleared");
+                this.forget_session_caches(&HashSet::from([id]));
+                this.save(id);
+                cx.notify();
+            })
+            .ok();
+        })
+        .detach();
     }
 }
 

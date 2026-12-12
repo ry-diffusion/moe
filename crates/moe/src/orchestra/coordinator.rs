@@ -85,13 +85,18 @@ impl Moe {
             let p = project.clone();
             let cards = moe_host::store::call("coordinator cards", move |db| db.cards(Some(&moe_host::orchestra::project_key(&p)))).await.unwrap_or_default();
             let Some(board) = this.update(cx, |this, _| this.door_cards_json(cards)).ok()?.await else { return Some(()) };
+            let assigned = this
+                .update(cx, |this, _| {
+                    let instructions = coordinator_prompt(&project, &board);
+                    let title = this.i18n.t("orchestrator");
+                    let promoted = Assign { role: Some("coordinator"), title: Some(title), level: Some(moe_core::Level::Off), brief: Some(instructions), ..Default::default() };
+                    this.door_edit_async(id, SessionEdit::Assign(promoted))
+                })
+                .ok()?;
+            if assigned.await.is_none() {
+                return Some(());
+            }
             this.update(cx, |this, cx| {
-                let instructions = coordinator_prompt(&project, &board);
-                let title = this.i18n.t("orchestrator");
-                let promoted = Assign { role: Some("coordinator"), title: Some(title), level: Some(moe_core::Level::Off), brief: Some(instructions), ..Default::default() };
-                if this.edit(id, SessionEdit::Assign(promoted)).is_none() {
-                    return;
-                }
                 this.save(id);
                 tracing::info!(id, project = %project.display(), "session promoted to orchestrator");
                 this.board_changed(cx);
