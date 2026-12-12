@@ -14,7 +14,8 @@ use std::path::Path;
 // #509b: 144 -> 134 (startup, ticks, the settings refresh and the mirror on the actor; Done is taken without the mailbox).
 // #510a: 134 -> 130 (the minute pass and the lease tick on the actor).
 // #510b: 130 -> 127 (the user's move, the resumed worker and the fenced landing are one actor message each; the pick of a session is posted).
-const BASELINE: usize = 127;
+// #511a: 127 -> 124 (the council runs whole on the actor: admit, finished and the resume plan; the model calls run off it).
+const BASELINE: usize = 124;
 
 fn door() -> String {
     std::fs::read_to_string(Path::new(env!("CARGO_MANIFEST_DIR")).join("src/app/host_door.rs")).expect("host_door.rs")

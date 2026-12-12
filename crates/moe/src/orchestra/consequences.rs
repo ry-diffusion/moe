@@ -80,7 +80,7 @@ impl Moe {
                 let held = self.move_card(card.id, "needs_you", Some(&question), cx)?;
                 // With FSD on, the council answers it unless the impact is irreversible (ADR 0029).
                 if council {
-                    self.council_consider(&held, moe_host::orchestra::council::Subject::Gate, question, cx);
+                    self.council_consider(&held, moe_host::orchestra::council::Subject::Gate, question);
                 }
                 Ok(Some(reply))
             }

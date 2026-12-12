@@ -690,22 +690,17 @@ impl Moe {
     }
 
     // council (ADR 0029, 0043 budget)
-    pub(crate) fn door_council_admit(&mut self, project: &std::path::Path, card: Option<moe_db::Card>, subject: moe_host::orchestra::council::Subject, question: String) -> moe_host::orchestra::council::Admit {
-        self.hcall("door_council_admit", move |host| {
-        host.council_admit(project, card, subject, question)
-        })
+    /// The council runs whole on the Host (card #511): admit, the model calls off the actor, the decision back on it.
+    pub(crate) fn door_council_consider(&self, card: moe_db::Card, subject: moe_host::orchestra::council::Subject, question: String) {
+        self.hpost("door_council_consider", move |host| {
+        host.council_consider(card, subject, question);
+        });
     }
 
-    pub(crate) fn door_council_finished(&mut self, job: moe_host::orchestra::council::Job, r: Result<moe_host::orchestra::council::Outcome, String>) -> moe_host::orchestra::council::Action {
-        self.hcall("door_council_finished", move |host| {
-        host.council_finished(job, r)
-        })
-    }
-
-    pub(crate) fn door_resume_plan(&self, card: &moe_db::Card) -> moe_host::orchestra::council::ResumePlan {
-        self.hread("door_resume_plan", move |host| {
-        host.resume_plan(card)
-        })
+    pub(crate) fn door_council_start(&self, project: std::path::PathBuf, card: Option<moe_db::Card>, subject: moe_host::orchestra::council::Subject, question: String) {
+        self.hpost("door_council_start", move |host| {
+        host.council_start(&project, card, subject, question);
+        });
     }
 
     pub(crate) fn door_overturn_check(&self, id: i64) -> Result<(moe_db::CouncilDecision, String), moe_host::orchestra::council::OverturnRefusal> {
