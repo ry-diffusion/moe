@@ -17,6 +17,7 @@ pub mod checkpoint;
 pub mod check_watches;
 pub mod checks;
 pub mod connect;
+pub mod deliver;
 pub mod design_link;
 pub mod edit;
 pub mod host;
