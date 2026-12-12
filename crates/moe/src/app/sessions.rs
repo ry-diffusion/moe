@@ -460,9 +460,8 @@ impl Moe {
 
     /// Drag-reorder in the sidebar: puts `moved` right before `before`, and remembers it.
     pub fn move_session(&mut self, moved: u64, before: u64, cx: &mut Context<Self>) {
-        if self.door_move_session(moved, before) {
-            cx.notify();
-        }
+        self.door_move_session(moved, before);
+        cx.notify();
     }
 
     pub fn create_session(&mut self, agent: AgentKind, cwd: PathBuf, parent: Option<u64>, cx: &mut Context<Self>) -> u64 {
