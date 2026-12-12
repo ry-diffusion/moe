@@ -5530,6 +5530,29 @@ dependencies = [
 ]
 
 [[package]]
+name = "moe-daemon"
+version = "2026.11.1"
+dependencies = [
+ "anyhow",
+ "color-eyre",
+ "futures",
+ "moe-acp",
+ "moe-core",
+ "moe-db",
+ "moe-host",
+ "moe-i18n",
+ "moe-mcp",
+ "moe-plugins",
+ "moe-proto",
+ "moe-tmp",
+ "rusqlite",
+ "serde_json",
+ "signal-hook",
+ "tracing",
+ "tracing-subscriber",
+]
+
+[[package]]
 name = "moe-db"
 version = "2026.11.1"
 dependencies = [
@@ -5580,6 +5603,7 @@ dependencies = [
  "sha2 0.10.9",
  "smol",
  "sysinfo",
+ "thiserror 2.0.21",
  "toml 0.8.23",
  "tracing",
  "windows-sys 0.61.2",
