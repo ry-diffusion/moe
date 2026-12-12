@@ -28,7 +28,8 @@ use std::path::Path;
 // made in them are no door any more; an orphan turn end from a replay ends on the Host; what the Host connects or reattaches it flushes itself).
 // #513a: 84 -> 77 (the plain reads come from the snapshot: role, card, key, projects, limit mode, profiles; the ADR commit is the Host's decision, posted).
 // #535a: 77 -> 68 (watch_pr is one Host message and its reply an McpStep::Actor; the check results and their delivery are decided on the Host).
-const BASELINE: usize = 68;
+// #535b: 68 -> 65 (the board refresh loop awaits its three messages in the spawn: request, edits, landed).
+const BASELINE: usize = 65;
 
 fn door() -> String {
     std::fs::read_to_string(Path::new(env!("CARGO_MANIFEST_DIR")).join("src/app/host_door.rs")).expect("host_door.rs")

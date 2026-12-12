@@ -115,15 +115,20 @@ impl Moe {
     /// `send` that has not landed and put the old lane back), off the UI thread. Bursts coalesce into one more
     /// read. A snapshot read before an in-place edit of the cards cache is dropped and read again.
     fn refresh_board_async(&mut self, cx: &mut Context<Self>) {
-        if !self.door_board_refresh_request() {
-            return;
-        }
+        // The flags (in flight, asked again, edits of the cache) are the Host's, and each step decides on the live value: three
+        // messages awaited here, never read from the snapshot (card #535).
+        let request = self.door_board_refresh_request();
         cx.spawn(async move |this, cx| {
+            if request.await != Some(true) {
+                return;
+            }
             loop {
                 let Ok(edits) = this.update(cx, |this, _| this.door_card_edits()) else { return };
+                let Some(edits) = edits.await else { return };
                 let snap = moe_host::store::call("board snapshot", |db| moe_host::board::build_board_snapshot(db)).await;
+                let Ok(landed) = this.update(cx, |this, _| this.door_board_snapshot_landed(edits)) else { return };
+                let (current, mut again) = landed.await.unwrap_or((false, false));
                 let again = this.update(cx, |this, cx| {
-                    let (current, mut again) = this.door_board_snapshot_landed(edits);
                     match snap {
                         Some(snap) if current => {
                             let (cards, revs) = this.apply_board_snapshot(snap);
