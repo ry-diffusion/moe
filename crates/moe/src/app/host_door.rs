@@ -442,10 +442,19 @@ impl Moe {
         self.snap.worktrees.values().flatten().any(|w| w.path == cwd)
     }
 
-    pub(crate) fn door_insert_session(&mut self, agent: moe_acp::AgentKind, cwd: std::path::PathBuf, parent: Option<u64>, branch: Option<String>, level: moe_core::Level, mode: &str) -> u64 {
-        self.hcall("door_insert_session", move |host| {
-        host.insert_session(agent, cwd, parent, branch, level, mode)
-        })
+    /// Shown at once, decided on the Host, taken back if it does not take it (card #552): the id is reserved on the handle, the session is
+    /// built here and shown by `Opt::Insert` over the snapshot, and the same session (same key) goes to the actor in the mailbox's order,
+    /// before whatever the shell posts next for it. The UI never waits for the actor.
+    pub(crate) fn door_insert_session(&mut self, agent: moe_acp::AgentKind, cwd: std::path::PathBuf, parent: Option<u64>, branch: Option<String>, level: moe_core::Level, mode: &str, cx: &mut gpui::Context<Self>) -> u64 {
+        let id = self.host.reserve_session_id();
+        let session = moe_host::sessions::fresh_session(id, agent, cwd, parent, branch, level, mode);
+        let token = self.opt_begin(super::optimistic::Opt::Insert { session: Arc::new(session.read_copy()), prev: self.door_current_id() });
+        let reply = self.hcall_async("door_insert_session", move |host| {
+            host.adopt_session(session);
+            true
+        });
+        self.opt_settle(token, reply, cx);
+        id
     }
 
     /// Plugins hear that session `sid` took the focus.
