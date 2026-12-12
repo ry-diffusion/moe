@@ -71,12 +71,8 @@ impl Host {
 
     /// The sessions of earlier launches, from the database.
     pub fn restore_saved_sessions(&mut self) {
-        let mut n = self.next_id;
-        let saved = crate::store::load_rows(|| {
-            n += 1;
-            n - 1
-        });
-        self.next_id = n;
+        let ids = self.next_id.clone();
+        let saved = crate::store::load_rows(|| ids.fetch_add(1, std::sync::atomic::Ordering::Relaxed));
         self.sessions = saved;
     }
 

@@ -141,8 +141,8 @@ impl Moe {
 
 impl Moe {
     // ---- load ----
-    pub(crate) fn door_apply_loaded(&mut self, loaded: Vec<moe_host::store::LoadedTranscript>) -> Vec<u64> {
-        self.hcall("door_apply_loaded", move |host| {
+    pub(crate) fn door_apply_loaded(&self, loaded: Vec<moe_host::store::LoadedTranscript>) -> impl std::future::Future<Output = Option<Vec<u64>>> + Send + 'static + use<> {
+        self.hcall_async("door_apply_loaded", move |host| {
         host.apply_loaded(loaded)
         })
     }
@@ -343,9 +343,9 @@ impl Moe {
     pub(crate) fn door_save_all(&self) -> moe_host::store::QuitStats {
         // Every post made before the quit (a queue to persist, a save) runs first: the mailbox is FIFO, the barrier makes it explicit.
         self.barrier();
-        self.hread("door_save_all", move |host| {
-        host.save_all()
-        })
+        // The quit is the one place the process waits for the Host on purpose: it must not leave before the last save landed. Not a render
+        // and not a handler of a frame, so the wait is not the UI's latency.
+        futures::executor::block_on(self.hcall_async("door_save_all", move |host| host.save_all())).unwrap_or_default()
     }
 
     pub(crate) fn door_save(&self, sid: u64) {
@@ -565,10 +565,11 @@ impl Moe {
     }
 
     // leases (#314: the check-and-set stays in moe-host's lease_tick_job)
-    pub(crate) fn door_auto_unarchive(&mut self, sid: u64) -> bool {
-        self.hcall("door_auto_unarchive", move |host| {
-        host.auto_unarchive(sid)
-        })
+    /// Posted (card #538): in order with the delivery that follows it on the mailbox.
+    pub(crate) fn door_auto_unarchive(&self, sid: u64) {
+        self.hpost("door_auto_unarchive", move |host| {
+        host.auto_unarchive(sid);
+        });
     }
 
 
@@ -598,9 +599,7 @@ impl Moe {
 
     /// The folder of the chat session `id`, when it is a chat (the one a promotion makes the orchestrator).
     pub(crate) fn door_chat_cwd(&self, id: u64) -> Option<std::path::PathBuf> {
-        self.hread("door_chat_cwd", move |host| {
-        host.sessions.iter().find(|s| s.id == id && s.role == "chat").map(|s| s.cwd.clone())
-        })
+        self.snap.sessions.iter().find(|s| s.id == id && s.role == "chat").map(|s| s.cwd.clone())
     }
 
     pub(crate) fn door_forget_coordinator(&self, cid: u64) {
@@ -709,16 +708,13 @@ impl Moe {
 
     /// A live, unarchived reviewer session works on `card`.
     pub(crate) fn door_reviewer_live(&self, card: i64) -> bool {
-        self.hread("door_reviewer_live", move |host| {
-        host.sessions.iter().any(|s| s.role == "reviewer" && s.card_id == Some(card) && !s.archived && s.client.is_some())
-        })
+        self.snap.sessions.iter().any(|s| s.role == "reviewer" && s.card_id == Some(card) && !s.archived && s.client.is_some())
     }
 
     /// The idle workers whose card is still in building and may have lost its last `board_move` (restart resume).
     pub(crate) fn door_workers_to_nudge(&self) -> Vec<u64> {
-        self.hread("door_workers_to_nudge", move |host| {
-        let cards = &host.cards_by_id;
-        host
+        let cards = &self.snap.cards_by_id;
+        self.snap
             .sessions
             .iter()
             .filter(|s| s.role == "worker")
@@ -729,14 +725,11 @@ impl Moe {
                 moe_host::orchestra::resume::should_nudge_worker(&card.lane, owns, s.running, !s.queued.is_empty(), !moe_host::orchestra::cards::needs_brief(s.archived, &s.t.items), s.archived).then_some(s.id)
             })
             .collect()
-        })
     }
 
     /// The workers that never got their first turn (no holder, no ACP session, no agent output), with their card.
     pub(crate) fn door_unbriefed_workers(&self) -> Vec<(u64, i64)> {
-        self.hread("door_unbriefed_workers", move |host| {
-        host.sessions.iter().filter(|s| s.role == "worker" && s.acp_id.is_none() && s.queued.is_empty() && moe_host::orchestra::cards::needs_brief(s.archived, &s.t.items) && !moe_acp::hold::alive(&s.key)).filter_map(|s| Some((s.id, s.card_id?))).collect()
-        })
+        self.snap.sessions.iter().filter(|s| s.role == "worker" && s.acp_id.is_none() && s.queued.is_empty() && moe_host::orchestra::cards::needs_brief(s.archived, &s.t.items) && !moe_acp::hold::alive(&s.key)).filter_map(|s| Some((s.id, s.card_id?))).collect()
     }
 
     /// The session's role (`None` when there is no such session).
@@ -761,16 +754,17 @@ impl Moe {
         self.snap.clone()
     }
 
-    pub(crate) fn door_recent_head(&self, project: &std::path::Path) -> Option<String> {
-        self.hread("door_recent_head", move |host| {
-        host.autopilot.recent_head(project)
-        })
+    /// The branch the last autopilot tick read (card #538): a future, awaited by the job that needs it off the UI thread.
+    pub(crate) fn door_recent_head(&self, project: &std::path::Path) -> impl std::future::Future<Output = Option<String>> + Send + 'static + use<> {
+        let project = project.to_path_buf();
+        let answer = self.hcall_async("door_recent_head", move |host| host.autopilot.recent_head(&project));
+        async move { answer.await.flatten() }
     }
 
-    pub(crate) fn door_recent_data_free(&self) -> Option<u64> {
-        self.hread("door_recent_data_free", move |host| {
-        host.autopilot.recent_data_free()
-        })
+    /// The free bytes the last autopilot tick read: a future, awaited off the UI thread.
+    pub(crate) fn door_recent_data_free(&self) -> impl std::future::Future<Output = Option<u64>> + Send + 'static + use<> {
+        let answer = self.hcall_async("door_recent_data_free", move |host| host.autopilot.recent_data_free());
+        async move { answer.await.flatten() }
     }
 
     /// A written ADR: the Host commits it or holds it behind an integrate, on its own state (posted, never awaited).
@@ -898,9 +892,8 @@ impl Moe {
     }
 
     pub(crate) fn door_take_plugin_notes(&self) -> Vec<moe_plugins::NoteOp> {
-        self.hread("door_take_plugin_notes", move |host| {
-        host.plugins.take_notes()
-        })
+        // The notes live in the plugins' shared state, a Mutex the snapshot carries: no wasm runs inside its critical sections.
+        std::mem::take(&mut self.snap.plugin_shared.lock().unwrap_or_else(std::sync::PoisonError::into_inner).notes)
     }
 
     /// A board snapshot read at `edits` goes into the Host's caches, if it is still current, in ONE message: checked and applied between two
@@ -1050,9 +1043,7 @@ impl Moe {
     }
 
     pub(crate) fn door_auto_continue(&self) -> bool {
-        self.hread("door_auto_continue", move |host| {
-        host.auto_continue
-        })
+        self.snap.auto_continue
     }
 }
 
@@ -1063,13 +1054,12 @@ impl Moe {
     }
 
     pub(crate) fn door_plugin_manifests(&self) -> Vec<moe_plugins::Manifest> {
-        self.hread("door_plugin_manifests", move |host| {
-        host.plugins.plugins()
-        })
+        self.snap.plugin_shared.lock().unwrap_or_else(std::sync::PoisonError::into_inner).plugins.clone()
     }
 
-    pub(crate) fn door_take_lid_warning(&mut self) -> bool {
-        self.hcall("door_take_lid_warning", move |host| {
+    /// Asked of the Host without waiting (card #538): true once per stretch, answered later; `None` when the Host is gone.
+    pub(crate) fn door_take_lid_warning(&self) -> impl std::future::Future<Output = Option<bool>> + Send + 'static + use<> {
+        self.hcall_async("door_take_lid_warning", move |host| {
         host.take_lid_warning()
         })
     }
@@ -1213,10 +1203,12 @@ impl Moe {
     }
 
     /// Holds the keep-awake bridge across the gap of a restart (ADR 0054); true when one is held.
-    pub(crate) fn door_keep_awake_bridge(&self) -> bool {
-        self.hread("door_keep_awake_bridge", move |host| {
-        host.keep_awake_bridge()
-        })
+    /// Posted, then the mailbox is drained: the bridge is asked before the process leaves (card #538).
+    pub(crate) fn door_keep_awake_bridge(&self) {
+        self.hpost("door_keep_awake_bridge", |host| {
+            host.keep_awake_bridge();
+        });
+        self.barrier();
     }
 }
 
@@ -1236,33 +1228,28 @@ impl Moe {
     }
 
     pub(crate) fn door_council_decisions(&self, project: &str) -> Vec<moe_db::CouncilDecision> {
-        self.hread("door_council_decisions", move |host| {
-        host.council_cache.get(project).cloned().unwrap_or_default()
-        })
+        self.snap.council_cache.get(project).cloned().unwrap_or_default()
     }
 
     pub(crate) fn door_profile_label(&self, agent: moe_acp::AgentKind, profile_id: &str) -> Option<String> {
-        self.hread("door_profile_label", move |host| {
-        host.agent_profiles.iter().find(|p| p.id == profile_id && p.agent_kind() == Some(agent)).map(|p| p.label.clone())
-        })
+        self.snap.agent_profiles.iter().find(|p| p.id == profile_id && p.agent_kind() == Some(agent)).map(|p| p.label.clone())
     }
 
     pub(crate) fn door_limits_for(&self, agent: moe_acp::AgentKind, profile_id: Option<&str>) -> Option<moe_host::limits::PlanLimits> {
         self.snap.limits_for(agent, profile_id).cloned()
     }
 
-    /// Makes a new account profile and launches its CLI login; None when none can be made.
-    pub(crate) fn door_add_agent_profile(&mut self, agent: moe_acp::AgentKind) -> bool {
-        self.hcall("door_add_agent_profile", move |host| {
-        let Some(profile) = moe_host::accounts::create_profile(agent, &host.agent_profiles, None) else { return false };
+    /// Makes a new account profile and launches its CLI login (card #538: posted; the profile reaches the settings window with the next snapshot).
+    pub(crate) fn door_add_agent_profile(&self, agent: moe_acp::AgentKind) {
+        self.hpost("door_add_agent_profile", move |host| {
+        let Some(profile) = moe_host::accounts::create_profile(agent, &host.agent_profiles, None) else { return };
         if let Err(e) = moe_host::accounts::launch_profile_login(&profile) {
             tracing::warn!(profile = %profile.id, error = %e, "could not launch profile login");
         }
         host.agent_profiles.push(profile);
         moe_host::accounts::save_profiles(&host.agent_profiles);
         host.limits_fetched = None;
-        true
-        })
+        });
     }
 
     pub(crate) fn door_remove_agent_profile(&self, id: &str) {
@@ -1277,18 +1264,18 @@ impl Moe {
 
     /// Brings the search snapshots up to date with the sessions (all, or only the archived ones); the vec goes in and comes back.
     pub(crate) fn door_refresh_search_snapshots(&self, mut snaps: Vec<crate::search::SnapSession>, archived_only: bool) -> Vec<crate::search::SnapSession> {
-        self.hread("door_refresh_search_snapshots", move |host| {
-        crate::search::refresh_snapshots(&mut snaps, host.sessions.iter().filter(|s| !archived_only || s.archived));
+        // From the snapshot (card #538): a search shows what the last published state has, and the next keystroke refreshes again.
+        crate::search::refresh_snapshots(&mut snaps, self.snap.sessions.iter().filter(|s| !archived_only || s.archived));
         snaps
-        })
     }
 }
 
 impl Moe {
-    pub(crate) fn door_stop_finished_agents(&mut self, card_id: Option<i64>, auto: bool) -> bool {
-        self.hcall("door_stop_finished_agents", move |host| {
-        host.stop_finished_agents(card_id, auto)
-        })
+    /// Posted (card #538): the Host stops and archives on its own state; the sidebar changes with the next snapshot.
+    pub(crate) fn door_stop_finished_agents(&self, card_id: Option<i64>, auto: bool) {
+        self.hpost("door_stop_finished_agents", move |host| {
+        host.stop_finished_agents(card_id, auto);
+        });
     }
 }
 

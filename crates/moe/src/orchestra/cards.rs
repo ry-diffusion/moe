@@ -525,6 +525,8 @@ impl Moe {
                 };
                 let recent_head = self.door_recent_head(&project);
                 Ok(McpStep::Background(Box::new(move || {
+                    // Answered by the Host while this job runs off the UI thread.
+                    let recent_head = futures::executor::block_on(recent_head);
                     let p = project.clone();
                     // The cards and the WIP count are read from the database here, off the UI thread, and so is the cards' view
                     // (it reads the dependencies); the workers' status comes from the snapshot (display only).
@@ -652,6 +654,7 @@ impl Moe {
                 // else, including every refusal, runs after it in the original order, on the state of that moment.
                 let recent = self.door_recent_data_free();
                 Ok(McpStep::Later(Box::new(move || {
+                    let recent = futures::executor::block_on(recent);
                     let free = recent.or_else(|| moe_host::orchestra::autopilot::free_bytes(&moe_db::data_dir()));
                     Box::new(move |this, cx| this.spawn_worker_now(&project, &a, from, free, cx))
                 })))
