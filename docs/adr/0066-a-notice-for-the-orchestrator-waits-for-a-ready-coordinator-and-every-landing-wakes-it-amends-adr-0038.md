@@ -11,6 +11,8 @@ Card #557. On 2026-12-12 a card went to needs_you through the consequences gate 
 1. `take_notices` called a coordinator idle when it was not running and not connecting. After a restart the coordinator is reattaching to its held agent (no client yet), and the launch flush ran in that window. The notice left the queue, found no client, was buffered as a prompt and the Host opened a second connect.
 2. Nothing flushed a coordinator's notices when its connect or reattach landed, when its transcript finished loading, or after a user message. Only a turn end did. A notice queued before the link existed waited for a turn that might never come.
 
+The log of the incident shows it: at the 16:16 restart the orchestrator's session was told "coordinator notified" 22 ms after "reattaching to held agent", then "refusing to spawn a holder: a reattach is in flight; the message stays queued", then "agent exited". It got no prompt and no later notice was flushed to it for 32 minutes (no "coordinator notified" for it at 16:33:29) until the 16:48 restart.
+
 ## Decision
 
 This supersedes only the delivery rule of ADR 0038 for coordinator notices; the storage rule (one `pending_queues` setting, JSON unchanged, cleared after the hand-over) stands.
