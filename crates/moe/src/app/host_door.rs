@@ -598,9 +598,7 @@ impl Moe {
 
     /// The folder of the chat session `id`, when it is a chat (the one a promotion makes the orchestrator).
     pub(crate) fn door_chat_cwd(&self, id: u64) -> Option<std::path::PathBuf> {
-        self.hread("door_chat_cwd", move |host| {
-        host.sessions.iter().find(|s| s.id == id && s.role == "chat").map(|s| s.cwd.clone())
-        })
+        self.snap.sessions.iter().find(|s| s.id == id && s.role == "chat").map(|s| s.cwd.clone())
     }
 
     pub(crate) fn door_forget_coordinator(&self, cid: u64) {
@@ -709,16 +707,13 @@ impl Moe {
 
     /// A live, unarchived reviewer session works on `card`.
     pub(crate) fn door_reviewer_live(&self, card: i64) -> bool {
-        self.hread("door_reviewer_live", move |host| {
-        host.sessions.iter().any(|s| s.role == "reviewer" && s.card_id == Some(card) && !s.archived && s.client.is_some())
-        })
+        self.snap.sessions.iter().any(|s| s.role == "reviewer" && s.card_id == Some(card) && !s.archived && s.client.is_some())
     }
 
     /// The idle workers whose card is still in building and may have lost its last `board_move` (restart resume).
     pub(crate) fn door_workers_to_nudge(&self) -> Vec<u64> {
-        self.hread("door_workers_to_nudge", move |host| {
-        let cards = &host.cards_by_id;
-        host
+        let cards = &self.snap.cards_by_id;
+        self.snap
             .sessions
             .iter()
             .filter(|s| s.role == "worker")
@@ -729,14 +724,11 @@ impl Moe {
                 moe_host::orchestra::resume::should_nudge_worker(&card.lane, owns, s.running, !s.queued.is_empty(), !moe_host::orchestra::cards::needs_brief(s.archived, &s.t.items), s.archived).then_some(s.id)
             })
             .collect()
-        })
     }
 
     /// The workers that never got their first turn (no holder, no ACP session, no agent output), with their card.
     pub(crate) fn door_unbriefed_workers(&self) -> Vec<(u64, i64)> {
-        self.hread("door_unbriefed_workers", move |host| {
-        host.sessions.iter().filter(|s| s.role == "worker" && s.acp_id.is_none() && s.queued.is_empty() && moe_host::orchestra::cards::needs_brief(s.archived, &s.t.items) && !moe_acp::hold::alive(&s.key)).filter_map(|s| Some((s.id, s.card_id?))).collect()
-        })
+        self.snap.sessions.iter().filter(|s| s.role == "worker" && s.acp_id.is_none() && s.queued.is_empty() && moe_host::orchestra::cards::needs_brief(s.archived, &s.t.items) && !moe_acp::hold::alive(&s.key)).filter_map(|s| Some((s.id, s.card_id?))).collect()
     }
 
     /// The session's role (`None` when there is no such session).
