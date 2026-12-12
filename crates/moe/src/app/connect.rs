@@ -96,7 +96,7 @@ impl Moe {
             self.council_permission(sid, idx);
         }
         // Work the agent does on its own (a background task woke it) counts as activity.
-        self.edit(sid, SessionEdit::TouchActivityIfAwake);
+        self.post_edit(sid, SessionEdit::TouchActivityIfAwake);
         // The host path (ADR 0049, 1.6): what the fold just changed reaches the client mirror as events.
         if moe_host::read::host_sessions_enabled() {
             self.sync_session_mirror(cx);

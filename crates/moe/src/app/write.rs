@@ -104,7 +104,7 @@ impl Moe {
         if !end {
             return if running { format!("cancelled: session {id}'s turn stops (closed locally in 5 s if the agent doesn't answer)") } else { format!("session {id} was not running") };
         }
-        self.edit(id, SessionEdit::HaltAndArchive);
+        self.post_edit(id, SessionEdit::HaltAndArchive);
         self.save(id);
         if let Some(c) = card.and_then(|c| moe_host::store::read("card", |db| db.card(c))).filter(|c| !matches!(c.lane.as_str(), "ready" | "done")) {
             moe_host::store::send("release", move |db| db.release(c.id));

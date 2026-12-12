@@ -93,6 +93,14 @@ impl Moe {
         async move { reply.await.flatten() }
     }
 
+    /// `SessionEdit` nobody waits for (card #554): posted in the mailbox's order, the actor republishes and wakes the UI. For the edits whose
+    /// `Edited` the caller ignores; a later post of the shell (a save, the queue to persist) runs after it.
+    pub(crate) fn door_edit_post(&self, sid: u64, edit: super::SessionEdit) {
+        self.hpost("door_edit_post", move |host| {
+            host.edit(sid, edit);
+        });
+    }
+
     /// After a restart: the Host sends what the coordinators had waiting (card #512).
     pub(crate) fn door_flush_restored_coordinators(&self) {
         self.hpost("flush_restored_coordinators", moe_host::host::Host::flush_restored_coordinators);
