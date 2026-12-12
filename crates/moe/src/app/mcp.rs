@@ -4,7 +4,8 @@ use futures::channel::mpsc;
 use gpui::Context;
 use serde_json::json;
 use super::*;
-use moe_host::mcp_rules::{Caller, ListArgs};
+use moe_host::mcp_rules::Caller;
+use moe_host::mcp::McpPrepared;
 
 impl Moe {
     // ---- sessions MCP -------------------------------------------------------
@@ -24,14 +25,24 @@ impl Moe {
         }
         cx.spawn(async move |this, cx| {
             while let Some(call) = rx.next().await {
+                // Who called, the role guard and the target session are decided by the Host as one message; the UI thread never waits for it.
+                let prepared = match this.update(cx, |this, _| this.door_mcp_prepare(&call.req)) {
+                    Ok(asked) => asked.await,
+                    Err(_) => None,
+                };
+                let Some(prep) = prepared else {
+                    let _ = call.reply.send(Err("moe is closing".into()));
+                    continue;
+                };
                 // read_terminal can wait for new output: it waits on its own, so other calls go on.
                 let wait = if call.req.tool == "read_terminal" { call.req.args["wait_for_output_ms"].as_u64().unwrap_or(0).min(30_000) } else { 0 };
                 if wait > 0 {
+                    let caller = prep.auth.session;
                     cx.spawn({
                         let this = this.clone();
                         async move |cx| {
                             let tab = call.req.args["tab_id"].as_str().map(str::to_string);
-                            let probe = |cx: &mut gpui::AsyncApp| this.update(cx, |this, _| this.term_probe(this.caller(&call.req), tab.as_deref())).ok().flatten();
+                            let probe = |cx: &mut gpui::AsyncApp| this.update(cx, |this, _| this.term_probe(caller, tab.as_deref())).ok().flatten();
                             let before = probe(cx);
                             let until = std::time::Instant::now() + Duration::from_millis(wait);
                             let mut waited = true;
@@ -42,7 +53,7 @@ impl Moe {
                                     break;
                                 }
                             }
-                            let r = this.update(cx, |this, cx| this.handle_mcp(&call.req, cx)).unwrap_or_else(|_| Err("moe is closing".into()));
+                            let r = this.update(cx, |this, cx| this.handle_mcp(&call.req, prep, cx)).unwrap_or_else(|_| Err("moe is closing".into()));
                             let r = r.map(|t| if waited { format!("[waited {wait}ms: no new output]\n\n{t}") } else { t });
                             let _ = call.reply.send(r);
                         }
@@ -50,7 +61,7 @@ impl Moe {
                     .detach();
                     continue;
                 }
-                match this.update(cx, |this, cx| this.handle_mcp_step(&call.req, cx)) {
+                match this.update(cx, |this, cx| this.handle_mcp_step(&call.req, prep, cx)) {
                     Ok(McpStep::Now(r)) => {
                         let _ = call.reply.send(r);
                     }
@@ -96,85 +107,59 @@ impl Moe {
         self.door_resolve_session(v, caller)
     }
 
-    pub(super) fn list_sessions_data(&self, caller: Option<u64>, a: &ListArgs) -> Result<(Option<String>, Vec<moe_proto::SessionInfo>), String> {
-        self.door_list_sessions_data(caller, *a)
-    }
-
-    pub(super) fn session_data(&self, id: u64) -> Result<moe_proto::SessionInfo, String> {
-        self.door_session_data(id)
-    }
-
-    /// Who made an MCP call, proven by its token (see [`authenticate`]).
-    fn authenticate_call(&self, req: &moe_mcp::Request) -> Caller {
-        self.door_authenticate_call(&req.tool, req.from.as_deref(), req.token.as_deref())
-    }
-
-    /// The session that made an MCP call, if it proved which one it is.
-    pub fn caller(&self, req: &moe_mcp::Request) -> Option<u64> {
-        self.authenticate_call(req).session
-    }
-
     /// The tools whose answer needs git, `df` or file reads: they reply through [`McpStep::Background`].
     fn is_deferred_tool(tool: &str) -> bool {
         moe_host::mcp::is_deferred_tool(tool)
     }
 
-    /// Entry of the sessions MCP: the slow tools hand their reads to the background executor,
-    /// every other tool answers at once.
-    fn handle_mcp_step(&mut self, req: &moe_mcp::Request, cx: &mut Context<Self>) -> McpStep {
-        if req.tool == "watch_pr" {
-            return self.watch_pr_step(req);
+    /// Entry of the sessions MCP: `prep` is what the Host decided before (the caller, the role guard, the target); the slow tools hand their
+    /// reads to the background executor, the Host's own tools answer by a future and every other tool answers at once.
+    pub(super) fn handle_mcp_step(&mut self, req: &moe_mcp::Request, prep: McpPrepared, cx: &mut Context<Self>) -> McpStep {
+        if let Err(e) = prep.refused {
+            return McpStep::Now(Err(e));
+        }
+        match req.tool.as_str() {
+            "watch_pr" => return self.watch_pr_step(req, &prep.auth),
+            "list_sessions" | "get_session" => return McpStep::Now(prep.text.unwrap_or_else(|| Err("no answer".into()))),
+            // The Host runs them and saves the session; nothing waits for it on the UI thread.
+            "artifact" => {
+                tracing::info!(tool = %req.tool, from = ?req.from, "sessions MCP call (answered by the Host)");
+                let answer = self.door_publish_artifact(prep.auth.session, req.args.clone());
+                return McpStep::Actor(Box::pin(async move { answer.await.unwrap_or_else(|| Err("moe is closing".into())) }));
+            }
+            "update_plan" | "mark_chapter" | "wrap_up" => {
+                tracing::info!(tool = %req.tool, from = ?req.from, "sessions MCP call (answered by the Host)");
+                let answer = self.door_transcript_tool(&req.tool, prep.auth.session, req.args.clone());
+                return McpStep::Actor(Box::pin(async move { answer.await.unwrap_or_else(|| Err("moe is closing".into())) }));
+            }
+            _ => {}
         }
         if !Self::is_deferred_tool(&req.tool) {
-            return McpStep::Now(self.handle_mcp(req, cx));
+            return McpStep::Now(self.handle_mcp(req, prep, cx));
         }
         tracing::info!(tool = %req.tool, from = ?req.from, "sessions MCP call (answered after a background read)");
-        let auth = self.authenticate_call(req);
-        let step = Self::check_mcp_role(req, &auth).and_then(|()| self.board_deferred(&req.tool, &req.args, auth.session));
+        let step = self.board_deferred(&req.tool, &req.args, prep.auth.session);
         step.unwrap_or_else(|e| McpStep::Now(Err(e)))
     }
 
     /// `watch_pr` is one message to the Host, which reads and changes the live registry (card #535): the reply goes out when it answers.
-    fn watch_pr_step(&self, req: &moe_mcp::Request) -> McpStep {
+    fn watch_pr_step(&self, req: &moe_mcp::Request, auth: &Caller) -> McpStep {
         tracing::info!(tool = %req.tool, from = ?req.from, "sessions MCP call (answered by the Host)");
-        let auth = self.authenticate_call(req);
-        if let Err(e) = Self::check_mcp_role(req, &auth) {
-            return McpStep::Now(Err(e));
-        }
         let Some(sid) = auth.session else { return McpStep::Now(Err("this tool only works from inside a Moe session".into())) };
         let answer = self.door_watch_pr(sid, req.args.clone());
         McpStep::Actor(Box::pin(async move { answer.await.unwrap_or_else(|| Err("moe is closing".into())) }))
     }
 
-    /// The one role guard of the sessions MCP; `board_tool` keeps only the own-card/epoch check.
-    fn check_mcp_role(req: &moe_mcp::Request, auth: &Caller) -> Result<(), String> {
-        moe_host::mcp::check_role(&req.tool, &req.args, &auth.role)
-    }
-
-    fn handle_mcp(&mut self, req: &moe_mcp::Request, cx: &mut Context<Self>) -> Result<String, String> {
+    fn handle_mcp(&mut self, req: &moe_mcp::Request, prep: McpPrepared, cx: &mut Context<Self>) -> Result<String, String> {
         tracing::info!(tool = %req.tool, from = ?req.from, "sessions MCP call");
         let a = &req.args;
-        let auth = self.authenticate_call(req);
-        // Targets by key or alias only: a numeric id from before a restart would silently name another session.
-        let target = |key: &str| -> Result<u64, String> { self.resolve_session(a[key].as_str().ok_or_else(|| format!("{key} is required"))?, auth.session) };
-        let from = auth.session;
-        Self::check_mcp_role(req, &auth)?;
+        let from = prep.auth.session;
+        // Targets by key or alias only: a numeric id from before a restart would silently name another session (resolved by the Host).
+        let target = prep.target.unwrap_or_else(|| Err("session_id is required".into()));
         match req.tool.as_str() {
-            "list_sessions" => {
-                let q = ListArgs { all: a["all"].as_bool(), status: a["status"].as_str(), project: a["project"].as_str(), session_id: a["session_id"].as_str() };
-                let (note, list) = self.list_sessions_data(from, &q)?;
-                Ok(match note {
-                    Some(n) => format!("{n}\n{}", serde_json::to_string_pretty(&list).unwrap_or_default()),
-                    None => serde_json::to_string_pretty(&list).unwrap_or_default(),
-                })
-            }
-            "get_session" => {
-                let id = target("session_id")?;
-                Ok(serde_json::to_string_pretty(&self.session_data(id)?).unwrap_or_default())
-            }
-            "watch_pr" => Err("watch_pr answers through the Host actor (handle_mcp_step)".into()),
+            "watch_pr" | "list_sessions" | "get_session" | "artifact" | "update_plan" | "mark_chapter" | "wrap_up" => Err(format!("{} answers through the Host actor (handle_mcp_step)", req.tool)),
             "send_message" => {
-                let id = target("session_id")?;
+                let id = target?;
                 let msg = a["message"].as_str().ok_or("message is required")?;
                 let priority = a["priority"].as_str().unwrap_or("next");
                 self.deliver_message(from, false, id, msg.to_string(), vec![], vec![], priority, cx).map(|d| d.text)
@@ -185,30 +170,16 @@ impl Moe {
                 Ok(json!({"session_id": key, "status": "started"}).to_string())
             }
             "stop_session" => {
-                let id = target("session_id")?;
+                let id = target?;
                 let end = a["end"].as_bool().unwrap_or(false);
                 let reason = a["reason"].as_str().unwrap_or("stopped by its orchestrator");
                 self.stop_session(from, id, end, reason, cx)
             }
             "dismiss_task" => {
-                let id = target("session_id")?;
-                self.door_may_dismiss(from, id)?;
+                let id = target?;
                 // Today's meaning, kept: dismissing deletes the session. Now through the one delete path.
                 self.delete_sessions(vec![id], cx);
                 Ok(format!("session {id} dismissed"))
-            }
-            "artifact" => {
-                let msg = self.door_publish_artifact(from, a.clone())?;
-                if let Some(sid) = from {
-                    self.save(sid);
-                }
-                cx.notify();
-                Ok(msg)
-            }
-            "update_plan" | "mark_chapter" | "wrap_up" => {
-                let msg = self.door_transcript_tool(&req.tool, from, a.clone())?;
-                cx.notify();
-                Ok(msg)
             }
             "restart_app" => {
                 tracing::info!(?from, "restart requested by an agent");
