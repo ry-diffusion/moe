@@ -24,6 +24,15 @@ impl Host {
     /// actor message, so the same message is never sent twice whoever asks (the turn end, a connect landing, a wake, a queue action). The
     /// session and the queues are saved after the hand-over (ADR 0038): a crash before it keeps the old rows.
     pub fn send_queued(&mut self, sid: u64) {
+        self.send_queued_message(sid);
+        // Every place that makes a session ready to send (a connect or reattach landing, a transcript loading, a turn ending) comes
+        // through here, so a coordinator's held notices wake it from all of them (ADR 0066). A no-op while it works or has none.
+        if self.session(sid).is_some_and(|s| s.role == "coordinator") {
+            self.flush_coordinator(sid);
+        }
+    }
+
+    fn send_queued_message(&mut self, sid: u64) {
         let asleep = self.session(sid).is_some_and(|s| self.sleep_until_of(s).is_some());
         let Some(Edited::Next(Some(next))) = self.edit(sid, SessionEdit::NextQueued { asleep }) else { return };
         match next {
