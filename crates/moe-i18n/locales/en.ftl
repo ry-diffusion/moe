@@ -798,6 +798,8 @@ loop-blocked = [moe] You sent the same message to { $to } 3 times and it was not
 loop-needs-you = { $from } keeps sending the same message to { $to }. Sent: { $sent } Reply: { $reply }
 limit-asks = { $title } stopped at its round limit and asks: { $question }
 needs-you-toast = Needs you
+integrate-landed = Card #{ $n } integrated
+integrate-failed = Card #{ $n } was not integrated
 
 council-allowed = Council allowed this once: { $choice }
 council-rejected = Council rejected this: { $choice }

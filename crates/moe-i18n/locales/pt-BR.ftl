@@ -798,6 +798,8 @@ loop-blocked = [moe] Você enviou a mesma mensagem para { $to } 3 vezes e ela n�
 loop-needs-you = { $from } continua enviando a mesma mensagem para { $to }. Enviado: { $sent } Resposta: { $reply }
 limit-asks = { $title } parou no limite de rodadas e pergunta: { $question }
 needs-you-toast = Precisa de você
+integrate-landed = Card #{ $n } integrado
+integrate-failed = Card #{ $n } não foi integrado
 
 council-allowed = O conselho permitiu desta vez: { $choice }
 council-rejected = O conselho recusou: { $choice }

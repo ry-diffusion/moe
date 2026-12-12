@@ -1,12 +1,11 @@
-use std::path::{Path, PathBuf};
+use std::path::Path;
 use gpui::Context;
 use moe_db::Card;
 use moe_proto::{ErrorCode, Overturned, ProtoError, Reply, RequestId, SettingsValues};
 use crate::app::Moe;
-use moe_host::edit::SessionEdit;
 use moe_host::store;
-use moe_host::orchestra::{autopilot_enabled, short};
-use moe_host::orchestra::council::{set_fsd, budget, Subject, Admit, Action, OverturnRefusal, Job, Outcome, ts};
+use moe_host::orchestra::autopilot_enabled;
+use moe_host::orchestra::council::{set_fsd, budget, Subject, OverturnRefusal, ts};
 
 impl Moe {
     /// Turns FSD on or off and says right away what changes, since it applies to running workers too.
@@ -24,57 +23,18 @@ impl Moe {
 }
 impl Moe {
     /// Sends a question that is waiting for the user to the council, when FSD is on and the
-    /// guardrails, the budget and the per-card limit allow. Otherwise nothing changes.
-    pub(crate) fn council_consider(&mut self, card: &Card, subject: Subject, question: String, cx: &mut Context<Self>) {
-        let project = PathBuf::from(&card.project);
-        self.council_start(&project, Some(card.clone()), subject, question, cx);
+    /// guardrails, the budget and the per-card limit allow. Otherwise nothing changes. The Host runs it all (card #511); the answer
+    /// comes back through `Done`.
+    pub(crate) fn council_consider(&mut self, card: &Card, subject: Subject, question: String) {
+        self.door_council_consider(card.clone(), subject, question);
     }
 
     /// A tool-permission prompt of a worker in an FSD project.
-    pub(crate) fn council_permission(&mut self, sid: u64, idx: usize, cx: &mut Context<Self>) {
+    pub(crate) fn council_permission(&mut self, sid: u64, idx: usize) {
         let Some(project) = self.project_of(sid) else { return };
         let Some((question, card_id)) = self.door_permission_question(sid, idx) else { return };
         let card = card_id.and_then(|id| self.cached_card(id));
-        self.council_start(&project, card, Subject::Permission { sid, idx }, question, cx);
-    }
-
-    fn council_start(&mut self, project: &Path, card: Option<Card>, subject: Subject, question: String, cx: &mut Context<Self>) {
-        let Admit::Run(run) = self.door_council_admit(project, card, subject, question) else { return };
-        cx.spawn(async move |this, cx| {
-            let (job, r) = cx.background_executor().spawn(async move { run.deliberate() }).await;
-            let _ = this.update(cx, |this, cx| this.council_done(job, r, cx));
-        })
-        .detach();
-    }
-
-    fn council_done(&mut self, job: Job, r: Result<Outcome, String>, cx: &mut Context<Self>) {
-        let _g = crate::slow::guard("council_done");
-        match self.door_council_finished(job, r) {
-            Action::Failed => return,
-            Action::MovedOn | Action::Recorded => {}
-            Action::Permission { sid, idx, yes, choice } => {
-                let note = self.i18n.ta(if yes { "council-allowed" } else { "council-rejected" }, &[("choice", choice.into())]);
-                self.edit(sid, SessionEdit::CouncilAnswer { idx, yes, note });
-            }
-            // Back to the inbox: Autopilot starts it and the gate finds the acknowledgement.
-            Action::StartCard { card } => {
-                let _ = self.move_card(card.id, "inbox", Some("Decided by council: start despite the consequences"), cx);
-            }
-            Action::Resume { card, record } => self.council_resume(&card, &record, cx),
-        }
-        self.board_changed(cx);
-    }
-
-    /// The worker that asked gets the answer and the card goes back to work; without a live
-    /// worker the card returns to the inbox with the answer in its notes.
-    fn council_resume(&mut self, card: &Card, record: &str, cx: &mut Context<Self>) {
-        let plan = self.door_resume_plan(card);
-        if self.move_card(card.id, plan.lane, None, cx).is_err() {
-            return;
-        }
-        if let Some(wid) = plan.worker {
-            self.send_system(wid, format!("[moe] The council answered your question (the user can overturn it). Continue with it:\n{}", short(record, 3000)), "note", cx);
-        }
+        self.door_council_start(project, card, Subject::Permission { sid, idx }, question);
     }
 
     /// Overturn (the `CouncilOverturn` command): the decision is marked, the card (if any) goes back to `needs_you` for

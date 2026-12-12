@@ -10,12 +10,6 @@ use moe_host::orchestra::{project_key, short};
 use moe_host::orchestra::autopilot::{load_tick, DbSource, Snapshot, TickReads, wip_of, SpawnGate, RestartStep, BundleNext, RestartNow, ANNOUNCE, RESTART_TOAST, Quiet};
 
 impl Moe {
-    /// A card landed on the base branch of an Autopilot project; counted for the batch toast
-    /// and, for the Moe project, for the rebuild.
-    pub(super) fn autopilot_landed(&mut self, id: i64, project: &Path) {
-        self.door_autopilot_landed(id, project);
-    }
-
     /// Runs soon, not now: callers are mid-change (`board_changed` fires inside spawn and move).
     pub fn autopilot_soon(&mut self, cx: &mut Context<Self>) {
         if !self.door_autopilot_soon_begin() {
@@ -43,8 +37,8 @@ impl Moe {
             let reads = Arc::new(reads);
             let task_reads = reads.clone();
             let wanted = this
-                .update(cx, |this, cx| {
-                    this.ensure_consequences(&task_reads.cards, &task_reads.revs, cx);
+                .update(cx, |this, _| {
+                    this.ensure_consequences(&task_reads.cards, &task_reads.revs);
                     this.door_probe_requests(&task_reads)
                 })
                 .unwrap_or_default();
@@ -75,13 +69,19 @@ impl Moe {
             return;
         }
         let key = project_key(project);
-        let mut cards: Vec<Card> = reads.cards.iter().filter(|c| c.project == key).cloned().collect();
+        let cards: Vec<Card> = reads.cards.iter().filter(|c| c.project == key).cloned().collect();
         // a. integrate one ready card (the host decides which, and why a project waits)
         if let Some(id) = self.door_autopilot_integrate_step(project, &cards, reads) {
-            match self.board_tool("integrate", &json!({"project": project, "card": id}), None, cx) {
+            // The Host starts it on its own thread; the spawn pass below is posted after it, so it sees the merge lock (the mailbox is in order).
+            let reply = self.integrate_async(id, project);
+            let project = project.to_path_buf();
+            cx.spawn(async move |this, cx| match reply.await {
                 Ok(m) => tracing::info!(card = id, "autopilot: integrating: {m}"),
-                Err(e) => self.door_autopilot_skip(project, &format!("integrate #{id}: {}", short(&e, 160))),
-            }
+                Err(e) => {
+                    let _ = this.update(cx, |this, _| this.door_autopilot_skip(&project, &format!("integrate #{id}: {}", short(&e, 160))));
+                }
+            })
+            .detach();
         }
         // c. spawn into free slots, d. disk
         let limit = match self.door_autopilot_spawn_gate(project, &cards, data_free) {
@@ -110,33 +110,32 @@ impl Moe {
                 limit
             }
         };
-        for _ in 0..limit {
-            if wip_of(&cards) >= limit {
-                break;
+        // One pass: the gate answers on the Host and the lease lands after it, so the next worker is picked by the tick the landing runs (card #511).
+        if wip_of(&cards) >= limit {
+            return;
+        }
+        let fresh = cards.clone();
+        let pass = self.door_autopilot_spawn_pass(&fresh, reads);
+        for notice in pass.notices {
+            self.notify_coordinator(project, notice, false, cx);
+        }
+        let Some((id, brief)) = pass.pick else { return };
+        match self.spawn_worker_now(project, &json!({"project": project, "card": id, "brief": brief}), None, data_free, cx) {
+            // The lease lands a moment later; the cards cache already shows the holder, so the loop sees the slot taken.
+            Ok(rx) => {
+                // Ok also answers a card the consequences gate held (nothing was created): the log waits for the
+                // reply and says "spawned" only when it carries a session (card #486).
+                cx.spawn(async move |_, _| match rx.await {
+                    Ok(Ok(reply)) if reply_has_session(&reply) => tracing::info!(card = id, "autopilot: worker spawned from the stored brief"),
+                    Ok(Ok(_)) => tracing::info!(card = id, "autopilot: no worker created, the card is held for an answer"),
+                    Ok(Err(e)) => tracing::warn!(card = id, error = %e, "autopilot: spawn failed"),
+                    Err(_) => {}
+                })
+                .detach();
+                // The gate answers on the Host a moment later and the lease after it: the cards cache does not show this holder yet, so
+                // another pass would pick the same card. The worker's landing is a board change, and that runs the next tick (card #511).
             }
-            // The first pass reads the tick's cards; a spawn refreshes the cache (board_changed), which later passes read.
-            let fresh = cards.clone();
-            let pass = self.door_autopilot_spawn_pass(&fresh, reads);
-            for notice in pass.notices {
-                self.notify_coordinator(project, notice, false, cx);
-            }
-            let Some((id, brief)) = pass.pick else { return };
-            match self.spawn_worker_now(project, &json!({"project": project, "card": id, "brief": brief}), None, data_free, cx) {
-                // The lease lands a moment later; the cards cache already shows the holder, so the loop sees the slot taken.
-                Ok(rx) => {
-                    // Ok also answers a card the consequences gate held (nothing was created): the log waits for the
-                    // reply and says "spawned" only when it carries a session (card #486).
-                    cx.spawn(async move |_, _| match rx.await {
-                        Ok(Ok(reply)) if reply_has_session(&reply) => tracing::info!(card = id, "autopilot: worker spawned from the stored brief"),
-                        Ok(Ok(_)) => tracing::info!(card = id, "autopilot: no worker created, the card is held for an answer"),
-                        Ok(Err(e)) => tracing::warn!(card = id, error = %e, "autopilot: spawn failed"),
-                        Err(_) => {}
-                    })
-                    .detach();
-                    cards = self.door_project_cards(project);
-                }
-                Err(e) => return self.door_autopilot_skip(project, &format!("spawn #{id}: {}", short(&e, 160))),
-            }
+            Err(e) => self.door_autopilot_skip(project, &format!("spawn #{id}: {}", short(&e, 160))),
         }
     }
 
