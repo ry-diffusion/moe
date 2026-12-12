@@ -8,6 +8,10 @@
 #![allow(clippy::implicit_hasher)]
 #![cfg_attr(test, allow(clippy::disallowed_methods))] // tests may spawn unnamed threads
 
+/// True when this build of the crate keeps the store in memory (the `test-support` feature, which Cargo unifies into every binary of one
+/// `cargo test --workspace` run). A process that must persist (the daemon) refuses to run in such a build (card #487).
+pub const IN_MEMORY_STORE: bool = cfg!(feature = "test-support");
+
 pub mod accounts;
 pub mod actor;
 pub mod agent_event;
@@ -33,6 +37,7 @@ pub mod memory;
 pub mod migrate;
 pub mod moe_cards;
 pub mod orchestra;
+pub mod ownership;
 pub mod pending;
 pub mod perm;
 pub mod queue;
