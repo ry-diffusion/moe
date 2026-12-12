@@ -95,7 +95,7 @@ impl Moe {
         self.save(id);
         if let Some(c) = card.and_then(|c| moe_host::store::read("card", |db| db.card(c))).filter(|c| !matches!(c.lane.as_str(), "ready" | "done")) {
             moe_host::store::send("release", move |db| db.release(c.id));
-            let _ = self.move_card(c.id, "inbox", Some(&format!("worker ended: {reason}")), cx);
+            self.move_card_task(c.id, "inbox", Some(&format!("worker ended: {reason}")), cx).detach();
         }
         cx.notify();
         Ok(format!("ended: session {id} stopped and archived{}", card.map_or(String::new(), |c| format!("; card #{c} back to the inbox"))))
