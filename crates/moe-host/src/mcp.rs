@@ -28,6 +28,19 @@ pub struct McpPrepared {
     pub target: Option<Result<u64, String>>,
     /// The finished answer of `list_sessions` and `get_session`.
     pub text: Option<Result<String, String>>,
+    /// `send_message`: how it is delivered and who it is from, decided with the target's state; the session was brought back from an
+    /// automatic archive first (`unarchived`).
+    pub delivery: Option<Result<Planned, String>>,
+    /// `stop_session`: the guard and the target (does its turn run, which card is the worker's).
+    pub stop: Option<Result<crate::write::StopTarget, String>>,
+}
+
+/// The Host's decision for a `send_message` (card #537).
+#[derive(Debug)]
+pub struct Planned {
+    pub how: crate::mcp_rules::Delivery,
+    pub sender: String,
+    pub unarchived: bool,
 }
 
 /// The one role guard of the sessions MCP; `board_tool` keeps only the own-card/epoch check.
@@ -61,10 +74,10 @@ impl Host {
     }
 
     /// The Host's half of a sessions-MCP call (card #537): who called, the role guard, the target session and the tools that only read sessions.
-    pub fn mcp_prepare(&self, tool: &str, args: &Value, from: Option<&str>, token: Option<&str>) -> McpPrepared {
+    pub fn mcp_prepare(&mut self, tool: &str, args: &Value, from: Option<&str>, token: Option<&str>) -> McpPrepared {
         let auth = self.authenticate_call(tool, from, token);
         let refused = check_role(tool, args, &auth.role);
-        let mut prepared = McpPrepared { auth, refused, target: None, text: None };
+        let mut prepared = McpPrepared { auth, refused, target: None, text: None, delivery: None, stop: None };
         if prepared.refused.is_err() {
             return prepared;
         }
@@ -81,7 +94,23 @@ impl Host {
             "get_session" => {
                 prepared.text = Some(target().and_then(|id| self.session_data(id)).map(|info| serde_json::to_string_pretty(&info).unwrap_or_default()));
             }
-            "send_message" | "stop_session" => prepared.target = Some(target()),
+            "send_message" => {
+                let target = target();
+                // The same order as the tool: the message is checked before anything changes, then the session comes back, then the delivery is decided.
+                if let (Ok(id), Some(_)) = (&target, args["message"].as_str()) {
+                    let id = *id;
+                    let unarchived = self.auto_unarchive(id);
+                    prepared.delivery = Some(self.delivery_how(false, id, args["priority"].as_str().unwrap_or("next")).map(|how| Planned { how, sender: self.sender_label(caller), unarchived }));
+                }
+                prepared.target = Some(target);
+            }
+            "stop_session" => {
+                let target = target();
+                if let Ok(id) = &target {
+                    prepared.stop = Some(self.stop_target(caller, *id));
+                }
+                prepared.target = Some(target);
+            }
             "dismiss_task" => prepared.target = Some(target().and_then(|id| self.may_dismiss(caller, id).map(|()| id))),
             _ => {}
         }

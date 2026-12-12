@@ -5,7 +5,7 @@ use gpui::Context;
 use serde_json::json;
 use super::*;
 use moe_host::mcp_rules::Caller;
-use moe_host::mcp::McpPrepared;
+use moe_host::mcp::{McpPrepared, Planned};
 
 impl Moe {
     // ---- sessions MCP -------------------------------------------------------
@@ -162,7 +162,12 @@ impl Moe {
                 let id = target?;
                 let msg = a["message"].as_str().ok_or("message is required")?;
                 let priority = a["priority"].as_str().unwrap_or("next");
-                self.deliver_message(from, false, id, msg.to_string(), vec![], vec![], priority, cx).map(|d| d.text)
+                // The Host decided how and who from in the prepare message (card #537).
+                let Planned { how, sender, unarchived } = prep.delivery.unwrap_or_else(|| Err("no delivery plan".into()))?;
+                if unarchived {
+                    cx.notify();
+                }
+                self.deliver_planned(from, false, id, msg.to_string(), vec![], vec![], priority, how, sender, cx).map(|d| d.text)
             }
             "spawn_task" | "start_session" => {
                 let prompt = a["prompt"].as_str().ok_or("prompt is required")?.to_string();
@@ -173,7 +178,8 @@ impl Moe {
                 let id = target?;
                 let end = a["end"].as_bool().unwrap_or(false);
                 let reason = a["reason"].as_str().unwrap_or("stopped by its orchestrator");
-                self.stop_session(from, id, end, reason, cx)
+                let stop = prep.stop.unwrap_or_else(|| Err("no stop target".into()))?;
+                self.stop_planned(from, id, stop, end, reason, cx)
             }
             "dismiss_task" => {
                 let id = target?;
