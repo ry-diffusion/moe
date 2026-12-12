@@ -5,11 +5,11 @@
 # reusing every compiled dependency (ADR 0008, ADR 0013).
 set -eu
 
-# macOS clones with APFS (`cp -c`); Linux clones with a reflink where the filesystem has one (btrfs, xfs). `--reflink=always` fails where it
-# cannot, and the script then leaves a clean target/ (ADR 0049 section 6): `--reflink=auto` would silently copy gigabytes instead.
+# macOS clones with APFS (`cp -c`); Linux clones with a reflink where the filesystem has one (btrfs, xfs) and falls back to a plain copy
+# elsewhere (`--reflink=auto`, ADR 0049 section 6 / card #490).
 case "$(uname -s)" in
     Darwin) CP=/bin/cp; CP_ARGS="-cRp" ;;
-    Linux) CP=$(command -v cp) || exit 0; CP_ARGS="-a --reflink=always" ;;
+    Linux) CP=$(command -v cp) || exit 0; CP_ARGS="-a --reflink=auto" ;;
     *) exit 0 ;;
 esac
 [ -x "$CP" ] || exit 0
