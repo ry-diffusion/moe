@@ -33,7 +33,7 @@ impl Overlaid {
             match op {
                 Opt::Rename { id, title } => {
                     if let Some(s) = o.copy_of(*id) {
-                        s.title = title.clone();
+                        s.title.clone_from(title);
                         s.t.title = None;
                         s.title_locked = true;
                     }
@@ -97,8 +97,7 @@ impl Moe {
         if !accepted {
             tracing::warn!(?op, "the host refused a session edit: rolled back");
         }
-        self.snap = self.host.snapshot();
-        self.opt_rebuild();
+        self.door_take_snapshot();
     }
 
     /// After the snapshot changed, or an edit began or ended.
