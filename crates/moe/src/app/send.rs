@@ -551,7 +551,7 @@ impl Moe {
             && self.move_card(c, "needs_you", Some(&text), cx).is_ok()
         {
             if let Some(card) = moe_host::store::read("card", |db| db.card(c)) {
-                self.council_consider(&card, moe_host::orchestra::Subject::Escalation, text, cx);
+                self.council_consider(&card, moe_host::orchestra::Subject::Escalation, text);
             }
             return;
         }

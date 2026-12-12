@@ -738,7 +738,7 @@ impl Moe {
                     store::log_card("re-route note", id, "note", "worker asked to re-file this card in another repo; the orchestrator re-creates it there");
                 }
                 if c.lane == "needs_you" && caller_role == "worker" && !wrong_repo && let Some(q) = note.clone() {
-                    this.council_consider(&c, moe_host::orchestra::council::Subject::Escalation, q, cx);
+                    this.council_consider(&c, moe_host::orchestra::council::Subject::Escalation, q);
                 }
                 Ok(moved_message(&c))
             })

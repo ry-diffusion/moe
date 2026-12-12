@@ -81,6 +81,9 @@ impl Moe {
         for (sid, reason, exhausted) in done.retry_notices {
             self.apply_retry_notice(sid, reason, exhausted, cx);
         }
+        for (wid, text) in done.system_messages {
+            self.send_system(wid, text, "note", cx);
+        }
         for tick in done.plugin_ticks {
             self.apply_plugin_tick(tick, cx);
         }
