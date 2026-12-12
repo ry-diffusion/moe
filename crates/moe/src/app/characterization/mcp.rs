@@ -202,9 +202,10 @@ fn send_message_next_later_now_on_a_running_session(cx: &mut TestAppContext) {
 
     // ADR 0038: the queue is in the `pending_queues` setting, by session key.
     let snap = crate::app::characterization::pending_on_disk(&m, vcx);
-    let saved: Vec<&str> = snap.queued["sm-kid"].iter().map(|s| s.text.rsplit('\n').next().unwrap()).collect();
+    let mine = &snap.queued["sm-kid"];
+    let saved: Vec<&str> = mine.iter().map(|s| s.text.rsplit('\n').next().unwrap()).collect();
     assert_eq!(saved, ["three", "one", "two"]);
-    assert!(snap.queued["sm-kid"].iter().all(|s| s.system.as_deref() == Some("note")));
+    assert!(mine.iter().all(|s| s.system.as_deref() == Some("note")));
 }
 
 /// Gemini (agy) speaks plain ACP: `next` cannot steer there and waits like `later`. Bad input is refused before anything is queued.
@@ -436,7 +437,10 @@ fn mcp_tools_do_not_make_the_ui_wait_for_a_busy_host(cx: &mut TestAppContext) {
     let (m, vcx) = moe(cx);
     let boss = add_session(&m, vcx, "mn-boss", "coordinator", "/tmp/mn");
     let kid = add_session(&m, vcx, "mn-kid", "worker", "/tmp/mn");
+    // An idle session whose account sleeps: the message waits in its queue instead of connecting an agent, whose later saves would land in the
+    // next test's `pending_queues`.
     session_mut(&m, vcx, kid, |s| s.parent = Some(boss));
+    put_claude_to_sleep(&m, vcx);
     let (hold, held) = std::sync::mpsc::channel::<()>();
     let waits = moe_host::actor::blocking_calls();
     m.update(vcx, |m, _| m.hpost("test: the Host is busy", move |_| {
