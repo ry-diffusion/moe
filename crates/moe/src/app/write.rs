@@ -36,10 +36,17 @@ impl Moe {
             self.auto_unarchive(id, cx);
         }
         let how = self.door_delivery_how(user, id, priority)?;
+        let sender = if user { String::new() } else { self.door_sender_label(from) };
+        self.deliver_planned(from, user, id, msg, images, files, priority, how, sender, cx)
+    }
+
+    /// [`Self::deliver_message`] once the Host has decided how (and who it is from): the sessions MCP gets both in its prepare message, so
+    /// its `send_message` never waits for the Host on the UI thread (card #537).
+    #[allow(clippy::too_many_arguments)]
+    pub(super) fn deliver_planned(&mut self, from: Option<u64>, user: bool, id: u64, msg: String, images: Vec<Img>, files: Vec<moe_core::FileRef>, priority: &str, how: How, sender: String, cx: &mut Context<Self>) -> Result<Delivered, String> {
         let (text, system) = if user {
             (msg, None)
         } else {
-            let sender = self.door_sender_label(from);
             if let Some(note) = self.guard_repeat(from, id, &msg, cx) {
                 return Ok(Delivered { kind: "held", text: note });
             }
@@ -83,7 +90,13 @@ impl Moe {
     /// Cancels session `id`'s turn and, with `end`, archives it and returns its card to the inbox. `from` is the
     /// calling session, gated by [`may_stop`]; `None` is the user. Shared by `stop_session`, `Stop` and `Cancel`.
     pub(super) fn stop_session(&mut self, from: Option<u64>, id: u64, end: bool, reason: &str, cx: &mut Context<Self>) -> Result<String, String> {
-        let moe_host::write::StopTarget { running, card } = self.door_stop_target(from, id)?;
+        let target = self.door_stop_target(from, id)?;
+        self.stop_planned(from, id, target, end, reason, cx)
+    }
+
+    /// [`Self::stop_session`] once the Host has checked the caller and named the target (the sessions MCP gets both in its prepare message).
+    pub(super) fn stop_planned(&mut self, from: Option<u64>, id: u64, target: moe_host::write::StopTarget, end: bool, reason: &str, cx: &mut Context<Self>) -> Result<String, String> {
+        let moe_host::write::StopTarget { running, card } = target;
         tracing::info!(sid = id, end, reason, from = ?from, "stop_session");
         if running {
             self.cancel_turn(id, cx);
