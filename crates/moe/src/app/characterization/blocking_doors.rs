@@ -12,7 +12,9 @@ use std::path::Path;
 // #514: 167 -> 166 (models discovered post to the Host) -> 163 (connect on the actor) -> 159 (migrate on the actor).
 // #509a: 159 -> 144 (sleep, quota limits and the probe on the actor).
 // #509b: 144 -> 134 (startup, ticks, the settings refresh and the mirror on the actor; Done is taken without the mailbox).
-const BASELINE: usize = 134;
+// #510a: 134 -> 130 (the minute pass and the lease tick on the actor).
+// #510b: 130 -> 127 (the user's move, the resumed worker and the fenced landing are one actor message each; the pick of a session is posted).
+const BASELINE: usize = 127;
 
 fn door() -> String {
     std::fs::read_to_string(Path::new(env!("CARGO_MANIFEST_DIR")).join("src/app/host_door.rs")).expect("host_door.rs")

@@ -22,9 +22,16 @@ impl Moe {
     /// goes through `move_step`, never through here.
     pub fn move_card(&mut self, id: i64, lane: &str, note: Option<&str>, cx: &mut Context<Self>) -> Result<Card, String> {
         let _g = crate::slow::guard("move_card");
-        let (before, card) = self.door_move_card_unfenced(id, lane, note)?;
-        self.publish_card(&card);
-        Ok(self.after_card_move(before, card, note, cx))
+        let moved = self.door_move_card(id, lane, note)?;
+        Ok(self.after_card_moved(moved, cx))
+    }
+
+    /// A move the Host made (its cache, the queued write and the plan, in one message): the board view goes to the mirrors and the shell
+    /// runs what follows.
+    pub(crate) fn after_card_moved(&mut self, moved: moe_host::orchestra::cards::CardMoved, cx: &mut Context<Self>) -> Card {
+        let moe_host::orchestra::cards::CardMoved { before, card, plan, note, view } = moved;
+        self.hub.card_changed(view);
+        self.after_card_move_planned(before, card, plan, note.as_deref(), cx)
     }
 
     /// The cards cache and the board hub, in place.
@@ -38,12 +45,49 @@ impl Moe {
         self.door_cached_card(id)
     }
 
-    /// What follows a move once the card is in its new lane: the host decides ([`moe_host::orchestra::cards::MovePlan`]),
-    /// the shell runs the gates, the warm-up, the stops, the notices and the repaint.
-    pub(crate) fn after_card_move(&mut self, before: Card, card: Card, note: Option<&str>, cx: &mut Context<Self>) -> Card {
+    /// The async door of a user's move (card #510): the Host moves and plans in one message, the shell runs what follows when the
+    /// answer lands. Nothing here waits: a busy actor delays the confirmation, never the click.
+    pub(crate) fn move_card_async(&mut self, id: i64, lane: &str, note: Option<&str>, cx: &mut Context<Self>) {
+        let (lane_w, note_w) = (lane.to_string(), note.map(str::to_string));
+        // Optimistic: the board shows the new lane now; the Host's answer confirms it (its event replaces the guess) or the guess is undone.
+        let guess = moe_proto::Lane::from_code(lane).and_then(|new| {
+            let bc = self.board_client.as_mut()?;
+            bc.1.show_lane(id, new).map(|old| (new, old))
+        });
+        if guess.is_some() {
+            cx.notify();
+        }
+        let reply = self.hcall_async("move_card", move |host| host.move_card_planned(id, &lane_w, note_w.as_deref()));
+        cx.spawn(async move |this, cx| match reply.await {
+            Some(Ok(moved)) => {
+                let _ = this.update(cx, |this, cx| {
+                    this.door_take_snapshot();
+                    this.after_card_moved(moved, cx);
+                });
+            }
+            refused => {
+                if let Some(Err(e)) = &refused {
+                    tracing::warn!(card = id, error = %e, "card not moved");
+                } else {
+                    tracing::warn!(card = id, "card not moved: the host is gone");
+                }
+                if let Some((new, old)) = guess {
+                    let _ = this.update(cx, |this, cx| {
+                        if let Some(bc) = this.board_client.as_mut() {
+                            bc.1.undo_lane(id, new, old);
+                        }
+                        cx.notify();
+                    });
+                }
+            }
+        })
+        .detach();
+    }
+
+    /// What follows a move, once the plan exists: gates, warm-up, stops, notices, repaint.
+    pub(crate) fn after_card_move_planned(&mut self, before: Card, card: Card, plan: moe_host::orchestra::cards::MovePlan, note: Option<&str>, cx: &mut Context<Self>) -> Card {
         let id = card.id;
         let project = PathBuf::from(&card.project);
-        let plan = self.door_plan_card_move(&before, &card, note);
         self.run_persona_step(plan.persona, &card, note, cx);
         if plan.lane_changed {
             cx.notify();
@@ -685,8 +729,10 @@ impl Moe {
             }));
             Box::new(move |this, cx| {
                 let (before, c) = moved.ok_or("could not update depends_on (check for missing card or cycle)")??;
-                this.put_card_in_cache(&c);
-                let c = this.after_card_move(before, c, note.as_deref(), cx);
+                // The fenced write landed: cache, plan and board view in one message to the Host.
+                let (plan, view) = this.door_card_landed(&before, &c, note.as_deref());
+                this.hub.card_changed(view);
+                let c = this.after_card_move_planned(before, c, plan, note.as_deref(), cx);
                 let wrong_repo = c.lane == "needs_you" && wrong_repo;
                 if wrong_repo {
                     store::log_card("re-route note", id, "note", "worker asked to re-file this card in another repo; the orchestrator re-creates it there");

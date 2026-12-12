@@ -9,6 +9,7 @@
 mod async_actions;
 mod blocking_doors;
 mod board;
+mod card_move;
 mod derive_cache;
 mod files;
 mod host_reads;
