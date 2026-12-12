@@ -185,10 +185,11 @@ impl Moe {
         self.hread("door_read_command", move |host| host.read_command(cmd, caller, version))
     }
 
-    pub(crate) fn door_card_view(&self, card: &moe_db::Card, shown: &moe_host::orchestra::Shown) -> moe_proto::CardView {
-        self.hread("door_card_view", move |host| {
-        host.card_view(card, shown)
-        })
+    /// A card changed: the Host builds its board view (it keeps the blockers, frames and persona beside the card) and records it for the
+    /// clients following the board. Posted (card #535): the view is built where its parts live and nobody waits for it.
+    pub(crate) fn door_publish_card(&self, card: &moe_db::Card, shown: moe_host::orchestra::Shown) {
+        let (card, hub) = (card.clone(), self.hub.clone());
+        self.hpost("door_publish_card", move |host| hub.card_changed(host.card_view(&card, &shown)));
     }
 }
 
