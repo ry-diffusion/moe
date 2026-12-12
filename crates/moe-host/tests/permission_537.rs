@@ -66,7 +66,7 @@ fn connected(fake: &Fake, items: Vec<Item>) -> Host {
 }
 
 fn answer(host: &mut Host, index: usize, option: &str) -> Result<(), moe_proto::ProtoError> {
-    host.answer_permission(1, index, Some(option.into()), None, None, "/p", "skipped".into(), &moe_i18n::I18n::new(moe_i18n::Lang::En))
+    host.answer_permission("perm-537", None, index, Some(option.into()), None, None, "skipped".into(), &moe_i18n::I18n::new(moe_i18n::Lang::En))
 }
 
 /// What the agent received: (the request id the answer is for, the option it chose), one per line read off the FIFO.
@@ -101,7 +101,7 @@ fn a_remembered_answer_stores_its_rule_and_the_rule_survives_a_restart() {
     let fake = Fake::start("moe-537-rule");
     let actor = HostActor::start(connected(&fake, vec![request(21, "Bash", "cargo test")]));
     let h = actor.handle();
-    let done = h.call("remember", |host| host.answer_permission(1, 0, None, None, Some(moe_proto::Remember::Always), "/p", "skipped".into(), &moe_i18n::I18n::new(moe_i18n::Lang::En)));
+    let done = h.call("remember", |host| host.answer_permission("perm-537", None, 0, None, None, Some(moe_proto::Remember::Always), "skipped".into(), &moe_i18n::I18n::new(moe_i18n::Lang::En)));
     assert_eq!(done, Some(Ok(())));
     h.read("barrier", |_| ()).expect("the actor answers");
     assert_eq!(received(&fake.dir.join("got.fifo"), 1), [(21, "yes".to_string())], "the agent was answered by the rule's verdict");
@@ -112,7 +112,7 @@ fn a_remembered_answer_stores_its_rule_and_the_rule_survives_a_restart() {
     moe_host::store::flush();
     assert_eq!(moe_host::perm::load_rules(), rules);
     // The same answer to the same request does not store the rule twice.
-    let again = h.call("again", |host| host.answer_permission(1, 0, None, None, Some(moe_proto::Remember::Always), "/p", "skipped".into(), &moe_i18n::I18n::new(moe_i18n::Lang::En))).unwrap();
+    let again = h.call("again", |host| host.answer_permission("perm-537", None, 0, None, None, Some(moe_proto::Remember::Always), "skipped".into(), &moe_i18n::I18n::new(moe_i18n::Lang::En))).unwrap();
     assert!(again.is_err());
     assert_eq!(h.read("rules", |host| host.perm_rules.len()).unwrap(), 1);
 }

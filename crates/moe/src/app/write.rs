@@ -156,12 +156,7 @@ impl Moe {
         let Command::AnswerPermission { session_id, index, option_id, answers, remember } = cmd else {
             return cx.spawn(async move |_, _| Err(ProtoError::new(ErrorCode::UnknownCommand, "not AnswerPermission")));
         };
-        let id = match self.resolve_session(session_id, caller) {
-            Ok(id) => id,
-            Err(e) => return cx.spawn(async move |_, _| Err(missing(e))),
-        };
-        let project = self.project_of(id).map_or_default(|p| p.display().to_string());
-        let done = self.door_answer_permission(id, *index, option_id.clone(), answers.clone(), *remember, project, self.i18n.t("ask-skipped"), self.i18n.lang);
+        let done = self.door_answer_permission(session_id.clone(), caller, *index, option_id.clone(), answers.clone(), *remember, self.i18n.t("ask-skipped"), self.i18n.lang);
         cx.spawn(async move |this, cx| {
             let r = done.await.unwrap_or_else(|| Err(ProtoError::new(ErrorCode::Internal, "moe is closing")));
             let _ = this.update(cx, |this, cx| {
