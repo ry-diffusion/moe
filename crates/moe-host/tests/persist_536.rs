@@ -24,10 +24,10 @@ fn archive_and_delete_survive_a_restart_on_a_temp_file() {
     let actor = HostActor::start(host);
     let h = actor.handle();
     let (archive, delete, keep) = (ids[0], ids[1], ids[2]);
-    assert_eq!(h.call("archive", move |host| host.archive_sessions(&[archive])), Some(true));
-    let deleted = h.call("delete", move |host| host.delete_sessions(vec![delete])).expect("the actor answers");
+    assert_eq!(h.test_call("archive", move |host| host.archive_sessions(&[archive])), Some(true));
+    let deleted = h.test_call("delete", move |host| host.delete_sessions(vec![delete])).expect("the actor answers");
     assert_eq!(deleted.ids.len(), 1);
-    h.read("barrier", |_| ()).expect("the actor answers");
+    h.test_read("barrier", |_| ()).expect("the actor answers");
 
     // The restart: the same file, a new connection, the rows a starting app loads.
     moe_host::store::replace_db_for_test(Db::open(&path).unwrap());

@@ -7,13 +7,12 @@
 //! Two rules keep the UI from freezing (card #502, conditions of the orchestrator):
 //! 1. **Nothing the render reads waits for the mailbox.** The actor publishes a [`Snapshot`] (the sessions, the selection) after every
 //!    message that may change them; the shell reads the last one. [`blocking_calls`] counts the waits so a test can hold a render to zero.
-//! 2. **A wait happens only in a handler, bounded.** [`HostHandle::call`] gives up on a message the actor has not started within
-//!    [`QUEUE_BUDGET`] (the closure is then cancelled, it never runs) and warns when a call takes longer than 16 ms. Once the actor has
-//!    started the message the caller waits for it: the actor never does slow I/O inside a message (git, network and cargo stay off-thread).
+//! 2. **The shell never waits for the mailbox** (card #545). It posts ([`HostHandle::post_named`]), awaits a future ([`HostHandle::call_async`]) or reads the
+//!    snapshot; the blocking `call`/`read` are gone from the handle, so a slow Host delays an answer and never drops the UI. What blocks is
+//!    for tests only ([`HostHandle::test_call`], [`HostHandle::test_read`]): it gives up on a message the actor has not started within
+//!    [`QUEUE_BUDGET`] (the closure is then cancelled, it never runs).
 //!
-//! The one `unsafe` block (see `erase`) lets a message borrow from the caller's stack, which keeps the door's signatures as they are
-//! (`&str`, `&Card`, `&[..]`): the caller does not return before the message ran, was cancelled before it started, or was dropped
-//! unrun, so the borrow never outlives its owner.
+//! There is no `unsafe` here (a test source check holds it): a message is owned and `'static`, never a borrow of the sender's stack.
 
 use std::any::Any;
 use std::panic::{AssertUnwindSafe, catch_unwind, resume_unwind};
@@ -381,17 +380,6 @@ impl Drop for HostActor {
     }
 }
 
-/// Lets a message that borrows from the caller's stack travel to the actor.
-///
-/// SAFETY: `HostHandle::send_and_wait` is the only caller. It returns only once the slot says `Done`, `Panicked`, `Cancelled` or `Dropped`:
-/// the message ran to its end, or it will never run (cancelled while pending, or dropped unrun). In the last two cases the box may still be dropped
-/// later on the actor thread, which only drops the closure's captures (references and owned values); a capture whose `Drop` reads the borrowed data
-/// would break this, and the door does not capture one.
-#[allow(unsafe_code)]
-fn erase<'a>(job: Box<dyn FnOnce(&mut Host) + Send + 'a>) -> Job {
-    unsafe { std::mem::transmute::<Box<dyn FnOnce(&mut Host) + Send + 'a>, Job>(job) }
-}
-
 impl HostHandle {
     /// A session id no other session has, without waiting for the actor (card #538): the shell shows the new session at once and the
     /// Host inserts it with this id (`Host::insert_session_with`) in order with every other message.
@@ -404,33 +392,22 @@ impl HostHandle {
         self.publisher.snapshot.read().unwrap_or_else(std::sync::PoisonError::into_inner).clone()
     }
 
-    /// Runs `f` on the actor and waits for its answer (a handler, never a render). The sessions are republished afterwards.
-    /// `None` when the message waited more than [`QUEUE_BUDGET`] before the actor took it (it never runs then) or the actor is gone.
-    pub fn call<R: Send>(&self, name: &'static str, f: impl FnOnce(&mut Host) -> R + Send) -> Option<R> {
-        self.send_and_wait(name, true, true, f)
-    }
-
     /// For tests that take a session out of the Host for a while: runs `f` without publishing the sessions and without the hub
-    /// service, so followers never see the gap.
-    pub fn call_quiet<R: Send>(&self, name: &'static str, f: impl FnOnce(&mut Host) -> R + Send) -> Option<R> {
+    /// service, so followers never see the gap. Tests only.
+    #[doc(hidden)]
+    pub fn test_call_quiet<R: Send + 'static>(&self, name: &'static str, f: impl FnOnce(&mut Host) -> R + Send + 'static) -> Option<R> {
         self.send_and_wait(name, false, false, f)
     }
 
-    /// Like [`Self::call`] for a message that does not change the sessions: nothing is republished.
-    pub fn read<R: Send>(&self, name: &'static str, f: impl FnOnce(&Host) -> R + Send) -> Option<R> {
-        self.send_and_wait(name, false, true, move |h| f(h))
-    }
-
-    /// Tests only (card #554): [`Self::call`] for a test that sets the Host up or waits for it, so the tests do not hold `call` open once the
-    /// shell's own doors stop using it (#545). Not for the shell.
+    /// Tests only: runs `f` on the actor and waits for its answer, the sessions republished after it. The shell has no such wait (card #545).
     #[doc(hidden)]
-    pub fn test_call<R: Send>(&self, name: &'static str, f: impl FnOnce(&mut Host) -> R + Send) -> Option<R> {
+    pub fn test_call<R: Send + 'static>(&self, name: &'static str, f: impl FnOnce(&mut Host) -> R + Send + 'static) -> Option<R> {
         self.send_and_wait(name, true, true, f)
     }
 
     /// Tests only: [`Self::read`] for a test that waits for the mailbox to drain (the barrier of `settle` and `served`). Not for the shell.
     #[doc(hidden)]
-    pub fn test_read<R: Send>(&self, name: &'static str, f: impl FnOnce(&Host) -> R + Send) -> Option<R> {
+    pub fn test_read<R: Send + 'static>(&self, name: &'static str, f: impl FnOnce(&Host) -> R + Send + 'static) -> Option<R> {
         self.send_and_wait(name, false, true, move |h| f(h))
     }
 
@@ -496,7 +473,7 @@ impl HostHandle {
         async move { rx.await.ok() }
     }
 
-    fn send_and_wait<R: Send>(&self, name: &'static str, publish: bool, hook_after: bool, f: impl FnOnce(&mut Host) -> R + Send) -> Option<R> {
+    fn send_and_wait<R: Send + 'static>(&self, name: &'static str, publish: bool, hook_after: bool, f: impl FnOnce(&mut Host) -> R + Send + 'static) -> Option<R> {
         if ON_ACTOR.with(std::cell::Cell::get) {
             tracing::error!(name, "a host call waited from the actor's own thread: it would wait for itself; refused");
             debug_assert!(false, "host call `{name}` made from the actor's own thread would deadlock");
@@ -541,7 +518,7 @@ impl HostHandle {
         };
         let depth = self.queued.fetch_add(1, Ordering::Relaxed) + 1;
         MAX_QUEUE.fetch_max(depth, Ordering::Relaxed);
-        if self.tx.send(Msg::Run { job: erase(Box::new(job)), publish: false, hook: hook_after }).is_err() {
+        if self.tx.send(Msg::Run { job: Box::new(job), publish: false, hook: hook_after }).is_err() {
             self.queued.fetch_sub(1, Ordering::Relaxed);
             tracing::error!(name, "host actor is gone; call dropped");
             return None;

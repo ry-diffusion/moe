@@ -35,6 +35,6 @@ fn an_edit_and_a_create_do_not_wait_with_the_host_held(cx: &mut TestAppContext) 
     settle(&m, vcx);
     m.update(vcx, |m, _| {
         assert!(m.snap.session(new).is_some(), "the Host adopted the new session");
-        assert!(m.with_host(|h| h.sessions.iter().find(|s| s.id == id).is_some_and(|s| s.queue_collapsed)), "the posted toggle ran");
+        assert!(m.with_host(move |h| h.sessions.iter().find(|s| s.id == id).is_some_and(|s| s.queue_collapsed)), "the posted toggle ran");
     });
 }

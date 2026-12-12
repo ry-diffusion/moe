@@ -190,7 +190,7 @@ pub fn boot_host(s: &Settings, lang: moe_i18n::Lang, plugins: moe_plugins::Host,
 /// wait for it (bounded at 30 s by `store::flush`). The mailbox is FIFO, so what was posted before the quit is saved too.
 pub fn quit_save(host: &crate::actor::HostHandle) -> (crate::store::QuitStats, Duration) {
     let started = std::time::Instant::now();
-    let stats = host.read("quit_save", Host::save_all).unwrap_or_default();
+    let stats = futures::executor::block_on(host.call_async("quit_save", |h| h.save_all())).unwrap_or_default();
     crate::store::flush();
     (stats, started.elapsed())
 }

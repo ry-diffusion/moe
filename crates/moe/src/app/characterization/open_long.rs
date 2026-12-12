@@ -23,7 +23,7 @@ fn open_long_session_first_frame(cx: &mut gpui::TestAppContext) {
         }
         s.transcript_loaded = true;
         drop(s);
-        m.with_host(|h| h.current = Some(id));
+        m.with_host(move |h| h.current = Some(id));
     });
     let first = Instant::now();
     m.update(vcx, |_, cx| cx.notify());

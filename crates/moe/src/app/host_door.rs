@@ -9,21 +9,6 @@ use std::sync::Arc;
 use super::Moe;
 
 impl Moe {
-    /// A message that changes the Host: waits for the actor (a handler, never a render), then takes the sessions it published.
-    pub(crate) fn hcall<R: Send>(&mut self, name: &'static str, f: impl FnOnce(&mut moe_host::host::Host) -> R + Send) -> R {
-        let r = self.host.call(name, f).unwrap_or_else(|| panic!("the host actor is unavailable ({name})"));
-        self.snap = self.host.snapshot();
-        self.opt_rebuild();
-        r
-    }
-
-    /// A message that only reads the Host. Not for the render: it waits for the mailbox.
-    pub(crate) fn hread<R: Send>(&self, name: &'static str, f: impl FnOnce(&moe_host::host::Host) -> R + Send) -> R {
-        self.host.read(name, f).unwrap_or_else(|| panic!("the host actor is unavailable ({name})"))
-    }
-}
-
-impl Moe {
     /// A message that changes the Host and does not wait (card #505): owned and `'static`, run on the actor in order. The shell does not
     /// touch `self.snap` here: the actor republishes and wakes the UI, which re-reads the snapshot (see `watch_host`).
     pub(crate) fn hpost(&self, name: &'static str, f: impl FnOnce(&mut moe_host::host::Host) + Send + 'static) {
@@ -211,22 +196,11 @@ impl Moe {
     // ---- write ----
 
 
-    pub(crate) fn door_start_target(&self, from: Option<u64>, agent: Option<&str>, cwd: Option<std::path::PathBuf>, default_agent: moe_acp::AgentKind, default_cwd: &std::path::Path) -> (moe_acp::AgentKind, std::path::PathBuf) {
-        self.hread("door_start_target", move |host| {
-        host.start_target(from, agent, cwd, default_agent, default_cwd)
-        })
+    /// A new session's title, from the one given or its prompt. Posted: the insert of the session is before it in the mailbox (card #552).
+    pub(crate) fn door_name_new_session(&self, id: u64, title: Option<&str>, prompt: Option<&str>) {
+        let (title, prompt) = (title.map(str::to_owned), prompt.map(str::to_owned));
+        self.hpost("door_name_new_session", move |host| host.name_new_session(id, title.as_deref(), prompt.as_deref()));
     }
-
-    pub(crate) fn door_name_new_session(&mut self, id: u64, title: Option<&str>, prompt: Option<&str>) {
-        let title = title.map(str::to_owned);
-        let prompt = prompt.map(str::to_owned);
-        self.hcall("door_name_new_session", move |host| {
-            let title = title.as_deref();
-            let prompt = prompt.as_deref();
-        host.name_new_session(id, title, prompt);
-        });
-    }
-
 
     /// Keeps an image for the `Send` that names it by hash. Posted: the reference is the image's hash, known here, and a `Send` issued after it
     /// is planned after it in the mailbox (card #545).
@@ -244,12 +218,10 @@ impl Moe {
     }
 
 
-    pub(crate) fn door_apply_new_session_choices(&mut self, key: &str, model: Option<String>, effort: Option<String>, perm_mode: Option<String>) {
+    /// `NewSession`'s model, effort and permission mode, posted after the insert of the session.
+    pub(crate) fn door_apply_new_session_choices(&self, key: &str, model: Option<String>, effort: Option<String>, perm_mode: Option<String>) {
         let key = key.to_owned();
-        self.hcall("door_apply_new_session_choices", move |host| {
-            let key = key.as_str();
-        host.apply_new_session_choices(key, &model, &effort, &perm_mode);
-        });
+        self.hpost("door_apply_new_session_choices", move |host| host.apply_new_session_choices(&key, &model, &effort, &perm_mode));
     }
 }
 
@@ -1308,7 +1280,7 @@ mod tests {
         m.update(vcx, |m, _| {
             m.host.set_notifier(|| {}); // every wake-up is lost
             m.hpost("test: post", move |h| h.sessions.iter_mut().find(|s| s.id == id).unwrap().title = "lost".into());
-            m.host.read("test: barrier", |_| ()); // the actor has run the post (a read leaves `snap` alone)
+            m.host.test_read("test: barrier", |_| ()); // the actor has run the post (a read leaves `snap` alone)
         });
         let stale = m.update(vcx, |m, _| m.snap.session(id).is_some_and(|s| s.title == "lost"));
         assert!(!stale, "no wake-up came: the shell still holds the old copy");

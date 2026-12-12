@@ -529,12 +529,12 @@ mod tests {
         let f = sleep_failure();
         hd.post_named("turn_ended", move |h| h.retry_turn_ended(1, Some(&f), false, NOW));
         hd.post_named("tick", |h| h.retry_tick(NOW));
-        let (booked, probing) = hd.read("state", |h| (h.retries.get(&1).and_then(|r| r.due), h.retry_probing)).unwrap();
+        let (booked, probing) = hd.test_read("state", |h| (h.retries.get(&1).and_then(|r| r.due), h.retry_probing)).unwrap();
         assert_eq!(booked, Some(NOW + 30));
         assert!(!probing, "nothing due: no probe");
         // Due: the first tick takes the flag, the second finds it taken and starts nothing.
         let (first, second) = hd
-            .call("two ticks", |h| {
+            .test_call("two ticks", |h| {
                 h.retry_tick(NOW + 30);
                 let first = h.retry_probing;
                 h.retry_tick(NOW + 31);
@@ -544,11 +544,11 @@ mod tests {
         assert!(first && second);
         // The probe answered (here: by hand, online): the flag clears and the send is parked, once.
         hd.post_named("probed", |h| h.retry_probed(NOW + 32, true));
-        let (probing, sends) = hd.call("after probe", |h| (h.retry_probing, h.take_done().retry_sends)).unwrap();
+        let (probing, sends) = hd.test_call("after probe", |h| (h.retry_probing, h.take_done().retry_sends)).unwrap();
         assert!(!probing);
         assert_eq!(sends.len(), 1);
         assert_eq!(sends[0].sid, 1);
-        let again = hd.call("again", |h| {
+        let again = hd.test_call("again", |h| {
             h.retry_probed(NOW + 33, true);
             h.take_done().retry_sends.len()
         });
@@ -564,7 +564,7 @@ mod tests {
         let actor = HostActor::start(h);
         let hd = actor.handle();
         let notices = hd
-            .call("notices", |h| {
+            .test_call("notices", |h| {
                 // The hour's tries are used up: the third end in the hour only tells the orchestrator.
                 for k in 0..8 {
                     h.retry_turn_ended(1, Some(&sleep_failure()), false, NOW + k);

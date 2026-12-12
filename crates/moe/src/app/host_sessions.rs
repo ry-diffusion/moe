@@ -253,7 +253,7 @@ fn a_stale_generation_callback_is_ignored(cx: &mut TestAppContext) {
     assert_eq!(count(&m, vcx), 1, "a stale event changes nothing");
     assert!(tx.is_closed(), "and its consumer is gone");
     m.update(vcx, |m, _| {
-        assert!(!m.with_host(|h| moe_host::connect::is_current_connection(&h.sessions, id, generation)) && m.with_host(|h| moe_host::connect::is_current_connection(&h.sessions, id, newer)));
+        assert!(!m.with_host(move |h| moe_host::connect::is_current_connection(&h.sessions, id, generation)) && m.with_host(move |h| moe_host::connect::is_current_connection(&h.sessions, id, newer)));
         let c = m.session_mut(id).unwrap().connection.clone();
         assert_eq!(c.with_holder(generation, || "ran"), None, "stale lifecycle work does not touch the holder");
         assert_eq!(c.with_holder(newer, || "ran"), Some("ran"));

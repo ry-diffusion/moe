@@ -27,6 +27,7 @@ mod optimistic_536;
 mod optimistic_552;
 mod held_host_554;
 mod composer_545;
+mod held_host_545;
 
 use gpui::{Entity, TestAppContext, VisualTestContext};
 use moe_acp::AgentKind;
@@ -37,7 +38,7 @@ use moe_host::session::Session;
 
 impl Moe {
     /// Test setup only: runs `f` on the Host's thread, where the state lives (card #502, ADR 0055).
-    pub(crate) fn with_host<R: Send>(&mut self, f: impl FnOnce(&mut moe_host::host::Host) -> R + Send) -> R {
+    pub(crate) fn with_host<R: Send + 'static>(&mut self, f: impl FnOnce(&mut moe_host::host::Host) -> R + Send + 'static) -> R {
         // The test helper of the handle, not the door: a test never counts in the ratchet and does not hold `call` open (card #554).
         let r = self.host.test_call("test: with_host", f).unwrap_or_else(|| panic!("the host actor is unavailable (with_host)"));
         self.door_take_snapshot();
@@ -48,7 +49,7 @@ impl Moe {
     /// for the guard's life and put back (in the same place) when it drops. The shell proper has no `&mut Session`;
     /// it names the change with `Moe::edit` (card #462, and the ratchet in `session_writes.rs`).
     pub(crate) fn session_mut(&mut self, id: u64) -> Option<SessionGuard<'_>> {
-        let taken = self.host.call_quiet("test: take session", move |h| {
+        let taken = self.host.test_call_quiet("test: take session", move |h| {
             let i = h.sessions.iter().position(|s| s.id == id)?;
             let (agent, cwd, level) = (h.sessions[i].agent, h.sessions[i].cwd.clone(), h.sessions[i].level);
             let mut placeholder = Session::new(id, agent, cwd, level);
@@ -167,8 +168,8 @@ pub(crate) fn moe(cx: &mut TestAppContext) -> (Entity<Moe>, &mut VisualTestConte
     wait_for_launch(&view, vcx);
     // Sessions other tests saved into the shared database are not this test's.
     view.update(vcx, |m, _| {
-        m.with_host(|h| h.sessions.clear());
-        m.with_host(|h| h.current = None);
+        m.with_host(move |h| h.sessions.clear());
+        m.with_host(move |h| h.current = None);
         m.nav = moe_ui::nav::Nav::default();
     });
     vcx.run_until_parked();
@@ -204,11 +205,11 @@ pub(crate) fn pending_on_disk(m: &Entity<Moe>, vcx: &mut VisualTestContext) -> m
 /// Adds a session with `key` and `role` to the entity; returns its id.
 pub(crate) fn add_session(moe: &Entity<Moe>, vcx: &mut VisualTestContext, key: &str, role: &str, cwd: &str) -> u64 {
     moe.update(vcx, |m, _| {
-        let id = m.with_host(|h| h.next_id.fetch_add(1, std::sync::atomic::Ordering::Relaxed));
+        let id = m.with_host(move |h| h.next_id.fetch_add(1, std::sync::atomic::Ordering::Relaxed));
         let mut s = Session::new(id, AgentKind::Claude, cwd.into(), Level::default());
         s.key = key.into();
         s.role = role.into();
-        m.with_host(|h| h.sessions.push(s));
+        m.with_host(move |h| h.sessions.push(s));
         id
     })
 }

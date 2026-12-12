@@ -104,12 +104,14 @@ fn a_queued_message_carries_its_files_and_saves_them(cx: &mut TestAppContext) {
     let file = FileRef { path: "/nowhere/spec.pdf".into(), name: "spec.pdf".into(), size: 9, ..Default::default() };
     let sent = super::ui_writes(&m, vcx, vec![Command::Send { session_id: "f493-k".into(), message: "read it".into(), priority: Some(Priority::Later), images: vec![], files: vec![file.clone()] }]);
     assert!(sent[0].is_ok());
-    let queued = m.update(vcx, |m, _| m.with_host(|h| h.sessions.iter().find(|s| s.id == id).unwrap().queued[0].files.clone()));
+    let queued = m.update(vcx, |m, _| m.with_host(move |h| h.sessions.iter().find(|s| s.id == id).unwrap().queued[0].files.clone()));
     assert_eq!(queued, std::slice::from_ref(&file));
     let snap = crate::app::characterization::pending_on_disk(&m, vcx);
     assert_eq!(snap.queued["f493-k"][0].files, std::slice::from_ref(&file));
     // An idle session writes it in the transcript as the user's message.
     let id2 = add_session(&m, vcx, "f493-i", "chat", "/tmp/f493i");
-    m.update(vcx, |m, _| m.with_host(|h| h.session_mut(id2).unwrap().t.push_user_files("hi".into(), vec![], vec![file.clone()])));
-    assert!(m.update(vcx, |m, _| matches!(m.with_host(|h| h.sessions.iter().find(|s| s.id == id2).unwrap().t.items.last().cloned()), Some(Item::User { files, .. }) if files == std::slice::from_ref(&file))));
+    let file2 = file.clone();
+    m.update(vcx, |m, _| m.with_host(move |h| h.session_mut(id2).unwrap().t.push_user_files("hi".into(), vec![], vec![file2.clone()])));
+    let file2 = file.clone();
+    assert!(m.update(vcx, |m, _| matches!(m.with_host(move |h| h.sessions.iter().find(|s| s.id == id2).unwrap().t.items.last().cloned()), Some(Item::User { files, .. }) if files == std::slice::from_ref(&file2))));
 }

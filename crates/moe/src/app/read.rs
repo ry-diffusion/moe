@@ -210,7 +210,7 @@ mod tests {
         assert_eq!(mcp["last_message"].as_str().map(str::len), Some(450), "whole, never cut");
         // The item pages are the same transcript, newest page first.
         let page = ask(&m, vcx, Command::GetTranscriptPage { session_id: "par-kid".into(), before: None, limit: 1 }, Some(boss));
-        let total = m.update(vcx, |m, _| m.with_host(|h| h.sessions.iter().find(|s| s.id == kid).unwrap().t.items.len()));
+        let total = m.update(vcx, |m, _| m.with_host(move |h| h.sessions.iter().find(|s| s.id == kid).unwrap().t.items.len()));
         assert_eq!(page["total"], total);
         assert_eq!(page["items"].as_array().unwrap().len(), 1);
         assert_eq!(page["items"][0]["index"], total - 1);

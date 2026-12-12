@@ -61,14 +61,14 @@ fn connected(id: u64, key: &str, role: &str, cwd: &std::path::Path, fake: &Fake)
 }
 
 fn barrier(h: &HostHandle) {
-    h.read("barrier", |_| ()).expect("the actor answers");
+    h.test_read("barrier", |_| ()).expect("the actor answers");
 }
 
 /// Waits until session `sid` has ended its turn: the Host closes it on the actor (card #534) and says so with `Change::Sessions`. A turn that
 /// never ends fails the test after a timeout instead of hanging it.
 fn wait_turn_end(h: &HostHandle, changes: &mut futures::channel::mpsc::UnboundedReceiver<Change>, sid: u64) {
     loop {
-        if h.read("idle", move |host| host.session(sid).is_some_and(|s| !s.running && s.turn_started.is_none())).unwrap() {
+        if h.test_read("idle", move |host| host.session(sid).is_some_and(|s| !s.running && s.turn_started.is_none())).unwrap() {
             return;
         }
         let next = smol::block_on(smol::future::or(async { changes.next().await }, async {
@@ -90,11 +90,11 @@ fn a_system_message_reaches_the_agent_and_ends_its_turn_with_no_shell() {
         h
     });
     let h = actor.handle();
-    let mut changes = h.call("subscribe", |host| host.changes.subscribe()).unwrap();
+    let mut changes = h.test_call("subscribe", |host| host.changes.subscribe()).unwrap();
     h.post(|host| host.send_system(1, "[moe] the brief of card 512".into(), "brief"));
     wait_turn_end(&h, &mut changes, 1);
     assert!(fake.prompts().contains("the brief of card 512"), "{}", fake.prompts());
-    let running = h.read("running", |host| host.session(1).map(|s| s.running)).unwrap();
+    let running = h.test_read("running", |host| host.session(1).map(|s| s.running)).unwrap();
     assert_eq!(running, Some(false), "the Host ended the turn itself (card #534): nobody else is listening");
 }
 
@@ -110,7 +110,7 @@ fn a_notice_reaches_the_idle_coordinator_urgent_first_and_the_queue_empties() {
         h
     });
     let h = actor.handle();
-    let mut changes = h.call("subscribe", |host| host.changes.subscribe()).unwrap();
+    let mut changes = h.test_call("subscribe", |host| host.changes.subscribe()).unwrap();
     let p = project.clone();
     h.post(move |host| {
         // A coordinator mid-turn keeps its notices; the idle one gets them at once.
@@ -119,7 +119,7 @@ fn a_notice_reaches_the_idle_coordinator_urgent_first_and_the_queue_empties() {
         host.notify_coordinator(&p, "the disk is full".into(), true);
     });
     barrier(&h);
-    let held = h.read("queue", |host| host.coord_queue.get(&2).cloned().unwrap_or_default()).unwrap();
+    let held = h.test_read("queue", |host| host.coord_queue.get(&2).cloned().unwrap_or_default()).unwrap();
     assert_eq!(held, ["URGENT: the disk is full", "a worker ended a turn"], "urgent first, nothing sent while it works");
     h.post(|host| {
         host.session_mut(2).unwrap().running = false;
@@ -129,7 +129,7 @@ fn a_notice_reaches_the_idle_coordinator_urgent_first_and_the_queue_empties() {
     let sent = fake.prompts();
     assert!(sent.contains("[moe] URGENT: the disk is full") && sent.contains("[moe] a worker ended a turn"), "{sent}");
     assert!(sent.find("URGENT").unwrap() < sent.find("a worker ended").unwrap());
-    assert!(h.read("queue", |host| host.coord_queue.get(&2).is_none_or(Vec::is_empty)).unwrap(), "handed over, so cleared");
+    assert!(h.test_read("queue", |host| host.coord_queue.get(&2).is_none_or(Vec::is_empty)).unwrap(), "handed over, so cleared");
 }
 
 /// A message for a session that is still connecting waits in the session and is never lost: nothing goes to the agent, the Host does not
@@ -147,7 +147,7 @@ fn a_message_for_a_connecting_session_waits_and_starts_no_second_connect() {
     let h = actor.handle();
     h.post(|host| host.send_system(1, "[moe] wait for the agent".into(), "note"));
     barrier(&h);
-    let (buffered, connecting) = h.read("state", |host| host.session(1).map(|s| (!s.queue.is_empty(), s.connecting)).unwrap()).unwrap();
+    let (buffered, connecting) = h.test_read("state", |host| host.session(1).map(|s| (!s.queue.is_empty(), s.connecting)).unwrap()).unwrap();
     assert!(buffered, "kept for the connect that is in flight");
     assert!(connecting);
 }
