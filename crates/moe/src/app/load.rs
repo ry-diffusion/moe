@@ -42,7 +42,7 @@ impl Moe {
         for id in alive {
             self.reattach(id, cx);
         }
-        self.resume_unbriefed_workers(cx);
+        self.resume_unbriefed_workers();
         self.resume_in_flight(cx);
         self.deliver_restored(cx);
         // Followers that attached before the launch finished refetch what they hold (ADR 0049: Resync).

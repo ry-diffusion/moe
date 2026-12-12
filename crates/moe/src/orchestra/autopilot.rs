@@ -1,186 +1,63 @@
-use std::path::Path;
-use std::sync::Arc;
 use gpui::Context;
+#[cfg(test)]
 use moe_db::Card;
 use moe_plugins::wit_ui::{Button, Color, Notification, Progress};
-use serde_json::json;
 use crate::app::Moe;
-use moe_host::store;
-use moe_host::orchestra::{project_key, short};
-use moe_host::orchestra::autopilot::{load_tick, DbSource, Snapshot, TickReads, wip_of, SpawnGate, RestartStep, BundleNext, RestartNow, ANNOUNCE, RESTART_TOAST, Quiet};
+use moe_host::agent_event::UiEffect;
+use moe_host::orchestra::short;
+use moe_host::orchestra::autopilot::RESTART_TOAST;
 
 impl Moe {
-    /// Runs soon, not now: callers are mid-change (`board_changed` fires inside spawn and move).
+    /// Runs soon, not now: callers are mid-change (`board_changed` fires inside spawn and move). The tick is the Host's (card #533): it queues
+    /// one, reads, probes, integrates, spawns, builds and restarts on the actor; the window only says what the user is doing and shows what comes back.
     pub fn autopilot_soon(&mut self, cx: &mut Context<Self>) {
-        if !self.door_autopilot_soon_begin() {
-            return;
-        }
-        cx.spawn(async move |this, cx| {
-            let _ = this.update(cx, |this, cx| {
-                this.door_autopilot_soon_end();
-                this.autopilot_tick(cx);
-            });
-        })
-        .detach();
+        self.post_window_quiet(cx);
+        self.door_autopilot_soon();
     }
 
-    /// Every minute and after each board change. One batched read (cards, report revisions, blockers,
-    /// design holds) and the slow probes (git, `df`) run in background tasks; the decisions (on the host) then run
-    /// on the main thread over those two snapshots, without touching the database again.
+    /// Every minute and after each board change.
     pub fn autopilot_tick(&mut self, cx: &mut Context<Self>) {
-        if !self.door_autopilot_tick_begin() {
-            return;
-        }
-        moe_host::orchestra::tmp_sweep::sweep_if_due(self.integrate_running());
-        cx.spawn(async move |this, cx| {
-            let reads = store::read_async("autopilot tick", |db| load_tick(&DbSource(db))).await.unwrap_or_default();
-            let reads = Arc::new(reads);
-            let task_reads = reads.clone();
-            let wanted = this
-                .update(cx, |this, _| {
-                    this.ensure_consequences(&task_reads.cards, &task_reads.revs);
-                    this.door_probe_requests(&task_reads)
-                })
-                .unwrap_or_default();
-            let snapshot = cx.background_executor().spawn(async move { Snapshot::gather(wanted) }).await;
-            let _ = this.update(cx, |this, cx| {
-                this.autopilot_decide(snapshot, &reads, cx);
-                if this.door_autopilot_tick_end() {
-                    this.autopilot_tick(cx);
-                }
-            });
-        })
-        .detach();
+        self.post_window_quiet(cx);
+        self.door_autopilot_tick();
     }
 
-    fn autopilot_decide(&mut self, snapshot: Snapshot, reads: &TickReads, cx: &mut Context<Self>) {
-        let (projects, data_free) = self.door_autopilot_probed(snapshot);
-        for project in projects {
-            // The project may have switched autopilot off while the snapshot was gathered.
-            if self.door_autopilot_on(&project) {
-                self.autopilot_project(&project, reads, data_free, cx);
-            }
-        }
-        self.autopilot_restart(cx);
-    }
-
-    fn autopilot_project(&mut self, project: &Path, reads: &TickReads, data_free: Option<u64>, cx: &mut Context<Self>) {
-        if !self.door_autopilot_probed_project(project) {
-            return;
-        }
-        let key = project_key(project);
-        let cards: Vec<Card> = reads.cards.iter().filter(|c| c.project == key).cloned().collect();
-        // a. integrate one ready card (the host decides which, and why a project waits)
-        if let Some(id) = self.door_autopilot_integrate_step(project, &cards, reads) {
-            // The Host starts it on its own thread; the spawn pass below is posted after it, so it sees the merge lock (the mailbox is in order).
-            let reply = self.integrate_async(id, project);
-            let project = project.to_path_buf();
-            cx.spawn(async move |this, cx| match reply.await {
-                Ok(m) => tracing::info!(card = id, "autopilot: integrating: {m}"),
-                Err(e) => {
-                    let _ = this.update(cx, |this, _| this.door_autopilot_skip(&project, &format!("integrate #{id}: {}", short(&e, 160))));
-                }
-            })
-            .detach();
-        }
-        // c. spawn into free slots, d. disk
-        let limit = match self.door_autopilot_spawn_gate(project, &cards, data_free) {
-            SpawnGate::Stop => return,
-            SpawnGate::DiskLow { free, min } => {
-                // Free what can be freed first (finished cards' targets, idle integrate targets), then say how much (card #495).
-                let busy = self.integrate_running();
-                cx.spawn(async move |this, cx| {
-                    let freed = cx.background_executor().spawn(async move { moe_host::orchestra::target_sweep::sweep_now(busy) }).await;
-                    let _ = this.update(cx, |this, _| {
-                        let (gb, freed_gb) = ((free >> 30) as i64, format!("{:.1}", freed as f64 / (1u64 << 30) as f64));
-                        let key = if freed > 0 { "autopilot-disk-low-body-freed" } else { "autopilot-disk-low-body" };
-                        let body = this.i18n.ta(key, &[("gb", gb.into()), ("need", ((min >> 30) as i64).into()), ("freed", freed_gb.into())]);
-                        let title = this.i18n.t("autopilot-disk-low");
-                        this.notify_user(&title, &body, 0);
-                        this.notify("autopilot-disk-low", Notification { title, body: Some(body), color: Color::Amber, progress: Progress::None, sticky: true, buttons: vec![] });
-                    });
-                })
-                .detach();
-                return;
-            }
-            SpawnGate::Go { limit, disk_back } => {
-                if disk_back {
-                    self.toasts.dismiss(crate::toast::APP, "autopilot-disk-low");
-                }
-                limit
-            }
-        };
-        // One pass: the gate answers on the Host and the lease lands after it, so the next worker is picked by the tick the landing runs (card #511).
-        if wip_of(&cards) >= limit {
-            return;
-        }
-        let fresh = cards.clone();
-        let pass = self.door_autopilot_spawn_pass(&fresh, reads);
-        for notice in pass.notices {
-            self.notify_coordinator(project, notice, false, cx);
-        }
-        let Some((id, brief)) = pass.pick else { return };
-        match self.spawn_worker_now(project, &json!({"project": project, "card": id, "brief": brief}), None, data_free, cx) {
-            // The lease lands a moment later; the cards cache already shows the holder, so the loop sees the slot taken.
-            Ok(rx) => {
-                // Ok also answers a card the consequences gate held (nothing was created): the log waits for the
-                // reply and says "spawned" only when it carries a session (card #486).
-                cx.spawn(async move |_, _| match rx.await {
-                    Ok(Ok(reply)) if reply_has_session(&reply) => tracing::info!(card = id, "autopilot: worker spawned from the stored brief"),
-                    Ok(Ok(_)) => tracing::info!(card = id, "autopilot: no worker created, the card is held for an answer"),
-                    Ok(Err(e)) => tracing::warn!(card = id, error = %e, "autopilot: spawn failed"),
-                    Err(_) => {}
-                })
-                .detach();
-                // The gate answers on the Host a moment later and the lease after it: the cards cache does not show this holder yet, so
-                // another pass would pick the same card. The worker's landing is a board change, and that runs the next tick (card #511).
-            }
-            Err(e) => self.door_autopilot_skip(project, &format!("spawn #{id}: {}", short(&e, 160))),
+    /// What only the window knows about being quiet, posted to the Host (it decides the restart alone).
+    /// Posted only when the value changes, so a keystroke that changes nothing is not a message in the mailbox.
+    pub(crate) fn post_window_quiet(&mut self, cx: &Context<Self>) {
+        let typed = !self.composer.read(cx).value().trim().is_empty();
+        let now = (typed, self.slash_open || self.chat_find_open || self.design_pick.is_some());
+        if changed(&mut self.window_quiet_sent, now) {
+            self.door_window_quiet(now.0, now.1);
         }
     }
 
-    /// The batch toast, bundle.sh and the guarded restart (Moe's own project only).
-    fn autopilot_restart(&mut self, cx: &mut Context<Self>) {
-        if let Some(mine) = self.door_take_batch_toast() {
-            self.landed_toast(&mine);
-        }
-        let quiet = self.quiet(false, cx);
-        match self.door_restart_step(quiet) {
-            RestartStep::Nothing => {}
-            RestartStep::Bundle { project, n } => {
-                cx.spawn(async move |this, cx| {
-                    let r = cx
-                        .background_executor()
-                        .spawn(async move { std::process::Command::new("./bundle.sh").current_dir(&project).output().map_err(|e| e.to_string()).and_then(|o| if o.status.success() { Ok(()) } else { Err(short(&String::from_utf8_lossy(&o.stderr), 400)) }) })
-                        .await;
-                    let _ = this.update(cx, |this, cx| this.bundle_done(n, r, cx));
-                })
-                .detach();
+    /// The window's half of the build and the restart: toasts, notifications and the relaunch itself.
+    pub(crate) fn autopilot_effect(&mut self, effect: UiEffect, cx: &mut Context<Self>) {
+        match effect {
+            UiEffect::AutopilotLanded { cards } => self.landed_toast(&cards),
+            UiEffect::AutopilotBuildFailed { error } => {
+                let title = self.i18n.t("autopilot-build-failed");
+                self.notify_user(&title, &error, 0);
+                self.notify("autopilot-build-failed", Notification { title, body: Some(error), color: Color::Red, progress: Progress::None, sticky: true, buttons: vec![] });
             }
-            RestartStep::Announce { n } => {
+            UiEffect::RestartAnnounce { n } => {
                 let title = self.i18n.ta("autopilot-restart-toast", &[("n", (n as i64).into())]);
                 let button = Button { label: self.i18n.t("autopilot-postpone"), action: "autopilot-postpone".into() };
                 self.notify(RESTART_TOAST, Notification { title, body: None, color: Color::Accent, progress: Progress::Indeterminate, sticky: true, buttons: vec![button] });
-                cx.spawn(async move |this, cx| {
-                    cx.background_executor().timer(ANNOUNCE).await;
-                    let _ = this.update(cx, Moe::autopilot_restart_now);
-                })
-                .detach();
-                cx.notify();
             }
-        }
-    }
-
-    fn bundle_done(&mut self, n: usize, r: Result<(), String>, cx: &mut Context<Self>) {
-        match self.door_bundle_finished(n, r) {
-            // A card landed while it ran: it is not in this build; build again.
-            BundleNext::Rebuild => {}
-            BundleNext::Built(landed) => self.landed_toast(&landed),
-            BundleNext::Failed(e) => {
-                let title = self.i18n.t("autopilot-build-failed");
-                self.notify_user(&title, &e, 0);
-                self.notify("autopilot-build-failed", Notification { title, body: Some(e), color: Color::Red, progress: Progress::None, sticky: true, buttons: vec![] });
+            UiEffect::AutopilotDiskLow { free, min, freed } => {
+                let (gb, freed_gb) = ((free >> 30) as i64, format!("{:.1}", freed as f64 / (1u64 << 30) as f64));
+                let key = if freed > 0 { "autopilot-disk-low-body-freed" } else { "autopilot-disk-low-body" };
+                let body = self.i18n.ta(key, &[("gb", gb.into()), ("need", ((min >> 30) as i64).into()), ("freed", freed_gb.into())]);
+                let title = self.i18n.t("autopilot-disk-low");
+                self.notify_user(&title, &body, 0);
+                self.notify("autopilot-disk-low", Notification { title, body: Some(body), color: Color::Amber, progress: Progress::None, sticky: true, buttons: vec![] });
             }
+            UiEffect::AutopilotDiskBack => self.toasts.dismiss(crate::toast::APP, "autopilot-disk-low"),
+            UiEffect::RestartCancelled => self.toasts.dismiss(crate::toast::APP, RESTART_TOAST),
+            // `restart` saves once (card #335).
+            UiEffect::Restart => cx.defer(crate::restart),
+            _ => {}
         }
         cx.notify();
     }
@@ -203,26 +80,6 @@ impl Moe {
         cx.notify();
     }
 
-    fn autopilot_restart_now(&mut self, cx: &mut Context<Self>) {
-        // Postponed or already handled: no need to read the board.
-        if !self.door_restart_pending() {
-            return;
-        }
-        let quiet = self.quiet(true, cx);
-        match self.door_restart_now(quiet) {
-            RestartNow::Skip => {}
-            RestartNow::Cancelled(_) => self.toasts.dismiss(crate::toast::APP, RESTART_TOAST),
-            // `restart` saves once (card #335).
-            RestartNow::Go => cx.defer(crate::restart),
-        }
-    }
-
-    /// What the window knows about being quiet, added to what the host knows ([`Host::quiet_base`]).
-    fn quiet(&self, fresh_board: bool, cx: &Context<Self>) -> Quiet {
-        let typed = !self.composer.read(cx).value().trim().is_empty();
-        Quiet { typed_text: typed, popup_open: self.slash_open || self.chat_find_open || self.design_pick.is_some(), ..self.door_quiet_base(fresh_board) }
-    }
-
     /// A macOS notification (and a log line) for something that needs the person.
     fn notify_user(&self, title: &str, body: &str, card: i64) {
         if self.notifications {
@@ -230,6 +87,27 @@ impl Moe {
         }
     }
 }
+/// Records `now` as sent and says whether it differs from what was sent before (the first one always does).
+fn changed(sent: &mut Option<(bool, bool)>, now: (bool, bool)) -> bool {
+    sent.replace(now) != Some(now)
+}
+
+#[cfg(test)]
+mod quiet_tests {
+    use super::changed;
+
+    #[test]
+    fn the_windows_quiet_is_posted_only_when_it_changes() {
+        let mut sent = None;
+        assert!(changed(&mut sent, (false, false)), "the first value is always posted");
+        assert!(!changed(&mut sent, (false, false)), "a keystroke that changes nothing posts nothing");
+        assert!(changed(&mut sent, (true, false)), "typing posts");
+        assert!(!changed(&mut sent, (true, false)));
+        assert!(changed(&mut sent, (true, true)), "a popup opening posts");
+        assert!(changed(&mut sent, (false, false)), "going back posts");
+    }
+}
+
 #[cfg(test)]
 mod tests {
     #[allow(clippy::wildcard_imports)]
@@ -469,22 +347,5 @@ mod tests {
         std::fs::write(d.join("bundle.sh"), "").unwrap();
         assert!(is_moe_project(&d));
         let _ = std::fs::remove_dir_all(&d);
-    }
-}
-
-/// Whether a `spawn_worker_now` reply describes a created session (a gate hold is plain text, not that JSON).
-fn reply_has_session(reply: &str) -> bool {
-    serde_json::from_str::<serde_json::Value>(reply).is_ok_and(|v| v["session_id"].as_str().is_some_and(|k| !k.is_empty()))
-}
-
-#[cfg(test)]
-mod reply_tests {
-    use super::reply_has_session;
-
-    #[test]
-    fn only_a_reply_with_a_session_counts_as_spawned() {
-        assert!(reply_has_session(r#"{"session_id":"abc","card":1}"#));
-        assert!(!reply_has_session(r#"{"session_id":"","card":1}"#));
-        assert!(!reply_has_session("Held: the consequences need an answer"));
     }
 }

@@ -120,6 +120,7 @@ impl Moe {
             }
             UiEffect::QuotaHit { agent, profile } => self.quota_hit(agent, profile.as_deref(), cx),
             effect @ UiEffect::Integrated { .. } => self.integrate_toast(effect, cx),
+            effect => self.autopilot_effect(effect, cx),
         }
     }
 
