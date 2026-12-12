@@ -32,7 +32,8 @@ use std::path::Path;
 // #535c: 65 -> 63 (the project's cards come from the snapshot, display only; the board list builds its cards view off the UI thread with the snapshot's sessions).
 // #535d: 63 -> 62 (a changed card's board view is built and recorded on the Host, posted).
 // #540a: 62 -> 61 (the board snapshot is applied on the Host by the refresh loop, awaited in the spawn; the sync refresh_board is gone).
-const BASELINE: usize = 61;
+// #540b: 61 -> 60 (spawn_coordinator and promote_to_orchestrator read the board on moe-io and build its JSON on the Host, answered by a future; start_orchestrator selects the new id when it lands).
+const BASELINE: usize = 60;
 
 fn door() -> String {
     std::fs::read_to_string(Path::new(env!("CARGO_MANIFEST_DIR")).join("src/app/host_door.rs")).expect("host_door.rs")

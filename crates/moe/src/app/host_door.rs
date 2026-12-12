@@ -599,10 +599,9 @@ impl Moe {
 
 impl Moe {
     // ---- coordinator notices and the board refresh (ADR 0038, 0052) ----
-    pub(crate) fn door_cards_json(&self, cards: &[moe_db::Card]) -> serde_json::Value {
-        self.hread("door_cards_json", move |host| {
-        moe_host::orchestra::cards_json(cards, &host.sessions)
-        })
+    /// The board as the coordinator's prompt shows it, built on the Host (it names the cards' sessions); answered later, `None` when the Host is gone.
+    pub(crate) fn door_cards_json(&self, cards: Vec<moe_db::Card>) -> impl std::future::Future<Output = Option<serde_json::Value>> + Send + 'static + use<> {
+        self.hcall_async("door_cards_json", move |host| moe_host::orchestra::cards_json(&cards, &host.sessions))
     }
 
     /// The folder of the chat session `id`, when it is a chat (the one a promotion makes the orchestrator).

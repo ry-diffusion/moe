@@ -143,3 +143,18 @@ fn cached_card_falls_back_to_the_database_on_a_miss(cx: &mut TestAppContext) {
     assert_eq!(m.update(vcx, |m, _| m.cached_card(only_db)).map(|c| c.title), Some("only in the database".to_string()));
     assert!(m.update(vcx, |m, _| m.cached_card(9_999_999)).is_none(), "unknown id: None, no recursion");
 }
+
+/// Card #540: `spawn_coordinator` answers by a future. The call returns before the board is read (nothing exists yet, the UI did not wait),
+/// and the id arrives once moe-io and the Host have answered.
+#[gpui::test]
+fn spawn_coordinator_returns_its_id_asynchronously(cx: &mut TestAppContext) {
+    let (m, vcx) = moe(cx);
+    let project = std::path::PathBuf::from("/nonexistent/540-coord");
+    let task = m.update(vcx, |m, cx| m.spawn_coordinator(project.clone(), None, cx));
+    assert!(m.update(vcx, |m, _| m.coordinator(&project)).is_none(), "no session yet: the call did not wait for the board");
+    // The board read is a job on moe-io; this one queues behind it, so it has run when this returns.
+    moe_host::store::with("test: drain", |_| Ok(()));
+    super::settle(&m, vcx);
+    let id = vcx.foreground_executor().block_test(task).expect("the host answered");
+    assert_eq!(m.update(vcx, |m, _| m.coordinator(&project)), Some(id));
+}
