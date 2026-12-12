@@ -1,0 +1,11 @@
+WelcomeFrame {
+    welcome: Welcome {
+        protocol_min: ProtoVersion(
+            1,
+        ),
+        protocol_max: ProtoVersion(
+            1,
+        ),
+        head_seq: 4000,
+    },
+}

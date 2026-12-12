@@ -1,0 +1,14 @@
+Envelope {
+    v: ProtoVersion(
+        1,
+    ),
+    seq: 42,
+    ts: 1780000000000,
+    event: ItemUpdated {
+        session_id: "a1b2c3",
+        index: 4,
+        item: Thought {
+            text: "Hmm.",
+        },
+    },
+}

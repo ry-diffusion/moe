@@ -10,6 +10,7 @@ description = "The versioned wire contract between a Moe daemon and its clients 
 moe-core.workspace = true
 serde.workspace = true
 serde_json.workspace = true
+rmp-serde.workspace = true
 
 [dev-dependencies]
 # Only the sync test reads the sessions MCP tool definitions; never part of the wasm build.

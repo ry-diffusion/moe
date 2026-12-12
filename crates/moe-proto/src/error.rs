@@ -21,6 +21,9 @@ pub enum ErrorCode {
     /// A limit such as WIP or a full queue.
     Busy,
     Internal,
+    /// A command the daemon knows but does not serve yet (the dispatch still lives in the desktop shell, cards #540/#541). Added in v1 as
+    /// an additive code: an older client reads it as `unknown`.
+    NotAvailable,
     /// A code from a newer daemon.
     #[serde(other)]
     Unknown,

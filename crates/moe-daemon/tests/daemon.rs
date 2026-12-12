@@ -302,3 +302,63 @@ fn a_data_dir_outside_the_expected_one_opens_nothing() {
     assert!(String::from_utf8_lossy(&out.stderr).contains("nothing was opened"), "{}", String::from_utf8_lossy(&out.stderr));
     assert!(!home.data_dir().exists(), "the data directory was not even created");
 }
+
+/// Card #488 (ADR 0063): with `remote.enabled` the daemon of a test build serves protocol v1 over WebSocket, on 127.0.0.1 only. The listener
+/// exists only in this build (`test-listener`, which this crate's tests enable); a shipped daemon cannot open it until card #489. Ping and a
+/// command the daemon does not serve yet both come back typed, over `MessagePack` in binary frames.
+#[test]
+fn a_test_build_serves_v1_on_loopback_when_remote_is_enabled_and_answers_typed() {
+    use moe_proto::{ClientKind, Command as Cmd, CommandFrame, Envelope, ErrorCode, Event, Hello, HelloFrame, PROTOCOL, Reply, RequestId, WelcomeFrame};
+
+    if !real_binary() {
+        return;
+    }
+    let home = Home::new("n");
+    {
+        let db = moe_db::Db::open(&home.db_path()).expect("seed db");
+        db.set_setting("remote.enabled", "true").unwrap();
+    }
+    let mut d = Daemon::start(&home, "net");
+    let ready = d.event("ready", 60);
+    assert_eq!(ready["remote_enabled"], true, "{ready}\n{}", d.log());
+    let addr = ready["remote_addr"].as_str().expect("the ready line says where it listens").to_string();
+    assert!(addr.starts_with("127.0.0.1:"), "{addr}");
+
+    // Every network socket the daemon has is on loopback.
+    let socks = network_sockets(d.child.id());
+    assert!(!socks.is_empty() && socks.iter().all(|l| l.contains("127.0.0.1") && !l.contains("*:") && !l.contains("0.0.0.0")), "{socks:?}");
+
+    let tcp = std::net::TcpStream::connect(&addr).unwrap();
+    tcp.set_read_timeout(Some(Duration::from_secs(20))).unwrap();
+    let (mut ws, _) = tungstenite::client(format!("ws://{addr}/v1"), tcp).expect("upgrade");
+    let mut send = |bytes: Vec<u8>| ws.send(tungstenite::Message::Binary(bytes.into())).unwrap();
+    send(HelloFrame { hello: Hello { protocol: PROTOCOL, client: ClientKind::Desktop, resume_from: None } }.to_wire().unwrap());
+    let read = |ws: &mut tungstenite::WebSocket<std::net::TcpStream>| loop {
+        if let tungstenite::Message::Binary(b) = ws.read().expect("a frame") {
+            return b.to_vec();
+        }
+    };
+    let welcome = WelcomeFrame::from_wire(&read(&mut ws)).unwrap().welcome;
+    assert_eq!((welcome.protocol_min, welcome.protocol_max), (PROTOCOL, PROTOCOL));
+    ws.send(tungstenite::Message::Binary(CommandFrame { v: PROTOCOL, id: RequestId(1), command: Cmd::Ping }.to_wire().unwrap().into())).unwrap();
+    ws.send(tungstenite::Message::Binary(CommandFrame { v: PROTOCOL, id: RequestId(2), command: Cmd::TermOpen { cwd: None, title: None } }.to_wire().unwrap().into())).unwrap();
+    // The two answers may arrive in either order of the host's turn; each is under the id the client chose.
+    let mut got = std::collections::HashMap::new();
+    while got.len() < 2 {
+        let env = Envelope::from_wire(&read(&mut ws)).unwrap();
+        match env.event {
+            Event::Reply { id, reply } => drop(got.insert(id, Ok(reply))),
+            Event::Error { id: Some(id), error } => drop(got.insert(id, Err(error))),
+            _ => {}
+        }
+    }
+    assert_eq!(got[&RequestId(1)], Ok(Reply::Pong));
+    let refused = got[&RequestId(2)].clone().unwrap_err();
+    assert_eq!(refused.code, ErrorCode::NotAvailable, "{refused}");
+    assert!(refused.message.contains("not available in the daemon yet"), "{refused}");
+
+    drop(ws);
+    d.sigterm();
+    d.event("stopped", 30);
+    assert!(d.wait_exit(30).success(), "clean exit\n{}", d.log());
+}

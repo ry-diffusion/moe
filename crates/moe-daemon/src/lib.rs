@@ -1,10 +1,12 @@
 //! Moe's core with no window (ADR 0049 phase 2, ADR 0062, card #487).
 //!
 //! [`run`] starts what a desktop launch starts, minus the UI: the store, the plugin host, the [`moe_host::actor::HostActor`] with the
-//! Host's own timers, a pump for what the Host parks in `Done`, and the sessions MCP socket. It binds no network listener. It stops on
+//! Host's own timers, a pump for what the Host parks in `Done`, and the sessions MCP socket. The network server of card #488 ([`net`]) exists only
+//! in test builds until authentication lands (card #489); a shipped daemon binds nothing. It stops on
 //! SIGTERM or SIGINT with the quit routine of the app (`lifecycle::quit_save`); holders keep running (ADR 0003).
 
 mod mcp;
+pub mod net;
 mod pump;
 pub mod service;
 
@@ -49,8 +51,11 @@ impl std::fmt::Display for DaemonError {
 
 impl std::error::Error for DaemonError {}
 
-/// The setting that would turn the network server on. This phase has none: it is read only to say so, never to bind.
+/// The setting that turns the network server on (off by default). Even when it is `true`, a build without the `test-listener` feature opens no
+/// listener (see [`net`]); it logs why and carries on.
 pub const REMOTE_SETTING: &str = "remote.enabled";
+/// The port of the server, when it is on: `0` (the default) picks a free one. The address is always `127.0.0.1`.
+pub const REMOTE_PORT_SETTING: &str = "remote.port";
 
 /// Runs until SIGTERM or SIGINT. Prints one JSON line on stdout when ready (`{"event":"ready",...}`) and one when it has saved and is stopping.
 pub fn run(opts: &Options) -> Result<(), DaemonError> {
@@ -79,14 +84,20 @@ pub fn run(opts: &Options) -> Result<(), DaemonError> {
     let settings = moe_host::settings::Settings::load();
     let lang = settings.lang.as_deref().and_then(moe_i18n::Lang::from_code).unwrap_or(moe_i18n::Lang::En);
     let remote = moe_host::store::setting(REMOTE_SETTING).is_some_and(|v| v == "true");
-    if remote {
-        tracing::warn!("remote.enabled is set, but this build has no network server (ADR 0049 phase 2, first cut): no listener is opened");
-    }
     let plugins = moe_plugins::Host::start(&moe_host::plugin_glue::builtin_plugins_dir(), &moe_plugins::plugins_dir(), &settings.plugins, &settings.plugin_approved, lang.code());
     let host = moe_host::lifecycle::boot_host(&settings, lang, plugins, moe_host::board::load_board_snapshot());
     let default_cwd = settings.cwd.clone().filter(|p| p.is_dir()).unwrap_or_else(moe_db::home_dir);
     let actor = HostActor::start(host);
     let handle = actor.handle();
+    // The hub: the one handler of the protocol. The Host serves it on its own thread after every message; a WebSocket connection is a client of it.
+    let hub = moe_host::hub::Hub::default();
+    let shell = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
+    {
+        let (hub, shell) = (hub.clone(), shell.clone());
+        handle.set_hook(move |host| host.serve_hub_headless(&hub, &shell));
+    }
+    let waker = handle.clone();
+    hub.set_waker(move || waker.wake());
     let pump = pump::start(&handle);
     // The saved sessions are in the Host before the socket opens: a caller's proof is checked against them, so a call that came first would
     // be treated as untrusted. (The transcripts load after, in the background; the pump applies them.)
@@ -94,11 +105,19 @@ pub fn run(opts: &Options) -> Result<(), DaemonError> {
 
     // 5. The sessions MCP socket.
     mcp::listen(&sock, handle.clone(), default_cwd)?;
-    println!("{}", serde_json::json!({"event": "ready", "pid": std::process::id(), "data_dir": data_dir, "socket": sock, "remote_enabled": false}));
+    // 5b. The network server: only when asked for, and only in a build that has one (test builds, until card #489).
+    let server = if remote {
+        let port = moe_host::store::setting(REMOTE_PORT_SETTING).and_then(|p| p.parse::<u16>().ok()).unwrap_or(0);
+        start_server(&hub, port)
+    } else {
+        None
+    };
+    println!("{}", serde_json::json!({"event": "ready", "pid": std::process::id(), "data_dir": data_dir, "socket": sock, "remote_enabled": server.is_some(), "remote_addr": server_addr(server.as_ref())}));
 
     // 6. Until a signal.
     let signal = signals.forever().next();
     tracing::info!(?signal, "stop requested; saving");
+    drop(server);
     pump.stop();
     let (stats, took) = moe_host::lifecycle::quit_save(&handle);
     tracing::info!(ms = u64::try_from(took.as_millis()).unwrap_or(u64::MAX), ?stats, "quit save done");
@@ -107,4 +126,27 @@ pub fn run(opts: &Options) -> Result<(), DaemonError> {
     // The Host's thread and the plugin host stop with the actor; holders are not touched.
     drop(actor);
     Ok(())
+}
+
+#[cfg(feature = "test-listener")]
+fn start_server(hub: &moe_host::hub::Hub, port: u16) -> Option<net::Server> {
+    match net::start(hub.clone(), port, net::Config::default()) {
+        Ok(s) => Some(s),
+        Err(e) => {
+            tracing::warn!(error = %e, "remote.enabled is set but the network server did not start");
+            None
+        }
+    }
+}
+
+#[cfg(not(feature = "test-listener"))]
+fn start_server(hub: &moe_host::hub::Hub, port: u16) -> Option<net::Server> {
+    if let Err(e) = net::start(hub.clone(), port) {
+        tracing::warn!(error = %e, "remote.enabled is set, but no listener is opened");
+    }
+    None
+}
+
+fn server_addr(server: Option<&net::Server>) -> Option<String> {
+    server.map(|s| s.addr().to_string())
 }

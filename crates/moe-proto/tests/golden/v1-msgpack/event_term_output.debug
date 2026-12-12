@@ -1,0 +1,11 @@
+Envelope {
+    v: ProtoVersion(
+        1,
+    ),
+    seq: 42,
+    ts: 1780000000000,
+    event: TermOutput {
+        tab: "t-1",
+        data: "aGkK",
+    },
+}

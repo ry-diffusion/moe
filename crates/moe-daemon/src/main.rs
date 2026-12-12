@@ -5,7 +5,10 @@ use color_eyre::eyre::{Result, eyre};
 const USAGE: &str = "usage: moe-daemon run [--expect-data-dir-under <dir>]
        moe-daemon install [--dry-run] [--no-start] [--unit-dir <dir>]   (Linux: a systemd --user service, Restart=on-failure)
 
-Runs Moe's core with no window: the Host, the store, plugins and the sessions MCP socket. No network listener is opened.
+       moe-daemon proto dump <file>   print a protocol frame saved as bytes (a golden fixture, a captured frame) as readable Debug text
+
+Runs Moe's core with no window: the Host, the store, plugins and the sessions MCP socket. No network listener is opened: the protocol
+server (`/v1`, WebSocket on 127.0.0.1) is built only into test builds until authentication lands (card #489).
 Stops on SIGTERM or SIGINT after saving; agent holders keep running.
 
   --expect-data-dir-under <dir>  exit before opening anything if the data directory is not inside <dir>
@@ -40,6 +43,14 @@ fn main() -> Result<()> {
             print!("{}", moe_daemon::service::install(&opts).map_err(|e| eyre!("{e}"))?);
             Ok(())
         }
+        Some("proto") => match (args.get(1).map(String::as_str), args.get(2)) {
+            (Some("dump"), Some(path)) => {
+                let bytes = std::fs::read(path).map_err(|e| eyre!("read {path}: {e}"))?;
+                println!("{}", moe_proto::wire::dump(&bytes).map_err(|e| eyre!("{path}: {e}"))?);
+                Ok(())
+            }
+            _ => Err(eyre!(USAGE)),
+        },
         Some("run") => {
             let mut opts = moe_daemon::Options::default();
             let mut rest = args[1..].iter();

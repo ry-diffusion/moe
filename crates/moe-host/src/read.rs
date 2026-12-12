@@ -49,6 +49,9 @@ pub fn card_view_of(c: &moe_db::Card, shown: &Shown) -> CardView {
     }
 }
 
+/// What a command the Host knows but nobody serves yet answers (the dispatch is still in the desktop shell, cards #540/#541).
+pub const NOT_AVAILABLE: &str = "not available in the daemon yet";
+
 impl Host {
     /// A card as the board mirror shows it: the `card_view_of` fields plus what the host keeps beside the card (open
     /// blockers, linked frames, the design check, the sent-back flag, the persona) and the consequences report the
@@ -132,7 +135,7 @@ impl Host {
                 found.depends_on = crate::store::read("card deps", |db| db.card_deps(found.id)).unwrap_or_default();
                 Ok(found.into())
             }
-            other => Err(ProtoError::new(ErrorCode::UnknownCommand, format!("{} is not served in-process yet", other.kind()))),
+            other => Err(ProtoError::new(ErrorCode::NotAvailable, format!("{}: {NOT_AVAILABLE}", other.kind()))),
         }
     }
 

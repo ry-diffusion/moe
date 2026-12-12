@@ -1,0 +1,51 @@
+Envelope {
+    v: ProtoVersion(
+        1,
+    ),
+    seq: 42,
+    ts: 1780000000000,
+    event: Reply {
+        id: RequestId(
+            1,
+        ),
+        reply: Session(
+            SessionReply {
+                session: SessionInfo {
+                    session_id: "a1b2c3",
+                    title: "Fix the parser",
+                    agent: "claude",
+                    cwd: "/work/demo",
+                    status: Running,
+                    parent: Some(
+                        "d4e5f6",
+                    ),
+                    plan: [
+                        PlanStep {
+                            content: "Read the tests",
+                            status: Done,
+                        },
+                        PlanStep {
+                            content: "Fix it",
+                            status: Running,
+                        },
+                    ],
+                    last_message: Some(
+                        "Working on it.",
+                    ),
+                    turns: 3,
+                    tokens: 12345,
+                },
+                items: [
+                    IndexedItem {
+                        index: 4,
+                        item: Agent {
+                            text: "Done.",
+                            images: [],
+                        },
+                    },
+                ],
+                loaded: true,
+            },
+        ),
+    },
+}
