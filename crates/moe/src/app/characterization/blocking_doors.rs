@@ -60,6 +60,12 @@ use std::path::Path;
 // #537e: 38 -> 37 (the change channel is subscribed by a message awaited in the listener's task).
 // #537f: 37 -> 31 (a sessions-MCP call is prepared by one Host message in the listener's task: the caller, the role guard, the target, and list_sessions, get_session and the dismiss check;
 // artifact, update_plan, mark_chapter and wrap_up are Host messages answered by a future, and the Host saves the session).
+// #538 (g4), reordered with #545: of the 31, ten are #545's (read_command, delivery_how, sender_label, start_target, stop_target, resolve_session,
+// stash_image, take_stashed, name_new_session, apply_new_session_choices); the 21 of this card, which take the ratchet from 31 to 10:
+//   door_edit, door_insert_session, door_apply_loaded, door_save_all, door_auto_unarchive, door_chat_cwd, door_reviewer_live,
+//   door_workers_to_nudge, door_unbriefed_workers, door_recent_head, door_recent_data_free, door_take_plugin_notes, door_auto_continue,
+//   door_plugin_manifests, door_take_lid_warning, door_keep_awake_bridge, door_council_decisions, door_profile_label,
+//   door_add_agent_profile, door_refresh_search_snapshots, door_stop_finished_agents.
 const BASELINE: usize = 31;
 
 fn door() -> String {
