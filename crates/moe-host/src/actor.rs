@@ -129,6 +129,8 @@ pub struct Snapshot {
     pub agent_profiles: Vec<crate::accounts::AgentProfile>,
     pub keep_awake_mode: crate::keep_awake::KeepAwakeMode,
     pub limit_mode: moe_core::sleep::LimitMode,
+    /// The setting `auto_continue` (card #538): the settings window shows it.
+    pub auto_continue: bool,
 }
 
 impl moe_proto::SessionsRead for Snapshot {
@@ -169,6 +171,7 @@ impl Snapshot {
             agent_profiles: h.agent_profiles.clone(),
             keep_awake_mode: h.keep_awake_mode,
             limit_mode: h.limit_mode,
+            auto_continue: h.auto_continue,
         }
     }
 

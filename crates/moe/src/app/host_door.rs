@@ -1042,9 +1042,7 @@ impl Moe {
     }
 
     pub(crate) fn door_auto_continue(&self) -> bool {
-        self.hread("door_auto_continue", move |host| {
-        host.auto_continue
-        })
+        self.snap.auto_continue
     }
 }
 
@@ -1060,8 +1058,9 @@ impl Moe {
         })
     }
 
-    pub(crate) fn door_take_lid_warning(&mut self) -> bool {
-        self.hcall("door_take_lid_warning", move |host| {
+    /// Asked of the Host without waiting (card #538): true once per stretch, answered later; `None` when the Host is gone.
+    pub(crate) fn door_take_lid_warning(&self) -> impl std::future::Future<Output = Option<bool>> + Send + 'static + use<> {
+        self.hcall_async("door_take_lid_warning", move |host| {
         host.take_lid_warning()
         })
     }
@@ -1205,10 +1204,12 @@ impl Moe {
     }
 
     /// Holds the keep-awake bridge across the gap of a restart (ADR 0054); true when one is held.
-    pub(crate) fn door_keep_awake_bridge(&self) -> bool {
-        self.hread("door_keep_awake_bridge", move |host| {
-        host.keep_awake_bridge()
-        })
+    /// Posted, then the mailbox is drained: the bridge is asked before the process leaves (card #538).
+    pub(crate) fn door_keep_awake_bridge(&self) {
+        self.hpost("door_keep_awake_bridge", |host| {
+            host.keep_awake_bridge();
+        });
+        self.barrier();
     }
 }
 
