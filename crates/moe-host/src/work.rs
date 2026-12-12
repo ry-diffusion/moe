@@ -70,6 +70,10 @@ pub struct Done {
     pub system_messages: Vec<(u64, String)>,
     /// Notices for a project's orchestrator (card #511): a card that goes on without its consequences report.
     pub coordinator_notes: Vec<(std::path::PathBuf, String)>,
+    /// Integrates that ended (card #511): the Host moved the card and swept; the shell runs the ADR commits that waited.
+    pub integrated: Vec<crate::orchestra::integrate::IntegrateEnd>,
+    /// What the Host asks the window to show (card #511): the integrate's toast.
+    pub ui_effects: Vec<crate::agent_event::UiEffect>,
 }
 
 impl Host {

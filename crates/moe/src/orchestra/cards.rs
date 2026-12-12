@@ -9,7 +9,6 @@ use crate::app::{McpStep, Moe};
 use moe_host::edit::{Assign, SessionEdit};
 use moe_host::store;
 use moe_host::orchestra::UNTRUSTED;
-use moe_host::orchestra::integrate::IntegrateRefusal;
 use moe_host::orchestra::cards::{moved_from, head_of_guarded, card_dir, gates_in_flight, reviewer_pick, result_is_current, decide_gate_failure, GateFailureAction, own_card_only, BoardListInputs, board_reads_job, board_list_body, MoveArgs, check_registered_project, is_wrong_repo_note, set_deps_fenced, moved_message};
 use moe_host::orchestra::{short, run_gates, run_in_gate_slot_watched, slot_watchdog, judge_gate_result, GateVerdict, stuck_infra_notice, waiting_for_slot_note, base_branch, reviewer_prompt, project_key, git, wip_limit, list_adrs, write_adr, adr_decision, AdrDecision, adr_on_base, set_base_branch, ensure_worktree, project_pick, role_pick, LEASE, worker_prompt, setup_worktree, clean_target, worktree_dir, max_heal_attempts, extract_gate_failure};
 use super::spawn_adr_commit;
@@ -516,7 +515,8 @@ impl Moe {
     pub fn board_tool(&mut self, tool: &str, a: &Value, from: Option<u64>, cx: &mut Context<Self>) -> Result<String, String> {
         let caller_role = self.caller_role(from);
         let caller_card = from.and_then(|f| self.door_session_card(f));
-        let project = a["project"].as_str().map(PathBuf::from).or_else(|| from.and_then(|f| self.project_of(f))).ok_or("project is required (absolute path)")?;
+        // Every kanban tool names its project (the caller's own when it is not given).
+        a["project"].as_str().map(PathBuf::from).or_else(|| from.and_then(|f| self.project_of(f))).ok_or("project is required (absolute path)")?;
         let card_arg = || a["card"].as_i64().or_else(|| a["card"].as_str().and_then(|s| s.trim_start_matches('#').parse().ok())).ok_or_else(|| "card is required".to_string());
         match tool {
             "board_link_design" => {
@@ -552,26 +552,6 @@ impl Moe {
                 let id = card_arg()?;
                 let text = a["text"].as_str().ok_or("text is required")?;
                 Ok(Self::decide_card(id, text))
-            }
-            "integrate" => {
-                let id = card_arg()?;
-                let job = match self.door_request_integrate(id, &project) {
-                    Ok(job) => job,
-                    Err(IntegrateRefusal::Said(e)) => return Err(e),
-                    Err(IntegrateRefusal::NeedsReport(card, msg)) => {
-                        self.consequences_before_integrate(&card, true);
-                        return Err(msg);
-                    }
-                };
-                let branch = job.branch.clone();
-                let project2 = job.project.clone();
-                // Merge and gates run on a gate slot thread; the UI thread only waits on the result.
-                cx.spawn(async move |this, cx| {
-                    let r = job.run().await;
-                    this.update(cx, |this, cx| this.integrated(id, &project2, r, cx)).ok();
-                })
-                .detach();
-                Ok(format!("integrating card #{id}: merging {branch} and running the gates; you will get a [moe] note"))
             }
             other => Err(format!("unknown board tool {other}")),
         }
@@ -691,6 +671,21 @@ impl Moe {
                 Ok(McpStep::Later(Box::new(move || {
                     let free = recent.or_else(|| moe_host::orchestra::autopilot::free_bytes(&moe_db::data_dir()));
                     Box::new(move |this, cx| this.spawn_worker_now(&project, &a, from, free, cx))
+                })))
+            }
+            "integrate" => {
+                let id = a["card"].as_i64().or_else(|| a["card"].as_str().and_then(|s| s.trim_start_matches('#').parse().ok())).ok_or("card is required")?;
+                // The Host decides and starts it (card #511): the reply is the refusal or "integrating ...", and the end comes by Done.
+                Ok(McpStep::Later(Box::new(move || {
+                    Box::new(move |this, cx| {
+                        let reply = this.integrate_async(id, &project);
+                        let (tx, rx) = futures::channel::oneshot::channel();
+                        cx.spawn(async move |_, _| {
+                            let _ = tx.send(reply.await);
+                        })
+                        .detach();
+                        Ok(rx)
+                    })
                 })))
             }
             other => Err(format!("unknown deferred board tool {other}")),

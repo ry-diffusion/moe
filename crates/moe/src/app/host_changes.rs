@@ -81,6 +81,12 @@ impl Moe {
         for (sid, reason, exhausted) in done.retry_notices {
             self.apply_retry_notice(sid, reason, exhausted, cx);
         }
+        for end in done.integrated {
+            self.apply_integrated(end, cx);
+        }
+        for effect in done.ui_effects {
+            self.integrate_toast(effect, cx);
+        }
         for (project, text) in done.coordinator_notes {
             self.notify_coordinator(&project, text, false, cx);
         }

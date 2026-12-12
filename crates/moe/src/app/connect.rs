@@ -121,6 +121,7 @@ impl Moe {
             // A question card takes the keyboard when it shows (see `render`).
             UiEffect::AskAutofocus(sid) => self.ask_autofocus = Some(sid),
             UiEffect::QuotaHit { agent, profile } => self.quota_hit(agent, profile.as_deref(), cx),
+            effect @ UiEffect::Integrated { .. } => self.integrate_toast(effect, cx),
         }
     }
 

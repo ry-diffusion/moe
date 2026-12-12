@@ -10,12 +10,6 @@ use moe_host::orchestra::{project_key, short};
 use moe_host::orchestra::autopilot::{load_tick, DbSource, Snapshot, TickReads, wip_of, SpawnGate, RestartStep, BundleNext, RestartNow, ANNOUNCE, RESTART_TOAST, Quiet};
 
 impl Moe {
-    /// A card landed on the base branch of an Autopilot project; counted for the batch toast
-    /// and, for the Moe project, for the rebuild.
-    pub(super) fn autopilot_landed(&mut self, id: i64, project: &Path) {
-        self.door_autopilot_landed(id, project);
-    }
-
     /// Runs soon, not now: callers are mid-change (`board_changed` fires inside spawn and move).
     pub fn autopilot_soon(&mut self, cx: &mut Context<Self>) {
         if !self.door_autopilot_soon_begin() {
@@ -78,10 +72,16 @@ impl Moe {
         let cards: Vec<Card> = reads.cards.iter().filter(|c| c.project == key).cloned().collect();
         // a. integrate one ready card (the host decides which, and why a project waits)
         if let Some(id) = self.door_autopilot_integrate_step(project, &cards, reads) {
-            match self.board_tool("integrate", &json!({"project": project, "card": id}), None, cx) {
+            // The Host starts it on its own thread; the spawn pass below is posted after it, so it sees the merge lock (the mailbox is in order).
+            let reply = self.integrate_async(id, project);
+            let project = project.to_path_buf();
+            cx.spawn(async move |this, cx| match reply.await {
                 Ok(m) => tracing::info!(card = id, "autopilot: integrating: {m}"),
-                Err(e) => self.door_autopilot_skip(project, &format!("integrate #{id}: {}", short(&e, 160))),
-            }
+                Err(e) => {
+                    let _ = this.update(cx, |this, _| this.door_autopilot_skip(&project, &format!("integrate #{id}: {}", short(&e, 160))));
+                }
+            })
+            .detach();
         }
         // c. spawn into free slots, d. disk
         let limit = match self.door_autopilot_spawn_gate(project, &cards, data_free) {
