@@ -25,6 +25,7 @@ mod session_writes;
 mod sessions;
 mod optimistic_536;
 mod optimistic_552;
+mod held_host_554;
 
 use gpui::{Entity, TestAppContext, VisualTestContext};
 use moe_acp::AgentKind;

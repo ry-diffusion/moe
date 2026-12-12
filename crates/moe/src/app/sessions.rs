@@ -348,12 +348,8 @@ impl Moe {
         cx.notify();
     }
 
-    /// Changes session `sid` by naming the change; the host applies it (card #462). The shell holds no `&mut Session`.
-    pub fn edit(&mut self, sid: u64, edit: SessionEdit) -> Option<Edited> {
-        self.door_edit(sid, edit)
-    }
-
-    /// [`Self::edit`] for a change whose answer nobody reads: posted, never waited for (card #554).
+    /// Changes session `sid` by naming the change; the host applies it (card #462). The shell holds no `&mut Session` and never waits: a
+    /// change whose answer nobody reads is posted here, one with an answer is awaited in a spawn (`door_edit_async`, card #554).
     pub fn post_edit(&self, sid: u64, edit: SessionEdit) {
         self.door_edit_post(sid, edit);
     }

@@ -289,19 +289,28 @@ impl Moe {
     /// Changes open `AskUserQuestion` item `idx` with `f`; sends the answers when `f` says so.
     /// A page change loads that question's own "Other" text into the field.
     pub fn ask(&mut self, sid: u64, idx: usize, window: &mut Window, cx: &mut Context<Self>, edit: AskEdit) {
-        self.ask_done(sid, idx, window, cx, edit);
+        self.ask_then(sid, idx, window, cx, edit, |_, _, _, _| {});
     }
 
-    fn ask_done(&mut self, sid: u64, idx: usize, window: &mut Window, cx: &mut Context<Self>, edit: AskEdit) -> moe_host::edit::AskDone {
-        let Some(Edited::Ask(done)) = self.edit(sid, SessionEdit::Ask { idx, edit }) else { return moe_host::edit::AskDone::default() };
-        if let Some(text) = done.other_text.clone() {
-            self.ask_other.update(cx, |st, cx| st.set_value(text, window, cx));
-        }
-        if done.send {
-            self.submit_answers(sid, idx, window, cx);
-        }
-        cx.notify();
-        done
+    /// The edit goes to the Host and its answer is awaited in a spawn (card #554): the UI never waits. `then` runs with the answer once the
+    /// shell's half (the "Other" field, the send) is done; no answer (the Host has no such session) runs nothing.
+    fn ask_then(&mut self, sid: u64, idx: usize, window: &mut Window, cx: &mut Context<Self>, edit: AskEdit, then: impl FnOnce(&mut Self, moe_host::edit::AskDone, &mut Window, &mut Context<Self>) + 'static) {
+        let reply = self.door_edit_async(sid, SessionEdit::Ask { idx, edit });
+        cx.spawn_in(window, async move |this, cx| {
+            let Some(Edited::Ask(done)) = reply.await else { return };
+            this.update_in(cx, |this, window, cx| {
+                if let Some(text) = done.other_text.clone() {
+                    this.ask_other.update(cx, |st, cx| st.set_value(text, window, cx));
+                }
+                if done.send {
+                    this.submit_answers(sid, idx, window, cx);
+                }
+                cx.notify();
+                then(this, done, window, cx);
+            })
+            .ok();
+        })
+        .detach();
     }
 
     /// [`Self::ask`] from a button: the card keeps the keyboard afterwards.
@@ -312,12 +321,13 @@ impl Moe {
 
     /// Picks option `o` of the question on screen; "Other" takes the keyboard to its field.
     pub fn pick_answer(&mut self, sid: u64, idx: usize, o: usize, window: &mut Window, cx: &mut Context<Self>) {
-        let done = self.ask_done(sid, idx, window, cx, AskEdit::Pick(o));
-        if done.picked_other {
-            self.ask_other.update(cx, |st, cx| st.focus(window, cx));
-        } else {
-            window.focus(&self.ask_focus, cx);
-        }
+        self.ask_then(sid, idx, window, cx, AskEdit::Pick(o), |this, done, window, cx| {
+            if done.picked_other {
+                this.ask_other.update(cx, |st, cx| st.focus(window, cx));
+            } else {
+                window.focus(&this.ask_focus, cx);
+            }
+        });
     }
 
     /// Sends `AskUserQuestion` item `idx`'s answers back to the agent once every question has one (through the client).
