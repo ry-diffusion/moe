@@ -71,9 +71,8 @@ impl Moe {
 
     /// A worker whose card waits in `needs_you` starts a new turn: the card goes back to `building`.
     pub fn worker_resumed(&mut self, sid: u64, cx: &mut Context<Self>) {
-        if let Some(id) = self.door_worker_resumed(sid) {
-            let _ = self.move_card(id, "building", Some("o worker retomou"), cx);
-        }
+        let _ = cx;
+        self.door_worker_resumed(sid);
     }
 }
 #[cfg(test)]

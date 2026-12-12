@@ -148,6 +148,8 @@ pub struct Host {
     pub sessions: Vec<Session>,
     /// The session the UI shows. The host keeps it because commands default to it.
     pub current: Option<u64>,
+    /// Which shell pick `current` holds (card #510): published in the snapshot so the shell knows when its post landed.
+    pub current_token: u64,
     pub next_id: u64,
     /// [moe] notes waiting for a busy coordinator, per coordinator session.
     pub coord_queue: HashMap<u64, Vec<String>>,
@@ -282,6 +284,7 @@ impl Host {
         Self {
             sessions: vec![],
             current: None,
+            current_token: 0,
             next_id: 1,
             coord_queue: HashMap::new(),
             coord_later: HashMap::new(),
