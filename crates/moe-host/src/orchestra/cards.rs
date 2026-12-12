@@ -94,8 +94,15 @@ pub fn frees_target(before: &str, after: &str) -> bool {
     before != after && matches!(after, "ready" | "done" | "inbox" | "wontdo")
 }
 
-pub fn needs_brief(archived: bool, items: &moe_core::Items) -> bool {
-    !archived && first_turn_never_started(items)
+/// `ran_before`: the agent has answered at least once (a turn counted or a resume token). The items alone cannot
+/// tell: a transcript can come back empty after a compaction or restore while the worker did its work (card #558).
+pub fn needs_brief(archived: bool, items: &moe_core::Items, ran_before: bool) -> bool {
+    !archived && !ran_before && first_turn_never_started(items)
+}
+
+/// Whether the transcript's usage and resume token show the agent already ran a turn.
+pub fn ran_before(t: &moe_core::Transcript) -> bool {
+    t.usage.turns > 0 || t.resume.is_some()
 }
 
 /// Nothing but what Moe itself sent: the agent never answered, so the first turn never started.
@@ -364,8 +371,20 @@ mod tests {
         assert!(first_turn_never_started(&moe_core::Items::default()), "empty transcript");
         assert!(first_turn_never_started(&vec![brief.clone()].into()), "brief only");
         assert!(!first_turn_never_started(&vec![brief, Item::Agent { text: "on it".into(), images: vec![] }].into()), "agent output");
-        assert!(needs_brief(false, &moe_core::Items::default()));
-        assert!(!needs_brief(true, &moe_core::Items::default()), "archived");
+        assert!(needs_brief(false, &moe_core::Items::default(), false));
+        assert!(!needs_brief(true, &moe_core::Items::default(), false), "archived");
+    }
+
+    #[test]
+    fn a_worker_with_an_empty_transcript_that_already_ran_is_not_resumed() {
+        // #558: needs_you card whose transcript came back empty but whose turns and resume token prove the brief went out.
+        let mut t = moe_core::Transcript::default();
+        assert!(!ran_before(&t));
+        assert!(needs_brief(false, &t.items, ran_before(&t)), "truly undelivered brief is still resumed");
+        t.usage.turns = 7;
+        assert!(!needs_brief(false, &t.items, ran_before(&t)), "turns counted: delivered");
+        let t = moe_core::Transcript { resume: Some("sid".into()), ..Default::default() };
+        assert!(!needs_brief(false, &t.items, ran_before(&t)), "resume token: delivered");
     }
 
     #[test]
