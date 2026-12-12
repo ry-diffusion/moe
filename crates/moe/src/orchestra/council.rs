@@ -80,7 +80,7 @@ impl Moe {
             self.send_system(wid, msg, "note", cx);
         }
         // The decision list the board draws is cached: rebuild it, also when no card moved.
-        self.refresh_cards_cache();
+        self.refresh_board_async(cx);
         cx.notify();
     }
 }

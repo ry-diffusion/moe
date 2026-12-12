@@ -114,7 +114,7 @@ impl Moe {
     /// Re-reads the board on moe-io, in order after every queued write (a plain read connection could miss a
     /// `send` that has not landed and put the old lane back), off the UI thread. Bursts coalesce into one more
     /// read. A snapshot read before an in-place edit of the cards cache is dropped and read again.
-    fn refresh_board_async(&mut self, cx: &mut Context<Self>) {
+    pub(crate) fn refresh_board_async(&mut self, cx: &mut Context<Self>) {
         // The flags (in flight, asked again, edits of the cache) are the Host's, and each step decides on the live value: three
         // messages awaited here, never read from the snapshot (card #535).
         let request = self.door_board_refresh_request();
@@ -128,15 +128,22 @@ impl Moe {
                 let snap = moe_host::store::call("board snapshot", |db| moe_host::board::build_board_snapshot(db)).await;
                 let Ok(landed) = this.update(cx, |this, _| this.door_board_snapshot_landed(edits)) else { return };
                 let (current, mut again) = landed.await.unwrap_or((false, false));
+                let applied = match snap {
+                    Some(snap) if current => {
+                        let Ok(applied) = this.update(cx, |this, _| this.door_apply_board_snapshot(snap, this.hub.board_watched())) else { return };
+                        applied.await
+                    }
+                    Some(_) => {
+                        again = true;
+                        None
+                    }
+                    None => None,
+                };
                 let again = this.update(cx, |this, cx| {
-                    match snap {
-                        Some(snap) if current => {
-                            let (cards, revs) = this.apply_board_snapshot(snap);
-                            this.ensure_consequences(&cards, &revs);
-                            this.autopilot_soon(cx);
-                        }
-                        Some(_) => again = true,
-                        None => {}
+                    if let Some(applied) = applied {
+                        this.publish_applied(&applied);
+                        this.ensure_consequences(&applied.cards, &applied.revs);
+                        this.autopilot_soon(cx);
                     }
                     if !again {
                         this.door_board_refresh_end();
