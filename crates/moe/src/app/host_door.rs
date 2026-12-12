@@ -923,10 +923,9 @@ impl Moe {
         })
     }
 
-    pub(crate) fn door_apply_board_snapshot(&mut self, snap: moe_host::board::BoardSnapshot, watched: bool) -> moe_host::board::Applied {
-        self.hcall("door_apply_board_snapshot", move |host| {
-        host.apply_board_snapshot(snap, watched)
-        })
+    /// The snapshot goes into the Host's caches in one message; the change set comes back to the spawn that asked, never to a wait.
+    pub(crate) fn door_apply_board_snapshot(&self, snap: moe_host::board::BoardSnapshot, watched: bool) -> impl std::future::Future<Output = Option<moe_host::board::Applied>> + Send + 'static + use<> {
+        self.hcall_async("door_apply_board_snapshot", move |host| host.apply_board_snapshot(snap, watched))
     }
 
     /// Where a click on `card #id` goes. Posted now, answered later (card #507); `None` when the Host is gone.

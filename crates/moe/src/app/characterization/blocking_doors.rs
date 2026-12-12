@@ -31,7 +31,8 @@ use std::path::Path;
 // #535b: 68 -> 65 (the board refresh loop awaits its three messages in the spawn: request, edits, landed).
 // #535c: 65 -> 63 (the project's cards come from the snapshot, display only; the board list builds its cards view off the UI thread with the snapshot's sessions).
 // #535d: 63 -> 62 (a changed card's board view is built and recorded on the Host, posted).
-const BASELINE: usize = 62;
+// #540a: 62 -> 61 (the board snapshot is applied on the Host by the refresh loop, awaited in the spawn; the sync refresh_board is gone).
+const BASELINE: usize = 61;
 
 fn door() -> String {
     std::fs::read_to_string(Path::new(env!("CARGO_MANIFEST_DIR")).join("src/app/host_door.rs")).expect("host_door.rs")
