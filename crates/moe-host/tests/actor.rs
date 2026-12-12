@@ -821,7 +821,7 @@ fn two_lease_passes_in_a_row_start_one_job() {
     let h = actor.handle();
     let (first, second) = h.call("two", |host| (host.lease_tick_begin(), host.lease_tick_begin())).unwrap();
     assert_eq!((first, second), (true, false));
-    h.call("end", |host| host.lease_tick_end()).unwrap();
+    h.call("end", Host::lease_tick_end).unwrap();
 }
 
 /// Two owners that hold the same epoch both try to take the card back to the inbox at once: the check-and-set on moe-io lets one win and
@@ -841,13 +841,16 @@ fn two_owners_of_one_epoch_race_and_only_one_wins() {
         let tries: Vec<_> = (0..2)
             .map(|n| {
                 let gate = gate.clone();
-                std::thread::spawn(move || {
-                    gate.wait();
-                    smol::block_on(moe_host::store::call("test: fenced move", move |db| db.move_card(id, "inbox", Some(epoch), Some(&format!("owner {n}")))))
-                })
+                std::thread::Builder::new()
+                    .name(format!("moe-cas-owner-{n}"))
+                    .spawn(move || {
+                        gate.wait();
+                        smol::block_on(moe_host::store::call("test: fenced move", move |db| db.move_card(id, "inbox", Some(epoch), Some(&format!("owner {n}")))))
+                    })
+                    .unwrap()
             })
             .collect();
-        let won = tries.into_iter().map(|t| t.join().unwrap()).filter(Option::is_some).count();
+        let won = tries.into_iter().filter_map(|t| t.join().unwrap()).count();
         assert_eq!(won, 1, "round {round}: exactly one owner of epoch {epoch} wins");
         let after = moe_host::store::with("test: after", |db| db.card(id)).unwrap();
         assert_eq!(after.lease_epoch, epoch + 1, "the winner's move bumped the epoch");
