@@ -75,7 +75,9 @@ use std::path::Path;
 // #552a: 12 -> 11 (insert_session is optimistic: `Opt::Insert` shows the new session at once, the Host adopts it in the mailbox's order, a refusal takes it back and the focus goes to the session before).
 // #554: 11 -> 10 (door_edit is gone: an edit nobody reads is posted, one with an answer is awaited in a spawn; Enqueue checks the session on the snapshot). Left: the ten of #545.
 // #545a: 10 -> 9 (a read command is a future: the Host answers in the mailbox's order, the hub's reply is sent by the task).
-const BASELINE: usize = 9;
+// #545b: 9 -> 3 (Send, Steer, Cancel, Stop and Archive are one Host message that plans them, answered by a future and applied by a queue in the order they were issued:
+// the session, the stash, the delivery, the sender and the stop target are no door any more; the stash upload is posted). Left: start_target, name_new_session, apply_new_session_choices.
+const BASELINE: usize = 3;
 
 fn door() -> String {
     std::fs::read_to_string(Path::new(env!("CARGO_MANIFEST_DIR")).join("src/app/host_door.rs")).expect("host_door.rs")
