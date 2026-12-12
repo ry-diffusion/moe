@@ -66,12 +66,26 @@ pub struct Done {
     pub retry_sends: Vec<crate::retry_host::RetrySend>,
     /// A transient failure that gets no continue: the orchestrator is told (card #508).
     pub retry_notices: Vec<(u64, crate::retry::Transient, bool)>,
+    /// A system message the Host owes a worker (card #511: the council's answer to its question): the shell sends it.
+    pub system_messages: Vec<(u64, String)>,
+    /// Notices for a project's orchestrator (card #511): a card that goes on without its consequences report.
+    pub coordinator_notes: Vec<(std::path::PathBuf, String)>,
+    /// Integrates that ended (card #511): the Host moved the card and swept; the shell runs the ADR commits that waited.
+    pub integrated: Vec<crate::orchestra::integrate::IntegrateEnd>,
+    /// What the Host asks the window to show (card #511): the integrate's toast.
+    pub ui_effects: Vec<crate::agent_event::UiEffect>,
 }
 
 impl Host {
     /// Takes everything parked so far.
     pub fn take_done(&self) -> Done {
         std::mem::take(&mut *self.done.lock().unwrap_or_else(std::sync::PoisonError::into_inner))
+    }
+
+    /// Parks a card move the Host made on its own (card #511): the shell runs what follows it when [`Change::Done`] lands.
+    pub fn park_card_moved(&self, moved: crate::orchestra::cards::CardMoved) {
+        self.done.lock().unwrap_or_else(std::sync::PoisonError::into_inner).card_moves.push(moved);
+        self.changes.notify(Change::Done);
     }
 
     /// One repaint after `delay` (the 16 ms frame that coalesces streaming updates).

@@ -267,6 +267,113 @@ impl Host {
     }
 }
 
+/// How the Host runs the merge and the gates of an [`IntegrateJob`]: the real one is [`IntegrateJob::run`] (a gate slot thread); a test gives a gate it controls.
+pub type IntegrateRunner = Box<dyn FnOnce(IntegrateJob) -> std::pin::Pin<Box<dyn std::future::Future<Output = Result<String, String>> + Send>> + Send>;
+
+/// What an integrate's end asks of the shell (card #511). The Host already decided and did the rest (the moves, the cleanups, the report):
+/// this is only what needs the shell's window or its sessions.
+#[derive(Default)]
+pub struct IntegrateEnd {
+    /// The ADR commits that waited behind the integrate: the checkout is free again, the shell runs each one off the UI thread.
+    pub adr_commits: Vec<(PathBuf, Option<i64>, super::AdrCommit)>,
+}
+
+impl Host {
+    /// The whole of `integrate` on the actor (card #511, ADR 0051): the Host decides (refusals, the serial lock, the pre-merge marker), starts
+    /// the merge and the gates on its runtime and answers at once. The end lands back as a mailbox message ([`Self::integrate_end`]); the shell
+    /// hears it through [`crate::work::Done`] and a toast, and the UI never waits for it.
+    /// `Err` is what the caller is told; a missing pre-integrate report is requested here and the caller retries when it appears.
+    pub fn integrate_start(&mut self, id: i64, project: &Path) -> Result<String, String> {
+        self.integrate_start_with(id, project, Box::new(|job| Box::pin(job.run())))
+    }
+
+    /// [`Self::integrate_start`] with the runner given (a test passes a slow or a gated one).
+    pub fn integrate_start_with(&mut self, id: i64, project: &Path, runner: IntegrateRunner) -> Result<String, String> {
+        let job = match self.request_integrate(id, project) {
+            Ok(job) => job,
+            Err(IntegrateRefusal::Said(e)) => return Err(e),
+            Err(IntegrateRefusal::NeedsReport(card, msg)) => {
+                self.consequences_before_integrate(&card, true);
+                return Err(msg);
+            }
+        };
+        let Some(me) = self.mailbox.clone() else {
+            // Nobody to land the end on: the lock is released at once, as the end would have.
+            self.integrating = None;
+            return Err("the host has no mailbox".into());
+        };
+        let (branch, project) = (job.branch.clone(), job.project.clone());
+        self.runtime
+            .spawn(async move {
+                let r = runner(job).await;
+                me.post_named("integrate_end", move |h| h.integrate_end(id, &project, r));
+            })
+            .detach();
+        Ok(format!("integrating card #{id}: merging {branch} and running the gates; you will get a [moe] note"))
+    }
+
+    /// An integrate ended (one actor message): the host applies it, then does what follows in the order the shell used to: the card moves, the
+    /// autopilot hears a landing, the worktree and the private target are swept off the actor, a stale report is asked again, the orchestrator is
+    /// told. The shell gets the ADR commits, the card moves and a toast, all parked.
+    pub fn integrate_end(&mut self, id: i64, project: &Path, r: Result<String, String>) {
+        let outcome = self.integrated(id, project, r);
+        let end = IntegrateEnd { adr_commits: self.take_adr_commits() };
+        let mut toast = None;
+        match outcome {
+            IntegrateOutcome::Landed { .. } => {
+                self.autopilot_landed(id, project);
+                self.integrate_moves(id, "done", Some("merged and gates pass on the whole"));
+                if let Some(Sweep { project, worktree, branch }) = self.integrated_cleanup(id, project) {
+                    self.runtime.spawn(async move { smol::unblock(move || { let _ = super::remove_worktree(&project, &worktree, &branch, id); }).await }).detach();
+                }
+                toast = Some(crate::agent_event::UiEffect::Integrated { card: id, landed: true, note: String::new() });
+            }
+            IntegrateOutcome::RefreshReport => {
+                if let Some(card) = self.cached_card(id) {
+                    self.consequences_before_integrate(&card, false);
+                }
+            }
+            IntegrateOutcome::NoSpace { note } => {
+                // The private target is the biggest thing Moe owns here: drop it so the room comes back (ADR 0041), then tell the orchestrator.
+                let (p, me) = (project.to_path_buf(), self.mailbox.clone());
+                let (told, note2) = (project.to_path_buf(), note.clone());
+                self.runtime
+                    .spawn(async move {
+                        smol::unblock(move || super::clean_integrate_target(&p)).await;
+                        if let Some(me) = me {
+                            me.post_named("integrate_no_space", move |h| h.park_coordinator_note(told, format!("[moe] {note2}")));
+                        }
+                    })
+                    .detach();
+                toast = Some(crate::agent_event::UiEffect::Integrated { card: id, landed: false, note });
+            }
+            IntegrateOutcome::SendBack { note } => {
+                self.integrate_moves(id, "building", Some(&note));
+                toast = Some(crate::agent_event::UiEffect::Integrated { card: id, landed: false, note });
+            }
+        }
+        let mut done = self.done.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+        done.integrated.push(end);
+        done.ui_effects.extend(toast);
+        drop(done);
+        self.changes.notify(crate::host::Change::Done);
+    }
+
+    /// The integrate's move of its card: the Host moves and plans, the shell runs what follows (parked).
+    fn integrate_moves(&mut self, id: i64, lane: &str, note: Option<&str>) {
+        match self.move_card_planned(id, lane, note) {
+            Ok(moved) => self.park_card_moved(moved),
+            Err(e) => tracing::warn!(card = id, lane, error = %e, "integrate: the card was not moved"),
+        }
+    }
+
+    /// A notice for a project's orchestrator, parked for the shell (it owns the session).
+    pub fn park_coordinator_note(&mut self, project: PathBuf, text: String) {
+        self.done.lock().unwrap_or_else(std::sync::PoisonError::into_inner).coordinator_notes.push((project, text));
+        self.changes.notify(crate::host::Change::Done);
+    }
+}
+
 #[cfg(test)]
 mod tests {
     #[test]
@@ -576,6 +683,121 @@ mod tests {
             .unwrap();
         assert_eq!(r.unwrap_err(), REFRESH_CONSEQUENCES);
         assert_eq!(was, head, "nothing was merged");
+    }
+
+    // ---- card #511: the whole integrate on the actor ----
+
+    /// A ready card the Host will agree to integrate: in the cache with its branch, the revision its check resolved and the report stored.
+    fn ready_card(d: &Path) -> (i64, Card, DiffRevision) {
+        let id = crate::store::with("test: add card", |db| db.add_card(&moe_db::NewCard { project: d.display().to_string(), title: "ready".into(), ..Default::default() })).expect("card added");
+        let mut card = crate::store::with("test: card", |db| db.card(id)).expect("card");
+        card.lane = "ready".into();
+        card.branch = Some("feat".into());
+        let revision = DiffRevision::for_branches(d, "main", "feat").unwrap();
+        let (key, json) = (revision.key(), serde_json::to_string(&moe_core::consequences::Report::default()).unwrap());
+        crate::store::with("test: report", move |db| db.set_consequences(id, "diff", &key, &json)).expect("report stored");
+        (id, card, revision)
+    }
+
+    fn wait_done(h: &crate::actor::HostHandle, changes: &mut futures::channel::mpsc::UnboundedReceiver<crate::host::Change>, until: impl Fn(&crate::work::Done) -> bool) -> crate::work::Done {
+        use futures::StreamExt as _;
+        loop {
+            let Some(crate::host::Change::Done) = futures::executor::block_on(changes.next()) else { continue };
+            let done = h.read("take", Host::take_done).unwrap();
+            if until(&done) {
+                return done;
+            }
+        }
+    }
+
+    /// The integrate runs on the actor: the message that starts it answers at once while the gate is still held, the actor keeps answering the
+    /// UI, and the end (the card in `done`, the toast, the ADR commits) arrives by `Done`, never as a return value the UI waits on. The gate is
+    /// held by a `std::sync::Barrier` the test passes, so the order is exact and nothing sleeps.
+    #[test]
+    fn integrate_starts_at_once_and_the_end_arrives_by_done() {
+        use crate::actor::HostActor;
+        let _q = super::super::gates::queue_test_lock();
+        let d = repo("actor-done");
+        let (id, card, revision) = ready_card(&d);
+        let actor = HostActor::start(Host::new());
+        let h = actor.handle();
+        let mut changes = h.call("subscribe", |host| host.changes.subscribe()).unwrap();
+        let gate = std::sync::Arc::new(std::sync::Barrier::new(2));
+        let (g, project) = (gate.clone(), d.to_path_buf());
+        let said = h
+            .call("integrate", move |host| {
+                host.put_card_in_cache(&card);
+                host.consequences.resolved.insert(id, revision);
+                host.integrate_start_with(id, &project, Box::new(move |job| Box::pin(job.run_with(move |_| {
+                    g.wait();
+                    (true, "gates passed".into())
+                }))))
+            })
+            .unwrap();
+        assert!(said.is_ok_and(|m| m.contains("integrating card")), "the Host agreed and started it");
+        assert_eq!(h.snapshot().integrating, Some(id), "the merge lock is published");
+        // The gate is held: the UI's questions are answered meanwhile, and the result has not arrived.
+        assert_eq!(h.read("ui", |host| host.cached_card(id).map(|c| c.lane)).unwrap().as_deref(), Some("ready"));
+        assert!(h.read("take", Host::take_done).unwrap().integrated.is_empty(), "no end yet");
+        gate.wait();
+        let done = wait_done(&h, &mut changes, |d| !d.integrated.is_empty());
+        assert_eq!(done.card_moves.iter().map(|m| (m.card.id, m.card.lane.as_str())).collect::<Vec<_>>(), [(id, "done")]);
+        assert_eq!(done.ui_effects, [crate::agent_event::UiEffect::Integrated { card: id, landed: true, note: String::new() }]);
+        assert_eq!(h.snapshot().integrating, None, "the lock is released");
+        assert!(d.join("b").exists(), "the card's work is merged into the base");
+    }
+
+    /// ADR 0043 through the whole path: a gate result is tied to the HEAD it tested. The base moved after the report was made, so the gates never
+    /// run, the checkout stays where it was, the card is not moved and the Host asks for the report again (the shell sees no move and no toast).
+    #[test]
+    fn a_gate_of_an_old_head_does_not_count_and_the_card_stays_ready() {
+        use crate::actor::HostActor;
+        let _q = super::super::gates::queue_test_lock();
+        let d = repo("actor-stale");
+        let (id, card, revision) = ready_card(&d);
+        sh(&d, &["commit", "--allow-empty", "-qm", "the base moved"]);
+        let head = sh(&d, &["rev-parse", "HEAD"]);
+        let actor = HostActor::start(Host::new());
+        let h = actor.handle();
+        let mut changes = h.call("subscribe", |host| host.changes.subscribe()).unwrap();
+        let project = d.to_path_buf();
+        h.call("integrate", move |host| {
+            host.put_card_in_cache(&card);
+            host.consequences.resolved.insert(id, revision);
+            host.integrate_start_with(id, &project, Box::new(|job| Box::pin(job.run_with(|_| panic!("a gate of an old head reached the gates")))))
+        })
+        .unwrap()
+        .unwrap();
+        let done = wait_done(&h, &mut changes, |d| !d.integrated.is_empty());
+        assert!(done.card_moves.is_empty() && done.ui_effects.is_empty(), "the card did not move and nothing was announced");
+        assert_eq!(sh(&d, &["rev-parse", "HEAD"]), head, "nothing was merged");
+        assert_eq!(h.snapshot().integrating, None);
+    }
+
+    /// ADR 0041: a full disk undoes the merge and drops the Moe-private integrate target so the room comes back; the Host does it off the actor
+    /// and tells the orchestrator after it is gone.
+    #[test]
+    fn a_full_disk_drops_the_private_integrate_target_and_tells_the_orchestrator() {
+        use crate::actor::HostActor;
+        let d = repo("actor-nospace");
+        let target = super::super::integrate_target_dir(&d);
+        std::fs::create_dir_all(&target).unwrap();
+        std::fs::write(target.join("big"), "x").unwrap();
+        let actor = HostActor::start(Host::new());
+        let h = actor.handle();
+        let mut changes = h.call("subscribe", |host| host.changes.subscribe()).unwrap();
+        let (project, err) = (d.to_path_buf(), format!("gates failed after the merge (merge undone):\n{NO_SPACE}: 1.0 GB livres (gates: x)"));
+        h.post(move |host| {
+            host.integrating = Some(9);
+            host.integrate_end(9, &project, Err(err));
+        });
+        // The end is parked in the actor's message; the note comes after the sweep, as a second message.
+        let end = wait_done(&h, &mut changes, |d| !d.integrated.is_empty());
+        assert!(matches!(end.ui_effects.as_slice(), [crate::agent_event::UiEffect::Integrated { landed: false, .. }]));
+        assert!(end.card_moves.is_empty(), "a full disk leaves the card ready");
+        let told = wait_done(&h, &mut changes, |d| !d.coordinator_notes.is_empty());
+        assert!(!target.exists(), "the private target is gone before the orchestrator hears of it");
+        assert!(told.coordinator_notes[0].1.contains(NO_SPACE));
     }
 
 }

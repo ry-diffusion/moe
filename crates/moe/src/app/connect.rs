@@ -97,7 +97,7 @@ impl Moe {
         if is_permission
             && let Some(idx) = self.sessions().get(sid).and_then(|s| s.transcript().items.len().checked_sub(1))
         {
-            self.council_permission(sid, idx, cx);
+            self.council_permission(sid, idx);
         }
         // Work the agent does on its own (a background task woke it) counts as activity.
         self.edit(sid, SessionEdit::TouchActivityIfAwake);
@@ -121,6 +121,7 @@ impl Moe {
             // A question card takes the keyboard when it shows (see `render`).
             UiEffect::AskAutofocus(sid) => self.ask_autofocus = Some(sid),
             UiEffect::QuotaHit { agent, profile } => self.quota_hit(agent, profile.as_deref(), cx),
+            effect @ UiEffect::Integrated { .. } => self.integrate_toast(effect, cx),
         }
     }
 

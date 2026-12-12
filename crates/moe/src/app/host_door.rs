@@ -624,29 +624,9 @@ impl Moe {
 // Each call is one Command for the mailbox in #502: owned arguments, owned results, nothing borrowed from the Host.
 impl Moe {
     // integrate (ADR 0041, 0043)
-    pub(crate) fn door_integrated(&mut self, id: i64, project: &std::path::Path, r: Result<String, String>) -> moe_host::orchestra::integrate::IntegrateOutcome {
-        self.hcall("door_integrated", move |host| {
-        host.integrated(id, project, r)
-        })
-    }
-
-    pub(crate) fn door_take_adr_commits(&mut self) -> Vec<(std::path::PathBuf, Option<i64>, moe_host::orchestra::AdrCommit)> {
-        self.hcall("door_take_adr_commits", move |host| {
-        host.take_adr_commits()
-        })
-    }
-
-    pub(crate) fn door_integrated_cleanup(&mut self, id: i64, project: &std::path::Path) -> Option<moe_host::orchestra::integrate::Sweep> {
-        self.hcall("door_integrated_cleanup", move |host| {
-        host.integrated_cleanup(id, project)
-        })
-    }
-
-    /// Whether an integrate is running (the target sweep leaves integrate targets alone meanwhile, card #495).
+    /// Whether an integrate is running (the target sweep leaves integrate targets alone meanwhile, card #495): read from the published snapshot.
     pub(crate) fn door_integrating(&self) -> bool {
-        self.hread("door_integrating", move |host| {
-        host.integrating.is_some()
-        })
+        self.snap.integrating.is_some()
     }
 
     // who is who
@@ -659,53 +639,30 @@ impl Moe {
     }
 
     // consequences (ADR 0030, 0052)
-    pub(crate) fn door_consequences_begin(&mut self, card: &moe_db::Card, want_diff: bool, retry: bool, force: bool, revs: Option<&moe_host::orchestra::consequences::Revs>) -> Option<moe_host::orchestra::consequences::CheckStart> {
-        self.hcall("door_consequences_begin", move |host| {
-        host.consequences_begin(card, want_diff, retry, force, revs)
-        })
+    /// The reports run whole on the Host (card #511): the checks, the model calls and the notices; the shell hands it the board.
+    pub(crate) fn door_consequences_ensure(&self, all: Vec<moe_db::Card>, revs: moe_host::orchestra::consequences::Revs) {
+        self.hpost("door_consequences_ensure", move |host| {
+        host.consequences_ensure(&all, &revs);
+        });
     }
 
-    pub(crate) fn door_consequences_checked(&mut self, start: &moe_host::orchestra::consequences::CheckStart, want_diff: bool, resolved: Option<moe_host::orchestra::consequences::DiffRevision>, check: moe_host::orchestra::consequences::Check) -> moe_host::orchestra::consequences::CheckNext {
-        self.hcall("door_consequences_checked", move |host| {
-        host.consequences_checked(start, want_diff, resolved, check)
-        })
+    pub(crate) fn door_consequences_before_integrate(&self, card: moe_db::Card, retry: bool) {
+        self.hpost("door_consequences_before_integrate", move |host| {
+        host.consequences_before_integrate(&card, retry);
+        });
     }
 
-    pub(crate) fn door_consequences_computed(&mut self, id: i64, spec_at_start: &str, outcome: moe_host::orchestra::consequences::Outcome) -> Option<(moe_db::Card, &'static str, String)> {
-        self.hcall("door_consequences_computed", move |host| {
-        host.consequences_computed(id, spec_at_start, outcome)
-        })
+    /// The council runs whole on the Host (card #511): admit, the model calls off the actor, the decision back on it.
+    pub(crate) fn door_council_consider(&self, card: moe_db::Card, subject: moe_host::orchestra::council::Subject, question: String) {
+        self.hpost("door_council_consider", move |host| {
+        host.council_consider(card, subject, question);
+        });
     }
 
-    pub(crate) fn door_unreported_notice(&mut self, card: &moe_db::Card, kind: &'static str, why: &str) -> Option<String> {
-        self.hcall("door_unreported_notice", move |host| {
-        host.unreported_notice(card, kind, why)
-        })
-    }
-
-    pub(crate) fn door_consequences_gate_step(&mut self, card: &moe_db::Card, acknowledged: bool) -> moe_host::orchestra::consequences::GateStep {
-        self.hcall("door_consequences_gate_step", move |host| {
-        host.consequences_gate_step(card, acknowledged)
-        })
-    }
-
-    // council (ADR 0029, 0043 budget)
-    pub(crate) fn door_council_admit(&mut self, project: &std::path::Path, card: Option<moe_db::Card>, subject: moe_host::orchestra::council::Subject, question: String) -> moe_host::orchestra::council::Admit {
-        self.hcall("door_council_admit", move |host| {
-        host.council_admit(project, card, subject, question)
-        })
-    }
-
-    pub(crate) fn door_council_finished(&mut self, job: moe_host::orchestra::council::Job, r: Result<moe_host::orchestra::council::Outcome, String>) -> moe_host::orchestra::council::Action {
-        self.hcall("door_council_finished", move |host| {
-        host.council_finished(job, r)
-        })
-    }
-
-    pub(crate) fn door_resume_plan(&self, card: &moe_db::Card) -> moe_host::orchestra::council::ResumePlan {
-        self.hread("door_resume_plan", move |host| {
-        host.resume_plan(card)
-        })
+    pub(crate) fn door_council_start(&self, project: std::path::PathBuf, card: Option<moe_db::Card>, subject: moe_host::orchestra::council::Subject, question: String) {
+        self.hpost("door_council_start", move |host| {
+        host.council_start(&project, card, subject, question);
+        });
     }
 
     pub(crate) fn door_overturn_check(&self, id: i64) -> Result<(moe_db::CouncilDecision, String), moe_host::orchestra::council::OverturnRefusal> {
@@ -870,15 +827,6 @@ impl Moe {
 
 impl Moe {
     // ---- autopilot (ADR 0052) ----
-    pub(crate) fn door_autopilot_landed(&self, id: i64, project: &std::path::Path) {
-        let project = project.to_path_buf();
-        self.hpost("door_autopilot_landed", move |host| {
-            let project = project.as_path();
-        host.autopilot_landed(id, project);
-        });
-    }
-
-    /// A deferred tick is wanted: true when the caller schedules it, false when one is queued already.
     pub(crate) fn door_autopilot_soon_begin(&mut self) -> bool {
         self.hcall("door_autopilot_soon_begin", move |host| {
         !std::mem::replace(&mut host.autopilot.queued, true)
@@ -1134,12 +1082,6 @@ impl Moe {
         }
         host.sessions.retain(|s| s.id != sid);
         });
-    }
-
-    pub(crate) fn door_request_integrate(&mut self, id: i64, project: &std::path::Path) -> Result<moe_host::orchestra::integrate::IntegrateJob, moe_host::orchestra::integrate::IntegrateRefusal> {
-        self.hcall("door_request_integrate", move |host| {
-        host.request_integrate(id, project)
-        })
     }
 
     pub(crate) fn door_projects(&self) -> Vec<std::path::PathBuf> {

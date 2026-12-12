@@ -437,6 +437,73 @@ impl Host {
         ResumePlan { worker, lane: if worker.is_some() { "building" } else { "inbox" } }
     }
 
+    /// A question waiting for the user goes to the council for `card` (card #511): admitted, deliberated off the actor, decided back on it.
+    pub fn council_consider(&mut self, card: Card, subject: Subject, question: String) {
+        let project = PathBuf::from(&card.project);
+        self.council_start(&project, Some(card), subject, question);
+    }
+
+    /// The whole council on the actor (card #511, ADR 0052): [`Self::council_admit`] decides (guardrails, per-card limit, the daily budget
+    /// of ADR 0043), the model calls run on a blocking thread, and the end comes back as a mailbox message ([`Self::council_done`]). Nothing
+    /// here waits and the shell is told only through [`crate::work::Done`].
+    pub fn council_start(&mut self, project: &Path, card: Option<Card>, subject: Subject, question: String) {
+        let Admit::Run(run) = self.council_admit(project, card, subject, question) else { return };
+        let Some(me) = self.mailbox.clone() else {
+            // No actor to land on: the council counted itself in flight at admit; give the slot back.
+            self.council.inflight = self.council.inflight.saturating_sub(1);
+            tracing::debug!("council not started: the host has no mailbox");
+            return;
+        };
+        self.runtime
+            .spawn(async move {
+                let (job, r) = smol::unblock(move || run.deliberate()).await;
+                me.post_named("council_done", move |h| h.council_done(job, r));
+            })
+            .detach();
+    }
+
+    /// A council ended (one actor message): the verdict is stored, and what it does to the card, the worker and the board is applied here.
+    /// What only the shell can do (tell a worker, repaint) is parked in [`crate::work::Done`].
+    pub fn council_done(&mut self, job: Job, r: Result<Outcome, String>) {
+        match self.council_finished(job, r) {
+            Action::Failed => return,
+            Action::MovedOn | Action::Recorded => {}
+            Action::Permission { sid, idx, yes, choice } => {
+                let note = self.i18n.ta(if yes { "council-allowed" } else { "council-rejected" }, &[("choice", choice.into())]);
+                let _ = self.edit(sid, crate::edit::SessionEdit::CouncilAnswer { idx, yes, note });
+            }
+            // Back to the inbox: Autopilot starts it and the gate finds the acknowledgement.
+            Action::StartCard { card } => {
+                self.council_moves(card.id, "inbox", Some("Decided by council: start despite the consequences"));
+            }
+            Action::Resume { card, record } => {
+                let plan = self.resume_plan(&card);
+                if self.council_moves(card.id, plan.lane, None)
+                    && let Some(wid) = plan.worker
+                {
+                    let text = format!("[moe] The council answered your question (the user can overturn it). Continue with it:\n{}", short(&record, 3000));
+                    self.done.lock().unwrap_or_else(std::sync::PoisonError::into_inner).system_messages.push((wid, text));
+                    self.changes.notify(crate::host::Change::Done);
+                }
+            }
+        }
+        self.board_dirty();
+    }
+
+    /// The council's move of a card: the Host moves and plans, the shell runs what follows (parked). `false` when the Host refused it.
+    fn council_moves(&mut self, id: i64, lane: &str, note: Option<&str>) -> bool {
+        match self.move_card_planned(id, lane, note) {
+            Ok(moved) => {
+                self.park_card_moved(moved);
+                true
+            }
+            Err(e) => {
+                tracing::warn!(card = id, lane, error = %e, "council: the card was not moved");
+                false
+            }
+        }
+    }
+
     fn live_worker_of(&self, card: &Card) -> Option<u64> {
         card.session_key.as_ref().and_then(|k| self.sessions.iter().find(|s| &s.key == k && s.role == "worker" && !s.archived)).map(|s| s.id)
     }

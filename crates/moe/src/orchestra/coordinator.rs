@@ -164,7 +164,7 @@ impl Moe {
                     match snap {
                         Some(snap) if current => {
                             let (cards, revs) = this.apply_board_snapshot(snap);
-                            this.ensure_consequences(&cards, &revs, cx);
+                            this.ensure_consequences(&cards, &revs);
                             this.autopilot_soon(cx);
                         }
                         Some(_) => again = true,

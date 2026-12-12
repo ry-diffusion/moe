@@ -601,6 +601,109 @@ impl Host {
     }
 }
 
+// ---- the whole of it on the actor (card #511, ADR 0052) -------------------------------------
+
+impl Host {
+    /// Starts the report for a card unless it is cached, running or failed ([`Self::consequences_begin`] decides). The check (git, fs) and the
+    /// model call run off the actor; each step lands back as one mailbox message and decides what is next. Nothing waits, and the shell
+    /// hears only through [`crate::work::Done`]: a notice for the orchestrator, a board refresh.
+    pub fn consequences_request(&mut self, card: &Card, want_diff: bool, retry: bool, force: bool, revs: Option<&Revs>) {
+        let Some(start) = self.consequences_begin(card, want_diff, retry, force, revs) else { return };
+        let Some(me) = self.mailbox.clone() else {
+            // No actor to land on: the card must not stay "checking" for ever.
+            self.consequences.checking.remove(&start.key);
+            tracing::debug!("consequences check not started: the host has no mailbox");
+            return;
+        };
+        let card = card.clone();
+        self.runtime
+            .spawn(async move {
+                let (task_card, failed) = (card.clone(), start.failed.clone());
+                let (check, resolved) = smol::unblock(move || check_request(&task_card, want_diff, &failed, retry)).await;
+                me.post_named("consequences_checked", move |h| h.consequences_after_check(card, start, want_diff, resolved, check));
+            })
+            .detach();
+    }
+
+    /// The check ended: the card goes on unreported, or the model call starts off the actor.
+    fn consequences_after_check(&mut self, card: Card, start: CheckStart, want_diff: bool, resolved: Option<DiffRevision>, check: Check) {
+        match self.consequences_checked(&start, want_diff, resolved, check) {
+            CheckNext::Nothing => {}
+            CheckNext::Unreported { card, kind } => self.proceed_unreported(&card, kind, "the claude CLI was not found"),
+            CheckNext::Compute { kind, diff, rev } => {
+                let Some(me) = self.mailbox.clone() else {
+                    self.consequences.inflight.remove(&(card.id, kind));
+                    return;
+                };
+                let (id, spec_at_start) = (card.id, start.spec_at_start);
+                self.runtime
+                    .spawn(async move {
+                        let outcome = smol::unblock(move || run_compute(card, kind, diff, rev)).await;
+                        me.post_named("consequences_computed", move |h| h.consequences_after_compute(id, &spec_at_start, outcome));
+                    })
+                    .detach();
+            }
+        }
+    }
+
+    /// The model call ended. A stale result (the spec changed meanwhile) is not acted on; the board is re-read either way.
+    fn consequences_after_compute(&mut self, id: i64, spec_at_start: &str, outcome: Outcome) {
+        if let Some((card, kind, error)) = self.consequences_computed(id, spec_at_start, outcome) {
+            self.proceed_unreported(&card, kind, &error);
+        }
+        self.board_dirty();
+    }
+
+    /// Tells the orchestrator once that a card goes on without its report (never a permanent hold): parked for the shell, which
+    /// owns the orchestrator's session.
+    pub fn proceed_unreported(&mut self, card: &Card, kind: &'static str, why: &str) {
+        if let Some(text) = self.unreported_notice(card, kind, why) {
+            self.park_coordinator_note(PathBuf::from(&card.project), text);
+        }
+    }
+
+    /// Runs on every board change: one report request per card [`cards_to_check`] names, against the revisions the caller already read.
+    pub fn consequences_ensure(&mut self, all: &[Card], revs: &Revs) {
+        for (card, want_diff) in cards_to_check(all) {
+            self.consequences_request(card, want_diff, false, false, Some(revs));
+        }
+    }
+
+    /// Pre-integrate pass, when a card reaches ready or a report needs recomputing: reaching ready always checks git (the head just moved).
+    pub fn consequences_before_integrate(&mut self, card: &Card, retry: bool) {
+        if card.branch.is_some() {
+            self.consequences_request(card, true, retry, true, None);
+        }
+    }
+
+    /// The gate in front of a worker (`spawn_worker`, and so Autopilot; ADR 0030), whole on the actor. `Ok(None)`: start. `Ok(Some(msg))`: the card
+    /// was held in `needs_you` (the move is parked for the shell, and FSD's council is asked unless the impact is irreversible, ADR 0029).
+    /// `Err`: the report is not ready (it is requested now), retry.
+    pub fn consequences_gate(&mut self, card: &Card, acknowledged: bool) -> Result<Option<String>, String> {
+        match self.consequences_gate_step(card, acknowledged) {
+            GateStep::Start => Ok(None),
+            GateStep::StartUnreported => {
+                self.proceed_unreported(card, "spec", "analysis unavailable");
+                Ok(None)
+            }
+            GateStep::WaitForReport(msg) => {
+                self.consequences_request(card, false, false, false, None);
+                Err(msg)
+            }
+            GateStep::Hold { question, council, reply } => {
+                // The council sees the card as it is after this move (lane needs_you, current lease epoch).
+                let moved = self.move_card_planned(card.id, "needs_you", Some(&question))?;
+                let held = moved.card.clone();
+                self.park_card_moved(moved);
+                if council {
+                    self.council_consider(held, super::council::Subject::Gate, question);
+                }
+                Ok(Some(reply))
+            }
+        }
+    }
+}
+
 #[cfg(test)]
 mod host_tests {
     use super::*;
