@@ -463,7 +463,11 @@ fn mcp_tools_do_not_make_the_ui_wait_for_a_busy_host(cx: &mut TestAppContext) {
     assert!(answers[0].as_ref().unwrap().contains("mn-kid"), "{:?}", answers[0]);
     assert!(answers[1].as_ref().unwrap().contains("\"session_id\": \"mn-kid\""), "{:?}", answers[1]);
     assert!(answers[2].is_ok(), "{:?}", answers[2]);
-    // The send queued a message and posted the save of the queue: let the Host and the writer finish it before the test ends, or the save
-    // lands after the next test took the shared `pending_queues` setting and overwrites it (that test then misses its own queue).
+    // The send queued a message and posted the save of the queue. Like the other tests that queue, leave `pending_queues` empty: a queue left
+    // behind is written again by this Host's later saves and lands on the next test's copy of the shared setting.
+    m.update(vcx, |m, _| {
+        m.session_mut(kid).unwrap().queued.clear();
+        m.persist_pending();
+    });
     crate::app::characterization::pending_on_disk(&m, vcx);
 }
