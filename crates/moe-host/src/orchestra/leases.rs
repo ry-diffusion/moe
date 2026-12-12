@@ -383,6 +383,19 @@ impl Host {
         (stopped, archived)
     }
 
+    /// [`Self::worker_resumed`], and the move too (card #510): the card goes back to `building` on the actor and what follows the move is
+    /// parked for the shell ([`crate::work::Done::card_moves`]); the coordinator hears it through the plan, as through any move.
+    pub fn worker_resumed_moves(&mut self, sid: u64) {
+        let Some(id) = self.worker_resumed(sid) else { return };
+        match self.move_card_planned(id, "building", Some("o worker retomou")) {
+            Ok(moved) => {
+                self.done.lock().unwrap_or_else(std::sync::PoisonError::into_inner).card_moves.push(moved);
+                self.changes.notify(crate::host::Change::Done);
+            }
+            Err(e) => tracing::warn!(card = id, error = %e, "the resumed worker's card did not move"),
+        }
+    }
+
     /// A worker whose card waits in `needs_you` starts a new turn: the card goes back to `building` and the heal
     /// attempts reset. Returns the card the shell moves (the coordinator hears it through the move).
     pub fn worker_resumed(&mut self, sid: u64) -> Option<i64> {

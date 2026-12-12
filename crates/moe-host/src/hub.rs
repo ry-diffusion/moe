@@ -12,7 +12,7 @@
 use std::collections::{HashMap, VecDeque};
 use std::sync::{Arc, Mutex, MutexGuard};
 
-use moe_proto::{BoardSnapshotReply, TranscriptPage, CardView, Command, Envelope, Event, PROTOCOL, ProtoError, Reply, RequestId, SettingsValues};
+use moe_proto::{BoardSnapshotReply, TranscriptPage, CardView, Command, Envelope, Event, PROTOCOL, Lane, ProtoError, Reply, RequestId, SettingsValues};
 
 /// Sends commands and receives events. Replies come back as `Event::Reply`/`Event::Error` with
 /// the id `send` returned.
@@ -412,6 +412,27 @@ impl BoardMirror {
                 false
             }
             _ => false,
+        }
+    }
+
+    /// Shows `lane` for the card now, before the Host has answered (card #510: a drag does not wait). Returns the lane it had, or `None` when the
+    /// mirror does not hold the card or it already shows `lane`. The Host's `CardChanged` that follows replaces it.
+    pub fn show_lane(&mut self, id: i64, lane: Lane) -> Option<Lane> {
+        let card = self.cards.iter_mut().find(|c| c.id == id)?;
+        if card.lane == lane {
+            return None;
+        }
+        let before = std::mem::replace(&mut card.lane, lane);
+        self.dirty = true;
+        Some(before)
+    }
+
+    /// Takes an optimistic lane back (the Host refused the move): only when the card still shows the lane that was guessed, so an event
+    /// from the Host that already corrected it is left alone.
+    pub fn undo_lane(&mut self, id: i64, guessed: Lane, before: Lane) {
+        if let Some(card) = self.cards.iter_mut().find(|c| c.id == id && c.lane == guessed) {
+            card.lane = before;
+            self.dirty = true;
         }
     }
 

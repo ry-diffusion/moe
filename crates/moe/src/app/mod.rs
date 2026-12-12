@@ -81,6 +81,9 @@ pub struct Moe {
     _host_actor: moe_host::actor::HostActor,
     /// The sessions as the actor last published them: what a render reads, with no wait.
     pub(in crate::app) snap: Arc<moe_host::actor::Snapshot>,
+    /// The session the user just picked, `(token, id)`, shown until a snapshot with that token lands (card #510): a click never waits for the actor.
+    pub(in crate::app) current_pending: std::cell::Cell<Option<(u64, Option<u64>)>>,
+    pub(in crate::app) current_seq: u64,
     /// The plugin host's shared state, taken once at start (its own lock, not the mailbox).
     /// What the settings, projects and plugin views read instead of `host` (ADR 0055, card #461).
     pub mirror: moe_ui::mirror::ShellMirror,
@@ -176,7 +179,7 @@ pub struct Moe {
     /// The in-process protocol host (ADR 0049, phase 1.3): clients attach to it, the places that change cards record into it.
     pub hub: crate::client::Hub,
     /// The board view's client and the mirror its events keep. Built on first use.
-    board_client: Option<(crate::client::Transport, crate::client::BoardMirror)>,
+    pub(crate) board_client: Option<(crate::client::Transport, crate::client::BoardMirror)>,
     /// The session follower and the mirror its events keep (ADR 0049, phase 1.6). Built on first use, only with `MOE_HOST_SESSIONS`.
     session_client: Option<(crate::client::Transport, crate::client::SessionMirror)>,
     /// `board_prefs` read once per board change (or every 3 s), kept by the shell: the render reads it.
@@ -345,6 +348,8 @@ impl Moe {
             host: host_actor.handle(),
             done,
             snap: host_actor.handle().snapshot(),
+            current_pending: std::cell::Cell::new(None),
+            current_seq: 0,
             _host_actor: host_actor,
             composer,
             attachments: vec![],

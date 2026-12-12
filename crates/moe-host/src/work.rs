@@ -51,6 +51,8 @@ pub struct Done {
     pub repaint: bool,
     /// Leases that expired (card #510): the Host named what each owes; the shell fences the workers, frees the target and notifies.
     pub leases_expired: Vec<crate::orchestra::leases::Expired>,
+    /// Card moves the Host made on its own (card #510): the shell runs what follows each one.
+    pub card_moves: Vec<crate::orchestra::cards::CardMoved>,
     /// The board changed under the shell (an orphaned lease released): re-read it.
     pub board_dirty: bool,
     /// Reattaches that landed (card #508): the Host already checked the generation and took the client; the shell flushes the queue

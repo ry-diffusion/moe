@@ -153,3 +153,33 @@ fn send_now_goes_first_and_the_rest_keep_their_order(cx: &mut TestAppContext) {
     settle(&m, vcx);
     assert_eq!(queued(&m, vcx, id), ["three", "two"]);
 }
+
+/// Card #510: dragging a card to another lane and switching session do not wait for the actor (a frame, actor held); once it answers, the
+/// board shows the new lane and the Host's current session is the one picked, in the order the picks were made.
+#[gpui::test]
+fn a_card_drag_and_a_session_switch_do_not_wait_for_the_actor(cx: &mut TestAppContext) {
+    let (m, vcx) = moe(cx);
+    let project = "/nonexistent/510-drag";
+    let card = super::new_card(project, "drag me");
+    super::adopt_card(&m, vcx, card);
+    let first = add_session(&m, vcx, "nav-a", "chat", "/tmp/nav-a");
+    let second = add_session(&m, vcx, "nav-b", "chat", "/tmp/nav-b");
+    let release = busy_actor(&m, vcx);
+    let t0 = Instant::now();
+    m.update(vcx, |m, cx| m.move_card_via_client(card, "building", cx)).unwrap();
+    let drag = t0.elapsed();
+    let t0 = Instant::now();
+    m.update(vcx, |m, cx| {
+        m.select(first, cx);
+        m.select(second, cx);
+    });
+    let switch = t0.elapsed();
+    assert!(drag < FRAME, "the drag held the UI thread for {drag:?} with the actor busy");
+    assert!(switch < FRAME, "switching session held the UI thread for {switch:?} with the actor busy");
+    assert_eq!(m.update(vcx, |m, _| m.current().map(moe_proto::SessionRead::id)), Some(second), "the shell shows the pick while the Host is busy");
+    release.send(()).unwrap();
+    settle(&m, vcx);
+    assert_eq!(m.update(vcx, |m, _| m.snap.current), Some(second), "the Host runs the picks in order and ends on the last");
+    let cards = super::board_cards(&m, vcx, project);
+    assert_eq!(cards.iter().find(|c| c.id == card).unwrap().lane, moe_proto::Lane::Building, "the board shows the new lane");
+}

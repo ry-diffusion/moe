@@ -586,7 +586,33 @@ pub struct MovePlan {
     pub notice: Option<MoveNotice>,
 }
 
+/// A card move the Host made and planned in one message (card #510): the card before and after, what follows it, and the board view the
+/// mirrors show. The shell runs the plan (gates, notices, stops); it asks the Host for nothing more.
+pub struct CardMoved {
+    pub before: Card,
+    pub card: Card,
+    pub plan: MovePlan,
+    pub note: Option<String>,
+    pub view: moe_proto::CardView,
+}
+
 impl Host {
+    /// A move from the UI, whole on the actor: the cards cache changes, the write is queued on moe-io and the plan of what follows is
+    /// made, in one message. The refusal is the one [`Self::move_card_unfenced`] gives (no such card, bad lane), and changes nothing.
+    pub fn move_card_planned(&mut self, id: i64, lane: &str, note: Option<&str>) -> Result<CardMoved, String> {
+        let (before, card) = self.move_card_unfenced(id, lane, note)?;
+        let plan = self.plan_card_move(&before, &card, note);
+        let view = self.card_view(&card, &super::Shown::Lean);
+        Ok(CardMoved { before, card, plan, note: note.map(str::to_string), view })
+    }
+
+    /// A card a fenced write (the check-and-set on moe-io) already moved: into the cache, and the plan of what follows.
+    pub fn card_landed(&mut self, before: &Card, card: &Card, note: Option<&str>) -> (MovePlan, moe_proto::CardView) {
+        self.put_card_in_cache(card);
+        let plan = self.plan_card_move(before, card, note);
+        (plan, self.card_view(card, &super::Shown::Lean))
+    }
+
     /// A card from the in-memory cache; the database only when the cache has not seen it yet.
     pub fn cached_card(&self, id: i64) -> Option<Card> {
         self.cards_by_id.get(&id).cloned().or_else(|| crate::store::read("card", |db| db.card(id)))
