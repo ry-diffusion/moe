@@ -43,7 +43,7 @@ fn request(project: &Path, card: i64) -> SpawnRequest {
 }
 
 fn barrier(h: &HostHandle) {
-    h.read("barrier", |_| ()).expect("the actor answers");
+    h.test_read("barrier", |_| ()).expect("the actor answers");
 }
 
 #[test]
@@ -53,10 +53,10 @@ fn the_host_spawns_a_worker_for_a_card_with_no_shell() {
     let id = card.id;
     let actor = HostActor::start(Host::new());
     let h = actor.handle();
-    let mut changes = h.call("subscribe", |host| host.changes.subscribe()).unwrap();
+    let mut changes = h.test_call("subscribe", |host| host.changes.subscribe()).unwrap();
     h.post(move |host| host.put_card_in_cache(&card));
     let req = request(&p, id);
-    let rx = h.call("spawn", move |host| host.spawn_worker(req)).unwrap();
+    let rx = h.test_call("spawn", move |host| host.spawn_worker(req)).unwrap();
     let reply = futures::executor::block_on(rx).expect("the Host answers").expect("the spawn went through");
     let json: serde_json::Value = serde_json::from_str(&reply).unwrap();
     assert_eq!(json["card"], id);
@@ -64,7 +64,7 @@ fn the_host_spawns_a_worker_for_a_card_with_no_shell() {
     assert_eq!(json["epoch"], 1, "the lease is the card's first");
     // The worker's session is in the Host's list (the sidebar reads it from the snapshot), a worker on its card, named after it.
     let key = json["session_id"].as_str().unwrap().to_string();
-    let (role, card_id, title) = h.read("session", move |host| host.sessions.iter().find(|s| s.key == key).map(|s| (s.role.clone(), s.card_id, s.title.clone()))).unwrap().expect("the session exists");
+    let (role, card_id, title) = h.test_read("session", move |host| host.sessions.iter().find(|s| s.key == key).map(|s| (s.role.clone(), s.card_id, s.title.clone()))).unwrap().expect("the session exists");
     assert_eq!((role.as_str(), card_id, title.as_str()), ("worker", Some(id), &format!("#{id} the card") as &str));
     assert!(h.snapshot().sessions.iter().any(|s| s.card_id == Some(id)), "published in the snapshot");
     // The card is leased to it, and its brief is in the session's transcript (no agent is connected, so the prompt is buffered) once the worktree is made.
@@ -72,7 +72,7 @@ fn the_host_spawns_a_worker_for_a_card_with_no_shell() {
     let leased = moe_host::store::with("test: card", move |db| db.card(id)).unwrap();
     assert_eq!((leased.lane.as_str(), leased.lease_epoch), ("building", 1));
     loop {
-        let rows = h.read("rows", |host| host.sessions.iter().find(|s| s.card_id == Some(id)).map(|s| s.t.items.len())).unwrap().unwrap_or(0);
+        let rows = h.test_read("rows", move |host| host.sessions.iter().find(|s| s.card_id == Some(id)).map(|s| s.t.items.len())).unwrap().unwrap_or(0);
         if rows > 0 {
             break;
         }
@@ -91,12 +91,12 @@ fn a_second_spawn_for_the_same_card_never_doubles_the_worker() {
     h.post(move |host| host.put_card_in_cache(&card));
     let (a, b) = (request(&p, id), request(&p, id));
     // Both asked in the same breath, before the lease of the first has landed: the cache already shows the holder.
-    let (first, second) = h.call("spawn twice", move |host| (host.spawn_worker(a), host.spawn_worker(b))).unwrap();
+    let (first, second) = h.test_call("spawn twice", move |host| (host.spawn_worker(a), host.spawn_worker(b))).unwrap();
     let second = futures::executor::block_on(second).unwrap();
     assert!(second.is_err_and(|e| e.contains("already has a worker session") || e.contains("lane")), "refused");
     assert!(futures::executor::block_on(first).unwrap().is_ok());
     barrier(&h);
-    assert_eq!(h.read("workers", move |host| host.sessions.iter().filter(|s| s.card_id == Some(id)).count()).unwrap(), 1, "one worker session for the card");
+    assert_eq!(h.test_read("workers", move |host| host.sessions.iter().filter(|s| s.card_id == Some(id)).count()).unwrap(), 1, "one worker session for the card");
 }
 
 #[test]
@@ -111,6 +111,6 @@ fn a_worker_cannot_spawn_workers() {
     let h = actor.handle();
     h.post(move |host| host.put_card_in_cache(&card));
     let req = SpawnRequest { from: Some(worker), ..request(&p, id) };
-    let rx = h.call("spawn", move |host| host.spawn_worker(req)).unwrap();
+    let rx = h.test_call("spawn", move |host| host.spawn_worker(req)).unwrap();
     assert!(futures::executor::block_on(rx).unwrap().is_err_and(|e| e.contains("spawn depth is 1")));
 }

@@ -39,7 +39,7 @@ fn queued_messages_keep_order_survive_a_restart_and_the_migrate_handoff_goes_fir
     let (m, vcx) = moe(cx);
     let id = add_session(&m, vcx, "snd-k", "chat", "/tmp/snd");
     m.update(vcx, |m, _| {
-        m.with_host(|h| h.sleeps.put(&moe_core::sleep::key("claude", None), i64::MAX / 2));
+        m.with_host(move |h| h.sleeps.put(&moe_core::sleep::key("claude", None), i64::MAX / 2));
     });
     m.update(vcx, |m, cx| {
         m.send_user(id, "first".into(), vec![], cx);
@@ -48,7 +48,7 @@ fn queued_messages_keep_order_survive_a_restart_and_the_migrate_handoff_goes_fir
         m.send_system(id, "handoff".into(), "migrate", cx);
     });
     settle(&m, vcx);
-    let order = |m: &mut crate::app::Moe| m.with_host(|h| h.sessions.iter().find(|s| s.id == id).unwrap().queued.iter().map(|q| (q.text.clone(), q.system.clone())).collect::<Vec<_>>());
+    let order = |m: &mut crate::app::Moe| m.with_host(move |h| h.sessions.iter().find(|s| s.id == id).unwrap().queued.iter().map(|q| (q.text.clone(), q.system.clone())).collect::<Vec<_>>());
     let want = vec![("handoff".to_string(), Some("migrate".to_string())), ("first".into(), None), ("second".into(), None), ("[moe] note".into(), Some("note".into()))];
     assert_eq!(m.update(vcx, |m, _| order(m)), want);
 
@@ -79,18 +79,18 @@ fn coordinator_notices_are_saved_and_restored(cx: &mut TestAppContext) {
     let (m, vcx) = moe(cx);
     let id = add_session(&m, vcx, "snd-c", "coordinator", "/tmp/snd");
     m.update(vcx, |m, _| {
-        m.with_host(|h| h.coord_queue.insert(id, vec!["card #1 moved".into(), "card #2 moved".into()]));
+        m.with_host(move |h| h.coord_queue.insert(id, vec!["card #1 moved".into(), "card #2 moved".into()]));
         m.persist_pending();
     });
     moe_host::store::flush();
     assert_eq!(crate::app::characterization::pending_on_disk(&m, vcx).coord_queue["snd-c"], ["card #1 moved", "card #2 moved"]);
     m.update(vcx, |m, _| {
-        m.with_host(|h| h.coord_queue.clear());
+        m.with_host(move |h| h.coord_queue.clear());
         m.restore_pending();
     });
-    assert_eq!(m.update(vcx, |m, _| m.with_host(|h| h.coord_queue.get(&id).cloned())), Some(vec!["card #1 moved".to_string(), "card #2 moved".to_string()]));
+    assert_eq!(m.update(vcx, |m, _| m.with_host(move |h| h.coord_queue.get(&id).cloned())), Some(vec!["card #1 moved".to_string(), "card #2 moved".to_string()]));
     m.update(vcx, |m, _| {
-        m.with_host(|h| h.coord_queue.clear());
+        m.with_host(move |h| h.coord_queue.clear());
         m.persist_pending();
     });
 }
@@ -118,14 +118,15 @@ fn a_rejected_rate_limit_puts_the_agent_to_sleep_in_the_same_event(cx: &mut Test
     let id = add_session(&m, vcx, "fx-r", "chat", "/tmp/fx2");
     let key = moe_core::sleep::key("claude", None);
     let task = m.update(vcx, |m, cx| {
-        m.with_host(|h| h.limit_mode = moe_core::sleep::LimitMode::Sleep);
-        m.with_host(|h| h.sleeps.clear(&key));
+        m.with_host(move |h| h.limit_mode = moe_core::sleep::LimitMode::Sleep);
+        let key = key.clone();
+        m.with_host(move |h| h.sleeps.clear(&key));
         let reset = crate::app::sleep::now_secs() + 3600;
         let ev = moe_acp::Event::Update(serde_json::json!({"update": {"sessionUpdate": "session_info_update", "_meta": {"moe": {"rateLimit": {"rateLimitType": "five_hour", "status": "rejected", "resetsAt": reset}}}}}));
         m.on_event(id, ev, cx)
     });
     super::finish(&m, vcx, task);
-    m.update(vcx, |m, _| assert!(m.with_host(|h| h.sleeps.until(&key).is_some()), "the quota hit ran with the event"));
+    m.update(vcx, |m, _| assert!(m.with_host(move |h| h.sleeps.until(&key).is_some()), "the quota hit ran with the event"));
 }
 
 /// No UI freeze on a big send (card #501): the call on the UI thread, with a 4 MB message and big images (base64
@@ -149,7 +150,7 @@ fn a_big_send_does_not_hold_the_ui_thread(cx: &mut TestAppContext) {
     });
     assert!(took < limit, "send_user held the UI thread for {took:?}");
 
-    m.update(vcx, |m, _| m.with_host(|h| h.sleeps.put(&moe_core::sleep::key("claude", None), i64::MAX / 2)));
+    m.update(vcx, |m, _| m.with_host(move |h| h.sleeps.put(&moe_core::sleep::key("claude", None), i64::MAX / 2)));
     // The held send only stages the queue on this thread; base64, JSON and the write run on moe-io (card #504), so
     // the same big payload has a much tighter limit, in debug too.
     let held_limit = std::time::Duration::from_millis(50);
@@ -170,7 +171,7 @@ fn a_migration_decided_on_the_host_sends_its_handoff_first(cx: &mut TestAppConte
     let (m, vcx) = moe(cx);
     let id = add_session(&m, vcx, "mig-k", "chat", "/tmp/mig");
     m.update(vcx, |m, _| {
-        m.with_host(|h| {
+        m.with_host(move |h| {
             h.sleeps.put(&moe_core::sleep::key("codex", None), i64::MAX / 2);
             h.set_lang(moe_i18n::Lang::En);
         });
@@ -178,7 +179,7 @@ fn a_migration_decided_on_the_host_sends_its_handoff_first(cx: &mut TestAppConte
     // Two messages the user already sent and that wait in the queue: set up on the Host, not by `send_user`, which races the connect
     // that a send starts (whether the text reached the transcript before the migration depended on how fast the connect failed).
     m.update(vcx, |m, _| {
-        m.with_host(|h| {
+        m.with_host(move |h| {
             let s = h.sessions.iter_mut().find(|s| s.id == id).unwrap();
             for text in ["first", "second"] {
                 s.t.push_user(text.into(), vec![]);
@@ -189,7 +190,7 @@ fn a_migration_decided_on_the_host_sends_its_handoff_first(cx: &mut TestAppConte
     settle(&m, vcx);
     // The second half of a cross-engine migration (the `git status` came back): it runs whole on the actor.
     m.update(vcx, |m, _| {
-        m.with_host(|h| {
+        m.with_host(move |h| {
             let cm = moe_host::migrate::CrossMigration {
                 sid: id,
                 role: "chat".into(),
@@ -211,7 +212,7 @@ fn a_migration_decided_on_the_host_sends_its_handoff_first(cx: &mut TestAppConte
         });
     });
     settle(&m, vcx);
-    let (agent, queue) = m.update(vcx, |m, _| m.with_host(|h| {
+    let (agent, queue) = m.update(vcx, |m, _| m.with_host(move |h| {
         let s = h.sessions.iter().find(|s| s.id == id).unwrap();
         (s.agent, s.queued.iter().map(|q| (q.text.clone(), q.system.clone())).collect::<Vec<_>>())
     }));
@@ -228,11 +229,11 @@ fn a_migration_decided_on_the_host_sends_its_handoff_first(cx: &mut TestAppConte
 fn a_model_switch_in_place_is_decided_on_the_host(cx: &mut TestAppContext) {
     let (m, vcx) = moe(cx);
     let id = add_session(&m, vcx, "mig-m", "chat", "/tmp/mig-m");
-    let model = |m: &mut crate::app::Moe| m.with_host(|h| h.sessions.iter().find(|s| s.id == id).unwrap().model.clone());
+    let model = |m: &mut crate::app::Moe| m.with_host(move |h| h.sessions.iter().find(|s| s.id == id).unwrap().model.clone());
     m.update(vcx, |m, cx| m.migrate_session_to_profile(id, AgentKind::Claude, None, Some("sonnet".into()), cx));
     settle(&m, vcx);
     assert_eq!(m.update(vcx, |m, _| model(m)).as_deref(), Some("sonnet"));
-    let agent_before = m.update(vcx, |m, _| m.with_host(|h| h.sessions.iter().find(|s| s.id == id).unwrap().agent));
+    let agent_before = m.update(vcx, |m, _| m.with_host(move |h| h.sessions.iter().find(|s| s.id == id).unwrap().agent));
     m.update(vcx, |m, cx| m.migrate_session_to_profile(id, AgentKind::Claude, None, Some("sonnet".into()), cx));
     settle(&m, vcx);
     assert_eq!(m.update(vcx, |m, _| model(m)).as_deref(), Some("sonnet"));
@@ -252,7 +253,7 @@ fn the_window_setting_and_the_discovered_models_travel_through_the_host_snapshot
     settle(&m, vcx);
     m.update(vcx, super::super::Moe::refresh_snapshot);
     assert_eq!(m.update(vcx, |m, _| m.thinking_display().to_string()), "omitted");
-    assert_eq!(m.update(vcx, |m, _| m.with_host(|h| h.thinking_display.clone())), "omitted", "the next connect reads this one");
+    assert_eq!(m.update(vcx, |m, _| m.with_host(move |h| h.thinking_display.clone())), "omitted", "the next connect reads this one");
     let ids: Vec<String> = m.update(vcx, |m, _| m.models_for(AgentKind::Agy).into_iter().map(|x| x.id).collect());
     assert_eq!(ids, ["gpt-found"]);
 }

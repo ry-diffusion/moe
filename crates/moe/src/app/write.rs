@@ -86,7 +86,9 @@ impl Moe {
 
     /// Starts a session and, with a `prompt`, sends it. Returns its key. Shared by `start_session` and `NewSession`.
     pub(super) fn start_session(&mut self, from: Option<u64>, title: Option<&str>, prompt: Option<String>, agent: Option<&str>, cwd: Option<PathBuf>, cx: &mut Context<Self>) -> String {
-        let (agent, cwd) = self.door_start_target(from, agent, cwd, self.agent, &self.cwd);
+        // The parent's agent and folder come from the snapshot: no message to the Host, and none to wait for (card #545).
+        let parent = from.and_then(|f| self.sessions().get(f)).and_then(|p| Some((moe_acp::AgentKind::from_code(p.agent_code())?, p.cwd().to_path_buf())));
+        let (agent, cwd) = moe_host::write::start_target_of(parent, agent, cwd, self.agent, &self.cwd);
         let id = self.create_session(agent, cwd, from, cx);
         self.door_name_new_session(id, title, prompt.as_deref());
         if let Some(p) = prompt {
@@ -306,7 +308,7 @@ mod tests {
     }
 
     fn queued(m: &gpui::Entity<Moe>, vcx: &mut gpui::VisualTestContext, id: u64) -> Vec<(String, Option<String>)> {
-        m.update(vcx, |m, _| m.with_host(|h| h.sessions.iter().find(|s| s.id == id).map_or_default(|s| s.queued.iter().map(|q| (q.text.clone(), q.system.clone())).collect())))
+        m.update(vcx, |m, _| m.with_host(move |h| h.sessions.iter().find(|s| s.id == id).map_or_default(|s| s.queued.iter().map(|q| (q.text.clone(), q.system.clone())).collect())))
     }
 
     fn run(m: &gpui::Entity<Moe>, vcx: &mut gpui::VisualTestContext, cmd: Command, caller: Option<u64>) -> Result<Value, ProtoError> {
@@ -379,7 +381,7 @@ mod tests {
         let mcp = mcp_call(&m, vcx, "stop_session", json!({"session_id": ka, "end": true}), "wq-boss").unwrap();
         let ours = run(&m, vcx, Command::Stop { session_id: kb.clone(), end: Some(true), reason: None }, Some(boss)).unwrap();
         assert_eq!(norm(&mcp, a), norm(ours["message"].as_str().unwrap(), b));
-        let state = |m: &gpui::Entity<Moe>, vcx: &mut gpui::VisualTestContext, id| m.update(vcx, |m, _| m.with_host(|h| h.sessions.iter().find(|s| s.id == id).map(|s| (s.archived, s.running)).unwrap()));
+        let state = |m: &gpui::Entity<Moe>, vcx: &mut gpui::VisualTestContext, id| m.update(vcx, |m, _| m.with_host(move |h| h.sessions.iter().find(|s| s.id == id).map(|s| (s.archived, s.running)).unwrap()));
         assert_eq!((state(&m, vcx, a), state(&m, vcx, b)), ((true, false), (true, false)));
         // `Cancel` is `Stop` without `end`.
         set(&m, vcx, stranger, |s| s.running = true);
@@ -395,7 +397,7 @@ mod tests {
         let mcp: Value = serde_json::from_str(&mcp_call(&m, vcx, "start_session", json!({"prompt": "do it", "title": "T"}), "wn-boss").unwrap()).unwrap();
         let ours = run(&m, vcx, Command::NewSession { title: Some("T".into()), prompt: Some("do it".into()), agent: None, cwd: "/tmp".into(), model: None, effort: None, perm_mode: None }, Some(boss)).unwrap();
         assert_eq!(mcp["status"], ours["status"]);
-        let find = |m: &gpui::Entity<Moe>, vcx: &mut gpui::VisualTestContext, k: &str| m.update(vcx, |m, _| m.with_host(|h| h.sessions.iter().find(|s| s.key == k).map(|s| (s.title.clone(), s.parent, s.queued.len()))));
+        let find = |m: &gpui::Entity<Moe>, vcx: &mut gpui::VisualTestContext, k: &str| { let k = k.to_string(); m.update(vcx, move |m, _| m.with_host(move |h| h.sessions.iter().find(|s| s.key == k).map(|s| (s.title.clone(), s.parent, s.queued.len())))) };
         let (x, y) = (find(&m, vcx, mcp["session_id"].as_str().unwrap()), find(&m, vcx, ours["session_id"].as_str().unwrap()));
         assert_eq!(x, y);
         assert_eq!(x.unwrap().1, Some(boss));
@@ -420,7 +422,7 @@ mod tests {
         assert_eq!(crate::client::payload_json(&sent.0.unwrap())["delivery"], "steered");
         assert_eq!(crate::client::payload_json(&sent.1.unwrap())["delivery"], "queued");
         assert_eq!(queued(&m, vcx, id), [("one".to_string(), None), ("two".to_string(), None)]);
-        let n_images = m.update(vcx, |m, _| m.with_host(|h| h.sessions.iter().find(|s| s.id == id).unwrap().queued[0].images.iter().map(|i| i.sha256().to_string()).collect::<Vec<_>>()));
+        let n_images = m.update(vcx, |m, _| m.with_host(move |h| h.sessions.iter().find(|s| s.id == id).unwrap().queued[0].images.iter().map(|i| i.sha256().to_string()).collect::<Vec<_>>()));
         assert_eq!(n_images, [sha]);
         // A crash after the queue was saved and before delivery: the restart gives it back in order.
         m.update(vcx, |m, _| {
@@ -448,7 +450,7 @@ mod tests {
         let up = run(&m, vcx, Command::UploadBlob { mime: "image/png".into(), data }, None).unwrap();
         let sha = up["sha256"].as_str().unwrap().to_string();
         run(&m, vcx, Command::Send { session_id: "wb-k".into(), message: "see".into(), priority: Some(Priority::Later), images: vec![ImageRef { mime: "image/png".into(), sha256: sha.clone() }], files: vec![] }, None).unwrap();
-        let got = m.update(vcx, |m, _| m.with_host(|h| h.sessions.iter().find(|s| s.id == id).unwrap().queued[0].images.iter().map(|i| i.bytes.to_vec()).collect::<Vec<_>>()));
+        let got = m.update(vcx, |m, _| m.with_host(move |h| h.sessions.iter().find(|s| s.id == id).unwrap().queued[0].images.iter().map(|i| i.bytes.to_vec()).collect::<Vec<_>>()));
         assert_eq!(got, [vec![9u8, 8, 7]]);
         let e = run(&m, vcx, Command::UploadBlob { mime: "image/png".into(), data: "!!".into() }, None).unwrap_err();
         assert_eq!(e.code, ErrorCode::BadRequest);
@@ -510,7 +512,7 @@ mod tests {
         assert_eq!(e.code, ErrorCode::BadRequest);
         // The permission button path (the UI) answers by option position through the client.
         m.update(vcx, |m, cx| m.answer_permission(id, 2, 1, cx));
-        let answer = m.update(vcx, |m, _| match &m.with_host(|h| h.sessions.iter().find(|s| s.id == id).unwrap().t.items[2].clone()) {
+        let answer = m.update(vcx, |m, _| match &m.with_host(move |h| h.sessions.iter().find(|s| s.id == id).unwrap().t.items[2].clone()) {
             Item::Permission(p) => p.answer.clone(),
             _ => None,
         });
@@ -535,7 +537,7 @@ mod tests {
     }
 
     fn answer_of(m: &gpui::Entity<Moe>, vcx: &mut gpui::VisualTestContext, id: u64, idx: usize) -> Option<String> {
-        m.update(vcx, |m, _| match &m.with_host(|h| h.sessions.iter().find(|s| s.id == id).unwrap().t.items[idx].clone()) {
+        m.update(vcx, |m, _| match &m.with_host(move |h| h.sessions.iter().find(|s| s.id == id).unwrap().t.items[idx].clone()) {
             Item::Permission(p) => p.answer.clone(),
             _ => None,
         })
@@ -562,14 +564,14 @@ mod tests {
         // "Never" stores a deny rule for this project and rejects the request.
         run(&m, vcx, ans(1, None, None, Some(moe_proto::Remember::Never)), None).unwrap();
         assert_eq!(answer_of(&m, vcx, id, 1).as_deref().map(str::is_empty), Some(false));
-        let rules = m.update(vcx, |m, _| m.with_host(|h| h.perm_rules.len()));
+        let rules = m.update(vcx, |m, _| m.with_host(move |h| h.perm_rules.len()));
         assert_eq!(rules, 1);
         // The button path (answer_with_rule) is the same command.
         m.update(vcx, |m, cx| m.answer_with_rule(id, 2, moe_core::permrules::Verdict::Allow, cx));
         assert!(answer_of(&m, vcx, id, 2).is_some());
         m.update(vcx, |m, _| {
-            m.with_host(|h| h.perm_rules.clear());
-            moe_host::perm::save_rules(&m.with_host(|h| h.perm_rules.clone()));
+            m.with_host(move |h| h.perm_rules.clear());
+            moe_host::perm::save_rules(&m.with_host(move |h| h.perm_rules.clone()));
         });
     }
 
@@ -579,7 +581,7 @@ mod tests {
     fn archive_through_the_client_keeps_the_bulk_semantics(cx: &mut TestAppContext) {
         let (m, vcx) = moe(cx);
         let ids: Vec<u64> = ["wz-a", "wz-b", "wz-c"].map(|k| add_session(&m, vcx, k, "chat", "/tmp/w347")).to_vec();
-        let archived = |m: &gpui::Entity<Moe>, vcx: &mut gpui::VisualTestContext| m.update(vcx, |m, _| ids.iter().map(|i| m.with_host(|h| h.sessions.iter().find(|s| s.id == *i).unwrap().archived)).collect::<Vec<_>>());
+        let archived = |m: &gpui::Entity<Moe>, vcx: &mut gpui::VisualTestContext| m.update(vcx, |m, _| ids.iter().copied().map(|i| m.with_host(move |h| h.sessions.iter().find(|s| s.id == i).unwrap().archived)).collect::<Vec<_>>());
         // Single: archive, then unarchive.
         let r = run(&m, vcx, Command::Archive { session_id: "wz-a".into(), session_ids: vec![] }, None).unwrap();
         assert_eq!((r["archived"].clone(), archived(&m, vcx)), (json!(true), vec![true, false, false]));

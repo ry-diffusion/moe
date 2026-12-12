@@ -66,8 +66,8 @@ fn an_archive_shows_at_once_and_survives_a_restart(cx: &mut TestAppContext) {
     let (m, vcx) = moe(cx);
     let a = add_session(&m, vcx, "s536-aa", "chat", "/tmp/s536-a");
     let b = add_session(&m, vcx, "s536-ab", "chat", "/tmp/s536-a");
-    m.update(vcx, |m, _| m.with_host(|h| h.save(a)));
-    m.update(vcx, |m, _| m.with_host(|h| h.save(b)));
+    m.update(vcx, |m, _| m.with_host(move |h| h.save(a)));
+    m.update(vcx, |m, _| m.with_host(move |h| h.save(b)));
     settle(&m, vcx);
     m.update(vcx, |m, cx| {
         m.archive_sessions(vec![a], cx);
@@ -93,8 +93,8 @@ fn a_delete_hides_at_once_forgets_when_it_lands_and_survives_a_restart(cx: &mut 
     let a = add_session(&m, vcx, "s536-da", "chat", "/tmp/s536-d");
     let b = add_session(&m, vcx, "s536-db", "chat", "/tmp/s536-d");
     m.update(vcx, |m, _| {
-        m.with_host(|h| h.save(a));
-        m.with_host(|h| h.save(b));
+        m.with_host(move |h| h.save(a));
+        m.with_host(move |h| h.save(b));
     });
     settle(&m, vcx);
     assert!(on_disk("s536-da").is_some());
@@ -134,8 +134,8 @@ fn a_fork_and_a_rewind_show_in_the_sidebar_and_the_chat_through_the_snapshot(cx:
     let (m, vcx) = moe(cx);
     let a = add_session(&m, vcx, "s536-fa", "chat", "/tmp/s536-f");
     m.update(vcx, |m, _| {
-        m.with_host(|h| h.session_mut(a).unwrap().t.push_user("one".into(), vec![]));
-        m.with_host(|h| h.session_mut(a).unwrap().t.push_user("two".into(), vec![]));
+        m.with_host(move |h| h.session_mut(a).unwrap().t.push_user("one".into(), vec![]));
+        m.with_host(move |h| h.session_mut(a).unwrap().t.push_user("two".into(), vec![]));
     });
     settle(&m, vcx);
     let new = m.update(vcx, |m, cx| {

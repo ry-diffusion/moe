@@ -10,6 +10,7 @@ use moe_host::mcp_rules::ListArgs;
 use serde_json::json;
 
 use crate::DaemonError;
+use crate::ask::Ask as _;
 
 /// Tools the daemon serves. Everything else answers [`unavailable`].
 pub const SERVED: [&str; 4] = ["list_sessions", "get_session", "start_session", "spawn_task"];

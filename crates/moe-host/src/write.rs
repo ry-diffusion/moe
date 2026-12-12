@@ -45,6 +45,13 @@ pub fn refused(e: String) -> Failure {
     ProtoError::new(code, e)
 }
 
+/// [`Host::start_target`] over the parent's agent and folder, which the shell reads from the snapshot (card #545).
+pub fn start_target_of(parent: Option<(AgentKind, PathBuf)>, agent: Option<&str>, cwd: Option<PathBuf>, default_agent: AgentKind, default_cwd: &std::path::Path) -> (AgentKind, PathBuf) {
+    let agent = agent.and_then(AgentKind::from_code).or(parent.as_ref().map(|p| p.0)).unwrap_or(default_agent);
+    let cwd = cwd.filter(|p| p.is_dir()).or(parent.map(|p| p.1)).unwrap_or_else(|| default_cwd.to_path_buf());
+    (agent, cwd)
+}
+
 /// What a stop targets: whether its turn runs and the card of a worker.
 #[derive(Debug, PartialEq, Eq)]
 pub struct StopTarget {
@@ -113,10 +120,8 @@ impl Host {
     /// Where a new session starts: the agent asked for, else its parent's, else the default; the folder asked for
     /// when it exists, else its parent's, else the default.
     pub fn start_target(&self, from: Option<u64>, agent: Option<&str>, cwd: Option<PathBuf>, default_agent: AgentKind, default_cwd: &std::path::Path) -> (AgentKind, PathBuf) {
-        let parent = from.and_then(|f| self.session(f));
-        let agent = agent.and_then(AgentKind::from_code).or(parent.map(|p| p.agent)).unwrap_or(default_agent);
-        let cwd = cwd.filter(|p| p.is_dir()).or(parent.map(|p| p.cwd.clone())).unwrap_or_else(|| default_cwd.to_path_buf());
-        (agent, cwd)
+        let parent = from.and_then(|f| self.session(f)).map(|p| (p.agent, p.cwd.clone()));
+        start_target_of(parent, agent, cwd, default_agent, default_cwd)
     }
 
     /// A new session's title: the one given, else the first 70 characters of its prompt.

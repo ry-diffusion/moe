@@ -32,10 +32,10 @@ fn frame_cost_700_sessions_long_transcript(cx: &mut gpui::TestAppContext) {
     let (m, vcx) = moe(cx);
     let projects = ["/fc/a", "/fc/b", "/fc/c"];
     let current = m.update(vcx, |m, _| {
-        m.with_host(|h| h.projects = projects.iter().map(|p| std::path::PathBuf::from(*p)).collect());
+        m.with_host(move |h| h.projects = projects.iter().map(|p| std::path::PathBuf::from(*p)).collect());
         let mut coords = vec![];
         let add = |m: &mut crate::app::Moe, role: &str, cwd: &str, parent: Option<u64>, branch: Option<&str>| {
-            let id = m.with_host(|h| h.next_id.fetch_add(1, std::sync::atomic::Ordering::Relaxed));
+            let id = m.with_host(move |h| h.next_id.fetch_add(1, std::sync::atomic::Ordering::Relaxed));
             let mut s = Session::new(id, AgentKind::Claude, cwd.into(), Level::default());
             s.key = format!("fc-{id}");
             s.role = role.into();
@@ -43,7 +43,7 @@ fn frame_cost_700_sessions_long_transcript(cx: &mut gpui::TestAppContext) {
             s.branch_name = branch.map(str::to_string);
             s.transcript_loaded = true;
             s.t.push_user(format!("hello {id}"), vec![]);
-            m.with_host(|h| h.sessions.push(s));
+            m.with_host(move |h| h.sessions.push(s));
             id
         };
         for p in projects {
@@ -51,7 +51,7 @@ fn frame_cost_700_sessions_long_transcript(cx: &mut gpui::TestAppContext) {
         }
         let mut i = 0u64;
         let mut last_chat = 0;
-        while (m.with_host(|h| h.sessions.len() as u64)) < SESSIONS {
+        while (m.with_host(move |h| h.sessions.len() as u64)) < SESSIONS {
             i += 1;
             let pi = (i % 3) as usize;
             match i % 4 {
@@ -69,7 +69,7 @@ fn frame_cost_700_sessions_long_transcript(cx: &mut gpui::TestAppContext) {
                 }
             }
         }
-        let cur = m.with_host(|h| h.sessions.last().unwrap().id);
+        let cur = m.with_host(move |h| h.sessions.last().unwrap().id);
         let mut s = m.session_mut(cur).unwrap();
         for i in 0..ITEMS / 3 {
             s.t.push_user(format!("question {i}"), vec![]);
@@ -78,7 +78,7 @@ fn frame_cost_700_sessions_long_transcript(cx: &mut gpui::TestAppContext) {
         }
         s.t.apply(&serde_json::json!({"sessionId": "s", "update": {"sessionUpdate": "plugin_ui", "tree": band()}}));
         drop(s);
-        m.with_host(|h| h.current = Some(cur));
+        m.with_host(move |h| h.current = Some(cur));
         cur
     });
     assert!(m.update(vcx, |m, _| m.sessions().get(current).is_some()));

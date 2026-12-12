@@ -88,11 +88,11 @@ fn permissions_answered_on_the_host_reach_the_agent_in_order() {
     // Posted, never awaited: the two first, then the one the test waits for. The mailbox is FIFO, so the agent hears them in this order.
     h.post(|host| drop(answer(host, 0, "yes")));
     h.post(|host| drop(answer(host, 1, "no")));
-    assert_eq!(h.call("third", |host| answer(host, 2, "yes")), Some(Ok(())));
-    h.read("barrier", |_| ()).expect("the actor answers");
+    assert_eq!(h.test_call("third", |host| answer(host, 2, "yes")), Some(Ok(())));
+    h.test_read("barrier", |_| ()).expect("the actor answers");
     assert_eq!(received(&fake.dir.join("got.fifo"), 3), [(11, "yes".to_string()), (12, "no".to_string()), (13, "yes".to_string())]);
     // Answered once: the same request refused the second time, and nothing more reaches the agent.
-    let again = h.call("again", |host| answer(host, 0, "no")).unwrap();
+    let again = h.test_call("again", |host| answer(host, 0, "no")).unwrap();
     assert_eq!(again.unwrap_err().code, moe_proto::ErrorCode::Conflict);
 }
 
@@ -101,18 +101,18 @@ fn a_remembered_answer_stores_its_rule_and_the_rule_survives_a_restart() {
     let fake = Fake::start("moe-537-rule");
     let actor = HostActor::start(connected(&fake, vec![request(21, "Bash", "cargo test")]));
     let h = actor.handle();
-    let done = h.call("remember", |host| host.answer_permission("perm-537", None, 0, None, None, Some(moe_proto::Remember::Always), "skipped".into(), &moe_i18n::I18n::new(moe_i18n::Lang::En)));
+    let done = h.test_call("remember", |host| host.answer_permission("perm-537", None, 0, None, None, Some(moe_proto::Remember::Always), "skipped".into(), &moe_i18n::I18n::new(moe_i18n::Lang::En)));
     assert_eq!(done, Some(Ok(())));
-    h.read("barrier", |_| ()).expect("the actor answers");
+    h.test_read("barrier", |_| ()).expect("the actor answers");
     assert_eq!(received(&fake.dir.join("got.fifo"), 1), [(21, "yes".to_string())], "the agent was answered by the rule's verdict");
-    let rules = h.read("rules", |host| host.perm_rules.clone()).unwrap();
+    let rules = h.test_read("rules", |host| host.perm_rules.clone()).unwrap();
     assert_eq!(rules.len(), 1);
     assert_eq!(rules[0].tool, "Bash");
     // The restart: what a starting app loads from the store is the rule the answer saved.
     moe_host::store::flush();
     assert_eq!(moe_host::perm::load_rules(), rules);
     // The same answer to the same request does not store the rule twice.
-    let again = h.call("again", |host| host.answer_permission("perm-537", None, 0, None, None, Some(moe_proto::Remember::Always), "skipped".into(), &moe_i18n::I18n::new(moe_i18n::Lang::En))).unwrap();
+    let again = h.test_call("again", |host| host.answer_permission("perm-537", None, 0, None, None, Some(moe_proto::Remember::Always), "skipped".into(), &moe_i18n::I18n::new(moe_i18n::Lang::En))).unwrap();
     assert!(again.is_err());
-    assert_eq!(h.read("rules", |host| host.perm_rules.len()).unwrap(), 1);
+    assert_eq!(h.test_read("rules", |host| host.perm_rules.len()).unwrap(), 1);
 }

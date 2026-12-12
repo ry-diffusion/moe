@@ -5,6 +5,7 @@
 //! #489) opens only with `--listen`, on loopback, with a paired device, and every route needs a device token. It stops on
 //! SIGTERM or SIGINT with the quit routine of the app (`lifecycle::quit_save`); holders keep running (ADR 0003).
 
+mod ask;
 pub mod audit;
 pub mod auth;
 pub mod cli;
@@ -17,6 +18,8 @@ pub mod secret;
 pub mod service;
 
 use std::path::PathBuf;
+
+use ask::Ask as _;
 
 use moe_host::actor::HostActor;
 use moe_host::ownership::{self, Owner};

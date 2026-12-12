@@ -57,7 +57,7 @@ impl Drop for Fake {
 /// never ends fails the test after a timeout instead of hanging it.
 fn wait_turn_end(h: &HostHandle, changes: &mut futures::channel::mpsc::UnboundedReceiver<Change>, sid: u64) {
     loop {
-        if h.read("idle", move |host| host.session(sid).is_some_and(|s| !s.running && s.turn_started.is_none())).unwrap() {
+        if h.test_read("idle", move |host| host.session(sid).is_some_and(|s| !s.running && s.turn_started.is_none())).unwrap() {
             return;
         }
         let next = smol::block_on(smol::future::or(async { changes.next().await }, async {
@@ -104,14 +104,14 @@ fn a_pending_digest_item_survives_a_restart_and_is_delivered_exactly_once() {
         b
     });
     let h = actor.handle();
-    let mut changes = h.call("subscribe", |host| host.changes.subscribe()).unwrap();
+    let mut changes = h.test_call("subscribe", |host| host.changes.subscribe()).unwrap();
     h.post(Host::flush_restored_coordinators);
     wait_turn_end(&h, &mut changes, 9);
     h.post(|host| {
         host.flush_restored_coordinators();
         host.flush_coordinator(9);
     });
-    h.read("barrier", |_| ()).unwrap();
+    h.test_read("barrier", |_| ()).unwrap();
     let sent = fake.prompts();
     assert_eq!(count(&sent, "#552 → done"), 1, "delivered once: {sent}");
     assert_eq!(count(&sent, "#554 → needs_you"), 1, "delivered once: {sent}");
@@ -134,11 +134,11 @@ fn an_idle_coordinator_wakes_when_a_notice_is_queued_for_it() {
         h
     });
     let h = actor.handle();
-    let mut changes = h.call("subscribe", |host| host.changes.subscribe()).unwrap();
+    let mut changes = h.test_call("subscribe", |host| host.changes.subscribe()).unwrap();
     let p = project.clone();
     h.post(move |host| host.notify_coordinator(&p, "card #554 needs you".into(), true));
-    h.read("barrier", |_| ()).unwrap();
-    let state = h.read("state", |host| (host.coord_queue.get(&2).cloned().unwrap_or_default(), host.session(2).unwrap().queue.len())).unwrap();
+    h.test_read("barrier", |_| ()).unwrap();
+    let state = h.test_read("state", |host| (host.coord_queue.get(&2).cloned().unwrap_or_default(), host.session(2).unwrap().queue.len())).unwrap();
     assert_eq!(state, (vec!["URGENT: card #554 needs you".to_string()], 0), "kept queued, not buffered for a client that is not there");
     assert_eq!(fake.prompts(), "");
     // The reattach lands: the session is idle and linked, and `send_queued` (what every landing calls) wakes it.
@@ -148,7 +148,7 @@ fn an_idle_coordinator_wakes_when_a_notice_is_queued_for_it() {
     });
     wait_turn_end(&h, &mut changes, 2);
     assert_eq!(count(&fake.prompts(), "card #554 needs you"), 1, "{}", fake.prompts());
-    assert!(h.read("queue", |host| host.coord_queue.get(&2).is_none_or(Vec::is_empty)).unwrap());
+    assert!(h.test_read("queue", |host| host.coord_queue.get(&2).is_none_or(Vec::is_empty)).unwrap());
 }
 
 /// `pending_queues` exactly as a build before this card saved it (no `files`, no `retries`): a worker's queued message and buffered
@@ -173,13 +173,13 @@ fn rows_saved_by_the_old_format_restore_and_deliver_with_nothing_lost() {
         h
     });
     let h = actor.handle();
-    let mut changes = h.call("subscribe", |host| host.changes.subscribe()).unwrap();
-    let worker = h.read("worker", |host| host.session(5).map(|s| (s.queued.iter().map(|m| (m.text.clone(), m.system.clone())).collect::<Vec<_>>(), s.queue.len()))).unwrap();
+    let mut changes = h.test_call("subscribe", |host| host.changes.subscribe()).unwrap();
+    let worker = h.test_read("worker", |host| host.session(5).map(|s| (s.queued.iter().map(|m| (m.text.clone(), m.system.clone())).collect::<Vec<_>>(), s.queue.len()))).unwrap();
     assert_eq!(worker, Some((vec![("after the build".to_string(), None), ("a note".to_string(), Some("note".to_string()))], 1)), "the worker's rows are all back, in order");
     h.post(Host::flush_restored_coordinators);
     wait_turn_end(&h, &mut changes, 4);
     h.post(Host::flush_restored_coordinators);
-    h.read("barrier", |_| ()).unwrap();
+    h.test_read("barrier", |_| ()).unwrap();
     let sent = fake.prompts();
     assert_eq!(count(&sent, "card #554 needs you"), 1, "{sent}");
     assert_eq!(count(&sent, "#552 → done"), 1, "{sent}");

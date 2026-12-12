@@ -25,7 +25,7 @@ fn back_and_forward_walk_a_b_the_board_and_a_new_chat(cx: &mut TestAppContext) {
         back.push(at(&m, vcx));
     }
     assert_eq!(back, [Screen::Board("/tmp/n450".into()), Screen::Session("n450-b".into()), Screen::Session("n450-a".into())]);
-    assert_eq!(m.update(vcx, |m, _| m.with_host(|h| h.current)), Some(a));
+    assert_eq!(m.update(vcx, |m, _| m.with_host(move |h| h.current)), Some(a));
     let mut forth = vec![];
     while m.update(vcx, |m, _| m.can_go(false)) {
         m.update(vcx, |m, cx| m.go(false, cx));
@@ -44,9 +44,9 @@ fn the_board_is_a_screen_and_selecting_leaves_it(cx: &mut TestAppContext) {
     let a = add_session(&m, vcx, "n450-c", "chat", "/tmp/n450c");
     m.update(vcx, |m, cx| {
         m.open_board("/tmp/n450c".into(), cx);
-        assert!(m.board.is_some() && m.with_host(|h| h.current.is_none()));
+        assert!(m.board.is_some() && m.with_host(move |h| h.current.is_none()));
         m.select(a, cx);
-        assert!(m.board.is_none() && m.with_host(|h| h.current == Some(a)));
+        assert!(m.board.is_none() && m.with_host(move |h| h.current == Some(a)));
         m.go(true, cx);
         assert!(m.board.is_some());
     });

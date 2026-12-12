@@ -629,7 +629,7 @@ mod host_tests {
             .map(|t| {
                 let (handle, project, admitted) = (handle.clone(), project.clone(), admitted.clone());
                 std::thread::spawn(move || {
-                    let a = handle.call("admit", move |h| h.council_admit(&project, None, Subject::Escalation, format!("which way {t}?"))).unwrap();
+                    let a = handle.test_call("admit", move |h| h.council_admit(&project, None, Subject::Escalation, format!("which way {t}?"))).unwrap();
                     if matches!(a, Admit::Run(_)) {
                         admitted.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
                     }
@@ -640,7 +640,7 @@ mod host_tests {
             t.join().unwrap();
         }
         assert_eq!(admitted.load(std::sync::atomic::Ordering::SeqCst), 1, "one budget admits one council, however the callers race");
-        assert_eq!(handle.read("inflight", |h| h.council.inflight).unwrap(), 1);
+        assert_eq!(handle.test_read("inflight", |h| h.council.inflight).unwrap(), 1);
     }
 
     #[test]

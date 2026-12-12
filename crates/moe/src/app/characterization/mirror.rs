@@ -19,7 +19,7 @@ fn the_mirror_follows_the_writers(cx: &mut TestAppContext) {
     m.update(vcx, |m, cx| m.add_project(tmp.clone(), cx));
     settle(&m, vcx);
     let first = m.update(vcx, |m, _| {
-        let host_projects = m.with_host(|h| h.projects.clone());
+        let host_projects = m.with_host(move |h| h.projects.clone());
         assert!(m.mirror.projects.contains(&tmp) && *m.mirror.projects == host_projects);
         m.mirror.projects.clone()
     });
@@ -43,7 +43,7 @@ fn the_mirror_follows_the_writers(cx: &mut TestAppContext) {
     m.update(vcx, |m, cx| {
         assert_eq!(*m.mirror.perm_rules, vec![PermRule { verdict: Verdict::Allow, tool: "Bash".into(), pattern: Some("ls *".into()), project: None }]);
         assert_eq!(m.mirror.keep_awake_mode, KeepAwakeMode::Always);
-        assert_eq!((m.mirror.limit_mode, m.with_host(|h| h.limit_mode)), (LimitMode::Migrate, LimitMode::Migrate));
+        assert_eq!((m.mirror.limit_mode, m.with_host(move |h| h.limit_mode)), (LimitMode::Migrate, LimitMode::Migrate));
         m.set_perm_rules(vec![], cx);
     });
     settle(&m, vcx);
