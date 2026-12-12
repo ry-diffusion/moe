@@ -30,7 +30,8 @@ use std::path::Path;
 // #535a: 77 -> 68 (watch_pr is one Host message and its reply an McpStep::Actor; the check results and their delivery are decided on the Host).
 // #535b: 68 -> 65 (the board refresh loop awaits its three messages in the spawn: request, edits, landed).
 // #535c: 65 -> 63 (the project's cards come from the snapshot, display only; the board list builds its cards view off the UI thread with the snapshot's sessions).
-const BASELINE: usize = 63;
+// #535d: 63 -> 62 (a changed card's board view is built and recorded on the Host, posted).
+const BASELINE: usize = 62;
 
 fn door() -> String {
     std::fs::read_to_string(Path::new(env!("CARGO_MANIFEST_DIR")).join("src/app/host_door.rs")).expect("host_door.rs")
