@@ -1,0 +1,66 @@
+//! Card #535 (ADR 0055): `watch_pr` and the delivery of the check results are decided on the Host actor, on the live registry and sessions.
+//! The store is the in-memory one (`test_db.rs`); the actor is waited on with `barrier`, never a sleep.
+
+use moe_acp::AgentKind;
+use moe_core::Level;
+use moe_host::actor::HostActor;
+use moe_host::host::Host;
+use moe_host::session::Session;
+use serde_json::json;
+
+fn host_with_session(key: &str) -> Host {
+    let mut h = Host::new();
+    let mut s = Session::new(1, AgentKind::Claude, ".".into(), Level::Off);
+    s.key = key.into();
+    h.sessions.push(s);
+    h
+}
+
+#[test]
+fn watch_pr_starts_lists_and_stops_through_the_actor() {
+    let actor = HostActor::start(host_with_session("k-535"));
+    let h = actor.handle();
+    let ask = |args: serde_json::Value| futures::executor::block_on(h.call_async("test: watch_pr", move |host| host.watch_pr(1, &args))).expect("the actor answers");
+
+    let started = ask(json!({"action": "start", "repo": "o/r", "pr": 7, "on_finish": "x"})).expect("registered");
+    assert!(started.contains("watches o/r#7"), "{started}");
+    let again = ask(json!({"repo": "o/r", "pr": 7})).expect("existing");
+    assert!(again.contains("already watches"), "{again}");
+    let list = ask(json!({"action": "list"})).expect("list");
+    let id = serde_json::from_str::<serde_json::Value>(&list).unwrap()[0]["id"].as_str().unwrap().to_string();
+    assert_eq!(ask(json!({"action": "stop", "id": id})).unwrap(), format!("Stopped check monitor {id}"));
+    assert_eq!(ask(json!({"action": "stop", "id": id})).unwrap_err(), "no such monitor in this session");
+    assert_eq!(ask(json!({"action": "nope"})).unwrap_err(), "action must be start, list or stop");
+    let gone = futures::executor::block_on(h.call_async("test: gone", |host| host.watch_pr(99, &json!({})))).unwrap();
+    assert_eq!(gone.unwrap_err(), "calling session is gone");
+}
+
+#[test]
+fn a_finished_watch_is_delivered_once_and_an_orphan_is_dropped() {
+    let actor = HostActor::start(host_with_session("k-535b"));
+    let h = actor.handle();
+    let res = futures::executor::block_on(h.call_async("test: plan", |host| {
+        host.watch_pr(1, &json!({"repo": "o/r", "pr": 1})).unwrap();
+        let waiting = host.check_results(vec![]).unwrap();
+        // An orphan: its session key is nowhere.
+        host.check_watches.push(moe_host::checks::Watch::new("nobody".into(), "o/r", 2, "").unwrap());
+        let id = host.check_watches[0].id.clone();
+        let done = host.check_results(vec![(id, Ok(Some("passed".into())))]).unwrap();
+        (waiting, done)
+    }))
+    .unwrap();
+    assert_eq!((res.0.notes.len(), res.0.remove.len()), (0, 0), "a pending watch changes nothing");
+    assert_eq!(res.1.notes.len(), 1);
+    assert!(res.1.notes[0].message.contains("passed"));
+    assert_eq!(res.1.remove.len(), 2, "the delivered one and the orphan");
+    assert!(h.read("barrier", |_| ()).is_some());
+}
+
+#[test]
+fn a_pending_watch_leaves_its_session_and_itself_alone() {
+    use moe_host::check_watches::keeps_waiting;
+    assert!(keeps_waiting(true, false), "pending: no unarchive, not removed");
+    assert!(!keeps_waiting(true, true), "result in: deliver (unarchiving if it was automatic)");
+    assert!(!keeps_waiting(false, false), "no session: the watch is dropped");
+    assert!(!keeps_waiting(false, true));
+}

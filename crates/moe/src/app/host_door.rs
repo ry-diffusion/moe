@@ -817,28 +817,10 @@ impl Moe {
 
 impl Moe {
     // ---- GitHub check monitors (card #464) ----
-    pub(crate) fn door_watch_session_key(&self, sid: u64) -> Result<String, String> {
-        self.hread("door_watch_session_key", move |host| {
-        host.watch_session_key(sid)
-        })
-    }
-
-    pub(crate) fn door_watches_of(&self, session: &str) -> Vec<moe_host::checks::Watch> {
-        self.hread("door_watches_of", move |host| {
-        host.watches_of(session)
-        })
-    }
-
-    pub(crate) fn door_watch_stop(&mut self, session: &str, id: &str) -> Result<(), String> {
-        self.hcall("door_watch_stop", move |host| {
-        host.watch_stop(session, id)
-        })
-    }
-
-    pub(crate) fn door_watch_start(&mut self, session: &str, repo: &str, pr: u64, on_finish: &str) -> Result<moe_host::check_watches::WatchStart, String> {
-        self.hcall("door_watch_start", move |host| {
-        host.watch_start(session, repo, pr, on_finish)
-        })
+    /// `watch_pr` whole on the Host (card #535): the key of the caller, then list, stop or start, on the live registry. The answer
+    /// arrives later; the MCP reply goes out when it does.
+    pub(crate) fn door_watch_pr(&self, sid: u64, args: serde_json::Value) -> impl std::future::Future<Output = Option<Result<String, String>>> + Send + 'static + use<> {
+        self.hcall_async("door_watch_pr", move |host| host.watch_pr(sid, &args))
     }
 
     pub(crate) fn door_start_check_timer(&self) {
@@ -854,34 +836,19 @@ impl Moe {
         });
     }
 
-    pub(crate) fn door_apply_check_results(&mut self, results: Vec<(String, Result<Option<String>, String>)>) -> Result<(), String> {
-        self.hcall("door_apply_check_results", move |host| {
-        host.apply_check_results(results)
-        })
+    /// Probe results applied and the delivery decided on the Host, in one message (card #535): which finished watches send a note and
+    /// which are dropped. The shell sends the notes, which needs the window. Answered later.
+    pub(crate) fn door_check_results(&self, results: Vec<(String, Result<Option<String>, String>)>) -> impl std::future::Future<Output = Option<Result<moe_host::check_watches::CheckDelivery, String>>> + Send + 'static + use<> {
+        self.hcall_async("door_check_results", move |host| host.check_results(results))
     }
 
-    pub(crate) fn door_watches_all(&self) -> Vec<moe_host::checks::Watch> {
-        self.hread("door_watches_all", move |host| {
-        host.watches_all()
-        })
-    }
-
-    pub(crate) fn door_watch_session(&self, key: &str, marker: &str) -> Option<moe_host::check_watches::WatchSession> {
-        self.hread("door_watch_session", move |host| {
-        host.watch_session(key, marker)
-        })
-    }
-
-    pub(crate) fn door_watches_save(&self) -> Result<(), String> {
-        self.hread("door_watches_save", move |host| {
-        host.watches_save()
-        })
-    }
-
-    pub(crate) fn door_watches_remove(&mut self, ids: &[String]) -> Result<(), String> {
-        self.hcall("door_watches_remove", move |host| {
-        host.watches_remove(ids)
-        })
+    /// Drops the watches whose note went out (or whose session is gone), posted: it runs after the notes that were sent before it.
+    pub(crate) fn door_watches_remove(&self, ids: Vec<String>) {
+        self.hpost("door_watches_remove", move |host| {
+            if let Err(error) = host.watches_remove(&ids) {
+                tracing::error!(%error, "could not remove completed check monitors");
+            }
+        });
     }
 }
 
