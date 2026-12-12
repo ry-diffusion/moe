@@ -31,11 +31,31 @@ pub struct Autopilot {
     pub restart_at: Option<Instant>,
     pub postponed_until: Option<Instant>,
     pub last_input: Option<Instant>,
+    /// What only the window knows about being quiet, posted by the shell (card #533). A Host with no window: nothing typed, no popup.
+    pub window: WindowQuiet,
+    /// How the Host builds and how long it announces; `None`: the real ones (bundle.sh, `ANNOUNCE`). A test passes its own, so no
+    /// test runs `bundle.sh` or waits 30 s (card #533).
+    pub hooks: Option<RestartHooks>,
     /// What the last tick read off the main thread, per project.
     pub probes: std::collections::HashMap<PathBuf, ProjectProbe>,
     /// Free bytes of Moe's data volume at the last tick, with the moment it was read.
     pub data_free: Option<(Option<u64>, Instant)>,
     pub probed_at: Option<Instant>,
+}
+
+/// The part of [`super::autopilot::Quiet`] only the window can answer.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct WindowQuiet {
+    pub typed_text: bool,
+    pub popup_open: bool,
+}
+
+/// How the Host builds and how long it announces a restart.
+#[derive(Clone)]
+pub struct RestartHooks {
+    /// Runs the build in a project; `Err` carries the reason.
+    pub bundle: std::sync::Arc<dyn Fn(&Path) -> Result<(), String> + Send + Sync>,
+    pub announce: Duration,
 }
 
 /// How old a tick's reading may be for MCP tools to reuse it instead of reading again.

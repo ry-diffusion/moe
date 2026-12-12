@@ -14,8 +14,9 @@ impl Moe {
         self.door_consequences_before_integrate(card.clone(), retry);
     }
 
-    /// The gate in front of a worker (`spawn_worker`, and so Autopilot), decided on the Host: the answer arrives when the actor has it
-    /// (nothing here waits). `Ok(None)`: start. `Ok(Some(msg))`: the card was sent to `needs_you`. `Err`: the report is not ready, retry.
+
+    /// The gate in front of a worker, as a future (a test asks it; the Host asks itself when it spawns a worker, card #533).
+    #[cfg(test)]
     pub(crate) fn consequences_gate(&self, card: &Card, acknowledged: bool) -> impl std::future::Future<Output = Result<Option<String>, String>> + Send + 'static + use<> {
         let card = card.clone();
         let reply = self.hcall_async("consequences_gate", move |host| host.consequences_gate(&card, acknowledged));

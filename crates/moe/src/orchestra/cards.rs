@@ -3,14 +3,14 @@ use std::path::{Path, PathBuf};
 use gpui::Context;
 use moe_acp::AgentKind;
 use moe_db::{Card, NewCard};
-use serde_json::{Value, json};
+use serde_json::Value;
 
 use crate::app::{McpStep, Moe};
 use moe_host::edit::{Assign, SessionEdit};
 use moe_host::store;
 use moe_host::orchestra::UNTRUSTED;
 use moe_host::orchestra::cards::{moved_from, head_of_guarded, card_dir, gates_in_flight, reviewer_pick, result_is_current, decide_gate_failure, GateFailureAction, own_card_only, BoardListInputs, board_reads_job, board_list_body, MoveArgs, check_registered_project, is_wrong_repo_note, set_deps_fenced, moved_message};
-use moe_host::orchestra::{short, run_gates, run_in_gate_slot_watched, slot_watchdog, judge_gate_result, GateVerdict, stuck_infra_notice, waiting_for_slot_note, base_branch, reviewer_prompt, project_key, git, wip_limit, list_adrs, write_adr, adr_decision, AdrDecision, adr_on_base, set_base_branch, ensure_worktree, project_pick, role_pick, LEASE, worker_prompt, setup_worktree, clean_target, worktree_dir, max_heal_attempts, extract_gate_failure};
+use moe_host::orchestra::{short, run_gates, run_in_gate_slot_watched, slot_watchdog, judge_gate_result, GateVerdict, stuck_infra_notice, waiting_for_slot_note, base_branch, reviewer_prompt, project_key, git, wip_limit, list_adrs, write_adr, adr_decision, AdrDecision, adr_on_base, set_base_branch, project_pick, LEASE, setup_worktree, clean_target, max_heal_attempts, extract_gate_failure};
 use super::spawn_adr_commit;
 
 
@@ -33,7 +33,8 @@ impl Moe {
         self.after_card_move_planned(before, card, plan, note.as_deref(), cx)
     }
 
-    /// The cards cache and the board hub, in place.
+    /// The cards cache and the board hub, in place (a test puts a card there; the Host does it itself when it spawns a worker, card #533).
+    #[cfg(test)]
     pub(crate) fn put_card_in_cache(&mut self, card: &Card) {
         self.publish_card(card);
         self.door_put_card_in_cache(card);
@@ -424,41 +425,8 @@ impl Moe {
         }
     }
 
-    /// Sets the card's worktree up in the background, then sends the worker its brief. Also run on launch
-    /// for a worker whose first turn never started (Moe restarted seconds after the spawn).
-    pub(crate) fn start_worker_brief(&mut self, sid: u64, id: i64, proj: PathBuf, base: String, epoch: i64, brief: String, cx: &mut Context<Self>) {
-        let Some(card) = self.cached_card(id) else { return };
-        let (dir, branch) = (worktree_dir(&proj, id), format!("moe/card-{id}"));
-        // The consequences report's mitigations ride along with every brief (ADR 0030).
-        let mitigations = moe_host::orchestra::shown_report(&card).map_or_default(|(_, r)| r.brief_block());
-        let prompt = worker_prompt(&card, &dir, &branch, epoch, &format!("{brief}{mitigations}"), moe_host::orchestra::personas::for_card(id).as_ref());
-        // The brief goes out once the warm target is in place, so no cargo runs mid-clone.
-        let wdir = dir.clone();
-        let br = branch.clone();
-        // FigCraft is read alongside the worktree setup, with its own timeout: it never delays or blocks the spawn.
-        let frames = store::read("card frames", |db| db.card_frames(id)).unwrap_or_default();
-        let design_project = proj.clone();
-        cx.spawn(async move |this, cx| {
-            let design = cx.background_executor().spawn(async move { moe_host::design_link::design_section(&design_project, &frames) });
-            let r = cx.background_executor().spawn(async move { ensure_worktree(&proj, id, &base).map(|(_, _, created)| (created, setup_worktree(&proj, &wdir, &br, id, created))) }).await;
-            match r {
-                Ok((_, failed)) => {
-                    if let Some(e) = failed {
-                        moe_host::store::log_card("setup note", id, "note", &e);
-                    }
-                    let prompt = prompt + &design.await;
-                    let _ = this.update(cx, |this, cx| this.send_system(sid, prompt, "worker", cx));
-                }
-                Err(e) => {
-                    let _ = this.update(cx, |this, cx| this.worker_not_started(sid, id, &e, cx));
-                }
-            }
-        })
-        .detach();
-    }
-
     /// On launch: a worker that never got its first turn (no holder, no ACP session, no agent output) gets its brief again.
-    pub(crate) fn resume_unbriefed_workers(&mut self, cx: &mut Context<Self>) {
+    pub(crate) fn resume_unbriefed_workers(&mut self) {
         let todo = self.door_unbriefed_workers();
         for (sid, id) in todo {
             let Some(card) = self.cached_card(id) else { continue };
@@ -469,19 +437,8 @@ impl Moe {
             // The unsent brief is already in the transcript; sending it again must not show it twice.
             self.edit(sid, SessionEdit::PopUnsentBrief);
             tracing::info!(sid, card = id, "resuming a worker whose brief never went out");
-            self.start_worker_brief(sid, id, PathBuf::from(&card.project), base, card.lease_epoch, brief, cx);
+            self.door_start_worker_brief(sid, id, PathBuf::from(&card.project), base, card.lease_epoch, brief);
         }
-    }
-
-    /// The worktree could not be made: the worker never started, so its lease and session go
-    /// and the card returns to the inbox with the reason.
-    fn worker_not_started(&mut self, sid: u64, card: i64, err: &str, cx: &mut Context<Self>) {
-        tracing::error!(sid, card, error = %err, "worker worktree failed; spawn undone");
-        // Autopilot must not retry this card in a loop; the orchestrator hears it through the move below.
-        self.door_undo_worker_spawn(sid, card);
-        moe_host::store::send("release", move |db| db.release(card));
-        let _ = self.move_card(card, "inbox", Some(&format!("worker could not start: {err}")), cx);
-        cx.notify();
     }
 
     /// Links design refs to a card off the UI thread (the design file is read), then refreshes the board.
@@ -750,106 +707,21 @@ impl Moe {
         from.and_then(|f| self.door_session_role(f)).unwrap_or_else(|| UNTRUSTED.to_string())
     }
 
-    /// `spawn_worker`, once the disk reading is in hand (`free`: free bytes of Moe's data volume).
-    /// Everything after the read runs in the order it always did: lane, disk, WIP, blockers, session,
-    /// consequences, base branch, session, lease. MCP gets `free` from a background read
-    /// ([`Self::board_deferred`]); Autopilot passes the value its tick already read.
+    /// `spawn_worker`, once the disk reading is in hand (`free`: free bytes of Moe's data volume). The Host decides and does all of it (card #533:
+    /// the refusals, the consequences gate, the session, the lease, the worktree and the brief); the window only asks and waits for the answer
+    /// off the UI thread. MCP gets `free` from a background read ([`Self::board_deferred`]); Autopilot passes the value its tick already read.
     pub(super) fn spawn_worker_now(&mut self, project: &Path, a: &Value, from: Option<u64>, free: Option<u64>, cx: &mut Context<Self>) -> Result<futures::channel::oneshot::Receiver<Result<String, String>>, String> {
-        let caller_role = self.caller_role(from);
-        if caller_role == "worker" {
-            return Err("spawn depth is 1: a worker cannot spawn workers. Ask the orchestrator with a note on your card.".into());
-        }
-        let id = a["card"].as_i64().or_else(|| a["card"].as_str().and_then(|s| s.trim_start_matches('#').parse().ok())).ok_or_else(|| "card is required".to_string())?;
+        let card = a["card"].as_i64().or_else(|| a["card"].as_str().and_then(|s| s.trim_start_matches('#').parse().ok())).ok_or_else(|| "card is required".to_string())?;
         let brief = a["brief"].as_str().or(a["prompt"].as_str()).ok_or("brief is required")?.to_string();
-        let card = self.cached_card(id).ok_or("no such card")?;
-        self.door_spawn_refusal(project, &card, free)?;
-        // Every refusal is behind us. Kept so Autopilot can re-spawn the card with its last
-        // brief, including after the consequences gate below holds it for an answer.
-        moe_host::store::log_card("brief", id, "brief", &brief);
-        // The gate is decided on the Host (card #511) and answers when the actor has it: nothing here waits. What follows it runs when the
-        // answer lands, and re-checks the refusals first: a second spawn that went through the same tick meanwhile has taken the slot.
-        let gate = self.consequences_gate(&card, a["acknowledged"].as_bool().unwrap_or(false));
+        let req = moe_host::orchestra::spawn::SpawnRequest { project: project.to_path_buf(), card, brief, acknowledged: a["acknowledged"].as_bool().unwrap_or(false), agent: a["agent"].as_str().and_then(AgentKind::from_code), from, free };
+        let asked = self.hcall_async("spawn_worker", move |host| host.spawn_worker(req));
         let (tx, rx) = futures::channel::oneshot::channel();
-        let project = project.to_path_buf();
-        let agent_arg = a["agent"].as_str().and_then(AgentKind::from_code);
-        cx.spawn(async move |this, cx| {
-            let gated = gate.await;
-            let _ = this.update(cx, move |this, cx| match gated {
-                Err(e) => {
-                    let _ = tx.send(Err(e));
-                }
-                Ok(Some(held)) => {
-                    let _ = tx.send(Ok(held));
-                }
-                Ok(None) => match this.spawn_worker_go(&project, id, brief, agent_arg, from, free, cx) {
-                    Ok(inner) => {
-                        cx.spawn(async move |_, _| {
-                            let _ = tx.send(inner.await.unwrap_or_else(|_| Err("moe is closing".into())));
-                        })
-                        .detach();
-                    }
-                    Err(e) => {
-                        let _ = tx.send(Err(e));
-                    }
-                },
-            });
-        })
-        .detach();
-        Ok(rx)
-    }
-
-    /// `spawn_worker` past the consequences gate: the card is read again, the refusals run again (the gate answered a moment later), then the
-    /// base branch, the session and the lease.
-    fn spawn_worker_go(&mut self, project: &Path, id: i64, brief: String, agent_arg: Option<AgentKind>, from: Option<u64>, free: Option<u64>, cx: &mut Context<Self>) -> Result<futures::channel::oneshot::Receiver<Result<String, String>>, String> {
-        let card = self.cached_card(id).ok_or("no such card")?;
-        self.door_spawn_refusal(project, &card, free)?;
-        let caller_agent = from.and_then(|f| self.door_session_agent(f));
-        let base = base_branch(project).ok_or("no base branch yet: ask the user which branch the work starts from and merges into (suggest develop or main), then call set_base_branch")?;
-        // Paths are known up front; the git work (worktree add) runs in the background below.
-        let (dir, branch) = (worktree_dir(project, id), format!("moe/card-{id}"));
-        // The user's pick for workers (project override, else global) wins over the orchestrator's.
-        let (picked, raw_model) = role_pick(project, "worker");
-        let agent = picked.or(agent_arg).or(caller_agent).unwrap_or(self.agent);
-        let model = raw_model.filter(|_| picked.is_some_and(|p| p == agent));
-        // Autopilot spawns with no caller; the worker still nests under the orchestrator in the sidebar.
-        let parent = from.or_else(|| self.coordinator(project));
-        let sid = self.create_background_session(agent, dir.clone(), parent, Some(branch.clone()), cx);
-        let skey = self.session_key_of(sid);
-        self.edit(sid, SessionEdit::Assign(Assign { role: Some("worker"), level: Some(moe_core::Level::Off), model, card_id: Some(id), branch_name: Some(branch.clone()), worktree: Some(dir.clone()), title: Some(format!("#{id} {}", card.title)), ..Default::default() }));
-        self.save(sid);
-        // The lease is a check-and-set that decides who owns the card: an awaited call on moe-io, never on the UI
-        // thread. Until it lands the cards cache already shows the holder (and the building lane), so a second
-        // spawn in the same tick sees the WIP slot taken and the card as held.
-        let mut held = card.clone();
-        held.session_key = Some(skey.clone());
-        if held.lane == "inbox" {
-            held.lane = "building".into();
-        }
-        self.put_card_in_cache(&held);
-        let (tx, rx) = futures::channel::oneshot::channel();
-        let (project, prev_lane, dir_s, card2) = (project.to_path_buf(), card.lane.clone(), dir.display().to_string(), card.clone());
-        let (skey2, branch2) = (skey, branch.clone());
-        cx.spawn(async move |this, cx| {
-            let epoch = store::call("lease", move |db| db.lease(id, &skey2, Some(&branch2), Some(&dir_s), LEASE)).await;
-            // Before the brief is built: the worker's prompt carries its persona (ADR 0046). A write, so on moe-io too.
-            if epoch.is_some() {
-                let _ = store::call("persona assign", move |db| moe_host::orchestra::personas::assign_in(db, &card2)).await;
-            }
-            let _ = this.update(cx, move |this, cx| {
-                let Some(epoch) = epoch else {
-                    tracing::warn!(card = id, sid, "spawn_worker: could not lease the card");
-                    this.board_changed(cx);
-                    let _ = tx.send(Err("could not lease the card".into()));
-                    return;
-                };
-                // The lease moved the card inbox → building behind move_card's back: plugins hear it too.
-                this.card_lane_changed(id, &prev_lane);
-                this.start_worker_brief(sid, id, project, base, epoch, brief, cx);
-                this.board_changed(cx);
-                tracing::info!(card = id, sid, %branch, epoch, "worker spawned");
-                let key = this.door_session_key(sid).unwrap_or_default();
-                let _ = tx.send(Ok(json!({"session_id": key, "card": id, "branch": branch, "worktree": dir, "epoch": epoch}).to_string()));
-            });
+        cx.spawn(async move |_, _| {
+            let answer = match asked.await {
+                Some(inner) => inner.await.unwrap_or_else(|_| Err("moe is closing".into())),
+                None => Err("moe is closing".into()),
+            };
+            let _ = tx.send(answer);
         })
         .detach();
         Ok(rx)

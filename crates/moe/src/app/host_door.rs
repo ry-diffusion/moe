@@ -576,11 +576,6 @@ impl Moe {
 // Each call is one Command for the mailbox in #502: owned arguments, owned results, nothing borrowed from the Host.
 impl Moe {
     // integrate (ADR 0041, 0043)
-    /// Whether an integrate is running (the target sweep leaves integrate targets alone meanwhile, card #495): read from the published snapshot.
-    pub(crate) fn door_integrating(&self) -> bool {
-        self.snap.integrating.is_some()
-    }
-
     // who is who
     pub(crate) fn door_coordinator(&self, project: &std::path::Path) -> Option<u64> {
         self.snap.coordinator(project)
@@ -755,123 +750,25 @@ impl Moe {
 
 impl Moe {
     // ---- autopilot (ADR 0052) ----
-    pub(crate) fn door_autopilot_soon_begin(&mut self) -> bool {
-        self.hcall("door_autopilot_soon_begin", move |host| {
-        !std::mem::replace(&mut host.autopilot.queued, true)
-        })
-    }
-
-    pub(crate) fn door_autopilot_soon_end(&self) {
-        self.hpost("door_autopilot_soon_end", move |host| {
-        host.autopilot.queued = false;
-        });
-    }
-
-    /// A tick starts: false when one runs already (it will run once more).
-    pub(crate) fn door_autopilot_tick_begin(&mut self) -> bool {
-        self.hcall("door_autopilot_tick_begin", move |host| {
-        if std::mem::replace(&mut host.autopilot.ticking, true) {
-            host.autopilot.rerun = true;
-            return false;
-        }
-        true
-        })
-    }
-
-    /// The tick ended: whether it must run again.
-    pub(crate) fn door_autopilot_tick_end(&mut self) -> bool {
-        self.hcall("door_autopilot_tick_end", move |host| {
-        host.autopilot.ticking = false;
-        std::mem::take(&mut host.autopilot.rerun)
-        })
-    }
-
-    pub(crate) fn door_probe_requests(&self, reads: &moe_host::orchestra::autopilot::TickReads) -> Vec<moe_host::orchestra::autopilot::ProbeRequest> {
-        self.hread("door_probe_requests", move |host| {
-        host.probe_requests(reads)
-        })
-    }
-
-    pub(crate) fn door_autopilot_probed(&mut self, snapshot: moe_host::orchestra::autopilot::Snapshot) -> (Vec<std::path::PathBuf>, Option<u64>) {
-        self.hcall("door_autopilot_probed", move |host| {
-        host.autopilot_probed(snapshot)
-        })
-    }
-
-    pub(crate) fn door_autopilot_on(&self, project: &std::path::Path) -> bool {
-        self.hread("door_autopilot_on", move |host| {
-        host.autopilot_on(project)
-        })
-    }
-
-    /// Whether the last snapshot probed `project` (the Host keeps the probe; the decisions below read it there).
-    pub(crate) fn door_autopilot_probed_project(&self, project: &std::path::Path) -> bool {
-        self.hread("door_autopilot_probed_project", move |host| {
-        host.autopilot.probes.contains_key(project)
-        })
-    }
-
-    pub(crate) fn door_autopilot_integrate_step(&mut self, project: &std::path::Path, cards: &[moe_db::Card], reads: &moe_host::orchestra::autopilot::TickReads) -> Option<i64> {
-        self.hcall("door_autopilot_integrate_step", move |host| {
-        let probe = host.autopilot.probes.get(project).cloned()?;
-        host.autopilot_integrate_step(project, &probe, cards, reads)
-        })
-    }
-
-    pub(crate) fn door_autopilot_skip(&self, project: &std::path::Path, why: &str) {
-        let project = project.to_path_buf();
-        let why = why.to_owned();
-        self.hpost("door_autopilot_skip", move |host| {
-            let project = project.as_path();
-            let why = why.as_str();
-        host.autopilot_skip(project, why);
-        });
-    }
-
-    pub(crate) fn door_autopilot_spawn_gate(&mut self, project: &std::path::Path, cards: &[moe_db::Card], data_free: Option<u64>) -> moe_host::orchestra::autopilot::SpawnGate {
-        self.hcall("door_autopilot_spawn_gate", move |host| {
-        match host.autopilot.probes.get(project).cloned() {
-            Some(probe) => host.autopilot_spawn_gate(project, &probe, cards, data_free),
-            None => moe_host::orchestra::autopilot::SpawnGate::Stop,
-        }
-        })
-    }
-
-    pub(crate) fn door_autopilot_spawn_pass(&mut self, cards: &[moe_db::Card], reads: &moe_host::orchestra::autopilot::TickReads) -> moe_host::orchestra::autopilot::SpawnPass {
-        self.hcall("door_autopilot_spawn_pass", move |host| {
-        host.autopilot_spawn_pass(cards, reads)
-        })
-    }
-
     pub(crate) fn door_project_cards(&self, project: &std::path::Path) -> Vec<moe_db::Card> {
         self.hread("door_project_cards", move |host| {
         host.project_cards(project)
         })
     }
 
-    pub(crate) fn door_take_batch_toast(&mut self) -> Option<Vec<(i64, String, bool)>> {
-        self.hcall("door_take_batch_toast", move |host| {
-        host.take_batch_toast()
-        })
+    /// What only the window knows about being quiet (card #533): posted when the composer or a popup changes, so the Host decides alone.
+    pub(crate) fn door_window_quiet(&self, typed_text: bool, popup_open: bool) {
+        self.hpost("door_window_quiet", move |host| host.set_window_quiet(moe_host::orchestra::state::WindowQuiet { typed_text, popup_open }));
     }
 
-    /// What the Host knows about being quiet (the window adds what it knows).
-    pub(crate) fn door_quiet_base(&self, fresh_board: bool) -> moe_host::orchestra::autopilot::Quiet {
-        self.hread("door_quiet_base", move |host| {
-        host.quiet_base(fresh_board)
-        })
+    /// A tick is wanted soon (a board change landed): the Host queues one and runs it (card #533). Posted.
+    pub(crate) fn door_autopilot_soon(&self) {
+        self.hpost("door_autopilot_soon", moe_host::host::Host::autopilot_soon);
     }
 
-    pub(crate) fn door_restart_step(&mut self, quiet: moe_host::orchestra::autopilot::Quiet) -> moe_host::orchestra::autopilot::RestartStep {
-        self.hcall("door_restart_step", move |host| {
-        host.restart_step(|| quiet)
-        })
-    }
-
-    pub(crate) fn door_bundle_finished(&mut self, n: usize, r: Result<(), String>) -> moe_host::orchestra::autopilot::BundleNext {
-        self.hcall("door_bundle_finished", move |host| {
-        host.bundle_finished(n, r)
-        })
+    /// A tick now (the minute pass). Posted: the Host reads, probes, decides and acts on its own.
+    pub(crate) fn door_autopilot_tick(&self) {
+        self.hpost("door_autopilot_tick", moe_host::host::Host::autopilot_tick);
     }
 
     pub(crate) fn door_autopilot_postpone(&self) {
@@ -880,18 +777,6 @@ impl Moe {
         });
     }
 
-    /// Whether a restart is scheduled (it may have been postponed or handled meanwhile).
-    pub(crate) fn door_restart_pending(&self) -> bool {
-        self.hread("door_restart_pending", move |host| {
-        host.autopilot.restart_at.is_some()
-        })
-    }
-
-    pub(crate) fn door_restart_now(&mut self, quiet: moe_host::orchestra::autopilot::Quiet) -> moe_host::orchestra::autopilot::RestartNow {
-        self.hcall("door_restart_now", move |host| {
-        host.restart_now(|| quiet)
-        })
-    }
 }
 
 impl Moe {
@@ -917,6 +802,7 @@ impl Moe {
     }
 
     /// The card goes into the Host's cache in place, posted: later messages (the mailbox is FIFO) see it.
+    #[cfg(test)]
     pub(crate) fn door_put_card_in_cache(&self, card: &moe_db::Card) {
         let card = card.clone();
         self.hpost("door_put_card_in_cache", move |host| host.put_card_in_cache(&card));
@@ -996,17 +882,6 @@ impl Moe {
         })
     }
 
-    /// A worker whose worktree could not be made: Autopilot must not retry the card, and the session goes (store row too).
-    pub(crate) fn door_undo_worker_spawn(&self, sid: u64, card: i64) {
-        self.hpost("door_undo_worker_spawn", move |host| {
-        host.autopilot.spawn_failed.insert(card);
-        if let Some(s) = host.sessions.iter().find(|s| s.id == sid) {
-            moe_host::store::delete(&s.key);
-        }
-        host.sessions.retain(|s| s.id != sid);
-        });
-    }
-
     pub(crate) fn door_projects(&self) -> Vec<std::path::PathBuf> {
         self.hread("door_projects", move |host| {
         host.projects.clone()
@@ -1045,11 +920,17 @@ impl Moe {
         });
     }
 
-    pub(crate) fn door_spawn_refusal(&self, project: &std::path::Path, card: &moe_db::Card, free: Option<u64>) -> Result<(), String> {
-        self.hread("door_spawn_refusal", move |host| {
-        host.spawn_refusal(project, card, free)
-        })
+    /// A worker whose first turn never started gets its brief again: the Host sets the worktree up and sends it (card #533). Posted.
+    pub(crate) fn door_start_worker_brief(&self, sid: u64, id: i64, proj: std::path::PathBuf, base: String, epoch: i64, brief: String) {
+        self.hpost("door_start_worker_brief", move |host| host.start_worker_brief(sid, id, proj, base, epoch, brief));
     }
+
+    /// What a session Moe starts on its own begins with (the agent, level and permission mode the user last picked), posted when it changes.
+    pub(crate) fn door_new_session_defaults(&self) {
+        let defaults = moe_host::orchestra::spawn::NewSessionDefaults { agent: self.agent, level: self.level, perm_mode: self.new_perm_mode.clone() };
+        self.hpost("door_new_session_defaults", move |host| host.set_new_session_defaults(defaults));
+    }
+
 }
 
 impl Moe {

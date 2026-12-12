@@ -114,6 +114,8 @@ pub struct Moe {
     /// Claude's --thinking-display: summarized, highlights or omitted.
     /// Permission mode for the next new session.
     pub new_perm_mode: String,
+    /// The last (typed text, popup open) posted to the Host: it is posted again only when it changes (card #533).
+    pub(crate) window_quiet_sent: Option<(bool, bool)>,
     /// Model/effort picked before the next session exists.
     pub new_model: Option<String>,
     pub new_effort: Option<String>,
@@ -370,6 +372,7 @@ impl Moe {
             push_url: s.push_url.clone().filter(|u| crate::push::valid_url(u).is_ok()),
             new_model: None,
             new_perm_mode: s.perm_mode.clone().unwrap_or_else(|| "default".into()),
+            window_quiet_sent: None,
             new_effort: None,
             booting: true,
             boot_started: Instant::now(),
@@ -527,7 +530,11 @@ impl Moe {
             _ => {}
         }));
         // Autopilot waits for a quiet window: note every keystroke.
-        me._subs.push(cx.observe_keystrokes(|this, _, _, _| this.door_note_input()));
+        me._subs.push(cx.observe_keystrokes(|this, _, _, cx| {
+            this.door_note_input();
+            this.post_window_quiet(cx);
+        }));
+        me.door_new_session_defaults();
         me.keep_awake_tick();
         // Orchestrator rails: renew active workers' leases, expire silent ones.
         cx.spawn(async move |this, cx| {

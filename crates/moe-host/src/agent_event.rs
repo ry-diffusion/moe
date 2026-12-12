@@ -21,6 +21,20 @@ pub enum UiEffect {
     ClearAskAutofocus(u64),
     /// An integrate ended (card #511): the toast says the card landed, or why it did not (`note`).
     Integrated { card: i64, landed: bool, note: String },
+    /// Cards landed and the build that holds them is ready (card #533): the toast and the macOS notification list `cards` (id, title, in Moe's own project).
+    AutopilotLanded { cards: Vec<(i64, String, bool)> },
+    /// `bundle.sh` failed (card #533): nothing restarts.
+    AutopilotBuildFailed { error: String },
+    /// The restart is announced for `n` cards, with a Postpone button; the Host restarts (or cancels) when the announce time is up (card #533).
+    RestartAnnounce { n: usize },
+    /// The announced restart was cancelled: the app is busy again (card #533).
+    RestartCancelled,
+    /// The disk got low and Autopilot stopped spawning (card #533): `freed` bytes were swept first; the toast and the notification say how much is free and needed.
+    AutopilotDiskLow { free: u64, min: u64, freed: u64 },
+    /// The disk is back above the minimum: the low-disk toast goes (card #533).
+    AutopilotDiskBack,
+    /// Relaunch the app now (card #533). The window saves and relaunches; the Host already decided.
+    Restart,
 }
 
 impl Host {
