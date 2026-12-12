@@ -68,6 +68,8 @@ pub struct Done {
     pub retry_notices: Vec<(u64, crate::retry::Transient, bool)>,
     /// A system message the Host owes a worker (card #511: the council's answer to its question): the shell sends it.
     pub system_messages: Vec<(u64, String)>,
+    /// Notices for a project's orchestrator (card #511): a card that goes on without its consequences report.
+    pub coordinator_notes: Vec<(std::path::PathBuf, String)>,
 }
 
 impl Host {

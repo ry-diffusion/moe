@@ -115,3 +115,57 @@ fn a_council_that_says_no_moves_nothing() {
     assert!(done.card_moves.is_empty());
     assert_eq!(h.read("lane", move |host| host.cached_card(id).map(|c| c.lane)).unwrap().as_deref(), Some("needs_you"));
 }
+
+// ---- consequences ----
+
+fn store_report(c: &moe_db::Card, score: u8) {
+    let mut r = moe_core::consequences::Report::default();
+    r.axes[0].score = score;
+    let (id, rev, json) = (c.id, moe_host::orchestra::consequences::spec_key(c), serde_json::to_string(&r).unwrap());
+    moe_host::store::with("test: report", move |db| db.set_consequences(id, "spec", &rev, &json)).expect("stored");
+    moe_host::store::flush();
+}
+
+/// The report holds a card of high friction until the user acknowledges it (ADR 0030): without `acknowledged` the card goes to `needs_you`
+/// on the actor (the move is parked for the shell, no worker is started); with it, the gate lets the card start.
+#[test]
+fn the_consequences_report_holds_a_high_card_without_acknowledged() {
+    let project = "/tmp/p-511-conseq-gate";
+    let (held, free) = (new_card(project, "breaks everyone"), new_card(project, "breaks everyone too"));
+    let cards: Vec<_> = [held, free].iter().map(|id| moe_host::store::with("test: card", |db| db.card(*id)).unwrap()).collect();
+    for c in &cards {
+        store_report(c, moe_core::consequences::GATE_AT);
+    }
+    let actor = HostActor::start(Host::new());
+    let h = actor.handle();
+    let (c0, c1) = (cards[0].clone(), cards[1].clone());
+    let (without, with) = h.call("gate", move |host| {
+        host.put_card_in_cache(&c0);
+        host.put_card_in_cache(&c1);
+        (host.consequences_gate(&c0, false), host.consequences_gate(&c1, true))
+    }).unwrap();
+    let reply = without.expect("a gate answer").expect("held, not a failure");
+    assert!(reply.contains("acknowledged=true"), "{reply}");
+    assert_eq!(with, Ok(None), "acknowledged: the card starts");
+    let done = h.read("take", Host::take_done).unwrap();
+    assert_eq!(done.card_moves.len(), 1, "only the unacknowledged card was held");
+    assert_eq!((done.card_moves[0].card.id, done.card_moves[0].card.lane.as_str()), (held, "needs_you"));
+}
+
+/// A card that goes on without its report tells the orchestrator once, through `Done`: the Host decides, the shell owns the session.
+#[test]
+fn a_card_without_its_report_tells_the_orchestrator_once() {
+    let project = "/tmp/p-511-conseq-unreported";
+    let id = new_card(project, "no analysis");
+    let card = moe_host::store::with("test: card", |db| db.card(id)).unwrap();
+    let actor = HostActor::start(Host::new());
+    let h = actor.handle();
+    h.post(move |host| {
+        host.proceed_unreported(&card, "spec", "the claude CLI was not found");
+        host.proceed_unreported(&card, "spec", "the claude CLI was not found");
+    });
+    barrier(&h);
+    let done = h.read("take", Host::take_done).unwrap();
+    assert_eq!(done.coordinator_notes.len(), 1, "told once per card and kind");
+    assert!(done.coordinator_notes[0].1.contains(&format!("#{id}")));
+}

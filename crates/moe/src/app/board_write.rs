@@ -246,7 +246,8 @@ mod tests {
         };
         let (via_gate, via_command, calm, nothing) = (mk("ack-gate", 4), mk("ack-gate", 4), mk("ack-calm", 1), new_card("/nonexistent/348-ack", "no report"));
         let card = m.update(vcx, |m, _| m.cached_card(via_gate).unwrap());
-        m.update(vcx, |m, cx| m.consequences_gate(&card, true, cx)).unwrap();
+        let gate = m.update(vcx, |m, _| m.consequences_gate(&card, true));
+        futures::executor::block_on(gate).unwrap();
         let r = run(&m, vcx, Command::AcknowledgeConsequences { card: via_command, project: None }, None, None).unwrap();
         assert_eq!(r["message"], format!("consequences acknowledged on card #{via_command}"));
         // Same title and spec: the same mark, written once each.

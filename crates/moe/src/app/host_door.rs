@@ -659,37 +659,19 @@ impl Moe {
     }
 
     // consequences (ADR 0030, 0052)
-    pub(crate) fn door_consequences_begin(&mut self, card: &moe_db::Card, want_diff: bool, retry: bool, force: bool, revs: Option<&moe_host::orchestra::consequences::Revs>) -> Option<moe_host::orchestra::consequences::CheckStart> {
-        self.hcall("door_consequences_begin", move |host| {
-        host.consequences_begin(card, want_diff, retry, force, revs)
-        })
+    /// The reports run whole on the Host (card #511): the checks, the model calls and the notices; the shell hands it the board.
+    pub(crate) fn door_consequences_ensure(&self, all: Vec<moe_db::Card>, revs: moe_host::orchestra::consequences::Revs) {
+        self.hpost("door_consequences_ensure", move |host| {
+        host.consequences_ensure(&all, &revs);
+        });
     }
 
-    pub(crate) fn door_consequences_checked(&mut self, start: &moe_host::orchestra::consequences::CheckStart, want_diff: bool, resolved: Option<moe_host::orchestra::consequences::DiffRevision>, check: moe_host::orchestra::consequences::Check) -> moe_host::orchestra::consequences::CheckNext {
-        self.hcall("door_consequences_checked", move |host| {
-        host.consequences_checked(start, want_diff, resolved, check)
-        })
+    pub(crate) fn door_consequences_before_integrate(&self, card: moe_db::Card, retry: bool) {
+        self.hpost("door_consequences_before_integrate", move |host| {
+        host.consequences_before_integrate(&card, retry);
+        });
     }
 
-    pub(crate) fn door_consequences_computed(&mut self, id: i64, spec_at_start: &str, outcome: moe_host::orchestra::consequences::Outcome) -> Option<(moe_db::Card, &'static str, String)> {
-        self.hcall("door_consequences_computed", move |host| {
-        host.consequences_computed(id, spec_at_start, outcome)
-        })
-    }
-
-    pub(crate) fn door_unreported_notice(&mut self, card: &moe_db::Card, kind: &'static str, why: &str) -> Option<String> {
-        self.hcall("door_unreported_notice", move |host| {
-        host.unreported_notice(card, kind, why)
-        })
-    }
-
-    pub(crate) fn door_consequences_gate_step(&mut self, card: &moe_db::Card, acknowledged: bool) -> moe_host::orchestra::consequences::GateStep {
-        self.hcall("door_consequences_gate_step", move |host| {
-        host.consequences_gate_step(card, acknowledged)
-        })
-    }
-
-    // council (ADR 0029, 0043 budget)
     /// The council runs whole on the Host (card #511): admit, the model calls off the actor, the decision back on it.
     pub(crate) fn door_council_consider(&self, card: moe_db::Card, subject: moe_host::orchestra::council::Subject, question: String) {
         self.hpost("door_council_consider", move |host| {

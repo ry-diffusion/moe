@@ -27,7 +27,7 @@ impl Moe {
             }
             IntegrateOutcome::RefreshReport => {
                 if let Some(card) = self.cached_card(id) {
-                    self.consequences_before_integrate(&card, false, cx);
+                    self.consequences_before_integrate(&card, false);
                 }
             }
             IntegrateOutcome::NoSpace { note } => {
