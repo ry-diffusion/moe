@@ -147,6 +147,11 @@ pub(crate) fn moe(cx: &mut TestAppContext) -> (Entity<Moe>, &mut VisualTestConte
     // `save_pending` backs the database up into the data dir the first time; mark it done so a test never writes there.
     moe_host::store::with("test: no pending backup", |db| db.set_setting("pending_backup", "test"));
     let (view, vcx) = cx.add_window_view(Moe::new);
+    // The launch load of this `Moe` (sessions, pending queues, transcripts) lands on its own, from a background read: when it does,
+    // `finish_launch` delivers and saves the queues of what it restored. Left to land mid-test, it saves another test's leftovers over
+    // this one's queue (card #549). Wait for it here, on a channel the shell's own notify answers (no sleep): from here on the entity is
+    // quiet until the test moves it.
+    wait_for_launch(&view, vcx);
     // Sessions other tests saved into the shared database are not this test's.
     view.update(vcx, |m, _| {
         m.with_host(|h| h.sessions.clear());
@@ -155,6 +160,24 @@ pub(crate) fn moe(cx: &mut TestAppContext) -> (Entity<Moe>, &mut VisualTestConte
     });
     vcx.run_until_parked();
     (view, vcx)
+}
+
+/// Returns once the entity finished its launch (`finish_launch` ran). `finish_launch` ends in `cx.notify()`, which the observer answers.
+fn wait_for_launch(view: &Entity<Moe>, vcx: &mut VisualTestContext) {
+    let (tx, rx) = futures::channel::oneshot::channel::<()>();
+    let tx = std::cell::RefCell::new(Some(tx));
+    let sub = view.update(vcx, |m, cx| {
+        if m.launched {
+            tx.take().map(|t| t.send(()));
+        }
+        cx.observe_self(move |m, _| {
+            if m.launched {
+                tx.take().map(|t| t.send(()));
+            }
+        })
+    });
+    vcx.foreground_executor().block_test(rx).expect("the launch finished");
+    drop(sub);
 }
 
 /// What `pending_queues` holds on disk once every message posted so far ran and the writer drained: the barrier is an empty call
