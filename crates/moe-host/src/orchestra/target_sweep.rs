@@ -81,7 +81,7 @@ pub fn build_alive(dir: &Path, open: Option<&[PathBuf]>) -> bool {
 /// worktree or a target directory.
 #[cfg(unix)]
 #[allow(unsafe_code)]
-fn cargo_lock_held(dir: &Path) -> bool {
+pub(super) fn cargo_lock_held(dir: &Path) -> bool {
     use std::os::fd::AsRawFd;
     let mut roots = vec![dir.to_path_buf(), dir.join("target")];
     for r in roots.clone() {
@@ -98,7 +98,7 @@ fn cargo_lock_held(dir: &Path) -> bool {
 }
 
 #[cfg(not(unix))]
-fn cargo_lock_held(_dir: &Path) -> bool {
+pub(super) fn cargo_lock_held(_dir: &Path) -> bool {
     false
 }
 
