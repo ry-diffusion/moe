@@ -106,6 +106,69 @@ pub fn ensure_worktree(project: &Path, card: i64, base: &str) -> Result<(PathBuf
     Ok((dir, branch, true))
 }
 
+/// What [`sync_with_base`] found; both parts are optional.
+#[derive(Debug, Default, PartialEq, Eq)]
+pub struct BaseSync {
+    /// For the card's log: the branch moved (old → new SHA), or was left alone and why.
+    pub note: Option<String>,
+    /// For the worker's brief: the base moved on past a branch that has its own commits.
+    pub brief_line: Option<String>,
+}
+
+/// A reused worktree whose branch has no commits of its own sits on the base it was cut from, however old (card #539). At spawn
+/// time, before the worker reads anything: such a branch moves to the current `base` (a fast-forward, `git reset --hard` on a clean
+/// checkout; the old SHA stays in the reflog). A dirty checkout, a build running in it, or a different branch checked out is left
+/// untouched and noted. A branch with its own commits is never touched: the brief says how far the base went since the merge-base
+/// (the same merge-base, so the count matches). Blocking; every failure is logged and leaves the worktree as it was.
+pub fn sync_with_base(dir: &Path, branch: &str, base: &str, card: i64) -> BaseSync {
+    sync_with_base_using(dir, branch, base, card, &super::target_sweep::cargo_lock_held)
+}
+
+/// [`sync_with_base`] with the "is a build running here" check supplied by the caller.
+pub fn sync_with_base_using(dir: &Path, branch: &str, base: &str, card: i64, busy: &dyn Fn(&Path) -> bool) -> BaseSync {
+    let rev = |r: &str| git(dir, &["rev-parse", "--verify", "--quiet", &format!("{r}^{{commit}}")]);
+    let (Ok(base_sha), Ok(old)) = (rev(base), rev(branch)) else {
+        tracing::warn!(card, branch, base, "base sync skipped: a ref did not resolve");
+        return BaseSync::default();
+    };
+    let count = |range: &str| git(dir, &["rev-list", "--count", range]).ok().and_then(|n| n.parse::<u64>().ok());
+    if old == base_sha {
+        return BaseSync::default();
+    }
+    match count(&format!("{base_sha}..{old}")) {
+        Some(0) => {
+            let skip = |why: &str| {
+                tracing::warn!(card, branch, %old, %base_sha, why, "branch without own commits not moved to the base");
+                BaseSync { note: Some(format!("branch {branch} has no commits of its own and sits behind {base} ({}), but was not moved: {why}", &old[..old.len().min(9)])), brief_line: None }
+            };
+            if git(dir, &["symbolic-ref", "--short", "HEAD"]).as_deref() != Ok(branch) {
+                return skip("the worktree is not on that branch");
+            }
+            match git(dir, &["status", "--porcelain"]) {
+                Ok(s) if s.is_empty() => {}
+                Ok(_) => return skip("the worktree has uncommitted changes"),
+                Err(e) => return skip(&e),
+            }
+            if busy(dir) {
+                return skip("a build is running in it");
+            }
+            if let Err(e) = git(dir, &["reset", "--hard", "-q", &base_sha]) {
+                return skip(&e);
+            }
+            tracing::info!(card, branch, %old, new = %base_sha, "branch without own commits moved to the current base");
+            BaseSync { note: Some(format!("branch {branch} had no commits of its own: moved {} → {} (current {base}); the old head stays in the reflog", &old[..old.len().min(9)], &base_sha[..base_sha.len().min(9)])), brief_line: None }
+        }
+        Some(own) => {
+            let Some(mb) = git(dir, &["merge-base", &base_sha, &old]).ok() else { return BaseSync::default() };
+            let behind = count(&format!("{mb}..{base_sha}")).unwrap_or(0);
+            tracing::info!(card, branch, own, behind, "branch has its own commits; left as it is");
+            let brief_line = (behind > 0).then(|| format!("\n\nNote: `{base}` has moved {behind} commit(s) since this branch's merge-base ({}); this branch has {own} commit(s) of its own. Merge or rebase `{base}` before you rely on what the code looks like here.", &mb[..mb.len().min(9)]));
+            BaseSync { note: None, brief_line }
+        }
+        None => BaseSync::default(),
+    }
+}
+
 /// A saved worker can outlive its checkout after integration. Recreate that exact checkout on reconnect.
 pub fn restore_session_worktree(project: &Path, card: i64, cwd: &Path) -> Result<(), String> {
     if cwd.is_dir() {
@@ -540,6 +603,78 @@ mod tests {
         assert!(remove_worktree(&repo, &dirty, "moe/card-2", 2).is_err());
         assert_eq!(std::fs::read_to_string(dirty.join("f")).unwrap(), "edited");
         assert!(sh(&["worktree", "list"]).contains("dirty"));
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    /// A repo on `main` with card 5's worktree cut from it; returns (root, repo, worktree, git runner).
+    fn synced_repo(tag: &str) -> (moe_tmp::TempPath, PathBuf, PathBuf) {
+        let root = moe_tmp::TempPath::new(tag, "");
+        let _ = std::fs::remove_dir_all(&root);
+        let repo = root.join("repo");
+        std::fs::create_dir_all(&repo).unwrap();
+        let sh = |d: &Path, args: &[&str]| git(d, &[&["-c", "user.name=t", "-c", "user.email=t@t", "-c", "commit.gpgsign=false"], args].concat()).unwrap();
+        sh(&repo, &["init", "-q", "-b", "main"]);
+        std::fs::write(repo.join("f"), "x").unwrap();
+        sh(&repo, &["add", "."]);
+        sh(&repo, &["commit", "-qm", "init"]);
+        let wt = root.join("wt");
+        sh(&repo, &["worktree", "add", "-q", "-b", "moe/card-5", &wt.display().to_string()]);
+        (root, repo, wt)
+    }
+
+    fn commit(d: &Path, file: &str) {
+        std::fs::write(d.join(file), file).unwrap();
+        git(d, &["add", "."]).unwrap();
+        git(d, &["-c", "user.name=t", "-c", "user.email=t@t", "-c", "commit.gpgsign=false", "commit", "-qm", file]).unwrap();
+    }
+
+    #[test]
+    fn a_branch_without_own_commits_moves_to_the_new_base() {
+        let (root, repo, wt) = synced_repo("moe-sync-a");
+        commit(&repo, "g");
+        commit(&repo, "h");
+        let new = git(&repo, &["rev-parse", "main"]).unwrap();
+        let old = git(&wt, &["rev-parse", "HEAD"]).unwrap();
+        let s = sync_with_base_using(&wt, "moe/card-5", "main", 5, &|_| false);
+        assert_eq!(git(&wt, &["rev-parse", "HEAD"]).unwrap(), new);
+        assert_eq!(git(&repo, &["rev-parse", "moe/card-5"]).unwrap(), new);
+        assert!(wt.join("h").exists());
+        let note = s.note.unwrap();
+        assert!(note.contains(&old[..9]) && note.contains(&new[..9]), "{note}");
+        assert!(s.brief_line.is_none());
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn a_branch_with_own_commits_stays_and_the_brief_says_how_far_the_base_went() {
+        let (root, repo, wt) = synced_repo("moe-sync-b");
+        commit(&wt, "mine");
+        commit(&repo, "g");
+        commit(&repo, "h");
+        let head = git(&wt, &["rev-parse", "HEAD"]).unwrap();
+        let s = sync_with_base_using(&wt, "moe/card-5", "main", 5, &|_| false);
+        assert_eq!(git(&wt, &["rev-parse", "HEAD"]).unwrap(), head);
+        assert!(s.note.is_none());
+        let line = s.brief_line.unwrap();
+        assert!(line.contains("moved 2 commit(s)") && line.contains("1 commit(s) of its own"), "{line}");
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn a_dirty_or_busy_worktree_is_not_touched() {
+        let (root, repo, wt) = synced_repo("moe-sync-c");
+        commit(&repo, "g");
+        let old = git(&wt, &["rev-parse", "HEAD"]).unwrap();
+        std::fs::write(wt.join("f"), "edited").unwrap();
+        let s = sync_with_base_using(&wt, "moe/card-5", "main", 5, &|_| false);
+        assert!(s.note.unwrap().contains("uncommitted"));
+        assert_eq!((git(&wt, &["rev-parse", "HEAD"]).unwrap(), std::fs::read_to_string(wt.join("f")).unwrap()), (old.clone(), "edited".into()));
+        std::fs::write(wt.join("f"), "x").unwrap();
+        std::fs::write(wt.join("untracked"), "u").unwrap();
+        assert!(sync_with_base_using(&wt, "moe/card-5", "main", 5, &|_| false).note.unwrap().contains("uncommitted"));
+        std::fs::remove_file(wt.join("untracked")).unwrap();
+        assert!(sync_with_base_using(&wt, "moe/card-5", "main", 5, &|_| true).note.unwrap().contains("build is running"));
+        assert_eq!(git(&wt, &["rev-parse", "HEAD"]).unwrap(), old);
         let _ = std::fs::remove_dir_all(&root);
     }
 
