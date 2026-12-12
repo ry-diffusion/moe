@@ -22,6 +22,17 @@ jobs:
       # The crates a wasm client shares must stay wasm-safe (ADR 0049).
       - run: cargo check --target wasm32-unknown-unknown -p moe-core -p moe-proto -p moe-i18n -p moe-ui
 
+  # The Linux x86-64 daemon (ADR 0049 phase 2, ADR 0062, card #490): the same steps as the local gates, natively. This is the only place the
+  # Linux-only tests (systemd holder unit, `moe-daemon install`) really run.
+  linux:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+      - run: cargo test -p moe-acp -p moe-daemon
+      - run: sh scripts/check-linux.sh
+
   plugins:
     runs-on: macos-latest
     steps:

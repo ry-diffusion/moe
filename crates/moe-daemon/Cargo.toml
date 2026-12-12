@@ -25,6 +25,7 @@ moe-i18n.workspace = true
 moe-mcp.workspace = true
 moe-plugins.workspace = true
 moe-proto.workspace = true
+dirs.workspace = true
 signal-hook = "0.4"
 
 [dev-dependencies]
