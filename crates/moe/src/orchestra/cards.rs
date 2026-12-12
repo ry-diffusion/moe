@@ -506,17 +506,21 @@ impl Moe {
         match tool {
             "board_list" => {
                 let cards = Self::board_cards(&project);
-                let inputs = BoardListInputs {
+                let (snap, query) = (self.door_snapshot(), moe_host::orchestra::BoardQuery::from_args(a));
+                let mut inputs = BoardListInputs {
                     project: project.clone(),
                     base: base_branch(&project),
                     wip: store::read("wip", |db| db.wip(&project_key(&project))).unwrap_or(0),
                     wip_limit: wip_limit(&project),
                     projects: self.door_projects(),
-                    cards: self.door_cards_view(&cards, &moe_host::orchestra::BoardQuery::from_args(a)),
+                    cards: serde_json::Value::Null,
                 };
                 let recent_head = self.door_recent_head(&project);
                 Ok(McpStep::Background(Box::new(move || {
                     let p = project.clone();
+                    // The cards' view reads the database for dependencies, so it is built here, off the UI thread; the workers' status comes
+                    // from the snapshot (display only).
+                    inputs.cards = moe_host::orchestra::cards_view(&cards, &snap.sessions, &query);
                     let reads = board_reads_job(recent_head, move || git(&project, &["symbolic-ref", "--short", "HEAD"]).ok(), move || list_adrs(&p))();
                     Box::new(move |_, _| Ok(board_list_body(&inputs, reads)))
                 })))
