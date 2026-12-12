@@ -41,7 +41,21 @@ impl Moe {
     /// Runs a command the shell owns: the answer, or `None` when it answers later by itself (`CouncilOverturn`).
     pub(crate) fn shell_command(&mut self, cid: u64, id: RequestId, cmd: &Command, cx: &mut Context<Self>) -> Option<Result<Reply, Failure>> {
         Some(match cmd {
-            Command::NewSession { .. } | Command::Send { .. } | Command::Steer { .. } | Command::Cancel { .. } | Command::Stop { .. } | Command::AnswerPermission { .. } | Command::Archive { .. } | Command::UploadBlob { .. } => self.write_command(cmd, None, cx),
+            Command::NewSession { .. } | Command::Send { .. } | Command::Steer { .. } | Command::Cancel { .. } | Command::Stop { .. } | Command::Archive { .. } | Command::UploadBlob { .. } => self.write_command(cmd, None, cx),
+            // Answered by the task, when the Host has decided and applied it (card #537).
+            Command::AnswerPermission { .. } => {
+                let answer = self.answer_permission_command(cmd, None, cx);
+                cx.spawn(async move |this, cx| {
+                    let r = answer.await;
+                    let _ = this.update(cx, |this, _| {
+                        let ts = u64::try_from(moe_db::now()).unwrap_or(0) * 1000;
+                        this.hub.reply(cid, id, r, ts);
+                        this.hub.flush(ts);
+                    });
+                })
+                .detach();
+                return None;
+            }
             // Answered by the task, when the Host has decided (the command is a future, ADR 0058).
             Command::MoveCard { .. } | Command::DecideCard { .. } | Command::AcknowledgeConsequences { .. } => {
                 let answer = self.board_command(cmd, None, None, cx);

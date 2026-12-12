@@ -251,12 +251,6 @@ impl Moe {
         host.apply_new_session_choices(key, &model, &effort, &perm_mode);
         });
     }
-
-    pub(crate) fn door_answer_plan(&self, sid: u64, index: usize, option_id: Option<&str>, answers: bool, remember: Option<moe_proto::Remember>) -> Result<moe_host::write::AnswerPlan, moe_proto::ProtoError> {
-        self.hread("door_answer_plan", move |host| {
-        host.answer_plan(sid, index, option_id, answers, remember)
-        })
-    }
 }
 
 impl Moe {
@@ -290,29 +284,16 @@ impl Moe {
         self.hpost("door_migrate", move |host| host.migrate_session(sid, target_agent, target_profile, target_model));
     }
 
-    pub(crate) fn door_is_current_connection(&self, sid: u64, generation: u64) -> bool {
-        self.hread("door_is_current_connection", move |host| {
-        moe_host::connect::is_current_connection(&host.sessions, sid, generation)
-        })
-    }
-
     /// Posted (card #508): the Host marks the session, attaches and decides; the shell hears by `Done`.
     pub(crate) fn door_reattach(&self, sid: u64) {
         self.hpost("door_reattach", move |host| host.reattach(sid));
     }
 
-    pub(crate) fn door_observe_agent_event(&mut self, sid: u64, ev: &moe_acp::Event) -> Vec<moe_host::agent_event::UiEffect> {
-        self.hcall("door_observe_agent_event", move |host| {
-        host.observe_agent_event(sid, ev)
-        })
+    /// An agent event, whole, as one message (card #537): `None` when a newer connection took over, else the Host's effects for the shell
+    /// and what the fold did. The consumer awaits it in its own task, event by event, so the order of the agent's events holds.
+    pub(crate) fn door_take_event(&self, sid: u64, generation: u64, ev: moe_acp::Event, lang: moe_i18n::Lang) -> impl std::future::Future<Output = Option<Option<(Vec<moe_host::agent_event::UiEffect>, moe_host::connect::Applied)>>> + Send + 'static + use<> {
+        self.hcall_async("door_take_event", move |host| host.take_event(sid, generation, ev, lang))
     }
-
-    pub(crate) fn door_take_agent_event(&mut self, sid: u64, ev: moe_acp::Event, lang: moe_i18n::Lang) -> moe_host::connect::Applied {
-        self.hcall("door_take_agent_event", move |host| {
-        host.take_agent_event_ending_turns(sid, ev, lang)
-        })
-    }
-
 }
 
 impl Moe {
@@ -563,40 +544,24 @@ impl Moe {
         });
     }
 
-    /// The card the council is about is the Host's own, looked up in the message (its cache is never read from the UI thread).
-    pub(crate) fn door_council_start(&self, project: std::path::PathBuf, card: Option<i64>, subject: moe_host::orchestra::council::Subject, question: String) {
-        self.hpost("door_council_start", move |host| {
-        let card = card.and_then(|id| host.cached_card(id));
-        host.council_start(&project, card, subject, question);
+    /// Checks an overturn before the atomic flip, answered by a future (card #537): the decision and its project, or why it is refused.
+    pub(crate) fn door_overturn_check(&self, id: i64) -> impl std::future::Future<Output = Option<Result<(moe_db::CouncilDecision, String), moe_host::orchestra::council::OverturnRefusal>>> + Send + 'static + use<> {
+        self.hcall_async("door_overturn_check", move |host| host.overturn_check(id))
+    }
+
+    /// The flip landed: what it does to the card and the worker, decided on the Host and answered by a future (card #537).
+    pub(crate) fn door_overturned(&self, d: moe_db::CouncilDecision, id: i64) -> impl std::future::Future<Output = Option<moe_host::orchestra::council::OverturnPlan>> + Send + 'static + use<> {
+        self.hcall_async("door_overturned", move |host| host.overturned(&d, id))
+    }
+
+    /// A worker's tool-permission prompt goes to the council (card #537): posted. The Host decides on its own sessions whether the prompt is the
+    /// council's to answer (see `Host::permission_question`), and starts the council; the shell waits for nothing.
+    pub(crate) fn door_council_permission(&self, project: std::path::PathBuf, sid: u64, idx: usize) {
+        self.hpost("door_council_permission", move |host| {
+            let Some((question, card_id)) = host.permission_question(sid, idx) else { return };
+            let card = card_id.and_then(|id| host.cached_card(id));
+            host.council_start(&project, card, moe_host::orchestra::council::Subject::Permission { sid, idx }, question);
         });
-    }
-
-    pub(crate) fn door_overturn_check(&self, id: i64) -> Result<(moe_db::CouncilDecision, String), moe_host::orchestra::council::OverturnRefusal> {
-        self.hread("door_overturn_check", move |host| {
-        host.overturn_check(id)
-        })
-    }
-
-    pub(crate) fn door_overturned(&mut self, d: &moe_db::CouncilDecision, id: i64) -> moe_host::orchestra::council::OverturnPlan {
-        self.hcall("door_overturned", move |host| {
-        host.overturned(d, id)
-        })
-    }
-
-    /// The question the council would be asked for a worker's tool-permission prompt (`idx` of its transcript) and the
-    /// worker's card; `None` when the prompt is not the council's to answer (not a worker, answered, a question, or a tool
-    /// the guardrails keep for the user).
-    pub(crate) fn door_permission_question(&self, sid: u64, idx: usize) -> Option<(String, Option<i64>)> {
-        self.hread("door_permission_question", move |host| {
-        let s = host.sessions.iter().find(|s| s.id == sid).filter(|s| s.role == "worker")?;
-        let Some(moe_core::Item::Permission(p)) = s.t.items.get(idx).filter(|it| matches!(it, moe_core::Item::Permission(p) if p.answer.is_none() && p.questions.is_empty())) else { return None };
-        // Default-deny: Bash, network and MCP tools can publish or delete; the user answers those.
-        if !p.tool.as_deref().is_some_and(moe_core::council::permission_eligible) {
-            return None;
-        }
-        let question = format!("{} to run the tool {} on: {}", moe_host::orchestra::council::PERMISSION_QUESTION, p.tool.as_deref().unwrap_or(&p.title), p.command.as_deref().or(p.target.as_deref()).unwrap_or(&p.title));
-        Some((question, s.card_id))
-        })
     }
 
     // leases (#314: the check-and-set stays in moe-host's lease_tick_job)
@@ -1179,10 +1144,10 @@ impl Moe {
 
 impl Moe {
     // ---- permission rules, MCP and the host's change channel (card #464) ----
-    pub(crate) fn door_apply_rule_answer(&mut self, sid: u64, idx: usize, verdict: moe_core::permrules::Verdict, project: &str, lang: moe_i18n::Lang) -> bool {
-        self.hcall("door_apply_rule_answer", move |host| {
-        host.apply_rule_answer(sid, idx, verdict, project, &moe_i18n::I18n::new(lang))
-        })
+    /// `AnswerPermission` as one message (card #537): the Host decides the plan and applies it in order; the answer is a future.
+    #[allow(clippy::too_many_arguments)]
+    pub(crate) fn door_answer_permission(&self, session: String, caller: Option<u64>, index: usize, option_id: Option<String>, answers: Option<moe_proto::Answers>, remember: Option<moe_proto::Remember>, skipped: String, lang: moe_i18n::Lang) -> impl std::future::Future<Output = Option<Result<(), moe_proto::ProtoError>>> + Send + 'static + use<> {
+        self.hcall_async("door_answer_permission", move |host| host.answer_permission(&session, caller, index, option_id, answers, remember, skipped, &moe_i18n::I18n::new(lang)))
     }
 
     pub(crate) fn door_set_perm_rules(&self, rules: Vec<moe_core::permrules::PermRule>) {
@@ -1197,46 +1162,33 @@ impl Moe {
         })
     }
 
-    pub(crate) fn door_list_sessions_data(&self, caller: Option<u64>, a: moe_host::mcp_rules::ListArgs<'_>) -> Result<(Option<String>, Vec<moe_proto::SessionInfo>), String> {
-        self.hread("door_list_sessions_data", move |host| {
-        host.list_sessions_data(caller, &a)
+    /// The Host's half of a sessions-MCP call, as one message (card #537): the caller, the role guard, the target and the read-only tools.
+    pub(crate) fn door_mcp_prepare(&self, req: &moe_mcp::Request) -> impl std::future::Future<Output = Option<moe_host::mcp::McpPrepared>> + Send + 'static + use<> {
+        let (tool, args, from, token) = (req.tool.clone(), req.args.clone(), req.from.clone(), req.token.clone());
+        self.hcall_async("door_mcp_prepare", move |host| host.mcp_prepare(&tool, &args, from.as_deref(), token.as_deref()))
+    }
+
+    /// `artifact` as one message (card #537): the Host publishes it and saves the session that made it.
+    pub(crate) fn door_publish_artifact(&self, from: Option<u64>, a: serde_json::Value) -> impl std::future::Future<Output = Option<Result<String, String>>> + Send + 'static + use<> {
+        self.hcall_async("door_publish_artifact", move |host| {
+            let r = host.publish_artifact(from, &a);
+            if r.is_ok()
+                && let Some(sid) = from
+            {
+                host.save(sid);
+            }
+            r
         })
     }
 
-    pub(crate) fn door_session_data(&self, id: u64) -> Result<moe_proto::SessionInfo, String> {
-        self.hread("door_session_data", move |host| {
-        host.session_data(id)
-        })
+    /// `update_plan`, `mark_chapter` and `wrap_up` as one message (card #537).
+    pub(crate) fn door_transcript_tool(&self, tool: &str, from: Option<u64>, a: serde_json::Value) -> impl std::future::Future<Output = Option<Result<String, String>>> + Send + 'static + use<> {
+        let tool = tool.to_owned();
+        self.hcall_async("door_transcript_tool", move |host| host.transcript_tool(&tool, from, &a))
     }
 
-    pub(crate) fn door_authenticate_call(&self, tool: &str, from: Option<&str>, token: Option<&str>) -> moe_host::mcp_rules::Caller {
-        self.hread("door_authenticate_call", move |host| {
-        host.authenticate_call(tool, from, token)
-        })
-    }
-
-    pub(crate) fn door_may_dismiss(&self, from: Option<u64>, id: u64) -> Result<(), String> {
-        self.hread("door_may_dismiss", move |host| {
-        host.may_dismiss(from, id)
-        })
-    }
-
-    pub(crate) fn door_publish_artifact(&mut self, from: Option<u64>, a: serde_json::Value) -> Result<String, String> {
-        self.hcall("door_publish_artifact", move |host| {
-        host.publish_artifact(from, &a)
-        })
-    }
-
-    pub(crate) fn door_transcript_tool(&mut self, tool: &str, from: Option<u64>, a: serde_json::Value) -> Result<String, String> {
-        self.hcall("door_transcript_tool", move |host| {
-        host.transcript_tool(tool, from, &a)
-        })
-    }
-
-    pub(crate) fn door_subscribe_changes(&self) -> futures::channel::mpsc::UnboundedReceiver<moe_host::host::Change> {
-        self.hread("door_subscribe_changes", move |host| {
-        host.changes.subscribe()
-        })
+    pub(crate) fn door_subscribe_changes(&self) -> impl std::future::Future<Output = Option<futures::channel::mpsc::UnboundedReceiver<moe_host::host::Change>>> + Send + 'static + use<> {
+        self.hcall_async("door_subscribe_changes", move |host| host.changes.subscribe())
     }
 
     pub(crate) fn door_settings_landed(&self) {

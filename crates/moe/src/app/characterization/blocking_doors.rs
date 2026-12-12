@@ -45,7 +45,22 @@ use std::path::Path;
 // #536g: 49 -> 48 (the drag-reorder is posted; the sidebar takes the order from the snapshot).
 // #536h: 48 -> 47 (a fork's seed is cut from the snapshot's session).
 // #536i: 47 -> 46 (planting a fork's conversation is posted).
-const BASELINE: usize = 46;
+// #537 (g3), the doors of this card, counted in host_door.rs (46 wait today; the spec said ~15, they are 21):
+//   permissions: door_permission_question, door_apply_rule_answer, door_answer_plan;
+//   overturn:    door_overturn_check, door_overturned;
+//   agent:       door_is_current_connection, door_observe_agent_event, door_take_agent_event;
+//   MCP:         door_read_command, door_delivery_how, door_sender_label, door_start_target, door_stop_target, door_resolve_session,
+//                door_list_sessions_data, door_session_data, door_authenticate_call, door_may_dismiss, door_publish_artifact,
+//                door_transcript_tool, door_subscribe_changes.
+// Not this card: door_edit and door_insert_session (#538), and the 23 that are the lifecycle, the startup reads, plugins, keep-awake and profiles.
+// #537a: 46 -> 45 (the council for a worker's permission prompt is one posted message; the question is built on the Host).
+// #537b: 45 -> 43 (overturn: the check and the plan are messages awaited in the command's spawn).
+// #537c: 43 -> 41 (AnswerPermission is one Host message that decides the plan and applies it, answered by a future; the rule persists on the Host).
+// #537d: 41 -> 38 (an agent event is one Host message, awaited by its consumer's task: the connection check, the Host's half and the fold).
+// #537e: 38 -> 37 (the change channel is subscribed by a message awaited in the listener's task).
+// #537f: 37 -> 31 (a sessions-MCP call is prepared by one Host message in the listener's task: the caller, the role guard, the target, and list_sessions, get_session and the dismiss check;
+// artifact, update_plan, mark_chapter and wrap_up are Host messages answered by a future, and the Host saves the session).
+const BASELINE: usize = 31;
 
 fn door() -> String {
     std::fs::read_to_string(Path::new(env!("CARGO_MANIFEST_DIR")).join("src/app/host_door.rs")).expect("host_door.rs")

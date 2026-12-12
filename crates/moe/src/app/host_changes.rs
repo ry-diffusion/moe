@@ -10,8 +10,18 @@ use super::Moe;
 impl Moe {
     /// Listens to the host's changes for as long as the entity lives.
     pub(super) fn listen_to_host(&self, cx: &mut Context<Self>) {
-        let mut changes = self.door_subscribe_changes();
+        let subscribed = self.door_subscribe_changes();
         cx.spawn(async move |this, cx| {
+            let Some(mut changes) = subscribed.await else { return };
+            // What the Host reported before the subscription landed is not lost: both are drains, so one more pass of each takes it.
+            if this.update(cx, |this, cx| {
+                this.on_host_change(Change::Done, cx);
+                this.on_host_change(Change::Hub, cx);
+            })
+            .is_err()
+            {
+                return;
+            }
             while let Some(change) = changes.next().await {
                 if this.update(cx, |this, cx| this.on_host_change(change, cx)).is_err() {
                     break;

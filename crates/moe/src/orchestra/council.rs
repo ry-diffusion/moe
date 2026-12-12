@@ -32,8 +32,7 @@ impl Moe {
     /// A tool-permission prompt of a worker in an FSD project.
     pub(crate) fn council_permission(&mut self, sid: u64, idx: usize) {
         let Some(project) = self.project_of(sid) else { return };
-        let Some((question, card_id)) = self.door_permission_question(sid, idx) else { return };
-        self.door_council_start(project, card_id, Subject::Permission { sid, idx }, question);
+        self.door_council_permission(project, sid, idx);
     }
 
     /// Overturn (the `CouncilOverturn` command): the decision is marked, the card (if any) goes back to `needs_you` for
@@ -41,21 +40,28 @@ impl Moe {
     /// The flag flips atomically on moe-io and everything after it depends on whether it did, so the flip is an awaited
     /// `store::call`, never a `send`, and the reply of command `rid` (client `cid`) goes out only after it landed.
     pub fn council_overturn(&mut self, cid: u64, rid: RequestId, id: i64, cx: &mut Context<Self>) {
-        let refuse = |this: &Self, code, message: &str| {
+        let refuse = move |this: &Moe, code: ErrorCode, message: &str| {
             this.hub.reply(cid, rid, Err(ProtoError::new(code, message)), ts());
             this.hub.flush(ts());
         };
-        let (d, project) = match self.door_overturn_check(id) {
-            Ok(found) => found,
-            Err(OverturnRefusal::NoSuchDecision) => return refuse(self, ErrorCode::NotFound, "there is no such council decision"),
-            Err(OverturnRefusal::AlreadyOverturned) => return refuse(self, ErrorCode::Conflict, "the decision was overturned already"),
-        };
+        let checked = self.door_overturn_check(id);
         cx.spawn(async move |this, cx| {
+            let (d, project) = match checked.await {
+                Some(Ok(found)) => found,
+                Some(Err(OverturnRefusal::NoSuchDecision)) => return drop(this.update(cx, |this, _| refuse(this, ErrorCode::NotFound, "there is no such council decision"))),
+                Some(Err(OverturnRefusal::AlreadyOverturned)) => return drop(this.update(cx, |this, _| refuse(this, ErrorCode::Conflict, "the decision was overturned already"))),
+                None => return drop(this.update(cx, |this, _| refuse(this, ErrorCode::Internal, "the host is not answering"))),
+            };
             let flipped = store::call("overturn", move |db| db.overturn_council_decision(id)).await;
+            let plan = if flipped == Some(true) { this.update(cx, |this, _| this.door_overturned(d, id)).ok() } else { None };
+            let plan = match plan {
+                Some(f) => f.await,
+                None => None,
+            };
             let _ = this.update(cx, move |this, cx| {
                 let reply = match flipped {
                     Some(true) => {
-                        this.council_overturned(&d, id, cx);
+                        this.council_overturned(plan, cx);
                         this.hub.settings_changed(Some(project), SettingsValues::council_overturned(id));
                         Ok(Reply::from(Overturned { decision: id, overturned: true }))
                     }
@@ -70,13 +76,14 @@ impl Moe {
         .detach();
     }
 
-    fn council_overturned(&mut self, d: &moe_db::CouncilDecision, id: i64, cx: &mut Context<Self>) {
-        let plan = self.door_overturned(d, id);
-        if let Some((c, note)) = plan.card {
-            self.move_card_task(c.id, "needs_you", Some(&note), cx).detach();
-        }
-        if let Some((wid, msg)) = plan.worker {
-            self.send_system(wid, msg, "note", cx);
+    fn council_overturned(&mut self, plan: Option<moe_host::orchestra::council::OverturnPlan>, cx: &mut Context<Self>) {
+        if let Some(plan) = plan {
+            if let Some((c, note)) = plan.card {
+                self.move_card_task(c.id, "needs_you", Some(&note), cx).detach();
+            }
+            if let Some((wid, msg)) = plan.worker {
+                self.send_system(wid, msg, "note", cx);
+            }
         }
         // The decision list the board draws is cached: rebuild it, also when no card moved.
         self.refresh_board_async(cx);

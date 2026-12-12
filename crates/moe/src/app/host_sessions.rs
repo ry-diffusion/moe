@@ -41,10 +41,10 @@ fn recorded_turn() -> Vec<Event> {
 /// Delivers `events` the way the connection does: each followed by the holder's `Seq`, and the mirror pulled after each.
 fn deliver(m: &gpui::Entity<Moe>, vcx: &mut gpui::VisualTestContext, id: u64, events: Vec<Event>, first_seq: u64) {
     for (n, ev) in events.into_iter().enumerate() {
-        m.update(vcx, |m, cx| {
-            m.on_event(id, ev, cx);
-            m.on_event(id, Event::Seq(first_seq + n as u64), cx);
-        });
+        let (a, b) = m.update(vcx, |m, cx| (m.on_event(id, ev, cx), m.on_event(id, Event::Seq(first_seq + n as u64), cx)));
+        // The Host takes the two in the order they were posted; the shell's half runs when its answer lands.
+        crate::app::characterization::finish(m, vcx, a);
+        crate::app::characterization::finish(m, vcx, b);
     }
 }
 
@@ -242,17 +242,17 @@ fn a_stale_generation_callback_is_ignored(cx: &mut TestAppContext) {
     });
     let count = |m: &gpui::Entity<Moe>, vcx: &mut gpui::VisualTestContext| m.update(vcx, |m, _| m.sessions().get(id).unwrap().transcript().items.len());
     tx.unbounded_send(chunk("agent_message_chunk", "current")).unwrap();
-    vcx.run_until_parked();
+    crate::app::characterization::settle(&m, vcx);
     assert_eq!(count(&m, vcx), 1, "the current connection's event is applied");
     // A reconnect or a migration advances the generation: the old consumer's next event is dropped.
     let newer = m.update(vcx, |m, _| m.session_mut(id).unwrap().connection.advance());
     assert!(newer > generation);
     tx.unbounded_send(Event::Update(json!({"update": {"sessionUpdate": "tool_call", "toolCallId": "x", "title": "stale", "status": "pending"}}))).unwrap();
-    vcx.run_until_parked();
+    crate::app::characterization::settle(&m, vcx);
     assert_eq!(count(&m, vcx), 1, "a stale event changes nothing");
     assert!(tx.is_closed(), "and its consumer is gone");
     m.update(vcx, |m, _| {
-        assert!(!m.is_current_connection(id, generation) && m.is_current_connection(id, newer));
+        assert!(!m.with_host(|h| moe_host::connect::is_current_connection(&h.sessions, id, generation)) && m.with_host(|h| moe_host::connect::is_current_connection(&h.sessions, id, newer)));
         let c = m.session_mut(id).unwrap().connection.clone();
         assert_eq!(c.with_holder(generation, || "ran"), None, "stale lifecycle work does not touch the holder");
         assert_eq!(c.with_holder(newer, || "ran"), Some("ran"));
