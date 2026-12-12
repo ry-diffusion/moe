@@ -15,14 +15,9 @@ pub(super) async fn consume_agent_events(
     mut rx: mpsc::UnboundedReceiver<Event>,
 ) {
     while let Some(ev) = rx.next().await {
-        let current = this.update(cx, |this, cx| {
-            if !this.is_current_connection(sid, generation) {
-                return false;
-            }
-            this.on_event(sid, ev, cx);
-            true
-        });
-        if !matches!(current, Ok(true)) {
+        // One event at a time, each awaited: the Host folds them in the order they arrived and the UI thread never waits for it.
+        let Ok(task) = this.update(cx, |this, cx| this.agent_event(sid, generation, ev, cx)) else { break };
+        if !task.await {
             break;
         }
     }
@@ -47,10 +42,6 @@ impl Moe {
         }
     }
 
-    pub(super) fn is_current_connection(&self, sid: u64, generation: u64) -> bool {
-        self.door_is_current_connection(sid, generation)
-    }
-
     /// The Host opened the session (card #514) and sent what queued while it connected (card #534): the shell listens to the agent.
     pub(super) fn apply_connected(&mut self, done: moe_host::work::Connected, cx: &mut Context<Self>) {
         let moe_host::work::Connected { sid, generation, events } = done;
@@ -58,18 +49,35 @@ impl Moe {
         cx.spawn(async move |this, cx| consume_agent_events(this, sid, generation, cx, events).await).detach();
     }
 
-    pub(super) fn on_event(&mut self, sid: u64, ev: Event, cx: &mut Context<Self>) {
-        // The Host half first (live limits, the effects the event asks for), then the shell runs them where it always did.
-        for effect in self.door_observe_agent_event(sid, &ev) {
-            self.run_ui_effect(effect, cx);
-        }
+    /// An event of the agent on connection `generation` (card #537): the Host takes it whole as one message (a stale generation is refused
+    /// there) and the shell does its half when the answer lands. False when the connection is no longer the current one.
+    pub(super) fn agent_event(&mut self, sid: u64, generation: u64, ev: Event, cx: &mut Context<Self>) -> gpui::Task<bool> {
         let is_permission = matches!(ev, Event::Permission { .. });
-        let is_current = self.current_id() == Some(sid);
         let is_stream_chunk = matches!(
             &ev,
             Event::Update(p) if matches!(p["update"]["sessionUpdate"].as_str(), Some("agent_message_chunk" | "agent_thought_chunk"))
         );
-        let applied = self.door_take_agent_event(sid, ev, self.i18n.lang);
+        let taken = self.door_take_event(sid, generation, ev, self.i18n.lang);
+        cx.spawn(async move |this, cx| {
+            let Some(Some((effects, applied))) = taken.await else { return false };
+            this.update(cx, |this, cx| this.event_taken(sid, is_permission, is_stream_chunk, effects, applied, cx)).is_ok()
+        })
+    }
+
+    /// The test door of [`Self::agent_event`]: the event of the session's current connection; the task ends when the Host answered.
+    #[cfg(test)]
+    pub(super) fn on_event(&mut self, sid: u64, ev: Event, cx: &mut Context<Self>) -> gpui::Task<bool> {
+        let generation = self.with_host(|h| h.session(sid).map_or(0, |s| s.connection.generation()));
+        self.agent_event(sid, generation, ev, cx)
+    }
+
+    /// The shell's half of an agent event, once the Host has folded it.
+    fn event_taken(&mut self, sid: u64, is_permission: bool, is_stream_chunk: bool, effects: Vec<moe_host::agent_event::UiEffect>, applied: Applied, cx: &mut Context<Self>) {
+        // The Host half first (live limits, the effects the event asks for), then the shell runs them where it always did.
+        let is_current = self.current_id() == Some(sid);
+        for effect in effects {
+            self.run_ui_effect(effect, cx);
+        }
         let retry_connect = match applied {
             Applied::Gone | Applied::Quiet => return,
             // The Host ends such a turn itself (`take_agent_event_ending_turns`).

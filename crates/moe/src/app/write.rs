@@ -16,7 +16,7 @@ use moe_core::{Img, Item};
 use moe_proto::{Answered, Archived, BlobStored, Command, Delivered as DeliveredReply, ErrorCode, ImageRef, MessageReply, ProtoError, Reply, SessionStarted};
 
 use moe_host::mcp_rules::Delivery as How;
-use moe_host::write::{AnswerPlan, Failure, bad, delivered, missing, priority_code, refused};
+use moe_host::write::{Failure, bad, delivered, missing, priority_code, refused};
 use super::*;
 use moe_host::session::PendingMessage;
 
@@ -36,10 +36,17 @@ impl Moe {
             self.auto_unarchive(id, cx);
         }
         let how = self.door_delivery_how(user, id, priority)?;
+        let sender = if user { String::new() } else { self.door_sender_label(from) };
+        self.deliver_planned(from, user, id, msg, images, files, priority, how, sender, cx)
+    }
+
+    /// [`Self::deliver_message`] once the Host has decided how (and who it is from): the sessions MCP gets both in its prepare message, so
+    /// its `send_message` never waits for the Host on the UI thread (card #537).
+    #[allow(clippy::too_many_arguments)]
+    pub(super) fn deliver_planned(&mut self, from: Option<u64>, user: bool, id: u64, msg: String, images: Vec<Img>, files: Vec<moe_core::FileRef>, priority: &str, how: How, sender: String, cx: &mut Context<Self>) -> Result<Delivered, String> {
         let (text, system) = if user {
             (msg, None)
         } else {
-            let sender = self.door_sender_label(from);
             if let Some(note) = self.guard_repeat(from, id, &msg, cx) {
                 return Ok(Delivered { kind: "held", text: note });
             }
@@ -83,13 +90,19 @@ impl Moe {
     /// Cancels session `id`'s turn and, with `end`, archives it and returns its card to the inbox. `from` is the
     /// calling session, gated by [`may_stop`]; `None` is the user. Shared by `stop_session`, `Stop` and `Cancel`.
     pub(super) fn stop_session(&mut self, from: Option<u64>, id: u64, end: bool, reason: &str, cx: &mut Context<Self>) -> Result<String, String> {
-        let moe_host::write::StopTarget { running, card } = self.door_stop_target(from, id)?;
+        let target = self.door_stop_target(from, id)?;
+        Ok(self.stop_planned(from, id, target, end, reason, cx))
+    }
+
+    /// [`Self::stop_session`] once the Host has checked the caller and named the target (the sessions MCP gets both in its prepare message).
+    pub(super) fn stop_planned(&mut self, from: Option<u64>, id: u64, target: moe_host::write::StopTarget, end: bool, reason: &str, cx: &mut Context<Self>) -> String {
+        let moe_host::write::StopTarget { running, card } = target;
         tracing::info!(sid = id, end, reason, from = ?from, "stop_session");
         if running {
             self.cancel_turn(id, cx);
         }
         if !end {
-            return Ok(if running { format!("cancelled: session {id}'s turn stops (closed locally in 5 s if the agent doesn't answer)") } else { format!("session {id} was not running") });
+            return if running { format!("cancelled: session {id}'s turn stops (closed locally in 5 s if the agent doesn't answer)") } else { format!("session {id} was not running") };
         }
         self.edit(id, SessionEdit::HaltAndArchive);
         self.save(id);
@@ -98,7 +111,7 @@ impl Moe {
             self.move_card_task(c.id, "inbox", Some(&format!("worker ended: {reason}")), cx).detach();
         }
         cx.notify();
-        Ok(format!("ended: session {id} stopped and archived{}", card.map_or(String::new(), |c| format!("; card #{c} back to the inbox"))))
+        format!("ended: session {id} stopped and archived{}", card.map_or(String::new(), |c| format!("; card #{c} back to the inbox")))
     }
 
     pub(crate) fn stash_image(&mut self, img: Img) -> ImageRef {
@@ -135,20 +148,6 @@ impl Moe {
                 let text = self.stop_session(caller, id, end.unwrap_or(false), reason.as_deref().unwrap_or("stopped by its orchestrator"), cx).map_err(refused)?;
                 Ok(MessageReply { message: text }.into())
             }
-            Command::AnswerPermission { session_id, index, option_id, answers, remember } => {
-                let id = id_of(self, session_id)?;
-                match self.door_answer_plan(id, *index, option_id.as_deref(), answers.is_some(), *remember)? {
-                    AnswerPlan::Option(option) => self.apply_permission_answer(id, *index, option, cx),
-                    AnswerPlan::Questions => {
-                        if let Some(answers) = answers {
-                            self.apply_answers(id, *index, answers);
-                        }
-                        cx.notify();
-                    }
-                    AnswerPlan::Rule(verdict) => self.apply_rule_answer(id, *index, verdict, cx),
-                }
-                Ok(Answered { answered: true }.into())
-            }
             Command::Archive { session_id, session_ids } => {
                 let ids = std::iter::once(session_id).chain(session_ids).map(|k| id_of(self, k)).collect::<Result<Vec<_>, _>>()?;
                 self.archive_sessions(ids.clone(), cx);
@@ -162,6 +161,23 @@ impl Moe {
             }
             other => Err(ProtoError::new(ErrorCode::UnknownCommand, format!("{} is not a session write command", other.kind()))),
         }
+    }
+
+    /// `AnswerPermission` (card #537): the Host decides the plan and applies it in one message, in the order the answers were posted; the
+    /// reply is a future, so the UI thread never waits for the actor. `caller` is the session answering on its own behalf (`None`: the user).
+    pub fn answer_permission_command(&mut self, cmd: &Command, caller: Option<u64>, cx: &mut Context<Self>) -> gpui::Task<Result<Reply, Failure>> {
+        let Command::AnswerPermission { session_id, index, option_id, answers, remember } = cmd else {
+            return cx.spawn(async move |_, _| Err(ProtoError::new(ErrorCode::UnknownCommand, "not AnswerPermission")));
+        };
+        let done = self.door_answer_permission(session_id.clone(), caller, *index, option_id.clone(), answers.clone(), *remember, self.i18n.t("ask-skipped"), self.i18n.lang);
+        cx.spawn(async move |this, cx| {
+            let r = done.await.unwrap_or_else(|| Err(ProtoError::new(ErrorCode::Internal, "moe is closing")));
+            let _ = this.update(cx, |this, cx| {
+                this.sync_mirror();
+                cx.notify();
+            });
+            r.map(|()| Answered { answered: true }.into())
+        })
     }
 
     /// Runs `cmd` the way a client's command is run and returns its reply, done before this returns. The shell's own writes and
@@ -188,7 +204,7 @@ impl Moe {
             && let Some(o) = p.options.get(option)
         {
             let cmd = Command::AnswerPermission { session_id: s.key().to_string(), index: idx, option_id: Some(o.id.clone()), answers: None, remember: None };
-            let _ = self.ui_command(cmd, cx);
+            self.answer_permission_command(&cmd, None, cx).detach();
         }
         cx.notify();
     }
@@ -200,7 +216,7 @@ impl Moe {
         let Some(key) = self.sessions().get(sid).map(|s| s.key().to_string()) else { return };
         let remember = Some(if verdict == moe_core::permrules::Verdict::Allow { moe_proto::Remember::Always } else { moe_proto::Remember::Never });
         let cmd = Command::AnswerPermission { session_id: key, index: idx, option_id: None, answers: None, remember };
-        let _ = self.ui_command(cmd, cx);
+        self.answer_permission_command(&cmd, None, cx).detach();
         cx.notify();
     }
 
@@ -235,6 +251,10 @@ mod tests {
     }
 
     fn run(m: &gpui::Entity<Moe>, vcx: &mut gpui::VisualTestContext, cmd: Command, caller: Option<u64>) -> Result<Value, ProtoError> {
+        if matches!(cmd, Command::AnswerPermission { .. }) {
+            let task = m.update(vcx, |m, cx| m.answer_permission_command(&cmd, caller, cx));
+            return crate::app::characterization::finish(m, vcx, task).map(|r| crate::client::payload_json(&r));
+        }
         m.update(vcx, |m, cx| m.write_command(&cmd, caller, cx)).map(|r| crate::client::payload_json(&r))
     }
 

@@ -14,7 +14,11 @@ fn req(tool: &str, args: Value, from: Option<&str>) -> moe_mcp::Request {
 
 /// The answer the caller would get: `Now` at once, `Background` after its reads, `Later` once started.
 pub(crate) fn call(m: &Entity<Moe>, vcx: &mut VisualTestContext, r: &moe_mcp::Request) -> Result<String, String> {
-    match m.update(vcx, |m, cx| m.handle_mcp_step(r, cx)) {
+    // What the Host decides first (the caller, the role guard, the target): its message is run, then the window's half.
+    let asked = m.update(vcx, |m, _| m.door_mcp_prepare(r));
+    m.update(vcx, |m, _| m.barrier());
+    let prep = futures::executor::block_on(asked).expect("the Host answers");
+    match m.update(vcx, |m, cx| m.handle_mcp_step(r, prep, cx)) {
         McpStep::Now(r) => r,
         McpStep::Background(work) => {
             let finish = work();
@@ -198,9 +202,10 @@ fn send_message_next_later_now_on_a_running_session(cx: &mut TestAppContext) {
 
     // ADR 0038: the queue is in the `pending_queues` setting, by session key.
     let snap = crate::app::characterization::pending_on_disk(&m, vcx);
-    let saved: Vec<&str> = snap.queued["sm-kid"].iter().map(|s| s.text.rsplit('\n').next().unwrap()).collect();
+    let mine = &snap.queued["sm-kid"];
+    let saved: Vec<&str> = mine.iter().map(|s| s.text.rsplit('\n').next().unwrap()).collect();
     assert_eq!(saved, ["three", "one", "two"]);
-    assert!(snap.queued["sm-kid"].iter().all(|s| s.system.as_deref() == Some("note")));
+    assert!(mine.iter().all(|s| s.system.as_deref() == Some("note")));
 }
 
 /// Gemini (agy) speaks plain ACP: `next` cannot steer there and waits like `later`. Bad input is refused before anything is queued.
@@ -419,4 +424,54 @@ fn spawn_worker_refusals(cx: &mut TestAppContext) {
 /// Entry for the sibling test files: they cannot name the private `handle_mcp_step`.
 pub(crate) fn characterization_call(m: &Entity<Moe>, vcx: &mut VisualTestContext, r: &moe_mcp::Request) -> Result<String, String> {
     call(m, vcx, r)
+}
+
+// ---- the UI does not wait for the Host (card #537) -----------------------------------------
+
+/// A sessions-MCP call while the Host is busy: `list_sessions`, `get_session` and `send_message` are asked as one message each and the UI thread
+/// returns at once (no wait on the mailbox). Nothing is answered until the Host is free; then each answer is what the tool always gave. The
+/// Host is held by a channel and freed by the test: no sleep.
+#[gpui::test]
+fn mcp_tools_do_not_make_the_ui_wait_for_a_busy_host(cx: &mut TestAppContext) {
+    use futures::FutureExt as _;
+    let (m, vcx) = moe(cx);
+    let boss = add_session(&m, vcx, "mn-boss", "coordinator", "/tmp/mn");
+    let kid = add_session(&m, vcx, "mn-kid", "worker", "/tmp/mn");
+    // An idle session whose account sleeps: the message waits in its queue instead of connecting an agent, whose later saves would land in the
+    // next test's `pending_queues`.
+    session_mut(&m, vcx, kid, |s| s.parent = Some(boss));
+    put_claude_to_sleep(&m, vcx);
+    let (hold, held) = std::sync::mpsc::channel::<()>();
+    let waits = moe_host::actor::blocking_calls();
+    m.update(vcx, |m, _| m.hpost("test: the Host is busy", move |_| {
+        held.recv().ok();
+    }));
+    let asks = [req("list_sessions", json!({}), Some("mn-boss")), req("get_session", json!({"session_id": "mn-kid"}), Some("mn-boss")), req("send_message", json!({"session_id": "mn-kid", "message": "hi"}), Some("mn-boss"))];
+    let mut pending: Vec<_> = asks.iter().map(|r| Box::pin(m.update(vcx, |m, _| m.door_mcp_prepare(r)))).collect();
+    assert_eq!(moe_host::actor::blocking_calls(), waits, "asking the Host did not wait for its mailbox");
+    for p in &mut pending {
+        assert!(p.as_mut().now_or_never().is_none(), "the Host is busy: no answer yet, and the UI thread is free");
+    }
+    hold.send(()).unwrap();
+    let mut answers = vec![];
+    for (r, p) in asks.iter().zip(pending) {
+        m.update(vcx, |m, _| m.barrier());
+        let prep = futures::executor::block_on(p).expect("the Host answers");
+        let before = moe_host::actor::blocking_calls();
+        answers.push(match m.update(vcx, |m, cx| m.handle_mcp_step(r, prep, cx)) {
+            McpStep::Now(r) => r,
+            _ => panic!("these tools answer at once, once the Host has decided"),
+        });
+        assert_eq!(moe_host::actor::blocking_calls(), before, "the window's half of {} did not wait on the mailbox", r.tool);
+    }
+    assert!(answers[0].as_ref().unwrap().contains("mn-kid"), "{:?}", answers[0]);
+    assert!(answers[1].as_ref().unwrap().contains("\"session_id\": \"mn-kid\""), "{:?}", answers[1]);
+    assert!(answers[2].is_ok(), "{:?}", answers[2]);
+    // The send queued a message and posted the save of the queue. Like the other tests that queue, leave `pending_queues` empty: a queue left
+    // behind is written again by this Host's later saves and lands on the next test's copy of the shared setting.
+    m.update(vcx, |m, _| {
+        m.session_mut(kid).unwrap().queued.clear();
+        m.persist_pending();
+    });
+    crate::app::characterization::pending_on_disk(&m, vcx);
 }
