@@ -44,7 +44,7 @@ impl Moe {
         let agent = agent.unwrap_or(self.agent);
         let id = self.create_session(agent, project.clone(), None, cx);
         let title = self.i18n.t("orchestrator");
-        self.edit(id, SessionEdit::Assign(Assign { role: Some("coordinator"), title: Some(title), level: Some(moe_core::Level::Off), model, ..Default::default() }));
+        self.post_edit(id, SessionEdit::Assign(Assign { role: Some("coordinator"), title: Some(title), level: Some(moe_core::Level::Off), model, ..Default::default() }));
         self.save(id);
         tracing::info!(id, project = %project.display(), "orchestrator started");
         let instructions = coordinator_prompt(&project, board_now);
@@ -52,13 +52,13 @@ impl Moe {
             // One message: the instructions ride ahead of the user's request (two prompts in
             // a row would start two turns); the transcript shows both, the request as a bubble.
             Some(r) => {
-                self.edit(id, SessionEdit::Assign(Assign { brief: Some(instructions), ..Default::default() }));
+                self.post_edit(id, SessionEdit::Assign(Assign { brief: Some(instructions), ..Default::default() }));
                 self.send_user(id, r, vec![], cx);
             }
             // Opened from the sidebar: nothing is sent until the user writes; their first
             // message carries the instructions (no turn spent on a greeting).
             None => {
-                self.edit(id, SessionEdit::Assign(Assign { brief: Some(instructions), ..Default::default() }));
+                self.post_edit(id, SessionEdit::Assign(Assign { brief: Some(instructions), ..Default::default() }));
             }
         }
         // create_session selects the new session; stay where the user was.
@@ -85,13 +85,18 @@ impl Moe {
             let p = project.clone();
             let cards = moe_host::store::call("coordinator cards", move |db| db.cards(Some(&moe_host::orchestra::project_key(&p)))).await.unwrap_or_default();
             let Some(board) = this.update(cx, |this, _| this.door_cards_json(cards)).ok()?.await else { return Some(()) };
+            let assigned = this
+                .update(cx, |this, _| {
+                    let instructions = coordinator_prompt(&project, &board);
+                    let title = this.i18n.t("orchestrator");
+                    let promoted = Assign { role: Some("coordinator"), title: Some(title), level: Some(moe_core::Level::Off), brief: Some(instructions), ..Default::default() };
+                    this.door_edit_async(id, SessionEdit::Assign(promoted))
+                })
+                .ok()?;
+            if assigned.await.is_none() {
+                return Some(());
+            }
             this.update(cx, |this, cx| {
-                let instructions = coordinator_prompt(&project, &board);
-                let title = this.i18n.t("orchestrator");
-                let promoted = Assign { role: Some("coordinator"), title: Some(title), level: Some(moe_core::Level::Off), brief: Some(instructions), ..Default::default() };
-                if this.edit(id, SessionEdit::Assign(promoted)).is_none() {
-                    return;
-                }
                 this.save(id);
                 tracing::info!(id, project = %project.display(), "session promoted to orchestrator");
                 this.board_changed(cx);
@@ -105,7 +110,7 @@ impl Moe {
     /// running keep their cards until they finish.
     pub fn stop_orchestrator(&mut self, project: &Path, cx: &mut Context<Self>) {
         let Some(cid) = self.coordinator(project) else { return };
-        self.edit(cid, SessionEdit::HaltAndArchive);
+        self.post_edit(cid, SessionEdit::HaltAndArchive);
         self.door_forget_coordinator(cid);
         self.save(cid);
         tracing::info!(project = %project.display(), cid, "orchestrator stopped");

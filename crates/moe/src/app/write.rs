@@ -59,7 +59,11 @@ impl Moe {
             How::Steer => {
                 let message = PendingMessage::new(text, images, system).with_files(files);
                 let mid = message.id;
-                self.edit(id, SessionEdit::Enqueue { message, place: Place::Back }).ok_or("no such session")?;
+                // The session is checked on the snapshot, the edit is posted: the shell never waits for the Host to learn it is gone.
+                if self.sessions().get(id).is_none() {
+                    return Err("no such session".into());
+                }
+                self.post_edit(id, SessionEdit::Enqueue { message, place: Place::Back });
                 self.persist_pending();
                 self.steer(id, mid, false, cx);
                 cx.notify();
@@ -67,7 +71,10 @@ impl Moe {
             How::Queue | How::Interrupt => {
                 let message = PendingMessage::new(text, images, system).with_files(files);
                 let place = if how == How::Queue { Place::Back } else { Place::FrontAndCancel };
-                self.edit(id, SessionEdit::Enqueue { message, place }).ok_or("no such session")?;
+                if self.sessions().get(id).is_none() {
+                    return Err("no such session".into());
+                }
+                self.post_edit(id, SessionEdit::Enqueue { message, place });
                 self.persist_pending();
                 cx.notify();
             }
@@ -104,7 +111,7 @@ impl Moe {
         if !end {
             return if running { format!("cancelled: session {id}'s turn stops (closed locally in 5 s if the agent doesn't answer)") } else { format!("session {id} was not running") };
         }
-        self.edit(id, SessionEdit::HaltAndArchive);
+        self.post_edit(id, SessionEdit::HaltAndArchive);
         self.save(id);
         if let Some(c) = card.and_then(|c| moe_host::store::read("card", |db| db.card(c))).filter(|c| !matches!(c.lane.as_str(), "ready" | "done")) {
             moe_host::store::send("release", move |db| db.release(c.id));

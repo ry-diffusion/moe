@@ -156,6 +156,8 @@ fn spawn_coordinator_returns_its_id_asynchronously(cx: &mut TestAppContext) {
     // The board read is a job on moe-io; this one queues behind it, so it has run when this returns.
     moe_host::store::with("test: drain", |_| Ok(()));
     let id = super::finish(&m, vcx, task).expect("the host answered");
+    // The coordinator's role is a posted edit (#554): the Host has served it and the shell took the snapshot once settled.
+    super::settle(&m, vcx);
     assert_eq!(m.update(vcx, |m, _| m.coordinator(&project)), Some(id));
 }
 
