@@ -734,14 +734,14 @@ impl Moe {
                 let cid = s.card_id?;
                 let card = cards.get(&cid)?;
                 let owns = card.session_key.as_deref() == Some(s.key.as_str());
-                moe_host::orchestra::resume::should_nudge_worker(&card.lane, owns, s.running, !s.queued.is_empty(), !moe_host::orchestra::cards::needs_brief(s.archived, &s.t.items), s.archived).then_some(s.id)
+                moe_host::orchestra::resume::should_nudge_worker(&card.lane, owns, s.running, !s.queued.is_empty(), !moe_host::orchestra::cards::needs_brief(s.archived, &s.t.items, moe_host::orchestra::cards::ran_before(&s.t)), s.archived).then_some(s.id)
             })
             .collect()
     }
 
     /// The workers that never got their first turn (no holder, no ACP session, no agent output), with their card.
     pub(crate) fn door_unbriefed_workers(&self) -> Vec<(u64, i64)> {
-        self.snap.sessions.iter().filter(|s| s.role == "worker" && s.acp_id.is_none() && s.queued.is_empty() && moe_host::orchestra::cards::needs_brief(s.archived, &s.t.items) && !moe_acp::hold::alive(&s.key)).filter_map(|s| Some((s.id, s.card_id?))).collect()
+        self.snap.sessions.iter().filter(|s| s.role == "worker" && s.acp_id.is_none() && s.queued.is_empty() && moe_host::orchestra::cards::needs_brief(s.archived, &s.t.items, moe_host::orchestra::cards::ran_before(&s.t)) && !moe_acp::hold::alive(&s.key)).filter_map(|s| Some((s.id, s.card_id?))).collect()
     }
 
     /// The session's role (`None` when there is no such session).
