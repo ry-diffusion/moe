@@ -57,7 +57,8 @@ use std::path::Path;
 // #537b: 45 -> 43 (overturn: the check and the plan are messages awaited in the command's spawn).
 // #537c: 43 -> 41 (AnswerPermission is one Host message that decides the plan and applies it, answered by a future; the rule persists on the Host).
 // #537d: 41 -> 38 (an agent event is one Host message, awaited by its consumer's task: the connection check, the Host's half and the fold).
-const BASELINE: usize = 38;
+// #537e: 38 -> 37 (the change channel is subscribed by a message awaited in the listener's task).
+const BASELINE: usize = 37;
 
 fn door() -> String {
     std::fs::read_to_string(Path::new(env!("CARGO_MANIFEST_DIR")).join("src/app/host_door.rs")).expect("host_door.rs")

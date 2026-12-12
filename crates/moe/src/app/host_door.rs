@@ -1198,10 +1198,9 @@ impl Moe {
         })
     }
 
-    pub(crate) fn door_subscribe_changes(&self) -> futures::channel::mpsc::UnboundedReceiver<moe_host::host::Change> {
-        self.hread("door_subscribe_changes", move |host| {
-        host.changes.subscribe()
-        })
+    /// The host's change channel, asked as a message (card #537): the listener awaits it in its own task.
+    pub(crate) fn door_subscribe_changes(&self) -> impl std::future::Future<Output = Option<futures::channel::mpsc::UnboundedReceiver<moe_host::host::Change>>> + Send + 'static + use<> {
+        self.hcall_async("door_subscribe_changes", move |host| host.changes.subscribe())
     }
 
     pub(crate) fn door_settings_landed(&self) {
