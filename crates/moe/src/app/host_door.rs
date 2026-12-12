@@ -617,30 +617,27 @@ impl Moe {
         });
     }
 
-    /// Asks for a board read: true when the caller starts one, false when one is in flight (it will run once more).
-    pub(crate) fn door_board_refresh_request(&mut self) -> bool {
-        self.hcall("door_board_refresh_request", move |host| {
-        if host.board_inflight {
-            host.board_again = true;
-            return false;
-        }
-        host.board_inflight = true;
-        true
+    /// Asks for a board read (card #535): true when the caller starts one, false when one is in flight (it will run once more). A decision
+    /// on the live flags, so it is one message answered later, in order with the posts before it.
+    pub(crate) fn door_board_refresh_request(&self) -> impl std::future::Future<Output = Option<bool>> + Send + 'static + use<> {
+        self.hcall_async("door_board_refresh_request", move |host| {
+            if host.board_inflight {
+                host.board_again = true;
+                return false;
+            }
+            host.board_inflight = true;
+            true
         })
     }
 
-    /// The count of in-place edits of the cards cache: a snapshot read before one is stale.
-    pub(crate) fn door_card_edits(&self) -> u64 {
-        self.hread("door_card_edits", move |host| {
-        host.card_edits
-        })
+    /// The count of in-place edits of the cards cache: a snapshot read before one is stale. Answered later.
+    pub(crate) fn door_card_edits(&self) -> impl std::future::Future<Output = Option<u64>> + Send + 'static + use<> {
+        self.hcall_async("door_card_edits", move |host| host.card_edits)
     }
 
-    /// A snapshot read at `edits` landed: whether it still is current, and whether another read was asked meanwhile.
-    pub(crate) fn door_board_snapshot_landed(&mut self, edits: u64) -> (bool, bool) {
-        self.hcall("door_board_snapshot_landed", move |host| {
-        (edits == host.card_edits, std::mem::take(&mut host.board_again))
-        })
+    /// A snapshot read at `edits` landed: whether it still is current, and whether another read was asked meanwhile. Answered later.
+    pub(crate) fn door_board_snapshot_landed(&self, edits: u64) -> impl std::future::Future<Output = Option<(bool, bool)>> + Send + 'static + use<> {
+        self.hcall_async("door_board_snapshot_landed", move |host| (edits == host.card_edits, std::mem::take(&mut host.board_again)))
     }
 
     pub(crate) fn door_board_refresh_end(&self) {
