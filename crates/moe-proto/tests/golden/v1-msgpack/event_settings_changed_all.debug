@@ -1,0 +1,49 @@
+Envelope {
+    v: ProtoVersion(
+        1,
+    ),
+    seq: 42,
+    ts: 1780000000000,
+    event: SettingsChanged {
+        project: Some(
+            "/work/demo",
+        ),
+        values: SettingsValues {
+            autopilot: Some(
+                true,
+            ),
+            gate: Some(
+                false,
+            ),
+            fsd: Some(
+                true,
+            ),
+            council_overturned: Some(
+                12,
+            ),
+            council: {
+                "product": CouncilPick {
+                    agent: Some(
+                        "claude",
+                    ),
+                    model: Some(
+                        "m1",
+                    ),
+                },
+                "risk": CouncilPick {
+                    agent: None,
+                    model: None,
+                },
+            },
+            attribution: Some(
+                "custom",
+            ),
+            attribution_commit: Some(
+                "Signed-off",
+            ),
+            attribution_pr: Some(
+                "Made with care",
+            ),
+        },
+    },
+}

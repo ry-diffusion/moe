@@ -1,7 +1,8 @@
 //! The wire contract between a Moe daemon and its clients (ADR 0049, section 3; typed by ADR 0058).
 //!
 //! No I/O and no async: only data types, their serde shape and a few pure helpers, so the
-//! crate builds for native and `wasm32-unknown-unknown`. Everything on the wire is JSON.
+//! crate builds for native and `wasm32-unknown-unknown`. The wire encoding is `MessagePack` with named fields in binary WebSocket frames (ADR 0063, module [`wire`]); the golden fixtures under
+//! `tests/golden/v1/` are JSON renderings of the same serde types, and `tests/golden/v1-msgpack/` holds the bytes.
 //!
 //! * Handshake: [`HelloFrame`] from the client, [`WelcomeFrame`] from the daemon.
 //! * Client to daemon: [`CommandFrame`] `{v, id, type, data}` carrying a [`Command`].
@@ -27,6 +28,7 @@ mod read_model;
 mod reply;
 mod settings;
 mod version;
+pub mod wire;
 
 pub use command::Command;
 pub use envelope::{CommandFrame, Envelope};

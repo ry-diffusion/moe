@@ -1,0 +1,46 @@
+Envelope {
+    v: ProtoVersion(
+        1,
+    ),
+    seq: 42,
+    ts: 1780000000000,
+    event: PermissionRequested {
+        session_id: "a1b2c3",
+        index: 5,
+        permission: Permission {
+            rpc_id: Num(
+                9,
+            ),
+            title: "Run a command",
+            command: Some(
+                "cargo test",
+            ),
+            tool: Some(
+                "Bash",
+            ),
+            target: Some(
+                "cargo test",
+            ),
+            session_always: false,
+            options: [
+                PermOption {
+                    id: "allow",
+                    name: "Allow",
+                    kind: "allow_once",
+                },
+                PermOption {
+                    id: "reject",
+                    name: "Reject",
+                    kind: "reject_once",
+                },
+            ],
+            answer: None,
+            questions: [],
+            picked: [],
+            page: 0,
+            other: [],
+            skipped: [],
+            cursor: 0,
+        },
+    },
+}

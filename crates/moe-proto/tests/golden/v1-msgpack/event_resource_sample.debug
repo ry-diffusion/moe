@@ -1,0 +1,12 @@
+Envelope {
+    v: ProtoVersion(
+        1,
+    ),
+    seq: 42,
+    ts: 1780000000000,
+    event: ResourceSample {
+        cpu_percent: 12.5,
+        mem_bytes: 1073741824,
+        processes: 214,
+    },
+}

@@ -8,5 +8,6 @@
   "conflict",
   "rate_limited",
   "busy",
-  "internal"
+  "internal",
+  "not_available"
 ]
