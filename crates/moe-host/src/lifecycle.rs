@@ -8,6 +8,7 @@ use std::path::PathBuf;
 use std::time::Duration;
 
 use crate::host::{Change, Host};
+use crate::settings::Settings;
 
 /// What the launch asks the system about each session, off the actor.
 pub struct LaunchProbe {
@@ -161,4 +162,39 @@ impl Host {
         self.load_settings_bg(crate::store::settings_generation());
         true
     }
+}
+
+/// The Host as a launch builds it (card #487): the settings, the permission rules, the agent accounts and the board's first read, in the
+/// state the actor starts from. The desktop's `Moe::new` and the daemon call this one function, so they cannot drift. The store's
+/// settings must be prefilled (`store::prefill_settings`) before `settings` is loaded.
+pub fn boot_host(s: &Settings, lang: moe_i18n::Lang, plugins: moe_plugins::Host, boot: crate::board::BoardSnapshot) -> Host {
+    let mut h = Host::with_plugins(plugins);
+    h.thinking_display = s.thinking_display.clone().unwrap_or_else(|| "summarized".into());
+    h.set_lang(lang);
+    h.plugin_overrides = s.plugins.clone();
+    h.plugin_approved = s.plugin_approved.clone();
+    h.perm_rules = crate::perm::load_rules();
+    h.check_watches = crate::checks::load();
+    h.keep_awake_mode = s.keep_awake.unwrap_or_default();
+    h.sleeps = crate::store::read("load sleeps", |db| db.setting("sleeps")).flatten().map_or_default(|t| moe_core::sleep::Sleeps::from_json(&t));
+    h.limit_mode = moe_core::sleep::LimitMode::from_code(s.limit_mode.as_deref());
+    h.auto_continue = s.auto_continue.unwrap_or(false);
+    h.agent_profiles = crate::accounts::load_profiles();
+    h.project_names = s.names.clone();
+    h.custom_icons = s.icons.clone();
+    h.projects.clone_from(&s.projects);
+    h.cards_by_id = std::sync::Arc::new(boot.cards.iter().map(|c| (c.id, c.clone())).collect());
+    h.cards_sorted = std::sync::Arc::new(crate::board::sorted_cards(boot.cards.iter().cloned()));
+    h.card_meta = std::sync::Arc::new(boot.meta);
+    h.council_cache = std::sync::Arc::new(boot.council);
+    h
+}
+
+/// What a quit writes, the one routine of the app's quit and of the daemon's SIGTERM (card #487): every changed session to the writer, then
+/// wait for it (bounded at 30 s by `store::flush`). The mailbox is FIFO, so what was posted before the quit is saved too.
+pub fn quit_save(host: &crate::actor::HostHandle) -> (crate::store::QuitStats, Duration) {
+    let started = std::time::Instant::now();
+    let stats = host.read("quit_save", Host::save_all).unwrap_or_default();
+    crate::store::flush();
+    (stats, started.elapsed())
 }
