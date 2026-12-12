@@ -281,12 +281,6 @@ impl Moe {
         cx.notify();
     }
 
-    /// Host side of `AnswerPermission`: the permission buttons reach it through the client (see `write.rs`).
-    pub(super) fn apply_permission_answer(&mut self, sid: u64, idx: usize, option: usize, cx: &mut Context<Self>) {
-        self.edit(sid, SessionEdit::AnswerPermission { idx, option });
-        cx.notify();
-    }
-
     /// The current session's open `AskUserQuestion` item.
     pub fn pending_ask(&self) -> Option<(u64, usize)> {
         self.cur().and_then(|s| s.t.items.iter().rposition(|it| matches!(it, Item::Permission(p) if p.answer.is_none() && !p.questions.is_empty())).map(|i| (s.id, i)))
@@ -332,21 +326,13 @@ impl Moe {
         let Some(Item::Permission(p)) = s.transcript().items.get(idx) else { return };
         let Some(answers) = p.answers().filter(|_| p.answer.is_none()) else { return };
         let cmd = moe_proto::Command::AnswerPermission { session_id: s.key().to_string(), index: idx, option_id: None, answers: Some(answers.into_iter().collect()), remember: None };
-        if self.ui_command(cmd, cx).is_err() {
-            return;
-        }
+        self.answer_permission_command(&cmd, None, cx).detach();
         self.ask_other.update(cx, |st, cx| st.set_value("", window, cx));
         // The card turns into a line; the keyboard goes back to the composer.
         if self.ask_focus.contains_focused(window, cx) {
             self.composer.update(cx, |st, cx| st.focus(window, cx));
         }
         cx.notify();
-    }
-
-    /// Host side of `AnswerPermission { answers }`: the form's answers go back to the agent and the card shows them.
-    pub(super) fn apply_answers(&mut self, sid: u64, idx: usize, answers: &moe_proto::Answers) {
-        let skipped = self.i18n.t("ask-skipped");
-        self.edit(sid, SessionEdit::AnswerQuestions { idx, answers: answers.clone(), skipped_label: skipped });
     }
 
     /// Sends the orchestrator's pending suggestion (Lite mode, or after the round limit).

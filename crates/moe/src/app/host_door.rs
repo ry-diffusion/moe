@@ -251,12 +251,6 @@ impl Moe {
         host.apply_new_session_choices(key, &model, &effort, &perm_mode);
         });
     }
-
-    pub(crate) fn door_answer_plan(&self, sid: u64, index: usize, option_id: Option<&str>, answers: bool, remember: Option<moe_proto::Remember>) -> Result<moe_host::write::AnswerPlan, moe_proto::ProtoError> {
-        self.hread("door_answer_plan", move |host| {
-        host.answer_plan(sid, index, option_id, answers, remember)
-        })
-    }
 }
 
 impl Moe {
@@ -1163,10 +1157,10 @@ impl Moe {
 
 impl Moe {
     // ---- permission rules, MCP and the host's change channel (card #464) ----
-    pub(crate) fn door_apply_rule_answer(&mut self, sid: u64, idx: usize, verdict: moe_core::permrules::Verdict, project: &str, lang: moe_i18n::Lang) -> bool {
-        self.hcall("door_apply_rule_answer", move |host| {
-        host.apply_rule_answer(sid, idx, verdict, project, &moe_i18n::I18n::new(lang))
-        })
+    /// `AnswerPermission` as one message (card #537): the Host decides the plan and applies it in order; the answer is a future.
+    #[allow(clippy::too_many_arguments)]
+    pub(crate) fn door_answer_permission(&self, sid: u64, index: usize, option_id: Option<String>, answers: Option<moe_proto::Answers>, remember: Option<moe_proto::Remember>, project: String, skipped: String, lang: moe_i18n::Lang) -> impl std::future::Future<Output = Option<Result<(), moe_proto::ProtoError>>> + Send + 'static + use<> {
+        self.hcall_async("door_answer_permission", move |host| host.answer_permission(sid, index, option_id, answers, remember, &project, skipped, &moe_i18n::I18n::new(lang)))
     }
 
     pub(crate) fn door_set_perm_rules(&self, rules: Vec<moe_core::permrules::PermRule>) {
