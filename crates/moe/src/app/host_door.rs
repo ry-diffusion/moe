@@ -739,9 +739,10 @@ impl Moe {
             .collect()
     }
 
-    /// The workers that never got their first turn (no holder, no ACP session, no agent output), with their card.
-    pub(crate) fn door_unbriefed_workers(&self) -> Vec<(u64, i64)> {
-        self.snap.sessions.iter().filter(|s| s.role == "worker" && s.acp_id.is_none() && s.queued.is_empty() && moe_host::orchestra::cards::needs_brief(s.archived, &s.t.items, moe_host::orchestra::cards::ran_before(&s.t)) && !moe_acp::hold::alive(&s.key)).filter_map(|s| Some((s.id, s.card_id?))).collect()
+    /// The workers that never got their first turn, asked of the Host (the live sessions, not the snapshot: it may predate the launch load).
+    pub(crate) fn door_unbriefed_workers(&self) -> impl std::future::Future<Output = Vec<(u64, i64)>> + Send + 'static + use<> {
+        let reply = self.hcall_async("door_unbriefed_workers", |host| host.unbriefed_workers());
+        async move { reply.await.unwrap_or_default() }
     }
 
     /// The session's role (`None` when there is no such session).

@@ -105,6 +105,12 @@ pub fn ran_before(t: &moe_core::Transcript) -> bool {
     t.usage.turns > 0 || t.resume.is_some()
 }
 
+/// Whether the session's own state says its brief never went out. A transcript that is not in (still loading, or unreadable) says
+/// nothing: its items and counters are the empty placeholder, which looks exactly like a worker that never ran (card #558, #494).
+pub fn session_unbriefed(s: &crate::session::Session) -> bool {
+    s.transcript_loaded && !s.transcript_unreadable && needs_brief(s.archived, &s.t.items, ran_before(&s.t))
+}
+
 /// Nothing but what Moe itself sent: the agent never answered, so the first turn never started.
 pub fn first_turn_never_started(items: &moe_core::Items) -> bool {
     items.iter().all(|i| matches!(i, moe_core::Item::User { .. }))
@@ -616,6 +622,12 @@ pub struct CardMoved {
 }
 
 impl Host {
+    /// The workers that never got their first turn (no holder, no ACP session, no agent output), with their card. Read on the actor, from
+    /// the live sessions: the shell's snapshot can still hold the empty placeholder transcripts of the launch (card #558).
+    pub fn unbriefed_workers(&self) -> Vec<(u64, i64)> {
+        self.sessions.iter().filter(|s| s.role == "worker" && s.acp_id.is_none() && s.queued.is_empty() && session_unbriefed(s) && !moe_acp::hold::alive(&s.key)).filter_map(|s| Some((s.id, s.card_id?))).collect()
+    }
+
     /// A move from the UI, whole on the actor: the cards cache changes, the write is queued on moe-io and the plan of what follows is
     /// made, in one message. The refusal is the one [`Self::move_card_unfenced`] gives (no such card, bad lane), and changes nothing.
     pub fn move_card_planned(&mut self, id: i64, lane: &str, note: Option<&str>) -> Result<CardMoved, String> {
@@ -782,6 +794,31 @@ mod plan_tests {
         s.card_id = Some(9);
         s.running = running;
         s
+    }
+
+    /// #558 (the #494 case at launch): the session's transcript is still the empty placeholder (turns 0, no resume token, no items)
+    /// while its brief went out days ago. Only a loaded transcript may say the brief never went out.
+    #[test]
+    fn launch_resumes_only_a_loaded_worker_whose_brief_truly_never_went_out() {
+        let mut h = Host::new();
+        let mut waiting = worker("k", false);
+        waiting.transcript_loaded = false; // read in the background after launch: items [], turns 0, resume None
+        h.sessions = vec![waiting];
+        assert!(h.unbriefed_workers().is_empty(), "needs_you card, brief delivered, transcript not in yet: not resumed");
+        // The transcript lands with the brief and the agent's answers: still not resumed.
+        let mut t = moe_core::Transcript::default();
+        t.push_user("brief".into(), vec![]);
+        t.items.push(moe_core::Item::Agent { text: "done".into(), images: vec![] });
+        h.sessions[0].apply_transcript(Ok(t));
+        assert!(h.unbriefed_workers().is_empty(), "loaded, agent answered");
+        // Truly undelivered: loaded, only the brief Moe wrote (or nothing at all), no turn, no token.
+        let mut t = moe_core::Transcript::default();
+        t.push_user("brief".into(), vec![]);
+        h.sessions[0].t = t;
+        assert_eq!(h.unbriefed_workers(), vec![(1, 9)], "brief truly undelivered: still resumed");
+        // An unreadable transcript says nothing either.
+        h.sessions[0].transcript_unreadable = true;
+        assert!(h.unbriefed_workers().is_empty());
     }
 
     #[test]
