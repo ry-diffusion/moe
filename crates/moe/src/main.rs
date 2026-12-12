@@ -264,6 +264,19 @@ fn main() -> Result<()> {
         previous(info);
     }));
     tracing::info!(version = moe_core::version::full(), commit = env!("MOE_GIT"), "moe starting");
+    // One owner of the store (ADR 0062): a running `moe-daemon` keeps the desktop out. A desktop with no daemon behaves as before: another
+    // desktop instance holding the lock is not a reason to refuse here.
+    let _store_owner = match moe_host::ownership::acquire(&moe_db::data_dir(), moe_host::ownership::Owner::Desktop) {
+        Ok(owner) => Some(owner),
+        Err(e) if e.held_by_daemon() => {
+            tracing::error!(error = %e, "not starting: the daemon owns the store");
+            return Err(eyre!("{e}"));
+        }
+        Err(e) => {
+            tracing::warn!(error = %e, "store ownership not taken; starting as before");
+            None
+        }
+    };
 
     gpui::application().with_assets(assets::Assets).run(|cx: &mut App| {
         moe_ui::platform::install(cx, native_platform::Native);
