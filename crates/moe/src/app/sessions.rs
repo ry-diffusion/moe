@@ -344,14 +344,18 @@ impl Moe {
 
     /// Collapses or expands the queued messages of a session (a write the composer asks for).
     pub fn toggle_queue_collapsed(&mut self, sid: u64, cx: &mut Context<Self>) {
-        if self.edit(sid, SessionEdit::ToggleQueueCollapsed).is_some() {
-            cx.notify();
-        }
+        self.post_edit(sid, SessionEdit::ToggleQueueCollapsed);
+        cx.notify();
     }
 
     /// Changes session `sid` by naming the change; the host applies it (card #462). The shell holds no `&mut Session`.
     pub fn edit(&mut self, sid: u64, edit: SessionEdit) -> Option<Edited> {
         self.door_edit(sid, edit)
+    }
+
+    /// [`Self::edit`] for a change whose answer nobody reads: posted, never waited for (card #554).
+    pub fn post_edit(&self, sid: u64, edit: SessionEdit) {
+        self.door_edit_post(sid, edit);
     }
 
     pub fn toggle_open(&mut self, sid: u64, idx: usize, cx: &mut Context<Self>) {
@@ -471,7 +475,7 @@ impl Moe {
         let id = self.create_background_session(agent, cwd, parent, branch, cx);
         if parent.is_none() {
             let (model, effort) = (self.new_model.take(), self.new_effort.take());
-            self.edit(id, SessionEdit::SetChoice { model, effort });
+            self.post_edit(id, SessionEdit::SetChoice { model, effort });
             if let Some(key) = self.sessions().get(id).map(|s| s.key().to_string()) {
                 let at = self.current_screen();
                 self.nav.record(&at, Screen::Session(key));
