@@ -116,6 +116,8 @@ pub struct Moe {
     pub notifications: bool,
     /// ntfy topic URL for phone pushes (secret, never logged); `None` = off.
     pub push_url: Option<String>,
+    /// The embedded daemon's listener controller (card #546), made the first time Settings needs it. Off at every start.
+    pub(crate) remote: std::cell::OnceCell<Result<Arc<moe_daemon::remote::Remote>, String>>,
     /// Claude's --thinking-display: summarized, highlights or omitted.
     /// Permission mode for the next new session.
     pub new_perm_mode: String,
@@ -362,6 +364,7 @@ impl Moe {
             thinking_expanded: s.thinking.unwrap_or(false),
             notifications: s.notifications.unwrap_or(true),
             push_url: s.push_url.clone().filter(|u| crate::push::valid_url(u).is_ok()),
+            remote: std::cell::OnceCell::new(),
             new_model: None,
             new_perm_mode: s.perm_mode.clone().unwrap_or_else(|| "default".into()),
             window_quiet_sent: None,

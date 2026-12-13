@@ -118,6 +118,7 @@ pub struct SettingsWindow {
     probe: SettingsProbe,
     role_picks: RolePicks,
     push_ui: crate::settings_push::PushUi,
+    remote_ui: Option<Entity<crate::settings_remote::RemoteSection>>,
     last_fp: Option<SettingsFingerprint>,
     _sub: Subscription,
     _sub_focus: Subscription,
@@ -178,6 +179,7 @@ impl SettingsWindow {
             probe: SettingsProbe::default(),
             role_picks: RolePicks::default(),
             push_ui: crate::settings_push::PushUi::default(),
+            remote_ui: None,
             last_fp: None,
             _sub,
             _sub_focus,
@@ -200,6 +202,9 @@ impl SettingsWindow {
 }
 
 impl SettingsWindow {
+    pub fn remote_ui_mut(&mut self) -> &mut Option<Entity<crate::settings_remote::RemoteSection>> {
+        &mut self.remote_ui
+    }
     pub fn push_ui_mut(&mut self) -> &mut crate::settings_push::PushUi {
         &mut self.push_ui
     }
@@ -303,6 +308,7 @@ impl Render for SettingsWindow {
         let rules_page = crate::settings_rules::page(self, &projects, &i18n, p, window, cx);
         let perms_page = crate::settings_permissions::page(self, &i18n, p, cx);
         let push_item = crate::settings_push::item(self, &i18n, p, window, cx);
+        let remote_item = crate::settings_remote::item(self, &i18n, cx);
         let m = self.main.read(cx);
         let i = &m.i18n;
         let main_window = self.main_window;
@@ -434,6 +440,7 @@ impl Render for SettingsWindow {
                     .description(i.t("set-notifications-hint")),
                 )
                 .item(push_item)
+                .item(remote_item)
                 .item(
                     SettingItem::new(
                         i.t("set-blast-radius"),
