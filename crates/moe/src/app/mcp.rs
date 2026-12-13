@@ -4,7 +4,7 @@ use futures::channel::mpsc;
 use gpui::Context;
 use serde_json::json;
 use super::*;
-use moe_host::mcp::{McpPrepared, Planned};
+use moe_host::mcp::McpPrepared;
 
 impl Moe {
     // ---- sessions MCP -------------------------------------------------------
@@ -152,6 +152,7 @@ impl Moe {
                 moe_host::mcp_serve::UiEffect::Moved(moved) => {
                     self.after_card_moved(moved, cx);
                 }
+                moe_host::mcp_serve::UiEffect::Repaint => {}
             }
         }
         cx.notify();
@@ -161,21 +162,8 @@ impl Moe {
         tracing::info!(tool = %req.tool, from = ?req.from, "sessions MCP call");
         let a = &req.args;
         let from = prep.auth.session;
-        // Targets by key or alias only: a numeric id from before a restart would silently name another session (resolved by the Host).
-        let target = prep.target.unwrap_or_else(|| Err("session_id is required".into()));
         match req.tool.as_str() {
             t if moe_host::mcp_serve::serves(t) => Err(format!("{t} answers through the shared Host handler (handle_mcp_step)")),
-            "send_message" => {
-                let id = target?;
-                let msg = a["message"].as_str().ok_or("message is required")?;
-                let priority = a["priority"].as_str().unwrap_or("next");
-                // The Host decided how and who from in the prepare message (card #537).
-                let Planned { how, sender, unarchived } = prep.delivery.unwrap_or_else(|| Err("no delivery plan".into()))?;
-                if unarchived {
-                    cx.notify();
-                }
-                self.deliver_planned(from, false, id, msg.to_string(), vec![], vec![], priority, how, sender, cx).map(|d| d.text)
-            }
             "spawn_task" | "start_session" => {
                 let prompt = a["prompt"].as_str().ok_or("prompt is required")?.to_string();
                 let key = self.start_session(from, a["title"].as_str(), Some(prompt), a["agent"].as_str(), a["cwd"].as_str().map(PathBuf::from), cx);

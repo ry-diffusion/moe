@@ -14,7 +14,7 @@ use moe_acp::AgentKind;
 use moe_core::{Img, Level};
 use moe_i18n::{I18n, Lang};
 
-pub(crate) use moe_host::edit::{AskEdit, Edited, Place, SessionEdit};
+pub(crate) use moe_host::edit::{AskEdit, Edited, SessionEdit};
 #[cfg(test)]
 use moe_host::session::Session;
 use moe_host::settings::Settings;
@@ -205,7 +205,6 @@ pub struct Moe {
     /// The launch load of transcripts finished and the sessions were reattached (card #285).
     pub(crate) launched: bool,
     /// Repeated identical messages between two sessions (card #160).
-    pub loop_guard: moe_core::loopguard::LoopGuard,
     /// The composer starts with "/": the command list is showing.
     pub slash_open: bool,
     /// The highlighted row of that list.
@@ -414,7 +413,6 @@ impl Moe {
             board_prefs_cache: std::cell::RefCell::default(),
             board_lanes_scroll: gpui::ScrollHandle::new(),
             launched: false,
-            loop_guard: moe_core::loopguard::LoopGuard::default(),
             slash_open: false,
             slash_sel: 0,
             mention_cache: HashMap::new(),

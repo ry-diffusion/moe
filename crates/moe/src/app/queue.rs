@@ -1,10 +1,8 @@
 
 use gpui::{Context, Window};
-use moe_core::Img;
-use serde_json::json;
 
 use moe_host::session::PendingMessage;
-use moe_host::queue::{ChangeDone, QueuePlan, SteerDone};
+use moe_host::queue::{ChangeDone, QueuePlan};
 use super::*;
 
 impl Moe {
@@ -37,28 +35,10 @@ impl Moe {
         self.door_send_queued(sid);
     }
 
+    /// The Host steers the message and flushes the queue once the agent settled it (card #560); the shell only repaints.
     pub(super) fn steer(&mut self, sid: u64, mid: u64, now: bool, cx: &mut Context<Self>) {
-        let begin = self.door_begin_steer(sid, mid, |m| steer_blocks(&m.text, &m.images, &m.files));
-        cx.spawn(async move |this, cx| {
-            let Some((unarchived, Some(Edited::Steer(req)))) = begin.await else { return };
-            if unarchived {
-                this.update(cx, |_, cx| cx.notify()).ok();
-            }
-            let Some(req) = req else { return };
-            let rx = req.client.steer(&req.acp, &req.blocks, mid, now);
-            let generation = req.generation;
-            let reply = moe_acp::flat(rx.await);
-            let Ok(settle) = this.update(cx, |this, _| this.door_edit_async(sid, SessionEdit::SteerReply { generation, mid, reply })) else { return };
-            let settle = settle.await;
-            this.update(cx, |this, cx| {
-                if matches!(settle, Some(Edited::SteerDone(SteerDone::Settled))) {
-                    this.send_queued(sid, cx);
-                    cx.notify();
-                }
-            })
-            .ok();
-        })
-        .detach();
+        self.hpost("steer", move |host| host.steer(sid, mid, now));
+        cx.notify();
     }
 
     pub fn queue_action(&mut self, sid: u64, mid: u64, action: moe_host::queue::QueueAction, window: &mut Window, cx: &mut Context<Self>) {
@@ -127,81 +107,6 @@ impl Moe {
         self.follow = true;
         self.list.set_follow_mode(gpui::FollowMode::Tail);
         cx.notify();
-    }
-}
-
-/// Content blocks for `_moe/steer`: appends each design reference's `prompt_block` to the text,
-/// matching `send_user_inner`, followed by the image blocks.
-fn steer_blocks(text: &str, images: &[Img], files: &[moe_core::FileRef]) -> Vec<serde_json::Value> {
-    let mut blocks = Vec::new();
-    let sent = crate::design_ref::prompt_text_with_designs(text, images);
-    if !sent.is_empty() {
-        blocks.push(json!({"type": "text", "text": sent}));
-    }
-    blocks.extend(images.iter().map(Img::to_block));
-    blocks.extend(files.iter().map(moe_core::FileRef::block));
-    blocks
-}
-
-#[cfg(test)]
-mod tests {
-    use std::sync::Arc;
-
-    use moe_core::{DesignMeta, Img};
-
-    use super::steer_blocks;
-
-    fn design_img() -> Img {
-        let mut im = Img::new("image/png", vec![0x89, b'P', b'N', b'G']);
-        im.design = Some(Arc::new(DesignMeta {
-            doc: "doc-1".into(),
-            doc_name: "Checkout.figcraft".into(),
-            frame: 10,
-            frame_name: "Hero".into(),
-            layer: Some((42, "Buy button".into())),
-            facts: "160×44 fill #0066ff radius 8".into(),
-            context: "{\"role\":\"cta\"}".into(),
-        }));
-        im
-    }
-
-    #[test]
-    fn steer_blocks_appends_design_prompt_block_with_text() {
-        let blocks = steer_blocks("Make this pill-shaped", &[design_img()], &[]);
-        assert_eq!(blocks.len(), 2);
-        assert_eq!(blocks[0]["type"], "text");
-        let sent = blocks[0]["text"].as_str().expect("text block");
-        assert!(sent.starts_with("Make this pill-shaped\n\n[Design reference]\n"));
-        assert!(sent.contains("document: Checkout.figcraft"));
-        assert!(sent.contains("frame: Hero (id 10)"));
-        assert!(sent.contains("layer: Buy button (id 42)"));
-        assert!(sent.contains("details: 160×44 fill #0066ff radius 8"));
-        assert!(sent.contains("design_context: {\"role\":\"cta\"}"));
-        assert_eq!(blocks[1]["type"], "image");
-        assert_eq!(blocks[1]["mimeType"], "image/png");
-    }
-
-    #[test]
-    fn steer_blocks_emits_design_prompt_block_without_user_text() {
-        let blocks = steer_blocks("", &[design_img()], &[]);
-        assert_eq!(blocks.len(), 2);
-        let sent = blocks[0]["text"].as_str().expect("text block");
-        assert!(sent.starts_with("[Design reference]\n"));
-        assert!(sent.contains("document: Checkout.figcraft"));
-        assert!(sent.contains("layer: Buy button (id 42)"));
-        assert_eq!(blocks[1]["type"], "image");
-    }
-
-    #[test]
-    fn steer_blocks_keeps_plain_messages_unchanged() {
-        let blocks = steer_blocks("Hello", &[Img::new("image/png", vec![1, 2, 3])], &[]);
-        assert_eq!(blocks.len(), 2);
-        assert_eq!(blocks[0], serde_json::json!({"type": "text", "text": "Hello"}));
-        assert_eq!(blocks[1]["type"], "image");
-
-        let only_img = steer_blocks("", &[Img::new("image/png", vec![1, 2, 3])], &[]);
-        assert_eq!(only_img.len(), 1);
-        assert_eq!(only_img[0]["type"], "image");
     }
 }
 
