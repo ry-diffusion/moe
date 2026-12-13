@@ -3,7 +3,7 @@
 
 
 use gpui::Context;
-use moe_core::sleep::{self, Wake};
+use moe_core::sleep;
 
 use super::Moe;
 
@@ -45,24 +45,15 @@ impl Moe {
         self.door_wake_due();
     }
 
-    /// What the Host did to the sleeps (card #509): the shell shows the toast, tells the orchestrators and sends what a woken session sends.
+    /// What the Host did to the sleeps (card #509): the shell only shows the toasts; the Host tells the orchestrators and sends what a woken session sends (card #563).
     pub(super) fn apply_sleep_effect(&mut self, e: moe_host::sleep_host::SleepEffect, cx: &mut Context<Self>) {
         use moe_host::sleep_host::SleepEffect;
         match e {
             SleepEffect::SuggestMigration { agent, profile } => self.suggest_quota_migration_from(agent, profile.as_deref(), cx),
-            SleepEffect::Asleep { agent, until, sessions, first, projects } => {
+            SleepEffect::Asleep { agent } => {
                 self.toasts.dismiss(crate::toast::APP, &format!("quota-{}", agent.code()));
-                if first {
-                    let note = format!("{} is out of quota until {}; {sessions} sessions sleeping, they resume on their own.", agent.name(), Self::sleep_clock(until));
-                    for p in projects {
-                        self.notify_coordinator(&p, note.clone(), false, cx);
-                    }
-                }
                 cx.notify();
             }
-            SleepEffect::Send { sid, wake: Wake::Queued } => self.send_queued(sid, cx),
-            SleepEffect::Send { sid, wake: Wake::Continue } => self.send_user(sid, "continue".into(), vec![], cx),
-            SleepEffect::Send { wake: Wake::Idle, .. } => {}
         }
     }
 
