@@ -300,6 +300,21 @@ mod table_tests {
         assert!((after - wide).abs() < 1., "a word was broken: {after} vs {wide}");
     }
 
+    /// No word is cut: with every cell one word or one short phrase, a row that wrapped would be taller than the
+    /// same row alone, so the table is exactly its rows (header + body) tall, at any width, for the joined
+    /// split table and the narrow header alike.
+    #[gpui::test]
+    fn no_word_of_the_tables_is_broken_at_any_width(cx: &mut gpui::TestAppContext) {
+        let split = "| Pasta apagada | O que era | Tamanho |\n|---|---|---|\n| `/tmp/fcmeasure/target` | build | 29 GB |\n";
+        for md in [NARROW, LONG_WORD, split] {
+            let reference = table_height(md, 2000., true, cx);
+            for width in [100., 160., 240., 400., 700.] {
+                let h = table_height(md, width, true, cx);
+                assert!((h - reference).abs() < 1., "a word wrapped at {width}px: {h} vs {reference} in {md:?}");
+            }
+        }
+    }
+
     /// The reported answer, stored as two `Item::Agent`s around a turn end, is one table once joined.
     #[gpui::test]
     fn a_table_split_between_two_items_renders_as_one(cx: &mut gpui::TestAppContext) {
