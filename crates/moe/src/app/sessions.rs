@@ -88,14 +88,6 @@ impl Moe {
         }
     }
 
-    /// Every changed session to the database on quit or restart: rows in one transaction, loaded
-    /// transcripts after them (card #333). Returns what was queued. Called once per quit by
-    /// `save_sessions`: a restart tool or autopilot must not save first (card #335), or a session
-    /// that changed in between is saved twice.
-    pub fn save_all(&self) -> moe_host::store::QuitStats {
-        self.door_save_all()
-    }
-
     pub fn save(&self, sid: u64) {
         let _g = crate::slow::guard("save");
         self.door_save(sid);
