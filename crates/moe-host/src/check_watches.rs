@@ -56,33 +56,18 @@ impl Host {
         match args["action"].as_str().unwrap_or("start") {
             "list" => Ok(serde_json::json!(self.watches_of(&session)).to_string()),
             "stop" => {
-                let id = args["id"]
-                    .as_str()
-                    .ok_or("id is required to stop a monitor")?;
+                let id = args["id"].as_str().ok_or("id is required to stop a monitor")?;
                 self.watch_stop(&session, id)?;
                 Ok(format!("Stopped check monitor {id}"))
             }
             "start" => {
-                let repo = args["repo"]
-                    .as_str()
-                    .ok_or("repo is required (owner/repository)")?;
-                let pr = args["pr"]
-                    .as_u64()
-                    .ok_or("pr is required (positive number)")?;
-                match self.watch_start(
-                    &session,
-                    repo,
-                    pr,
-                    args["on_finish"].as_str().unwrap_or_default(),
-                )? {
-                    WatchStart::Existing(id) => Ok(format!(
-                        "Monitor {id} already watches {repo}#{pr}. End your turn; Moe will notify this session once. Do not poll."
-                    )),
+                let repo = args["repo"].as_str().ok_or("repo is required (owner/repository)")?;
+                let pr = args["pr"].as_u64().ok_or("pr is required (positive number)")?;
+                match self.watch_start(&session, repo, pr, args["on_finish"].as_str().unwrap_or_default())? {
+                    WatchStart::Existing(id) => Ok(format!("Monitor {id} already watches {repo}#{pr}. End your turn; Moe will notify this session once. Do not poll.")),
                     WatchStart::Registered(id) => {
                         tracing::info!(id, repo, pr, sid, "GitHub check monitor registered");
-                        Ok(format!(
-                            "Monitor {id} watches {repo}#{pr} every 30 seconds in Moe, survives restart, and expires after 24 hours. End your turn; Moe will notify this session once when checks pass/fail, the PR closes, or monitoring fails. Do not poll. Use watch_pr action=list or action=stop with this id."
-                        ))
+                        Ok(format!("Monitor {id} watches {repo}#{pr} every 30 seconds in Moe, survives restart, and expires after 24 hours. End your turn; Moe will notify this session once when checks pass/fail, the PR closes, or monitoring fails. Do not poll. Use watch_pr action=list or action=stop with this id."))
                     }
                 }
             }
@@ -93,10 +78,7 @@ impl Host {
     /// Applies what the probes found, saves it and decides the delivery: which finished watches send a note (and to which session, which
     /// comes back from an automatic archive first) and which are dropped. All on the live registry and sessions, in one message.
     /// The registry is saved before any note goes out, so a completion outlives a quit between the note and the removal.
-    pub fn check_results(
-        &mut self,
-        results: Vec<(String, Result<Option<String>, String>)>,
-    ) -> Result<CheckDelivery, String> {
+    pub fn check_results(&mut self, results: Vec<(String, Result<Option<String>, String>)>) -> Result<CheckDelivery, String> {
         self.apply_check_results(results)?;
         let mut plan = CheckDelivery::default();
         for w in self.check_watches.clone() {
@@ -108,10 +90,7 @@ impl Host {
             if let Some(s) = self.watch_session(&w.session, &marker) {
                 self.auto_unarchive(s.id);
             }
-            let Some(s) = self
-                .watch_session(&w.session, &marker)
-                .filter(|s| !s.archived)
-            else {
+            let Some(s) = self.watch_session(&w.session, &marker).filter(|s| !s.archived) else {
                 plan.remove.push(w.id);
                 continue;
             };
@@ -119,46 +98,24 @@ impl Host {
                 continue;
             }
             if !s.delivered {
-                tracing::info!(
-                    id = w.id,
-                    sid = s.id,
-                    repo = w.repo,
-                    pr = w.pr,
-                    "GitHub check monitor completed"
-                );
-                plan.notes.push(CheckNote {
-                    sid: s.id,
-                    id: w.id.clone(),
-                    repo: w.repo.clone(),
-                    pr: w.pr,
-                    message: w.message(),
-                });
+                tracing::info!(id = w.id, sid = s.id, repo = w.repo, pr = w.pr, "GitHub check monitor completed");
+                plan.notes.push(CheckNote { sid: s.id, id: w.id.clone(), repo: w.repo.clone(), pr: w.pr, message: w.message() });
             }
             plan.remove.push(w.id);
         }
         if !plan.notes.is_empty() {
-            checks::save(&self.check_watches).inspect_err(
-                |error| tracing::error!(%error, "could not persist completion before delivery"),
-            )?;
+            checks::save(&self.check_watches).inspect_err(|error| tracing::error!(%error, "could not persist completion before delivery"))?;
         }
         Ok(plan)
     }
 
     /// The key of a live (not archived) session, for the monitors it owns.
     fn watch_session_key(&self, sid: u64) -> Result<String, String> {
-        self.sessions
-            .iter()
-            .find(|s| s.id == sid && !s.archived)
-            .map(|s| s.key.clone())
-            .ok_or_else(|| "calling session is gone".to_string())
+        self.sessions.iter().find(|s| s.id == sid && !s.archived).map(|s| s.key.clone()).ok_or_else(|| "calling session is gone".to_string())
     }
 
     fn watches_of(&self, session: &str) -> Vec<Watch> {
-        self.check_watches
-            .iter()
-            .filter(|w| w.session == session)
-            .cloned()
-            .collect()
+        self.check_watches.iter().filter(|w| w.session == session).cloned().collect()
     }
 
     fn watch_stop(&mut self, session: &str, id: &str) -> Result<(), String> {
@@ -172,25 +129,12 @@ impl Host {
         Ok(())
     }
 
-    fn watch_start(
-        &mut self,
-        session: &str,
-        repo: &str,
-        pr: u64,
-        on_finish: &str,
-    ) -> Result<WatchStart, String> {
-        if let Some(w) = self
-            .check_watches
-            .iter()
-            .find(|w| w.session == session && w.repo == repo && w.pr == pr)
-        {
+    fn watch_start(&mut self, session: &str, repo: &str, pr: u64, on_finish: &str) -> Result<WatchStart, String> {
+        if let Some(w) = self.check_watches.iter().find(|w| w.session == session && w.repo == repo && w.pr == pr) {
             return Ok(WatchStart::Existing(w.id.clone()));
         }
         if self.check_watches.len() >= checks::LIMIT {
-            return Err(format!(
-                "at most {} check monitors can run at once",
-                checks::LIMIT
-            ));
+            return Err(format!("at most {} check monitors can run at once", checks::LIMIT));
         }
         let watch = Watch::new(session.to_string(), repo, pr, on_finish)?;
         let id = watch.id.clone();
@@ -203,19 +147,12 @@ impl Host {
 
     /// The watches still waiting for a result.
     pub fn watches_pending(&self) -> Vec<Watch> {
-        self.check_watches
-            .iter()
-            .filter(|w| w.result.is_none())
-            .cloned()
-            .collect()
+        self.check_watches.iter().filter(|w| w.result.is_none()).cloned().collect()
     }
 
     /// Applies probe results (a canceled/replaced wait ignores an older in-flight query) and saves when something changed.
     /// `Err` when the save failed.
-    fn apply_check_results(
-        &mut self,
-        results: Vec<(String, Result<Option<String>, String>)>,
-    ) -> Result<(), String> {
+    fn apply_check_results(&mut self, results: Vec<(String, Result<Option<String>, String>)>) -> Result<(), String> {
         let mut changed = false;
         for (id, result) in results {
             if let Some(w) = self.check_watches.iter_mut().find(|w| w.id == id) {
@@ -224,23 +161,14 @@ impl Host {
                 changed |= *w != before;
             }
         }
-        if changed {
-            checks::save(&self.check_watches)
-        } else {
-            Ok(())
-        }
+        if changed { checks::save(&self.check_watches) } else { Ok(()) }
     }
 
     /// The session of a watch (by its key) as delivery sees it; `marker` is the start of the completion note.
     fn watch_session(&self, key: &str, marker: &str) -> Option<WatchSession> {
         let s = self.sessions.iter().find(|s| s.key == key)?;
         let delivered = s.t.items.iter().any(|item| matches!(item, Item::User { text, system: Some(kind), .. } if kind == "note" && text.starts_with(marker)));
-        Some(WatchSession {
-            id: s.id,
-            archived: s.archived,
-            busy: s.turn_active() || !s.queued.is_empty(),
-            delivered,
-        })
+        Some(WatchSession { id: s.id, archived: s.archived, busy: s.turn_active() || !s.queued.is_empty(), delivered })
     }
 
     /// Drops the delivered or orphaned watches and saves.

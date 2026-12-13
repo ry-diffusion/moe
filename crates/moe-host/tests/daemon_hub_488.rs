@@ -34,18 +34,9 @@ done"#;
         let file = dir.join("agent.sh");
         std::fs::write(&file, script).unwrap();
         let (tx, events) = futures::channel::mpsc::unbounded();
-        let client =
-            Client::spawn_command_with_env("/bin/sh", &[file.display().to_string()], &dir, tx, &[])
-                .unwrap();
-        let (acp, _) =
-            futures::executor::block_on(client.open_session(&dir, vec![], serde_json::json!({})))
-                .unwrap();
-        Self {
-            dir,
-            client,
-            acp,
-            _events: events,
-        }
+        let client = Client::spawn_command_with_env("/bin/sh", &[file.display().to_string()], &dir, tx, &[]).unwrap();
+        let (acp, _) = futures::executor::block_on(client.open_session(&dir, vec![], serde_json::json!({}))).unwrap();
+        Self { dir, client, acp, _events: events }
     }
 
     fn prompts(&self) -> String {
@@ -59,6 +50,7 @@ impl Drop for Fake {
         let _ = std::fs::remove_dir_all(&self.dir);
     }
 }
+
 
 use moe_host::hub::{Client as _, Hub, Transport};
 use moe_host::hub_serve::Shell;
@@ -77,18 +69,9 @@ fn barrier(h: &HostHandle) {
     h.test_read("barrier", |_| ()).expect("the actor answers");
 }
 
-fn wait_turn_end(
-    h: &HostHandle,
-    changes: &mut futures::channel::mpsc::UnboundedReceiver<Change>,
-    sid: u64,
-) {
+fn wait_turn_end(h: &HostHandle, changes: &mut futures::channel::mpsc::UnboundedReceiver<Change>, sid: u64) {
     loop {
-        if h.test_read("idle", move |host| {
-            host.session(sid)
-                .is_some_and(|s| !s.running && s.turn_started.is_none())
-        })
-        .unwrap()
-        {
+        if h.test_read("idle", move |host| host.session(sid).is_some_and(|s| !s.running && s.turn_started.is_none())).unwrap() {
             return;
         }
         let next = smol::block_on(smol::future::or(async { changes.next().await }, async {
@@ -133,9 +116,7 @@ fn a_send_over_the_hub_reaches_the_agent_and_the_followers_see_the_item() {
     let fake = Fake::start("moe-488-send");
     let (actor, hub) = daemon_host(&fake);
     let h = actor.handle();
-    let mut changes = h
-        .test_call("subscribe", |host| host.changes.subscribe())
-        .unwrap();
+    let mut changes = h.test_call("subscribe", |host| host.changes.subscribe()).unwrap();
     let Transport::InProcess(mut client) = hub.connect();
     let (_, resumed) = client.attach(None, 0);
     assert_eq!(resumed, moe_host::hub::Resumed::Fresh);
@@ -144,29 +125,17 @@ fn a_send_over_the_hub_reaches_the_agent_and_the_followers_see_the_item() {
     let first = client.poll();
     assert!(first.iter().any(|e| matches!(&e.event, Event::SessionUpserted { session } if session.session_id == "chat-488")), "{first:?}");
 
-    let id = client.send(Command::Send {
-        session_id: "chat-488".into(),
-        message: "hello from the network".into(),
-        priority: None,
-        images: vec![],
-        files: vec![],
-    });
+    let id = client.send(Command::Send { session_id: "chat-488".into(), message: "hello from the network".into(), priority: None, images: vec![], files: vec![] });
     wait_turn_end(&h, &mut changes, 1);
     barrier(&h);
     let got = client.poll();
-    let Ok(Reply::Delivered(d)) = answer_of(&got, id) else {
-        panic!("expected a delivered reply: {got:?}")
-    };
+    let Ok(Reply::Delivered(d)) = answer_of(&got, id) else { panic!("expected a delivered reply: {got:?}") };
     assert_eq!(d.delivery, "sent");
     assert!(
         got.iter().any(|e| matches!(&e.event, Event::ItemAppended { session_id, item: moe_proto::Item::User { text, .. }, .. } if session_id == "chat-488" && text.contains("hello from the network"))),
         "the followers get ItemAppended for the user's message: {got:?}"
     );
-    assert!(
-        fake.prompts().contains("hello from the network"),
-        "{}",
-        fake.prompts()
-    );
+    assert!(fake.prompts().contains("hello from the network"), "{}", fake.prompts());
     let seqs: Vec<u64> = got.iter().map(|e| e.seq).collect();
     assert!(seqs.windows(2).all(|w| w[0] < w[1]), "seq grows: {seqs:?}");
 }
@@ -178,40 +147,21 @@ fn a_command_the_daemon_does_not_serve_yet_answers_not_available_and_never_goes_
     let h = actor.handle();
     let Transport::InProcess(mut client) = hub.connect();
     let asks = [
-        client.send(Command::TermOpen {
-            cwd: None,
-            title: None,
-        }),
-        client.send(Command::Cancel {
-            session_id: "chat-488".into(),
-        }),
+        client.send(Command::TermOpen { cwd: None, title: None }),
+        client.send(Command::Cancel { session_id: "chat-488".into() }),
         client.send(Command::SetGate { on: true }),
-        client.send(Command::Steer {
-            session_id: "chat-488".into(),
-            message: "x".into(),
-        }),
+        client.send(Command::Steer { session_id: "chat-488".into(), message: "x".into() }),
         client.send(Command::ListDevices),
     ];
     barrier(&h);
     let got = client.poll();
     for id in asks {
-        let Err(e) = answer_of(&got, id) else {
-            panic!("{id} was answered as if served: {got:?}")
-        };
+        let Err(e) = answer_of(&got, id) else { panic!("{id} was answered as if served: {got:?}") };
         assert_eq!(e.code, ErrorCode::NotAvailable, "{e}");
         assert!(e.message.contains("not available in the daemon yet"), "{e}");
     }
     // A Send to no session is a typed not_found, and with images it says what is missing.
-    let missing = client.send(Command::Send {
-        session_id: "nobody".into(),
-        message: "x".into(),
-        priority: None,
-        images: vec![],
-        files: vec![],
-    });
+    let missing = client.send(Command::Send { session_id: "nobody".into(), message: "x".into(), priority: None, images: vec![], files: vec![] });
     barrier(&h);
-    assert_eq!(
-        answer_of(&client.poll(), missing).unwrap_err().code,
-        ErrorCode::NotFound
-    );
+    assert_eq!(answer_of(&client.poll(), missing).unwrap_err().code, ErrorCode::NotFound);
 }

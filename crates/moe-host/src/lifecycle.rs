@@ -24,10 +24,7 @@ pub struct LaunchProbe {
 /// env and no `MOE_TOKEN`: it stays tokenless, and keeps its real role by key, until its next connect mints one and restarts the
 /// holder with it.
 pub fn startup_token_keys<'a>(rows: &[(&'a str, bool, bool)]) -> Vec<&'a str> {
-    rows.iter()
-        .filter(|(_, archived, alive)| !archived && !alive)
-        .map(|(k, _, _)| *k)
-        .collect()
+    rows.iter().filter(|(_, archived, alive)| !archived && !alive).map(|(k, _, _)| *k).collect()
 }
 
 /// `(key, cwd, archived, needs_branch)` per session. Also mints the tokens of sessions whose agent is not running (card #287), so they
@@ -44,22 +41,12 @@ fn launch_probe(sessions: &[(String, PathBuf, bool, bool)]) -> LaunchProbe {
             branches.insert(key.clone(), b);
         }
     }
-    let rows: Vec<(&str, bool, bool)> = sessions
-        .iter()
-        .map(|(k, _, archived, _)| (k.as_str(), *archived, alive.contains(k)))
-        .collect();
+    let rows: Vec<(&str, bool, bool)> = sessions.iter().map(|(k, _, archived, _)| (k.as_str(), *archived, alive.contains(k))).collect();
     let keys = startup_token_keys(&rows);
-    if let Some(n) = crate::store::with("session tokens at startup", |db| {
-        db.ensure_session_tokens(&keys, moe_mcp::new_token)
-    }) {
+    if let Some(n) = crate::store::with("session tokens at startup", |db| db.ensure_session_tokens(&keys, moe_mcp::new_token)) {
         tracing::info!(minted = n, "session tokens ensured at startup");
     }
-    tracing::info!(
-        alive = alive.len(),
-        branches = branches.len(),
-        ms = started.elapsed().as_millis() as u64,
-        "launch probe done"
-    );
+    tracing::info!(alive = alive.len(), branches = branches.len(), ms = started.elapsed().as_millis() as u64, "launch probe done");
     LaunchProbe { alive, branches }
 }
 
@@ -85,52 +72,24 @@ impl Host {
     /// The sessions of earlier launches, from the database.
     pub fn restore_saved_sessions(&mut self) {
         let ids = self.next_id.clone();
-        let saved =
-            crate::store::load_rows(|| ids.fetch_add(1, std::sync::atomic::Ordering::Relaxed));
+        let saved = crate::store::load_rows(|| ids.fetch_add(1, std::sync::atomic::Ordering::Relaxed));
         self.sessions = saved;
     }
 
     /// Loads the transcripts of every session that is not archived (archived ones load when opened); the launch probe runs beside the read.
     pub fn load_transcripts_at_launch(&mut self) {
-        let keys: Vec<String> = self
-            .sessions
-            .iter()
-            .filter(|s| !s.archived && !s.transcript_loaded)
-            .map(|s| s.key.clone())
-            .collect();
-        let probe_for: Vec<(String, PathBuf, bool, bool)> = self
-            .sessions
-            .iter()
-            .map(|s| {
-                (
-                    s.key.clone(),
-                    s.cwd.clone(),
-                    s.archived,
-                    s.branch_name.is_none(),
-                )
-            })
-            .collect();
+        let keys: Vec<String> = self.sessions.iter().filter(|s| !s.archived && !s.transcript_loaded).map(|s| s.key.clone()).collect();
+        let probe_for: Vec<(String, PathBuf, bool, bool)> = self.sessions.iter().map(|s| (s.key.clone(), s.cwd.clone(), s.archived, s.branch_name.is_none())).collect();
         self.mark_loading(&keys);
-        self.load_transcripts_bg(
-            "load transcripts",
-            keys,
-            Some(move || launch_probe(&probe_for)),
-        );
+        self.load_transcripts_bg("load transcripts", keys, Some(move || launch_probe(&probe_for)));
     }
 
     /// The 1 s tick: a wake whose closing result never came and has been silent for 10 minutes ends. True while any session still works.
     pub fn tick_sessions(&mut self) -> bool {
         let mut more = false;
         for s in &mut self.sessions {
-            if s.t.awake.is_some()
-                && s.last_activity
-                    .elapsed()
-                    .is_ok_and(|d| d > Duration::from_secs(600))
-            {
-                tracing::warn!(
-                    sid = s.id,
-                    "agent awake with no output for 10 min; treating its work as ended"
-                );
+            if s.t.awake.is_some() && s.last_activity.elapsed().is_ok_and(|d| d > Duration::from_secs(600)) {
+                tracing::warn!(sid = s.id, "agent awake with no output for 10 min; treating its work as ended");
                 s.t.awake = None;
             }
             more |= s.working();
@@ -140,9 +99,7 @@ impl Host {
 
     /// Starts the Host's own timers, once. Each one re-arms itself from the message it posts, so a slow actor never piles ticks up.
     pub fn start_timers(&mut self) {
-        if NO_TIMERS.load(std::sync::atomic::Ordering::Relaxed)
-            || std::mem::replace(&mut self.timers_started, true)
-        {
+        if NO_TIMERS.load(std::sync::atomic::Ordering::Relaxed) || std::mem::replace(&mut self.timers_started, true) {
             return;
         }
         self.arm_session_tick();
@@ -150,14 +107,8 @@ impl Host {
     }
 
     fn arm_session_tick(&self) {
-        let Some(me) = self.mailbox.clone() else {
-            return;
-        };
-        self.runtime
-            .after(SESSION_TICK, move || {
-                me.post_named("session_tick", Host::session_tick)
-            })
-            .detach();
+        let Some(me) = self.mailbox.clone() else { return };
+        self.runtime.after(SESSION_TICK, move || me.post_named("session_tick", Host::session_tick)).detach();
     }
 
     /// One session tick: repaints the elapsed times while something works (and once more when it stops).
@@ -171,14 +122,8 @@ impl Host {
     }
 
     fn arm_plugin_tick(&self) {
-        let Some(me) = self.mailbox.clone() else {
-            return;
-        };
-        self.runtime
-            .after(PLUGIN_TICK, move || {
-                me.post_named("plugin_timer", Host::plugin_timer)
-            })
-            .detach();
+        let Some(me) = self.mailbox.clone() else { return };
+        self.runtime.after(PLUGIN_TICK, move || me.post_named("plugin_timer", Host::plugin_timer)).detach();
     }
 
     /// One plugin tick: takes what plugins asked for (a send only goes out to an idle session that exists) and parks it for the shell
@@ -193,11 +138,7 @@ impl Host {
             _ => true,
         });
         if !tick.commands.is_empty() || tick.repaint || tick.reload_cards {
-            self.done
-                .lock()
-                .unwrap_or_else(std::sync::PoisonError::into_inner)
-                .plugin_ticks
-                .push(tick);
+            self.done.lock().unwrap_or_else(std::sync::PoisonError::into_inner).plugin_ticks.push(tick);
             self.changes.notify(Change::Done);
         }
         if self.settings_refreshed.elapsed() >= crate::store::SETTING_TTL {
@@ -222,26 +163,16 @@ impl Host {
 /// The Host as a launch builds it (card #487): the settings, the permission rules, the agent accounts and the board's first read, in the
 /// state the actor starts from. The desktop's `Moe::new` and the daemon call this one function, so they cannot drift. The store's
 /// settings must be prefilled (`store::prefill_settings`) before `settings` is loaded.
-pub fn boot_host(
-    s: &Settings,
-    lang: moe_i18n::Lang,
-    plugins: moe_plugins::Host,
-    boot: crate::board::BoardSnapshot,
-) -> Host {
+pub fn boot_host(s: &Settings, lang: moe_i18n::Lang, plugins: moe_plugins::Host, boot: crate::board::BoardSnapshot) -> Host {
     let mut h = Host::with_plugins(plugins);
-    h.thinking_display = s
-        .thinking_display
-        .clone()
-        .unwrap_or_else(|| "summarized".into());
+    h.thinking_display = s.thinking_display.clone().unwrap_or_else(|| "summarized".into());
     h.set_lang(lang);
     h.plugin_overrides = s.plugins.clone();
     h.plugin_approved = s.plugin_approved.clone();
     h.perm_rules = crate::perm::load_rules();
     h.check_watches = crate::checks::load();
     h.keep_awake_mode = s.keep_awake.unwrap_or_default();
-    h.sleeps = crate::store::read("load sleeps", |db| db.setting("sleeps"))
-        .flatten()
-        .map_or_default(|t| moe_core::sleep::Sleeps::from_json(&t));
+    h.sleeps = crate::store::read("load sleeps", |db| db.setting("sleeps")).flatten().map_or_default(|t| moe_core::sleep::Sleeps::from_json(&t));
     h.limit_mode = moe_core::sleep::LimitMode::from_code(s.limit_mode.as_deref());
     h.auto_continue = s.auto_continue.unwrap_or(false);
     h.agent_profiles = crate::accounts::load_profiles();
@@ -259,8 +190,7 @@ pub fn boot_host(
 /// wait for it (bounded at 30 s by `store::flush`). The mailbox is FIFO, so what was posted before the quit is saved too.
 pub fn quit_save(host: &crate::actor::HostHandle) -> (crate::store::QuitStats, Duration) {
     let started = std::time::Instant::now();
-    let stats = futures::executor::block_on(host.call_async("quit_save", |h| h.save_all()))
-        .unwrap_or_default();
+    let stats = futures::executor::block_on(host.call_async("quit_save", |h| h.save_all())).unwrap_or_default();
     crate::store::flush();
     (stats, started.elapsed())
 }

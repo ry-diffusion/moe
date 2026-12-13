@@ -4,30 +4,19 @@ use super::short;
 
 /// Where a card's worker gets its own checkout, outside the repo.
 pub fn worktree_dir(project: &Path, card: i64) -> PathBuf {
-    crate::settings::data_dir()
-        .join("worktrees")
-        .join(project_slug(project))
-        .join(format!("card-{card}"))
+    crate::settings::data_dir().join("worktrees").join(project_slug(project)).join(format!("card-{card}"))
 }
 
 fn project_slug(project: &Path) -> String {
-    let name = project
-        .file_name()
-        .map_or_else(|| "project".into(), |n| n.to_string_lossy().into_owned());
-    let h = project
-        .display()
-        .to_string()
-        .bytes()
-        .fold(0u32, |h, b| h.wrapping_mul(31).wrapping_add(u32::from(b)));
+    let name = project.file_name().map_or_else(|| "project".into(), |n| n.to_string_lossy().into_owned());
+    let h = project.display().to_string().bytes().fold(0u32, |h, b| h.wrapping_mul(31).wrapping_add(u32::from(b)));
     format!("{name}-{h:08x}")
 }
 
 /// The Moe-private cargo target of a project's integrate gates (ADR 0041). Outside the checkout and outside
 /// `worktrees/`, so neither git, bundle.sh, the user's cargo nor `clean_target` ever touch it.
 pub fn integrate_target_dir(project: &Path) -> PathBuf {
-    crate::settings::data_dir()
-        .join("integrate-targets")
-        .join(project_slug(project))
+    crate::settings::data_dir().join("integrate-targets").join(project_slug(project))
 }
 
 /// Deletes the project's private integrate target (ADR 0041); the next integrate builds cold. Blocking.
@@ -48,20 +37,11 @@ pub fn is_worker_worktree(p: &Path) -> bool {
 }
 
 pub fn git(dir: &Path, args: &[&str]) -> Result<String, String> {
-    let out = std::process::Command::new("git")
-        .arg("-C")
-        .arg(dir)
-        .args(args)
-        .output()
-        .map_err(|e| format!("git: {e}"))?;
+    let out = std::process::Command::new("git").arg("-C").arg(dir).args(args).output().map_err(|e| format!("git: {e}"))?;
     if out.status.success() {
         Ok(String::from_utf8_lossy(&out.stdout).trim().to_string())
     } else {
-        Err(format!(
-            "git {}: {}",
-            args.join(" "),
-            String::from_utf8_lossy(&out.stderr).trim()
-        ))
+        Err(format!("git {}: {}", args.join(" "), String::from_utf8_lossy(&out.stderr).trim()))
     }
 }
 
@@ -81,22 +61,15 @@ const WORKTREE_BACKOFF: std::time::Duration = std::time::Duration::from_millis(2
 /// One lock per project: parallel `git worktree add/remove` collide on `.git/worktrees/*/index.lock`.
 /// Held only around the git call itself, never across gates or other long work.
 fn project_lock(project: &Path) -> std::sync::Arc<std::sync::Mutex<()>> {
-    static LOCKS: std::sync::OnceLock<
-        std::sync::Mutex<std::collections::HashMap<PathBuf, std::sync::Arc<std::sync::Mutex<()>>>>,
-    > = std::sync::OnceLock::new();
-    let mut m = LOCKS
-        .get_or_init(Default::default)
-        .lock()
-        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    static LOCKS: std::sync::OnceLock<std::sync::Mutex<std::collections::HashMap<PathBuf, std::sync::Arc<std::sync::Mutex<()>>>>> = std::sync::OnceLock::new();
+    let mut m = LOCKS.get_or_init(Default::default).lock().unwrap_or_else(std::sync::PoisonError::into_inner);
     m.entry(project.to_path_buf()).or_default().clone()
 }
 
 /// Runs a `git worktree` command serialised per project, retrying on lock collisions.
 fn git_worktree(project: &Path, args: &[&str]) -> Result<String, String> {
     let lock = project_lock(project);
-    let _held = lock
-        .lock()
-        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    let _held = lock.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
     let mut attempt = 1;
     loop {
         match git(project, args) {
@@ -111,11 +84,7 @@ fn git_worktree(project: &Path, args: &[&str]) -> Result<String, String> {
 }
 
 /// A worktree on `moe/card-<id>` for the card (reused on a retry); the bool says it was just created.
-pub fn ensure_worktree(
-    project: &Path,
-    card: i64,
-    base: &str,
-) -> Result<(PathBuf, String, bool), String> {
+pub fn ensure_worktree(project: &Path, card: i64, base: &str) -> Result<(PathBuf, String, bool), String> {
     let dir = worktree_dir(project, card);
     let branch = format!("moe/card-{card}");
     if dir.join(".git").exists() {
@@ -154,48 +123,17 @@ pub struct BaseSync {
 /// `spawn_worker`, and this runs after the spawn's own lease, so a check here would refuse the worker being started (council, card #539).
 /// Blocking; every failure is logged and leaves the worktree as it was.
 pub fn sync_with_base(dir: &Path, branch: &str, base: &str, card: i64) -> BaseSync {
-    sync_with_base_using(
-        dir,
-        branch,
-        base,
-        card,
-        &super::target_sweep::cargo_lock_held,
-    )
+    sync_with_base_using(dir, branch, base, card, &super::target_sweep::cargo_lock_held)
 }
 
 /// [`sync_with_base`] with the "is a build running here" check supplied by the caller.
-pub fn sync_with_base_using(
-    dir: &Path,
-    branch: &str,
-    base: &str,
-    card: i64,
-    busy: &dyn Fn(&Path) -> bool,
-) -> BaseSync {
-    let rev = |r: &str| {
-        git(
-            dir,
-            &[
-                "rev-parse",
-                "--verify",
-                "--quiet",
-                &format!("{r}^{{commit}}"),
-            ],
-        )
-    };
+pub fn sync_with_base_using(dir: &Path, branch: &str, base: &str, card: i64, busy: &dyn Fn(&Path) -> bool) -> BaseSync {
+    let rev = |r: &str| git(dir, &["rev-parse", "--verify", "--quiet", &format!("{r}^{{commit}}")]);
     let (Ok(base_sha), Ok(old)) = (rev(base), rev(branch)) else {
-        tracing::warn!(
-            card,
-            branch,
-            base,
-            "base sync skipped: a ref did not resolve"
-        );
+        tracing::warn!(card, branch, base, "base sync skipped: a ref did not resolve");
         return BaseSync::default();
     };
-    let count = |range: &str| {
-        git(dir, &["rev-list", "--count", range])
-            .ok()
-            .and_then(|n| n.parse::<u64>().ok())
-    };
+    let count = |range: &str| git(dir, &["rev-list", "--count", range]).ok().and_then(|n| n.parse::<u64>().ok());
     if old == base_sha {
         return BaseSync::default();
     }
@@ -203,13 +141,7 @@ pub fn sync_with_base_using(
         Some(0) => {
             let skip = |why: &str| {
                 tracing::warn!(card, branch, %old, %base_sha, why, "branch without own commits not moved to the base");
-                BaseSync {
-                    note: Some(format!(
-                        "branch {branch} has no commits of its own and sits behind {base} ({}), but was not moved: {why}",
-                        &old[..old.len().min(9)]
-                    )),
-                    brief_line: None,
-                }
+                BaseSync { note: Some(format!("branch {branch} has no commits of its own and sits behind {base} ({}), but was not moved: {why}", &old[..old.len().min(9)])), brief_line: None }
             };
             if git(dir, &["symbolic-ref", "--short", "HEAD"]).as_deref() != Ok(branch) {
                 return skip("the worktree is not on that branch");
@@ -226,32 +158,14 @@ pub fn sync_with_base_using(
                 return skip(&e);
             }
             tracing::info!(card, branch, %old, new = %base_sha, "branch without own commits moved to the current base");
-            BaseSync {
-                note: Some(format!(
-                    "branch {branch} had no commits of its own: moved {} → {} (current {base}); the old head stays in the reflog",
-                    &old[..old.len().min(9)],
-                    &base_sha[..base_sha.len().min(9)]
-                )),
-                brief_line: None,
-            }
+            BaseSync { note: Some(format!("branch {branch} had no commits of its own: moved {} → {} (current {base}); the old head stays in the reflog", &old[..old.len().min(9)], &base_sha[..base_sha.len().min(9)])), brief_line: None }
         }
         Some(own) => {
-            let Some(mb) = git(dir, &["merge-base", &base_sha, &old]).ok() else {
-                return BaseSync::default();
-            };
+            let Some(mb) = git(dir, &["merge-base", &base_sha, &old]).ok() else { return BaseSync::default() };
             let behind = count(&format!("{mb}..{base_sha}")).unwrap_or(0);
-            tracing::info!(
-                card,
-                branch,
-                own,
-                behind,
-                "branch has its own commits; left as it is"
-            );
+            tracing::info!(card, branch, own, behind, "branch has its own commits; left as it is");
             let brief_line = (behind > 0).then(|| format!("\n\nNote: `{base}` has moved {behind} commit(s) since this branch's merge-base ({}); this branch has {own} commit(s) of its own. Merge or rebase `{base}` before you rely on what the code looks like here.", &mb[..mb.len().min(9)]));
-            BaseSync {
-                note: None,
-                brief_line,
-            }
+            BaseSync { note: None, brief_line }
         }
         None => BaseSync::default(),
     }
@@ -263,10 +177,7 @@ pub fn restore_session_worktree(project: &Path, card: i64, cwd: &Path) -> Result
         return Ok(());
     }
     if cwd != worktree_dir(project, card) {
-        return Err(format!(
-            "working directory is unavailable: {}",
-            cwd.display()
-        ));
+        return Err(format!("working directory is unavailable: {}", cwd.display()));
     }
     let base = super::base_branch(project).ok_or("project base branch is not set")?;
     ensure_worktree(project, card, &base).map(|_| ())
@@ -275,26 +186,13 @@ pub fn restore_session_worktree(project: &Path, card: i64, cwd: &Path) -> Result
 /// Symlinks sibling dependencies (such as `../lib.core`) next to the worker's worktree
 /// so relative path dependencies resolve identically to the main checkout (card #18).
 fn link_sibling_deps(project: &Path, worktree: &Path) {
-    let (Some(proj_parent), Some(wt_parent)) = (project.parent(), worktree.parent()) else {
-        return;
-    };
-    let own_name = project
-        .file_name()
-        .and_then(|n| n.to_str())
-        .unwrap_or_default();
-    let mut manifests: Vec<(usize, PathBuf)> = vec![
-        (0, project.join("Cargo.toml")),
-        (0, project.join("package.json")),
-    ];
+    let (Some(proj_parent), Some(wt_parent)) = (project.parent(), worktree.parent()) else { return };
+    let own_name = project.file_name().and_then(|n| n.to_str()).unwrap_or_default();
+    let mut manifests: Vec<(usize, PathBuf)> = vec![(0, project.join("Cargo.toml")), (0, project.join("package.json"))];
     if let Ok(rd) = std::fs::read_dir(project) {
         for entry in rd.flatten() {
             let p = entry.path();
-            if !p.is_dir()
-                || entry
-                    .file_name()
-                    .to_str()
-                    .is_some_and(|n| n.starts_with('.') || n == "target" || n == "node_modules")
-            {
+            if !p.is_dir() || entry.file_name().to_str().is_some_and(|n| n.starts_with('.') || n == "target" || n == "node_modules") {
                 continue;
             }
             manifests.push((1, p.join("Cargo.toml")));
@@ -312,9 +210,7 @@ fn link_sibling_deps(project: &Path, worktree: &Path) {
     }
     let mut siblings = std::collections::BTreeSet::new();
     for (depth, path) in manifests {
-        let Ok(text) = std::fs::read_to_string(&path) else {
-            continue;
-        };
+        let Ok(text) = std::fs::read_to_string(&path) else { continue };
         let needle = "../".repeat(depth + 1);
         for token in text.split(['"', '\'']) {
             let raw = token.strip_prefix("file:").unwrap_or(token);
@@ -336,12 +232,8 @@ fn link_sibling_deps(project: &Path, worktree: &Path) {
         let dst = wt_parent.join(&sib);
         if src.is_dir() && !dst.exists() && dst.symlink_metadata().is_err() {
             match crate::platform::link_dir(&src, &dst) {
-                Ok(()) => {
-                    tracing::info!(sibling = %sib, src = %src.display(), dst = %dst.display(), "linked sibling dependency for worker worktree")
-                }
-                Err(e) => {
-                    tracing::warn!(sibling = %sib, error = %e, "could not symlink sibling dependency")
-                }
+                Ok(()) => tracing::info!(sibling = %sib, src = %src.display(), dst = %dst.display(), "linked sibling dependency for worker worktree"),
+                Err(e) => tracing::warn!(sibling = %sib, error = %e, "could not symlink sibling dependency"),
             }
         }
     }
@@ -384,76 +276,32 @@ pub fn worktree_scripts(dir: &Path) -> Option<WorktreeScripts> {
 }
 
 /// Shell command in the worktree, with the `MOE_*` variables.
-fn script_command(
-    script: &str,
-    project: &Path,
-    dir: &Path,
-    branch: &str,
-    card: i64,
-) -> std::process::Command {
+fn script_command(script: &str, project: &Path, dir: &Path, branch: &str, card: i64) -> std::process::Command {
     let mut c = crate::platform::shell_command(script, false);
-    c.current_dir(dir)
-        .env("MOE_PROJECT", project)
-        .env("MOE_WORKTREE", dir)
-        .env("MOE_BRANCH", branch)
-        .env("MOE_CARD", card.to_string());
+    c.current_dir(dir).env("MOE_PROJECT", project).env("MOE_WORKTREE", dir).env("MOE_BRANCH", branch).env("MOE_CARD", card.to_string());
     c
 }
 
 /// Spawns `command` in its own process group, drains stdout/stderr, and kills the whole group at
 /// `timeout` (grandchildren such as cargo or cp would otherwise keep the pipes open forever).
 /// Err says why it did not finish; Ok is (exit status, stdout, stderr). Blocking.
-pub fn run_process(
-    command: std::process::Command,
-    label: &str,
-    timeout: std::time::Duration,
-) -> Result<(std::process::ExitStatus, String, String), String> {
+pub fn run_process(command: std::process::Command, label: &str, timeout: std::time::Duration) -> Result<(std::process::ExitStatus, String, String), String> {
     crate::platform::run_in_process_group(command, label, timeout)
 }
 
 /// Runs one script and logs its output; Err says why it failed (non-zero exit, timeout). Blocking.
-fn run_script(
-    kind: &str,
-    script: &str,
-    timeout: Option<u64>,
-    project: &Path,
-    dir: &Path,
-    branch: &str,
-    card: i64,
-) -> Result<(), String> {
-    let (status, out, err) = run_process(
-        script_command(script, project, dir, branch, card),
-        &format!("{kind} script"),
-        std::time::Duration::from_secs(timeout.unwrap_or(600)),
-    )?;
+fn run_script(kind: &str, script: &str, timeout: Option<u64>, project: &Path, dir: &Path, branch: &str, card: i64) -> Result<(), String> {
+    let (status, out, err) = run_process(script_command(script, project, dir, branch, card), &format!("{kind} script"), std::time::Duration::from_secs(timeout.unwrap_or(600)))?;
     tracing::info!(card, kind, stdout = %out.trim(), stderr = %err.trim(), "worktree script output");
-    if status.success() {
-        Ok(())
-    } else {
-        Err(format!(
-            "{kind} script failed ({status}): {}",
-            short(err.trim(), 400)
-        ))
-    }
+    if status.success() { Ok(()) } else { Err(format!("{kind} script failed ({status}): {}", short(err.trim(), 400))) }
 }
 
 /// Prepares a new worker worktree by running the project's `setup` script from `.moe/worktree.toml`
 /// (ADR 0013). Blocking, off the UI thread. A failure is returned as a note for the card; the worker
 /// starts anyway. The script runs only on a freshly `created` worktree: on a reused one (a respawn)
 /// it could overwrite the worker's own build state.
-pub fn setup_worktree(
-    project: &Path,
-    dir: &Path,
-    branch: &str,
-    card: i64,
-    created: bool,
-) -> Option<String> {
-    let Some(WorktreeScripts {
-        setup: Some(script),
-        timeout,
-        ..
-    }) = worktree_scripts(dir)
-    else {
+pub fn setup_worktree(project: &Path, dir: &Path, branch: &str, card: i64, created: bool) -> Option<String> {
+    let Some(WorktreeScripts { setup: Some(script), timeout, .. }) = worktree_scripts(dir) else {
         return None;
     };
     // A worktree whose target clean_target removed (ADR 0036) is warmed again; any other reused one is left alone,
@@ -465,20 +313,12 @@ pub fn setup_worktree(
         tracing::info!(card, "worktree reused: setup script not run again");
         return None;
     }
-    run_script("setup", &script, timeout, project, dir, branch, card)
-        .err()
-        .inspect(
-            |e| tracing::warn!(card, error = %e, "worktree setup failed; the worker starts anyway"),
-        )
+    run_script("setup", &script, timeout, project, dir, branch, card).err().inspect(|e| tracing::warn!(card, error = %e, "worktree setup failed; the worker starts anyway"))
 }
 
 /// Left next to the worktree (outside the checkout, so git never sees it) by `clean_target`.
 fn cleaned_marker(dir: &Path) -> PathBuf {
-    dir.parent().unwrap_or(dir).join(format!(
-        ".cleaned-{}",
-        dir.file_name()
-            .map_or_else(String::new, |n| n.to_string_lossy().into_owned())
-    ))
+    dir.parent().unwrap_or(dir).join(format!(".cleaned-{}", dir.file_name().map_or_else(String::new, |n| n.to_string_lossy().into_owned())))
 }
 
 /// What `clean_target_with` did.
@@ -497,13 +337,7 @@ pub enum Cleaned {
 /// Blocking; returns whether it was removed.
 pub fn clean_target(dir: &Path) -> bool {
     let open = super::tmp_sweep::open_paths();
-    matches!(
-        clean_target_with(dir, &|d| super::target_sweep::build_alive(
-            d,
-            open.as_deref()
-        )),
-        Cleaned::Removed(_)
-    )
+    matches!(clean_target_with(dir, &|d| super::target_sweep::build_alive(d, open.as_deref())), Cleaned::Removed(_))
 }
 
 /// [`clean_target`] with the "is a build alive here" check supplied by the caller (the sweep reads `lsof` once for
@@ -520,14 +354,8 @@ pub fn clean_target_with(dir: &Path, alive: &dyn Fn(&Path) -> bool) -> Cleaned {
     let size = super::tmp_sweep::dir_size(&target);
     // Rename first (atomic, outside the checkout so git never sees it): a quick return to building must not
     // find a half-deleted target/ and skip the warm-up.
-    let nanos = std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .map_or(0, |d| d.as_nanos());
-    let trash = dir.parent().unwrap_or(dir).join(format!(
-        ".trash-{}-{nanos}",
-        dir.file_name()
-            .map_or_else(String::new, |n| n.to_string_lossy().into_owned())
-    ));
+    let nanos = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_nanos());
+    let trash = dir.parent().unwrap_or(dir).join(format!(".trash-{}-{nanos}", dir.file_name().map_or_else(String::new, |n| n.to_string_lossy().into_owned())));
     let r = std::fs::rename(&target, &trash).and_then(|()| std::fs::remove_dir_all(&trash));
     tracing::info!(dir = %dir.display(), ok = r.is_ok(), freed_bytes = size, "worker target cleaned");
     if let Err(e) = &r {
@@ -555,29 +383,16 @@ fn leftover_kind(name: &str) -> Option<bool> {
 pub fn sweep_worktree_leftovers(root: &Path) -> u64 {
     let mut dirs = vec![root.to_path_buf()];
     if let Ok(rd) = std::fs::read_dir(root) {
-        dirs.extend(
-            rd.flatten()
-                .filter(|e| {
-                    e.file_type().is_ok_and(|t| t.is_dir())
-                        && !e.file_name().to_string_lossy().starts_with('.')
-                })
-                .map(|e| e.path()),
-        );
+        dirs.extend(rd.flatten().filter(|e| e.file_type().is_ok_and(|t| t.is_dir()) && !e.file_name().to_string_lossy().starts_with('.')).map(|e| e.path()));
     }
     let mut freed = 0;
     for dir in dirs {
-        let Ok(rd) = std::fs::read_dir(&dir) else {
-            continue;
-        };
+        let Ok(rd) = std::fs::read_dir(&dir) else { continue };
         for entry in rd.flatten() {
             let name = entry.file_name().to_string_lossy().into_owned();
-            let Some(is_trash) = leftover_kind(&name) else {
-                continue;
-            };
+            let Some(is_trash) = leftover_kind(&name) else { continue };
             let path = entry.path();
-            let Ok(meta) = std::fs::symlink_metadata(&path) else {
-                continue;
-            };
+            let Ok(meta) = std::fs::symlink_metadata(&path) else { continue };
             if is_trash && meta.is_dir() {
                 let size = super::tmp_sweep::dir_size(&path);
                 let r = std::fs::remove_dir_all(&path);
@@ -601,11 +416,7 @@ pub fn sweep_worktree_leftovers(root: &Path) -> u64 {
 
 /// Runs the project's archive script, if any, before the worktree is removed. Blocking.
 pub fn archive_worktree(project: &Path, dir: &Path, branch: &str, card: i64) {
-    if let Some(WorktreeScripts {
-        archive: Some(script),
-        timeout,
-        ..
-    }) = worktree_scripts(dir)
+    if let Some(WorktreeScripts { archive: Some(script), timeout, .. }) = worktree_scripts(dir)
         && let Err(e) = run_script("archive", &script, timeout, project, dir, branch, card)
     {
         tracing::warn!(card, error = %e, "worktree archive failed; removing the worktree anyway");
@@ -640,19 +451,8 @@ mod tests {
     #[test]
     fn worktree_toml_parses_and_rejects_typos() {
         let s: WorktreeScripts = toml::from_str("setup = 'cp -cRp \"$MOE_PROJECT/target\" .'\narchive = 'true'\ntimeout = 5\nmax_heal_attempts = 4").unwrap();
-        assert_eq!(
-            (s.setup.as_deref(), s.run, s.timeout, s.max_heal_attempts),
-            (
-                Some("cp -cRp \"$MOE_PROJECT/target\" ."),
-                None,
-                Some(5),
-                Some(4)
-            )
-        );
-        assert_eq!(
-            toml::from_str::<WorktreeScripts>("").unwrap(),
-            WorktreeScripts::default()
-        );
+        assert_eq!((s.setup.as_deref(), s.run, s.timeout, s.max_heal_attempts), (Some("cp -cRp \"$MOE_PROJECT/target\" ."), None, Some(5), Some(4)));
+        assert_eq!(toml::from_str::<WorktreeScripts>("").unwrap(), WorktreeScripts::default());
         assert!(toml::from_str::<WorktreeScripts>("setpu = 'x'").is_err());
     }
 
@@ -662,16 +462,12 @@ mod tests {
         assert_ne!(a, integrate_target_dir(Path::new("/y/proj")));
         assert!(!is_worker_worktree(&a), "clean_target must never see it");
         assert!(!a.starts_with("/x/proj"));
-        assert!(!clean_integrate_target(Path::new(
-            "/nonexistent/never-built"
-        )));
+        assert!(!clean_integrate_target(Path::new("/nonexistent/never-built")));
     }
 
     #[test]
     fn clean_target_removes_only_a_worker_targets_and_marks_it() {
-        let root = crate::settings::data_dir()
-            .join("worktrees")
-            .join(format!("moe-test-clean-{}", std::process::id()));
+        let root = crate::settings::data_dir().join("worktrees").join(format!("moe-test-clean-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&root);
         let mk = |d: &Path, cargo: bool| {
             std::fs::create_dir_all(d.join("target/debug")).unwrap();
@@ -683,35 +479,14 @@ mod tests {
         let (w, no_cargo) = (root.join("card-1"), root.join("card-2"));
         mk(&w, true);
         mk(&no_cargo, false);
-        assert_eq!(
-            clean_target_with(&w, &|_| true),
-            Cleaned::Live,
-            "a live build keeps it"
-        );
+        assert_eq!(clean_target_with(&w, &|_| true), Cleaned::Live, "a live build keeps it");
         assert!(w.join("target/debug/x").exists());
         assert_eq!(clean_target_with(&w, &|_| false), Cleaned::Removed(1));
         assert!(!w.join("target").exists() && w.join("Cargo.toml").exists());
-        assert!(
-            !std::fs::read_dir(&root).unwrap().any(|e| e
-                .unwrap()
-                .file_name()
-                .to_string_lossy()
-                .starts_with(".trash-")),
-            "no trash left"
-        );
-        assert!(
-            cleaned_marker(&w).exists(),
-            "marker so setup warms it again"
-        );
-        assert_eq!(
-            clean_target_with(&w, &|_| false),
-            Cleaned::Nothing,
-            "nothing left to clean"
-        );
-        assert!(
-            !clean_target(&no_cargo) && no_cargo.join("target/debug/x").exists(),
-            "no Cargo.toml: untouched"
-        );
+        assert!(!std::fs::read_dir(&root).unwrap().any(|e| e.unwrap().file_name().to_string_lossy().starts_with(".trash-")), "no trash left");
+        assert!(cleaned_marker(&w).exists(), "marker so setup warms it again");
+        assert_eq!(clean_target_with(&w, &|_| false), Cleaned::Nothing, "nothing left to clean");
+        assert!(!clean_target(&no_cargo) && no_cargo.join("target/debug/x").exists(), "no Cargo.toml: untouched");
         let _ = std::fs::remove_dir_all(&root);
         // outside the worktrees root (the project checkout, a temp dir): untouched
         let out = moe_tmp::TempPath::new("moe-clean-out", "");
@@ -737,18 +512,9 @@ mod tests {
         let freed = sweep_worktree_leftovers(&root);
         assert!(freed >= 4);
         assert!(!proj.join(".trash-card-1-5").exists() && !proj.join(".cleaned-card-1").exists());
-        assert!(
-            proj.join(".cleaned-card-2").exists(),
-            "a live card's marker stays"
-        );
-        assert!(
-            proj.join("card-2/target").exists() && proj.join("card-2/.trash-inside").exists(),
-            "live card dirs untouched"
-        );
-        assert!(
-            proj.join(".cleaned-other").exists() && proj.join("keep/.trash-deep").exists(),
-            "other names and depths refused"
-        );
+        assert!(proj.join(".cleaned-card-2").exists(), "a live card's marker stays");
+        assert!(proj.join("card-2/target").exists() && proj.join("card-2/.trash-inside").exists(), "live card dirs untouched");
+        assert!(proj.join(".cleaned-other").exists() && proj.join("keep/.trash-deep").exists(), "other names and depths refused");
         let _ = std::fs::remove_dir_all(&root);
     }
 
@@ -763,30 +529,11 @@ mod tests {
         #[cfg(windows)]
         {
             assert_eq!(c.get_program(), "cmd.exe");
-            assert_eq!(
-                c.get_args().collect::<Vec<_>>(),
-                ["/D", "/S", "/C", "\"echo hi\""]
-            );
+            assert_eq!(c.get_args().collect::<Vec<_>>(), ["/D", "/S", "/C", "\"echo hi\""]);
         }
         assert_eq!(c.get_current_dir(), Some(Path::new("/w")));
-        let env: std::collections::HashMap<_, _> = c
-            .get_envs()
-            .map(|(k, v)| {
-                (
-                    k.to_string_lossy().into_owned(),
-                    v.unwrap().to_string_lossy().into_owned(),
-                )
-            })
-            .collect();
-        assert_eq!(
-            (
-                env["MOE_PROJECT"].as_str(),
-                env["MOE_WORKTREE"].as_str(),
-                env["MOE_BRANCH"].as_str(),
-                env["MOE_CARD"].as_str()
-            ),
-            ("/p", "/w", "moe/card-3", "3")
-        );
+        let env: std::collections::HashMap<_, _> = c.get_envs().map(|(k, v)| (k.to_string_lossy().into_owned(), v.unwrap().to_string_lossy().into_owned())).collect();
+        assert_eq!((env["MOE_PROJECT"].as_str(), env["MOE_WORKTREE"].as_str(), env["MOE_BRANCH"].as_str(), env["MOE_CARD"].as_str()), ("/p", "/w", "moe/card-3", "3"));
     }
 
     #[test]
@@ -799,50 +546,19 @@ mod tests {
         #[cfg(windows)]
         let ok_toml = "setup = 'echo %MOE_CARD% %MOE_BRANCH%> setup.marker & if \"ok\"==\"ok\" echo quoted> quoted.marker'\narchive = 'type nul > archive.marker'";
         std::fs::write(d.join(".moe/worktree.toml"), ok_toml).unwrap();
-        assert_eq!(
-            setup_worktree(Path::new("/nonexistent"), &d, "moe/card-7", 7, true),
-            None
-        );
-        assert_eq!(
-            std::fs::read_to_string(d.join("setup.marker"))
-                .unwrap()
-                .trim(),
-            "7 moe/card-7"
-        );
+        assert_eq!(setup_worktree(Path::new("/nonexistent"), &d, "moe/card-7", 7, true), None);
+        assert_eq!(std::fs::read_to_string(d.join("setup.marker")).unwrap().trim(), "7 moe/card-7");
         #[cfg(windows)]
-        assert_eq!(
-            std::fs::read_to_string(d.join("quoted.marker"))
-                .unwrap()
-                .trim(),
-            "quoted"
-        );
+        assert_eq!(std::fs::read_to_string(d.join("quoted.marker")).unwrap().trim(), "quoted");
         std::fs::remove_file(d.join("setup.marker")).unwrap();
-        assert_eq!(
-            setup_worktree(Path::new("/nonexistent"), &d, "moe/card-7", 7, false),
-            None
-        );
-        assert!(
-            !d.join("setup.marker").exists(),
-            "a reused worktree does not run setup again"
-        );
+        assert_eq!(setup_worktree(Path::new("/nonexistent"), &d, "moe/card-7", 7, false), None);
+        assert!(!d.join("setup.marker").exists(), "a reused worktree does not run setup again");
         std::fs::write(d.join("Cargo.toml"), "").unwrap();
-        assert_eq!(
-            setup_worktree(Path::new("/nonexistent"), &d, "moe/card-7", 7, false),
-            None
-        );
-        assert!(
-            !d.join("setup.marker").exists(),
-            "no target/ alone is not enough: the script may not be idempotent"
-        );
+        assert_eq!(setup_worktree(Path::new("/nonexistent"), &d, "moe/card-7", 7, false), None);
+        assert!(!d.join("setup.marker").exists(), "no target/ alone is not enough: the script may not be idempotent");
         std::fs::write(cleaned_marker(&d), "").unwrap();
-        assert_eq!(
-            setup_worktree(Path::new("/nonexistent"), &d, "moe/card-7", 7, false),
-            None
-        );
-        assert!(
-            d.join("setup.marker").exists(),
-            "a worktree whose target clean_target removed is warmed again"
-        );
+        assert_eq!(setup_worktree(Path::new("/nonexistent"), &d, "moe/card-7", 7, false), None);
+        assert!(d.join("setup.marker").exists(), "a worktree whose target clean_target removed is warmed again");
         assert!(!cleaned_marker(&d).exists(), "once");
         std::fs::remove_file(d.join("setup.marker")).unwrap();
         std::fs::remove_file(d.join("Cargo.toml")).unwrap();
@@ -853,26 +569,15 @@ mod tests {
         #[cfg(windows)]
         let fail_toml = "setup = 'echo boom 1>&2 & exit /b 3'";
         std::fs::write(d.join(".moe/worktree.toml"), fail_toml).unwrap();
-        assert!(
-            setup_worktree(Path::new("/x"), &d, "b", 1, true)
-                .unwrap()
-                .contains("boom")
-        );
+        assert!(setup_worktree(Path::new("/x"), &d, "b", 1, true).unwrap().contains("boom"));
         #[cfg(unix)]
         let slow_toml = "setup = 'sleep 5'\ntimeout = 1";
         #[cfg(windows)]
         let slow_toml = "setup = 'ping -n 6 127.0.0.1 >NUL'\ntimeout = 1";
         std::fs::write(d.join(".moe/worktree.toml"), slow_toml).unwrap();
         let t = std::time::Instant::now();
-        assert!(
-            setup_worktree(Path::new("/x"), &d, "b", 1, true)
-                .unwrap()
-                .contains("timed out")
-        );
-        assert!(
-            t.elapsed().as_secs() < 3,
-            "the grandchild sleep must die with the script"
-        );
+        assert!(setup_worktree(Path::new("/x"), &d, "b", 1, true).unwrap().contains("timed out"));
+        assert!(t.elapsed().as_secs() < 3, "the grandchild sleep must die with the script");
         let _ = std::fs::remove_dir_all(&d);
     }
 
@@ -882,38 +587,14 @@ mod tests {
         let _ = std::fs::remove_dir_all(&root);
         let repo = root.join("repo");
         std::fs::create_dir_all(&repo).unwrap();
-        let sh = |args: &[&str]| {
-            git(
-                &repo,
-                &[
-                    &[
-                        "-c",
-                        "user.name=t",
-                        "-c",
-                        "user.email=t@t",
-                        "-c",
-                        "commit.gpgsign=false",
-                    ],
-                    args,
-                ]
-                .concat(),
-            )
-            .unwrap()
-        };
+        let sh = |args: &[&str]| git(&repo, &[&["-c", "user.name=t", "-c", "user.email=t@t", "-c", "commit.gpgsign=false"], args].concat()).unwrap();
         sh(&["init", "-q", "-b", "main"]);
         std::fs::write(repo.join("f"), "x").unwrap();
         sh(&["add", "."]);
         sh(&["commit", "-qm", "init"]);
         let (clean, dirty) = (root.join("clean"), root.join("dirty"));
         for (dir, br) in [(&clean, "moe/card-1"), (&dirty, "moe/card-2")] {
-            sh(&[
-                "worktree",
-                "add",
-                "-q",
-                "-b",
-                br,
-                &dir.display().to_string(),
-            ]);
+            sh(&["worktree", "add", "-q", "-b", br, &dir.display().to_string()]);
         }
         std::fs::write(dirty.join("f"), "edited").unwrap();
 
@@ -933,61 +614,20 @@ mod tests {
         let _ = std::fs::remove_dir_all(&root);
         let repo = root.join("repo");
         std::fs::create_dir_all(&repo).unwrap();
-        let sh = |d: &Path, args: &[&str]| {
-            git(
-                d,
-                &[
-                    &[
-                        "-c",
-                        "user.name=t",
-                        "-c",
-                        "user.email=t@t",
-                        "-c",
-                        "commit.gpgsign=false",
-                    ],
-                    args,
-                ]
-                .concat(),
-            )
-            .unwrap()
-        };
+        let sh = |d: &Path, args: &[&str]| git(d, &[&["-c", "user.name=t", "-c", "user.email=t@t", "-c", "commit.gpgsign=false"], args].concat()).unwrap();
         sh(&repo, &["init", "-q", "-b", "main"]);
         std::fs::write(repo.join("f"), "x").unwrap();
         sh(&repo, &["add", "."]);
         sh(&repo, &["commit", "-qm", "init"]);
         let wt = root.join("wt");
-        sh(
-            &repo,
-            &[
-                "worktree",
-                "add",
-                "-q",
-                "-b",
-                "moe/card-5",
-                &wt.display().to_string(),
-            ],
-        );
+        sh(&repo, &["worktree", "add", "-q", "-b", "moe/card-5", &wt.display().to_string()]);
         (root, repo, wt)
     }
 
     fn commit(d: &Path, file: &str) {
         std::fs::write(d.join(file), file).unwrap();
         git(d, &["add", "."]).unwrap();
-        git(
-            d,
-            &[
-                "-c",
-                "user.name=t",
-                "-c",
-                "user.email=t@t",
-                "-c",
-                "commit.gpgsign=false",
-                "commit",
-                "-qm",
-                file,
-            ],
-        )
-        .unwrap();
+        git(d, &["-c", "user.name=t", "-c", "user.email=t@t", "-c", "commit.gpgsign=false", "commit", "-qm", file]).unwrap();
     }
 
     #[test]
@@ -1002,10 +642,7 @@ mod tests {
         assert_eq!(git(&repo, &["rev-parse", "moe/card-5"]).unwrap(), new);
         assert!(wt.join("h").exists());
         let note = s.note.unwrap();
-        assert!(
-            note.contains(&old[..9]) && note.contains(&new[..9]),
-            "{note}"
-        );
+        assert!(note.contains(&old[..9]) && note.contains(&new[..9]), "{note}");
         assert!(s.brief_line.is_none());
         let _ = std::fs::remove_dir_all(&root);
     }
@@ -1021,10 +658,7 @@ mod tests {
         assert_eq!(git(&wt, &["rev-parse", "HEAD"]).unwrap(), head);
         assert!(s.note.is_none());
         let line = s.brief_line.unwrap();
-        assert!(
-            line.contains("moved 2 commit(s)") && line.contains("1 commit(s) of its own"),
-            "{line}"
-        );
+        assert!(line.contains("moved 2 commit(s)") && line.contains("1 commit(s) of its own"), "{line}");
         let _ = std::fs::remove_dir_all(&root);
     }
 
@@ -1036,28 +670,12 @@ mod tests {
         std::fs::write(wt.join("f"), "edited").unwrap();
         let s = sync_with_base_using(&wt, "moe/card-5", "main", 5, &|_| false);
         assert!(s.note.unwrap().contains("uncommitted"));
-        assert_eq!(
-            (
-                git(&wt, &["rev-parse", "HEAD"]).unwrap(),
-                std::fs::read_to_string(wt.join("f")).unwrap()
-            ),
-            (old.clone(), "edited".into())
-        );
+        assert_eq!((git(&wt, &["rev-parse", "HEAD"]).unwrap(), std::fs::read_to_string(wt.join("f")).unwrap()), (old.clone(), "edited".into()));
         std::fs::write(wt.join("f"), "x").unwrap();
         std::fs::write(wt.join("untracked"), "u").unwrap();
-        assert!(
-            sync_with_base_using(&wt, "moe/card-5", "main", 5, &|_| false)
-                .note
-                .unwrap()
-                .contains("uncommitted")
-        );
+        assert!(sync_with_base_using(&wt, "moe/card-5", "main", 5, &|_| false).note.unwrap().contains("uncommitted"));
         std::fs::remove_file(wt.join("untracked")).unwrap();
-        assert!(
-            sync_with_base_using(&wt, "moe/card-5", "main", 5, &|_| true)
-                .note
-                .unwrap()
-                .contains("build is running")
-        );
+        assert!(sync_with_base_using(&wt, "moe/card-5", "main", 5, &|_| true).note.unwrap().contains("build is running"));
         assert_eq!(git(&wt, &["rev-parse", "HEAD"]).unwrap(), old);
         let _ = std::fs::remove_dir_all(&root);
     }
@@ -1073,17 +691,11 @@ mod tests {
     #[test]
     fn only_folders_in_the_worktrees_root_are_worker_worktrees() {
         assert!(is_worker_worktree(&worktree_dir(Path::new("/x/moe"), 2)));
-        assert!(is_worker_worktree(
-            &worktree_dir(Path::new("/x/moe"), 2).join("crates")
-        ));
+        assert!(is_worker_worktree(&worktree_dir(Path::new("/x/moe"), 2).join("crates")));
         assert!(!is_worker_worktree(Path::new("/Users/me/git/moe")));
         // The user's own git worktree, and a look-alike name next to the root.
-        assert!(!is_worker_worktree(Path::new(
-            "/Users/me/git/moe-wt/card-2"
-        )));
-        assert!(!is_worker_worktree(
-            &crate::settings::data_dir().join("worktrees-old/card-2")
-        ));
+        assert!(!is_worker_worktree(Path::new("/Users/me/git/moe-wt/card-2")));
+        assert!(!is_worker_worktree(&crate::settings::data_dir().join("worktrees-old/card-2")));
     }
 
     #[test]
@@ -1098,27 +710,13 @@ mod tests {
         std::fs::create_dir_all(&sib1).unwrap();
         std::fs::create_dir_all(&sib2).unwrap();
         std::fs::create_dir_all(&wt).unwrap();
-        std::fs::write(
-            proj.join("Cargo.toml"),
-            "[dependencies]\nlib-core = { path = \"../lib.core\" }\n",
-        )
-        .unwrap();
-        std::fs::write(
-            proj.join("crates/cli/Cargo.toml"),
-            "[dependencies]\nshared = { path = \"../../../shared-ui/pkg\" }\n",
-        )
-        .unwrap();
+        std::fs::write(proj.join("Cargo.toml"), "[dependencies]\nlib-core = { path = \"../lib.core\" }\n").unwrap();
+        std::fs::write(proj.join("crates/cli/Cargo.toml"), "[dependencies]\nshared = { path = \"../../../shared-ui/pkg\" }\n").unwrap();
 
         link_sibling_deps(&proj, &wt);
 
-        assert_eq!(
-            std::fs::canonicalize(wt.parent().unwrap().join("lib.core")).unwrap(),
-            std::fs::canonicalize(&sib1).unwrap()
-        );
-        assert_eq!(
-            std::fs::canonicalize(wt.parent().unwrap().join("shared-ui")).unwrap(),
-            std::fs::canonicalize(&sib2).unwrap()
-        );
+        assert_eq!(std::fs::canonicalize(wt.parent().unwrap().join("lib.core")).unwrap(), std::fs::canonicalize(&sib1).unwrap());
+        assert_eq!(std::fs::canonicalize(wt.parent().unwrap().join("shared-ui")).unwrap(), std::fs::canonicalize(&sib2).unwrap());
         let _ = std::fs::remove_dir_all(&root);
     }
 }

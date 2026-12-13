@@ -31,20 +31,8 @@ pub fn list_adrs(project: &Path) -> Vec<(u32, String, String, PathBuf)> {
             let name = path.file_name()?.to_string_lossy().into_owned();
             let n: u32 = name.split('-').next()?.parse().ok()?;
             let text = std::fs::read_to_string(&path).ok()?;
-            let title = text
-                .lines()
-                .find_map(|l| l.strip_prefix("# "))
-                .unwrap_or(&name)
-                .to_string();
-            let status = text
-                .lines()
-                .find_map(|l| {
-                    l.strip_prefix("Status:")
-                        .or_else(|| l.strip_prefix("- Status:"))
-                })
-                .unwrap_or("accepted")
-                .trim()
-                .to_string();
+            let title = text.lines().find_map(|l| l.strip_prefix("# ")).unwrap_or(&name).to_string();
+            let status = text.lines().find_map(|l| l.strip_prefix("Status:").or_else(|| l.strip_prefix("- Status:"))).unwrap_or("accepted").trim().to_string();
             Some((n, title, status, path))
         })
         .collect();
@@ -55,11 +43,7 @@ pub fn list_adrs(project: &Path) -> Vec<(u32, String, String, PathBuf)> {
 /// Writes the next ADR (MADR layout); a superseded one is marked, never rewritten.
 /// Returns its path and what `commit_adr` needs; writing files only, so it is quick.
 pub fn write_adr(project: &Path, a: &Value) -> Result<(PathBuf, AdrCommit), String> {
-    let title = a["title"]
-        .as_str()
-        .filter(|t| !t.trim().is_empty())
-        .ok_or("title is required")?
-        .trim();
+    let title = a["title"].as_str().filter(|t| !t.trim().is_empty()).ok_or("title is required")?.trim();
     let decision = a["decision"].as_str().ok_or("decision is required")?;
     let existing = list_adrs(project);
     let n = existing.last().map_or(1, |l| l.0 + 1);
@@ -67,68 +51,38 @@ pub fn write_adr(project: &Path, a: &Value) -> Result<(PathBuf, AdrCommit), Stri
     std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
     let file = dir.join(format!("{n:04}-{}.md", slug(title)));
     let opt = |k: &str| a[k].as_str().filter(|s| !s.trim().is_empty());
-    let mut md = format!(
-        "# {title}\n\nStatus: {}\nDate: {}\n",
-        opt("status").unwrap_or("accepted"),
-        today()
-    );
+    let mut md = format!("# {title}\n\nStatus: {}\nDate: {}\n", opt("status").unwrap_or("accepted"), today());
     if let Some(s) = a["supersedes"].as_u64() {
         md.push_str(&format!("Supersedes: ADR {s:04}\n"));
     }
     if let Some(c) = a["card"].as_i64() {
         md.push_str(&format!("Card: #{c}\n"));
     }
-    md.push_str(&format!(
-        "\n## Context\n\n{}\n\n## Decision\n\n{decision}\n",
-        opt("context").unwrap_or("(not given)")
-    ));
+    md.push_str(&format!("\n## Context\n\n{}\n\n## Decision\n\n{decision}\n", opt("context").unwrap_or("(not given)")));
     if let Some(o) = opt("options") {
         md.push_str(&format!("\n## Options considered\n\n{o}\n"));
     }
-    md.push_str(&format!(
-        "\n## Consequences\n\n{}\n",
-        opt("consequences").unwrap_or("(not given)")
-    ));
+    md.push_str(&format!("\n## Consequences\n\n{}\n", opt("consequences").unwrap_or("(not given)")));
     std::fs::write(&file, md).map_err(|e| e.to_string())?;
     let mut touched = vec![file.clone()];
     if let Some(s) = a["supersedes"].as_u64()
         && let Some((_, _, _, old)) = existing.iter().find(|e| u64::from(e.0) == s)
         && let Ok(text) = std::fs::read_to_string(old)
     {
-        let name = file
-            .file_name()
-            .map_or_default(|f| f.to_string_lossy().into_owned());
-        let marked = text
-            .lines()
-            .map(|l| {
-                if l.starts_with("Status:") {
-                    format!("Status: superseded by [ADR {n:04}]({name})")
-                } else {
-                    l.to_string()
-                }
-            })
-            .collect::<Vec<_>>()
-            .join("\n")
-            + "\n";
+        let name = file.file_name().map_or_default(|f| f.to_string_lossy().into_owned());
+        let marked = text.lines().map(|l| if l.starts_with("Status:") { format!("Status: superseded by [ADR {n:04}]({name})") } else { l.to_string() }).collect::<Vec<_>>().join("\n") + "\n";
         let _ = std::fs::write(old, marked);
         touched.push(old.clone());
     }
     tracing::info!(project = %project.display(), n, file = %file.display(), "ADR written");
-    Ok((
-        file,
-        AdrCommit {
-            touched,
-            msg: format!("docs(adr): {n:04} {title}"),
-        },
-    ))
+    Ok((file, AdrCommit { touched, msg: format!("docs(adr): {n:04} {title}") }))
 }
+
 
 /// Whether the checkout is on `base` (no base set: yes), the only place an ADR is committed. Runs git:
 /// call it off the main thread, with `base` read beforehand.
 pub fn adr_on_base(project: &Path, base: Option<&str>) -> bool {
-    base.is_none_or(|b| {
-        git(project, &["symbolic-ref", "--short", "HEAD"]).is_ok_and(|cur| cur == b)
-    })
+    base.is_none_or(|b| git(project, &["symbolic-ref", "--short", "HEAD"]).is_ok_and(|cur| cur == b))
 }
 
 /// What to do with an ADR commit request: wait while an integrate holds the checkout.
@@ -139,11 +93,7 @@ pub enum AdrDecision {
 }
 
 pub fn adr_decision(integrating: Option<i64>) -> AdrDecision {
-    if integrating.is_some() {
-        AdrDecision::Defer
-    } else {
-        AdrDecision::CommitNow
-    }
+    if integrating.is_some() { AdrDecision::Defer } else { AdrDecision::CommitNow }
 }
 
 /// Commits, retrying once after a short wait when git reports a lock. Blocking.
@@ -157,6 +107,7 @@ pub fn commit_adr_retrying(project: &Path, c: &AdrCommit) -> Result<(), String> 
         r => r,
     }
 }
+
 
 /// Commits just the ADR files: never someone else's work. Blocking (git may wait on gpg's
 /// pinentry): call off the UI thread.
@@ -195,19 +146,10 @@ mod tests {
         let d = moe_tmp::TempPath::new("moe-adr", "");
         let _ = std::fs::remove_dir_all(&d);
         std::fs::create_dir_all(&d).unwrap();
-        let (a1, _) = write_adr(
-            &d,
-            &json!({"title": "Store links in D1, not KV!", "decision": "Use D1."}),
-        )
-        .unwrap();
+        let (a1, _) = write_adr(&d, &json!({"title": "Store links in D1, not KV!", "decision": "Use D1."})).unwrap();
         assert!(a1.ends_with("docs/adr/0001-store-links-in-d1-not-kv.md"));
         let (a2, _) = write_adr(&d, &json!({"title": "Move links to Postgres", "decision": "Use Postgres.", "supersedes": 1})).unwrap();
-        assert!(
-            a2.file_name()
-                .unwrap()
-                .to_string_lossy()
-                .starts_with("0002-")
-        );
+        assert!(a2.file_name().unwrap().to_string_lossy().starts_with("0002-"));
         let old = std::fs::read_to_string(&a1).unwrap();
         assert!(old.contains("Status: superseded by [ADR 0002]"), "{old}");
         assert!(old.contains("Use D1."), "the old decision stays as written");
@@ -220,9 +162,6 @@ mod tests {
     #[test]
     fn today_formats_iso_date() {
         assert_eq!(format_utc_date(jiff::Timestamp::UNIX_EPOCH), "1970-01-01");
-        assert_eq!(
-            format_utc_date(jiff::Timestamp::from_second(1_796_044_800).unwrap()),
-            "2026-11-30"
-        );
+        assert_eq!(format_utc_date(jiff::Timestamp::from_second(1_796_044_800).unwrap()), "2026-11-30");
     }
 }

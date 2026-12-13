@@ -14,19 +14,12 @@ const PR: &str = "attribution_pr";
 
 /// The global value: what a project without its own override uses.
 pub fn global() -> Attribution {
-    Attribution::from_parts(
-        store::setting(MODE).as_deref(),
-        &store::setting(COMMIT).unwrap_or_default(),
-        &store::setting(PR).unwrap_or_default(),
-    )
+    Attribution::from_parts(store::setting(MODE).as_deref(), &store::setting(COMMIT).unwrap_or_default(), &store::setting(PR).unwrap_or_default())
 }
 
 /// The two custom texts as stored, whatever the mode is (they stay when the user switches away and back).
 pub fn global_texts() -> (String, String) {
-    (
-        store::setting(COMMIT).unwrap_or_default(),
-        store::setting(PR).unwrap_or_default(),
-    )
+    (store::setting(COMMIT).unwrap_or_default(), store::setting(PR).unwrap_or_default())
 }
 
 /// Sets the global value. The custom texts are only written with `Custom`, so switching to None and back keeps them.
@@ -48,11 +41,7 @@ pub fn set_global_texts(commit: &str, pr: &str) {
 pub fn project_override(project: &Path) -> Option<Attribution> {
     let mode = orchestra::project_pick(project, MODE)?;
     let (g_commit, g_pr) = global_texts();
-    Some(Attribution::from_parts(
-        Some(&mode),
-        &orchestra::project_pick(project, COMMIT).unwrap_or(g_commit),
-        &orchestra::project_pick(project, PR).unwrap_or(g_pr),
-    ))
+    Some(Attribution::from_parts(Some(&mode), &orchestra::project_pick(project, COMMIT).unwrap_or(g_commit), &orchestra::project_pick(project, PR).unwrap_or(g_pr)))
 }
 
 /// Sets the project's value, or with None clears it back to the global one.
@@ -85,26 +74,11 @@ mod tests {
         // A project path no other test uses: the settings cache is shared by the whole test process.
         let p = Path::new("/nonexistent/496-attribution");
         assert_eq!(effective(Some(p)), Attribution::None);
-        set_global(&Attribution::Custom {
-            commit: "c".into(),
-            pr: "p".into(),
-        });
-        assert_eq!(
-            effective(Some(p)),
-            Attribution::Custom {
-                commit: "c".into(),
-                pr: "p".into()
-            }
-        );
+        set_global(&Attribution::Custom { commit: "c".into(), pr: "p".into() });
+        assert_eq!(effective(Some(p)), Attribution::Custom { commit: "c".into(), pr: "p".into() });
         set_project(p, Some(&Attribution::Agent));
         assert_eq!(effective(Some(p)), Attribution::Agent);
-        assert_eq!(
-            effective(None),
-            Attribution::Custom {
-                commit: "c".into(),
-                pr: "p".into()
-            }
-        );
+        assert_eq!(effective(None), Attribution::Custom { commit: "c".into(), pr: "p".into() });
         set_project(p, None);
         assert_eq!(project_override(p), None);
         assert_eq!(effective(Some(p)), global());

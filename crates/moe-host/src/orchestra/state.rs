@@ -65,19 +65,15 @@ impl Autopilot {
     /// The branch checked out in `project`, if the last tick read it recently (a tick reads it only when a card is ready).
     pub fn recent_head(&self, project: &Path) -> Option<String> {
         let fresh = self.probed_at.is_some_and(|t| t.elapsed() < PROBE_MAX_AGE);
-        self.probes
-            .get(project)
-            .filter(|p| fresh && p.checked && !p.head.is_empty())
-            .map(|p| p.head.clone())
+        self.probes.get(project).filter(|p| fresh && p.checked && !p.head.is_empty()).map(|p| p.head.clone())
     }
 
     /// Free bytes of Moe's data volume, if the last tick read it recently. `None`: read it again.
     pub fn recent_data_free(&self) -> Option<u64> {
-        self.data_free
-            .filter(|(_, t)| t.elapsed() < PROBE_MAX_AGE)
-            .and_then(|(f, _)| f)
+        self.data_free.filter(|(_, t)| t.elapsed() < PROBE_MAX_AGE).and_then(|(f, _)| f)
     }
 }
+
 
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct ProjectProbe {
@@ -93,6 +89,7 @@ pub struct ProjectProbe {
     /// `min_free` plus a cold-build allowance while the private integrate target does not exist yet (ADR 0041).
     pub integrate_min_free: u64,
 }
+
 
 #[derive(Default)]
 pub struct Consequences {
@@ -111,6 +108,7 @@ pub struct Consequences {
     pub told: HashSet<(i64, &'static str)>,
 }
 
+
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct DiffRevision {
     pub base: String,
@@ -123,21 +121,8 @@ impl DiffRevision {
     }
 
     pub fn for_branches(project: &Path, base: &str, branch: &str) -> Option<Self> {
-        let resolve = |name: &str| {
-            git(
-                project,
-                &[
-                    "rev-parse",
-                    "--verify",
-                    &format!("refs/heads/{name}^{{commit}}"),
-                ],
-            )
-            .ok()
-        };
-        Some(Self {
-            base: resolve(base)?,
-            head: resolve(branch)?,
-        })
+        let resolve = |name: &str| git(project, &["rev-parse", "--verify", &format!("refs/heads/{name}^{{commit}}")]).ok();
+        Some(Self { base: resolve(base)?, head: resolve(branch)? })
     }
 
     pub fn key(&self) -> String {
@@ -145,9 +130,11 @@ impl DiffRevision {
     }
 }
 
+
 #[derive(Default)]
 pub struct Council {
     /// Questions already sent to a council (card, question): a worker repeating itself is not re-asked.
     pub asked: HashSet<(i64, String)>,
     pub inflight: usize,
 }
+
