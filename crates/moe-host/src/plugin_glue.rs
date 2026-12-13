@@ -74,7 +74,7 @@ pub fn decision_text(i: &I18n, d: &Decision) -> String {
     }
 }
 
-/// What one plugin pump asks of the shell: the commands plugins issued (the shell runs them: send, clipboard, open),
+/// What one plugin pump asks of the shell: the commands plugins issued that a window runs (clipboard, open, a view; a `send` ran on the Host),
 /// whether to repaint, and whether to reload the cards cache.
 #[derive(Debug, Default)]
 pub struct PluginTick {
