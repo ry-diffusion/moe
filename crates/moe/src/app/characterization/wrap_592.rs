@@ -30,7 +30,7 @@ fn a_message_card_wraps_inside_the_window(cx: &mut gpui::TestAppContext) {
         m.with_host(move |h| h.current = Some(id));
         id
     });
-    vcx.simulate_resize(gpui::size(gpui::px(900.), gpui::px(700.)));
+    vcx.simulate_resize(gpui::size(gpui::px(1523.), gpui::px(1000.)));
     let width = f32::from(vcx.update(|w, _| w.viewport_size().width));
     for open in [false, true] {
         m.update(vcx, |m, cx| {
@@ -43,6 +43,9 @@ fn a_message_card_wraps_inside_the_window(cx: &mut gpui::TestAppContext) {
         vcx.update(gpui::Window::simulate_next_frame);
         let b = vcx.debug_bounds("mc-card").expect("the message card was drawn");
         eprintln!("open {open}: card {b:?}, window {width}");
+        let d = vcx.debug_bounds("mc-detail").expect("the detail was drawn");
+        eprintln!("detail {d:?}");
+        assert!(f32::from(d.origin.x + d.size.width) <= f32::from(b.origin.x + b.size.width) - 10. + 0.5, "the detail runs into the card border (open={open}): {d:?} in {b:?}");
         let u = vcx.debug_bounds("ub").expect("the user bubble was drawn");
         eprintln!("user bubble {u:?}");
         assert!(f32::from(u.origin.x + u.size.width) <= width + 0.5, "the bubble runs past the window (open={open}): {u:?}");
@@ -83,5 +86,33 @@ fn a_moved_card_note_wraps_inside_the_window(cx: &mut gpui::TestAppContext) {
         let b = vcx.debug_bounds("mc-card").expect("the card was drawn");
         eprintln!("moved card open {open}: {b:?}");
         assert!(f32::from(b.origin.x + b.size.width) <= 900.5, "{b:?}");
+    }
+}
+
+#[gpui::test]
+fn a_long_title_stays_left_of_the_title_bar_controls(cx: &mut gpui::TestAppContext) {
+    let (m, vcx) = moe(cx);
+    m.update(vcx, |m, _| {
+        let id = m.with_host(move |h| h.next_id.fetch_add(1, std::sync::atomic::Ordering::Relaxed));
+        let mut s = Session::new(id, AgentKind::Claude, "/w/card-561".into(), Level::default());
+        s.key = format!("w592c-{id}");
+        s.role = "worker".into();
+        s.title = "#561 Daemon (c): tools de board e admin no handler compartilhado; terminal e restart_app só na janela".into();
+        s.transcript_loaded = true;
+        s.t.push_user("hi".into(), vec![]);
+        m.with_host(move |h| h.sessions.push(s));
+        m.with_host(move |h| h.current = Some(id));
+    });
+    for w in [1523., 1000., 700.] {
+        vcx.simulate_resize(gpui::size(gpui::px(w), gpui::px(900.)));
+        m.update(vcx, |_, cx| cx.notify());
+        vcx.run_until_parked();
+        vcx.update(gpui::Window::simulate_next_frame);
+        let mid = vcx.debug_bounds("tb-mid").expect("the bar was drawn");
+        let title = vcx.debug_bounds("tb-title").expect("the title was drawn");
+        eprintln!("wrap {:?} row {:?}", vcx.debug_bounds("tb-wrap"), vcx.debug_bounds("tb-row"));
+        eprintln!("window {w}: mid {mid:?} title {title:?}");
+        assert!(f32::from(mid.origin.x + mid.size.width) <= w + 0.5, "the bar runs past the window at {w}: {mid:?}");
+        assert!(title.origin.x + title.size.width <= mid.origin.x + mid.size.width, "the title runs past the bar at {w}: {title:?} in {mid:?}");
     }
 }
