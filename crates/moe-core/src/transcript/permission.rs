@@ -83,6 +83,9 @@ pub struct Permission {
     /// Keyboard highlight on the page (multi-select: Enter toggles it).
     #[serde(default)]
     pub cursor: usize,
+    /// Set when the FSD council answered this form (ADR 0069): "Decidido pelo conselho: …" with the tally, for the user to audit.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub council: Option<String>,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -96,6 +99,17 @@ pub struct Question {
     /// Markdown preview per option ("" = none), shown under the picked option on single-select.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub previews: Vec<String>,
+}
+
+/// The reserved `header` of a form question the orchestrator keeps for the user (ADR 0069), compared case-insensitively.
+pub const USER_HEADERS: [&str; 3] = ["user", "usuário", "usuario"];
+
+impl Question {
+    /// The orchestrator marked this question as the user's own: the council never answers it.
+    pub fn is_users(&self) -> bool {
+        let h = self.header.trim().to_lowercase();
+        USER_HEADERS.contains(&h.as_str())
+    }
 }
 
 /// What a skipped question answers, as in Claude Desktop.
@@ -127,6 +141,11 @@ impl Permission {
         } else {
             p.push(o);
         }
+    }
+
+    /// The council may answer this form (ADR 0069): still open, one single-select question of at least two options, not marked as the user's.
+    pub fn council_answerable(&self) -> bool {
+        self.answer.is_none() && matches!(self.questions.as_slice(), [q] if !q.multi && q.options.len() >= 2 && !q.is_users())
     }
 
     pub fn is_picked(&self, q: usize, o: usize) -> bool {
@@ -299,6 +318,7 @@ impl Transcript {
             other: vec![],
             skipped: vec![],
             cursor: 0,
+            council: None,
         }));
     }
 }

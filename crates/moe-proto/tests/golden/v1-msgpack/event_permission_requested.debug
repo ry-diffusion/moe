@@ -41,6 +41,7 @@ Envelope {
             other: [],
             skipped: [],
             cursor: 0,
+            council: None,
         },
     },
 }

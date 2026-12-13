@@ -802,6 +802,8 @@ needs-you-toast = Needs you
 integrate-landed = Card #{ $n } integrated
 integrate-failed = Card #{ $n } was not integrated
 
+council-form-decided = Decided by the council: { $choice } (tally { $score })
+council-form-overrule = Overrule the council
 council-allowed = Council allowed this once: { $choice }
 council-rejected = Council rejected this: { $choice }
 fsd-on = Agent council

@@ -81,6 +81,8 @@ pub enum SessionEdit {
     Ask { idx: usize, edit: AskEdit },
     /// The council's verdict on a permission request (only while nobody answered it).
     CouncilAnswer { idx: usize, yes: bool, note: String },
+    /// The council's pick on an `AskUserQuestion` form (ADR 0069): answers it as the user would and keeps `note` on the form (only while nobody answered it).
+    CouncilForm { idx: usize, pick: usize, note: String },
     /// Marks suggestion `idx` sent and returns its prompt.
     TakeSuggestion { idx: usize },
     FillSlot { slot: u64, blocks: Vec<Value>, first: bool },
@@ -276,6 +278,24 @@ impl Host {
             SessionEdit::CouncilAnswer { idx, yes, note } => {
                 if matches!(s.t.items.get(idx), Some(Item::Permission(p)) if p.answer.is_none()) {
                     crate::perm::answer_permission_by_council(s, idx, yes, note);
+                }
+                Edited::Done
+            }
+            SessionEdit::CouncilForm { idx, pick, note } => {
+                let client = s.client.clone();
+                if let Some(Item::Permission(p)) = s.t.items.get_mut(idx)
+                    && p.council_answerable()
+                    && pick < p.questions[0].options.len()
+                {
+                    p.pick(0, pick);
+                    if let Some(answers) = p.answers() {
+                        tracing::info!(sid, pick, "form answered by the council");
+                        p.answer = Some(answers.values().cloned().collect::<Vec<_>>().join(" · "));
+                        p.council = Some(note);
+                        if let Some(c) = client {
+                            c.respond(p.rpc_id.to_json(), moe_acp::permission_answered(&Value::Object(answers.iter().map(|(q, c)| (q.clone(), serde_json::json!(c))).collect())));
+                        }
+                    }
                 }
                 Edited::Done
             }
