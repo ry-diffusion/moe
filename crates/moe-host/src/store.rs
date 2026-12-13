@@ -1453,7 +1453,13 @@ mod tests {
     fn temp_db(name: &str) -> (Db, moe_tmp::TempPath) {
         // A directory of its own: image files go to `objects/` beside the database (card #300).
         let p = moe_tmp::TempPath::dir(&format!("moe-store-{name}"));
-        (Db::open(&p.path().join("moe.db")).unwrap(), p)
+        let db = Db::open(&p.path().join("moe.db")).unwrap();
+        // The slice format is on for every test database. A writer on a fresh one would copy it to
+        // `backups/moe-pre-chunks-<secs>.db` (VACUUM INTO refuses an existing file), so two tests
+        // in the same second made the second backup fail, the writer fell back to inline saves and
+        // flipped the process-wide `CHUNKED` to 2 under tests that were mid-quit (card #575).
+        db.set_setting("chunks_backup", "test").unwrap();
+        (db, p)
     }
 
     fn with_images(key: &str, imgs: Vec<moe_core::Img>) -> (SessionRow, Transcript) {
@@ -1729,6 +1735,25 @@ mod tests {
         let list: Vec<(&Session, Option<&str>)> = sessions.iter().map(|s| (s, None)).collect();
         let (rows, fulls) = plan_quit(&list);
         assert_eq!((rows.len(), fulls.len()), (0, 0));
+    }
+
+    /// Card #575: two writers on fresh test databases in the same second must both stay on slices. A
+    /// writer without the `chunks_backup` setting copies the database to a file named by the second,
+    /// `VACUUM INTO` refuses an existing file, and the loser flips the process-wide `CHUNKED` to 2.
+    #[test]
+    fn fresh_test_databases_never_race_for_the_pre_chunks_backup() {
+        let _one = super::STORE_TESTS.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+        let (a, pa) = temp_db("chunks-race-a");
+        let (b, pb) = temp_db("chunks-race-b");
+        assert!(a.setting("chunks_backup").unwrap().is_some() && b.setting("chunks_backup").unwrap().is_some(), "test databases start with the slice format on");
+        drop((a, b));
+        for (p, key) in [(&pa, "chunks-race-a-1"), (&pb, "chunks-race-b-1")] {
+            let mut t = Transcript::default();
+            t.push_user("hi".into(), vec![]);
+            let row = SessionRow { key: key.into(), agent: "claude".into(), cwd: "/x".into(), perm_mode: "default".into(), role: "chat".into(), ..Default::default() };
+            run_writer(&p.path().join("moe.db"), vec![Job::Save(Box::new(row), Box::new(Snapshot::Full(t)))]);
+            assert_eq!(CHUNKED.load(std::sync::atomic::Ordering::SeqCst), 1, "a fresh test database is saved in slices");
+        }
     }
 
     #[test]
