@@ -40,14 +40,99 @@ pub fn list_adrs(project: &Path) -> Vec<(u32, String, String, PathBuf)> {
     out
 }
 
-/// Writes the next ADR (MADR layout); a superseded one is marked, never rewritten.
+/// The number inside an ADR file name (`0070-title.md` → 70).
+fn adr_file_number(name: &str) -> Option<u32> {
+    name.rsplit('/').next()?.split('-').next()?.parse().ok()
+}
+
+/// The highest ADR number anywhere it could already be taken (card #572): `docs/adr` on `base` (HEAD when there is
+/// none), on every `moe/card-*` branch not merged into it yet (git, no checkout), and in the working folders of
+/// `roots` (files written and not committed). Blocking (git): call it off the UI thread.
+pub fn highest_adr_number(project: &Path, base: Option<&str>, roots: &[&Path]) -> u32 {
+    let base = base.unwrap_or("HEAD");
+    let mut refs = vec![base.to_string()];
+    if let Ok(open) = git(project, &["branch", "--no-merged", base, "--list", "moe/card-*", "--format=%(refname:short)"]) {
+        refs.extend(open.lines().map(str::trim).filter(|l| !l.is_empty()).map(str::to_string));
+    }
+    let mut top = 0;
+    for r in &refs {
+        // `--format=%(refname:short)` can print `heads/x` when a tag shares the name: the full ref is unambiguous.
+        let spec = if r == base { r.clone() } else { format!("refs/heads/{r}") };
+        if let Ok(files) = git(project, &["ls-tree", "--name-only", &spec, "docs/adr/"]) {
+            top = top.max(files.lines().filter_map(adr_file_number).max().unwrap_or(0));
+        }
+    }
+    for root in roots {
+        top = top.max(list_adrs(root).last().map_or(0, |a| a.0));
+    }
+    top
+}
+
+/// Who asks for an ADR: a worker's lands in its own worktree (it travels with the card's branch); the
+/// orchestrator's lands in the base checkout, committed by Moe.
+#[derive(Debug, Clone)]
+pub enum AdrCaller {
+    Orchestrator,
+    Worker { worktree: PathBuf },
+}
+
+/// An ADR on disk. `commit` is set only when Moe commits it itself (the orchestrator on the base checkout).
+#[derive(Debug)]
+pub struct AdrRecorded {
+    pub file: PathBuf,
+    pub number: u32,
+    pub commit: Option<AdrCommit>,
+}
+
+/// Whether the checkout has uncommitted changes to tracked files. Blocking (git).
+pub fn checkout_dirty(project: &Path) -> bool {
+    git(project, &["status", "--porcelain", "--untracked-files=no"]).map_or(true, |o| !o.trim().is_empty())
+}
+
+/// The whole `adr` tool, off the UI thread: picks a number nobody holds (base, open card branches and the
+/// reservations in the database), reserves it in one transaction, and writes the file where the caller belongs.
+/// The orchestrator is refused (before a number is spent) when the checkout is off the base branch or dirty.
+pub fn record_adr(project: &Path, base: Option<&str>, who: &AdrCaller, card: Option<i64>, a: &Value) -> Result<AdrRecorded, String> {
+    let title = a["title"].as_str().filter(|t| !t.trim().is_empty()).ok_or("title is required")?.trim();
+    a["decision"].as_str().ok_or("decision is required")?;
+    let root = match who {
+        AdrCaller::Orchestrator => {
+            if !adr_on_base(project, base) {
+                return Err("the checkout is not on the base branch, so Moe will not commit an ADR on it: switch it back, or ask a worker to write the ADR on its card".into());
+            }
+            if checkout_dirty(project) {
+                return Err("the base checkout has uncommitted changes, so Moe will not commit an ADR on it: commit or stash them and call adr again".into());
+            }
+            project
+        }
+        AdrCaller::Worker { worktree } => worktree.as_path(),
+    };
+    let floor = highest_adr_number(project, base, &[project, root]);
+    let key = super::project_key(project);
+    let n = crate::store::with("adr reserve", |db| db.reserve_adr_number(&key, card, title, floor)).ok_or("could not reserve an ADR number: the database is unavailable")?;
+    let (file, commit) = write_adr(root, n, card, a)?;
+    Ok(AdrRecorded { file, number: n, commit: matches!(who, AdrCaller::Orchestrator).then_some(commit) })
+}
+
+/// The numbers reserved for a project, as `(number, card, title)`: what the tool reports back to the user.
+pub fn reserved_adr_numbers(project: &Path) -> Vec<(u32, Option<i64>, String)> {
+    let key = super::project_key(project);
+    crate::store::with("adr reservations", |db| db.adr_reservations(&key)).unwrap_or_default()
+}
+
+/// Frees a reserved number (the explicit release for a card that was dropped).
+pub fn release_adr_number(project: &Path, number: u32) -> bool {
+    let key = super::project_key(project);
+    crate::store::with("adr release", |db| db.release_adr_number(&key, number)).unwrap_or(false)
+}
+
+/// Writes ADR `n` under `root` (MADR layout); a superseded one is marked, never rewritten.
 /// Returns its path and what `commit_adr` needs; writing files only, so it is quick.
-pub fn write_adr(project: &Path, a: &Value) -> Result<(PathBuf, AdrCommit), String> {
+pub fn write_adr(root: &Path, n: u32, card: Option<i64>, a: &Value) -> Result<(PathBuf, AdrCommit), String> {
     let title = a["title"].as_str().filter(|t| !t.trim().is_empty()).ok_or("title is required")?.trim();
     let decision = a["decision"].as_str().ok_or("decision is required")?;
-    let existing = list_adrs(project);
-    let n = existing.last().map_or(1, |l| l.0 + 1);
-    let dir = project.join("docs/adr");
+    let existing = list_adrs(root);
+    let dir = root.join("docs/adr");
     std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
     let file = dir.join(format!("{n:04}-{}.md", slug(title)));
     let opt = |k: &str| a[k].as_str().filter(|s| !s.trim().is_empty());
@@ -55,7 +140,7 @@ pub fn write_adr(project: &Path, a: &Value) -> Result<(PathBuf, AdrCommit), Stri
     if let Some(s) = a["supersedes"].as_u64() {
         md.push_str(&format!("Supersedes: ADR {s:04}\n"));
     }
-    if let Some(c) = a["card"].as_i64() {
+    if let Some(c) = card {
         md.push_str(&format!("Card: #{c}\n"));
     }
     md.push_str(&format!("\n## Context\n\n{}\n\n## Decision\n\n{decision}\n", opt("context").unwrap_or("(not given)")));
@@ -74,7 +159,7 @@ pub fn write_adr(project: &Path, a: &Value) -> Result<(PathBuf, AdrCommit), Stri
         let _ = std::fs::write(old, marked);
         touched.push(old.clone());
     }
-    tracing::info!(project = %project.display(), n, file = %file.display(), "ADR written");
+    tracing::info!(root = %root.display(), n, file = %file.display(), "ADR written");
     Ok((file, AdrCommit { touched, msg: format!("docs(adr): {n:04} {title}") }))
 }
 
@@ -146,9 +231,9 @@ mod tests {
         let d = moe_tmp::TempPath::new("moe-adr", "");
         let _ = std::fs::remove_dir_all(&d);
         std::fs::create_dir_all(&d).unwrap();
-        let (a1, _) = write_adr(&d, &json!({"title": "Store links in D1, not KV!", "decision": "Use D1."})).unwrap();
+        let (a1, _) = write_adr(&d, 1, None, &json!({"title": "Store links in D1, not KV!", "decision": "Use D1."})).unwrap();
         assert!(a1.ends_with("docs/adr/0001-store-links-in-d1-not-kv.md"));
-        let (a2, _) = write_adr(&d, &json!({"title": "Move links to Postgres", "decision": "Use Postgres.", "supersedes": 1})).unwrap();
+        let (a2, _) = write_adr(&d, 2, None, &json!({"title": "Move links to Postgres", "decision": "Use Postgres.", "supersedes": 1})).unwrap();
         assert!(a2.file_name().unwrap().to_string_lossy().starts_with("0002-"));
         let old = std::fs::read_to_string(&a1).unwrap();
         assert!(old.contains("Status: superseded by [ADR 0002]"), "{old}");
@@ -156,6 +241,108 @@ mod tests {
         let list = list_adrs(&d);
         assert_eq!(list.iter().map(|a| a.0).collect::<Vec<_>>(), [1, 2]);
         assert_eq!(list[1].2, "accepted");
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
+    fn sh(dir: &Path, args: &[&str]) -> String {
+        git(dir, args).unwrap_or_else(|e| panic!("git {args:?}: {e}"))
+    }
+
+    /// A repository on `develop` with ADRs 0001..=0003 committed, and an identity for its commits.
+    fn repo(tag: &str) -> moe_tmp::TempPath {
+        let d = moe_tmp::TempPath::new(tag, "");
+        let _ = std::fs::remove_dir_all(&d);
+        std::fs::create_dir_all(d.join("docs/adr")).unwrap();
+        sh(&d, &["init", "-q", "-b", "develop"]);
+        for (k, v) in [("user.name", "t"), ("user.email", "t@t"), ("commit.gpgsign", "false")] {
+            sh(&d, &["config", k, v]);
+        }
+        for n in 1..=3 {
+            std::fs::write(d.join(format!("docs/adr/{n:04}-old-{n}.md")), format!("# Old {n}\n\nStatus: accepted\n")).unwrap();
+        }
+        std::fs::write(d.join("a.txt"), "a").unwrap();
+        sh(&d, &["add", "."]);
+        sh(&d, &["commit", "-qm", "base"]);
+        d
+    }
+
+    /// A branch off develop that adds ADR `n` and is left unmerged, as an open card's would be.
+    fn open_card_with_adr(d: &Path, card: i64, n: u32) {
+        let b = format!("moe/card-{card}");
+        sh(d, &["checkout", "-q", "-b", &b]);
+        std::fs::write(d.join(format!("docs/adr/{n:04}-proposed.md")), "# Proposed\n").unwrap();
+        sh(d, &["add", "."]);
+        sh(d, &["commit", "-qm", "proposed"]);
+        sh(d, &["checkout", "-q", "develop"]);
+    }
+
+    #[test]
+    fn the_next_number_skips_adrs_proposed_on_open_card_branches() {
+        let d = repo("moe-adr-branches");
+        open_card_with_adr(&d, 1, 4);
+        open_card_with_adr(&d, 2, 5);
+        assert_eq!(highest_adr_number(&d, Some("develop"), &[&d]), 5);
+        let r = record_adr(&d, Some("develop"), &AdrCaller::Orchestrator, None, &json!({"title": "Next", "decision": "d"})).unwrap();
+        assert_eq!(r.number, 6, "it jumps over 0004 and 0005");
+        assert!(r.file.ends_with("docs/adr/0006-next.md"));
+        let again = record_adr(&d, Some("develop"), &AdrCaller::Orchestrator, None, &json!({"title": "Other", "decision": "d"})).unwrap();
+        assert_eq!(again.number, 7, "the number is reserved at once, before anything is committed");
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
+    #[test]
+    fn a_merged_branch_and_the_reservations_count_too() {
+        let d = repo("moe-adr-reserved");
+        let key = super::super::project_key(&d);
+        crate::store::with("t", |db| db.reserve_adr_number(&key, Some(9), "held", 3)).unwrap();
+        let r = record_adr(&d, Some("develop"), &AdrCaller::Orchestrator, None, &json!({"title": "X", "decision": "d"})).unwrap();
+        assert_eq!(r.number, 5, "0004 is reserved by another card");
+        assert_eq!(reserved_adr_numbers(&d).iter().map(|r| r.0).collect::<Vec<_>>(), [4, 5]);
+        assert!(release_adr_number(&d, 5));
+        assert_eq!(reserved_adr_numbers(&d).len(), 1);
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
+    #[test]
+    fn a_worker_writes_in_its_worktree_not_in_the_base_checkout() {
+        let d = repo("moe-adr-worker");
+        let wt = moe_tmp::TempPath::new("moe-adr-worker-wt", "");
+        let _ = std::fs::remove_dir_all(&wt);
+        sh(&d, &["worktree", "add", "-q", "-b", "moe/card-7", &wt.display().to_string()]);
+        let r = record_adr(&d, Some("develop"), &AdrCaller::Worker { worktree: wt.to_path_buf() }, Some(7), &json!({"title": "From worker", "decision": "d"})).unwrap();
+        assert!(r.file.starts_with(&wt) && r.file.is_file(), "{:?}", r.file);
+        assert!(r.commit.is_none(), "it goes with the card's branch, Moe does not commit it");
+        assert!(std::fs::read_to_string(&r.file).unwrap().contains("Card: #7"));
+        assert!(!d.join("docs/adr").join(r.file.file_name().unwrap()).exists(), "nothing loose in the base checkout");
+        assert_eq!(sh(&d, &["status", "--porcelain"]), "");
+        // the worker's own uncommitted ADR counts for its next one
+        let next = record_adr(&d, Some("develop"), &AdrCaller::Worker { worktree: wt.to_path_buf() }, Some(7), &json!({"title": "Second", "decision": "d"})).unwrap();
+        assert_eq!(next.number, r.number + 1);
+        sh(&d, &["worktree", "remove", "--force", &wt.display().to_string()]);
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
+    #[test]
+    fn the_orchestrator_gets_one_commit_on_base_and_a_dirty_checkout_is_refused() {
+        let d = repo("moe-adr-orch");
+        let before = sh(&d, &["rev-list", "--count", "HEAD"]);
+        std::fs::write(d.join("a.txt"), "changed").unwrap();
+        let spent = reserved_adr_numbers(&d).len();
+        let e = record_adr(&d, Some("develop"), &AdrCaller::Orchestrator, None, &json!({"title": "Dirty", "decision": "d"})).unwrap_err();
+        assert!(e.contains("uncommitted"), "{e}");
+        assert_eq!(reserved_adr_numbers(&d).len(), spent, "a refusal spends no number");
+        assert!(!d.join("docs/adr/0004-dirty.md").exists());
+        sh(&d, &["checkout", "-q", "--", "a.txt"]);
+
+        let r = record_adr(&d, Some("develop"), &AdrCaller::Orchestrator, Some(12), &json!({"title": "Clean call", "decision": "d"})).unwrap();
+        commit_adr(&d, r.commit.as_ref().unwrap()).unwrap();
+        assert_eq!(sh(&d, &["log", "-1", "--format=%s"]), "docs(adr): 0004 Clean call");
+        assert_eq!(sh(&d, &["rev-list", "--count", "HEAD"]).parse::<u32>().unwrap(), before.parse::<u32>().unwrap() + 1);
+        assert_eq!(sh(&d, &["status", "--porcelain"]), "");
+
+        sh(&d, &["checkout", "-q", "-b", "elsewhere"]);
+        let e = record_adr(&d, Some("develop"), &AdrCaller::Orchestrator, None, &json!({"title": "Off base", "decision": "d"})).unwrap_err();
+        assert!(e.contains("not on the base branch"), "{e}");
         let _ = std::fs::remove_dir_all(&d);
     }
 
