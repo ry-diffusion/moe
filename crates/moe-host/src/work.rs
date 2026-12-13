@@ -36,8 +36,8 @@ pub struct Connected {
 /// Parked results, drained by the UI on [`Change::Done`].
 #[derive(Default)]
 pub struct Done {
-    pub checks: Vec<(String, Result<Snapshot, String>)>,
-    /// A watcher poll round ended (even with nothing due): expiry, pruning and delivery still run (card #571).
+    /// A watcher poll round ended (card #571, #562): the Host applied the results, saved the watchers and sent the notes; the window refreshes
+    /// its list of watchers.
     pub checks_ran: bool,
     /// `Some(None)`: the read ran and failed; the in-flight flag must still clear.
     pub settings: Option<(Option<Vec<(String, String)>>, u64)>,
@@ -89,34 +89,61 @@ impl Host {
         self.runtime.after(delay, move || changes.notify(Change::Frame)).detach();
     }
 
-    /// Ticks [`Change::CheckTick`] every [`checks::INTERVAL`] for as long as the host lives.
+    /// Every [`checks::INTERVAL`], for as long as the host lives, the Host probes the watches that are due itself (card #562: the daemon has
+    /// no window to do it) and then says [`Change::CheckTick`], which a window uses to refresh its list of watchers.
     pub fn start_check_timer(&self) {
-        let changes = self.changes.clone();
+        let (changes, me) = (self.changes.clone(), self.mailbox.clone());
         self.runtime
             .spawn(async move {
                 loop {
                     smol::Timer::after(checks::INTERVAL).await;
-                    changes.notify(Change::CheckTick);
+                    match &me {
+                        Some(me) => me.post_named("check_tick", Host::check_tick),
+                        None => changes.notify(Change::CheckTick),
+                    }
                 }
             })
             .detach();
     }
 
-    /// Probes the watches off every other thread and parks the outcomes.
+    /// The poll interval elapsed: the watches still waiting are probed on the runtime (a daemon with `daemon-done-effects` at 0 probes
+    /// nothing, as before), and a window is told so it can refresh its watcher list.
+    pub fn check_tick(&mut self) {
+        if self.done_effects_on() {
+            self.probe_checks(self.watchers_due(moe_db::now()));
+        }
+        self.changes.notify(Change::CheckTick);
+    }
+
+    /// Probes the watches off every other thread; the results land on the actor as one message ([`Self::checks_landed`]).
     pub fn probe_checks(&self, watches: Vec<(String, Target)>) {
-        let done = self.done.clone();
-        let changes = self.changes.clone();
+        let Some(me) = self.mailbox.clone() else {
+            tracing::warn!("no actor mailbox: the check results cannot land, not probed");
+            return;
+        };
         self.runtime
             .spawn(async move {
                 let results = smol::unblock(move || watches.into_iter().map(|(id, target)| { let result = checks::probe(&target); (id, result) }).collect::<Vec<_>>()).await;
-                {
-                    let mut done = done.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
-                    done.checks.extend(results);
-                    done.checks_ran = true;
-                }
-                changes.notify(Change::Done);
+                me.post_named("checks_landed", move |h| h.checks_landed(results, moe_db::now()));
             })
             .detach();
+    }
+
+    /// The probes ended (card #562, ADR 0022): the Host applies them to the watchers, saves what changed, and sends each note to its
+    /// session, on the live state in one message. The registry is saved before a note goes out and the outbox is cleared with it, so a
+    /// result applied again sends nothing.
+    pub fn checks_landed(&mut self, results: Vec<(String, Result<Snapshot, String>)>, now: i64) {
+        match self.check_results(results, now) {
+            Ok(plan) => {
+                for note in plan.notes {
+                    self.send_system(note.sid, note.message, "note");
+                    self.save(note.sid);
+                }
+            }
+            Err(error) => tracing::error!(%error, "could not persist check result"),
+        }
+        self.done.lock().unwrap_or_else(std::sync::PoisonError::into_inner).checks_ran = true;
+        self.changes.notify(Change::Done);
     }
 
     /// Reads the settings rows from the database and parks them with the generation they started at.

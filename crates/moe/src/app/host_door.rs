@@ -709,19 +709,6 @@ impl Moe {
         host.start_check_timer();
         });
     }
-
-    /// Probes the watches still waiting, on the host runtime.
-    pub(crate) fn door_probe_pending_checks(&self) {
-        self.hpost("door_probe_pending_checks", move |host| {
-        host.probe_checks(host.watchers_due(moe_db::now()));
-        });
-    }
-
-    /// Probe results applied and the delivery decided on the Host, in one message (card #535): which finished watches send a note and
-    /// which are dropped. The shell sends the notes, which needs the window. Answered later.
-    pub(crate) fn door_check_results(&self, results: Vec<(String, Result<moe_host::watchers::Snapshot, String>)>) -> impl std::future::Future<Output = Option<Result<moe_host::check_watches::CheckDelivery, String>>> + Send + 'static + use<> {
-        self.hcall_async("door_check_results", move |host| host.check_results(results, moe_db::now()))
-    }
 }
 
 impl Moe {
