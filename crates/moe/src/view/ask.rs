@@ -80,12 +80,25 @@ impl Moe {
         let i = &self.i18n;
         let (k, p) = (key(sid, idx), *p);
         if let Some(a) = &perm.answer {
-            return h_flex()
-                .gap(z(8.))
-                .text_size(z(13.))
-                .text_color(p.subtle)
-                .child(icon(ph!("chat-circle"), 13., p.subtle))
-                .child(div().min_w_0().truncate().child(a.clone()))
+            let line = h_flex().gap(z(8.)).text_size(z(13.)).text_color(p.subtle).child(icon(ph!("chat-circle"), 13., p.subtle)).child(div().min_w_0().truncate().child(a.clone()));
+            let Some(note) = &perm.council else { return line.into_any_element() };
+            // The council's answer (ADR 0069): the record stays visible; while the turn has not moved past the form (it is the last item),
+            // the user can answer differently, which goes out as a message. Later it is just a message the user types.
+            let last = self.sessions().get(sid).is_some_and(|s| s.transcript().items.len() == idx + 1);
+            let question = perm.questions.first().map_or_default(|q| q.question.clone());
+            let others = perm.questions.first().map_or_default(|q| q.options.iter().enumerate().filter(|(o, _)| !perm.is_picked(0, *o)).map(|(_, (l, _))| l.clone()).collect::<Vec<_>>());
+            return v_flex()
+                .gap(z(4.))
+                .child(line)
+                .child(div().text_size(z(12.)).text_color(p.subtle).child(note.clone()))
+                .when(last, |d| {
+                    d.child(h_flex().gap(z(6.)).flex_wrap().child(div().text_size(z(12.)).text_color(p.subtle).child(i.t("council-form-overrule"))).children(others.into_iter().enumerate().map(|(n, label)| {
+                        let (q, l) = (question.clone(), label.clone());
+                        Button::new(eid("councilform", k * 10 + n as u64)).xsmall().ghost().label(label).on_click(cx.listener(move |this, _, _, cx| {
+                            this.send_user(sid, format!("[moe] I overrule the council's answer to \"{q}\": I choose \"{l}\". Use this instead."), vec![], cx);
+                        }))
+                    })))
+                })
                 .into_any_element();
         }
         let (total, page) = (perm.questions.len(), perm.page.min(perm.questions.len() - 1));
