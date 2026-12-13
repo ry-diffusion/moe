@@ -149,7 +149,10 @@ impl Host {
         s.running = true;
         s.failed = false;
         s.turn_started = Some(Instant::now());
-        s.last_activity = std::time::SystemTime::now();
+        // The silent idle `/compact` is not activity: bumping it would defeat "already compacted for this activity" and compact again in 54 min.
+        if !s.idle_compacting {
+            s.last_activity = std::time::SystemTime::now();
+        }
         let meta = if s.choice_dirty { json!({"model": s.model, "effort": s.effort, "permission_mode": s.perm_mode}) } else { json!({}) };
         let configure_model = s.model.clone().filter(|_| s.agent == AgentKind::Agy && s.choice_dirty);
         s.applying_model = configure_model.is_some();

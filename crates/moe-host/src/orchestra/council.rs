@@ -4,7 +4,8 @@
 //! and what a decision does. Any failure leaves the question with the user, as before.
 //!
 //! Sources: a worker's or Moe's question that sent a card to `needs_you`, the consequences gate,
-//! and a worker's tool-permission prompt. A council never answers an `AskUserQuestion` form.
+//! and a worker's tool-permission prompt. An `AskUserQuestion` form goes to the council only when it is the orchestrator's,
+//! FSD is on and it is not the user's own to answer (ADR 0069, amending 0029): a worker's or a chat's form never does.
 
 use std::path::{Path, PathBuf};
 use std::process::Command;
@@ -40,6 +41,8 @@ pub enum Subject {
     Gate,
     /// A worker's tool-permission prompt.
     Permission { sid: u64, idx: usize },
+    /// The orchestrator's `AskUserQuestion` form (ADR 0069): the options of the form are the framing.
+    Form { sid: u64, idx: usize, options: Vec<String> },
 }
 
 /// Council decisions of a card that the user has not overturned.
@@ -250,7 +253,14 @@ pub fn preset(subject: &Subject) -> Option<Framing> {
         Subject::Escalation => None,
         Subject::Gate => Some(opts("Do not start the card; keep it waiting for the user", "Start the card, applying the listed mitigations")),
         Subject::Permission { .. } => Some(opts("Reject this tool call", "Allow this tool call once")),
+        // The form's own options, the first one standing for the conservative side (a tie never decides a form: see `council_finished`).
+        Subject::Form { options, .. } => Some(Framing { options: options.iter().zip('A'..).map(|(text, letter)| Opt { letter, text: text.clone(), conservative: letter == 'A' }).collect(), guarded: false }),
     }
+}
+
+/// "B 2 · A 1": how the members voted, for the visible record of a form.
+pub fn score(votes: &[(String, Answer)], f: &Framing) -> String {
+    f.options.iter().map(|o| (o.letter, votes.iter().filter(|(_, a)| a.choice == o.letter).count())).filter(|(_, n)| *n > 0).map(|(l, n)| format!("{l} {n}")).collect::<Vec<_>>().join(" · ")
 }
 
 // ---- triggers and effects ----------------------------------------------------------------
@@ -299,6 +309,8 @@ pub enum Action {
     Failed,
     /// The card moved on while the council deliberated (noted on its log): not applied.
     MovedOn,
+    /// Answer the orchestrator's form with option `pick`; `note` is the visible record with the tally.
+    Form { sid: u64, idx: usize, pick: usize, note: String },
     /// Answer the worker's permission prompt.
     Permission { sid: u64, idx: usize, yes: bool, choice: String },
     /// The gate was approved and acknowledged: move the card back to the inbox so Autopilot starts it.
@@ -391,6 +403,11 @@ impl Host {
                 return Action::Failed;
             }
         };
+        // A form is decided by a clear majority only: a tie or low confidence leaves it with the user (ADR 0069).
+        if matches!(job.subject, Subject::Form { .. }) && o.verdict.basis != "majority" {
+            tracing::info!(basis = o.verdict.basis, "council: form not decided, the user answers");
+            return Action::Failed;
+        }
         let adrs: Vec<String> = vec![];
         let (title, spec) = job.card.as_ref().map_or((String::new(), String::new()), |c| (c.title.clone(), c.spec.clone()));
         let q = Question { card_title: &title, card_spec: &spec, question: &job.question, adrs: &adrs };
@@ -418,6 +435,11 @@ impl Host {
         }
         let card = fresh.or(job.card);
         match job.subject {
+            Subject::Form { sid, idx, .. } => {
+                let score = score(&o.votes, &o.framing);
+                let note = self.i18n.ta("council-form-decided", &[("choice", choice.into()), ("score", score.into())]);
+                Action::Form { sid, idx, pick: usize::from(u8::try_from(o.verdict.choice).unwrap_or(b'A') - b'A'), note }
+            }
             Subject::Permission { sid, idx } => Action::Permission { sid, idx, yes, choice },
             Subject::Gate => match card.filter(|_| yes) {
                 Some(c) => {
@@ -468,6 +490,9 @@ impl Host {
         match self.council_finished(job, r) {
             Action::Failed => return,
             Action::MovedOn | Action::Recorded => {}
+            Action::Form { sid, idx, pick, note } => {
+                let _ = self.edit(sid, crate::edit::SessionEdit::CouncilForm { idx, pick, note });
+            }
             Action::Permission { sid, idx, yes, choice } => {
                 let note = self.i18n.ta(if yes { "council-allowed" } else { "council-rejected" }, &[("choice", choice.into())]);
                 let _ = self.edit(sid, crate::edit::SessionEdit::CouncilAnswer { idx, yes, note });
@@ -518,6 +543,18 @@ impl Host {
         }
         let question = format!("{} to run the tool {} on: {}", PERMISSION_QUESTION, p.tool.as_deref().unwrap_or(&p.title), p.command.as_deref().or(p.target.as_deref()).unwrap_or(&p.title));
         Some((question, s.card_id))
+    }
+
+    /// The council's question for an orchestrator's `AskUserQuestion` form (`idx` of its transcript) and its framing options; `None` when the form
+    /// is not the council's to answer: not the orchestrator's, already answered, several questions or a multi-select, or a question the
+    /// orchestrator marked as the user's (the reserved header, ADR 0069). The guardrails run on the question text, which carries every option.
+    pub fn form_question(&self, sid: u64, idx: usize) -> Option<(String, Vec<String>)> {
+        let s = self.sessions.iter().find(|s| s.id == sid).filter(|s| s.role == "coordinator")?;
+        let Some(moe_core::Item::Permission(p)) = s.t.items.get(idx).filter(|it| matches!(it, moe_core::Item::Permission(p) if p.council_answerable())) else { return None };
+        let q = &p.questions[0];
+        let options: Vec<String> = q.options.iter().map(|(l, d)| if d.is_empty() { l.clone() } else { format!("{l}: {d}") }).collect();
+        let listed = options.iter().zip('A'..).map(|(o, l)| format!("{l}) {o}")).collect::<Vec<_>>().join("\n");
+        Some((format!("The orchestrator asks the user: {}\nOptions:\n{listed}", q.question), options))
     }
 
     /// Checks an overturn before the atomic flip: the decision and its project, or why it is refused.
@@ -741,5 +778,122 @@ mod host_tests {
         // A decision with no card moves nothing.
         let none = h.overturned(&moe_db::CouncilDecision { card_id: 0, ..d }, 2);
         assert!(none.card.is_none() && none.worker.is_none());
+    }
+
+    // ---- the orchestrator's AskUserQuestion form (ADR 0069) ----
+
+    fn form(questions: serde_json::Value) -> moe_core::Item {
+        let qs: Vec<moe_core::Question> = serde_json::from_value(questions).unwrap();
+        let p = serde_json::json!({"rpc_id": 7, "title": "AskUserQuestion", "answer": null, "options": [], "questions": qs});
+        moe_core::Item::Permission(serde_json::from_value(p).unwrap())
+    }
+
+    fn ask(header: &str, multi: bool) -> serde_json::Value {
+        serde_json::json!({"header": header, "question": "Start #561 despite friction 4?", "multi": multi, "options": [["Yes", "go"], ["No", "wait"]]})
+    }
+
+    fn with_form(h: &mut Host, role: &str, item: moe_core::Item) {
+        h.sessions[0].role = role.into();
+        h.sessions[0].t.items = vec![item].into();
+    }
+
+    fn vote(choice: char, confidence: u8) -> Answer {
+        Answer { choice, rationale: "r".into(), confidence }
+    }
+
+    fn form_outcome(subject: &Subject, votes: Vec<(String, Answer)>) -> Outcome {
+        let framing = preset(subject).unwrap();
+        let verdict = cn::tally(&votes, &framing).unwrap();
+        Outcome { framing, votes, verdict, tokens: 0 }
+    }
+
+    #[test]
+    fn only_the_orchestrators_plain_single_question_form_is_the_councils() {
+        let _one = ONE_AT_A_TIME.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+        let (mut h, _project) = fsd_host("form-which", 1_000_000);
+        with_form(&mut h, "coordinator", form(serde_json::json!([ask("Scope", false)])));
+        let (q, options) = h.form_question(2, 0).expect("an ordinary orchestrator form goes to the council");
+        assert!(q.contains("A) Yes: go") && q.contains("B) No: wait"), "{q}");
+        assert_eq!(options, ["Yes: go", "No: wait"]);
+        for header in ["User", "Usuário", " usuario "] {
+            with_form(&mut h, "coordinator", form(serde_json::json!([ask(header, false)])));
+            assert!(h.form_question(2, 0).is_none(), "the reserved header {header:?} keeps it with the user");
+        }
+        with_form(&mut h, "coordinator", form(serde_json::json!([ask("Scope", true)])));
+        assert!(h.form_question(2, 0).is_none(), "a multi-select stays with the user");
+        with_form(&mut h, "coordinator", form(serde_json::json!([ask("Scope", false), ask("Order", false)])));
+        assert!(h.form_question(2, 0).is_none(), "a form with several questions stays with the user");
+        for role in ["worker", "chat"] {
+            with_form(&mut h, role, form(serde_json::json!([ask("Scope", false)])));
+            assert!(h.form_question(2, 0).is_none(), "a {role}'s form never goes to the council");
+        }
+    }
+
+    #[test]
+    fn a_form_is_admitted_with_fsd_on_and_stays_with_the_user_on_a_guardrail_or_with_fsd_off() {
+        let _one = ONE_AT_A_TIME.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+        let (mut h, project) = fsd_host("form-admit", 1_000_000);
+        with_form(&mut h, "coordinator", form(serde_json::json!([ask("Scope", false)])));
+        let (q, options) = h.form_question(2, 0).unwrap();
+        let subject = Subject::Form { sid: 2, idx: 0, options };
+        assert!(matches!(h.council_admit(&project, None, subject.clone(), q), Admit::Run(_)));
+        assert_eq!(h.council.inflight, 1);
+        let risky = serde_json::json!([{"header": "Scope", "question": "Delete the worktrees?", "multi": false, "options": [["Yes", "git push --force to main"], ["No", ""]]}]);
+        with_form(&mut h, "coordinator", form(risky));
+        let (q, options) = h.form_question(2, 0).unwrap();
+        assert!(matches!(h.council_admit(&project, None, Subject::Form { sid: 2, idx: 0, options }, q), Admit::StaysWithUser), "a guardrail hit stays with the user");
+        set_fsd(&project, false);
+        store::flush();
+        assert!(matches!(h.council_admit(&project, None, subject, "another question?".into()), Admit::Ignore), "FSD off: nothing changes");
+    }
+
+    #[test]
+    fn a_clear_majority_answers_the_form_and_anything_else_leaves_it_with_the_user() {
+        let _one = ONE_AT_A_TIME.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+        let (mut h, project) = fsd_host("form-finish", 1_000_000);
+        let subject = Subject::Form { sid: 2, idx: 0, options: vec!["Yes: go".into(), "No: wait".into()] };
+        let job = || Job { subject: subject.clone(), project: project.clone(), card: None, question: "Start?".into(), adrs: vec![] };
+        let votes = |a, b, c| vec![("product".to_owned(), vote(a, 80)), ("engineering".to_owned(), vote(b, 80)), ("risk".to_owned(), vote(c, 80))];
+        h.council.inflight = 3;
+        match h.council_finished(job(), Ok(form_outcome(&subject, votes('B', 'B', 'A')))) {
+            Action::Form { sid, idx, pick, note } => {
+                assert_eq!((sid, idx, pick), (2, 0, 1));
+                assert!(note.contains("B 2") && note.contains("A 1"), "the note carries the tally: {note}");
+            }
+            _ => panic!("a majority answers the form"),
+        }
+        let tie = vec![("product".to_owned(), vote('A', 80)), ("risk".to_owned(), vote('B', 80))];
+        assert!(matches!(h.council_finished(job(), Ok(form_outcome(&subject, tie))), Action::Failed), "a tie leaves the form with the user");
+        let unsure = vec![("product".to_owned(), vote('B', 20)), ("risk".to_owned(), vote('B', 20))];
+        assert!(matches!(h.council_finished(job(), Ok(form_outcome(&subject, unsure))), Action::Failed), "low confidence leaves it with the user");
+        assert!(matches!(h.council_finished(job(), Err("timed out".into())), Action::Failed), "a council failure leaves it with the user");
+        assert_eq!(h.council.inflight, 0);
+    }
+
+    #[test]
+    fn the_council_answers_a_form_once_and_keeps_the_record() {
+        let _one = ONE_AT_A_TIME.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+        let (mut h, _project) = fsd_host("form-edit", 1_000_000);
+        with_form(&mut h, "coordinator", form(serde_json::json!([ask("Scope", false)])));
+        let edit = |pick, note: &str| crate::edit::SessionEdit::CouncilForm { idx: 0, pick, note: note.into() };
+        h.edit(2, edit(5, "out of range"));
+        assert!(matches!(&h.sessions[0].t.items[0], moe_core::Item::Permission(p) if p.answer.is_none()), "a pick out of range answers nothing");
+        h.edit(2, edit(1, "Decidido pelo conselho: B"));
+        h.edit(2, edit(0, "second"));
+        let moe_core::Item::Permission(p) = &h.sessions[0].t.items[0] else { panic!() };
+        assert_eq!(p.answer.as_deref(), Some("No"));
+        assert_eq!(p.council.as_deref(), Some("Decidido pelo conselho: B"), "an answered form is not answered again");
+    }
+
+    #[test]
+    fn the_orchestrator_prompt_names_the_user_marker_only_with_fsd_on() {
+        let _one = ONE_AT_A_TIME.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+        let (_h, project) = fsd_host("form-prompt", 1_000_000);
+        let on = super::super::prompts::coordinator_prompt(&project, &serde_json::json!({}));
+        assert!(on.contains("Usuário") && on.contains("answers your AskUserQuestion forms"));
+        set_fsd(&project, false);
+        store::flush();
+        let off = super::super::prompts::coordinator_prompt(&project, &serde_json::json!({}));
+        assert!(!off.contains("answers your AskUserQuestion forms"));
     }
 }
