@@ -11,8 +11,9 @@ impl Moe {
     }
 
     /// The poll interval elapsed: the watches still waiting are probed on the host runtime.
-    pub(super) fn check_tick(&self) {
+    pub(super) fn check_tick(&self, cx: &mut Context<Self>) {
         self.door_probe_pending_checks();
+        self.refresh_watchers(cx);
     }
 
     /// Applies what the probes found on the Host, which decides the delivery on its live state (card #535: a decision never reads the

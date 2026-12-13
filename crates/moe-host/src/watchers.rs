@@ -393,7 +393,7 @@ mod tests {
         assert_eq!(waits, vec![60, 120, 240]);
         w.apply(&snap(PrState::Open, Checks::Pending, "0/0"), 1000);
         assert_eq!((w.errors, w.next_poll), (0, 1030));
-        for _ in 0..7 {
+        for _ in 0..8 {
             w.apply_error("offline", 0);
         }
         assert_eq!(w.next_poll, MAX_POLL);

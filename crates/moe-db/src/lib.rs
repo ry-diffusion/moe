@@ -322,6 +322,11 @@ CREATE TABLE IF NOT EXISTS personas(
 CREATE INDEX IF NOT EXISTS personas_card ON personas(card_id);
 ";
 
+/// The `watchers` table (card #571, ADR 0070): one row per watcher, the body is the Host's JSON.
+const WATCHERS_SCHEMA: &str = "CREATE TABLE IF NOT EXISTS watchers(
+  id TEXT PRIMARY KEY, owner TEXT NOT NULL, project TEXT NOT NULL DEFAULT '', body TEXT NOT NULL, updated INTEGER NOT NULL DEFAULT 0);
+CREATE INDEX IF NOT EXISTS watchers_owner ON watchers(owner);";
+
 /// One step of the schema history. `MIGRATIONS[i]` takes a database from `user_version` i to i+1, so
 /// a step's number is its position and cannot be claimed twice. To change the schema, append ONE
 /// entry at the end; never edit, reorder or remove an existing entry (databases already past it
@@ -378,11 +383,7 @@ const MIGRATIONS: &[Migration] = &[
     // 7 -> 8: `watchers`, the persisted target+trigger+action records of the Host's watcher module (card #571, ADR 0070). Additive; the
     // old `github_check_watches` setting is imported by the Host once and left in place.
     |conn| {
-        conn.execute_batch(
-            "CREATE TABLE IF NOT EXISTS watchers(
-               id TEXT PRIMARY KEY, owner TEXT NOT NULL, project TEXT NOT NULL DEFAULT '', body TEXT NOT NULL, updated INTEGER NOT NULL DEFAULT 0);
-             CREATE INDEX IF NOT EXISTS watchers_owner ON watchers(owner);",
-        )?;
+        conn.execute_batch(WATCHERS_SCHEMA)?;
         Ok(())
     },
 ];
@@ -677,6 +678,7 @@ impl Db {
         let conn = Connection::open_in_memory()?;
         conn.execute_batch(SCHEMA)?;
         conn.execute_batch(devices::SCHEMA)?;
+        conn.execute_batch(WATCHERS_SCHEMA)?;
         Ok(Db { conn, objects: None, blob_cursor: String::new() })
     }
 
@@ -2228,6 +2230,9 @@ mod tests {
 
     /// What a database stamped at `v` looks like: the effects of the steps after `v` are missing.
     fn rewind_to(conn: &Connection, v: i64) {
+        if v < 8 {
+            conn.execute_batch("DROP TABLE watchers").unwrap();
+        }
         if v < 7 {
             conn.execute_batch("DROP TRIGGER audit_log_no_update; DROP TRIGGER audit_log_no_delete; DROP TABLE audit_log; DROP TABLE devices").unwrap();
         }
@@ -2253,7 +2258,18 @@ mod tests {
     #[test]
     fn the_version_numbers_are_pinned_to_the_steps_they_always_meant() {
         assert_eq!(SCHEMA_VERSION, MIGRATIONS.len() as i64);
-        assert_eq!(SCHEMA_VERSION, 7, "append a step, then update this and the rewind helper");
+        assert_eq!(SCHEMA_VERSION, 8, "append a step, then update this and the rewind helper");
+    }
+
+    #[test]
+    fn watchers_are_put_replaced_listed_and_deleted() {
+        let db = Db::memory().unwrap();
+        db.watcher_put("a", "owner", "/p", "{\"v\":1}", 5).unwrap();
+        db.watcher_put("a", "owner", "/p", "{\"v\":2}", 6).unwrap();
+        db.watcher_put("b", "owner", "/p", "{}", 7).unwrap();
+        assert_eq!(db.watchers_all().unwrap(), vec![("a".into(), "{\"v\":2}".into()), ("b".into(), "{}".into())]);
+        db.watcher_delete("a").unwrap();
+        assert_eq!(db.watchers_all().unwrap().len(), 1);
     }
 
     #[test]
