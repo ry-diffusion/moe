@@ -562,7 +562,9 @@ fn worker_scenario(door: Door, brief: Brief, launches: usize) -> WorkerOutcome {
     }
     if brief == Brief::NeverSent {
         // The resume sets the worktree up off the actor; the project is no git repo, so it fails and the Host undoes the spawn.
+        let deadline = std::time::Instant::now() + Duration::from_secs(30);
         while h.test_read("kept", |host| host.session(1).is_some()).unwrap() {
+            assert!(std::time::Instant::now() < deadline, "the worker was never resumed");
             h.test_read("barrier", |_| ()).unwrap();
         }
     }
