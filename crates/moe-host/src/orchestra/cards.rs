@@ -60,7 +60,10 @@ pub fn move_write(db: &mut moe_db::Db, role: &str, args: &MoveArgs) -> Result<Re
         return Ok(Err(e));
     }
     let Ok(before) = db.card(args.id) else { return Ok(Err("no such card".to_string())) };
-    Ok(db.move_card(args.id, &args.lane, args.epoch, args.note.as_deref()).map(|card| (before, card)).map_err(|_| "move refused (stale lease epoch or bad lane)".to_string()))
+    let Ok(card) = db.move_card(args.id, &args.lane, args.epoch, args.note.as_deref()) else { return Ok(Err("move refused (stale lease epoch or bad lane)".to_string())) };
+    // Card #567: the orchestrator puts a card in building with no worker to do the work itself: it holds the card, so the lease tick leaves it alone.
+    let card = if role == "coordinator" && args.lane == "building" && before.lane != "building" && db.hold_for_coordinator(args.id)?.is_some() { db.card(args.id)? } else { card };
+    Ok(Ok((before, card)))
 }
 
 /// The answer to a move, the same text for the MCP tool and the command.
@@ -77,7 +80,7 @@ pub fn own_card_only(role: &str, caller_card: Option<i64>, card: i64) -> Result<
 }
 
 /// Whether the card's `session_key` still names a live (non-archived) session: a second worker
-/// on the card would fight the first over its branch.
+/// on the card would fight the first over its branch. The coordinator holding it (card #567) is not a worker: the sessions passed are the workers'.
 pub fn holds_session<'a>(key: Option<&str>, mut sessions: impl Iterator<Item = (&'a str, bool)>) -> bool {
     key.is_some_and(|k| sessions.any(|(sk, archived)| sk == k && !archived))
 }
@@ -719,7 +722,9 @@ impl Host {
         }
         let run_gates = card.lane == "validating" && before.lane != "validating";
         // The lease ran out while the card sat in validating/ready; back in building, its clock starts again.
-        let renew_lease = (card.lane == "building" && lane_changed && card.session_key.is_some()).then_some(card.lease_epoch);
+        // The coordinator that holds a card (#567) has no lease clock to restart.
+        let coordinator_holds = card.session_key.as_ref().is_some_and(|k| self.sessions.iter().any(|s| &s.key == k && s.role == "coordinator"));
+        let renew_lease = (card.lane == "building" && lane_changed && card.session_key.is_some() && !coordinator_holds).then_some(card.lease_epoch);
         // Sent back from validating (review or gates) with a note: the worker that owns the branch fixes it.
         let send_back = if matches!(before.lane.as_str(), "validating" | "ready") && card.lane == "building"
             && let Some(n) = note
@@ -794,7 +799,7 @@ impl Host {
         if let Some(list) = blockers_list(id) {
             return Err(format!("card #{id} is blocked by {list}; finish dependencies first"));
         }
-        if holds_session(card.session_key.as_deref(), self.sessions.iter().map(|s| (s.key.as_str(), s.archived))) {
+        if holds_session(card.session_key.as_deref(), self.sessions.iter().filter(|s| s.role != "coordinator").map(|s| (s.key.as_str(), s.archived))) {
             return Err(format!("card #{id} already has a worker session; call stop_session(end) on it first, then spawn again"));
         }
         Ok(())
