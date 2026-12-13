@@ -409,3 +409,267 @@ fn the_rollout_setting_stops_a_daemons_check_probes() {
     moe_host::store::set_setting("test: flag reset", "daemon-done-effects", "");
     assert!(!landed, "no probe was started, so no round ended");
 }
+
+// ---- effect 5: the launch resume (#253, #558) ----
+
+/// A project whose gate is a script that appends to `ran.txt` and passes. Not a git repo: a card that passes has no worktree to review and
+/// goes straight to `ready`, and a worker's worktree cannot be made, so a resumed brief ends in a deterministic "worker could not start".
+struct Project {
+    dir: moe_tmp::TempPath,
+}
+
+impl Project {
+    fn new(tag: &str) -> Self {
+        let dir = moe_tmp::TempPath::new(&format!("moe-562-project-{tag}"), "");
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(dir.join(".moe")).unwrap();
+        std::fs::write(dir.join(".moe/worktree.toml"), "gates = 'sh gate.sh'\n").unwrap();
+        std::fs::write(dir.join("gate.sh"), "echo ran >> ran.txt\n").unwrap();
+        Self { dir }
+    }
+
+    fn card(&self, lane: &str) -> i64 {
+        let key = self.dir.display().to_string();
+        let id = moe_host::store::with("test: add card", |db| db.add_card(&moe_db::NewCard { project: key, title: "resume".into(), ..Default::default() })).expect("card added");
+        moe_host::store::with("test: lane", |db| db.move_card(id, lane, None, None)).expect("card placed");
+        id
+    }
+
+    fn gate_runs(&self) -> usize {
+        std::fs::read_to_string(self.dir.join("ran.txt")).map_or(0, |t| t.lines().count())
+    }
+
+    /// The card's lane and log, with its id and folder taken out so two cards compare.
+    fn state(&self, id: i64) -> (String, Vec<(String, String)>) {
+        moe_host::store::flush();
+        let card = moe_host::store::with("test: card", |db| db.card(id)).unwrap();
+        let dir = self.dir.display().to_string();
+        let events = moe_host::store::with("test: events", |db| db.events(id)).unwrap().into_iter().map(|e| (e.kind, e.text.replace(&format!("#{id}"), "#N").replace(&dir, "<dir>"))).collect();
+        (card.lane, events)
+    }
+}
+
+fn wait_card_moved(h: &HostHandle, changes: &mut futures::channel::mpsc::UnboundedReceiver<Change>, id: i64, lane: &str) {
+    loop {
+        let done = h.test_read("take", Host::take_done).unwrap();
+        if done.card_moves.iter().any(|m| m.card.id == id && m.card.lane == lane) {
+            return;
+        }
+        let Some(_) = futures::executor::block_on(changes.next()) else { panic!("the Host stopped before card #{id} reached {lane}") };
+    }
+}
+
+/// A card left in validating by the last run runs its gates again at launch, once, whoever resumes it: both reach the same card and log.
+fn validating_scenario(door: Door, launches: usize) -> ((String, Vec<(String, String)>), usize) {
+    let p = Project::new("validating");
+    let id = p.card("validating");
+    let actor = HostActor::start(door.host());
+    let h = actor.handle();
+    let mut changes = h.test_call("subscribe", |host| host.changes.subscribe()).unwrap();
+    h.test_call("cache", move |host| host.put_card_in_cache(&moe_host::store::with("test: card", |db| db.card(id)).unwrap())).unwrap();
+    for _ in 0..launches {
+        h.post_named("resume", Host::resume_on_launch);
+        barrier(&h);
+    }
+    wait_card_moved(&h, &mut changes, id, "ready");
+    barrier(&h);
+    let out = (p.state(id), p.gate_runs());
+    drop(actor);
+    out
+}
+
+#[test]
+fn the_app_and_the_daemon_regate_a_card_left_in_validating_the_same_way() {
+    let _one = ONE_AT_A_TIME.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+    let app = validating_scenario(Door::App, 1);
+    let daemon = validating_scenario(Door::Daemon, 1);
+    assert_eq!(app.1, 1, "the gate ran once");
+    assert_eq!(app.0.0, "ready");
+    assert!(app.0.1.iter().any(|(k, t)| k == "gate" && t.contains("running the gates again")), "{:?}", app.0.1);
+    assert_eq!(app, daemon, "the daemon reaches the app's state");
+}
+
+#[test]
+fn a_second_launch_resume_does_nothing() {
+    let _one = ONE_AT_A_TIME.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+    for door in [Door::App, Door::Daemon] {
+        assert_eq!(validating_scenario(door, 2), validating_scenario(door, 1), "{door:?}: one gate run, one resume marker");
+    }
+}
+
+/// What a worker's resume leaves: the session still there with its brief, or gone with the card back in the inbox (the worktree could not be made).
+#[derive(Debug, PartialEq)]
+struct WorkerOutcome {
+    /// The workers the launch resume sent a brief again.
+    resumed: Vec<u64>,
+    session_kept: bool,
+    lane: String,
+    note: Option<String>,
+    prompts: String,
+}
+
+/// What the worker's own session says about its brief (card #558).
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum Brief {
+    /// Loaded, only the brief Moe wrote, no turn, no resume token: it truly never went out.
+    NeverSent,
+    /// Loaded and empty of agent text (a compaction or a restore cut it) but the turns and the resume token prove the brief went out.
+    SentAndTranscriptCut,
+    /// The transcript is still the launch's placeholder (not read yet): it says nothing, so the worker is not resumed.
+    TranscriptNotLoaded,
+}
+
+fn worker_scenario(door: Door, brief: Brief, launches: usize) -> WorkerOutcome {
+    let brief_went_out = brief != Brief::NeverSent;
+    let fake = Fake::start("moe-562-worker");
+    let p = Project::new("worker");
+    moe_host::orchestra::set_base_branch(&p.dir, "main");
+    let id = p.card("needs_you");
+    let key = format!("w-562-{brief:?}");
+    moe_host::store::with("test: lease", |db| db.lease(id, &key, None, None, Duration::from_secs(600))).unwrap();
+    moe_host::store::with("test: needs_you", |db| db.move_card(id, "needs_you", None, None)).unwrap();
+    moe_host::store::log_card("test: brief", id, "brief", "the brief");
+    let mut host = door.host();
+    host.put_card_in_cache(&moe_host::store::with("test: card", |db| db.card(id)).unwrap());
+    let mut w = Session::new(1, AgentKind::Claude, p.dir.to_path_buf(), Level::Off);
+    w.key = key;
+    w.role = "worker".into();
+    w.card_id = Some(id);
+    w.t.push_user("the brief".into(), vec![]);
+    match brief {
+        Brief::NeverSent => {}
+        Brief::SentAndTranscriptCut => {
+            w.t.usage.turns = 3;
+            w.t.resume = Some("resume-token".into());
+        }
+        Brief::TranscriptNotLoaded => {
+            w.t = moe_core::Transcript::default();
+            w.transcript_loaded = false;
+        }
+    }
+    host.sessions.push(w);
+    // A connected agent that must never hear of a worker resume (it belongs to another session).
+    host.sessions.push(connected(2, "bystander-562", "chat", None, &fake));
+    let actor = HostActor::start(host);
+    let h = actor.handle();
+    for _ in 0..launches {
+        h.post_named("resume", Host::resume_on_launch);
+        barrier(&h);
+    }
+    if brief == Brief::NeverSent {
+        // The resume sets the worktree up off the actor; the project is no git repo, so it fails and the Host undoes the spawn.
+        while h.test_read("kept", |host| host.session(1).is_some()).unwrap() {
+            h.test_read("barrier", |_| ()).unwrap();
+        }
+    }
+    barrier(&h);
+    let card = moe_host::store::with("test: card", |db| db.card(id)).unwrap();
+    let resumed = h.test_read("resumed", |host| host.launch_resumed_workers.clone()).unwrap();
+    let out = WorkerOutcome { resumed, session_kept: h.test_read("kept", |host| host.session(1).is_some()).unwrap(), lane: card.lane, note: card.note.map(|n| n.replace(&p.dir.display().to_string(), "<dir>").replace(&format!("card-{id}"), "card-N")), prompts: fake.prompts() };
+    drop(actor);
+    out
+}
+
+/// Card #558: a worker whose brief already went out is NEVER resumed, by the app or by the daemon, however many launches; a worker whose
+/// brief truly never went out is resumed by both, once.
+#[test]
+fn a_worker_whose_brief_went_out_is_never_resumed_by_the_app_or_the_daemon() {
+    let _one = ONE_AT_A_TIME.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+    for (door, brief) in [Door::App, Door::Daemon].into_iter().flat_map(|d| [Brief::SentAndTranscriptCut, Brief::TranscriptNotLoaded].map(move |b| (d, b))) {
+        let out = worker_scenario(door, brief, 2);
+        assert_eq!(out.resumed, Vec::<u64>::new(), "{door:?} {brief:?}: the worker was not resumed");
+        assert!(out.session_kept, "{door:?} {brief:?}: the session was left alone");
+        assert_eq!(out.lane, "needs_you", "{door:?} {brief:?}: the card was left alone");
+        assert_eq!(out.note, None, "{door:?} {brief:?}");
+        assert_eq!(out.prompts, "", "{door:?} {brief:?}: nobody was sent a brief");
+    }
+}
+
+#[test]
+fn the_app_and_the_daemon_resume_a_worker_whose_brief_never_went_out_the_same_way() {
+    let _one = ONE_AT_A_TIME.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+    let app = worker_scenario(Door::App, Brief::NeverSent, 1);
+    let daemon = worker_scenario(Door::Daemon, Brief::NeverSent, 1);
+    assert_eq!(app.resumed, [1], "the worker was resumed once");
+    assert!(!app.session_kept && app.lane == "inbox", "resumed: the worktree could not be made, the spawn was undone: {app:?}");
+    assert!(app.note.as_deref().is_some_and(|n| n.contains("worker could not start")), "{app:?}");
+    assert_eq!(app, daemon, "the daemon reaches the app's state");
+    assert_eq!(worker_scenario(Door::Daemon, Brief::NeverSent, 2), daemon, "a second launch resume changes nothing");
+}
+
+/// An idle worker of a card in building, whose brief went out, hears that Moe restarted; once.
+fn nudge_scenario(door: Door, launches: usize) -> String {
+    let fake = Fake::start("moe-562-nudge");
+    let p = Project::new("nudge");
+    let id = p.card("building");
+    let key = "w-562-nudge";
+    moe_host::store::with("test: lease", |db| db.lease(id, key, None, None, Duration::from_secs(600))).unwrap();
+    let mut host = door.host();
+    host.put_card_in_cache(&moe_host::store::with("test: card", |db| db.card(id)).unwrap());
+    let mut w = connected(1, key, "worker", Some(id), &fake);
+    w.t.push_user("the brief".into(), vec![]);
+    w.t.items.push(moe_core::Item::Agent { text: "on it".into(), images: vec![] });
+    w.t.usage.turns = 2;
+    host.sessions.push(w);
+    let actor = HostActor::start(host);
+    let h = actor.handle();
+    let mut changes = h.test_call("subscribe", |host| host.changes.subscribe()).unwrap();
+    for _ in 0..launches {
+        h.post_named("resume", Host::resume_on_launch);
+        barrier(&h);
+    }
+    wait_idle(&h, &mut changes, 1);
+    barrier(&h);
+    let out = fake.prompts();
+    drop(actor);
+    out
+}
+
+#[test]
+fn the_app_and_the_daemon_tell_an_idle_worker_that_moe_restarted_once() {
+    let _one = ONE_AT_A_TIME.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+    let (app, daemon) = (nudge_scenario(Door::App, 1), nudge_scenario(Door::Daemon, 1));
+    assert_eq!(app.lines().count(), 1, "{app}");
+    assert!(app.contains("Moe restarted"), "{app}");
+    assert_eq!(app, daemon);
+    assert_eq!(nudge_scenario(Door::App, 2), app, "a second launch resume tells nobody again");
+}
+
+/// A council that never ended is handed to the user, with one note.
+#[test]
+fn an_interrupted_council_is_noted_once_in_the_app_and_the_daemon() {
+    let _one = ONE_AT_A_TIME.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+    let mut states = vec![];
+    for (door, launches) in [(Door::App, 1), (Door::Daemon, 1), (Door::App, 2)] {
+        let p = Project::new("council");
+        let id = p.card("building");
+        moe_host::store::log_card("test: council", id, "council", moe_host::orchestra::resume::COUNCIL_PENDING);
+        let actor = HostActor::start(door.host());
+        let h = actor.handle();
+        for _ in 0..launches {
+            h.post_named("resume", Host::resume_on_launch);
+            barrier(&h);
+        }
+        states.push(p.state(id));
+        drop(actor);
+    }
+    assert!(states[0].1.iter().any(|(k, t)| k == "note" && t.contains("council interrupted")), "{:?}", states[0]);
+    assert_eq!(states[0], states[1], "the daemon reaches the app's state");
+    assert_eq!(states[0], states[2], "a second launch resume adds nothing");
+}
+
+/// The rollout switch: a daemon with `daemon-done-effects` at 0 resumes nothing at launch (and keeps the chance for a later call).
+#[test]
+fn the_rollout_setting_stops_a_daemons_launch_resume() {
+    let _one = ONE_AT_A_TIME.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+    moe_host::store::set_setting("test: flag", "daemon-done-effects", "0");
+    let p = Project::new("flag");
+    let id = p.card("validating");
+    let actor = HostActor::start(Door::Daemon.host());
+    let h = actor.handle();
+    h.test_call("cache", move |host| host.put_card_in_cache(&moe_host::store::with("test: card", |db| db.card(id)).unwrap())).unwrap();
+    h.post_named("resume", Host::resume_on_launch);
+    barrier(&h);
+    moe_host::store::set_setting("test: flag reset", "daemon-done-effects", "");
+    assert_eq!((p.gate_runs(), p.state(id).0.as_str()), (0, "validating"), "nothing was resumed");
+}

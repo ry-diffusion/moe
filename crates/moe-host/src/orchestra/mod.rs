@@ -12,6 +12,7 @@ pub mod autopilot;
 pub mod cards;
 pub mod coordinator;
 pub mod council;
+pub mod launch_resume;
 pub mod leases;
 pub mod move_exec;
 pub mod consequences;

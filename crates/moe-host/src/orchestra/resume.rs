@@ -3,7 +3,7 @@
 //! Gates, reviewers, an integrate and councils live only in memory, so a restart strands
 //! their cards. Every decision here is pure over (lane, card events, live sessions, what git
 //! shows); the markers it reads are written to `card_events` *before* the work they describe,
-//! so a second crash resumes the same way. Applying the plans is in `Moe::resume_in_flight`.
+//! so a second crash resumes the same way. Applying the plans is `Host::resume_on_launch` (`launch_resume.rs`).
 
 use std::path::Path;
 

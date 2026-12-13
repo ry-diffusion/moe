@@ -156,6 +156,8 @@ fn finish_launch(h: &HostHandle, probe: moe_host::lifecycle::LaunchProbe) {
         for id in alive {
             host.reattach(id);
         }
+        // The launch resume the desktop runs here too (card #562): unbriefed workers, cut integrates, validating cards, idle workers.
+        host.resume_on_launch();
         host.flush_restored_coordinators();
         let unsent: Vec<u64> = host.sessions.iter().filter(|s| s.has_unsent()).map(|s| s.id).collect();
         for id in unsent {
