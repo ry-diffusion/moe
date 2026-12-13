@@ -375,6 +375,16 @@ const MIGRATIONS: &[Migration] = &[
         conn.execute_batch(devices::SCHEMA)?;
         Ok(())
     },
+    // 7 -> 8: `watchers`, the persisted target+trigger+action records of the Host's watcher module (card #571, ADR 0070). Additive; the
+    // old `github_check_watches` setting is imported by the Host once and left in place.
+    |conn| {
+        conn.execute_batch(
+            "CREATE TABLE IF NOT EXISTS watchers(
+               id TEXT PRIMARY KEY, owner TEXT NOT NULL, project TEXT NOT NULL DEFAULT '', body TEXT NOT NULL, updated INTEGER NOT NULL DEFAULT 0);
+             CREATE INDEX IF NOT EXISTS watchers_owner ON watchers(owner);",
+        )?;
+        Ok(())
+    },
 ];
 
 /// The `user_version` that introduced compressed rows and object files.
@@ -685,6 +695,30 @@ impl Db {
 
     pub fn set_setting(&self, k: &str, v: &str) -> Result<()> {
         self.conn.execute("INSERT INTO settings(k, v) VALUES(?1, ?2) ON CONFLICT(k) DO UPDATE SET v = excluded.v", params![k, v])?;
+        Ok(())
+    }
+
+    // ---- watchers (card #571, ADR 0070) ------------------------------------------
+
+    /// Every watcher row as (id, body); the body is the Host's JSON of the record, opaque here.
+    pub fn watchers_all(&self) -> Result<Vec<(String, String)>> {
+        let mut st = self.conn.prepare("SELECT id, body FROM watchers ORDER BY updated, id")?;
+        let rows = st.query_map([], |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?)))?;
+        Ok(rows.collect::<std::result::Result<Vec<_>, _>>()?)
+    }
+
+    /// Inserts or replaces one watcher row.
+    pub fn watcher_put(&self, id: &str, owner: &str, project: &str, body: &str, updated: i64) -> Result<()> {
+        self.conn.execute(
+            "INSERT INTO watchers(id, owner, project, body, updated) VALUES(?1, ?2, ?3, ?4, ?5)
+             ON CONFLICT(id) DO UPDATE SET owner = excluded.owner, project = excluded.project, body = excluded.body, updated = excluded.updated",
+            params![id, owner, project, body, updated],
+        )?;
+        Ok(())
+    }
+
+    pub fn watcher_delete(&self, id: &str) -> Result<()> {
+        self.conn.execute("DELETE FROM watchers WHERE id = ?1", [id])?;
         Ok(())
     }
 
