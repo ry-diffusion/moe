@@ -228,13 +228,13 @@ pub fn quit_save_within(host: &crate::actor::HostHandle, budget: Duration) -> (c
     host.post_named("quit_save", move |h| {
         tx.send(h.save_all()).ok();
     });
-    let (stats, path) = match rx.recv_timeout(budget) {
-        Ok(stats) => (stats, QuitPath::Actor),
-        Err(_) => {
-            tracing::warn!(budget_ms = u64::try_from(budget.as_millis()).unwrap_or(u64::MAX), "quit: the host actor did not run the save in time; saving its last snapshot from this thread");
-            (save_snapshot(&host.snapshot()), QuitPath::Fallback)
-        }
+    let (stats, path) = if let Ok(stats) = rx.recv_timeout(budget) {
+        (stats, QuitPath::Actor)
+    } else {
+        tracing::warn!(budget_ms = u64::try_from(budget.as_millis()).unwrap_or(u64::MAX), "quit: the host actor did not run the save in time; saving its last snapshot from this thread");
+        (save_snapshot(&host.snapshot()), QuitPath::Fallback)
     };
+
     crate::store::flush();
     let took = started.elapsed();
     if took > QUIT_SLOW {
