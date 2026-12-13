@@ -1453,7 +1453,13 @@ mod tests {
     fn temp_db(name: &str) -> (Db, moe_tmp::TempPath) {
         // A directory of its own: image files go to `objects/` beside the database (card #300).
         let p = moe_tmp::TempPath::dir(&format!("moe-store-{name}"));
-        (Db::open(&p.path().join("moe.db")).unwrap(), p)
+        let db = Db::open(&p.path().join("moe.db")).unwrap();
+        // The slice format is on for every test database. A writer on a fresh one would copy it to
+        // `backups/moe-pre-chunks-<secs>.db` (VACUUM INTO refuses an existing file), so two tests
+        // in the same second made the second backup fail, the writer fell back to inline saves and
+        // flipped the process-wide `CHUNKED` to 2 under tests that were mid-quit (card #575).
+        db.set_setting("chunks_backup", "test").unwrap();
+        (db, p)
     }
 
     fn with_images(key: &str, imgs: Vec<moe_core::Img>) -> (SessionRow, Transcript) {
