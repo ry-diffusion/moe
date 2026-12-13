@@ -154,6 +154,8 @@ pub struct Host {
     pub next_id: Arc<std::sync::atomic::AtomicU64>,
     /// [moe] notes waiting for a busy coordinator, per coordinator session.
     pub coord_queue: HashMap<u64, Vec<String>>,
+    /// The loop guard of messages between sessions (card #560): the Host decides, so the desktop and the daemon block the same loop.
+    pub loop_guard: moe_core::loopguard::LoopGuard,
     /// Routine notes held back for a digest (when the first one arrived, the notes), per coordinator (card #214).
     pub coord_later: HashMap<u64, (Instant, Vec<Routine>)>,
     /// The last `pending_queues` text written (ADR 0038), to skip identical writes.
@@ -308,6 +310,7 @@ impl Host {
             current_token: 0,
             next_id: Arc::new(std::sync::atomic::AtomicU64::new(1)),
             coord_queue: HashMap::new(),
+            loop_guard: moe_core::loopguard::LoopGuard::default(),
             coord_later: HashMap::new(),
             pending_empty: false,
             auto_continue: false,

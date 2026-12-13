@@ -55,7 +55,7 @@ pub fn handle(h: &HostHandle, hub: &moe_host::hub::Hub, default_cwd: &Path, req:
         for effect in served.effects {
             match effect {
                 moe_host::mcp_serve::UiEffect::Moved(moved) => hub.card_changed(moved.view),
-                effect @ moe_host::mcp_serve::UiEffect::Deleted(_) => tracing::debug!(?effect, tool = %tool, "window-only effect ignored by the daemon"),
+                effect @ (moe_host::mcp_serve::UiEffect::Deleted(_) | moe_host::mcp_serve::UiEffect::Repaint) => tracing::debug!(?effect, tool = %tool, "window-only effect ignored by the daemon"),
             }
         }
         return served.text;
