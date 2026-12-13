@@ -1,7 +1,6 @@
 use futures::channel::mpsc;
 use gpui::Context;
 use moe_acp::Event;
-use serde_json::json;
 
 use super::*;
 
@@ -135,20 +134,5 @@ impl Moe {
             effect @ UiEffect::Integrated { .. } => self.integrate_toast(effect, cx),
             effect => self.autopilot_effect(effect, cx),
         }
-    }
-
-    /// Fires a silent `/compact` while a Claude session is idle (just before the 1h prompt cache expires).
-    pub fn start_idle_compaction(&mut self, sid: u64, cx: &mut Context<Self>) {
-        let asleep = self.sleeping_until(sid).is_some();
-        let started = self.door_edit_async(sid, SessionEdit::StartIdleCompaction { asleep });
-        cx.spawn(async move |this, cx| {
-            let Some(Edited::Started(true)) = started.await else { return };
-            this.update(cx, |this, cx| {
-                this.send_blocks(sid, vec![json!({"type": "text", "text": "/compact"})], cx);
-                cx.notify();
-            })
-            .ok();
-        })
-        .detach();
     }
 }

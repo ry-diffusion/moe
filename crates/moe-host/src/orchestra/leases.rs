@@ -176,7 +176,7 @@ impl Host {
         self.profile_limits.get(&(s.agent, s.profile_id.clone()))
     }
 
-    /// Idle compaction: fires before the 1h prompt cache expires (90% = 54m). The shell starts it for `compact`.
+    /// Idle compaction: fires before the 1h prompt cache expires (90% = 54m). The Host starts it for `compact` (card #563).
     pub fn idle_compactions_due(&self, idle_on: bool, now: SystemTime) -> IdleDue {
         let mut due = IdleDue::default();
         for s in &self.sessions {
@@ -191,6 +191,15 @@ impl Host {
             }
         }
         due
+    }
+
+    /// Fires a silent `/compact` while a Claude session is idle (just before the 1h prompt cache expires). The edit decides (idle,
+    /// connected, not asleep) and the `/compact` goes out in the same actor message.
+    pub fn start_idle_compaction(&mut self, sid: u64) {
+        let asleep = self.session(sid).is_some_and(|s| self.sleep_until_of(s).is_some());
+        if let Some(crate::edit::Edited::Started(true)) = self.edit(sid, crate::edit::SessionEdit::StartIdleCompaction { asleep }) {
+            self.send_blocks(sid, vec![serde_json::json!({"type": "text", "text": "/compact"})]);
+        }
     }
 
     /// Stops the agents idle past `AGENT_TTL` (the next message reconnects and resumes them). Not while background
@@ -245,17 +254,19 @@ impl Host {
     /// The minute pass, whole on the actor (card #510): the idle compactions that are due, the idle agents that stop, the finished
     /// agents, then the leases. The heartbeats and the expiry are one awaited check-and-set on moe-io (#314) run off the actor; its result
     /// comes back as a mailbox message, so the flag "a heartbeat job is queued?" is decided inside one message and two passes never stack.
-    /// What only the shell can do (start a compaction, fence a worker, notify, repaint) is parked in [`crate::work::Done`].
+    /// What only the shell can do (fence a worker, notify, repaint) is parked in [`crate::work::Done`].
     pub fn minute_pass(&mut self, idle_on: bool, auto_archive: bool, now: SystemTime) {
         self.auto_archive = auto_archive;
         let due = self.idle_compactions_due(idle_on, now);
         self.halt_idle_agents(idle_on, now);
         let archived = self.stop_finished_agents(None, auto_archive);
-        if !due.compact.is_empty() || due.any_scheduled || archived {
-            let mut done = self.done.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
-            done.idle_compactions.extend(due.compact);
-            done.repaint = true;
-            drop(done);
+        // Card #563: the compactions start here, so the daemon runs them too; only the repaint is for a window.
+        let started = !due.compact.is_empty();
+        for sid in due.compact {
+            self.start_idle_compaction(sid);
+        }
+        if started || due.any_scheduled || archived {
+            self.done.lock().unwrap_or_else(std::sync::PoisonError::into_inner).repaint = true;
             self.changes.notify(crate::host::Change::Done);
         }
         self.lease_pass(now);
