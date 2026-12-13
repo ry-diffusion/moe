@@ -228,3 +228,68 @@ fn the_app_and_the_daemon_start_the_same_idle_compaction_once() {
     assert!(!app.2, "sent once");
     assert_eq!(app, daemon, "the daemon reaches the app's state");
 }
+
+/// What a sleep run leaves: what each agent was sent (the orchestrator, the cut worker, the idle session with a queued message).
+#[derive(Debug, PartialEq)]
+struct Slept {
+    coordinator: String,
+    cut: String,
+    queued: String,
+    asleep_in_between: bool,
+    awake_after: bool,
+}
+
+/// A plan limit cuts a worker's turn: the first sleep tells the orchestrator, once. The wake sends "continue" to the cut worker and the
+/// queue to the idle session. The wake comes by the app's "Wake now" or by the probe of the daemon's minute (answered by hand: no limits
+/// found, so the agent wakes); the clock is the `now` of each call.
+fn sleep_scenario(door: Door) -> Slept {
+    let (coordinator, cut, queued) = (Fake::start("moe-563-sleep-c"), Fake::start("moe-563-sleep-w"), Fake::start("moe-563-sleep-q"));
+    let project = coordinator.dir.to_path_buf();
+    let mut host = Host::new();
+    let mut c = connected(1, "c-563s", "coordinator", None, &coordinator);
+    c.cwd = project.clone();
+    // The cut session is a worker of a card of that project: that is how the sleep finds the orchestrator to tell.
+    let card = moe_host::store::with("test: add card", |db| db.add_card(&moe_db::NewCard { project: project.display().to_string(), title: "card".into(), ..Default::default() })).expect("card added");
+    let mut w = connected(2, "w-563s", "worker", Some(card), &cut);
+    w.cwd = project.clone();
+    w.running = true;
+    let mut q = connected(3, "q-563s", "chat", None, &queued);
+    q.cwd = project;
+    q.queued.push(moe_host::session::PendingMessage::new("the queued message".into(), vec![], None));
+    host.sessions.extend([c, w, q]);
+    let actor = HostActor::start(host);
+    let h = actor.handle();
+    let mut changes = h.test_call("subscribe", |host| host.changes.subscribe()).unwrap();
+
+    h.post_named("limit", |host| host.turn_failed(2, "You've hit your usage limit", None, NOW));
+    h.post_named("limit_again", |host| host.turn_failed(2, "You've hit your usage limit", None, NOW + 1));
+    wait_idle(&h, &mut changes, 1);
+    let until = h.test_read("until", |host| host.sleeps.until("claude")).unwrap().expect("the agent sleeps");
+    assert!(until > NOW);
+    let asleep_in_between = until > NOW;
+    h.test_call("turn ended", |host| host.sessions[1].running = false).unwrap();
+    match door {
+        Door::App => h.post_named("wake_now", |host| host.wake_now(2)),
+        Door::Daemon => h.post_named("sleep_probed", move |host| host.sleep_probed("claude".into(), until, None, until + 1)),
+    }
+    wait_idle(&h, &mut changes, 2);
+    wait_idle(&h, &mut changes, 3);
+    barrier(&h);
+    let awake_after = h.test_read("until", |host| host.sleeps.until("claude")).unwrap().is_none();
+    let out = Slept { coordinator: coordinator.prompts(), cut: cut.prompts(), queued: queued.prompts(), asleep_in_between, awake_after };
+    drop(actor);
+    out
+}
+
+#[test]
+fn the_app_and_the_daemon_tell_the_orchestrator_once_and_wake_the_same_sessions() {
+    let _one = ONE_AT_A_TIME.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+    let app = sleep_scenario(Door::App);
+    let daemon = sleep_scenario(Door::Daemon);
+    assert_eq!(app.coordinator.lines().count(), 1, "one note, on the first sleep only: {}", app.coordinator);
+    assert!(app.coordinator.contains("is out of quota until"), "{}", app.coordinator);
+    assert!(app.cut.contains("continue") && app.cut.lines().count() == 1, "{}", app.cut);
+    assert!(app.queued.contains("the queued message") && app.queued.lines().count() == 1, "{}", app.queued);
+    assert!(app.asleep_in_between && app.awake_after);
+    assert_eq!(app, daemon, "the daemon reaches the app's state");
+}
