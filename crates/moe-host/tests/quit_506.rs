@@ -48,8 +48,8 @@ fn reload(path: &std::path::Path) -> Vec<(String, usize, String)> {
     let mut out: Vec<(String, usize, String)> = loaded
         .into_iter()
         .map(|l| {
-            let t = l.t.ok().expect("the transcript parses");
-            let last = t.items.iter().last().map_or(String::new(), |i| match i {
+            let t = l.t.unwrap_or_else(|_| panic!("the transcript of {} parses", l.key));
+            let last = t.items.iter().next_back().map_or(String::new(), |i| match i {
                 Item::User { text, .. } | Item::Agent { text, .. } => text.clone(),
                 _ => String::new(),
             });
