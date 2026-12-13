@@ -12,8 +12,6 @@ use std::path::{Path, PathBuf};
 
 
 use crate::app::Moe;
-use moe_host::orchestra::{AdrCommit, commit_adr_retrying};
-use moe_host::store;
 
 mod autopilot;
 mod cards;
@@ -38,19 +36,4 @@ impl Moe {
         self.door_project_of(sid)
     }
 
-}
-
-
-/// Commits an ADR in the background (retrying once on a lock); a failure is a note on the card.
-pub(crate) fn spawn_adr_commit(project: PathBuf, card: Option<i64>, commit: AdrCommit, cx: &mut gpui::Context<Moe>) {
-    cx.background_executor()
-        .spawn(async move {
-            if let Err(e) = commit_adr_retrying(&project, &commit) {
-                tracing::warn!(error = %e, "ADR commit failed");
-                if let Some(c) = card {
-                    store::log_card("adr note", c, "note", &format!("ADR commit failed, commit it by hand: {e}"));
-                }
-            }
-        })
-        .detach();
 }

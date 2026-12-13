@@ -279,6 +279,13 @@ pub struct Host {
     /// The daemon has no window and no person watching: Autopilot starts workers there only for a project that turned it on by name
     /// (the stored setting is `1`), never by the default a live orchestrator gives it in the app (card #559, ADR 0062).
     pub headless: bool,
+    /// The lease epoch each expired card was last told to the coordinator and the plugins at (card #562): the same expiry applied twice
+    /// is a no-op, so a notice is never sent twice.
+    pub expiry_told: std::collections::HashMap<i64, i64>,
+    /// The launch resume ran (card #562): once per Host, so the app and the daemon never resume a card twice.
+    pub resumed_at_launch: bool,
+    /// The workers whose brief the launch resume sent again (card #562): what a test, or a log reader, checks for #558.
+    pub launch_resumed_workers: Vec<u64>,
     /// Tests only (`test-support`): the command the connect runs instead of an agent under a holder, so the real connect talks to a fake
     /// agent (card #534). Never present in a release build.
     #[cfg(any(test, feature = "test-support"))]
@@ -379,6 +386,9 @@ impl Host {
             done: Arc::default(),
             auto_archive: true,
             headless: false,
+            expiry_told: std::collections::HashMap::new(),
+            resumed_at_launch: false,
+            launch_resumed_workers: Vec::new(),
             #[cfg(any(test, feature = "test-support"))]
             agent_command: None,
         }

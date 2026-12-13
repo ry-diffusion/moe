@@ -1,14 +1,10 @@
-use std::path::PathBuf;
-
 use gpui::Context;
 use moe_db::Card;
 
 use crate::app::{McpStep, Moe};
-use moe_host::edit::SessionEdit;
 use moe_host::store;
 use moe_host::orchestra::UNTRUSTED;
-use moe_host::orchestra::cards::{moved_from, head_of_guarded, MoveArgs, move_precheck, move_write, moved_message};
-use moe_host::orchestra::base_branch;
+use moe_host::orchestra::cards::{MoveArgs, move_precheck, move_write, moved_message};
 
 
 
@@ -70,154 +66,6 @@ impl Moe {
                     cx.notify();
                 });
             }
-        })
-        .detach();
-    }
-
-    /// A worker that lost its card: stop its agent so it can't keep writing to the worktree (conversation kept).
-    pub(crate) fn stop_fenced_worker(&mut self, wid: u64, cx: &mut Context<Self>) {
-        if self.door_sessions().get(wid).is_some_and(moe_proto::SessionRead::running) {
-            self.cancel_turn(wid, cx);
-        }
-        self.door_halt_fenced_worker(wid);
-    }
-
-    /// For lane changes the store makes itself (a lease takes inbox → building, an expiry building →
-    /// inbox): re-reads the card and tells the plugins if its lane really differs from `from`.
-    pub(crate) fn card_lane_changed(&self, id: i64, from: &str) {
-        // The Host re-reads its cache and tells the plugins in one message.
-        let from = from.to_owned();
-        self.hpost("card_lane_changed", move |host| {
-            if let Some(card) = host.cached_card(id)
-                && let Some(from) = moved_from(&from, &card)
-            {
-                host.plugins.card_moved(&card, from);
-            }
-        });
-    }
-
-    /// On launch, after sessions are restored: picks up what the last run left in memory only
-    /// (card #253): validating cards (gates or reviewer), an interrupted integrate, councils
-    /// in flight, and workers whose last call may have hit the closed socket. The decisions are
-    /// pure (`resume.rs`); `MOE_RESUME_DRY_RUN=1` only logs them. Runs once, on the UI thread,
-    /// so a card is never resumed twice; the markers it writes keep a second crash consistent.
-    pub fn resume_in_flight(&mut self, cx: &mut Context<Self>) {
-        use moe_host::orchestra::resume as r;
-        let dry = r::dry_run();
-        let cards = store::read("cards", |db| db.cards(None)).unwrap_or_default();
-        for card in cards {
-            let events: Vec<r::Ev> = store::read("card events", |db| db.events(card.id)).unwrap_or_default().into_iter().map(|e| (e.kind, e.text)).collect();
-            self.resume_integrate(&card, &events, dry, cx);
-            if r::council_interrupted(&events) {
-                tracing::info!(card = card.id, dry, "resume: council interrupted; the user decides");
-                if !dry {
-                    store::log_card("council note", card.id, "council", r::COUNCIL_FINISHED);
-                    store::log_card("council note", card.id, "note", "Moe restarted while the council was deliberating; council interrupted, the user decides");
-                }
-            }
-            if card.lane == "validating" {
-                self.resume_validating(card, &events, dry, cx);
-            }
-        }
-        self.nudge_idle_workers(dry, cx);
-    }
-
-    fn resume_integrate(&mut self, card: &Card, events: &[moe_host::orchestra::resume::Ev], dry: bool, cx: &mut Context<Self>) {
-        use moe_host::orchestra::resume as r;
-        let Some((base, head)) = r::pending_integrate(events) else { return };
-        let project = PathBuf::from(&card.project);
-        let plan = r::read_checkout(&project).map(|co| r::plan_integrate(&base, &head, &co));
-        tracing::info!(card = card.id, dry, ?plan, "resume: integrate interrupted by the last run");
-        if dry {
-            return;
-        }
-        let result = plan.and_then(|p| r::apply_integrate(&project, &p));
-        moe_host::store::log_card("gate log", card.id, "gate", r::INTEGRATE_FINISHED);
-        match result {
-            Ok(done) => {
-                moe_host::store::log_card("gate log", card.id, "gate", &format!("Moe restarted mid-integrate: {done}; the card stays {}", card.lane));
-            }
-            Err(why) => {
-                self.move_card_task(card.id, "needs_you", Some(&why), cx).detach();
-            }
-        }
-    }
-
-    fn resume_validating(&mut self, card: Card, events: &[moe_host::orchestra::resume::Ev], dry: bool, cx: &mut Context<Self>) {
-        // The card's HEAD is read in the background; the decision then runs on the state of that moment.
-        let dir = card.worktree.clone().map(PathBuf::from);
-        let events = events.to_vec();
-        cx.spawn(async move |this, cx| {
-            let head = cx.background_executor().spawn(async move { dir.and_then(|d| head_of_guarded(&d)) }).await;
-            this.update(cx, |this, cx| this.resume_validating_with(card, &events, head, dry, cx)).ok();
-        })
-        .detach();
-    }
-
-    fn resume_validating_with(&mut self, card: Card, events: &[moe_host::orchestra::resume::Ev], head: Option<String>, dry: bool, cx: &mut Context<Self>) {
-        use moe_host::orchestra::resume as r;
-        let reviewer_live = self.door_reviewer_live(card.id);
-        let over_budget = moe_core::budget::over_budget(card.spent_tokens, card.budget_tokens);
-        let plan = r::plan_validating(&card.lane, events, head.as_deref(), reviewer_live, over_budget);
-        tracing::info!(card = card.id, dry, ?plan, "resume: card left in validating by the last run");
-        if dry {
-            return;
-        }
-        match plan {
-            r::ValidatingPlan::Leave => {}
-            r::ValidatingPlan::Regate => {
-                moe_host::store::log_card("gate log", card.id, "gate", &format!("Moe restarted while this card was in validating: running the gates again ({})", r::RESUMED));
-                self.door_run_card_gates(card);
-            }
-            r::ValidatingPlan::Reviewer(sha) => {
-                moe_host::store::log_card("gate log", card.id, "gate", &format!("Moe restarted after the gates passed at {sha}: starting the reviewer again ({})", r::RESUMED));
-                self.spawn_reviewer(&card, cx);
-            }
-            r::ValidatingPlan::NeedsYou(note) => {
-                self.move_card_task(card.id, "needs_you", Some(&note), cx).detach();
-            }
-        }
-    }
-
-    /// An idle worker whose card is still in building may have lost its last `board_move` to the closed socket.
-    fn nudge_idle_workers(&mut self, dry: bool, cx: &mut Context<Self>) {
-        let todo = self.door_workers_to_nudge();
-        for sid in todo {
-            tracing::info!(sid, dry, "resume: telling an idle worker that Moe restarted");
-            if !dry {
-                self.send_system(sid, moe_host::orchestra::resume::WORKER_NUDGE.into(), "note", cx);
-            }
-        }
-    }
-
-    /// The gates passed: the Host starts the clean-context reviewer (card #534). Posted; it never waits.
-    fn spawn_reviewer(&mut self, card: &Card, _cx: &mut Context<Self>) {
-        self.door_spawn_reviewer(card.clone());
-    }
-
-    /// On launch: a worker that never got its first turn (no holder, no ACP session, no agent output) gets its brief again.
-    pub(crate) fn resume_unbriefed_workers(&mut self, cx: &mut Context<Self>) {
-        let todo = self.door_unbriefed_workers();
-        cx.spawn(async move |this, cx| {
-            let todo = todo.await;
-            let Ok(cards) = this.update(cx, |this, _| todo.iter().map(|&(_, id)| this.door_card_now(id)).collect::<Vec<_>>()) else { return };
-            let mut found = Vec::with_capacity(todo.len());
-            for ((sid, id), card) in todo.into_iter().zip(cards) {
-                found.push((sid, id, card.await.flatten()));
-            }
-            let _ = this.update(cx, |this, _| {
-                for (sid, id, card) in found {
-                    let Some(card) = card else { continue };
-                    if card.lane == "done" || card.session_key != this.door_session_key(sid) {
-                        continue;
-                    }
-                    let (Some(base), Some(brief)) = (base_branch(std::path::Path::new(&card.project)), moe_host::orchestra::autopilot::last_brief(id)) else { continue };
-                    // The unsent brief is already in the transcript; sending it again must not show it twice.
-                    this.post_edit(sid, SessionEdit::PopUnsentBrief);
-                    tracing::info!(sid, card = id, "resuming a worker whose brief never went out");
-                    this.door_start_worker_brief(sid, id, PathBuf::from(&card.project), base, card.lease_epoch, brief);
-                }
-            });
         })
         .detach();
     }

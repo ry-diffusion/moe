@@ -37,23 +37,6 @@ impl Moe {
         }
     }
 
-    pub(crate) fn leases_expired(&mut self, expired: Vec<moe_host::orchestra::leases::Expired>, cx: &mut Context<Self>) {
-        for e in expired {
-            for wid in e.workers {
-                self.stop_fenced_worker(wid, cx);
-            }
-            // building → inbox, made by the store: plugins hear it like any move.
-            self.card_lane_changed(e.card, "building");
-            if let Some(w) = e.free_target {
-                cx.background_executor().spawn(async move { moe_host::orchestra::clean_target(&w) }).detach();
-            }
-            if let Some((project, text, urgent)) = e.notice {
-                self.notify_coordinator(&project, text, urgent, cx);
-            }
-            self.board_changed(cx);
-        }
-    }
-
     /// The one rule for a worker that is archived, ended or removed: a card it left in `needs_you` stops holding a
     /// WIP slot (other lanes expire through their lease). A lease write, awaited on moe-io; the board refreshes when it
     /// released something.

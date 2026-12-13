@@ -308,11 +308,42 @@ impl Host {
     /// The tick's write landed: the slot is free again and what each expired card owes is parked for the shell.
     pub fn lease_landed(&mut self, expired: Vec<i64>) {
         self.lease_tick_end();
-        let owed = self.expired_leases(expired);
-        if !owed.is_empty() {
-            self.done.lock().unwrap_or_else(std::sync::PoisonError::into_inner).leases_expired.extend(owed);
-            self.changes.notify(crate::host::Change::Done);
+        for owed in self.expired_leases(expired) {
+            self.apply_expired(owed);
         }
+    }
+
+    /// Does what an expired lease owes (card #562, ADR 0067), on the Host, so the app and the daemon end in the same state: the old
+    /// workers are fenced, the target is freed, the plugins hear the move to the inbox and the coordinator is told. The window only repaints.
+    /// Idempotent: a halted worker stays halted, a freed target has nothing left to delete, and the plugins hear a move only when the
+    /// lane they were told about differs from the one the store has.
+    pub fn apply_expired(&mut self, e: Expired) {
+        for wid in e.workers {
+            if self.session(wid).is_some_and(|s| s.running) {
+                self.cancel_turn(wid);
+            }
+            self.halt_fenced_worker(wid);
+        }
+        if let Some(dir) = e.free_target {
+            self.runtime.spawn(async move { smol::unblock(move || super::clean_target(&dir)).await }).detach();
+        }
+        // The store moved the card building → inbox itself: the cache is refreshed from it, and the plugins hear it like any move.
+        if let Some(card) = crate::store::read("expired card", |db| db.card(e.card)) {
+            self.put_card_in_cache(&card);
+            // The epoch the store bumped to is the expiry's identity: told once.
+            if self.expiry_told.insert(e.card, card.lease_epoch) == Some(card.lease_epoch) {
+                tracing::debug!(card = e.card, epoch = card.lease_epoch, "this expiry was already told; nothing to do twice");
+                self.board_dirty();
+                return;
+            }
+            if let Some(from) = super::cards::moved_from("building", &card) {
+                self.plugins.card_moved(&card, from);
+            }
+        }
+        if let Some((project, text, urgent)) = e.notice {
+            self.notify_coordinator(&project, text, urgent);
+        }
+        self.board_dirty();
     }
 
     /// The board changed under the shell (a lease released): it re-reads the board and repaints.
