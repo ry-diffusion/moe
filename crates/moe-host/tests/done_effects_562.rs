@@ -254,3 +254,69 @@ fn the_rollout_setting_leaves_a_daemons_adr_commits_deferred() {
     assert_eq!(git_in(&d, &["log", "--format=%s"]), "docs(adr): 0001 x\ninit");
     let _ = std::fs::remove_dir_all(&d);
 }
+
+// ---- effect 3: plugin ticks ----
+
+/// What a plugin tick leaves: what the agent was sent, and what the Host parked for a window.
+#[derive(Debug, PartialEq)]
+struct TickOutcome {
+    prompts: String,
+    parked_commands: Vec<moe_plugins::Command>,
+}
+
+fn plugin_tick_scenario(door: Door, ticks: usize) -> TickOutcome {
+    let fake = Fake::start("moe-562-plugin");
+    let mut host = door.host();
+    host.sessions.push(connected(1, "chat-562", "chat", None, &fake));
+    let actor = HostActor::start(host);
+    let h = actor.handle();
+    let mut changes = h.test_call("subscribe", |host| host.changes.subscribe()).unwrap();
+    // A plugin asks for a send to the session, a send to one that does not exist, and a clipboard copy.
+    h.test_call("plugins ask", |host| {
+        let mut shared = host.plugins.shared.lock().unwrap();
+        shared.outbox.push(moe_plugins::Command::Send { session: 1, text: "from the plugin".into() });
+        shared.outbox.push(moe_plugins::Command::Send { session: 99, text: "to nobody".into() });
+        shared.outbox.push(moe_plugins::Command::Copy("copied".into()));
+    })
+    .unwrap();
+    for _ in 0..ticks {
+        h.post_named("plugin_tick", Host::plugin_tick_effects);
+        barrier(&h);
+    }
+    wait_idle(&h, &mut changes, 1);
+    let parked = h.test_call("take", |host| host.take_done().plugin_ticks).unwrap();
+    let out = TickOutcome { prompts: fake.prompts(), parked_commands: parked.into_iter().flat_map(|t| t.commands).collect() };
+    drop(actor);
+    out
+}
+
+#[test]
+fn the_app_and_the_daemon_send_the_same_plugin_message_and_park_the_same_window_commands() {
+    let _one = ONE_AT_A_TIME.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+    let app = plugin_tick_scenario(Door::App, 1);
+    let daemon = plugin_tick_scenario(Door::Daemon, 1);
+    assert_eq!(app.prompts.lines().count(), 1, "one send, to the session that exists: {}", app.prompts);
+    assert!(app.prompts.contains("from the plugin") && !app.prompts.contains("to nobody"), "{}", app.prompts);
+    assert_eq!(app.parked_commands, [moe_plugins::Command::Copy("copied".into())], "only what a window runs is parked");
+    assert_eq!(app, daemon, "the daemon reaches the app's state");
+}
+
+#[test]
+fn a_plugin_tick_applied_twice_sends_once() {
+    let _one = ONE_AT_A_TIME.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+    for door in [Door::App, Door::Daemon] {
+        assert_eq!(plugin_tick_scenario(door, 2), plugin_tick_scenario(door, 1), "{door:?}");
+    }
+}
+
+#[test]
+fn the_rollout_setting_parks_a_daemons_plugin_sends_for_a_window() {
+    let _one = ONE_AT_A_TIME.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+    moe_host::store::set_setting("test: flag", "daemon-done-effects", "0");
+    let daemon = plugin_tick_scenario(Door::Daemon, 1);
+    let app = plugin_tick_scenario(Door::App, 1);
+    moe_host::store::set_setting("test: flag reset", "daemon-done-effects", "");
+    assert_eq!(daemon.prompts, "", "nothing sent by the daemon with the switch off");
+    assert!(daemon.parked_commands.iter().any(|c| matches!(c, moe_plugins::Command::Send { session: 1, .. })), "{:?}", daemon.parked_commands);
+    assert_eq!(app.prompts.lines().count(), 1);
+}

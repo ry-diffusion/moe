@@ -96,7 +96,8 @@ fn apply(h: &HostHandle, hub: &moe_host::hub::Hub, done: Done) {
         }
     };
     skip("checks", done.checks.len());
-    skip("plugin_ticks", done.plugin_ticks.len());
+    // A plugin's `send` ran on the Host (card #562); what is left is clipboard, open and plugin views: a window's.
+    skip("plugin_ticks", done.plugin_ticks.iter().filter(|t| !t.commands.is_empty()).count());
     // Card #563: the sleep note, the wake sends, the compactions, the retries and the idle flag already ran on the Host. What is left of
     // these two is a toast and the window's mirror of the flag: nothing for a daemon to do, so not a warning.
     if !done.sleep_effects.is_empty() || !done.limits_polled.is_empty() {
