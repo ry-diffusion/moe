@@ -147,6 +147,7 @@ impl Moe {
             }));
         let has_more = c.detail.is_some();
         v_flex()
+            .debug_selector(|| "mc-card".into())
             .w_full()
             .gap(z(3.))
             .px(z(10.))
