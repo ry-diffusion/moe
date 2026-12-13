@@ -562,6 +562,8 @@ fn worker_scenario(door: Door, brief: Brief, launches: usize) -> WorkerOutcome {
         }
     }
     barrier(&h);
+    // The card's move is a queued write on moe-io: flushed before the card is read.
+    moe_host::store::flush();
     let card = moe_host::store::with("test: card", |db| db.card(id)).unwrap();
     let resumed = h.test_read("resumed", |host| host.launch_resumed_workers.clone()).unwrap();
     let out = WorkerOutcome { resumed, session_kept: h.test_read("kept", |host| host.session(1).is_some()).unwrap(), lane: card.lane, note: card.note.map(|n| n.replace(&p.dir.display().to_string(), "<dir>").replace(&format!("card-{id}"), "card-N")), prompts: fake.prompts() };
