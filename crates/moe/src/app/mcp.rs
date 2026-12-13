@@ -1,8 +1,6 @@
-use std::path::PathBuf;
 use std::time::Duration;
 use futures::channel::mpsc;
 use gpui::Context;
-use serde_json::json;
 use super::*;
 use moe_host::mcp::McpPrepared;
 
@@ -144,6 +142,7 @@ impl Moe {
                         .detach();
                     }
                 },
+                moe_host::mcp_serve::UiEffect::SessionStarted { id, from } => self.show_started_session(id, from, cx),
             }
         }
         cx.notify();
@@ -155,11 +154,6 @@ impl Moe {
         let from = prep.auth.session;
         match req.tool.as_str() {
             t if moe_host::mcp_serve::serves(t) => Err(format!("{t} answers through the shared Host handler (handle_mcp_step)")),
-            "spawn_task" | "start_session" => {
-                let prompt = a["prompt"].as_str().ok_or("prompt is required")?.to_string();
-                let key = self.start_session(from, a["title"].as_str(), Some(prompt), a["agent"].as_str(), a["cwd"].as_str().map(PathBuf::from), cx);
-                Ok(json!({"session_id": key, "status": "started"}).to_string())
-            }
             "restart_app" => {
                 tracing::info!(?from, "restart requested by an agent");
                 // No save here: `restart` saves once, after the delay (card #335).
