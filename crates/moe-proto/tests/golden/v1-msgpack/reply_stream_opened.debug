@@ -11,6 +11,9 @@ Envelope {
         reply: StreamOpened(
             StreamOpened {
                 stream: 1,
+                window: Some(
+                    65536,
+                ),
             },
         ),
     },

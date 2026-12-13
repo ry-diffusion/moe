@@ -39,6 +39,10 @@ pub enum Need {
 
 pub fn need(c: &Command) -> Need {
     match c {
+        // A stream's own scope is the one its kind asks for (`streams::Kinds::need`), checked at open and on every frame; a port forward
+        // (no kind) is control. Closing and crediting act on a stream the device has open, which the kind's scope already guards.
+        Command::OpenStream { kind: Some(_), .. } | Command::CloseStream { .. } | Command::StreamCredit { .. } => Need::Read,
+        Command::OpenStream { kind: None, .. } => Need::Control,
         Command::ListProjects
         | Command::ListSessions { .. }
         | Command::GetSession { .. }
@@ -65,7 +69,6 @@ pub fn need(c: &Command) -> Need {
         | Command::TermInput { .. }
         | Command::TermResize { .. }
         | Command::TermClose { .. }
-        | Command::OpenStream { .. }
         | Command::ForwardPort { .. }
         | Command::UnforwardPort { .. }
         | Command::RevokeDevice { .. }
@@ -105,7 +108,9 @@ pub fn target_of(c: &Command) -> Option<String> {
         | Command::Stop { session_id, .. }
         | Command::Archive { session_id, .. } => Some(format!("session:{session_id}")),
         Command::GetCard { card, .. } | Command::MoveCard { card, .. } | Command::DecideCard { card, .. } | Command::AcknowledgeConsequences { card, .. } => Some(format!("card:{card}")),
-        Command::OpenStream { port } | Command::ForwardPort { port } | Command::UnforwardPort { port } => Some(format!("port:{port}")),
+        Command::OpenStream { kind: Some(kind), .. } => Some(format!("stream:{kind}")),
+        Command::OpenStream { port, .. } | Command::ForwardPort { port } | Command::UnforwardPort { port } => Some(format!("port:{port}")),
+        Command::CloseStream { stream } | Command::StreamCredit { stream, .. } => Some(format!("stream:{stream}")),
         Command::TermInput { tab, .. } | Command::TermResize { tab, .. } | Command::TermClose { tab } => Some(format!("tab:{tab}")),
         Command::RevokeDevice { device_id } | Command::GrantScope { device_id, .. } => Some(format!("device:{device_id}")),
         Command::NewSession { cwd, .. } => Some(format!("cwd:{cwd}")),
@@ -127,7 +132,7 @@ mod tests {
         assert!(refusal(Scope::Control, &send).is_none());
         assert!(refusal(Scope::Read, &send).unwrap().contains("control scope"));
         assert!(refusal(Scope::Read, &Command::Ping).is_none() && refusal(Scope::Read, &Command::ListSessions { all: None, status: None, project: None, session_id: None }).is_none());
-        for t in [Command::TermOpen { cwd: None, title: None }, Command::ForwardPort { port: 3000 }, Command::OpenStream { port: 1 }] {
+        for t in [Command::TermOpen { cwd: None, title: None }, Command::ForwardPort { port: 3000 }, Command::OpenStream { port: 1, kind: None }] {
             assert!(refusal(Scope::Read, &t).is_some(), "terminals and ports need control: {t:?}");
         }
     }

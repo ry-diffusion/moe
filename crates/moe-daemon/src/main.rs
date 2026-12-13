@@ -14,6 +14,9 @@ const USAGE: &str = "usage: moe-daemon run [--expect-data-dir-under <dir>] [--li
 
        moe-daemon uninstall [--dry-run] [--unit-dir <dir>]   (Linux: the rollback of install: disable --now, remove the unit)
 
+       moe-daemon devbox add <ssh-host> --binary <file> --sha256 <hex>
+                                                     (this Mac: install and pair a Linux x86_64 devbox over your own ssh; shows every command and asks first)
+
        moe-daemon proto dump <file>   print a protocol frame saved as bytes (a golden fixture, a captured frame) as readable Debug text
 
 Runs Moe's core with no window: the Host, the store, plugins and the sessions MCP socket. No network listener is opened unless you pass
@@ -85,6 +88,7 @@ fn main() -> Result<()> {
             print!("{}", moe_daemon::service::uninstall(&opts).map_err(|e| eyre!("{e}"))?);
             Ok(())
         }
+        Some("devbox") => devbox_add(&args[1..]),
         Some("proto") => match (args.get(1).map(String::as_str), args.get(2)) {
             (Some("dump"), Some(path)) => {
                 let bytes = std::fs::read(path).map_err(|e| eyre!("read {path}: {e}"))?;
@@ -157,4 +161,47 @@ fn main() -> Result<()> {
 /// Logs to stderr (a service manager collects it); `RUST_LOG` filters.
 fn init_tracing() {
     tracing_subscriber::fmt().with_env_filter(moe_daemon::log_filter("info")).with_writer(std::io::stderr).init();
+}
+
+/// `moe-daemon devbox add`: shows the exact commands, asks, then runs the flow of [`moe_daemon::devbox`] (card #605).
+fn devbox_add(args: &[String]) -> Result<()> {
+    use moe_daemon::devbox::{self, Artifact, Setup};
+    let (Some("add"), Some(host)) = (args.first().map(String::as_str), args.get(1)) else { return Err(eyre!(USAGE)) };
+    let (mut binary, mut sha) = (None, None);
+    let mut rest = args[2..].iter();
+    while let Some(a) = rest.next() {
+        match a.as_str() {
+            "--binary" => binary = rest.next().cloned(),
+            "--sha256" => sha = rest.next().cloned(),
+            _ => return Err(eyre!("unknown argument {a}\n{USAGE}")),
+        }
+    }
+    let (Some(binary), Some(sha256)) = (binary, sha) else { return Err(eyre!("--binary and --sha256 are required\n{USAGE}")) };
+    let name = std::env::var("HOSTNAME").unwrap_or_else(|_| "moe".into());
+    let setup = Setup::new(host, Artifact { path: binary.into(), sha256 }, moe_db::data_dir(), &format!("Moe on {name}")).map_err(|e| eyre!(e))?;
+    let plan = devbox::plan(&setup);
+    println!("Moe will run these commands with your ssh (your agent and config; no password or key is stored):\n");
+    for c in &plan.commands {
+        println!("  # {}\n  {}\n", c.why, c.line);
+    }
+    println!("The paired device can run commands on the devbox (scope control).\n{}\n", devbox::UNINSTALL_HELP);
+    print!("Run them? [y/N] ");
+    std::io::Write::flush(&mut std::io::stdout())?;
+    let mut answer = String::new();
+    std::io::stdin().read_line(&mut answer)?;
+    if !matches!(answer.trim(), "y" | "Y" | "yes") {
+        println!("Nothing was run.");
+        return Ok(());
+    }
+    let added = devbox::run(&setup, &plan.confirm()).map_err(|e| eyre!(e))?;
+    println!("Paired (scope {}). Token file: {}", added.scope, added.token_file.display());
+    println!("Tunnel on 127.0.0.1:{} (Ctrl-C to close). Projects on the devbox:", added.tunnel.local_port);
+    for p in &added.projects {
+        println!("  {p}");
+    }
+    let mut added = added;
+    while added.tunnel.is_running() {
+        std::thread::sleep(std::time::Duration::from_secs(1));
+    }
+    Ok(())
 }

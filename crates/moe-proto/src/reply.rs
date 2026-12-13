@@ -310,6 +310,9 @@ pub struct TermOpened {
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct StreamOpened {
     pub stream: u32,
+    /// The credit the daemon grants the client at once (bytes the client may send before the daemon's first `StreamCredit`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub window: Option<u32>,
 }
 
 /// A paired device.

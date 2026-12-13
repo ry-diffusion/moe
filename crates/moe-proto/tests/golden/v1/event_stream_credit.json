@@ -1,0 +1,10 @@
+{
+  "data": {
+    "bytes": 32768,
+    "stream": 1
+  },
+  "seq": 42,
+  "ts": 1780000000000,
+  "type": "stream_credit",
+  "v": 1
+}

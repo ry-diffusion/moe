@@ -5548,6 +5548,7 @@ dependencies = [
  "futures",
  "moe-acp",
  "moe-core",
+ "moe-daemon",
  "moe-db",
  "moe-host",
  "moe-i18n",
