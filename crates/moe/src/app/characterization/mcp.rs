@@ -12,7 +12,7 @@ fn req(tool: &str, args: Value, from: Option<&str>) -> moe_mcp::Request {
     moe_mcp::Request { tool: tool.into(), args, from: from.map(Into::into), token: None }
 }
 
-/// The answer the caller would get: `Now` at once, `Background` after its reads, `Later` once started.
+/// The answer the caller would get: `Now` at once, `Later` once started.
 pub(crate) fn call(m: &Entity<Moe>, vcx: &mut VisualTestContext, r: &moe_mcp::Request) -> Result<String, String> {
     // What the Host decides first (the caller, the role guard, the target): its message is run, then the window's half.
     let asked = m.update(vcx, |m, _| m.door_mcp_prepare(r));
@@ -20,10 +20,6 @@ pub(crate) fn call(m: &Entity<Moe>, vcx: &mut VisualTestContext, r: &moe_mcp::Re
     let prep = futures::executor::block_on(asked).expect("the Host answers");
     match m.update(vcx, |m, cx| m.handle_mcp_step(r, prep, cx)) {
         McpStep::Now(r) => r,
-        McpStep::Background(work) => {
-            let finish = work();
-            m.update(vcx, |m, cx| finish(m, cx))
-        }
         McpStep::Actor(answer) => {
             // The Host answers on its own thread: the barrier returns once it has, then the future is polled. A tool with several steps (the
             // shared `board_move` awaits the Host, moe-io, then the Host again) is driven by the test scheduler, which runs the window's task between them.
@@ -468,7 +464,7 @@ fn mcp_tools_do_not_make_the_ui_wait_for_a_busy_host(cx: &mut TestAppContext) {
                 m.update(vcx, |m, _| m.barrier());
                 vcx.foreground_executor().block_test(answer)
             }
-            _ => panic!("these tools answer at once or by the Host's future"),
+            McpStep::Later(_) => panic!("these tools answer at once or by the Host's future"),
         });
         assert_eq!(moe_host::actor::blocking_calls(), before, "answering {} did not wait on the mailbox", r.tool);
     }

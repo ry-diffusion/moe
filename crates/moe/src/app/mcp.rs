@@ -65,15 +65,6 @@ impl Moe {
                         let _ = call.reply.send(r);
                     }
                     // Slow reads run off the main thread; the reply goes out when the main-thread half is done.
-                    Ok(McpStep::Background(work)) => {
-                        let this = this.clone();
-                        cx.spawn(async move |cx| {
-                            let finish = cx.background_executor().spawn(async move { work() }).await;
-                            let r = this.update(cx, |this, cx| finish(this, cx)).unwrap_or_else(|_| Err("moe is closing".into()));
-                            let _ = call.reply.send(r);
-                        })
-                        .detach();
-                    }
                     Ok(McpStep::Actor(answer)) => {
                         cx.spawn(async move |_cx| {
                             let _ = call.reply.send(answer.await);
@@ -100,11 +91,6 @@ impl Moe {
             }
         })
         .detach();
-    }
-
-    /// The tools whose answer needs git, `df` or file reads: they reply through [`McpStep::Background`].
-    fn is_deferred_tool(tool: &str) -> bool {
-        moe_host::mcp::is_deferred_tool(tool)
     }
 
     /// Entry of the sessions MCP: `prep` is what the Host decided before (the caller, the role guard, the target); the slow tools hand their
@@ -136,12 +122,7 @@ impl Moe {
             .detach();
             return McpStep::Actor(Box::pin(async move { rx.await.unwrap_or_else(|_| Err("moe is closing".into())) }));
         }
-        if !Self::is_deferred_tool(&req.tool) {
-            return McpStep::Now(self.handle_mcp(req, prep, cx));
-        }
-        tracing::info!(tool = %req.tool, from = ?req.from, "sessions MCP call (answered after a background read)");
-        let step = self.board_deferred(&req.tool, &req.args, prep.auth.session);
-        step.unwrap_or_else(|e| McpStep::Now(Err(e)))
+        McpStep::Now(self.handle_mcp(req, prep, cx))
     }
 
     /// What only a window does after a shared MCP tool ran (card #541).
@@ -153,6 +134,16 @@ impl Moe {
                     self.after_card_moved(moved, cx);
                 }
                 moe_host::mcp_serve::UiEffect::Repaint => {}
+                moe_host::mcp_serve::UiEffect::BoardChanged { after } => match after {
+                    None => self.board_changed(cx),
+                    Some(done) => {
+                        cx.spawn(async move |this, cx| {
+                            let _ = done.await;
+                            this.update(cx, Self::board_changed).ok();
+                        })
+                        .detach();
+                    }
+                },
             }
         }
         cx.notify();
@@ -179,7 +170,6 @@ impl Moe {
                 .detach();
                 Ok("Moe restarts in a moment; you keep running and it reattaches.".into())
             }
-            "board_decide" => self.board_tool(&req.tool, a, from),
             "run_in_terminal" | "read_terminal" | "open_terminal_tab" | "list_terminal_tabs" | "stop_terminal_tab" => self.terminal_tool(&req.tool, a, from, cx),
             other => Err(format!("unknown tool {other}")),
         }

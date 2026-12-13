@@ -10,10 +10,9 @@
 
 use std::path::{Path, PathBuf};
 
-use moe_db::Card;
 
 use crate::app::Moe;
-use moe_host::orchestra::{AdrCommit, board_cards, commit_adr_retrying};
+use moe_host::orchestra::{AdrCommit, commit_adr_retrying};
 use moe_host::store;
 
 mod autopilot;
@@ -39,9 +38,6 @@ impl Moe {
         self.door_project_of(sid)
     }
 
-    pub fn board_cards(project: &Path) -> Vec<Card> {
-        board_cards(project)
-    }
 }
 
 
