@@ -1658,6 +1658,9 @@ mod tests {
         let (rows, fulls) = plan_quit(&list);
         let stats = QuitStats { sessions: list.len(), row_writes: rows.len(), full_saves: fulls.len() };
         let mut jobs = vec![];
+        // Any writer's first save (another test's in-memory one) flips this process-wide flag to "inline", which makes `full_job` forget the
+        // slices it sends and the quit plan afterwards see a dirty session. Set it right before dispatching, as the seeded-partial test does.
+        CHUNKED.store(1, std::sync::atomic::Ordering::SeqCst);
         dispatch_quit(rows, fulls, &mut |j| jobs.push(j));
         run_writer(path, jobs);
         stats
