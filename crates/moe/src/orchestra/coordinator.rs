@@ -124,13 +124,6 @@ impl Moe {
         self.hpost("notify_coordinator", move |host| host.notify_coordinator(&project, text, urgent));
     }
 
-    /// Holds a routine event for the digest instead of waking the coordinator. Goes out with the
-    /// next waking notice, or alone after the project's delay (the Host's timer). Batching off: wakes at once.
-    pub fn note_routine(&mut self, project: &Path, key: String, line: String, full: String, _cx: &mut Context<Self>) {
-        let project = project.to_path_buf();
-        self.hpost("note_routine", move |host| host.note_routine(&project, key, line, full));
-    }
-
     /// After any card change: refresh cache, repaint and let plugins (Backboard) sync.
     pub fn board_changed(&mut self, cx: &mut Context<Self>) {
         let _g = crate::slow::guard("board_changed");

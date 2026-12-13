@@ -39,7 +39,7 @@ impl Pump {
     }
 }
 
-pub fn start(h: &HostHandle) -> Pump {
+pub fn start(h: &HostHandle, hub: moe_host::hub::Hub) -> Pump {
     let changes = h.call("subscribe", |host| host.changes.subscribe()).expect("the Host actor is running");
     let (stop, stopped) = oneshot::channel::<()>();
     let handle = h.clone();
@@ -50,12 +50,12 @@ pub fn start(h: &HostHandle) -> Pump {
                 let (mut changes, mut stopped) = (changes, stopped);
                 loop {
                     match futures::future::select(changes.next(), &mut stopped).await {
-                        futures::future::Either::Left((Some(Change::Done), _)) => drain(&handle),
+                        futures::future::Either::Left((Some(Change::Done), _)) => drain(&handle, &hub),
                         futures::future::Either::Left((Some(_), _)) => {}
                         _ => break,
                     }
                 }
-                drain(&handle);
+                drain(&handle, &hub);
             });
         })
         .map_err(|e| tracing::error!(error = %e, "daemon pump did not start"))
@@ -82,12 +82,12 @@ pub fn start(h: &HostHandle) -> Pump {
     Pump { stop: Some(stop), thread, minute_stop: Some(minute_stop), minute }
 }
 
-fn drain(h: &HostHandle) {
+fn drain(h: &HostHandle, hub: &moe_host::hub::Hub) {
     let Some(done) = h.read("take_done", Host::take_done) else { return };
-    apply(h, done);
+    apply(h, hub, done);
 }
 
-fn apply(h: &HostHandle, done: Done) {
+fn apply(h: &HostHandle, hub: &moe_host::hub::Hub, done: Done) {
     let mut skipped: Vec<(&'static str, usize)> = Vec::new();
     let mut skip = |what: &'static str, n: usize| {
         if n > 0 {
@@ -99,11 +99,14 @@ fn apply(h: &HostHandle, done: Done) {
     skip("plugin_ticks", done.plugin_ticks.len());
     skip("limits_polled", done.limits_polled.len());
     skip("idle_compactions", done.idle_compactions.len());
-    skip("card_moves", done.card_moves.len());
     skip("retry_sends", done.retry_sends.len());
     skip("retry_notices", done.retry_notices.len());
     skip("integrated", done.integrated.len());
     skip("ui_effects", done.ui_effects.len());
+    // The Host already ran every move (gates, notices, stops); the hub's clients see the card.
+    for moved in done.card_moves {
+        hub.card_changed(moved.view);
+    }
     if let Some((rows, started)) = done.settings {
         // The settings refresh landed: the cache takes it, as the shell does.
         if let Some(rows) = rows {

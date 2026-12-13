@@ -101,7 +101,9 @@ pub fn run(opts: &Options) -> Result<(), DaemonError> {
     let settings = moe_host::settings::Settings::load();
     let lang = settings.lang.as_deref().and_then(moe_i18n::Lang::from_code).unwrap_or(moe_i18n::Lang::En);
     let plugins = moe_plugins::Host::start(&moe_host::plugin_glue::builtin_plugins_dir(), &moe_plugins::plugins_dir(), &settings.plugins, &settings.plugin_approved, lang.code());
-    let host = moe_host::lifecycle::boot_host(&settings, lang, plugins, moe_host::board::load_board_snapshot());
+    let mut host = moe_host::lifecycle::boot_host(&settings, lang, plugins, moe_host::board::load_board_snapshot());
+    // No window and no person watching: Autopilot starts workers only where a project turned it on by name (ADR 0062, card #559).
+    host.headless = true;
     let default_cwd = settings.cwd.clone().filter(|p| p.is_dir()).unwrap_or_else(moe_db::home_dir);
     let actor = HostActor::start(host);
     let handle = actor.handle();
@@ -114,13 +116,13 @@ pub fn run(opts: &Options) -> Result<(), DaemonError> {
     }
     let waker = handle.clone();
     hub.set_waker(move || waker.wake());
-    let pump = pump::start(&handle);
+    let pump = pump::start(&handle, hub.clone());
     // The saved sessions are in the Host before the socket opens: a caller's proof is checked against them, so a call that came first would
     // be treated as untrusted. (The transcripts load after, in the background; the pump applies them.)
     handle.call("startup", moe_host::host::Host::startup).ok_or(DaemonError::Mcp("the Host actor did not start".into()))?;
 
     // 5. The sessions MCP socket.
-    mcp::listen(&sock, handle.clone(), default_cwd)?;
+    mcp::listen(&sock, handle.clone(), hub.clone(), default_cwd)?;
     // 5b. The network server: only when asked for with `--listen`, only on loopback, and only when a device is paired (ADR 0049 section 7.1).
     let (server, refused) = match opts.listen {
         None => (None, None),
