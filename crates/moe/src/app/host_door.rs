@@ -364,7 +364,7 @@ impl Moe {
     /// From the snapshot (card #536): the main session's agent, folder, title and a markdown of its conversation.
     pub(crate) fn door_side_fork_source(&self, main: u64) -> Option<(moe_acp::AgentKind, std::path::PathBuf, String, String)> {
         let m = self.snap.session(main)?;
-        Some((m.agent, m.cwd.clone(), m.display_title().to_string(), moe_host::sessions::transcript_markdown(m)))
+        Some((m.agent, m.cwd.clone(), m.display_title().to_string(), moe_host::sessions::transcript_context(m)))
     }
 
     /// Shown at once, decided on the Host, taken back if it refuses (card #536). One target for the whole set, as the Host computes it

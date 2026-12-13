@@ -13,7 +13,23 @@ use crate::session::Session;
 
 /// The conversation of a forked session, as the context its first message carries.
 pub fn fork_preamble(s: &Session) -> String {
-    format!("This conversation continues an earlier one (forked). Here is that conversation for context:\n\n{}", transcript_markdown(s))
+    format!("This conversation continues an earlier one (forked). Here is that conversation for context:\n\n{}", transcript_context(s))
+}
+
+/// Most of the conversation an agent gets as one message (~100k tokens): a rewind or fork of a long session must fit
+/// the model's window and leave room to compact (card #566).
+pub const CONTEXT_CHARS: usize = 400_000;
+
+/// [`transcript_markdown`] cut to its last [`CONTEXT_CHARS`], for a fork, a rewind or a side chat to send to the agent.
+pub fn transcript_context(s: &Session) -> String {
+    let md = transcript_markdown(s);
+    let skip = md.chars().count().saturating_sub(CONTEXT_CHARS);
+    if skip == 0 {
+        return md;
+    }
+    let tail: String = md.chars().skip(skip).collect();
+    tracing::info!(sid = s.id, cut_chars = skip, "fork context cut to its most recent part");
+    format!("# {}\n\n(Earlier messages were cut; this is the most recent part.)\n\n…{tail}", s.display_title())
 }
 
 /// User and agent messages as Markdown (tools summarized by title).
@@ -304,5 +320,20 @@ mod tests {
         let md = transcript_markdown(&h.sessions[0]);
         assert!(md.contains("**You:** hello"));
         assert!(fork_preamble(&h.sessions[0]).contains("forked"));
+    }
+
+    /// Card #566: a rewind of a huge session sends only its most recent part, so the request fits and can be compacted.
+    #[test]
+    fn a_huge_conversation_is_cut_to_its_most_recent_part() {
+        let mut h = host();
+        for i in 0..300 {
+            h.sessions[0].t.push_user(format!("msg{i} {}", "x".repeat(2_000)), vec![]);
+        }
+        h.sessions[0].t.push_user("the last one".into(), vec![]);
+        let pre = fork_preamble(&h.sessions[0]);
+        assert!(pre.chars().count() < CONTEXT_CHARS + 500);
+        assert!(pre.contains("the last one") && !pre.contains("msg0 ") && pre.contains("were cut"));
+        // The clipboard copy stays whole.
+        assert!(transcript_markdown(&h.sessions[0]).contains("msg0 "));
     }
 }

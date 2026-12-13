@@ -76,13 +76,14 @@ pub fn select_batch(
 /// Whether an error string looks like a provider quota / rate-limit error.
 pub fn is_rate_limit_error(err: &str) -> bool {
     let e = err.to_ascii_lowercase();
-    e.contains("rate limit")
+    !crate::sleep::is_context_limit(err)
+        && (e.contains("rate limit")
         || e.contains("rate_limit")
         || e.contains("429")
         || e.contains("quota")
         || e.contains("hit your limit")
         || e.contains("usage limit")
-        || e.contains("overloaded")
+        || e.contains("overloaded"))
 }
 
 /// Max recent user/agent turns included in the compacted handoff.
