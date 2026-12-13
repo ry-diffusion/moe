@@ -28,9 +28,9 @@ fn watch_pr_starts_lists_and_stops_through_the_actor() {
     assert!(again.contains("already watches"), "{again}");
     let list = ask(json!({"action": "list"})).expect("list");
     let id = serde_json::from_str::<serde_json::Value>(&list).unwrap()[0]["id"].as_str().unwrap().to_string();
-    assert_eq!(ask(json!({"action": "stop", "id": id})).unwrap(), format!("Stopped check monitor {id}"));
-    assert_eq!(ask(json!({"action": "stop", "id": id})).unwrap_err(), "no such monitor in this session");
-    assert_eq!(ask(json!({"action": "nope"})).unwrap_err(), "action must be start, list or stop");
+    assert_eq!(ask(json!({"action": "stop", "id": id})).unwrap(), format!("Stopped watcher {id}"));
+    assert_eq!(ask(json!({"action": "stop", "id": id})).unwrap_err(), "no such watcher for this owner");
+    assert_eq!(ask(json!({"action": "nope"})).unwrap_err(), "action must be start, list, stop, pause, resume or renew (got nope)");
     let gone = futures::executor::block_on(h.call_async("test: gone", |host| host.watch_pr(99, &json!({})))).unwrap();
     assert_eq!(gone.unwrap_err(), "calling session is gone");
 }
@@ -41,18 +41,20 @@ fn a_finished_watch_is_delivered_once_and_an_orphan_is_dropped() {
     let h = actor.handle();
     let res = futures::executor::block_on(h.call_async("test: plan", |host| {
         host.watch_pr(1, &json!({"repo": "o/r", "pr": 1})).unwrap();
-        let waiting = host.check_results(vec![]).unwrap();
+        let waiting = host.check_results(vec![], 100).unwrap();
         // An orphan: its session key is nowhere.
-        host.check_watches.push(moe_host::checks::Watch::new("nobody".into(), "o/r", 2, "").unwrap());
-        let id = host.check_watches[0].id.clone();
-        let done = host.check_results(vec![(id, Ok(Some("passed".into())))]).unwrap();
-        (waiting, done)
+        let target = moe_host::watchers::Target::github_pr("o/r", 2).unwrap();
+        host.watchers.push(moe_host::watchers::Watcher::new(moe_host::watchers::Owner::Session { key: "nobody".into() }, "p", target, vec![], "", true, 100).unwrap());
+        let id = host.watchers[0].id.clone();
+        let snap = moe_host::watchers::Snapshot { state: moe_host::watchers::PrState::Open, head: "a".repeat(40), url: String::new(), checks: moe_host::watchers::Checks::Passed(2), reviews: "0/0".into() };
+        let done = host.check_results(vec![(id, Ok(snap))], 130).unwrap();
+        (waiting, done, host.watchers.len())
     }))
     .unwrap();
-    assert_eq!((res.0.notes.len(), res.0.remove.len()), (0, 0), "a pending watch changes nothing");
+    assert_eq!(res.0.notes.len(), 0, "a pending watch changes nothing");
     assert_eq!(res.1.notes.len(), 1);
-    assert!(res.1.notes[0].message.contains("passed"));
-    assert_eq!(res.1.remove.len(), 2, "the delivered one and the orphan");
+    assert!(res.1.notes[0].message.contains("checks passed"));
+    assert_eq!(res.2, 1, "the orphan is dropped; the delivered once-watcher stays as ended until pruned");
     assert!(h.test_read("barrier", |_| ()).is_some());
 }
 

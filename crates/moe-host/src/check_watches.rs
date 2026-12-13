@@ -1,179 +1,332 @@
-//! The GitHub check monitors of the registry, as `Host` methods (card #464, ADR 0061): the shell registers, lists, stops and
-//! delivers them through typed calls and never touches `check_watches` or the sessions itself.
+//! The watchers of the registry, as `Host` methods (cards #464, #571, ADR 0061, ADR 0070): the shell registers, lists, pauses, removes and
+//! delivers them through typed calls and never touches `watchers` or the sessions itself. `watch_pr` (ADR 0022) is the agent's face of the same
+//! records; there is one polling path.
 
-use moe_core::Item;
+use serde::Serialize;
 
-use crate::checks::{self, Watch};
+use crate::checks;
 use crate::host::Host;
+use crate::watchers::{self, Owner, Snapshot, State, Target, Trigger, Watcher};
 
 /// What `watch_pr action=start` did.
 #[derive(Debug, PartialEq, Eq)]
 pub enum WatchStart {
-    /// This session already watches that PR under this id.
+    /// This owner already watches that target under this id.
     Existing(String),
     Registered(String),
 }
 
-/// What delivering a finished watch needs to know about its session.
+/// What delivering a watcher's events needs to know about its session.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct WatchSession {
     pub id: u64,
     pub archived: bool,
     /// A turn is in flight or messages are queued: delivery waits.
     pub busy: bool,
-    /// The completion note is already in the transcript.
-    pub delivered: bool,
 }
 
-/// One completion to put in a session's transcript (the shell sends it: it needs the window).
+/// One note to put in a session's transcript (the shell sends it: it needs the window).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct CheckNote {
     pub sid: u64,
     pub id: String,
-    pub repo: String,
-    pub pr: u64,
+    pub label: String,
     pub message: String,
 }
 
-/// What the Host decided after a round of probe results: the notes to deliver and the watches to drop afterwards.
+/// What the Host decided after a round of probe results: the notes to deliver (the watchers are already saved and pruned).
 #[derive(Debug, Default, PartialEq, Eq)]
 pub struct CheckDelivery {
     pub notes: Vec<CheckNote>,
-    pub remove: Vec<String>,
 }
 
-/// A watch whose session exists but has no result yet changes nothing: the session is not
-/// unarchived (an auto-archived worker would reappear on every 30 s poll) and the watch stays.
+/// One watcher as the board and the MCP show it.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct WatcherRow {
+    pub id: String,
+    pub target: String,
+    pub triggers: Vec<&'static str>,
+    pub state: &'static str,
+    /// `session` or `board`.
+    pub owner: &'static str,
+    pub last_event: i64,
+}
+
+impl WatcherRow {
+    fn of(w: &Watcher) -> Self {
+        Self {
+            id: w.id.clone(),
+            target: w.target.label(),
+            triggers: w.triggers.iter().map(|t| t.code()).collect(),
+            state: w.state.code(),
+            owner: if matches!(w.owner, Owner::Session { .. }) { "session" } else { "board" },
+            last_event: w.last_event,
+        }
+    }
+}
+
+/// A watcher whose session exists but has nothing to deliver changes nothing: the session is not unarchived (an auto-archived worker
+/// would reappear on every 30 s poll) and the watcher stays.
 pub fn keeps_waiting(session_exists: bool, has_result: bool) -> bool {
     session_exists && !has_result
 }
 
-impl Host {
-    /// `watch_pr` whole, on the actor (card #535): the caller's key, then list, stop or start. A decision here reads the live registry, so
-    /// it is one message and never a snapshot read.
-    pub fn watch_pr(&mut self, sid: u64, args: &serde_json::Value) -> Result<String, String> {
-        let session = self.watch_session_key(sid)?;
-        match args["action"].as_str().unwrap_or("start") {
-            "list" => Ok(serde_json::json!(self.watches_of(&session)).to_string()),
-            "stop" => {
-                let id = args["id"].as_str().ok_or("id is required to stop a monitor")?;
-                self.watch_stop(&session, id)?;
-                Ok(format!("Stopped check monitor {id}"))
+/// Reads the watchers from the database; the first time, imports the ADR 0022 `github_check_watches` setting (left in place).
+pub fn load() -> Vec<Watcher> {
+    let mut rows: Vec<Watcher> = crate::store::read("load watchers", moe_db::Db::watchers_all)
+        .unwrap_or_default()
+        .into_iter()
+        .filter_map(|(_, body)| serde_json::from_str(&body).ok())
+        .collect();
+    if crate::store::read("watchers imported", |db| db.setting("watchers_imported")).flatten().is_none() {
+        let legacy = crate::store::read("load check monitors", |db| db.setting("github_check_watches")).flatten().unwrap_or_default();
+        for w in import_legacy(&legacy) {
+            if !rows.iter().any(|r| r.id == w.id) {
+                persist(&w);
+                rows.push(w);
             }
+        }
+        crate::store::send("mark watchers imported", |db| db.set_setting("watchers_imported", "1"));
+    }
+    rows
+}
+
+/// The ADR 0022 records as watchers: owner Session, `ChecksFinished` + `Closed`, notify once. A finished one keeps its result as the note.
+pub fn import_legacy(json: &str) -> Vec<Watcher> {
+    #[derive(serde::Deserialize)]
+    struct Old {
+        id: String,
+        session: String,
+        repo: String,
+        pr: u64,
+        on_finish: String,
+        started: i64,
+        result: Option<String>,
+    }
+    let old: Vec<Old> = serde_json::from_str(json).unwrap_or_default();
+    old.into_iter()
+        .filter_map(|o| {
+            let target = Target::github_pr(&o.repo, o.pr).ok()?;
+            let mut w = Watcher::new(Owner::Session { key: o.session }, "", target, vec![], &o.on_finish, true, o.started).ok()?;
+            w.id = o.id;
+            if let Some(result) = o.result {
+                w.outbox.push(watchers::Event { trigger: None, message: format!("[moe] Watcher {}: {}\n{result}\n{}", w.id, w.target.label(), o.on_finish) });
+                w.state = State::Ended;
+            }
+            Some(w)
+        })
+        .collect()
+}
+
+fn persist(w: &Watcher) {
+    let Ok(body) = serde_json::to_string(w) else { return };
+    let (id, project, updated) = (w.id.clone(), w.project.clone(), w.last_event);
+    let owner = match &w.owner {
+        Owner::Session { key } => key.clone(),
+        Owner::Board { project } => project.clone(),
+    };
+    crate::store::send("save watcher", move |db| db.watcher_put(&id, &owner, &project, &body, updated));
+}
+
+fn unpersist(id: &str) {
+    let id = id.to_string();
+    crate::store::send("remove watcher", move |db| db.watcher_delete(&id));
+}
+
+fn bad(action: &str) -> String {
+    format!("action must be start, list, stop, pause, resume or renew (got {action})")
+}
+
+impl Host {
+    /// `watch_pr` whole, on the actor (card #535): the caller's key, then the action. A decision here reads the live registry, so it is one
+    /// message and never a snapshot read.
+    pub fn watch_pr(&mut self, sid: u64, args: &serde_json::Value) -> Result<String, String> {
+        let (key, cwd, coordinator) = self
+            .sessions
+            .iter()
+            .find(|s| s.id == sid && !s.archived)
+            .map(|s| (s.key.clone(), s.cwd.to_string_lossy().into_owned(), s.role == "coordinator"))
+            .ok_or_else(|| "calling session is gone".to_string())?;
+        let board = args["board"].as_bool().unwrap_or(false);
+        if board && !coordinator {
+            return Err("only the project's orchestrator can watch for the board".into());
+        }
+        let owner = if board { Owner::Board { project: cwd.clone() } } else { Owner::Session { key } };
+        let action = args["action"].as_str().unwrap_or("start");
+        let id = || args["id"].as_str().ok_or_else(|| "id is required".to_string());
+        let now = moe_db::now();
+        match action {
+            "list" => Ok(serde_json::json!(self.watchers.iter().filter(|w| w.owner == owner && w.live()).map(WatcherRow::of).collect::<Vec<_>>()).to_string()),
+            "stop" => {
+                self.watcher_remove_of(&owner, id()?)?;
+                Ok(format!("Stopped watcher {}", id()?))
+            }
+            "pause" => self.watcher_edit(&owner, id()?, |w, _| w.pause()).map(|()| format!("Paused watcher {}", args["id"].as_str().unwrap_or_default())),
+            "resume" => self.watcher_edit(&owner, id()?, Watcher::resume).map(|()| format!("Resumed watcher {}", args["id"].as_str().unwrap_or_default())),
+            "renew" => self.watcher_edit(&owner, id()?, Watcher::renew).map(|()| format!("Renewed watcher {} for 7 more days without news", args["id"].as_str().unwrap_or_default())),
             "start" => {
-                let repo = args["repo"].as_str().ok_or("repo is required (owner/repository)")?;
-                let pr = args["pr"].as_u64().ok_or("pr is required (positive number)")?;
-                match self.watch_start(&session, repo, pr, args["on_finish"].as_str().unwrap_or_default())? {
-                    WatchStart::Existing(id) => Ok(format!("Monitor {id} already watches {repo}#{pr}. End your turn; Moe will notify this session once. Do not poll.")),
+                let target = match args["url"].as_str() {
+                    Some(url) => Target::parse(url)?,
+                    None => Target::github_pr(args["repo"].as_str().ok_or("repo is required (owner/repository)")?, args["pr"].as_u64().ok_or("pr is required (positive number)")?)?,
+                };
+                let triggers = triggers_of(&args["triggers"])?;
+                let once = args["once"].as_bool().unwrap_or(true);
+                let label = target.label();
+                match self.watcher_start(owner, &cwd, target, triggers, args["on_finish"].as_str().unwrap_or_default(), once, now)? {
+                    WatchStart::Existing(id) => Ok(format!("Watcher {id} already watches {label}. End your turn; Moe will notify once. Do not poll.")),
                     WatchStart::Registered(id) => {
-                        tracing::info!(id, repo, pr, sid, "GitHub check monitor registered");
-                        Ok(format!("Monitor {id} watches {repo}#{pr} every 30 seconds in Moe, survives restart, and expires after 24 hours. End your turn; Moe will notify this session once when checks pass/fail, the PR closes, or monitoring fails. Do not poll. Use watch_pr action=list or action=stop with this id."))
+                        tracing::info!(id, label, sid, "watcher registered");
+                        Ok(format!("Watcher {id} watches {label} every 30 seconds in Moe, survives restart, and ends when the PR closes or after 7 days with no news. End your turn; Moe will notify this session when the chosen triggers fire (default: checks finished or the PR closes). Do not poll. Use watch_pr action=list, stop, pause, resume or renew with this id."))
                     }
                 }
             }
-            _ => Err("action must be start, list or stop".into()),
+            other => Err(bad(other)),
         }
     }
 
-    /// Applies what the probes found, saves it and decides the delivery: which finished watches send a note (and to which session, which
-    /// comes back from an automatic archive first) and which are dropped. All on the live registry and sessions, in one message.
-    /// The registry is saved before any note goes out, so a completion outlives a quit between the note and the removal.
-    pub fn check_results(&mut self, results: Vec<(String, Result<Option<String>, String>)>) -> Result<CheckDelivery, String> {
-        self.apply_check_results(results)?;
-        let mut plan = CheckDelivery::default();
-        for w in self.check_watches.clone() {
-            let marker = format!("[moe] GitHub checks monitor {}:", w.id);
-            let exists = self.watch_session(&w.session, &marker).is_some();
-            if keeps_waiting(exists, w.result.is_some()) {
-                continue;
-            }
-            if let Some(s) = self.watch_session(&w.session, &marker) {
-                self.auto_unarchive(s.id);
-            }
-            let Some(s) = self.watch_session(&w.session, &marker).filter(|s| !s.archived) else {
-                plan.remove.push(w.id);
-                continue;
-            };
-            if w.result.is_none() || s.busy {
-                continue;
-            }
-            if !s.delivered {
-                tracing::info!(id = w.id, sid = s.id, repo = w.repo, pr = w.pr, "GitHub check monitor completed");
-                plan.notes.push(CheckNote { sid: s.id, id: w.id.clone(), repo: w.repo.clone(), pr: w.pr, message: w.message() });
-            }
-            plan.remove.push(w.id);
-        }
-        if !plan.notes.is_empty() {
-            checks::save(&self.check_watches).inspect_err(|error| tracing::error!(%error, "could not persist completion before delivery"))?;
-        }
-        Ok(plan)
+    /// Registers a watcher for the board (the backlog's Vigiar Pull Request) or a session. `text` is a URL or `owner/repo#n`.
+    pub fn watcher_add_for_board(&mut self, project: &str, text: &str, triggers: &[Trigger]) -> Result<WatchStart, String> {
+        let target = Target::parse(text)?;
+        self.watcher_start(Owner::Board { project: project.into() }, project, target, triggers.to_vec(), "", false, moe_db::now())
     }
 
-    /// The key of a live (not archived) session, for the monitors it owns.
-    fn watch_session_key(&self, sid: u64) -> Result<String, String> {
-        self.sessions.iter().find(|s| s.id == sid && !s.archived).map(|s| s.key.clone()).ok_or_else(|| "calling session is gone".to_string())
-    }
-
-    fn watches_of(&self, session: &str) -> Vec<Watch> {
-        self.check_watches.iter().filter(|w| w.session == session).cloned().collect()
-    }
-
-    fn watch_stop(&mut self, session: &str, id: &str) -> Result<(), String> {
-        let mut next = self.check_watches.clone();
-        next.retain(|w| !(w.session == session && w.id == id));
-        if next.len() == self.check_watches.len() {
-            return Err("no such monitor in this session".into());
-        }
-        checks::save(&next)?;
-        self.check_watches = next;
-        Ok(())
-    }
-
-    fn watch_start(&mut self, session: &str, repo: &str, pr: u64, on_finish: &str) -> Result<WatchStart, String> {
-        if let Some(w) = self.check_watches.iter().find(|w| w.session == session && w.repo == repo && w.pr == pr) {
+    #[allow(clippy::too_many_arguments)]
+    fn watcher_start(&mut self, owner: Owner, project: &str, target: Target, triggers: Vec<Trigger>, on_finish: &str, once: bool, now: i64) -> Result<WatchStart, String> {
+        if let Some(w) = self.watchers.iter().find(|w| w.live() && w.owner == owner && w.target == target) {
             return Ok(WatchStart::Existing(w.id.clone()));
         }
-        if self.check_watches.len() >= checks::LIMIT {
-            return Err(format!("at most {} check monitors can run at once", checks::LIMIT));
+        let live = |f: &dyn Fn(&Watcher) -> bool| self.watchers.iter().filter(|w| w.live() && f(w)).count();
+        if live(&|w| w.owner == owner) >= watchers::PER_SESSION {
+            return Err(format!("at most {} watchers per owner", watchers::PER_SESSION));
         }
-        let watch = Watch::new(session.to_string(), repo, pr, on_finish)?;
-        let id = watch.id.clone();
-        let mut next = self.check_watches.clone();
-        next.push(watch);
-        checks::save(&next)?;
-        self.check_watches = next;
+        if live(&|w| w.project == project) >= watchers::PER_PROJECT {
+            return Err(format!("at most {} watchers per project", watchers::PER_PROJECT));
+        }
+        let w = Watcher::new(owner, project, target, triggers, on_finish, once, now)?;
+        let id = w.id.clone();
+        persist(&w);
+        self.watchers.push(w);
         Ok(WatchStart::Registered(id))
     }
 
-    /// The watches still waiting for a result.
-    pub fn watches_pending(&self) -> Vec<Watch> {
-        self.check_watches.iter().filter(|w| w.result.is_none()).cloned().collect()
+    /// The board's list for a project (live and recently ended).
+    pub fn watchers_view(&self, project: &str) -> Vec<WatcherRow> {
+        self.watchers.iter().filter(|w| w.project == project).map(WatcherRow::of).collect()
     }
 
-    /// Applies probe results (a canceled/replaced wait ignores an older in-flight query) and saves when something changed.
-    /// `Err` when the save failed.
-    fn apply_check_results(&mut self, results: Vec<(String, Result<Option<String>, String>)>) -> Result<(), String> {
-        let mut changed = false;
+    /// Every watcher with its project, for the board's panel.
+    pub fn watchers_view_all(&self) -> Vec<(String, WatcherRow)> {
+        self.watchers.iter().map(|w| (w.project.clone(), WatcherRow::of(w))).collect()
+    }
+
+    pub fn watcher_set_paused(&mut self, id: &str, paused: bool) -> Result<(), String> {
+        let owner = self.watchers.iter().find(|w| w.id == id).map(|w| w.owner.clone()).ok_or("no such watcher")?;
+        self.watcher_edit(&owner, id, |w, now| if paused { w.pause() } else { w.resume(now) })
+    }
+
+    pub fn watcher_remove(&mut self, id: &str) -> Result<(), String> {
+        let owner = self.watchers.iter().find(|w| w.id == id).map(|w| w.owner.clone()).ok_or("no such watcher")?;
+        self.watcher_remove_of(&owner, id)
+    }
+
+    fn watcher_edit(&mut self, owner: &Owner, id: &str, f: impl FnOnce(&mut Watcher, i64)) -> Result<(), String> {
+        let w = self.watchers.iter_mut().find(|w| w.id == id && &w.owner == owner).ok_or("no such watcher for this owner")?;
+        f(w, moe_db::now());
+        persist(w);
+        Ok(())
+    }
+
+    fn watcher_remove_of(&mut self, owner: &Owner, id: &str) -> Result<(), String> {
+        let before = self.watchers.len();
+        self.watchers.retain(|w| !(w.id == id && &w.owner == owner));
+        if self.watchers.len() == before {
+            return Err("no such watcher for this owner".into());
+        }
+        unpersist(id);
+        Ok(())
+    }
+
+    /// The watchers to poll now: live, not paused, their wait is over, and never one whose owner session is gone.
+    pub fn watchers_due(&self, now: i64) -> Vec<(String, Target)> {
+        self.watchers.iter().filter(|w| w.due(now)).map(|w| (w.id.clone(), w.target.clone())).collect()
+    }
+
+    /// Applies what the probes found, saves what changed and decides the delivery: which owner sessions get a note (an auto-archived one
+    /// comes back first). All on the live registry and sessions, in one message. The registry is saved before any note goes out, so a
+    /// delivery is at most once even across a quit.
+    pub fn check_results(&mut self, results: Vec<(String, Result<Snapshot, String>)>, now: i64) -> Result<CheckDelivery, String> {
         for (id, result) in results {
-            if let Some(w) = self.check_watches.iter_mut().find(|w| w.id == id) {
-                let before = w.clone();
-                w.apply(result);
-                changed |= *w != before;
+            if let Some(w) = self.watchers.iter_mut().find(|w| w.id == id) {
+                let before = serde_json::to_string(w).ok();
+                match result {
+                    Ok(snap) => w.apply(&snap, now),
+                    Err(error) => w.apply_error(&error, now),
+                }
+                if serde_json::to_string(w).ok() != before {
+                    persist(w);
+                }
             }
         }
-        if changed { checks::save(&self.check_watches) } else { Ok(()) }
+        let mut plan = CheckDelivery::default();
+        let mut drop_ids = vec![];
+        for i in 0..self.watchers.len() {
+            let before = serde_json::to_string(&self.watchers[i]).ok();
+            self.watchers[i].expire(now);
+            let w = self.watchers[i].clone();
+            let session = self.owner_session(&w.owner);
+            if matches!(w.owner, Owner::Session { .. }) && session.is_none() {
+                drop_ids.push(w.id.clone());
+                continue;
+            }
+            if w.state == State::Ended && w.outbox.is_empty() && now.saturating_sub(w.last_event) >= watchers::ENDED_KEEP {
+                drop_ids.push(w.id.clone());
+                continue;
+            }
+            if let Some(s) = session.filter(|_| !w.outbox.is_empty()) {
+                self.auto_unarchive(s.id);
+            }
+            let session = self.owner_session(&w.owner).filter(|s| !s.archived);
+            if let Some(s) = session.filter(|s| !s.busy && !w.outbox.is_empty()) {
+                for e in &w.outbox {
+                    tracing::info!(id = w.id, sid = s.id, target = w.target.label(), "watcher fired");
+                    plan.notes.push(CheckNote { sid: s.id, id: w.id.clone(), label: w.target.label(), message: e.message.clone() });
+                }
+                self.watchers[i].outbox.clear();
+            }
+            if serde_json::to_string(&self.watchers[i]).ok() != before {
+                persist(&self.watchers[i]);
+            }
+        }
+        for id in &drop_ids {
+            unpersist(id);
+        }
+        self.watchers.retain(|w| !drop_ids.contains(&w.id));
+        Ok(plan)
     }
 
-    /// The session of a watch (by its key) as delivery sees it; `marker` is the start of the completion note.
-    fn watch_session(&self, key: &str, marker: &str) -> Option<WatchSession> {
-        let s = self.sessions.iter().find(|s| s.key == key)?;
-        let delivered = s.t.items.iter().any(|item| matches!(item, Item::User { text, system: Some(kind), .. } if kind == "note" && text.starts_with(marker)));
-        Some(WatchSession { id: s.id, archived: s.archived, busy: s.turn_active() || !s.queued.is_empty(), delivered })
+    /// The live session that receives an owner's notes: the session by key, or the project's coordinator.
+    fn owner_session(&self, owner: &Owner) -> Option<WatchSession> {
+        let s = match owner {
+            Owner::Session { key } => self.sessions.iter().find(|s| &s.key == key)?,
+            Owner::Board { project } => self.sessions.iter().find(|s| s.role == "coordinator" && s.cwd.to_string_lossy() == project.as_str() && !s.archived)?,
+        };
+        Some(WatchSession { id: s.id, archived: s.archived, busy: s.turn_active() || !s.queued.is_empty() })
     }
 
-    /// Drops the delivered or orphaned watches and saves.
-    pub fn watches_remove(&mut self, ids: &[String]) -> Result<(), String> {
-        self.check_watches.retain(|w| !ids.contains(&w.id));
-        checks::save(&self.check_watches)
+    /// The sessions that have a live watcher: not finished yet, their notes will resume them.
+    pub fn watching_session_keys(&self) -> Vec<String> {
+        self.watchers.iter().filter(|w| w.live()).filter_map(|w| if let Owner::Session { key } = &w.owner { Some(key.clone()) } else { None }).collect()
     }
+}
+
+fn triggers_of(v: &serde_json::Value) -> Result<Vec<Trigger>, String> {
+    let Some(list) = v.as_array() else { return Ok(vec![]) };
+    list.iter()
+        .map(|t| t.as_str().and_then(Trigger::from_code).ok_or_else(|| format!("unknown trigger {t}; use checks_finished, checks_failed, review or closed")))
+        .collect()
+}
+
+/// The probe of one watcher on the host runtime: the typed snapshot or the error.
+pub fn probe_target(target: &Target) -> Result<Snapshot, String> {
+    checks::probe(target)
 }
