@@ -27,9 +27,10 @@ Stops on SIGTERM or SIGINT after saving; agent holders keep running.
 A device paired with `pair` can run commands on this machine (scope control); `pair --read` makes a device that only watches.
 The code is printed on this console and works once, for 2 minutes.
 
-WARNING: do not turn Autopilot on for any project while a daemon runs, until card #541 lands. The daemon applies only part of what the
-Host parks (card moves, integrate follow-ups, plugin commands, sleep and retry effects), so Autopilot would run workers it cannot finish.
-The MCP socket serves list_sessions, get_session and start_session only (#541).";
+Autopilot is OFF by default and no environment variable turns it on. It runs only for a project whose explicit setting `autopilot:<project path>`
+is `1` in the store (what the app's Autopilot toggle writes); the daemon logs those projects when it starts. With it on, the daemon starts the
+workers, runs the gates and the reviews and applies every effect of Done itself (ADR 0076). The MCP socket serves every tool except `terminal`
+and `restart_app`, which need the app's window.";
 
 fn main() -> Result<()> {
     color_eyre::install()?;

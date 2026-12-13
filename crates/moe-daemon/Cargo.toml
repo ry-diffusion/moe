@@ -40,6 +40,8 @@ qrcode = { version = "0.14", default-features = false }
 moe-host = { path = "../moe-host", features = ["test-support"] }
 moe-tmp = { path = "../moe-tmp" }
 rusqlite.workspace = true
+# Card #564: the headless test waits on the Host's change channel with a ceiling.
+smol = "2"
 rmp-serde.workspace = true
 
 [lints]
