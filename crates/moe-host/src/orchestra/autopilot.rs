@@ -123,8 +123,40 @@ pub fn restart_guard(q: &Quiet) -> Result<(), NotYet> {
 
 /// Free bytes the project needs before a worker starts or a card integrates: `min_free_gb` of
 /// its `.moe/worktree.toml`, else the worker cost plus a margin (ADR 0036).
+///
+/// Without `min_free_gb` the cost is what live workers really wrote on top of their APFS clone (ADR 0072), not the
+/// flat 4 GB guess; `min_free_gb`, when set, is used as is.
 pub fn min_free_bytes(project: &Path) -> u64 {
-    super::worktree_scripts(project).and_then(|s| s.min_free_gb).map_or(WORKER_COST_BYTES + FREE_MARGIN_BYTES, |g| g << 30)
+    super::worktree_scripts(project).and_then(|s| s.min_free_gb).map_or_else(|| worker_cost_bytes(project) + FREE_MARGIN_BYTES, |g| g << 30)
+}
+
+/// The cost of one more worker: the largest unshared size among the project's worker targets, between 1 GB and the cold
+/// 4 GB; the cold figure when none exists. The walk is cached for ten minutes (the probe runs every tick).
+pub fn worker_cost_bytes(project: &Path) -> u64 {
+    type Memo = std::sync::Mutex<std::collections::HashMap<PathBuf, (std::time::Instant, u64)>>;
+    static MEMO: std::sync::OnceLock<Memo> = std::sync::OnceLock::new();
+    let memo = MEMO.get_or_init(Default::default);
+    if let Some((at, v)) = memo.lock().unwrap_or_else(std::sync::PoisonError::into_inner).get(project)
+        && at.elapsed() < std::time::Duration::from_mins(10)
+    {
+        return *v;
+    }
+    let v = measured_worker_cost(project, &super::worktree::worktree_dir(project, 0).parent().map_or_else(PathBuf::new, Path::to_path_buf)).unwrap_or(WORKER_COST_BYTES);
+    memo.lock().unwrap_or_else(std::sync::PoisonError::into_inner).insert(project.to_path_buf(), (std::time::Instant::now(), v));
+    v
+}
+
+/// Largest `unshared_bytes` of `<worktrees>/card-*/target` against the project's own `target/`, clamped to 1 GB..4 GB.
+pub fn measured_worker_cost(project: &Path, worktrees: &Path) -> Option<u64> {
+    let origin = project.join("target");
+    let worst = std::fs::read_dir(worktrees)
+        .ok()?
+        .flatten()
+        .map(|e| e.path().join("target"))
+        .filter(|t| t.is_dir())
+        .map(|t| super::unit_prune::unshared_bytes(&t, Some(&origin).filter(|o| o.is_dir()).map(PathBuf::as_path)))
+        .max()?;
+    Some(worst.clamp(1 << 30, WORKER_COST_BYTES))
 }
 
 /// The floor for an integrate: the usual floor plus a cold build when the private integrate target (ADR 0041)

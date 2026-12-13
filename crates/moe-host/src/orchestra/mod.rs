@@ -26,6 +26,7 @@ pub mod spawn;
 pub mod state;
 pub mod target_sweep;
 pub mod tmp_sweep;
+pub mod unit_prune;
 pub mod worktree;
 
 pub use adr::*;

@@ -295,6 +295,19 @@ mod tests {
     }
 
     #[test]
+    fn the_default_worker_cost_is_what_clones_really_wrote() {
+        let d = moe_tmp::TempPath::new("moe-realcost", "");
+        let _ = std::fs::remove_dir_all(&d);
+        let (project, wts) = (d.join("proj"), d.join("wts"));
+        std::fs::create_dir_all(project.join("target/debug")).unwrap();
+        assert_eq!(measured_worker_cost(&project, &wts), None, "no worker target: the cold 4 GB stays");
+        std::fs::create_dir_all(wts.join("card-1/target/debug")).unwrap();
+        std::fs::write(wts.join("card-1/target/debug/x"), vec![0u8; 4096]).unwrap();
+        assert_eq!(measured_worker_cost(&project, &wts), Some(1 << 30), "never below 1 GB");
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
+    #[test]
     fn integrate_waits_for_room_and_for_growth_after_enospc() {
         let (min, gb) = (5 << 30, 1u64 << 30);
         assert!(integrate_waits(Some(4 * gb), min, None), "below the minimum");
