@@ -1,0 +1,26 @@
+# Watchers: a persisted, typed target+trigger+action record decided on the Host, built on the ADR 0022 monitor (amends ADR 0022)
+
+Status: accepted
+Date: 2026-12-13
+Card: #571
+
+## Context
+
+User asked (card #571) for Watcher options in the backlog, like "watch a Pull Request", modelled on Claude Desktop. Research of the Desktop bundle (behaviour only): its "Auto-fix" binds a PR to a session, polls GitHub with backoff, wakes the agent on CI failure, merge conflict and new review comments, re-reports if no push follows, pauses on Stop, can be toggled per PR (UI toggle or MCP set_monitor), is refused when the gh account is not the author or cannot push, and a merge/close can archive the session. Today Moe has watch_pr (ADR 0022): one registration per session, polled by gh every 30 s, one note on terminal result, persisted in the setting github_check_watches (checks.rs), delivered by Host::check_results (ADR 0055/0061). It has no triggers beyond "checks finished / PR closed", no state visible on the board, no pause, no owner other than a session, and no way to act.
+
+## Decision
+
+1. Model. A Watcher = {id, owner, target, triggers, action, state, limits}. target is a tagged enum, first variant GithubPr{repo, number}, extensible (CiRun, Issue, Url) without a schema change (kind + JSON payload column). owner is Session(key) or Board(project path). triggers is a set of: ChecksFinished, ChecksFailed, ReviewActivity (new review or comment), Closed (merged or closed). action is per watcher: Notify (default, exactly today's one note), WakeToFix (explicit opt-in per watcher: delivers the event as a message that starts a turn, review text quoted as third-party data with no user authority; re-reports only after a quiet period with no new push, never in a tight loop), or OpenCard (board owner only: adds an inbox card). Notify and OpenCard are default-safe; WakeToFix requires the user to choose it and is never selectable by an agent through MCP for a PR whose author the gh account is not.
+2. State. watching / fired / paused / ended. Each trigger fires once per distinct occurrence, keyed by a stored cursor (head SHA + check conclusion, last seen review/comment id), so a restart or repeated poll never repeats a delivery. Closed ends the watcher; nothing is polled for paused, fired-and-done or ended watchers, and a closed PR is never polled again.
+3. Where it lives. A new SQLite table watchers (ADR 0002), additive migration gated by user_version (ADR 0040), moe.db backed up before the first write (ADR 0040/0045), accessed through the moe-io thread (ADR 0044). The decisions (register, pause, remove, apply a poll result, choose deliveries) are Host methods in a new module of moe-host (watchers.rs), run on the actor (ADR 0051/0053/0055), so the daemon (ADR 0062) can watch with no shell. The shell only sends commands and renders.
+4. One polling path. The ADR 0022 monitor and watch_pr are reused, not duplicated: the existing github_check_watches entries are migrated once into watchers rows (owner Session, triggers ChecksFinished+Closed, action Notify) and the existing probe is extended to return a typed Snapshot (checks, head SHA, review cursor, state). watch_pr keeps its contract and gains optional triggers, action and action=pause|resume; a new Watcher UI and a board-level MCP use the same Host methods. Polling is by gh with an injected Clock and an injected gh runner (so tests use a fake script and no sleep): 30 s base, doubling on gh errors up to 10 min, reset on success, jitter-free; at most 20 live watchers per project and 8 per session. A watcher ends when its PR is merged or closed, or after 7 days with no new event (each new event or a renew resets the 7 days); this replaces ADR 0022's 24 h, because a review often takes days.
+5. UI. Backlog (inbox) gets a Watcher action with the command Vigiar Pull Request (paste URL or repo#N, pick triggers and action). Active watchers are listed on the board with state and can be paused or removed. All strings in Fluent en and pt-BR.
+6. Safety. Watchers read GitHub only (no writes, no merge), as in ADR 0022. WakeToFix is off unless chosen.
+
+## Options considered
+
+(a) A second independent poller for watchers: rejected, two gh paths and double rate use. (b) Keep the setting-JSON store and only add fields: rejected, ADR 0002 wants SQLite and a board/daemon needs queryable state. (c) Copy Desktop's always-wake Auto-fix: rejected, wakes the agent without the user's explicit choice and changes ADR 0022 behaviour for everyone; kept as an opt-in action only. (d) PR-only schema with no target kind: rejected, makes CI run, issue and URL targets a migration each.
+
+## Consequences
+
+Existing watch_pr callers keep working; migration is additive and one-way for the old setting (kept until a release after). The Host gains a watchers module and the protocol gains typed Commands/Replies (ADR 0058), so moe-proto, moe-host, moe-mcp, moe-daemon and the shell change. Review cost is the cursor logic and backoff, covered by fake gh + injected clock tests (each trigger once, closed PR ends the watcher, restart keeps state via temp DB). WakeToFix adds autonomous agent turns: needs the user's per-watcher opt-in and the quiet period. Implementation must rebase on #563 and touch host.rs/lifecycle.rs/leases.rs only for wiring.
