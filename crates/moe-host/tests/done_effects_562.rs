@@ -520,7 +520,6 @@ enum Brief {
 }
 
 fn worker_scenario(door: Door, brief: Brief, launches: usize) -> WorkerOutcome {
-    let brief_went_out = brief != Brief::NeverSent;
     let fake = Fake::start("moe-562-worker");
     let p = Project::new("worker");
     moe_host::orchestra::set_base_branch(&p.dir, "main");
