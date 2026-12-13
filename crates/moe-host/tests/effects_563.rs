@@ -293,3 +293,93 @@ fn the_app_and_the_daemon_tell_the_orchestrator_once_and_wake_the_same_sessions(
     assert!(app.asleep_in_between && app.awake_after);
     assert_eq!(app, daemon, "the daemon reaches the app's state");
 }
+
+fn fetch(claude: Option<moe_host::limits::PlanLimits>) -> moe_host::board::LimitsFetch {
+    moe_host::board::LimitsFetch { claude, codex: None, agy: None, extra: vec![] }
+}
+
+/// A limits poll that finds the Claude 5h window used up puts the account to sleep until the window's reset and tells the orchestrator of
+/// the cut worker's project, once; the second poll of the same window changes nothing. The poll's answer is handed in (no network, no HOME).
+fn limits_scenario(door: Door) -> (String, Option<i64>, bool) {
+    let (coordinator, worker) = (Fake::start("moe-563-limits-c"), Fake::start("moe-563-limits-w"));
+    let project = coordinator.dir.to_path_buf();
+    let card = moe_host::store::with("test: add card", |db| db.add_card(&moe_db::NewCard { project: project.display().to_string(), title: "card".into(), ..Default::default() })).expect("card added");
+    let mut host = Host::new();
+    let mut c = connected(1, "c-563l", "coordinator", None, &coordinator);
+    c.cwd = project.clone();
+    let mut w = connected(2, "w-563l", "worker", Some(card), &worker);
+    w.cwd = project;
+    host.sessions.extend([c, w]);
+    let actor = HostActor::start(host);
+    let h = actor.handle();
+    let window = moe_host::limits::LimitWindow { utilization: 1.0, resets_at: Some(NOW + 3600), status: Some("rejected".into()) };
+    let hit = moe_host::limits::PlanLimits { five_hour: Some(window), ..Default::default() };
+    let (h1, h2) = (hit.clone(), hit);
+    // The app and the daemon run the same poll: the Host's timer posts `limits_polled` with what the off-actor fetch read.
+    let _ = door;
+    h.post_named("limits_polled", move |host| host.limits_polled(fetch(Some(h1)), true, NOW));
+    h.post_named("limits_polled_again", move |host| host.limits_polled(fetch(Some(h2)), true, NOW + 180));
+    barrier(&h);
+    let until = h.test_read("until", |host| host.sleeps.until("claude")).unwrap();
+    let flag = h.test_read("flag", |host| host.idle_compaction_enabled).unwrap();
+    // The orchestrator sleeps with the account: its note is held in its queue until the wake, as any message to a sleeping session.
+    let held = h.test_read("held", |host| host.session(1).unwrap().queued.iter().map(|m| m.text.clone()).collect::<Vec<_>>().join("\n")).unwrap();
+    let out = (held, until, flag);
+    drop(actor);
+    out
+}
+
+#[test]
+fn the_app_and_the_daemon_sleep_the_account_on_a_poll_that_hit_the_cap_and_tell_the_orchestrator_once() {
+    let _one = ONE_AT_A_TIME.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+    let app = limits_scenario(Door::App);
+    let daemon = limits_scenario(Door::Daemon);
+    assert_eq!(app.0.lines().count(), 1, "one note: {}", app.0);
+    assert!(app.0.contains("is out of quota until"), "{}", app.0);
+    assert_eq!(app.1, Some(NOW + 3600), "asleep until the window resets");
+    assert!(app.2, "the poll's idle-compaction flag is on the Host");
+    assert_eq!(app, daemon);
+}
+
+/// The flag the poll reads lives on the Host, so the daemon's minute pass (which has no window to carry it) compacts a session the app's
+/// pass compacts: the app feeds the pass with its mirror from `Done.limits_polled`, the daemon with the Host's own field.
+#[test]
+fn the_flag_of_the_limits_poll_reaches_the_minute_pass_of_the_daemon_as_it_reaches_the_apps() {
+    let _one = ONE_AT_A_TIME.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+    let run = |door: Door| {
+        let fake = Fake::start("moe-563-flag");
+        let base = SystemTime::now();
+        let mut host = Host::new();
+        let mut s = connected(1, "flag-563", "chat", None, &fake);
+        s.t.usage.ctx_used = 250_000;
+        s.t.cache_ttl_secs = Some(3600);
+        s.last_activity = base;
+        host.sessions.push(s);
+        let actor = HostActor::start(host);
+        let h = actor.handle();
+        let mut changes = h.test_call("subscribe", |host| host.changes.subscribe()).unwrap();
+        let at = base + std::time::Duration::from_mins(55);
+        // Flag off: the poll says so, nothing is compacted.
+        h.post_named("limits_polled", |host| host.limits_polled(fetch(None), false, NOW));
+        let mirror = h.test_call("mirror", |host| host.take_done().limits_polled.last().map(|p| p.idle_compaction)).unwrap();
+        assert_eq!(mirror, Some(false));
+        let idle_on = |door: Door, mirror: Option<bool>, host_flag: bool| if matches!(door, Door::App) { mirror.unwrap() } else { host_flag };
+        let flag = h.test_read("flag", |host| host.idle_compaction_enabled).unwrap();
+        // (Early: with the flag off, an agent idle for 55 minutes would simply be stopped by the TTL.)
+        tick(&h, door, NOW, base + std::time::Duration::from_mins(10), idle_on(door, mirror, flag));
+        barrier(&h);
+        assert_eq!(fake.prompts(), "", "{door:?}: the flag is off");
+        // Flag on: the next pass compacts.
+        h.post_named("limits_polled", |host| host.limits_polled(fetch(None), true, NOW + 180));
+        let mirror = h.test_call("mirror", |host| host.take_done().limits_polled.last().map(|p| p.idle_compaction)).unwrap();
+        let flag = h.test_read("flag", |host| host.idle_compaction_enabled).unwrap();
+        tick(&h, door, NOW + 180, at, idle_on(door, mirror, flag));
+        wait_idle(&h, &mut changes, 1);
+        let sent = fake.prompts();
+        drop(actor);
+        sent
+    };
+    let (app, daemon) = (run(Door::App), run(Door::Daemon));
+    assert!(app.contains("/compact") && app.lines().count() == 1, "{app}");
+    assert_eq!(app, daemon);
+}

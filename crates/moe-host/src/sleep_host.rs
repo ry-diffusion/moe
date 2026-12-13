@@ -265,6 +265,8 @@ impl Host {
     /// repaints.
     pub fn limits_polled(&mut self, fetched: crate::board::LimitsFetch, idle_on: bool, now: i64) {
         let applied = self.apply_limits(fetched, now);
+        // Card #563: the flag lives on the Host, so the daemon's minute pass sees what the poll read.
+        self.idle_compaction_enabled = idle_on;
         for (kind, pid) in &applied.hit {
             self.quota_hit(*kind, pid.as_deref(), now);
         }

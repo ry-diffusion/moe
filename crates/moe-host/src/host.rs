@@ -228,6 +228,9 @@ pub struct Host {
     pub ticked_more: bool,
     pub settings_refreshed: Instant,
     pub limits_in_flight: bool,
+    /// Whether idle compaction is on (Claude's settings and the environment): read at launch, refreshed by every limits poll (card #563).
+    /// The minute pass of the daemon uses it; the window keeps a mirror for its composer.
+    pub idle_compaction_enabled: bool,
     /// The user's display names and icons for projects (Editar projeto).
     pub project_names: BTreeMap<String, String>,
     pub custom_icons: BTreeMap<String, String>,
@@ -348,6 +351,7 @@ impl Host {
             ticked_more: false,
             settings_refreshed: Instant::now(),
             limits_in_flight: false,
+            idle_compaction_enabled: false,
             project_names: BTreeMap::new(),
             custom_icons: BTreeMap::new(),
             projects: Vec::new(),
