@@ -393,7 +393,8 @@ impl Host {
     }
 
     pub fn autopilot_on(&self, project: &Path) -> bool {
-        autopilot_enabled(project, self.coordinator(project).is_some())
+        // A headless Host (the daemon) never takes the app's "an orchestrator is open" default: only an explicit `1` turns it on.
+        autopilot_enabled(project, !self.headless && self.coordinator(project).is_some())
     }
 
     /// A card landed on the base branch of an Autopilot project; counted for the batch toast and, for the Moe project, for the rebuild.

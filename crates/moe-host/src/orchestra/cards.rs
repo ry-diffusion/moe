@@ -37,6 +37,32 @@ pub struct MoveArgs {
     pub deps: Option<Vec<i64>>,
 }
 
+/// Who may move which card, before anything is written: a worker, a reviewer or an unproven caller moves only its own card, with its lease epoch.
+pub fn move_precheck(role: &str, caller_card: Option<i64>, id: i64, epoch: Option<i64>) -> Result<(), String> {
+    if matches!(role, "worker" | "reviewer" | UNTRUSTED) {
+        if caller_card != Some(id) {
+            return Err(format!("you work on card #{}; you can only move that card", caller_card.unwrap_or_default()));
+        }
+        if epoch.is_none() {
+            return Err("pass the card's lease epoch".into());
+        }
+    }
+    Ok(())
+}
+
+/// The fenced write of a board move, one job on moe-io: the dependencies (when asked) after the lease check, then the move. Returns the card
+/// before and after.
+pub fn move_write(db: &mut moe_db::Db, role: &str, args: &MoveArgs) -> Result<Result<(Card, Card), String>, moe_db::DbError> {
+    // A fenced worker (stale or missing epoch) must not rewrite dependencies: the lease is checked first.
+    if let Some(deps) = &args.deps
+        && let Err(e) = set_deps_fenced(db, role, args.id, args.epoch, deps)
+    {
+        return Ok(Err(e));
+    }
+    let Ok(before) = db.card(args.id) else { return Ok(Err("no such card".to_string())) };
+    Ok(db.move_card(args.id, &args.lane, args.epoch, args.note.as_deref()).map(|card| (before, card)).map_err(|_| "move refused (stale lease epoch or bad lane)".to_string()))
+}
+
 /// The answer to a move, the same text for the MCP tool and the command.
 pub fn moved_message(c: &Card) -> String {
     format!("card #{} is now in {}{}", c.id, c.lane, if c.lane == "validating" { "; Moe is running the gates" } else { "" })
@@ -611,13 +637,11 @@ pub struct MovePlan {
     pub notice: Option<MoveNotice>,
 }
 
-/// A card move the Host made and planned in one message (card #510): the card before and after, what follows it, and the board view the
-/// mirrors show. The shell runs the plan (gates, notices, stops); it asks the Host for nothing more.
+/// A card move the Host made and ran in one message (card #510, #559): the card after it and the board view the mirrors show. What follows
+/// the move (gates, notices, stops) was already done by [`Host::apply_move_plan`]; the window only shows the move.
+#[derive(Debug)]
 pub struct CardMoved {
-    pub before: Card,
     pub card: Card,
-    pub plan: MovePlan,
-    pub note: Option<String>,
     pub view: moe_proto::CardView,
 }
 
@@ -628,20 +652,31 @@ impl Host {
         self.sessions.iter().filter(|s| s.role == "worker" && s.acp_id.is_none() && s.queued.is_empty() && session_unbriefed(s) && !moe_acp::hold::alive(&s.key)).filter_map(|s| Some((s.id, s.card_id?))).collect()
     }
 
-    /// A move from the UI, whole on the actor: the cards cache changes, the write is queued on moe-io and the plan of what follows is
-    /// made, in one message. The refusal is the one [`Self::move_card_unfenced`] gives (no such card, bad lane), and changes nothing.
+    /// A move from the UI, whole on the actor: the cards cache changes, the write is queued on moe-io, the plan of what follows is made and
+    /// run, in one message (card #559). The refusal is the one [`Self::move_card_unfenced`] gives (no such card, bad lane), and changes nothing.
     pub fn move_card_planned(&mut self, id: i64, lane: &str, note: Option<&str>) -> Result<CardMoved, String> {
         let (before, card) = self.move_card_unfenced(id, lane, note)?;
         let plan = self.plan_card_move(&before, &card, note);
+        self.apply_move_plan(&before, &card, plan, note);
         let view = self.card_view(&card, &super::Shown::Lean);
-        Ok(CardMoved { before, card, plan, note: note.map(str::to_string), view })
+        Ok(CardMoved { card, view })
     }
 
-    /// A card a fenced write (the check-and-set on moe-io) already moved: into the cache, and the plan of what follows.
-    pub fn card_landed(&mut self, before: &Card, card: &Card, note: Option<&str>) -> (MovePlan, moe_proto::CardView) {
+    /// A card a fenced write (the check-and-set on moe-io) already moved: into the cache, and the plan of what follows, run. `role` is the
+    /// caller's; a worker's "WRONG REPO:" hand-off is logged for the orchestrator, and any other question it escalates goes to the council.
+    pub fn card_landed(&mut self, before: &Card, card: &Card, note: Option<&str>, role: &str) -> CardMoved {
         self.put_card_in_cache(card);
         let plan = self.plan_card_move(before, card, note);
-        (plan, self.card_view(card, &super::Shown::Lean))
+        self.apply_move_plan(before, card, plan, note);
+        let wrong_repo = role == "worker" && note.is_some_and(is_wrong_repo_note);
+        if card.lane == "needs_you" && wrong_repo {
+            crate::store::log_card("re-route note", card.id, "note", "worker asked to re-file this card in another repo; the orchestrator re-creates it there");
+        }
+        if card.lane == "needs_you" && role == "worker" && !wrong_repo && let Some(q) = note {
+            self.council_consider(card.clone(), super::Subject::Escalation, q.to_string());
+        }
+        let view = self.card_view(card, &super::Shown::Lean);
+        CardMoved { card: card.clone(), view }
     }
 
     /// A card from the in-memory cache; the database only when the cache has not seen it yet.

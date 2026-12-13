@@ -12,16 +12,19 @@ use serde_json::Value;
 
 use crate::actor::HostHandle;
 use crate::mcp::McpPrepared;
+use crate::orchestra::cards::{CardMoved, MoveArgs, move_precheck, move_write, moved_message};
 use crate::sessions::Deleted;
 
 /// The tools [`serve_prepared`] answers.
-pub const SERVED: [&str; 8] = ["list_sessions", "get_session", "artifact", "update_plan", "mark_chapter", "wrap_up", "watch_pr", "dismiss_task"];
+pub const SERVED: [&str; 10] = ["list_sessions", "get_session", "artifact", "update_plan", "mark_chapter", "wrap_up", "watch_pr", "dismiss_task", "board_move", "stop_session"];
 
 /// What only a window does after a tool ran. The daemon ignores them (and logs them at debug).
 #[derive(Debug)]
 pub enum UiEffect {
     /// Sessions were deleted: forget them in the navigation, the caches and the selection.
     Deleted(Deleted),
+    /// A card moved (card #559): its board view goes to the mirrors and the window repaints. The Host already ran everything the move leads to.
+    Moved(CardMoved),
 }
 
 /// The answer of a tool and the window-only effects it asks for.
@@ -85,6 +88,52 @@ pub async fn serve_prepared(h: HostHandle, tool: String, args: Value, prep: McpP
                 Some(deleted) => Served { text: Ok(format!("session {id} dismissed")), effects: vec![UiEffect::Deleted(deleted)] },
             },
         },
+        "board_move" => board_move(&h, from, &prep.auth.role, &args).await,
+        "stop_session" => {
+            let (id, stop) = match (prep.target, prep.stop) {
+                (Some(Ok(id)), Some(Ok(stop))) => (id, stop),
+                (Some(Err(e)), _) | (_, Some(Err(e))) => return Some(Served::text(Err(e))),
+                _ => return Some(Served::text(Err("no stop target".into()))),
+            };
+            let end = args["end"].as_bool().unwrap_or(false);
+            let reason = args["reason"].as_str().unwrap_or("stopped by its orchestrator").to_string();
+            match h.call_async("mcp_stop_session", move |host| host.stop_planned(id, &stop, end, &reason)).await {
+                None => Served::text(Err(CLOSING.into())),
+                Some((text, moved)) => Served { text: Ok(text), effects: moved.map(UiEffect::Moved).into_iter().collect() },
+            }
+        }
         _ => return None,
     })
+}
+
+/// `board_move`: the caller's own-card rule, the fenced write on moe-io (awaited: its result decides who owns the card) and then one Host
+/// message that lands the card and runs what follows (gates, notices, stops), the same for the desktop and the daemon (card #559).
+async fn board_move(h: &HostHandle, from: Option<u64>, role: &str, a: &Value) -> Served {
+    let id = a["card"].as_i64().or_else(|| a["card"].as_str().and_then(|s| s.trim_start_matches('#').parse().ok()));
+    let (Some(id), Some(lane)) = (id, a["lane"].as_str()) else { return Served::text(Err(if id.is_none() { "card is required" } else { "lane is required" }.into())) };
+    let args = MoveArgs {
+        id,
+        lane: lane.to_string(),
+        epoch: a["epoch"].as_i64(),
+        note: a["note"].as_str().map(str::to_string),
+        deps: a["depends_on"].as_array().map(|arr| arr.iter().filter_map(Value::as_i64).collect()),
+    };
+    let Some(caller_card) = h.call_async("mcp_caller_card", move |host| from.and_then(|f| host.session(f)).and_then(|s| s.card_id)).await else {
+        return Served::text(Err(CLOSING.into()));
+    };
+    if let Err(e) = move_precheck(role, caller_card, args.id, args.epoch) {
+        return Served::text(Err(e));
+    }
+    let (role_w, note) = (role.to_string(), args.note.clone());
+    let written = crate::store::call("move card", move |db| move_write(db, &role_w, &args)).await;
+    let (before, card) = match written {
+        None => return Served::text(Err("could not update depends_on (check for missing card or cycle)".into())),
+        Some(Err(e)) => return Served::text(Err(e)),
+        Some(Ok(pair)) => pair,
+    };
+    let role = role.to_string();
+    match h.call_async("mcp_board_move", move |host| host.card_landed(&before, &card, note.as_deref(), &role)).await {
+        None => Served::text(Err(CLOSING.into())),
+        Some(moved) => Served { text: Ok(moved_message(&moved.card)), effects: vec![UiEffect::Moved(moved)] },
+    }
 }

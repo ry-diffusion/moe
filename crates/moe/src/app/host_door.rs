@@ -506,12 +506,6 @@ impl Moe {
         });
     }
 
-    pub(crate) fn door_consequences_before_integrate(&self, card: moe_db::Card, retry: bool) {
-        self.hpost("door_consequences_before_integrate", move |host| {
-        host.consequences_before_integrate(&card, retry);
-        });
-    }
-
     /// The council runs whole on the Host (card #511): admit, the model calls off the actor, the decision back on it.
     pub(crate) fn door_council_consider(&self, card: moe_db::Card, subject: moe_host::orchestra::council::Subject, question: String) {
         self.hpost("door_council_consider", move |host| {
@@ -651,10 +645,15 @@ impl Moe {
         self.hcall_async("door_card_now", move |host| host.cached_card(id))
     }
 
-    /// A card a fenced write moved: into the cache, and the plan and board view of what follows (one message).
-    pub(crate) fn door_card_landed(&self, before: &moe_db::Card, card: &moe_db::Card, note: Option<&str>) -> impl std::future::Future<Output = Option<(moe_host::orchestra::cards::MovePlan, moe_proto::CardView)>> + Send + 'static + use<> {
-        let (before, card, note) = (before.clone(), card.clone(), note.map(str::to_string));
-        self.hcall_async("door_card_landed", move |host| host.card_landed(&before, &card, note.as_deref()))
+    /// A card a fenced write moved: into the cache, and the plan run on the Host (one message); the answer is the move to show.
+    pub(crate) fn door_card_landed(&self, before: &moe_db::Card, card: &moe_db::Card, note: Option<&str>, role: &str) -> impl std::future::Future<Output = Option<moe_host::orchestra::cards::CardMoved>> + Send + 'static + use<> {
+        let (before, card, note, role) = (before.clone(), card.clone(), note.map(str::to_string), role.to_string());
+        self.hcall_async("door_card_landed", move |host| host.card_landed(&before, &card, note.as_deref(), &role))
+    }
+
+    /// The gates of a card the shell found in validating on launch: run on the Host, posted.
+    pub(crate) fn door_run_card_gates(&self, card: moe_db::Card) {
+        self.hpost("door_run_card_gates", move |host| host.run_card_gates(card));
     }
 
     /// The card goes into the Host's cache in place, posted: later messages (the mailbox is FIFO) see it.
@@ -667,17 +666,6 @@ impl Moe {
     pub(crate) fn door_halt_fenced_worker(&self, wid: u64) {
         self.hpost("door_halt_fenced_worker", move |host| {
         host.halt_fenced_worker(wid);
-        });
-    }
-
-    /// Plugins with the "board" permission hear a move.
-    pub(crate) fn door_plugins_card_moved(&self, card: &moe_db::Card, from: &str) {
-        let card = card.clone();
-        let from = from.to_owned();
-        self.hpost("door_plugins_card_moved", move |host| {
-            let card = &card;
-            let from = from.as_str();
-        host.plugins.card_moved(card, from);
         });
     }
 
@@ -1220,15 +1208,6 @@ impl Moe {
         // From the snapshot (card #538): a search shows what the last published state has, and the next keystroke refreshes again.
         crate::search::refresh_snapshots(&mut snaps, self.snap.sessions.iter().filter(|s| !archived_only || s.archived));
         snaps
-    }
-}
-
-impl Moe {
-    /// Posted (card #538): the Host stops and archives on its own state; the sidebar changes with the next snapshot.
-    pub(crate) fn door_stop_finished_agents(&self, card_id: Option<i64>, auto: bool) {
-        self.hpost("door_stop_finished_agents", move |host| {
-        host.stop_finished_agents(card_id, auto);
-        });
     }
 }
 
