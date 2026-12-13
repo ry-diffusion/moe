@@ -10,7 +10,7 @@ pub mod audit;
 pub mod auth;
 pub mod cli;
 pub mod limits;
-mod mcp;
+pub mod mcp;
 pub mod net;
 pub mod policy;
 mod pump;

@@ -17,7 +17,11 @@ use crate::orchestra::cards::{CardMoved, MoveArgs, move_precheck, move_write, mo
 use crate::sessions::Deleted;
 
 /// The tools [`serve_prepared`] answers.
-pub const SERVED: [&str; 11] = ["send_message", "list_sessions", "get_session", "artifact", "update_plan", "mark_chapter", "wrap_up", "watch_pr", "dismiss_task", "board_move", "stop_session"];
+pub const SERVED: [&str; 20] = [
+    "send_message", "list_sessions", "get_session", "artifact", "update_plan", "mark_chapter", "wrap_up", "watch_pr", "dismiss_task", "board_move", "stop_session",
+    // Card #561: the board and admin tools served over the Host for the app and the daemon.
+    "board_list", "board_add", "board_link_design", "board_design_reply", "board_decide", "adr", "set_base_branch", "spawn_worker", "integrate",
+];
 
 /// What only a window does after a tool ran. The daemon ignores them (and logs them at debug).
 #[derive(Debug)]
@@ -28,6 +32,9 @@ pub enum UiEffect {
     Moved(CardMoved),
     /// Something a window shows changed (a session came back from the archive): repaint.
     Repaint,
+    /// The board changed under the Host's own hand (card #561): the window re-reads it, once `after` fires when a background job (the
+    /// `FigCraft` link or reply) is still to land.
+    BoardChanged { after: Option<futures::channel::oneshot::Receiver<()>> },
 }
 
 /// The answer of a tool and the window-only effects it asks for.
@@ -106,6 +113,7 @@ pub async fn serve_prepared(h: HostHandle, tool: String, args: Value, prep: McpP
                 Some((text, moved)) => Served { text: Ok(text), effects: moved.map(UiEffect::Moved).into_iter().collect() },
             }
         }
+        t if crate::mcp_board::serves(t) => crate::mcp_board::serve_board(h, t, args, from, prep.auth.role).await,
         _ => return None,
     })
 }

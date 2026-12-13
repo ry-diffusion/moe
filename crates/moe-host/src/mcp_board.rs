@@ -1,0 +1,305 @@
+//! The board and admin tools of the sessions MCP, served over the Host handle for the desktop and the daemon (card #561, series of #541).
+//!
+//! `board_list`, `board_add`, `board_link_design`, `board_design_reply`, `board_decide`, `adr`, `set_base_branch`, `spawn_worker` and
+//! `integrate` used to live in the shell (`orchestra/cards.rs`, `board_deferred`) because they needed the entity. They need only the Host:
+//! the slow reads (git, `df`, the ADR folder, `FigCraft`) run on `smol::unblock`, the decisions on the actor. What only a window does after
+//! them (refresh the board mirror, commit nothing itself) is a [`UiEffect`]; the daemon ignores it.
+
+use std::path::PathBuf;
+
+use serde_json::Value;
+
+use crate::actor::HostHandle;
+use crate::mcp_serve::{Served, UiEffect};
+use crate::orchestra::cards::{BoardListInputs, board_list_body, board_reads_job, check_registered_project, own_card_only};
+use crate::orchestra::{AdrCaller, base_branch, board_cards, cards_view, git, list_adrs, project_key, record_adr, release_adr_number, reserved_adr_numbers, set_base_branch, wip_limit};
+use crate::store;
+
+/// The tools this module answers.
+pub const BOARD_TOOLS: [&str; 9] = ["board_list", "board_add", "board_link_design", "board_design_reply", "board_decide", "adr", "set_base_branch", "spawn_worker", "integrate"];
+
+/// Whether [`serve_board`] answers `tool`.
+pub fn serves(tool: &str) -> bool {
+    BOARD_TOOLS.contains(&tool)
+}
+
+const CLOSING: &str = "moe is closing";
+
+fn card_arg(a: &Value) -> Result<i64, String> {
+    a["card"].as_i64().or_else(|| a["card"].as_str().and_then(|s| s.trim_start_matches('#').parse().ok())).ok_or_else(|| "card is required".to_string())
+}
+
+fn plain(text: Result<String, String>) -> Served {
+    Served { text, effects: vec![] }
+}
+
+fn board_changed(text: Result<String, String>) -> Served {
+    Served { text, effects: vec![UiEffect::BoardChanged { after: None }] }
+}
+
+/// Runs one board tool for a caller the Host already proved (`from` its session, `role` its role).
+pub async fn serve_board(h: HostHandle, tool: &str, a: Value, from: Option<u64>, role: String) -> Served {
+    // Every kanban tool names its project (the caller's own when it is not given).
+    let given = a["project"].as_str().map(PathBuf::from);
+    let project = match given.clone() {
+        Some(p) => Some(p),
+        None => match from {
+            Some(f) => match h.call_async("mcp_project_of", move |host| host.project_of(f)).await {
+                Some(p) => p,
+                None => return plain(Err(CLOSING.into())),
+            },
+            None => None,
+        },
+    };
+    let Some(project) = project else { return plain(Err("project is required (absolute path)".into())) };
+    match tool {
+        "board_decide" => plain(card_arg(&a).and_then(|id| {
+            let text = a["text"].as_str().ok_or("text is required")?;
+            store::log_card("decision", id, "decision", text);
+            Ok(format!("decision logged on card #{id}"))
+        })),
+        "board_list" => board_list(&h, &project, &a).await,
+        "board_add" => board_add(&h, &project, given.is_some(), &a).await,
+        "board_link_design" => board_link_design(&h, &a).await,
+        "board_design_reply" => board_design_reply(&h, from, &role, &a).await,
+        "set_base_branch" => {
+            let Some(b) = a["branch"].as_str().map(|b| b.trim().to_string()) else { return plain(Err("branch is required".into())) };
+            let (p, b2) = (project.clone(), b.clone());
+            let known = smol::unblock(move || git(&p, &["rev-parse", "--verify", "--quiet", &b2]).is_ok()).await;
+            if !known {
+                return plain(Err(format!("{b} is not a branch of this project")));
+            }
+            set_base_branch(&project, &b);
+            plain(Ok(format!("base branch is now {b}: workers start from it and integration merges into it")))
+        }
+        "adr" => adr(&h, &project, from, &role, a).await,
+        "spawn_worker" => spawn_worker(&h, project, from, &role, &a).await,
+        "integrate" => plain(match card_arg(&a) {
+            Err(e) => Err(e),
+            // The Host decides and starts it (card #511): the reply is the refusal or "integrating ...", the end comes by `Done`.
+            Ok(id) => h.call_async("integrate", move |host| host.integrate_start(id, &project)).await.unwrap_or_else(|| Err(CLOSING.into())),
+        }),
+        other => plain(Err(format!("unknown board tool {other}"))),
+    }
+}
+
+async fn board_list(h: &HostHandle, project: &std::path::Path, a: &Value) -> Served {
+    let snap = h.snapshot();
+    let query = crate::orchestra::BoardQuery::from_args(a);
+    let p = project.to_path_buf();
+    let recent_head = h.call_async("mcp_recent_head", move |host| host.autopilot.recent_head(&p)).await.flatten();
+    let project = project.to_path_buf();
+    let projects = snap.projects.clone();
+    let text = smol::unblock(move || {
+        let cards = board_cards(&project);
+        let inputs = BoardListInputs {
+            project: project.clone(),
+            base: base_branch(&project),
+            wip: store::read("wip", |db| db.wip(&project_key(&project))).unwrap_or(0),
+            wip_limit: wip_limit(&project),
+            projects,
+            cards: cards_view(&cards, &snap.sessions, &query),
+        };
+        let p = project.clone();
+        let reads = board_reads_job(recent_head, move || git(&project, &["symbolic-ref", "--short", "HEAD"]).ok(), move || list_adrs(&p))();
+        board_list_body(&inputs, reads)
+    })
+    .await;
+    plain(Ok(text))
+}
+
+async fn board_add(h: &HostHandle, project: &std::path::Path, project_given: bool, a: &Value) -> Served {
+    let Some(title) = a["title"].as_str() else { return plain(Err("title is required".into())) };
+    if project_given {
+        let registered = h.snapshot().projects.clone();
+        if let Err(e) = check_registered_project(project, &registered) {
+            return plain(Err(e));
+        }
+    }
+    let new = moe_db::NewCard {
+        project: project_key(project),
+        title: title.into(),
+        spec: a["spec"].as_str().unwrap_or_default().into(),
+        urgent: a["urgent"].as_bool().unwrap_or(false),
+        budget_tokens: a["budget_tokens"].as_i64(),
+        ..Default::default()
+    };
+    let deps: Vec<i64> = a["depends_on"].as_array().map_or_default(|arr| arr.iter().filter_map(Value::as_i64).collect());
+    let added = store::call("add card", move |db| {
+        let id = db.add_card(&new)?;
+        let deps_ok = deps.is_empty() || db.set_card_deps(id, &deps).is_ok();
+        Ok((id, deps_ok))
+    })
+    .await;
+    let Some((id, deps_ok)) = added else { return plain(Err("could not add the card".into())) };
+    if !deps_ok {
+        return board_changed(Err(format!("card #{id} added, but could not set depends_on (check for missing card or cycle)")));
+    }
+    let refs = match crate::design_link::parse_refs(&a["design"]) {
+        Ok(r) => r,
+        Err(e) => return board_changed(Err(format!("card #{id} added, but {e}"))),
+    };
+    let after = link_in_background(id, refs);
+    Served { text: Ok(format!("card #{id} added to the inbox")), effects: vec![UiEffect::BoardChanged { after }] }
+}
+
+/// Links the frames off the caller's thread and tells (through the receiver) when it is done, so a window refreshes the board then.
+fn link_in_background(card: i64, refs: Vec<crate::design_link::DesignRef>) -> Option<futures::channel::oneshot::Receiver<()>> {
+    if refs.is_empty() {
+        return None;
+    }
+    let (tx, rx) = futures::channel::oneshot::channel();
+    smol::spawn(async move {
+        smol::unblock(move || {
+            for r in refs {
+                if let Err(e) = crate::design_link::link_frame_to_card(card, &r.doc, r.frame) {
+                    tracing::warn!(card, doc = %r.doc, frame = r.frame, error = %e, "design link failed");
+                }
+            }
+        })
+        .await;
+        let _ = tx.send(());
+    })
+    .detach();
+    Some(rx)
+}
+
+async fn card_exists(h: &HostHandle, id: i64) -> Result<(), String> {
+    match h.call_async("card_exists", move |host| host.cached_card(id).is_some()).await {
+        Some(true) => Ok(()),
+        Some(false) => Err("no such card".into()),
+        None => Err(CLOSING.into()),
+    }
+}
+
+async fn board_link_design(h: &HostHandle, a: &Value) -> Served {
+    let id = match card_arg(a) {
+        Ok(id) => id,
+        Err(e) => return plain(Err(e)),
+    };
+    let refs = match crate::design_link::parse_refs(&a["design"]) {
+        Ok(r) if r.is_empty() => return plain(Err("design needs at least one {doc, frame}".into())),
+        Ok(r) => r,
+        Err(e) => return plain(Err(e)),
+    };
+    if let Err(e) = card_exists(h, id).await {
+        return plain(Err(e));
+    }
+    let n = refs.len();
+    let after = link_in_background(id, refs);
+    Served { text: Ok(format!("linking {n} frame(s) to card #{id}; FigCraft is read in the background")), effects: vec![UiEffect::BoardChanged { after }] }
+}
+
+async fn board_design_reply(h: &HostHandle, from: Option<u64>, role: &str, a: &Value) -> Served {
+    let id = match card_arg(a) {
+        Ok(id) => id,
+        Err(e) => return plain(Err(e)),
+    };
+    let Some(caller_card) = h.call_async("mcp_caller_card", move |host| from.and_then(|f| host.session(f)).and_then(|s| s.card_id)).await else { return plain(Err(CLOSING.into())) };
+    if let Err(e) = own_card_only(role, caller_card, id) {
+        return plain(Err(e));
+    }
+    let Some(thread) = a["thread"].as_i64() else { return plain(Err("thread (the comment thread id) is required".into())) };
+    let Some(text) = a["text"].as_str().map(str::trim).filter(|t| !t.is_empty()).map(str::to_string) else { return plain(Err("text is required".into())) };
+    let agent = if role == "coordinator" { "Moe orchestrator".to_string() } else { format!("Moe {role} #{id}") };
+    if let Err(e) = card_exists(h, id).await {
+        return plain(Err(e));
+    }
+    let (tx, rx) = futures::channel::oneshot::channel();
+    smol::spawn(async move {
+        let r = smol::unblock(move || crate::design_link::reply_as_agent(id, thread, &text, &agent)).await;
+        if let Err(e) = &r {
+            tracing::warn!(card = id, thread, error = %e, "design reply failed");
+            store::log_card("design reply note", id, "note", &format!("could not reply to FigCraft thread {thread}: {e}"));
+        }
+        let _ = tx.send(());
+    })
+    .detach();
+    Served { text: Ok(format!("replying to FigCraft thread {thread} as the agent; a failure shows up as a note on card #{id}")), effects: vec![UiEffect::BoardChanged { after: Some(rx) }] }
+}
+
+async fn adr(h: &HostHandle, project: &std::path::Path, from: Option<u64>, role: &str, a: Value) -> Served {
+    let base = base_branch(project);
+    let project = project.to_path_buf();
+    if let Some(n) = a["release"].as_u64() {
+        if role == "worker" {
+            return plain(Err("only the orchestrator releases a reserved ADR number".into()));
+        }
+        let Ok(n) = u32::try_from(n) else { return plain(Err("release is not an ADR number".into())) };
+        let freed = smol::unblock(move || release_adr_number(&project, n)).await;
+        return plain(if freed { Ok(format!("ADR number {n:04} released")) } else { Err(format!("ADR number {n:04} is not reserved")) });
+    }
+    let is_worker = role == "worker";
+    let worker_card = if is_worker {
+        match h.call_async("mcp_caller_card", move |host| from.and_then(|f| host.session(f)).and_then(|s| s.card_id)).await {
+            Some(c) => c,
+            None => return plain(Err(CLOSING.into())),
+        }
+    } else {
+        None
+    };
+    if is_worker && worker_card.is_none() {
+        return plain(Err("this worker has no card, so there is no worktree to write the ADR in".into()));
+    }
+    let card = a["card"].as_i64().or(worker_card);
+    let p = project.clone();
+    let (recorded, held) = smol::unblock(move || {
+        let who = match worker_card {
+            Some(c) => {
+                let wt = store::read("card worktree", |db| db.card(c)).and_then(|k| k.worktree).map_or_else(|| crate::orchestra::worktree_dir(&p, c), PathBuf::from);
+                AdrCaller::Worker { worktree: wt }
+            }
+            None => AdrCaller::Orchestrator,
+        };
+        (record_adr(&p, base.as_deref(), &who, card, &a), reserved_adr_numbers(&p))
+    })
+    .await;
+    let rec = match recorded {
+        Ok(r) => r,
+        Err(e) => return plain(Err(e)),
+    };
+    if let Some(c) = card {
+        store::log_card("decision", c, "decision", &format!("ADR {}", rec.file.display()));
+    }
+    let held = held.iter().map(|(n, c, _)| format!("{n:04}{}", c.map_or(String::new(), |c| format!(" (#{c})")))).collect::<Vec<_>>().join(", ");
+    let reserved = format!("Numbers reserved so far (unreleased): {held}.");
+    let Some(commit) = rec.commit else {
+        return plain(Ok(format!("ADR {:04} written in your worktree: {}. Commit it with your work, it goes with the card's branch. {reserved}", rec.number, rec.file.display())));
+    };
+    // The Host decides on its own state (an integrate holds the checkout: commit once it ends).
+    let (number, file) = (rec.number, rec.file);
+    h.post(move |host| {
+        host.adr_written(project, card, commit);
+    });
+    plain(Ok(format!("ADR {number:04} written: {} (committed as docs(adr) in the background, or right after an integrate that holds the checkout; a failure is logged as a note on the card). {reserved}", file.display())))
+}
+
+async fn spawn_worker(h: &HostHandle, project: PathBuf, from: Option<u64>, role: &str, a: &Value) -> Served {
+    if role == "worker" {
+        return plain(Err("spawn depth is 1: a worker cannot spawn workers. Ask the orchestrator with a note on your card.".into()));
+    }
+    // The disk reading (`df`) is the only slow step before the session is made; every refusal runs after it, on the state of that moment.
+    let recent = h.call_async("mcp_recent_data_free", |host| host.autopilot.recent_data_free()).await.flatten();
+    let free = match recent {
+        Some(f) => Some(f),
+        None => smol::unblock(|| crate::orchestra::autopilot::free_bytes(&moe_db::data_dir())).await,
+    };
+    let card = match card_arg(a) {
+        Ok(c) => c,
+        Err(e) => return plain(Err(e)),
+    };
+    let Some(brief) = a["brief"].as_str().or(a["prompt"].as_str()).map(str::to_string) else { return plain(Err("brief is required".into())) };
+    let req = crate::orchestra::spawn::SpawnRequest {
+        project,
+        card,
+        brief,
+        acknowledged: a["acknowledged"].as_bool().unwrap_or(false),
+        agent: a["agent"].as_str().and_then(moe_acp::AgentKind::from_code),
+        from,
+        free,
+    };
+    plain(match h.call_async("spawn_worker", move |host| host.spawn_worker(req)).await {
+        Some(inner) => inner.await.unwrap_or_else(|_| Err(CLOSING.into())),
+        None => Err(CLOSING.into()),
+    })
+}
