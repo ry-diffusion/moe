@@ -15,6 +15,7 @@ mod files;
 mod host_reads;
 mod mirror;
 mod frame_cost;
+mod wrap_592;
 mod nav;
 mod render_waits;
 mod open_long;
