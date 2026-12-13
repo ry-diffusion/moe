@@ -68,10 +68,12 @@ pub fn start(h: &HostHandle, hub: moe_host::hub::Hub) -> Pump {
         .spawn(move || {
             while minute_rx.recv_timeout(Duration::from_secs(60)) == Err(std::sync::mpsc::RecvTimeoutError::Timeout) {
                 let now = SystemTime::now();
+                // The same flag the app's limits poll refreshes (it reads Claude's settings file): read off the actor.
+                let idle_on = moe_host::session::idle_compaction_enabled();
                 let secs = now.duration_since(SystemTime::UNIX_EPOCH).map_or(0, |d| i64::try_from(d.as_secs()).unwrap_or(0));
                 handle.post_named("daemon_minute", move |host| {
                     let auto_archive = host.auto_archive;
-                    host.minute_pass(false, auto_archive, now);
+                    host.minute_pass(idle_on, auto_archive, now);
                     host.retry_tick(secs);
                     host.autopilot_tick();
                 });
@@ -98,7 +100,6 @@ fn apply(h: &HostHandle, hub: &moe_host::hub::Hub, done: Done) {
     skip("sleep_effects", done.sleep_effects.len());
     skip("plugin_ticks", done.plugin_ticks.len());
     skip("limits_polled", done.limits_polled.len());
-    skip("idle_compactions", done.idle_compactions.len());
     skip("integrated", done.integrated.len());
     skip("ui_effects", done.ui_effects.len());
     // The Host already ran every move (gates, notices, stops); the hub's clients see the card.

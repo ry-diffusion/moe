@@ -45,8 +45,6 @@ pub struct Done {
     /// Limits polls that landed (card #509): the shell takes the idle-compaction flag and repaints.
     pub limits_polled: Vec<crate::sleep_host::LimitsPolled>,
     pub loaded: Vec<Loaded>,
-    /// The minute pass (card #510): sessions whose idle compaction is due, the shell starts them.
-    pub idle_compactions: Vec<u64>,
     /// Something the minute pass changed that the window shows (a countdown, an archive): repaint.
     pub repaint: bool,
     /// Leases that expired (card #510): the Host named what each owes; the shell fences the workers, frees the target and notifies.

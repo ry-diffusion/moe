@@ -97,12 +97,21 @@ enum Door {
     Daemon,
 }
 
-fn tick(h: &HostHandle, door: Door, now: i64) {
+/// One minute tick at `now` (the retry clock) and `at` (the wall clock of the minute pass), `idle_on` being the idle-compaction flag.
+fn tick(h: &HostHandle, door: Door, now: i64, at: SystemTime, idle_on: bool) {
     match door {
-        Door::App => h.post_named("door_retry_tick", move |host| host.retry_tick(now)),
+        // The app's leases tick: the minute pass and the retry tick are two posts.
+        Door::App => {
+            h.post_named("door_minute_pass", move |host| {
+                let auto_archive = host.auto_archive;
+                host.minute_pass(idle_on, auto_archive, at);
+            });
+            h.post_named("door_retry_tick", move |host| host.retry_tick(now));
+        }
+        // The daemon's minute thread: one post with the whole pass.
         Door::Daemon => h.post_named("daemon_minute", move |host| {
             let auto_archive = host.auto_archive;
-            host.minute_pass(false, auto_archive, SystemTime::now());
+            host.minute_pass(idle_on, auto_archive, at);
             host.retry_tick(now);
             host.autopilot_tick();
         }),
@@ -153,7 +162,7 @@ fn retry_scenario(door: Door) -> Outcome {
     h.post_named("worker_ended", move |host| host.retry_turn_ended(1, Some(&f1), false, NOW));
     h.post_named("chat_ended", move |host| host.retry_turn_ended(3, Some(&f2), false, NOW));
     // Nothing is due yet: the tick starts no probe. Thirty seconds later it is due; the probe is answered here, online.
-    tick(&h, door, NOW);
+    tick(&h, door, NOW, SystemTime::now(), false);
     barrier(&h);
     assert!(h.test_read("booked", |host| host.retries[&1].due == Some(NOW + 30)).unwrap(), "{door:?}: the continue is booked 30 s ahead");
     h.post_named("probed", |host| host.retry_probed(NOW + 30, true));
@@ -175,5 +184,47 @@ fn the_app_and_the_daemon_send_the_same_continue_and_notice_and_save_the_same_qu
     assert_eq!(app.worker_prompts.lines().count(), 1, "one continue, once: {}", app.worker_prompts);
     assert!(app.worker_prompts.contains("went to sleep") || app.worker_prompts.contains("continue"), "{}", app.worker_prompts);
     assert!(app.coordinator_prompts.contains("[moe]") && app.coordinator_prompts.contains("Chat 563"), "{}", app.coordinator_prompts);
+    assert_eq!(app, daemon, "the daemon reaches the app's state");
+}
+
+/// A Claude session idle past 90% of its 1h prompt cache, with a big context: the minute pass sends it one silent `/compact`, once. The
+/// wall clock of the pass is injected (`at`), so the test never waits for 54 minutes.
+fn idle_compaction_scenario(door: Door) -> (String, usize, bool) {
+    let fake = Fake::start("moe-563-idle");
+    let base = SystemTime::now();
+    let mut host = Host::new();
+    let mut s = connected(1, "idle-563", "chat", None, &fake);
+    s.t.usage.ctx_used = 250_000;
+    s.t.cache_ttl_secs = Some(3600);
+    s.last_activity = base;
+    host.sessions.push(s);
+    let actor = HostActor::start(host);
+    let h = actor.handle();
+    let mut changes = h.test_call("subscribe", |host| host.changes.subscribe()).unwrap();
+    // Not yet 54 minutes: nothing is sent.
+    tick(&h, door, NOW, base + std::time::Duration::from_mins(50), true);
+    barrier(&h);
+    assert_eq!(fake.prompts(), "", "{door:?}: too early");
+    // Past the 54th minute: one `/compact`. A disabled flag sends nothing (checked after, on the settled session).
+    tick(&h, door, NOW, base + std::time::Duration::from_mins(55), true);
+    wait_idle(&h, &mut changes, 1);
+    let sent = fake.prompts();
+    let compacts = h.test_read("items", |host| host.session(1).unwrap().t.items.iter().filter(|i| matches!(i, moe_core::Item::Compact { idle: true, .. })).count()).unwrap();
+    // The session already compacted for this activity: another pass sends nothing.
+    tick(&h, door, NOW, base + std::time::Duration::from_mins(56), true);
+    barrier(&h);
+    let again = fake.prompts() != sent;
+    drop(actor);
+    (sent, compacts, again)
+}
+
+#[test]
+fn the_app_and_the_daemon_start_the_same_idle_compaction_once() {
+    let _one = ONE_AT_A_TIME.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+    let app = idle_compaction_scenario(Door::App);
+    let daemon = idle_compaction_scenario(Door::Daemon);
+    assert_eq!(app.0.lines().count(), 1, "{}", app.0);
+    assert!(app.0.contains("/compact"), "{}", app.0);
+    assert!(!app.2, "sent once");
     assert_eq!(app, daemon, "the daemon reaches the app's state");
 }
