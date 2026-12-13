@@ -497,6 +497,7 @@ limits-7d-sonnet = Semanal · Sonnet
 limits-resets-in = renova em { $t }
 err-rate-limit = Limite de uso atingido
 err-connection = Erro de conexão
+err-context = Conversa longa demais para o modelo: rode /compact ou volte mais atrás no rewind
 err-generic = Algo deu errado
 sel-count = { $n ->
     [one] 1 selecionado

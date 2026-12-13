@@ -282,7 +282,9 @@ impl Moe {
         let lower = text.to_lowercase();
         let is_limit = lower.contains("limit") || lower.contains("credits") || lower.contains("quota") || lower.contains("rate");
         let is_conn = lower.contains("exited") || lower.contains("connect") || lower.contains("timed out") || lower.contains("network");
-        let (headline, tone, ic) = if is_limit {
+        let (headline, tone, ic) = if moe_core::sleep::is_context_limit(text) {
+            (i.t("err-context"), p.amber, ph!("warning-circle"))
+        } else if is_limit {
             (i.t("err-rate-limit"), p.amber, ph!("clock"))
         } else if is_conn {
             (i.t("err-connection"), p.red, ph!("warning-circle"))

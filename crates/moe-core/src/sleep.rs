@@ -164,7 +164,13 @@ impl LimitMode {
 /// A real plan limit ("You've hit your 5-hour limit · resets 1pm"), not a transient 429/529.
 pub fn is_plan_limit(text: &str) -> bool {
     let t = text.to_ascii_lowercase();
-    t.contains("hit your") && t.contains("limit") || t.contains("usage limit") || t.contains("limit reached")
+    !is_context_limit(text) && t.contains("hit your") && t.contains("limit") || t.contains("usage limit") || t.contains("limit reached")
+}
+
+/// The request did not fit the model's context window (card #566): not a plan limit, so no sleep, retry or migration.
+pub fn is_context_limit(text: &str) -> bool {
+    let t = text.to_ascii_lowercase();
+    ["prompt is too long", "context window", "context length", "maximum context", "too many tokens"].iter().any(|k| t.contains(k))
 }
 
 /// A Codex plan denial, including the normalized text sent by Moe's adapter.
@@ -559,6 +565,16 @@ mod tests {
         assert_eq!(sleep_until("429 Too Many Requests", None, now), None);
         assert_eq!(sleep_until("rate limit", None, now), None);
         assert!(!is_plan_limit("overloaded") && is_plan_limit("You've hit your 5-hour limit"));
+    }
+
+    /// Card #566: "Prompt is too long" is a context limit, never a plan limit, even when its token count holds "429".
+    #[test]
+    fn a_prompt_too_long_is_a_context_limit_not_a_plan_limit() {
+        let e = "Prompt is too long · the request is ~1142937 tokens (limit 1000000) but this conversation is only ~629969 tokens";
+        assert!(is_context_limit(e));
+        assert!(!is_plan_limit(e) && !crate::migrate::is_rate_limit_error(e));
+        assert_eq!(sleep_until(e, None, 0), None);
+        assert!(!is_context_limit("You've hit your 5-hour limit") && crate::migrate::is_rate_limit_error("429 Too Many Requests"));
     }
 
     #[test]
