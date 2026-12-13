@@ -10,7 +10,7 @@ use moe_host::edit::SessionEdit;
 use moe_host::store;
 use moe_host::orchestra::UNTRUSTED;
 use moe_host::orchestra::cards::{moved_from, head_of_guarded, own_card_only, BoardListInputs, board_reads_job, board_list_body, MoveArgs, check_registered_project, move_precheck, move_write, moved_message};
-use moe_host::orchestra::{base_branch, project_key, git, wip_limit, list_adrs, write_adr, adr_on_base, set_base_branch};
+use moe_host::orchestra::{base_branch, project_key, git, wip_limit, list_adrs, record_adr, release_adr_number, reserved_adr_numbers, AdrCaller, set_base_branch};
 
 
 
@@ -410,25 +410,51 @@ impl Moe {
                 })))
             }
             "adr" => {
-                // The file is written and the checkout read in the background; what to do with the commit
-                // (defer behind an integrate, or commit now) is decided after, on the main thread.
+                // Number, reservation and file are done in the background (git, disk, database); what to do with
+                // the commit (defer behind an integrate, or commit now) is decided after, on the main thread.
+                // A worker's ADR goes into its own worktree and travels with its branch; the orchestrator's is
+                // committed by Moe on the base checkout, or refused (card #572).
                 let a = a.clone();
                 let base = base_branch(&project);
+                if let Some(n) = a["release"].as_u64() {
+                    if self.caller_role(from) == "worker" {
+                        return Err("only the orchestrator releases a reserved ADR number".into());
+                    }
+                    let n = u32::try_from(n).map_err(|_| "release is not an ADR number")?;
+                    return Ok(McpStep::Background(Box::new(move || {
+                        let freed = release_adr_number(&project, n);
+                        Box::new(move |_, _| if freed { Ok(format!("ADR number {n:04} released")) } else { Err(format!("ADR number {n:04} is not reserved")) })
+                    })));
+                }
+                let is_worker = self.caller_role(from) == "worker";
+                let worker_card = if is_worker { from.and_then(|f| self.door_session_card(f)) } else { None };
+                if is_worker && worker_card.is_none() {
+                    return Err("this worker has no card, so there is no worktree to write the ADR in".into());
+                }
+                let card = a["card"].as_i64().or(worker_card);
                 Ok(McpStep::Background(Box::new(move || {
-                    let written = write_adr(&project, &a);
-                    let on_base = written.is_ok() && adr_on_base(&project, base.as_deref());
+                    let who = match worker_card {
+                        Some(c) => {
+                            let wt = store::read("card worktree", |db| db.card(c)).and_then(|k| k.worktree).map_or_else(|| moe_host::orchestra::worktree_dir(&project, c), PathBuf::from);
+                            Ok(AdrCaller::Worker { worktree: wt })
+                        }
+                        None => Ok(AdrCaller::Orchestrator),
+                    };
+                    let recorded = who.and_then(|w| record_adr(&project, base.as_deref(), &w, card, &a));
+                    let held = reserved_adr_numbers(&project);
                     Box::new(move |this, _cx| {
-                        let (file, commit) = written?;
-                        if let Some(c) = a["card"].as_i64() {
-                            moe_host::store::log_card("decision", c, "decision", &format!("ADR {}", file.display()));
+                        let rec = recorded?;
+                        if let Some(c) = card {
+                            moe_host::store::log_card("decision", c, "decision", &format!("ADR {}", rec.file.display()));
                         }
-                        if !on_base {
-                            return Ok(format!("ADR written: {} (not committed: the checkout is not on the base branch; commit it with the work)", file.display()));
-                        }
-                        let card = a["card"].as_i64();
+                        let held = held.iter().map(|(n, c, _)| format!("{n:04}{}", c.map_or(String::new(), |c| format!(" (#{c})")))).collect::<Vec<_>>().join(", ");
+                        let reserved = format!("Numbers reserved so far (unreleased): {held}.");
+                        let Some(commit) = rec.commit else {
+                            return Ok(format!("ADR {:04} written in your worktree: {}. Commit it with your work, it goes with the card's branch. {reserved}", rec.number, rec.file.display()));
+                        };
                         // The Host decides on its own state (an integrate holds the checkout: commit once it ends).
                         this.door_adr_written(project.clone(), card, commit);
-                        Ok(format!("ADR written: {} (committed in the background, or right after an integrate that holds the checkout; a failure is logged as a note on the card)", file.display()))
+                        Ok(format!("ADR {:04} written: {} (committed as docs(adr) in the background, or right after an integrate that holds the checkout; a failure is logged as a note on the card). {reserved}", rec.number, rec.file.display()))
                     })
                 })))
             }
