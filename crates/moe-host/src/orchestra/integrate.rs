@@ -647,13 +647,15 @@ mod tests {
         let h = actor.handle();
         let job = job_for(&d);
         let (tx, rx) = std::sync::mpsc::channel();
-        let started = std::time::Instant::now();
+        // Card #568: no clock. The fake gate is held on a channel until the test lets it go, so "the mailbox answers while the gate
+        // runs" is proved by order: each read below returns while the gate is provably still held (the result cannot exist yet).
+        let (release, held) = std::sync::mpsc::channel::<()>();
         // The shell's one message: "integrate this". The actor starts the job on its runtime and answers at once.
         h.test_call("integrate", move |host| {
             host.runtime
                 .spawn(async move {
-                    let r = job.run_with(|_| {
-                        std::thread::sleep(std::time::Duration::from_millis(600));
+                    let r = job.run_with(move |_| {
+                        held.recv().ok();
                         (true, "slow gates passed".into())
                     })
                     .await;
@@ -662,24 +664,14 @@ mod tests {
                 .detach();
         })
         .unwrap();
-        assert!(started.elapsed() < std::time::Duration::from_millis(300), "the message that starts an integrate returns at once");
-        let mut slowest = std::time::Duration::ZERO;
-        let mut answers = 0;
-        // The result is a message handed to the shell, as an Event would be; the shell asks the mailbox meanwhile.
-        let result = loop {
-            match rx.recv_timeout(std::time::Duration::from_millis(5)) {
-                Ok(r) => break r,
-                Err(_) if started.elapsed() < std::time::Duration::from_secs(30) => {
-                    let t = std::time::Instant::now();
-                    h.test_read("ui keeps asking", |host| host.cached_card(404)).unwrap();
-                    slowest = slowest.max(t.elapsed());
-                    answers += 1;
-                }
-                Err(std::sync::mpsc::RecvTimeoutError::Timeout | std::sync::mpsc::RecvTimeoutError::Disconnected) => panic!("integrate did not finish"),
-            }
-        };
-        assert!(answers > 10, "the mailbox kept answering while the gate ran ({answers})");
-        assert!(slowest < std::time::Duration::from_millis(100), "no answer waited for the gate ({slowest:?})");
+        // The message returned with the gate still held. The shell asks the mailbox meanwhile; every answer comes back before the gate ends.
+        for answer in 0..20 {
+            h.test_read("ui keeps asking", |host| host.cached_card(404)).unwrap();
+            assert!(rx.try_recv().is_err(), "the gate is still held after answer {answer}, so no result can have arrived");
+        }
+        release.send(()).unwrap();
+        // The result is a message handed to the shell, as an Event would be.
+        let result = rx.recv().expect("integrate finished");
         assert_eq!(result.as_deref(), Ok("slow gates passed"));
         assert!(d.join("b").exists(), "the card's work is merged into the base");
     }
