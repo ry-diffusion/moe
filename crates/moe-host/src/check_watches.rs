@@ -214,6 +214,11 @@ impl Host {
         self.watchers.iter().filter(|w| w.project == project).map(WatcherRow::of).collect()
     }
 
+    /// Every watcher with its project, for the board's panel.
+    pub fn watchers_view_all(&self) -> Vec<(String, WatcherRow)> {
+        self.watchers.iter().map(|w| (w.project.clone(), WatcherRow::of(w))).collect()
+    }
+
     pub fn watcher_set_paused(&mut self, id: &str, paused: bool) -> Result<(), String> {
         let owner = self.watchers.iter().find(|w| w.id == id).map(|w| w.owner.clone()).ok_or("no such watcher")?;
         self.watcher_edit(&owner, id, |w, now| if paused { w.pause() } else { w.resume(now) })

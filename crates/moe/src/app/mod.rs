@@ -21,6 +21,7 @@ use moe_host::settings::Settings;
 
 mod cache;
 mod checks;
+pub(crate) mod watchers;
 mod connect;
 mod host_changes;
 mod host_door;
@@ -201,6 +202,10 @@ pub struct Moe {
     pub cq_open: std::collections::HashSet<i64>,
     /// The "Link design" popup: the card being linked and what the design tool offered (ADR 0028).
     pub design_pick: Option<(i64, Result<Vec<moe_host::design_link::PickItem>, String>)>,
+    /// The backlog's Watcher panel (card #571, ADR 0070): the open flag and the trigger picks, the paste field, the last error and the watchers read from the Host.
+    pub watcher_panel: Option<crate::app::watchers::WatcherPanel>,
+    pub watcher_input: Entity<gpui::component::input::InputState>,
+    pub watcher_rows: Vec<(String, moe_host::check_watches::WatcherRow)>,
     pub board_lanes_scroll: gpui::ScrollHandle,
     /// The launch load of transcripts finished and the sessions were reattached (card #285).
     pub(crate) launched: bool,
@@ -316,6 +321,7 @@ impl Moe {
         let ask_placeholder = i18n.t("ask-other-placeholder");
         let sb_search_ph = i18n.t("search-sidebar-ph");
         let arch_search_ph = i18n.t("search-archived-ph");
+        let watcher_placeholder = i18n.t("watcher-paste-ph");
         let chat_find_ph = i18n.t("search-chat-ph");
         // Tests load no plugins: they would open the user's database (card #343).
         #[cfg(test)]
@@ -404,6 +410,9 @@ impl Moe {
             design_changed: std::collections::HashMap::new(),
             cq_open: std::collections::HashSet::new(),
             design_pick: None,
+            watcher_panel: None,
+            watcher_input: cx.new(|cx| gpui::component::input::InputState::new(window, cx).placeholder(watcher_placeholder)),
+            watcher_rows: Vec::new(),
             board_version: 0,
             hub,
             board_client: None,

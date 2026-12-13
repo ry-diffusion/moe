@@ -310,6 +310,7 @@ impl Moe {
         self.deselect();
         // Read off the UI thread; the loop applies it on the Host, asks for the reports and repaints.
         self.refresh_board_async(cx);
+        self.refresh_watchers(cx);
         cx.notify();
     }
 
@@ -821,6 +822,11 @@ impl Moe {
                     // overflow_x_scroll converts vertical wheel deltas into horizontal scroll).
                     cx.stop_propagation();
                 });
+            if lane == "inbox" {
+                for row in self.watcher_row_views(project, &p, cx) {
+                    list = list.child(row);
+                }
+            }
             if in_lane.is_empty() {
                 list = list.child(
                     v_flex()
@@ -877,6 +883,24 @@ impl Moe {
                         .text_color(if count > 0 { p.text } else { p.muted })
                         .child(i.t(&format!("lane-{lane}"))),
                 )
+                .when(lane == "inbox", |d| {
+                    d.child(
+                        h_flex()
+                            .id("watcher-open")
+                            .flex_none()
+                            .gap(z(4.))
+                            .px(z(7.))
+                            .py(z(1.5))
+                            .items_center()
+                            .rounded_full()
+                            .cursor_pointer()
+                            .bg(p.fill)
+                            .hover(move |s| s.bg(p.hover))
+                            .child(crate::view::icon(ph!("plus"), 11., p.subtle))
+                            .child(div().text_size(z(11.)).text_color(p.subtle).child(i.t("watcher-button")))
+                            .on_click(cx.listener(|this, _, _, cx| this.toggle_watcher_panel(cx))),
+                    )
+                })
                 .child(
                     div()
                         .flex_none()
@@ -915,6 +939,7 @@ impl Moe {
         }
 
         let pick = self.design_pick_view(&p, cx);
+        let watcher_panel = self.watcher_panel_view(project, &p, cx);
         v_flex()
             .size_full()
             .relative()
@@ -929,7 +954,134 @@ impl Moe {
             .when_some(empty_banner, gpui::ParentElement::child)
             .child(lanes)
             .when_some(pick, gpui::ParentElement::child)
+            .when_some(watcher_panel, gpui::ParentElement::child)
             .into_any_element()
+    }
+
+    /// The project's watchers as compact rows at the top of the inbox: state dot, target, state, pause/resume and remove (card #571).
+    fn watcher_row_views(&self, project: &Path, p: &Pal, cx: &mut Context<Self>) -> Vec<AnyElement> {
+        let p = *p;
+        let i = &self.i18n;
+        let key = moe_host::orchestra::project_key(project);
+        self.watcher_rows
+            .iter()
+            .filter(|(proj, _)| *proj == key)
+            .enumerate()
+            .map(|(n, (_, w))| {
+                let (id, paused) = (w.id.clone(), w.state == "paused");
+                let ended = w.state == "ended";
+                let dot = match w.state {
+                    "watching" => p.acc,
+                    "fired" => p.amber,
+                    _ => p.subtle,
+                };
+                let (pid, rid) = (id.clone(), id);
+                h_flex()
+                    .id(eid("watcher-row", n as i64))
+                    .w_full()
+                    .px(z(9.))
+                    .py(z(6.))
+                    .gap(z(7.))
+                    .items_center()
+                    .rounded(z(8.))
+                    .border_1()
+                    .border_color(p.line)
+                    .bg(p.chrome)
+                    .child(div().flex_none().size(z(6.)).rounded_full().bg(dot))
+                    .child(div().flex_1().min_w_0().truncate().text_size(z(12.)).text_color(if ended { p.subtle } else { p.text }).child(w.target.clone()))
+                    .child(div().flex_none().text_size(z(11.)).text_color(p.subtle).child(i.t(&format!("watcher-state-{}", w.state))))
+                    .when(!ended, |d| {
+                        d.child(
+                            div()
+                                .id(eid("watcher-pause", n as i64))
+                                .flex_none()
+                                .cursor_pointer()
+                                .text_size(z(11.))
+                                .text_color(p.acc)
+                                .child(i.t(if paused { "watcher-resume" } else { "watcher-pause" }))
+                                .on_click(cx.listener(move |this, _, _, cx| this.pause_watcher(pid.clone(), !paused, cx))),
+                        )
+                    })
+                    .child(
+                        div()
+                            .id(eid("watcher-remove", n as i64))
+                            .flex_none()
+                            .cursor_pointer()
+                            .child(crate::view::icon(ph!("x"), 12., p.subtle))
+                            .on_click(cx.listener(move |this, _, _, cx| this.remove_watcher(rid.clone(), cx))),
+                    )
+                    .into_any_element()
+            })
+            .collect()
+    }
+
+    /// The Watcher panel's "Vigiar Pull Request" command: paste a URL or `owner/repo#n`, tick the triggers, and watch (card #571, ADR 0070).
+    fn watcher_panel_view(&self, project: &Path, p: &Pal, cx: &mut Context<Self>) -> Option<AnyElement> {
+        let p = *p;
+        let i = &self.i18n;
+        let panel = self.watcher_panel.as_ref()?;
+        let project = project.to_path_buf();
+        let triggers = moe_host::watchers::Trigger::ALL.iter().enumerate().map(|(n, t)| {
+            let on = panel.triggers[n];
+            h_flex()
+                .id(eid("watcher-trigger", n as i64))
+                .gap(z(6.))
+                .items_center()
+                .cursor_pointer()
+                .child(div().flex_none().size(z(13.)).rounded(z(3.)).border_1().border_color(if on { p.acc } else { p.border }).bg(if on { p.acc } else { p.chrome }))
+                .child(div().text_size(z(12.)).text_color(p.text).child(i.t(&format!("watcher-trigger-{}", t.code()))))
+                .on_click(cx.listener(move |this, _, _, cx| {
+                    if let Some(panel) = this.watcher_panel.as_mut() {
+                        panel.triggers[n] = !panel.triggers[n];
+                    }
+                    cx.notify();
+                }))
+        });
+        Some(
+            v_flex()
+                .absolute()
+                .top(z(60.))
+                .right(z(24.))
+                .w(z(360.))
+                .rounded(z(10.))
+                .bg(p.card)
+                .border_1()
+                .border_color(p.border)
+                .shadow_lg()
+                .occlude()
+                .child(
+                    h_flex()
+                        .w_full()
+                        .px(z(10.))
+                        .py(z(7.))
+                        .items_center()
+                        .border_b_1()
+                        .border_color(p.line)
+                        .child(div().flex_1().text_size(z(12.5)).font_weight(FontWeight::MEDIUM).text_color(p.text).child(i.t("watcher-command")))
+                        .child(div().id("watcher-close").cursor_pointer().child(crate::view::icon(ph!("x"), 13., p.subtle)).on_click(cx.listener(|this, _, _, cx| {
+                            this.watcher_panel = None;
+                            cx.notify();
+                        }))),
+                )
+                .child(
+                    v_flex()
+                        .p(z(10.))
+                        .gap(z(8.))
+                        .child(gpui::component::input::Input::new(&self.watcher_input).small())
+                        .child(div().text_size(z(11.)).text_color(p.subtle).child(i.t("watcher-triggers")))
+                        .child(v_flex().gap(z(5.)).children(triggers))
+                        .when_some(panel.error.clone(), |d, e| d.child(div().text_size(z(11.5)).text_color(p.red).child(e)))
+                        .child(
+                            h_flex().justify_end().child(
+                                Button::new("watcher-add")
+                                    .small()
+                                    .label(i.t("watcher-add"))
+                                    .on_click(cx.listener(move |this, _, window, cx| this.add_watcher(&project, window, cx))),
+                            ),
+                        ),
+                )
+                .into_any_element(),
+        )
     }
 
     fn card_view(&self, c: &Card, lane_color: Hsla, p: &Pal, cx: &mut Context<Self>) -> impl IntoElement {

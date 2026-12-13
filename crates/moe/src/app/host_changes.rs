@@ -38,7 +38,7 @@ impl Moe {
                 self.notify_scheduled = false;
                 cx.notify();
             }
-            Change::CheckTick => self.check_tick(),
+            Change::CheckTick => self.check_tick(cx),
             Change::Done => self.apply_done(cx),
             Change::Hub => {
                 self.run_hub_commands(cx);
