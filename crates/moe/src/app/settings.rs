@@ -185,7 +185,7 @@ impl Moe {
             .get_or_init(|| {
                 let db = moe_db::Db::open_default().map_err(|e| format!("the device store did not open: {e}"))?;
                 let auth = moe_daemon::auth::Auth::new(db, moe_daemon::auth::system_clock(), moe_daemon::auth::AuthConfig::default(), Some(moe_daemon::cli::audit_file(&moe_db::data_dir())));
-                let host = self.host.clone();
+                let host = self.host_handle();
                 let roots = moe_daemon::remote::roots_of(&host);
                 Ok(moe_daemon::remote::Remote::new(auth, self.hub.clone(), roots, moe_daemon::service::DEFAULT_LISTEN_PORT, Arc::new(crate::local_auth::NativeAuth), cfg!(debug_assertions)))
             })
