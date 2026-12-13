@@ -121,3 +121,68 @@ fn the_first_row_of_a_partial_window_is_never_a_cut_run(cx: &mut TestAppContext)
     });
     settle(&m, vcx);
 }
+
+/// The view scrolls to the top and the pages come in one by one: the row the reader was looking at is the same row after each page
+/// (the list moved its scroll anchor with the rows spliced in before it), and at the end every item is a row of the list.
+#[gpui::test]
+fn scrolling_to_the_top_of_1000_items_does_not_jump(cx: &mut TestAppContext) {
+    let (m, vcx) = moe(cx);
+    let id = add_session(&m, vcx, "p612-jump", "chat", "/tmp/p612");
+    m.update(vcx, |m, _| {
+        fill(m, id, 143); // 1001 items
+        m.session_mut(id).unwrap().transcript_loaded = true;
+        m.with_host(move |h| h.current = Some(id));
+    });
+    sync_mirror(&m, vcx);
+    let frame = |m: &gpui::Entity<Moe>, vcx: &mut gpui::VisualTestContext| {
+        m.update(vcx, |_, cx| cx.notify());
+        vcx.run_until_parked();
+        sync_mirror(m, vcx);
+        m.update(vcx, |_, cx| cx.notify());
+        vcx.run_until_parked();
+    };
+    frame(&m, vcx);
+    // The reader goes to the very top of what is loaded.
+    m.update(vcx, |m, _| m.list.scroll_to(gpui::ListOffset { item_ix: 0, offset_in_item: gpui::px(0.) }));
+    // What the reader looks at: the item index the row under the scroll anchor starts at.
+    let anchor = |m: &gpui::Entity<Moe>, vcx: &mut gpui::VisualTestContext| {
+        m.update(vcx, |m, _| {
+            let s = m.sessions().get(id).unwrap();
+            let rows = m.chat_rows(s);
+            let top = m.list.logical_scroll_top();
+            (rows.get(top.item_ix).map(|r| r.0), top.offset_in_item, m.items_of(s).base())
+        })
+    };
+    let (mut pinned, _, mut base) = anchor(&m, vcx);
+    assert!(pinned.is_some(), "the anchor is a row");
+    let mut loads = 0;
+    for _ in 0..40 {
+        frame(&m, vcx);
+        let (row, off, b) = anchor(&m, vcx);
+        if b != base {
+            loads += 1;
+            base = b;
+        }
+        assert_eq!(row, pinned, "the row under the reader moved after a page came in (base {b})");
+        assert_eq!(off, gpui::px(0.));
+        if b == 0 {
+            break;
+        }
+        // The reader keeps scrolling up: back to the top of the rows now loaded.
+        m.update(vcx, |m, _| m.list.scroll_to(gpui::ListOffset { item_ix: 0, offset_in_item: gpui::px(0.) }));
+        pinned = anchor(&m, vcx).0;
+    }
+    assert!(loads >= 1, "the view asked for older pages by itself");
+    let (base, ends) = m.update(vcx, |m, _| {
+        let s = m.sessions().get(id).unwrap();
+        (m.items_of(s).base(), m.chat_rows(s).last().map(|r| r.1))
+    });
+    assert_eq!(base, 0, "every page came in");
+    assert_eq!(ends, Some(1001));
+    // Every row of the old path is a row of the list, and the list has exactly that many (+ the footer).
+    m.update(vcx, |m, _| {
+        let s = m.sessions().get(id).unwrap();
+        assert_eq!(m.chat_rows(s).as_slice(), crate::view::transcript_rows(&s.transcript().items).as_slice());
+        assert_eq!(m.list.item_count(), m.chat_rows(s).len() + 1);
+    });
+}
