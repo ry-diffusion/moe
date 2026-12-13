@@ -645,12 +645,6 @@ impl Moe {
         self.hpost("door_put_card_in_cache", move |host| host.put_card_in_cache(&card));
     }
 
-    pub(crate) fn door_halt_fenced_worker(&self, wid: u64) {
-        self.hpost("door_halt_fenced_worker", move |host| {
-        host.halt_fenced_worker(wid);
-        });
-    }
-
     /// A live, unarchived reviewer session works on `card`.
     pub(crate) fn door_reviewer_live(&self, card: i64) -> bool {
         self.snap.sessions.iter().any(|s| s.role == "reviewer" && s.card_id == Some(card) && !s.archived && s.client.is_some())

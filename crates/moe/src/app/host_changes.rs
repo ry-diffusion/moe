@@ -66,10 +66,6 @@ impl Moe {
             }
         }
         self.apply_minute(done.repaint, cx);
-        let expired = done.leases_expired;
-        if !expired.is_empty() {
-            self.leases_expired(expired, cx);
-        }
         for moved in done.card_moves {
             self.after_card_moved(moved, cx);
         }

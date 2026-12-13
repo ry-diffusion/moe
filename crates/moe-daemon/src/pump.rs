@@ -115,24 +115,6 @@ fn apply(h: &HostHandle, hub: &moe_host::hub::Hub, done: Done) {
         }
         h.post(|host| host.settings_inflight = false);
     }
-    for expired in done.leases_expired {
-        for wid in expired.workers {
-            h.post_named("fence_worker", move |host| {
-                if host.session(wid).is_some_and(|s| s.running) {
-                    host.cancel_turn(wid);
-                }
-                host.halt_fenced_worker(wid);
-            });
-        }
-        if let Some(dir) = expired.free_target {
-            let _ = std::thread::Builder::new().name("moe-daemon-clean".into()).spawn(move || {
-                let _ = moe_host::orchestra::clean_target(&dir);
-            });
-        }
-        if let Some((project, text, _)) = expired.notice {
-            tracing::warn!(project = %project.display(), "lease expired (the coordinator is not told by the daemon yet): {text}");
-        }
-    }
     for l in done.loaded {
         let ids = h.call("apply_loaded", move |host| host.apply_loaded(l.transcripts)).unwrap_or_default();
         match l.probe.and_then(|p| p.downcast::<moe_host::lifecycle::LaunchProbe>().ok()) {
