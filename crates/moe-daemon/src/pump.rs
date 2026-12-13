@@ -99,8 +99,6 @@ fn apply(h: &HostHandle, hub: &moe_host::hub::Hub, done: Done) {
     skip("plugin_ticks", done.plugin_ticks.len());
     skip("limits_polled", done.limits_polled.len());
     skip("idle_compactions", done.idle_compactions.len());
-    skip("retry_sends", done.retry_sends.len());
-    skip("retry_notices", done.retry_notices.len());
     skip("integrated", done.integrated.len());
     skip("ui_effects", done.ui_effects.len());
     // The Host already ran every move (gates, notices, stops); the hub's clients see the card.
