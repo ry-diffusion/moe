@@ -33,9 +33,18 @@ done"#;
         let file = dir.join("agent.sh");
         std::fs::write(&file, script).unwrap();
         let (tx, events) = futures::channel::mpsc::unbounded();
-        let client = Client::spawn_command_with_env("/bin/sh", &[file.display().to_string()], &dir, tx, &[]).unwrap();
-        let (acp, _) = futures::executor::block_on(client.open_session(&dir, vec![], serde_json::json!({}))).unwrap();
-        Self { dir, client, acp, _events: events }
+        let client =
+            Client::spawn_command_with_env("/bin/sh", &[file.display().to_string()], &dir, tx, &[])
+                .unwrap();
+        let (acp, _) =
+            futures::executor::block_on(client.open_session(&dir, vec![], serde_json::json!({})))
+                .unwrap();
+        Self {
+            dir,
+            client,
+            acp,
+            _events: events,
+        }
     }
 
     fn prompts(&self) -> String {
@@ -66,9 +75,18 @@ fn barrier(h: &HostHandle) {
 
 /// Waits until session `sid` has ended its turn: the Host closes it on the actor (card #534) and says so with `Change::Sessions`. A turn that
 /// never ends fails the test after a timeout instead of hanging it.
-fn wait_turn_end(h: &HostHandle, changes: &mut futures::channel::mpsc::UnboundedReceiver<Change>, sid: u64) {
+fn wait_turn_end(
+    h: &HostHandle,
+    changes: &mut futures::channel::mpsc::UnboundedReceiver<Change>,
+    sid: u64,
+) {
     loop {
-        if h.test_read("idle", move |host| host.session(sid).is_some_and(|s| !s.running && s.turn_started.is_none())).unwrap() {
+        if h.test_read("idle", move |host| {
+            host.session(sid)
+                .is_some_and(|s| !s.running && s.turn_started.is_none())
+        })
+        .unwrap()
+        {
             return;
         }
         let next = smol::block_on(smol::future::or(async { changes.next().await }, async {
@@ -86,16 +104,29 @@ fn a_system_message_reaches_the_agent_and_ends_its_turn_with_no_shell() {
     let fake = Fake::start("moe-512-system");
     let actor = HostActor::start({
         let mut h = Host::new();
-        h.sessions.push(connected(1, "w-512", "worker", &fake.dir, &fake));
+        h.sessions
+            .push(connected(1, "w-512", "worker", &fake.dir, &fake));
         h
     });
     let h = actor.handle();
-    let mut changes = h.test_call("subscribe", |host| host.changes.subscribe()).unwrap();
+    let mut changes = h
+        .test_call("subscribe", |host| host.changes.subscribe())
+        .unwrap();
     h.post(|host| host.send_system(1, "[moe] the brief of card 512".into(), "brief"));
     wait_turn_end(&h, &mut changes, 1);
-    assert!(fake.prompts().contains("the brief of card 512"), "{}", fake.prompts());
-    let running = h.test_read("running", |host| host.session(1).map(|s| s.running)).unwrap();
-    assert_eq!(running, Some(false), "the Host ended the turn itself (card #534): nobody else is listening");
+    assert!(
+        fake.prompts().contains("the brief of card 512"),
+        "{}",
+        fake.prompts()
+    );
+    let running = h
+        .test_read("running", |host| host.session(1).map(|s| s.running))
+        .unwrap();
+    assert_eq!(
+        running,
+        Some(false),
+        "the Host ended the turn itself (card #534): nobody else is listening"
+    );
 }
 
 /// A notice for the orchestrator is queued, flushed to the idle coordinator and delivered by the Host: it reaches the agent as one `[moe]`
@@ -106,11 +137,14 @@ fn a_notice_reaches_the_idle_coordinator_urgent_first_and_the_queue_empties() {
     let project = fake.dir.to_path_buf();
     let actor = HostActor::start({
         let mut h = Host::new();
-        h.sessions.push(connected(2, "coord-512", "coordinator", &project, &fake));
+        h.sessions
+            .push(connected(2, "coord-512", "coordinator", &project, &fake));
         h
     });
     let h = actor.handle();
-    let mut changes = h.test_call("subscribe", |host| host.changes.subscribe()).unwrap();
+    let mut changes = h
+        .test_call("subscribe", |host| host.changes.subscribe())
+        .unwrap();
     let p = project.clone();
     h.post(move |host| {
         // A coordinator mid-turn keeps its notices; the idle one gets them at once.
@@ -119,17 +153,36 @@ fn a_notice_reaches_the_idle_coordinator_urgent_first_and_the_queue_empties() {
         host.notify_coordinator(&p, "the disk is full".into(), true);
     });
     barrier(&h);
-    let held = h.test_read("queue", |host| host.coord_queue.get(&2).cloned().unwrap_or_default()).unwrap();
-    assert_eq!(held, ["URGENT: the disk is full", "a worker ended a turn"], "urgent first, nothing sent while it works");
+    let held = h
+        .test_read("queue", |host| {
+            host.coord_queue.get(&2).cloned().unwrap_or_default()
+        })
+        .unwrap();
+    assert_eq!(
+        held,
+        ["URGENT: the disk is full", "a worker ended a turn"],
+        "urgent first, nothing sent while it works"
+    );
     h.post(|host| {
         host.session_mut(2).unwrap().running = false;
         host.flush_coordinator(2);
     });
     wait_turn_end(&h, &mut changes, 2);
     let sent = fake.prompts();
-    assert!(sent.contains("[moe] URGENT: the disk is full") && sent.contains("[moe] a worker ended a turn"), "{sent}");
+    assert!(
+        sent.contains("[moe] URGENT: the disk is full")
+            && sent.contains("[moe] a worker ended a turn"),
+        "{sent}"
+    );
     assert!(sent.find("URGENT").unwrap() < sent.find("a worker ended").unwrap());
-    assert!(h.test_read("queue", |host| host.coord_queue.get(&2).is_none_or(Vec::is_empty)).unwrap(), "handed over, so cleared");
+    assert!(
+        h.test_read("queue", |host| host
+            .coord_queue
+            .get(&2)
+            .is_none_or(Vec::is_empty))
+            .unwrap(),
+        "handed over, so cleared"
+    );
 }
 
 /// A message for a session that is still connecting waits in the session and is never lost: nothing goes to the agent, the Host does not
@@ -147,7 +200,13 @@ fn a_message_for_a_connecting_session_waits_and_starts_no_second_connect() {
     let h = actor.handle();
     h.post(|host| host.send_system(1, "[moe] wait for the agent".into(), "note"));
     barrier(&h);
-    let (buffered, connecting) = h.test_read("state", |host| host.session(1).map(|s| (!s.queue.is_empty(), s.connecting)).unwrap()).unwrap();
+    let (buffered, connecting) = h
+        .test_read("state", |host| {
+            host.session(1)
+                .map(|s| (!s.queue.is_empty(), s.connecting))
+                .unwrap()
+        })
+        .unwrap();
     assert!(buffered, "kept for the connect that is in flight");
     assert!(connecting);
 }

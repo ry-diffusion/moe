@@ -8,18 +8,27 @@ use std::path::PathBuf;
 use moe_acp::AgentKind;
 use moe_core::sleep::{self, LimitMode, Wake};
 
+use crate::edit::SessionEdit;
 use crate::host::{Change, Host};
 use crate::limits::PlanLimits;
 use crate::retry_host::now_secs;
-use crate::edit::SessionEdit;
 
 /// What the shell does after the Host changed a sleep.
 #[derive(Debug)]
 pub enum SleepEffect {
     /// Migrate mode: the shell raises the quota-migration toast for the account.
-    SuggestMigration { agent: AgentKind, profile: Option<String> },
+    SuggestMigration {
+        agent: AgentKind,
+        profile: Option<String>,
+    },
     /// The account fell asleep: the shell drops its quota toast and, when this is the first time, tells each project's orchestrator.
-    Asleep { agent: AgentKind, until: i64, sessions: usize, first: bool, projects: Vec<PathBuf> },
+    Asleep {
+        agent: AgentKind,
+        until: i64,
+        sessions: usize,
+        first: bool,
+        projects: Vec<PathBuf>,
+    },
     /// A session woke: the shell sends what the wake plan says (its queue, or "continue").
     Send { sid: u64, wake: Wake },
 }
@@ -44,7 +53,11 @@ fn fetch_for(agent: AgentKind, dir: Option<std::path::PathBuf>) -> Option<PlanLi
 
 impl Host {
     fn park_sleep(&mut self, e: SleepEffect) {
-        self.done.lock().unwrap_or_else(std::sync::PoisonError::into_inner).sleep_effects.push(e);
+        self.done
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .sleep_effects
+            .push(e);
         self.changes.notify(Change::Done);
     }
 
@@ -57,12 +70,19 @@ impl Host {
     /// The reset of the window that blocks `(agent, profile)`: from the limits API, the live `rate_limit_event` or Codex's snapshot.
     fn exact_reset(&self, agent: AgentKind, profile: Option<&str>, now: i64) -> Option<i64> {
         let limits = self.limits_for(agent, profile)?;
-        if agent == AgentKind::Codex { limits.codex_blocking_reset(now) } else { limits.blocking_reset(now) }
+        if agent == AgentKind::Codex {
+            limits.codex_blocking_reset(now)
+        } else {
+            limits.blocking_reset(now)
+        }
     }
 
     /// Marks the sessions a previous run left cut (once, after the sessions load).
     pub fn restore_saved_cuts(&mut self) {
-        let keys: Vec<String> = crate::store::read("load sleep cuts", |db| db.setting("sleep_cut")).flatten().and_then(|t| serde_json::from_str(&t).ok()).unwrap_or_default();
+        let keys: Vec<String> = crate::store::read("load sleep cuts", |db| db.setting("sleep_cut"))
+            .flatten()
+            .and_then(|t| serde_json::from_str(&t).ok())
+            .unwrap_or_default();
         self.restore_cuts(&keys);
     }
 
@@ -72,7 +92,11 @@ impl Host {
         let Some(s) = self.session(sid) else { return };
         let (agent, profile) = (s.agent, s.profile_id.clone());
         let codex = agent == AgentKind::Codex;
-        let quota_failure = if codex { reported_at.is_some() || sleep::is_codex_plan_limit(msg) } else { sleep::is_plan_limit(msg) || moe_core::migrate::is_rate_limit_error(msg) };
+        let quota_failure = if codex {
+            reported_at.is_some() || sleep::is_codex_plan_limit(msg)
+        } else {
+            sleep::is_plan_limit(msg) || moe_core::migrate::is_rate_limit_error(msg)
+        };
         if quota_failure {
             if self.limit_mode == LimitMode::Migrate {
                 self.park_sleep(SleepEffect::SuggestMigration { agent, profile });
@@ -80,8 +104,16 @@ impl Host {
             }
             let exact = self.exact_reset(agent, profile.as_deref(), now);
             let until = if codex {
-                let known = exact.or_else(|| self.sleeps.until(&sleep::key(agent.code(), profile.as_deref())));
-                Some(sleep::codex_sleep_until(msg, known, reported_at.unwrap_or(now).min(now), None))
+                let known = exact.or_else(|| {
+                    self.sleeps
+                        .until(&sleep::key(agent.code(), profile.as_deref()))
+                });
+                Some(sleep::codex_sleep_until(
+                    msg,
+                    known,
+                    reported_at.unwrap_or(now).min(now),
+                    None,
+                ))
             } else {
                 sleep::sleep_until(msg, exact, now)
             };
@@ -89,7 +121,12 @@ impl Host {
                 self.sleep_agent(agent, profile.as_deref(), until, now);
             }
         }
-        if self.sleeps.until(&sleep::key(agent.code(), profile.as_deref())).is_some() && self.edit(sid, SessionEdit::SetSleepCut(true)).is_some() {
+        if self
+            .sleeps
+            .until(&sleep::key(agent.code(), profile.as_deref()))
+            .is_some()
+            && self.edit(sid, SessionEdit::SetSleepCut(true)).is_some()
+        {
             self.save_cuts();
         }
     }
@@ -98,7 +135,10 @@ impl Host {
     /// mode) ask for the toast.
     pub fn quota_hit(&mut self, agent: AgentKind, profile: Option<&str>, now: i64) {
         if self.limit_mode == LimitMode::Migrate {
-            self.park_sleep(SleepEffect::SuggestMigration { agent, profile: profile.map(str::to_owned) });
+            self.park_sleep(SleepEffect::SuggestMigration {
+                agent,
+                profile: profile.map(str::to_owned),
+            });
         } else if let Some(until) = self.exact_reset(agent, profile, now) {
             self.sleep_agent(agent, profile, until, now);
         }
@@ -115,8 +155,20 @@ impl Host {
             return;
         }
         if sleep::free_wake(asleep, started, now, true) {
-            let sessions: Vec<u64> = self.sessions.iter().filter(|s| !s.archived && sleep::key(s.agent.code(), s.profile_id.as_deref()) == key).map(|s| s.id).collect();
-            tracing::info!(key, ?sessions, reason = "usage poll shows free quota", "automatic wake");
+            let sessions: Vec<u64> = self
+                .sessions
+                .iter()
+                .filter(|s| {
+                    !s.archived && sleep::key(s.agent.code(), s.profile_id.as_deref()) == key
+                })
+                .map(|s| s.id)
+                .collect();
+            tracing::info!(
+                key,
+                ?sessions,
+                reason = "usage poll shows free quota",
+                "automatic wake"
+            );
             self.wake_agent(&key);
         }
     }
@@ -133,8 +185,21 @@ impl Host {
         }
         let (sessions, projects) = self.cut_sessions_asleep(agent, profile);
         self.save_cuts();
-        tracing::info!(agent = agent.code(), ?profile, until, sessions, first, "agent asleep on its plan limit");
-        self.park_sleep(SleepEffect::Asleep { agent, until, sessions, first, projects: projects.into_iter().collect() });
+        tracing::info!(
+            agent = agent.code(),
+            ?profile,
+            until,
+            sessions,
+            first,
+            "agent asleep on its plan limit"
+        );
+        self.park_sleep(SleepEffect::Asleep {
+            agent,
+            until,
+            sessions,
+            first,
+            projects: projects.into_iter().collect(),
+        });
     }
 
     /// What waking `key` does to each of its sessions, in order.
@@ -142,7 +207,14 @@ impl Host {
         let roster: Vec<sleep::Sleeper> = self
             .sessions
             .iter()
-            .map(|s| sleep::Sleeper { id: s.id, key: sleep::key(s.agent.code(), s.profile_id.as_deref()), role: s.role.as_str(), queued: s.queued.len() + s.queue.len(), cut: s.sleep_cut && !s.running && !s.connecting, archived: s.archived })
+            .map(|s| sleep::Sleeper {
+                id: s.id,
+                key: sleep::key(s.agent.code(), s.profile_id.as_deref()),
+                role: s.role.as_str(),
+                queued: s.queued.len() + s.queue.len(),
+                cut: s.sleep_cut && !s.running && !s.connecting,
+                archived: s.archived,
+            })
             .collect();
         sleep::wake_plan(&roster, key)
     }
@@ -156,7 +228,11 @@ impl Host {
         }
         self.save_sleeps();
         let plan = self.wake_plan(key);
-        tracing::info!(key, sessions = plan.len(), "agent awake; its sessions resume");
+        tracing::info!(
+            key,
+            sessions = plan.len(),
+            "agent awake; its sessions resume"
+        );
         for (sid, wake) in plan {
             self.edit(sid, SessionEdit::SetSleepCut(false));
             if wake != Wake::Idle {
@@ -168,7 +244,10 @@ impl Host {
 
     /// The "Wake now" action of a sleeping session's agent.
     pub fn wake_now(&mut self, sid: u64) {
-        if let Some(key) = self.session(sid).map(|s| sleep::key(s.agent.code(), s.profile_id.as_deref())) {
+        if let Some(key) = self
+            .session(sid)
+            .map(|s| sleep::key(s.agent.code(), s.profile_id.as_deref()))
+        {
             self.wake_agent(&key);
         }
     }
@@ -178,17 +257,24 @@ impl Host {
     /// cannot start two probes of one account.
     pub fn wake_due(&mut self, now: i64) {
         for key in self.sleeps.due(now) {
-            let Some(expected_reset) = self.sleeps.until(&key) else { continue };
+            let Some(expected_reset) = self.sleeps.until(&key) else {
+                continue;
+            };
             if !self.sleep_probing.insert(key.clone()) {
                 continue;
             }
-            let (code, pid) = key.split_once(':').map_or((key.as_str(), None), |(c, p)| (c, Some(p.to_string())));
+            let (code, pid) = key
+                .split_once(':')
+                .map_or((key.as_str(), None), |(c, p)| (c, Some(p.to_string())));
             let Some(agent) = AgentKind::from_code(code) else {
                 self.sleep_probing.remove(&key);
                 self.wake_agent(&key);
                 continue;
             };
-            let dir = pid.as_deref().and_then(|p| self.agent_profiles.iter().find(|x| x.id == p)).map(|p| p.config_dir.clone());
+            let dir = pid
+                .as_deref()
+                .and_then(|p| self.agent_profiles.iter().find(|x| x.id == p))
+                .map(|p| p.config_dir.clone());
             let Some(me) = self.mailbox.clone() else {
                 self.sleep_probing.remove(&key);
                 continue;
@@ -196,7 +282,9 @@ impl Host {
             self.runtime
                 .spawn(async move {
                     let limits = smol::unblock(move || fetch_for(agent, dir)).await;
-                    me.post_named("sleep_probed", move |h| h.sleep_probed(key, expected_reset, limits, now_secs()));
+                    me.post_named("sleep_probed", move |h| {
+                        h.sleep_probed(key, expected_reset, limits, now_secs())
+                    });
                 })
                 .detach();
         }
@@ -204,16 +292,32 @@ impl Host {
 
     /// A quota probe came back: a window still blocked pushes the sleep back, otherwise the agent wakes. Limits already held live (a
     /// Codex `rate_limit_event`) are kept over the probe's.
-    pub fn sleep_probed(&mut self, key: String, expected_reset: i64, limits: Option<PlanLimits>, now: i64) {
+    pub fn sleep_probed(
+        &mut self,
+        key: String,
+        expected_reset: i64,
+        limits: Option<PlanLimits>,
+        now: i64,
+    ) {
         self.sleep_probing.remove(&key);
         if self.sleeps.until(&key) != Some(expected_reset) {
             return;
         }
-        let (code, pid) = key.split_once(':').map_or((key.as_str(), None), |(c, p)| (c, Some(p.to_string())));
-        let Some(agent) = AgentKind::from_code(code) else { return };
+        let (code, pid) = key
+            .split_once(':')
+            .map_or((key.as_str(), None), |(c, p)| (c, Some(p.to_string())));
+        let Some(agent) = AgentKind::from_code(code) else {
+            return;
+        };
         let own = (agent, pid);
         let live = self.profile_limits.get(&own).filter(|l| l.live_codex);
-        let still = live.or(limits.as_ref()).and_then(|l| if agent == AgentKind::Codex { l.codex_blocking_reset(now) } else { l.blocking_reset(now) });
+        let still = live.or(limits.as_ref()).and_then(|l| {
+            if agent == AgentKind::Codex {
+                l.codex_blocking_reset(now)
+            } else {
+                l.blocking_reset(now)
+            }
+        });
         if live.is_none()
             && let Some(l) = limits
         {
@@ -221,7 +325,11 @@ impl Host {
         }
         match still {
             Some(until) => {
-                tracing::info!(key, until, "quota still blocked at wake time; sleeping again");
+                tracing::info!(
+                    key,
+                    until,
+                    "quota still blocked at wake time; sleeping again"
+                );
                 if self.sleeps.set(&key, until) != sleep::SleepChange::Same {
                     self.save_sleeps();
                 }
@@ -233,18 +341,31 @@ impl Host {
 
     /// Starts the limits poll when it is due (startup, then every 3 minutes): the fetch runs off the actor and lands in [`Self::limits_polled`].
     pub fn poll_limits_if_due(&mut self) {
-        if self.limits_fetched.is_some_and(|t| t.elapsed() < std::time::Duration::from_secs(180)) {
+        if self
+            .limits_fetched
+            .is_some_and(|t| t.elapsed() < std::time::Duration::from_secs(180))
+        {
             return;
         }
-        let Some(profiles) = self.limits_begin() else { return };
+        let Some(profiles) = self.limits_begin() else {
+            return;
+        };
         let Some(me) = self.mailbox.clone() else {
             self.limits_in_flight = false;
             return;
         };
         self.runtime
             .spawn(async move {
-                let (fetched, idle_on) = smol::unblock(move || (Host::fetch_limits(&profiles), crate::session::idle_compaction_enabled())).await;
-                me.post_named("limits_polled", move |h| h.limits_polled(fetched, idle_on, now_secs()));
+                let (fetched, idle_on) = smol::unblock(move || {
+                    (
+                        Host::fetch_limits(&profiles),
+                        crate::session::idle_compaction_enabled(),
+                    )
+                })
+                .await;
+                me.post_named("limits_polled", move |h| {
+                    h.limits_polled(fetched, idle_on, now_secs())
+                });
             })
             .detach();
     }
@@ -259,7 +380,14 @@ impl Host {
         for (kind, pid) in &applied.free {
             self.quota_free_seen(*kind, pid.as_deref(), now);
         }
-        self.done.lock().unwrap_or_else(std::sync::PoisonError::into_inner).limits_polled.push(LimitsPolled { changed: applied.changed, idle_compaction: idle_on });
+        self.done
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .limits_polled
+            .push(LimitsPolled {
+                changed: applied.changed,
+                idle_compaction: idle_on,
+            });
         self.changes.notify(Change::Done);
     }
 }

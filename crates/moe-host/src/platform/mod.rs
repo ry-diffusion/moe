@@ -15,9 +15,12 @@ fn feed_stdin(stdin: Option<std::process::ChildStdin>, input: Option<String>) {
     use std::io::Write as _;
 
     if let (Some(mut stdin), Some(input)) = (stdin, input) {
-        std::thread::Builder::new().name("moe-feed-stdin".into()).spawn(move || {
-            let _ = stdin.write_all(input.as_bytes());
-        }).expect("thread spawn");
+        std::thread::Builder::new()
+            .name("moe-feed-stdin".into())
+            .spawn(move || {
+                let _ = stdin.write_all(input.as_bytes());
+            })
+            .expect("thread spawn");
     }
 }
 
@@ -32,11 +35,22 @@ mod tests {
         #[cfg(windows)]
         let command = {
             let mut command = std::process::Command::new("powershell.exe");
-            command.args(["-NoProfile", "-NonInteractive", "-Command", "[Console]::Write([Console]::In.ReadToEnd())"]);
+            command.args([
+                "-NoProfile",
+                "-NonInteractive",
+                "-Command",
+                "[Console]::Write([Console]::In.ReadToEnd())",
+            ]);
             command
         };
         let input = "risk report prompt\nsecond line";
-        let (status, stdout, _) = run_in_process_group_with_input(command, "echo stdin", std::time::Duration::from_secs(10), Some(input.into())).unwrap();
+        let (status, stdout, _) = run_in_process_group_with_input(
+            command,
+            "echo stdin",
+            std::time::Duration::from_secs(10),
+            Some(input.into()),
+        )
+        .unwrap();
         assert!(status.success());
         assert_eq!(stdout, input);
     }
@@ -47,8 +61,17 @@ mod tests {
     fn timeout_returns_even_if_an_escaped_grandchild_holds_the_pipe() {
         let command = shell_command("perl -e 'setpgrp(0,0); sleep 20' & sleep 20", false);
         let started = std::time::Instant::now();
-        let r = run_in_process_group_with_input(command, "escape", std::time::Duration::from_secs(1), None);
+        let r = run_in_process_group_with_input(
+            command,
+            "escape",
+            std::time::Duration::from_secs(1),
+            None,
+        );
         assert!(r.is_err_and(|e| e.contains("timed out")));
-        assert!(started.elapsed() < std::time::Duration::from_secs(8), "waited {:?}", started.elapsed());
+        assert!(
+            started.elapsed() < std::time::Duration::from_secs(8),
+            "waited {:?}",
+            started.elapsed()
+        );
     }
 }

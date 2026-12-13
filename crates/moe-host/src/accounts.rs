@@ -59,12 +59,19 @@ pub fn load_profiles() -> Vec<AgentProfile> {
 
 pub fn save_profiles(profiles: &[AgentProfile]) {
     if let Ok(json) = serde_json::to_string(profiles) {
-        crate::store::send("save agent profiles", move |db| db.set_setting("agent_profiles", &json));
+        crate::store::send("save agent profiles", move |db| {
+            db.set_setting("agent_profiles", &json)
+        });
     }
 }
 
 /// Builds a new unique profile for `agent` under `base_dir` (`<base_dir>/<agent>/<id>`).
-pub fn next_profile_in(base_dir: &Path, agent: AgentKind, existing: &[AgentProfile], label: Option<String>) -> Option<AgentProfile> {
+pub fn next_profile_in(
+    base_dir: &Path,
+    agent: AgentKind,
+    existing: &[AgentProfile],
+    label: Option<String>,
+) -> Option<AgentProfile> {
     AgentProfile::env_var(agent)?;
     let code = agent.code();
     let mut n = 2usize;
@@ -72,13 +79,24 @@ pub fn next_profile_in(base_dir: &Path, agent: AgentKind, existing: &[AgentProfi
         n += 1;
     }
     let id = format!("{code}-{n}");
-    let label = label.filter(|s| !s.trim().is_empty()).unwrap_or_else(|| format!("Account {n}"));
+    let label = label
+        .filter(|s| !s.trim().is_empty())
+        .unwrap_or_else(|| format!("Account {n}"));
     let config_dir = base_dir.join(code).join(&id);
-    Some(AgentProfile { id, agent: code.to_string(), label, config_dir })
+    Some(AgentProfile {
+        id,
+        agent: code.to_string(),
+        label,
+        config_dir,
+    })
 }
 
 /// Creates a new profile directory on disk under Moe's `profiles/` dir.
-pub fn create_profile(agent: AgentKind, existing: &[AgentProfile], label: Option<String>) -> Option<AgentProfile> {
+pub fn create_profile(
+    agent: AgentKind,
+    existing: &[AgentProfile],
+    label: Option<String>,
+) -> Option<AgentProfile> {
     let profile = next_profile_in(&profiles_dir(), agent, existing, label)?;
     let _ = std::fs::create_dir_all(&profile.config_dir);
     Some(profile)
@@ -88,21 +106,33 @@ pub fn create_profile(agent: AgentKind, existing: &[AgentProfile], label: Option
 pub fn launch_profile_login(profile: &AgentProfile) -> std::io::Result<()> {
     let _ = std::fs::create_dir_all(&profile.config_dir);
     let Some(kind) = profile.agent_kind() else {
-        return Err(std::io::Error::new(std::io::ErrorKind::InvalidInput, "unknown agent"));
+        return Err(std::io::Error::new(
+            std::io::ErrorKind::InvalidInput,
+            "unknown agent",
+        ));
     };
     let Some((var, dir)) = profile.env_pair() else {
-        return Err(std::io::Error::new(std::io::ErrorKind::Unsupported, "agent does not support config dir profiles"));
+        return Err(std::io::Error::new(
+            std::io::ErrorKind::Unsupported,
+            "agent does not support config dir profiles",
+        ));
     };
     let (bin, login_args) = match kind {
         AgentKind::Claude => ("claude", "auth login"),
         AgentKind::Codex => ("codex", "login"),
-        AgentKind::Agy => return Err(std::io::Error::new(std::io::ErrorKind::Unsupported, "agy profiles unsupported")),
+        AgentKind::Agy => {
+            return Err(std::io::Error::new(
+                std::io::ErrorKind::Unsupported,
+                "agy profiles unsupported",
+            ));
+        }
     };
     let exe = moe_acp::which(bin).map_or_else(|| bin.to_string(), |p| p.display().to_string());
     let esc_sq = |s: &str| s.replace('\'', "'\\''");
     let sh_cmd = format!("{var}='{}' '{}' {login_args}", esc_sq(&dir), esc_sq(&exe));
     let apple_cmd = sh_cmd.replace('\\', "\\\\").replace('"', "\\\"");
-    let script = format!("tell application \"Terminal\"\nactivate\ndo script \"{apple_cmd}\"\nend tell");
+    let script =
+        format!("tell application \"Terminal\"\nactivate\ndo script \"{apple_cmd}\"\nend tell");
     std::process::Command::new("/usr/bin/osascript")
         .args(["-e", &script])
         .spawn()?;
@@ -133,33 +163,50 @@ fn home_dir() -> Option<PathBuf> {
 /// Parses Claude Code's `~/.claude.json` `oauthAccount` metadata.
 pub fn parse_claude_account(v: &Value) -> Option<AgentAccount> {
     let oa = v.get("oauthAccount")?;
-    let email = oa["emailAddress"].as_str().map(str::trim).filter(|s| !s.is_empty())?;
+    let email = oa["emailAddress"]
+        .as_str()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())?;
     let detail = oa["organizationName"]
         .as_str()
         .or(oa["seatTier"].as_str())
         .map(str::trim)
         .filter(|s| !s.is_empty())
         .map(str::to_string);
-    Some(AgentAccount { label: email.to_string(), detail })
+    Some(AgentAccount {
+        label: email.to_string(),
+        detail,
+    })
 }
 
 /// Parses Codex's `~/.codex/auth.json` (JWT `id_token` email + `ChatGPT` plan, or API key).
 pub fn parse_codex_account(v: &Value) -> Option<AgentAccount> {
     if let Some(id_token) = v["tokens"]["id_token"].as_str()
         && let Some(payload) = decode_jwt_payload(id_token)
-        && let Some(email) = payload["email"].as_str().map(str::trim).filter(|s| !s.is_empty())
+        && let Some(email) = payload["email"]
+            .as_str()
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
     {
         let plan = payload["https://api.openai.com/auth"]["chatgpt_plan_type"]
             .as_str()
             .map(str::trim)
             .filter(|s| !s.is_empty())
             .map(title_case);
-        return Some(AgentAccount { label: email.to_string(), detail: plan });
+        return Some(AgentAccount {
+            label: email.to_string(),
+            detail: plan,
+        });
     }
-    if v["OPENAI_API_KEY"].as_str().is_some_and(|k| !k.trim().is_empty())
+    if v["OPENAI_API_KEY"]
+        .as_str()
+        .is_some_and(|k| !k.trim().is_empty())
         || v["auth_mode"].as_str() == Some("api_key")
     {
-        return Some(AgentAccount { label: "API key".into(), detail: None });
+        return Some(AgentAccount {
+            label: "API key".into(),
+            detail: None,
+        });
     }
     None
 }
@@ -167,11 +214,15 @@ pub fn parse_codex_account(v: &Value) -> Option<AgentAccount> {
 /// Extracts the latest `applyAuthResult: email=..., authMethod=...` from Antigravity's `cli.log`.
 pub fn parse_agy_log_account(log: &str) -> Option<AgentAccount> {
     for line in log.lines().rev() {
-        let Some(rest) = line.split("applyAuthResult:").nth(1) else { continue };
+        let Some(rest) = line.split("applyAuthResult:").nth(1) else {
+            continue;
+        };
         let mut email = None;
         let mut method = None;
         for part in rest.split(',') {
-            let Some((k, v)) = part.trim().split_once('=') else { continue };
+            let Some((k, v)) = part.trim().split_once('=') else {
+                continue;
+            };
             let v = v.trim();
             if v.is_empty() {
                 continue;
@@ -183,7 +234,10 @@ pub fn parse_agy_log_account(log: &str) -> Option<AgentAccount> {
             }
         }
         if let Some(label) = email {
-            return Some(AgentAccount { label, detail: method });
+            return Some(AgentAccount {
+                label,
+                detail: method,
+            });
         }
     }
     None
@@ -240,8 +294,13 @@ pub fn agent_account_in(agent: AgentKind, config_dir: Option<&Path>) -> Option<A
             {
                 return Some(acc);
             }
-            if config_dir.is_none() && std::env::var_os("ANTHROPIC_API_KEY").is_some_and(|v| !v.is_empty()) {
-                return Some(AgentAccount { label: "API key".into(), detail: None });
+            if config_dir.is_none()
+                && std::env::var_os("ANTHROPIC_API_KEY").is_some_and(|v| !v.is_empty())
+            {
+                return Some(AgentAccount {
+                    label: "API key".into(),
+                    detail: None,
+                });
             }
             None
         }
@@ -256,8 +315,13 @@ pub fn agent_account_in(agent: AgentKind, config_dir: Option<&Path>) -> Option<A
             {
                 return Some(acc);
             }
-            if config_dir.is_none() && std::env::var_os("OPENAI_API_KEY").is_some_and(|v| !v.is_empty()) {
-                return Some(AgentAccount { label: "API key".into(), detail: None });
+            if config_dir.is_none()
+                && std::env::var_os("OPENAI_API_KEY").is_some_and(|v| !v.is_empty())
+            {
+                return Some(AgentAccount {
+                    label: "API key".into(),
+                    detail: None,
+                });
             }
             None
         }
@@ -265,20 +329,32 @@ pub fn agent_account_in(agent: AgentKind, config_dir: Option<&Path>) -> Option<A
             let home = home_dir()?;
             if let Ok(bytes) = std::fs::read(home.join(".gemini/google_accounts.json"))
                 && let Ok(v) = serde_json::from_slice::<Value>(&bytes)
-                && let Some(email) = v["active"].as_str().map(str::trim).filter(|s| !s.is_empty())
+                && let Some(email) = v["active"]
+                    .as_str()
+                    .map(str::trim)
+                    .filter(|s| !s.is_empty())
             {
-                return Some(AgentAccount { label: email.to_string(), detail: None });
+                return Some(AgentAccount {
+                    label: email.to_string(),
+                    detail: None,
+                });
             }
-            if let Some(log) = read_tail(&home.join(".gemini/antigravity-cli/cli.log"), AGY_LOG_TAIL_BYTES)
-                && let Some(acc) = parse_agy_log_account(&log)
+            if let Some(log) = read_tail(
+                &home.join(".gemini/antigravity-cli/cli.log"),
+                AGY_LOG_TAIL_BYTES,
+            ) && let Some(acc) = parse_agy_log_account(&log)
             {
                 return Some(acc);
             }
-            if let Ok(bytes) = std::fs::read(home.join(".gemini/antigravity-cli/cache/onboarding.json"))
+            if let Ok(bytes) =
+                std::fs::read(home.join(".gemini/antigravity-cli/cache/onboarding.json"))
                 && let Ok(v) = serde_json::from_slice::<Value>(&bytes)
                 && v["onboardingComplete"] == true
             {
-                return Some(AgentAccount { label: "Google".into(), detail: None });
+                return Some(AgentAccount {
+                    label: "Google".into(),
+                    detail: None,
+                });
             }
             None
         }
@@ -296,7 +372,10 @@ mod tests {
         });
         assert_eq!(
             parse_claude_account(&claude),
-            Some(AgentAccount { label: "alice@example.com".into(), detail: Some("Acme".into()) })
+            Some(AgentAccount {
+                label: "alice@example.com".into(),
+                detail: Some("Acme".into())
+            })
         );
 
         let payload = serde_json::json!({
@@ -307,18 +386,27 @@ mod tests {
         let codex = serde_json::json!({"tokens": {"id_token": format!("hdr.{b64}.sig")}});
         assert_eq!(
             parse_codex_account(&codex),
-            Some(AgentAccount { label: "bob@example.com".into(), detail: Some("Plus".into()) })
+            Some(AgentAccount {
+                label: "bob@example.com".into(),
+                detail: Some("Plus".into())
+            })
         );
         assert_eq!(
             parse_codex_account(&serde_json::json!({"OPENAI_API_KEY": "sk-test"})),
-            Some(AgentAccount { label: "API key".into(), detail: None })
+            Some(AgentAccount {
+                label: "API key".into(),
+                detail: None
+            })
         );
 
         let log = "I1130 09:00:00 1 server_oauth.go:221] applyAuthResult: email=old@example.com, authMethod=consumer, quotaProject=\n\
                    I1130 09:58:43 1 server_oauth.go:221] applyAuthResult: email=carol@example.com, authMethod=enterprise, quotaProject=\n";
         assert_eq!(
             parse_agy_log_account(log),
-            Some(AgentAccount { label: "carol@example.com".into(), detail: Some("Enterprise".into()) })
+            Some(AgentAccount {
+                label: "carol@example.com".into(),
+                detail: Some("Enterprise".into())
+            })
         );
 
         let dir = moe_tmp::TempPath::new("moe-accounts-tail", "");
@@ -333,7 +421,10 @@ mod tests {
         assert!(tail.len() <= AGY_LOG_TAIL_BYTES as usize + 4);
         assert_eq!(
             parse_agy_log_account(&tail),
-            Some(AgentAccount { label: "carol@example.com".into(), detail: Some("Enterprise".into()) })
+            Some(AgentAccount {
+                label: "carol@example.com".into(),
+                detail: Some("Enterprise".into())
+            })
         );
         let _ = std::fs::remove_dir_all(&dir);
     }
@@ -345,9 +436,21 @@ mod tests {
         let p2 = next_profile_in(&base, AgentKind::Claude, &[], None).unwrap();
         assert_eq!(p2.id, "claude-2");
         assert_eq!(p2.label, "Account 2");
-        assert_eq!(p2.env_pair(), Some(("CLAUDE_CONFIG_DIR".into(), p2.config_dir.display().to_string())));
+        assert_eq!(
+            p2.env_pair(),
+            Some((
+                "CLAUDE_CONFIG_DIR".into(),
+                p2.config_dir.display().to_string()
+            ))
+        );
 
-        let p3 = next_profile_in(&base, AgentKind::Claude, std::slice::from_ref(&p2), Some("Work".into())).unwrap();
+        let p3 = next_profile_in(
+            &base,
+            AgentKind::Claude,
+            std::slice::from_ref(&p2),
+            Some("Work".into()),
+        )
+        .unwrap();
         assert_eq!(p3.id, "claude-3");
         assert_eq!(p3.label, "Work");
         assert!(next_profile_in(&base, AgentKind::Agy, &[], None).is_none());

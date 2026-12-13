@@ -4,6 +4,14 @@
 #[test]
 fn integration_tests_never_use_the_users_data_dir() {
     let dir = moe_host::settings::data_dir();
-    assert!(dir.starts_with(std::env::temp_dir()), "integration tests must use a temp data dir, got {}", dir.display());
-    assert_ne!(dir, moe_db::data_dir(), "integration tests must not open the user's moe.db");
+    assert!(
+        dir.starts_with(std::env::temp_dir()),
+        "integration tests must use a temp data dir, got {}",
+        dir.display()
+    );
+    assert_ne!(
+        dir,
+        moe_db::data_dir(),
+        "integration tests must not open the user's moe.db"
+    );
 }

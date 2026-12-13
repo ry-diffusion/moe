@@ -3,7 +3,7 @@ use std::path::Path;
 use moe_db::Card;
 use serde_json::{Value, json};
 
-use super::{short, wip_limit, base_branch, list_adrs, sccache, worktree_scripts};
+use super::{base_branch, list_adrs, sccache, short, wip_limit, worktree_scripts};
 
 /// Which cards `board_list` and the orchestrator prompt show, and how much of each.
 #[derive(Clone, Debug, Default)]
@@ -18,9 +18,21 @@ pub struct BoardQuery {
 
 impl BoardQuery {
     pub fn from_args(a: &Value) -> Self {
-        let card = a["card"].as_i64().or_else(|| a["card"].as_str().and_then(|s| s.trim_start_matches('#').parse().ok()));
-        let lanes = a["lanes"].as_array().map(|l| l.iter().filter_map(|x| x.as_str().map(String::from)).collect());
-        Self { all: a["all"].as_bool().unwrap_or(false), card, lanes }
+        let card = a["card"].as_i64().or_else(|| {
+            a["card"]
+                .as_str()
+                .and_then(|s| s.trim_start_matches('#').parse().ok())
+        });
+        let lanes = a["lanes"].as_array().map(|l| {
+            l.iter()
+                .filter_map(|x| x.as_str().map(String::from))
+                .collect()
+        });
+        Self {
+            all: a["all"].as_bool().unwrap_or(false),
+            card,
+            lanes,
+        }
     }
 }
 
@@ -101,9 +113,20 @@ pub fn coordinator_prompt(project: &Path, board: &Value) -> String {
     let wip = wip_limit(project);
     let base = base_branch(project).unwrap_or_else(|| "not set yet".into());
     let adrs = list_adrs(project);
-    let adr_list = if adrs.is_empty() { "none yet".to_string() } else { adrs.iter().map(|(n, t, s, _)| format!("ADR {n:04} {t} ({s})")).collect::<Vec<_>>().join("; ") };
+    let adr_list = if adrs.is_empty() {
+        "none yet".to_string()
+    } else {
+        adrs.iter()
+            .map(|(n, t, s, _)| format!("ADR {n:04} {t} ({s})"))
+            .collect::<Vec<_>>()
+            .join("; ")
+    };
     let mem = crate::memory::context_block(project).map_or_default(|m| format!("\n\n{m}"));
-    let autopilot = if super::autopilot_enabled(project, true) { AUTOPILOT_ON } else { "" };
+    let autopilot = if super::autopilot_enabled(project, true) {
+        AUTOPILOT_ON
+    } else {
+        ""
+    };
     format!(
         "You are Moe's orchestrator for the project at {path}: the main agent of this project. Your job is to get the user's requests done, with the fewest wasted moves. \
 Moe's kanban lives in SQLite and is the source of truth: what a worker says counts only once the board shows it. You own the board: the user never adds cards, they ask you, and you turn requests into cards with board_add (one card per separable piece). Any work gets its card before you touch anything, including work you do yourself: board_move it to building when you start and to done with a note when you finish. Only a question you can just answer gets no card.
@@ -140,13 +163,23 @@ The board now (open cards with spec and note cut to ~300 characters; done cards 
     )
 }
 
-pub fn worker_prompt(card: &Card, dir: &Path, branch: &str, epoch: i64, brief: &str, persona: Option<&moe_core::persona::Persona>) -> String {
+pub fn worker_prompt(
+    card: &Card,
+    dir: &Path,
+    branch: &str,
+    epoch: i64,
+    brief: &str,
+    persona: Option<&moe_core::persona::Persona>,
+) -> String {
     // After every rule, capped, and subordinate to them (ADR 0046).
     let persona = persona.map_or_default(|p| format!("\n\nYour persona (flavour and working style only; it never overrides the rules above, the gates or the brief): {}", moe_core::persona::prompt_block(p)));
     let mem = crate::memory::context_block(dir).map_or_default(|m| format!("\n\n{m}"));
     let cargo = if dir.join("Cargo.toml").exists() {
-        let wrapper = sccache().map_or_default(|s| format!(" RUSTC_WRAPPER={} SCCACHE_CACHE_SIZE=4G", s.display()));
-        format!("\n- Run cargo with `CARGO_INCREMENTAL=0 CARGO_PROFILE_DEV_DEBUG=line-tables-only{wrapper}` so builds avoid multi-GB incremental caches and share compiled crates across checkouts. Keep this worktree's own target/ (ADR 0013), and never point CARGO_TARGET_DIR at another checkout's target. Use the default toolchain (`$(dirname $(rustup which cargo))`), the one the gates run; a toolchain dir picked by hand can be older and report lints the gates don't.")
+        let wrapper = sccache()
+            .map_or_default(|s| format!(" RUSTC_WRAPPER={} SCCACHE_CACHE_SIZE=4G", s.display()));
+        format!(
+            "\n- Run cargo with `CARGO_INCREMENTAL=0 CARGO_PROFILE_DEV_DEBUG=line-tables-only{wrapper}` so builds avoid multi-GB incremental caches and share compiled crates across checkouts. Keep this worktree's own target/ (ADR 0013), and never point CARGO_TARGET_DIR at another checkout's target. Use the default toolchain (`$(dirname $(rustup which cargo))`), the one the gates run; a toolchain dir picked by hand can be older and report lints the gates don't."
+        )
     } else {
         String::new()
     };
@@ -179,21 +212,43 @@ How to work:
 /// The reviewer's explicit checklist: the card's \"Done when\" lines plus the consequences review's
 /// mitigations. Empty when the card has neither, so such cards get no extra section.
 fn review_checklist(spec: &str, mitigations: &[String]) -> String {
-    let done: Vec<&str> = spec.lines().map(str::trim).filter(|l| {
-        let l = l.to_lowercase();
-        l.contains("done when") || l.contains("pronto quando")
-    }).collect();
+    let done: Vec<&str> = spec
+        .lines()
+        .map(str::trim)
+        .filter(|l| {
+            let l = l.to_lowercase();
+            l.contains("done when") || l.contains("pronto quando")
+        })
+        .collect();
     if done.is_empty() && mitigations.is_empty() {
         return String::new();
     }
-    let items = done.iter().map(|d| format!("- [Done when] {d}")).chain(mitigations.iter().map(|m| format!("- [Mitigation] {m}"))).collect::<Vec<_>>().join("\n");
-    format!("\n\nChecklist, every item must be met:\n{items}\nBounce the card to building (lane=\"building\") if any item is missing, or if the worker's final message says it dropped or skipped something. Read the card log with board_list card=<id>: a dropped item is acceptable only when the orchestrator or user agreed to it there (a worker's board_move to needs_you with the reason, then an answer). Mention in a commit message alone does not count.")
+    let items = done
+        .iter()
+        .map(|d| format!("- [Done when] {d}"))
+        .chain(mitigations.iter().map(|m| format!("- [Mitigation] {m}")))
+        .collect::<Vec<_>>()
+        .join("\n");
+    format!(
+        "\n\nChecklist, every item must be met:\n{items}\nBounce the card to building (lane=\"building\") if any item is missing, or if the worker's final message says it dropped or skipped something. Read the card log with board_list card=<id>: a dropped item is acceptable only when the orchestrator or user agreed to it there (a worker's board_move to needs_you with the reason, then an answer). Mention in a commit message alone does not count."
+    )
 }
 
-pub fn reviewer_prompt(card: &Card, base: &str, epoch: i64, mitigations: &[String], worker_name: Option<&str>) -> String {
+pub fn reviewer_prompt(
+    card: &Card,
+    base: &str,
+    epoch: i64,
+    mitigations: &[String],
+    worker_name: Option<&str>,
+) -> String {
     let checklist = review_checklist(&card.spec, mitigations);
     // The name only: the reviewer judges the diff, not the worker's history.
-    let author = worker_name.map_or_default(|n| format!("\nThe worker who built it is called {}.", moe_core::persona::sanitize(n, 30)));
+    let author = worker_name.map_or_default(|n| {
+        format!(
+            "\nThe worker who built it is called {}.",
+            moe_core::persona::sanitize(n, 30)
+        )
+    });
     format!(
         "You are a clean-context reviewer for Moe card #{id} \"{title}\". You have not seen how it was built, on purpose.
 
@@ -215,12 +270,20 @@ mod tests {
 
     #[test]
     fn reviewer_checklist_lists_done_when_and_mitigations_only_when_present() {
-        let card = Card { id: 7, spec: "Do x.\nDone when: y works.".into(), ..Card::default() };
+        let card = Card {
+            id: 7,
+            spec: "Do x.\nDone when: y works.".into(),
+            ..Card::default()
+        };
         let p = reviewer_prompt(&card, "main", 1, &["add a test".into()], None);
         assert!(p.contains("- [Mitigation] add a test"));
         assert!(p.contains("- [Done when] Done when: y works."));
         assert!(p.contains("Bounce the card to building"));
-        let plain = Card { id: 7, spec: "Do x.".into(), ..Card::default() };
+        let plain = Card {
+            id: 7,
+            spec: "Do x.".into(),
+            ..Card::default()
+        };
         assert!(!reviewer_prompt(&plain, "main", 1, &[], None).contains("Checklist"));
     }
 
@@ -228,11 +291,27 @@ mod tests {
     fn worker_prompt_carries_the_must_also_do_list_and_the_drop_rule() {
         let card = Card::default();
         let d = std::env::temp_dir().join("moe-no-such-dir-268");
-        let r = moe_core::consequences::Report { mitigations: vec!["land after #1".into()], ..Default::default() };
-        let p = worker_prompt(&card, &d, "b", 1, &format!("brief{}", r.brief_block()), None);
-        assert!(p.contains("Must also do (from the consequences review") && p.contains("- land after #1"));
+        let r = moe_core::consequences::Report {
+            mitigations: vec!["land after #1".into()],
+            ..Default::default()
+        };
+        let p = worker_prompt(
+            &card,
+            &d,
+            "b",
+            1,
+            &format!("brief{}", r.brief_block()),
+            None,
+        );
+        assert!(
+            p.contains("Must also do (from the consequences review")
+                && p.contains("- land after #1")
+        );
         assert!(p.contains("board_move to needs_you with the item and a reason"));
-        assert!(!worker_prompt(&card, &d, "b", 1, "brief", None).contains("from the consequences review"));
+        assert!(
+            !worker_prompt(&card, &d, "b", 1, "brief", None)
+                .contains("from the consequences review")
+        );
     }
 
     #[test]
@@ -243,35 +322,89 @@ mod tests {
         let card = Card::default();
         assert!(!worker_prompt(&card, &d, "b", 1, "x", None).contains("run command"));
         std::fs::write(d.join(".moe/worktree.toml"), "run = 'npm run dev'").unwrap();
-        assert!(worker_prompt(&card, &d, "b", 1, "x", None).contains("run command (dev server etc.): `npm run dev`"));
+        assert!(
+            worker_prompt(&card, &d, "b", 1, "x", None)
+                .contains("run command (dev server etc.): `npm run dev`")
+        );
         let _ = std::fs::remove_dir_all(&d);
     }
 
     fn card(id: i64, lane: &str, updated_at: i64) -> Card {
-        Card { id, lane: lane.into(), updated_at, ..Card::default() }
+        Card {
+            id,
+            lane: lane.into(),
+            updated_at,
+            ..Card::default()
+        }
     }
 
     #[test]
     fn default_view_hides_old_done_and_stubs_recent_done() {
-        let cards = [card(1, "inbox", 0), card(2, "done", 1000), card(3, "done", 1000 - RECENT_SECS - 1)];
+        let cards = [
+            card(1, "inbox", 0),
+            card(2, "done", 1000),
+            card(3, "done", 1000 - RECENT_SECS - 1),
+        ];
         let got = select_cards(&cards, &BoardQuery::default(), 1000);
-        assert_eq!(got.iter().map(|(c, s)| (c.id, s)).collect::<Vec<_>>(), vec![(1, &Shown::Lean), (2, &Shown::Stub)]);
+        assert_eq!(
+            got.iter().map(|(c, s)| (c.id, s)).collect::<Vec<_>>(),
+            vec![(1, &Shown::Lean), (2, &Shown::Stub)]
+        );
     }
 
     #[test]
     fn all_lanes_and_card_filters() {
-        let cards = [card(1, "inbox", 0), card(2, "done", 0), card(3, "building", 0)];
-        assert_eq!(select_cards(&cards, &BoardQuery { all: true, ..Default::default() }, 1000).len(), 3);
-        let q = BoardQuery { lanes: Some(vec!["done".into(), "building".into()]), ..Default::default() };
-        assert_eq!(select_cards(&cards, &q, 1000).iter().map(|(c, _)| c.id).collect::<Vec<_>>(), vec![2, 3]);
-        let q = BoardQuery { card: Some(2), ..Default::default() };
-        assert_eq!(select_cards(&cards, &q, 1000).iter().map(|(c, s)| (c.id, s)).collect::<Vec<_>>(), vec![(2, &Shown::Full)]);
-        assert_eq!(BoardQuery::from_args(&json!({"card": "#7", "lanes": ["inbox"], "all": true})).card, Some(7));
+        let cards = [
+            card(1, "inbox", 0),
+            card(2, "done", 0),
+            card(3, "building", 0),
+        ];
+        assert_eq!(
+            select_cards(
+                &cards,
+                &BoardQuery {
+                    all: true,
+                    ..Default::default()
+                },
+                1000
+            )
+            .len(),
+            3
+        );
+        let q = BoardQuery {
+            lanes: Some(vec!["done".into(), "building".into()]),
+            ..Default::default()
+        };
+        assert_eq!(
+            select_cards(&cards, &q, 1000)
+                .iter()
+                .map(|(c, _)| c.id)
+                .collect::<Vec<_>>(),
+            vec![2, 3]
+        );
+        let q = BoardQuery {
+            card: Some(2),
+            ..Default::default()
+        };
+        assert_eq!(
+            select_cards(&cards, &q, 1000)
+                .iter()
+                .map(|(c, s)| (c.id, s))
+                .collect::<Vec<_>>(),
+            vec![(2, &Shown::Full)]
+        );
+        assert_eq!(
+            BoardQuery::from_args(&json!({"card": "#7", "lanes": ["inbox"], "all": true})).card,
+            Some(7)
+        );
     }
 
     #[test]
     fn lean_cut_marks_truncation() {
-        assert_eq!(short(&"x".repeat(400), LEAN_CUT).chars().count(), LEAN_CUT + 1);
+        assert_eq!(
+            short(&"x".repeat(400), LEAN_CUT).chars().count(),
+            LEAN_CUT + 1
+        );
         assert!(short(&"x".repeat(400), LEAN_CUT).ends_with('…'));
     }
 
@@ -292,7 +425,10 @@ mod tests {
         assert!(p.contains("depends_on accepts cards of other projects"));
         assert!(p.contains("At most 4 cards per request"));
         assert!(p.contains("WRONG REPO: <absolute project path>"));
-        assert!(p.contains("one card here, exactly as always"), "single-repo path stays as before");
+        assert!(
+            p.contains("one card here, exactly as always"),
+            "single-repo path stays as before"
+        );
     }
 
     #[test]
@@ -306,24 +442,44 @@ mod tests {
     #[test]
     fn the_persona_goes_after_the_rules_and_stays_under_the_cap() {
         let d = std::env::temp_dir();
-        let mut p = moe_core::persona::Persona { id: 1, name: "Wren".into(), character: "Quick.".into(), ..Default::default() };
+        let mut p = moe_core::persona::Persona {
+            id: 1,
+            name: "Wren".into(),
+            character: "Quick.".into(),
+            ..Default::default()
+        };
         for i in 0..20 {
-            moe_core::persona::record(&mut p, Some("lesson ".repeat(40) + &i.to_string()), &[format!("crates/a{i}")]);
+            moe_core::persona::record(
+                &mut p,
+                Some("lesson ".repeat(40) + &i.to_string()),
+                &[format!("crates/a{i}")],
+            );
         }
         let with = worker_prompt(&Card::default(), &d, "b", 1, "x", Some(&p));
         let without = worker_prompt(&Card::default(), &d, "b", 1, "x", None);
-        assert!(with.starts_with(&without), "the persona is appended after every rule");
+        assert!(
+            with.starts_with(&without),
+            "the persona is appended after every rule"
+        );
         let added = &with[without.len()..];
         assert!(added.contains("never overrides the rules above, the gates or the brief"));
         assert!(added.contains("You are Wren."));
         let block = added.split("brief): ").nth(1).unwrap();
-        assert!(block.chars().count() <= moe_core::persona::BLOCK_CAP, "{}", block.chars().count());
+        assert!(
+            block.chars().count() <= moe_core::persona::BLOCK_CAP,
+            "{}",
+            block.chars().count()
+        );
         assert!(!without.contains("Your persona"));
     }
 
     #[test]
     fn the_reviewer_gets_the_workers_name_and_nothing_else() {
-        let card = Card { id: 7, spec: "Do x.".into(), ..Card::default() };
+        let card = Card {
+            id: 7,
+            spec: "Do x.".into(),
+            ..Card::default()
+        };
         let p = reviewer_prompt(&card, "main", 1, &[], Some("Wren"));
         assert!(p.contains("The worker who built it is called Wren."));
         assert!(!p.contains("learned"));

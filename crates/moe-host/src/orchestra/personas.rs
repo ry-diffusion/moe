@@ -37,7 +37,14 @@ pub fn views_by_card(db: &moe_db::Db) -> Result<HashMap<i64, PersonaView>, moe_d
         .iter()
         .filter_map(|r| {
             let p = from_row(r);
-            Some((p.card_id?, PersonaView { name: p.name, character: p.character, lessons: p.lessons.len() }))
+            Some((
+                p.card_id?,
+                PersonaView {
+                    name: p.name,
+                    character: p.character,
+                    lessons: p.lessons.len(),
+                },
+            ))
         })
         .collect())
 }
@@ -49,9 +56,15 @@ pub fn views_by_card(db: &moe_db::Db) -> Result<HashMap<i64, PersonaView>, moe_d
 pub fn assign_in(db: &mut moe_db::Db, card: &Card) -> moe_db::Result<Option<Persona>> {
     {
         db.seed_personas(&card.project, &persona::SEEDS)?;
-        let all: Vec<Persona> = db.personas(Some(&card.project))?.iter().map(from_row).collect();
+        let all: Vec<Persona> = db
+            .personas(Some(&card.project))?
+            .iter()
+            .map(from_row)
+            .collect();
         let areas = persona::areas_in(&format!("{}\n{}", card.title, card.spec));
-        let Some(id) = persona::assign(&all, card.id, &areas) else { return Ok(None) };
+        let Some(id) = persona::assign(&all, card.id, &areas) else {
+            return Ok(None);
+        };
         if !db.claim_persona(id, card.id)? {
             return Ok(None);
         }
@@ -61,7 +74,14 @@ pub fn assign_in(db: &mut moe_db::Db, card: &Card) -> moe_db::Result<Option<Pers
 
 /// The persona holding the card, if any.
 pub fn for_card(card: i64) -> Option<Persona> {
-    store::read("persona", |db| Ok(db.personas(None)?.iter().find(|r| r.card_id == Some(card)).map(from_row))).flatten()
+    store::read("persona", |db| {
+        Ok(db
+            .personas(None)?
+            .iter()
+            .find(|r| r.card_id == Some(card))
+            .map(from_row))
+    })
+    .flatten()
 }
 
 /// Which outcome a move out of validation is, or `None` when it teaches nothing.
@@ -69,7 +89,13 @@ pub fn outcome_of(before: &str, after: &str, note: Option<&str>) -> Option<Outco
     match (before, after) {
         ("validating" | "ready", "building") => {
             let n = note?;
-            Some(if n.trim_start().to_lowercase().starts_with("gates failed") { Outcome::GateBounce } else { Outcome::ReviewBounce })
+            Some(
+                if n.trim_start().to_lowercase().starts_with("gates failed") {
+                    Outcome::GateBounce
+                } else {
+                    Outcome::ReviewBounce
+                },
+            )
         }
         (b, "done") if b != "done" => Some(Outcome::Done),
         _ => None,
@@ -79,23 +105,38 @@ pub fn outcome_of(before: &str, after: &str, note: Option<&str>) -> Option<Outco
 /// Appends the lesson of `outcome` to the card's persona (areas from the spec, the note and, for a
 /// finished card, the files the branch touched), and frees the persona when the card is finished.
 pub fn learn(card: &Card, outcome: Outcome, detail: &str, touched: &[String]) {
-    let Some(mut p) = for_card(card.id) else { return };
+    let Some(mut p) = for_card(card.id) else {
+        return;
+    };
     let mut areas = persona::areas_in(&format!("{}\n{detail}", card.spec));
     for t in touched {
         areas.extend(persona::areas_in(t));
     }
     areas.sort();
     areas.dedup();
-    persona::record(&mut p, persona::lesson(outcome, &card.title, detail), &areas);
-    let (lessons, counts) = (serde_json::to_string(&p.lessons).unwrap_or_default(), serde_json::to_string(&p.areas).unwrap_or_default());
+    persona::record(
+        &mut p,
+        persona::lesson(outcome, &card.title, detail),
+        &areas,
+    );
+    let (lessons, counts) = (
+        serde_json::to_string(&p.lessons).unwrap_or_default(),
+        serde_json::to_string(&p.areas).unwrap_or_default(),
+    );
     let pid = p.id;
-    store::send("persona learn", move |db| db.save_persona_experience(pid, &lessons, &counts));
+    store::send("persona learn", move |db| {
+        db.save_persona_experience(pid, &lessons, &counts)
+    });
     tracing::info!(card = card.id, persona = %p.name, ?outcome, lessons = p.lessons.len(), "persona learned from the card");
 }
 
 /// The files a card's branch changed against the base, as `git diff --name-only` lists them.
 pub fn touched_files(worktree: &Path, base: &str) -> Vec<String> {
-    super::worktree::git(worktree, &["diff", "--name-only", &format!("{base}...HEAD")]).map_or_default(|o| o.lines().map(str::to_string).collect())
+    super::worktree::git(
+        worktree,
+        &["diff", "--name-only", &format!("{base}...HEAD")],
+    )
+    .map_or_default(|o| o.lines().map(str::to_string).collect())
 }
 
 /// Frees the persona of a card that is finished or went back to the inbox.
@@ -109,9 +150,22 @@ mod tests {
 
     #[test]
     fn moves_out_of_validation_are_the_lessons() {
-        assert_eq!(outcome_of("validating", "building", Some("gates failed (auto-heal 1/2):\nx")), Some(Outcome::GateBounce));
-        assert_eq!(outcome_of("validating", "building", Some("forgot the caller")), Some(Outcome::ReviewBounce));
-        assert_eq!(outcome_of("ready", "building", Some("x")), Some(Outcome::ReviewBounce));
+        assert_eq!(
+            outcome_of(
+                "validating",
+                "building",
+                Some("gates failed (auto-heal 1/2):\nx")
+            ),
+            Some(Outcome::GateBounce)
+        );
+        assert_eq!(
+            outcome_of("validating", "building", Some("forgot the caller")),
+            Some(Outcome::ReviewBounce)
+        );
+        assert_eq!(
+            outcome_of("ready", "building", Some("x")),
+            Some(Outcome::ReviewBounce)
+        );
         assert_eq!(outcome_of("validating", "building", None), None);
         assert_eq!(outcome_of("needs_you", "building", Some("x")), None);
         assert_eq!(outcome_of("ready", "done", None), Some(Outcome::Done));
@@ -120,10 +174,24 @@ mod tests {
 
     #[test]
     fn a_row_round_trips_and_bad_json_is_an_empty_experience() {
-        let r = PersonaRow { id: 3, name: "W".into(), lessons: r#"["a","b"]"#.into(), areas: r#"{"crates/x":2}"#.into(), card_id: Some(9), ..PersonaRow::default() };
+        let r = PersonaRow {
+            id: 3,
+            name: "W".into(),
+            lessons: r#"["a","b"]"#.into(),
+            areas: r#"{"crates/x":2}"#.into(),
+            card_id: Some(9),
+            ..PersonaRow::default()
+        };
         let p = from_row(&r);
-        assert_eq!((p.lessons.len(), p.areas["crates/x"], p.card_id), (2, 2, Some(9)));
-        let bad = from_row(&PersonaRow { lessons: "nope".into(), areas: "{".into(), ..PersonaRow::default() });
+        assert_eq!(
+            (p.lessons.len(), p.areas["crates/x"], p.card_id),
+            (2, 2, Some(9))
+        );
+        let bad = from_row(&PersonaRow {
+            lessons: "nope".into(),
+            areas: "{".into(),
+            ..PersonaRow::default()
+        });
         assert!(bad.lessons.is_empty() && bad.areas.is_empty());
     }
 }

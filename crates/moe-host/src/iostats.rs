@@ -71,7 +71,12 @@ impl Window {
     /// Totals of the ops that finished within `span` before `now_ms`, ascending.
     fn totals(&self, now_ms: u64, span: Duration) -> Vec<u64> {
         let from = now_ms.saturating_sub(span.as_millis() as u64);
-        let mut v: Vec<u64> = self.ops.iter().filter(|o| o.at_ms >= from).map(Op::total).collect();
+        let mut v: Vec<u64> = self
+            .ops
+            .iter()
+            .filter(|o| o.at_ms >= from)
+            .map(Op::total)
+            .collect();
         v.sort_unstable();
         v
     }
@@ -113,7 +118,11 @@ pub fn top_labels<'a>(ops: impl Iterator<Item = &'a Op>, n: usize) -> Vec<Slow> 
                 s.max_ms = s.max_ms.max(o.total());
                 s.count += 1;
             }
-            None => by.push(Slow { what: o.what.clone(), max_ms: o.total(), count: 1 }),
+            None => by.push(Slow {
+                what: o.what.clone(),
+                max_ms: o.total(),
+                count: 1,
+            }),
         }
     }
     by.sort_by(|a, b| b.max_ms.cmp(&a.max_ms).then_with(|| a.what.cmp(&b.what)));
@@ -133,20 +142,30 @@ pub struct Hysteresis {
 pub fn decide(h: Hysteresis, now_ms: u64, p95_ms: u64, oldest_wait_ms: u64) -> Hysteresis {
     let hot = p95_ms > P95_ON.as_millis() as u64 || oldest_wait_ms > STUCK_QUEUE.as_millis() as u64;
     if hot {
-        return Hysteresis { on: true, calm_since_ms: None };
+        return Hysteresis {
+            on: true,
+            calm_since_ms: None,
+        };
     }
     if !h.on {
         return Hysteresis::default();
     }
-    let calm = p95_ms < CLEAR_BELOW.as_millis() as u64 && oldest_wait_ms < STUCK_QUEUE.as_millis() as u64;
+    let calm =
+        p95_ms < CLEAR_BELOW.as_millis() as u64 && oldest_wait_ms < STUCK_QUEUE.as_millis() as u64;
     if !calm {
-        return Hysteresis { on: true, calm_since_ms: None };
+        return Hysteresis {
+            on: true,
+            calm_since_ms: None,
+        };
     }
     let since = h.calm_since_ms.unwrap_or(now_ms);
     if now_ms.saturating_sub(since) >= QUIET.as_millis() as u64 {
         Hysteresis::default()
     } else {
-        Hysteresis { on: true, calm_since_ms: Some(since) }
+        Hysteresis {
+            on: true,
+            calm_since_ms: Some(since),
+        }
     }
 }
 
@@ -162,7 +181,9 @@ static EPOCH: LazyLock<Instant> = LazyLock::new(Instant::now);
 static STATS: LazyLock<Mutex<Stats>> = LazyLock::new(Mutex::default);
 
 fn stats() -> MutexGuard<'static, Stats> {
-    STATS.lock().unwrap_or_else(std::sync::PoisonError::into_inner)
+    STATS
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
 }
 
 fn now_ms() -> u64 {
@@ -193,10 +214,23 @@ pub struct Extra {
 /// Runs `f` inside a `db_op` span, records it in the rolling window and logs it (WARN when queue + run
 /// pass `SLOW_OP`, else DEBUG). `queued` is when it was sent (for a sync call, when it started waiting
 /// for the lock).
-pub fn run<R>(thread: &'static str, what: &str, queued: Instant, f: impl FnOnce(&mut Extra) -> R) -> R {
+pub fn run<R>(
+    thread: &'static str,
+    what: &str,
+    queued: Instant,
+    f: impl FnOnce(&mut Extra) -> R,
+) -> R {
     let started = Instant::now();
     let queue_ms = started.duration_since(queued).as_millis() as u64;
-    let span = tracing::debug_span!("db_op", what, thread, queue_ms, run_ms = tracing::field::Empty, rows = tracing::field::Empty, bytes = tracing::field::Empty);
+    let span = tracing::debug_span!(
+        "db_op",
+        what,
+        thread,
+        queue_ms,
+        run_ms = tracing::field::Empty,
+        rows = tracing::field::Empty,
+        bytes = tracing::field::Empty
+    );
     let guard = span.enter();
     let mut extra = Extra::default();
     let r = f(&mut extra);
@@ -209,25 +243,68 @@ pub fn run<R>(thread: &'static str, what: &str, queued: Instant, f: impl FnOnce(
         span.record("bytes", n);
     }
     if queue_ms + run_ms > SLOW_OP.as_millis() as u64 {
-        tracing::warn!(what, thread, queue_ms, run_ms, rows = extra.rows, bytes = extra.bytes, "slow database op");
+        tracing::warn!(
+            what,
+            thread,
+            queue_ms,
+            run_ms,
+            rows = extra.rows,
+            bytes = extra.bytes,
+            "slow database op"
+        );
     } else {
-        tracing::debug!(what, thread, queue_ms, run_ms, rows = extra.rows, bytes = extra.bytes, "database op");
+        tracing::debug!(
+            what,
+            thread,
+            queue_ms,
+            run_ms,
+            rows = extra.rows,
+            bytes = extra.bytes,
+            "database op"
+        );
     }
     drop(guard);
-    stats().windows[index(thread)].push(Op { what: what.to_string(), queue_ms, run_ms, at_ms: now_ms() });
+    stats().windows[index(thread)].push(Op {
+        what: what.to_string(),
+        queue_ms,
+        run_ms,
+        at_ms: now_ms(),
+    });
     r
 }
 
 /// Re-evaluates the indicator from memory only; true while it shows. Call from the main thread.
 pub fn slow_io() -> bool {
     let (now, mut s) = (now_ms(), stats());
-    let p95 = s.windows.iter().map(|w| w.p95(now, RECENT)).max().unwrap_or(0);
-    let wait = s.pending.iter().filter_map(|q| q.front()).map(|t| t.elapsed().as_millis() as u64).max().unwrap_or(0);
+    let p95 = s
+        .windows
+        .iter()
+        .map(|w| w.p95(now, RECENT))
+        .max()
+        .unwrap_or(0);
+    let wait = s
+        .pending
+        .iter()
+        .filter_map(|q| q.front())
+        .map(|t| t.elapsed().as_millis() as u64)
+        .max()
+        .unwrap_or(0);
     let was = s.hyst.on;
     s.hyst = decide(s.hyst, now, p95, wait);
     if s.hyst.on != was {
-        let p50 = s.windows.iter().map(|w| w.p50(now, RECENT)).max().unwrap_or(0);
-        tracing::warn!(on = s.hyst.on, p50_ms = p50, p95_ms = p95, oldest_wait_ms = wait, "slow I/O indicator changed");
+        let p50 = s
+            .windows
+            .iter()
+            .map(|w| w.p50(now, RECENT))
+            .max()
+            .unwrap_or(0);
+        tracing::warn!(
+            on = s.hyst.on,
+            p50_ms = p50,
+            p95_ms = p95,
+            oldest_wait_ms = wait,
+            "slow I/O indicator changed"
+        );
     }
     s.hyst.on
 }
@@ -278,7 +355,12 @@ mod tests {
     }
 
     fn op(what: &str, total: u64, at_ms: u64) -> Op {
-        Op { what: what.into(), queue_ms: total / 2, run_ms: total - total / 2, at_ms }
+        Op {
+            what: what.into(),
+            queue_ms: total / 2,
+            run_ms: total - total / 2,
+            at_ms,
+        }
     }
 
     #[test]
@@ -292,8 +374,22 @@ mod tests {
         assert_eq!(w.p95(1000, RECENT), 97);
         assert_eq!(w.p50(1000, RECENT), 51);
         let top = w.slowest(2);
-        assert_eq!(top[0], Slow { what: "slow".into(), max_ms: 5000, count: 2 });
-        assert_eq!(top[1], Slow { what: "fast".into(), max_ms: 100, count: 100 });
+        assert_eq!(
+            top[0],
+            Slow {
+                what: "slow".into(),
+                max_ms: 5000,
+                count: 2
+            }
+        );
+        assert_eq!(
+            top[1],
+            Slow {
+                what: "fast".into(),
+                max_ms: 100,
+                count: 100
+            }
+        );
         // Old ops fall out of the p95 span.
         assert_eq!(w.p95(1000 + 40 * S, RECENT), 0);
     }

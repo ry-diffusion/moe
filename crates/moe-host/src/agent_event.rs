@@ -16,11 +16,18 @@ pub enum UiEffect {
     /// A question card arrived: it takes the keyboard when it shows.
     AskAutofocus(u64),
     /// The agent said its quota is rejected: the shell sleeps the agent or suggests a migration.
-    QuotaHit { agent: AgentKind, profile: Option<String> },
+    QuotaHit {
+        agent: AgentKind,
+        profile: Option<String>,
+    },
     /// The session moved to another engine (card #512): a question card that waited on the old one no longer takes the keyboard.
     ClearAskAutofocus(u64),
     /// An integrate ended (card #511): the toast says the card landed, or why it did not (`note`).
-    Integrated { card: i64, landed: bool, note: String },
+    Integrated {
+        card: i64,
+        landed: bool,
+        note: String,
+    },
     /// Cards landed and the build that holds them is ready (card #533): the toast and the macOS notification list `cards` (id, title, in Moe's own project).
     AutopilotLanded { cards: Vec<(i64, String, bool)> },
     /// `bundle.sh` failed (card #533): nothing restarts.
@@ -47,7 +54,13 @@ impl Host {
     /// An agent event from connection `generation`, whole, as one actor message (card #537): refused (`None`) when a newer connection took
     /// over, else the Host's half (live limits, the effects the shell is asked to run) and the fold into the transcript. Messages are served
     /// in order, so the events of one agent are folded in the order they arrived.
-    pub fn take_event(&mut self, sid: u64, generation: u64, ev: Event, lang: moe_i18n::Lang) -> Option<(Vec<UiEffect>, crate::connect::Applied)> {
+    pub fn take_event(
+        &mut self,
+        sid: u64,
+        generation: u64,
+        ev: Event,
+        lang: moe_i18n::Lang,
+    ) -> Option<(Vec<UiEffect>, crate::connect::Applied)> {
         if !crate::connect::is_current_connection(&self.sessions, sid, generation) {
             return None;
         }
@@ -65,24 +78,38 @@ impl Host {
         {
             effects.push(UiEffect::AskAutofocus(sid));
         }
-        let Event::Update(params) = ev else { return effects };
+        let Event::Update(params) = ev else {
+            return effects;
+        };
         if params["update"]["sessionUpdate"] != "session_info_update" {
             return effects;
         }
         // Live rate-limit updates from the Claude Code stream.
         if let Some(rl) = params["update"]["_meta"]["moe"]["rateLimit"].as_object() {
             let val = serde_json::Value::Object(rl.clone());
-            let (agent, profile) = self.session(sid).map_or((AgentKind::Claude, None), |s| (s.agent, s.profile_id.clone()));
-            self.profile_limits.entry((agent, profile.clone())).or_default().apply_event(&val);
+            let (agent, profile) = self.session(sid).map_or((AgentKind::Claude, None), |s| {
+                (s.agent, s.profile_id.clone())
+            });
+            self.profile_limits
+                .entry((agent, profile.clone()))
+                .or_default()
+                .apply_event(&val);
             if val["status"] == "rejected" {
                 effects.push(UiEffect::QuotaHit { agent, profile });
             }
         }
-        if let Some(limits) = crate::limits::parse_codex_rate_limits(&params["update"]["_meta"]["moe"]["codexRateLimits"])
-            && let Some(s) = self.sessions.iter().find(|s| s.id == sid && s.agent == AgentKind::Codex)
+        if let Some(limits) = crate::limits::parse_codex_rate_limits(
+            &params["update"]["_meta"]["moe"]["codexRateLimits"],
+        ) && let Some(s) = self
+            .sessions
+            .iter()
+            .find(|s| s.id == sid && s.agent == AgentKind::Codex)
         {
             let profile = s.profile_id.clone();
-            self.profile_limits.entry((AgentKind::Codex, profile)).or_default().apply_live_codex(limits);
+            self.profile_limits
+                .entry((AgentKind::Codex, profile))
+                .or_default()
+                .apply_live_codex(limits);
         }
         effects
     }
@@ -90,9 +117,18 @@ impl Host {
     /// Second phase: the transcript fold. Persistent permission rules answer a permission request before the session's
     /// mode does (`lang` is the shell's language, for the rule's matching text).
     pub fn take_agent_event(&mut self, sid: u64, ev: Event, lang: moe_i18n::Lang) -> Applied {
-        let rule_ctx = matches!(ev, Event::Permission { .. }).then(|| (self.perm_rules.clone(), self.project_of(sid).map_or_default(|p| p.display().to_string()), moe_i18n::I18n::new(lang)));
+        let rule_ctx = matches!(ev, Event::Permission { .. }).then(|| {
+            (
+                self.perm_rules.clone(),
+                self.project_of(sid)
+                    .map_or_default(|p| p.display().to_string()),
+                moe_i18n::I18n::new(lang),
+            )
+        });
         self.apply_agent_event(sid, ev, |s, idx| {
-            rule_ctx.is_some_and(|(rules, project, i)| crate::perm::rule_answer(s, idx, &rules, &project, &i)) || crate::perm::auto_answer(s, idx)
+            rule_ctx.is_some_and(|(rules, project, i)| {
+                crate::perm::rule_answer(s, idx, &rules, &project, &i)
+            }) || crate::perm::auto_answer(s, idx)
         })
     }
 }
@@ -104,34 +140,60 @@ mod tests {
 
     fn host() -> Host {
         let mut h = Host::new();
-        h.sessions.push(crate::session::Session::new(1, AgentKind::Claude, ".".into(), moe_core::Level::Off));
+        h.sessions.push(crate::session::Session::new(
+            1,
+            AgentKind::Claude,
+            ".".into(),
+            moe_core::Level::Off,
+        ));
         h
     }
 
     #[test]
     fn a_question_card_asks_for_autofocus_and_a_plain_permission_does_not() {
         let mut h = host();
-        let q = Event::Permission { id: json!(1), params: json!({"toolCall": {"_meta": {"moe": {"questions": []}}}}) };
-        assert_eq!(h.observe_agent_event(1, &q), vec![UiEffect::AskAutofocus(1)]);
-        let plain = Event::Permission { id: json!(2), params: json!({"toolCall": {}}) };
+        let q = Event::Permission {
+            id: json!(1),
+            params: json!({"toolCall": {"_meta": {"moe": {"questions": []}}}}),
+        };
+        assert_eq!(
+            h.observe_agent_event(1, &q),
+            vec![UiEffect::AskAutofocus(1)]
+        );
+        let plain = Event::Permission {
+            id: json!(2),
+            params: json!({"toolCall": {}}),
+        };
         assert_eq!(h.observe_agent_event(1, &plain), vec![]);
     }
 
     #[test]
     fn a_rejected_rate_limit_asks_for_the_quota_effect_and_records_the_limit() {
         let mut h = host();
-        let rejected = Event::Update(json!({"update": {"sessionUpdate": "session_info_update", "_meta": {"moe": {"rateLimit": {"status": "rejected"}}}}}));
+        let rejected = Event::Update(
+            json!({"update": {"sessionUpdate": "session_info_update", "_meta": {"moe": {"rateLimit": {"status": "rejected"}}}}}),
+        );
         let fx = h.observe_agent_event(1, &rejected);
-        assert_eq!(fx, vec![UiEffect::QuotaHit { agent: AgentKind::Claude, profile: None }]);
+        assert_eq!(
+            fx,
+            vec![UiEffect::QuotaHit {
+                agent: AgentKind::Claude,
+                profile: None
+            }]
+        );
         assert!(h.profile_limits.contains_key(&(AgentKind::Claude, None)));
-        let ok = Event::Update(json!({"update": {"sessionUpdate": "session_info_update", "_meta": {"moe": {"rateLimit": {"status": "allowed"}}}}}));
+        let ok = Event::Update(
+            json!({"update": {"sessionUpdate": "session_info_update", "_meta": {"moe": {"rateLimit": {"status": "allowed"}}}}}),
+        );
         assert_eq!(h.observe_agent_event(1, &ok), vec![]);
     }
 
     #[test]
     fn other_updates_ask_for_nothing() {
         let mut h = host();
-        let chunk = Event::Update(json!({"update": {"sessionUpdate": "agent_message_chunk", "content": {"type": "text", "text": "x"}}}));
+        let chunk = Event::Update(
+            json!({"update": {"sessionUpdate": "agent_message_chunk", "content": {"type": "text", "text": "x"}}}),
+        );
         assert_eq!(h.observe_agent_event(1, &chunk), vec![]);
         assert_eq!(h.observe_agent_event(9, &Event::Loaded), vec![]);
     }

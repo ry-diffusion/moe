@@ -56,13 +56,24 @@ fn clip(s: &str, n: usize) -> String {
 
 /// Whether a call to `server`/`name` is drawn as a Moe card (the one definition grouping and drawing share).
 pub fn is_card(server: Option<&str>, name: Option<&str>) -> bool {
-    let (Some("moe"), Some(name)) = (server, name) else { return false };
-    let look = Lookup { card_title: &|_| None, session: &|_| None };
+    let (Some("moe"), Some(name)) = (server, name) else {
+        return false;
+    };
+    let look = Lookup {
+        card_title: &|_| None,
+        session: &|_| None,
+    };
     card(name, &Value::Null, "", State::Done, &look).is_some()
 }
 
 /// The card for a call to Moe's MCP tool `name`; None for any tool Moe does not draw.
-pub fn card(name: &str, input: &Value, output: &str, state: State, look: &Lookup) -> Option<MoeCard> {
+pub fn card(
+    name: &str,
+    input: &Value,
+    output: &str,
+    state: State,
+    look: &Lookup,
+) -> Option<MoeCard> {
     let text = |k: &str| input[k].as_str().map(str::trim).filter(|s| !s.is_empty());
     let icon = match name {
         "board_add" => ph("plus"),
@@ -107,55 +118,84 @@ pub fn card(name: &str, input: &Value, output: &str, state: State, look: &Lookup
     // The card the call is about: input first, then the result ("card #40 added").
     let card_id = match name {
         "board_add" => hash_num(output),
-        "board_move" | "board_decide" | "board_link_design" | "spawn_worker" | "integrate" | "adr" => input["card"].as_i64(),
+        "board_move" | "board_decide" | "board_link_design" | "spawn_worker" | "integrate"
+        | "adr" => input["card"].as_i64(),
         "send_message" | "stop_session" | "get_session" => session.as_ref().and_then(|s| s.1),
         _ => None,
     };
     if let Some(n) = card_id {
         c.args.push(("n", format!("#{n}")));
-        c.title = text("title").map(|t| clip(t, 90)).or_else(|| (look.card_title)(n));
+        c.title = text("title")
+            .map(|t| clip(t, 90))
+            .or_else(|| (look.card_title)(n));
         c.target = Some(Target::Card(n));
     } else if let Some((sid, _, title)) = session {
         c.args.push(("n", clip(&title, 40)));
         c.target = Some(Target::Session(sid));
     } else if let Some(raw) = input.get("session_id").filter(|v| !v.is_null()) {
         // Unknown session (gone, or "self"): show what the call named rather than nothing.
-        c.args.push(("n", raw.as_str().map_or_else(|| raw.to_string(), str::to_string)));
+        c.args.push((
+            "n",
+            raw.as_str().map_or_else(|| raw.to_string(), str::to_string),
+        ));
     } else {
         c.args.push(("n", String::new()));
     }
-    if !failed { match name {
-        "board_add" if c.title.is_none() => c.title = text("title").map(|t| clip(t, 90)),
-        "board_move" => {
-            c.lane = text("lane").map(|l| (String::new(), l.to_string()));
-            c.detail = c.detail.or_else(|| text("note").map(|n| clip(n, 300)));
+    if !failed {
+        match name {
+            "board_add" if c.title.is_none() => c.title = text("title").map(|t| clip(t, 90)),
+            "board_move" => {
+                c.lane = text("lane").map(|l| (String::new(), l.to_string()));
+                c.detail = c.detail.or_else(|| text("note").map(|n| clip(n, 300)));
+            }
+            "board_decide" => c.detail = c.detail.or_else(|| text("text").map(|n| clip(n, 300))),
+            "spawn_worker" => {
+                let branch = serde_json::from_str::<Value>(output)
+                    .ok()
+                    .and_then(|v| v["branch"].as_str().map(str::to_string))
+                    .or_else(|| card_id.map(|n| format!("moe/card-{n}")));
+                c.args.push(("what", branch.unwrap_or_default()));
+            }
+            "send_message" => {
+                let how = output.split(':').next().unwrap_or_default().trim();
+                // "sent" / "steered" / "queued" / "interrupted" come from the app's answer.
+                // An i18n key, translated by the view.
+                let how = if matches!(how, "sent" | "steered" | "queued" | "interrupted") {
+                    format!("mc-how-{how}")
+                } else {
+                    String::new()
+                };
+                c.args.push(("what", how));
+                c.detail = c.detail.or_else(|| text("message").map(|m| clip(m, 300)));
+            }
+            "set_base_branch" => c
+                .args
+                .push(("what", text("branch").unwrap_or_default().to_string())),
+            "adr" => c.title = text("title").map(|t| clip(t, 90)),
+            "start_session" => {
+                c.title = text("title")
+                    .map(|t| clip(t, 90))
+                    .or_else(|| text("prompt").map(|t| clip(t, 90)))
+            }
+            "stop_session" => c.detail = c.detail.or_else(|| text("reason").map(|n| clip(n, 300))),
+            "wrap_up" => c.detail = c.detail.or_else(|| text("recap").map(|n| clip(n, 300))),
+            "update_plan" => {
+                let items = input["items"].as_array();
+                let done = items.map_or(0, |a| {
+                    a.iter().filter(|s| s["status"] == "completed").count()
+                });
+                c.args = vec![
+                    ("done", done.to_string()),
+                    ("total", items.map_or(0, Vec::len).to_string()),
+                ];
+                c.detail = items
+                    .and_then(|a| a.iter().find(|s| s["status"] == "in_progress"))
+                    .and_then(|s| s["content"].as_str())
+                    .map(|s| clip(s, 120));
+            }
+            _ => {}
         }
-        "board_decide" => c.detail = c.detail.or_else(|| text("text").map(|n| clip(n, 300))),
-        "spawn_worker" => {
-            let branch = serde_json::from_str::<Value>(output).ok().and_then(|v| v["branch"].as_str().map(str::to_string)).or_else(|| card_id.map(|n| format!("moe/card-{n}")));
-            c.args.push(("what", branch.unwrap_or_default()));
-        }
-        "send_message" => {
-            let how = output.split(':').next().unwrap_or_default().trim();
-            // "sent" / "steered" / "queued" / "interrupted" come from the app's answer.
-            // An i18n key, translated by the view.
-            let how = if matches!(how, "sent" | "steered" | "queued" | "interrupted") { format!("mc-how-{how}") } else { String::new() };
-            c.args.push(("what", how));
-            c.detail = c.detail.or_else(|| text("message").map(|m| clip(m, 300)));
-        }
-        "set_base_branch" => c.args.push(("what", text("branch").unwrap_or_default().to_string())),
-        "adr" => c.title = text("title").map(|t| clip(t, 90)),
-        "start_session" => c.title = text("title").map(|t| clip(t, 90)).or_else(|| text("prompt").map(|t| clip(t, 90))),
-        "stop_session" => c.detail = c.detail.or_else(|| text("reason").map(|n| clip(n, 300))),
-        "wrap_up" => c.detail = c.detail.or_else(|| text("recap").map(|n| clip(n, 300))),
-        "update_plan" => {
-            let items = input["items"].as_array();
-            let done = items.map_or(0, |a| a.iter().filter(|s| s["status"] == "completed").count());
-            c.args = vec![("done", done.to_string()), ("total", items.map_or(0, Vec::len).to_string())];
-            c.detail = items.and_then(|a| a.iter().find(|s| s["status"] == "in_progress")).and_then(|s| s["content"].as_str()).map(|s| clip(s, 120));
-        }
-        _ => {}
-    }}
+    }
     Some(c)
 }
 
@@ -205,7 +245,13 @@ pub fn moved(text: &str) -> Option<Moved> {
     // Lane names are single words; anything else is not our line.
     let lane = |l: &str| !l.is_empty() && l.chars().all(|c| c.is_ascii_lowercase() || c == '_');
     let id = id.parse().ok()?;
-    (lane(from) && lane(to)).then(|| Moved { id, title: title.to_string(), from: from.to_string(), to: to.to_string(), note })
+    (lane(from) && lane(to)).then(|| Moved {
+        id,
+        title: title.to_string(),
+        from: from.to_string(),
+        to: to.to_string(),
+        note,
+    })
 }
 
 #[cfg(test)]
@@ -218,7 +264,10 @@ mod tests {
     }
     /// Session 7 (key "18ecd115bb1d7e80") works on card #39; session 9 ("side question") has no card.
     fn sess(v: &Value) -> Option<(u64, Option<i64>, String)> {
-        let id = v.as_u64().or_else(|| match v.as_str()? { "18ecd115bb1d7e80" => Some(7), k => k.parse().ok() })?;
+        let id = v.as_u64().or_else(|| match v.as_str()? {
+            "18ecd115bb1d7e80" => Some(7),
+            k => k.parse().ok(),
+        })?;
         match id {
             7 => Some((7, Some(39), "#39 Notificações".into())),
             9 => Some((9, None, "side question".into())),
@@ -226,40 +275,185 @@ mod tests {
         }
     }
     fn run(name: &str, input: Value, out: &str, st: State) -> Option<MoeCard> {
-        card(name, &input, out, st, &Lookup { card_title: &titles, session: &sess })
+        card(
+            name,
+            &input,
+            out,
+            st,
+            &Lookup {
+                card_title: &titles,
+                session: &sess,
+            },
+        )
     }
 
     #[test]
     fn every_tool_maps() {
-        let c = run("integrate", json!({"card": 33}), "integrating card #33: merging moe/card-33", State::Done).unwrap();
-        assert_eq!((c.key.as_str(), c.title.as_deref(), c.target), ("mc-integrate", Some("Fila de mensagens"), Some(Target::Card(33))));
+        let c = run(
+            "integrate",
+            json!({"card": 33}),
+            "integrating card #33: merging moe/card-33",
+            State::Done,
+        )
+        .unwrap();
+        assert_eq!(
+            (c.key.as_str(), c.title.as_deref(), c.target),
+            (
+                "mc-integrate",
+                Some("Fila de mensagens"),
+                Some(Target::Card(33))
+            )
+        );
         assert_eq!(c.args, vec![("n", "#33".to_string())]);
-        let c = run("board_add", json!({"title": "Board: scroll"}), "card #40 added to the inbox", State::Done).unwrap();
-        assert_eq!((c.args[0].1.as_str(), c.title.as_deref()), ("#40", Some("Board: scroll")));
-        let c = run("board_move", json!({"card": 33, "lane": "ready", "note": "ok"}), "card #33 is now in ready", State::Live).unwrap();
-        assert_eq!((c.key.as_str(), c.lane, c.detail.as_deref()), ("mc-board_move-live", Some((String::new(), "ready".into())), Some("ok")));
-        let c = run("board_decide", json!({"card": 33, "text": "use X"}), "", State::Done).unwrap();
+        let c = run(
+            "board_add",
+            json!({"title": "Board: scroll"}),
+            "card #40 added to the inbox",
+            State::Done,
+        )
+        .unwrap();
+        assert_eq!(
+            (c.args[0].1.as_str(), c.title.as_deref()),
+            ("#40", Some("Board: scroll"))
+        );
+        let c = run(
+            "board_move",
+            json!({"card": 33, "lane": "ready", "note": "ok"}),
+            "card #33 is now in ready",
+            State::Live,
+        )
+        .unwrap();
+        assert_eq!(
+            (c.key.as_str(), c.lane, c.detail.as_deref()),
+            (
+                "mc-board_move-live",
+                Some((String::new(), "ready".into())),
+                Some("ok")
+            )
+        );
+        let c = run(
+            "board_decide",
+            json!({"card": 33, "text": "use X"}),
+            "",
+            State::Done,
+        )
+        .unwrap();
         assert_eq!(c.detail.as_deref(), Some("use X"));
-        assert!(run("board_list", json!({}), "{}", State::Done).unwrap().target.is_none());
-        let c = run("spawn_worker", json!({"card": 33, "brief": "b"}), r#"{"session_id":"k","branch":"moe/card-34"}"#, State::Done).unwrap();
+        assert!(
+            run("board_list", json!({}), "{}", State::Done)
+                .unwrap()
+                .target
+                .is_none()
+        );
+        let c = run(
+            "spawn_worker",
+            json!({"card": 33, "brief": "b"}),
+            r#"{"session_id":"k","branch":"moe/card-34"}"#,
+            State::Done,
+        )
+        .unwrap();
         assert_eq!(c.args[1], ("what", "moe/card-34".to_string()));
-        let c = run("send_message", json!({"session_id": 7, "message": "hi"}), "interrupted: session 7's turn was stopped", State::Done).unwrap();
-        assert_eq!((c.args[0].1.as_str(), c.args[1].1.as_str(), c.target), ("#39", "mc-how-interrupted", Some(Target::Card(39))));
-        let c = run("send_message", json!({"session_id": "9", "message": "hi"}), "sent: x", State::Done).unwrap();
-        assert_eq!((c.args[0].1.as_str(), c.target), ("side question", Some(Target::Session(9))));
+        let c = run(
+            "send_message",
+            json!({"session_id": 7, "message": "hi"}),
+            "interrupted: session 7's turn was stopped",
+            State::Done,
+        )
+        .unwrap();
+        assert_eq!(
+            (c.args[0].1.as_str(), c.args[1].1.as_str(), c.target),
+            ("#39", "mc-how-interrupted", Some(Target::Card(39)))
+        );
+        let c = run(
+            "send_message",
+            json!({"session_id": "9", "message": "hi"}),
+            "sent: x",
+            State::Done,
+        )
+        .unwrap();
+        assert_eq!(
+            (c.args[0].1.as_str(), c.target),
+            ("side question", Some(Target::Session(9)))
+        );
         // The MCP passes the session's key (hex), not its numeric id: it must still resolve.
-        let c = run("send_message", json!({"session_id": "18ecd115bb1d7e80", "message": "hi"}), "interrupted: x", State::Done).unwrap();
-        assert_eq!((c.args[0].1.as_str(), c.target), ("#39", Some(Target::Card(39))));
-        let c = run("send_message", json!({"session_id": "deadbeef", "message": "hi"}), "sent: x", State::Done).unwrap();
-        assert_eq!(c.args[0].1, "deadbeef", "an unknown session shows what was named, never nothing");
-        assert_eq!(run("adr", json!({"title": "T", "decision": "d"}), "ADR written: x", State::Done).unwrap().title.as_deref(), Some("T"));
-        assert_eq!(run("set_base_branch", json!({"branch": "develop"}), "", State::Done).unwrap().args[1].1, "develop");
-        assert_eq!(run("start_session", json!({"prompt": "do it"}), "", State::Done).unwrap().title.as_deref(), Some("do it"));
-        assert_eq!(run("stop_session", json!({"session_id": 7, "reason": "r"}), "", State::Done).unwrap().detail.as_deref(), Some("r"));
+        let c = run(
+            "send_message",
+            json!({"session_id": "18ecd115bb1d7e80", "message": "hi"}),
+            "interrupted: x",
+            State::Done,
+        )
+        .unwrap();
+        assert_eq!(
+            (c.args[0].1.as_str(), c.target),
+            ("#39", Some(Target::Card(39)))
+        );
+        let c = run(
+            "send_message",
+            json!({"session_id": "deadbeef", "message": "hi"}),
+            "sent: x",
+            State::Done,
+        )
+        .unwrap();
+        assert_eq!(
+            c.args[0].1, "deadbeef",
+            "an unknown session shows what was named, never nothing"
+        );
+        assert_eq!(
+            run(
+                "adr",
+                json!({"title": "T", "decision": "d"}),
+                "ADR written: x",
+                State::Done
+            )
+            .unwrap()
+            .title
+            .as_deref(),
+            Some("T")
+        );
+        assert_eq!(
+            run(
+                "set_base_branch",
+                json!({"branch": "develop"}),
+                "",
+                State::Done
+            )
+            .unwrap()
+            .args[1]
+                .1,
+            "develop"
+        );
+        assert_eq!(
+            run("start_session", json!({"prompt": "do it"}), "", State::Done)
+                .unwrap()
+                .title
+                .as_deref(),
+            Some("do it")
+        );
+        assert_eq!(
+            run(
+                "stop_session",
+                json!({"session_id": 7, "reason": "r"}),
+                "",
+                State::Done
+            )
+            .unwrap()
+            .detail
+            .as_deref(),
+            Some("r")
+        );
         assert!(run("get_session", json!({"session_id": 7}), "{}", State::Done).is_some());
-        assert_eq!(run("wrap_up", json!({"recap": "done"}), "", State::Done).unwrap().detail.as_deref(), Some("done"));
+        assert_eq!(
+            run("wrap_up", json!({"recap": "done"}), "", State::Done)
+                .unwrap()
+                .detail
+                .as_deref(),
+            Some("done")
+        );
         let c = run("update_plan", json!({"items": [{"content": "a", "status": "completed"}, {"content": "b", "status": "in_progress"}]}), "", State::Done).unwrap();
-        assert_eq!((c.args, c.detail.as_deref()), (vec![("done", "1".into()), ("total", "2".into())], Some("b")));
+        assert_eq!(
+            (c.args, c.detail.as_deref()),
+            (vec![("done", "1".into()), ("total", "2".into())], Some("b"))
+        );
     }
 
     #[test]
@@ -270,21 +464,47 @@ mod tests {
 
     #[test]
     fn errors_are_red_with_the_message() {
-        let c = run("integrate", json!({"card": 33}), "card #33 is in building, not ready", State::Failed).unwrap();
+        let c = run(
+            "integrate",
+            json!({"card": 33}),
+            "card #33 is in building, not ready",
+            State::Failed,
+        )
+        .unwrap();
         assert!(c.failed);
-        assert_eq!((c.key.as_str(), c.detail.as_deref()), ("mc-failed", Some("card #33 is in building, not ready")));
+        assert_eq!(
+            (c.key.as_str(), c.detail.as_deref()),
+            ("mc-failed", Some("card #33 is in building, not ready"))
+        );
         assert_eq!(c.args[0], ("what", "mc-name-integrate".to_string()));
-        let c = run("update_plan", json!({"items": [{"content": "x", "status": "in_progress"}]}), "approval failed", State::Failed).unwrap();
+        let c = run(
+            "update_plan",
+            json!({"items": [{"content": "x", "status": "in_progress"}]}),
+            "approval failed",
+            State::Failed,
+        )
+        .unwrap();
         assert_eq!(c.args[0], ("what", "mc-name-update_plan".to_string()));
         assert_eq!(c.detail.as_deref(), Some("approval failed"));
     }
 
     #[test]
     fn parses_the_moved_line() {
-        let m = moved("[moe] card #19 \"Fila: x\" moved inbox → needs_you: preciso de uma decisão\nmais").unwrap();
-        assert_eq!((m.id, m.title.as_str(), m.from.as_str(), m.to.as_str()), (19, "Fila: x", "inbox", "needs_you"));
+        let m = moved(
+            "[moe] card #19 \"Fila: x\" moved inbox → needs_you: preciso de uma decisão\nmais",
+        )
+        .unwrap();
+        assert_eq!(
+            (m.id, m.title.as_str(), m.from.as_str(), m.to.as_str()),
+            (19, "Fila: x", "inbox", "needs_you")
+        );
         assert!(m.note.unwrap().starts_with("preciso"));
-        assert_eq!(moved("[moe] card #3 \"t\" moved ready → done").unwrap().note, None);
+        assert_eq!(
+            moved("[moe] card #3 \"t\" moved ready → done")
+                .unwrap()
+                .note,
+            None
+        );
         assert!(moved("[moe] card #19 \"a\" moved inbox → building: x\n[moe] card #20 \"b\" moved inbox → ready").is_none());
         assert!(moved("[moe] Message from session 2:\nhi").is_none());
     }

@@ -31,9 +31,16 @@ impl Owner {
 #[derive(Debug, thiserror::Error)]
 pub enum OwnershipError {
     #[error("the store in {dir} is held by the {held_by} (pid {pid:?}); stop it first")]
-    Held { dir: PathBuf, held_by: String, pid: Option<u32> },
+    Held {
+        dir: PathBuf,
+        held_by: String,
+        pid: Option<u32>,
+    },
     #[error("could not open the owner file {path}: {source}")]
-    Io { path: PathBuf, source: std::io::Error },
+    Io {
+        path: PathBuf,
+        source: std::io::Error,
+    },
 }
 
 impl OwnershipError {
@@ -50,19 +57,29 @@ pub struct Ownership {
 }
 
 fn io(path: &Path) -> impl FnOnce(std::io::Error) -> OwnershipError + '_ {
-    move |source| OwnershipError::Io { path: path.to_path_buf(), source }
+    move |source| OwnershipError::Io {
+        path: path.to_path_buf(),
+        source,
+    }
 }
 
 /// Takes the store of `dir` for `me`, without waiting.
 pub fn acquire(dir: &Path, me: Owner) -> Result<Ownership, OwnershipError> {
     let path = dir.join("moe.owner");
     std::fs::create_dir_all(dir).map_err(io(&path))?;
-    let mut file = OpenOptions::new().read(true).write(true).create(true).truncate(false).open(&path).map_err(io(&path))?;
+    let mut file = OpenOptions::new()
+        .read(true)
+        .write(true)
+        .create(true)
+        .truncate(false)
+        .open(&path)
+        .map_err(io(&path))?;
     match file.try_lock() {
         Ok(()) => {
             file.set_len(0).map_err(io(&path))?;
             file.rewind().map_err(io(&path))?;
-            file.write_all(format!("{} {}\n", me.code(), std::process::id()).as_bytes()).map_err(io(&path))?;
+            file.write_all(format!("{} {}\n", me.code(), std::process::id()).as_bytes())
+                .map_err(io(&path))?;
             file.flush().map_err(io(&path))?;
             tracing::info!(owner = me.code(), path = %path.display(), "store ownership taken");
             Ok(Ownership { _file: file })
@@ -73,7 +90,11 @@ pub fn acquire(dir: &Path, me: Owner) -> Result<Ownership, OwnershipError> {
             let mut parts = text.split_whitespace();
             let held_by = parts.next().unwrap_or("another Moe").to_string();
             let pid = parts.next().and_then(|p| p.parse().ok());
-            Err(OwnershipError::Held { dir: dir.to_path_buf(), held_by, pid })
+            Err(OwnershipError::Held {
+                dir: dir.to_path_buf(),
+                held_by,
+                pid,
+            })
         }
         Err(std::fs::TryLockError::Error(source)) => Err(OwnershipError::Io { path, source }),
     }
@@ -88,7 +109,10 @@ mod tests {
         let dir = moe_tmp::TempPath::dir("moe-owner-487");
         let first = acquire(&dir, Owner::Desktop).expect("free store");
         let err = acquire(&dir, Owner::Daemon).expect_err("held");
-        assert!(matches!(&err, OwnershipError::Held { held_by, pid: Some(p), .. } if held_by == "desktop" && *p == std::process::id()), "{err}");
+        assert!(
+            matches!(&err, OwnershipError::Held { held_by, pid: Some(p), .. } if held_by == "desktop" && *p == std::process::id()),
+            "{err}"
+        );
         assert!(!err.held_by_daemon());
         drop(first);
         let again = acquire(&dir, Owner::Daemon).expect("released with the lock");

@@ -12,7 +12,10 @@
 use std::collections::{HashMap, VecDeque};
 use std::sync::{Arc, Mutex, MutexGuard};
 
-use moe_proto::{BoardSnapshotReply, TranscriptPage, CardView, Command, Envelope, Event, PROTOCOL, Lane, ProtoError, Reply, RequestId, SettingsValues};
+use moe_proto::{
+    BoardSnapshotReply, CardView, Command, Envelope, Event, Lane, PROTOCOL, ProtoError, Reply,
+    RequestId, SettingsValues, TranscriptPage,
+};
 
 /// Sends commands and receives events. Replies come back as `Event::Reply`/`Event::Error` with
 /// the id `send` returned.
@@ -109,7 +112,12 @@ enum Audience {
 impl Shared {
     fn emit(&mut self, ts: u64, event: Event, to: Audience) {
         self.seq += 1;
-        let env = Envelope { v: PROTOCOL, seq: self.seq, ts, event };
+        let env = Envelope {
+            v: PROTOCOL,
+            seq: self.seq,
+            ts,
+            event,
+        };
         if self.retain > 0 {
             if self.ring.len() >= self.retain
                 && let Some((_, old)) = self.ring.pop_front()
@@ -147,7 +155,9 @@ pub struct Hub(Arc<Mutex<Shared>>);
 impl Hub {
     /// The shared state. A panic while it was held cannot leave it half-written in a way that matters (plain queues), so a poisoned lock is used as is.
     fn lock(&self) -> MutexGuard<'_, Shared> {
-        self.0.lock().unwrap_or_else(std::sync::PoisonError::into_inner)
+        self.0
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
     }
 
     /// Registers what wakes the host when a command or a recorded change waits for it.
@@ -187,7 +197,12 @@ impl Hub {
         s.next_client += 1;
         let cid = s.next_client;
         s.clients.insert(cid, ClientState::default());
-        Transport::InProcess(InProcess { hub: self.clone(), cid, board: false, sessions: false })
+        Transport::InProcess(InProcess {
+            hub: self.clone(),
+            cid,
+            board: false,
+            sessions: false,
+        })
     }
 
     /// True while a client follows the board; the host skips the change records otherwise.
@@ -240,7 +255,11 @@ impl Hub {
     pub fn flush(&self, ts: u64) {
         let mut s = self.lock();
         for (project, values) in std::mem::take(&mut s.settings) {
-            s.emit(ts, Event::SettingsChanged { project, values }, Audience::Board);
+            s.emit(
+                ts,
+                Event::SettingsChanged { project, values },
+                Audience::Board,
+            );
         }
         if s.cards.is_empty() && !s.resync {
             return;
@@ -254,7 +273,9 @@ impl Hub {
             out.extend(cards.into_iter().map(|card| Event::CardChanged { card }));
         }
         s.board_version += 1;
-        out.push(Event::BoardVersion { version: s.board_version });
+        out.push(Event::BoardVersion {
+            version: s.board_version,
+        });
         for event in out {
             s.emit(ts, event, Audience::Board);
         }
@@ -269,11 +290,19 @@ impl Hub {
     pub fn reply(&self, cid: u64, id: RequestId, result: Result<Reply, ProtoError>, ts: u64) {
         let event = match result {
             Ok(reply) => Event::Reply { id, reply },
-            Err(error) => Event::Error { id: Some(id), error },
+            Err(error) => Event::Error {
+                id: Some(id),
+                error,
+            },
         };
         let mut s = self.lock();
         s.seq += 1;
-        let env = Envelope { v: PROTOCOL, seq: s.seq, ts, event };
+        let env = Envelope {
+            v: PROTOCOL,
+            seq: s.seq,
+            ts,
+            event,
+        };
         if let Some(c) = s.clients.get_mut(&cid) {
             c.out.push_back(env);
         }
@@ -284,7 +313,12 @@ impl Hub {
     pub fn tell(&self, cid: u64, event: Event, ts: u64) {
         let mut s = self.lock();
         s.seq += 1;
-        let env = Envelope { v: PROTOCOL, seq: s.seq, ts, event };
+        let env = Envelope {
+            v: PROTOCOL,
+            seq: s.seq,
+            ts,
+            event,
+        };
         if let Some(c) = s.clients.get_mut(&cid) {
             c.out.push_back(env);
         }
@@ -298,7 +332,12 @@ impl Hub {
     /// Nothing queued: the pump returns at once.
     pub fn idle(&self) -> bool {
         let s = self.lock();
-        s.inbox.is_empty() && s.deferred.is_empty() && s.cards.is_empty() && s.settings.is_empty() && !s.resync && !s.watching_sessions()
+        s.inbox.is_empty()
+            && s.deferred.is_empty()
+            && s.cards.is_empty()
+            && s.settings.is_empty()
+            && !s.resync
+            && !s.watching_sessions()
     }
 
     /// Parks a read until its session's transcript is in memory; `take_deferred` hands it back.
@@ -327,7 +366,11 @@ impl Hub {
 
     /// Lets the host compare sessions with what the followers were told. The closure returns the
     /// events for the changes it found; they go out as one batch.
-    pub fn diff_sessions(&self, ts: u64, f: impl FnOnce(&mut HashMap<String, SeenSession>) -> Vec<Event>) {
+    pub fn diff_sessions(
+        &self,
+        ts: u64,
+        f: impl FnOnce(&mut HashMap<String, SeenSession>) -> Vec<Event>,
+    ) {
         let mut s = self.lock();
         let events = f(&mut s.seen);
         for event in events {
@@ -399,7 +442,12 @@ impl InProcess {
             // Ahead of this run: the client's seq is from an earlier run of the daemon.
             Some(from) if from > head || from < s.evicted || s.retain == 0 => Resumed::Resync,
             Some(from) => {
-                let missed: Vec<Envelope> = s.ring.iter().filter(|(_, e)| e.seq > from).map(|(_, e)| e.clone()).collect();
+                let missed: Vec<Envelope> = s
+                    .ring
+                    .iter()
+                    .filter(|(_, e)| e.seq > from)
+                    .map(|(_, e)| e.clone())
+                    .collect();
                 let n = missed.len();
                 if let Some(c) = s.clients.get_mut(&cid) {
                     c.out.extend(missed);
@@ -409,7 +457,12 @@ impl InProcess {
         };
         if outcome == Resumed::Resync {
             s.seq += 1;
-            let env = Envelope { v: PROTOCOL, seq: s.seq, ts, event: Event::Resync { head_seq: head } };
+            let env = Envelope {
+                v: PROTOCOL,
+                seq: s.seq,
+                ts,
+                event: Event::Resync { head_seq: head },
+            };
             if let Some(c) = s.clients.get_mut(&cid) {
                 c.out.push_back(env);
             }
@@ -463,7 +516,11 @@ impl Client for InProcess {
         id
     }
     fn poll(&mut self) -> Vec<Envelope> {
-        self.hub.lock().clients.get_mut(&self.cid).map_or_default(|c| c.out.drain(..).collect())
+        self.hub
+            .lock()
+            .clients
+            .get_mut(&self.cid)
+            .map_or_default(|c| c.out.drain(..).collect())
     }
 }
 
@@ -511,7 +568,10 @@ impl BoardMirror {
                     }
                 }
             }
-            Event::Error { id: Some(id), error } if self.fetching == Some(id) => {
+            Event::Error {
+                id: Some(id),
+                error,
+            } if self.fetching == Some(id) => {
                 self.fetching = None;
                 tracing::error!(message = %error.message, "board snapshot refused");
                 false
@@ -521,7 +581,8 @@ impl BoardMirror {
                     Some(slot) => *slot = card,
                     None => self.cards.push(card),
                 }
-                self.cards.sort_by_key(|c| (std::cmp::Reverse(c.urgent), c.created_at, c.id));
+                self.cards
+                    .sort_by_key(|c| (std::cmp::Reverse(c.urgent), c.created_at, c.id));
                 self.dirty = true;
                 true
             }
@@ -548,7 +609,11 @@ impl BoardMirror {
     /// Takes an optimistic lane back (the Host refused the move): only when the card still shows the lane that was guessed, so an event
     /// from the Host that already corrected it is left alone.
     pub fn undo_lane(&mut self, id: i64, guessed: Lane, before: Lane) {
-        if let Some(card) = self.cards.iter_mut().find(|c| c.id == id && c.lane == guessed) {
+        if let Some(card) = self
+            .cards
+            .iter_mut()
+            .find(|c| c.id == id && c.lane == guessed)
+        {
             card.lane = before;
             self.dirty = true;
         }
@@ -560,10 +625,20 @@ impl BoardMirror {
             self.by_project.clear();
             self.dirty = false;
         }
-        self.by_project.entry(key.to_string()).or_insert_with(|| Arc::new(self.cards.iter().filter(|c| c.project == key).cloned().collect())).clone()
+        self.by_project
+            .entry(key.to_string())
+            .or_insert_with(|| {
+                Arc::new(
+                    self.cards
+                        .iter()
+                        .filter(|c| c.project == key)
+                        .cloned()
+                        .collect(),
+                )
+            })
+            .clone()
     }
 }
-
 
 /// One session as a client sees it: its facts and a window of its transcript. The window is the
 /// newest page and whatever came after, plus older pages the view asked for; it never holds more
@@ -619,15 +694,31 @@ impl SessionMirror {
         self.sessions
             .iter()
             .filter(|(_, s)| !s.fetched && s.page_in_flight.is_none())
-            .map(|(k, _)| (k.clone(), Command::GetTranscriptPage { session_id: k.clone(), before: None, limit }))
+            .map(|(k, _)| {
+                (
+                    k.clone(),
+                    Command::GetTranscriptPage {
+                        session_id: k.clone(),
+                        before: None,
+                        limit,
+                    },
+                )
+            })
             .collect()
     }
 
     /// Older items for a session whose view scrolled up: the page before the window.
     #[allow(dead_code)] // as above: the view asks for older pages when it scrolls up
     pub fn older(&self, key: &str, limit: usize) -> Option<Command> {
-        let s = self.sessions.get(key).filter(|s| s.fetched && s.has_older() && s.page_in_flight.is_none())?;
-        Some(Command::GetTranscriptPage { session_id: key.to_string(), before: Some(s.base), limit })
+        let s = self
+            .sessions
+            .get(key)
+            .filter(|s| s.fetched && s.has_older() && s.page_in_flight.is_none())?;
+        Some(Command::GetTranscriptPage {
+            session_id: key.to_string(),
+            before: Some(s.base),
+            limit,
+        })
     }
 
     /// Records that `id` is the in-flight page request for `key`.
@@ -646,19 +737,36 @@ impl SessionMirror {
                     s.info = session;
                 } else {
                     let key = session.session_id.clone();
-                    self.sessions.insert(key, MirrorSession { info: session, base: 0, items: Vec::new(), total: 0, fetched: false, page_in_flight: None });
+                    self.sessions.insert(
+                        key,
+                        MirrorSession {
+                            info: session,
+                            base: 0,
+                            items: Vec::new(),
+                            total: 0,
+                            fetched: false,
+                            page_in_flight: None,
+                        },
+                    );
                 }
                 true
             }
-            Event::StatusChanged { session_id, status } => match self.sessions.get_mut(&session_id) {
+            Event::StatusChanged { session_id, status } => match self.sessions.get_mut(&session_id)
+            {
                 Some(s) => {
                     s.info.status = status;
                     true
                 }
                 None => false,
             },
-            Event::ItemAppended { session_id, index, item } => {
-                let Some(s) = self.sessions.get_mut(&session_id) else { return false };
+            Event::ItemAppended {
+                session_id,
+                index,
+                item,
+            } => {
+                let Some(s) = self.sessions.get_mut(&session_id) else {
+                    return false;
+                };
                 s.total = s.total.max(index + 1);
                 if !s.fetched {
                     // The page that is coming covers it.
@@ -681,8 +789,14 @@ impl SessionMirror {
                 }
                 true
             }
-            Event::ItemUpdated { session_id, index, item } => {
-                let Some(s) = self.sessions.get_mut(&session_id) else { return false };
+            Event::ItemUpdated {
+                session_id,
+                index,
+                item,
+            } => {
+                let Some(s) = self.sessions.get_mut(&session_id) else {
+                    return false;
+                };
                 if s.fetched && index >= s.base && index < s.base + s.items.len() {
                     s.items[index - s.base] = item;
                     return true;
@@ -712,7 +826,10 @@ impl SessionMirror {
                 },
                 None => false,
             },
-            Event::Error { id: Some(id), error } => {
+            Event::Error {
+                id: Some(id),
+                error,
+            } => {
                 if let Some(key) = self.asked.remove(&id) {
                     tracing::error!(%key, message = %error.message, "transcript page refused");
                     if let Some(s) = self.sessions.get_mut(&key) {
@@ -727,9 +844,12 @@ impl SessionMirror {
 
     /// A `GetTranscriptPage` answer.
     fn page(&mut self, key: &str, page: TranscriptPage) -> bool {
-        let Some(s) = self.sessions.get_mut(key) else { return false };
+        let Some(s) = self.sessions.get_mut(key) else {
+            return false;
+        };
         s.page_in_flight = None;
-        let items: Vec<(usize, moe_proto::Item)> = page.items.into_iter().map(|e| (e.index, e.item)).collect();
+        let items: Vec<(usize, moe_proto::Item)> =
+            page.items.into_iter().map(|e| (e.index, e.item)).collect();
         s.total = page.total.max(items.last().map_or(0, |(i, _)| i + 1));
         let Some(first) = items.first().map(|(i, _)| *i) else {
             s.fetched = true;
@@ -757,7 +877,8 @@ impl SessionMirror {
 #[doc(hidden)]
 pub fn payload_json(r: &Reply) -> serde_json::Value {
     let mut v = serde_json::to_value(r).expect("a reply serializes");
-    v.get_mut("data").map_or(serde_json::Value::Null, serde_json::Value::take)
+    v.get_mut("data")
+        .map_or(serde_json::Value::Null, serde_json::Value::take)
 }
 
 #[cfg(test)]
@@ -822,8 +943,14 @@ mod tests {
         let kinds: Vec<_> = got.iter().map(|e| e.event.kind()).collect();
         assert_eq!(kinds, ["card_changed", "card_changed", "board_version"]);
         assert!(got.windows(2).all(|w| w[0].seq + 1 == w[1].seq));
-        let Event::CardChanged { card: c1 } = &got[0].event else { panic!() };
-        assert_eq!((c1.id, c1.lane), (1, Lane::Building), "the last change of a card wins");
+        let Event::CardChanged { card: c1 } = &got[0].event else {
+            panic!()
+        };
+        assert_eq!(
+            (c1.id, c1.lane),
+            (1, Lane::Building),
+            "the last change of a card wins"
+        );
         hub.flush(6);
         assert_eq!(c.poll().len(), 0, "an empty flush emits nothing");
     }
@@ -831,10 +958,21 @@ mod tests {
     #[test]
     fn mirror_orders_urgent_first_then_oldest() {
         let mut m = BoardMirror::default();
-        let env = |event| Envelope { v: PROTOCOL, seq: 1, ts: 0, event };
-        m.apply(env(Event::CardChanged { card: card(3, Lane::Inbox, false) }));
-        m.apply(env(Event::CardChanged { card: card(1, Lane::Inbox, false) }));
-        m.apply(env(Event::CardChanged { card: card(2, Lane::Inbox, true) }));
+        let env = |event| Envelope {
+            v: PROTOCOL,
+            seq: 1,
+            ts: 0,
+            event,
+        };
+        m.apply(env(Event::CardChanged {
+            card: card(3, Lane::Inbox, false),
+        }));
+        m.apply(env(Event::CardChanged {
+            card: card(1, Lane::Inbox, false),
+        }));
+        m.apply(env(Event::CardChanged {
+            card: card(2, Lane::Inbox, true),
+        }));
         let ids: Vec<_> = m.project("/p").iter().map(|c| c.id).collect();
         assert_eq!(ids, [2, 1, 3]);
         assert!(m.project("/other").is_empty());
@@ -844,9 +982,26 @@ mod tests {
     fn resync_asks_for_a_new_snapshot() {
         let mut m = BoardMirror::default();
         m.fetch_sent(RequestId(1));
-        m.apply(Envelope { v: PROTOCOL, seq: 1, ts: 0, event: Event::Reply { id: RequestId(1), reply: BoardSnapshotReply { version: 1, cards: vec![card(1, Lane::Inbox, false)] }.into() } });
+        m.apply(Envelope {
+            v: PROTOCOL,
+            seq: 1,
+            ts: 0,
+            event: Event::Reply {
+                id: RequestId(1),
+                reply: BoardSnapshotReply {
+                    version: 1,
+                    cards: vec![card(1, Lane::Inbox, false)],
+                }
+                .into(),
+            },
+        });
         assert!(m.loaded() && !m.needs_fetch());
-        m.apply(Envelope { v: PROTOCOL, seq: 2, ts: 0, event: Event::Resync { head_seq: 2 } });
+        m.apply(Envelope {
+            v: PROTOCOL,
+            seq: 2,
+            ts: 0,
+            event: Event::Resync { head_seq: 2 },
+        });
         assert!(m.needs_fetch());
     }
 }

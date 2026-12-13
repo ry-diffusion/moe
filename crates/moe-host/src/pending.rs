@@ -74,7 +74,11 @@ pub struct StoredRetry {
 
 impl Snapshot {
     pub fn is_empty(&self) -> bool {
-        self.queued.is_empty() && self.prompts.is_empty() && self.coord_queue.is_empty() && self.coord_later.is_empty() && self.retries.is_empty()
+        self.queued.is_empty()
+            && self.prompts.is_empty()
+            && self.coord_queue.is_empty()
+            && self.coord_later.is_empty()
+            && self.retries.is_empty()
     }
 
     pub fn to_json(&self) -> String {
@@ -107,7 +111,12 @@ pub struct StagedMessage {
 
 impl StagedMessage {
     pub fn of(m: &PendingMessage) -> Self {
-        Self { text: m.text.clone(), images: m.images.clone(), files: m.files.clone(), system: m.system.clone() }
+        Self {
+            text: m.text.clone(),
+            images: m.images.clone(),
+            files: m.files.clone(),
+            system: m.system.clone(),
+        }
     }
 }
 
@@ -124,7 +133,15 @@ impl Staged {
                 .into_iter()
                 .map(|m| StoredMessage {
                     text: m.text,
-                    images: m.images.iter().map(|i| StoredImg { mime: i.mime.clone(), b64: base64::engine::general_purpose::STANDARD.encode(&*i.bytes), design: i.design.as_deref().cloned() }).collect(),
+                    images: m
+                        .images
+                        .iter()
+                        .map(|i| StoredImg {
+                            mime: i.mime.clone(),
+                            b64: base64::engine::general_purpose::STANDARD.encode(&*i.bytes),
+                            design: i.design.as_deref().cloned(),
+                        })
+                        .collect(),
                     files: m.files,
                     system: m.system,
                 })
@@ -139,9 +156,18 @@ pub fn store_message(m: &PendingMessage) -> StoredMessage {
     let images = m
         .images
         .iter()
-        .map(|i| StoredImg { mime: i.mime.clone(), b64: base64::engine::general_purpose::STANDARD.encode(&*i.bytes), design: i.design.as_deref().cloned() })
+        .map(|i| StoredImg {
+            mime: i.mime.clone(),
+            b64: base64::engine::general_purpose::STANDARD.encode(&*i.bytes),
+            design: i.design.as_deref().cloned(),
+        })
         .collect();
-    StoredMessage { text: m.text.clone(), images, files: m.files.clone(), system: m.system.clone() }
+    StoredMessage {
+        text: m.text.clone(),
+        images,
+        files: m.files.clone(),
+        system: m.system.clone(),
+    }
 }
 
 pub fn load_message(m: &StoredMessage) -> PendingMessage {
@@ -158,11 +184,23 @@ pub fn load_message(m: &StoredMessage) -> PendingMessage {
 }
 
 pub fn store_routines(items: &[Routine]) -> Vec<StoredRoutine> {
-    items.iter().map(|r| StoredRoutine { key: r.key.clone(), line: r.line.clone() }).collect()
+    items
+        .iter()
+        .map(|r| StoredRoutine {
+            key: r.key.clone(),
+            line: r.line.clone(),
+        })
+        .collect()
 }
 
 pub fn load_routines(items: &[StoredRoutine]) -> Vec<Routine> {
-    items.iter().map(|r| Routine { key: r.key.clone(), line: r.line.clone() }).collect()
+    items
+        .iter()
+        .map(|r| Routine {
+            key: r.key.clone(),
+            line: r.line.clone(),
+        })
+        .collect()
 }
 
 #[cfg(test)]
@@ -171,10 +209,18 @@ mod tests {
 
     #[test]
     fn a_queued_message_keeps_its_files_across_a_restart() {
-        let files = vec![moe_core::FileRef { path: "/a/b.rs".into(), name: "b.rs".into(), size: 3, ..Default::default() }];
+        let files = vec![moe_core::FileRef {
+            path: "/a/b.rs".into(),
+            name: "b.rs".into(),
+            size: 3,
+            ..Default::default()
+        }];
         let m = PendingMessage::new("see".into(), vec![], None).with_files(files.clone());
         let stored = serde_json::to_string(&store_message(&m)).unwrap();
-        assert_eq!(load_message(&serde_json::from_str(&stored).unwrap()).files, files);
+        assert_eq!(
+            load_message(&serde_json::from_str(&stored).unwrap()).files,
+            files
+        );
         // A queue saved before files existed loads with none.
         let old: StoredMessage = serde_json::from_str(r#"{"text": "x", "images": []}"#).unwrap();
         assert_eq!(load_message(&old).files, []);
@@ -183,24 +229,47 @@ mod tests {
     #[test]
     fn round_trip_keeps_order_images_and_system_flag() {
         let mut img = Img::new("image/png", vec![1, 2, 3]);
-        img.design = Some(std::sync::Arc::new(moe_core::DesignMeta { doc: "d".into(), ..Default::default() }));
+        img.design = Some(std::sync::Arc::new(moe_core::DesignMeta {
+            doc: "d".into(),
+            ..Default::default()
+        }));
         let msgs = [
             PendingMessage::new("first".into(), vec![img], None),
             PendingMessage::new("second".into(), vec![], Some("note")),
             PendingMessage::new("third".into(), vec![], Some("migrate")),
         ];
         let mut snap = Snapshot::default();
-        snap.queued.insert("k1".into(), msgs.iter().map(store_message).collect());
-        snap.prompts.insert("k1".into(), vec![vec![serde_json::json!({"type":"text","text":"p1"})], vec![serde_json::json!({"type":"text","text":"p2"})]]);
-        snap.coord_queue.insert("c".into(), vec!["a".into(), "b".into()]);
-        snap.coord_later.insert("c".into(), store_routines(&[Routine { key: "1".into(), line: "x".into() }]));
+        snap.queued
+            .insert("k1".into(), msgs.iter().map(store_message).collect());
+        snap.prompts.insert(
+            "k1".into(),
+            vec![
+                vec![serde_json::json!({"type":"text","text":"p1"})],
+                vec![serde_json::json!({"type":"text","text":"p2"})],
+            ],
+        );
+        snap.coord_queue
+            .insert("c".into(), vec!["a".into(), "b".into()]);
+        snap.coord_later.insert(
+            "c".into(),
+            store_routines(&[Routine {
+                key: "1".into(),
+                line: "x".into(),
+            }]),
+        );
         let back = Snapshot::from_json(&snap.to_json());
         assert_eq!(back, snap);
         let loaded: Vec<PendingMessage> = back.queued["k1"].iter().map(load_message).collect();
-        assert_eq!(loaded.iter().map(|m| m.text.as_str()).collect::<Vec<_>>(), ["first", "second", "third"]);
+        assert_eq!(
+            loaded.iter().map(|m| m.text.as_str()).collect::<Vec<_>>(),
+            ["first", "second", "third"]
+        );
         assert_eq!(loaded[0].images.len(), 1);
         assert_eq!(&*loaded[0].images[0].bytes, &[1, 2, 3]);
-        assert_eq!(loaded[0].images[0].design.as_ref().map(|d| d.doc.as_str()), Some("d"));
+        assert_eq!(
+            loaded[0].images[0].design.as_ref().map(|d| d.doc.as_str()),
+            Some("d")
+        );
         assert_eq!(loaded[1].system.as_deref(), Some("note"));
         assert_eq!(loaded[2].system.as_deref(), Some("migrate"));
         assert!(loaded[0].system.is_none());

@@ -26,7 +26,16 @@ pub struct Watch {
 impl Watch {
     pub fn new(session: String, repo: &str, pr: u64, on_finish: &str) -> Result<Self, String> {
         let parts: Vec<_> = repo.split('/').collect();
-        if parts.len() != 2 || parts.iter().any(|p| p.is_empty() || p.len() > 100 || p.starts_with('-') || !p.bytes().all(|b| b.is_ascii_alphanumeric() || b"._-".contains(&b))) {
+        if parts.len() != 2
+            || parts.iter().any(|p| {
+                p.is_empty()
+                    || p.len() > 100
+                    || p.starts_with('-')
+                    || !p
+                        .bytes()
+                        .all(|b| b.is_ascii_alphanumeric() || b"._-".contains(&b))
+            })
+        {
             return Err("repo must be owner/repository on GitHub".into());
         }
         if pr == 0 || pr > i64::MAX as u64 {
@@ -35,75 +44,143 @@ impl Watch {
         if on_finish.chars().count() > 1000 {
             return Err("on_finish must be at most 1000 characters".into());
         }
-        Ok(Self { id: crate::store::new_key(), session, repo: repo.into(), pr, on_finish: on_finish.into(), started: moe_db::now(), errors: 0, result: None })
+        Ok(Self {
+            id: crate::store::new_key(),
+            session,
+            repo: repo.into(),
+            pr,
+            on_finish: on_finish.into(),
+            started: moe_db::now(),
+            errors: 0,
+            result: None,
+        })
     }
 
     pub fn apply(&mut self, outcome: Result<Option<String>, String>) {
-        if self.result.is_some() { return; }
+        if self.result.is_some() {
+            return;
+        }
         match outcome {
-            Ok(result) => { self.errors = 0; self.result = result; }
+            Ok(result) => {
+                self.errors = 0;
+                self.result = result;
+            }
             Err(error) => {
                 self.errors = self.errors.saturating_add(1);
                 if self.errors >= 3 {
-                    self.result = Some(format!("Monitoring stopped after 3 failed queries: {}", short(&error, 500)));
+                    self.result = Some(format!(
+                        "Monitoring stopped after 3 failed queries: {}",
+                        short(&error, 500)
+                    ));
                 }
             }
         }
     }
 
     pub fn message(&self) -> String {
-        format!("[moe] GitHub checks monitor {}: {}#{}\n{}\n{}", self.id, self.repo, self.pr, self.result.as_deref().unwrap_or_default(), self.on_finish)
+        format!(
+            "[moe] GitHub checks monitor {}: {}#{}\n{}\n{}",
+            self.id,
+            self.repo,
+            self.pr,
+            self.result.as_deref().unwrap_or_default(),
+            self.on_finish
+        )
     }
 }
 
 pub fn load() -> Vec<Watch> {
-    crate::store::read("load check monitors", |db| db.setting(SETTING)).flatten().and_then(|s| serde_json::from_str(&s).ok()).unwrap_or_default()
+    crate::store::read("load check monitors", |db| db.setting(SETTING))
+        .flatten()
+        .and_then(|s| serde_json::from_str(&s).ok())
+        .unwrap_or_default()
 }
 
 pub fn save(watches: &[Watch]) -> Result<(), String> {
     let text = serde_json::to_string(watches).map_err(|e| e.to_string())?;
     // Queued on moe-io like the other settings blobs; a failure is toasted by the store.
-    crate::store::send("save check monitors", move |db| db.set_setting(SETTING, &text));
+    crate::store::send("save check monitors", move |db| {
+        db.set_setting(SETTING, &text)
+    });
     Ok(())
 }
 
 pub fn probe(watch: &Watch) -> Result<Option<String>, String> {
     if moe_db::now().saturating_sub(watch.started) >= MAX_AGE {
-        return Ok(Some("Monitoring expired after 24 hours. Checks were not confirmed successful.".into()));
+        return Ok(Some(
+            "Monitoring expired after 24 hours. Checks were not confirmed successful.".into(),
+        ));
     }
-    let gh = moe_acp::which("gh").ok_or("gh is not installed; install and authenticate GitHub CLI")?;
+    let gh =
+        moe_acp::which("gh").ok_or("gh is not installed; install and authenticate GitHub CLI")?;
     let mut command = Command::new(gh);
-    command.args(["pr", "view", &watch.pr.to_string(), "--repo", &watch.repo, "--json", "headRefOid,state,url,statusCheckRollup"])
-        .env("GH_PROMPT_DISABLED", "1").env("GH_PAGER", "cat");
-    let (status, stdout, stderr) = crate::platform::run_in_process_group(command, "GitHub check monitor", Duration::from_secs(20))?;
-    if !status.success() { return Err(short(&stderr, 500)); }
-    let value = serde_json::from_str(&stdout).map_err(|e| format!("GitHub returned invalid JSON: {e}"))?;
+    command
+        .args([
+            "pr",
+            "view",
+            &watch.pr.to_string(),
+            "--repo",
+            &watch.repo,
+            "--json",
+            "headRefOid,state,url,statusCheckRollup",
+        ])
+        .env("GH_PROMPT_DISABLED", "1")
+        .env("GH_PAGER", "cat");
+    let (status, stdout, stderr) = crate::platform::run_in_process_group(
+        command,
+        "GitHub check monitor",
+        Duration::from_secs(20),
+    )?;
+    if !status.success() {
+        return Err(short(&stderr, 500));
+    }
+    let value =
+        serde_json::from_str(&stdout).map_err(|e| format!("GitHub returned invalid JSON: {e}"))?;
     snapshot(&value)
 }
 
-fn short(s: &str, n: usize) -> String { s.chars().take(n).collect() }
+fn short(s: &str, n: usize) -> String {
+    s.chars().take(n).collect()
+}
 
 fn snapshot(pr: &Value) -> Result<Option<String>, String> {
-    let head = pr["headRefOid"].as_str().filter(|s| s.len() == 40 && s.bytes().all(|b| b.is_ascii_hexdigit())).ok_or("GitHub returned no valid head SHA")?;
+    let head = pr["headRefOid"]
+        .as_str()
+        .filter(|s| s.len() == 40 && s.bytes().all(|b| b.is_ascii_hexdigit()))
+        .ok_or("GitHub returned no valid head SHA")?;
     let state = pr["state"].as_str().ok_or("GitHub returned no PR state")?;
     let link = pr["url"].as_str().unwrap_or_default();
     if state == "CLOSED" || state == "MERGED" {
         return Ok(Some(format!("PR is {state}. Head: {head}. {link}")));
     }
-    if state != "OPEN" { return Err(format!("Unknown PR state: {state}")); }
-    let checks = pr["statusCheckRollup"].as_array().ok_or("GitHub returned no check list")?;
-    if checks.is_empty() { return Ok(None); }
+    if state != "OPEN" {
+        return Err(format!("Unknown PR state: {state}"));
+    }
+    let checks = pr["statusCheckRollup"]
+        .as_array()
+        .ok_or("GitHub returned no check list")?;
+    if checks.is_empty() {
+        return Ok(None);
+    }
     let mut pending = false;
     let mut failed = vec![];
     for check in checks {
         let conclusion = if check["status"].as_str() == Some("COMPLETED") {
             check["conclusion"].as_str().unwrap_or_default()
-        } else if let Some(state) = check["state"].as_str() { state }
-        else { pending = true; continue };
+        } else if let Some(state) = check["state"].as_str() {
+            state
+        } else {
+            pending = true;
+            continue;
+        };
         match conclusion {
             "SUCCESS" | "NEUTRAL" | "SKIPPED" => {}
-            "FAILURE" | "ERROR" | "CANCELLED" | "TIMED_OUT" | "ACTION_REQUIRED" | "STARTUP_FAILURE" | "STALE" => {
-                let name = check["name"].as_str().or(check["context"].as_str()).unwrap_or("check");
+            "FAILURE" | "ERROR" | "CANCELLED" | "TIMED_OUT" | "ACTION_REQUIRED"
+            | "STARTUP_FAILURE" | "STALE" => {
+                let name = check["name"]
+                    .as_str()
+                    .or(check["context"].as_str())
+                    .unwrap_or("check");
                 failed.push(format!("{:?}: {conclusion}", short(name, 160)));
             }
             "PENDING" | "EXPECTED" | "" => pending = true,
@@ -111,9 +188,17 @@ fn snapshot(pr: &Value) -> Result<Option<String>, String> {
         }
     }
     if !failed.is_empty() {
-        return Ok(Some(format!("Checks failed: {}. Head: {head}. {link}", failed.into_iter().take(16).collect::<Vec<_>>().join("; "))));
+        return Ok(Some(format!(
+            "Checks failed: {}. Head: {head}. {link}",
+            failed.into_iter().take(16).collect::<Vec<_>>().join("; ")
+        )));
     }
-    Ok((!pending).then(|| format!("All {} checks passed (success, neutral or skipped). Head: {head}. {link}", checks.len())))
+    Ok((!pending).then(|| {
+        format!(
+            "All {} checks passed (success, neutral or skipped). Head: {head}. {link}",
+            checks.len()
+        )
+    }))
 }
 
 #[cfg(test)]
@@ -128,8 +213,18 @@ mod tests {
     #[test]
     fn waits_for_every_check_and_never_calls_an_empty_list_successful() {
         assert_eq!(snapshot(&pr(json!([]))).unwrap(), None);
-        assert_eq!(snapshot(&pr(json!([{"status":"COMPLETED","conclusion":"SUCCESS"},{"status":"IN_PROGRESS"}]))).unwrap(), None);
-        let done = snapshot(&pr(json!([{"status":"COMPLETED","conclusion":"SUCCESS"},{"state":"SUCCESS"}]))).unwrap().unwrap();
+        assert_eq!(
+            snapshot(&pr(
+                json!([{"status":"COMPLETED","conclusion":"SUCCESS"},{"status":"IN_PROGRESS"}])
+            ))
+            .unwrap(),
+            None
+        );
+        let done = snapshot(&pr(
+            json!([{"status":"COMPLETED","conclusion":"SUCCESS"},{"state":"SUCCESS"}]),
+        ))
+        .unwrap()
+        .unwrap();
         assert!(done.contains("All 2 checks passed"));
         assert!(done.contains("1234567890123456789012345678901234567890"));
     }
@@ -155,10 +250,13 @@ mod tests {
         watch.apply(Err("offline".into()));
         watch.apply(Err("offline".into()));
         assert!(watch.result.is_none());
-        let mut restored: Watch = serde_json::from_str(&serde_json::to_string(&watch).unwrap()).unwrap();
+        let mut restored: Watch =
+            serde_json::from_str(&serde_json::to_string(&watch).unwrap()).unwrap();
         restored.apply(Ok(None));
         assert_eq!(restored.errors, 0);
-        for _ in 0..3 { restored.apply(Err("offline".into())); }
+        for _ in 0..3 {
+            restored.apply(Err("offline".into()));
+        }
         assert!(restored.result.is_some());
         restored.apply(Ok(None));
         assert!(restored.result.is_some());

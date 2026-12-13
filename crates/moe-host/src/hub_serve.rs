@@ -23,15 +23,30 @@ impl Host {
         }
         let ts = u64::try_from(moe_db::now()).unwrap_or(0) * 1000;
         let mut work = hub.take_deferred();
-        work.extend(hub.take_commands().into_iter().map(|(cid, id, cmd)| (cid, id, cmd, 0)));
+        work.extend(
+            hub.take_commands()
+                .into_iter()
+                .map(|(cid, id, cmd)| (cid, id, cmd, 0)),
+        );
         let mut to_shell = false;
         for (cid, id, cmd, tries) in work {
             tracing::debug!(%id, kind = cmd.kind(), tries, "in-process command");
             // A read of a transcript that is not in memory (an archived session) starts its load and waits for it.
             if let Some(sid) = self.unloaded_target(&cmd) {
-                let gone = tries > 0 && self.session(sid).is_some_and(|s| !s.transcript_loading && !s.transcript_loaded);
+                let gone = tries > 0
+                    && self
+                        .session(sid)
+                        .is_some_and(|s| !s.transcript_loading && !s.transcript_loaded);
                 if gone {
-                    hub.reply(cid, id, Err(ProtoError::new(ErrorCode::NotFound, "the stored transcript was not found")), ts);
+                    hub.reply(
+                        cid,
+                        id,
+                        Err(ProtoError::new(
+                            ErrorCode::NotFound,
+                            "the stored transcript was not found",
+                        )),
+                        ts,
+                    );
                 } else {
                     if let Some(Edited::Key(Some(key))) = self.edit(sid, SessionEdit::BeginLoad) {
                         self.load_transcripts_bg::<()>("load transcript", vec![key], None::<fn()>);
@@ -41,7 +56,10 @@ impl Host {
                 continue;
             }
             if is_shell_command(&cmd) {
-                shell.lock().unwrap_or_else(std::sync::PoisonError::into_inner).push((cid, id, cmd));
+                shell
+                    .lock()
+                    .unwrap_or_else(std::sync::PoisonError::into_inner)
+                    .push((cid, id, cmd));
                 to_shell = true;
             } else {
                 let r = self.read_command(&cmd, None, hub.board_version());
@@ -63,7 +81,11 @@ impl Host {
     /// client of the desktop and a WebSocket connection of the daemon are both clients of the same hub, so both get these answers.
     pub fn serve_hub_headless(&mut self, hub: &Hub, shell: &Shell) {
         self.serve_hub(hub, shell);
-        let queued = std::mem::take(&mut *shell.lock().unwrap_or_else(std::sync::PoisonError::into_inner));
+        let queued = std::mem::take(
+            &mut *shell
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner),
+        );
         if queued.is_empty() {
             return;
         }
@@ -84,26 +106,54 @@ impl Host {
     fn headless_command(&mut self, cmd: &Command) -> Result<moe_proto::Reply, ProtoError> {
         use crate::mcp_rules::Delivery;
         use crate::write::{delivered, missing, priority_code, refused};
-        let unavailable = |what: &str| ProtoError::new(ErrorCode::NotAvailable, format!("{what}: {}", crate::read::NOT_AVAILABLE));
+        let unavailable = |what: &str| {
+            ProtoError::new(
+                ErrorCode::NotAvailable,
+                format!("{what}: {}", crate::read::NOT_AVAILABLE),
+            )
+        };
         match cmd {
-            Command::Send { session_id, message, priority, images, files } => {
+            Command::Send {
+                session_id,
+                message,
+                priority,
+                images,
+                files,
+            } => {
                 if !images.is_empty() {
                     return Err(unavailable("send with images"));
                 }
                 let id = self.resolve_session(session_id, None).map_err(missing)?;
-                let how = self.delivery_how(true, id, priority_code(*priority)).map_err(refused)?;
+                let how = self
+                    .delivery_how(true, id, priority_code(*priority))
+                    .map_err(refused)?;
                 match how {
-                    Delivery::Send => self.send_prompt(id, message.clone(), Vec::new(), files.clone(), None),
+                    Delivery::Send => {
+                        self.send_prompt(id, message.clone(), Vec::new(), files.clone(), None)
+                    }
                     Delivery::Queue => {
-                        let message = crate::session::PendingMessage::new(message.clone(), Vec::new(), None).with_files(files.clone());
-                        self.edit(id, SessionEdit::Enqueue { message, place: crate::edit::Place::Back }).ok_or_else(|| missing("no such session"))?;
+                        let message =
+                            crate::session::PendingMessage::new(message.clone(), Vec::new(), None)
+                                .with_files(files.clone());
+                        self.edit(
+                            id,
+                            SessionEdit::Enqueue {
+                                message,
+                                place: crate::edit::Place::Back,
+                            },
+                        )
+                        .ok_or_else(|| missing("no such session"))?;
                         self.persist_pending();
                     }
                     Delivery::Steer => return Err(unavailable("send into a running turn")),
                     Delivery::Interrupt => return Err(unavailable("send with priority now")),
                 }
                 let (kind, text) = delivered(how, id);
-                Ok(moe_proto::Delivered { delivery: kind.to_string(), message: text }.into())
+                Ok(moe_proto::Delivered {
+                    delivery: kind.to_string(),
+                    message: text,
+                }
+                .into())
             }
             other => Err(unavailable(other.kind())),
         }
@@ -133,12 +183,14 @@ pub fn is_shell_command(cmd: &Command) -> bool {
     )
 }
 
-
 /// The events for what changed in the sessions since the followers were last told (see [`SeenSession`]):
 /// a new or changed session is `SessionUpserted`, a new status `StatusChanged`, each new transcript item
 /// `ItemAppended`, a changed last item `ItemUpdated`. A session seen for the first time gets only its
 /// `SessionUpserted`: the transcript comes by `GetSession`/`GetTranscriptPage`.
-fn diff_sessions(host: &Host, seen: &mut std::collections::HashMap<String, SeenSession>) -> Vec<moe_proto::Event> {
+fn diff_sessions(
+    host: &Host,
+    seen: &mut std::collections::HashMap<String, SeenSession>,
+) -> Vec<moe_proto::Event> {
     use moe_proto::Event;
     let mut out = Vec::new();
     for s in &host.sessions {
@@ -146,8 +198,19 @@ fn diff_sessions(host: &Host, seen: &mut std::collections::HashMap<String, SeenS
         let s: &dyn moe_proto::SessionRead = s;
         let (items, key) = (&s.transcript().items, info.session_id.clone());
         let Some(old) = seen.get_mut(&key) else {
-            out.push(Event::SessionUpserted { session: info.clone() });
-            seen.insert(key, SeenSession { info, loaded: s.transcript_loaded(), items: items.len(), last_item: items.last().cloned(), open_permissions: Vec::new() });
+            out.push(Event::SessionUpserted {
+                session: info.clone(),
+            });
+            seen.insert(
+                key,
+                SeenSession {
+                    info,
+                    loaded: s.transcript_loaded(),
+                    items: items.len(),
+                    last_item: items.last().cloned(),
+                    open_permissions: Vec::new(),
+                },
+            );
             continue;
         };
         // A transcript that just came in from the store is not an append: followers read it by page.
@@ -158,34 +221,57 @@ fn diff_sessions(host: &Host, seen: &mut std::collections::HashMap<String, SeenS
             old.open_permissions.clear();
         }
         if old.info.status != info.status {
-            out.push(Event::StatusChanged { session_id: key.clone(), status: info.status });
+            out.push(Event::StatusChanged {
+                session_id: key.clone(),
+                status: info.status,
+            });
         }
         if old.info != info {
-            out.push(Event::SessionUpserted { session: info.clone() });
+            out.push(Event::SessionUpserted {
+                session: info.clone(),
+            });
         }
         if items.len() > old.items {
             for (index, item) in items.iter().enumerate().skip(old.items) {
-                out.push(Event::ItemAppended { session_id: key.clone(), index, item: item.clone() });
+                out.push(Event::ItemAppended {
+                    session_id: key.clone(),
+                    index,
+                    item: item.clone(),
+                });
                 // A request still waiting for an answer (the auto-answer rules have already had their say).
                 if let moe_proto::Item::Permission(p) = item
                     && p.answer.is_none()
                 {
-                    out.push(Event::PermissionRequested { session_id: key.clone(), index, permission: p.clone() });
+                    out.push(Event::PermissionRequested {
+                        session_id: key.clone(),
+                        index,
+                        permission: p.clone(),
+                    });
                     old.open_permissions.push(index);
                 }
             }
         } else if let (Some(last), true) = (items.last(), items.len() == old.items)
             && old.last_item.as_ref() != Some(last)
         {
-            out.push(Event::ItemUpdated { session_id: key.clone(), index: items.len() - 1, item: last.clone() });
+            out.push(Event::ItemUpdated {
+                session_id: key.clone(),
+                index: items.len() - 1,
+                item: last.clone(),
+            });
         }
         // An answered request that is no longer the last item still changed: say so once.
         let last = items.len().wrapping_sub(1);
         let answered: Vec<usize> = old.open_permissions.iter().copied().filter(|i| !matches!(items.get(*i), Some(moe_proto::Item::Permission(p)) if p.answer.is_none())).collect();
         for index in answered {
             old.open_permissions.retain(|i| *i != index);
-            if index != last && let Some(item) = items.get(index) {
-                out.push(Event::ItemUpdated { session_id: key.clone(), index, item: item.clone() });
+            if index != last
+                && let Some(item) = items.get(index)
+            {
+                out.push(Event::ItemUpdated {
+                    session_id: key.clone(),
+                    index,
+                    item: item.clone(),
+                });
             }
         }
         if items.len() != old.items || old.last_item.as_ref() != items.last() {
@@ -197,4 +283,3 @@ fn diff_sessions(host: &Host, seen: &mut std::collections::HashMap<String, SeenS
     seen.retain(|k, _| host.sessions.iter().any(|s| s.key == *k));
     out
 }
-

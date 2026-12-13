@@ -9,12 +9,26 @@ use moe_core::Item;
 use serde_json::{Value, json};
 
 use crate::host::Host;
-use crate::mcp_rules::{Caller, ListArgs, ListQuery, ListRow, LAST_MESSAGE_CUT, authenticate_checked, cut_text, resolve_target, select_sessions};
+use crate::mcp_rules::{
+    Caller, LAST_MESSAGE_CUT, ListArgs, ListQuery, ListRow, authenticate_checked, cut_text,
+    resolve_target, select_sessions,
+};
 use crate::session::Session;
 
 /// The tools whose answer needs git, `df` or file reads: they reply through a background step.
 pub fn is_deferred_tool(tool: &str) -> bool {
-    matches!(tool, "board_list" | "board_add" | "board_move" | "board_link_design" | "board_design_reply" | "set_base_branch" | "adr" | "spawn_worker" | "integrate")
+    matches!(
+        tool,
+        "board_list"
+            | "board_add"
+            | "board_move"
+            | "board_link_design"
+            | "board_design_reply"
+            | "set_base_branch"
+            | "adr"
+            | "spawn_worker"
+            | "integrate"
+    )
 }
 
 /// Everything a sessions-MCP call needs from the Host before the shell touches it (card #537): decided in one actor message, so the UI thread
@@ -45,8 +59,15 @@ pub struct Planned {
 
 /// The one role guard of the sessions MCP; `board_tool` keeps only the own-card/epoch check.
 pub fn check_role(tool: &str, args: &Value, role: &str) -> Result<(), String> {
-    let card = args["card"].as_i64().or_else(|| args["card"].as_str().and_then(|s| s.trim_start_matches('#').parse().ok()));
-    let from_lane = card.filter(|_| tool == "board_move").and_then(|c| crate::store::read("card", |db| db.card(c))).map(|c| c.lane);
+    let card = args["card"].as_i64().or_else(|| {
+        args["card"]
+            .as_str()
+            .and_then(|s| s.trim_start_matches('#').parse().ok())
+    });
+    let from_lane = card
+        .filter(|_| tool == "board_move")
+        .and_then(|c| crate::store::read("card", |db| db.card(c)))
+        .map(|c| c.lane);
     crate::orchestra::cards::tool_allowed(role, tool, from_lane.as_deref(), args["lane"].as_str())
 }
 
@@ -55,7 +76,12 @@ impl Host {
     pub fn project_of(&self, sid: u64) -> Option<PathBuf> {
         let s = self.session(sid)?;
         // The cards cache is rebuilt on every board change; the database is only asked for a card it lacks.
-        let card = s.card_id.and_then(|id| self.cards_by_id.get(&id).cloned().or_else(|| crate::store::read("card", |db| db.card(id))));
+        let card = s.card_id.and_then(|id| {
+            self.cards_by_id
+                .get(&id)
+                .cloned()
+                .or_else(|| crate::store::read("card", |db| db.card(id)))
+        });
         match card {
             Some(c) => Some(PathBuf::from(c.project)),
             None => Some(s.cwd.clone()),
@@ -64,35 +90,78 @@ impl Host {
 
     /// Who made an MCP call, proven by its token (see `authenticate_checked`).
     pub fn authenticate_call(&self, tool: &str, from: Option<&str>, token: Option<&str>) -> Caller {
-        let sessions: Vec<(u64, &str, &str)> = self.sessions.iter().map(|s| (s.id, s.key.as_str(), s.role.as_str())).collect();
+        let sessions: Vec<(u64, &str, &str)> = self
+            .sessions
+            .iter()
+            .map(|s| (s.id, s.key.as_str(), s.role.as_str()))
+            .collect();
         let tokens = crate::store::read("session tokens", moe_db::Db::session_tokens);
         let c = authenticate_checked(&sessions, tokens.as_deref(), from, token);
         if c.session.is_none() {
-            tracing::warn!(tool, ?from, has_token = token.is_some(), "sessions MCP caller is not a proven session; limited to the untrusted role");
+            tracing::warn!(
+                tool,
+                ?from,
+                has_token = token.is_some(),
+                "sessions MCP caller is not a proven session; limited to the untrusted role"
+            );
         }
         c
     }
 
     /// The Host's half of a sessions-MCP call (card #537): who called, the role guard, the target session and the tools that only read sessions.
-    pub fn mcp_prepare(&mut self, tool: &str, args: &Value, from: Option<&str>, token: Option<&str>) -> McpPrepared {
+    pub fn mcp_prepare(
+        &mut self,
+        tool: &str,
+        args: &Value,
+        from: Option<&str>,
+        token: Option<&str>,
+    ) -> McpPrepared {
         let auth = self.authenticate_call(tool, from, token);
         let refused = check_role(tool, args, &auth.role);
-        let mut prepared = McpPrepared { auth, refused, target: None, text: None, delivery: None, stop: None };
+        let mut prepared = McpPrepared {
+            auth,
+            refused,
+            target: None,
+            text: None,
+            delivery: None,
+            stop: None,
+        };
         if prepared.refused.is_err() {
             return prepared;
         }
         let caller = prepared.auth.session;
-        let target = || args["session_id"].as_str().ok_or_else(|| "session_id is required".to_string()).and_then(|v| self.resolve_session(v, caller));
+        let target = || {
+            args["session_id"]
+                .as_str()
+                .ok_or_else(|| "session_id is required".to_string())
+                .and_then(|v| self.resolve_session(v, caller))
+        };
         match tool {
             "list_sessions" => {
-                let q = ListArgs { all: args["all"].as_bool(), status: args["status"].as_str(), project: args["project"].as_str(), session_id: args["session_id"].as_str() };
-                prepared.text = Some(self.list_sessions_data(caller, &q).map(|(note, list)| match note {
-                    Some(n) => format!("{n}\n{}", serde_json::to_string_pretty(&list).unwrap_or_default()),
-                    None => serde_json::to_string_pretty(&list).unwrap_or_default(),
-                }));
+                let q = ListArgs {
+                    all: args["all"].as_bool(),
+                    status: args["status"].as_str(),
+                    project: args["project"].as_str(),
+                    session_id: args["session_id"].as_str(),
+                };
+                prepared.text =
+                    Some(
+                        self.list_sessions_data(caller, &q)
+                            .map(|(note, list)| match note {
+                                Some(n) => format!(
+                                    "{n}\n{}",
+                                    serde_json::to_string_pretty(&list).unwrap_or_default()
+                                ),
+                                None => serde_json::to_string_pretty(&list).unwrap_or_default(),
+                            }),
+                    );
             }
             "get_session" => {
-                prepared.text = Some(target().and_then(|id| self.session_data(id)).map(|info| serde_json::to_string_pretty(&info).unwrap_or_default()));
+                prepared.text = Some(
+                    target()
+                        .and_then(|id| self.session_data(id))
+                        .map(|info| serde_json::to_string_pretty(&info).unwrap_or_default()),
+                );
             }
             "send_message" => {
                 let target = target();
@@ -100,7 +169,14 @@ impl Host {
                 if let (Ok(id), Some(_)) = (&target, args["message"].as_str()) {
                     let id = *id;
                     let unarchived = self.auto_unarchive(id);
-                    prepared.delivery = Some(self.delivery_how(false, id, args["priority"].as_str().unwrap_or("next")).map(|how| Planned { how, sender: self.sender_label(caller), unarchived }));
+                    prepared.delivery = Some(
+                        self.delivery_how(false, id, args["priority"].as_str().unwrap_or("next"))
+                            .map(|how| Planned {
+                                how,
+                                sender: self.sender_label(caller),
+                                unarchived,
+                            }),
+                    );
                 }
                 prepared.target = Some(target);
             }
@@ -111,7 +187,10 @@ impl Host {
                 }
                 prepared.target = Some(target);
             }
-            "dismiss_task" => prepared.target = Some(target().and_then(|id| self.may_dismiss(caller, id).map(|()| id))),
+            "dismiss_task" => {
+                prepared.target =
+                    Some(target().and_then(|id| self.may_dismiss(caller, id).map(|()| id)))
+            }
             _ => {}
         }
         prepared
@@ -131,9 +210,21 @@ impl Host {
                 "idle" => moe_proto::SessionStatus::Idle,
                 _ => moe_proto::SessionStatus::Closed,
             },
-            parent: s.parent.and_then(|p| self.sessions.iter().find(|x| x.id == p)).map(|p| p.key.clone()),
-            plan: s.t.plan().unwrap_or_default().iter().map(moe_proto::PlanStep::from).collect(),
-            last_message: s.t.last_agent_text().map(|t| cut.map_or_else(|| t.to_string(), |n| cut_text(t, n))),
+            parent: s
+                .parent
+                .and_then(|p| self.sessions.iter().find(|x| x.id == p))
+                .map(|p| p.key.clone()),
+            plan: s
+                .t
+                .plan()
+                .unwrap_or_default()
+                .iter()
+                .map(moe_proto::PlanStep::from)
+                .collect(),
+            last_message: s
+                .t
+                .last_agent_text()
+                .map(|t| cut.map_or_else(|| t.to_string(), |n| cut_text(t, n))),
             turns: s.t.usage.turns,
             tokens: s.t.usage.tokens,
         }
@@ -147,27 +238,63 @@ impl Host {
     /// session. The one resolver of the sessions MCP and the in-process client.
     pub fn resolve_session(&self, v: &str, caller: Option<u64>) -> Result<u64, String> {
         let me = caller.and_then(|c| self.session(c));
-        let orchestrators: Vec<u64> = caller
-            .and_then(|c| self.project_of(c))
-            .map_or_default(|p| self.sessions.iter().filter(|s| s.role == "coordinator" && s.cwd == p && !s.archived).map(|s| s.id).collect());
-        let live: Vec<(u64, &str, String)> = self.sessions.iter().map(|s| (s.id, s.key.as_str(), s.display_title().to_string())).collect();
-        let live: Vec<(u64, &str, &str)> = live.iter().map(|(i, k, t)| (*i, *k, t.as_str())).collect();
+        let orchestrators: Vec<u64> = caller.and_then(|c| self.project_of(c)).map_or_default(|p| {
+            self.sessions
+                .iter()
+                .filter(|s| s.role == "coordinator" && s.cwd == p && !s.archived)
+                .map(|s| s.id)
+                .collect()
+        });
+        let live: Vec<(u64, &str, String)> = self
+            .sessions
+            .iter()
+            .map(|s| (s.id, s.key.as_str(), s.display_title().to_string()))
+            .collect();
+        let live: Vec<(u64, &str, &str)> =
+            live.iter().map(|(i, k, t)| (*i, *k, t.as_str())).collect();
         resolve_target(v, &live, &orchestrators, me.and_then(|m| m.parent))
     }
 
     /// `list_sessions`: the optional note ("3 of 9 sessions shown...") and the sessions. One entry in full
     /// (no note) when asked by `session_id`; otherwise the lean default (live + the caller's children).
-    pub fn list_sessions_data(&self, caller: Option<u64>, a: &ListArgs) -> Result<(Option<String>, Vec<moe_proto::SessionInfo>), String> {
+    pub fn list_sessions_data(
+        &self,
+        caller: Option<u64>,
+        a: &ListArgs,
+    ) -> Result<(Option<String>, Vec<moe_proto::SessionInfo>), String> {
         if let Some(key) = a.session_id {
             let id = self.resolve_session(key, caller)?;
             return Ok((None, vec![self.session_data(id)?]));
         }
-        let rows: Vec<ListRow> = self.sessions.iter().map(|s| ListRow { status: s.status(), parent: s.parent, folder: s.folder(), cwd: s.cwd.display().to_string() }).collect();
-        let q = ListQuery { all: a.all.unwrap_or(false), status: a.status, project: a.project };
+        let rows: Vec<ListRow> = self
+            .sessions
+            .iter()
+            .map(|s| ListRow {
+                status: s.status(),
+                parent: s.parent,
+                folder: s.folder(),
+                cwd: s.cwd.display().to_string(),
+            })
+            .collect();
+        let q = ListQuery {
+            all: a.all.unwrap_or(false),
+            status: a.status,
+            project: a.project,
+        };
         let picked = select_sessions(&rows, caller, &q);
         let total = rows.len();
-        let list: Vec<moe_proto::SessionInfo> = picked.iter().map(|&i| self.session_info(&self.sessions[i], Some(LAST_MESSAGE_CUT))).collect();
-        let note = if picked.len() < total && !q.all { format!("{} of {total} sessions shown (live ones and your children, last_message cut to {LAST_MESSAGE_CUT} chars); all:true lists every one, session_id gives one in full", picked.len()) } else { format!("{} sessions", picked.len()) };
+        let list: Vec<moe_proto::SessionInfo> = picked
+            .iter()
+            .map(|&i| self.session_info(&self.sessions[i], Some(LAST_MESSAGE_CUT)))
+            .collect();
+        let note = if picked.len() < total && !q.all {
+            format!(
+                "{} of {total} sessions shown (live ones and your children, last_message cut to {LAST_MESSAGE_CUT} chars); all:true lists every one, session_id gives one in full",
+                picked.len()
+            )
+        } else {
+            format!("{} sessions", picked.len())
+        };
         Ok((Some(note), list))
     }
 
@@ -189,29 +316,62 @@ impl Host {
     /// `artifact`: publishes (or updates) an artifact in the calling session's transcript. The shell saves and repaints.
     pub fn publish_artifact(&mut self, from: Option<u64>, a: &Value) -> Result<String, String> {
         let sid = from.ok_or("artifacts are published from inside a Moe session")?;
-        let content = a["content"].as_str().ok_or("content is required")?.to_string();
+        let content = a["content"]
+            .as_str()
+            .ok_or("content is required")?
+            .to_string();
         let kind = a["kind"].as_str().unwrap_or("");
         if !kind.is_empty() && !moe_core::artifact::KINDS.contains(&kind) {
-            return Err(format!("kind must be one of {:?}", moe_core::artifact::KINDS));
+            return Err(format!(
+                "kind must be one of {:?}",
+                moe_core::artifact::KINDS
+            ));
         }
         let s = self.session_mut(sid).ok_or("calling session is gone")?;
-        let art = s.t.publish(a["id"].as_str(), kind, a["title"].as_str().unwrap_or(""), content);
+        let art = s.t.publish(
+            a["id"].as_str(),
+            kind,
+            a["title"].as_str().unwrap_or(""),
+            content,
+        );
         tracing::info!(sid, id = %art.id, version = art.version, kind = %art.kind, "artifact published");
-        Ok(format!("Artifact {} v{} ({}) is shown in Moe as a card; update it with id \"{}\".", art.title, art.version, art.kind, art.id))
+        Ok(format!(
+            "Artifact {} v{} ({}) is shown in Moe as a card; update it with id \"{}\".",
+            art.title, art.version, art.kind, art.id
+        ))
     }
 
     /// `update_plan`, `mark_chapter` and `wrap_up`: they edit the calling session's transcript.
-    pub fn transcript_tool(&mut self, tool: &str, from: Option<u64>, a: &Value) -> Result<String, String> {
+    pub fn transcript_tool(
+        &mut self,
+        tool: &str,
+        from: Option<u64>,
+        a: &Value,
+    ) -> Result<String, String> {
         let sid = from.ok_or("this tool only works from inside a Moe session")?;
         let s = self.session_mut(sid).ok_or("calling session is gone")?;
         match tool {
             "update_plan" => {
-                let entries: Vec<Value> = a["items"].as_array().or(a["entries"].as_array()).cloned().unwrap_or_default();
+                let entries: Vec<Value> = a["items"]
+                    .as_array()
+                    .or(a["entries"].as_array())
+                    .cloned()
+                    .unwrap_or_default();
                 let entries: Vec<Value> = entries.iter().map(|e| json!({"content": e["content"].as_str().or(e["title"].as_str()).unwrap_or_default(), "status": e["status"].as_str().unwrap_or("pending")})).collect();
                 s.t.apply(&json!({"update": {"sessionUpdate": "plan", "entries": entries}}));
             }
-            "mark_chapter" => s.t.items.push(Item::Chapter { title: a["title"].as_str().unwrap_or_default().to_string() }),
-            _ => s.t.items.push(Item::Chapter { title: format!("✓ {}", a["recap"].as_str().or(a["summary"].as_str()).unwrap_or_default()) }),
+            "mark_chapter" => s.t.items.push(Item::Chapter {
+                title: a["title"].as_str().unwrap_or_default().to_string(),
+            }),
+            _ => s.t.items.push(Item::Chapter {
+                title: format!(
+                    "✓ {}",
+                    a["recap"]
+                        .as_str()
+                        .or(a["summary"].as_str())
+                        .unwrap_or_default()
+                ),
+            }),
         }
         Ok("ok".into())
     }
@@ -223,7 +383,17 @@ mod tests {
 
     #[test]
     fn only_the_git_and_disk_tools_are_deferred() {
-        for t in ["board_list", "board_add", "board_move", "board_link_design", "board_design_reply", "set_base_branch", "adr", "spawn_worker", "integrate"] {
+        for t in [
+            "board_list",
+            "board_add",
+            "board_move",
+            "board_link_design",
+            "board_design_reply",
+            "set_base_branch",
+            "adr",
+            "spawn_worker",
+            "integrate",
+        ] {
             assert!(is_deferred_tool(t), "{t}");
         }
         for t in ["send_message", "list_sessions"] {
@@ -235,9 +405,21 @@ mod tests {
     #[test]
     fn an_unproven_caller_reaches_no_session_tool() {
         let mut h = Host::new();
-        assert_eq!(h.publish_artifact(None, &json!({"content": "x"})).unwrap_err(), "artifacts are published from inside a Moe session");
-        assert_eq!(h.transcript_tool("mark_chapter", None, &json!({})).unwrap_err(), "this tool only works from inside a Moe session");
-        assert_eq!(h.transcript_tool("mark_chapter", Some(9), &json!({})).unwrap_err(), "calling session is gone");
+        assert_eq!(
+            h.publish_artifact(None, &json!({"content": "x"}))
+                .unwrap_err(),
+            "artifacts are published from inside a Moe session"
+        );
+        assert_eq!(
+            h.transcript_tool("mark_chapter", None, &json!({}))
+                .unwrap_err(),
+            "this tool only works from inside a Moe session"
+        );
+        assert_eq!(
+            h.transcript_tool("mark_chapter", Some(9), &json!({}))
+                .unwrap_err(),
+            "calling session is gone"
+        );
         assert_eq!(h.session_data(9).unwrap_err(), "no such session");
         assert_eq!(h.may_dismiss(None, 9).unwrap_err(), "no such session");
         assert_eq!(h.project_of(9), None);
