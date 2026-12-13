@@ -338,7 +338,7 @@ pub fn seed_loaded(key: &str, t: &Transcript, seed: Seed) {
 }
 
 /// Whether the writer was already sent exactly these items (nothing changed since the last save).
-fn items_in_sync(key: &str, t: &Transcript) -> bool {
+pub(crate) fn items_in_sync(key: &str, t: &Transcript) -> bool {
     let sent = SENT.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
     sent.get(key).is_some_and(|c| c.len() == t.items.blocks().len() && t.items.blocks().zip(c).all(|(a, b)| a == b.as_slice()))
 }
@@ -476,6 +476,12 @@ impl Default for Snapshot {
 
 /// Whether the writer decided on slices this run: 0 undecided, 1 slices, 2 inline.
 static CHUNKED: std::sync::atomic::AtomicU8 = std::sync::atomic::AtomicU8::new(0);
+
+/// Tests of other modules that read what a save sent (`items_in_sync`) need the partial-save path on.
+#[cfg(test)]
+pub(crate) fn chunked_for_tests() {
+    CHUNKED.store(1, std::sync::atomic::Ordering::SeqCst);
+}
 
 /// The slices as last sent to the writer, per session: the main thread compares against it (no
 /// allocation) and clones only what differs. Forgotten on delete or when the writer fails, so
