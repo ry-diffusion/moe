@@ -7,7 +7,7 @@ use gpui::{
     ease_out_quint, img, relative};
 use crate::shimmer::ShimmerText;
 use gpui::component::{h_flex, v_flex};
-use moe_core::{Img, Item, ToolStatus};
+use moe_core::{Decision, Img, Item, ToolStatus};
 
 use crate::app::Moe;
 use crate::ph;
@@ -34,12 +34,49 @@ pub(crate) fn transcript_rows(items: &moe_core::Items) -> Vec<(usize, usize)> {
             rows.push((start, i));
             continue;
         }
+        if matches!(items[i], Item::Agent { .. }) {
+            i = agent_run_end(items, i);
+            rows.push((start, i));
+            continue;
+        }
         if !matches!(items[i], Item::TurnEnd { .. }) {
             rows.push((start, i + 1));
         }
         i += 1;
     }
     rows
+}
+
+/// Where the answer that starts at `from` (an `Item::Agent`) ends. One answer can be stored as two or more
+/// `Item::Agent`s (a late chunk after the turn's end opens a new one); only items that draw nothing sit
+/// between them, so the pieces are one markdown, not two (card #574). Old, already split transcripts qualify too.
+fn agent_run_end(items: &moe_core::Items, from: usize) -> usize {
+    let invisible = |it: &Item| matches!(it, Item::TurnEnd { .. } | Item::Orchestrator { decision: Decision::Done, .. });
+    let mut end = from + 1;
+    let mut j = end;
+    while j < items.len() && invisible(&items[j]) {
+        j += 1;
+    }
+    while j < items.len() && matches!(items[j], Item::Agent { .. }) {
+        end = j + 1;
+        j = end;
+        while j < items.len() && invisible(&items[j]) {
+            j += 1;
+        }
+    }
+    end
+}
+
+/// The text and images of the `Item::Agent`s of one row, as one item (a row of a single item is that item).
+pub(super) fn joined_agent(items: &moe_core::Items, start: usize, end: usize) -> Item {
+    let (mut text, mut images) = (String::new(), vec![]);
+    for it in items.range(start..end) {
+        if let Item::Agent { text: t, images: im } = it {
+            text.push_str(t);
+            images.extend(im.iter().cloned());
+        }
+    }
+    Item::Agent { text, images }
 }
 
 /// How to bring a list of `old` rows to `new`: `(at, old_end, new_count)` for `ListState::splice`
@@ -335,7 +372,9 @@ impl Moe {
         let mut imgs: Vec<Img> = vec![];
         let mut segs: Vec<(usize, String)> = vec![];
         let Some(s) = self.sessions().get(sid) else { return div().into_any_element() };
+        let joined = (end - start > 1 && matches!(s.transcript().items[start], Item::Agent { .. })).then(|| joined_agent(&s.transcript().items, start, end));
         for (idx, it) in s.transcript().items.iter().enumerate().take(end).skip(start) {
+            let it = if idx == start { joined.as_ref().unwrap_or(it) } else if joined.is_some() { continue } else { it };
             match it {
                 Item::User { images, .. } => imgs.extend(images.iter().cloned()),
                 Item::Agent { text, images } => {
@@ -366,7 +405,7 @@ impl Moe {
                 _ => self.steps(s, start, end, p, cx),
             }
         } else {
-            self.item(s, start, it, p, cx)
+            self.item(s, start, joined.as_ref().unwrap_or(it), p, cx)
         };
         let row = if start >= animate_from { enter(row, eid("row", key(sid, start))).into_any_element() } else { row };
         let top = if first { 24. } else if matches!(it, Item::User { .. }) { 18. } else { 9. };
@@ -537,6 +576,37 @@ mod list_tests {
         // Unmapped moe tools and other servers' tools keep grouping.
         let items = vec![named("moe", "nope"), named("other", "board_add"), named("moe", "board_add")];
         assert_eq!(transcript_rows(&items.clone().into()), vec![(0, 2), (2, 3)]);
+    }
+
+    fn agent(t: &str) -> Item {
+        Item::Agent { text: t.into(), images: vec![] }
+    }
+
+    fn end() -> Item {
+        Item::TurnEnd { secs: 1, stop: String::new() }
+    }
+
+    #[test]
+    fn an_answer_stored_in_two_items_is_one_row() {
+        // The shape seen in #574: the table's first lines, the turn end, then the rest of the same answer.
+        let items = vec![agent("a\n\n| x |\n|---|\n|"), end(), agent(" 1 |"), end()];
+        assert_eq!(transcript_rows(&items.clone().into()), vec![(0, 3)]);
+        let joined = joined_agent(&items.clone().into(), 0, 3);
+        assert!(matches!(&joined, Item::Agent { text, .. } if text == "a\n\n| x |\n|---|\n| 1 |"));
+        // Silent Done decisions are as invisible as the turn end.
+        let done = Item::Orchestrator { decision: moe_core::Decision::Done, sent: false };
+        assert_eq!(transcript_rows(&vec![agent("a"), done, agent("b")].into()), vec![(0, 3)]);
+    }
+
+    #[test]
+    fn what_the_user_sees_between_two_answers_keeps_them_apart() {
+        let thought = Item::Thought { text: "hm".into() };
+        assert_eq!(transcript_rows(&vec![agent("a"), tool(), agent("b")].into()), vec![(0, 1), (1, 2), (2, 3)]);
+        assert_eq!(transcript_rows(&vec![agent("a"), thought, agent("b")].into()), vec![(0, 1), (1, 2), (2, 3)]);
+        let user = Item::User { text: "q".into(), images: vec![], files: vec![], at: 0, system: None };
+        assert_eq!(transcript_rows(&vec![agent("a"), end(), user, agent("b")].into()), vec![(0, 1), (2, 3), (3, 4)]);
+        // A lone answer, with or without its turn end, is a single row as before.
+        assert_eq!(transcript_rows(&vec![agent("a"), end()].into()), vec![(0, 1)]);
     }
 
     #[test]

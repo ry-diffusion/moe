@@ -163,3 +163,30 @@ fn permission_requests_name_mcp_tools_and_carry_questions() {
     let Item::Permission(q) = &t.items[1] else { unreachable!() };
     assert_eq!((q.questions.len(), q.questions[0].question.as_str(), q.questions[0].options.len()), (1, "Which?", 2));
 }
+
+/// Card #574: the rest of an answer that lands after its turn's end joins the answer before the turn end.
+#[test]
+fn a_chunk_after_the_turn_end_joins_the_answer_before_it() {
+    let mut t = Transcript::default();
+    t.push_user("q".into(), vec![]);
+    t.apply(&chunk("agent_message_chunk", "| a |\n|---|\n|"));
+    t.items.push(Item::TurnEnd { secs: 1, stop: "end_turn".into() });
+    t.apply(&chunk("agent_message_chunk", " 1 |"));
+    let kinds: Vec<_> = t.items.iter().map(|i| matches!(i, Item::Agent { .. })).collect();
+    assert_eq!(kinds, [false, true, false], "user, one answer, turn end");
+    assert!(matches!(&t.items[1], Item::Agent { text, .. } if text == "| a |\n|---|\n| 1 |"));
+    // The next turn's answer is its own.
+    t.push_user("again".into(), vec![]);
+    t.apply(&chunk("agent_message_chunk", "new"));
+    assert_eq!(t.items.iter().filter(|i| matches!(i, Item::Agent { .. })).count(), 2);
+}
+
+/// What the user sees between two chunks keeps them apart: a thought is not skipped.
+#[test]
+fn a_thought_between_chunks_keeps_two_answers() {
+    let mut t = Transcript::default();
+    t.apply(&chunk("agent_message_chunk", "a"));
+    t.apply(&chunk("agent_thought_chunk", "hm"));
+    t.apply(&chunk("agent_message_chunk", "b"));
+    assert_eq!(t.items.iter().filter(|i| matches!(i, Item::Agent { .. })).count(), 2);
+}

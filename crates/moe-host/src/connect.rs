@@ -7,7 +7,7 @@ use std::sync::Arc;
 use std::time::Instant;
 
 use moe_acp::{AcpError, AgentKind, Client, Event};
-use moe_core::Item;
+use moe_core::{Decision, Item};
 use serde_json::Value;
 
 use crate::edit::{ConnectStart, Edited, SessionEdit};
@@ -443,6 +443,7 @@ impl Host {
             return Applied::Quiet;
         }
         let mut retry_connect = false;
+        let mut late_answer = false;
         match ev {
             Event::Loaded => s.replaying = false,
             Event::Seq(_) => {}
@@ -453,6 +454,8 @@ impl Host {
                 {
                     s.accept_steer(mid);
                 } else {
+                    // A chunk of the answer after its turn already ended: nothing else will save it (card #574).
+                    late_answer = update["sessionUpdate"] == "agent_message_chunk" && matches!(s.t.items.last(), Some(Item::TurnEnd { .. } | Item::Orchestrator { decision: Decision::Done, .. }));
                     s.t.apply(&params);
                     if s.keeps_own_title() && !s.title.is_empty() {
                         s.t.title = None;
@@ -513,6 +516,9 @@ impl Host {
                 retry_connect = retry_after_exit(s, was_connecting);
                 s.connect_retried |= retry_connect;
             }
+        }
+        if late_answer {
+            self.save(sid);
         }
         Applied::Taken { retry_connect }
     }
@@ -682,6 +688,30 @@ mod tests {
         assert_eq!(h.apply_agent_event(1, Event::Update(chunk), none), Applied::Taken { retry_connect: false });
         assert_eq!(h.sessions[0].t.items.len(), 1);
         assert_eq!(h.apply_agent_event(9, Event::Loaded, none), Applied::Gone);
+    }
+
+    /// Card #574: the rest of an answer that arrives after the turn's end joins the answer and is written at once.
+    #[test]
+    fn a_late_chunk_joins_the_answer_and_the_session_is_saved() {
+        crate::store::chunked_for_tests();
+        let mut h = host();
+        h.sessions[0].key = "c574-late".into();
+        h.sessions[0].transcript_loaded = true;
+        let none = |_: &mut Session, _| false;
+        let chunk = |t: &str| json!({"sessionId": "s", "update": {"sessionUpdate": "agent_message_chunk", "content": {"type": "text", "text": t}}});
+        h.apply_agent_event(1, Event::Update(chunk("| a |\n|---|\n|")), none);
+        h.sessions[0].t.items.push(Item::TurnEnd { secs: 1, stop: "end_turn".into() });
+        h.save(1);
+        let key = h.sessions[0].key.clone();
+        assert!(crate::store::items_in_sync(&key, &h.sessions[0].t), "saved at the turn's end");
+        h.apply_agent_event(1, Event::Update(chunk(" 1 |")), none);
+        let items = &h.sessions[0].t.items;
+        assert!(matches!(&items[0], Item::Agent { text, .. } if text == "| a |\n|---|\n| 1 |") && matches!(items[1], Item::TurnEnd { .. }) && items.len() == 2);
+        assert!(crate::store::items_in_sync(&key, &h.sessions[0].t), "the late chunk was sent to the writer");
+        // Mid-turn chunks are not saved one by one.
+        h.sessions[0].t.items.push(Item::User { text: "q".into(), images: vec![], files: vec![], at: 0, system: None });
+        h.apply_agent_event(1, Event::Update(chunk("x")), none);
+        assert!(!crate::store::items_in_sync(&key, &h.sessions[0].t));
     }
 
     #[test]

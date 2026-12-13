@@ -380,13 +380,25 @@ const MIGRATIONS: &[Migration] = &[
         conn.execute_batch(devices::SCHEMA)?;
         Ok(())
     },
-    // 7 -> 8: `watchers`, the persisted target+trigger+action records of the Host's watcher module (card #571, ADR 0070). Additive; the
+    // 7 -> 8: `adr_reservations`, the ADR numbers handed out and not yet in the base branch (card #572). Additive.
+    |conn| {
+        conn.execute_batch(ADR_SCHEMA)?;
+        Ok(())
+    },
+    // 8 -> 9: `watchers`, the persisted target+trigger+action records of the Host's watcher module (card #571, ADR 0070). Additive; the
     // old `github_check_watches` setting is imported by the Host once and left in place.
     |conn| {
         conn.execute_batch(WATCHERS_SCHEMA)?;
         Ok(())
     },
 ];
+
+/// The ADR numbers a project has handed out (card #572): one row per number, so two calls can never share one.
+const ADR_SCHEMA: &str = "
+CREATE TABLE IF NOT EXISTS adr_reservations(
+  project TEXT NOT NULL, number INTEGER NOT NULL, card_id INTEGER, title TEXT NOT NULL DEFAULT '',
+  created_at INTEGER NOT NULL, PRIMARY KEY(project, number));
+";
 
 /// The `user_version` that introduced compressed rows and object files.
 const ZSTD_VERSION: i64 = 5;
@@ -678,6 +690,7 @@ impl Db {
         let conn = Connection::open_in_memory()?;
         conn.execute_batch(SCHEMA)?;
         conn.execute_batch(devices::SCHEMA)?;
+        conn.execute_batch(ADR_SCHEMA)?;
         conn.execute_batch(WATCHERS_SCHEMA)?;
         Ok(Db { conn, objects: None, blob_cursor: String::new() })
     }
@@ -999,6 +1012,31 @@ impl Db {
     pub fn claim_persona(&self, id: i64, card: i64) -> Result<bool> {
         let n = self.conn.execute("UPDATE personas SET card_id = ?2, last_used = ?3 WHERE id = ?1 AND (card_id IS NULL OR card_id = ?2)", params![id, card, now()])?;
         Ok(n == 1)
+    }
+
+    /// Hands out the next ADR number of `project`: above `floor` (the highest number git shows on the base and on
+    /// every open card branch) and above every number already reserved. One immediate transaction, so two calls
+    /// at the same moment get two numbers (card #572).
+    pub fn reserve_adr_number(&mut self, project: &str, card: Option<i64>, title: &str, floor: u32) -> Result<u32> {
+        let tx = self.conn.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
+        let top: i64 = tx.query_row("SELECT COALESCE(MAX(number), 0) FROM adr_reservations WHERE project = ?1", [project], |r| r.get(0))?;
+        let n = top.max(i64::from(floor)) + 1;
+        tx.execute("INSERT INTO adr_reservations(project, number, card_id, title, created_at) VALUES(?1, ?2, ?3, ?4, ?5)", params![project, n, card, title, now()])?;
+        tx.commit()?;
+        Ok(n as u32)
+    }
+
+    /// Frees a reserved ADR number (the card that held it was dropped); false when it was not reserved.
+    /// Only the highest numbers are really reused: a lower one stays a gap, since numbers go above the maximum.
+    pub fn release_adr_number(&self, project: &str, number: u32) -> Result<bool> {
+        Ok(self.conn.execute("DELETE FROM adr_reservations WHERE project = ?1 AND number = ?2", params![project, number])? > 0)
+    }
+
+    /// The reserved ADR numbers of a project: (number, card, title), lowest first.
+    pub fn adr_reservations(&self, project: &str) -> Result<Vec<(u32, Option<i64>, String)>> {
+        let mut st = self.conn.prepare("SELECT number, card_id, title FROM adr_reservations WHERE project = ?1 ORDER BY number")?;
+        let rows = st.query_map([project], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))?;
+        Ok(rows.collect::<rusqlite::Result<_>>()?)
     }
 
     /// The card no longer holds a persona (done, back to inbox or ready).
@@ -2230,8 +2268,11 @@ mod tests {
 
     /// What a database stamped at `v` looks like: the effects of the steps after `v` are missing.
     fn rewind_to(conn: &Connection, v: i64) {
-        if v < 8 {
+        if v < 9 {
             conn.execute_batch("DROP TABLE watchers").unwrap();
+        }
+        if v < 8 {
+            conn.execute_batch("DROP TABLE adr_reservations").unwrap();
         }
         if v < 7 {
             conn.execute_batch("DROP TRIGGER audit_log_no_update; DROP TRIGGER audit_log_no_delete; DROP TABLE audit_log; DROP TABLE devices").unwrap();
@@ -2258,7 +2299,7 @@ mod tests {
     #[test]
     fn the_version_numbers_are_pinned_to_the_steps_they_always_meant() {
         assert_eq!(SCHEMA_VERSION, MIGRATIONS.len() as i64);
-        assert_eq!(SCHEMA_VERSION, 8, "append a step, then update this and the rewind helper");
+        assert_eq!(SCHEMA_VERSION, 9, "append a step, then update this and the rewind helper");
     }
 
     #[test]
@@ -2332,6 +2373,35 @@ mod tests {
         assert_eq!((again[0].card_id, again[0].lessons.as_str()), (None, r#"["x"]"#));
         assert!(db.claim_persona(ps[0].id, 8).unwrap());
         assert_eq!(db.personas(None).unwrap().len(), 4);
+    }
+
+    #[test]
+    fn adr_numbers_are_reserved_above_the_floor_and_never_twice() {
+        let mut db = Db::memory().unwrap();
+        assert_eq!(db.reserve_adr_number("/p", Some(1), "a", 69).unwrap(), 70);
+        assert_eq!(db.reserve_adr_number("/p", Some(2), "b", 69).unwrap(), 71, "the same floor does not give the same number");
+        assert_eq!(db.reserve_adr_number("/p", None, "c", 80).unwrap(), 81, "a higher floor wins");
+        assert_eq!(db.reserve_adr_number("/q", None, "d", 0).unwrap(), 1, "projects count apart");
+        assert_eq!(db.adr_reservations("/p").unwrap().iter().map(|r| r.0).collect::<Vec<_>>(), [70, 71, 81]);
+        assert!(db.release_adr_number("/p", 81).unwrap());
+        assert!(!db.release_adr_number("/p", 81).unwrap());
+        assert_eq!(db.reserve_adr_number("/p", None, "e", 0).unwrap(), 72);
+    }
+
+    #[test]
+    fn the_adr_reservations_step_is_additive_on_an_old_database() {
+        let dir = moe_tmp::TempPath::new("moe-adr-res", "");
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("moe.db");
+        {
+            let old = Db::open(&path).unwrap();
+            old.conn.execute_batch("DROP TABLE adr_reservations; PRAGMA user_version = 7").unwrap();
+        }
+        let mut db = Db::open(&path).unwrap();
+        assert_eq!(user_version(&db), SCHEMA_VERSION);
+        assert_eq!(db.reserve_adr_number("/p", None, "x", 0).unwrap(), 1);
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]

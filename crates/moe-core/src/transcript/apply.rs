@@ -34,7 +34,10 @@ impl Transcript {
             "agent_message_chunk" => {
                 let text = block_text(&u["content"]).unwrap_or_default();
                 let img = block_image(&u["content"]);
-                if let Some(Item::Agent { text: t, images }) = self.items.last_mut() {
+                // A chunk that lands after its turn's end (TurnEnd, silent Done) still belongs to the answer written
+                // just before it: it goes there, ahead of the turn end, not into an answer of its own (card #574).
+                let at = self.items.len() - self.items.iter().rev().take_while(|i| matches!(i, Item::TurnEnd { .. } | Item::Orchestrator { decision: super::Decision::Done, .. })).count();
+                if let Some(Item::Agent { text: t, images }) = at.checked_sub(1).and_then(|i| self.items.get_mut(i)) {
                     t.push_str(&text);
                     images.extend(img);
                 } else {
