@@ -190,6 +190,9 @@ pub struct Card {
 /// (seconds): room for a spawn whose lease write is still in flight.
 pub const UNHELD_GRACE: i64 = 120;
 
+/// SQL: the card's holder is a live (not archived) coordinator session. Such a card is the orchestrator's own work, not a worker's.
+const LIVE_COORDINATOR_HOLDS: &str = "EXISTS (SELECT 1 FROM sessions s WHERE s.key = cards.session_key AND s.role = 'coordinator' AND s.archived = 0)";
+
 /// A card sent back to the inbox (by the orchestrator or the user) loses its worker's lease.
 pub fn ends_lease_on_move(from: &str, to: &str) -> bool {
     to == "inbox" && from != "inbox"
@@ -1214,12 +1217,17 @@ impl Db {
     /// A `building` card with no holder and no lease at all (moved there by hand, e.g. out of `needs_you` after the
     /// consequences gate held it) has no worker to renew anything and would sit there for ever: after
     /// [`UNHELD_GRACE`] it takes the same road back to the inbox, where Autopilot spawns its worker (card #486).
+    ///
+    /// A card the coordinator holds (see [`Self::hold_for_coordinator`]) does not expire while that session lives, with or
+    /// without a lease clock; once the session is archived or gone it takes the same road back to the inbox (card #567).
     pub fn expire_leases(&self, at: i64) -> Result<Vec<i64>> {
         let ids: Vec<i64> = {
-            let mut st = self.conn.prepare(
+            let mut st = self.conn.prepare(&format!(
                 "SELECT id FROM cards WHERE lane = 'building' AND
-                   ((lease_until IS NOT NULL AND lease_until < ?1) OR (lease_until IS NULL AND session_key IS NULL AND updated_at < ?1 - ?2))",
-            )?;
+                   (((lease_until IS NOT NULL AND lease_until < ?1) OR (lease_until IS NULL AND session_key IS NULL AND updated_at < ?1 - ?2))
+                    AND NOT {LIVE_COORDINATOR_HOLDS}
+                    OR (lease_until IS NULL AND session_key IS NOT NULL AND NOT EXISTS (SELECT 1 FROM sessions s WHERE s.key = cards.session_key AND s.archived = 0)))"
+            ))?;
             st.query_map(params![at, UNHELD_GRACE], |r| r.get(0))?.collect::<rusqlite::Result<_>>()?
         };
         for id in &ids {
@@ -1231,6 +1239,25 @@ impl Db {
             tracing::warn!(id, "card lease expired");
         }
         Ok(ids)
+    }
+
+    /// The orchestrator moved a card to `building` and no worker holds it: the coordinator of the card's project keeps it
+    /// (its session key is the holder, with no lease clock), so the tick does not send it back to the inbox while that
+    /// session lives. A worker that is spawned for it later takes the lease as usual ([`Self::lease`]). The holder's key, or
+    /// `None` when the card is not in `building`, already has a holder, or the project has no live coordinator (card #567).
+    pub fn hold_for_coordinator(&self, id: i64) -> Result<Option<String>> {
+        let card = self.card(id)?;
+        if card.lane != "building" || card.session_key.is_some() {
+            return Ok(None);
+        }
+        let key: Option<String> = self
+            .conn
+            .query_row("SELECT key FROM sessions WHERE role = 'coordinator' AND archived = 0 AND cwd = ?1 ORDER BY last_activity DESC LIMIT 1", [&card.project], |r| r.get(0))
+            .optional()?;
+        let Some(key) = key else { return Ok(None) };
+        self.conn.execute("UPDATE cards SET session_key = ?2, lease_until = NULL, heartbeat_at = ?3 WHERE id = ?1", params![id, key, now()])?;
+        self.log(id, "lease", &format!("held by the orchestrator ({key}): no worker, so no lease timeout while that session lives"))?;
+        Ok(Some(key))
     }
 
     /// Cards in `needs_you` (which never expire) whose holder session is archived or gone:
