@@ -313,13 +313,6 @@ impl Host {
         }
     }
 
-    /// Whether the effects of `Done` that only a window used to apply (card #562) run on this Host. A window's Host always runs them; the
-    /// daemon's runs them unless the setting `daemon-done-effects` is `0` (the rollout switch: the daemon then keeps its older, narrower
-    /// behaviour and says so at `warn`).
-    pub fn done_effects_on(&self) -> bool {
-        !self.headless || crate::store::setting("daemon-done-effects").as_deref() != Some("0")
-    }
-
     /// Does what an expired lease owes (card #562, ADR 0067), on the Host, so the app and the daemon end in the same state: the old
     /// workers are fenced, the target is freed, the plugins hear the move to the inbox and the coordinator is told. The window only repaints.
     /// Idempotent: a halted worker stays halted, a freed target has nothing left to delete, and the plugins hear a move only when the
@@ -334,25 +327,21 @@ impl Host {
         if let Some(dir) = e.free_target {
             self.runtime.spawn(async move { smol::unblock(move || super::clean_target(&dir)).await }).detach();
         }
-        if self.done_effects_on() {
-            // The store moved the card building → inbox itself: the cache is refreshed from it, and the plugins hear it like any move.
-            if let Some(card) = crate::store::read("expired card", |db| db.card(e.card)) {
-                self.put_card_in_cache(&card);
-                // The epoch the store bumped to is the expiry's identity: told once.
-                if self.expiry_told.insert(e.card, card.lease_epoch) == Some(card.lease_epoch) {
-                    tracing::debug!(card = e.card, epoch = card.lease_epoch, "this expiry was already told; nothing to do twice");
-                    self.board_dirty();
-                    return;
-                }
-                if let Some(from) = super::cards::moved_from("building", &card) {
-                    self.plugins.card_moved(&card, from);
-                }
+        // The store moved the card building → inbox itself: the cache is refreshed from it, and the plugins hear it like any move.
+        if let Some(card) = crate::store::read("expired card", |db| db.card(e.card)) {
+            self.put_card_in_cache(&card);
+            // The epoch the store bumped to is the expiry's identity: told once.
+            if self.expiry_told.insert(e.card, card.lease_epoch) == Some(card.lease_epoch) {
+                tracing::debug!(card = e.card, epoch = card.lease_epoch, "this expiry was already told; nothing to do twice");
+                self.board_dirty();
+                return;
             }
-            if let Some((project, text, urgent)) = e.notice {
-                self.notify_coordinator(&project, text, urgent);
+            if let Some(from) = super::cards::moved_from("building", &card) {
+                self.plugins.card_moved(&card, from);
             }
-        } else {
-            tracing::warn!(card = e.card, "daemon: the lease expiry's notice and plugin hook were not applied (setting daemon-done-effects is 0)");
+        }
+        if let Some((project, text, urgent)) = e.notice {
+            self.notify_coordinator(&project, text, urgent);
         }
         self.board_dirty();
     }

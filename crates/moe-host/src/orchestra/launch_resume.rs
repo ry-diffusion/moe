@@ -21,14 +21,10 @@ use crate::store;
 
 impl Host {
     /// The whole launch resume, in the order the shell had: the unbriefed workers, then the cards (integrate, council, validating), then the
-    /// idle workers that get the restart note. Once: a second call does nothing. A daemon with `daemon-done-effects` at 0 skips it.
+    /// idle workers that get the restart note. Once: a second call does nothing.
     pub fn resume_on_launch(&mut self) {
         if std::mem::replace(&mut self.resumed_at_launch, true) {
             tracing::debug!("launch resume already ran; nothing to do twice");
-            return;
-        }
-        if !self.done_effects_on() {
-            tracing::warn!("daemon: the launch resume was not run (setting daemon-done-effects is 0)");
             return;
         }
         let dry = r::dry_run();
