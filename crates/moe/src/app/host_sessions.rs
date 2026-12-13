@@ -182,6 +182,43 @@ fn a_long_transcript_pages_correctly(cx: &mut TestAppContext) {
     assert!(page.has_more);
 }
 
+/// Card #612: a fake agent writing, chunk by chunk, through a long answer and tool calls. After every chunk the chat reads the same rows
+/// and the same items through the mirror as through the session's own transcript, and the streaming item grows in the window.
+#[gpui::test]
+fn a_streaming_agent_shows_the_same_through_the_mirror(cx: &mut TestAppContext) {
+    let (m, vcx) = moe(cx);
+    let id = add_session(&m, vcx, "h612-stream", "chat", "/tmp/h612");
+    crate::app::characterization::sync_mirror(&m, vcx);
+    m.update(vcx, |m, _| m.session_mut(id).unwrap().t.push_user("write it".into(), vec![]));
+    let mut events = vec![];
+    for i in 0..12 {
+        events.push(chunk("agent_message_chunk", &format!("word{i} ")));
+        if i == 5 {
+            events.push(up(json!({"sessionUpdate": "tool_call", "toolCallId": "t1", "title": "Run tests", "kind": "execute", "status": "pending"})));
+            events.push(up(json!({"sessionUpdate": "tool_call_update", "toolCallId": "t1", "status": "completed"})));
+        }
+    }
+    let mut seq = 1;
+    for ev in events {
+        deliver(&m, vcx, id, vec![ev], seq);
+        seq += 1;
+        crate::app::characterization::sync_mirror(&m, vcx);
+        m.update(vcx, |m, _| {
+            let s = m.sessions().get(id).unwrap();
+            let win = m.items_of(s);
+            assert!(m.items_rev(s).0, "the chat reads the mirror");
+            let old: Vec<Item> = s.transcript().items.to_vec();
+            assert_eq!(win.iter().cloned().collect::<Vec<_>>(), old, "same items after every chunk");
+            assert_eq!(m.chat_rows(s).as_slice(), crate::view::transcript_rows(&s.transcript().items).as_slice(), "same rows");
+        });
+    }
+    let text = m.update(vcx, |m, _| {
+        let s = m.sessions().get(id).unwrap();
+        m.items_of(s).iter().filter_map(|it| if let Item::Agent { text, .. } = it { Some(text.clone()) } else { None }).collect::<String>()
+    });
+    assert!((0..12).all(|i| text.contains(&format!("word{i} "))), "{text}");
+}
+
 /// An archived session's transcript is read from the store when a client asks for it, off the UI thread: the read
 /// waits for the load and then answers with pages, and the load is not a flood of `ItemAppended`.
 #[gpui::test]
