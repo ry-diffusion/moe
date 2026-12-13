@@ -320,3 +320,92 @@ fn the_rollout_setting_parks_a_daemons_plugin_sends_for_a_window() {
     assert!(daemon.parked_commands.iter().any(|c| matches!(c, moe_plugins::Command::Send { session: 1, .. })), "{:?}", daemon.parked_commands);
     assert_eq!(app.prompts.lines().count(), 1);
 }
+
+// ---- effect 4: the GitHub checks (ADR 0022) ----
+
+/// A `gh` that prints `pr.json` next to it.
+fn fake_gh(name: &str, state: &str) -> (moe_tmp::TempPath, std::path::PathBuf) {
+    let dir = moe_tmp::TempPath::dir(name);
+    let gh = dir.path().join("gh");
+    std::fs::write(&gh, "#!/bin/sh\ncat \"$(dirname \"$0\")/pr.json\"\n").unwrap();
+    {
+        use std::os::unix::fs::PermissionsExt;
+        std::fs::set_permissions(&gh, std::fs::Permissions::from_mode(0o755)).unwrap();
+    }
+    let body = serde_json::json!({"state": state, "headRefOid": "1234567890123456789012345678901234567890", "url": "https://github.com/o/r/pull/7",
+        "statusCheckRollup": [{"name": "build", "status": "COMPLETED", "conclusion": "FAILURE"}], "reviews": [], "comments": []});
+    std::fs::write(dir.path().join("pr.json"), body.to_string()).unwrap();
+    (dir, gh)
+}
+
+#[derive(Debug, PartialEq)]
+struct ChecksOutcome {
+    prompts: String,
+    watcher: String,
+    outbox: usize,
+}
+
+fn checks_scenario(door: Door, landings: usize) -> ChecksOutcome {
+    let fake = Fake::start("moe-562-checks");
+    let (_gh_dir, gh) = fake_gh("moe-562-gh", "OPEN");
+    let mut host = door.host();
+    host.sessions.push(connected(1, "k-562", "chat", None, &fake));
+    host.watch_pr(1, &serde_json::json!({"repo": "o/r", "pr": 7, "once": false, "triggers": ["checks_finished", "checks_failed"]})).unwrap();
+    // What the probe of the poll found, answered by the fake gh: the same results land `landings` times.
+    let results: Vec<(String, Result<moe_host::watchers::Snapshot, String>)> = host.watchers_due(0).into_iter().map(|(id, t)| (id, moe_host::checks::probe_with(&gh, &t))).collect();
+    let actor = HostActor::start(host);
+    let h = actor.handle();
+    let mut changes = h.test_call("subscribe", |host| host.changes.subscribe()).unwrap();
+    for _ in 0..landings {
+        let results = results.clone();
+        h.post_named("checks_landed", move |host| host.checks_landed(results, 0));
+        barrier(&h);
+    }
+    wait_idle(&h, &mut changes, 1);
+    let out = h
+        .test_read("state", |host| ChecksOutcome { prompts: String::new(), watcher: format!("{:?}", host.watchers[0].state), outbox: host.watchers[0].outbox.len() })
+        .unwrap();
+    // The watcher's id is made per run: masked so two runs compare.
+    let id = h.test_read("id", |host| host.watchers[0].id.clone()).unwrap();
+    let out = ChecksOutcome { prompts: fake.prompts().replace(&id, "<id>"), ..out };
+    assert!(h.test_call("take", |host| host.take_done().checks_ran).unwrap(), "the window is told a round ended");
+    drop(actor);
+    out
+}
+
+#[test]
+fn the_app_and_the_daemon_deliver_the_same_check_note_and_save_the_same_watcher() {
+    let _one = ONE_AT_A_TIME.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+    let app = checks_scenario(Door::App, 1);
+    let daemon = checks_scenario(Door::Daemon, 1);
+    assert_eq!(app.prompts.lines().count(), 1, "one note: {}", app.prompts);
+    assert!(app.prompts.contains("Checks failed"), "{}", app.prompts);
+    assert_eq!(app.outbox, 0);
+    assert_eq!(app, daemon, "the daemon reaches the app's state");
+}
+
+#[test]
+fn the_same_check_results_applied_twice_send_one_note() {
+    let _one = ONE_AT_A_TIME.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+    for door in [Door::App, Door::Daemon] {
+        assert_eq!(checks_scenario(door, 2), checks_scenario(door, 1), "{door:?}");
+    }
+}
+
+/// The rollout switch: a daemon with `daemon-done-effects` at 0 starts no probe on its tick (it never did), a window's Host still does.
+#[test]
+fn the_rollout_setting_stops_a_daemons_check_probes() {
+    let _one = ONE_AT_A_TIME.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+    moe_host::store::set_setting("test: flag", "daemon-done-effects", "0");
+    let mut host = Door::Daemon.host();
+    host.sessions.push(Session::new(1, AgentKind::Claude, ".".into(), Level::Off));
+    host.sessions[0].key = "k-562-flag".into();
+    host.watch_pr(1, &serde_json::json!({"repo": "o/r", "pr": 7})).unwrap();
+    let actor = HostActor::start(host);
+    let h = actor.handle();
+    h.post_named("check_tick", Host::check_tick);
+    barrier(&h);
+    let landed = h.test_call("take", |host| host.take_done().checks_ran).unwrap();
+    moe_host::store::set_setting("test: flag reset", "daemon-done-effects", "");
+    assert!(!landed, "no probe was started, so no round ended");
+}
