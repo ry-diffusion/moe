@@ -5452,6 +5452,7 @@ dependencies = [
  "moe-adapters",
  "moe-bench",
  "moe-core",
+ "moe-daemon",
  "moe-db",
  "moe-figcraft",
  "moe-host",
@@ -5477,6 +5478,7 @@ dependencies = [
  "tracing",
  "tracing-error",
  "tracing-subscriber",
+ "tungstenite",
  "windows-sys 0.61.2",
 ]
 

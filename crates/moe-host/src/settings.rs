@@ -183,6 +183,21 @@ impl Settings {
     }
 }
 
+/// The key of the remote-listener preference (ADR 0064 item 4: a setting opens nothing by itself).
+const REMOTE_KEY: &str = "remote.enabled";
+
+/// The typed setting behind Settings → Remote access (card #546): what the person last chose. Off unless it is exactly `"1"`. It is only a
+/// preference: no process opens a listener because of it (the daemon needs `--listen`, the app needs the local prompt), so after a restart the
+/// listener is off and the screen says it was on before.
+pub fn remote_enabled() -> bool {
+    crate::store::setting(REMOTE_KEY).as_deref() == Some("1")
+}
+
+pub fn set_remote_enabled(on: bool) {
+    tracing::info!(on, "remote access preference saved");
+    crate::store::set_setting("remote access", REMOTE_KEY, if on { "1" } else { "0" });
+}
+
 /// The project path of a settings write command: refused when empty.
 pub fn check_project(project: &str) -> Result<&std::path::Path, String> {
     if project.trim().is_empty() {
@@ -554,5 +569,27 @@ mod keep_awake_bridge_tests {
         #[cfg(unix)]
         assert!(!h.keep_awake.as_ref().unwrap().held(), "but holds nothing");
         assert!(crate::platform::KeepAwake::bridge().is_ok());
+    }
+}
+
+#[cfg(test)]
+mod remote_tests {
+    use super::*;
+
+    /// Card #546: the typed preference is off by default, written through to the store (what a restart reads back), and only exactly "1" is on.
+    #[test]
+    fn the_remote_preference_is_off_by_default_and_is_in_the_store_after_a_write() {
+        assert!(!remote_enabled(), "off until someone turns it on");
+        set_remote_enabled(true);
+        crate::store::flush();
+        assert!(remote_enabled());
+        assert_eq!(crate::store::read("remote preference", |db| db.setting(REMOTE_KEY)).flatten().as_deref(), Some("1"), "in the database, which is what a restart loads");
+        set_remote_enabled(false);
+        crate::store::flush();
+        assert!(!remote_enabled());
+        assert_eq!(crate::store::read("remote preference", |db| db.setting(REMOTE_KEY)).flatten().as_deref(), Some("0"));
+        crate::store::set_setting("test", REMOTE_KEY, "true");
+        assert!(!remote_enabled(), "anything but exactly 1 is off");
+        set_remote_enabled(false);
     }
 }
