@@ -48,7 +48,7 @@ impl Moe {
     /// "Vigiar": registers the pasted target for the project's board with the ticked triggers.
     pub(crate) fn add_watcher(&mut self, project: &Path, window: &mut gpui::Window, cx: &mut Context<Self>) {
         let text = self.watcher_input.read(cx).value().to_string();
-        let ticked: Vec<Trigger> = self.watcher_panel.as_ref().map(|p| Trigger::ALL.iter().zip(p.triggers).filter_map(|(t, on)| on.then_some(*t)).collect()).unwrap_or_default();
+        let ticked: Vec<Trigger> = self.watcher_panel.as_ref().map_or_default(|p| Trigger::ALL.iter().zip(p.triggers).filter_map(|(t, on)| on.then_some(*t)).collect());
         let project = moe_host::orchestra::project_key(project);
         let answer = self.hcall_async("watcher_add_for_board", move |host| host.watcher_add_for_board(&project, &text, &ticked).map(|_| ()));
         cx.spawn_in(window, async move |this, cx| {
