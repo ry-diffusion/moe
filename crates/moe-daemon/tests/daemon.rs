@@ -520,7 +520,7 @@ fn the_pair_command_prints_a_code_and_a_device_pairs_over_the_websocket() {
     assert_eq!(db.devices().unwrap().len(), 0);
 }
 
-/// Card #559: the daemon moves cards and ends workers with the same code as the desktop. A board_move over the socket changes the card (and the
+/// Card #559: the daemon moves cards and ends workers with the same code as the desktop. A `board_move` over the socket changes the card (and the
 /// log the coordinator reads), and `stop_session` with `end: true` archives the worker and sends its card back to the inbox. The state is read
 /// from the temporary database after the daemon's clean stop, which saves everything the Host queued.
 #[test]
