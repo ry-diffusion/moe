@@ -1,14 +1,8 @@
+#[cfg(test)]
 use moe_db::Card;
 use crate::app::Moe;
-use moe_host::orchestra::consequences::Revs;
 
 impl Moe {
-    /// Runs on every board change: the Host starts the reports that are due (card #511: the checks, the model calls and the notices run on
-    /// the actor; this only hands it the board the caller just read).
-    pub(crate) fn ensure_consequences(&mut self, all: &[Card], revs: &Revs) {
-        self.door_consequences_ensure(all.to_vec(), revs.clone());
-    }
-
     /// The gate in front of a worker, as a future (a test asks it; the Host asks itself when it spawns a worker, card #533).
     #[cfg(test)]
     pub(crate) fn consequences_gate(&self, card: &Card, acknowledged: bool) -> impl std::future::Future<Output = Result<Option<String>, String>> + Send + 'static + use<> {

@@ -133,39 +133,14 @@ impl Moe {
         cx.notify();
     }
 
-    /// Re-reads the board on moe-io, in order after every queued write (a plain read connection could miss a
-    /// `send` that has not landed and put the old lane back), off the UI thread. Bursts coalesce into one more
-    /// read. A snapshot read before an in-place edit of the cards cache is dropped and read again.
+    /// Re-reads the board on moe-io and installs it in the Host's caches: `moe_host::board::reload_board`, the same call the daemon makes
+    /// on `board_dirty` (card #602). The Host publishes the change to the followers; the window repaints when it lands.
     pub(crate) fn refresh_board_async(&mut self, cx: &mut Context<Self>) {
-        // The flags (in flight, asked again, edits of the cache) are the Host's, and each step decides on the live value: three
-        // messages awaited here, never read from the snapshot (card #535).
-        let request = self.door_board_refresh_request();
+        self.post_window_quiet(cx);
+        let reload = self.door_reload_board();
         cx.spawn(async move |this, cx| {
-            if request.await != Some(true) {
-                return;
-            }
-            loop {
-                let Ok(edits) = this.update(cx, |this, _| this.door_card_edits()) else { return };
-                let Some(edits) = edits.await else { return };
-                let snap = moe_host::store::call("board snapshot", |db| moe_host::board::build_board_snapshot(db)).await;
-                let Ok(landed) = this.update(cx, |this, _| this.door_apply_board_snapshot(snap, edits, this.hub.board_watched())) else { return };
-                let (applied, again) = landed.await.unwrap_or((None, false));
-                let again = this.update(cx, |this, cx| {
-                    if let Some(applied) = applied {
-                        this.publish_applied(&applied);
-                        this.ensure_consequences(&applied.cards, &applied.revs);
-                        this.autopilot_soon(cx);
-                    }
-                    if !again {
-                        this.door_board_refresh_end();
-                    }
-                    cx.notify();
-                    again
-                });
-                if !again.unwrap_or(false) {
-                    return;
-                }
-            }
+            reload.await;
+            this.update(cx, |_, cx| cx.notify()).ok();
         })
         .detach();
     }
