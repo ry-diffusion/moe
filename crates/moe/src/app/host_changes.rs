@@ -38,7 +38,7 @@ impl Moe {
                 self.notify_scheduled = false;
                 cx.notify();
             }
-            Change::CheckTick => self.check_tick(),
+            Change::CheckTick => self.check_tick(cx),
             Change::Done => self.apply_done(cx),
             Change::Hub => {
                 self.run_hub_commands(cx);
@@ -53,7 +53,7 @@ impl Moe {
         let done = std::mem::take(&mut *self.done.lock().unwrap_or_else(std::sync::PoisonError::into_inner));
         // The actor republished before it parked this: the snapshot the shell draws from is the last one.
         self.door_take_snapshot();
-        if !done.checks.is_empty() {
+        if done.checks_ran || !done.checks.is_empty() {
             self.apply_check_results(done.checks, cx);
         }
         if let Some((rows, started)) = done.settings {

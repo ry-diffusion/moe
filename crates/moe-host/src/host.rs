@@ -268,7 +268,7 @@ pub struct Host {
     pub lid_probe: Option<std::sync::mpsc::Receiver<bool>>,
     pub lid_warning: bool,
     /// GitHub check runs being watched for a session (ADR 0022).
-    pub check_watches: Vec<crate::checks::Watch>,
+    pub watchers: Vec<crate::watchers::Watcher>,
     pub runtime: Runtime,
     pub changes: Changes,
     /// Results of background work waiting for the UI to apply them (see `work.rs`).
@@ -373,7 +373,7 @@ impl Host {
             lid: crate::keep_awake::LidWatch::default(),
             lid_probe: None,
             lid_warning: false,
-            check_watches: Vec::new(),
+            watchers: Vec::new(),
             runtime: Runtime::start(),
             changes: Changes::default(),
             done: Arc::default(),

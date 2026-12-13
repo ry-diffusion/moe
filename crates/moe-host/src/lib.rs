@@ -57,5 +57,6 @@ pub mod sessions;
 pub mod settings;
 pub mod store;
 pub mod turn;
+pub mod watchers;
 pub mod work;
 pub mod write;

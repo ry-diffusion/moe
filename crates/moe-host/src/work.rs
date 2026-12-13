@@ -6,7 +6,8 @@
 
 use std::time::Duration;
 
-use crate::checks::{self, Watch};
+use crate::checks;
+use crate::watchers::{Snapshot, Target};
 use crate::host::{Change, Host};
 use crate::store::{self, LoadedTranscript};
 
@@ -35,7 +36,9 @@ pub struct Connected {
 /// Parked results, drained by the UI on [`Change::Done`].
 #[derive(Default)]
 pub struct Done {
-    pub checks: Vec<(String, Result<Option<String>, String>)>,
+    pub checks: Vec<(String, Result<Snapshot, String>)>,
+    /// A watcher poll round ended (even with nothing due): expiry, pruning and delivery still run (card #571).
+    pub checks_ran: bool,
     /// `Some(None)`: the read ran and failed; the in-flight flag must still clear.
     pub settings: Option<(Option<Vec<(String, String)>>, u64)>,
     /// What the Host did to the sleeps (card #509): the shell shows the toast, tells the orchestrator and sends what a woken session sends.
@@ -102,13 +105,17 @@ impl Host {
     }
 
     /// Probes the watches off every other thread and parks the outcomes.
-    pub fn probe_checks(&self, watches: Vec<Watch>) {
+    pub fn probe_checks(&self, watches: Vec<(String, Target)>) {
         let done = self.done.clone();
         let changes = self.changes.clone();
         self.runtime
             .spawn(async move {
-                let results = smol::unblock(move || watches.into_iter().map(|w| { let result = checks::probe(&w); (w.id, result) }).collect::<Vec<_>>()).await;
-                done.lock().unwrap_or_else(std::sync::PoisonError::into_inner).checks.extend(results);
+                let results = smol::unblock(move || watches.into_iter().map(|(id, target)| { let result = checks::probe(&target); (id, result) }).collect::<Vec<_>>()).await;
+                {
+                    let mut done = done.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+                    done.checks.extend(results);
+                    done.checks_ran = true;
+                }
                 changes.notify(Change::Done);
             })
             .detach();

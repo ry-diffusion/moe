@@ -11,13 +11,14 @@ impl Moe {
     }
 
     /// The poll interval elapsed: the watches still waiting are probed on the host runtime.
-    pub(super) fn check_tick(&self) {
+    pub(super) fn check_tick(&self, cx: &mut Context<Self>) {
         self.door_probe_pending_checks();
+        self.refresh_watchers(cx);
     }
 
     /// Applies what the probes found on the Host, which decides the delivery on its live state (card #535: a decision never reads the
     /// snapshot); the answer comes back later and the shell sends the notes, which needs the window.
-    pub(super) fn apply_check_results(&mut self, results: Vec<(String, Result<Option<String>, String>)>, cx: &mut Context<Self>) {
+    pub(super) fn apply_check_results(&mut self, results: Vec<(String, Result<moe_host::watchers::Snapshot, String>)>, cx: &mut Context<Self>) {
         let plan = self.door_check_results(results);
         cx.spawn(async move |this, cx| {
             let Some(plan) = plan.await else { return };
@@ -37,9 +38,6 @@ impl Moe {
         for note in plan.notes {
             self.send_system(note.sid, note.message, "note", cx);
             self.save(note.sid);
-        }
-        if !plan.remove.is_empty() {
-            self.door_watches_remove(plan.remove);
         }
         cx.notify();
     }
