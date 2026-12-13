@@ -139,18 +139,16 @@ impl Host {
 
     /// The effects of one plugin tick (card #562, ADR 0067): a plugin's `send` goes out to its idle session on the Host, the same for the
     /// app and the daemon; the commands a window runs (clipboard, open, a plugin view) and the repaint and card-reload flags are parked for
-    /// the shell. The commands are taken from the plugins, so a tick applied again finds nothing to send. A daemon with the setting
-    /// `daemon-done-effects` at 0 parks the sends too, as it did before.
+    /// the shell. The commands are taken from the plugins, so a tick applied again finds nothing to send.
     pub fn plugin_tick_effects(&mut self) {
         let mut tick = self.plugin_tick();
-        let on_host = self.done_effects_on();
         let commands = std::mem::take(&mut tick.commands);
         for c in commands {
             match c {
                 moe_plugins::Command::Send { session, .. } if !self.plugin_send_ok(session) => {
                     tracing::warn!(session, "plugin send dropped: no such idle session");
                 }
-                moe_plugins::Command::Send { session, text } if on_host => self.send_prompt(session, text, vec![], vec![], None),
+                moe_plugins::Command::Send { session, text } => self.send_prompt(session, text, vec![], vec![], None),
                 other => tick.commands.push(other),
             }
         }

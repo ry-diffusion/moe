@@ -161,20 +161,6 @@ fn an_expired_lease_applied_twice_tells_the_coordinator_once() {
     }
 }
 
-/// The rollout switch: with `daemon-done-effects` at 0 the daemon keeps fencing and freeing but does not tell the coordinator or the
-/// plugins; a window's Host ignores the setting.
-#[test]
-fn the_rollout_setting_turns_off_the_daemons_new_expiry_effects_only() {
-    let _one = ONE_AT_A_TIME.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
-    moe_host::store::set_setting("test: flag", "daemon-done-effects", "0");
-    let daemon = expiry_scenario(Door::Daemon, 1);
-    let app = expiry_scenario(Door::App, 1);
-    moe_host::store::set_setting("test: flag reset", "daemon-done-effects", "");
-    assert_eq!(daemon.coordinator_prompts, "", "the daemon with the switch off tells nobody");
-    assert!(daemon.worker_halted && daemon.lane == "inbox", "it still fences the worker");
-    assert!(app.coordinator_prompts.contains("lost the lease"), "the app ignores the switch");
-}
-
 // ---- effect 2: the ADR commits that waited behind an integrate ----
 
 fn git_in(d: &std::path::Path, args: &[&str]) -> String {
@@ -235,26 +221,6 @@ fn a_second_end_commits_no_adr_twice() {
     }
 }
 
-#[test]
-fn the_rollout_setting_leaves_a_daemons_adr_commits_deferred() {
-    let _one = ONE_AT_A_TIME.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
-    moe_host::store::set_setting("test: flag", "daemon-done-effects", "0");
-    let (d, commit) = repo_with_waiting_adr("moe-562-adr-flag");
-    let (mut daemon, mut app) = (Door::Daemon.host(), Door::App.host());
-    daemon.adr_deferred.push((d.to_path_buf(), None, commit));
-    assert!(daemon.run_deferred_adr_commits().is_empty());
-    assert_eq!(daemon.adr_deferred.len(), 1, "kept for later");
-    assert_eq!(git_in(&d, &["log", "--format=%s"]), "init");
-    // A window's Host ignores the switch.
-    app.adr_deferred = std::mem::take(&mut daemon.adr_deferred);
-    for t in app.run_deferred_adr_commits() {
-        t.join().unwrap();
-    }
-    moe_host::store::set_setting("test: flag reset", "daemon-done-effects", "");
-    assert_eq!(git_in(&d, &["log", "--format=%s"]), "docs(adr): 0001 x\ninit");
-    let _ = std::fs::remove_dir_all(&d);
-}
-
 // ---- effect 3: plugin ticks ----
 
 /// What a plugin tick leaves: what the agent was sent, and what the Host parked for a window.
@@ -307,18 +273,6 @@ fn a_plugin_tick_applied_twice_sends_once() {
     for door in [Door::App, Door::Daemon] {
         assert_eq!(plugin_tick_scenario(door, 2), plugin_tick_scenario(door, 1), "{door:?}");
     }
-}
-
-#[test]
-fn the_rollout_setting_parks_a_daemons_plugin_sends_for_a_window() {
-    let _one = ONE_AT_A_TIME.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
-    moe_host::store::set_setting("test: flag", "daemon-done-effects", "0");
-    let daemon = plugin_tick_scenario(Door::Daemon, 1);
-    let app = plugin_tick_scenario(Door::App, 1);
-    moe_host::store::set_setting("test: flag reset", "daemon-done-effects", "");
-    assert_eq!(daemon.prompts, "", "nothing sent by the daemon with the switch off");
-    assert!(daemon.parked_commands.iter().any(|c| matches!(c, moe_plugins::Command::Send { session: 1, .. })), "{:?}", daemon.parked_commands);
-    assert_eq!(app.prompts.lines().count(), 1);
 }
 
 // ---- effect 4: the GitHub checks (ADR 0022) ----
@@ -390,24 +344,6 @@ fn the_same_check_results_applied_twice_send_one_note() {
     for door in [Door::App, Door::Daemon] {
         assert_eq!(checks_scenario(door, 2), checks_scenario(door, 1), "{door:?}");
     }
-}
-
-/// The rollout switch: a daemon with `daemon-done-effects` at 0 starts no probe on its tick (it never did), a window's Host still does.
-#[test]
-fn the_rollout_setting_stops_a_daemons_check_probes() {
-    let _one = ONE_AT_A_TIME.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
-    moe_host::store::set_setting("test: flag", "daemon-done-effects", "0");
-    let mut host = Door::Daemon.host();
-    host.sessions.push(Session::new(1, AgentKind::Claude, ".".into(), Level::Off));
-    host.sessions[0].key = "k-562-flag".into();
-    host.watch_pr(1, &serde_json::json!({"repo": "o/r", "pr": 7})).unwrap();
-    let actor = HostActor::start(host);
-    let h = actor.handle();
-    h.post_named("check_tick", Host::check_tick);
-    barrier(&h);
-    let landed = h.test_call("take", |host| host.take_done().checks_ran).unwrap();
-    moe_host::store::set_setting("test: flag reset", "daemon-done-effects", "");
-    assert!(!landed, "no probe was started, so no round ended");
 }
 
 // ---- effect 5: the launch resume (#253, #558) ----
@@ -664,20 +600,4 @@ fn an_interrupted_council_is_noted_once_in_the_app_and_the_daemon() {
     assert!(states[0].1.iter().any(|(k, t)| k == "note" && t.contains("council interrupted")), "{:?}", states[0]);
     assert_eq!(states[0], states[1], "the daemon reaches the app's state");
     assert_eq!(states[0], states[2], "a second launch resume adds nothing");
-}
-
-/// The rollout switch: a daemon with `daemon-done-effects` at 0 resumes nothing at launch (and keeps the chance for a later call).
-#[test]
-fn the_rollout_setting_stops_a_daemons_launch_resume() {
-    let _one = ONE_AT_A_TIME.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
-    moe_host::store::set_setting("test: flag", "daemon-done-effects", "0");
-    let p = Project::new("flag");
-    let id = p.card("validating");
-    let actor = HostActor::start(Door::Daemon.host());
-    let h = actor.handle();
-    h.test_call("cache", move |host| host.put_card_in_cache(&moe_host::store::with("test: card", |db| db.card(id)).unwrap())).unwrap();
-    h.post_named("resume", Host::resume_on_launch);
-    barrier(&h);
-    moe_host::store::set_setting("test: flag reset", "daemon-done-effects", "");
-    assert_eq!((p.gate_runs(), p.state(id).0.as_str()), (0, "validating"), "nothing was resumed");
 }

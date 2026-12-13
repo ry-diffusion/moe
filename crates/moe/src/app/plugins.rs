@@ -54,7 +54,7 @@ impl Moe {
         for c in tick.commands {
             tracing::info!(?c, "plugin command");
             match c {
-                // The Host sends a plugin's message itself (card #562); one reaches here only from a daemon-style Host with the rollout switch off.
+                // The Host sends a plugin's message itself (card #562); a `Send` is never parked, so this arm only keeps the match complete.
                 moe_plugins::Command::Send { session, text } => self.send_user(session, text, vec![], cx),
                 moe_plugins::Command::Copy(t) => cx.write_to_clipboard(ClipboardItem::new_string(t)),
                 moe_plugins::Command::Open(p) => {

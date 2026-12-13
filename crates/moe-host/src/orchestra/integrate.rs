@@ -272,15 +272,8 @@ impl Host {
 
     /// Runs the ADR commits that waited behind an integrate, on the Host (card #562, ADR 0067): each one on its own thread, off the actor,
     /// so the app and the daemon commit the same files. Draining the list is what makes it idempotent: a second end finds nothing to commit.
-    /// Setting `daemon-done-effects` at 0 leaves them deferred on a daemon (they go out with a later integrate's end, or once it is on).
     /// Returns the threads, for a test to join; an end drops them.
     pub fn run_deferred_adr_commits(&mut self) -> Vec<std::thread::JoinHandle<()>> {
-        if !self.done_effects_on() {
-            if !self.adr_deferred.is_empty() {
-                tracing::warn!(n = self.adr_deferred.len(), "daemon: ADR commits stay deferred (setting daemon-done-effects is 0)");
-            }
-            return vec![];
-        }
         self.take_adr_commits().into_iter().filter_map(|(project, card, commit)| spawn_adr_commit(project, card, commit)).collect()
     }
 
