@@ -1737,6 +1737,25 @@ mod tests {
         assert_eq!((rows.len(), fulls.len()), (0, 0));
     }
 
+    /// Card #575: two writers on fresh test databases in the same second must both stay on slices. A
+    /// writer without the `chunks_backup` setting copies the database to a file named by the second,
+    /// `VACUUM INTO` refuses an existing file, and the loser flips the process-wide `CHUNKED` to 2.
+    #[test]
+    fn fresh_test_databases_never_race_for_the_pre_chunks_backup() {
+        let _one = super::STORE_TESTS.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+        let (a, pa) = temp_db("chunks-race-a");
+        let (b, pb) = temp_db("chunks-race-b");
+        assert!(a.setting("chunks_backup").unwrap().is_some() && b.setting("chunks_backup").unwrap().is_some(), "test databases start with the slice format on");
+        drop((a, b));
+        for (p, key) in [(&pa, "chunks-race-a-1"), (&pb, "chunks-race-b-1")] {
+            let mut t = Transcript::default();
+            t.push_user("hi".into(), vec![]);
+            let row = SessionRow { key: key.into(), agent: "claude".into(), cwd: "/x".into(), perm_mode: "default".into(), role: "chat".into(), ..Default::default() };
+            run_writer(&p.path().join("moe.db"), vec![Job::Save(Box::new(row), Box::new(Snapshot::Full(t)))]);
+            assert_eq!(CHUNKED.load(std::sync::atomic::Ordering::SeqCst), 1, "a fresh test database is saved in slices");
+        }
+    }
+
     #[test]
     fn a_loaded_session_is_dirty_only_when_items_or_header_changed() {
         let key = "quit-loaded-1";
