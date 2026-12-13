@@ -357,52 +357,6 @@ impl Moe {
     }
 }
 
-impl Moe {
-    /// Loop guard for messages from `from` (None: Moe itself) to `to`. When it blocks the
-    /// message, returns the note for the sender; the fourth identical send also reaches the user.
-    pub(crate) fn guard_repeat(&mut self, from: Option<u64>, to: u64, msg: &str, cx: &mut Context<Self>) -> Option<String> {
-        use moe_core::loopguard::Verdict;
-        let key = from.and_then(|f| self.sessions().get(f)).map_or_else(|| "moe".to_string(), |s| s.key().to_string());
-        let verdict = self.loop_guard.check(&key, to, msg);
-        if verdict == Verdict::Deliver {
-            return None;
-        }
-        let r = self.sessions().get(to);
-        let (title, card) = r.map_or_else(|| (to.to_string(), None), |r| (r.display_title().to_string(), r.card_id()));
-        let reply = r.and_then(|r| r.transcript().last_agent_text()).map_or_default(|t| crate::text::cut_chars(t, 300));
-        tracing::warn!(from = %key, to, ?verdict, "repeated identical message not delivered");
-        if verdict == Verdict::Escalate {
-            let sent = crate::text::cut_chars(msg, 300);
-            let text = self.i18n.ta("loop-needs-you", &[("from", key.clone().into()), ("to", title.clone().into()), ("sent", sent.into()), ("reply", reply.clone().into())]);
-            self.needs_user(card.or_else(|| from.and_then(|f| self.sessions().get(f)).and_then(moe_proto::SessionRead::card_id)), text, cx);
-        }
-        Some(self.i18n.ta("loop-blocked", &[("to", title.into()), ("reply", reply.into())]))
-    }
-
-    /// Asks the user: moves the card to `needs_you` with `text` as the note, or raises a toast without one.
-    pub(super) fn needs_user(&mut self, card: Option<i64>, text: String, cx: &mut Context<Self>) {
-        let moved = card.map(|c| (c, self.move_card_task(c, "needs_you", Some(&text), cx)));
-        cx.spawn(async move |this, cx| {
-            let escalated = match moved {
-                Some((c, moved)) => moved.await.is_ok().then_some(c),
-                None => None,
-            };
-            let _ = this.update(cx, |this, cx| {
-                if let Some(c) = escalated {
-                    if let Some(card) = moe_host::store::read("card", |db| db.card(c)) {
-                        this.council_consider(&card, moe_host::orchestra::Subject::Escalation, text);
-                    }
-                    return;
-                }
-                let title = this.i18n.t("needs-you-toast");
-                this.notify_simple("needs-you", title, Some(text), moe_plugins::wit_ui::Color::Amber, cx);
-            });
-        })
-        .detach();
-    }
-}
-
-
 /// Splits dropped, picked or pasted paths: images are read as today (they go out as images); every
 /// other file or folder is described with one `stat` and never read (card #493).
 pub(crate) fn classify_paths(paths: &[PathBuf], mut read: impl FnMut(&std::path::Path) -> std::io::Result<Vec<u8>>) -> (Vec<Img>, Vec<moe_core::FileRef>) {

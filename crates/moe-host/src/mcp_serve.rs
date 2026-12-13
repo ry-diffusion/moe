@@ -5,18 +5,19 @@
 //! daemon blocks on it on its connection thread and the shell spawns it. What only a window can do (forget a deleted session in
 //! the navigation, caches and selection) is returned as a [`UiEffect`] that the daemon ignores and the shell applies.
 //!
-//! A tool this handler does not serve returns `None`: the shell keeps its own arm for it (`start_session`, `send_message` and others) and the daemon
+//! A tool this handler does not serve returns `None`: the shell keeps its own arm for it (`start_session` and others) and the daemon
 //! answers "not available in the daemon yet" until that tool moves here too.
 
 use serde_json::Value;
 
 use crate::actor::HostHandle;
 use crate::mcp::McpPrepared;
+use crate::relay::Outbound;
 use crate::orchestra::cards::{CardMoved, MoveArgs, move_precheck, move_write, moved_message};
 use crate::sessions::Deleted;
 
 /// The tools [`serve_prepared`] answers.
-pub const SERVED: [&str; 10] = ["list_sessions", "get_session", "artifact", "update_plan", "mark_chapter", "wrap_up", "watch_pr", "dismiss_task", "board_move", "stop_session"];
+pub const SERVED: [&str; 11] = ["send_message", "list_sessions", "get_session", "artifact", "update_plan", "mark_chapter", "wrap_up", "watch_pr", "dismiss_task", "board_move", "stop_session"];
 
 /// What only a window does after a tool ran. The daemon ignores them (and logs them at debug).
 #[derive(Debug)]
@@ -25,6 +26,8 @@ pub enum UiEffect {
     Deleted(Deleted),
     /// A card moved (card #559): its board view goes to the mirrors and the window repaints. The Host already ran everything the move leads to.
     Moved(CardMoved),
+    /// Something a window shows changed (a session came back from the archive): repaint.
+    Repaint,
 }
 
 /// The answer of a tool and the window-only effects it asks for.
@@ -88,6 +91,7 @@ pub async fn serve_prepared(h: HostHandle, tool: String, args: Value, prep: McpP
                 Some(deleted) => Served { text: Ok(format!("session {id} dismissed")), effects: vec![UiEffect::Deleted(deleted)] },
             },
         },
+        "send_message" => send_message(&h, from, &args, prep).await,
         "board_move" => board_move(&h, from, &prep.auth.role, &args).await,
         "stop_session" => {
             let (id, stop) = match (prep.target, prep.stop) {
@@ -136,4 +140,27 @@ async fn board_move(h: &HostHandle, from: Option<u64>, role: &str, a: &Value) ->
         None => Served::text(Err(CLOSING.into())),
         Some(moved) => Served { text: Ok(moved_message(&moved.card)), effects: vec![UiEffect::Moved(moved)] },
     }
+}
+
+/// `send_message`: the loop guard, the delivery and the question to the user all run in one Host message, the same for the desktop and the
+/// daemon (card #560). The checks keep the tool's order: the target, then the message, then the plan the Host made when it prepared the call.
+async fn send_message(h: &HostHandle, from: Option<u64>, a: &Value, prep: McpPrepared) -> Served {
+    let id = match prep.target {
+        Some(Ok(id)) => id,
+        Some(Err(e)) => return Served::text(Err(e)),
+        None => return Served::text(Err("session_id is required".into())),
+    };
+    let Some(msg) = a["message"].as_str() else { return Served::text(Err("message is required".into())) };
+    let priority = a["priority"].as_str().unwrap_or("next").to_string();
+    let planned = match prep.delivery {
+        Some(Ok(p)) => p,
+        Some(Err(e)) => return Served::text(Err(e)),
+        None => return Served::text(Err("no delivery plan".into())),
+    };
+    let out = Outbound { from, user: false, to: id, msg: msg.to_string(), images: vec![], files: vec![], priority, how: planned.how, sender: planned.sender };
+    let text = match h.call_async("mcp_send_message", move |host| host.deliver_planned(out, false)).await {
+        None => Err(CLOSING.into()),
+        Some(r) => r.map(|d| d.text),
+    };
+    Served { text, effects: if planned.unarchived { vec![UiEffect::Repaint] } else { vec![] } }
 }

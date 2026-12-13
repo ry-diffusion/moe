@@ -554,3 +554,29 @@ fn the_daemon_moves_a_card_and_ends_a_worker() {
     let archived: bool = db.query_row("SELECT archived FROM sessions WHERE key = 'w2'", [], |r| r.get(0)).unwrap();
     assert!(archived, "the ended worker is archived");
 }
+
+/// Card #560: the daemon serves `send_message` with the desktop's handler. Its refusals are the app's, word for word (the app's
+/// `send_message_agy_and_bad_input`), and the target and the message are checked before anything is queued. The deliveries themselves
+/// (next, later, now, the loop guard and the question to the card) run on the Host and are compared in `moe-host`'s `send_message_560`;
+/// a real delivery here would start an agent, so this process test stops at the checks.
+#[test]
+fn the_daemon_serves_send_message_with_the_desktops_refusals() {
+    if !real_binary() {
+        return;
+    }
+    let home = Home::new("e");
+    home.seed_chat("h", "seedtoken");
+    home.seed_worker_card("w1", "h");
+    let mut d = Daemon::start(&home, "run");
+    d.event("ready", 60);
+    let call = |args: Value| mcp(&home.sock(), &json!({"tool": "send_message", "args": args, "from": "h", "token": "seedtoken"}));
+
+    let r = call(json!({"session_id": "w1", "message": "x", "priority": "soon"}));
+    assert_eq!(r["err"], "priority must be now, next or later, not \"soon\"", "{r}\n{}", d.log());
+    assert_eq!(call(json!({"session_id": "w1"}))["err"], "message is required");
+    assert_eq!(call(json!({"message": "x"}))["err"], "session_id is required");
+
+    d.sigterm();
+    d.event("stopped", 30);
+    assert!(d.wait_exit(30).success(), "{}", d.log());
+}
