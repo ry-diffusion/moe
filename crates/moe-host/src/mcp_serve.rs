@@ -17,7 +17,11 @@ use crate::orchestra::cards::{CardMoved, MoveArgs, move_precheck, move_write, mo
 use crate::sessions::Deleted;
 
 /// The tools [`serve_prepared`] answers.
-pub const SERVED: [&str; 11] = ["send_message", "list_sessions", "get_session", "artifact", "update_plan", "mark_chapter", "wrap_up", "watch_pr", "dismiss_task", "board_move", "stop_session"];
+pub const SERVED: [&str; 22] = [
+    "send_message", "list_sessions", "get_session", "artifact", "update_plan", "mark_chapter", "wrap_up", "watch_pr", "dismiss_task", "board_move", "stop_session",
+    // Card #561: the board and admin tools and `start_session`, served over the Host for the app and the daemon.
+    "board_list", "board_add", "board_link_design", "board_design_reply", "board_decide", "adr", "set_base_branch", "spawn_worker", "integrate", "start_session", "spawn_task",
+];
 
 /// What only a window does after a tool ran. The daemon ignores them (and logs them at debug).
 #[derive(Debug)]
@@ -28,6 +32,12 @@ pub enum UiEffect {
     Moved(CardMoved),
     /// Something a window shows changed (a session came back from the archive): repaint.
     Repaint,
+    /// The board changed under the Host's own hand (card #561): the window re-reads it, once `after` fires when a background job (the
+    /// `FigCraft` link or reply) is still to land.
+    BoardChanged { after: Option<futures::channel::oneshot::Receiver<()>> },
+    /// `start_session` made session `id` on the Host (card #561); `from` is the session that asked. The window of a request that came from
+    /// no session (the user's own) shows and selects it; the Host already did everything else.
+    SessionStarted { id: u64, from: Option<u64> },
 }
 
 /// The answer of a tool and the window-only effects it asks for.
@@ -106,8 +116,39 @@ pub async fn serve_prepared(h: HostHandle, tool: String, args: Value, prep: McpP
                 Some((text, moved)) => Served { text: Ok(text), effects: moved.map(UiEffect::Moved).into_iter().collect() },
             }
         }
+        t if crate::mcp_board::serves(t) => crate::mcp_board::serve_board(h, t, args, from, prep.auth.role).await,
+        "start_session" | "spawn_task" => start_session(&h, &args, from).await,
         _ => return None,
     })
+}
+
+/// `start_session` (card #561): one contract for the app and the daemon. The session is born on the Host; the prompt is optional and,
+/// without one, no turn starts. Where the window shows or selects it comes back as [`UiEffect::SessionStarted`].
+async fn start_session(h: &HostHandle, a: &Value, from: Option<u64>) -> Served {
+    let prompt = a["prompt"].as_str().map(str::to_string);
+    let (title, agent, cwd) = (a["title"].as_str().map(str::to_owned), a["agent"].as_str().map(str::to_owned), a["cwd"].as_str().map(std::path::PathBuf::from));
+    let Some((agent, cwd)) = h.call_async("mcp_start_target", move |host| host.start_target(from, agent.as_deref(), cwd, host.new_session.agent, &host.new_session.cwd.clone())).await else {
+        return Served::text(Err(CLOSING.into()));
+    };
+    // git runs here, not on the actor.
+    let c = cwd.clone();
+    let branch = smol::unblock(move || crate::session::git_branch(&c)).await;
+    let made = h
+        .call_async("mcp_start_session", move |host| {
+            let id = host.create_background_session(agent, cwd, from, branch);
+            host.name_new_session(id, title.as_deref(), prompt.as_deref());
+            host.save(id);
+            if let Some(prompt) = prompt {
+                host.send_prompt(id, prompt, vec![], vec![], None);
+            }
+            host.session(id).map(|s| (id, s.key.clone()))
+        })
+        .await;
+    match made {
+        None => Served::text(Err(CLOSING.into())),
+        Some(None) => Served::text(Err("the session was not created".into())),
+        Some(Some((id, key))) => Served { text: Ok(serde_json::json!({"session_id": key, "status": "started"}).to_string()), effects: vec![UiEffect::SessionStarted { id, from }] },
+    }
 }
 
 /// `board_move`: the caller's own-card rule, the fenced write on moe-io (awaited: its result decides who owns the card) and then one Host

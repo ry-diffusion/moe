@@ -486,6 +486,23 @@ impl Moe {
         id
     }
 
+    /// A session the Host made for `start_session` (card #561): a request from no session (the user's own) shows and selects it, as
+    /// [`Self::create_session`] does for the window's own; one from an agent leaves the view where it is.
+    pub fn show_started_session(&mut self, id: u64, from: Option<u64>, cx: &mut Context<Self>) {
+        if from.is_none() {
+            let (model, effort) = (self.new_model.take(), self.new_effort.take());
+            self.post_edit(id, SessionEdit::SetChoice { model, effort });
+            if let Some(key) = self.sessions().get(id).map(|s| s.key().to_string()) {
+                let at = self.current_screen();
+                self.nav.record(&at, Screen::Session(key));
+                self.save_nav();
+            }
+            self.door_set_current(Some(id));
+            self.board = None;
+        }
+        cx.notify();
+    }
+
     /// A session the window starts and needs an id for at once (`create_session`: the user's chat, the orchestrator). The ones Moe starts on its own are
     /// the Host's, with no window: the worker's (`Host::spawn_worker`, card #533) and the reviewer's (`Host::spawn_reviewer`, card #534).
     /// `branch` is the branch the session works on, known by the caller (a card's branch): reading it

@@ -12,7 +12,7 @@ fn req(tool: &str, args: Value, from: Option<&str>) -> moe_mcp::Request {
     moe_mcp::Request { tool: tool.into(), args, from: from.map(Into::into), token: None }
 }
 
-/// The answer the caller would get: `Now` at once, `Background` after its reads, `Later` once started.
+/// The answer the caller would get: `Now` at once, `Later` once started.
 pub(crate) fn call(m: &Entity<Moe>, vcx: &mut VisualTestContext, r: &moe_mcp::Request) -> Result<String, String> {
     // What the Host decides first (the caller, the role guard, the target): its message is run, then the window's half.
     let asked = m.update(vcx, |m, _| m.door_mcp_prepare(r));
@@ -20,10 +20,6 @@ pub(crate) fn call(m: &Entity<Moe>, vcx: &mut VisualTestContext, r: &moe_mcp::Re
     let prep = futures::executor::block_on(asked).expect("the Host answers");
     match m.update(vcx, |m, cx| m.handle_mcp_step(r, prep, cx)) {
         McpStep::Now(r) => r,
-        McpStep::Background(work) => {
-            let finish = work();
-            m.update(vcx, |m, cx| finish(m, cx))
-        }
         McpStep::Actor(answer) => {
             // The Host answers on its own thread: the barrier returns once it has, then the future is polled. A tool with several steps (the
             // shared `board_move` awaits the Host, moe-io, then the Host again) is driven by the test scheduler, which runs the window's task between them.
@@ -163,13 +159,17 @@ fn workers_and_strangers_are_refused_the_orchestrators_tools(cx: &mut TestAppCon
     }
 }
 
-/// A coordinator passes the gate for the tools a worker cannot call: `start_session` without a prompt gets
-/// as far as its own argument check.
+/// A coordinator passes the gate for the tools a worker cannot call. `start_session` has one contract for the app and the daemon (card #561):
+/// the prompt is optional, and without one the session is made and no turn starts.
 #[gpui::test]
 fn the_coordinator_passes_the_gate(cx: &mut TestAppContext) {
     let (m, vcx) = moe(cx);
     add_session(&m, vcx, "pg-coord", "coordinator", "/tmp/pg");
-    assert_eq!(call(&m, vcx, &req("start_session", json!({}), Some("pg-coord"))).unwrap_err(), "prompt is required");
+    let started: Value = serde_json::from_str(&call(&m, vcx, &req("start_session", json!({}), Some("pg-coord"))).unwrap()).unwrap();
+    assert_eq!(started["status"], "started");
+    let key = started["session_id"].as_str().unwrap().to_string();
+    let (queued, running) = m.update(vcx, |m, _| m.with_host(move |h| h.sessions.iter().find(|s| s.key == key).map(|s| (s.queued.len(), s.running)).expect("the session exists")));
+    assert_eq!((queued, running), (0, false), "no prompt, no turn");
     assert_eq!(call(&m, vcx, &req("board_add", json!({}), Some("pg-coord"))).unwrap_err(), "title is required");
     assert_eq!(call(&m, vcx, &req("nope", json!({}), Some("pg-coord"))).unwrap_err(), "unknown tool nope");
 }
@@ -468,7 +468,7 @@ fn mcp_tools_do_not_make_the_ui_wait_for_a_busy_host(cx: &mut TestAppContext) {
                 m.update(vcx, |m, _| m.barrier());
                 vcx.foreground_executor().block_test(answer)
             }
-            _ => panic!("these tools answer at once or by the Host's future"),
+            McpStep::Later(_) => panic!("these tools answer at once or by the Host's future"),
         });
         assert_eq!(moe_host::actor::blocking_calls(), before, "answering {} did not wait on the mailbox", r.tool);
     }

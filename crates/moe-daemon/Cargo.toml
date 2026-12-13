@@ -36,6 +36,8 @@ subtle = "2"
 qrcode = { version = "0.14", default-features = false }
 
 [dev-dependencies]
+# Card #561: the parity tests run the daemon's handler in this process, on the in-memory store (never the user's moe.db).
+moe-host = { path = "../moe-host", features = ["test-support"] }
 moe-tmp = { path = "../moe-tmp" }
 rusqlite.workspace = true
 rmp-serde.workspace = true

@@ -94,10 +94,6 @@ impl Moe {
             match step {
                 McpStep::Now(r) => r,
                 McpStep::Actor(answer) => answer.await,
-                McpStep::Background(work) => {
-                    let finish = cx.background_executor().spawn(async move { work() }).await;
-                    this.update(cx, |this, cx| finish(this, cx)).unwrap_or_else(|_| Err(closing()))
-                }
                 McpStep::Later(work) => {
                     let start = cx.background_executor().spawn(async move { work() }).await;
                     match this.update(cx, |this, cx| start(this, cx)).unwrap_or_else(|_| Err(closing())) {
