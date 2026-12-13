@@ -9,6 +9,7 @@ mod ask;
 pub mod audit;
 pub mod auth;
 pub mod cli;
+pub mod devbox;
 pub mod limits;
 pub mod mcp;
 pub mod net;
@@ -17,6 +18,7 @@ mod pump;
 pub mod remote;
 pub mod secret;
 pub mod service;
+pub mod streams;
 
 use std::path::PathBuf;
 

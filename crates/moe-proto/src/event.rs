@@ -65,6 +65,8 @@ pub enum Event {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         reason: Option<String>,
     },
+    /// Flow control: the daemon has consumed what the client sent on `stream`, and the client may send `bytes` more.
+    StreamCredit { stream: u32, bytes: u32 },
     /// `resume_from` is older than the ring buffer: refetch snapshots, then continue from `head_seq`.
     Resync { head_seq: u64 },
     /// The successful answer to the command `id`.
@@ -113,7 +115,7 @@ impl Event {
     /// Every `type` string a client of this version knows, in declaration order.
     pub const KINDS: &'static [&'static str] = &[
         "session_upserted", "item_appended", "item_updated", "status_changed", "permission_requested", "card_changed", "board_version", "settings_changed", "notice",
-        "resource_sample", "term_output", "port_detected", "stream_data", "stream_closed", "resync", "result", "error",
+        "resource_sample", "term_output", "port_detected", "stream_data", "stream_closed", "stream_credit", "resync", "result", "error",
     ];
 
     /// The wire `type` (`"unknown"` for [`Event::Unknown`]). No wildcard, like [`crate::Command::kind`].
@@ -133,6 +135,7 @@ impl Event {
             Event::PortDetected { .. } => "port_detected",
             Event::StreamData { .. } => "stream_data",
             Event::StreamClosed { .. } => "stream_closed",
+            Event::StreamCredit { .. } => "stream_credit",
             Event::Resync { .. } => "resync",
             Event::Reply { .. } => "result",
             Event::Error { .. } => "error",

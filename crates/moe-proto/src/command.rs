@@ -189,7 +189,17 @@ pub enum Command {
     TermClose { tab: String },
 
     // Tunnels.
-    OpenStream { port: u16 },
+    /// Opens a multiplexed stream (ADR 0078). `kind` names what the stream carries and so the scope it needs; absent means a forwarded
+    /// `port` (control). `port` is the target of that stream and ignored by kinds without one.
+    OpenStream {
+        port: u16,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        kind: Option<String>,
+    },
+    /// Closes a stream this connection opened.
+    CloseStream { stream: u32 },
+    /// Flow control: the sender of the command may now receive `bytes` more of `stream`'s payload. Has no success reply.
+    StreamCredit { stream: u32, bytes: u32 },
     ForwardPort { port: u16 },
     UnforwardPort { port: u16 },
 
@@ -209,7 +219,7 @@ impl Command {
         "move_card", "decide_card", "acknowledge_consequences",
         "set_autopilot", "set_gate", "set_fsd", "set_council_pick", "council_overturn",
         "term_open", "term_input", "term_resize", "term_close",
-        "open_stream", "forward_port", "unforward_port",
+        "open_stream", "close_stream", "stream_credit", "forward_port", "unforward_port",
         "list_devices", "revoke_device", "grant_scope", "ping",
     ];
 
@@ -246,6 +256,8 @@ impl Command {
             Command::TermResize { .. } => "term_resize",
             Command::TermClose { .. } => "term_close",
             Command::OpenStream { .. } => "open_stream",
+            Command::CloseStream { .. } => "close_stream",
+            Command::StreamCredit { .. } => "stream_credit",
             Command::ForwardPort { .. } => "forward_port",
             Command::UnforwardPort { .. } => "unforward_port",
             Command::ListDevices => "list_devices",

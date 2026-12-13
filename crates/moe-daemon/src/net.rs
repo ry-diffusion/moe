@@ -88,7 +88,7 @@ pub fn ensure_loopback(addr: SocketAddr) -> Result<SocketAddr, BindError> {
     if addr.ip() == IpAddr::V4(Ipv4Addr::LOCALHOST) { Ok(addr) } else { Err(BindError::NotLoopback(addr)) }
 }
 
-pub use server::{Server, StreamHandler, start};
+pub use server::{Server, start};
 
 /// The project folders a remote client may name as a working directory. `None` means no folder is allowed.
 pub type RootsFn = Arc<dyn Fn() -> Vec<std::path::PathBuf> + Send + Sync>;
@@ -100,7 +100,8 @@ pub struct Config {
     pub role: Role,
     /// Events kept for `resume_from`.
     pub ring: usize,
-    pub streams: Option<StreamHandler>,
+    /// The stream kinds served, the per-device cap and the credit window (ADR 0078).
+    pub streams: crate::streams::StreamsConfig,
     pub project_roots: Option<RootsFn>,
     /// How often an open connection looks at the device store again (a revoke made by another process shows within this).
     pub revalidate: Duration,
@@ -108,7 +109,7 @@ pub struct Config {
 
 impl Config {
     pub fn new(auth: Arc<Auth>, role: Role) -> Self {
-        Self { auth, role, ring: DEFAULT_RING, streams: None, project_roots: None, revalidate: Duration::from_secs(1) }
+        Self { auth, role, ring: DEFAULT_RING, streams: crate::streams::StreamsConfig::default(), project_roots: None, revalidate: Duration::from_secs(1) }
     }
 }
 
@@ -123,7 +124,7 @@ mod server {
 
     use moe_host::hub::{Client as _, Hub, Transport};
     use moe_proto::pair::{PairFrame, Paired, PairedFrame};
-    use moe_proto::wire::{Frame, StreamFrame};
+    use moe_proto::wire::Frame;
     use moe_proto::{Command, CommandFrame, DeviceInfo, DevicesReply, Envelope, ErrorCode, Event, HelloFrame, PROTOCOL, ProtoError, Reply, RequestId, Welcome, WelcomeFrame};
     use tungstenite::protocol::frame::coding::CloseCode;
     use tungstenite::protocol::{CloseFrame, WebSocketConfig};
@@ -134,15 +135,16 @@ mod server {
     use crate::auth::{AdminError, Auth, AuthError, PairError, Session};
     use crate::policy::{self, Scope};
     use crate::secret::sha256_hex;
+    use crate::streams::{Fault, MAX_STRAY_FRAMES, Mux, Registry};
 
     /// How long a connection waits for a frame before it looks at its outbox again. The hub has no per-client wake-up; the server polls.
     const POLL: Duration = Duration::from_millis(20);
     /// A client that does not say hello (or, when pairing, send its code) within this is dropped.
     const HELLO_WITHIN: Duration = Duration::from_secs(5);
-
-    /// What serves the bytes of a stream the client sent: the frames to send back, if any. The daemon has no stream to attach to yet (terminals
-    /// and port forwarding wait for cards #540/#541), so without a handler a stream frame is refused with `not_available`.
-    pub type StreamHandler = Arc<dyn Fn(StreamFrame) -> Vec<StreamFrame> + Send + Sync>;
+    /// A write that makes no progress for this long ends the connection (and with it every stream on it).
+    const WRITE_STALL: Duration = Duration::from_secs(10);
+    /// While a stream has bytes flowing the loop does not wait the full [`POLL`] for the next frame.
+    const BUSY_POLL: Duration = Duration::from_millis(1);
 
     /// The running server. Dropping it stops the accept loop and every connection.
     pub struct Server {
@@ -150,11 +152,17 @@ mod server {
         stop: Arc<AtomicBool>,
         accept: Option<JoinHandle<()>>,
         conns: Arc<Mutex<Vec<JoinHandle<()>>>>,
+        registry: Arc<Registry>,
     }
 
     impl Server {
         pub fn addr(&self) -> SocketAddr {
             self.addr
+        }
+
+        /// How many streams `device` has open now, across its connections.
+        pub fn open_streams(&self, device: &str) -> usize {
+            self.registry.open_for(device)
         }
     }
 
@@ -170,8 +178,9 @@ mod server {
         let (stop, conns, open) = (Arc::new(AtomicBool::new(false)), Arc::new(Mutex::new(Vec::<JoinHandle<()>>::new())), Arc::new(AtomicUsize::new(0)));
         let role = cfg.role;
         let cfg = Arc::new(cfg);
+        let registry = Arc::new(Registry::default());
         let accept = {
-            let (stop, conns) = (stop.clone(), conns.clone());
+            let (stop, conns, registry) = (stop.clone(), conns.clone(), registry.clone());
             std::thread::Builder::new()
                 .name("moe-daemon-accept".into())
                 .spawn(move || {
@@ -186,9 +195,9 @@ mod server {
                             refuse_busy(stream);
                             continue;
                         }
-                        let (hub, cfg, stop, open) = (hub.clone(), cfg.clone(), stop.clone(), open.clone());
+                        let (hub, cfg, stop, open, registry) = (hub.clone(), cfg.clone(), stop.clone(), open.clone(), registry.clone());
                         let t = std::thread::Builder::new().name("moe-daemon-conn".into()).spawn(move || {
-                            connection(stream, &hub, &cfg, &stop);
+                            connection(stream, &hub, &cfg, &stop, &registry);
                             open.fetch_sub(1, Ordering::AcqRel);
                         });
                         match t {
@@ -204,7 +213,7 @@ mod server {
                 .map_err(BindError::Io)?
         };
         tracing::info!(%addr, role = ?role, "protocol v1 listener open (every route needs auth or is the pairing handshake)");
-        Ok(Server { addr, stop, accept: Some(accept), conns })
+        Ok(Server { addr, stop, accept: Some(accept), conns, registry })
     }
 
     impl Drop for Server {
@@ -272,6 +281,16 @@ mod server {
     fn close(ws: &mut Ws, code: CloseCode, reason: &str) {
         let _ = ws.close(Some(CloseFrame { code, reason: reason.to_string().into() }));
         let _ = ws.flush();
+        // Read until the peer's close arrives (or a few polls pass): dropping the socket with unread frames in it would reset the
+        // connection and the peer might lose the close frame, and with it the reason.
+        let _ = ws.get_ref().set_read_timeout(Some(POLL));
+        for _ in 0..10 {
+            match ws.read() {
+                Err(WsError::Io(e)) if matches!(e.kind(), ErrorKind::WouldBlock | ErrorKind::TimedOut) => {}
+                Err(_) => break,
+                Ok(_) => {}
+            }
+        }
     }
 
     /// An error before the handshake finished: not part of the run's sequence, so `seq` is 0.
@@ -338,7 +357,7 @@ mod server {
         }
     }
 
-    fn connection(stream: TcpStream, hub: &Hub, cfg: &Config, stop: &AtomicBool) {
+    fn connection(stream: TcpStream, hub: &Hub, cfg: &Config, stop: &AtomicBool, registry: &Arc<Registry>) {
         let _ = stream.set_nodelay(true);
         let _ = stream.set_read_timeout(Some(HELLO_WITHIN));
         let Ok(peer) = stream.peer_addr() else { return };
@@ -358,8 +377,10 @@ mod server {
             Err(e) => return tracing::debug!(error = %e, "websocket upgrade refused"),
         };
         let _ = ws.get_ref().set_read_timeout(Some(POLL));
+        // A peer that stops reading must not hold this thread in a write for ever.
+        let _ = ws.get_ref().set_write_timeout(Some(WRITE_STALL));
         match admitted {
-            Some(Admitted::Device(session)) => serve_device(ws, session, hub, cfg, stop),
+            Some(Admitted::Device(session)) => serve_device(ws, session, hub, cfg, stop, registry),
             Some(Admitted::Pairing) => serve_pairing(ws, peer.ip(), cfg, stop),
             None => close(&mut ws, CloseCode::Policy, "unauthorized"),
         }
@@ -406,7 +427,7 @@ mod server {
         digest: String,
     }
 
-    fn serve_device(mut ws: Ws, session: Session, hub: &Hub, cfg: &Config, stop: &AtomicBool) {
+    fn serve_device(mut ws: Ws, session: Session, hub: &Hub, cfg: &Config, stop: &AtomicBool, registry: &Arc<Registry>) {
         let auth = session.auth().clone();
         // The handshake: the client's hello first.
         let deadline = Instant::now() + HELLO_WITHIN;
@@ -449,17 +470,51 @@ mod server {
         // Hub ids are the hub's; the client's are its own, put back in the answer.
         let mut asked: HashMap<RequestId, Pending> = HashMap::new();
         let mut looked = Instant::now();
+        let mut mux = Mux::new(&session.device_id, cfg.streams.clone(), registry.clone());
+        let mut waiting = POLL;
         loop {
             if stop.load(Ordering::Acquire) {
                 close(&mut ws, CloseCode::Away, "daemon stopping");
                 break;
             }
-            // A revoke closes the socket now (same process) or within `revalidate` (another process).
-            if session.is_closed() || (looked.elapsed() >= cfg.revalidate && session.scope_now().is_err()) {
+            // A revoke closes the socket now (same process) or within `revalidate` (another process), and every stream with it. A
+            // downgrade closes the streams whose kind needs more than the device has now.
+            let due = looked.elapsed() >= cfg.revalidate;
+            let revoked = session.is_closed()
+                || (due
+                    && match session.scope_now() {
+                        Err(_) => true,
+                        Ok(scope) => {
+                            for (event, kind) in mux.enforce(scope) {
+                                auth.audit_for(&session, "stream_close", AuditResult::Denied, Some(format!("stream:{kind}")), None);
+                                hub.tell(client.client_id(), event, now_ms());
+                            }
+                            false
+                        }
+                    });
+            if revoked {
+                if !mux.is_empty() {
+                    auth.audit_for(&session, "stream_close", AuditResult::Denied, Some(format!("streams:{}", mux.len())), Some("revoked".into()));
+                }
                 close(&mut ws, CloseCode::Policy, "revoked");
                 break;
             }
-            looked = if looked.elapsed() >= cfg.revalidate { Instant::now() } else { looked };
+            if due {
+                looked = Instant::now();
+            }
+            // The streams' turn: what their backends have, within the clients' credit; then what they consumed, granted back.
+            let pumped = mux.pump();
+            let want = if pumped.busy { BUSY_POLL } else { POLL };
+            if want != waiting {
+                waiting = want;
+                let _ = ws.get_ref().set_read_timeout(Some(waiting));
+            }
+            if pumped.frames.into_iter().any(|f| send_bytes(&mut ws, f.encode()).is_err()) {
+                break;
+            }
+            for event in pumped.events {
+                hub.tell(client.client_id(), event, now_ms());
+            }
             for mut env in client.poll() {
                 match &mut env.event {
                     Event::Reply { id, .. } | Event::Error { id: Some(id), .. } => {
@@ -494,25 +549,29 @@ mod server {
                     let digest = sha256_hex(&b);
                     match Frame::parse(&b) {
                         Ok(Frame::Stream(frame)) => {
-                            // Streams are terminals and forwarded ports: control only, and counted like a command.
-                            let Ok(scope) = session.scope_now() else { break };
-                            if scope != Scope::Control {
-                                auth.audit_for(&session, "stream", AuditResult::Denied, Some(format!("stream:{}", frame.stream)), Some(digest));
-                                refused(&client, None, ProtoError::new(ErrorCode::Forbidden, "streams need the control scope; this device is read-only"));
-                            } else if !session.take_command() {
-                                auth.audit_for(&session, "stream", AuditResult::RateLimited, Some(format!("stream:{}", frame.stream)), Some(digest));
-                                refused(&client, None, ProtoError::new(ErrorCode::RateLimited, "too many frames"));
+                            let Ok(scope) = session.scope_now() else {
+                                close(&mut ws, CloseCode::Policy, "revoked");
+                                break;
+                            };
+                            let stream = frame.stream;
+                            let outcome = if session.take_stream_frame() {
+                                mux.data(scope, frame)
+                            } else if mux.close(stream) {
+                                // The frame is dropped, so the stream's sequence would break: the stream ends here.
+                                auth.audit_for(&session, "stream", AuditResult::RateLimited, Some(format!("stream:{stream}")), Some(digest.clone()));
+                                refused(&client, None, ProtoError::new(ErrorCode::RateLimited, "too many stream frames; the stream is closed"));
+                                tell(&client, Event::StreamClosed { stream, reason: Some("rate_limited".into()) });
+                                Ok(())
                             } else {
-                                match &cfg.streams {
-                                    Some(handler) => {
-                                        for out in handler(frame) {
-                                            if send_bytes(&mut ws, out.encode()).is_err() {
-                                                break;
-                                            }
-                                        }
-                                    }
-                                    None => refused(&client, None, ProtoError::new(ErrorCode::NotAvailable, format!("streams: {}", moe_host::read::NOT_AVAILABLE))),
-                                }
+                                Err(Fault::Unknown(stream))
+                            };
+                            if let Err(fault) = outcome {
+                                report(&auth, &session, &client, hub, None, fault, Some(digest));
+                            }
+                            if mux.strays() > MAX_STRAY_FRAMES {
+                                auth.audit_for(&session, "stream", AuditResult::Denied, Some("too_many_unknown_streams".into()), None);
+                                close(&mut ws, CloseCode::Policy, "too_many_unknown_streams");
+                                break;
                             }
                         }
                         Ok(Frame::Message(_)) => match CommandFrame::from_wire(&b) {
@@ -523,13 +582,38 @@ mod server {
                                     auth.audit_for(&session, kind, result, target.clone(), Some(digest.clone()));
                                     refused(&client, Some(frame.id), ProtoError::new(code, message));
                                 };
-                                let Ok(scope) = session.scope_now() else { break };
-                                if !session.take_command() {
+                                let Ok(scope) = session.scope_now() else {
+                                close(&mut ws, CloseCode::Policy, "revoked");
+                                break;
+                            };
+                                // A credit or a close is flow control, not a new piece of work: it draws on the stream bucket, so a busy stream
+                                // cannot be starved of credit by (or starve) the command allowance.
+                                let in_budget = if matches!(frame.command, Command::StreamCredit { .. } | Command::CloseStream { .. }) { session.take_stream_frame() } else { session.take_command() };
+                                if !in_budget {
                                     deny(ErrorCode::RateLimited, AuditResult::RateLimited, "too many commands; slow down".into());
                                 } else if let Some(why) = policy::refusal(scope, &frame.command) {
                                     deny(ErrorCode::Forbidden, AuditResult::Denied, why);
                                 } else if let Some(cwd) = policy::cwd_of(&frame.command).filter(|cwd| !inside_a_project(cfg, cwd)) {
                                     deny(ErrorCode::Forbidden, AuditResult::Denied, format!("{cwd} is not a project folder; a free-form working directory is available only on the host itself"));
+                                } else if let Some(answer) = stream_command(&mut mux, scope, &frame.command) {
+                                    match answer {
+                                        Ok(reply) => {
+                                            auth.audit_for(&session, kind, AuditResult::Ok, target, Some(digest));
+                                            if let Some(reply) = reply {
+                                                tell(&client, Event::Reply { id: frame.id, reply });
+                                            }
+                                        }
+                                        Err(Answer::Refused(error)) => {
+                                            let result = if error.code == ErrorCode::Busy || error.code == ErrorCode::Forbidden { AuditResult::Denied } else { AuditResult::Error };
+                                            auth.audit_for(&session, kind, result, target, Some(digest));
+                                            refused(&client, Some(frame.id), error);
+                                        }
+                                        Err(Answer::Fault(fault)) => report(&auth, &session, &client, hub, Some(frame.id), fault, Some(digest)),
+                                    }
+                                    if mux.strays() > MAX_STRAY_FRAMES {
+                                        close(&mut ws, CloseCode::Policy, "too_many_unknown_streams");
+                                        break;
+                                    }
                                 } else if let Some(reply) = device_admin(&auth, &session, &frame.command) {
                                     let result = if reply.is_ok() { AuditResult::Ok } else { AuditResult::Denied };
                                     auth.audit_for(&session, kind, result, target, Some(digest));
@@ -562,6 +646,46 @@ mod server {
         // What the Host did not answer before this connection ended is in the log as such.
         for (_, p) in asked {
             auth.audit_for(&session, p.kind, AuditResult::Unanswered, p.target, Some(p.digest));
+        }
+    }
+
+    /// What a stream command came to when it did not simply work.
+    enum Answer {
+        Refused(ProtoError),
+        Fault(Fault),
+    }
+
+    /// The stream commands, answered here (the Host knows nothing of streams): `None` for every other command. `Ok(None)` is a success
+    /// with no reply (a credit is flow control, acknowledged by the bytes that follow).
+    fn stream_command(mux: &mut Mux, scope: Scope, cmd: &Command) -> Option<Result<Option<Reply>, Answer>> {
+        Some(match cmd {
+            Command::OpenStream { port, kind } => mux.open(kind.as_deref(), *port, scope).map(|(opened, _)| Some(Reply::StreamOpened(opened))).map_err(Answer::Refused),
+            Command::CloseStream { stream } => {
+                if mux.close(*stream) {
+                    Ok(Some(Reply::Ack))
+                } else {
+                    Err(Answer::Fault(mux.stray_fault(*stream)))
+                }
+            }
+            Command::StreamCredit { stream, bytes } => mux.credit(scope, *stream, *bytes).map(|()| None).map_err(Answer::Fault),
+            _ => return None,
+        })
+    }
+
+    /// Tells the client what a stream fault was (an error, and for a stream closed by it, the close) and audits it.
+    fn report(auth: &Auth, session: &Session, client: &moe_host::hub::InProcess, hub: &Hub, id: Option<RequestId>, fault: Fault, digest: Option<String>) {
+        let now = now_ms();
+        let (stream, error) = match &fault {
+            Fault::Unknown(stream) => (*stream, ProtoError::new(ErrorCode::NotFound, format!("stream {stream} is not open"))),
+            Fault::Closed { stream, reason } => {
+                let code = if *reason == "forbidden" { ErrorCode::Forbidden } else { ErrorCode::BadRequest };
+                (*stream, ProtoError::new(code, format!("stream {stream} closed: {reason}")))
+            }
+        };
+        auth.audit_for(session, "stream", AuditResult::Denied, Some(format!("stream:{stream}")), digest);
+        hub.tell(client.client_id(), Event::Error { id, error }, now);
+        if let Fault::Closed { reason, .. } = fault {
+            hub.tell(client.client_id(), Event::StreamClosed { stream, reason: Some(reason.into()) }, now);
         }
     }
 

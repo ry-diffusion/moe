@@ -7,5 +7,6 @@ CommandFrame {
     ),
     command: OpenStream {
         port: 3000,
+        kind: None,
     },
 }

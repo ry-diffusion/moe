@@ -1,7 +1,8 @@
 {
   "data": {
     "data": {
-      "stream": 1
+      "stream": 1,
+      "window": 65536
     },
     "id": "c-1",
     "kind": "stream_opened"
