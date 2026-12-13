@@ -24,21 +24,9 @@ fn fixture() -> PathBuf {
 fn items() -> Vec<Item> {
     (0..120)
         .map(|i| match i % 3 {
-            0 => Item::User {
-                text: format!("question {i}"),
-                images: vec![],
-                files: vec![],
-                at: 1_700_000_000 + i,
-                system: None,
-            },
-            1 => Item::Agent {
-                text: format!("answer {i}"),
-                images: vec![],
-            },
-            _ => Item::TurnEnd {
-                secs: 3,
-                stop: "end_turn".into(),
-            },
+            0 => Item::User { text: format!("question {i}"), images: vec![], files: vec![], at: 1_700_000_000 + i, system: None },
+            1 => Item::Agent { text: format!("answer {i}"), images: vec![] },
+            _ => Item::TurnEnd { secs: 3, stop: "end_turn".into() },
         })
         .collect()
 }
@@ -76,22 +64,10 @@ fn write_the_fixture() {
     }
     let dir = moe_tmp::TempPath::dir("moe-fixture-500");
     let mut db = Db::open(&dir.path().join("src.db")).unwrap();
-    let t = Transcript {
-        items: items().into(),
-        ..Transcript::default()
-    };
-    let bodies: Vec<String> = t
-        .items
-        .blocks()
-        .map(|b| serde_json::to_string(b).unwrap())
-        .collect();
-    let changed: Vec<(usize, &str)> = bodies
-        .iter()
-        .enumerate()
-        .map(|(i, b)| (i, b.as_str()))
-        .collect();
-    db.save_session_chunked(&row(), &[], &changed, Some(bodies.len()))
-        .unwrap();
+    let t = Transcript { items: items().into(), ..Transcript::default() };
+    let bodies: Vec<String> = t.items.blocks().map(|b| serde_json::to_string(b).unwrap()).collect();
+    let changed: Vec<(usize, &str)> = bodies.iter().enumerate().map(|(i, b)| (i, b.as_str())).collect();
+    db.save_session_chunked(&row(), &[], &changed, Some(bodies.len())).unwrap();
     db.set_setting("pending_queues", PENDING).unwrap();
     std::fs::remove_file(fixture()).ok();
     db.backup_to(&fixture()).unwrap();
@@ -110,12 +86,7 @@ fn opened(name: &str) -> (moe_tmp::TempPath, Db) {
 fn a_session_saved_before_the_actor_loads_with_every_item() {
     let (_dir, db) = opened("load");
     let loaded = moe_host::store::load_transcripts(&db, &[KEY.to_string()]).unwrap();
-    let t = loaded
-        .into_iter()
-        .next()
-        .expect("the session is in the fixture")
-        .t
-        .expect("the transcript parses");
+    let t = loaded.into_iter().next().expect("the session is in the fixture").t.expect("the transcript parses");
     assert_eq!(t.items.len(), 120);
     assert_eq!(t.items.iter().cloned().collect::<Vec<_>>(), items());
 }
@@ -127,34 +98,16 @@ fn session_chunks_keep_their_slices_and_bytes() {
     let stored = &stored[KEY];
     // ADR 0035: slices of 50 items (50, 50, 20); today's blocks are those slices, byte for byte (ADR 0045: the text inside the zstd frame).
     assert_eq!(stored.len(), 3);
-    let t = Transcript {
-        items: items().into(),
-        ..Transcript::default()
-    };
-    let now: Vec<String> = t
-        .items
-        .blocks()
-        .map(|b| serde_json::to_string(b).unwrap())
-        .collect();
-    assert_eq!(
-        &now, stored,
-        "the slice text written today differs from the slice text an old build wrote"
-    );
-    assert_eq!(
-        now.iter()
-            .map(|b| serde_json::from_str::<Vec<Item>>(b).unwrap().len())
-            .collect::<Vec<_>>(),
-        [50, 50, 20]
-    );
+    let t = Transcript { items: items().into(), ..Transcript::default() };
+    let now: Vec<String> = t.items.blocks().map(|b| serde_json::to_string(b).unwrap()).collect();
+    assert_eq!(&now, stored, "the slice text written today differs from the slice text an old build wrote");
+    assert_eq!(now.iter().map(|b| serde_json::from_str::<Vec<Item>>(b).unwrap().len()).collect::<Vec<_>>(), [50, 50, 20]);
 }
 
 #[test]
 fn pending_queues_keep_their_format() {
     let (_dir, db) = opened("pending");
-    let text = db
-        .setting("pending_queues")
-        .unwrap()
-        .expect("the fixture has the setting");
+    let text = db.setting("pending_queues").unwrap().expect("the fixture has the setting");
     assert_eq!(text, PENDING);
     let snap = Snapshot::from_json(&text);
     assert_eq!(snap.queued[KEY].len(), 2);

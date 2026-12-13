@@ -24,7 +24,7 @@ fn a_launch_reattaches_each_held_session_exactly_once() {
     // SAFETY: the other tests here only read a socket path that exists in no HOME; none depends on the value.
     #[allow(unsafe_code)]
     unsafe {
-        std::env::set_var("HOME", &home)
+        std::env::set_var("HOME", &home);
     };
     std::fs::create_dir_all(moe_acp::hold::run_dir()).unwrap();
     assert!(

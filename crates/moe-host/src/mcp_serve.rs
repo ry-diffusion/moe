@@ -15,16 +15,7 @@ use crate::mcp::McpPrepared;
 use crate::sessions::Deleted;
 
 /// The tools [`serve_prepared`] answers.
-pub const SERVED: [&str; 8] = [
-    "list_sessions",
-    "get_session",
-    "artifact",
-    "update_plan",
-    "mark_chapter",
-    "wrap_up",
-    "watch_pr",
-    "dismiss_task",
-];
+pub const SERVED: [&str; 8] = ["list_sessions", "get_session", "artifact", "update_plan", "mark_chapter", "wrap_up", "watch_pr", "dismiss_task"];
 
 /// What only a window does after a tool ran. The daemon ignores them (and logs them at debug).
 #[derive(Debug)]
@@ -42,10 +33,7 @@ pub struct Served {
 
 impl Served {
     fn text(text: Result<String, String>) -> Self {
-        Self {
-            text,
-            effects: vec![],
-        }
+        Self { text, effects: vec![] }
     }
 }
 
@@ -57,12 +45,7 @@ pub fn serves(tool: &str) -> bool {
 const CLOSING: &str = "moe is closing";
 
 /// Runs `tool` for a caller the Host already proved. `None` when this handler does not serve the tool.
-pub async fn serve_prepared(
-    h: HostHandle,
-    tool: String,
-    args: Value,
-    prep: McpPrepared,
-) -> Option<Served> {
+pub async fn serve_prepared(h: HostHandle, tool: String, args: Value, prep: McpPrepared) -> Option<Served> {
     let tool = tool.as_str();
     if !serves(tool) {
         return None;
@@ -72,9 +55,7 @@ pub async fn serve_prepared(
     }
     let from = prep.auth.session;
     Some(match tool {
-        "list_sessions" | "get_session" => {
-            Served::text(prep.text.unwrap_or_else(|| Err("no answer".into())))
-        }
+        "list_sessions" | "get_session" => Served::text(prep.text.unwrap_or_else(|| Err("no answer".into()))),
         "artifact" => Served::text(
             h.call_async("mcp_artifact", move |host| {
                 let r = host.publish_artifact(from, &args);
@@ -90,39 +71,18 @@ pub async fn serve_prepared(
         ),
         "update_plan" | "mark_chapter" | "wrap_up" => {
             let tool = tool.to_string();
-            Served::text(
-                h.call_async("mcp_transcript_tool", move |host| {
-                    host.transcript_tool(&tool, from, &args)
-                })
-                .await
-                .unwrap_or_else(|| Err(CLOSING.into())),
-            )
+            Served::text(h.call_async("mcp_transcript_tool", move |host| host.transcript_tool(&tool, from, &args)).await.unwrap_or_else(|| Err(CLOSING.into())))
         }
         "watch_pr" => match from {
             None => Served::text(Err("this tool only works from inside a Moe session".into())),
-            Some(sid) => Served::text(
-                h.call_async("mcp_watch_pr", move |host| host.watch_pr(sid, &args))
-                    .await
-                    .unwrap_or_else(|| Err(CLOSING.into())),
-            ),
+            Some(sid) => Served::text(h.call_async("mcp_watch_pr", move |host| host.watch_pr(sid, &args)).await.unwrap_or_else(|| Err(CLOSING.into()))),
         },
         // Today's meaning, kept: dismissing deletes the session, through the one delete path.
-        "dismiss_task" => match prep
-            .target
-            .unwrap_or_else(|| Err("session_id is required".into()))
-        {
+        "dismiss_task" => match prep.target.unwrap_or_else(|| Err("session_id is required".into())) {
             Err(e) => Served::text(Err(e)),
-            Ok(id) => match h
-                .call_async("mcp_dismiss_task", move |host| {
-                    host.delete_sessions(vec![id])
-                })
-                .await
-            {
+            Ok(id) => match h.call_async("mcp_dismiss_task", move |host| host.delete_sessions(vec![id])).await {
                 None => Served::text(Err(CLOSING.into())),
-                Some(deleted) => Served {
-                    text: Ok(format!("session {id} dismissed")),
-                    effects: vec![UiEffect::Deleted(deleted)],
-                },
+                Some(deleted) => Served { text: Ok(format!("session {id} dismissed")), effects: vec![UiEffect::Deleted(deleted)] },
             },
         },
         _ => return None,

@@ -32,17 +32,12 @@ pub struct PlanLimits {
 
 impl PlanLimits {
     pub fn is_empty(&self) -> bool {
-        self.five_hour.is_none()
-            && self.seven_day.is_none()
-            && self.seven_day_opus.is_none()
-            && self.seven_day_sonnet.is_none()
+        self.five_hour.is_none() && self.seven_day.is_none() && self.seven_day_opus.is_none() && self.seven_day_sonnet.is_none()
     }
 
     /// True when the 5h window is used up (>= 99%) or the API rejected it.
     pub fn five_hour_hit(&self) -> bool {
-        self.five_hour
-            .as_ref()
-            .is_some_and(|w| w.utilization >= 0.99 || w.status.as_deref() == Some("rejected"))
+        self.five_hour.as_ref().is_some_and(|w| w.utilization >= 0.99 || w.status.as_deref() == Some("rejected"))
     }
 
     /// True when Claude's 5h or 7d quota is near or at the limit (mirrors Claude Code's `near_limit` guard for idle compaction).
@@ -55,44 +50,21 @@ impl PlanLimits {
 
     /// When a rejected Claude window lifts, or its 5h window reaches the safety threshold.
     pub fn blocking_reset(&self, now: i64) -> Option<i64> {
-        let wins = [
-            &self.five_hour,
-            &self.seven_day,
-            &self.seven_day_opus,
-            &self.seven_day_sonnet,
-        ];
+        let wins = [&self.five_hour, &self.seven_day, &self.seven_day_opus, &self.seven_day_sonnet];
         let future = |w: &&LimitWindow| w.resets_at.filter(|t| *t > now);
-        let rejected = wins
-            .iter()
-            .copied()
-            .flatten()
-            .filter(|w| w.status.as_deref() == Some("rejected"))
-            .filter_map(|w| future(&w))
-            .max();
-        rejected.or_else(|| {
-            self.five_hour
-                .as_ref()
-                .filter(|w| w.utilization >= 0.99)
-                .and_then(|w| future(&w))
-        })
+        let rejected = wins.iter().copied().flatten().filter(|w| w.status.as_deref() == Some("rejected")).filter_map(|w| future(&w)).max();
+        rejected.or_else(|| self.five_hour.as_ref().filter(|w| w.utilization >= 0.99).and_then(|w| future(&w)))
     }
 
     /// True only when the snapshot carries the 5h window and nothing in it blocks. An empty or
     /// partial snapshot (poll failure, missing field) never counts as free quota.
     pub fn confirms_free(&self, codex: bool, now: i64) -> bool {
-        self.five_hour.is_some()
-            && if codex {
-                self.codex_blocking_reset(now).is_none()
-            } else {
-                self.blocking_reset(now).is_none()
-            }
+        self.five_hour.is_some() && if codex { self.codex_blocking_reset(now).is_none() } else { self.blocking_reset(now).is_none() }
     }
 
     /// Structured Codex snapshots describe the actual, rounded account window percentages.
     pub fn codex_blocking_reset(&self, now: i64) -> Option<i64> {
-        [&self.five_hour, &self.seven_day]
-            .into_iter()
-            .flatten()
+        [&self.five_hour, &self.seven_day].into_iter().flatten()
             .filter(|w| w.utilization >= 1.0)
             .filter_map(|w| w.resets_at.filter(|t| *t > now))
             .max()
@@ -108,25 +80,14 @@ impl PlanLimits {
 
     /// Merges a live `rate_limit_info` object from Claude Code's `rate_limit_event`.
     pub fn apply_event(&mut self, info: &Value) {
-        let Some(kind) = info["rateLimitType"]
-            .as_str()
-            .or_else(|| info["rate_limit_type"].as_str())
-        else {
-            return;
-        };
+        let Some(kind) = info["rateLimitType"].as_str().or_else(|| info["rate_limit_type"].as_str()) else { return };
         let status = info["status"].as_str().map(str::to_string);
-        let resets_at =
-            parse_timestamp(&info["resetsAt"]).or_else(|| parse_timestamp(&info["resets_at"]));
-        let util = info["utilization"]
-            .as_f64()
-            .map(norm_util)
-            .or_else(|| (status.as_deref() == Some("rejected")).then_some(1.0));
+        let resets_at = parse_timestamp(&info["resetsAt"]).or_else(|| parse_timestamp(&info["resets_at"]));
+        let util = info["utilization"].as_f64().map(norm_util).or_else(|| {
+            (status.as_deref() == Some("rejected")).then_some(1.0)
+        });
         let Some(utilization) = util else { return };
-        let win = LimitWindow {
-            utilization,
-            resets_at,
-            status,
-        };
+        let win = LimitWindow { utilization, resets_at, status };
         match kind {
             "five_hour" => self.five_hour = Some(win),
             "seven_day" => self.seven_day = Some(win),
@@ -148,16 +109,10 @@ fn parse_window(v: &Value) -> Option<LimitWindow> {
         return None;
     }
     // The OAuth usage API reports PERCENT (1.0 means 1%), never a fraction.
-    let utilization = v["utilization"]
-        .as_f64()
-        .map(|p| (p as f32 / 100.0).clamp(0.0, 1.0))?;
+    let utilization = v["utilization"].as_f64().map(|p| (p as f32 / 100.0).clamp(0.0, 1.0))?;
     let resets_at = parse_timestamp(&v["resets_at"]).or_else(|| parse_timestamp(&v["resetsAt"]));
     let status = v["status"].as_str().map(str::to_string);
-    Some(LimitWindow {
-        utilization,
-        resets_at,
-        status,
-    })
+    Some(LimitWindow { utilization, resets_at, status })
 }
 
 /// Parses unix seconds, unix millis, or an RFC3339 UTC timestamp (`2026-11-30T00:00:00Z` / `+00:00`).
@@ -186,9 +141,7 @@ fn parse_rfc3339_secs(s: &str) -> Option<i64> {
         return Some(ts.as_second());
     }
     // `Z` in lowercase, or an offset without a colon, which jiff's timestamp parser refuses.
-    let norm = norm
-        .strip_suffix('z')
-        .map_or(norm.clone(), |t| format!("{t}Z"));
+    let norm = norm.strip_suffix('z').map_or(norm.clone(), |t| format!("{t}Z"));
     if let Ok(ts) = norm.parse::<jiff::Timestamp>() {
         return Some(ts.as_second());
     }
@@ -197,10 +150,7 @@ fn parse_rfc3339_secs(s: &str) -> Option<i64> {
         let (date, time) = norm.split_once('T')?;
         (time.len() == 5).then(|| format!("{date}T{time}:00").parse().ok())?
     })?;
-    jiff::tz::TimeZone::UTC
-        .to_timestamp(dt)
-        .ok()
-        .map(jiff::Timestamp::as_second)
+    jiff::tz::TimeZone::UTC.to_timestamp(dt).ok().map(jiff::Timestamp::as_second)
 }
 
 pub fn parse_oauth_usage(body: &str, subscription: Option<String>) -> Option<PlanLimits> {
@@ -208,9 +158,7 @@ pub fn parse_oauth_usage(body: &str, subscription: Option<String>) -> Option<Pla
     if !v.is_object() {
         return None;
     }
-    let extra = v
-        .get("extra_usage")
-        .filter(|e| e["is_enabled"].as_bool().unwrap_or(false));
+    let extra = v.get("extra_usage").filter(|e| e["is_enabled"].as_bool().unwrap_or(false));
     let limits = PlanLimits {
         subscription,
         five_hour: parse_window(&v["five_hour"]),
@@ -238,25 +186,15 @@ pub fn format_reset_in(resets_at: i64, now_secs: i64) -> Option<String> {
     let hours = mins / 60;
     let rem_m = mins % 60;
     if hours < 24 {
-        return Some(if rem_m > 0 {
-            format!("{hours}h {rem_m}m")
-        } else {
-            format!("{hours}h")
-        });
+        return Some(if rem_m > 0 { format!("{hours}h {rem_m}m") } else { format!("{hours}h") });
     }
     let days = hours / 24;
     let rem_h = hours % 24;
-    Some(if rem_h > 0 {
-        format!("{days}d {rem_h}h")
-    } else {
-        format!("{days}d")
-    })
+    Some(if rem_h > 0 { format!("{days}d {rem_h}h") } else { format!("{days}d") })
 }
 
 pub fn now_secs() -> i64 {
-    SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .map_or(0, |d| d.as_secs() as i64)
+    SystemTime::now().duration_since(UNIX_EPOCH).map_or(0, |d| d.as_secs() as i64)
 }
 
 /// First 8 hex chars of the SHA-256, matching Claude Code's `CLAUDE_CONFIG_DIR` Keychain suffix.
@@ -289,12 +227,7 @@ fn read_claude_oauth_in(config_dir: Option<&std::path::Path>) -> Option<(String,
     };
     #[cfg(target_os = "macos")]
     let raw = Command::new("/usr/bin/security")
-        .args([
-            "find-generic-password",
-            "-s",
-            &claude_keychain_service(config_dir),
-            "-w",
-        ])
+        .args(["find-generic-password", "-s", &claude_keychain_service(config_dir), "-w"])
         .output()
         .ok()
         .filter(|o| o.status.success())
@@ -310,11 +243,7 @@ fn read_claude_oauth_in(config_dir: Option<&std::path::Path>) -> Option<(String,
     }
     // Skip clearly expired tokens.
     if let Some(exp) = oauth["expiresAt"].as_i64() {
-        let exp_s = if exp > 10_000_000_000 {
-            exp / 1000
-        } else {
-            exp
-        };
+        let exp_s = if exp > 10_000_000_000 { exp / 1000 } else { exp };
         if exp_s > 0 && exp_s < now_secs() {
             return None;
         }
@@ -337,19 +266,10 @@ pub fn fetch_claude_limits_in(config_dir: Option<&std::path::Path>) -> Option<Pl
     #[cfg(windows)]
     let curl = "curl.exe";
     let mut cmd = Command::new(curl);
-    cmd.args([
-        "--silent",
-        "--show-error",
-        "--fail",
-        "--max-time",
-        "8",
-        "--config",
-        "-",
-        "https://api.anthropic.com/api/oauth/usage",
-    ])
-    .stdin(Stdio::piped())
-    .stdout(Stdio::piped())
-    .stderr(Stdio::null());
+    cmd.args(["--silent", "--show-error", "--fail", "--max-time", "8", "--config", "-", "https://api.anthropic.com/api/oauth/usage"])
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::null());
     crate::platform::configure_background_command(&mut cmd);
     let mut child = cmd.spawn().ok()?;
     if let Some(mut stdin) = child.stdin.take() {
@@ -367,17 +287,11 @@ pub fn fetch_claude_limits_in(config_dir: Option<&std::path::Path>) -> Option<Pl
 
 /// Parses the Codex account snapshot from the app server or its session log.
 pub fn parse_codex_rate_limits(v: &Value) -> Option<PlanLimits> {
-    if v["limitId"]
-        .as_str()
-        .or_else(|| v["limit_id"].as_str())
-        .is_some_and(|id| id != "codex")
-    {
+    if v["limitId"].as_str().or_else(|| v["limit_id"].as_str()).is_some_and(|id| id != "codex") {
         return None;
     }
     let parse_win = |w: &Value| -> Option<LimitWindow> {
-        let pct = w["usedPercent"]
-            .as_f64()
-            .or_else(|| w["used_percent"].as_f64())? as f32;
+        let pct = w["usedPercent"].as_f64().or_else(|| w["used_percent"].as_f64())? as f32;
         Some(LimitWindow {
             utilization: (pct / 100.0).clamp(0.0, 1.0),
             resets_at: w["resetsAt"].as_i64().or_else(|| w["resets_at"].as_i64()),
@@ -385,10 +299,7 @@ pub fn parse_codex_rate_limits(v: &Value) -> Option<PlanLimits> {
         })
     };
     let lim = PlanLimits {
-        subscription: v["planType"]
-            .as_str()
-            .or_else(|| v["plan_type"].as_str())
-            .map(str::to_string),
+        subscription: v["planType"].as_str().or_else(|| v["plan_type"].as_str()).map(str::to_string),
         five_hour: v.get("primary").and_then(parse_win),
         seven_day: v.get("secondary").and_then(parse_win),
         ..PlanLimits::default()
@@ -424,19 +335,13 @@ pub fn fetch_codex_limits_in(config_dir: Option<&std::path::Path>) -> Option<Pla
     }
     files.sort_by_key(|a| std::cmp::Reverse(a.0));
     for (_, path) in files.into_iter().take(5) {
-        let Ok(text) = std::fs::read_to_string(&path) else {
-            continue;
-        };
+        let Ok(text) = std::fs::read_to_string(&path) else { continue };
         for line in text.lines().rev() {
             if !line.contains("rate_limits") {
                 continue;
             }
-            let Ok(v) = serde_json::from_str::<Value>(line) else {
-                continue;
-            };
-            let rl = v["payload"]
-                .get("rate_limits")
-                .or_else(|| v.get("rate_limits"));
+            let Ok(v) = serde_json::from_str::<Value>(line) else { continue };
+            let rl = v["payload"].get("rate_limits").or_else(|| v.get("rate_limits"));
             if let Some(lim) = rl.and_then(parse_codex_rate_limits) {
                 return Some(lim);
             }
@@ -452,30 +357,16 @@ pub fn parse_agy_usage(body: &str) -> Option<PlanLimits> {
     let groups = v["command"]["data"]["groups"].as_array()?;
     let group = groups
         .iter()
-        .find(|g| {
-            g["name"]
-                .as_str()
-                .is_some_and(|n| n.eq_ignore_ascii_case("Gemini Models"))
-        })
-        .or_else(|| {
-            groups
-                .iter()
-                .find(|g| g["buckets"].as_array().is_some_and(|b| !b.is_empty()))
-        })?;
+        .find(|g| g["name"].as_str().is_some_and(|n| n.eq_ignore_ascii_case("Gemini Models")))
+        .or_else(|| groups.iter().find(|g| g["buckets"].as_array().is_some_and(|b| !b.is_empty())))?;
     let buckets = group["buckets"].as_array()?;
     let mut lim = PlanLimits::default();
     for b in buckets {
-        let Some(rem) = b["remaining_fraction"].as_f64() else {
-            continue;
-        };
+        let Some(rem) = b["remaining_fraction"].as_f64() else { continue };
         let utilization = (1.0 - rem).clamp(0.0, 1.0) as f32;
         let resets_at = parse_timestamp(&b["reset_time"]).filter(|&ts| ts > 0);
         let status = (utilization >= 1.0).then(|| "rejected".to_string());
-        let win = LimitWindow {
-            utilization,
-            resets_at,
-            status,
-        };
+        let win = LimitWindow { utilization, resets_at, status };
         match b["window"].as_str() {
             Some("5h") => lim.five_hour = Some(win),
             Some("weekly") => lim.seven_day = Some(win),
@@ -510,58 +401,26 @@ mod tests {
 
     #[test]
     fn confirms_free_needs_data() {
-        let w = |u: f32, status: Option<&str>| LimitWindow {
-            utilization: u,
-            resets_at: Some(500),
-            status: status.map(String::from),
-        };
+        let w = |u: f32, status: Option<&str>| LimitWindow { utilization: u, resets_at: Some(500), status: status.map(String::from) };
         let empty = PlanLimits::default();
         assert!(!empty.confirms_free(false, 100));
         assert!(!empty.confirms_free(true, 100));
-        let only_week = PlanLimits {
-            seven_day: Some(w(0.1, None)),
-            ..Default::default()
-        };
+        let only_week = PlanLimits { seven_day: Some(w(0.1, None)), ..Default::default() };
         assert!(!only_week.confirms_free(false, 100));
-        let free = PlanLimits {
-            five_hour: Some(w(0.1, None)),
-            ..Default::default()
-        };
+        let free = PlanLimits { five_hour: Some(w(0.1, None)), ..Default::default() };
         assert!(free.confirms_free(false, 100));
-        let rejected = PlanLimits {
-            five_hour: Some(w(1.0, Some("rejected"))),
-            ..Default::default()
-        };
+        let rejected = PlanLimits { five_hour: Some(w(1.0, Some("rejected"))), ..Default::default() };
         assert!(!rejected.confirms_free(false, 100));
     }
 
     #[test]
     fn blocking_reset_ignores_a_weekly_model_window_near_its_cap() {
-        let w = |utilization, resets_at, status: Option<&str>| {
-            Some(LimitWindow {
-                utilization,
-                resets_at: Some(resets_at),
-                status: status.map(str::to_string),
-            })
-        };
-        let hot_opus = PlanLimits {
-            five_hour: w(1.0, 500, None),
-            seven_day_opus: w(0.995, 900_000, None),
-            seven_day: w(0.5, 800_000, None),
-            ..Default::default()
-        };
+        let w = |utilization, resets_at, status: Option<&str>| Some(LimitWindow { utilization, resets_at: Some(resets_at), status: status.map(str::to_string) });
+        let hot_opus = PlanLimits { five_hour: w(1.0, 500, None), seven_day_opus: w(0.995, 900_000, None), seven_day: w(0.5, 800_000, None), ..Default::default() };
         assert_eq!(hot_opus.blocking_reset(100), Some(500));
-        let rejected = PlanLimits {
-            five_hour: w(0.5, 500, None),
-            seven_day: w(1.0, 800_000, Some("rejected")),
-            ..Default::default()
-        };
+        let rejected = PlanLimits { five_hour: w(0.5, 500, None), seven_day: w(1.0, 800_000, Some("rejected")), ..Default::default() };
         assert_eq!(rejected.blocking_reset(100), Some(800_000));
-        let calm = PlanLimits {
-            five_hour: w(0.5, 500, None),
-            seven_day_opus: w(0.995, 900_000, None),
-            ..Default::default()
-        };
+        let calm = PlanLimits { five_hour: w(0.5, 500, None), seven_day_opus: w(0.995, 900_000, None), ..Default::default() };
         assert_eq!(calm.blocking_reset(100), None);
         assert_eq!(hot_opus.blocking_reset(600), None);
     }
@@ -569,29 +428,18 @@ mod tests {
     #[test]
     fn oauth_usage_utilization_is_always_percent() {
         for (raw, want) in [(1.0, 0.01), (0.5, 0.005), (100.0, 1.0), (42.5, 0.425)] {
-            let body = format!(
-                r#"{{"five_hour": {{"utilization": {raw}, "resets_at": "2026-11-30T03:00:00Z"}}}}"#
-            );
+            let body = format!(r#"{{"five_hour": {{"utilization": {raw}, "resets_at": "2026-11-30T03:00:00Z"}}}}"#);
             let lim = parse_oauth_usage(&body, None).unwrap();
-            assert!(
-                (lim.five_hour.unwrap().utilization - want).abs() < 1e-6,
-                "raw {raw}"
-            );
+            assert!((lim.five_hour.unwrap().utilization - want).abs() < 1e-6, "raw {raw}");
         }
-        let fresh = parse_oauth_usage(
-            r#"{"five_hour": {"utilization": 1.0, "resets_at": 4102444800}}"#,
-            None,
-        )
-        .unwrap();
+        let fresh = parse_oauth_usage(r#"{"five_hour": {"utilization": 1.0, "resets_at": 4102444800}}"#, None).unwrap();
         assert_eq!(fresh.blocking_reset(0), None);
     }
 
     #[test]
     fn event_utilization_keeps_the_fraction_guess() {
         let mut lim = PlanLimits::default();
-        lim.apply_event(
-            &json!({"rateLimitType": "five_hour", "utilization": 1.0, "resetsAt": 1_796_000_000}),
-        );
+        lim.apply_event(&json!({"rateLimitType": "five_hour", "utilization": 1.0, "resetsAt": 1_796_000_000}));
         assert_eq!(lim.five_hour.as_ref().unwrap().utilization, 1.0);
         lim.apply_event(&json!({"rateLimitType": "five_hour", "utilization": 0.5}));
         assert_eq!(lim.five_hour.as_ref().unwrap().utilization, 0.5);
@@ -614,10 +462,7 @@ mod tests {
 
         lim.apply_event(&json!({"rateLimitType": "five_hour", "status": "allowed_warning", "utilization": 0.85, "resetsAt": 1_796_000_000}));
         assert!((lim.five_hour.as_ref().unwrap().utilization - 0.85).abs() < 1e-4);
-        assert_eq!(
-            lim.five_hour.as_ref().unwrap().resets_at,
-            Some(1_796_000_000)
-        );
+        assert_eq!(lim.five_hour.as_ref().unwrap().resets_at, Some(1_796_000_000));
     }
 
     #[test]
@@ -646,18 +491,9 @@ mod tests {
     #[test]
     fn formats_reset_countdowns() {
         assert_eq!(format_reset_in(1000, 1000), None);
-        assert_eq!(
-            format_reset_in(1000 + 45 * 60, 1000).as_deref(),
-            Some("45m")
-        );
-        assert_eq!(
-            format_reset_in(1000 + 2 * 3600 + 15 * 60, 1000).as_deref(),
-            Some("2h 15m")
-        );
-        assert_eq!(
-            format_reset_in(1000 + 3 * 86_400 + 4 * 3600, 1000).as_deref(),
-            Some("3d 4h")
-        );
+        assert_eq!(format_reset_in(1000 + 45 * 60, 1000).as_deref(), Some("45m"));
+        assert_eq!(format_reset_in(1000 + 2 * 3600 + 15 * 60, 1000).as_deref(), Some("2h 15m"));
+        assert_eq!(format_reset_in(1000 + 3 * 86_400 + 4 * 3600, 1000).as_deref(), Some("3d 4h"));
     }
 
     #[test]
@@ -672,9 +508,7 @@ mod tests {
         assert_eq!(limits.codex_blocking_reset(100), Some(800));
         assert_eq!(limits.codex_blocking_reset(550), Some(800));
         assert_eq!(limits.codex_blocking_reset(800), None);
-        let sparse =
-            parse_codex_rate_limits(&json!({"primary": {"usedPercent": 99, "resetsAt": 900}}))
-                .unwrap();
+        let sparse = parse_codex_rate_limits(&json!({"primary": {"usedPercent": 99, "resetsAt": 900}})).unwrap();
         assert_eq!(sparse.codex_blocking_reset(100), None);
         limits.apply_live_codex(sparse);
         assert!(limits.live_codex);
@@ -695,10 +529,7 @@ mod tests {
         assert_eq!(lim.subscription.as_deref(), Some("plus"));
         assert!((lim.five_hour.as_ref().unwrap().utilization - 0.02).abs() < 1e-4);
         assert!((lim.seven_day.as_ref().unwrap().utilization - 0.16).abs() < 1e-4);
-        assert_eq!(
-            lim.five_hour.as_ref().unwrap().resets_at,
-            Some(1_796_064_873)
-        );
+        assert_eq!(lim.five_hour.as_ref().unwrap().resets_at, Some(1_796_064_873));
     }
 
     #[test]

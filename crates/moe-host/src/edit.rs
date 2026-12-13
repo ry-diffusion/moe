@@ -75,50 +75,20 @@ pub enum SessionEdit {
     /// A background task woke the agent: counts as activity.
     TouchActivityIfAwake,
     /// Starts the silent idle `/compact` when allowed. `Edited::Started(true)` says the shell sends it.
-    StartIdleCompaction {
-        asleep: bool,
-    },
-    AnswerPermission {
-        idx: usize,
-        option: usize,
-    },
-    AnswerQuestions {
-        idx: usize,
-        answers: moe_proto::Answers,
-        skipped_label: String,
-    },
-    Ask {
-        idx: usize,
-        edit: AskEdit,
-    },
+    StartIdleCompaction { asleep: bool },
+    AnswerPermission { idx: usize, option: usize },
+    AnswerQuestions { idx: usize, answers: moe_proto::Answers, skipped_label: String },
+    Ask { idx: usize, edit: AskEdit },
     /// The council's verdict on a permission request (only while nobody answered it).
-    CouncilAnswer {
-        idx: usize,
-        yes: bool,
-        note: String,
-    },
+    CouncilAnswer { idx: usize, yes: bool, note: String },
     /// Marks suggestion `idx` sent and returns its prompt.
-    TakeSuggestion {
-        idx: usize,
-    },
-    FillSlot {
-        slot: u64,
-        blocks: Vec<Value>,
-        first: bool,
-    },
-    Enqueue {
-        message: PendingMessage,
-        place: Place,
-    },
+    TakeSuggestion { idx: usize },
+    FillSlot { slot: u64, blocks: Vec<Value>, first: bool },
+    Enqueue { message: PendingMessage, place: Place },
     HaltAndArchive,
-    SetChoice {
-        model: Option<String>,
-        effort: Option<String>,
-    },
+    SetChoice { model: Option<String>, effort: Option<String> },
     /// /clear: the conversation and the agent go, an orchestrator keeps `instructions` for its next message.
-    Clear {
-        instructions: Option<String>,
-    },
+    Clear { instructions: Option<String> },
     /// The session's transcript is read from the db now. `Edited::Key` is the key to load, `None` when it is in or loading.
     BeginLoad,
     SetSleepCut(bool),
@@ -126,69 +96,29 @@ pub enum SessionEdit {
     /// The worker's brief never went out: takes the unsent row back so the resend does not show it twice.
     PopUnsentBrief,
     /// The queue's next message, when the agent is idle (`Host::next_queued`). `Edited::Next`.
-    NextQueued {
-        asleep: bool,
-    },
+    NextQueued { asleep: bool },
     /// Starts a steer of queued message `mid`; `blocks_of` builds its content blocks. `Edited::Steer`.
-    BeginSteer {
-        mid: u64,
-        blocks_of: fn(&PendingMessage) -> Vec<Value>,
-    },
+    BeginSteer { mid: u64, blocks_of: fn(&PendingMessage) -> Vec<Value> },
     /// The agent answered a steer (card #503: the continuation of the shell's spawn, typed). `Edited::SteerDone`.
-    SteerReply {
-        generation: u64,
-        mid: u64,
-        reply: Result<Value, moe_acp::AcpError>,
-    },
+    SteerReply { generation: u64, mid: u64, reply: Result<Value, moe_acp::AcpError> },
     /// What the user's action on queued message `mid` needs next. `Edited::Plan`.
-    PlanQueueAction {
-        mid: u64,
-        action: crate::queue::QueueAction,
-    },
+    PlanQueueAction { mid: u64, action: crate::queue::QueueAction },
     /// The agent answered a change of steer. `Edited::ChangeDone`.
-    ChangeReply {
-        generation: u64,
-        mid: u64,
-        action: crate::queue::QueueAction,
-        reply: Result<Value, moe_acp::AcpError>,
-    },
+    ChangeReply { generation: u64, mid: u64, action: crate::queue::QueueAction, reply: Result<Value, moe_acp::AcpError> },
     /// A message that cannot go out yet waits in the queue. `Edited::Done`.
-    HoldMessage {
-        text: String,
-        images: Vec<moe_core::Img>,
-        files: Vec<moe_core::FileRef>,
-        system: Option<String>,
-    },
+    HoldMessage { text: String, images: Vec<moe_core::Img>, files: Vec<moe_core::FileRef>, system: Option<String> },
     /// Builds the prompt of a user or system message and writes it in the transcript. `Edited::Built`.
-    BuildPrompt {
-        text: String,
-        images: Vec<moe_core::Img>,
-        files: Vec<moe_core::FileRef>,
-        system: Option<String>,
-        designs_text: String,
-    },
+    BuildPrompt { text: String, images: Vec<moe_core::Img>, files: Vec<moe_core::FileRef>, system: Option<String>, designs_text: String },
     /// Where `blocks` go: now, or held while the transcript loads. `Edited::Route`.
-    RouteBlocks {
-        blocks: Vec<Value>,
-        first: bool,
-    },
+    RouteBlocks { blocks: Vec<Value>, first: bool },
     /// Takes `blocks` to the agent, or buffers them until it is connected. `Edited::Delivery`.
-    BeginDelivery {
-        blocks: Vec<Value>,
-        first: bool,
-    },
+    BeginDelivery { blocks: Vec<Value>, first: bool },
     /// The model config the prompt waited for was answered (the continuation of `deliver_blocks`). `Edited::Model`.
-    ModelConfigReply {
-        generation: u64,
-        started: Option<std::time::Instant>,
-        result: Result<(), moe_acp::AcpError>,
-    },
+    ModelConfigReply { generation: u64, started: Option<std::time::Instant>, result: Result<(), moe_acp::AcpError> },
     /// Asks the agent to cancel the turn. `Edited::Cancel` holds when the turn started (the stuck check's key).
     BeginCancel,
     /// 5 s after a cancel: is the turn that started at `started` still running? `Edited::Stuck`.
-    TurnStuck {
-        started: Option<std::time::Instant>,
-    },
+    TurnStuck { started: Option<std::time::Instant> },
 }
 
 /// What a [`SessionEdit`] hands back, when it has something to.
@@ -245,13 +175,7 @@ pub struct ConnectMeta {
 }
 
 fn brief_row(text: &str) -> Item {
-    Item::User {
-        text: text.to_string(),
-        images: vec![],
-        files: vec![],
-        at: moe_db::now() as u64,
-        system: Some("orchestrator".into()),
-    }
+    Item::User { text: text.to_string(), images: vec![], files: vec![], at: moe_db::now() as u64, system: Some("orchestrator".into()) }
 }
 
 impl Host {
@@ -259,88 +183,21 @@ impl Host {
     pub fn edit(&mut self, sid: u64, edit: SessionEdit) -> Option<Edited> {
         // The queue's edits are the Host's own logic (`queue.rs`), which takes the whole Host.
         let edit = match edit {
-            SessionEdit::NextQueued { asleep } => {
-                return self
-                    .session(sid)
-                    .is_some()
-                    .then(|| Edited::Next(self.next_queued(sid, asleep)));
-            }
-            SessionEdit::BeginSteer { mid, blocks_of } => {
-                return self
-                    .session(sid)
-                    .is_some()
-                    .then(|| Edited::Steer(self.begin_steer(sid, mid, blocks_of)));
-            }
-            SessionEdit::SteerReply {
-                generation,
-                mid,
-                reply,
-            } => {
-                return self
-                    .session(sid)
-                    .is_some()
-                    .then(|| Edited::SteerDone(self.finish_steer(sid, generation, mid, reply)));
-            }
-            SessionEdit::PlanQueueAction { mid, action } => {
-                return self
-                    .session(sid)
-                    .is_some()
-                    .then(|| Edited::Plan(self.plan_queue_action(sid, mid, action)));
-            }
-            SessionEdit::ChangeReply {
-                generation,
-                mid,
-                action,
-                reply,
-            } => {
-                return self.session(sid).is_some().then(|| {
-                    Edited::ChangeDone(self.finish_change(sid, generation, mid, action, reply))
-                });
-            }
-            SessionEdit::HoldMessage {
-                text,
-                images,
-                files,
-                system,
-            } => {
+            SessionEdit::NextQueued { asleep } => return self.session(sid).is_some().then(|| Edited::Next(self.next_queued(sid, asleep))),
+            SessionEdit::BeginSteer { mid, blocks_of } => return self.session(sid).is_some().then(|| Edited::Steer(self.begin_steer(sid, mid, blocks_of))),
+            SessionEdit::SteerReply { generation, mid, reply } => return self.session(sid).is_some().then(|| Edited::SteerDone(self.finish_steer(sid, generation, mid, reply))),
+            SessionEdit::PlanQueueAction { mid, action } => return self.session(sid).is_some().then(|| Edited::Plan(self.plan_queue_action(sid, mid, action))),
+            SessionEdit::ChangeReply { generation, mid, action, reply } => return self.session(sid).is_some().then(|| Edited::ChangeDone(self.finish_change(sid, generation, mid, action, reply))),
+            SessionEdit::HoldMessage { text, images, files, system } => {
                 self.hold_message(sid, text, images, files, system.as_deref());
                 return Some(Edited::Done);
             }
-            SessionEdit::BuildPrompt {
-                text,
-                images,
-                files,
-                system,
-                designs_text,
-            } => {
-                return Some(Edited::Built(self.build_prompt(
-                    sid,
-                    text,
-                    images,
-                    files,
-                    system.as_deref(),
-                    designs_text,
-                )));
-            }
-            SessionEdit::RouteBlocks { blocks, first } => {
-                return Some(Edited::Route(self.route_blocks(sid, blocks, first)));
-            }
-            SessionEdit::BeginDelivery { blocks, first } => {
-                return Some(Edited::Delivery(self.begin_delivery(sid, blocks, first)));
-            }
-            SessionEdit::ModelConfigReply {
-                generation,
-                started,
-                result,
-            } => {
-                return Some(Edited::Model(
-                    self.after_model_config(sid, generation, started, result),
-                ));
-            }
+            SessionEdit::BuildPrompt { text, images, files, system, designs_text } => return Some(Edited::Built(self.build_prompt(sid, text, images, files, system.as_deref(), designs_text))),
+            SessionEdit::RouteBlocks { blocks, first } => return Some(Edited::Route(self.route_blocks(sid, blocks, first))),
+            SessionEdit::BeginDelivery { blocks, first } => return Some(Edited::Delivery(self.begin_delivery(sid, blocks, first))),
+            SessionEdit::ModelConfigReply { generation, started, result } => return Some(Edited::Model(self.after_model_config(sid, generation, started, result))),
             SessionEdit::BeginCancel => return Some(Edited::Cancel(self.begin_cancel(sid))),
-            SessionEdit::TurnStuck { started } => {
-                return Some(Edited::Stuck(self.turn_is_stuck(sid, started)));
-            }
+            SessionEdit::TurnStuck { started } => return Some(Edited::Stuck(self.turn_is_stuck(sid, started))),
             other => other,
         };
         let s = self.sessions.iter_mut().find(|s| s.id == sid)?;
@@ -356,24 +213,12 @@ impl Host {
             SessionEdit::BeginConnect => {
                 s.connecting = true;
                 let generation = s.connection.advance();
-                Edited::Connect(ConnectStart {
-                    generation,
-                    connection: s.connection.clone(),
-                    agent: s.agent,
-                    cwd: s.cwd.clone(),
-                    profile_id: s.profile_id.clone(),
-                })
+                Edited::Connect(ConnectStart { generation, connection: s.connection.clone(), agent: s.agent, cwd: s.cwd.clone(), profile_id: s.profile_id.clone() })
             }
             SessionEdit::ConnectMeta => {
                 // Antigravity resumes with session/load and replays its history: drop the replay.
                 s.replaying = s.agent == AgentKind::Agy && s.t.resume.is_some();
-                Edited::Meta(ConnectMeta {
-                    key: s.key.clone(),
-                    model: s.model.clone(),
-                    effort: s.effort.clone(),
-                    resume: s.t.resume.clone(),
-                    perm_mode: s.perm_mode.clone(),
-                })
+                Edited::Meta(ConnectMeta { key: s.key.clone(), model: s.model.clone(), effort: s.effort.clone(), resume: s.t.resume.clone(), perm_mode: s.perm_mode.clone() })
             }
             SessionEdit::TouchActivityIfAwake => {
                 if s.t.awake.is_some() {
@@ -382,13 +227,7 @@ impl Host {
                 Edited::Done
             }
             SessionEdit::StartIdleCompaction { asleep } => {
-                if !idle_compact_allowed(
-                    s.running,
-                    s.connecting,
-                    s.client.is_some() && s.acp_id.is_some(),
-                    s.idle_compacting,
-                    asleep,
-                ) {
+                if !idle_compact_allowed(s.running, s.connecting, s.client.is_some() && s.acp_id.is_some(), s.idle_compacting, asleep) {
                     return Some(Edited::Started(false));
                 }
                 tracing::info!(sid, key = %s.key, "starting idle compaction before prompt cache expires");
@@ -398,20 +237,8 @@ impl Host {
                     s.idle_compact_failed_at = None;
                 }
                 s.idle_compacted_at = Some(s.last_activity);
-                if !s
-                    .t
-                    .items
-                    .iter()
-                    .rev()
-                    .take(3)
-                    .any(|it| matches!(it, Item::Compact { done: false, .. }))
-                {
-                    s.t.items.push(Item::Compact {
-                        done: false,
-                        from: 0,
-                        to: None,
-                        idle: true,
-                    });
+                if !s.t.items.iter().rev().take(3).any(|it| matches!(it, Item::Compact { done: false, .. })) {
+                    s.t.items.push(Item::Compact { done: false, from: 0, to: None, idle: true });
                 }
                 Edited::Started(true)
             }
@@ -429,52 +256,21 @@ impl Host {
                 }
                 Edited::Done
             }
-            SessionEdit::AnswerQuestions {
-                idx,
-                answers,
-                skipped_label,
-            } => {
+            SessionEdit::AnswerQuestions { idx, answers, skipped_label } => {
                 let client = s.client.clone();
                 if let Some(Item::Permission(p)) = s.t.items.get_mut(idx)
                     && p.answer.is_none()
                 {
                     tracing::info!(sid, questions = answers.len(), "questions answered");
-                    p.answer = Some(
-                        answers
-                            .iter()
-                            .map(|(_, c)| c.joined())
-                            .map(|a| {
-                                if a == moe_core::NO_PREFERENCE {
-                                    skipped_label.clone()
-                                } else {
-                                    a
-                                }
-                            })
-                            .collect::<Vec<_>>()
-                            .join(" · "),
-                    );
+                    p.answer = Some(answers.iter().map(|(_, c)| c.joined()).map(|a| if a == moe_core::NO_PREFERENCE { skipped_label.clone() } else { a }).collect::<Vec<_>>().join(" · "));
                     if let Some(c) = client {
-                        c.respond(
-                            p.rpc_id.to_json(),
-                            moe_acp::permission_answered(&Value::Object(
-                                answers
-                                    .iter()
-                                    .map(|(q, c)| (q.clone(), serde_json::json!(c)))
-                                    .collect(),
-                            )),
-                        );
+                        c.respond(p.rpc_id.to_json(), moe_acp::permission_answered(&Value::Object(answers.iter().map(|(q, c)| (q.clone(), serde_json::json!(c))).collect())));
                     }
                 }
                 Edited::Done
             }
             SessionEdit::Ask { idx, edit } => {
-                let Some(Item::Permission(p)) =
-                    s.t.items
-                        .get_mut(idx)
-                        .filter(|it| matches!(it, Item::Permission(p) if p.answer.is_none()))
-                else {
-                    return Some(Edited::Ask(AskDone::default()));
-                };
+                let Some(Item::Permission(p)) = s.t.items.get_mut(idx).filter(|it| matches!(it, Item::Permission(p) if p.answer.is_none())) else { return Some(Edited::Ask(AskDone::default())) };
                 Edited::Ask(apply_ask(p, edit))
             }
             SessionEdit::CouncilAnswer { idx, yes, note } => {
@@ -486,10 +282,7 @@ impl Host {
             SessionEdit::TakeSuggestion { idx } => {
                 use moe_core::Decision;
                 let prompt = match s.t.items.get_mut(idx) {
-                    Some(Item::Orchestrator {
-                        decision: Decision::Continue(next),
-                        sent,
-                    }) if !*sent => {
+                    Some(Item::Orchestrator { decision: Decision::Continue(next), sent }) if !*sent => {
                         *sent = true;
                         Some(next.prompt())
                     }
@@ -500,11 +293,7 @@ impl Host {
                 }
                 Edited::Prompt(prompt)
             }
-            SessionEdit::FillSlot {
-                slot,
-                blocks,
-                first,
-            } => Edited::Slot(s.fill_slot(slot, blocks, first)),
+            SessionEdit::FillSlot { slot, blocks, first } => Edited::Slot(s.fill_slot(slot, blocks, first)),
             SessionEdit::Enqueue { message, place } => {
                 match place {
                     Place::Back => s.queued.push(message),
@@ -592,25 +381,13 @@ impl Host {
                 Edited::Done
             }
             SessionEdit::PopUnsentBrief => {
-                if matches!(s.t.items.last(), Some(Item::User { system: Some(k), .. }) if k == "worker")
-                {
+                if matches!(s.t.items.last(), Some(Item::User { system: Some(k), .. }) if k == "worker") {
                     s.t.items.pop();
                 }
                 Edited::Done
             }
             // Taken above, before the session is borrowed.
-            SessionEdit::NextQueued { .. }
-            | SessionEdit::BeginSteer { .. }
-            | SessionEdit::SteerReply { .. }
-            | SessionEdit::PlanQueueAction { .. }
-            | SessionEdit::ChangeReply { .. }
-            | SessionEdit::HoldMessage { .. }
-            | SessionEdit::BuildPrompt { .. }
-            | SessionEdit::RouteBlocks { .. }
-            | SessionEdit::BeginDelivery { .. }
-            | SessionEdit::ModelConfigReply { .. }
-            | SessionEdit::BeginCancel
-            | SessionEdit::TurnStuck { .. } => unreachable!("handled before the borrow"),
+            SessionEdit::NextQueued { .. } | SessionEdit::BeginSteer { .. } | SessionEdit::SteerReply { .. } | SessionEdit::PlanQueueAction { .. } | SessionEdit::ChangeReply { .. } | SessionEdit::HoldMessage { .. } | SessionEdit::BuildPrompt { .. } | SessionEdit::RouteBlocks { .. } | SessionEdit::BeginDelivery { .. } | SessionEdit::ModelConfigReply { .. } | SessionEdit::BeginCancel | SessionEdit::TurnStuck { .. } => unreachable!("handled before the borrow"),
         })
     }
 
@@ -623,24 +400,13 @@ impl Host {
 
     /// `(agent, profile)` fell asleep on its plan limit: its live sessions are cut mid-turn when a turn was active.
     /// Returns how many sessions that is and the projects of the cards its workers and reviewers hold.
-    pub fn cut_sessions_asleep(
-        &mut self,
-        agent: AgentKind,
-        profile: Option<&str>,
-    ) -> (usize, BTreeSet<PathBuf>) {
+    pub fn cut_sessions_asleep(&mut self, agent: AgentKind, profile: Option<&str>) -> (usize, BTreeSet<PathBuf>) {
         let mut projects = BTreeSet::new();
         let mut n = 0;
-        for s in self.sessions.iter_mut().filter(|s| {
-            !s.archived
-                && s.role != "side"
-                && s.agent == agent
-                && s.profile_id.as_deref() == profile
-        }) {
+        for s in self.sessions.iter_mut().filter(|s| !s.archived && s.role != "side" && s.agent == agent && s.profile_id.as_deref() == profile) {
             n += 1;
             s.sleep_cut |= s.turn_active();
-            if let Some(c) = s
-                .card_id
-                .and_then(|c| crate::store::read("card", |db| db.card(c)))
+            if let Some(c) = s.card_id.and_then(|c| crate::store::read("card", |db| db.card(c)))
                 && matches!(s.role.as_str(), "worker" | "reviewer")
             {
                 projects.insert(PathBuf::from(c.project));
@@ -687,11 +453,7 @@ fn apply_ask(p: &mut Permission, edit: AskEdit) -> AskDone {
         AskEdit::Skip => done.send = p.skip(),
         AskEdit::Go(n) => p.go(n),
         AskEdit::Pick(o) => {
-            done.picked_other = p
-                .questions
-                .get(p.page)
-                .is_some_and(|x| x.options.len() == o)
-                && !(p.questions[p.page].multi && p.is_picked(p.page, o));
+            done.picked_other = p.questions.get(p.page).is_some_and(|x| x.options.len() == o) && !(p.questions[p.page].multi && p.is_picked(p.page, o));
             p.pick(p.page, o);
         }
         AskEdit::Cursor { down } => p.move_cursor(down),
@@ -708,12 +470,7 @@ mod tests {
 
     fn host_with(id: u64) -> Host {
         let mut h = Host::new();
-        h.sessions.push(Session::new(
-            id,
-            AgentKind::Claude,
-            "/tmp".into(),
-            Level::default(),
-        ));
+        h.sessions.push(Session::new(id, AgentKind::Claude, "/tmp".into(), Level::default()));
         h
     }
 
@@ -742,23 +499,12 @@ mod tests {
     #[test]
     fn begin_connect_marks_connecting_and_advances_the_generation() {
         let mut h = host_with(1);
-        let Some(Edited::Connect(a)) = h.edit(1, SessionEdit::BeginConnect) else {
-            panic!("connect")
-        };
-        let Some(Edited::Connect(b)) = h.edit(1, SessionEdit::BeginConnect) else {
-            panic!("connect")
-        };
+        let Some(Edited::Connect(a)) = h.edit(1, SessionEdit::BeginConnect) else { panic!("connect") };
+        let Some(Edited::Connect(b)) = h.edit(1, SessionEdit::BeginConnect) else { panic!("connect") };
         assert!(h.sessions[0].connecting);
         assert_eq!(b.generation, a.generation + 1);
-        assert!(crate::connect::is_current_connection(
-            &h.sessions,
-            1,
-            b.generation
-        ));
-        assert!(
-            !crate::connect::is_current_connection(&h.sessions, 1, a.generation),
-            "the older attempt is superseded"
-        );
+        assert!(crate::connect::is_current_connection(&h.sessions, 1, b.generation));
+        assert!(!crate::connect::is_current_connection(&h.sessions, 1, a.generation), "the older attempt is superseded");
     }
 
     /// Steer priority as before: a queued message goes behind, an interrupt goes ahead of the queue.
@@ -766,32 +512,10 @@ mod tests {
     fn enqueue_places_a_message_behind_or_ahead() {
         let mut h = host_with(1);
         let m = |t: &str| PendingMessage::new(t.into(), vec![], None);
-        h.edit(
-            1,
-            SessionEdit::Enqueue {
-                message: m("one"),
-                place: Place::Back,
-            },
-        );
-        h.edit(
-            1,
-            SessionEdit::Enqueue {
-                message: m("two"),
-                place: Place::Back,
-            },
-        );
-        h.edit(
-            1,
-            SessionEdit::Enqueue {
-                message: m("now"),
-                place: Place::FrontAndCancel,
-            },
-        );
-        let order: Vec<&str> = h.sessions[0]
-            .queued
-            .iter()
-            .map(|q| q.text.as_str())
-            .collect();
+        h.edit(1, SessionEdit::Enqueue { message: m("one"), place: Place::Back });
+        h.edit(1, SessionEdit::Enqueue { message: m("two"), place: Place::Back });
+        h.edit(1, SessionEdit::Enqueue { message: m("now"), place: Place::FrontAndCancel });
+        let order: Vec<&str> = h.sessions[0].queued.iter().map(|q| q.text.as_str()).collect();
         assert_eq!(order, ["now", "one", "two"]);
     }
 
@@ -803,25 +527,13 @@ mod tests {
             Some(Edited::Ask(d)) => d,
             _ => panic!("an ask edit answers with AskDone"),
         };
-        assert!(
-            !done(&mut h, AskEdit::Next).send,
-            "an unanswered page does not move on"
-        );
+        assert!(!done(&mut h, AskEdit::Next).send, "an unanswered page does not move on");
         let d = done(&mut h, AskEdit::Pick(2));
         assert!(d.picked_other, "option 2 is Other on a two-option question");
-        assert_eq!(
-            done(&mut h, AskEdit::SetOther("typed".into())),
-            AskDone::default()
-        );
+        assert_eq!(done(&mut h, AskEdit::SetOther("typed".into())), AskDone::default());
         let d = done(&mut h, AskEdit::Next);
-        assert_eq!(
-            d.other_text.as_deref(),
-            Some(""),
-            "the second question's own Other text goes to the field"
-        );
-        let Item::Permission(p) = &h.sessions[0].t.items[0] else {
-            panic!("permission")
-        };
+        assert_eq!(d.other_text.as_deref(), Some(""), "the second question's own Other text goes to the field");
+        let Item::Permission(p) = &h.sessions[0].t.items[0] else { panic!("permission") };
         assert_eq!((p.page, p.other_of(0)), (1, "typed"));
         // An answered card takes no more edits.
         done(&mut h, AskEdit::Pick(0));
@@ -831,9 +543,7 @@ mod tests {
             }
         });
         assert_eq!(done(&mut h, AskEdit::Go(0)), AskDone::default());
-        let Item::Permission(p) = &h.sessions[0].t.items[0] else {
-            panic!("permission")
-        };
+        let Item::Permission(p) = &h.sessions[0].t.items[0] else { panic!("permission") };
         assert_eq!(p.page, 1);
     }
 
@@ -841,15 +551,8 @@ mod tests {
     fn clear_empties_the_conversation_and_keeps_the_briefing() {
         let mut h = host_with(1);
         h.sessions[0].t.push_user("hello".into(), vec![]);
-        h.sessions[0]
-            .queued
-            .push(PendingMessage::new("later".into(), vec![], None));
-        h.edit(
-            1,
-            SessionEdit::Clear {
-                instructions: Some("be the boss".into()),
-            },
-        );
+        h.sessions[0].queued.push(PendingMessage::new("later".into(), vec![], None));
+        h.edit(1, SessionEdit::Clear { instructions: Some("be the boss".into()) });
         let s = &h.sessions[0];
         assert!(s.queued.is_empty());
         assert_eq!(s.t.items.len(), 1);
@@ -862,42 +565,14 @@ mod tests {
     fn a_load_begins_once_and_assign_keeps_what_it_is_not_given() {
         let mut h = host_with(1);
         h.sessions[0].transcript_loaded = false;
-        assert!(matches!(
-            h.edit(1, SessionEdit::BeginLoad),
-            Some(Edited::Key(Some(_)))
-        ));
-        assert!(
-            matches!(h.edit(1, SessionEdit::BeginLoad), Some(Edited::Key(None))),
-            "already loading"
-        );
+        assert!(matches!(h.edit(1, SessionEdit::BeginLoad), Some(Edited::Key(Some(_)))));
+        assert!(matches!(h.edit(1, SessionEdit::BeginLoad), Some(Edited::Key(None))), "already loading");
         h.sessions[0].model = Some("picked".into());
-        h.edit(
-            1,
-            SessionEdit::Assign(Assign {
-                role: Some("worker"),
-                card_id: Some(7),
-                title: Some("#7 t".into()),
-                ..Default::default()
-            }),
-        );
+        h.edit(1, SessionEdit::Assign(Assign { role: Some("worker"), card_id: Some(7), title: Some("#7 t".into()), ..Default::default() }));
         let s = &h.sessions[0];
-        assert_eq!(
-            (
-                s.role.as_str(),
-                s.card_id,
-                s.title.as_str(),
-                s.model.as_deref()
-            ),
-            ("worker", Some(7), "#7 t", Some("picked"))
-        );
+        assert_eq!((s.role.as_str(), s.card_id, s.title.as_str(), s.model.as_deref()), ("worker", Some(7), "#7 t", Some("picked")));
         // The worker's unsent brief comes back out; anything else stays.
-        h.sessions[0].t.items.push(Item::User {
-            text: "brief".into(),
-            images: vec![],
-            files: vec![],
-            at: 1,
-            system: Some("worker".into()),
-        });
+        h.sessions[0].t.items.push(Item::User { text: "brief".into(), images: vec![], files: vec![], at: 1, system: Some("worker".into()) });
         h.edit(1, SessionEdit::PopUnsentBrief);
         assert!(h.sessions[0].t.items.is_empty());
         h.sessions[0].t.push_user("mine".into(), vec![]);

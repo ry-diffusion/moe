@@ -17,15 +17,7 @@ pub struct RewindReport {
 }
 
 fn sanitize(s: &str) -> String {
-    s.chars()
-        .map(|c| {
-            if c.is_ascii_alphanumeric() || c == '-' || c == '_' {
-                c
-            } else {
-                '_'
-            }
-        })
-        .collect()
+    s.chars().map(|c| if c.is_ascii_alphanumeric() || c == '-' || c == '_' { c } else { '_' }).collect()
 }
 
 /// Hidden ref name for a user turn checkpoint (`refs/moe/checkpoints/<key>/<idx>`).
@@ -35,10 +27,7 @@ pub fn ref_name(session_key: &str, item_idx: usize) -> String {
 
 /// Hidden ref name for a pre-rewind safety backup.
 pub fn backup_ref_name(session_key: &str, ts: u64) -> String {
-    format!(
-        "refs/moe/checkpoints/{}/pre-rewind-{ts}",
-        sanitize(session_key)
-    )
+    format!("refs/moe/checkpoints/{}/pre-rewind-{ts}", sanitize(session_key))
 }
 
 fn git_out(dir: &Path, args: &[&str], extra_env: &[(&str, &str)]) -> Result<String, String> {
@@ -47,9 +36,7 @@ fn git_out(dir: &Path, args: &[&str], extra_env: &[(&str, &str)]) -> Result<Stri
     for (k, v) in extra_env {
         cmd.env(k, v);
     }
-    let out = cmd
-        .output()
-        .map_err(|e| format!("git {}: {e}", args.first().copied().unwrap_or_default()))?;
+    let out = cmd.output().map_err(|e| format!("git {}: {e}", args.first().copied().unwrap_or_default()))?;
     if !out.status.success() {
         return Err(String::from_utf8_lossy(&out.stderr).trim().to_string());
     }
@@ -111,17 +98,7 @@ pub fn restore(dir: &Path, target_ref: &str, backup_ref: &str) -> Result<RewindR
     capture(dir, backup_ref)?;
 
     // 2. Find non-ignored files added after `target_ref` (present in `backup_ref` but not in `target_ref`).
-    let added = git_out(
-        dir,
-        &[
-            "diff",
-            "--name-only",
-            "--diff-filter=A",
-            target_ref,
-            backup_ref,
-        ],
-        &[],
-    )?;
+    let added = git_out(dir, &["diff", "--name-only", "--diff-filter=A", target_ref, backup_ref], &[])?;
     let mut removed_files = 0usize;
     for rel in added.lines().filter(|l| !l.trim().is_empty()) {
         let path = dir.join(rel);
@@ -134,10 +111,7 @@ pub fn restore(dir: &Path, target_ref: &str, backup_ref: &str) -> Result<RewindR
     // 3. Restore all files from `target_ref` into the working tree (without moving HEAD).
     git_out(dir, &["checkout", target_ref, "--", "."], &[])?;
 
-    Ok(RewindReport {
-        backup_ref: backup_ref.to_string(),
-        removed_files,
-    })
+    Ok(RewindReport { backup_ref: backup_ref.to_string(), removed_files })
 }
 
 #[cfg(test)]
@@ -145,11 +119,7 @@ mod tests {
     use super::*;
 
     fn git(dir: &Path, args: &[&str]) {
-        let st = Command::new("git")
-            .args(args)
-            .current_dir(dir)
-            .status()
-            .unwrap();
+        let st = Command::new("git").args(args).current_dir(dir).status().unwrap();
         assert!(st.success(), "git {args:?} failed");
     }
 
@@ -175,11 +145,7 @@ mod tests {
 
         let ckpt = ref_name("sess-1", 0);
         capture(&dir, &ckpt).unwrap();
-        assert_eq!(
-            git_out(&dir, &["rev-parse", "HEAD"], &[]).unwrap(),
-            head_before,
-            "HEAD untouched"
-        );
+        assert_eq!(git_out(&dir, &["rev-parse", "HEAD"], &[]).unwrap(), head_before, "HEAD untouched");
         assert!(exists(&dir, &ckpt));
 
         // Agent makes bad edits and adds a new file.
@@ -190,19 +156,9 @@ mod tests {
         let rep = restore(&dir, &ckpt, &backup).unwrap();
         assert_eq!(rep.removed_files, 1);
         assert!(exists(&dir, &backup), "safety backup ref created");
-        assert_eq!(
-            std::fs::read_to_string(dir.join("a.txt")).unwrap(),
-            "v2-uncommitted\n"
-        );
-        assert!(
-            !dir.join("extra.txt").exists(),
-            "post-checkpoint file removed"
-        );
-        assert_eq!(
-            std::fs::read_to_string(dir.join("ignored.log")).unwrap(),
-            "keep-me\n",
-            "ignored file kept"
-        );
+        assert_eq!(std::fs::read_to_string(dir.join("a.txt")).unwrap(), "v2-uncommitted\n");
+        assert!(!dir.join("extra.txt").exists(), "post-checkpoint file removed");
+        assert_eq!(std::fs::read_to_string(dir.join("ignored.log")).unwrap(), "keep-me\n", "ignored file kept");
         let _ = std::fs::remove_dir_all(&dir);
     }
 }

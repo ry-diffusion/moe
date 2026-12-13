@@ -38,8 +38,7 @@ pub fn replace_db_for_test(db: Db) {
 
 /// Debug builds: the labels already reported as sync DB access on the UI thread.
 #[cfg(debug_assertions)]
-static UI_SEEN: LazyLock<Mutex<std::collections::HashSet<String>>> =
-    LazyLock::new(Default::default);
+static UI_SEEN: LazyLock<Mutex<std::collections::HashSet<String>>> = LazyLock::new(Default::default);
 
 /// Whether this is the process's main thread, where gpui runs the UI.
 #[cfg(debug_assertions)]
@@ -49,17 +48,8 @@ fn on_ui_thread() -> bool {
 
 /// Logs WARN once per `what` when it is `on_main` and was not reported in `seen` yet; returns whether it did.
 #[cfg(debug_assertions)]
-fn warn_ui_access(
-    on_main: bool,
-    what: &str,
-    seen: &Mutex<std::collections::HashSet<String>>,
-) -> bool {
-    if !on_main
-        || !seen
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner)
-            .insert(what.to_string())
-    {
+fn warn_ui_access(on_main: bool, what: &str, seen: &Mutex<std::collections::HashSet<String>>) -> bool {
+    if !on_main || !seen.lock().unwrap_or_else(std::sync::PoisonError::into_inner).insert(what.to_string()) {
         return false;
     }
     tracing::warn!(what, "sync DB access on the UI thread: {what}");
@@ -138,13 +128,10 @@ impl SettingsCache {
     }
 }
 
-static SETTINGS: LazyLock<Mutex<SettingsCache>> =
-    LazyLock::new(|| Mutex::new(SettingsCache::default()));
+static SETTINGS: LazyLock<Mutex<SettingsCache>> = LazyLock::new(|| Mutex::new(SettingsCache::default()));
 
 fn settings() -> std::sync::MutexGuard<'static, SettingsCache> {
-    SETTINGS
-        .lock()
-        .unwrap_or_else(std::sync::PoisonError::into_inner)
+    SETTINGS.lock().unwrap_or_else(std::sync::PoisonError::into_inner)
 }
 
 /// A setting's value from memory only; None when unset (or before the first load).
@@ -163,10 +150,7 @@ pub fn set_setting(what: &'static str, key: &str, value: &str) {
 /// adders (the council) never overwrite each other's total.
 pub fn add_to_setting(what: &'static str, key: &str, delta: i64) {
     // A key the cache does not hold is "not set": 0, as the SQL increment treats it.
-    let cur = settings()
-        .get(key)
-        .and_then(|v| v.parse::<i64>().ok())
-        .unwrap_or(0);
+    let cur = settings().get(key).and_then(|v| v.parse::<i64>().ok()).unwrap_or(0);
     settings().put(key, &(cur + delta).to_string());
     let k = key.to_string();
     send(what, move |db| db.add_to_setting(&k, delta));
@@ -199,16 +183,8 @@ pub fn prefill_settings() {
 
 /// Runs a sync op under a `db_op` span. On the io threads (the shared-connection fallback) the job is
 /// already traced by its own span, so it just runs.
-fn traced<R>(
-    thread: &'static str,
-    what: &str,
-    queued: std::time::Instant,
-    f: impl FnOnce() -> R,
-) -> R {
-    if std::thread::current()
-        .name()
-        .is_some_and(|n| n.starts_with("moe-io"))
-    {
+fn traced<R>(thread: &'static str, what: &str, queued: std::time::Instant, f: impl FnOnce() -> R) -> R {
+    if std::thread::current().name().is_some_and(|n| n.starts_with("moe-io")) {
         return f();
     }
     crate::iostats::run(thread, what, queued, |_| f())
@@ -236,9 +212,7 @@ static READ: LazyLock<Mutex<Option<Db>>> = LazyLock::new(|| {
 pub fn read<T>(what: &str, f: impl FnOnce(&Db) -> moe_db::Result<T>) -> Option<T> {
     detect_ui_access(what);
     let started = std::time::Instant::now();
-    let g = READ
-        .lock()
-        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    let g = READ.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
     let Some(db) = g.as_ref() else {
         drop(g);
         return with(what, |db| f(db));
@@ -256,15 +230,12 @@ pub fn read<T>(what: &str, f: impl FnOnce(&Db) -> moe_db::Result<T>) -> Option<T
 
 /// A unique, sortable key for a new session.
 pub fn new_key() -> String {
-    let n = SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .map_or(0, |d| d.as_nanos());
+    let n = SystemTime::now().duration_since(UNIX_EPOCH).map_or(0, |d| d.as_nanos());
     format!("{n:x}")
 }
 
 fn secs(t: SystemTime) -> i64 {
-    t.duration_since(UNIX_EPOCH)
-        .map_or(0, |d| d.as_secs() as i64)
+    t.duration_since(UNIX_EPOCH).map_or(0, |d| d.as_secs() as i64)
 }
 
 pub fn save(s: &Session, parent_key: Option<&str>) {
@@ -300,20 +271,14 @@ fn save_row_only(s: &Session, parent_key: Option<&str>) {
 /// What the last save of each session sent (main thread's view): a fingerprint of the row's columns
 /// and, for a loaded session, of the transcript without items. Quit saves only sessions that differ
 /// (card #333). Optimistic like `SENT`: a failed write removes the entry, so the next quit writes it.
-static LAST: LazyLock<Mutex<std::collections::HashMap<String, u64>>> =
-    LazyLock::new(Default::default);
+static LAST: LazyLock<Mutex<std::collections::HashMap<String, u64>>> = LazyLock::new(Default::default);
 
 fn note_saved(key: &str, fp: u64) {
-    LAST.lock()
-        .unwrap_or_else(std::sync::PoisonError::into_inner)
-        .insert(key.to_string(), fp);
+    LAST.lock().unwrap_or_else(std::sync::PoisonError::into_inner).insert(key.to_string(), fp);
 }
 
 fn last_saved(key: &str) -> Option<u64> {
-    LAST.lock()
-        .unwrap_or_else(std::sync::PoisonError::into_inner)
-        .get(key)
-        .copied()
+    LAST.lock().unwrap_or_else(std::sync::PoisonError::into_inner).get(key).copied()
 }
 
 /// Hash of what a save would write besides the items: the row columns plus `rest` (the transcript
@@ -337,8 +302,7 @@ fn fingerprint_text(row: &SessionRow, rest_json: Option<&str>) -> String {
 /// The row text of each session as `load_rows` read it (card #336). A loaded transcript is seeded as
 /// "already saved" only against this text, never against the session as it is by then, so a change
 /// made between load and quit still shows as dirty.
-static LOADED_ROW: LazyLock<Mutex<std::collections::HashMap<String, String>>> =
-    LazyLock::new(Default::default);
+static LOADED_ROW: LazyLock<Mutex<std::collections::HashMap<String, String>>> = LazyLock::new(Default::default);
 
 /// What the background load saw of one transcript, to seed the bookkeeping once it is applied.
 pub struct Seed {
@@ -350,20 +314,13 @@ pub struct Seed {
 
 /// Slice hashes the writer has no state for yet, from the load. Taken by the writer at its first
 /// save of the session, so a partial save that leans on an unchanged slice finds its hash.
-static SEEDED: LazyLock<Mutex<std::collections::HashMap<String, Vec<u64>>>> =
-    LazyLock::new(Default::default);
+static SEEDED: LazyLock<Mutex<std::collections::HashMap<String, Vec<u64>>>> = LazyLock::new(Default::default);
 
 /// Records a freshly applied transcript as already saved (card #336): its fingerprint in `LAST`, its
 /// slices in `SENT` and their hashes for the writer. Only what matched the stored bytes at load is
 /// trusted; the rest, or a session whose row changed since `load_rows`, stays dirty.
 pub fn seed_loaded(key: &str, t: &Transcript, seed: Seed) {
-    let Some(row_text) = LOADED_ROW
-        .lock()
-        .unwrap_or_else(std::sync::PoisonError::into_inner)
-        .remove(key)
-    else {
-        return;
-    };
+    let Some(row_text) = LOADED_ROW.lock().unwrap_or_else(std::sync::PoisonError::into_inner).remove(key) else { return };
     if seed.slices.len() != t.items.blocks().len() {
         return;
     }
@@ -376,23 +333,14 @@ pub fn seed_loaded(key: &str, t: &Transcript, seed: Seed) {
         hashes.push(h.unwrap_or(0));
     }
     note_saved(key, hash_of(&format!("{row_text}{}", seed.rest_json)));
-    SENT.lock()
-        .unwrap_or_else(std::sync::PoisonError::into_inner)
-        .insert(key.to_string(), sent);
-    SEEDED
-        .lock()
-        .unwrap_or_else(std::sync::PoisonError::into_inner)
-        .insert(key.to_string(), hashes);
+    SENT.lock().unwrap_or_else(std::sync::PoisonError::into_inner).insert(key.to_string(), sent);
+    SEEDED.lock().unwrap_or_else(std::sync::PoisonError::into_inner).insert(key.to_string(), hashes);
 }
 
 /// Whether the writer was already sent exactly these items (nothing changed since the last save).
 fn items_in_sync(key: &str, t: &Transcript) -> bool {
-    let sent = SENT
-        .lock()
-        .unwrap_or_else(std::sync::PoisonError::into_inner);
-    sent.get(key).is_some_and(|c| {
-        c.len() == t.items.blocks().len() && t.items.blocks().zip(c).all(|(a, b)| a == b.as_slice())
-    })
+    let sent = SENT.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+    sent.get(key).is_some_and(|c| c.len() == t.items.blocks().len() && t.items.blocks().zip(c).all(|(a, b)| a == b.as_slice()))
 }
 
 /// What a quit save decided, for the log and the tests.
@@ -408,15 +356,12 @@ pub struct QuitStats {
 /// Switch for the old behaviour (every session, full, one op each). Kept for one release: env
 /// `MOE_QUIT_SAVE_ALL=1` or setting `quit_save_all` = `1`.
 fn quit_save_all() -> bool {
-    std::env::var_os("MOE_QUIT_SAVE_ALL").is_some_and(|v| v == "1")
-        || setting("quit_save_all").as_deref() == Some("1")
+    std::env::var_os("MOE_QUIT_SAVE_ALL").is_some_and(|v| v == "1") || setting("quit_save_all").as_deref() == Some("1")
 }
 
 /// Which sessions a quit must write: rows of unloaded ones whose columns changed, and loaded ones
 /// whose row, transcript header or items changed since the last save sent. Pure of IO.
-fn plan_quit<'a>(
-    sessions: &[(&'a Session, Option<&'a str>)],
-) -> (Vec<(SessionRow, u64)>, Vec<(&'a Session, Option<&'a str>)>) {
+fn plan_quit<'a>(sessions: &[(&'a Session, Option<&'a str>)]) -> (Vec<(SessionRow, u64)>, Vec<(&'a Session, Option<&'a str>)>) {
     let mut rows = vec![];
     let mut fulls = vec![];
     for &(s, parent) in sessions {
@@ -430,9 +375,7 @@ fn plan_quit<'a>(
             if last_saved(&s.key) != Some(fp) {
                 rows.push((row, fp));
             }
-        } else if last_saved(&s.key) != Some(fingerprint(&row, Some(&s.t)))
-            || !items_in_sync(&s.key, &s.t)
-        {
+        } else if last_saved(&s.key) != Some(fingerprint(&row, Some(&s.t))) || !items_in_sync(&s.key, &s.t) {
             fulls.push((s, parent));
         }
     }
@@ -449,38 +392,22 @@ pub fn save_dirty(sessions: &[(&Session, Option<&str>)]) -> QuitStats {
         for &(s, parent) in sessions {
             save_full(s, parent);
         }
-        return QuitStats {
-            sessions: sessions.len(),
-            row_writes: 0,
-            full_saves: sessions.len(),
-        };
+        return QuitStats { sessions: sessions.len(), row_writes: 0, full_saves: sessions.len() };
     }
     let (rows, fulls) = plan_quit(sessions);
-    let stats = QuitStats {
-        sessions: sessions.len(),
-        row_writes: rows.len(),
-        full_saves: fulls.len(),
-    };
+    let stats = QuitStats { sessions: sessions.len(), row_writes: rows.len(), full_saves: fulls.len() };
     dispatch_quit(rows, fulls, &mut enqueue);
     stats
 }
 
 /// Hands a quit plan to the writer through `send`: the one row transaction first, then each changed
 /// loaded session. (`send` is `enqueue` in the app; the tests give it their own writer.)
-fn dispatch_quit(
-    rows: Vec<(SessionRow, u64)>,
-    fulls: Vec<(&Session, Option<&str>)>,
-    send: &mut impl FnMut(Job),
-) {
+fn dispatch_quit(rows: Vec<(SessionRow, u64)>, fulls: Vec<(&Session, Option<&str>)>, send: &mut impl FnMut(Job)) {
     if !rows.is_empty() {
         let (job, _result) = call_job("save session rows", move |db| {
             let batch: Vec<SessionRow> = rows.iter().map(|(r, _)| r.clone()).collect();
             let n = db.update_session_rows(&batch)?;
-            tracing::info!(
-                rows = batch.len(),
-                written = n,
-                "session rows saved in one transaction"
-            );
+            tracing::info!(rows = batch.len(), written = n, "session rows saved in one transaction");
             // Only a committed batch is remembered: a failure leaves these sessions dirty for the next quit.
             for (r, fp) in &rows {
                 note_saved(&r.key, *fp);
@@ -513,9 +440,7 @@ fn full_job(s: &Session, parent_key: Option<&str>) -> Option<Job> {
     // per-slice hint of what changed since the last save sent. A failed save drops this state, so the hint
     // then says "all dirty" and the writer re-encodes everything (card #266, #335).
     let snap = if CHUNKED.load(std::sync::atomic::Ordering::SeqCst) == 1 {
-        let mut sent = SENT
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        let mut sent = SENT.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
         let (_, _, slices) = diff_slices(sent.entry(s.key.clone()).or_default(), &s.t);
         Snapshot::Hinted(s.t.clone(), slices.iter().map(Option::is_some).collect())
     } else {
@@ -555,17 +480,11 @@ static CHUNKED: std::sync::atomic::AtomicU8 = std::sync::atomic::AtomicU8::new(0
 /// The slices as last sent to the writer, per session: the main thread compares against it (no
 /// allocation) and clones only what differs. Forgotten on delete or when the writer fails, so
 /// the next save is a full rewrite.
-static SENT: LazyLock<Mutex<std::collections::HashMap<String, Vec<Vec<moe_core::Item>>>>> =
-    LazyLock::new(Default::default);
+static SENT: LazyLock<Mutex<std::collections::HashMap<String, Vec<Vec<moe_core::Item>>>>> = LazyLock::new(Default::default);
 
 fn forget(key: &str) {
-    SENT.lock()
-        .unwrap_or_else(std::sync::PoisonError::into_inner)
-        .remove(key);
-    SEEDED
-        .lock()
-        .unwrap_or_else(std::sync::PoisonError::into_inner)
-        .remove(key);
+    SENT.lock().unwrap_or_else(std::sync::PoisonError::into_inner).remove(key);
+    SEEDED.lock().unwrap_or_else(std::sync::PoisonError::into_inner).remove(key);
 }
 
 /// Drops the main thread's copy of an archived session's slices; the next save sends them all again.
@@ -579,9 +498,7 @@ pub fn release_memory(key: &str) {
 fn after_failed_save(written: &mut Written, key: &str) {
     written.remove(key);
     forget(key);
-    LAST.lock()
-        .unwrap_or_else(std::sync::PoisonError::into_inner)
-        .remove(key);
+    LAST.lock().unwrap_or_else(std::sync::PoisonError::into_inner).remove(key);
 }
 
 fn snapshot(key: &str, t: &Transcript) -> Snapshot {
@@ -589,22 +506,13 @@ fn snapshot(key: &str, t: &Transcript) -> Snapshot {
     if CHUNKED.load(SeqCst) != 1 {
         return Snapshot::Full(t.clone());
     }
-    let mut sent = SENT
-        .lock()
-        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    let mut sent = SENT.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
     let (rest, total, slices) = diff_slices(sent.entry(key.to_string()).or_default(), t);
-    Snapshot::Partial {
-        rest,
-        total,
-        slices,
-    }
+    Snapshot::Partial { rest, total, slices }
 }
 
 /// Compares `t`'s slices with `cache` (the last ones sent), updates it, returns what changed.
-fn diff_slices(
-    cache: &mut Vec<Vec<moe_core::Item>>,
-    t: &Transcript,
-) -> (Transcript, usize, Vec<Option<Vec<moe_core::Item>>>) {
+fn diff_slices(cache: &mut Vec<Vec<moe_core::Item>>, t: &Transcript) -> (Transcript, usize, Vec<Option<Vec<moe_core::Item>>>) {
     let slices: Vec<Option<Vec<moe_core::Item>>> = t
         .items
         .blocks()
@@ -669,26 +577,14 @@ fn coalesce(mut batch: Vec<Job>) -> Vec<Job> {
         if !keep[i] {
             continue;
         }
-        let Some(k) = batch[i].key().map(str::to_string) else {
-            continue;
-        };
-        let Some(j) = (i + 1..batch.len())
-            .take_while(|&j| !batch[j].is_barrier())
-            .find(|&j| batch[j].key() == Some(&k))
-        else {
-            continue;
-        };
+        let Some(k) = batch[i].key().map(str::to_string) else { continue };
+        let Some(j) = (i + 1..batch.len()).take_while(|&j| !batch[j].is_barrier()).find(|&j| batch[j].key() == Some(&k)) else { continue };
         let (a, b) = batch.split_at_mut(j);
         if let (Job::Save(_, e), Job::Save(_, l)) = (&mut a[i], &mut b[0]) {
             merge_partial(e, l);
         }
     }
-    batch
-        .into_iter()
-        .zip(keep)
-        .filter(|(_, skip)| !skip)
-        .map(|(j, _)| j)
-        .collect()
+    batch.into_iter().zip(keep).filter(|(_, skip)| !skip).map(|(j, _)| j).collect()
 }
 
 /// Saves and deletes, in order, on the writer thread with its own connection, so the UI never
@@ -761,32 +657,26 @@ fn writer_loop(rx: std::sync::mpsc::Receiver<Job>, mut own: Option<Db>) {
         for job in jobs {
             let queued = crate::iostats::dequeued(false).unwrap_or_else(std::time::Instant::now);
             match job {
-                Job::Save(mut row, mut t) => {
-                    crate::iostats::run("moe-io", "save session", queued, |x| {
-                        let started = std::time::Instant::now();
-                        let chunked = *chunked.get_or_insert_with(|| match own.as_ref() {
-                            Some(db) => backup_once(db),
-                            None => with("backup before slices", |db| Ok(backup_once(db)))
-                                .unwrap_or(false),
-                        });
-                        CHUNKED.store(
-                            if chunked { 1 } else { 2 },
-                            std::sync::atomic::Ordering::SeqCst,
-                        );
-                        let r = match own.as_mut() {
+                Job::Save(mut row, mut t) => crate::iostats::run("moe-io", "save session", queued, |x| {
+                    let started = std::time::Instant::now();
+                    let chunked = *chunked.get_or_insert_with(|| match own.as_ref() {
+                        Some(db) => backup_once(db),
+                        None => with("backup before slices", |db| Ok(backup_once(db))).unwrap_or(false),
+                    });
+                    CHUNKED.store(if chunked { 1 } else { 2 }, std::sync::atomic::Ordering::SeqCst);
+                    let r = match own.as_mut() {
                         Some(db) => write_snapshot(db, &mut written, chunked, &mut row, &mut t).map_err(|e| tracing::warn!(key = %row.key, error = %e, "saving session failed")).ok(),
                         None => with("save session", |db| write_snapshot(db, &mut written, chunked, &mut row, &mut t)),
                     };
-                        match r {
-                            Some(bytes) => {
-                                x.bytes = Some(bytes as u64);
-                                tracing::info!(key = %row.key, bytes, ms = started.elapsed().as_millis() as u64, "session saved");
-                            }
-                            // Slices the main thread counted as sent may not be on disk: next save rewrites all.
-                            None => after_failed_save(&mut written, &row.key),
+                    match r {
+                        Some(bytes) => {
+                            x.bytes = Some(bytes as u64);
+                            tracing::info!(key = %row.key, bytes, ms = started.elapsed().as_millis() as u64, "session saved");
                         }
-                    })
-                }
+                        // Slices the main thread counted as sent may not be on disk: next save rewrites all.
+                        None => after_failed_save(&mut written, &row.key),
+                    }
+                }),
                 Job::Delete(key) => crate::iostats::run("moe-io", "delete session", queued, |_| {
                     written.remove(&key);
                     forget(&key);
@@ -800,10 +690,7 @@ fn writer_loop(rx: std::sync::mpsc::Receiver<Job>, mut own: Option<Db>) {
                 }),
                 Job::Gc => crate::iostats::run("moe-io", "blob gc", queued, |x| {
                     let r = match own.as_ref() {
-                        Some(db) => db
-                            .gc_blobs()
-                            .map_err(|e| tracing::warn!(error = %e, "blob gc failed"))
-                            .ok(),
+                        Some(db) => db.gc_blobs().map_err(|e| tracing::warn!(error = %e, "blob gc failed")).ok(),
                         None => with("blob gc", |db| db.gc_blobs()),
                     };
                     if let Some(n) = r {
@@ -825,17 +712,15 @@ fn writer_loop(rx: std::sync::mpsc::Receiver<Job>, mut own: Option<Db>) {
                 Job::Flush(done) => {
                     let _ = done.send(());
                 }
-                Job::Run(Run { what, work }) => {
-                    crate::iostats::run("moe-io", what, queued, |_| match own.as_mut() {
-                        Some(db) => work(db),
-                        None => {
-                            with(what, |db| {
-                                work(db);
-                                Ok(())
-                            });
-                        }
-                    })
-                }
+                Job::Run(Run { what, work }) => crate::iostats::run("moe-io", what, queued, |_| match own.as_mut() {
+                    Some(db) => work(db),
+                    None => {
+                        with(what, |db| {
+                            work(db);
+                            Ok(())
+                        });
+                    }
+                }),
             }
         }
     }
@@ -845,10 +730,7 @@ fn writer_loop(rx: std::sync::mpsc::Receiver<Job>, mut own: Option<Db>) {
 /// before it, and resolves with the result (None when it failed or the thread is gone). The caller
 /// awaits it on the gpui executor; nothing blocks the UI. Logs `what`, its ms and its queue wait.
 #[allow(dead_code)] // callers arrive with #281, #283 and #285
-pub fn call<T: Send + 'static>(
-    what: &'static str,
-    f: impl FnOnce(&mut Db) -> moe_db::Result<T> + Send + 'static,
-) -> impl std::future::Future<Output = Option<T>> {
+pub fn call<T: Send + 'static>(what: &'static str, f: impl FnOnce(&mut Db) -> moe_db::Result<T> + Send + 'static) -> impl std::future::Future<Output = Option<T>> {
     let (job, rx) = call_job(what, f);
     enqueue(job);
     async move { rx.await.ok().flatten() }
@@ -856,15 +738,10 @@ pub fn call<T: Send + 'static>(
 
 /// The queue entry of a `call` and the receiver of its result.
 #[allow(dead_code)] // callers arrive with #281, #283 and #285
-fn call_job<T: Send + 'static>(
-    what: &'static str,
-    f: impl FnOnce(&mut Db) -> moe_db::Result<T> + Send + 'static,
-) -> (Job, futures::channel::oneshot::Receiver<Option<T>>) {
+fn call_job<T: Send + 'static>(what: &'static str, f: impl FnOnce(&mut Db) -> moe_db::Result<T> + Send + 'static) -> (Job, futures::channel::oneshot::Receiver<Option<T>>) {
     let (tx, rx) = futures::channel::oneshot::channel();
     let work = Box::new(move |db: &mut Db| {
-        let r = f(db)
-            .map_err(|e| tracing::warn!(what, error = %e, "database operation failed"))
-            .ok();
+        let r = f(db).map_err(|e| tracing::warn!(what, error = %e, "database operation failed")).ok();
         let _ = tx.send(r);
     });
     (Job::Run(Run { what, work }), rx)
@@ -878,10 +755,7 @@ pub fn send(what: &'static str, f: impl FnOnce(&mut Db) -> moe_db::Result<()> + 
 }
 
 /// The queue entry of a `send`.
-fn send_job(
-    what: &'static str,
-    f: impl FnOnce(&mut Db) -> moe_db::Result<()> + Send + 'static,
-) -> Job {
+fn send_job(what: &'static str, f: impl FnOnce(&mut Db) -> moe_db::Result<()> + Send + 'static) -> Job {
     let work = Box::new(move |db: &mut Db| {
         if let Err(e) = f(db) {
             tracing::warn!(what, error = %e, "database operation failed");
@@ -898,9 +772,7 @@ static FAILED_WRITES: Mutex<Vec<(&'static str, String)>> = Mutex::new(Vec::new()
 
 /// Remembers a failed queued write; bounded so a broken disk cannot grow it.
 fn note_failed_write(what: &'static str, error: &str) {
-    let mut g = FAILED_WRITES
-        .lock()
-        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    let mut g = FAILED_WRITES.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
     if g.len() < 50 {
         g.push((what, error.to_string()));
     }
@@ -908,11 +780,7 @@ fn note_failed_write(what: &'static str, error: &str) {
 
 /// The failed queued writes since the last call (oldest first).
 pub fn take_failed_writes() -> Vec<(&'static str, String)> {
-    std::mem::take(
-        &mut *FAILED_WRITES
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner),
-    )
+    std::mem::take(&mut *FAILED_WRITES.lock().unwrap_or_else(std::sync::PoisonError::into_inner))
 }
 
 /// Appends an event to a card's log without waiting: queued on moe-io, in order with the other writes.
@@ -966,15 +834,10 @@ fn reader_loop(rx: std::sync::mpsc::Receiver<ReadJob>, own: Option<Db>) {
 
 /// The queue entry of a `read_async` and the receiver of its result.
 #[allow(dead_code)] // callers arrive with #281, #283 and #285
-fn read_job<T: Send + 'static>(
-    what: &'static str,
-    f: impl FnOnce(&Db) -> moe_db::Result<T> + Send + 'static,
-) -> (ReadJob, futures::channel::oneshot::Receiver<Option<T>>) {
+fn read_job<T: Send + 'static>(what: &'static str, f: impl FnOnce(&Db) -> moe_db::Result<T> + Send + 'static) -> (ReadJob, futures::channel::oneshot::Receiver<Option<T>>) {
     let (tx, rx) = futures::channel::oneshot::channel();
     let work: ReadWork = Box::new(move |db: &Db| {
-        let r = f(db)
-            .map_err(|e| tracing::warn!(what, error = %e, "database read failed"))
-            .ok();
+        let r = f(db).map_err(|e| tracing::warn!(what, error = %e, "database read failed")).ok();
         let _ = tx.send(r);
     });
     ((what, std::time::Instant::now(), work), rx)
@@ -983,14 +846,9 @@ fn read_job<T: Send + 'static>(
 /// Like `read`, off the calling thread: runs `f` on the read-only connection of the `moe-io-read`
 /// thread (WAL: it never waits for the writer) and resolves with the result.
 #[allow(dead_code)] // callers arrive with #281, #283 and #285
-pub fn read_async<T: Send + 'static>(
-    what: &'static str,
-    f: impl FnOnce(&Db) -> moe_db::Result<T> + Send + 'static,
-) -> impl std::future::Future<Output = Option<T>> {
+pub fn read_async<T: Send + 'static>(what: &'static str, f: impl FnOnce(&Db) -> moe_db::Result<T> + Send + 'static) -> impl std::future::Future<Output = Option<T>> {
     let (job, rx) = read_job(what, f);
-    let q = READER
-        .lock()
-        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    let q = READER.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
     crate::iostats::enqueued(true);
     if q.send(job).is_err() {
         crate::iostats::dequeued(true);
@@ -1012,13 +870,8 @@ fn backup_once(db: &Db) -> bool {
     }
     let dir = data_dir().join("backups");
     let path = dir.join(format!("moe-pre-chunks-{}.db", secs(SystemTime::now())));
-    let done = std::fs::create_dir_all(&dir)
-        .map_err(|e| e.to_string())
-        .and_then(|()| db.backup_to(&path).map_err(|e| e.to_string()));
-    match done.and_then(|()| {
-        db.set_setting("chunks_backup", &path.display().to_string())
-            .map_err(|e| e.to_string())
-    }) {
+    let done = std::fs::create_dir_all(&dir).map_err(|e| e.to_string()).and_then(|()| db.backup_to(&path).map_err(|e| e.to_string()));
+    match done.and_then(|()| db.set_setting("chunks_backup", &path.display().to_string()).map_err(|e| e.to_string())) {
         Ok(()) => {
             tracing::info!(path = %path.display(), "database copied before the first save in slices");
             true
@@ -1032,56 +885,32 @@ fn backup_once(db: &Db) -> bool {
 
 /// A session's items: when both the row (an older build saved it inline after slices existed)
 /// and the slices have items, the longer list wins, a tie going to the row (it is the newer write).
-fn merge_items(
-    inline: Vec<moe_core::Item>,
-    slices: &[String],
-) -> serde_json::Result<Vec<moe_core::Item>> {
+fn merge_items(inline: Vec<moe_core::Item>, slices: &[String]) -> serde_json::Result<Vec<moe_core::Item>> {
     let mut from_slices: Vec<moe_core::Item> = vec![];
     for c in slices {
         from_slices.extend(serde_json::from_str::<Vec<moe_core::Item>>(c)?);
     }
-    Ok(if from_slices.len() > inline.len() {
-        from_slices
-    } else {
-        inline
-    })
+    Ok(if from_slices.len() > inline.len() { from_slices } else { inline })
 }
 type Written = std::collections::HashMap<String, Vec<u64>>;
 
 /// Writes what the main thread sent: a full transcript through `write_save`, or only the changed
 /// slices. A slice the main thread did not send keeps the hash of the last write; with none to
 /// keep (state lost) the save fails and the next one is a full rewrite.
-fn write_snapshot(
-    db: &mut Db,
-    written: &mut Written,
-    chunked: bool,
-    row: &mut SessionRow,
-    snap: &mut Snapshot,
-) -> moe_db::Result<usize> {
+fn write_snapshot(db: &mut Db, written: &mut Written, chunked: bool, row: &mut SessionRow, snap: &mut Snapshot) -> moe_db::Result<usize> {
     // Hashes from the load stand in for a first save's missing state (card #336); a seed for a
     // mismatching slice is 0, which never equals a real hash, so that slice is always rewritten.
-    let seeded = SEEDED
-        .lock()
-        .unwrap_or_else(std::sync::PoisonError::into_inner)
-        .remove(&row.key);
+    let seeded = SEEDED.lock().unwrap_or_else(std::sync::PoisonError::into_inner).remove(&row.key);
     if let Some(h) = seeded {
         written.entry(row.key.clone()).or_insert(h);
     }
     let (rest, total, slices) = match snap {
         Snapshot::Full(t) => return write_save(db, written, chunked, row, t),
-        Snapshot::Hinted(t, dirty) => {
-            return write_save_hinted(db, written, chunked, row, t, Some(dirty));
-        }
-        Snapshot::Partial {
-            rest,
-            total,
-            slices,
-        } => (rest, *total, slices),
+        Snapshot::Hinted(t, dirty) => return write_save_hinted(db, written, chunked, row, t, Some(dirty)),
+        Snapshot::Partial { rest, total, slices } => (rest, *total, slices),
     };
     if !chunked {
-        return Err(moe_db::DbError::Io(std::io::Error::other(
-            "partial snapshot without slice format",
-        )));
+        return Err(moe_db::DbError::Io(std::io::Error::other("partial snapshot without slice format")));
     }
     let old = written.get(&row.key).cloned().unwrap_or_default();
     let mut hashes = Vec::with_capacity(slices.len());
@@ -1099,11 +928,7 @@ fn write_snapshot(
             }
             None => match old.get(i) {
                 Some(h) => hashes.push(*h),
-                None => {
-                    return Err(moe_db::DbError::Io(std::io::Error::other(format!(
-                        "slice {i} unchanged but never written"
-                    ))));
-                }
+                None => return Err(moe_db::DbError::Io(std::io::Error::other(format!("slice {i} unchanged but never written")))),
             },
         }
     }
@@ -1113,10 +938,7 @@ fn write_snapshot(
     }
     row.transcript = serde_json::to_string(&*rest).unwrap_or_else(|_| "{}".into());
     let imgs = sent.images();
-    let blobs: Vec<(&str, &str, &[u8])> = imgs
-        .iter()
-        .map(|i| (i.sha256(), i.mime.as_str(), &*i.bytes))
-        .collect();
+    let blobs: Vec<(&str, &str, &[u8])> = imgs.iter().map(|i| (i.sha256(), i.mime.as_str(), &*i.bytes)).collect();
     let changed: Vec<(usize, &str)> = bodies.iter().map(|(i, b)| (*i, b.as_str())).collect();
     let bytes = row.transcript.len() + changed.iter().map(|(_, b)| b.len()).sum::<usize>();
     db.save_session_chunked(row, &blobs, &changed, Some(slices.len()))?;
@@ -1135,13 +957,7 @@ fn hash_of(body: &str) -> u64 {
 /// Serializes the transcript (images by hash) and writes the row, its image blobs and only the
 /// item slices that differ from the last write (card #202: the whole conversation, up to 9 MB,
 /// was rewritten on every turn end).
-fn write_save(
-    db: &mut Db,
-    written: &mut Written,
-    chunked: bool,
-    row: &mut SessionRow,
-    t: &mut Transcript,
-) -> moe_db::Result<usize> {
+fn write_save(db: &mut Db, written: &mut Written, chunked: bool, row: &mut SessionRow, t: &mut Transcript) -> moe_db::Result<usize> {
     write_save_hinted(db, written, chunked, row, t, None)
 }
 
@@ -1149,22 +965,12 @@ fn write_save(
 /// save sent. When the writer also holds a hash for that slice it is not re-encoded or re-hashed, and
 /// its images are not touched (they were stored with it); anything else is encoded as before, so a
 /// lost or stale writer state only costs time, never data (card #335).
-fn write_save_hinted(
-    db: &mut Db,
-    written: &mut Written,
-    chunked: bool,
-    row: &mut SessionRow,
-    t: &mut Transcript,
-    dirty: Option<&[bool]>,
-) -> moe_db::Result<usize> {
+fn write_save_hinted(db: &mut Db, written: &mut Written, chunked: bool, row: &mut SessionRow, t: &mut Transcript, dirty: Option<&[bool]>) -> moe_db::Result<usize> {
     if !chunked {
         // No backup, no new format: the whole transcript in the row, as before slices existed.
         row.transcript = serde_json::to_string(&*t).unwrap_or_else(|_| "{}".into());
         let imgs = t.images();
-        let blobs: Vec<(&str, &str, &[u8])> = imgs
-            .iter()
-            .map(|i| (i.sha256(), i.mime.as_str(), &*i.bytes))
-            .collect();
+        let blobs: Vec<(&str, &str, &[u8])> = imgs.iter().map(|i| (i.sha256(), i.mime.as_str(), &*i.bytes)).collect();
         db.save_session_with_blobs(row, &blobs)?;
         written.remove(&row.key);
         return Ok(row.transcript.len());
@@ -1187,17 +993,9 @@ fn write_save_hinted(
         }
         hashes.push(h);
     }
-    row.transcript =
-        serde_json::to_string(&t.clone_without_items()).unwrap_or_else(|_| "{}".into());
-    let blobs_of: Vec<&moe_core::Img> = if dirty.is_some() {
-        images_in(&fresh)
-    } else {
-        images_in(&t.items.blocks().collect::<Vec<_>>())
-    };
-    let blobs: Vec<(&str, &str, &[u8])> = blobs_of
-        .iter()
-        .map(|i| (i.sha256(), i.mime.as_str(), &*i.bytes))
-        .collect();
+    row.transcript = serde_json::to_string(&t.clone_without_items()).unwrap_or_else(|_| "{}".into());
+    let blobs_of: Vec<&moe_core::Img> = if dirty.is_some() { images_in(&fresh) } else { images_in(&t.items.blocks().collect::<Vec<_>>()) };
+    let blobs: Vec<(&str, &str, &[u8])> = blobs_of.iter().map(|i| (i.sha256(), i.mime.as_str(), &*i.bytes)).collect();
     let changed: Vec<(usize, &str)> = bodies.iter().map(|(i, b)| (*i, b.as_str())).collect();
     let bytes = row.transcript.len() + changed.iter().map(|(_, b)| b.len()).sum::<usize>();
     db.save_session_chunked(row, &blobs, &changed, Some(hashes.len()))?;
@@ -1221,9 +1019,7 @@ fn images_in<'a>(slices: &[&'a [moe_core::Item]]) -> Vec<&'a moe_core::Img> {
 }
 
 fn enqueue(job: Job) {
-    let tx = WRITER
-        .lock()
-        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    let tx = WRITER.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
     crate::iostats::enqueued(false);
     if tx.send(job).is_err() {
         crate::iostats::dequeued(false);
@@ -1236,13 +1032,8 @@ fn enqueue(job: Job) {
 fn superseded(batch: &[Job]) -> Vec<bool> {
     (0..batch.len())
         .map(|i| {
-            let Some(k) = batch[i].key() else {
-                return false;
-            };
-            batch[i + 1..]
-                .iter()
-                .take_while(|j| !j.is_barrier())
-                .any(|j| j.key() == Some(k))
+            let Some(k) = batch[i].key() else { return false };
+            batch[i + 1..].iter().take_while(|j| !j.is_barrier()).any(|j| j.key() == Some(k))
         })
         .collect()
 }
@@ -1251,12 +1042,10 @@ fn superseded(batch: &[Job]) -> Vec<bool> {
 fn schedule_gc() {
     static ONCE: std::sync::Once = std::sync::Once::new();
     ONCE.call_once(|| {
-        let _ = std::thread::Builder::new()
-            .name("moe-blob-gc".into())
-            .spawn(|| {
-                std::thread::sleep(std::time::Duration::from_secs(180));
-                enqueue(Job::Gc);
-            });
+        let _ = std::thread::Builder::new().name("moe-blob-gc".into()).spawn(|| {
+            std::thread::sleep(std::time::Duration::from_secs(180));
+            enqueue(Job::Gc);
+        });
     });
 }
 
@@ -1265,12 +1054,10 @@ fn schedule_gc() {
 fn schedule_storage_migration() {
     static ONCE: std::sync::Once = std::sync::Once::new();
     ONCE.call_once(|| {
-        let _ = std::thread::Builder::new()
-            .name("moe-storage-migration".into())
-            .spawn(|| {
-                std::thread::sleep(std::time::Duration::from_secs(20));
-                enqueue(Job::Migrate);
-            });
+        let _ = std::thread::Builder::new().name("moe-storage-migration".into()).spawn(|| {
+            std::thread::sleep(std::time::Duration::from_secs(20));
+            enqueue(Job::Migrate);
+        });
     });
 }
 
@@ -1320,9 +1107,7 @@ fn row_fields(s: &Session, parent_key: Option<&str>) -> SessionRow {
 
 pub fn delete(key: &str) {
     forget(key);
-    LAST.lock()
-        .unwrap_or_else(std::sync::PoisonError::into_inner)
-        .remove(key);
+    LAST.lock().unwrap_or_else(std::sync::PoisonError::into_inner).remove(key);
     enqueue(Job::Delete(key.to_string()));
 }
 
@@ -1333,26 +1118,15 @@ pub fn set_order(keys: &[String]) {
 
 /// Earlier versions' JSON session files → rows (once).
 fn import_json() {
-    if read("import flag", |db| db.setting("imported_json"))
-        .flatten()
-        .is_some()
-    {
+    if read("import flag", |db| db.setting("imported_json")).flatten().is_some() {
         return;
     }
     let dir = data_dir().join("sessions");
-    let mut files: Vec<PathBuf> = std::fs::read_dir(&dir).map_or_default(|rd| {
-        rd.flatten()
-            .map(|e| e.path())
-            .filter(|p| p.extension().is_some_and(|x| x == "json"))
-            .collect()
-    });
+    let mut files: Vec<PathBuf> = std::fs::read_dir(&dir).map_or_default(|rd| rd.flatten().map(|e| e.path()).filter(|p| p.extension().is_some_and(|x| x == "json")).collect());
     files.sort();
     let mut n = 0;
     for f in files {
-        let v = match std::fs::read(&f)
-            .map_err(|e| e.to_string())
-            .and_then(|b| serde_json::from_slice::<Value>(&b).map_err(|e| e.to_string()))
-        {
+        let v = match std::fs::read(&f).map_err(|e| e.to_string()).and_then(|b| serde_json::from_slice::<Value>(&b).map_err(|e| e.to_string())) {
             Ok(v) => v,
             Err(e) => {
                 tracing::warn!(file = %f.display(), error = %e, "old session file unreadable; not imported");
@@ -1387,16 +1161,9 @@ fn import_json() {
 }
 
 /// An unloaded session from its stored row, with its bookkeeping seeded as saved (card #336).
-fn session_from_row(
-    r: SessionRow,
-    next_id: &mut impl FnMut() -> u64,
-) -> Option<(Session, Option<String>)> {
+fn session_from_row(r: SessionRow, next_id: &mut impl FnMut() -> u64) -> Option<(Session, Option<String>)> {
     let agent = AgentKind::from_code(&r.agent)?;
-    let level = r
-        .level
-        .as_deref()
-        .and_then(|l| Level::ALL.into_iter().find(|x| x.code() == l))
-        .unwrap_or_default();
+    let level = r.level.as_deref().and_then(|l| Level::ALL.into_iter().find(|x| x.code() == l)).unwrap_or_default();
     let mut s = Session::new(next_id(), agent, PathBuf::from(&r.cwd), level);
     s.key = r.key;
     s.title = r.title;
@@ -1418,10 +1185,7 @@ fn session_from_row(
     // seeds the transcript part against this same text, never against the session as it is by then.
     let fp_row = row_fields(&s, r.parent.as_deref());
     note_saved(&s.key, fingerprint(&fp_row, None));
-    LOADED_ROW
-        .lock()
-        .unwrap_or_else(std::sync::PoisonError::into_inner)
-        .insert(s.key.clone(), fingerprint_text(&fp_row, None));
+    LOADED_ROW.lock().unwrap_or_else(std::sync::PoisonError::into_inner).insert(s.key.clone(), fingerprint_text(&fp_row, None));
     Some((s, r.parent))
 }
 
@@ -1463,8 +1227,7 @@ pub fn load_transcripts(db: &Db, keys: &[String]) -> moe_db::Result<Vec<LoadedTr
     let started = std::time::Instant::now();
     let parts = db.transcript_parts(keys)?;
     // Per key: the stored slice bodies, kept for the seed after the fix-ups below (card #336).
-    let mut bodies: std::collections::HashMap<String, (bool, Vec<String>)> =
-        std::collections::HashMap::new();
+    let mut bodies: std::collections::HashMap<String, (bool, Vec<String>)> = std::collections::HashMap::new();
     let mut out: Vec<LoadedTranscript> = parts
         .into_iter()
         .map(|(key, row, slices)| {
@@ -1479,22 +1242,13 @@ pub fn load_transcripts(db: &Db, keys: &[String]) -> moe_db::Result<Vec<LoadedTr
                     // An unanswered prompt can still be answered when its agent lives on under its
                     // holder; otherwise its process is gone and nothing could answer it.
                     if !moe_acp::hold::alive(&key) {
-                        t.items.retain(
-                            |it| !matches!(it, moe_core::Item::Permission(p) if p.answer.is_none()),
-                        );
+                        t.items.retain(|it| !matches!(it, moe_core::Item::Permission(p) if p.answer.is_none()));
                     }
                     mark_moe_messages(&mut t);
                     bodies.insert(key.clone(), (inline_empty, slices));
                     Ok(t)
                 }
-                Err(e) => Err((
-                    e.to_string(),
-                    [row.as_str()]
-                        .into_iter()
-                        .chain(slices.iter().map(String::as_str))
-                        .collect::<Vec<_>>()
-                        .join("\n"),
-                )),
+                Err(e) => Err((e.to_string(), [row.as_str()].into_iter().chain(slices.iter().map(String::as_str)).collect::<Vec<_>>().join("\n"))),
             };
             LoadedTranscript { key, t, seed: None }
         })
@@ -1505,11 +1259,7 @@ pub fn load_transcripts(db: &Db, keys: &[String]) -> moe_db::Result<Vec<LoadedTr
         }
     }
     // Images are saved by hash: fetch every blob in one query.
-    let hashes: Vec<String> = out
-        .iter_mut()
-        .filter_map(|l| l.t.as_mut().ok())
-        .flat_map(moe_core::Transcript::unresolved_hashes)
-        .collect();
+    let hashes: Vec<String> = out.iter_mut().filter_map(|l| l.t.as_mut().ok()).flat_map(moe_core::Transcript::unresolved_hashes).collect();
     if !hashes.is_empty() {
         // If the query fails the images stay unresolved (hash kept), so a save never drops them.
         match db.get_blobs(&hashes) {
@@ -1527,45 +1277,21 @@ pub fn load_transcripts(db: &Db, keys: &[String]) -> moe_db::Result<Vec<LoadedTr
     // encoding it again gives the stored bytes (items resolved by hash serialize as saved), so
     // every fix-up above shows as a dirty slice instead of being hidden (card #336).
     for l in &mut out {
-        let (Ok(t), Some((true, stored))) = (&l.t, bodies.get(&l.key)) else {
-            continue;
-        };
-        let slices: Vec<Option<u64>> = t
-            .items
-            .blocks()
-            .enumerate()
-            .map(|(i, c)| {
-                stored
-                    .get(i)
-                    .filter(|b| serde_json::to_string(c).is_ok_and(|e| e == **b))
-                    .map(|b| hash_of(b))
-            })
-            .collect();
+        let (Ok(t), Some((true, stored))) = (&l.t, bodies.get(&l.key)) else { continue };
+        let slices: Vec<Option<u64>> = t.items.blocks().enumerate().map(|(i, c)| stored.get(i).filter(|b| serde_json::to_string(c).is_ok_and(|e| e == **b)).map(|b| hash_of(b))).collect();
         // Slices on disk that the items no longer fill (a fix-up removed some) are not a clean state.
         if stored.len() == slices.len() {
-            l.seed = Some(Seed {
-                rest_json: rest_json(t),
-                slices,
-            });
+            l.seed = Some(Seed { rest_json: rest_json(t), slices });
         }
     }
-    tracing::info!(
-        count = out.len(),
-        ms = started.elapsed().as_millis() as u64,
-        "transcripts loaded"
-    );
+    tracing::info!(count = out.len(), ms = started.elapsed().as_millis() as u64, "transcripts loaded");
     Ok(out)
 }
 
 /// Saved before Moe marked its own messages: recognize them by their opening.
 fn mark_moe_messages(t: &mut Transcript) {
     for it in &mut t.items {
-        if let moe_core::Item::User {
-            text,
-            system: system @ None,
-            ..
-        } = it
-        {
+        if let moe_core::Item::User { text, system: system @ None, .. } = it {
             *system = if text.starts_with("You are Moe's orchestrator") {
                 Some("orchestrator".into())
             } else if text.starts_with("You are a Moe worker") {
@@ -1596,22 +1322,9 @@ pub fn back_up_unreadable(key: &str, error: &str, raw: &str) -> bool {
 
 /// Saves a copy of an unreadable transcript so the original data is never lost, allowing the
 /// session to continue saving new turns normally.
-fn backup_unreadable_transcript(
-    dir: &std::path::Path,
-    key: &str,
-    raw: &str,
-) -> std::io::Result<PathBuf> {
+fn backup_unreadable_transcript(dir: &std::path::Path, key: &str, raw: &str) -> std::io::Result<PathBuf> {
     std::fs::create_dir_all(dir)?;
-    let safe_key: String = key
-        .chars()
-        .map(|c| {
-            if c.is_ascii_alphanumeric() || c == '-' || c == '_' {
-                c
-            } else {
-                '_'
-            }
-        })
-        .collect();
+    let safe_key: String = key.chars().map(|c| if c.is_ascii_alphanumeric() || c == '-' || c == '_' { c } else { '_' }).collect();
     let ts = secs(SystemTime::now());
     let path = dir.join(format!("{safe_key}-{ts}.json"));
     std::fs::write(&path, raw)?;
@@ -1628,9 +1341,7 @@ static PENDING_LAST: Mutex<Option<String>> = Mutex::new(None);
 pub fn note_pending_saved(json: String) {
     // On moe-io, in order with the saves already queued, so it cannot overtake one and desync the dedupe.
     send("note pending saved", move |_| {
-        *PENDING_LAST
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner) = Some(json);
+        *PENDING_LAST.lock().unwrap_or_else(std::sync::PoisonError::into_inner) = Some(json);
         Ok(())
     });
 }
@@ -1643,24 +1354,17 @@ pub fn save_pending(staged: crate::pending::Staged) {
     send("save pending queues", move |db| {
         let snap = staged.finish();
         let json = snap.to_json();
-        let mut last = PENDING_LAST
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        let mut last = PENDING_LAST.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
         if last.as_deref() == Some(json.as_str()) {
             return Ok(());
         }
         if !snap.is_empty() && db.setting("pending_backup")?.is_none() {
             let dir = data_dir().join("backups");
             let path = dir.join(format!("moe-pre-pending-{}.db", secs(SystemTime::now())));
-            match std::fs::create_dir_all(&dir)
-                .map_err(|e| e.to_string())
-                .and_then(|()| db.backup_to(&path).map_err(|e| e.to_string()))
-            {
+            match std::fs::create_dir_all(&dir).map_err(|e| e.to_string()).and_then(|()| db.backup_to(&path).map_err(|e| e.to_string())) {
                 Ok(()) => db.set_setting("pending_backup", &path.display().to_string())?,
                 // A setting is additive and old builds ignore it: the copy is a courtesy, not a gate.
-                Err(e) => {
-                    tracing::warn!(error = %e, "database backup before pending queues failed; saving anyway")
-                }
+                Err(e) => tracing::warn!(error = %e, "database backup before pending queues failed; saving anyway"),
             }
         }
         db.set_setting(PENDING_KEY, &json)?;
@@ -1672,15 +1376,11 @@ pub fn save_pending(staged: crate::pending::Staged) {
 /// The stored `pending_queues` text ("{}" when none), read after the writer's queue drained (tests, via `flush`).
 #[cfg(test)]
 pub fn pending_json() -> String {
-    read("test: pending json", |db| db.setting(PENDING_KEY))
-        .flatten()
-        .unwrap_or_else(|| "{}".into())
+    read("test: pending json", |db| db.setting(PENDING_KEY)).flatten().unwrap_or_else(|| "{}".into())
 }
 
 pub fn load_pending() -> crate::pending::Snapshot {
-    read("load pending queues", |db| db.setting(PENDING_KEY))
-        .flatten()
-        .map_or_default(|t| crate::pending::Snapshot::from_json(&t))
+    read("load pending queues", |db| db.setting(PENDING_KEY)).flatten().map_or_default(|t| crate::pending::Snapshot::from_json(&t))
 }
 
 /// Tests that write sessions through the shared store take this, so they do not interleave with the quit tests.
@@ -1724,18 +1424,10 @@ mod tests {
 
     #[test]
     fn a_session_with_an_unreadable_transcript_is_never_saved() {
-        let mut s = Session::new(
-            1,
-            AgentKind::Claude,
-            PathBuf::from("/tmp"),
-            Level::default(),
-        );
+        let mut s = Session::new(1, AgentKind::Claude, PathBuf::from("/tmp"), Level::default());
         assert!(row_of(&s, None).is_some());
         s.transcript_unreadable = true;
-        assert!(
-            row_of(&s, None).is_none(),
-            "saving would write {{}} over the real transcript"
-        );
+        assert!(row_of(&s, None).is_none(), "saving would write {{}} over the real transcript");
     }
 
     #[test]
@@ -1745,23 +1437,9 @@ mod tests {
         let raw = r#"{"items": [broken json"#;
         let path = backup_unreadable_transcript(&dir, "abc/123", raw).unwrap();
         assert_eq!(std::fs::read_to_string(&path).unwrap(), raw);
-        let mut s = Session::new(
-            1,
-            AgentKind::Claude,
-            PathBuf::from("/tmp"),
-            Level::default(),
-        );
-        s.t.items.push(moe_core::Item::User {
-            text: "new turn".into(),
-            images: vec![],
-            files: vec![],
-            at: 0,
-            system: None,
-        });
-        assert!(
-            row_of(&s, None).is_some(),
-            "backed-up session saves new turns"
-        );
+        let mut s = Session::new(1, AgentKind::Claude, PathBuf::from("/tmp"), Level::default());
+        s.t.items.push(moe_core::Item::User { text: "new turn".into(), images: vec![], files: vec![], at: 0, system: None });
+        assert!(row_of(&s, None).is_some(), "backed-up session saves new turns");
         let _ = std::fs::remove_dir_all(&dir);
     }
 
@@ -1775,33 +1453,13 @@ mod tests {
     fn with_images(key: &str, imgs: Vec<moe_core::Img>) -> (SessionRow, Transcript) {
         let mut t = Transcript::default();
         t.push_user("hi".into(), imgs);
-        (
-            SessionRow {
-                key: key.into(),
-                agent: "claude".into(),
-                cwd: "/x".into(),
-                perm_mode: "default".into(),
-                role: "chat".into(),
-                ..Default::default()
-            },
-            t,
-        )
+        (SessionRow { key: key.into(), agent: "claude".into(), cwd: "/x".into(), perm_mode: "default".into(), role: "chat".into(), ..Default::default() }, t)
     }
 
     fn load(db: &Db, key: &str) -> Transcript {
-        let row = db
-            .sessions()
-            .unwrap()
-            .into_iter()
-            .find(|r| r.key == key)
-            .unwrap();
+        let row = db.sessions().unwrap().into_iter().find(|r| r.key == key).unwrap();
         let mut t: Transcript = serde_json::from_str(&row.transcript).unwrap();
-        t.items = merge_items(
-            t.items.take(),
-            &db.all_chunks().unwrap().remove(key).unwrap_or_default(),
-        )
-        .unwrap()
-        .into();
+        t.items = merge_items(t.items.take(), &db.all_chunks().unwrap().remove(key).unwrap_or_default()).unwrap().into();
         let blobs = db.get_blobs(&t.unresolved_hashes()).unwrap();
         t.resolve_images(|h| blobs.get(h).cloned());
         t
@@ -1819,19 +1477,12 @@ mod tests {
         write_save(&mut db, &mut Written::new(), true, &mut row, &mut t).unwrap();
         let rows = db.session_rows().unwrap();
         assert_eq!(rows.len(), 1);
-        assert!(
-            rows[0].transcript.is_empty(),
-            "rows alone must not carry the transcript"
-        );
+        assert!(rows[0].transcript.is_empty(), "rows alone must not carry the transcript");
         let mut loaded = load_transcripts(&db, &["a".to_string(), "missing".to_string()]).unwrap();
         assert_eq!(loaded.len(), 1, "a key with no row is skipped");
         let mut got = loaded.remove(0).t.expect("parsed");
         assert_eq!(got.items.len(), 1);
-        assert_eq!(
-            imgs_of(&mut got),
-            vec![img],
-            "image blobs are resolved in the background load"
-        );
+        assert_eq!(imgs_of(&mut got), vec![img], "image blobs are resolved in the background load");
     }
 
     /// Card #349: the host reads what is on disk unchanged, whichever format wrote it: zstd BLOB slices (ADR 0045), plain
@@ -1844,38 +1495,15 @@ mod tests {
             t.push_user(format!("message {i}"), vec![]);
         }
         let want = t.items.clone();
-        let row_for = |key: &str| SessionRow {
-            key: key.into(),
-            agent: "claude".into(),
-            cwd: "/x".into(),
-            perm_mode: "default".into(),
-            role: "chat".into(),
-            ..Default::default()
-        };
+        let row_for = |key: &str| SessionRow { key: key.into(), agent: "claude".into(), cwd: "/x".into(), perm_mode: "default".into(), role: "chat".into(), ..Default::default() };
         for key in ["blob", "text", "mixed"] {
-            write_save(
-                &mut db,
-                &mut Written::new(),
-                true,
-                &mut row_for(key),
-                &mut t.clone(),
-            )
-            .unwrap();
+            write_save(&mut db, &mut Written::new(), true, &mut row_for(key), &mut t.clone()).unwrap();
         }
         // Three slices each. "text": everything TEXT. "mixed": the row and slice 1 TEXT, slices 0 and 2 stay BLOB.
         db.rewrite_as_legacy_text("text", true, &[0, 1, 2]).unwrap();
         db.rewrite_as_legacy_text("mixed", true, &[1]).unwrap();
-        write_save(
-            &mut db,
-            &mut Written::new(),
-            false,
-            &mut row_for("inline"),
-            &mut t.clone(),
-        )
-        .unwrap();
-        let keys: Vec<String> = ["blob", "text", "mixed", "inline"]
-            .map(String::from)
-            .to_vec();
+        write_save(&mut db, &mut Written::new(), false, &mut row_for("inline"), &mut t.clone()).unwrap();
+        let keys: Vec<String> = ["blob", "text", "mixed", "inline"].map(String::from).to_vec();
         let loaded = load_transcripts(&db, &keys).unwrap();
         assert_eq!(loaded.len(), 4);
         for l in loaded {
@@ -1888,52 +1516,24 @@ mod tests {
     #[test]
     #[ignore = "needs MOE_BENCH_DB, a copy of a real moe.db"]
     fn bench_cold_load() {
-        let Ok(path) = std::env::var("MOE_BENCH_DB") else {
-            return;
-        };
+        let Ok(path) = std::env::var("MOE_BENCH_DB") else { return };
         let db = Db::open_read_only(std::path::Path::new(&path)).unwrap();
         let t = std::time::Instant::now();
         let rows = db.sessions().unwrap();
         let chunks = db.all_chunks().unwrap();
         let old_sync_db = t.elapsed();
-        println!(
-            "before: sessions+all_chunks {old_sync_db:?} ({} rows, {} sessions with slices)",
-            rows.len(),
-            chunks.len()
-        );
+        println!("before: sessions+all_chunks {old_sync_db:?} ({} rows, {} sessions with slices)", rows.len(), chunks.len());
         drop((rows, chunks));
         let t = std::time::Instant::now();
-        let keys_all: Vec<String> = db
-            .session_rows()
-            .unwrap()
-            .into_iter()
-            .map(|r| r.key)
-            .collect();
-        println!(
-            "after step 1, synchronous part (session_rows): {:?}",
-            t.elapsed()
-        );
+        let keys_all: Vec<String> = db.session_rows().unwrap().into_iter().map(|r| r.key).collect();
+        println!("after step 1, synchronous part (session_rows): {:?}", t.elapsed());
         let t = std::time::Instant::now();
         let all = load_transcripts(&db, &keys_all).unwrap();
-        println!(
-            "transcripts parse+blobs for all {} sessions (was synchronous, now background): {:?}",
-            all.len(),
-            t.elapsed()
-        );
+        println!("transcripts parse+blobs for all {} sessions (was synchronous, now background): {:?}", all.len(), t.elapsed());
         let t = std::time::Instant::now();
-        let live: Vec<String> = db
-            .session_rows()
-            .unwrap()
-            .into_iter()
-            .filter(|r| !r.archived)
-            .map(|r| r.key)
-            .collect();
+        let live: Vec<String> = db.session_rows().unwrap().into_iter().filter(|r| !r.archived).map(|r| r.key).collect();
         let some = load_transcripts(&db, &live).unwrap();
-        println!(
-            "background load of non-archived only ({}): {:?}",
-            some.len(),
-            t.elapsed()
-        );
+        println!("background load of non-archived only ({}): {:?}", some.len(), t.elapsed());
     }
 
     #[test]
@@ -1945,13 +1545,7 @@ mod tests {
         }
         write_save(&mut db, &mut Written::new(), true, &mut row, &mut t).unwrap();
         let before = db.all_chunks().unwrap();
-        let (acp_before, seq_before) = db
-            .sessions()
-            .unwrap()
-            .iter()
-            .map(|r| (r.acp_id.clone(), r.last_seq))
-            .next()
-            .unwrap();
+        let (acp_before, seq_before) = db.sessions().unwrap().iter().map(|r| (r.acp_id.clone(), r.last_seq)).next().unwrap();
         let mut s = Session::new(1, AgentKind::Claude, PathBuf::from("/x"), Level::default());
         s.key = "a".into();
         s.transcript_loaded = false;
@@ -1964,11 +1558,7 @@ mod tests {
         let db = Db::open(&p.path().join("moe.db")).unwrap();
         let r = db.sessions().unwrap().remove(0);
         assert_eq!((r.title.as_str(), r.archived), ("renamed", true));
-        assert_eq!(
-            (r.acp_id, r.last_seq),
-            (acp_before, seq_before),
-            "the resume token goes with the transcript"
-        );
+        assert_eq!((r.acp_id, r.last_seq), (acp_before, seq_before), "the resume token goes with the transcript");
         assert_eq!(db.all_chunks().unwrap(), before, "chunks untouched");
         let mut loaded = load_transcripts(&db, &["a".to_string()]).unwrap();
         assert_eq!(loaded.remove(0).t.unwrap().items.len(), 121);
@@ -2012,11 +1602,7 @@ mod tests {
         assert_eq!((rows.len(), fulls.len()), (50, 0));
         // ...but the one transaction writes none of them: the columns equal what is stored.
         let batch: Vec<SessionRow> = rows.iter().map(|(r, _)| r.clone()).collect();
-        assert_eq!(
-            db.update_session_rows(&batch).unwrap(),
-            0,
-            "unchanged rows are not written"
-        );
+        assert_eq!(db.update_session_rows(&batch).unwrap(), 0, "unchanged rows are not written");
         for (r, fp) in &rows {
             note_saved(&r.key, *fp);
         }
@@ -2039,10 +1625,7 @@ mod tests {
         sessions[7].archived = true;
         let list: Vec<(&Session, Option<&str>)> = sessions.iter().map(|s| (s, None)).collect();
         let (rows, _) = plan_quit(&list);
-        assert_eq!(
-            rows.iter().map(|(r, _)| r.key.as_str()).collect::<Vec<_>>(),
-            vec!["quit-dirty-3", "quit-dirty-7"]
-        );
+        assert_eq!(rows.iter().map(|(r, _)| r.key.as_str()).collect::<Vec<_>>(), vec!["quit-dirty-3", "quit-dirty-7"]);
         let batch: Vec<SessionRow> = rows.iter().map(|(r, _)| r.clone()).collect();
         assert_eq!(db.update_session_rows(&batch).unwrap(), 2);
         // Durable without any graceful close: reopen the file.
@@ -2059,18 +1642,13 @@ mod tests {
     fn run_writer(path: &std::path::Path, jobs: Vec<Job>) {
         let (tx, rx) = std::sync::mpsc::channel();
         let db = Db::open(path).unwrap();
-        let h = std::thread::Builder::new()
-            .name("moe-io-test".into())
-            .spawn(move || writer_loop(rx, Some(db)))
-            .unwrap();
+        let h = std::thread::Builder::new().name("moe-io-test".into()).spawn(move || writer_loop(rx, Some(db))).unwrap();
         for j in jobs {
             tx.send(j).unwrap();
         }
         let (done_tx, done_rx) = std::sync::mpsc::channel();
         tx.send(Job::Flush(done_tx)).unwrap();
-        done_rx
-            .recv_timeout(std::time::Duration::from_secs(30))
-            .expect("flush drains the writer");
+        done_rx.recv_timeout(std::time::Duration::from_secs(30)).expect("flush drains the writer");
         drop(tx);
         h.join().unwrap();
     }
@@ -2078,11 +1656,7 @@ mod tests {
     fn quit_through_writer(path: &std::path::Path, sessions: &[Session]) -> QuitStats {
         let list: Vec<(&Session, Option<&str>)> = sessions.iter().map(|s| (s, None)).collect();
         let (rows, fulls) = plan_quit(&list);
-        let stats = QuitStats {
-            sessions: list.len(),
-            row_writes: rows.len(),
-            full_saves: fulls.len(),
-        };
+        let stats = QuitStats { sessions: list.len(), row_writes: rows.len(), full_saves: fulls.len() };
         let mut jobs = vec![];
         dispatch_quit(rows, fulls, &mut |j| jobs.push(j));
         run_writer(path, jobs);
@@ -2101,17 +1675,11 @@ mod tests {
     }
 
     #[test]
-    fn a_quit_whose_writes_fail_leaves_every_dirty_session_dirty_and_the_retry_makes_them_durable()
-    {
-        let _one = super::STORE_TESTS
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner);
+    fn a_quit_whose_writes_fail_leaves_every_dirty_session_dirty_and_the_retry_makes_them_durable() {
+        let _one = super::STORE_TESTS.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
         let (mut db, p) = temp_db("quit-crash");
         let path = p.path().join("moe.db");
-        let keys: Vec<String> = ["row-a", "row-b"]
-            .iter()
-            .map(|k| format!("quit-crash-{k}"))
-            .collect();
+        let keys: Vec<String> = ["row-a", "row-b"].iter().map(|k| format!("quit-crash-{k}")).collect();
         seed_rows(&mut db, &keys);
         // A loaded session with stored content too.
         let loaded_key = "quit-crash-loaded".to_string();
@@ -2135,19 +1703,12 @@ mod tests {
         assert_eq!((stats.row_writes, stats.full_saves), (2, 1));
         {
             let db = Db::open(&path).unwrap();
-            assert!(
-                db.sessions().unwrap().iter().all(|r| r.title == "t"),
-                "failed batch is all or nothing"
-            );
+            assert!(db.sessions().unwrap().iter().all(|r| r.title == "t"), "failed batch is all or nothing");
         }
         // The process "restarts the quit": the same sessions are still planned.
         let list: Vec<(&Session, Option<&str>)> = sessions.iter().map(|s| (s, None)).collect();
         let (rows, fulls) = plan_quit(&list);
-        assert_eq!(
-            (rows.len(), fulls.len()),
-            (2, 1),
-            "still dirty after the failure"
-        );
+        assert_eq!((rows.len(), fulls.len()), (2, 1), "still dirty after the failure");
         // Disk is fine again: the retry makes all of it durable after a flush.
         poison(&path, false);
         for s in &mut sessions {
@@ -2156,16 +1717,8 @@ mod tests {
         quit_through_writer(&path, &sessions);
         let db = Db::open(&path).unwrap();
         let got = db.sessions().unwrap();
-        assert!(keys.iter().chain([&loaded_key]).all(|k| {
-            got.iter()
-                .find(|r| &r.key == k)
-                .is_some_and(|r| r.title == "kept")
-        }));
-        assert_eq!(
-            load(&db, &loaded_key).items.len(),
-            1,
-            "the dirty loaded session's items are on disk after the flush"
-        );
+        assert!(keys.iter().chain([&loaded_key]).all(|k| got.iter().find(|r| &r.key == k).is_some_and(|r| r.title == "kept")));
+        assert_eq!(load(&db, &loaded_key).items.len(), 1, "the dirty loaded session's items are on disk after the flush");
         // And once durable, a further quit has nothing to write.
         let list: Vec<(&Session, Option<&str>)> = sessions.iter().map(|s| (s, None)).collect();
         let (rows, fulls) = plan_quit(&list);
@@ -2178,11 +1731,7 @@ mod tests {
         let mut s = unloaded(key, "t");
         s.apply_transcript(Ok(Transcript::default()));
         let list = [(&s, None)];
-        assert_eq!(
-            plan_quit(&list).1.len(),
-            1,
-            "never saved this run: written whole"
-        );
+        assert_eq!(plan_quit(&list).1.len(), 1, "never saved this run: written whole");
         // As the save would leave it.
         let row = row_fields(&s, None);
         note_saved(key, fingerprint(&row, Some(&s.t)));
@@ -2196,23 +1745,10 @@ mod tests {
     fn launch(path: &std::path::Path, loaded_keys: &[String]) -> Vec<Session> {
         let db = Db::open(path).unwrap();
         let mut n = 0;
-        let mut sessions: Vec<Session> = db
-            .session_rows()
-            .unwrap()
-            .into_iter()
-            .filter_map(|r| {
-                session_from_row(r, &mut || {
-                    n += 1;
-                    n
-                })
-            })
-            .map(|(s, _)| s)
-            .collect();
+        let mut sessions: Vec<Session> = db.session_rows().unwrap().into_iter().filter_map(|r| session_from_row(r, &mut || { n += 1; n })).map(|(s, _)| s).collect();
         for l in load_transcripts(&db, loaded_keys).unwrap() {
             let s = sessions.iter_mut().find(|s| s.key == l.key).unwrap();
-            if s.apply_transcript(l.t)
-                && let Some(seed) = l.seed
-            {
+            if s.apply_transcript(l.t) && let Some(seed) = l.seed {
                 seed_loaded(&s.key, &s.t, seed);
             }
         }
@@ -2220,11 +1756,7 @@ mod tests {
     }
 
     /// A database with `n_loaded` sessions of 120 items (3 slices) and `n_rows` rows without a transcript.
-    fn launch_db(
-        name: &str,
-        n_loaded: usize,
-        n_rows: usize,
-    ) -> (moe_tmp::TempPath, std::path::PathBuf, Vec<String>) {
+    fn launch_db(name: &str, n_loaded: usize, n_rows: usize) -> (moe_tmp::TempPath, std::path::PathBuf, Vec<String>) {
         let (mut db, p) = temp_db(name);
         let path = p.path().join("moe.db");
         // The slice format is on for this database: no backup copy into the real data directory.
@@ -2242,12 +1774,7 @@ mod tests {
             write_save(&mut db, &mut Written::new(), true, &mut row, &mut t).unwrap();
             loaded.push(key);
         }
-        seed_rows(
-            &mut db,
-            &(0..n_rows)
-                .map(|i| format!("{name}-row-{i}"))
-                .collect::<Vec<_>>(),
-        );
+        seed_rows(&mut db, &(0..n_rows).map(|i| format!("{name}-row-{i}")).collect::<Vec<_>>());
         (p, path, loaded)
     }
 
@@ -2257,14 +1784,7 @@ mod tests {
         let sessions = launch(&path, &loaded);
         assert_eq!(sessions.len(), 13);
         let stats = quit_through_writer(&path, &sessions);
-        assert_eq!(
-            stats,
-            QuitStats {
-                sessions: 13,
-                row_writes: 0,
-                full_saves: 0
-            }
-        );
+        assert_eq!(stats, QuitStats { sessions: 13, row_writes: 0, full_saves: 0 });
     }
 
     #[test]
@@ -2272,26 +1792,13 @@ mod tests {
         let (_p, path, loaded) = launch_db("quit-seeded-edit", 2, 3);
         let mut sessions = launch(&path, &loaded);
         sessions[0].t.push_user("after load".into(), vec![]);
-        sessions
-            .iter_mut()
-            .find(|s| s.key.ends_with("row-0"))
-            .unwrap()
-            .title = "renamed row".into();
+        sessions.iter_mut().find(|s| s.key.ends_with("row-0")).unwrap().title = "renamed row".into();
         let stats = quit_through_writer(&path, &sessions);
-        assert_eq!(
-            (stats.row_writes, stats.full_saves),
-            (1, 1),
-            "the edited transcript and the renamed row only"
-        );
+        assert_eq!((stats.row_writes, stats.full_saves), (1, 1), "the edited transcript and the renamed row only");
         let db = Db::open(&path).unwrap();
         assert_eq!(load(&db, &sessions[0].key).items.len(), 121);
         assert_eq!(load(&db, &loaded[1]).items.len(), 120);
-        assert!(
-            db.session_rows()
-                .unwrap()
-                .iter()
-                .any(|r| r.title == "renamed row")
-        );
+        assert!(db.session_rows().unwrap().iter().any(|r| r.title == "renamed row"));
     }
 
     /// The seeded SENT has to come with the writer's hashes: a normal per-turn save of a seeded session
@@ -2326,16 +1833,8 @@ mod tests {
         write_save(&mut db, &mut Written::new(), true, &mut row, &mut t).unwrap();
         drop(db);
         let sessions = launch(&path, &[key]);
-        assert_eq!(
-            sessions[0].t.items.len(),
-            1,
-            "the unanswerable prompt was dropped at load"
-        );
-        assert_eq!(
-            plan_quit(&[(&sessions[0], None)]).1.len(),
-            1,
-            "so it still has something to save"
-        );
+        assert_eq!(sessions[0].t.items.len(), 1, "the unanswerable prompt was dropped at load");
+        assert_eq!(plan_quit(&[(&sessions[0], None)]).1.len(), 1, "so it still has something to save");
     }
 
     /// Launch → quit on a COPY of moe.db: `MOE_BENCH_DB=/copy/moe.db cargo test -p moe bench_launch_then_quit -- --ignored --nocapture`.
@@ -2343,55 +1842,24 @@ mod tests {
     #[test]
     #[ignore = "needs MOE_BENCH_DB, a copy of a real moe.db"]
     fn bench_launch_then_quit() {
-        let Ok(path) = std::env::var("MOE_BENCH_DB") else {
-            return;
-        };
+        let Ok(path) = std::env::var("MOE_BENCH_DB") else { return };
         let db = Db::open(std::path::Path::new(&path)).unwrap();
         let mut n = 0;
-        let (mut sessions, parents): (Vec<Session>, Vec<Option<String>>) = db
-            .session_rows()
-            .unwrap()
-            .into_iter()
-            .filter_map(|r| {
-                session_from_row(r, &mut || {
-                    n += 1;
-                    n
-                })
-            })
-            .unzip();
-        let keys: Vec<String> = sessions
-            .iter()
-            .filter(|s| !s.archived)
-            .map(|s| s.key.clone())
-            .collect();
+        let (mut sessions, parents): (Vec<Session>, Vec<Option<String>>) = db.session_rows().unwrap().into_iter().filter_map(|r| session_from_row(r, &mut || { n += 1; n })).unzip();
+        let keys: Vec<String> = sessions.iter().filter(|s| !s.archived).map(|s| s.key.clone()).collect();
         let t = std::time::Instant::now();
         let loaded = load_transcripts(&db, &keys).unwrap();
-        println!(
-            "load + seed of {} transcripts: {:?}",
-            loaded.len(),
-            t.elapsed()
-        );
+        println!("load + seed of {} transcripts: {:?}", loaded.len(), t.elapsed());
         let seeded = loaded.iter().filter(|l| l.seed.is_some()).count();
         for l in loaded {
             let s = sessions.iter_mut().find(|s| s.key == l.key).unwrap();
-            if s.apply_transcript(l.t)
-                && let Some(seed) = l.seed
-            {
+            if s.apply_transcript(l.t) && let Some(seed) = l.seed {
                 seed_loaded(&s.key, &s.t, seed);
             }
         }
-        let list: Vec<(&Session, Option<&str>)> = sessions
-            .iter()
-            .zip(&parents)
-            .map(|(s, p)| (s, p.as_deref()))
-            .collect();
+        let list: Vec<(&Session, Option<&str>)> = sessions.iter().zip(&parents).map(|(s, p)| (s, p.as_deref())).collect();
         let (rows, fulls) = plan_quit(&list);
-        println!(
-            "seeded {seeded}; stats = sessions {}, row_writes {}, full_saves {}",
-            list.len(),
-            rows.len(),
-            fulls.len()
-        );
+        println!("seeded {seeded}; stats = sessions {}, row_writes {}, full_saves {}", list.len(), rows.len(), fulls.len());
     }
 
     fn snapshot_for_test(key: &str, t: &Transcript) {
@@ -2403,42 +1871,24 @@ mod tests {
     #[test]
     #[ignore = "needs MOE_BENCH_DB, a copy of a real moe.db"]
     fn bench_quit_rows() {
-        let Ok(path) = std::env::var("MOE_BENCH_DB") else {
-            return;
-        };
+        let Ok(path) = std::env::var("MOE_BENCH_DB") else { return };
         let mut db = Db::open(std::path::Path::new(&path)).unwrap();
         let rows: Vec<SessionRow> = db.session_rows().unwrap();
         let t = std::time::Instant::now();
         let n = db.update_session_rows(&rows).unwrap();
-        println!(
-            "one transaction, {} unchanged rows: {:?}, rows written: {n}",
-            rows.len(),
-            t.elapsed()
-        );
+        println!("one transaction, {} unchanged rows: {:?}, rows written: {n}", rows.len(), t.elapsed());
         let t = std::time::Instant::now();
         for r in &rows {
             db.update_session_row(r).unwrap();
         }
-        println!(
-            "old way, {} separate updates: {:?}",
-            rows.len(),
-            t.elapsed()
-        );
+        println!("old way, {} separate updates: {:?}", rows.len(), t.elapsed());
     }
 
     #[test]
     fn a_session_whose_transcript_has_not_loaded_is_never_saved() {
-        let mut s = Session::new(
-            1,
-            AgentKind::Claude,
-            PathBuf::from("/tmp"),
-            Level::default(),
-        );
+        let mut s = Session::new(1, AgentKind::Claude, PathBuf::from("/tmp"), Level::default());
         s.transcript_loaded = false;
-        assert!(
-            row_of(&s, None).is_none(),
-            "saving would write an empty transcript over the real one"
-        );
+        assert!(row_of(&s, None).is_none(), "saving would write an empty transcript over the real one");
         s.apply_transcript(Ok(Transcript::default()));
         assert!(row_of(&s, None).is_some());
     }
@@ -2455,11 +1905,7 @@ mod tests {
         assert_eq!(imgs_of(&mut load(&db, "b")), vec![img]);
         let n: i64 = db.sessions().unwrap().len() as i64;
         assert_eq!(n, 2);
-        assert_eq!(
-            db.gc_blobs().unwrap(),
-            0,
-            "both sessions reference the one blob"
-        );
+        assert_eq!(db.gc_blobs().unwrap(), 0, "both sessions reference the one blob");
         let _ = std::fs::remove_file(p);
     }
 
@@ -2496,40 +1942,20 @@ mod tests {
     #[test]
     fn the_saved_row_no_longer_carries_image_bytes() {
         let (mut db, p) = temp_db("size");
-        let imgs: Vec<_> = (0..39u8)
-            .map(|n| moe_core::Img::new("image/png", vec![n; 1_000_000]))
-            .collect();
+        let imgs: Vec<_> = (0..39u8).map(|n| moe_core::Img::new("image/png", vec![n; 1_000_000])).collect();
         let (mut row, mut t) = with_images("a", imgs.clone());
         write_save(&mut db, &mut Written::new(), true, &mut row, &mut t).unwrap();
         let before: usize = imgs.iter().map(|i| 4 * i.bytes.len().div_ceil(3)).sum();
-        eprintln!(
-            "row size: before ~{before} bytes (base64), after {} bytes",
-            row.transcript.len()
-        );
+        eprintln!("row size: before ~{before} bytes (base64), after {} bytes", row.transcript.len());
         assert!(row.transcript.len() < 10_000 && before > 50_000_000);
         let _ = std::fs::remove_file(p);
     }
 
     #[test]
     fn a_later_job_for_the_same_session_supersedes_earlier_ones_until_a_flush() {
-        let save = |k: &str| {
-            Job::Save(
-                Box::new(SessionRow {
-                    key: k.into(),
-                    ..SessionRow::default()
-                }),
-                Box::default(),
-            )
-        };
+        let save = |k: &str| Job::Save(Box::new(SessionRow { key: k.into(), ..SessionRow::default() }), Box::default());
         let (tx, _rx) = std::sync::mpsc::channel();
-        let batch = vec![
-            save("a"),
-            save("b"),
-            Job::Delete("a".into()),
-            save("a"),
-            Job::Flush(tx),
-            save("a"),
-        ];
+        let batch = vec![save("a"), save("b"), Job::Delete("a".into()), save("a"), Job::Flush(tx), save("a")];
         assert_eq!(superseded(&batch), [true, false, true, false, false, false]);
     }
 
@@ -2547,18 +1973,11 @@ mod tests {
         let second = write_save(&mut db, &mut w, true, &mut row, &mut t).unwrap();
         let third = write_save(&mut db, &mut w, true, &mut row, &mut t).unwrap();
         eprintln!("bytes written: first {first}, one new item {second}, nothing new {third}");
-        assert!(
-            first > 100_000 && second < first / 2 && third < 2_000,
-            "{first} {second} {third}"
-        );
+        assert!(first > 100_000 && second < first / 2 && third < 2_000, "{first} {second} {third}");
         assert_eq!(load(&db, "a").items.len(), t.items.len());
         t.items.truncate(10);
         write_save(&mut db, &mut w, true, &mut row, &mut t).unwrap();
-        assert_eq!(
-            load(&db, "a").items.len(),
-            10,
-            "slices past the end are dropped"
-        );
+        assert_eq!(load(&db, "a").items.len(), 10, "slices past the end are dropped");
         let _ = std::fs::remove_file(p);
     }
 
@@ -2580,42 +1999,22 @@ mod tests {
         let mut t = big(CHUNK * 3);
         let mut cache = vec![];
         let (_, total, first) = diff_slices(&mut cache, &t);
-        assert_eq!(
-            (total, sent_count(&first)),
-            (CHUNK * 3, 3),
-            "first save sends everything"
-        );
+        assert_eq!((total, sent_count(&first)), (CHUNK * 3, 3), "first save sends everything");
         t.push_user("one more".into(), vec![]);
         let (_, _, second) = diff_slices(&mut cache, &t);
         assert_eq!(second.len(), 4);
-        assert_eq!(
-            second.iter().map(Option::is_some).collect::<Vec<_>>(),
-            [false, false, false, true]
-        );
-        assert_eq!(
-            sent_count(&diff_slices(&mut cache, &t).2),
-            0,
-            "nothing new copies nothing"
-        );
+        assert_eq!(second.iter().map(Option::is_some).collect::<Vec<_>>(), [false, false, false, true]);
+        assert_eq!(sent_count(&diff_slices(&mut cache, &t).2), 0, "nothing new copies nothing");
         // An in-place edit of any item (a mutator that never says so) is seen by the comparison.
         for idx in [0, CHUNK, CHUNK * 2 + 5, CHUNK * 3] {
             t.items[idx] = user(&format!("edited {idx}"));
             let (_, _, s) = diff_slices(&mut cache, &t);
-            let dirty: Vec<usize> = s
-                .iter()
-                .enumerate()
-                .filter(|(_, x)| x.is_some())
-                .map(|(i, _)| i)
-                .collect();
+            let dirty: Vec<usize> = s.iter().enumerate().filter(|(_, x)| x.is_some()).map(|(i, _)| i).collect();
             assert_eq!(dirty, [idx / CHUNK]);
         }
         // Removing items from the middle shifts every slice after it; truncating drops the tail.
         t.items.remove(3);
-        assert_eq!(
-            sent_count(&diff_slices(&mut cache, &t).2),
-            3,
-            "150 items left: three slices, all shifted"
-        );
+        assert_eq!(sent_count(&diff_slices(&mut cache, &t).2), 3, "150 items left: three slices, all shifted");
         t.items.truncate(10);
         let (_, total, s) = diff_slices(&mut cache, &t);
         assert_eq!((total, s.len(), cache.len()), (10, 1, 1));
@@ -2630,18 +2029,7 @@ mod tests {
         let (mut cache, mut w) = (vec![], Written::new());
         let mut step = |db: &mut Db, t: &Transcript| {
             let (rest, total, slices) = diff_slices(&mut cache, t);
-            write_snapshot(
-                db,
-                &mut w,
-                true,
-                &mut row,
-                &mut Snapshot::Partial {
-                    rest,
-                    total,
-                    slices,
-                },
-            )
-            .unwrap()
+            write_snapshot(db, &mut w, true, &mut row, &mut Snapshot::Partial { rest, total, slices }).unwrap()
         };
         t.items = big(CHUNK * 2 + 7).items;
         let first = step(&mut db, &t);
@@ -2665,20 +2053,9 @@ mod tests {
         let (mut cache, mut w) = (vec![], Written::new());
         let partial = |t: &Transcript, cache: &mut Vec<Vec<moe_core::Item>>| {
             let (rest, total, slices) = diff_slices(cache, t);
-            Snapshot::Partial {
-                rest,
-                total,
-                slices,
-            }
+            Snapshot::Partial { rest, total, slices }
         };
-        write_snapshot(
-            &mut db,
-            &mut w,
-            true,
-            &mut row,
-            &mut partial(&t, &mut cache),
-        )
-        .unwrap();
+        write_snapshot(&mut db, &mut w, true, &mut row, &mut partial(&t, &mut cache)).unwrap();
         // Save A changes slice 3; its write fails (the database is locked): the writer's cleanup runs.
         t.items[CHUNK * 3 + 1] = user("edited in A");
         let _lost = partial(&t, &mut cache);
@@ -2687,39 +2064,17 @@ mod tests {
         // Save B was snapshotted before the cleanup: slice 3 is None (the cache saw it as sent).
         t.push_user("added in B".into(), vec![]);
         let mut b = partial(&t, &mut cache);
-        let Snapshot::Partial { slices, .. } = &b else {
-            panic!()
-        };
-        assert!(
-            slices[3].is_none(),
-            "the scenario: B relies on slice 3 being unchanged"
-        );
-        assert!(
-            write_snapshot(&mut db, &mut w, true, &mut row, &mut b).is_err(),
-            "must not reuse the stale hash"
-        );
+        let Snapshot::Partial { slices, .. } = &b else { panic!() };
+        assert!(slices[3].is_none(), "the scenario: B relies on slice 3 being unchanged");
+        assert!(write_snapshot(&mut db, &mut w, true, &mut row, &mut b).is_err(), "must not reuse the stale hash");
         // The disk still holds a consistent older state, never a mix claiming to be current.
         // The next save is full (cache forgotten) and rewrites everything.
         cache.clear();
-        write_snapshot(
-            &mut db,
-            &mut w,
-            true,
-            &mut row,
-            &mut partial(&t, &mut cache),
-        )
-        .unwrap();
+        write_snapshot(&mut db, &mut w, true, &mut row, &mut partial(&t, &mut cache)).unwrap();
         assert_eq!(load(&db, "a").items, t.items);
         // The quit path: a Full snapshot after any history equals the transcript.
         t.items[0] = user("edited before quit");
-        write_snapshot(
-            &mut db,
-            &mut w,
-            true,
-            &mut row,
-            &mut Snapshot::Full(t.clone()),
-        )
-        .unwrap();
+        write_snapshot(&mut db, &mut w, true, &mut row, &mut Snapshot::Full(t.clone())).unwrap();
         assert_eq!(load(&db, "a").items, t.items);
         let _ = std::fs::remove_file(p);
     }
@@ -2734,9 +2089,7 @@ mod tests {
             SEEDED.lock().unwrap().insert(key.into(), vec![1]);
             LAST.lock().unwrap().insert(key.into(), 7);
         };
-        let known = |key: &str| {
-            SENT.lock().unwrap().contains_key(key) || SEEDED.lock().unwrap().contains_key(key)
-        };
+        let known = |key: &str| SENT.lock().unwrap().contains_key(key) || SEEDED.lock().unwrap().contains_key(key);
         remember("deleted-294");
         delete("deleted-294");
         assert!(!known("deleted-294"));
@@ -2753,17 +2106,7 @@ mod tests {
         let mut cache = vec![];
         let mut job = |t: &Transcript| {
             let (rest, total, slices) = diff_slices(&mut cache, t);
-            Job::Save(
-                Box::new(SessionRow {
-                    key: "a".into(),
-                    ..SessionRow::default()
-                }),
-                Box::new(Snapshot::Partial {
-                    rest,
-                    total,
-                    slices,
-                }),
-            )
+            Job::Save(Box::new(SessionRow { key: "a".into(), ..SessionRow::default() }), Box::new(Snapshot::Partial { rest, total, slices }))
         };
         let a = job(&t);
         t.items[0] = user("edited");
@@ -2772,12 +2115,8 @@ mod tests {
         let c = job(&t); // nothing new: all None
         let out = coalesce(vec![a, b, c]);
         assert_eq!(out.len(), 1);
-        let Job::Save(_, snap) = &out[0] else {
-            panic!()
-        };
-        let Snapshot::Partial { slices, .. } = &**snap else {
-            panic!()
-        };
+        let Job::Save(_, snap) = &out[0] else { panic!() };
+        let Snapshot::Partial { slices, .. } = &**snap else { panic!() };
         assert_eq!(sent_count(slices), 3, "slices 0, 1 and 2 all survive");
     }
 
@@ -2790,47 +2129,12 @@ mod tests {
         let t = big(CHUNK + 1);
         let mut w = Written::new();
         let (rest, total, slices) = diff_slices(&mut vec![], &t);
-        let first = write_snapshot(
-            &mut db,
-            &mut w,
-            true,
-            &mut row,
-            &mut Snapshot::Partial {
-                rest: rest.clone(),
-                total,
-                slices: slices.clone(),
-            },
-        )
-        .unwrap();
-        let again = write_snapshot(
-            &mut db,
-            &mut w,
-            true,
-            &mut row,
-            &mut Snapshot::Partial {
-                rest: rest.clone(),
-                total,
-                slices,
-            },
-        )
-        .unwrap();
+        let first = write_snapshot(&mut db, &mut w, true, &mut row, &mut Snapshot::Partial { rest: rest.clone(), total, slices: slices.clone() }).unwrap();
+        let again = write_snapshot(&mut db, &mut w, true, &mut row, &mut Snapshot::Partial { rest: rest.clone(), total, slices }).unwrap();
         assert!(again < first / 2);
         let hole = vec![None, None];
         w.clear();
-        assert!(
-            write_snapshot(
-                &mut db,
-                &mut w,
-                true,
-                &mut row,
-                &mut Snapshot::Partial {
-                    rest,
-                    total,
-                    slices: hole
-                }
-            )
-            .is_err()
-        );
+        assert!(write_snapshot(&mut db, &mut w, true, &mut row, &mut Snapshot::Partial { rest, total, slices: hole }).is_err());
         let _ = std::fs::remove_file(p);
     }
 
@@ -2845,13 +2149,7 @@ mod tests {
     }
 
     fn user(text: &str) -> moe_core::Item {
-        moe_core::Item::User {
-            text: text.into(),
-            images: vec![],
-            files: vec![],
-            at: 0,
-            system: None,
-        }
+        moe_core::Item::User { text: text.into(), images: vec![], files: vec![], at: 0, system: None }
     }
 
     /// An older build saves the row inline after slices exist: the longer source wins, in both directions.
@@ -2879,11 +2177,7 @@ mod tests {
         row.archived = true;
         write_save(&mut db, &mut w, true, &mut row, &mut t).unwrap();
         assert_eq!(load(&db, "a").items.len(), 1, "archiving keeps the slices");
-        assert_eq!(
-            db.gc_blobs().unwrap(),
-            0,
-            "the blob is referenced from a slice"
-        );
+        assert_eq!(db.gc_blobs().unwrap(), 0, "the blob is referenced from a slice");
         db.delete_session("a").unwrap();
         assert!(db.all_chunks().unwrap().is_empty());
         assert_eq!(db.gc_blobs().unwrap(), 1);
@@ -2896,21 +2190,12 @@ mod tests {
         let (mut row, mut t) = with_images("a", vec![]);
         write_save(&mut db, &mut Written::new(), false, &mut row, &mut t).unwrap();
         assert!(db.all_chunks().unwrap().is_empty());
-        assert_eq!(
-            serde_json::from_str::<Transcript>(&row.transcript)
-                .unwrap()
-                .items
-                .len(),
-            1
-        );
+        assert_eq!(serde_json::from_str::<Transcript>(&row.transcript).unwrap().items.len(), 1);
         let copy = moe_tmp::TempPath::new("moe-store-copy", ".db");
         let _ = std::fs::remove_file(&copy);
         db.backup_to(&copy).unwrap();
         assert_eq!(Db::open(&copy).unwrap().sessions().unwrap().len(), 1);
-        assert!(
-            db.backup_to(&copy).is_err(),
-            "an existing file is never overwritten"
-        );
+        assert!(db.backup_to(&copy).is_err(), "an existing file is never overwritten");
         let _ = std::fs::remove_file(copy);
         let _ = std::fs::remove_file(p);
     }
@@ -2955,13 +2240,7 @@ mod tests {
             std::thread::sleep(Duration::from_millis(5));
         }
         let (took, bytes) = writer.join().unwrap();
-        eprintln!(
-            "MEASURE mode={} 20 saves: {} ms, {} bytes sent to the db, main-thread write worst wait {} ms over {n} writes",
-            if chunked { "slices" } else { "inline" },
-            took.as_millis(),
-            bytes,
-            worst.as_millis()
-        );
+        eprintln!("MEASURE mode={} 20 saves: {} ms, {} bytes sent to the db, main-thread write worst wait {} ms over {n} writes", if chunked { "slices" } else { "inline" }, took.as_millis(), bytes, worst.as_millis());
         for x in ["", "-wal", "-shm"] {
             let _ = std::fs::remove_file(format!("{}{x}", p.display()));
         }
@@ -2972,10 +2251,7 @@ mod tests {
         let (_db, path) = temp_db("io-order");
         let (tx, rx) = std::sync::mpsc::channel::<Job>();
         let p2 = path.path().join("moe.db");
-        let h = std::thread::Builder::new()
-            .name("moe-io-test".into())
-            .spawn(move || writer_loop(rx, Some(Db::open(&p2).unwrap())))
-            .unwrap();
+        let h = std::thread::Builder::new().name("moe-io-test".into()).spawn(move || writer_loop(rx, Some(Db::open(&p2).unwrap()))).unwrap();
         let (rtx, rrx) = std::sync::mpsc::channel();
         for i in 0..20 {
             let rtx = rtx.clone();
@@ -2983,29 +2259,14 @@ mod tests {
                 db.set_setting("order", &i.to_string()).unwrap();
                 rtx.send(i).unwrap();
             });
-            tx.send(Job::Run(Run {
-                what: "test write",
-                work,
-            }))
-            .unwrap();
+            tx.send(Job::Run(Run { what: "test write", work })).unwrap();
         }
         // Quit: flush, then the file holds the last write.
         let (ftx, frx) = std::sync::mpsc::channel();
         tx.send(Job::Flush(ftx)).unwrap();
-        frx.recv_timeout(std::time::Duration::from_secs(10))
-            .unwrap();
-        assert_eq!(
-            rrx.try_iter().collect::<Vec<_>>(),
-            (0..20).collect::<Vec<_>>()
-        );
-        assert_eq!(
-            Db::open_read_only(&path.path().join("moe.db"))
-                .unwrap()
-                .setting("order")
-                .unwrap()
-                .as_deref(),
-            Some("19")
-        );
+        frx.recv_timeout(std::time::Duration::from_secs(10)).unwrap();
+        assert_eq!(rrx.try_iter().collect::<Vec<_>>(), (0..20).collect::<Vec<_>>());
+        assert_eq!(Db::open_read_only(&path.path().join("moe.db")).unwrap().setting("order").unwrap().as_deref(), Some("19"));
         drop(tx);
         h.join().unwrap();
     }
@@ -3015,29 +2276,17 @@ mod tests {
         let (_db, path) = temp_db("io-send");
         let (tx, rx) = std::sync::mpsc::channel::<Job>();
         let p2 = path.path().join("moe.db");
-        let h = std::thread::Builder::new()
-            .name("moe-io-test".into())
-            .spawn(move || writer_loop(rx, Some(Db::open(&p2).unwrap())))
-            .unwrap();
+        let h = std::thread::Builder::new().name("moe-io-test".into()).spawn(move || writer_loop(rx, Some(Db::open(&p2).unwrap()))).unwrap();
         for i in 0..20 {
-            tx.send(send_job("test send", move |db| {
-                db.set_setting("sent", &i.to_string())
-            }))
-            .unwrap();
+            tx.send(send_job("test send", move |db| db.set_setting("sent", &i.to_string()))).unwrap();
         }
         // A failing send is only logged; the queue goes on.
-        tx.send(send_job("test failing send", |_| {
-            Err(moe_db::DbError::Io(std::io::Error::other("boom")))
-        }))
-        .unwrap();
+        tx.send(send_job("test failing send", |_| Err(moe_db::DbError::Io(std::io::Error::other("boom"))))).unwrap();
         let (job, mut rrx) = call_job("test call", |db| db.setting("sent"));
         tx.send(job).unwrap();
         drop(tx);
         h.join().unwrap();
-        assert_eq!(
-            rrx.try_recv().unwrap().flatten().flatten().as_deref(),
-            Some("19")
-        );
+        assert_eq!(rrx.try_recv().unwrap().flatten().flatten().as_deref(), Some("19"));
     }
 
     /// A toggle burst: each toggle is visible in memory the moment it is made, and the queued writes land in
@@ -3047,20 +2296,13 @@ mod tests {
         let (_db, path) = temp_db("io-toggle");
         let (tx, rx) = std::sync::mpsc::channel::<Job>();
         let p2 = path.path().join("moe.db");
-        let h = std::thread::Builder::new()
-            .name("moe-io-test".into())
-            .spawn(move || writer_loop(rx, Some(Db::open(&p2).unwrap())))
-            .unwrap();
+        let h = std::thread::Builder::new().name("moe-io-test".into()).spawn(move || writer_loop(rx, Some(Db::open(&p2).unwrap()))).unwrap();
         let mut cache = SettingsCache::default();
         for i in 0..31 {
             let v = if i % 2 == 0 { "1" } else { "0" };
             // The set_setting recipe: cache first, then queue the write.
             cache.put("autopilot:/p", v);
-            assert_eq!(
-                cache.get("autopilot:/p").as_deref(),
-                Some(v),
-                "an immediate read sees the toggle from memory"
-            );
+            assert_eq!(cache.get("autopilot:/p").as_deref(), Some(v), "an immediate read sees the toggle from memory");
             tx.send(send_job("toggle", move |db| {
                 db.set_setting("autopilot:/p", v)?;
                 let seen = db.setting("trail")?.unwrap_or_default();
@@ -3070,20 +2312,11 @@ mod tests {
         }
         let (ftx, frx) = std::sync::mpsc::channel();
         tx.send(Job::Flush(ftx)).unwrap();
-        frx.recv_timeout(std::time::Duration::from_secs(10))
-            .unwrap();
+        frx.recv_timeout(std::time::Duration::from_secs(10)).unwrap();
         let ro = Db::open_read_only(&path.path().join("moe.db")).unwrap();
         let want: String = (0..31).fold(String::new(), |acc, i| acc + &i.to_string() + ",");
-        assert_eq!(
-            ro.setting("trail").unwrap().as_deref(),
-            Some(want.as_str()),
-            "the writes ran in send order"
-        );
-        assert_eq!(
-            ro.setting("autopilot:/p").unwrap().as_deref(),
-            Some("1"),
-            "the last toggle is what is on disk"
-        );
+        assert_eq!(ro.setting("trail").unwrap().as_deref(), Some(want.as_str()), "the writes ran in send order");
+        assert_eq!(ro.setting("autopilot:/p").unwrap().as_deref(), Some("1"), "the last toggle is what is on disk");
         assert_eq!(cache.get("autopilot:/p").as_deref(), Some("1"));
         drop(tx);
         h.join().unwrap();
@@ -3095,23 +2328,12 @@ mod tests {
         let (_db, path) = temp_db("io-failed");
         let (tx, rx) = std::sync::mpsc::channel::<Job>();
         let p2 = path.path().join("moe.db");
-        let h = std::thread::Builder::new()
-            .name("moe-io-test".into())
-            .spawn(move || writer_loop(rx, Some(Db::open(&p2).unwrap())))
-            .unwrap();
-        tx.send(send_job("failing toggle test", |_| {
-            Err(moe_db::DbError::Io(std::io::Error::other("disk full")))
-        }))
-        .unwrap();
+        let h = std::thread::Builder::new().name("moe-io-test".into()).spawn(move || writer_loop(rx, Some(Db::open(&p2).unwrap()))).unwrap();
+        tx.send(send_job("failing toggle test", |_| Err(moe_db::DbError::Io(std::io::Error::other("disk full"))))).unwrap();
         drop(tx);
         h.join().unwrap();
         let failed = take_failed_writes();
-        assert!(
-            failed
-                .iter()
-                .any(|(what, e)| *what == "failing toggle test" && e.contains("disk full")),
-            "{failed:?}"
-        );
+        assert!(failed.iter().any(|(what, e)| *what == "failing toggle test" && e.contains("disk full")), "{failed:?}");
     }
 
     #[cfg(debug_assertions)]
@@ -3121,14 +2343,8 @@ mod tests {
         assert!(warn_ui_access(true, "a", &seen));
         assert!(!warn_ui_access(true, "a", &seen));
         assert!(warn_ui_access(true, "b", &seen));
-        assert!(
-            !warn_ui_access(false, "c", &seen),
-            "other threads never warn"
-        );
-        assert!(
-            warn_ui_access(true, "c", &seen),
-            "and do not use up the label"
-        );
+        assert!(!warn_ui_access(false, "c", &seen), "other threads never warn");
+        assert!(warn_ui_access(true, "c", &seen), "and do not use up the label");
     }
 
     #[test]
@@ -3136,10 +2352,7 @@ mod tests {
         let (_db, path) = temp_db("io-read");
         let (tx, rx) = std::sync::mpsc::channel::<Job>();
         let p2 = path.path().join("moe.db");
-        let h = std::thread::Builder::new()
-            .name("moe-io-test".into())
-            .spawn(move || writer_loop(rx, Some(Db::open(&p2).unwrap())))
-            .unwrap();
+        let h = std::thread::Builder::new().name("moe-io-test".into()).spawn(move || writer_loop(rx, Some(Db::open(&p2).unwrap()))).unwrap();
         tx.send(send_job("long write", |db| {
             db.set_setting("k", "v")?;
             std::thread::sleep(std::time::Duration::from_millis(800));
@@ -3151,29 +2364,20 @@ mod tests {
         // The app's read path: a read_job on the read thread's loop, over a read-only connection.
         let (rtx, rrx) = std::sync::mpsc::channel::<ReadJob>();
         let ro = Db::open_read_only(&path.path().join("moe.db")).unwrap();
-        let reader = std::thread::Builder::new()
-            .name("moe-io-read-test".into())
-            .spawn(move || reader_loop(rrx, Some(ro)))
-            .unwrap();
+        let reader = std::thread::Builder::new().name("moe-io-read-test".into()).spawn(move || reader_loop(rrx, Some(ro))).unwrap();
         let (job, mut result) = read_job("test read", |db| db.setting("k"));
         rtx.send(job).unwrap();
         let got = loop {
             if let Ok(Some(v)) = result.try_recv() {
                 break v;
             }
-            assert!(
-                started.elapsed() < std::time::Duration::from_secs(5),
-                "the read never finished"
-            );
+            assert!(started.elapsed() < std::time::Duration::from_secs(5), "the read never finished");
             std::thread::sleep(std::time::Duration::from_millis(5));
         };
         assert_eq!(got.flatten().as_deref(), Some("v"));
         drop(rtx);
         reader.join().unwrap();
-        assert!(
-            started.elapsed() < std::time::Duration::from_millis(400),
-            "the read waited for the writer"
-        );
+        assert!(started.elapsed() < std::time::Duration::from_millis(400), "the read waited for the writer");
         drop(tx);
         h.join().unwrap();
     }
@@ -3182,14 +2386,7 @@ mod tests {
     fn long_transcript() -> Transcript {
         let mut t = Transcript::default();
         for i in 0..20_000 {
-            let imgs = if i % 500 == 0 {
-                vec![moe_core::Img::new(
-                    "image/png",
-                    vec![(i / 500) as u8; 200_000],
-                )]
-            } else {
-                vec![]
-            };
+            let imgs = if i % 500 == 0 { vec![moe_core::Img::new("image/png", vec![(i / 500) as u8; 200_000])] } else { vec![] };
             t.push_user(format!("message {i} {}", "lorem ipsum ".repeat(8)), imgs);
         }
         t
@@ -3209,26 +2406,19 @@ mod tests {
             let (_, _, slices) = diff_slices(&mut cache, t);
             let dirty: Vec<bool> = slices.iter().map(Option::is_some).collect();
             let started = std::time::Instant::now();
-            let bytes =
-                write_snapshot(db, w, true, row, &mut Snapshot::Hinted(t.clone(), dirty)).unwrap();
+            let bytes = write_snapshot(db, w, true, row, &mut Snapshot::Hinted(t.clone(), dirty)).unwrap();
             (bytes, started.elapsed())
         };
         let (first, _) = full(&mut db, &mut w, &mut row, &t);
         let loaded = load(&db, "a");
-        assert_eq!(
-            loaded.items, t.items,
-            "full save then load must equal the transcript"
-        );
+        assert_eq!(loaded.items, t.items, "full save then load must equal the transcript");
         assert_eq!(imgs_of(&mut { loaded }).len(), 40);
 
         t.push_user("one more".into(), vec![]);
         let (second, took) = full(&mut db, &mut w, &mut row, &t);
         println!("first save {first} bytes, appended-one save {second} bytes in {took:?}");
         assert!(second < first / 20, "{first} {second}");
-        assert!(
-            took < std::time::Duration::from_millis(100),
-            "a full save with one appended item took {took:?}"
-        );
+        assert!(took < std::time::Duration::from_millis(100), "a full save with one appended item took {took:?}");
         assert_eq!(load(&db, "a").items, t.items);
 
         // A change inside an old slice is written, and a shorter transcript drops the slices past its end.
@@ -3238,11 +2428,7 @@ mod tests {
         t.items.truncate(120);
         full(&mut db, &mut w, &mut row, &t);
         assert_eq!(load(&db, "a").items, t.items);
-        assert_eq!(
-            db.all_chunks().unwrap()["a"].len(),
-            3,
-            "slices past the new end are deleted"
-        );
+        assert_eq!(db.all_chunks().unwrap()["a"].len(), 3, "slices past the new end are deleted");
         let _ = std::fs::remove_file(p);
     }
 
@@ -3255,26 +2441,11 @@ mod tests {
         t.items = big(CHUNK * 3).items;
         let (mut cache, mut w) = (vec![], Written::new());
         let (rest, total, slices) = diff_slices(&mut cache, &t);
-        write_snapshot(
-            &mut db,
-            &mut w,
-            true,
-            &mut row,
-            &mut Snapshot::Partial {
-                rest,
-                total,
-                slices,
-            },
-        )
-        .unwrap();
+        write_snapshot(&mut db, &mut w, true, &mut row, &mut Snapshot::Partial { rest, total, slices }).unwrap();
         // Save A (partial) edits slice 1; save B (hinted full) changes nothing more: A is skipped.
         t.items[CHUNK + 1] = user("edited");
         let (rest, total, slices) = diff_slices(&mut cache, &t);
-        let mut a = Snapshot::Partial {
-            rest,
-            total,
-            slices,
-        };
+        let mut a = Snapshot::Partial { rest, total, slices };
         let (_, _, same) = diff_slices(&mut cache, &t);
         let mut b = Snapshot::Hinted(t.clone(), same.iter().map(Option::is_some).collect());
         merge_partial(&mut a, &mut b);

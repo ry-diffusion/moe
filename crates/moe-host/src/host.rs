@@ -7,8 +7,8 @@
 //! keep only view state. Domains move here one at a time (sessions first).
 
 use std::collections::{BTreeMap, HashMap};
-use std::future::Future;
 use std::path::PathBuf;
+use std::future::Future;
 use std::sync::{Arc, Mutex};
 use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
@@ -43,18 +43,12 @@ pub struct Changes {
 impl Changes {
     pub fn subscribe(&self) -> mpsc::UnboundedReceiver<Change> {
         let (tx, rx) = mpsc::unbounded();
-        self.subs
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner)
-            .push(tx);
+        self.subs.lock().unwrap_or_else(std::sync::PoisonError::into_inner).push(tx);
         rx
     }
 
     pub fn notify(&self, change: Change) {
-        self.subs
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner)
-            .retain(|tx| tx.unbounded_send(change).is_ok());
+        self.subs.lock().unwrap_or_else(std::sync::PoisonError::into_inner).retain(|tx| tx.unbounded_send(change).is_ok());
     }
 }
 
@@ -81,11 +75,7 @@ impl Runtime {
             })
             .map_err(|e| tracing::error!(error = %e, "host runtime thread did not start"))
             .ok();
-        Self {
-            executor,
-            stop: Some(stop),
-            thread,
-        }
+        Self { executor, stop: Some(stop), thread }
     }
 
     /// The executor itself, for a task that spawns more tasks from off the actor (a connect forwards the holder's events).
@@ -94,10 +84,7 @@ impl Runtime {
     }
 
     /// Runs `fut` on the host thread. Dropping the task cancels it; `detach` lets it run on its own.
-    pub fn spawn<T: Send + 'static>(
-        &self,
-        fut: impl Future<Output = T> + Send + 'static,
-    ) -> smol::Task<T> {
+    pub fn spawn<T: Send + 'static>(&self, fut: impl Future<Output = T> + Send + 'static) -> smol::Task<T> {
         self.executor.spawn(fut)
     }
 
@@ -138,11 +125,8 @@ pub struct CardMeta {
 /// Moe writes are only the fallback for a card with no move logged.
 pub fn sent_back(events: &[moe_db::CardEvent], note: Option<&str>) -> bool {
     match events.iter().rev().find(|e| e.kind == "move") {
-        Some(e) => {
-            e.text.starts_with("validating → building") || e.text.starts_with("ready → building")
-        }
-        None => note
-            .is_some_and(|n| n.starts_with("gates failed") || n.starts_with("integration failed")),
+        Some(e) => e.text.starts_with("validating → building") || e.text.starts_with("ready → building"),
+        None => note.is_some_and(|n| n.starts_with("gates failed") || n.starts_with("integration failed")),
     }
 }
 
@@ -311,13 +295,7 @@ impl Host {
     /// A host with no plugins loaded (tests, and before the shell hands over the real one).
     pub fn new() -> Self {
         let nowhere = std::path::Path::new("/nonexistent/moe-host-no-plugins");
-        Self::with_plugins(moe_plugins::Host::start(
-            nowhere,
-            nowhere,
-            &BTreeMap::new(),
-            &BTreeMap::new(),
-            "en",
-        ))
+        Self::with_plugins(moe_plugins::Host::start(nowhere, nowhere, &BTreeMap::new(), &BTreeMap::new(), "en"))
     }
 
     pub fn with_plugins(plugins: moe_plugins::Host) -> Self {
@@ -406,20 +384,14 @@ impl Host {
     /// Writes the queued messages and coordinator notices when they changed (ADR 0038). Call it
     /// after the queues change, and after a delivery: a crash mid-delivery keeps the old rows.
     pub fn persist_pending(&mut self) {
-        let key_of = |sessions: &[Session], id: u64| {
-            sessions.iter().find(|s| s.id == id).map(|s| s.key.clone())
-        };
+        let key_of = |sessions: &[Session], id: u64| sessions.iter().find(|s| s.id == id).map(|s| s.key.clone());
         let mut staged = pending::Staged::default();
         let snap = &mut staged.rest;
         for s in self.sessions.iter().filter(|s| !s.queued.is_empty()) {
-            staged.queued.insert(
-                s.key.clone(),
-                s.queued.iter().map(pending::StagedMessage::of).collect(),
-            );
+            staged.queued.insert(s.key.clone(), s.queued.iter().map(pending::StagedMessage::of).collect());
         }
         for s in self.sessions.iter().filter(|s| !s.queue.is_empty()) {
-            snap.prompts
-                .insert(s.key.clone(), s.queue.iter().cloned().collect());
+            snap.prompts.insert(s.key.clone(), s.queue.iter().cloned().collect());
         }
         for (id, notes) in self.coord_queue.iter().filter(|(_, n)| !n.is_empty()) {
             if let Some(k) = key_of(&self.sessions, *id) {
@@ -432,10 +404,7 @@ impl Host {
             }
         }
         for (id, r) in &self.retries {
-            if let (Some(k), Some(stored)) = (
-                key_of(&self.sessions, *id),
-                r.to_stored(crate::retry_host::now_secs()),
-            ) {
+            if let (Some(k), Some(stored)) = (key_of(&self.sessions, *id), r.to_stored(crate::retry_host::now_secs())) {
                 snap.retries.insert(k, stored);
             }
         }
@@ -463,25 +432,16 @@ impl Host {
 
 /// Puts a stored snapshot back on the sessions. A digest becomes one note at the end of the
 /// coordinator's queue (no timer is re-armed, so it is not sent twice).
-pub fn apply_pending(
-    snap: &pending::Snapshot,
-    sessions: &mut [Session],
-    coord_queue: &mut HashMap<u64, Vec<String>>,
-) {
+pub fn apply_pending(snap: &pending::Snapshot, sessions: &mut [Session], coord_queue: &mut HashMap<u64, Vec<String>>) {
     if snap.is_empty() {
         return;
     }
-    let id_of =
-        |sessions: &[Session], key: &str| sessions.iter().find(|s| s.key == key).map(|s| s.id);
+    let id_of = |sessions: &[Session], key: &str| sessions.iter().find(|s| s.key == key).map(|s| s.id);
     for (key, msgs) in &snap.queued {
         if let Some(s) = sessions.iter_mut().find(|s| &s.key == key) {
             s.queued = msgs.iter().map(pending::load_message).collect();
         } else {
-            tracing::warn!(
-                key,
-                n = msgs.len(),
-                "pending messages for a session that no longer exists; dropped"
-            );
+            tracing::warn!(key, n = msgs.len(), "pending messages for a session that no longer exists; dropped");
         }
     }
     for (key, blocks) in &snap.prompts {
@@ -491,15 +451,9 @@ pub fn apply_pending(
     }
     for (key, notes) in &snap.coord_queue {
         if let Some(id) = id_of(sessions, key) {
-            coord_queue
-                .entry(id)
-                .or_default()
-                .extend(notes.iter().cloned());
+            coord_queue.entry(id).or_default().extend(notes.iter().cloned());
         } else {
-            tracing::warn!(
-                key,
-                "pending coordinator notices for a session that no longer exists; dropped"
-            );
+            tracing::warn!(key, "pending coordinator notices for a session that no longer exists; dropped");
         }
     }
     for (key, items) in &snap.coord_later {
@@ -507,18 +461,10 @@ pub fn apply_pending(
             let digest = crate::orchestra::notices::digest(&pending::load_routines(items));
             coord_queue.entry(id).or_default().push(digest);
         } else {
-            tracing::warn!(
-                key,
-                "pending digest for a session that no longer exists; dropped"
-            );
+            tracing::warn!(key, "pending digest for a session that no longer exists; dropped");
         }
     }
-    tracing::info!(
-        queued = snap.queued.len(),
-        notices = snap.coord_queue.len(),
-        digests = snap.coord_later.len(),
-        "pending queues restored"
-    );
+    tracing::info!(queued = snap.queued.len(), notices = snap.coord_queue.len(), digests = snap.coord_later.len(), "pending queues restored");
 }
 
 impl moe_proto::SessionsRead for Host {
@@ -527,18 +473,11 @@ impl moe_proto::SessionsRead for Host {
     }
 
     fn by_key(&self, key: &str) -> Option<&dyn moe_proto::SessionRead> {
-        self.sessions
-            .iter()
-            .find(|s| s.key == key)
-            .map(|s| s as &dyn moe_proto::SessionRead)
+        self.sessions.iter().find(|s| s.key == key).map(|s| s as &dyn moe_proto::SessionRead)
     }
 
     fn all(&self) -> Box<dyn Iterator<Item = &dyn moe_proto::SessionRead> + '_> {
-        Box::new(
-            self.sessions
-                .iter()
-                .map(|s| s as &dyn moe_proto::SessionRead),
-        )
+        Box::new(self.sessions.iter().map(|s| s as &dyn moe_proto::SessionRead))
     }
 }
 
@@ -549,12 +488,7 @@ pub(crate) mod tests {
     use moe_core::Level;
 
     fn session(id: u64, key: &str) -> Session {
-        let mut s = Session::new(
-            id,
-            AgentKind::Claude,
-            std::path::PathBuf::from("/tmp"),
-            Level::default(),
-        );
+        let mut s = Session::new(id, AgentKind::Claude, std::path::PathBuf::from("/tmp"), Level::default());
         s.key = key.into();
         s
     }
@@ -566,38 +500,14 @@ pub(crate) mod tests {
     /// Handoff test (card #353): what the owner of `pending_queues` saves, a fresh owner reloads and gets the same.
     #[test]
     fn pending_queues_save_reload_compare() {
-        let _one = ONE_AT_A_TIME
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner);
-        crate::store::with("test: no pending backup", |db| {
-            db.set_setting("pending_backup", "test")
-        });
+        let _one = ONE_AT_A_TIME.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+        crate::store::with("test: no pending backup", |db| db.set_setting("pending_backup", "test"));
         let mut a = Host::new();
         a.sessions = vec![session(1, "worker"), session(2, "coord")];
-        a.sessions[0].queued = ["one", "two", "three"]
-            .iter()
-            .map(|t| {
-                crate::session::PendingMessage::new(
-                    (*t).into(),
-                    vec![],
-                    (*t == "two").then_some("note"),
-                )
-            })
-            .collect();
-        a.sessions[0].queue = [vec![serde_json::json!({"type":"text","text":"p"})]]
-            .into_iter()
-            .collect();
+        a.sessions[0].queued = ["one", "two", "three"].iter().map(|t| crate::session::PendingMessage::new((*t).into(), vec![], (*t == "two").then_some("note"))).collect();
+        a.sessions[0].queue = [vec![serde_json::json!({"type":"text","text":"p"})]].into_iter().collect();
         a.coord_queue.insert(2, vec!["n1".into(), "n2".into()]);
-        a.coord_later.insert(
-            2,
-            (
-                Instant::now(),
-                vec![Routine {
-                    key: "1".into(),
-                    line: "#1 → done".into(),
-                }],
-            ),
-        );
+        a.coord_later.insert(2, (Instant::now(), vec![Routine { key: "1".into(), line: "#1 → done".into() }]));
         a.persist_pending();
         crate::store::flush();
         let saved = pending::Snapshot::from_json(&crate::store::pending_json());
@@ -606,19 +516,12 @@ pub(crate) mod tests {
         let mut b = Host::new();
         b.sessions = vec![session(10, "worker"), session(20, "coord")];
         b.restore_pending();
-        let q: Vec<_> = b.sessions[0]
-            .queued
-            .iter()
-            .map(|m| (m.text.as_str(), m.system.as_deref()))
-            .collect();
+        let q: Vec<_> = b.sessions[0].queued.iter().map(|m| (m.text.as_str(), m.system.as_deref())).collect();
         assert_eq!(q, [("one", None), ("two", Some("note")), ("three", None)]);
         assert_eq!(b.sessions[0].queue.len(), 1);
         let notes = &b.coord_queue[&20];
         assert_eq!(&notes[..2], ["n1", "n2"]);
-        assert!(
-            notes[2].contains("#1"),
-            "the digest is folded into the notices: {notes:?}"
-        );
+        assert!(notes[2].contains("#1"), "the digest is folded into the notices: {notes:?}");
         // The reloaded owner saves back the same queued messages, prompts and notices (the digest is now a notice).
         b.persist_pending();
         crate::store::flush();
@@ -640,35 +543,18 @@ pub(crate) mod tests {
     /// Card #504: the save is off the UI thread, and of two back-to-back saves the second is what the database holds.
     #[test]
     fn pending_saves_run_on_moe_io_and_the_last_one_wins() {
-        let _one = ONE_AT_A_TIME
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner);
-        crate::store::with("test: no pending backup", |db| {
-            db.set_setting("pending_backup", "test")
-        });
+        let _one = ONE_AT_A_TIME.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+        crate::store::with("test: no pending backup", |db| db.set_setting("pending_backup", "test"));
         let mut h = Host::new();
         h.sessions = vec![session(1, "w")];
         let big = moe_core::Img::new("image/png", vec![7u8; 8 << 20]);
-        h.sessions[0]
-            .queued
-            .push(crate::session::PendingMessage::new(
-                "first".into(),
-                vec![big.clone(), big],
-                None,
-            ));
+        h.sessions[0].queued.push(crate::session::PendingMessage::new("first".into(), vec![big.clone(), big], None));
         let t = Instant::now();
         h.persist_pending();
         let ui = t.elapsed();
-        assert!(
-            ui < Duration::from_millis(50),
-            "the UI thread only stages: {ui:?}"
-        );
+        assert!(ui < Duration::from_millis(50), "the UI thread only stages: {ui:?}");
         // A second save right behind the first, before the first finished.
-        h.sessions[0].queued = vec![crate::session::PendingMessage::new(
-            "second".into(),
-            vec![],
-            None,
-        )];
+        h.sessions[0].queued = vec![crate::session::PendingMessage::new("second".into(), vec![], None)];
         h.persist_pending();
         crate::store::flush();
         let stored = pending::Snapshot::from_json(&crate::store::pending_json());
@@ -686,127 +572,58 @@ pub(crate) mod tests {
     #[test]
     fn leases_save_reload_compare() {
         use std::time::Duration as D;
-        let _one = ONE_AT_A_TIME
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        let _one = ONE_AT_A_TIME.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
         let ttl = D::from_secs(600);
-        let new = moe_db::NewCard {
-            project: "/tmp/leases-test".into(),
-            title: "lease handoff".into(),
-            ..Default::default()
-        };
-        let id = smol::block_on(crate::store::call("test: add card", move |db| {
-            db.add_card(&new)
-        }))
-        .expect("card added");
+        let new = moe_db::NewCard { project: "/tmp/leases-test".into(), title: "lease handoff".into(), ..Default::default() };
+        let id = smol::block_on(crate::store::call("test: add card", move |db| db.add_card(&new))).expect("card added");
         // Leased: epoch 1 (bumped from 0), held by the worker, the inbox card moves to building.
-        let epoch = smol::block_on(crate::store::call("test: lease", move |db| {
-            db.lease(id, "worker-1", Some("moe/card"), None, ttl)
-        }))
-        .expect("leased");
+        let epoch = smol::block_on(crate::store::call("test: lease", move |db| db.lease(id, "worker-1", Some("moe/card"), None, ttl))).expect("leased");
         // Reload with a read connection (a fresh owner after a restart sees what the writer saved).
         crate::store::flush();
         let saved = crate::store::read("test: card", |db| db.card(id)).expect("card reloaded");
-        assert_eq!(
-            (
-                saved.lease_epoch,
-                saved.session_key.as_deref(),
-                saved.lane.as_str()
-            ),
-            (epoch, Some("worker-1"), "building")
-        );
+        assert_eq!((saved.lease_epoch, saved.session_key.as_deref(), saved.lane.as_str()), (epoch, Some("worker-1"), "building"));
         assert!(saved.lease_until.is_some_and(|u| u > moe_db::now()));
         // A heartbeat with the current epoch renews; a stale epoch is refused and changes nothing.
-        assert_eq!(
-            smol::block_on(crate::store::call("test: beat", move |db| db.heartbeat(id, epoch, ttl))),
-            Some(true)
-        );
-        assert_eq!(
-            smol::block_on(crate::store::call("test: stale beat", move |db| db
-                .heartbeat(id, epoch - 1, ttl))),
-            Some(false)
-        );
+        assert_eq!(smol::block_on(crate::store::call("test: beat", move |db| db.heartbeat(id, epoch, ttl))), Some(true));
+        assert_eq!(smol::block_on(crate::store::call("test: stale beat", move |db| db.heartbeat(id, epoch - 1, ttl))), Some(false));
         let again = crate::store::read("test: card", |db| db.card(id)).expect("card reloaded");
-        assert_eq!(
-            (again.lease_epoch, again.session_key.clone()),
-            (epoch, Some("worker-1".to_string()))
-        );
+        assert_eq!((again.lease_epoch, again.session_key.clone()), (epoch, Some("worker-1".to_string())));
         // A second owner leasing bumps the epoch: the first worker's move is fenced, the new one's passes.
-        let epoch2 = smol::block_on(crate::store::call("test: relet", move |db| {
-            db.lease(id, "worker-2", None, None, ttl)
-        }))
-        .expect("leased again");
+        let epoch2 = smol::block_on(crate::store::call("test: relet", move |db| db.lease(id, "worker-2", None, None, ttl))).expect("leased again");
         assert_eq!(epoch2, epoch + 1);
-        let old = smol::block_on(crate::store::call("test: old move", move |db| {
-            db.move_card(id, "validating", Some(epoch), None)
-        }));
+        let old = smol::block_on(crate::store::call("test: old move", move |db| db.move_card(id, "validating", Some(epoch), None)));
         assert!(old.is_none(), "the stale epoch is fenced");
-        let moved = smol::block_on(crate::store::call("test: move", move |db| {
-            db.move_card(id, "validating", Some(epoch2), Some("done"))
-        }))
-        .expect("moved");
-        assert_eq!(
-            (moved.lane.as_str(), moved.lease_epoch),
-            ("validating", epoch2)
-        );
+        let moved = smol::block_on(crate::store::call("test: move", move |db| db.move_card(id, "validating", Some(epoch2), Some("done")))).expect("moved");
+        assert_eq!((moved.lane.as_str(), moved.lease_epoch), ("validating", epoch2));
         // Expiry: a lease past its time goes back to the inbox with the epoch bumped, and reloads that way.
-        let id2 = smol::block_on(crate::store::call("test: add card", move |db| {
-            db.add_card(&moe_db::NewCard {
-                project: "/tmp/leases-test".into(),
-                title: "expiring".into(),
-                ..Default::default()
-            })
-        }))
-        .expect("card added");
-        let e = smol::block_on(crate::store::call("test: lease", move |db| {
-            db.lease(id2, "worker-3", None, None, ttl)
-        }))
-        .expect("leased");
-        let expired = smol::block_on(crate::store::call("test: expire", move |db| {
-            db.expire_leases(moe_db::now() + 10_000)
-        }))
-        .expect("expired");
+        let id2 = smol::block_on(crate::store::call("test: add card", move |db| db.add_card(&moe_db::NewCard { project: "/tmp/leases-test".into(), title: "expiring".into(), ..Default::default() }))).expect("card added");
+        let e = smol::block_on(crate::store::call("test: lease", move |db| db.lease(id2, "worker-3", None, None, ttl))).expect("leased");
+        let expired = smol::block_on(crate::store::call("test: expire", move |db| db.expire_leases(moe_db::now() + 10_000))).expect("expired");
         assert!(expired.contains(&id2));
         crate::store::flush();
         let c = crate::store::read("test: card", |db| db.card(id2)).expect("card reloaded");
-        assert_eq!(
-            (c.lane.as_str(), c.lease_epoch, c.session_key, c.lease_until),
-            ("inbox", e + 1, None, None)
-        );
+        assert_eq!((c.lane.as_str(), c.lease_epoch, c.session_key, c.lease_until), ("inbox", e + 1, None, None));
     }
 
     /// The host builds and runs with no gpui `App`: a task on its executor, a timer and a change notification.
     #[test]
     fn host_runs_without_gpui() {
-        let _one = ONE_AT_A_TIME
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner);
-        crate::store::with("test: no pending backup", |db| {
-            db.set_setting("pending_backup", "test")
-        });
+        let _one = ONE_AT_A_TIME.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+        crate::store::with("test: no pending backup", |db| db.set_setting("pending_backup", "test"));
         let mut host = Host::new();
         let mut changes = host.changes.subscribe();
         let (tx, rx) = std::sync::mpsc::channel();
         let tx2 = tx.clone();
-        host.runtime
-            .spawn(async move { tx.send("task").ok() })
-            .detach();
-        host.runtime
-            .after(Duration::from_millis(20), move || {
-                tx2.send("timer").ok();
-            })
-            .detach();
+        host.runtime.spawn(async move { tx.send("task").ok() }).detach();
+        host.runtime.after(Duration::from_millis(20), move || {
+            tx2.send("timer").ok();
+        })
+        .detach();
         assert_eq!(rx.recv_timeout(Duration::from_secs(5)), Ok("task"));
         assert_eq!(rx.recv_timeout(Duration::from_secs(5)), Ok("timer"));
         // Driving state: a session queues a message, persisting tells the subscriber.
         host.sessions.push(session(1, "k"));
-        host.sessions[0]
-            .queued
-            .push(crate::session::PendingMessage::new(
-                "hi".into(),
-                vec![],
-                None,
-            ));
+        host.sessions[0].queued.push(crate::session::PendingMessage::new("hi".into(), vec![], None));
         host.persist_pending();
         assert_eq!(changes.try_recv().ok(), Some(Change::Pending));
         assert_eq!(host.session(1).map(|s| s.queued.len()), Some(1));

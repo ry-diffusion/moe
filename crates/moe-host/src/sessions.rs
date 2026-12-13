@@ -13,10 +13,7 @@ use crate::session::Session;
 
 /// The conversation of a forked session, as the context its first message carries.
 pub fn fork_preamble(s: &Session) -> String {
-    format!(
-        "This conversation continues an earlier one (forked). Here is that conversation for context:\n\n{}",
-        transcript_markdown(s)
-    )
+    format!("This conversation continues an earlier one (forked). Here is that conversation for context:\n\n{}", transcript_markdown(s))
 }
 
 /// User and agent messages as Markdown (tools summarized by title).
@@ -35,28 +32,16 @@ pub fn transcript_markdown(s: &Session) -> String {
 
 /// What a bulk archive sets: archived, unless every session in the set already is (then it unarchives).
 pub fn archive_target(archived: impl Iterator<Item = bool>) -> bool {
-    !archived
-        .fold(None, |all: Option<bool>, a| Some(all.unwrap_or(true) && a))
-        .unwrap_or(false)
+    !archived.fold(None, |all: Option<bool>, a| Some(all.unwrap_or(true) && a)).unwrap_or(false)
 }
 
 /// The seed of a fork out of a session as the shell reads it from the snapshot (card #536): no wait for the actor.
 pub fn fork_seed_of(s: &Session, upto: Option<usize>) -> ForkSeed {
     let items = match upto {
-        Some(idx) => {
-            s.t.items
-                .range(0..idx.min(s.t.items.len().saturating_sub(1)) + 1)
-                .cloned()
-                .collect()
-        }
+        Some(idx) => s.t.items.range(0..idx.min(s.t.items.len().saturating_sub(1)) + 1).cloned().collect(),
         None => s.t.items.to_vec(),
     };
-    ForkSeed {
-        agent: s.agent,
-        cwd: s.cwd.clone(),
-        title: s.display_title().to_string(),
-        items,
-    }
+    ForkSeed { agent: s.agent, cwd: s.cwd.clone(), title: s.display_title().to_string(), items }
 }
 
 /// What a fork starts from: where, with which agent and the conversation so far.
@@ -80,62 +65,27 @@ impl Host {
     /// Writes one session (with its parent's key) to the store.
     pub fn save(&self, sid: u64) {
         if let Some(s) = self.session(sid) {
-            let parent = s
-                .parent
-                .and_then(|p| self.session(p))
-                .map(|p| p.key.clone());
+            let parent = s.parent.and_then(|p| self.session(p)).map(|p| p.key.clone());
             crate::store::save(s, parent.as_deref());
         }
     }
 
     /// Every changed session to the database on quit or restart (card #333, #335): called once per quit.
     pub fn save_all(&self) -> crate::store::QuitStats {
-        let parents: Vec<Option<String>> = self
-            .sessions
-            .iter()
-            .map(|s| {
-                s.parent
-                    .and_then(|p| self.session(p))
-                    .map(|p| p.key.clone())
-            })
-            .collect();
-        let list: Vec<(&Session, Option<&str>)> = self
-            .sessions
-            .iter()
-            .zip(&parents)
-            .map(|(s, p)| (s, p.as_deref()))
-            .collect();
+        let parents: Vec<Option<String>> = self.sessions.iter().map(|s| s.parent.and_then(|p| self.session(p)).map(|p| p.key.clone())).collect();
+        let list: Vec<(&Session, Option<&str>)> = self.sessions.iter().zip(&parents).map(|(s, p)| (s, p.as_deref())).collect();
         crate::store::save_dirty(&list)
     }
 
     /// A new session at the top of the list, in `mode` (the one the user chose: workers and reviewers too).
-    pub fn insert_session(
-        &mut self,
-        agent: AgentKind,
-        cwd: PathBuf,
-        parent: Option<u64>,
-        branch: Option<String>,
-        level: Level,
-        mode: &str,
-    ) -> u64 {
-        let id = self
-            .next_id
-            .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    pub fn insert_session(&mut self, agent: AgentKind, cwd: PathBuf, parent: Option<u64>, branch: Option<String>, level: Level, mode: &str) -> u64 {
+        let id = self.next_id.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
         self.insert_session_with(id, agent, cwd, parent, branch, level, mode)
     }
 
     /// [`Self::insert_session`] with an id the shell reserved on the handle (card #538), so it knew the id before the actor ran.
     #[allow(clippy::too_many_arguments)]
-    pub fn insert_session_with(
-        &mut self,
-        id: u64,
-        agent: AgentKind,
-        cwd: PathBuf,
-        parent: Option<u64>,
-        branch: Option<String>,
-        level: Level,
-        mode: &str,
-    ) -> u64 {
+    pub fn insert_session_with(&mut self, id: u64, agent: AgentKind, cwd: PathBuf, parent: Option<u64>, branch: Option<String>, level: Level, mode: &str) -> u64 {
         self.adopt_session(fresh_session(id, agent, cwd, parent, branch, level, mode))
     }
 
@@ -151,12 +101,7 @@ impl Host {
     /// whole set. An archived session needs no running agent; unarchiving resumes it on demand.
     /// False when none of the ids is a session: the shell shows the archive at once and takes it back on a refusal (card #536).
     pub fn archive_sessions(&mut self, ids: &[u64]) -> bool {
-        let target = archive_target(
-            self.sessions
-                .iter()
-                .filter(|s| ids.contains(&s.id))
-                .map(|s| s.archived),
-        );
+        let target = archive_target(self.sessions.iter().filter(|s| ids.contains(&s.id)).map(|s| s.archived));
         let any = self.sessions.iter().any(|s| ids.contains(&s.id));
         for id in ids {
             if let Some(s) = self.session_mut(*id) {
@@ -192,12 +137,7 @@ impl Host {
             tracing::info!(id, "session deleted");
         }
         let gone: HashSet<u64> = ids.into_iter().collect();
-        let keys = self
-            .sessions
-            .iter()
-            .filter(|s| gone.contains(&s.id))
-            .map(|s| s.key.clone())
-            .collect();
+        let keys = self.sessions.iter().filter(|s| gone.contains(&s.id)).map(|s| s.key.clone()).collect();
         self.sessions.retain(|s| !gone.contains(&s.id));
         self.coord_queue.retain(|id, _| !gone.contains(id));
         self.coord_later.retain(|id, _| !gone.contains(id));
@@ -206,11 +146,7 @@ impl Host {
         if was_current {
             self.current = None;
         }
-        Deleted {
-            ids: gone,
-            keys,
-            was_current,
-        }
+        Deleted { ids: gone, keys, was_current }
     }
 
     /// Drag-reorder in the sidebar: puts `moved` right before `before`, and remembers it. False when nothing moved.
@@ -218,24 +154,12 @@ impl Host {
         if moved == before {
             return false;
         }
-        let Some(from) = self.sessions.iter().position(|s| s.id == moved) else {
-            return false;
-        };
+        let Some(from) = self.sessions.iter().position(|s| s.id == moved) else { return false };
         let s = self.sessions.remove(from);
-        let to = self
-            .sessions
-            .iter()
-            .position(|s| s.id == before)
-            .unwrap_or(self.sessions.len());
+        let to = self.sessions.iter().position(|s| s.id == before).unwrap_or(self.sessions.len());
         self.sessions.insert(to, s);
         tracing::info!(moved, before, "session reordered");
-        crate::store::set_order(
-            &self
-                .sessions
-                .iter()
-                .map(|s| s.key.clone())
-                .collect::<Vec<_>>(),
-        );
+        crate::store::set_order(&self.sessions.iter().map(|s| s.key.clone()).collect::<Vec<_>>());
         true
     }
 
@@ -273,21 +197,9 @@ impl Host {
 
     /// Rewinds the conversation to user message `idx` (ADR 0020): the agent stops, its resume token goes, the later
     /// items go. Returns the message's text and images for the composer.
-    pub fn rewind_session(
-        &mut self,
-        sid: u64,
-        idx: usize,
-    ) -> Option<(String, Vec<moe_core::Img>, Vec<moe_core::FileRef>)> {
+    pub fn rewind_session(&mut self, sid: u64, idx: usize) -> Option<(String, Vec<moe_core::Img>, Vec<moe_core::FileRef>)> {
         let s = self.session_mut(sid)?;
-        let Item::User {
-            text,
-            images,
-            files,
-            ..
-        } = s.t.items.get(idx)?.clone()
-        else {
-            return None;
-        };
+        let Item::User { text, images, files, .. } = s.t.items.get(idx)?.clone() else { return None };
         s.halt_agent();
         s.t.resume = None;
         s.t.items.truncate(idx);
@@ -308,15 +220,7 @@ impl Host {
 /// A new session as the Host will hold it (card #552): the shell builds it to show at once (`Opt::Insert`) and hands the same one
 /// (same key) to the actor, so what is shown and what is published are the one session.
 #[allow(clippy::too_many_arguments)]
-pub fn fresh_session(
-    id: u64,
-    agent: AgentKind,
-    cwd: PathBuf,
-    parent: Option<u64>,
-    branch: Option<String>,
-    level: Level,
-    mode: &str,
-) -> Session {
+pub fn fresh_session(id: u64, agent: AgentKind, cwd: PathBuf, parent: Option<u64>, branch: Option<String>, level: Level, mode: &str) -> Session {
     let mut s = Session::new(id, agent, cwd, level);
     s.parent = parent;
     s.branch_name = branch;
@@ -337,22 +241,13 @@ mod tests {
     }
 
     fn serial() -> Serial {
-        Serial(
-            crate::store::STORE_TESTS
-                .lock()
-                .unwrap_or_else(std::sync::PoisonError::into_inner),
-        )
+        Serial(crate::store::STORE_TESTS.lock().unwrap_or_else(std::sync::PoisonError::into_inner))
     }
 
     fn host() -> Host {
         let mut h = Host::new();
         for (i, k) in ["a", "b", "c"].iter().enumerate() {
-            let mut s = Session::new(
-                i as u64 + 1,
-                AgentKind::Claude,
-                "/tmp/h450".into(),
-                Level::Off,
-            );
+            let mut s = Session::new(i as u64 + 1, AgentKind::Claude, "/tmp/h450".into(), Level::Off);
             s.key = format!("sess450-{k}");
             h.sessions.push(s);
         }
@@ -372,28 +267,10 @@ mod tests {
     #[test]
     fn a_new_session_goes_on_top_with_the_chosen_mode() {
         let mut h = host();
-        let id = h.insert_session(
-            AgentKind::Codex,
-            "/tmp/x".into(),
-            Some(2),
-            Some("br".into()),
-            Level::Off,
-            "acceptEdits",
-        );
-        assert_eq!(
-            (id, h.next_id.load(std::sync::atomic::Ordering::Relaxed)),
-            (4, 5)
-        );
+        let id = h.insert_session(AgentKind::Codex, "/tmp/x".into(), Some(2), Some("br".into()), Level::Off, "acceptEdits");
+        assert_eq!((id, h.next_id.load(std::sync::atomic::Ordering::Relaxed)), (4, 5));
         let s = &h.sessions[0];
-        assert_eq!(
-            (
-                s.id,
-                s.parent,
-                s.branch_name.as_deref(),
-                s.perm_mode.as_str()
-            ),
-            (4, Some(2), Some("br"), "acceptEdits")
-        );
+        assert_eq!((s.id, s.parent, s.branch_name.as_deref(), s.perm_mode.as_str()), (4, Some(2), Some("br"), "acceptEdits"));
     }
 
     #[test]
@@ -415,10 +292,7 @@ mod tests {
         let _one = serial();
         let mut h = host();
         assert!(h.move_session(3, 1));
-        assert_eq!(
-            h.sessions.iter().map(|s| s.id).collect::<Vec<_>>(),
-            [3, 1, 2]
-        );
+        assert_eq!(h.sessions.iter().map(|s| s.id).collect::<Vec<_>>(), [3, 1, 2]);
         assert!(!h.move_session(2, 2));
         assert!(!h.move_session(9, 1));
     }

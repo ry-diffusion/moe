@@ -10,12 +10,12 @@ use crate::store;
 pub mod adr;
 pub mod autopilot;
 pub mod cards;
-pub mod consequences;
 pub mod coordinator;
 pub mod council;
+pub mod leases;
+pub mod consequences;
 pub mod gates;
 pub mod integrate;
-pub mod leases;
 pub mod notices;
 pub mod personas;
 pub mod picks;
@@ -28,12 +28,9 @@ pub mod tmp_sweep;
 pub mod worktree;
 
 pub use adr::*;
-pub use autopilot::{autopilot_enabled, set_autopilot};
-pub use consequences::{
-    Revs, acknowledge_consequences, gate_enabled, load_revs, report_json, set_gate_enabled,
-    shown_report, spec_mitigations,
-};
 pub use council::{Subject, council_roster, fsd_enabled};
+pub use autopilot::{autopilot_enabled, set_autopilot};
+pub use consequences::{Revs, load_revs, gate_enabled, report_json, set_gate_enabled, shown_report, spec_mitigations, acknowledge_consequences};
 pub use gates::*;
 pub use prompts::*;
 pub use worktree::*;
@@ -46,10 +43,7 @@ pub const WIP_LIMIT: i64 = 3;
 
 /// The project's worker limit (right-click the Orquestrador row), from the database.
 pub fn wip_limit(project: &Path) -> i64 {
-    store::setting(&format!("wip:{}", project_key(project)))
-        .and_then(|v| v.parse().ok())
-        .filter(|n| (1..=10).contains(n))
-        .unwrap_or(WIP_LIMIT)
+    store::setting(&format!("wip:{}", project_key(project))).and_then(|v| v.parse().ok()).filter(|n| (1..=10).contains(n)).unwrap_or(WIP_LIMIT)
 }
 
 /// The branch workers start from and integration merges into (asked once, then kept).
@@ -59,20 +53,12 @@ pub fn base_branch(project: &Path) -> Option<String> {
 
 pub fn set_base_branch(project: &Path, branch: &str) {
     tracing::info!(project = %project.display(), branch, "base branch set");
-    store::set_setting(
-        "base branch",
-        &format!("base:{}", project_key(project)),
-        branch,
-    );
+    store::set_setting("base branch", &format!("base:{}", project_key(project)), branch);
 }
 
 pub fn set_wip_limit(project: &Path, n: i64) {
     tracing::info!(project = %project.display(), n, "worker limit set");
-    store::set_setting(
-        "wip limit",
-        &format!("wip:{}", project_key(project)),
-        &n.to_string(),
-    );
+    store::set_setting("wip limit", &format!("wip:{}", project_key(project)), &n.to_string());
 }
 
 /// A per-project orchestrator choice: `orch_agent`, `orch_model`, `worker_agent` or `worker_model`.
@@ -95,21 +81,13 @@ pub fn lean_keep(project: &Path) -> Vec<String> {
 }
 
 fn parse_lean_keep(text: &str) -> Vec<String> {
-    text.lines()
-        .map(str::trim)
-        .filter(|n| !n.is_empty() && !n.starts_with('#'))
-        .map(str::to_string)
-        .collect()
+    text.lines().map(str::trim).filter(|n| !n.is_empty() && !n.starts_with('#')).map(str::to_string).collect()
 }
 
 /// Sets (or, with None, clears back to the default) a per-project orchestrator choice.
 pub fn set_project_pick(project: &Path, what: &str, value: Option<&str>) {
     tracing::info!(project = %project.display(), what, ?value, "orchestrator choice set");
-    store::set_setting(
-        "project pick",
-        &format!("{what}:{}", project_key(project)),
-        value.unwrap_or(""),
-    );
+    store::set_setting("project pick", &format!("{what}:{}", project_key(project)), value.unwrap_or(""));
 }
 
 /// A global default role choice: `orch_agent`, `orch_model`, `worker_agent` or `worker_model`.
@@ -133,24 +111,14 @@ pub fn effective_pick(project: &Path, what: &str) -> Option<String> {
 pub fn role_pick(project: &Path, role: &str) -> (Option<moe_acp::AgentKind>, Option<String>) {
     let (agent_key, model_key) = (format!("{role}_agent"), format!("{role}_model"));
     let agent = effective_pick(project, &agent_key).and_then(|c| moe_acp::AgentKind::from_code(&c));
-    let model = if project_pick(project, &agent_key).is_some() {
-        project_pick(project, &model_key)
-    } else {
-        effective_pick(project, &model_key)
-    };
+    let model = if project_pick(project, &agent_key).is_some() { project_pick(project, &model_key) } else { effective_pick(project, &model_key) };
     (agent, model)
 }
 
 /// "#4 (building), #7 (ready)": the open blockers of a card, or None when it is free.
 pub fn blockers_list(id: i64) -> Option<String> {
     let blockers = store::read("open blockers", |db| db.open_blockers(id)).unwrap_or_default();
-    (!blockers.is_empty()).then(|| {
-        blockers
-            .iter()
-            .map(|(bid, lane)| format!("#{bid} ({lane})"))
-            .collect::<Vec<_>>()
-            .join(", ")
-    })
+    (!blockers.is_empty()).then(|| blockers.iter().map(|(bid, lane)| format!("#{bid} ({lane})")).collect::<Vec<_>>().join(", "))
 }
 
 pub const LEASE: Duration = Duration::from_mins(30);
@@ -164,11 +132,7 @@ pub fn project_key(p: &Path) -> String {
 
 pub fn short(s: &str, n: usize) -> String {
     let t: String = s.chars().take(n).collect();
-    if t.len() < s.len() {
-        format!("{t}…")
-    } else {
-        t
-    }
+    if t.len() < s.len() { format!("{t}…") } else { t }
 }
 
 /// The files of a written ADR and the message of the commit that records them.
@@ -195,10 +159,7 @@ mod lean_tests {
 
     #[test]
     fn lean_keep_skips_comments_and_blank_lines() {
-        assert_eq!(
-            parse_lean_keep("# why\nfigcraft\n\n  repo-db  \n#off\n"),
-            ["figcraft", "repo-db"]
-        );
+        assert_eq!(parse_lean_keep("# why\nfigcraft\n\n  repo-db  \n#off\n"), ["figcraft", "repo-db"]);
         assert_eq!(parse_lean_keep(""), Vec::<String>::new());
     }
 

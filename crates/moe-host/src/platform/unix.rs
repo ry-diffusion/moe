@@ -28,8 +28,7 @@ pub fn open_in_app(dir: &Path, app: Option<&str>) -> io::Result<()> {
         match app {
             None => open_path(dir.as_os_str()),
             Some("Terminal") => {
-                let term =
-                    std::env::var("TERMINAL").unwrap_or_else(|_| "x-terminal-emulator".into());
+                let term = std::env::var("TERMINAL").unwrap_or_else(|_| "x-terminal-emulator".into());
                 Command::new(term).current_dir(dir).spawn().map(|_| ())
             }
             Some(name) => {
@@ -55,34 +54,20 @@ pub fn installed_editors() -> Vec<&'static str> {
     }
     #[cfg(not(target_os = "macos"))]
     {
-        [
-            ("Zed", "zed"),
-            ("Visual Studio Code", "code"),
-            ("Cursor", "cursor"),
-        ]
-        .into_iter()
-        .filter(|(_, bin)| moe_acp::which(bin).is_some())
-        .map(|(label, _)| label)
-        .collect()
+        [("Zed", "zed"), ("Visual Studio Code", "code"), ("Cursor", "cursor")]
+            .into_iter()
+            .filter(|(_, bin)| moe_acp::which(bin).is_some())
+            .map(|(label, _)| label)
+            .collect()
     }
 }
 
 pub fn relaunch(exe: &Path) -> io::Result<()> {
     // …/Moe.app/Contents/MacOS/moe → …/Moe.app; outside a bundle, run the binary again.
-    let bundle = exe
-        .ancestors()
-        .nth(3)
-        .filter(|b| b.extension().is_some_and(|e| e == "app"))
-        .map(Path::to_path_buf);
+    let bundle = exe.ancestors().nth(3).filter(|b| b.extension().is_some_and(|e| e == "app")).map(Path::to_path_buf);
     let cmd = match &bundle {
-        Some(b) => format!(
-            "sleep 1; /usr/bin/open -n {}",
-            shell_quote(&b.display().to_string())
-        ),
-        None => format!(
-            "sleep 1; {} >/dev/null 2>&1 &",
-            shell_quote(&exe.display().to_string())
-        ),
+        Some(b) => format!("sleep 1; /usr/bin/open -n {}", shell_quote(&b.display().to_string())),
+        None => format!("sleep 1; {} >/dev/null 2>&1 &", shell_quote(&exe.display().to_string())),
     };
     tracing::info!(%cmd, "restarting Moe");
     // In a bundle on macOS the relauncher is a launchd job, so the new Moe is not in the old app's
@@ -93,16 +78,10 @@ pub fn relaunch(exe: &Path) -> io::Result<()> {
         job.arg("-c").arg(&cmd);
         let log = moe_acp::logs_dir().join("relaunch.log");
         let _ = std::fs::create_dir_all(moe_acp::logs_dir());
-        let spec = moe_acp::launchd::Spec {
-            label: moe_acp::launchd::RELAUNCH_LABEL.into(),
-            inherit_env: false,
-            wait_pid: false,
-        };
+        let spec = moe_acp::launchd::Spec { label: moe_acp::launchd::RELAUNCH_LABEL.into(), inherit_env: false, wait_pid: false };
         match moe_acp::launchd::submit_as(&spec, &job, &log) {
             Ok(_) => return Ok(()),
-            Err(e) => {
-                tracing::warn!(error = %e, "launchd relaunch failed; falling back to a plain spawn (the Dock may keep a ghost icon)")
-            }
+            Err(e) => tracing::warn!(error = %e, "launchd relaunch failed; falling back to a plain spawn (the Dock may keep a ghost icon)"),
         }
     }
     Command::new("/bin/sh")
@@ -145,34 +124,20 @@ mod iokit {
 
     #[link(name = "CoreFoundation", kind = "framework")]
     unsafe extern "C" {
-        pub fn CFStringCreateWithCString(
-            alloc: *const c_void,
-            c_str: *const c_char,
-            encoding: u32,
-        ) -> CFStringRef;
+        pub fn CFStringCreateWithCString(alloc: *const c_void, c_str: *const c_char, encoding: u32) -> CFStringRef;
         pub fn CFRelease(cf: *const c_void);
     }
 
     #[link(name = "CoreFoundation", kind = "framework")]
     unsafe extern "C" {
-        pub fn CFStringGetCString(
-            s: CFStringRef,
-            buf: *mut c_char,
-            size: isize,
-            encoding: u32,
-        ) -> u8;
+        pub fn CFStringGetCString(s: CFStringRef, buf: *mut c_char, size: isize, encoding: u32) -> u8;
     }
 
     #[link(name = "IOKit", kind = "framework")]
     unsafe extern "C" {
         pub fn IOPSCopyPowerSourcesInfo() -> *const c_void;
         pub fn IOPSGetProvidingPowerSourceType(blob: *const c_void) -> CFStringRef;
-        pub fn IOPMAssertionCreateWithName(
-            kind: CFStringRef,
-            level: u32,
-            name: CFStringRef,
-            id: *mut u32,
-        ) -> i32;
+        pub fn IOPMAssertionCreateWithName(kind: CFStringRef, level: u32, name: CFStringRef, id: *mut u32) -> i32;
         pub fn IOPMAssertionRelease(id: u32) -> i32;
     }
 }
@@ -182,10 +147,7 @@ mod iokit {
 #[cfg(all(target_os = "macos", not(any(test, feature = "test-support"))))]
 #[allow(unsafe_code)]
 pub fn on_battery() -> Option<bool> {
-    use iokit::{
-        CFRelease, CFStringGetCString, IOPSCopyPowerSourcesInfo, IOPSGetProvidingPowerSourceType,
-        K_CF_STRING_ENCODING_UTF8,
-    };
+    use iokit::{CFRelease, CFStringGetCString, IOPSCopyPowerSourcesInfo, IOPSGetProvidingPowerSourceType, K_CF_STRING_ENCODING_UTF8};
     // SAFETY: the blob is +1 owned (null on failure) and released below; the type string follows the Get rule
     // (borrowed from the blob), so it is only read before the release, into a local buffer that is large enough.
     unsafe {
@@ -195,13 +157,8 @@ pub fn on_battery() -> Option<bool> {
         }
         let kind = IOPSGetProvidingPowerSourceType(blob);
         let mut buf = [0 as std::ffi::c_char; 64];
-        let ok = !kind.is_null()
-            && CFStringGetCString(kind, buf.as_mut_ptr(), 64, K_CF_STRING_ENCODING_UTF8) != 0;
-        let name = ok.then(|| {
-            std::ffi::CStr::from_ptr(buf.as_ptr())
-                .to_string_lossy()
-                .into_owned()
-        });
+        let ok = !kind.is_null() && CFStringGetCString(kind, buf.as_mut_ptr(), 64, K_CF_STRING_ENCODING_UTF8) != 0;
+        let name = ok.then(|| std::ffi::CStr::from_ptr(buf.as_ptr()).to_string_lossy().into_owned());
         CFRelease(blob);
         name.map(|n| n == "Battery Power")
     }
@@ -218,25 +175,11 @@ pub fn on_battery() -> Option<bool> {
 #[cfg(all(target_os = "macos", not(any(test, feature = "test-support"))))]
 pub fn clamshell_sleep_since(since: i64) -> bool {
     use std::io::BufRead as _;
-    let Ok(mut child) = Command::new("pmset")
-        .args(["-g", "log"])
-        .stdin(Stdio::null())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::null())
-        .spawn()
-    else {
+    let Ok(mut child) = Command::new("pmset").args(["-g", "log"]).stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::null()).spawn() else {
         return false;
     };
     let found = child.stdout.take().is_some_and(|out| {
-        std::io::BufReader::new(out)
-            .split(b'\n')
-            .map_while(Result::ok)
-            .any(|l| {
-                crate::keep_awake::clamshell_sleep_since(
-                    [String::from_utf8_lossy(&l).as_ref()],
-                    since,
-                )
-            })
+        std::io::BufReader::new(out).split(b'\n').map_while(Result::ok).any(|l| crate::keep_awake::clamshell_sleep_since([String::from_utf8_lossy(&l).as_ref()], since))
     });
     let _ = child.kill();
     let _ = child.wait();
@@ -252,10 +195,7 @@ pub fn clamshell_sleep_since(_since: i64) -> bool {
 #[cfg(all(target_os = "macos", not(any(test, feature = "test-support"))))]
 #[allow(unsafe_code)]
 fn create_assertion(kind: &std::ffi::CStr, name: &std::ffi::CStr) -> Result<u32, String> {
-    use iokit::{
-        CFRelease, CFStringCreateWithCString, IOPMAssertionCreateWithName,
-        K_CF_STRING_ENCODING_UTF8, K_IOPM_ASSERTION_LEVEL_ON,
-    };
+    use iokit::{CFRelease, CFStringCreateWithCString, IOPMAssertionCreateWithName, K_CF_STRING_ENCODING_UTF8, K_IOPM_ASSERTION_LEVEL_ON};
     // SAFETY: both pointers are valid NUL-terminated C strings for the call; a null allocator selects
     // the default one. The returned CFStrings (+1 owned, or null on failure) are released below.
     let (k, n) = unsafe {
@@ -277,11 +217,7 @@ fn create_assertion(kind: &std::ffi::CStr, name: &std::ffi::CStr) -> Result<u32,
             unsafe { CFRelease(cf) };
         }
     }
-    if rc == 0 {
-        Ok(id)
-    } else {
-        Err(format!("IOPMAssertionCreateWithName {kind:?} failed: {rc}"))
-    }
+    if rc == 0 { Ok(id) } else { Err(format!("IOPMAssertionCreateWithName {kind:?} failed: {rc}")) }
 }
 
 impl KeepAwake {
@@ -363,9 +299,7 @@ pub fn shell_command(script: &str, login: bool) -> Command {
 }
 
 // shortcut: the unix process-group runner lives in moe-acp (the single source); keep it there.
-pub use moe_acp::{
-    run_in_process_group, run_in_process_group_observed, run_in_process_group_with_input,
-};
+pub use moe_acp::{run_in_process_group, run_in_process_group_observed, run_in_process_group_with_input};
 
 /// Fallback ceiling on macOS when `kern.maxfilesperproc` cannot be read.
 #[cfg(target_os = "macos")]
@@ -378,20 +312,8 @@ fn macos_max_files_per_proc() -> libc::rlim_t {
     let mut value: libc::c_int = 0;
     let mut len = std::mem::size_of::<libc::c_int>();
     // SAFETY: the name is a NUL-terminated string and `value`/`len` describe a valid c_int buffer.
-    let rc = unsafe {
-        libc::sysctlbyname(
-            c"kern.maxfilesperproc".as_ptr(),
-            (&raw mut value).cast(),
-            &raw mut len,
-            std::ptr::null_mut(),
-            0,
-        )
-    };
-    if rc == 0 && value > 0 {
-        value as libc::rlim_t
-    } else {
-        MACOS_NOFILE_FALLBACK
-    }
+    let rc = unsafe { libc::sysctlbyname(c"kern.maxfilesperproc".as_ptr(), (&raw mut value).cast(), &raw mut len, std::ptr::null_mut(), 0) };
+    if rc == 0 && value > 0 { value as libc::rlim_t } else { MACOS_NOFILE_FALLBACK }
 }
 
 /// Raises this process's soft `RLIMIT_NOFILE` (card #499). launchd starts Moe with a soft limit of 256, which
@@ -401,10 +323,7 @@ fn macos_max_files_per_proc() -> libc::rlim_t {
 /// Returns `(soft_before, soft_after)`; best effort, failures are logged and leave the limit as it was.
 #[allow(unsafe_code)]
 pub fn raise_nofile() -> Option<(u64, u64)> {
-    let mut lim = libc::rlimit {
-        rlim_cur: 0,
-        rlim_max: 0,
-    };
+    let mut lim = libc::rlimit { rlim_cur: 0, rlim_max: 0 };
     // SAFETY: `lim` is a valid out-pointer for getrlimit.
     if unsafe { libc::getrlimit(libc::RLIMIT_NOFILE, &raw mut lim) } != 0 {
         tracing::warn!(error = %io::Error::last_os_error(), "nofile: getrlimit failed");
@@ -416,27 +335,15 @@ pub fn raise_nofile() -> Option<(u64, u64)> {
     #[cfg(not(target_os = "macos"))]
     let ceiling = lim.rlim_max;
     if ceiling > before {
-        let want = libc::rlimit {
-            rlim_cur: ceiling,
-            rlim_max: lim.rlim_max,
-        };
+        let want = libc::rlimit { rlim_cur: ceiling, rlim_max: lim.rlim_max };
         // SAFETY: `want` is a valid rlimit with cur <= max.
         if unsafe { libc::setrlimit(libc::RLIMIT_NOFILE, &raw const want) } != 0 {
             tracing::warn!(error = %io::Error::last_os_error(), before, wanted = ceiling, "nofile: setrlimit failed");
         }
     }
     // SAFETY: as above.
-    let after = if unsafe { libc::getrlimit(libc::RLIMIT_NOFILE, &raw mut lim) } == 0 {
-        lim.rlim_cur
-    } else {
-        before
-    };
-    tracing::info!(
-        before,
-        after,
-        hard = lim.rlim_max,
-        "nofile: soft limit raised"
-    );
+    let after = if unsafe { libc::getrlimit(libc::RLIMIT_NOFILE, &raw mut lim) } == 0 { lim.rlim_cur } else { before };
+    tracing::info!(before, after, hard = lim.rlim_max, "nofile: soft limit raised");
     Some((before, after))
 }
 
@@ -448,29 +355,13 @@ mod tests {
     #[allow(unsafe_code)]
     fn raise_nofile_lifts_soft_within_hard_and_children_inherit_it() {
         let (before, after) = raise_nofile().expect("rlimit readable");
-        let mut lim = libc::rlimit {
-            rlim_cur: 0,
-            rlim_max: 0,
-        };
-        assert_eq!(
-            unsafe { libc::getrlimit(libc::RLIMIT_NOFILE, &raw mut lim) },
-            0
-        );
+        let mut lim = libc::rlimit { rlim_cur: 0, rlim_max: 0 };
+        assert_eq!(unsafe { libc::getrlimit(libc::RLIMIT_NOFILE, &raw mut lim) }, 0);
         assert!(after >= before, "soft went down: {before} -> {after}");
-        assert!(
-            after <= lim.rlim_max,
-            "soft {after} above hard {}",
-            lim.rlim_max
-        );
+        assert!(after <= lim.rlim_max, "soft {after} above hard {}", lim.rlim_max);
         assert_eq!(after, lim.rlim_cur);
-        let out = std::process::Command::new("/bin/sh")
-            .args(["-c", "ulimit -n"])
-            .output()
-            .unwrap();
-        assert_eq!(
-            String::from_utf8_lossy(&out.stdout).trim(),
-            after.to_string()
-        );
+        let out = std::process::Command::new("/bin/sh").args(["-c", "ulimit -n"]).output().unwrap();
+        assert_eq!(String::from_utf8_lossy(&out.stdout).trim(), after.to_string());
     }
 
     #[test]
@@ -480,11 +371,7 @@ mod tests {
 
     #[test]
     fn round_trips_through_sh() {
-        for s in [
-            "/Applications/My App/Moe.app",
-            "it's a \"path\" $HOME `x` \\ ok",
-            "''",
-        ] {
+        for s in ["/Applications/My App/Moe.app", "it's a \"path\" $HOME `x` \\ ok", "''"] {
             let out = std::process::Command::new("/bin/sh")
                 .arg("-c")
                 .arg(format!("printf %s {}", shell_quote(s)))

@@ -46,21 +46,9 @@ pub fn refused(e: String) -> Failure {
 }
 
 /// [`Host::start_target`] over the parent's agent and folder, which the shell reads from the snapshot (card #545).
-pub fn start_target_of(
-    parent: Option<(AgentKind, PathBuf)>,
-    agent: Option<&str>,
-    cwd: Option<PathBuf>,
-    default_agent: AgentKind,
-    default_cwd: &std::path::Path,
-) -> (AgentKind, PathBuf) {
-    let agent = agent
-        .and_then(AgentKind::from_code)
-        .or(parent.as_ref().map(|p| p.0))
-        .unwrap_or(default_agent);
-    let cwd = cwd
-        .filter(|p| p.is_dir())
-        .or(parent.map(|p| p.1))
-        .unwrap_or_else(|| default_cwd.to_path_buf());
+pub fn start_target_of(parent: Option<(AgentKind, PathBuf)>, agent: Option<&str>, cwd: Option<PathBuf>, default_agent: AgentKind, default_cwd: &std::path::Path) -> (AgentKind, PathBuf) {
+    let agent = agent.and_then(AgentKind::from_code).or(parent.as_ref().map(|p| p.0)).unwrap_or(default_agent);
+    let cwd = cwd.filter(|p| p.is_dir()).or(parent.map(|p| p.1)).unwrap_or_else(|| default_cwd.to_path_buf());
     (agent, cwd)
 }
 
@@ -75,12 +63,7 @@ pub struct StopTarget {
 /// who it is from, and the target of a stop. The shell applies it, in the order the commands were issued.
 pub enum WritePlan {
     /// `Send` or `Steer`: the message goes to `id` by `how`, with the images taken out of the stash.
-    Deliver {
-        id: u64,
-        how: Delivery,
-        sender: String,
-        images: Vec<Img>,
-    },
+    Deliver { id: u64, how: Delivery, sender: String, images: Vec<Img> },
     /// `Cancel` or `Stop`: the session and what it holds.
     Stop { id: u64, target: StopTarget },
     /// `Archive`: the sessions, all resolved.
@@ -102,18 +85,9 @@ pub enum AnswerPlan {
 pub fn delivered(how: Delivery, id: u64) -> (&'static str, String) {
     match how {
         Delivery::Send => ("sent", format!("sent: session {id} starts a turn with it")),
-        Delivery::Steer => (
-            "steered",
-            format!("steered: session {id} reads it in its current turn"),
-        ),
-        Delivery::Queue => (
-            "queued",
-            format!("queued: session {id} reads it when its turn ends"),
-        ),
-        Delivery::Interrupt => (
-            "interrupted",
-            format!("interrupted: session {id}'s turn was stopped; it reads this next"),
-        ),
+        Delivery::Steer => ("steered", format!("steered: session {id} reads it in its current turn")),
+        Delivery::Queue => ("queued", format!("queued: session {id} reads it when its turn ends")),
+        Delivery::Interrupt => ("interrupted", format!("interrupted: session {id}'s turn was stopped; it reads this next")),
     }
 }
 
@@ -129,10 +103,7 @@ impl Host {
 
     /// Who a note comes from, as the receiving agent reads it.
     pub fn sender_label(&self, from: Option<u64>) -> String {
-        from.and_then(|f| self.session(f)).map_or_else(
-            || "another session".to_string(),
-            |f| format!("session {} ({})", f.id, f.display_title()),
-        )
+        from.and_then(|f| self.session(f)).map_or_else(|| "another session".to_string(), |f| format!("session {} ({})", f.id, f.display_title()))
     }
 
     /// `stop_session`'s guard and target: a caller may stop itself, a session it started, or (a coordinator) the
@@ -140,30 +111,16 @@ impl Host {
     pub fn stop_target(&self, from: Option<u64>, id: u64) -> Result<StopTarget, String> {
         let s = self.session(id).ok_or("no such session")?;
         if let Some(f) = from.and_then(|f| self.session(f)) {
-            let mine = s.role == "worker"
-                && s.card_id.is_some()
-                && self.project_of(id) == self.project_of(f.id);
+            let mine = s.role == "worker" && s.card_id.is_some() && self.project_of(id) == self.project_of(f.id);
             may_stop(f.id, &f.role, id, s.parent, mine)?;
         }
-        Ok(StopTarget {
-            running: s.running,
-            card: s.card_id.filter(|_| s.role == "worker"),
-        })
+        Ok(StopTarget { running: s.running, card: s.card_id.filter(|_| s.role == "worker") })
     }
 
     /// Where a new session starts: the agent asked for, else its parent's, else the default; the folder asked for
     /// when it exists, else its parent's, else the default.
-    pub fn start_target(
-        &self,
-        from: Option<u64>,
-        agent: Option<&str>,
-        cwd: Option<PathBuf>,
-        default_agent: AgentKind,
-        default_cwd: &std::path::Path,
-    ) -> (AgentKind, PathBuf) {
-        let parent = from
-            .and_then(|f| self.session(f))
-            .map(|p| (p.agent, p.cwd.clone()));
+    pub fn start_target(&self, from: Option<u64>, agent: Option<&str>, cwd: Option<PathBuf>, default_agent: AgentKind, default_cwd: &std::path::Path) -> (AgentKind, PathBuf) {
+        let parent = from.and_then(|f| self.session(f)).map(|p| (p.agent, p.cwd.clone()));
         start_target_of(parent, agent, cwd, default_agent, default_cwd)
     }
 
@@ -179,13 +136,7 @@ impl Host {
     }
 
     /// `NewSession`'s model, effort and permission mode, when given.
-    pub fn apply_new_session_choices(
-        &mut self,
-        key: &str,
-        model: &Option<String>,
-        effort: &Option<String>,
-        perm_mode: &Option<String>,
-    ) {
+    pub fn apply_new_session_choices(&mut self, key: &str, model: &Option<String>, effort: &Option<String>, perm_mode: &Option<String>) {
         if let Some(s) = self.sessions.iter_mut().find(|s| s.key == key) {
             if model.is_some() {
                 s.model.clone_from(model);
@@ -201,56 +152,24 @@ impl Host {
 
     /// Checks `AnswerPermission` against the request at `index` and says what to do: exactly one of `option_id`,
     /// `answers` or `remember`, a request that exists, is not answered yet and fits the kind of answer.
-    pub fn answer_plan(
-        &self,
-        sid: u64,
-        index: usize,
-        option_id: Option<&str>,
-        answers: bool,
-        remember: Option<moe_proto::Remember>,
-    ) -> Result<AnswerPlan, Failure> {
-        let s = self
-            .session(sid)
-            .ok_or_else(|| missing("no such session"))?;
-        let Some(Item::Permission(p)) = s.t.items.get(index) else {
-            return Err(missing(format!("item {index} is not a permission request")));
-        };
+    pub fn answer_plan(&self, sid: u64, index: usize, option_id: Option<&str>, answers: bool, remember: Option<moe_proto::Remember>) -> Result<AnswerPlan, Failure> {
+        let s = self.session(sid).ok_or_else(|| missing("no such session"))?;
+        let Some(Item::Permission(p)) = s.t.items.get(index) else { return Err(missing(format!("item {index} is not a permission request"))) };
         if p.answer.is_some() {
             return Err(ProtoError::new(ErrorCode::Conflict, "already answered"));
         }
         match (option_id, answers, remember) {
-            (Some(option_id), false, None) => p
-                .options
-                .iter()
-                .position(|o| o.id == option_id)
-                .map(AnswerPlan::Option)
-                .ok_or_else(|| bad(format!("no option {option_id:?}"))),
-            (None, true, None) => {
-                if p.questions.is_empty() {
-                    Err(bad("this request has no questions"))
-                } else {
-                    Ok(AnswerPlan::Questions)
-                }
-            }
+            (Some(option_id), false, None) => p.options.iter().position(|o| o.id == option_id).map(AnswerPlan::Option).ok_or_else(|| bad(format!("no option {option_id:?}"))),
+            (None, true, None) => if p.questions.is_empty() { Err(bad("this request has no questions")) } else { Ok(AnswerPlan::Questions) },
             (None, false, Some(r)) => {
                 match self.rule_check(sid, index) {
-                    Err(crate::perm::RuleRefusal::NoTool) => {
-                        return Err(bad("this request names no tool, so no rule can be made"));
-                    }
-                    Err(crate::perm::RuleRefusal::NoArgument) => {
-                        return Err(bad("this request has no argument to make a rule from"));
-                    }
+                    Err(crate::perm::RuleRefusal::NoTool) => return Err(bad("this request names no tool, so no rule can be made")),
+                    Err(crate::perm::RuleRefusal::NoArgument) => return Err(bad("this request has no argument to make a rule from")),
                     Ok(()) => {}
                 }
-                Ok(AnswerPlan::Rule(if r == moe_proto::Remember::Always {
-                    moe_core::permrules::Verdict::Allow
-                } else {
-                    moe_core::permrules::Verdict::Deny
-                }))
+                Ok(AnswerPlan::Rule(if r == moe_proto::Remember::Always { moe_core::permrules::Verdict::Allow } else { moe_core::permrules::Verdict::Deny }))
             }
-            _ => Err(bad(
-                "answer with exactly one of option_id, answers or remember",
-            )),
+            _ => Err(bad("answer with exactly one of option_id, answers or remember")),
         }
     }
 
@@ -259,43 +178,18 @@ impl Host {
     /// The session is named by key or alias and resolved here, for `caller` (`None`: the user); `skipped` is the label of an unanswered
     /// question, the shell's.
     #[allow(clippy::too_many_arguments)]
-    pub fn answer_permission(
-        &mut self,
-        session: &str,
-        caller: Option<u64>,
-        index: usize,
-        option_id: Option<String>,
-        answers: Option<moe_proto::Answers>,
-        remember: Option<moe_proto::Remember>,
-        skipped: String,
-        i: &moe_i18n::I18n,
-    ) -> Result<(), Failure> {
+    pub fn answer_permission(&mut self, session: &str, caller: Option<u64>, index: usize, option_id: Option<String>, answers: Option<moe_proto::Answers>, remember: Option<moe_proto::Remember>, skipped: String, i: &moe_i18n::I18n) -> Result<(), Failure> {
         use crate::edit::SessionEdit;
         let sid = self.resolve_session(session, caller).map_err(missing)?;
-        let project = self
-            .project_of(sid)
-            .map_or_default(|p| p.display().to_string());
+        let project = self.project_of(sid).map_or_default(|p| p.display().to_string());
         let project = project.as_str();
-        match self.answer_plan(
-            sid,
-            index,
-            option_id.as_deref(),
-            answers.is_some(),
-            remember,
-        )? {
+        match self.answer_plan(sid, index, option_id.as_deref(), answers.is_some(), remember)? {
             AnswerPlan::Option(option) => {
                 self.edit(sid, SessionEdit::AnswerPermission { idx: index, option });
             }
             AnswerPlan::Questions => {
                 if let Some(answers) = answers {
-                    self.edit(
-                        sid,
-                        SessionEdit::AnswerQuestions {
-                            idx: index,
-                            answers,
-                            skipped_label: skipped,
-                        },
-                    );
+                    self.edit(sid, SessionEdit::AnswerQuestions { idx: index, answers, skipped_label: skipped });
                 }
             }
             AnswerPlan::Rule(verdict) => {
@@ -308,80 +202,38 @@ impl Host {
     /// The Host's half of `Send`, `Steer`, `Cancel`, `Stop` and `Archive`, as one actor message (card #545): the session is named by key or alias
     /// and resolved for `caller` (`None`: the user), the images a `Send` names are taken out of the stash, and the delivery and the sender
     /// or the stop target are decided where the sessions live. Any other command is not a session write.
-    pub fn plan_write(
-        &mut self,
-        cmd: &moe_proto::Command,
-        caller: Option<u64>,
-    ) -> Result<WritePlan, Failure> {
+    pub fn plan_write(&mut self, cmd: &moe_proto::Command, caller: Option<u64>) -> Result<WritePlan, Failure> {
         use moe_proto::Command;
         let user = caller.is_none();
-        let sender = |h: &Self| {
-            if user {
-                String::new()
-            } else {
-                h.sender_label(caller)
-            }
-        };
+        let sender = |h: &Self| if user { String::new() } else { h.sender_label(caller) };
         match cmd {
-            Command::Send {
-                session_id,
-                priority,
-                images,
-                ..
-            } => {
+            Command::Send { session_id, priority, images, .. } => {
                 let id = self.resolve_session(session_id, caller).map_err(missing)?;
-                let images = images
-                    .iter()
-                    .map(|r| self.take_stashed(r))
-                    .collect::<Result<Vec<_>, _>>()?;
-                let how = self
-                    .delivery_how(user, id, priority_code(*priority))
-                    .map_err(refused)?;
-                Ok(WritePlan::Deliver {
-                    id,
-                    how,
-                    sender: sender(self),
-                    images,
-                })
+                let images = images.iter().map(|r| self.take_stashed(r)).collect::<Result<Vec<_>, _>>()?;
+                let how = self.delivery_how(user, id, priority_code(*priority)).map_err(refused)?;
+                Ok(WritePlan::Deliver { id, how, sender: sender(self), images })
             }
             Command::Steer { session_id, .. } => {
                 let id = self.resolve_session(session_id, caller).map_err(missing)?;
                 let how = self.delivery_how(user, id, "next").map_err(refused)?;
-                Ok(WritePlan::Deliver {
-                    id,
-                    how,
-                    sender: sender(self),
-                    images: vec![],
-                })
+                Ok(WritePlan::Deliver { id, how, sender: sender(self), images: vec![] })
             }
             Command::Cancel { session_id } | Command::Stop { session_id, .. } => {
                 let id = self.resolve_session(session_id, caller).map_err(missing)?;
                 let target = self.stop_target(caller, id).map_err(refused)?;
                 Ok(WritePlan::Stop { id, target })
             }
-            Command::Archive {
-                session_id,
-                session_ids,
-            } => {
-                let ids = std::iter::once(session_id)
-                    .chain(session_ids)
-                    .map(|k| self.resolve_session(k, caller).map_err(missing))
-                    .collect::<Result<Vec<_>, _>>()?;
+            Command::Archive { session_id, session_ids } => {
+                let ids = std::iter::once(session_id).chain(session_ids).map(|k| self.resolve_session(k, caller).map_err(missing)).collect::<Result<Vec<_>, _>>()?;
                 Ok(WritePlan::Archive { ids })
             }
-            other => Err(ProtoError::new(
-                ErrorCode::UnknownCommand,
-                format!("{} is not a session write command", other.kind()),
-            )),
+            other => Err(ProtoError::new(ErrorCode::UnknownCommand, format!("{} is not a session write command", other.kind()))),
         }
     }
 
     /// Keeps an image for the `Send` that names it by hash. In process the image keeps its design metadata.
     pub fn stash_image(&mut self, img: Img) -> ImageRef {
-        let r = ImageRef {
-            mime: img.mime.clone(),
-            sha256: img.sha256().to_string(),
-        };
+        let r = ImageRef { mime: img.mime.clone(), sha256: img.sha256().to_string() };
         self.blob_stash.retain(|i| i.sha256() != r.sha256);
         self.blob_stash.push(img);
         if self.blob_stash.len() > STASH_MAX {
@@ -392,11 +244,7 @@ impl Host {
 
     /// Takes the image a `Send` names by hash out of the stash.
     pub fn take_stashed(&mut self, r: &ImageRef) -> Result<Img, Failure> {
-        let at = self
-            .blob_stash
-            .iter()
-            .position(|i| i.sha256() == r.sha256)
-            .ok_or_else(|| bad(format!("image {} was not uploaded", r.sha256)))?;
+        let at = self.blob_stash.iter().position(|i| i.sha256() == r.sha256).ok_or_else(|| bad(format!("image {} was not uploaded", r.sha256)))?;
         Ok(self.blob_stash.remove(at))
     }
 }
@@ -407,14 +255,8 @@ mod tests {
 
     #[test]
     fn refusals_map_to_protocol_codes() {
-        assert_eq!(
-            refused("session 1 may only stop itself".into()).code,
-            ErrorCode::Forbidden
-        );
-        assert_eq!(
-            refused("priority must be now, next or later, not \"x\"".into()).code,
-            ErrorCode::BadRequest
-        );
+        assert_eq!(refused("session 1 may only stop itself".into()).code, ErrorCode::Forbidden);
+        assert_eq!(refused("priority must be now, next or later, not \"x\"".into()).code, ErrorCode::BadRequest);
         assert_eq!(refused("no such session".into()).code, ErrorCode::NotFound);
         assert_eq!(priority_code(None), "next");
     }
@@ -425,11 +267,7 @@ mod tests {
         let img = Img::new("image/png", b"hi".to_vec());
         let r = h.stash_image(img);
         assert!(h.take_stashed(&r).is_ok());
-        assert_eq!(
-            h.take_stashed(&r).unwrap_err().code,
-            ErrorCode::BadRequest,
-            "an image is picked up once"
-        );
+        assert_eq!(h.take_stashed(&r).unwrap_err().code, ErrorCode::BadRequest, "an image is picked up once");
         for n in 0..=STASH_MAX {
             h.stash_image(Img::new("image/png", n.to_le_bytes().to_vec()));
         }
@@ -439,56 +277,21 @@ mod tests {
     #[test]
     fn an_unknown_session_has_no_delivery_stop_or_answer() {
         let h = Host::new();
-        assert_eq!(
-            h.delivery_how(true, 1, "next").unwrap_err(),
-            "no such session"
-        );
+        assert_eq!(h.delivery_how(true, 1, "next").unwrap_err(), "no such session");
         assert_eq!(h.stop_target(None, 1).unwrap_err(), "no such session");
-        assert_eq!(
-            h.answer_plan(1, 0, None, false, None).unwrap_err().code,
-            ErrorCode::NotFound
-        );
+        assert_eq!(h.answer_plan(1, 0, None, false, None).unwrap_err().code, ErrorCode::NotFound);
         assert_eq!(h.sender_label(None), "another session");
     }
 
     #[test]
     fn a_write_plan_refuses_an_unknown_session_and_keeps_the_stash_for_a_send_that_names_one() {
         let mut h = Host::new();
-        let send = |key: &str, images| moe_proto::Command::Send {
-            session_id: key.into(),
-            message: "x".into(),
-            priority: None,
-            images,
-            files: vec![],
-        };
+        let send = |key: &str, images| moe_proto::Command::Send { session_id: key.into(), message: "x".into(), priority: None, images, files: vec![] };
         let r = h.stash_image(Img::new("image/png", b"hi".to_vec()));
         // The session is resolved first: the image stays in the stash when the send names nobody.
-        assert_eq!(
-            h.plan_write(&send("nobody", vec![r.clone()]), None)
-                .err()
-                .unwrap()
-                .code,
-            ErrorCode::NotFound
-        );
+        assert_eq!(h.plan_write(&send("nobody", vec![r.clone()]), None).err().unwrap().code, ErrorCode::NotFound);
         assert_eq!(h.blob_stash.len(), 1);
-        assert_eq!(
-            h.plan_write(
-                &moe_proto::Command::Cancel {
-                    session_id: "nobody".into()
-                },
-                None
-            )
-            .err()
-            .unwrap()
-            .code,
-            ErrorCode::NotFound
-        );
-        assert_eq!(
-            h.plan_write(&moe_proto::Command::Ping, None)
-                .err()
-                .unwrap()
-                .code,
-            ErrorCode::UnknownCommand
-        );
+        assert_eq!(h.plan_write(&moe_proto::Command::Cancel { session_id: "nobody".into() }, None).err().unwrap().code, ErrorCode::NotFound);
+        assert_eq!(h.plan_write(&moe_proto::Command::Ping, None).err().unwrap().code, ErrorCode::UnknownCommand);
     }
 }

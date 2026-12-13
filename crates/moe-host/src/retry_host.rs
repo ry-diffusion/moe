@@ -21,17 +21,11 @@ const PROBE_HOSTS: [&str; 2] = ["api.anthropic.com:443", "chatgpt.com:443"];
 /// True when one of the engines' API hosts accepts a connection (blocking, up to 3 s each).
 pub fn reachable() -> bool {
     use std::net::{TcpStream, ToSocketAddrs};
-    PROBE_HOSTS.iter().any(|h| {
-        h.to_socket_addrs().is_ok_and(|mut a| {
-            a.any(|addr| TcpStream::connect_timeout(&addr, Duration::from_secs(3)).is_ok())
-        })
-    })
+    PROBE_HOSTS.iter().any(|h| h.to_socket_addrs().is_ok_and(|mut a| a.any(|addr| TcpStream::connect_timeout(&addr, Duration::from_secs(3)).is_ok())))
 }
 
 pub fn now_secs() -> i64 {
-    std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .map_or(0, |d| d.as_secs() as i64)
+    std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_secs() as i64)
 }
 
 /// A pass later than this after the previous one means the Mac slept in between.
@@ -49,23 +43,12 @@ pub struct RetryState {
 impl RetryState {
     /// What is worth keeping: a pending continue, or tries still inside the hour.
     pub fn to_stored(&self, now: i64) -> Option<StoredRetry> {
-        let sent: Vec<i64> = self
-            .sent
-            .iter()
-            .copied()
-            .filter(|t| now - t < retry::WINDOW_SECS)
-            .collect();
+        let sent: Vec<i64> = self.sent.iter().copied().filter(|t| now - t < retry::WINDOW_SECS).collect();
         let notified = self.notified.filter(|t| now - t < retry::WINDOW_SECS);
         if self.due.is_none() && sent.is_empty() && notified.is_none() {
             return None;
         }
-        Some(StoredRetry {
-            reason: self.reason.code().into(),
-            due: self.due,
-            sent,
-            notified,
-            users: self.users,
-        })
+        Some(StoredRetry { reason: self.reason.code().into(), due: self.due, sent, notified, users: self.users })
     }
 }
 
@@ -105,42 +88,23 @@ pub struct RetrySend {
 }
 
 fn user_count(s: &Session) -> usize {
-    s.t.items
-        .iter()
-        .filter(|i| matches!(i, Item::User { .. }))
-        .count()
+    s.t.items.iter().filter(|i| matches!(i, Item::User { .. })).count()
 }
 
 /// The turn stopped on a permission request or a question to the user.
 fn awaiting_user(s: &Session) -> bool {
-    s.t.items
-        .iter()
-        .rev()
-        .find(|i| {
-            !matches!(
-                i,
-                Item::Orchestrator { .. } | Item::TurnEnd { .. } | Item::Error { .. }
-            )
-        })
-        .is_some_and(|i| matches!(i, Item::Permission(p) if p.answer.is_none()))
+    s.t.items.iter().rev().find(|i| !matches!(i, Item::Orchestrator { .. } | Item::TurnEnd { .. } | Item::Error { .. })).is_some_and(|i| matches!(i, Item::Permission(p) if p.answer.is_none()))
 }
 
 impl Host {
     /// The user's stop (■, `stop_session`) is remembered until the turn ends; read it before closing the turn.
     pub fn take_user_stopped(&mut self, sid: u64) -> bool {
-        self.session_mut(sid)
-            .is_some_and(|s| std::mem::take(&mut s.user_stopped))
+        self.session_mut(sid).is_some_and(|s| std::mem::take(&mut s.user_stopped))
     }
 
     /// A worker or reviewer turn ended. `failure` is what the engine reported (None for a clean end), `stopped` the
     /// user's stop. Returns what the shell must do; the state is saved in `pending_queues`.
-    pub fn retry_turn_end(
-        &mut self,
-        sid: u64,
-        failure: Option<&TurnFailure>,
-        stopped: bool,
-        now: i64,
-    ) -> RetryOutcome {
+    pub fn retry_turn_end(&mut self, sid: u64, failure: Option<&TurnFailure>, stopped: bool, now: i64) -> RetryOutcome {
         // Any end settles the previous booking: the session ran again or was stopped.
         if let Some(r) = self.retries.get_mut(&sid)
             && r.due.take().is_some()
@@ -150,42 +114,26 @@ impl Host {
         if !self.auto_continue || stopped {
             return RetryOutcome::Ignore;
         }
-        let Some(reason) = failure.and_then(retry::classify) else {
-            return RetryOutcome::Ignore;
-        };
-        let Some(s) = self.session(sid) else {
-            return RetryOutcome::Ignore;
-        };
+        let Some(reason) = failure.and_then(retry::classify) else { return RetryOutcome::Ignore };
+        let Some(s) = self.session(sid) else { return RetryOutcome::Ignore };
         let role = role_of(s);
         if role == Role::Never || s.archived || awaiting_user(s) {
             return RetryOutcome::Ignore;
         }
         let users = user_count(s);
-        let state = self.retries.entry(sid).or_insert(RetryState {
-            reason,
-            due: None,
-            sent: Vec::new(),
-            notified: None,
-            users,
-        });
+        let state = self.retries.entry(sid).or_insert(RetryState { reason, due: None, sent: Vec::new(), notified: None, users });
         state.reason = reason;
         state.users = users;
         state.sent.retain(|t| now - t < retry::WINDOW_SECS);
         let outcome = if role == Role::NoticeOnly {
-            RetryOutcome::Notice {
-                reason,
-                exhausted: false,
-            }
+            RetryOutcome::Notice { reason, exhausted: false }
         } else {
             match retry::next_try(&state.sent, now) {
                 Next::After(d) => {
                     state.due = Some(now + d);
                     RetryOutcome::Scheduled { after: d, reason }
                 }
-                Next::Exhausted => RetryOutcome::Notice {
-                    reason,
-                    exhausted: true,
-                },
+                Next::Exhausted => RetryOutcome::Notice { reason, exhausted: true },
             }
         };
         // One notice per hour per session, so a flapping network does not flood the orchestrator.
@@ -214,12 +162,7 @@ impl Host {
     pub fn retry_pass(&mut self, now: i64, online: bool) -> Vec<RetrySend> {
         let woke = self.retry_last_pass != 0 && now - self.retry_last_pass > WOKE_GAP_SECS;
         self.retry_last_pass = now;
-        let due: Vec<u64> = self
-            .retries
-            .iter()
-            .filter(|(_, r)| r.due.is_some_and(|d| d <= now))
-            .map(|(id, _)| *id)
-            .collect();
+        let due: Vec<u64> = self.retries.iter().filter(|(_, r)| r.due.is_some_and(|d| d <= now)).map(|(id, _)| *id).collect();
         let mut out = Vec::new();
         let mut changed = false;
         for sid in due {
@@ -238,9 +181,7 @@ impl Host {
                     && user_count(s) == r.users
                     && !awaiting_user(s)
             });
-            let Some(r) = self.retries.get_mut(&sid) else {
-                continue;
-            };
+            let Some(r) = self.retries.get_mut(&sid) else { continue };
             if !ok {
                 tracing::info!(sid, "automatic continue dropped: the session moved on");
                 r.due = None;
@@ -248,20 +189,12 @@ impl Host {
                 continue;
             }
             if woke || !online {
-                tracing::debug!(
-                    sid,
-                    woke,
-                    online,
-                    "automatic continue waits for the next tick"
-                );
+                tracing::debug!(sid, woke, online, "automatic continue waits for the next tick");
                 continue;
             }
             r.due = None;
             r.sent.push(now);
-            out.push(RetrySend {
-                sid,
-                reason: r.reason,
-            });
+            out.push(RetrySend { sid, reason: r.reason });
             changed = true;
         }
         let before = self.retries.len();
@@ -277,30 +210,15 @@ impl Host {
     /// Seconds until the earliest pending continue (for the shell's timer), if any.
     /// A worker or orchestrator turn ended (card #508): books the continue (the timer runs on the Host runtime and comes back as a
     /// message), or parks the notice for the shell. Posted, never waited for.
-    pub fn retry_turn_ended(
-        &mut self,
-        sid: u64,
-        failure: Option<&TurnFailure>,
-        stopped: bool,
-        now: i64,
-    ) {
+    pub fn retry_turn_ended(&mut self, sid: u64, failure: Option<&TurnFailure>, stopped: bool, now: i64) {
         match self.retry_turn_end(sid, failure, stopped, now) {
             RetryOutcome::Ignore => {}
             RetryOutcome::Scheduled { after, reason } => {
-                tracing::info!(
-                    sid,
-                    after,
-                    reason = reason.code(),
-                    "turn cut off by a transient error; one automatic continue is booked"
-                );
+                tracing::info!(sid, after, reason = reason.code(), "turn cut off by a transient error; one automatic continue is booked");
                 self.retry_after(Duration::from_secs(after.max(0) as u64));
             }
             RetryOutcome::Notice { reason, exhausted } => {
-                self.done
-                    .lock()
-                    .unwrap_or_else(std::sync::PoisonError::into_inner)
-                    .retry_notices
-                    .push((sid, reason, exhausted));
+                self.done.lock().unwrap_or_else(std::sync::PoisonError::into_inner).retry_notices.push((sid, reason, exhausted));
                 self.changes.notify(crate::host::Change::Done);
             }
         }
@@ -308,14 +226,8 @@ impl Host {
 
     /// Runs [`Self::retry_tick`] on this actor after `delay`.
     fn retry_after(&self, delay: Duration) {
-        let Some(me) = self.mailbox.clone() else {
-            return;
-        };
-        self.runtime
-            .after(delay, move || {
-                me.post_named("retry_tick", |h| h.retry_tick(now_secs()))
-            })
-            .detach();
+        let Some(me) = self.mailbox.clone() else { return };
+        self.runtime.after(delay, move || me.post_named("retry_tick", |h| h.retry_tick(now_secs()))).detach();
     }
 
     /// The minute tick and the booking timers: when a continue is due and no probe runs, probes reachability off the actor and
@@ -342,46 +254,24 @@ impl Host {
         self.retry_probing = false;
         let sends = self.retry_pass(now, online);
         if !sends.is_empty() {
-            self.done
-                .lock()
-                .unwrap_or_else(std::sync::PoisonError::into_inner)
-                .retry_sends
-                .extend(sends);
+            self.done.lock().unwrap_or_else(std::sync::PoisonError::into_inner).retry_sends.extend(sends);
             self.changes.notify(crate::host::Change::Done);
         }
     }
 
     pub fn retry_next_due(&self, now: i64) -> Option<i64> {
-        self.retries
-            .values()
-            .filter_map(|r| r.due)
-            .min()
-            .map(|d| (d - now).max(0))
+        self.retries.values().filter_map(|r| r.due).min().map(|d| (d - now).max(0))
     }
 
     /// Puts back what a previous run left booked, by session key (ids change between runs).
     pub fn restore_retries(&mut self, snap: &crate::pending::Snapshot) {
         for (key, r) in &snap.retries {
             let Some(s) = self.sessions.iter().find(|s| &s.key == key) else {
-                tracing::warn!(
-                    key,
-                    "automatic continue for a session that no longer exists; dropped"
-                );
+                tracing::warn!(key, "automatic continue for a session that no longer exists; dropped");
                 continue;
             };
-            let Some(reason) = Transient::from_code(&r.reason) else {
-                continue;
-            };
-            self.retries.insert(
-                s.id,
-                RetryState {
-                    reason,
-                    due: r.due,
-                    sent: r.sent.clone(),
-                    notified: r.notified,
-                    users: r.users,
-                },
-            );
+            let Some(reason) = Transient::from_code(&r.reason) else { continue };
+            self.retries.insert(s.id, RetryState { reason, due: r.due, sent: r.sent.clone(), notified: r.notified, users: r.users });
         }
         if !snap.retries.is_empty() {
             tracing::info!(n = snap.retries.len(), "automatic continues restored");
@@ -396,26 +286,13 @@ pub fn reason_text(i: &I18n, reason: Transient) -> String {
 
 /// The one "continue" turn: it says why the last turn stopped.
 pub fn continue_text(i: &I18n, reason: Transient) -> String {
-    i.ta(
-        "retry-continue",
-        &[("reason", reason_text(i, reason).into())],
-    )
+    i.ta("retry-continue", &[("reason", reason_text(i, reason).into())])
 }
 
 /// The notice for the orchestrator, for a session that cannot (or can no longer) continue by itself.
 pub fn notice_text(i: &I18n, title: &str, reason: Transient, exhausted: bool) -> String {
-    let id = if exhausted {
-        "retry-notice-exhausted"
-    } else {
-        "retry-notice-chat"
-    };
-    i.ta(
-        id,
-        &[
-            ("title", title.to_string().into()),
-            ("reason", reason_text(i, reason).into()),
-        ],
-    )
+    let id = if exhausted { "retry-notice-exhausted" } else { "retry-notice-chat" };
+    i.ta(id, &[("title", title.to_string().into()), ("reason", reason_text(i, reason).into())])
 }
 
 #[cfg(test)]
@@ -428,9 +305,7 @@ mod tests {
     const NOW: i64 = 1_800_000_000;
 
     fn sleep_failure() -> TurnFailure {
-        TurnFailure::text(
-            "API Error: Your computer went to sleep mid-response. The response above may be incomplete.",
-        )
+        TurnFailure::text("API Error: Your computer went to sleep mid-response. The response above may be incomplete.")
     }
 
     fn session(id: u64, key: &str, role: &str, card: Option<i64>) -> Session {
@@ -439,9 +314,7 @@ mod tests {
         s.role = role.into();
         s.card_id = card;
         s.t.push_user("brief".into(), vec![]);
-        s.t.items.push(Item::Error {
-            text: sleep_failure().message,
-        });
+        s.t.items.push(Item::Error { text: sleep_failure().message });
         s
     }
 
@@ -458,142 +331,60 @@ mod tests {
 
     #[test]
     fn it_is_off_until_the_setting_is_on() {
-        let _one = ONE_AT_A_TIME
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        let _one = ONE_AT_A_TIME.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
         let mut h = worker_host();
         h.auto_continue = false;
-        assert_eq!(
-            h.retry_turn_end(1, Some(&sleep_failure()), false, NOW),
-            RetryOutcome::Ignore
-        );
+        assert_eq!(h.retry_turn_end(1, Some(&sleep_failure()), false, NOW), RetryOutcome::Ignore);
         assert!(h.retries.is_empty());
     }
 
     #[test]
     fn a_worker_cut_by_sleep_gets_one_continue_after_30s_then_2min_then_10min_then_a_notice() {
-        let _one = ONE_AT_A_TIME
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        let _one = ONE_AT_A_TIME.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
         let mut h = worker_host();
         let mut now = NOW;
         for (after, n) in [(30, 1), (120, 2), (600, 3)] {
-            assert_eq!(
-                h.retry_turn_end(1, Some(&sleep_failure()), false, now),
-                RetryOutcome::Scheduled {
-                    after,
-                    reason: Transient::Slept
-                }
-            );
-            assert_eq!(
-                h.retry_pass(now + after - 1, true),
-                vec![],
-                "not before it is due"
-            );
+            assert_eq!(h.retry_turn_end(1, Some(&sleep_failure()), false, now), RetryOutcome::Scheduled { after, reason: Transient::Slept });
+            assert_eq!(h.retry_pass(now + after - 1, true), vec![], "not before it is due");
             let sent = h.retry_pass(now + after, true);
-            assert_eq!(
-                sent,
-                vec![RetrySend {
-                    sid: 1,
-                    reason: Transient::Slept
-                }]
-            );
+            assert_eq!(sent, vec![RetrySend { sid: 1, reason: Transient::Slept }]);
             assert_eq!(h.retries[&1].sent.len(), n);
-            assert_eq!(
-                h.retry_pass(now + after + 1, true),
-                vec![],
-                "one continue per booking"
-            );
+            assert_eq!(h.retry_pass(now + after + 1, true), vec![], "one continue per booking");
             now += after + 5;
         }
         // Three tries in the hour: the fourth failure only tells the orchestrator, once.
-        assert_eq!(
-            h.retry_turn_end(1, Some(&sleep_failure()), false, now),
-            RetryOutcome::Notice {
-                reason: Transient::Slept,
-                exhausted: true
-            }
-        );
-        assert_eq!(
-            h.retry_turn_end(1, Some(&sleep_failure()), false, now + 60),
-            RetryOutcome::Ignore,
-            "no notice flood"
-        );
+        assert_eq!(h.retry_turn_end(1, Some(&sleep_failure()), false, now), RetryOutcome::Notice { reason: Transient::Slept, exhausted: true });
+        assert_eq!(h.retry_turn_end(1, Some(&sleep_failure()), false, now + 60), RetryOutcome::Ignore, "no notice flood");
         assert_eq!(h.retry_pass(now + 3000, true), vec![]);
         // An hour after the first try the budget is back.
         let later = NOW + retry::WINDOW_SECS + 100;
-        assert_eq!(
-            h.retry_turn_end(1, Some(&sleep_failure()), false, later),
-            RetryOutcome::Scheduled {
-                after: 600,
-                reason: Transient::Slept
-            },
-            "the first try aged out; two are still inside the hour"
-        );
+        assert_eq!(h.retry_turn_end(1, Some(&sleep_failure()), false, later), RetryOutcome::Scheduled { after: 600, reason: Transient::Slept }, "the first try aged out; two are still inside the hour");
     }
 
     #[test]
     fn an_orchestrator_continues_too_and_a_plain_chat_only_gets_the_notice() {
-        let _one = ONE_AT_A_TIME
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner);
-        let mut h = host(vec![
-            session(1, "c", "coordinator", None),
-            session(2, "chat", "chat", None),
-            session(3, "side", "side", None),
-            session(4, "w", "worker", None),
-        ]);
-        assert!(matches!(
-            h.retry_turn_end(1, Some(&sleep_failure()), false, NOW),
-            RetryOutcome::Scheduled { .. }
-        ));
-        assert_eq!(
-            h.retry_turn_end(2, Some(&sleep_failure()), false, NOW),
-            RetryOutcome::Notice {
-                reason: Transient::Slept,
-                exhausted: false
-            }
-        );
-        assert!(
-            h.retry_pass(NOW + 1000, true).iter().all(|s| s.sid == 1),
-            "the chat is never continued"
-        );
-        assert_eq!(
-            h.retry_turn_end(3, Some(&sleep_failure()), false, NOW),
-            RetryOutcome::Ignore
-        );
-        assert_eq!(
-            h.retry_turn_end(4, Some(&sleep_failure()), false, NOW),
-            RetryOutcome::Ignore,
-            "a worker with no card holds no lease"
-        );
+        let _one = ONE_AT_A_TIME.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+        let mut h = host(vec![session(1, "c", "coordinator", None), session(2, "chat", "chat", None), session(3, "side", "side", None), session(4, "w", "worker", None)]);
+        assert!(matches!(h.retry_turn_end(1, Some(&sleep_failure()), false, NOW), RetryOutcome::Scheduled { .. }));
+        assert_eq!(h.retry_turn_end(2, Some(&sleep_failure()), false, NOW), RetryOutcome::Notice { reason: Transient::Slept, exhausted: false });
+        assert!(h.retry_pass(NOW + 1000, true).iter().all(|s| s.sid == 1), "the chat is never continued");
+        assert_eq!(h.retry_turn_end(3, Some(&sleep_failure()), false, NOW), RetryOutcome::Ignore);
+        assert_eq!(h.retry_turn_end(4, Some(&sleep_failure()), false, NOW), RetryOutcome::Ignore, "a worker with no card holds no lease");
     }
 
     #[test]
     fn what_is_not_transient_is_not_continued() {
-        let _one = ONE_AT_A_TIME
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        let _one = ONE_AT_A_TIME.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
         let mut h = worker_host();
-        for m in [
-            "You've hit your 5-hour limit",
-            "API Error: 400 invalid_request_error",
-            "model gone",
-        ] {
-            assert_eq!(
-                h.retry_turn_end(1, Some(&TurnFailure::text(m)), false, NOW),
-                RetryOutcome::Ignore,
-                "{m}"
-            );
+        for m in ["You've hit your 5-hour limit", "API Error: 400 invalid_request_error", "model gone"] {
+            assert_eq!(h.retry_turn_end(1, Some(&TurnFailure::text(m)), false, NOW), RetryOutcome::Ignore, "{m}");
         }
         assert_eq!(h.retry_turn_end(1, None, false, NOW), RetryOutcome::Ignore);
     }
 
     #[test]
     fn no_continue_after_the_users_stop() {
-        let _one = ONE_AT_A_TIME
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        let _one = ONE_AT_A_TIME.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
         let mut h = worker_host();
         // The Stop button / stop_session mark the running turn; the end reads and clears the mark.
         h.sessions[0].running = true;
@@ -601,79 +392,42 @@ mod tests {
         assert!(started.is_some() && h.sessions[0].user_stopped);
         let stopped = h.take_user_stopped(1);
         assert!(stopped && !h.sessions[0].user_stopped);
-        assert_eq!(
-            h.retry_turn_end(1, Some(&sleep_failure()), stopped, NOW),
-            RetryOutcome::Ignore
-        );
+        assert_eq!(h.retry_turn_end(1, Some(&sleep_failure()), stopped, NOW), RetryOutcome::Ignore);
         assert!(h.retries.is_empty());
         // A stop after the booking cancels it.
         h.sessions[0].running = false;
-        assert!(matches!(
-            h.retry_turn_end(1, Some(&sleep_failure()), false, NOW),
-            RetryOutcome::Scheduled { .. }
-        ));
-        assert_eq!(
-            h.retry_turn_end(1, None, true, NOW + 5),
-            RetryOutcome::Ignore
-        );
+        assert!(matches!(h.retry_turn_end(1, Some(&sleep_failure()), false, NOW), RetryOutcome::Scheduled { .. }));
+        assert_eq!(h.retry_turn_end(1, None, true, NOW + 5), RetryOutcome::Ignore);
         assert_eq!(h.retry_pass(NOW + 1000, true), vec![]);
     }
 
     #[test]
     fn no_continue_when_the_turn_ended_on_a_permission_or_a_question() {
-        let _one = ONE_AT_A_TIME
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        let _one = ONE_AT_A_TIME.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
         let perm = |questions: serde_json::Value| -> Item {
             Item::Permission(serde_json::from_value(serde_json::json!({"rpc_id": 1, "title": "Allow Bash?", "command": null, "options": [], "answer": null, "questions": questions})).unwrap())
         };
-        for item in [
-            perm(serde_json::json!([])),
-            perm(
-                serde_json::json!([{"question": "Which?", "header": "h", "options": [], "multi": false}]),
-            ),
-        ] {
+        for item in [perm(serde_json::json!([])), perm(serde_json::json!([{"question": "Which?", "header": "h", "options": [], "multi": false}]))] {
             let mut h = worker_host();
             h.sessions[0].t.items.insert(1, item);
-            assert_eq!(
-                h.retry_turn_end(1, Some(&sleep_failure()), false, NOW),
-                RetryOutcome::Ignore
-            );
+            assert_eq!(h.retry_turn_end(1, Some(&sleep_failure()), false, NOW), RetryOutcome::Ignore);
         }
         // An answered permission is history, not a wait.
         let mut h = worker_host();
-        let Item::Permission(mut p) = perm(serde_json::json!([])) else {
-            unreachable!()
-        };
+        let Item::Permission(mut p) = perm(serde_json::json!([])) else { unreachable!() };
         p.answer = Some("Allow".into());
         h.sessions[0].t.items.insert(1, Item::Permission(p));
-        assert!(matches!(
-            h.retry_turn_end(1, Some(&sleep_failure()), false, NOW),
-            RetryOutcome::Scheduled { .. }
-        ));
+        assert!(matches!(h.retry_turn_end(1, Some(&sleep_failure()), false, NOW), RetryOutcome::Scheduled { .. }));
     }
 
     #[test]
     fn a_booking_is_dropped_when_the_session_moved_on() {
-        let _one = ONE_AT_A_TIME
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner);
-        let book = |h: &mut Host| {
-            assert!(matches!(
-                h.retry_turn_end(1, Some(&sleep_failure()), false, NOW),
-                RetryOutcome::Scheduled { .. }
-            ))
-        };
+        let _one = ONE_AT_A_TIME.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+        let book = |h: &mut Host| assert!(matches!(h.retry_turn_end(1, Some(&sleep_failure()), false, NOW), RetryOutcome::Scheduled { .. }));
         let cases: [(&str, fn(&mut Session)); 5] = [
             ("someone wrote", |s| s.t.push_user("hello".into(), vec![])),
             ("running again", |s| s.running = true),
-            ("a message is queued", |s| {
-                s.queued.push(crate::session::PendingMessage::new(
-                    "q".into(),
-                    vec![],
-                    None,
-                ))
-            }),
+            ("a message is queued", |s| s.queued.push(crate::session::PendingMessage::new("q".into(), vec![], None))),
             ("archived", |s| s.archived = true),
             ("stopped", |s| s.user_stopped = true),
         ];
@@ -682,23 +436,15 @@ mod tests {
             book(&mut h);
             change(&mut h.sessions[0]);
             assert_eq!(h.retry_pass(NOW + 60, true), vec![], "{what}");
-            assert!(
-                h.retries.get(&1).is_none_or(|r| r.due.is_none()),
-                "{what}: the booking is gone"
-            );
+            assert!(h.retries.get(&1).is_none_or(|r| r.due.is_none()), "{what}: the booking is gone");
         }
     }
 
     #[test]
     fn it_waits_for_the_network_and_for_a_tick_after_the_mac_wakes() {
-        let _one = ONE_AT_A_TIME
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        let _one = ONE_AT_A_TIME.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
         let mut h = worker_host();
-        assert!(matches!(
-            h.retry_turn_end(1, Some(&sleep_failure()), false, NOW),
-            RetryOutcome::Scheduled { .. }
-        ));
+        assert!(matches!(h.retry_turn_end(1, Some(&sleep_failure()), false, NOW), RetryOutcome::Scheduled { .. }));
         assert_eq!(h.retry_pass(NOW + 30, false), vec![], "offline");
         assert_eq!(h.retries[&1].due, Some(NOW + 30), "still booked");
         assert_eq!(h.retry_next_due(NOW + 40), Some(0));
@@ -709,44 +455,25 @@ mod tests {
 
     #[test]
     fn minute_ticks_keep_a_long_backoff_from_looking_like_a_wake() {
-        let _one = ONE_AT_A_TIME
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        let _one = ONE_AT_A_TIME.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
         let mut h = worker_host();
         h.retry_tick_seen(NOW);
-        assert!(matches!(
-            h.retry_turn_end(1, Some(&sleep_failure()), false, NOW),
-            RetryOutcome::Scheduled { after: 30, .. }
-        ));
+        assert!(matches!(h.retry_turn_end(1, Some(&sleep_failure()), false, NOW), RetryOutcome::Scheduled { after: 30, .. }));
         assert_eq!(h.retry_pass(NOW + 30, true).len(), 1);
-        assert!(matches!(
-            h.retry_turn_end(1, Some(&sleep_failure()), false, NOW + 35),
-            RetryOutcome::Scheduled { after: 120, .. }
-        ));
+        assert!(matches!(h.retry_turn_end(1, Some(&sleep_failure()), false, NOW + 35), RetryOutcome::Scheduled { after: 120, .. }));
         for m in 1..=3 {
             h.retry_tick_seen(NOW + 35 + 60 * m);
         }
-        assert_eq!(
-            h.retry_pass(NOW + 155, true).len(),
-            1,
-            "no extra tick: the ticks in between were seen"
-        );
+        assert_eq!(h.retry_pass(NOW + 155, true).len(), 1, "no extra tick: the ticks in between were seen");
     }
 
     #[test]
     fn a_pending_continue_survives_a_restart_and_is_never_sent_twice() {
-        let _one = ONE_AT_A_TIME
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner);
-        crate::store::with("test: no pending backup", |db| {
-            db.set_setting("pending_backup", "test")
-        });
+        let _one = ONE_AT_A_TIME.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+        crate::store::with("test: no pending backup", |db| db.set_setting("pending_backup", "test"));
         let now = now_secs();
         let mut a = worker_host();
-        assert!(matches!(
-            a.retry_turn_end(1, Some(&sleep_failure()), false, now),
-            RetryOutcome::Scheduled { .. }
-        ));
+        assert!(matches!(a.retry_turn_end(1, Some(&sleep_failure()), false, now), RetryOutcome::Scheduled { .. }));
         crate::store::flush();
 
         // Restart 1: before the continue went out. The new run (ids differ) still has it booked.
@@ -754,13 +481,7 @@ mod tests {
         b.restore_pending();
         assert_eq!(b.retries[&10].due, Some(now + 30));
         let sent = b.retry_pass(now + 31, true);
-        assert_eq!(
-            sent,
-            vec![RetrySend {
-                sid: 10,
-                reason: Transient::Slept
-            }]
-        );
+        assert_eq!(sent, vec![RetrySend { sid: 10, reason: Transient::Slept }]);
         crate::store::flush();
 
         // Restart 2: after it went out. The stored copy has no due time, only the try for the cap.
@@ -770,13 +491,7 @@ mod tests {
         assert_eq!(c.retries[&20].sent, vec![now + 31]);
         assert_eq!(c.retry_pass(now + 3000, true), vec![], "not sent again");
         // The cap carries over too: two more failures are allowed, a third is not.
-        assert_eq!(
-            c.retry_turn_end(20, Some(&sleep_failure()), false, now + 100),
-            RetryOutcome::Scheduled {
-                after: 120,
-                reason: Transient::Slept
-            }
-        );
+        assert_eq!(c.retry_turn_end(20, Some(&sleep_failure()), false, now + 100), RetryOutcome::Scheduled { after: 120, reason: Transient::Slept });
         // Nothing left to remember an hour later: the key clears.
         c.retries.clear();
         c.persist_pending();
@@ -788,59 +503,33 @@ mod tests {
     fn the_messages_exist_in_both_languages() {
         for lang in [moe_i18n::Lang::PtBr, moe_i18n::Lang::En] {
             let i = I18n::new(lang);
-            for r in [
-                Transient::Slept,
-                Transient::Network,
-                Transient::Overloaded,
-                Transient::ServerError,
-                Transient::StreamCut,
-            ] {
-                assert!(
-                    !reason_text(&i, r).starts_with("retry-reason"),
-                    "{lang:?} {r:?}"
-                );
+            for r in [Transient::Slept, Transient::Network, Transient::Overloaded, Transient::ServerError, Transient::StreamCut] {
+                assert!(!reason_text(&i, r).starts_with("retry-reason"), "{lang:?} {r:?}");
                 let text = continue_text(&i, r);
-                assert!(
-                    text.contains(&reason_text(&i, r)) && !text.contains("{$"),
-                    "{text}"
-                );
+                assert!(text.contains(&reason_text(&i, r)) && !text.contains("{$"), "{text}");
                 for exhausted in [true, false] {
                     let n = notice_text(&i, "Card 458", r, exhausted);
-                    assert!(
-                        n.contains("Card 458") && !n.starts_with("retry-") && !n.contains("{$"),
-                        "{n}"
-                    );
+                    assert!(n.contains("Card 458") && !n.starts_with("retry-") && !n.contains("{$"), "{n}");
                 }
             }
         }
-        assert_eq!(
-            continue_text(&I18n::new(moe_i18n::Lang::En), Transient::Slept),
-            "Your last turn was cut off by the computer went to sleep mid-response; continue where you stopped."
-        );
+        assert_eq!(continue_text(&I18n::new(moe_i18n::Lang::En), Transient::Slept), "Your last turn was cut off by the computer went to sleep mid-response; continue where you stopped.");
     }
 
     /// Card #508: the booking, the probe flag and the decision live on the actor; the shell gets what to send through `Done`.
     #[test]
     fn on_the_actor_the_turn_end_books_the_probe_flag_is_a_cas_and_the_send_is_parked() {
         use crate::actor::HostActor;
-        let _one = ONE_AT_A_TIME
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        let _one = ONE_AT_A_TIME.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
         let mut h = worker_host();
         h.auto_continue = true;
         let actor = HostActor::start(h);
         let hd = actor.handle();
         // A transient end books a continue; nothing is due yet, so a tick starts no probe.
         let f = sleep_failure();
-        hd.post_named("turn_ended", move |h| {
-            h.retry_turn_ended(1, Some(&f), false, NOW)
-        });
+        hd.post_named("turn_ended", move |h| h.retry_turn_ended(1, Some(&f), false, NOW));
         hd.post_named("tick", |h| h.retry_tick(NOW));
-        let (booked, probing) = hd
-            .test_read("state", |h| {
-                (h.retries.get(&1).and_then(|r| r.due), h.retry_probing)
-            })
-            .unwrap();
+        let (booked, probing) = hd.test_read("state", |h| (h.retries.get(&1).and_then(|r| r.due), h.retry_probing)).unwrap();
         assert_eq!(booked, Some(NOW + 30));
         assert!(!probing, "nothing due: no probe");
         // Due: the first tick takes the flag, the second finds it taken and starts nothing.
@@ -855,11 +544,7 @@ mod tests {
         assert!(first && second);
         // The probe answered (here: by hand, online): the flag clears and the send is parked, once.
         hd.post_named("probed", |h| h.retry_probed(NOW + 32, true));
-        let (probing, sends) = hd
-            .test_call("after probe", |h| {
-                (h.retry_probing, h.take_done().retry_sends)
-            })
-            .unwrap();
+        let (probing, sends) = hd.test_call("after probe", |h| (h.retry_probing, h.take_done().retry_sends)).unwrap();
         assert!(!probing);
         assert_eq!(sends.len(), 1);
         assert_eq!(sends[0].sid, 1);
@@ -873,9 +558,7 @@ mod tests {
     #[test]
     fn on_the_actor_a_notice_is_parked_for_the_shell() {
         use crate::actor::HostActor;
-        let _one = ONE_AT_A_TIME
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        let _one = ONE_AT_A_TIME.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
         let mut h = worker_host();
         h.auto_continue = true;
         let actor = HostActor::start(h);
@@ -890,9 +573,6 @@ mod tests {
                 h.take_done().retry_notices
             })
             .unwrap();
-        assert!(
-            !notices.is_empty() && notices.iter().all(|(sid, _, _)| *sid == 1),
-            "{notices:?}"
-        );
+        assert!(!notices.is_empty() && notices.iter().all(|(sid, _, _)| *sid == 1), "{notices:?}");
     }
 }

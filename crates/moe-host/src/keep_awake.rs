@@ -10,19 +10,11 @@ pub use moe_core::keep_awake::KeepAwakeMode;
 
 /// Whether the guard should be held now. `working` counts agents really working plus gate/integrate runs;
 /// `quiet_since` is when that count last dropped to zero.
-pub fn want_awake(
-    mode: KeepAwakeMode,
-    working: usize,
-    quiet_since: Option<Instant>,
-    now: Instant,
-) -> bool {
+pub fn want_awake(mode: KeepAwakeMode, working: usize, quiet_since: Option<Instant>, now: Instant) -> bool {
     match mode {
         KeepAwakeMode::Off => false,
         KeepAwakeMode::Always => true,
-        KeepAwakeMode::WhileAgentsRun => {
-            working > 0
-                || quiet_since.is_some_and(|t| now.saturating_duration_since(t) < QUIET_HOLD)
-        }
+        KeepAwakeMode::WhileAgentsRun => working > 0 || quiet_since.is_some_and(|t| now.saturating_duration_since(t) < QUIET_HOLD),
     }
 }
 
@@ -52,12 +44,8 @@ pub fn should_warn(held: bool, warned_this_stretch: bool, trigger: Option<LidTri
 }
 
 /// `Some(true)` is on battery. Only a change from AC to battery counts; an unknown reading never does.
-pub fn battery_trigger(
-    prev_on_battery: Option<bool>,
-    on_battery: Option<bool>,
-) -> Option<LidTrigger> {
-    (prev_on_battery == Some(false) && on_battery == Some(true))
-        .then_some(LidTrigger::WentOnBattery)
+pub fn battery_trigger(prev_on_battery: Option<bool>, on_battery: Option<bool>) -> Option<LidTrigger> {
+    (prev_on_battery == Some(false) && on_battery == Some(true)).then_some(LidTrigger::WentOnBattery)
 }
 
 /// What the lid warning remembers between ticks. A stretch is one unbroken hold of the guard.
@@ -78,8 +66,7 @@ impl LidWatch {
         }
         let was_held = std::mem::replace(&mut self.held_at_last_reading, held);
         let started = held && !was_held;
-        let trigger = battery_trigger(self.prev_on_battery, on_battery)
-            .or((started && on_battery == Some(true)).then_some(LidTrigger::StartedOnBattery));
+        let trigger = battery_trigger(self.prev_on_battery, on_battery).or((started && on_battery == Some(true)).then_some(LidTrigger::StartedOnBattery));
         if on_battery.is_some() {
             self.prev_on_battery = on_battery;
         }
@@ -90,11 +77,7 @@ impl LidWatch {
 
     /// The wall-clock time of this tick. Returns the previous tick's time when the Mac slept since it while the
     /// guard was held then (the caller asks whether that sleep was a clamshell one).
-    pub fn tick_clock(
-        &mut self,
-        now: std::time::SystemTime,
-        held: bool,
-    ) -> Option<std::time::SystemTime> {
+    pub fn tick_clock(&mut self, now: std::time::SystemTime, held: bool) -> Option<std::time::SystemTime> {
         let prev = self.last_tick.replace(now);
         let was_held = std::mem::replace(&mut self.held_at_last_tick, held);
         prev.filter(|p| was_held && slept_between(*p, now))
@@ -102,11 +85,7 @@ impl LidWatch {
 
     /// The answer to "was that sleep a clamshell one?": warn when so, once per stretch.
     pub fn woke(&mut self, held: bool, clamshell: bool) -> bool {
-        let warn = should_warn(
-            held,
-            self.warned,
-            clamshell.then_some(LidTrigger::ClamshellWake),
-        );
+        let warn = should_warn(held, self.warned, clamshell.then_some(LidTrigger::ClamshellWake));
         self.warned |= warn;
         warn
     }
@@ -115,11 +94,7 @@ impl LidWatch {
 /// The unix time of a `pmset -g log` line start, "2026-12-10 14:22:04 -0300 Sleep ...".
 pub fn pmset_line_time(line: &str) -> Option<i64> {
     let stamp = line.get(..25)?;
-    jiff::fmt::strtime::parse("%Y-%m-%d %H:%M:%S %z", stamp)
-        .ok()?
-        .to_timestamp()
-        .ok()
-        .map(jiff::Timestamp::as_second)
+    jiff::fmt::strtime::parse("%Y-%m-%d %H:%M:%S %z", stamp).ok()?.to_timestamp().ok().map(jiff::Timestamp::as_second)
 }
 
 /// Whether `pmset -g log` has a "Clamshell Sleep" sleep entry at or after `since` (unix seconds). Not just the
@@ -127,9 +102,7 @@ pub fn pmset_line_time(line: &str) -> Option<i64> {
 pub fn clamshell_sleep_since<'a>(lines: impl IntoIterator<Item = &'a str>, since: i64) -> bool {
     lines.into_iter().any(|l| {
         let mut words = l.get(26..).unwrap_or("").split_whitespace();
-        words.next() == Some("Sleep")
-            && l.contains("'Clamshell Sleep'")
-            && pmset_line_time(l).is_some_and(|t| t >= since)
+        words.next() == Some("Sleep") && l.contains("'Clamshell Sleep'") && pmset_line_time(l).is_some_and(|t| t >= since)
     })
 }
 
@@ -161,24 +134,12 @@ mod tests {
 
     #[test]
     fn migration_keeps_an_earlier_choice() {
-        assert_eq!(
-            KeepAwakeMode::from_value(&Value::Null),
-            KeepAwakeMode::WhileAgentsRun
-        );
+        assert_eq!(KeepAwakeMode::from_value(&Value::Null), KeepAwakeMode::WhileAgentsRun);
         assert_eq!(KeepAwakeMode::from_value(&json!(false)), KeepAwakeMode::Off);
-        assert_eq!(
-            KeepAwakeMode::from_value(&json!(true)),
-            KeepAwakeMode::Always
-        );
+        assert_eq!(KeepAwakeMode::from_value(&json!(true)), KeepAwakeMode::Always);
         assert_eq!(KeepAwakeMode::from_value(&json!("off")), KeepAwakeMode::Off);
-        assert_eq!(
-            KeepAwakeMode::from_value(&json!("always")),
-            KeepAwakeMode::Always
-        );
-        assert_eq!(
-            KeepAwakeMode::from_value(&json!("bogus")),
-            KeepAwakeMode::WhileAgentsRun
-        );
+        assert_eq!(KeepAwakeMode::from_value(&json!("always")), KeepAwakeMode::Always);
+        assert_eq!(KeepAwakeMode::from_value(&json!("bogus")), KeepAwakeMode::WhileAgentsRun);
         for m in KeepAwakeMode::ALL {
             assert_eq!(KeepAwakeMode::from_code(m.code()), Some(m));
         }
@@ -191,23 +152,10 @@ mod tests {
     #[test]
     fn warns_only_when_held_on_a_change_to_battery() {
         assert!(should_warn(true, false, Some(LidTrigger::WentOnBattery)));
-        assert!(
-            !should_warn(false, false, Some(LidTrigger::WentOnBattery)),
-            "not held"
-        );
-        assert!(
-            !should_warn(true, false, None),
-            "no trigger: on AC, or already on battery"
-        );
-        assert_eq!(
-            battery_trigger(Some(false), Some(true)),
-            Some(LidTrigger::WentOnBattery)
-        );
-        assert_eq!(
-            battery_trigger(Some(true), Some(true)),
-            None,
-            "was already on battery"
-        );
+        assert!(!should_warn(false, false, Some(LidTrigger::WentOnBattery)), "not held");
+        assert!(!should_warn(true, false, None), "no trigger: on AC, or already on battery");
+        assert_eq!(battery_trigger(Some(false), Some(true)), Some(LidTrigger::WentOnBattery));
+        assert_eq!(battery_trigger(Some(true), Some(true)), None, "was already on battery");
         assert_eq!(battery_trigger(Some(false), Some(false)), None, "AC");
         assert_eq!(battery_trigger(Some(true), Some(false)), None, "plugged in");
         assert_eq!(battery_trigger(None, Some(true)), None, "first reading");
@@ -220,14 +168,8 @@ mod tests {
         assert!(!w.observe(true, Some(false)), "on AC");
         assert!(w.observe(true, Some(true)), "unplugged while working");
         assert!(!w.observe(true, Some(false)));
-        assert!(
-            !w.observe(true, Some(true)),
-            "replugged and unplugged again: same stretch"
-        );
-        assert!(
-            !w.woke(true, true),
-            "a wake in the same stretch does not warn twice"
-        );
+        assert!(!w.observe(true, Some(true)), "replugged and unplugged again: same stretch");
+        assert!(!w.woke(true, true), "a wake in the same stretch does not warn twice");
         // The stretch ends when the guard is released; the next one warns again.
         assert!(!w.observe(false, Some(true)));
         assert!(!w.observe(true, Some(false)));
@@ -245,16 +187,10 @@ mod tests {
     fn work_starting_on_battery_warns_once() {
         let mut w = LidWatch::default();
         assert!(!w.observe(false, Some(true)));
-        assert!(
-            w.observe(true, Some(true)),
-            "the guard is taken with the Mac already on battery"
-        );
+        assert!(w.observe(true, Some(true)), "the guard is taken with the Mac already on battery");
         assert!(!w.observe(true, Some(true)), "once per stretch");
         assert!(!w.observe(true, Some(false)));
-        assert!(
-            !w.observe(true, Some(true)),
-            "same stretch: the flag is shared"
-        );
+        assert!(!w.observe(true, Some(true)), "same stretch: the flag is shared");
         assert!(!w.observe(false, Some(true)));
         assert!(w.observe(true, Some(true)), "next stretch warns again");
         let mut w = LidWatch::default();
@@ -268,11 +204,7 @@ mod tests {
         let mut w = LidWatch::default();
         assert_eq!(w.tick_clock(at(1000), true), None, "first tick");
         assert_eq!(w.tick_clock(at(1060), true), None, "a normal minute");
-        assert_eq!(
-            w.tick_clock(at(5000), true),
-            Some(at(1060)),
-            "slept in between"
-        );
+        assert_eq!(w.tick_clock(at(5000), true), Some(at(1060)), "slept in between");
         assert!(w.woke(true, true));
         assert!(!w.woke(true, true), "once");
         let mut w = LidWatch::default();
@@ -281,11 +213,7 @@ mod tests {
         assert!(!w.woke(true, false), "a maintenance sleep is not the lid");
         let mut w = LidWatch::default();
         w.tick_clock(at(1000), false);
-        assert_eq!(
-            w.tick_clock(at(5000), true),
-            None,
-            "the guard was not held when it slept"
-        );
+        assert_eq!(w.tick_clock(at(5000), true), None, "the guard was not held when it slept");
         assert!(!w.woke(false, true), "not held now");
     }
 
@@ -296,20 +224,12 @@ mod tests {
 2026-12-10 14:40:00 -0300 DarkWake            \tDarkWake from Deep Idle [CDNP] : due to rtc Using BATT (Charge:98%) 2 secs\n\
 2026-12-10 16:55:46 -0300 Sleep               \tEntering Sleep state due to 'Sleep Service Back to Sleep':TCPKeepAlive=active Using Batt (Charge:98%) 75 secs";
         let t = |s: &str| pmset_line_time(s).unwrap();
-        assert_eq!(
-            t("2026-12-10 14:22:04 -0300 Sleep"),
-            t("2026-12-10 17:22:04 +0000 Sleep")
-        );
+        assert_eq!(t("2026-12-10 14:22:04 -0300 Sleep"), t("2026-12-10 17:22:04 +0000 Sleep"));
         let before = t("2026-12-10 14:00:00 -0300 x");
-        assert!(
-            clamshell_sleep_since(log.lines(), before),
-            "the 14:22 clamshell sleep, though later sleeps differ"
-        );
-        assert!(
-            !clamshell_sleep_since(log.lines(), t("2026-12-10 14:23:00 -0300 x")),
-            "nothing after that"
-        );
+        assert!(clamshell_sleep_since(log.lines(), before), "the 14:22 clamshell sleep, though later sleeps differ");
+        assert!(!clamshell_sleep_since(log.lines(), t("2026-12-10 14:23:00 -0300 x")), "nothing after that");
         assert!(!clamshell_sleep_since("garbage\n".lines(), 0));
         assert_eq!(pmset_line_time("short"), None);
     }
+
 }

@@ -97,45 +97,25 @@ fn lenient<'de, D: Deserializer<'de>, T: DeserializeOwned + Default>(d: D) -> Re
 /// The elements of an array that parse (anything else is skipped; not an array = empty).
 fn lenient_vec<'de, D: Deserializer<'de>, T: DeserializeOwned>(d: D) -> Result<Vec<T>, D::Error> {
     Ok(match Value::deserialize(d)? {
-        Value::Array(a) => a
-            .into_iter()
-            .filter_map(|x| serde_json::from_value(x).ok())
-            .collect(),
+        Value::Array(a) => a.into_iter().filter_map(|x| serde_json::from_value(x).ok()).collect(),
         _ => vec![],
     })
 }
 
 /// The entries of an object whose value parses (the rest are skipped; not an object = empty).
-fn lenient_map<'de, D: Deserializer<'de>, T: DeserializeOwned>(
-    d: D,
-) -> Result<BTreeMap<String, T>, D::Error> {
+fn lenient_map<'de, D: Deserializer<'de>, T: DeserializeOwned>(d: D) -> Result<BTreeMap<String, T>, D::Error> {
     Ok(match Value::deserialize(d)? {
-        Value::Object(o) => o
-            .into_iter()
-            .filter_map(|(k, x)| Some((k, serde_json::from_value(x).ok()?)))
-            .collect(),
+        Value::Object(o) => o.into_iter().filter_map(|(k, x)| Some((k, serde_json::from_value(x).ok()?))).collect(),
         _ => BTreeMap::new(),
     })
 }
 
 /// `plugin_approved`: every key stays, its list keeps only the strings.
-fn lenient_approved<'de, D: Deserializer<'de>>(
-    d: D,
-) -> Result<BTreeMap<String, Vec<String>>, D::Error> {
+fn lenient_approved<'de, D: Deserializer<'de>>(d: D) -> Result<BTreeMap<String, Vec<String>>, D::Error> {
     Ok(match Value::deserialize(d)? {
         Value::Object(o) => o
             .into_iter()
-            .map(|(k, x)| {
-                (
-                    k,
-                    x.as_array().map_or_default(|a| {
-                        a.iter()
-                            .filter_map(Value::as_str)
-                            .map(str::to_string)
-                            .collect()
-                    }),
-                )
-            })
+            .map(|(k, x)| (k, x.as_array().map_or_default(|a| a.iter().filter_map(Value::as_str).map(str::to_string).collect())))
             .collect(),
         _ => BTreeMap::new(),
     })
@@ -163,16 +143,12 @@ pub fn data_dir() -> PathBuf {
 
 impl Settings {
     pub fn load() -> Self {
-        let text = crate::store::read("load settings", |db| db.setting("app"))
-            .flatten()
-            .or_else(|| {
-                let old = std::fs::read_to_string(data_dir().join("settings.json")).ok()?;
-                tracing::info!("settings imported from settings.json");
-                Some(old)
-            });
-        let Some(text) = text else {
-            return Settings::default();
-        };
+        let text = crate::store::read("load settings", |db| db.setting("app")).flatten().or_else(|| {
+            let old = std::fs::read_to_string(data_dir().join("settings.json")).ok()?;
+            tracing::info!("settings imported from settings.json");
+            Some(old)
+        });
+        let Some(text) = text else { return Settings::default() };
         Self::from_json(&text)
     }
 
@@ -219,11 +195,7 @@ pub fn check_project(project: &str) -> Result<&std::path::Path, String> {
 const COUNCIL_ENGINES: [&str; 2] = ["claude", "codex"];
 
 /// `SetCouncilPick`'s validation: a known role, a known engine, and no model without an engine.
-pub fn check_council_pick(
-    role: &str,
-    agent: Option<&str>,
-    model: Option<&str>,
-) -> Result<(), String> {
+pub fn check_council_pick(role: &str, agent: Option<&str>, model: Option<&str>) -> Result<(), String> {
     if !moe_core::council::ROLES.contains(&role) {
         return Err(format!("no council role {role:?}"));
     }
@@ -247,18 +219,11 @@ impl crate::host::Host {
     /// Agents really working (a turn in flight or woken by a background task) plus gate/integrate runs.
     /// Sleeping agents (plan limit) and agents waiting on the user (permission or question) don't count.
     pub fn keep_awake_working(&self) -> usize {
-        let agents =
-            self.sessions
-                .iter()
-                .filter(|s| {
-                    !s.archived
-                        && s.working()
-                        && !self.is_asleep(s)
-                        && !s.t.items.iter().any(
-                            |it| matches!(it, moe_core::Item::Permission(p) if p.answer.is_none()),
-                        )
-                })
-                .count();
+        let agents = self
+            .sessions
+            .iter()
+            .filter(|s| !s.archived && s.working() && !self.is_asleep(s) && !s.t.items.iter().any(|it| matches!(it, moe_core::Item::Permission(p) if p.answer.is_none())))
+            .count();
         agents + crate::orchestra::gates_running()
     }
 
@@ -273,12 +238,7 @@ impl crate::host::Host {
             self.keep_awake_quiet_since = Some(now);
         }
         self.keep_awake_count = working;
-        let want = want_awake(
-            self.keep_awake_mode,
-            working,
-            self.keep_awake_quiet_since,
-            now,
-        );
+        let want = want_awake(self.keep_awake_mode, working, self.keep_awake_quiet_since, now);
         match (want, self.keep_awake.is_some()) {
             (true, false) => match crate::platform::KeepAwake::start() {
                 Ok(guard) => {
@@ -295,11 +255,7 @@ impl crate::host::Host {
             },
             (false, false) => self.keep_awake_failed = false,
             (false, true) => {
-                tracing::info!(
-                    mode = self.keep_awake_mode.code(),
-                    working,
-                    "keep awake off"
-                );
+                tracing::info!(mode = self.keep_awake_mode.code(), working, "keep awake off");
                 self.keep_awake = None;
             }
             _ => {}
@@ -313,11 +269,7 @@ impl crate::host::Host {
     /// [`Self::take_lid_warning`].
     pub fn lid_check(&mut self, on_battery: Option<bool>, now: std::time::SystemTime) {
         let held = self.keep_awake.is_some();
-        if let Some(answer) = self
-            .lid_probe
-            .as_ref()
-            .map(std::sync::mpsc::Receiver::try_recv)
-        {
+        if let Some(answer) = self.lid_probe.as_ref().map(std::sync::mpsc::Receiver::try_recv) {
             match answer {
                 Err(std::sync::mpsc::TryRecvError::Empty) => {}
                 Ok(clamshell) => {
@@ -332,17 +284,11 @@ impl crate::host::Host {
             && self.lid_probe.is_none()
         {
             let (tx, rx) = std::sync::mpsc::channel();
-            let since = since
-                .duration_since(std::time::UNIX_EPOCH)
-                .map_or(0, |d| i64::try_from(d.as_secs()).unwrap_or(0));
+            let since = since.duration_since(std::time::UNIX_EPOCH).map_or(0, |d| i64::try_from(d.as_secs()).unwrap_or(0));
             let probe = move || {
                 let _ = tx.send(crate::platform::clamshell_sleep_since(since));
             };
-            if std::thread::Builder::new()
-                .name("moe-lid-probe".into())
-                .spawn(probe)
-                .is_ok()
-            {
+            if std::thread::Builder::new().name("moe-lid-probe".into()).spawn(probe).is_ok() {
                 self.lid_probe = Some(rx);
             }
         }
@@ -362,9 +308,7 @@ impl crate::host::Host {
         }
         match bridge() {
             Ok(()) => tracing::info!("keep awake bridged across the restart"),
-            Err(e) => {
-                tracing::warn!(error = %e, "keep-awake bridge failed; the Mac may sleep during the restart")
-            }
+            Err(e) => tracing::warn!(error = %e, "keep-awake bridge failed; the Mac may sleep during the restart"),
         }
         true
     }
@@ -377,19 +321,10 @@ impl crate::host::Host {
     /// The permission mode of the open session: takes effect now, so what already waits is answered by it.
     /// False when no session is open (the shell still remembers the mode for the next new one).
     pub fn set_perm_mode(&mut self, mode: &str) -> bool {
-        let Some(s) = self.current.and_then(|id| self.session_mut(id)) else {
-            return false;
-        };
+        let Some(s) = self.current.and_then(|id| self.session_mut(id)) else { return false };
         s.perm_mode = mode.to_string();
         s.choice_dirty = true;
-        let pending: Vec<usize> =
-            s.t.items
-                .iter()
-                .enumerate()
-                .filter_map(|(i, it)| {
-                    matches!(it, moe_core::Item::Permission(p) if p.answer.is_none()).then_some(i)
-                })
-                .collect();
+        let pending: Vec<usize> = s.t.items.iter().enumerate().filter_map(|(i, it)| matches!(it, moe_core::Item::Permission(p) if p.answer.is_none()).then_some(i)).collect();
         for i in pending {
             crate::perm::auto_answer(s, i);
         }
@@ -398,20 +333,10 @@ impl crate::host::Host {
 
     /// Model/effort from the composer's picker for the open session (sent with its next prompt). `Some(save_agy)` when a
     /// session took it (Antigravity keeps its choice in the saved row), `None` when none is open: the shell keeps it for the next one.
-    pub fn set_choice(
-        &mut self,
-        model: &Option<String>,
-        effort: &Option<String>,
-    ) -> Option<Option<u64>> {
+    pub fn set_choice(&mut self, model: &Option<String>, effort: &Option<String>) -> Option<Option<u64>> {
         let s = self.current.and_then(|id| self.session_mut(id))?;
         // Efforts depend on the model: drop one the new model does not offer.
-        let keep = effort.clone().filter(|e| {
-            model
-                .as_ref()
-                .or(s.model.as_ref())
-                .and_then(|m| s.models.iter().find(|x| &x.id == m))
-                .is_none_or(|m| m.efforts.contains(e))
-        });
+        let keep = effort.clone().filter(|e| model.as_ref().or(s.model.as_ref()).and_then(|m| s.models.iter().find(|x| &x.id == m)).is_none_or(|m| m.efforts.contains(e)));
         s.model.clone_from(model);
         s.effort = keep;
         s.choice_dirty = true;
@@ -426,11 +351,7 @@ impl crate::host::Host {
     }
 
     /// Also switches an unstarted open session so picking an engine before turn 1 works live; its id when it switched.
-    pub fn set_agent_unstarted(
-        &mut self,
-        agent: moe_acp::AgentKind,
-        models: Vec<crate::session::ModelOpt>,
-    ) -> Option<u64> {
+    pub fn set_agent_unstarted(&mut self, agent: moe_acp::AgentKind, models: Vec<crate::session::ModelOpt>) -> Option<u64> {
         let s = self.current.and_then(|id| self.session_mut(id))?;
         if s.client.is_some() || s.acp_id.is_some() || s.running || s.t.usage.turns != 0 {
             return None;
@@ -452,21 +373,14 @@ mod approval_tests {
     fn plugin_switches_and_approvals_round_trip() {
         let saved = Settings {
             plugins: BTreeMap::from([("tool".to_string(), true), ("core".to_string(), false)]),
-            plugin_approved: BTreeMap::from([(
-                "tool".to_string(),
-                vec!["read:/".to_string(), "exec:/bin/sh".to_string()],
-            )]),
+            plugin_approved: BTreeMap::from([("tool".to_string(), vec!["read:/".to_string(), "exec:/bin/sh".to_string()])]),
             ..Settings::default()
         };
         let back = Settings::from_json(&saved.to_json());
         assert_eq!(back.plugins, saved.plugins);
-        assert_eq!(
-            back.plugin_approved, saved.plugin_approved,
-            "order and content of the approved permissions"
-        );
+        assert_eq!(back.plugin_approved, saved.plugin_approved, "order and content of the approved permissions");
         // A wrong-typed approval reads as an empty grant (never as the string), and the others are kept.
-        let bad =
-            Settings::from_json(r#"{"plugin_approved": {"tool": "read:/", "ok": ["read:/"]}}"#);
+        let bad = Settings::from_json(r#"{"plugin_approved": {"tool": "read:/", "ok": ["read:/"]}}"#);
         assert_eq!(bad.plugin_approved["tool"], Vec::<String>::new());
         assert_eq!(bad.plugin_approved["ok"], ["read:/"]);
     }
@@ -479,19 +393,9 @@ mod collapsed_tests {
     #[test]
     fn collapsed_projects_round_trip_and_default_to_open() {
         assert_eq!(Settings::from_json("{}").collapsed, Vec::<PathBuf>::new());
-        assert_eq!(
-            Settings::from_json(r#"{"collapsed": ["/a", 3, "/b"]}"#).collapsed,
-            vec![PathBuf::from("/a"), PathBuf::from("/b")]
-        );
-        let saved = Settings {
-            collapsed: vec![PathBuf::from("/x")],
-            ..Settings::default()
-        }
-        .to_json();
-        assert_eq!(
-            Settings::from_json(&saved).collapsed,
-            vec![PathBuf::from("/x")]
-        );
+        assert_eq!(Settings::from_json(r#"{"collapsed": ["/a", 3, "/b"]}"#).collapsed, vec![PathBuf::from("/a"), PathBuf::from("/b")]);
+        let saved = Settings { collapsed: vec![PathBuf::from("/x")], ..Settings::default() }.to_json();
+        assert_eq!(Settings::from_json(&saved).collapsed, vec![PathBuf::from("/x")]);
     }
 }
 
@@ -507,10 +411,7 @@ mod format_tests {
             level: Some("highlights".into()),
             projects: vec![PathBuf::from("/")],
             plugins: BTreeMap::from([("a".to_string(), true), ("b".to_string(), false)]),
-            plugin_approved: BTreeMap::from([(
-                "a".to_string(),
-                vec!["exec".to_string(), "net".to_string()],
-            )]),
+            plugin_approved: BTreeMap::from([("a".to_string(), vec!["exec".to_string(), "net".to_string()])]),
             thinking: Some(true),
             thinking_display: Some("summarized".into()),
             perm_mode: Some("plan".into()),
@@ -560,13 +461,7 @@ mod format_tests {
         assert_eq!(s.collapsed, Vec::<PathBuf>::new());
         // Garbage or empty: defaults (keep_awake gets its default mode, as before).
         let d = Settings::from_json("not json");
-        assert_eq!(
-            d,
-            Settings {
-                keep_awake: Some(KeepAwakeMode::default()),
-                ..Settings::default()
-            }
-        );
+        assert_eq!(d, Settings { keep_awake: Some(KeepAwakeMode::default()), ..Settings::default() });
         assert_eq!(Settings::from_json("{}"), d);
     }
 }
@@ -588,20 +483,11 @@ mod settings_command_tests {
     fn council_picks_are_validated() {
         assert!(check_project("  ").is_err());
         assert!(check_project("/p").is_ok());
-        assert_eq!(
-            check_council_pick("nope", None, None).unwrap_err(),
-            "no council role \"nope\""
-        );
+        assert_eq!(check_council_pick("nope", None, None).unwrap_err(), "no council role \"nope\"");
         let role = moe_core::council::ROLES[0];
         assert!(check_council_pick(role, Some("claude"), Some("m")).is_ok());
-        assert_eq!(
-            check_council_pick(role, Some("agy"), None).unwrap_err(),
-            "no engine \"agy\" (claude or codex)"
-        );
-        assert_eq!(
-            check_council_pick(role, None, Some("m")).unwrap_err(),
-            "a model needs an agent"
-        );
+        assert_eq!(check_council_pick(role, Some("agy"), None).unwrap_err(), "no engine \"agy\" (claude or codex)");
+        assert_eq!(check_council_pick(role, None, Some("m")).unwrap_err(), "a model needs an agent");
     }
 
     #[test]
@@ -609,10 +495,7 @@ mod settings_command_tests {
         let mut h = crate::host::Host::new();
         assert_eq!(h.set_choice(&Some("m".into()), &None), None);
         assert!(!h.set_perm_mode("acceptEdits"));
-        assert_eq!(
-            h.set_agent_unstarted(moe_acp::AgentKind::Claude, vec![]),
-            None
-        );
+        assert_eq!(h.set_agent_unstarted(moe_acp::AgentKind::Claude, vec![]), None);
     }
 }
 
@@ -625,17 +508,11 @@ mod keep_awake_bridge_tests {
     fn bridge_is_asked_only_when_the_guard_is_held() {
         let mut h = Host::new();
         let mut asked = 0;
-        assert!(!h.keep_awake_bridge_with(|| {
-            asked += 1;
-            Ok(())
-        }));
+        assert!(!h.keep_awake_bridge_with(|| { asked += 1; Ok(()) }));
         assert_eq!(asked, 0, "no guard held: no bridge");
 
         h.keep_awake = Some(crate::platform::KeepAwake::start().unwrap());
-        assert!(h.keep_awake_bridge_with(|| {
-            asked += 1;
-            Ok(())
-        }));
+        assert!(h.keep_awake_bridge_with(|| { asked += 1; Ok(()) }));
         assert_eq!(asked, 1, "guard held: one bridge");
 
         // A failing bridge is logged, not fatal, and still counts as asked.
@@ -660,10 +537,7 @@ mod keep_awake_bridge_tests {
         h.keep_awake_mode = crate::keep_awake::KeepAwakeMode::Off;
         h.keep_awake_tick();
         h.lid_check(Some(true), at(340));
-        assert!(
-            !h.take_lid_warning(),
-            "guard released: nothing to warn about"
-        );
+        assert!(!h.take_lid_warning(), "guard released: nothing to warn about");
     }
 
     /// Card #456: under test the guard starts no process, and the tick still holds it (same type as the real one).
