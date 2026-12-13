@@ -106,6 +106,9 @@ pub fn run(opts: &Options) -> Result<(), DaemonError> {
     host.headless = true;
     let default_cwd = settings.cwd.clone().filter(|p| p.is_dir()).unwrap_or_else(moe_db::home_dir);
     host.new_session.cwd.clone_from(&default_cwd);
+    // Autopilot is off unless a project's explicit setting says `1`: say which ones, so nobody finds a worker they did not expect.
+    let on: Vec<String> = host.projects.iter().filter(|p| host.autopilot_on(p)).map(|p| p.display().to_string()).collect();
+    tracing::info!(autopilot_projects = ?on, "Autopilot is on only for the projects listed (explicit setting; off by default)");
     let actor = HostActor::start(host);
     let handle = actor.handle();
     // The hub: the one handler of the protocol. The Host serves it on its own thread after every message; a WebSocket connection is a client of it.
