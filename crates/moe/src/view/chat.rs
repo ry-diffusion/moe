@@ -17,6 +17,7 @@ use super::*;
 use moe_proto::client::ItemWindow;
 
 /// Transcript rows as item ranges: a run of tool calls is one row ("Worked for …"), turn ends have none.
+#[cfg(test)]
 pub(crate) fn transcript_rows(items: &moe_core::Items) -> Vec<(usize, usize)> {
     rows_in(ItemWindow::whole(items))
 }

@@ -23,7 +23,7 @@ pub struct SessionHit {
 pub use moe_host::search::{contains_ci, item_matches, item_text, snippet};
 
 /// Returns the indices into `rows` (from `transcript_rows`) that contain `query` (case-insensitive).
-pub fn matching_rows(items: &moe_core::Items, rows: &[(usize, usize)], query: &str) -> Vec<usize> {
+pub fn matching_rows(items: moe_proto::client::ItemWindow<'_>, rows: &[(usize, usize)], query: &str) -> Vec<usize> {
     let q = query.trim().to_lowercase();
     if q.is_empty() {
         return vec![];
@@ -249,8 +249,8 @@ mod tests {
             Item::User { text: "Thanks!".into(), images: vec![], files: vec![], at: 0, system: None },
         ];
         let rows = vec![(0, 1), (1, 2), (2, 3)];
-        assert_eq!(matching_rows(&items.clone().into(), &rows, "sqlite"), vec![1]);
-        assert_eq!(matching_rows(&items.clone().into(), &rows, ""), Vec::<usize>::new());
+        assert_eq!(matching_rows(moe_proto::client::ItemWindow::whole(&items.clone().into()), &rows, "sqlite"), vec![1]);
+        assert_eq!(matching_rows(moe_proto::client::ItemWindow::whole(&items.clone().into()), &rows, ""), Vec::<usize>::new());
         let sn = snippet("prefix text SQLite query suffix", "sqlite", 8).unwrap();
         assert!(sn.contains("SQLite"));
     }

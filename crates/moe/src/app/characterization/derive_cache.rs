@@ -15,26 +15,25 @@ fn the_review_follows_the_transcript_and_is_not_rebuilt_while_it_is_still(cx: &m
     let (m, vcx) = moe(cx);
     let id = add_session(&m, vcx, "d481-review", "chat", "/w");
     m.update(vcx, |m, _| {
-        let first = m.review(m.sessions().get(id).unwrap());
-        assert!(first.is_empty());
-        assert!(Rc::ptr_eq(&first, &m.review(m.sessions().get(id).unwrap())), "nothing changed: the same derivation");
+        let digest = |m: &crate::app::Moe| m.digest(m.sessions().get(id).unwrap());
+        let first = digest(m);
+        assert!(first.review_files.is_empty());
+        assert!(Rc::ptr_eq(&first, &digest(m)), "nothing changed: the same derivation");
         m.session_mut(id).unwrap().t.apply(&tool("1", "edit", Some(("/w/a.rs", "1", "2"))));
-        let after = m.review(m.sessions().get(id).unwrap());
-        assert_eq!(*after, vec![("a.rs".to_string(), 1, 1)], "a new tool shows in the next derivation");
+        let files = |d: &moe_proto::SessionDigest| d.review_files.iter().map(|f| (f.path.clone(), f.added, f.removed)).collect::<Vec<_>>();
+        assert_eq!(files(&digest(m)), vec![("a.rs".to_string(), 1, 1)], "a new tool shows in the next derivation");
         // A tool that grows in place (a second diff on the same item) changes the review though the item count does not.
-        let sid = id;
         {
-            let mut s = m.session_mut(sid).unwrap();
+            let mut s = m.session_mut(id).unwrap();
             if let Some(moe_core::Item::Tool(t)) = s.t.items.get_mut(0) {
                 let d = t.diffs[0].clone();
                 t.diffs.push(d);
             }
         }
-        let grown = m.review(m.sessions().get(id).unwrap());
-        assert_eq!(*grown, vec![("a.rs".to_string(), 2, 2)]);
+        assert_eq!(files(&digest(m)), vec![("a.rs".to_string(), 2, 2)]);
         // The folder the paths are relative to is part of the key.
         m.session_mut(id).unwrap().cwd = "/w/sub".into();
-        assert_eq!(m.review(m.sessions().get(id).unwrap())[0].0, "/w/a.rs");
+        assert_eq!(digest(m).review_files[0].path, "/w/a.rs");
     });
 }
 
@@ -43,16 +42,18 @@ fn the_subagent_list_follows_the_transcript(cx: &mut gpui::TestAppContext) {
     let (m, vcx) = moe(cx);
     let id = add_session(&m, vcx, "d481-agents", "chat", "/w");
     m.update(vcx, |m, _| {
-        assert!(m.agent_tools(m.sessions().get(id).unwrap()).is_empty());
+        let digest = |m: &crate::app::Moe| m.digest(m.sessions().get(id).unwrap());
+        let ix = |m: &crate::app::Moe| digest(m).agent_tools.iter().map(|t| t.index).collect::<Vec<_>>();
+        assert!(ix(m).is_empty());
         m.session_mut(id).unwrap().t.apply(&tool("1", "Read file", None));
-        let plain = m.agent_tools(m.sessions().get(id).unwrap());
-        assert!(plain.is_empty());
-        assert!(Rc::ptr_eq(&plain, &m.agent_tools(m.sessions().get(id).unwrap())));
+        let plain = digest(m);
+        assert!(plain.agent_tools.is_empty());
+        assert!(Rc::ptr_eq(&plain, &digest(m)));
         m.session_mut(id).unwrap().t.apply(&tool("2", "Agent: look around", None));
-        assert_eq!(*m.agent_tools(m.sessions().get(id).unwrap()), vec![1]);
+        assert_eq!(ix(m), vec![1]);
         // Rewinding to before it drops it again.
         m.session_mut(id).unwrap().t.items.truncate(1);
-        assert!(m.agent_tools(m.sessions().get(id).unwrap()).is_empty());
+        assert!(ix(m).is_empty());
     });
 }
 

@@ -163,8 +163,12 @@ pub fn review_files(t: &moe_core::Transcript, cwd: &std::path::Path) -> Vec<(Str
 
 /// What the inspector derives from a whole transcript: its subagent calls and the files its diffs touched.
 pub fn digest_of(s: &Session) -> SessionDigest {
-    let agent_tools = s
-        .t
+    digest_of_transcript(&s.t, &s.cwd)
+}
+
+/// [`digest_of`] over a transcript and the folder it ran in.
+pub fn digest_of_transcript(t: &moe_core::Transcript, cwd: &std::path::Path) -> SessionDigest {
+    let agent_tools = t
         .items
         .iter()
         .enumerate()
@@ -173,6 +177,6 @@ pub fn digest_of(s: &Session) -> SessionDigest {
             _ => None,
         })
         .collect();
-    let review_files = review_files(&s.t, &s.cwd).into_iter().map(|(path, added, removed)| ReviewFile { path, added, removed }).collect();
-    SessionDigest { total: s.t.items.len(), agent_tools, review_files }
+    let review_files = review_files(t, cwd).into_iter().map(|(path, added, removed)| ReviewFile { path, added, removed }).collect();
+    SessionDigest { total: t.items.len(), agent_tools, review_files }
 }

@@ -186,3 +186,32 @@ fn scrolling_to_the_top_of_1000_items_does_not_jump(cx: &mut TestAppContext) {
         assert_eq!(m.list.item_count(), m.chat_rows(s).len() + 1);
     });
 }
+
+/// The inspector's digest comes from the host over the whole transcript: a subagent call and a diff that sit far behind the newest page
+/// (the mirror holds only that page) are still listed, exactly as the old path lists them, and the request goes out once per change.
+#[gpui::test]
+fn the_digest_of_a_long_session_has_what_the_old_part_holds(cx: &mut TestAppContext) {
+    let (m, vcx) = moe(cx);
+    let id = add_session(&m, vcx, "p612-digest", "chat", "/w612");
+    m.update(vcx, |m, _| {
+        let t = &mut m.session_mut(id).unwrap().t;
+        t.apply(&serde_json::json!({"sessionId": "s", "update": {"sessionUpdate": "tool_call", "toolCallId": "a1", "title": "Agent: look around", "kind": "other", "status": "completed"}}));
+        t.apply(&serde_json::json!({"sessionId": "s", "update": {"sessionUpdate": "tool_call", "toolCallId": "e1", "title": "edit", "kind": "edit", "status": "completed", "content": [{"type": "diff", "path": "/w612/old.rs", "oldText": "1", "newText": "2"}]}}));
+    });
+    m.update(vcx, |m, _| fill(m, id, 30)); // 210 more items: the two tools are behind the newest page
+    sync_mirror(&m, vcx);
+    let old = m.update(vcx, |m, _| {
+        let s = m.sessions().get(id).unwrap();
+        assert!(m.items_of(s).base() > 2, "the mirror's window does not hold the old tools");
+        moe_host::search::digest_of_transcript(s.transcript(), s.cwd())
+    });
+    assert_eq!((old.agent_tools.len(), old.review_files.len()), (1, 1));
+    // First call asks; the answer lands once the host has served it.
+    m.update(vcx, |m, _| assert!(m.digest(m.sessions().get(id).unwrap()).agent_tools.is_empty()));
+    settle(&m, vcx);
+    let got = m.update(vcx, |m, _| m.digest(m.sessions().get(id).unwrap()));
+    assert_eq!(*got, old, "the host's digest is the whole transcript's");
+    // Nothing changed: the same digest, no new request.
+    let again = m.update(vcx, |m, _| m.digest(m.sessions().get(id).unwrap()));
+    assert!(std::rc::Rc::ptr_eq(&got, &again));
+}

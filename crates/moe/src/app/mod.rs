@@ -171,13 +171,15 @@ pub struct Moe {
     /// Texture per image address. The `Arc<[u8]>` is kept so the address can't be reused while cached.
     textures: HashMap<usize, (Arc<[u8]>, Arc<gpui::Image>)>,
     /// Inspector "Review" totals per session, keyed by a cheap transcript fingerprint.
-    review_cache: std::cell::RefCell<HashMap<u64, (cache::ReviewKey, std::rc::Rc<Vec<(String, usize, usize)>>)>>,
     /// Per session: the items revision and the positions of its subagent tool calls (the inspector's list).
     /// Per session: the items revision and the chat rows built from them.
     /// The band's analysis, kept while its payload is the same `Arc`.
     band_cache: std::cell::RefCell<Option<std::rc::Rc<crate::view::BandInfo>>>,
     rows_cache: std::cell::RefCell<HashMap<u64, ((bool, u64), std::rc::Rc<Vec<(usize, usize)>>)>>,
-    agent_tools_cache: std::cell::RefCell<HashMap<u64, (u64, std::rc::Rc<Vec<usize>>)>>,
+    /// What the inspector derives from a whole transcript, per session (card #612): the digest, the item revision it was computed for, and
+    /// the revision of a request in flight (the host path asks `GetSessionDigest` once per change, never per frame).
+    digest_cache: std::cell::RefCell<HashMap<u64, cache::DigestEntry>>,
+    digest_client: std::cell::RefCell<Option<crate::client::Transport>>,
     segments_cache: HashMap<(u64, usize), (usize, Arc<Vec<moe_core::Segment>>)>,
     composer_empty: bool,
     notify_scheduled: bool,
@@ -395,9 +397,9 @@ impl Moe {
             open: HashSet::new(),
             toasts: crate::toast::Toasts::new(s.progress_in_header.unwrap_or(true)),
             textures: HashMap::new(),
-            review_cache: std::cell::RefCell::default(),
-            agent_tools_cache: std::cell::RefCell::default(),
-            rows_cache: std::cell::RefCell::default(),
+                    digest_cache: std::cell::RefCell::default(),
+            digest_client: std::cell::RefCell::new(None),
+                    rows_cache: std::cell::RefCell::default(),
             band_cache: std::cell::RefCell::default(),
             segments_cache: HashMap::new(),
             composer_empty: true,
@@ -762,8 +764,9 @@ impl Moe {
         let matches = self
             .cur()
             .map_or_default(|s| {
-                let rows = crate::view::transcript_rows(&s.t.items);
-                crate::search::matching_rows(&s.t.items, &rows, &query)
+                // The rows the chat shows, over the items it shows (the mirror's window when the host path is on).
+                let rows = self.chat_rows(s);
+                crate::search::matching_rows(self.items_of(s), &rows, &query)
             });
         self.chat_find_matches = matches;
         if self.chat_find_matches.is_empty() {

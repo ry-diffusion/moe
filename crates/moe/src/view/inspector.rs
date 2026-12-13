@@ -31,8 +31,9 @@ impl Moe {
         let row = |ic: &'static str, text: String| h_flex().h(z(ROW_H)).gap(z(9.)).text_size(z(13.5)).child(icon(ic, 15., p.muted)).child(div().min_w_0().truncate().child(text));
         let (_, ctx_size, ctx_pct) = session_context_usage(s);
         // Review: every diff of the session, per file.
-        let files = self.review(s);
-        let (add, rem) = files.iter().fold((0, 0), |acc, f| (acc.0 + f.1, acc.1 + f.2));
+        let digest = self.digest(s);
+        let files = &digest.review_files;
+        let (add, rem) = files.iter().fold((0, 0), |acc, f| (acc.0 + f.added, acc.1 + f.removed));
         let children: Vec<&dyn SessionRead> = self.sessions().children(s.id()).collect();
         let panels: Vec<((String, String), moe_plugins::wit_ui::Panel)> = self.with_plugin_shared(|sh| sh.panels.iter().map(|(k, v)| (k.clone(), v.clone())).collect());
         let cost = u.cost.as_ref().map(|(a, c)| if c == "USD" { format!("{}{a:.2}", '$') } else { format!("{a:.2} {c}") });
@@ -177,7 +178,7 @@ impl Moe {
                         .child(div().text_color(p.green).child(format!("+{add}")))
                         .child(div().text_color(p.red).child(format!("−{rem}"))),
                 )
-                .children(files.iter().take(12).map(|(f, a, r)| {
+                .children(files.iter().take(12).map(|moe_proto::ReviewFile { path: f, added: a, removed: r }| {
                     h_flex()
                         .h(z(26.))
                         .pl(z(30.))
@@ -192,8 +193,8 @@ impl Moe {
             })
             ;
         let mut content = content;
-        let own_ix = self.agent_tools(s);
-        let own: Vec<&moe_core::Tool> = own_ix.iter().filter_map(|&i| if let moe_core::Item::Tool(t) = &s.transcript().items[i] { Some(t) } else { None }).collect();
+        let digest = self.digest(s);
+        let own: Vec<&moe_core::Tool> = digest.agent_tools.iter().map(|t| &t.tool).collect();
         if !children.is_empty() || !own.is_empty() {
             use crate::panels::{SubEntry, SubKey, fold_subs};
             let child_ids = Arc::new(children.iter().map(|c| c.id()).collect::<Vec<_>>());
