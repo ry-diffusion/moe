@@ -1,7 +1,6 @@
 //! Card #605: the "add a devbox" flow against a fake `ssh` script (tests/fake/ssh) and a real pairing server and listener on loopback.
 //! Nothing here touches a real host, the user's HOME or the user's ssh configuration.
 
-use std::net::TcpListener;
 use std::path::PathBuf;
 use std::sync::Arc;
 
@@ -10,10 +9,6 @@ use moe_daemon::devbox::{self, Artifact, Error, Setup};
 use moe_daemon::net::{self, Config, Role};
 use moe_daemon::policy::Scope;
 use moe_host::hub::Hub;
-
-fn free() -> u16 {
-    TcpListener::bind("127.0.0.1:0").unwrap().local_addr().unwrap().port()
-}
 
 struct Rig {
     dir: moe_tmp::TempPath,
@@ -35,8 +30,7 @@ fn rig(stem: &str, uname: &str, fake_hash: Option<&str>, expected: Option<&str>)
     let auth = Auth::new(moe_db::Db::memory().unwrap(), system_clock(), AuthConfig::default(), None);
     let (code, _) = auth.issue_code(Scope::Control).unwrap();
     std::fs::write(d.join("code"), code.expose()).unwrap();
-    let (lp, tp) = (free(), free());
-    let pair_srv = net::start(Hub::default(), lp, Config::new(auth.clone(), Role::Pairing)).unwrap();
+    let pair_srv = net::start(Hub::default(), 0, Config::new(auth.clone(), Role::Pairing)).unwrap();
     let mut cfg = Config::new(auth, Role::Main);
     cfg.project_roots = Some(Arc::new(|| vec!["/home/dev/app".into()]));
     // The devbox Host's part: answer ListProjects.
@@ -56,7 +50,8 @@ fn rig(stem: &str, uname: &str, fake_hash: Option<&str>, expected: Option<&str>)
         }
     })
     .unwrap();
-    let main_srv = net::start(hub, tp, cfg).unwrap();
+    let main_srv = net::start(hub, 0, cfg).unwrap();
+    let (lp, tp) = (pair_srv.addr().port(), main_srv.addr().port());
 
     let mut setup = Setup::new("me@devbox", Artifact { path: bin, sha256: expected.map_or(sha.clone(), String::from) }, d.join("state"), "test mac").unwrap();
     setup.pair_local_port = Some(lp);
