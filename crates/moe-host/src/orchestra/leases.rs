@@ -364,7 +364,7 @@ impl Host {
         let mut stopped = false;
         let current = self.current;
         // A pending GitHub check watch will resume its session: not finished yet.
-        let watching: Vec<String> = self.check_watches.iter().map(|w| w.session.clone()).collect();
+        let watching: Vec<String> = self.watching_session_keys();
         let mut archived = vec![];
         let cards = self.cards_by_id.clone();
         for s in &mut self.sessions {

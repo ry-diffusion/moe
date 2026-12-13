@@ -1,105 +1,73 @@
-//! GitHub check waits run by Moe, without spending an agent turn on each poll.
+//! GitHub reads for the watchers (cards #100, #571, ADR 0022 and 0070): one `gh pr view` per poll, parsed into a typed [`Snapshot`].
+//! The decision of what a snapshot means lives in `watchers.rs`; nothing here writes to GitHub.
 
+use std::path::Path;
 use std::process::Command;
 use std::time::Duration;
 
-use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
-pub const LIMIT: usize = 16;
+use crate::watchers::{Checks, PrState, Snapshot, Target};
+
+/// The wait between two polls of a healthy watcher.
 pub const INTERVAL: Duration = Duration::from_secs(30);
-const MAX_AGE: i64 = 24 * 60 * 60;
-const SETTING: &str = "github_check_watches";
 
-#[derive(Clone, Debug, PartialEq, Eq, Deserialize, Serialize)]
-pub struct Watch {
-    pub id: String,
-    pub session: String,
-    pub repo: String,
-    pub pr: u64,
-    pub on_finish: String,
-    pub started: i64,
-    pub errors: u8,
-    pub result: Option<String>,
-}
-
-impl Watch {
-    pub fn new(session: String, repo: &str, pr: u64, on_finish: &str) -> Result<Self, String> {
-        let parts: Vec<_> = repo.split('/').collect();
-        if parts.len() != 2 || parts.iter().any(|p| p.is_empty() || p.len() > 100 || p.starts_with('-') || !p.bytes().all(|b| b.is_ascii_alphanumeric() || b"._-".contains(&b))) {
-            return Err("repo must be owner/repository on GitHub".into());
-        }
-        if pr == 0 || pr > i64::MAX as u64 {
-            return Err("pr must be a positive pull request number".into());
-        }
-        if on_finish.chars().count() > 1000 {
-            return Err("on_finish must be at most 1000 characters".into());
-        }
-        Ok(Self { id: crate::store::new_key(), session, repo: repo.into(), pr, on_finish: on_finish.into(), started: moe_db::now(), errors: 0, result: None })
-    }
-
-    pub fn apply(&mut self, outcome: Result<Option<String>, String>) {
-        if self.result.is_some() { return; }
-        match outcome {
-            Ok(result) => { self.errors = 0; self.result = result; }
-            Err(error) => {
-                self.errors = self.errors.saturating_add(1);
-                if self.errors >= 3 {
-                    self.result = Some(format!("Monitoring stopped after 3 failed queries: {}", short(&error, 500)));
-                }
-            }
-        }
-    }
-
-    pub fn message(&self) -> String {
-        format!("[moe] GitHub checks monitor {}: {}#{}\n{}\n{}", self.id, self.repo, self.pr, self.result.as_deref().unwrap_or_default(), self.on_finish)
-    }
-}
-
-pub fn load() -> Vec<Watch> {
-    crate::store::read("load check monitors", |db| db.setting(SETTING)).flatten().and_then(|s| serde_json::from_str(&s).ok()).unwrap_or_default()
-}
-
-pub fn save(watches: &[Watch]) -> Result<(), String> {
-    let text = serde_json::to_string(watches).map_err(|e| e.to_string())?;
-    // Queued on moe-io like the other settings blobs; a failure is toasted by the store.
-    crate::store::send("save check monitors", move |db| db.set_setting(SETTING, &text));
-    Ok(())
-}
-
-pub fn probe(watch: &Watch) -> Result<Option<String>, String> {
-    if moe_db::now().saturating_sub(watch.started) >= MAX_AGE {
-        return Ok(Some("Monitoring expired after 24 hours. Checks were not confirmed successful.".into()));
-    }
+/// Polls `target` with the `gh` found on PATH.
+pub fn probe(target: &Target) -> Result<Snapshot, String> {
     let gh = moe_acp::which("gh").ok_or("gh is not installed; install and authenticate GitHub CLI")?;
+    probe_with(&gh, target)
+}
+
+/// Polls `target` with an explicit `gh` program (tests pass a fake script).
+pub fn probe_with(gh: &Path, target: &Target) -> Result<Snapshot, String> {
+    let Target::GithubPr { repo, number } = target;
     let mut command = Command::new(gh);
-    command.args(["pr", "view", &watch.pr.to_string(), "--repo", &watch.repo, "--json", "headRefOid,state,url,statusCheckRollup"])
-        .env("GH_PROMPT_DISABLED", "1").env("GH_PAGER", "cat");
-    let (status, stdout, stderr) = crate::platform::run_in_process_group(command, "GitHub check monitor", Duration::from_secs(20))?;
-    if !status.success() { return Err(short(&stderr, 500)); }
+    command
+        .args(["pr", "view", &number.to_string(), "--repo", repo, "--json", "headRefOid,state,url,statusCheckRollup,reviews,comments"])
+        .env("GH_PROMPT_DISABLED", "1")
+        .env("GH_PAGER", "cat");
+    let (status, stdout, stderr) = crate::platform::run_in_process_group(command, "GitHub watcher", Duration::from_secs(20))?;
+    if !status.success() {
+        return Err(short(&stderr, 500));
+    }
     let value = serde_json::from_str(&stdout).map_err(|e| format!("GitHub returned invalid JSON: {e}"))?;
     snapshot(&value)
 }
 
-fn short(s: &str, n: usize) -> String { s.chars().take(n).collect() }
+pub fn short(s: &str, n: usize) -> String {
+    s.chars().take(n).collect()
+}
 
-fn snapshot(pr: &Value) -> Result<Option<String>, String> {
+/// Parses `gh pr view --json ...` into a [`Snapshot`].
+pub fn snapshot(pr: &Value) -> Result<Snapshot, String> {
     let head = pr["headRefOid"].as_str().filter(|s| s.len() == 40 && s.bytes().all(|b| b.is_ascii_hexdigit())).ok_or("GitHub returned no valid head SHA")?;
-    let state = pr["state"].as_str().ok_or("GitHub returned no PR state")?;
-    let link = pr["url"].as_str().unwrap_or_default();
-    if state == "CLOSED" || state == "MERGED" {
-        return Ok(Some(format!("PR is {state}. Head: {head}. {link}")));
+    let state = match pr["state"].as_str().ok_or("GitHub returned no PR state")? {
+        "OPEN" => PrState::Open,
+        "CLOSED" => PrState::Closed,
+        "MERGED" => PrState::Merged,
+        other => return Err(format!("Unknown PR state: {other}")),
+    };
+    let url = pr["url"].as_str().unwrap_or_default().to_string();
+    let reviews = format!("{}/{}", pr["reviews"].as_array().map_or(0, Vec::len), pr["comments"].as_array().map_or(0, Vec::len));
+    let checks = if state == PrState::Open { checks_of(pr["statusCheckRollup"].as_array().ok_or("GitHub returned no check list")?)? } else { Checks::Pending };
+    Ok(Snapshot { state, head: head.into(), url, checks, reviews })
+}
+
+fn checks_of(list: &[Value]) -> Result<Checks, String> {
+    if list.is_empty() {
+        return Ok(Checks::Pending);
     }
-    if state != "OPEN" { return Err(format!("Unknown PR state: {state}")); }
-    let checks = pr["statusCheckRollup"].as_array().ok_or("GitHub returned no check list")?;
-    if checks.is_empty() { return Ok(None); }
     let mut pending = false;
     let mut failed = vec![];
-    for check in checks {
+    for check in list {
         let conclusion = if check["status"].as_str() == Some("COMPLETED") {
             check["conclusion"].as_str().unwrap_or_default()
-        } else if let Some(state) = check["state"].as_str() { state }
-        else { pending = true; continue };
+        } else if let Some(state) = check["state"].as_str() {
+            state
+        } else {
+            pending = true;
+            continue;
+        };
         match conclusion {
             "SUCCESS" | "NEUTRAL" | "SKIPPED" => {}
             "FAILURE" | "ERROR" | "CANCELLED" | "TIMED_OUT" | "ACTION_REQUIRED" | "STARTUP_FAILURE" | "STALE" => {
@@ -111,9 +79,10 @@ fn snapshot(pr: &Value) -> Result<Option<String>, String> {
         }
     }
     if !failed.is_empty() {
-        return Ok(Some(format!("Checks failed: {}. Head: {head}. {link}", failed.into_iter().take(16).collect::<Vec<_>>().join("; "))));
+        failed.truncate(16);
+        return Ok(Checks::Failed(failed));
     }
-    Ok((!pending).then(|| format!("All {} checks passed (success, neutral or skipped). Head: {head}. {link}", checks.len())))
+    Ok(if pending { Checks::Pending } else { Checks::Passed(list.len()) })
 }
 
 #[cfg(test)]
@@ -122,48 +91,34 @@ mod tests {
     use serde_json::json;
 
     fn pr(checks: Value) -> Value {
-        json!({"state":"OPEN", "headRefOid":"1234567890123456789012345678901234567890", "url":"https://github.com/o/r/pull/1", "statusCheckRollup":checks})
+        json!({"state":"OPEN", "headRefOid":"1234567890123456789012345678901234567890", "url":"https://github.com/o/r/pull/1", "statusCheckRollup":checks, "reviews":[], "comments":[]})
     }
 
     #[test]
     fn waits_for_every_check_and_never_calls_an_empty_list_successful() {
-        assert_eq!(snapshot(&pr(json!([]))).unwrap(), None);
-        assert_eq!(snapshot(&pr(json!([{"status":"COMPLETED","conclusion":"SUCCESS"},{"status":"IN_PROGRESS"}]))).unwrap(), None);
-        let done = snapshot(&pr(json!([{"status":"COMPLETED","conclusion":"SUCCESS"},{"state":"SUCCESS"}]))).unwrap().unwrap();
-        assert!(done.contains("All 2 checks passed"));
-        assert!(done.contains("1234567890123456789012345678901234567890"));
+        assert_eq!(snapshot(&pr(json!([]))).unwrap().checks, Checks::Pending);
+        assert_eq!(snapshot(&pr(json!([{"status":"COMPLETED","conclusion":"SUCCESS"},{"status":"IN_PROGRESS"}]))).unwrap().checks, Checks::Pending);
+        assert_eq!(snapshot(&pr(json!([{"status":"COMPLETED","conclusion":"SUCCESS"},{"state":"SUCCESS"}]))).unwrap().checks, Checks::Passed(2));
     }
 
     #[test]
-    fn failures_wake_the_agent_even_while_other_checks_are_pending() {
+    fn failures_count_even_while_other_checks_are_pending() {
         for conclusion in ["FAILURE", "CANCELLED", "ACTION_REQUIRED", "TIMED_OUT"] {
-            let result = snapshot(&pr(json!([{"name":"Windows","status":"COMPLETED","conclusion":conclusion},{"status":"QUEUED"}]))).unwrap().unwrap();
-            assert!(result.contains("Checks failed"));
-            assert!(result.contains(conclusion));
+            let s = snapshot(&pr(json!([{"name":"Windows","status":"COMPLETED","conclusion":conclusion},{"status":"QUEUED"}]))).unwrap();
+            let Checks::Failed(list) = s.checks else { panic!("failed expected") };
+            assert!(list[0].contains(conclusion));
         }
         let mut closed = pr(json!([]));
         closed["state"] = json!("CLOSED");
-        assert!(snapshot(&closed).unwrap().unwrap().contains("CLOSED"));
+        assert_eq!(snapshot(&closed).unwrap().state, PrState::Closed);
         assert!(snapshot(&json!({})).is_err());
     }
 
     #[test]
-    fn validates_inputs_retries_transient_errors_and_preserves_the_wait_on_restart() {
-        assert!(Watch::new("key".into(), "--repo", 1, "").is_err());
-        assert!(Watch::new("key".into(), "o/r", 0, "").is_err());
-        let mut watch = Watch::new("stable-key".into(), "o/r", 1, "Finish review").unwrap();
-        watch.apply(Err("offline".into()));
-        watch.apply(Err("offline".into()));
-        assert!(watch.result.is_none());
-        let mut restored: Watch = serde_json::from_str(&serde_json::to_string(&watch).unwrap()).unwrap();
-        restored.apply(Ok(None));
-        assert_eq!(restored.errors, 0);
-        for _ in 0..3 { restored.apply(Err("offline".into())); }
-        assert!(restored.result.is_some());
-        restored.apply(Ok(None));
-        assert!(restored.result.is_some());
-        assert!(restored.message().contains("Finish review"));
-        assert_eq!(restored.session, "stable-key");
-        assert_eq!(restored.id, watch.id);
+    fn reviews_and_comments_make_the_review_cursor() {
+        let mut p = pr(json!([]));
+        p["reviews"] = json!([{"id":"a"}]);
+        p["comments"] = json!([{"id":"b"}, {"id":"c"}]);
+        assert_eq!(snapshot(&p).unwrap().reviews, "1/2");
     }
 }

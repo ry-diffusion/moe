@@ -739,23 +739,14 @@ impl Moe {
     /// Probes the watches still waiting, on the host runtime.
     pub(crate) fn door_probe_pending_checks(&self) {
         self.hpost("door_probe_pending_checks", move |host| {
-        host.probe_checks(host.watches_pending());
+        host.probe_checks(host.watchers_due(moe_db::now()));
         });
     }
 
     /// Probe results applied and the delivery decided on the Host, in one message (card #535): which finished watches send a note and
     /// which are dropped. The shell sends the notes, which needs the window. Answered later.
-    pub(crate) fn door_check_results(&self, results: Vec<(String, Result<Option<String>, String>)>) -> impl std::future::Future<Output = Option<Result<moe_host::check_watches::CheckDelivery, String>>> + Send + 'static + use<> {
-        self.hcall_async("door_check_results", move |host| host.check_results(results))
-    }
-
-    /// Drops the watches whose note went out (or whose session is gone), posted: it runs after the notes that were sent before it.
-    pub(crate) fn door_watches_remove(&self, ids: Vec<String>) {
-        self.hpost("door_watches_remove", move |host| {
-            if let Err(error) = host.watches_remove(&ids) {
-                tracing::error!(%error, "could not remove completed check monitors");
-            }
-        });
+    pub(crate) fn door_check_results(&self, results: Vec<(String, Result<moe_host::watchers::Snapshot, String>)>) -> impl std::future::Future<Output = Option<Result<moe_host::check_watches::CheckDelivery, String>>> + Send + 'static + use<> {
+        self.hcall_async("door_check_results", move |host| host.check_results(results, moe_db::now()))
     }
 }
 
