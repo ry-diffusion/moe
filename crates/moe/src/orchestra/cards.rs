@@ -9,8 +9,8 @@ use crate::app::{McpStep, Moe};
 use moe_host::edit::SessionEdit;
 use moe_host::store;
 use moe_host::orchestra::UNTRUSTED;
-use moe_host::orchestra::cards::{moved_from, head_of_guarded, card_dir, gates_in_flight, result_is_current, decide_gate_failure, GateFailureAction, own_card_only, BoardListInputs, board_reads_job, board_list_body, MoveArgs, check_registered_project, is_wrong_repo_note, set_deps_fenced, moved_message};
-use moe_host::orchestra::{short, run_gates, run_in_gate_slot_watched, slot_watchdog, judge_gate_result, GateVerdict, stuck_infra_notice, waiting_for_slot_note, base_branch, project_key, git, wip_limit, list_adrs, write_adr, adr_on_base, set_base_branch, LEASE, setup_worktree, clean_target, max_heal_attempts, extract_gate_failure};
+use moe_host::orchestra::cards::{moved_from, head_of_guarded, own_card_only, BoardListInputs, board_reads_job, board_list_body, MoveArgs, check_registered_project, move_precheck, move_write, moved_message};
+use moe_host::orchestra::{base_branch, project_key, git, wip_limit, list_adrs, write_adr, adr_on_base, set_base_branch};
 
 
 
@@ -60,12 +60,14 @@ impl Moe {
         })
     }
 
-    /// A move the Host made (its cache, the queued write and the plan, in one message): the board view goes to the mirrors and the shell
-    /// runs what follows.
+    /// A move the Host made and ran (its cache, the queued write and everything that follows, in one message): the board view goes to the
+    /// mirrors and the window repaints.
     pub(crate) fn after_card_moved(&mut self, moved: moe_host::orchestra::cards::CardMoved, cx: &mut Context<Self>) -> Card {
-        let moe_host::orchestra::cards::CardMoved { before, card, plan, note, view } = moved;
+        let moe_host::orchestra::cards::CardMoved { card, view } = moved;
         self.hub.card_changed(view);
-        self.after_card_move_planned(before, card, plan, note.as_deref(), cx)
+        cx.notify();
+        self.board_changed(cx);
+        card
     }
 
     /// The cards cache and the board hub, in place (a test puts a card there; the Host does it itself when it spawns a worker, card #533).
@@ -102,73 +104,12 @@ impl Moe {
         .detach();
     }
 
-    /// What follows a move, once the plan exists: gates, warm-up, stops, notices, repaint.
-    pub(crate) fn after_card_move_planned(&mut self, before: Card, card: Card, plan: moe_host::orchestra::cards::MovePlan, note: Option<&str>, cx: &mut Context<Self>) -> Card {
-        let id = card.id;
-        let project = PathBuf::from(&card.project);
-        self.run_persona_step(plan.persona, &card, note, cx);
-        if plan.lane_changed {
-            cx.notify();
-        }
-        if plan.run_gates {
-            self.run_card_gates(card.clone(), cx);
-        }
-        if let Some(epoch) = plan.renew_lease {
-            // A lease write: an awaited check-and-set on moe-io, never a fire-and-forget send.
-            cx.background_executor().spawn(async move { store::call("renew lease", move |db| db.heartbeat(id, epoch, LEASE)).await }).detach();
-        }
-        if let Some(back) = plan.send_back {
-            let (wid, msg) = (back.worker, back.message);
-            match back.warm {
-                Some((wt, br)) => {
-                    let proj = project.clone();
-                    cx.spawn(async move |this, cx| {
-                        let note = cx.background_executor().spawn(async move { setup_worktree(&proj, &wt, &br, id, false) }).await;
-                        if let Some(e) = note {
-                            moe_host::store::log_card("setup note", id, "note", &e);
-                        }
-                        let _ = this.update(cx, |this, cx| this.send_system(wid, msg, "note", cx));
-                    })
-                    .detach();
-                }
-                None => self.send_system(wid, msg, "note", cx),
-            }
-        }
-        if let Some(w) = plan.free_target {
-            cx.background_executor().spawn(async move { clean_target(&w) }).detach();
-        }
-        if plan.consequences {
-            self.consequences_before_integrate(&card, false);
-        }
-        if let Some(wid) = plan.stop_worker {
-            tracing::info!(card = id, sid = wid, "card back to inbox: stopping the old worker's agent");
-            self.stop_fenced_worker(wid, cx);
-        }
-        if plan.lane_changed {
-            self.stop_finished_agents(Some(id), cx);
-        }
-        if let Some(n) = plan.notice {
-            match n.wake {
-                moe_host::orchestra::notices::Wake::Now => self.notify_coordinator(&project, n.text, n.urgent, cx),
-                moe_host::orchestra::notices::Wake::Later => self.note_routine(&project, format!("#{id}"), format!("#{id} → {}", card.lane), n.text, cx),
-            }
-            self.plugins_card_moved(&card, &before.lane);
-        }
-        self.board_changed(cx);
-        card
-    }
-
     /// A worker that lost its card: stop its agent so it can't keep writing to the worktree (conversation kept).
     pub(crate) fn stop_fenced_worker(&mut self, wid: u64, cx: &mut Context<Self>) {
         if self.door_sessions().get(wid).is_some_and(moe_proto::SessionRead::running) {
             self.cancel_turn(wid, cx);
         }
         self.door_halt_fenced_worker(wid);
-    }
-
-    /// Plugins with the "board" permission (Backboard) hear every move made in Moe.
-    fn plugins_card_moved(&self, card: &Card, from: &str) {
-        self.door_plugins_card_moved(card, from);
     }
 
     /// For lane changes the store makes itself (a lease takes inbox → building, an expiry building →
@@ -256,7 +197,7 @@ impl Moe {
             r::ValidatingPlan::Leave => {}
             r::ValidatingPlan::Regate => {
                 moe_host::store::log_card("gate log", card.id, "gate", &format!("Moe restarted while this card was in validating: running the gates again ({})", r::RESUMED));
-                self.run_card_gates(card, cx);
+                self.door_run_card_gates(card);
             }
             r::ValidatingPlan::Reviewer(sha) => {
                 moe_host::store::log_card("gate log", card.id, "gate", &format!("Moe restarted after the gates passed at {sha}: starting the reviewer again ({})", r::RESUMED));
@@ -279,164 +220,9 @@ impl Moe {
         }
     }
 
-    fn run_card_gates(&mut self, card: Card, cx: &mut Context<Self>) {
-        let dir = card_dir(&card);
-        let root = PathBuf::from(&card.project);
-        let id = card.id;
-        // One run per card: a bounce validating -> building -> validating must not start a second thread (two slots, up to 20 min).
-        // The run in flight is re-checked against HEAD when it ends and restarted if the code moved (ADR 0043).
-        if !gates_in_flight().lock().map_or(true, |mut s| s.insert(id)) {
-            moe_host::store::log_card("gate log", id, "gate", "gates already running for this card; waiting for that run");
-            return;
-        }
-        let dir_after = dir.clone();
-        // The commit the gates test is read inside the gate thread, once the slot is won: git never runs on the main thread.
-        let rx = run_in_gate_slot_watched(
-            Some(slot_watchdog(&root, id)),
-            move || {
-                let note = waiting_for_slot_note();
-                moe_host::store::log_card("gate log", id, "gate", &note);
-            },
-            move || {
-                let head = head_of_guarded(&dir);
-                let (ok, out) = run_gates(&root, &dir);
-                (ok, out, head)
-            },
-        );
-        cx.spawn(async move |this, cx| {
-            let (ok, out, head) = rx.await.unwrap_or_else(|_| (false, "gates thread died before finishing".into(), None));
-            if let Ok(mut s) = gates_in_flight().lock() {
-                s.remove(&card.id);
-            }
-            // Where the worktree is now, read off the main thread; gates_done compares it with `head`.
-            let now = cx.background_executor().spawn(async move { head_of_guarded(&dir_after) }).await;
-            // The decision is on the card as the Host has it now, asked as a message.
-            let Ok(current) = this.update(cx, |this, _| this.door_card_now(card.id)) else { return };
-            let current = current.await.flatten();
-            this.update(cx, |this, cx| this.gates_done(card.id, current, ok, &out, head.as_deref(), now.as_deref(), cx)).ok();
-        })
-        .detach();
-    }
-
     /// The gates passed: the Host starts the clean-context reviewer (card #534). Posted; it never waits.
     fn spawn_reviewer(&mut self, card: &Card, _cx: &mut Context<Self>) {
         self.door_spawn_reviewer(card.clone());
-    }
-
-    /// `now`: the worktree's HEAD when the gates ended, read in the background by the caller.
-    /// `current`: the card as the Host had it when the gates ended (asked by the caller, in a spawn).
-    fn gates_done(&mut self, id: i64, current: Option<Card>, ok: bool, out: &str, started_at: Option<&str>, now: Option<&str>, cx: &mut Context<Self>) {
-        let _g = crate::slow::guard("gates_done");
-        // The result is for the code the gates ran on; if the worktree moved since, it says nothing about the new code.
-        if !result_is_current(started_at, now) {
-            moe_host::store::log_card("gate log", id, "gate", "gate result dropped: the code changed while the gates ran");
-            if let Some(card) = current.filter(|c| c.lane == "validating") {
-                self.run_card_gates(card, cx);
-            }
-            return;
-        }
-        moe_host::store::log_card("gate log", id, "gate", &format!("{} {}", if ok { "pass" } else { "FAIL" }, short(out, 2000)));
-        let Some(card) = current else { return };
-        if card.lane != "validating" {
-            return;
-        }
-        let verdict = judge_gate_result(id, ok, out);
-        match verdict {
-            GateVerdict::Pass => {
-                // Gates pass: a reviewer with a clean context reads the diff before "ready".
-                store::send("heal reset", move |db| db.reset_heal_attempts(id));
-                // Written before the reviewer starts: a restart in between re-spawns the reviewer instead of re-running the gates.
-                if let Some(sha) = card.worktree.as_deref().and_then(|w| git(std::path::Path::new(w), &["rev-parse", "HEAD"]).ok()) {
-                    moe_host::store::log_card("gate log", id, "gate", &format!("{}{sha}", moe_host::orchestra::resume::GATES_PASSED));
-                }
-                moe_host::store::log_card("gate log", id, "gate", "gates passed; clean-context review started");
-                self.spawn_reviewer(&card, cx);
-                return;
-            }
-            // A full disk is not the code's fault: no heal round, no attempt counted; a person frees space and re-moves it.
-            GateVerdict::NoSpace => {
-                tracing::warn!(card = id, "gates stopped: {out}");
-                self.move_card_task(id, "needs_you", Some(&format!("{out}. Free some disk and move the card back to validating; the code was not judged.")), cx).detach();
-                return;
-            }
-            // A killed timeout is not the code's fault either: no heal attempt is counted (ADR 0023). Once more, then a notice.
-            GateVerdict::Requeue => {
-                tracing::warn!(card = id, "gates timed out and were killed; running them once more");
-                moe_host::store::log_card("gate log", id, "gate", "gates timed out (killed); the slot is free, running them once more");
-                self.run_card_gates(card, cx);
-                return;
-            }
-            GateVerdict::StuckInfra { last_command } => {
-                tracing::warn!(card = id, ?last_command, "gates timed out twice in a row; stuck on infrastructure");
-                let notice = stuck_infra_notice(id, last_command.as_deref());
-                let project = PathBuf::from(&card.project);
-                self.move_card_task(id, "needs_you", Some(&notice), cx).detach();
-                self.notify_coordinator(&project, notice, true, cx);
-                return;
-            }
-            GateVerdict::CodeFailed => {}
-        }
-        // The limit comes from the project root, never the worktree: the worker can edit its own copy.
-        let limit = max_heal_attempts(&PathBuf::from(&card.project));
-        // The attempt counter is bumped atomically on moe-io and the decision reads its result: an awaited call.
-        let fallback = card.heal_attempts + 1;
-        let out = out.to_string();
-        cx.spawn(async move |this, cx| {
-            let attempt = store::call("heal bump", move |db| db.bump_heal_attempts(id)).await.unwrap_or(fallback);
-            // The bump was awaited: the card may have left validating meanwhile (moved by the user), and then nothing is decided.
-            let Ok(now) = this.update(cx, |this, _| this.door_card_now(id)) else { return };
-            let left = now.await.flatten().is_some_and(|c| c.lane != "validating");
-            let _ = this.update(cx, move |this, cx| {
-                if !left {
-                    this.gate_failed_decide(card, attempt, limit, &out, cx);
-                }
-            });
-        })
-        .detach();
-    }
-
-    /// What a failed gate run leads to, once its attempt number is known.
-    fn gate_failed_decide(&mut self, card: Card, attempt: i64, limit: u32, out: &str, cx: &mut Context<Self>) {
-        let id = card.id;
-        let excerpt = extract_gate_failure(out, 2_000);
-        match decide_gate_failure(attempt, limit, card.spent_tokens, card.budget_tokens) {
-            GateFailureAction::AutoHeal => {
-                tracing::info!(card = id, attempt, limit, "gates failed; auto-heal round");
-                let note = format!("gates failed (auto-heal {attempt}/{limit}):\n{excerpt}");
-                self.move_card_task(id, "building", Some(&note), cx).detach();
-            }
-            GateFailureAction::EscalateLimit => {
-                tracing::warn!(card = id, attempt, limit, "gates keep failing; escalating to the user");
-                let note = format!("gates failed {attempt} times in a row (auto-heal limit {limit}); a person needs to look:\n{excerpt}");
-                self.move_card_task(id, "needs_you", Some(&note), cx).detach();
-            }
-            GateFailureAction::EscalateBudget => {
-                tracing::warn!(card = id, spent = card.spent_tokens, budget = ?card.budget_tokens, "gates failed with the token budget spent; escalating");
-                let note = format!("gates failed and the card's token budget is spent ({} / {}); a person needs to look:\n{excerpt}", card.spent_tokens, card.budget_tokens.unwrap_or_default());
-                self.move_card_task(id, "needs_you", Some(&note), cx).detach();
-            }
-        }
-    }
-
-    /// Runs what the personas owe a move (ADR 0046); the learning from a finished card reads git in the background.
-    fn run_persona_step(&mut self, step: moe_host::orchestra::cards::PersonaStep, card: &Card, note: Option<&str>, _cx: &mut Context<Self>) {
-        use moe_host::orchestra::cards::PersonaStep as P;
-        use moe_host::orchestra::personas as pe;
-        match step {
-            P::LearnDone(c) => {
-                let (base, wt) = (base_branch(Path::new(&c.project)), c.worktree.clone());
-                _cx.background_executor()
-                    .spawn(async move {
-                        let touched = base.zip(wt).map_or_default(|(b, w)| pe::touched_files(Path::new(&w), &b));
-                        pe::learn(&c, moe_core::persona::Outcome::Done, "", &touched);
-                        pe::release(c.id);
-                    })
-                    .detach();
-            }
-            P::Learn(o) => pe::learn(card, o, note.unwrap_or_default(), &[]),
-            P::Release => pe::release(card.id),
-            P::Nothing => {}
-        }
     }
 
     /// On launch: a worker that never got its first turn (no holder, no ACP session, no agent output) gets its brief again.
@@ -684,58 +470,33 @@ impl Moe {
     /// The write is a fenced check-and-set, awaited on moe-io off the UI thread (never `send`), because its result
     /// decides who owns the card; a UI move without an epoch takes [`Self::move_card`] instead (cache first, then send).
     pub(crate) fn move_step(&mut self, from: Option<u64>, user: bool, args: MoveArgs) -> Result<McpStep, String> {
-        let MoveArgs { id, lane, epoch, note, deps } = args;
         let caller_role = if user { "user".to_string() } else { self.caller_role(from) };
         let caller_card = from.and_then(|f| self.door_session_card(f));
-        if matches!(caller_role.as_str(), "worker" | "reviewer" | UNTRUSTED) {
-            if caller_card != Some(id) {
-                return Err(format!("you work on card #{}; you can only move that card", caller_card.unwrap_or_default()));
-            }
-            if epoch.is_none() {
-                return Err("pass the card's lease epoch".into());
-            }
-        }
-        let wrong_repo = caller_role == "worker" && note.as_deref().is_some_and(is_wrong_repo_note);
-        let role = caller_role.clone();
-        let (lane_w, note_w) = (lane, note.clone());
+        move_precheck(&caller_role, caller_card, args.id, args.epoch)?;
+        let (id, note) = (args.id, args.note.clone());
         Ok(McpStep::Later(Box::new(move || {
-            let moved = futures::executor::block_on(store::call("move card", move |db| {
-                // A fenced worker (stale or missing epoch) must not rewrite dependencies: the lease is checked first.
-                if let Some(deps) = &deps
-                    && let Err(e) = set_deps_fenced(db, &role, id, epoch, deps)
-                {
-                    return Ok(Err(e));
-                }
-                let Ok(before) = db.card(id) else { return Ok(Err("no such card".to_string())) };
-                Ok(db.move_card(id, &lane_w, epoch, note_w.as_deref()).map(|card| (before, card)).map_err(|_| "move refused (stale lease epoch or bad lane)".to_string()))
+            let role = caller_role.clone();
+            let moved = futures::executor::block_on(store::call("move card", {
+                let args = args;
+                move |db| move_write(db, &role, &args)
             }));
             Box::new(move |this, cx| {
                 let (before, c) = moved.ok_or("could not update depends_on (check for missing card or cycle)")??;
-                // The fenced write landed: the cache, the plan and the board view are one message to the Host, answered to this spawn.
-                let landed = this.door_card_landed(&before, &c, note.as_deref());
+                // The fenced write landed: the cache, the plan, its execution and the board view are one message to the Host, answered to this spawn.
+                let landed = this.door_card_landed(&before, &c, note.as_deref(), &caller_role);
                 let (tx, rx) = futures::channel::oneshot::channel();
                 cx.spawn(async move |this, cx| {
                     let reply = match landed.await {
-                        Some((plan, view)) => this
-                            .update(cx, |this, cx| {
-                                this.door_take_snapshot();
-                                this.hub.card_changed(view);
-                                let c = this.after_card_move_planned(before, c, plan, note.as_deref(), cx);
-                                let wrong_repo = c.lane == "needs_you" && wrong_repo;
-                                if wrong_repo {
-                                    store::log_card("re-route note", id, "note", "worker asked to re-file this card in another repo; the orchestrator re-creates it there");
-                                }
-                                if c.lane == "needs_you" && caller_role == "worker" && !wrong_repo && let Some(q) = note.clone() {
-                                    this.council_consider(&c, moe_host::orchestra::council::Subject::Escalation, q);
-                                }
-                                Ok(moved_message(&c))
-                            })
-                            .unwrap_or_else(|_| Err("moe is closing".into())),
+                        Some(moved) => this.update(cx, |this, cx| {
+                            this.door_take_snapshot();
+                            Ok(moved_message(&this.after_card_moved(moved, cx)))
+                        }).unwrap_or_else(|_| Err("moe is closing".into())),
                         None => Err("moe is closing".into()),
                     };
                     let _ = tx.send(reply);
                 })
                 .detach();
+                let _ = id;
                 Ok(rx)
             })
         })))

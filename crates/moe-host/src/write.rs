@@ -59,6 +59,40 @@ pub struct StopTarget {
     pub card: Option<i64>,
 }
 
+/// What `stop_session` answers: a cancel says what happens to the turn, an end says the session is stopped and archived and where its card went.
+pub fn stop_message(id: u64, target: &StopTarget, end: bool) -> String {
+    if !end {
+        return if target.running { format!("cancelled: session {id}'s turn stops (closed locally in 5 s if the agent doesn't answer)") } else { format!("session {id} was not running") };
+    }
+    format!("ended: session {id} stopped and archived{}", target.card.map_or(String::new(), |c| format!("; card #{c} back to the inbox")))
+}
+
+impl Host {
+    /// Stops session `id` once its target is known (card #559: the desktop and the daemon run this one): a running turn is cancelled; with
+    /// `end` the session halts and archives and its worker's card, if it is not ready or done, loses the lease and goes back to the inbox.
+    pub fn stop_planned(&mut self, id: u64, target: &StopTarget, end: bool, reason: &str) -> (String, Option<crate::orchestra::cards::CardMoved>) {
+        tracing::info!(sid = id, end, reason, "stop_session");
+        if target.running {
+            self.cancel_turn(id);
+        }
+        let text = stop_message(id, target, end);
+        if !end {
+            return (text, None);
+        }
+        self.edit(id, crate::edit::SessionEdit::HaltAndArchive);
+        self.save(id);
+        let mut moved = None;
+        if let Some(c) = target.card.and_then(|c| crate::store::read("card", |db| db.card(c))).filter(|c| !matches!(c.lane.as_str(), "ready" | "done")) {
+            crate::store::send("release", move |db| db.release(c.id));
+            match self.move_card_planned(c.id, "inbox", Some(&format!("worker ended: {reason}"))) {
+                Ok(m) => moved = Some(m),
+                Err(e) => tracing::warn!(card = c.id, error = %e, "the ended worker's card was not moved"),
+            }
+        }
+        (text, moved)
+    }
+}
+
 /// What the Host decided for a session write command (card #545): the session resolved, the stash picked up, how a message is delivered,
 /// who it is from, and the target of a stop. The shell applies it, in the order the commands were issued.
 pub enum WritePlan {

@@ -23,16 +23,16 @@ fn unavailable(tool: &str) -> String {
     format!("{tool} is not available in the daemon yet (ADR 0062); the desktop app serves it")
 }
 
-pub fn listen(sock: &Path, host: HostHandle, default_cwd: PathBuf) -> Result<(), DaemonError> {
+pub fn listen(sock: &Path, host: HostHandle, hub: moe_host::hub::Hub, default_cwd: PathBuf) -> Result<(), DaemonError> {
     moe_mcp::listen(sock, move |req, reply| {
-        let r = handle(&host, &default_cwd, &req);
+        let r = handle(&host, &hub, &default_cwd, &req);
         let _ = reply.send(r);
     })
     .map_err(|e| DaemonError::Mcp(e.to_string()))
 }
 
 /// One call, on the connection's own thread: the slow parts (git) run here, the decisions on the Host's.
-pub fn handle(h: &HostHandle, default_cwd: &Path, req: &moe_mcp::Request) -> Result<String, String> {
+pub fn handle(h: &HostHandle, hub: &moe_host::hub::Hub, default_cwd: &Path, req: &moe_mcp::Request) -> Result<String, String> {
     tracing::info!(tool = %req.tool, from = ?req.from, "sessions MCP call");
     if !serves(&req.tool) {
         return Err(unavailable(&req.tool));
@@ -50,10 +50,13 @@ pub fn handle(h: &HostHandle, default_cwd: &Path, req: &moe_mcp::Request) -> Res
     }
     let caller = prep.auth.session;
     if moe_host::mcp_serve::serves(&tool) {
-        // The same handler as the desktop's; a window-only effect has no window here and is logged.
+        // The same handler as the desktop's. A card's move is shown to the hub's clients; what only a window does has no window here.
         let served = futures::executor::block_on(moe_host::mcp_serve::serve_prepared(h.clone(), tool.clone(), args, prep)).ok_or("no answer")?;
-        for effect in &served.effects {
-            tracing::debug!(?effect, tool = %tool, "window-only effect ignored by the daemon");
+        for effect in served.effects {
+            match effect {
+                moe_host::mcp_serve::UiEffect::Moved(moved) => hub.card_changed(moved.view),
+                effect => tracing::debug!(?effect, tool = %tool, "window-only effect ignored by the daemon"),
+            }
         }
         return served.text;
     }

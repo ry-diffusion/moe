@@ -97,24 +97,20 @@ impl Moe {
         self.session_key_of(id)
     }
 
-    /// Stopping once the Host has checked the caller and named the target (the sessions MCP gets both in its prepare message).
-    pub(super) fn stop_planned(&mut self, from: Option<u64>, id: u64, target: moe_host::write::StopTarget, end: bool, reason: &str, cx: &mut Context<Self>) -> String {
-        let moe_host::write::StopTarget { running, card } = target;
-        tracing::info!(sid = id, end, reason, from = ?from, "stop_session");
-        if running {
-            self.cancel_turn(id, cx);
-        }
-        if !end {
-            return if running { format!("cancelled: session {id}'s turn stops (closed locally in 5 s if the agent doesn't answer)") } else { format!("session {id} was not running") };
-        }
-        self.post_edit(id, SessionEdit::HaltAndArchive);
-        self.save(id);
-        if let Some(c) = card.and_then(|c| moe_host::store::read("card", |db| db.card(c))).filter(|c| !matches!(c.lane.as_str(), "ready" | "done")) {
-            moe_host::store::send("release", move |db| db.release(c.id));
-            self.move_card_task(c.id, "inbox", Some(&format!("worker ended: {reason}")), cx).detach();
-        }
-        cx.notify();
-        format!("ended: session {id} stopped and archived{}", card.map_or(String::new(), |c| format!("; card #{c} back to the inbox")))
+    /// Stopping once the Host has checked the caller and named the target: the Host does it (the desktop and the daemon run the same code),
+    /// the window shows what changed.
+    pub(super) fn stop_planned(&mut self, id: u64, target: moe_host::write::StopTarget, end: bool, reason: &str, cx: &mut Context<Self>) -> String {
+        let text = moe_host::write::stop_message(id, &target, end);
+        let reason = reason.to_string();
+        let moved = self.hcall_async("stop_planned", move |host| host.stop_planned(id, &target, end, &reason).1);
+        cx.spawn(async move |this, cx| {
+            if let Some(Some(moved)) = moved.await {
+                let _ = this.update(cx, |this, cx| this.after_card_moved(moved, cx));
+            }
+            let _ = this.update(cx, |_, cx| cx.notify());
+        })
+        .detach();
+        text
     }
 
     pub(crate) fn stash_image(&mut self, img: Img) -> ImageRef {
@@ -194,9 +190,9 @@ impl Moe {
                 let d = self.deliver_decided(caller, id, message.clone(), images, vec![], "next", how, sender, cx).map_err(refused)?;
                 Ok(DeliveredReply { delivery: d.kind.to_string(), message: d.text }.into())
             }
-            (Command::Cancel { .. }, WritePlan::Stop { id, target }) => Ok(MessageReply { message: self.stop_planned(caller, id, target, false, "", cx) }.into()),
+            (Command::Cancel { .. }, WritePlan::Stop { id, target }) => Ok(MessageReply { message: self.stop_planned(id, target, false, "", cx) }.into()),
             (Command::Stop { end, reason, .. }, WritePlan::Stop { id, target }) => {
-                let text = self.stop_planned(caller, id, target, end.unwrap_or(false), reason.as_deref().unwrap_or("stopped by its orchestrator"), cx);
+                let text = self.stop_planned(id, target, end.unwrap_or(false), reason.as_deref().unwrap_or("stopped by its orchestrator"), cx);
                 Ok(MessageReply { message: text }.into())
             }
             (Command::Archive { .. }, WritePlan::Archive { ids }) => {

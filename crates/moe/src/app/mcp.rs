@@ -149,6 +149,9 @@ impl Moe {
         for effect in effects {
             match effect {
                 moe_host::mcp_serve::UiEffect::Deleted(deleted) => self.forget_deleted(deleted),
+                moe_host::mcp_serve::UiEffect::Moved(moved) => {
+                    self.after_card_moved(moved, cx);
+                }
             }
         }
         cx.notify();
@@ -177,13 +180,6 @@ impl Moe {
                 let prompt = a["prompt"].as_str().ok_or("prompt is required")?.to_string();
                 let key = self.start_session(from, a["title"].as_str(), Some(prompt), a["agent"].as_str(), a["cwd"].as_str().map(PathBuf::from), cx);
                 Ok(json!({"session_id": key, "status": "started"}).to_string())
-            }
-            "stop_session" => {
-                let id = target?;
-                let end = a["end"].as_bool().unwrap_or(false);
-                let reason = a["reason"].as_str().unwrap_or("stopped by its orchestrator");
-                let stop = prep.stop.unwrap_or_else(|| Err("no stop target".into()))?;
-                Ok(self.stop_planned(from, id, stop, end, reason, cx))
             }
             "restart_app" => {
                 tracing::info!(?from, "restart requested by an agent");
