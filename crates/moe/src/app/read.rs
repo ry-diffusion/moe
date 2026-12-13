@@ -14,6 +14,7 @@ use moe_proto::{CardView, Command, ProtoError, Reply, RequestId};
 
 use super::*;
 use crate::client::{BoardMirror, Client, FIRST_PAGE, SessionMirror, Transport};
+#[cfg(test)]
 use moe_host::orchestra::Shown;
 
 type Failure = ProtoError;
@@ -164,6 +165,7 @@ impl Moe {
     }
 
     /// Records a card change for the clients following the board; free when none does.
+    #[cfg(test)]
     pub(crate) fn publish_card(&self, c: &moe_db::Card) {
         if self.hub.board_watched() {
             self.door_publish_card(c, Shown::Lean);

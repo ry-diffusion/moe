@@ -18,4 +18,4 @@ Keep applying them in the shell and have the daemon call the shell: rejected, it
 
 ## Consequences
 
-Easier: one implementation per effect, tested for app/daemon parity. Harder: a daemon now sends messages and runs git on its own (no feature flag: the orchestrator decided against one on card #562). Still only in a window: toasts (UiEffect), clipboard/open/plugin views, the board repaint and watcher list refresh. The daemon does not re-read its board cache on board_dirty (a pre-existing gap, not part of this card). Rollback: revert the commits.
+Easier: one implementation per effect, tested for app/daemon parity. Harder: a daemon now sends messages and runs git on its own (no feature flag: the orchestrator decided against one on card #562). Still only in a window: toasts (UiEffect), clipboard/open/plugin views, the board repaint and watcher list refresh. The daemon's board cache gap on board_dirty is closed by card #602: app and daemon both call `board::reload_board` (the app from the window, the daemon from its pump). Rollback: revert the commits.
