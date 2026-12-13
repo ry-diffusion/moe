@@ -59,7 +59,7 @@ pub enum Actor {
 }
 
 impl Actor {
-    fn stamp(&self, e: &mut AuditEntry) {
+    pub(crate) fn stamp(&self, e: &mut AuditEntry) {
         match self {
             Actor::Host => e.device_name = Some("host".into()),
             Actor::Device { id, name, addr } => {

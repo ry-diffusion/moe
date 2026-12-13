@@ -9,6 +9,11 @@ use std::sync::Arc;
 use super::Moe;
 
 impl Moe {
+    /// A handle to the Host actor for code that runs off the UI thread (the remote listener's project-root lookup, card #546).
+    pub(crate) fn host_handle(&self) -> moe_host::actor::HostHandle {
+        self.host.clone()
+    }
+
     /// A message that changes the Host and does not wait (card #505): owned and `'static`, run on the actor in order. The shell does not
     /// touch `self.snap` here: the actor republishes and wakes the UI, which re-reads the snapshot (see `watch_host`).
     pub(crate) fn hpost(&self, name: &'static str, f: impl FnOnce(&mut moe_host::host::Host) + Send + 'static) {
