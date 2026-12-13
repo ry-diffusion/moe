@@ -247,11 +247,11 @@ fn sleep_scenario(door: Door) -> Slept {
     let project = coordinator.dir.to_path_buf();
     let mut host = Host::new();
     let mut c = connected(1, "c-563s", "coordinator", None, &coordinator);
-    c.cwd = project.clone();
+    c.cwd.clone_from(&project);
     // The cut session is a worker of a card of that project: that is how the sleep finds the orchestrator to tell.
     let card = moe_host::store::with("test: add card", |db| db.add_card(&moe_db::NewCard { project: project.display().to_string(), title: "card".into(), ..Default::default() })).expect("card added");
     let mut w = connected(2, "w-563s", "worker", Some(card), &cut);
-    w.cwd = project.clone();
+    w.cwd.clone_from(&project);
     w.running = true;
     let mut q = connected(3, "q-563s", "chat", None, &queued);
     q.cwd = project;
@@ -306,7 +306,7 @@ fn limits_scenario(door: Door) -> (String, Option<i64>, bool) {
     let card = moe_host::store::with("test: add card", |db| db.add_card(&moe_db::NewCard { project: project.display().to_string(), title: "card".into(), ..Default::default() })).expect("card added");
     let mut host = Host::new();
     let mut c = connected(1, "c-563l", "coordinator", None, &coordinator);
-    c.cwd = project.clone();
+    c.cwd.clone_from(&project);
     let mut w = connected(2, "w-563l", "worker", Some(card), &worker);
     w.cwd = project;
     host.sessions.extend([c, w]);

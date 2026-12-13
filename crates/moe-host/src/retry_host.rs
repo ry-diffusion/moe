@@ -532,6 +532,9 @@ mod tests {
     /// Card #508: the booking, the probe flag and the decision live on the actor; the shell gets what to send through `Done`.
     #[test]
     fn on_the_actor_the_turn_end_books_the_probe_flag_is_a_cas_and_the_send_is_parked() {
+        fn count(h: &Host, text: &str) -> usize {
+            h.session(1).unwrap().t.items.iter().filter(|i| matches!(i, Item::User { text: t, .. } if t == text)).count()
+        }
         use crate::actor::HostActor;
         let _one = ONE_AT_A_TIME.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
         let mut h = worker_host();
@@ -557,9 +560,6 @@ mod tests {
         assert!(first && second);
         // The probe answered (here: by hand, online): the flag clears and the continue is written into the session, once.
         let text = continue_text(&I18n::new(moe_i18n::Lang::En), Transient::Slept);
-        fn count(h: &Host, text: &str) -> usize {
-            h.session(1).unwrap().t.items.iter().filter(|i| matches!(i, Item::User { text: t, .. } if t == text)).count()
-        }
         let (t1, t2) = (text.clone(), text);
         hd.post_named("probed", |h| h.retry_probed(NOW + 32, true));
         let (probing, sent, n) = hd.test_call("after probe", move |h| (h.retry_probing, h.retries[&1].sent.len(), count(h, &t1))).unwrap();
