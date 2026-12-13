@@ -59,7 +59,7 @@ impl Host {
         }
         let r = self.session(to);
         let (title, card) = r.map_or_else(|| (to.to_string(), None), |r| (r.display_title().to_string(), r.card_id));
-        let reply = r.and_then(|r| r.t.last_agent_text()).map(|t| moe_core::text::cut_chars(t, 300)).unwrap_or_default();
+        let reply = r.and_then(|r| r.t.last_agent_text()).map_or_default(|t| moe_core::text::cut_chars(t, 300));
         tracing::warn!(from = %key, to, ?verdict, "repeated identical message not delivered");
         if verdict == Verdict::Escalate {
             let sent = moe_core::text::cut_chars(msg, 300);
