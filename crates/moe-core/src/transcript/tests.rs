@@ -593,3 +593,14 @@ fn a_tool_saved_before_tool_input_still_decodes_and_round_trips() {
     assert!(none.input.is_none());
     assert!(serde_json::to_value(&none).unwrap().get("input").is_none());
 }
+
+#[test]
+fn the_reserved_header_marks_a_question_as_the_users() {
+    let q = |h: &str| Question { header: h.into(), question: "q".into(), multi: false, options: vec![("a".into(), String::new()), ("b".into(), String::new())], previews: vec![] };
+    assert!(q("Usuário").is_users() && q(" user ").is_users() && q("USUARIO").is_users());
+    assert!(!q("Scope").is_users() && !q("").is_users());
+    let mut p = ask(serde_json::json!([{"header": "Scope", "question": "q", "options": [{"label": "a"}, {"label": "b"}]}]));
+    assert!(p.council_answerable());
+    p.questions[0] = q("User");
+    assert!(!p.council_answerable());
+}
