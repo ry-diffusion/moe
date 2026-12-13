@@ -22,15 +22,7 @@ echo $$ > "$LOCK/pid"
 trap 'rm -rf "$LOCK"' EXIT
 # Debug while Moe is under development; PROFILE=release for an optimized build.
 PROFILE="${PROFILE:-debug}"
-if [ "$PROFILE" = release ]; then
-  cargo build --release -p moe
-else
-  # The same effective debug profile as Moe's workers and gates (ADR 0072), so their clones of this target/ find the
-  # same units. A value already in the environment wins.
-  export CARGO_INCREMENTAL="${CARGO_INCREMENTAL:-0}" CARGO_PROFILE_DEV_DEBUG="${CARGO_PROFILE_DEV_DEBUG:-0}"
-  if [ -z "${RUSTC_WRAPPER:-}" ] && command -v sccache >/dev/null 2>&1; then export RUSTC_WRAPPER="$(command -v sccache)"; fi
-  cargo build -p moe
-fi
+if [ "$PROFILE" = release ]; then cargo build --release -p moe; else cargo build -p moe; fi
 # Built-in plugins (TypeScript → wasm); rebuilt when missing or when a source is newer than the build.
 W=assets/plugins/backboard.wasm
 { [ -f "$W" ] && [ -z "$(find plugins/*/src plugins/*/plugin.json plugins/*/locales -newer "$W" 2>/dev/null | head -1)" ]; } || ./scripts/build-plugins.sh

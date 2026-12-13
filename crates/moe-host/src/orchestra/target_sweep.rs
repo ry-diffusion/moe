@@ -176,7 +176,7 @@ pub fn sweep(cards: &[CardRef], integrate_root: &Path, now: u64, policy: Policy,
 
 /// ADR 0072: old unit hashes inside the targets the sweep keeps: worker worktrees (a lane that keeps its target) and
 /// integrate targets, when no build is alive and no integrate is running. The user's checkout target/ is never here.
-/// With `apply` false it only logs what it would remove. Returns the candidates' bytes (freed when `apply`).
+/// With `apply` false (`MOE_PRUNE_UNITS=0`) it only logs what it would remove. Returns the candidates' bytes (freed when `apply`).
 pub fn prune_pass(cards: &[CardRef], integrate_root: &Path, now: u64, policy: Policy, integrate_busy: bool, alive: &dyn Fn(&Path) -> bool, apply: bool) -> u64 {
     use super::unit_prune::{prune, prune_candidates};
     let mut targets: Vec<(PathBuf, PathBuf)> = cards
@@ -202,7 +202,7 @@ pub fn prune_pass(cards: &[CardRef], integrate_root: &Path, now: u64, policy: Po
             tracing::info!(target = %target.display(), hashes = cands.len(), freed_bytes = bytes, "unit prune: target pruned");
         } else {
             total += bytes;
-            tracing::info!(target = %target.display(), hashes = cands.len(), would_free_bytes = bytes, "unit prune (dry run; set MOE_PRUNE_UNITS=1 to delete)");
+            tracing::info!(target = %target.display(), hashes = cands.len(), would_free_bytes = bytes, "unit prune (dry run: MOE_PRUNE_UNITS=0)");
         }
     }
     total
