@@ -146,7 +146,7 @@ impl Moe {
                     return self.error_card(s, idx, err_msg, &p, cx);
                 }
                 let copy_code = i.t("act-copy-content");
-                let streaming_last = s.running() && idx + 1 == s.transcript().items.len();
+                let streaming_last = s.running() && idx + 1 == self.items_of(s).len();
                 let segs = self.get_cached_segments(sid, idx).unwrap_or_else(|| Arc::new(moe_core::segments(text)));
                 v_flex()
                     .w_full()
@@ -259,7 +259,7 @@ impl Moe {
                 .into_any_element(),
             Item::Error { text } => self.error_card(s, idx, text, &p, cx),
             Item::TurnEnd { secs, stop } => {
-                let plan = s.transcript().items.range(0..idx).rev().take_while(|x| !matches!(x, Item::User { .. })).find_map(|x| if let Item::Plan(p) = x { Some(p) } else { None });
+                let plan = self.items_of(s).range(0..idx).rev().take_while(|x| !matches!(x, Item::User { .. })).find_map(|x| if let Item::Plan(p) = x { Some(p) } else { None });
                 h_flex()
                     .gap(z(6.))
                     .text_size(z(13.))
@@ -297,7 +297,7 @@ impl Moe {
             _ => (text.trim().to_string(), vec![]),
         };
         let retry_idx = (!s.running()).then(|| {
-            s.transcript().items.range(0..idx).rposition(|it| matches!(it, Item::User { system: None, .. }))
+            self.items_of(s).rposition_in(0..idx, |it| matches!(it, Item::User { system: None, .. }))
         }).flatten();
         let copy_str = text.trim().to_string();
         h_flex()
@@ -383,7 +383,7 @@ impl Moe {
         let i = &self.i18n;
         let (sid, k, p) = (s.id(), key(s.id(), idx), *p);
         let trimmed = text.trim();
-        let streaming = s.running() && idx + 1 == s.transcript().items.len();
+        let streaming = s.running() && idx + 1 == self.items_of(s).len();
         if trimmed.is_empty() && !streaming {
             return div().into_any_element();
         }
@@ -453,12 +453,12 @@ impl Moe {
     pub(super) fn steps(&self, s: &dyn SessionRead, from: usize, to: usize, p: &Pal, cx: &mut Context<Self>) -> AnyElement {
         let i = &self.i18n;
         let (sid, k, p) = (s.id(), key(s.id(), from), *p);
-        let items = s.transcript().items.range(from..to);
-        let tools: Vec<&Tool> = items.clone().filter_map(|x| if let Item::Tool(t) = x { Some(t) } else { None }).collect();
+        let win = self.items_of(s);
+                let tools: Vec<&Tool> = win.range(from..to).filter_map(|x| if let Item::Tool(t) = x { Some(t) } else { None }).collect();
         // The turn this group belongs to ended if a TurnEnd follows before the next user message.
-        let ended = s.transcript().items.skip_to(to).take_while(|x| !matches!(x, Item::User { .. })).find_map(|x| if let Item::TurnEnd { secs, .. } = x { Some(*secs) } else { None });
+        let ended = win.skip_to(to).take_while(|x| !matches!(x, Item::User { .. })).find_map(|x| if let Item::TurnEnd { secs, .. } = x { Some(*secs) } else { None });
         // Only the newest group is live; earlier ones in a running turn are settled.
-        let live = ended.is_none() && s.running() && to == s.transcript().items.len();
+        let live = ended.is_none() && s.running() && to == win.len();
         // Groups share the first row's transcript index, but disclosure states are independent.
         let group = usize::MAX - 4 - from;
         let open = self.open.contains(&(sid, group)) ^ (self.view_mode == TranscriptView::Verbose);
@@ -496,7 +496,7 @@ impl Moe {
             .on_click(cx.listener(move |this, _, _, cx| this.toggle_open(sid, group, cx)));
         let mut list = v_flex().pt(z(4.)).pl(z(10.)).gap(z(2.)).border_l_1().border_color(p.line);
         if open {
-            for (n, it) in items.clone().enumerate() {
+            for (n, it) in win.range(from..to).enumerate() {
                 if let Item::Tool(t) = it {
                     list = list.child(self.tool(s, from + n, t, &p, cx));
                 }

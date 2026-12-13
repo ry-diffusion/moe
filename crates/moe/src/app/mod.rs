@@ -158,6 +158,9 @@ pub struct Moe {
     pub list: ListState,
     /// What the list was last reset for (session, thinking expanded, view mode).
     pub list_key: Option<(u64, bool, TranscriptView)>,
+    /// Where the list's rows came from last time (the mirror's window or the session's own items) and the item index its first row
+    /// started at: a switch of source resets the list, an older page entering the mirror's window splices rows in before the first one.
+    pub list_head: (bool, usize),
     /// The chat follows new output (mirrors the list's tail-follow). Scrolling up drops it (so a
     /// running turn never pulls the user back down); reaching the bottom again, sending or
     /// switching session brings it back.
@@ -173,7 +176,7 @@ pub struct Moe {
     /// Per session: the items revision and the chat rows built from them.
     /// The band's analysis, kept while its payload is the same `Arc`.
     band_cache: std::cell::RefCell<Option<std::rc::Rc<crate::view::BandInfo>>>,
-    rows_cache: std::cell::RefCell<HashMap<u64, (u64, std::rc::Rc<Vec<(usize, usize)>>)>>,
+    rows_cache: std::cell::RefCell<HashMap<u64, ((bool, u64), std::rc::Rc<Vec<(usize, usize)>>)>>,
     agent_tools_cache: std::cell::RefCell<HashMap<u64, (u64, std::rc::Rc<Vec<usize>>)>>,
     segments_cache: HashMap<(u64, usize), (usize, Arc<Vec<moe_core::Segment>>)>,
     composer_empty: bool,
@@ -190,7 +193,7 @@ pub struct Moe {
     /// The board view's client and the mirror its events keep. Built on first use.
     pub(crate) board_client: Option<(crate::client::Transport, crate::client::BoardMirror)>,
     /// The session follower and the mirror its events keep (ADR 0049, phase 1.6). Built on first use, only with `MOE_HOST_SESSIONS`.
-    session_client: Option<(crate::client::Transport, crate::client::SessionMirror)>,
+    pub(crate) session_client: Option<(crate::client::Transport, crate::client::SessionMirror)>,
     /// `board_prefs` read once per board change (or every 3 s), kept by the shell: the render reads it.
     pub(in crate::app) board_prefs_cache: std::cell::RefCell<HashMap<PathBuf, (u64, Instant, moe_host::host::BoardPrefs)>>,
     /// The commands clients sent the hub that the shell must run (they spawn GPUI work): the actor queues them, the shell drains them on `Change::Hub`.
@@ -387,6 +390,7 @@ impl Moe {
             git_changes: HashMap::new(),
             list: ListState::new(0, gpui::ListAlignment::Top, gpui::px(600.)),
             list_key: None,
+            list_head: (false, 0),
             follow: true,
             open: HashSet::new(),
             toasts: crate::toast::Toasts::new(s.progress_in_header.unwrap_or(true)),

@@ -14,6 +14,7 @@ mod derive_cache;
 mod files;
 mod host_reads;
 mod mirror;
+mod mirror_612;
 mod frame_cost;
 mod wrap_592;
 mod nav;

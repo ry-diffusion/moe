@@ -9,7 +9,7 @@
 use std::path::Path;
 use std::sync::Arc;
 
-use moe_host::read::host_sessions_enabled;
+use moe_proto::client::ItemWindow;
 use moe_proto::{CardView, Command, ProtoError, Reply, RequestId};
 
 use super::*;
@@ -136,7 +136,7 @@ impl Moe {
 
     /// Runs the session mirror up to date: the host pumps, the follower's events and page answers fold in, and the
     /// pages the mirror still wants are asked for (a few rounds at most, so a quiet call costs a check).
-    /// Only with [`host_sessions_enabled`]; the views keep reading `Session::t` until they move (#350).
+    /// Runs only once something built the client (the switch is on); the views read it through `items_of`.
     pub fn sync_session_mirror(&mut self, _cx: &mut Context<Self>) {
         let mut sc = self.session_client.take().unwrap_or_else(|| {
             let mut t = self.hub.connect();
@@ -154,14 +154,34 @@ impl Moe {
         self.session_client = Some(sc);
     }
 
-    #[allow(dead_code)] // the views read it when they move to the client (#350); the tests do now
-    /// The mirror of the sessions, current as of now. `None` while the switch is off.
-    pub fn session_mirror(&mut self, cx: &mut Context<Self>) -> Option<&SessionMirror> {
-        if !host_sessions_enabled() {
-            return None;
+    /// The items of a session as a view reads them: the mirror's window when the host path is on and the mirror holds the session
+    /// (the newest page, plus whatever came after or was asked for), else the session's own transcript. Absolute indices either way.
+    pub fn items_of<'a>(&'a self, s: &'a dyn moe_proto::SessionRead) -> ItemWindow<'a> {
+        match self.session_client.as_ref().and_then(|c| c.1.session(s.key())).filter(|m| m.is_fetched()) {
+            Some(m) => m.window(),
+            None => ItemWindow::whole(&s.transcript().items),
         }
-        self.sync_session_mirror(cx);
-        self.session_client.as_ref().map(|c| &c.1)
+    }
+
+    /// Asks the host for the page before the mirror's window of this session (once: nothing is sent while one is in flight). True when
+    /// the window has older items, whether or not this call sent the request.
+    pub fn ask_older(&mut self, sid: u64) -> bool {
+        let Some(key) = self.sessions().get(sid).map(|s| s.key().to_string()) else { return false };
+        let Some(sc) = self.session_client.as_mut() else { return false };
+        let older = sc.1.session(&key).is_some_and(|m| m.is_fetched() && m.has_older());
+        if older && let Some(cmd) = sc.1.older(&key, moe_proto::client::OLDER_PAGE) {
+            let id = sc.0.send(cmd);
+            sc.1.sent(&key, id);
+        }
+        older
+    }
+
+    /// What changes when [`Self::items_of`] changes: `(from the mirror, revision)`, for caches of what a view derives from the items.
+    pub fn items_rev(&self, s: &dyn moe_proto::SessionRead) -> (bool, u64) {
+        match self.session_client.as_ref().and_then(|c| c.1.session(s.key())).filter(|m| m.is_fetched()) {
+            Some(m) => (true, m.rev()),
+            None => (false, s.transcript().items.rev()),
+        }
     }
 
     /// Records a card change for the clients following the board; free when none does.

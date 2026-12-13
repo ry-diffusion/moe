@@ -170,6 +170,9 @@ fn next_rev() -> u64 {
     NEXT.fetch_add(1, Ordering::Relaxed)
 }
 
+/// The page an older fetch asks for (a view that scrolled to the top of the window).
+pub const OLDER_PAGE: usize = 100;
+
 /// The newest page a first fetch asks for.
 pub const FIRST_PAGE: usize = 100;
 

@@ -194,13 +194,20 @@ impl Moe {
 
     /// The chat's rows (`view::chat::transcript_rows`) of a session, walked again only when its items change.
     pub fn chat_rows(&self, s: &dyn moe_proto::SessionRead) -> std::rc::Rc<Vec<(usize, usize)>> {
-        let rev = s.transcript().items.rev();
+        let rev = self.items_rev(s);
         if let Some((r, rows)) = self.rows_cache.borrow().get(&s.id())
             && *r == rev
         {
             return rows.clone();
         }
-        let rows = std::rc::Rc::new(crate::view::transcript_rows(&s.transcript().items));
+        let win = self.items_of(s);
+        let mut rows = crate::view::rows_in(win);
+        // A window that starts mid-transcript can open with the tail of a run (tools, an answer) whose head is older: drawn alone it would
+        // be a wrong row that changes when the older page lands. It stays out until the head is here.
+        if win.has_older() && rows.first().is_some_and(|&(a, _)| matches!(win.get(a), Some(moe_core::Item::Tool(_) | moe_core::Item::Agent { .. }))) {
+            rows.remove(0);
+        }
+        let rows = std::rc::Rc::new(rows);
         self.rows_cache.borrow_mut().insert(s.id(), (rev, rows.clone()));
         rows
     }
