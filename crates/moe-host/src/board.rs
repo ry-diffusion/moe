@@ -224,6 +224,70 @@ impl Host {
     }
 }
 
+impl Host {
+    /// Hands what a snapshot changed to the board's followers (the cards that differ, a resync for a vanished one), asks for the consequences
+    /// of the new board and queues an Autopilot tick. The same for the app and the daemon (card #602).
+    pub fn publish_applied(&mut self, hub: &crate::hub::Hub, applied: &Applied) {
+        for c in &applied.changed {
+            if hub.board_watched() {
+                hub.card_changed(self.card_view(c, &crate::orchestra::Shown::Lean));
+            }
+        }
+        if applied.resync {
+            hub.board_resync();
+        }
+        self.consequences_ensure(&applied.cards, &applied.revs);
+        self.autopilot_soon();
+    }
+}
+
+/// Re-reads the board on moe-io, in order after every queued write (a plain read connection could miss a `send` that has not landed and put
+/// the old lane back), and installs it in the Host's caches. Bursts coalesce into one more read; a snapshot read before an in-place edit of
+/// the cards cache is dropped and read again. The one reload both the app (window) and the daemon run on `Done::board_dirty` (card #602).
+pub async fn reload_board(h: &crate::actor::HostHandle, hub: &crate::hub::Hub) {
+    let started = h
+        .call_async("board_refresh_request", |host| {
+            if host.board_inflight {
+                host.board_again = true;
+                return false;
+            }
+            host.board_inflight = true;
+            true
+        })
+        .await;
+    if started != Some(true) {
+        return;
+    }
+    loop {
+        let Some(edits) = h.call_async("board_card_edits", |host| host.card_edits).await else { return };
+        let snap = crate::store::call("board snapshot", |db| build_board_snapshot(db)).await;
+        let watched = hub.board_watched();
+        let hub2 = hub.clone();
+        let landed = h
+            .call_async("board_apply_snapshot", move |host| {
+                let current = edits == host.card_edits;
+                let mut again = std::mem::take(&mut host.board_again);
+                match snap {
+                    Some(snap) if current => {
+                        let applied = host.apply_board_snapshot(snap, watched);
+                        host.publish_applied(&hub2, &applied);
+                    }
+                    Some(_) => again = true,
+                    None => {}
+                }
+                if !again {
+                    host.board_inflight = false;
+                }
+                again
+            })
+            .await;
+        match landed {
+            Some(true) => {}
+            _ => return,
+        }
+    }
+}
+
 #[cfg(test)]
 mod snapshot_tests {
     use super::*;

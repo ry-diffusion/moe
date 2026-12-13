@@ -81,17 +81,6 @@ impl Moe {
         }
     }
 
-    /// Publishes what a board snapshot changed (the Host applied it): the cards that differ go to the board's followers, a vanished card
-    /// asks them to resync.
-    pub(crate) fn publish_applied(&mut self, applied: &moe_host::board::Applied) {
-        for c in &applied.changed {
-            self.publish_card(c);
-        }
-        if applied.resync {
-            self.hub.board_resync();
-        }
-    }
-
     /// Opens the worker session for card `#id`, or its project board if no worker session exists.
     pub fn open_card_ref(&mut self, id: i64, cx: &mut Context<Self>) {
         let target = self.door_card_target(id);
