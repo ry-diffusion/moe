@@ -1791,12 +1791,13 @@ mod tests {
     fn an_edit_after_load_is_written_and_only_the_edit() {
         let (_p, path, loaded) = launch_db("quit-seeded-edit", 2, 3);
         let mut sessions = launch(&path, &loaded);
-        sessions[0].t.push_user("after load".into(), vec![]);
+        // By key: the rows' order is not the seeding order, so `sessions[0]` may be `loaded[1]`.
+        sessions.iter_mut().find(|s| s.key == loaded[0]).unwrap().t.push_user("after load".into(), vec![]);
         sessions.iter_mut().find(|s| s.key.ends_with("row-0")).unwrap().title = "renamed row".into();
         let stats = quit_through_writer(&path, &sessions);
         assert_eq!((stats.row_writes, stats.full_saves), (1, 1), "the edited transcript and the renamed row only");
         let db = Db::open(&path).unwrap();
-        assert_eq!(load(&db, &sessions[0].key).items.len(), 121);
+        assert_eq!(load(&db, &loaded[0]).items.len(), 121);
         assert_eq!(load(&db, &loaded[1]).items.len(), 120);
         assert!(db.session_rows().unwrap().iter().any(|r| r.title == "renamed row"));
     }
