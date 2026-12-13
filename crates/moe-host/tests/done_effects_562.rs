@@ -174,3 +174,83 @@ fn the_rollout_setting_turns_off_the_daemons_new_expiry_effects_only() {
     assert!(daemon.worker_halted && daemon.lane == "inbox", "it still fences the worker");
     assert!(app.coordinator_prompts.contains("lost the lease"), "the app ignores the switch");
 }
+
+// ---- effect 2: the ADR commits that waited behind an integrate ----
+
+fn git_in(d: &std::path::Path, args: &[&str]) -> String {
+    let out = std::process::Command::new("git").args(args).current_dir(d).env("GIT_CONFIG_GLOBAL", "/dev/null").env("GIT_CONFIG_SYSTEM", "/dev/null").output().expect("git runs");
+    assert!(out.status.success(), "git {args:?}: {}", String::from_utf8_lossy(&out.stderr));
+    String::from_utf8_lossy(&out.stdout).trim().to_string()
+}
+
+/// A repo with one commit and an ADR file written but not committed (it waited behind the integrate).
+fn repo_with_waiting_adr(name: &str) -> (moe_tmp::TempPath, moe_host::orchestra::AdrCommit) {
+    let d = moe_tmp::TempPath::new(name, "");
+    let _ = std::fs::remove_dir_all(&d);
+    std::fs::create_dir_all(d.join("docs/adr")).unwrap();
+    git_in(&d, &["init", "-q", "-b", "main"]);
+    for kv in [["user.name", "t"], ["user.email", "t@t"], ["commit.gpgsign", "false"]] {
+        git_in(&d, &["config", kv[0], kv[1]]);
+    }
+    std::fs::write(d.join("a"), "a").unwrap();
+    git_in(&d, &["add", "a"]);
+    git_in(&d, &["commit", "-qm", "init"]);
+    let file = d.join("docs/adr/0001-x.md");
+    std::fs::write(&file, "# x\n").unwrap();
+    // Something else is dirty: only the ADR may be committed, never someone else's work.
+    std::fs::write(d.join("other"), "wip").unwrap();
+    (d, moe_host::orchestra::AdrCommit { touched: vec![file], msg: "docs(adr): 0001 x".into() })
+}
+
+/// What an ADR commit leaves: the log of the repo and what stays uncommitted.
+fn adr_outcome(door: Door, ends: usize, tag: &str) -> (String, String) {
+    let (d, commit) = repo_with_waiting_adr(tag);
+    let mut host = door.host();
+    host.adr_deferred.push((d.to_path_buf(), None, commit));
+    for _ in 0..ends {
+        for t in host.run_deferred_adr_commits() {
+            t.join().unwrap();
+        }
+    }
+    let out = (git_in(&d, &["log", "--format=%s"]), git_in(&d, &["status", "--porcelain"]));
+    let _ = std::fs::remove_dir_all(&d);
+    out
+}
+
+#[test]
+fn the_app_and_the_daemon_commit_the_same_adr_and_only_the_adr() {
+    let _one = ONE_AT_A_TIME.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+    let app = adr_outcome(Door::App, 1, "moe-562-adr-app");
+    let daemon = adr_outcome(Door::Daemon, 1, "moe-562-adr-daemon");
+    assert_eq!(app.0, "docs(adr): 0001 x\ninit");
+    assert_eq!(app.1, "?? other", "someone else's work is not committed");
+    assert_eq!(app, daemon, "the daemon reaches the app's state");
+}
+
+#[test]
+fn a_second_end_commits_no_adr_twice() {
+    let _one = ONE_AT_A_TIME.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+    for (door, tag) in [(Door::App, "moe-562-adr-twice-app"), (Door::Daemon, "moe-562-adr-twice-daemon")] {
+        assert_eq!(adr_outcome(door, 2, tag), adr_outcome(door, 1, tag), "{door:?}: the list was drained by the first end");
+    }
+}
+
+#[test]
+fn the_rollout_setting_leaves_a_daemons_adr_commits_deferred() {
+    let _one = ONE_AT_A_TIME.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+    moe_host::store::set_setting("test: flag", "daemon-done-effects", "0");
+    let (d, commit) = repo_with_waiting_adr("moe-562-adr-flag");
+    let (mut daemon, mut app) = (Door::Daemon.host(), Door::App.host());
+    daemon.adr_deferred.push((d.to_path_buf(), None, commit));
+    assert!(daemon.run_deferred_adr_commits().is_empty());
+    assert_eq!(daemon.adr_deferred.len(), 1, "kept for later");
+    assert_eq!(git_in(&d, &["log", "--format=%s"]), "init");
+    // A window's Host ignores the switch.
+    app.adr_deferred = std::mem::take(&mut daemon.adr_deferred);
+    for t in app.run_deferred_adr_commits() {
+        t.join().unwrap();
+    }
+    moe_host::store::set_setting("test: flag reset", "daemon-done-effects", "");
+    assert_eq!(git_in(&d, &["log", "--format=%s"]), "docs(adr): 0001 x\ninit");
+    let _ = std::fs::remove_dir_all(&d);
+}

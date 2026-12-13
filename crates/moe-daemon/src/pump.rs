@@ -102,7 +102,6 @@ fn apply(h: &HostHandle, hub: &moe_host::hub::Hub, done: Done) {
     if !done.sleep_effects.is_empty() || !done.limits_polled.is_empty() {
         tracing::debug!(toasts = done.sleep_effects.len(), polls = done.limits_polled.len(), "daemon: window-only sleep and limits effects dropped");
     }
-    skip("integrated", done.integrated.len());
     skip("ui_effects", done.ui_effects.len());
     // The Host already ran every move (gates, notices, stops); the hub's clients see the card.
     for moved in done.card_moves {

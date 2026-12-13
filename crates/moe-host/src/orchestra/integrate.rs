@@ -261,23 +261,27 @@ impl Host {
             self.adr_deferred.push((project, card, commit));
             return true;
         }
-        let spawned = std::thread::Builder::new().name("moe-adr-commit".into()).spawn(move || {
-            if let Err(e) = super::adr::commit_adr_retrying(&project, &commit) {
-                tracing::warn!(error = %e, "ADR commit failed");
-                if let Some(c) = card {
-                    crate::store::log_card("adr note", c, "note", &format!("ADR commit failed, commit it by hand: {e}"));
-                }
-            }
-        });
-        if let Err(e) = spawned {
-            tracing::error!(error = %e, "ADR commit thread did not start");
-        }
+        spawn_adr_commit(project, card, commit);
         false
     }
 
     /// The ADR commits that waited behind the integrate: the checkout is free again.
     pub fn take_adr_commits(&mut self) -> Vec<(PathBuf, Option<i64>, super::AdrCommit)> {
         std::mem::take(&mut self.adr_deferred)
+    }
+
+    /// Runs the ADR commits that waited behind an integrate, on the Host (card #562, ADR 0067): each one on its own thread, off the actor,
+    /// so the app and the daemon commit the same files. Draining the list is what makes it idempotent: a second end finds nothing to commit.
+    /// Setting `daemon-done-effects` at 0 leaves them deferred on a daemon (they go out with a later integrate's end, or once it is on).
+    /// Returns the threads, for a test to join; an end drops them.
+    pub fn run_deferred_adr_commits(&mut self) -> Vec<std::thread::JoinHandle<()>> {
+        if !self.done_effects_on() {
+            if !self.adr_deferred.is_empty() {
+                tracing::warn!(n = self.adr_deferred.len(), "daemon: ADR commits stay deferred (setting daemon-done-effects is 0)");
+            }
+            return vec![];
+        }
+        self.take_adr_commits().into_iter().filter_map(|(project, card, commit)| spawn_adr_commit(project, card, commit)).collect()
     }
 
     /// After the card reached done: its lease is released and its worktree is swept (by the shell, off the UI thread).
@@ -289,15 +293,28 @@ impl Host {
     }
 }
 
+/// Commits one ADR on its own thread (retrying once on a lock); a failure is a note on the card, never a panic.
+fn spawn_adr_commit(project: PathBuf, card: Option<i64>, commit: super::AdrCommit) -> Option<std::thread::JoinHandle<()>> {
+    let spawned = std::thread::Builder::new().name("moe-adr-commit".into()).spawn(move || {
+        if let Err(e) = super::adr::commit_adr_retrying(&project, &commit) {
+            tracing::warn!(error = %e, "ADR commit failed");
+            if let Some(c) = card {
+                crate::store::log_card("adr note", c, "note", &format!("ADR commit failed, commit it by hand: {e}"));
+            }
+        }
+    });
+    spawned.map_err(|e| tracing::error!(error = %e, "ADR commit thread did not start")).ok()
+}
+
 /// How the Host runs the merge and the gates of an [`IntegrateJob`]: the real one is [`IntegrateJob::run`] (a gate slot thread); a test gives a gate it controls.
 pub type IntegrateRunner = Box<dyn FnOnce(IntegrateJob) -> std::pin::Pin<Box<dyn std::future::Future<Output = Result<String, String>> + Send>> + Send>;
 
-/// What an integrate's end asks of the shell (card #511). The Host already decided and did the rest (the moves, the cleanups, the report):
-/// this is only what needs the shell's window or its sessions.
+/// What an integrate's end tells the shell (card #511): it ended, repaint. The Host already decided and did the rest (the moves, the cleanups,
+/// the report, and since card #562 the ADR commits): nothing is left that only a window can run.
 #[derive(Default)]
 pub struct IntegrateEnd {
-    /// The ADR commits that waited behind the integrate: the checkout is free again, the shell runs each one off the UI thread.
-    pub adr_commits: Vec<(PathBuf, Option<i64>, super::AdrCommit)>,
+    /// How many ADR commits the Host started at this end.
+    pub adr_commits_started: usize,
 }
 
 impl Host {
@@ -339,7 +356,7 @@ impl Host {
     /// told. The shell gets the ADR commits, the card moves and a toast, all parked.
     pub fn integrate_end(&mut self, id: i64, project: &Path, r: Result<String, String>) {
         let outcome = self.integrated(id, project, r);
-        let end = IntegrateEnd { adr_commits: self.take_adr_commits() };
+        let end = IntegrateEnd { adr_commits_started: self.run_deferred_adr_commits().len() };
         let mut toast = None;
         match outcome {
             IntegrateOutcome::Landed { .. } => {
