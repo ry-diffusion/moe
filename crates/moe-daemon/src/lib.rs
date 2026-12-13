@@ -14,6 +14,7 @@ pub mod mcp;
 pub mod net;
 pub mod policy;
 mod pump;
+pub mod remote;
 pub mod secret;
 pub mod service;
 
@@ -150,8 +151,7 @@ pub fn run(opts: &Options) -> Result<(), DaemonError> {
     Ok(())
 }
 
-/// Opens the server, or says why not. It needs a device already paired: with none, every token would be refused anyway, and a listener
-/// nobody can use is a surface for nothing.
+/// Opens the server, or says why not (the rules live in [`remote::open_listener`], shared with the desktop's Settings action).
 fn start_server(hub: &moe_host::hub::Hub, handle: &moe_host::actor::HostHandle, port: u16, data_dir: &std::path::Path) -> (Option<net::Server>, Option<String>) {
     let refuse = |why: String| {
         tracing::warn!("--listen given, but no listener is opened: {why}");
@@ -162,15 +162,9 @@ fn start_server(hub: &moe_host::hub::Hub, handle: &moe_host::actor::HostHandle, 
         Err(e) => return refuse(format!("the device store did not open: {e}")),
     };
     let auth = auth::Auth::new(db, auth::system_clock(), auth::AuthConfig::default(), Some(cli::audit_file(data_dir)));
-    if auth.device_count() == 0 {
-        return refuse("no device is paired; run `moe-daemon pair` first".into());
-    }
-    let mut cfg = net::Config::new(auth, net::Role::Main);
-    let h = handle.clone();
-    cfg.project_roots = Some(std::sync::Arc::new(move || h.call("project_roots", |host| host.projects.clone()).unwrap_or_default()));
-    match net::start(hub.clone(), port, cfg) {
+    match remote::open_listener(hub, remote::roots_of(handle), port, &auth) {
         Ok(s) => (Some(s), None),
-        Err(e) => refuse(format!("bind: {e}")),
+        Err(e) => refuse(e.to_string()),
     }
 }
 

@@ -32,6 +32,7 @@ moe-mcp.workspace = true
 moe-proto.workspace = true
 moe-ui.workspace = true
 moe-host.workspace = true
+moe-daemon.workspace = true
 moe-adapters.workspace = true
 moe-plugins.workspace = true
 moe-db.workspace = true
@@ -64,6 +65,8 @@ windows-sys = { version = "0.61", features = [
 [dev-dependencies]
 moe-host = { workspace = true, features = ["test-support"] }
 moe-tmp = { path = "../moe-tmp" }
+# Card #546: the Settings test opens a real WebSocket to the listener it turned on.
+tungstenite.workspace = true
 # Headless UI tests (TestAppContext / VisualTestContext).
 gpui = { workspace = true, features = ["web-threads", "test-support"] }
 rusqlite.workspace = true
