@@ -455,7 +455,12 @@ fn wait_card_moved(h: &HostHandle, changes: &mut futures::channel::mpsc::Unbound
         if done.card_moves.iter().any(|m| m.card.id == id && m.card.lane == lane) {
             return;
         }
-        let Some(_) = futures::executor::block_on(changes.next()) else { panic!("the Host stopped before card #{id} reached {lane}") };
+        // A broken effect must fail, not hang: 30 s without a change is a failure.
+        let next = smol::block_on(smol::future::or(async { changes.next().await }, async {
+            smol::Timer::after(Duration::from_secs(30)).await;
+            None
+        }));
+        assert!(next.is_some(), "card #{id} never reached {lane}");
     }
 }
 
