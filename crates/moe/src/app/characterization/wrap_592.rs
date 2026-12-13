@@ -7,7 +7,7 @@ use moe_host::session::Session;
 
 use super::moe;
 
-const MSG: &str = "goes through the window's create_session/send_user and requires a prompt; the daemon already has its own in daemon/mc, so a second path would only drift apart from it over time";
+const MSG: &str = "#561 question (I keep working meanwhile): I read start_session as a tool that goes through the window's create_session/send_user and requires a prompt; the daemon already has its own in daemon/mc, so a second path would only drift apart from it over time";
 
 fn tool_call(input: serde_json::Value) -> serde_json::Value {
     serde_json::json!({"sessionId": "s", "update": {"sessionUpdate": "tool_call", "toolCallId": "t1", "title": "mcp__moe__send_message", "kind": "other", "status": "completed",
@@ -31,7 +31,9 @@ fn a_message_card_wraps_inside_the_window(cx: &mut gpui::TestAppContext) {
         id
     });
     vcx.simulate_resize(gpui::size(gpui::px(1523.), gpui::px(1000.)));
+    m.update(vcx, |m, _| m.sidebar_open = true);
     let width = f32::from(vcx.update(|w, _| w.viewport_size().width));
+    let mut heights = vec![];
     for open in [false, true] {
         m.update(vcx, |m, cx| {
             if open {
@@ -46,11 +48,14 @@ fn a_message_card_wraps_inside_the_window(cx: &mut gpui::TestAppContext) {
         let d = vcx.debug_bounds("mc-detail").expect("the detail was drawn");
         eprintln!("detail {d:?}");
         assert!(f32::from(d.origin.x + d.size.width) <= f32::from(b.origin.x + b.size.width) - 10. + 0.5, "the detail runs into the card border (open={open}): {d:?} in {b:?}");
+        heights.push(f32::from(d.size.height));
         let u = vcx.debug_bounds("ub").expect("the user bubble was drawn");
         eprintln!("user bubble {u:?}");
         assert!(f32::from(u.origin.x + u.size.width) <= width + 0.5, "the bubble runs past the window (open={open}): {u:?}");
         assert!(f32::from(b.origin.x + b.size.width) <= width + 0.5, "the card runs past the window (open={open}): {b:?}");
     }
+    // Closed, the preview is at most two lines (ending in an ellipsis, `text_ellipsis`); open, all of it.
+    assert!(heights[0] < heights[1], "the closed preview is clamped: {heights:?}");
 }
 
 #[gpui::test]

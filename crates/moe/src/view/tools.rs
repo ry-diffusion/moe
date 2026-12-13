@@ -168,7 +168,7 @@ impl Moe {
                 ),
             )
             .when_some(c.detail.clone(), |d, t| {
-                d.child(div().debug_selector(|| "mc-detail".into()).ml(z(23.)).text_size(z(13.)).line_height(z(18.)).text_color(if c.failed { p.red } else { p.subtle }).when(!open, |d| d.line_clamp(2)).child(t)).when(!has_more, |d| d)
+                d.child(div().debug_selector(|| "mc-detail".into()).ml(z(23.)).text_size(z(13.)).line_height(z(18.)).text_color(if c.failed { p.red } else { p.subtle }).when(!open, |d| d.line_clamp(2).text_ellipsis()).child(t)).when(!has_more, |d| d)
             })
             .into_any_element()
     }
