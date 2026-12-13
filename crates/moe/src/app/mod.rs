@@ -642,6 +642,10 @@ impl Moe {
             cx.notify();
             return;
         };
+        if moe_host::read::host_sessions_enabled() {
+            self.search_on_host(false, generation, query, 40, cx);
+            return;
+        }
         cx.spawn(async move |this, cx| {
             cx.background_executor().timer(Duration::from_millis(150)).await;
             // UI thread: refresh only the changed session snapshots (Arc'd texts), then hand them off.
@@ -676,6 +680,39 @@ impl Moe {
         cx.notify();
     }
 
+    /// The sidebar (or archived) search as a query to the host (card #612): after the same 150 ms debounce it asks `SearchSessions`, which the
+    /// host answers over every item of every session, and applies the hits unless a newer keystroke superseded them. The view holds no
+    /// snapshot of the texts.
+    fn search_on_host(&mut self, archived: bool, generation: u64, query: String, limit: usize, cx: &mut Context<Self>) {
+        cx.spawn(async move |this, cx| {
+            cx.background_executor().timer(Duration::from_millis(150)).await;
+            let Ok(Some(task)) = this.update(cx, |this, cx| {
+                let current = if archived { this.arch_search.generation } else { this.sb_search.generation };
+                (current == generation).then(|| this.read_command(&moe_proto::Command::SearchSessions { query: query.clone(), archived_only: archived, limit }, None, cx))
+            }) else {
+                return;
+            };
+            let Ok(reply) = task.await else { return };
+            let Ok(found) = reply.into_response::<moe_proto::SearchHits>() else { return };
+            let _ = this.update(cx, |this, cx| {
+                let hits: Vec<crate::search::SessionHit> = found
+                    .hits
+                    .into_iter()
+                    .filter_map(|h| {
+                        let sid = this.sessions().by_key(&h.session_id)?.id();
+                        Some(crate::search::SessionHit { sid, title: h.title, snippet: h.snippet, archived: h.archived, match_count: h.match_count })
+                    })
+                    .collect();
+                let applied = if archived { this.arch_search.apply(generation, query, hits) } else { this.sb_search.apply(generation, query, hits) };
+                if applied {
+                    cx.notify();
+                }
+            });
+        })
+        .detach();
+        cx.notify();
+    }
+
     /// Same as `sidebar_search_changed`, scoped to archived sessions (#326): only their snapshots are
     /// kept, and the hits are not capped at 40 because the list renders lazily.
     pub fn archived_search_changed(&mut self, cx: &mut Context<Self>) {
@@ -684,6 +721,10 @@ impl Moe {
             cx.notify();
             return;
         };
+        if moe_host::read::host_sessions_enabled() {
+            self.search_on_host(true, generation, query, usize::MAX, cx);
+            return;
+        }
         cx.spawn(async move |this, cx| {
             cx.background_executor().timer(Duration::from_millis(150)).await;
             let Ok(Some(snaps)) = this.update(cx, |this, _| {

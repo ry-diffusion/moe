@@ -37,6 +37,17 @@ pub enum Command {
         before: Option<usize>,
         limit: usize,
     },
+    /// What a view derives from a whole transcript (the subagent tool calls, the files the diffs touched), computed by the host over every
+    /// item so a client that holds only a page of the transcript shows the same thing (card #612).
+    GetSessionDigest { session_id: String },
+    /// The sidebar search: sessions by title, branch, folder and message content, over every session the host holds (card #612).
+    SearchSessions {
+        query: String,
+        /// Only the archived sessions.
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        archived_only: bool,
+        limit: usize,
+    },
     /// MCP `board_list`.
     BoardSnapshot {
         #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -214,7 +225,7 @@ pub enum Command {
 impl Command {
     /// Every `type` string, in declaration order. Golden fixtures must cover each one.
     pub const KINDS: &'static [&'static str] = &[
-        "list_projects", "list_sessions", "get_session", "get_transcript_page", "board_snapshot", "get_card", "get_blob", "list_dir",
+        "list_projects", "list_sessions", "get_session", "get_transcript_page", "get_session_digest", "search_sessions", "board_snapshot", "get_card", "get_blob", "list_dir",
         "new_session", "send", "steer", "cancel", "answer_permission", "stop", "archive", "upload_blob",
         "move_card", "decide_card", "acknowledge_consequences",
         "set_autopilot", "set_gate", "set_fsd", "set_council_pick", "council_overturn",
@@ -231,6 +242,8 @@ impl Command {
             Command::ListSessions { .. } => "list_sessions",
             Command::GetSession { .. } => "get_session",
             Command::GetTranscriptPage { .. } => "get_transcript_page",
+            Command::GetSessionDigest { .. } => "get_session_digest",
+            Command::SearchSessions { .. } => "search_sessions",
             Command::BoardSnapshot { .. } => "board_snapshot",
             Command::GetCard { .. } => "get_card",
             Command::GetBlob { .. } => "get_blob",

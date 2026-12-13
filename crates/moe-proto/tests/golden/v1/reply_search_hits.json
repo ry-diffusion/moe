@@ -1,0 +1,21 @@
+{
+  "data": {
+    "data": {
+      "hits": [
+        {
+          "archived": false,
+          "match_count": 2,
+          "session_id": "a1b2c3",
+          "snippet": "…OAuth token…",
+          "title": "Fix auth"
+        }
+      ]
+    },
+    "id": "c-1",
+    "kind": "search_hits"
+  },
+  "seq": 42,
+  "ts": 1780000000000,
+  "type": "result",
+  "v": 1
+}

@@ -124,6 +124,12 @@ impl Host {
                 let items: Vec<IndexedItem> = s.t.items.range(start..end).enumerate().map(|(i, item)| IndexedItem { index: start + i, item: item.clone() }).collect();
                 Ok(TranscriptPage { items, total, has_more: start > 0, loaded: s.transcript_loaded }.into())
             }
+            Command::GetSessionDigest { session_id } => {
+                let id = self.resolve_session(session_id, caller).map_err(not_found)?;
+                let s = self.sessions.iter().find(|s| s.id == id).ok_or_else(|| not_found("no such session".into()))?;
+                Ok(crate::search::digest_of(s).into())
+            }
+            Command::SearchSessions { query, archived_only, limit } => Ok(crate::search::search_sessions(&self.sessions, query, *limit, *archived_only).into()),
             Command::BoardSnapshot { project, card, lanes, all } => {
                 let q = BoardQuery { all: all.unwrap_or(false), card: *card, lanes: (!lanes.is_empty()).then(|| lanes.iter().map(|l| l.code().to_string()).collect()) };
                 Ok(BoardSnapshotReply { version: board_version, cards: self.card_views(project.as_deref(), &q) }.into())
@@ -154,6 +160,7 @@ impl Host {
         let key = match cmd {
             Command::GetTranscriptPage { session_id, .. } => session_id,
             Command::GetSession { session_id, since_item: Some(_) } => session_id,
+            Command::GetSessionDigest { session_id } => session_id,
             _ => return None,
         };
         let id = self.resolve_session(key, None).ok()?;

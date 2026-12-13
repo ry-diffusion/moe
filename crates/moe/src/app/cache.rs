@@ -118,24 +118,7 @@ impl Moe {
 /// that grow in place included) and the folder the paths are relative to.
 pub type ReviewKey = (u64, std::path::PathBuf);
 
-/// Per-file (path, added, removed) over every diff of the session, paths relative to `cwd`.
-pub fn review_files(t: &moe_core::Transcript, cwd: &std::path::Path) -> Vec<(String, usize, usize)> {
-    let prefix = format!("{}/", cwd.display());
-    let mut files: Vec<(String, usize, usize)> = vec![];
-    for d in t.tools().flat_map(|t| &t.diffs) {
-        let (r, a) = d.stats();
-        let path = d.path.replace(&prefix, "");
-        match files.iter_mut().find(|f| f.0 == path) {
-            Some(f) => {
-                f.1 += a;
-                f.2 += r;
-            }
-            None => files.push((path, a, r)),
-        }
-    }
-    files
-}
-
+pub use moe_host::search::review_files;
 
 impl Moe {
     /// Settings live in SQLite, so they're read once per board change (or every 3 s, for the global picks the

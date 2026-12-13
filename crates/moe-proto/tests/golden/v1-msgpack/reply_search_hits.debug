@@ -1,0 +1,27 @@
+Envelope {
+    v: ProtoVersion(
+        1,
+    ),
+    seq: 42,
+    ts: 1780000000000,
+    event: Reply {
+        id: RequestId(
+            1,
+        ),
+        reply: SearchHits(
+            SearchHits {
+                hits: [
+                    SearchHit {
+                        session_id: "a1b2c3",
+                        title: "Fix auth",
+                        snippet: Some(
+                            "…OAuth token…",
+                        ),
+                        archived: false,
+                        match_count: 2,
+                    },
+                ],
+            },
+        ),
+    },
+}
