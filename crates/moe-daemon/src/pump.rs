@@ -46,17 +46,17 @@ pub fn start(h: &HostHandle, hub: moe_host::hub::Hub) -> Pump {
     let thread = std::thread::Builder::new()
         .name("moe-daemon-pump".into())
         .spawn(move || {
-            futures::executor::block_on(async move {
-                let (mut changes, mut stopped) = (changes, stopped);
-                loop {
-                    match futures::future::select(changes.next(), &mut stopped).await {
-                        futures::future::Either::Left((Some(Change::Done), _)) => drain(&handle, &hub),
-                        futures::future::Either::Left((Some(_), _)) => {}
-                        _ => break,
-                    }
+            // Only the wait for the next change is awaited: `drain` waits for the Host itself (`Ask`), which must not nest in an executor.
+            let (mut changes, mut stopped) = (changes, stopped);
+            loop {
+                let next = futures::executor::block_on(futures::future::select(changes.next(), &mut stopped));
+                match next {
+                    futures::future::Either::Left((Some(Change::Done), _)) => drain(&handle, &hub),
+                    futures::future::Either::Left((Some(_), _)) => {}
+                    _ => break,
                 }
-                drain(&handle, &hub);
-            });
+            }
+            drain(&handle, &hub);
         })
         .map_err(|e| tracing::error!(error = %e, "daemon pump did not start"))
         .ok();
@@ -113,6 +113,16 @@ fn apply(h: &HostHandle, hub: &moe_host::hub::Hub, done: Done) {
             moe_host::store::apply_settings(rows, started);
         }
         h.post(|host| host.settings_inflight = false);
+    }
+    if done.board_dirty {
+        // The app reloads its board cache through the window; the daemon runs the same reload, so board reads after a Done effect on the Host
+        // (a move, a spawn, an expired lease) never see the lanes from before it (card #602). The reload takes the actor in turns, so it
+        // runs off the pump's thread.
+        let (h, hub) = (h.clone(), hub.clone());
+        let spawned = std::thread::Builder::new().name("moe-daemon-board".into()).spawn(move || futures::executor::block_on(moe_host::board::reload_board(&h, &hub)));
+        if let Err(e) = spawned {
+            tracing::error!(error = %e, "daemon board reload did not start");
+        }
     }
     for l in done.loaded {
         let ids = h.call("apply_loaded", move |host| host.apply_loaded(l.transcripts)).unwrap_or_default();
@@ -194,5 +204,40 @@ fn listen(h: &HostHandle, sid: u64, generation: u64, mut events: futures::channe
     });
     if let Err(e) = spawned {
         tracing::error!(sid, error = %e, "agent event listener did not start");
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use moe_host::actor::HostActor;
+
+    /// Card #602: a move applied on the Host (the database changes, `board_dirty` is parked) shows in the daemon's board cache, the lanes a
+    /// `board_list` and the hub answer from, without anything else reloading it. The in-memory store; no moe.db is touched.
+    #[test]
+    fn a_move_on_the_host_reaches_the_daemons_board_cache_on_board_dirty() {
+        let actor = HostActor::start(Host::new());
+        let h = actor.handle();
+        let hub = moe_host::hub::Hub::default();
+        let pump = start(&h, hub);
+
+        let project = "/tmp/p-602";
+        let id = moe_host::store::with("test: add", |db| db.add_card(&moe_db::NewCard { project: project.into(), title: "t".into(), ..Default::default() })).expect("card added");
+        let card = moe_host::store::with("test: card", move |db| db.card(id)).unwrap();
+        h.test_call("cache", move |host| host.put_card_in_cache(&card)).unwrap();
+        let lane = |h: &HostHandle| h.test_read("lane", move |host| host.cards_by_id.get(&id).map(|c| c.lane.clone())).unwrap();
+        assert_eq!(lane(&h).as_deref(), Some("inbox"));
+
+        moe_host::store::with("test: move", move |db| db.move_card(id, "building", None, Some("n"))).expect("moved");
+        h.post(Host::board_dirty);
+
+        let deadline = std::time::Instant::now() + Duration::from_secs(10);
+        while lane(&h).as_deref() != Some("building") && std::time::Instant::now() < deadline {
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        assert_eq!(lane(&h).as_deref(), Some("building"), "the cache took the lane the Host moved the card to");
+        let sorted = h.test_read("sorted", move |host| host.cards_sorted.iter().find(|c| c.id == id).map(|c| c.lane.clone())).unwrap();
+        assert_eq!(sorted.as_deref(), Some("building"));
+        pump.stop();
     }
 }

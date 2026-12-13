@@ -178,6 +178,7 @@ impl Moe {
 
     /// A card changed: the Host builds its board view (it keeps the blockers, frames and persona beside the card) and records it for the
     /// clients following the board. Posted (card #535): the view is built where its parts live and nobody waits for it.
+    #[cfg(test)]
     pub(crate) fn door_publish_card(&self, card: &moe_db::Card, shown: moe_host::orchestra::Shown) {
         let (card, hub) = (card.clone(), self.hub.clone());
         self.hpost("door_publish_card", move |host| hub.card_changed(host.card_view(&card, &shown)));
@@ -490,13 +491,6 @@ impl Moe {
         self.snap.project_of(sid)
     }
 
-    // consequences (ADR 0030, 0052)
-    /// The reports run whole on the Host (card #511): the checks, the model calls and the notices; the shell hands it the board.
-    pub(crate) fn door_consequences_ensure(&self, all: Vec<moe_db::Card>, revs: moe_host::orchestra::consequences::Revs) {
-        self.hpost("door_consequences_ensure", move |host| {
-        host.consequences_ensure(&all, &revs);
-        });
-    }
 
     /// Checks an overturn before the atomic flip, answered by a future (card #537): the decision and its project, or why it is refused.
     pub(crate) fn door_overturn_check(&self, id: i64) -> impl std::future::Future<Output = Option<Result<(moe_db::CouncilDecision, String), moe_host::orchestra::council::OverturnRefusal>>> + Send + 'static + use<> {
@@ -553,35 +547,18 @@ impl Moe {
         self.snap.sessions.iter().find(|s| s.id == id && s.role == "chat").map(|s| s.cwd.clone())
     }
 
+    /// The Host's board reload (card #602), the call the daemon makes too; awaited in a spawn, the UI thread never waits.
+    pub(crate) fn door_reload_board(&self) -> impl std::future::Future<Output = ()> + Send + 'static + use<> {
+        let (host, hub) = (self.host.clone(), self.hub.clone());
+        async move { moe_host::board::reload_board(&host, &hub).await }
+    }
+
     pub(crate) fn door_forget_coordinator(&self, cid: u64) {
         self.hpost("door_forget_coordinator", move |host| {
         host.forget_coordinator(cid);
         });
     }
 
-    /// Asks for a board read (card #535): true when the caller starts one, false when one is in flight (it will run once more). A decision
-    /// on the live flags, so it is one message answered later, in order with the posts before it.
-    pub(crate) fn door_board_refresh_request(&self) -> impl std::future::Future<Output = Option<bool>> + Send + 'static + use<> {
-        self.hcall_async("door_board_refresh_request", move |host| {
-            if host.board_inflight {
-                host.board_again = true;
-                return false;
-            }
-            host.board_inflight = true;
-            true
-        })
-    }
-
-    /// The count of in-place edits of the cards cache: a snapshot read before one is stale. Answered later.
-    pub(crate) fn door_card_edits(&self) -> impl std::future::Future<Output = Option<u64>> + Send + 'static + use<> {
-        self.hcall_async("door_card_edits", move |host| host.card_edits)
-    }
-
-    pub(crate) fn door_board_refresh_end(&self) {
-        self.hpost("door_board_refresh_end", move |host| {
-        host.board_inflight = false;
-        });
-    }
 
 }
 
@@ -734,25 +711,6 @@ impl Moe {
     pub(crate) fn door_take_plugin_notes(&self) -> Vec<moe_plugins::NoteOp> {
         // The notes live in the plugins' shared state, a Mutex the snapshot carries: no wasm runs inside its critical sections.
         std::mem::take(&mut self.snap.plugin_shared.lock().unwrap_or_else(std::sync::PoisonError::into_inner).notes)
-    }
-
-    /// A board snapshot read at `edits` goes into the Host's caches, if it is still current, in ONE message: checked and applied between two
-    /// other messages (a user's move edits the cache) it would put an older lane back. Answers the change set (none when the read failed or
-    /// went stale) and whether another read was asked meanwhile.
-    pub(crate) fn door_apply_board_snapshot(&self, snap: Option<moe_host::board::BoardSnapshot>, edits: u64, watched: bool) -> impl std::future::Future<Output = Option<(Option<moe_host::board::Applied>, bool)>> + Send + 'static + use<> {
-        self.hcall_async("door_apply_board_snapshot", move |host| {
-            let current = edits == host.card_edits;
-            let mut again = std::mem::take(&mut host.board_again);
-            let applied = match snap {
-                Some(snap) if current => Some(host.apply_board_snapshot(snap, watched)),
-                Some(_) => {
-                    again = true;
-                    None
-                }
-                None => None,
-            };
-            (applied, again)
-        })
     }
 
     /// Where a click on `card #id` goes. Posted now, answered later (card #507); `None` when the Host is gone.
