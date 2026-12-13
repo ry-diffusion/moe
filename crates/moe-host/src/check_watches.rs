@@ -73,7 +73,7 @@ pub fn keeps_waiting(session_exists: bool, has_result: bool) -> bool {
 
 /// Reads the watchers from the database; the first time, imports the ADR 0022 `github_check_watches` setting (left in place).
 pub fn load() -> Vec<Watcher> {
-    let mut rows: Vec<Watcher> = crate::store::read("load watchers", |db| db.watchers_all())
+    let mut rows: Vec<Watcher> = crate::store::read("load watchers", moe_db::Db::watchers_all)
         .unwrap_or_default()
         .into_iter()
         .filter_map(|(_, body)| serde_json::from_str(&body).ok())
@@ -91,7 +91,7 @@ pub fn load() -> Vec<Watcher> {
     rows
 }
 
-/// The ADR 0022 records as watchers: owner Session, ChecksFinished + Closed, notify once. A finished one keeps its result as the note.
+/// The ADR 0022 records as watchers: owner Session, `ChecksFinished` + `Closed`, notify once. A finished one keeps its result as the note.
 pub fn import_legacy(json: &str) -> Vec<Watcher> {
     #[derive(serde::Deserialize)]
     struct Old {
@@ -162,8 +162,8 @@ impl Host {
                 Ok(format!("Stopped watcher {}", id()?))
             }
             "pause" => self.watcher_edit(&owner, id()?, |w, _| w.pause()).map(|()| format!("Paused watcher {}", args["id"].as_str().unwrap_or_default())),
-            "resume" => self.watcher_edit(&owner, id()?, |w, now| w.resume(now)).map(|()| format!("Resumed watcher {}", args["id"].as_str().unwrap_or_default())),
-            "renew" => self.watcher_edit(&owner, id()?, |w, now| w.renew(now)).map(|()| format!("Renewed watcher {} for 7 more days without news", args["id"].as_str().unwrap_or_default())),
+            "resume" => self.watcher_edit(&owner, id()?, Watcher::resume).map(|()| format!("Resumed watcher {}", args["id"].as_str().unwrap_or_default())),
+            "renew" => self.watcher_edit(&owner, id()?, Watcher::renew).map(|()| format!("Renewed watcher {} for 7 more days without news", args["id"].as_str().unwrap_or_default())),
             "start" => {
                 let target = match args["url"].as_str() {
                     Some(url) => Target::parse(url)?,
@@ -282,10 +282,8 @@ impl Host {
                 drop_ids.push(w.id.clone());
                 continue;
             }
-            if let Some(s) = session {
-                if !w.outbox.is_empty() {
-                    self.auto_unarchive(s.id);
-                }
+            if let Some(s) = session.filter(|_| !w.outbox.is_empty()) {
+                self.auto_unarchive(s.id);
             }
             let session = self.owner_session(&w.owner).filter(|s| !s.archived);
             if let Some(s) = session.filter(|s| !s.busy && !w.outbox.is_empty()) {

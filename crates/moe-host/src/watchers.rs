@@ -419,7 +419,7 @@ mod tests {
         w.pause();
         assert!(!w.due(1_000_000));
         w.apply(&snap(PrState::Open, Checks::Passed(1), "0/0"), 5);
-        assert!(w.outbox.is_empty());
+        assert_eq!(w.outbox.len(), 0);
         w.resume(10);
         assert!(w.due(10) && w.state == State::Watching);
     }

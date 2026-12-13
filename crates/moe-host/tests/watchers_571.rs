@@ -77,30 +77,30 @@ fn each_trigger_fires_once_and_a_closed_pr_ends_the_watcher() {
     assert!(started.contains("watches o/r#7"), "{started}");
 
     gh.set("OPEN", json!([{"status": "IN_PROGRESS"}]), 0, 0);
-    assert!(round(&mut host, &gh.gh(), 0).is_empty(), "pending: nothing");
-    assert!(host.watchers_due(10).is_empty(), "the 30 s wait is not over: no poll");
+    assert_eq!(round(&mut host, &gh.gh(), 0).len(), 0, "pending: nothing");
+    assert_eq!(host.watchers_due(10).len(), 0, "the 30 s wait is not over: no poll");
 
     gh.set("OPEN", failing(), 0, 0);
     let fired = round(&mut host, &gh.gh(), 30);
     assert_eq!(fired.len(), 1);
     assert!(fired[0].contains("Checks failed"), "{fired:?}");
-    assert!(round(&mut host, &gh.gh(), 60).is_empty(), "the same failure is not repeated");
+    assert_eq!(round(&mut host, &gh.gh(), 60).len(), 0, "the same failure is not repeated");
 
     gh.set("OPEN", failing(), 1, 1);
     assert_eq!(round(&mut host, &gh.gh(), 90).len(), 1, "a new review/comment");
-    assert!(round(&mut host, &gh.gh(), 120).is_empty());
+    assert_eq!(round(&mut host, &gh.gh(), 120).len(), 0);
 
     gh.set("OPEN", passing(), 1, 1);
     let fired = round(&mut host, &gh.gh(), 150);
     assert!(fired.len() == 1 && fired[0].contains("checks passed"), "{fired:?}");
-    assert!(round(&mut host, &gh.gh(), 180).is_empty());
+    assert_eq!(round(&mut host, &gh.gh(), 180).len(), 0);
     assert_eq!(host.watchers[0].state, State::Fired);
 
     gh.set("MERGED", json!([]), 1, 1);
     let fired = round(&mut host, &gh.gh(), 210);
     assert!(fired.len() == 1 && fired[0].contains("MERGED"), "{fired:?}");
     assert_eq!(host.watchers[0].state, State::Ended);
-    assert!(host.watchers_due(100_000).is_empty(), "a closed PR is never polled again");
+    assert_eq!(host.watchers_due(100_000).len(), 0, "a closed PR is never polled again");
 }
 
 #[test]
@@ -110,15 +110,15 @@ fn a_busy_session_keeps_the_note_until_it_is_free_and_gh_errors_back_off() {
     let mut host = host_with_session("k-571b");
     host.watch_pr(1, &json!({"repo": "o/r", "pr": 7})).unwrap();
     // No pr.json yet: the fake gh fails.
-    assert!(round(&mut host, &gh.gh(), 0).is_empty());
+    assert_eq!(round(&mut host, &gh.gh(), 0).len(), 0);
     assert!(host.watchers_due(59).is_empty() && !host.watchers_due(60).is_empty(), "the first retry waits twice the base");
     gh.set("OPEN", passing(), 0, 0);
     host.sessions[0].queued.push(moe_host::session::PendingMessage::new("x".into(), vec![], None));
-    assert!(round(&mut host, &gh.gh(), 60).is_empty(), "the session is busy: held, not lost");
+    assert_eq!(round(&mut host, &gh.gh(), 60).len(), 0, "the session is busy: held, not lost");
     assert_eq!(host.watchers[0].outbox.len(), 1);
     host.sessions[0].queued.clear();
     assert_eq!(round(&mut host, &gh.gh(), 90).len(), 1, "delivered once it is free");
-    assert!(host.watchers[0].outbox.is_empty());
+    assert_eq!(host.watchers[0].outbox.len(), 0);
 }
 
 #[test]
