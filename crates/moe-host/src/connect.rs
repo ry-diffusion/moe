@@ -300,7 +300,9 @@ impl Host {
     /// has nothing to reattach to (no transcript yet, already connected, no agent session, no holder).
     pub fn begin_reattach(&mut self, sid: u64) -> Option<ReattachPlan> {
         let s = self.session_mut(sid)?;
-        if !s.transcript_loaded || s.client.is_some() || s.acp_id.is_none() || !moe_acp::hold::alive(&s.key) {
+        // One attach per session (card #565): the launch's resume and a transcript load both ask, and a second attach would replace the
+        // first one's connection while its replay is still arriving. `reattaching` is the guard: set here, cleared when the attach lands (ADR 0033).
+        if s.reattaching || !s.transcript_loaded || s.client.is_some() || s.acp_id.is_none() || !moe_acp::hold::alive(&s.key) {
             return None;
         }
         let generation = s.connection.advance();
