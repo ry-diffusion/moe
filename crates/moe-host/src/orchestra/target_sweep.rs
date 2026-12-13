@@ -31,12 +31,14 @@ pub struct Policy {
     /// How long a `needs_you` card with no worker activity keeps its target.
     pub needs_you_after: u64,
     pub integrate_idle: u64,
+    /// Age of an extra unit hash that may be pruned (ADR 0072).
+    pub prune_after: u64,
 }
 
 impl Policy {
-    pub const ROUTINE: Policy = Policy { done_after: DONE_AFTER_SECS, needs_you_after: NEEDS_YOU_AFTER_SECS, integrate_idle: INTEGRATE_IDLE_SECS };
+    pub const ROUTINE: Policy = Policy { done_after: DONE_AFTER_SECS, needs_you_after: NEEDS_YOU_AFTER_SECS, integrate_idle: INTEGRATE_IDLE_SECS, prune_after: super::unit_prune::PRUNE_AFTER_SECS };
     /// Disk almost full: finished cards at once, integrate targets idle for a day (they are never taken while in use).
-    pub const URGENT: Policy = Policy { done_after: 0, needs_you_after: 0, integrate_idle: 24 * 3600 };
+    pub const URGENT: Policy = Policy { done_after: 0, needs_you_after: 0, integrate_idle: 24 * 3600, prune_after: super::unit_prune::PRUNE_AFTER_URGENT_SECS };
 }
 
 /// The part of a card the sweep needs.
@@ -172,6 +174,40 @@ pub fn sweep(cards: &[CardRef], integrate_root: &Path, now: u64, policy: Policy,
     report
 }
 
+/// ADR 0072: old unit hashes inside the targets the sweep keeps: worker worktrees (a lane that keeps its target) and
+/// integrate targets, when no build is alive and no integrate is running. The user's checkout target/ is never here.
+/// With `apply` false (`MOE_PRUNE_UNITS=0`) it only logs what it would remove. Returns the candidates' bytes (freed when `apply`).
+pub fn prune_pass(cards: &[CardRef], integrate_root: &Path, now: u64, policy: Policy, integrate_busy: bool, alive: &dyn Fn(&Path) -> bool, apply: bool) -> u64 {
+    use super::unit_prune::{prune, prune_candidates};
+    let mut targets: Vec<(PathBuf, PathBuf)> = cards
+        .iter()
+        .filter(|c| !matches!(c.lane.as_str(), "ready" | "inbox" | "done" | "wontdo"))
+        .filter_map(|c| c.worktree.as_ref().filter(|w| super::worktree::is_worker_worktree(w)).map(|w| (w.clone(), w.join("target"))))
+        .collect();
+    if !integrate_busy && let Ok(rd) = std::fs::read_dir(integrate_root) {
+        targets.extend(rd.flatten().filter(|e| e.file_type().is_ok_and(|t| t.is_dir())).map(|e| (e.path(), e.path())));
+    }
+    let mut total = 0;
+    for (guard, target) in targets {
+        if !target.is_dir() || alive(&guard) {
+            continue;
+        }
+        let cands = prune_candidates(&target, now, policy.prune_after);
+        let bytes: u64 = cands.iter().map(|c| c.bytes).sum();
+        if cands.is_empty() {
+            continue;
+        }
+        if apply {
+            total += prune(&cands);
+            tracing::info!(target = %target.display(), hashes = cands.len(), freed_bytes = bytes, "unit prune: target pruned");
+        } else {
+            total += bytes;
+            tracing::info!(target = %target.display(), hashes = cands.len(), would_free_bytes = bytes, "unit prune (dry run: MOE_PRUNE_UNITS=0)");
+        }
+    }
+    total
+}
+
 /// The sweep over the real board and data dir. Blocking (database read, `lsof`, deletes); returns the bytes freed.
 pub fn sweep_stale_targets(now: u64, policy: Policy, integrate_busy: bool) -> u64 {
     let cards: Vec<CardRef> = crate::store::read("target sweep: cards", |db| {
@@ -196,7 +232,10 @@ pub fn sweep_stale_targets(now: u64, policy: Policy, integrate_busy: bool) -> u6
     if open.is_none() {
         tracing::warn!("target sweep: lsof unavailable, nothing deleted");
     }
-    sweep(&cards, &crate::settings::data_dir().join("integrate-targets"), now, policy, integrate_busy, &|d| build_alive(d, open.as_deref())).bytes()
+    let root = crate::settings::data_dir().join("integrate-targets");
+    let alive = |d: &Path| build_alive(d, open.as_deref());
+    let freed = sweep(&cards, &root, now, policy, integrate_busy, &alive).bytes();
+    freed + prune_pass(&cards, &root, now, policy, integrate_busy, &alive, super::unit_prune::prune_enabled())
 }
 
 /// For the low-disk notice: the urgent sweep, now, whatever the hourly schedule says.
@@ -207,6 +246,42 @@ pub fn sweep_now(integrate_busy: bool) -> u64 {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn prune_pass_is_a_dry_run_by_default_and_never_touches_a_live_or_finished_target() {
+        use std::time::{Duration, SystemTime};
+        let root = crate::settings::data_dir().join("worktrees").join(format!("moe-test-prune-pass-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        let mk = |wt: &Path| {
+            for (i, h) in ["1111111111111111", "2222222222222222", "3333333333333333", "4444444444444444"].iter().enumerate() {
+                let p = wt.join(format!("target/debug/deps/libfoo-{h}.rlib"));
+                std::fs::create_dir_all(p.parent().unwrap()).unwrap();
+                std::fs::write(&p, vec![b'x'; 100]).unwrap();
+                std::fs::create_dir_all(wt.join(format!("target/debug/.fingerprint/foo-{h}"))).unwrap();
+                std::fs::File::options().write(true).open(&p).unwrap().set_modified(SystemTime::now() - Duration::from_secs((10 + i as u64 * 10) * 86400)).unwrap();
+            }
+            std::fs::write(wt.join("Cargo.toml"), "").unwrap();
+        };
+        let (b, r) = (root.join("card-1"), root.join("card-2"));
+        mk(&b);
+        mk(&r);
+        let cards = [card(1, "building", &b, 0), card(2, "ready", &r, 0)];
+        let none = root.join("no-integrate");
+        let now = unit_prune_now();
+        let oldest = b.join("target/debug/deps/libfoo-4444444444444444.rlib");
+        assert_eq!(prune_pass(&cards, &none, now, Policy::ROUTINE, false, &|_| false, false), 100, "dry run counts only the building card's old hash");
+        assert!(oldest.exists(), "a dry run deletes nothing");
+        assert_eq!(prune_pass(&cards, &none, now, Policy::ROUTINE, false, &|_| true, true), 0, "a live build keeps everything");
+        assert!(oldest.exists());
+        assert_eq!(prune_pass(&cards, &none, now, Policy::ROUTINE, false, &|_| false, true), 100);
+        assert!(!oldest.exists(), "applied");
+        assert!(r.join("target/debug/deps/libfoo-4444444444444444.rlib").exists(), "ready is the sweep's, not the prune's");
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    fn unit_prune_now() -> u64 {
+        super::super::unit_prune::now_secs()
+    }
 
     const NOW: u64 = 10_000_000;
     const HOUR: u64 = 3600;
