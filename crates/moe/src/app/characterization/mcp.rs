@@ -25,9 +25,10 @@ pub(crate) fn call(m: &Entity<Moe>, vcx: &mut VisualTestContext, r: &moe_mcp::Re
             m.update(vcx, |m, cx| finish(m, cx))
         }
         McpStep::Actor(answer) => {
-            // The Host answers on its own thread: the barrier returns once it has, then the future is polled.
+            // The Host answers on its own thread: the barrier returns once it has, then the future is polled. A tool with several steps (the
+            // shared `board_move` awaits the Host, moe-io, then the Host again) is driven by the test scheduler, which runs the window's task between them.
             m.update(vcx, |m, _| m.barrier());
-            futures::executor::block_on(answer)
+            vcx.foreground_executor().block_test(answer)
         }
         McpStep::Later(work) => {
             let start = work();
