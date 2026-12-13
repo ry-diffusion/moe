@@ -128,9 +128,26 @@ pub struct MirrorSession {
     fetched: bool,
     /// The id of the `GetTranscriptPage` in flight, if any.
     page_in_flight: Option<RequestId>,
+    /// Changes whenever the window does (an item, a page, a reset), so a view can cache what it derives from the window.
+    rev: u64,
 }
 
 impl MirrorSession {
+    /// The window as a view reads it (absolute indices, as the host's transcript has them).
+    pub fn window(&self) -> ItemWindow<'_> {
+        ItemWindow { base: self.base, total: self.total.max(self.base + self.items.len()), src: Src::Slice(&self.items) }
+    }
+
+    /// See the field: changes with every change of the window.
+    pub fn rev(&self) -> u64 {
+        self.rev
+    }
+
+    /// True once the host's answer for this session has arrived (and not since a `Resync`).
+    pub fn is_fetched(&self) -> bool {
+        self.fetched
+    }
+
     /// True when older items exist on the host than the window holds.
     pub fn has_older(&self) -> bool {
         self.base > 0
@@ -145,6 +162,12 @@ pub struct SessionMirror {
     sessions: HashMap<String, MirrorSession>,
     /// Page request ids to the session they were for.
     asked: HashMap<RequestId, String>,
+}
+
+fn next_rev() -> u64 {
+    use std::sync::atomic::{AtomicU64, Ordering};
+    static NEXT: AtomicU64 = AtomicU64::new(1);
+    NEXT.fetch_add(1, Ordering::Relaxed)
 }
 
 /// The newest page a first fetch asks for.
@@ -183,15 +206,34 @@ impl SessionMirror {
         }
     }
 
-    /// Folds one envelope in. Returns true when something a view shows changed.
+    /// Folds one envelope in. Returns true when something a view shows changed (and bumps the revision of the session it touched).
     pub fn apply(&mut self, env: Envelope) -> bool {
+        let touched: Option<String> = match &env.event {
+            Event::SessionUpserted { session } => Some(session.session_id.clone()),
+            Event::StatusChanged { session_id, .. } | Event::ItemAppended { session_id, .. } | Event::ItemUpdated { session_id, .. } => Some(session_id.clone()),
+            Event::Reply { id, .. } => self.asked.get(id).cloned(),
+            _ => None,
+        };
+        let resync = matches!(env.event, Event::Resync { .. });
+        let changed = self.apply_event(env);
+        if resync {
+            for s in self.sessions.values_mut() {
+                s.rev = next_rev();
+            }
+        } else if let Some(s) = touched.and_then(|k| self.sessions.get_mut(&k)) {
+            s.rev = next_rev();
+        }
+        changed
+    }
+
+    fn apply_event(&mut self, env: Envelope) -> bool {
         match env.event {
             Event::SessionUpserted { session } => {
                 if let Some(s) = self.sessions.get_mut(&session.session_id) {
                     s.info = session;
                 } else {
                     let key = session.session_id.clone();
-                    self.sessions.insert(key, MirrorSession { info: session, base: 0, items: Vec::new(), total: 0, fetched: false, page_in_flight: None });
+                    self.sessions.insert(key, MirrorSession { info: session, base: 0, items: Vec::new(), total: 0, fetched: false, page_in_flight: None, rev: next_rev() });
                 }
                 true
             }
@@ -294,5 +336,129 @@ impl SessionMirror {
         }
         s.fetched = true;
         true
+    }
+}
+
+/// Where a window's items live.
+#[derive(Clone, Copy)]
+enum Src<'a> {
+    Items(&'a moe_core::Items),
+    Slice(&'a [crate::Item]),
+}
+
+/// Items by ABSOLUTE index (the index the host's transcript has), over either a whole transcript or the mirror's window of it. A view
+/// that reads this works the same on both: `len` is the total, `base` is the first index held, and a read outside the window is `None`
+/// (or empty), never a panic. Cheap to copy; borrows the items.
+#[derive(Clone, Copy)]
+pub struct ItemWindow<'a> {
+    base: usize,
+    total: usize,
+    src: Src<'a>,
+}
+
+/// A walk over a window, oldest first, back to front too.
+pub type WindowIter<'a> = Box<dyn DoubleEndedIterator<Item = &'a crate::Item> + 'a>;
+
+impl<'a> ItemWindow<'a> {
+    /// A whole transcript: the window starts at 0 and holds everything.
+    pub fn whole(items: &'a moe_core::Items) -> Self {
+        Self { base: 0, total: items.len(), src: Src::Items(items) }
+    }
+
+    /// How many items the transcript has (not how many the window holds).
+    pub fn len(&self) -> usize {
+        self.total
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.total == 0
+    }
+
+    /// Index of the first item the window holds.
+    pub fn base(&self) -> usize {
+        self.base
+    }
+
+    /// True when older items exist than the window holds.
+    pub fn has_older(&self) -> bool {
+        self.base > 0
+    }
+
+    pub fn get(&self, i: usize) -> Option<&'a crate::Item> {
+        let at = i.checked_sub(self.base)?;
+        match self.src {
+            Src::Items(it) => it.get(at),
+            Src::Slice(s) => s.get(at),
+        }
+    }
+
+    pub fn last(&self) -> Option<&'a crate::Item> {
+        self.total.checked_sub(1).and_then(|i| self.get(i))
+    }
+
+    /// The items of `range` that the window holds, oldest first.
+    pub fn range(&self, range: std::ops::Range<usize>) -> WindowIter<'a> {
+        let end = range.end.min(self.total);
+        let start = range.start.max(self.base).min(end);
+        match self.src {
+            Src::Items(it) => Box::new(it.range(start - self.base..end - self.base)),
+            Src::Slice(s) => Box::new(s[(start - self.base).min(s.len())..(end - self.base).min(s.len())].iter()),
+        }
+    }
+
+    /// Every item the window holds, oldest first.
+    pub fn iter(&self) -> WindowIter<'a> {
+        self.range(self.base..self.total)
+    }
+
+    /// The items from `from` on.
+    pub fn skip_to(&self, from: usize) -> WindowIter<'a> {
+        self.range(from..self.total)
+    }
+
+    /// The absolute index of the last item of `range` that `f` accepts.
+    pub fn rposition_in(&self, range: std::ops::Range<usize>, mut f: impl FnMut(&crate::Item) -> bool) -> Option<usize> {
+        let end = range.end.min(self.total);
+        let start = range.start.max(self.base).min(end);
+        self.range(start..end).enumerate().filter(|(_, it)| f(it)).map(|(n, _)| start + n).last()
+    }
+}
+
+impl std::ops::Index<usize> for ItemWindow<'_> {
+    type Output = crate::Item;
+    fn index(&self, i: usize) -> &crate::Item {
+        self.get(i).expect("item index inside the window")
+    }
+}
+
+#[cfg(test)]
+mod window_tests {
+    use super::*;
+    use crate::Item;
+
+    fn agent(t: &str) -> Item {
+        Item::Agent { text: t.into(), images: vec![] }
+    }
+
+    #[test]
+    fn a_slice_window_and_a_whole_transcript_read_alike() {
+        let all: Vec<Item> = (0..10).map(|i| agent(&i.to_string())).collect();
+        let items: moe_core::Items = all.clone().into();
+        let whole = ItemWindow::whole(&items);
+        let part = ItemWindow { base: 6, total: 10, src: Src::Slice(&all[6..]) };
+        assert_eq!((whole.len(), whole.base(), whole.has_older()), (10, 0, false));
+        assert_eq!((part.len(), part.base(), part.has_older()), (10, 6, true));
+        for i in 6..10 {
+            assert_eq!(whole.get(i), part.get(i));
+        }
+        assert!(part.get(5).is_none() && part.get(10).is_none());
+        assert_eq!(whole.range(6..10).collect::<Vec<_>>(), part.range(2..10).collect::<Vec<_>>(), "outside the window is left out");
+        assert_eq!(part.skip_to(8).count(), 2);
+        assert_eq!(part.last(), whole.last());
+        let is = |t: &'static str| move |it: &Item| matches!(it, Item::Agent { text, .. } if text == t);
+        assert_eq!(whole.rposition_in(0..10, is("7")), Some(7));
+        assert_eq!(part.rposition_in(0..10, is("7")), Some(7));
+        assert_eq!(part.rposition_in(0..6, is("7")), None);
+        assert_eq!(part.iter().rev().next(), whole.iter().rev().next());
     }
 }
