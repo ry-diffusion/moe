@@ -38,6 +38,7 @@ base64.workspace = true
 subtle = "2"
 # The pairing code as a QR on the host's console.
 qrcode = { version = "0.14", default-features = false }
+ed25519-dalek = "3"
 
 [dev-dependencies]
 moe-daemon = { path = ".", features = ["test-streams"] }

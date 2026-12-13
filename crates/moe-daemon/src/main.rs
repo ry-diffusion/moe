@@ -14,8 +14,11 @@ const USAGE: &str = "usage: moe-daemon run [--expect-data-dir-under <dir>] [--li
 
        moe-daemon uninstall [--dry-run] [--unit-dir <dir>]   (Linux: the rollback of install: disable --now, remove the unit)
 
+       moe-daemon devbox add <ssh-host> [--version <tag>]
+                                                     (this Mac: downloads the CI-signed Linux x86_64 release, checks its SHA-256 and signature against the pinned key,
+                                                     then installs and pairs the devbox over your own ssh; shows every command and asks first)
        moe-daemon devbox add <ssh-host> --binary <file> --sha256 <hex>
-                                                     (this Mac: install and pair a Linux x86_64 devbox over your own ssh; shows every command and asks first)
+                                                     (fallback when the download or verification fails: a binary you built yourself, see the daemon README)
 
        moe-daemon proto dump <file>   print a protocol frame saved as bytes (a golden fixture, a captured frame) as readable Debug text
 
@@ -167,18 +170,31 @@ fn init_tracing() {
 fn devbox_add(args: &[String]) -> Result<()> {
     use moe_daemon::devbox::{self, Artifact, Setup};
     let (Some("add"), Some(host)) = (args.first().map(String::as_str), args.get(1)) else { return Err(eyre!(USAGE)) };
-    let (mut binary, mut sha) = (None, None);
+    let (mut binary, mut sha, mut version) = (None, None, None);
     let mut rest = args[2..].iter();
     while let Some(a) = rest.next() {
         match a.as_str() {
             "--binary" => binary = rest.next().cloned(),
             "--sha256" => sha = rest.next().cloned(),
+            "--version" => version = rest.next().cloned(),
             _ => return Err(eyre!("unknown argument {a}\n{USAGE}")),
         }
     }
-    let (Some(binary), Some(sha256)) = (binary, sha) else { return Err(eyre!("--binary and --sha256 are required\n{USAGE}")) };
+    // Download scratch: a new empty directory under the data dir, removed when this returns.
+    let scratch = moe_db::data_dir().join("downloads").join(format!("devbox-{}", std::process::id()));
+    let artifact = match (binary, sha) {
+        (Some(binary), Some(sha256)) if version.is_none() => Artifact { path: binary.into(), sha256, signature: None },
+        (None, None) => {
+            std::fs::create_dir_all(&scratch)?;
+            let key = moe_daemon::release::pinned_key().map_err(|e| eyre!(e))?;
+            println!("Downloading and verifying {} ({})...", moe_daemon::release::LINUX_X86_64, version.as_deref().unwrap_or("latest release"));
+            devbox::download_release(version.as_deref(), &scratch, &key).map_err(|e| eyre!(e))?
+        }
+        _ => return Err(eyre!("use --binary together with --sha256 (a local build), or neither (the signed release)\n{USAGE}")),
+    };
+    let _cleanup = Scratch(scratch);
     let name = std::env::var("HOSTNAME").unwrap_or_else(|_| "moe".into());
-    let setup = Setup::new(host, Artifact { path: binary.into(), sha256 }, moe_db::data_dir(), &format!("Moe on {name}")).map_err(|e| eyre!(e))?;
+    let setup = Setup::new(host, artifact, moe_db::data_dir(), &format!("Moe on {name}")).map_err(|e| eyre!(e))?;
     let plan = devbox::plan(&setup);
     println!("Moe will run these commands with your ssh (your agent and config; no password or key is stored):\n");
     for c in &plan.commands {
@@ -204,4 +220,12 @@ fn devbox_add(args: &[String]) -> Result<()> {
         std::thread::sleep(std::time::Duration::from_secs(1));
     }
     Ok(())
+}
+
+/// Removes the download directory when the flow ends, success or not.
+struct Scratch(std::path::PathBuf);
+impl Drop for Scratch {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_dir_all(&self.0);
+    }
 }
