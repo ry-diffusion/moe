@@ -60,10 +60,6 @@ pub struct Done {
     pub reattached: Vec<Reattached>,
     /// Connects that landed (card #514): the Host opened the session and saved it; the shell flushes the queue and listens.
     pub connected: Vec<Connected>,
-    /// Automatic continues that go out now (card #508): the shell sends the text.
-    pub retry_sends: Vec<crate::retry_host::RetrySend>,
-    /// A transient failure that gets no continue: the orchestrator is told (card #508).
-    pub retry_notices: Vec<(u64, crate::retry::Transient, bool)>,
     /// Integrates that ended (card #511): the Host moved the card and swept; the shell runs the ADR commits that waited.
     pub integrated: Vec<crate::orchestra::integrate::IntegrateEnd>,
     /// What the Host asks the window to show (card #511): the integrate's toast.

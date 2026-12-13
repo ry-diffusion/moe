@@ -1,0 +1,179 @@
+//! Card #563 (ADR 0062 item 6, ADR 0067): the effects of `Done` that only a window applied (the automatic continue and its notice, the
+//! sleep effects, the idle compactions, the limits poll) run on the Host, so the app and the daemon end in the same state. Each test drives
+//! the scenario twice on a fresh Host with fake agents (shell scripts speaking ACP), once the way the app posts it and once the way the
+//! daemon's minute thread does, and compares what the agents received and what the database holds. The store is the in-memory one
+//! (`test_db.rs`). Time is injected (`now` is an argument), the network probe is answered by hand, and the actor is awaited with its mailbox
+//! or its `Change::Done`: no sleep, no real clock, no network. This binary owns the store: its tests run one at a time.
+
+use std::sync::Mutex;
+use std::time::SystemTime;
+
+use futures::StreamExt as _;
+use moe_acp::{AgentKind, Client};
+use moe_core::Level;
+use moe_host::actor::{HostActor, HostHandle};
+use moe_host::host::{Change, Host};
+use moe_host::retry::TurnFailure;
+use moe_host::session::Session;
+
+static ONE_AT_A_TIME: Mutex<()> = Mutex::new(());
+
+const NOW: i64 = 1_800_000_000;
+
+struct Fake {
+    dir: moe_tmp::TempPath,
+    client: std::sync::Arc<Client>,
+    acp: String,
+    _events: futures::channel::mpsc::UnboundedReceiver<moe_acp::Event>,
+}
+
+impl Fake {
+    /// An agent that writes every prompt line to `prompts.txt` and ends the turn.
+    fn start(name: &str) -> Self {
+        let dir = moe_tmp::TempPath::new(name, "");
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let script = r#"read l; echo '{"jsonrpc":"2.0","id":1,"result":{"protocolVersion":1}}'
+read l; echo '{"jsonrpc":"2.0","id":2,"result":{"sessionId":"s1"}}'
+n=3
+while read l; do
+  echo "$l" >> prompts.txt
+  echo '{"jsonrpc":"2.0","id":'$n',"result":{"stopReason":"end_turn"}}'
+  n=$((n+1))
+done"#;
+        let file = dir.join("agent.sh");
+        std::fs::write(&file, script).unwrap();
+        let (tx, events) = futures::channel::mpsc::unbounded();
+        let client = Client::spawn_command_with_env("/bin/sh", &[file.display().to_string()], &dir, tx, &[]).unwrap();
+        let (acp, _) = futures::executor::block_on(client.open_session(&dir, vec![], serde_json::json!({}))).unwrap();
+        Self { dir, client, acp, _events: events }
+    }
+
+    /// What the agent was sent, with the temporary folder taken out so two runs compare.
+    fn prompts(&self) -> String {
+        std::fs::read_to_string(self.dir.join("prompts.txt")).unwrap_or_default().replace(&self.dir.display().to_string(), "<dir>")
+    }
+}
+
+impl Drop for Fake {
+    fn drop(&mut self) {
+        self.client.terminate();
+        let _ = std::fs::remove_dir_all(&self.dir);
+    }
+}
+
+fn connected(id: u64, key: &str, role: &str, card: Option<i64>, fake: &Fake) -> Session {
+    let mut s = Session::new(id, AgentKind::Claude, fake.dir.to_path_buf(), Level::Off);
+    s.key = key.into();
+    s.role = role.into();
+    s.card_id = card;
+    s.client = Some(fake.client.clone());
+    s.acp_id = Some(fake.acp.clone());
+    s
+}
+
+fn barrier(h: &HostHandle) {
+    h.test_read("barrier", |_| ()).expect("the actor answers");
+}
+
+/// Waits until the session `sid` has no turn (the Host ends it itself), on the Host's own change channel.
+fn wait_idle(h: &HostHandle, changes: &mut futures::channel::mpsc::UnboundedReceiver<Change>, sid: u64) {
+    loop {
+        if h.test_read("idle", move |host| host.session(sid).is_some_and(|s| !s.running && s.turn_started.is_none())).unwrap() {
+            return;
+        }
+        let next = smol::block_on(smol::future::or(async { changes.next().await }, async {
+            smol::Timer::after(std::time::Duration::from_secs(30)).await;
+            None
+        }));
+        assert!(next.is_some(), "the turn of session {sid} never ended");
+    }
+}
+
+/// The two ways a Host is driven: the app posts one tick; the daemon's minute thread posts the whole minute pass.
+#[derive(Clone, Copy, Debug)]
+enum Door {
+    App,
+    Daemon,
+}
+
+fn tick(h: &HostHandle, door: Door, now: i64) {
+    match door {
+        Door::App => h.post_named("door_retry_tick", move |host| host.retry_tick(now)),
+        Door::Daemon => h.post_named("daemon_minute", move |host| {
+            let auto_archive = host.auto_archive;
+            host.minute_pass(false, auto_archive, SystemTime::now());
+            host.retry_tick(now);
+            host.autopilot_tick();
+        }),
+    }
+}
+
+/// What a run leaves: what each agent was sent, and the pending queues the database holds.
+#[derive(Debug, PartialEq)]
+struct Outcome {
+    worker_prompts: String,
+    coordinator_prompts: String,
+    pending: Option<String>,
+}
+
+fn pending_queues() -> Option<String> {
+    moe_host::store::flush();
+    moe_host::store::setting("pending_queues")
+}
+
+/// A worker is cut by a transient error, the clock moves to its booking, the (hand-answered) probe says "online": the continue reaches the
+/// worker once. A chat session is cut by the same error: the coordinator hears of it.
+fn retry_scenario(door: Door) -> Outcome {
+    let (worker, coordinator) = (Fake::start("moe-563-retry-w"), Fake::start("moe-563-retry-c"));
+    let mut host = Host::new();
+    host.auto_continue = true;
+    // A worker of a card in building: the minute pass keeps it (a card that is not there reads as finished work).
+    let project = worker.dir.display().to_string();
+    let card = moe_host::store::with("test: add card", |db| db.add_card(&moe_db::NewCard { project, title: "card".into(), ..Default::default() })).expect("card added");
+    moe_host::store::with("test: lane", |db| db.move_card(card, "building", None, None)).expect("card placed");
+    let cached = moe_host::store::with("test: card", |db| db.card(card)).unwrap();
+    host.put_card_in_cache(&cached);
+    let mut w = connected(1, "w-563", "worker", Some(card), &worker);
+    w.t.push_user("brief".into(), vec![]);
+    let mut c = connected(2, "c-563", "coordinator", None, &coordinator);
+    c.cwd = worker.dir.to_path_buf();
+    let mut chat = Session::new(3, AgentKind::Claude, worker.dir.to_path_buf(), Level::Off);
+    chat.key = "chat-563".into();
+    chat.role = "chat".into();
+    chat.title = "Chat 563".into();
+    chat.t.push_user("hello".into(), vec![]);
+    host.sessions.extend([w, c, chat]);
+    let actor = HostActor::start(host);
+    let h = actor.handle();
+    let mut changes = h.test_call("subscribe", |host| host.changes.subscribe()).unwrap();
+
+    let failure = TurnFailure::text("API Error: Your computer went to sleep mid-response. The response above may be incomplete.");
+    let (f1, f2) = (failure.clone(), failure);
+    h.post_named("worker_ended", move |host| host.retry_turn_ended(1, Some(&f1), false, NOW));
+    h.post_named("chat_ended", move |host| host.retry_turn_ended(3, Some(&f2), false, NOW));
+    // Nothing is due yet: the tick starts no probe. Thirty seconds later it is due; the probe is answered here, online.
+    tick(&h, door, NOW);
+    barrier(&h);
+    assert!(h.test_read("booked", |host| host.retries[&1].due == Some(NOW + 30)).unwrap(), "{door:?}: the continue is booked 30 s ahead");
+    h.post_named("probed", |host| host.retry_probed(NOW + 30, true));
+    wait_idle(&h, &mut changes, 1);
+    wait_idle(&h, &mut changes, 2);
+    // A second pass sends nothing more.
+    h.post_named("probed_again", |host| host.retry_probed(NOW + 31, true));
+    barrier(&h);
+    let out = Outcome { worker_prompts: worker.prompts(), coordinator_prompts: coordinator.prompts(), pending: pending_queues() };
+    drop(actor);
+    out
+}
+
+#[test]
+fn the_app_and_the_daemon_send_the_same_continue_and_notice_and_save_the_same_queues() {
+    let _one = ONE_AT_A_TIME.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+    let app = retry_scenario(Door::App);
+    let daemon = retry_scenario(Door::Daemon);
+    assert_eq!(app.worker_prompts.lines().count(), 1, "one continue, once: {}", app.worker_prompts);
+    assert!(app.worker_prompts.contains("went to sleep") || app.worker_prompts.contains("continue"), "{}", app.worker_prompts);
+    assert!(app.coordinator_prompts.contains("[moe]") && app.coordinator_prompts.contains("Chat 563"), "{}", app.coordinator_prompts);
+    assert_eq!(app, daemon, "the daemon reaches the app's state");
+}
