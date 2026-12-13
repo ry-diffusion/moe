@@ -459,11 +459,18 @@ fn mcp_tools_do_not_make_the_ui_wait_for_a_busy_host(cx: &mut TestAppContext) {
         m.update(vcx, |m, _| m.barrier());
         let prep = futures::executor::block_on(p).expect("the Host answers");
         let before = moe_host::actor::blocking_calls();
-        answers.push(match m.update(vcx, |m, cx| m.handle_mcp_step(r, prep, cx)) {
-            McpStep::Now(r) => r,
-            _ => panic!("these tools answer at once, once the Host has decided"),
-        });
+        // The reads answer at once; `send_message` is the shared Host handler (card #560), a future the window drives without waiting.
+        let step = m.update(vcx, |m, cx| m.handle_mcp_step(r, prep, cx));
         assert_eq!(moe_host::actor::blocking_calls(), before, "the window's half of {} did not wait on the mailbox", r.tool);
+        answers.push(match step {
+            McpStep::Now(r) => r,
+            McpStep::Actor(answer) => {
+                m.update(vcx, |m, _| m.barrier());
+                vcx.foreground_executor().block_test(answer)
+            }
+            _ => panic!("these tools answer at once or by the Host's future"),
+        });
+        assert_eq!(moe_host::actor::blocking_calls(), before, "answering {} did not wait on the mailbox", r.tool);
     }
     assert!(answers[0].as_ref().unwrap().contains("mn-kid"), "{:?}", answers[0]);
     assert!(answers[1].as_ref().unwrap().contains("\"session_id\": \"mn-kid\""), "{:?}", answers[1]);

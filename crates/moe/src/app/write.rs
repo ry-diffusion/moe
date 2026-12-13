@@ -15,16 +15,8 @@ use moe_core::{Img, Item};
 use moe_proto::{Answered, Archived, BlobStored, Command, Delivered as DeliveredReply, ErrorCode, ImageRef, MessageReply, ProtoError, Reply, SessionStarted};
 
 use moe_host::mcp_rules::Delivery as How;
-use moe_host::write::{Failure, bad, delivered, priority_code, refused};
+use moe_host::write::{Failure, bad, priority_code, refused};
 use super::*;
-use moe_host::session::PendingMessage;
-
-/// What a delivery did: the kind (`sent`, `steered`, `queued`, `interrupted`, or `held` when the loop guard
-/// stopped a repeat) and the sentence the MCP tool answers with.
-pub(super) struct Delivered {
-    pub kind: &'static str,
-    pub text: String,
-}
 
 /// A session write command waiting for its turn, and where its answer goes (card #545).
 pub(super) struct WriteJob {
@@ -41,49 +33,6 @@ pub(super) struct WriteQueue {
 }
 
 impl Moe {
-    /// Delivery once the Host has decided how (and who it is from): the sessions MCP gets both in its prepare message, so
-    /// its `send_message` never waits for the Host on the UI thread (card #537).
-    #[allow(clippy::too_many_arguments)]
-    pub(super) fn deliver_planned(&mut self, from: Option<u64>, user: bool, id: u64, msg: String, images: Vec<Img>, files: Vec<moe_core::FileRef>, priority: &str, how: How, sender: String, cx: &mut Context<Self>) -> Result<Delivered, String> {
-        let (text, system) = if user {
-            (msg, None)
-        } else {
-            if let Some(note) = self.guard_repeat(from, id, &msg, cx) {
-                return Ok(Delivered { kind: "held", text: note });
-            }
-            (format!("[moe] Message from {sender}:\n{msg}"), Some("note"))
-        };
-        tracing::info!(sid = id, priority, ?how, user, "send_message");
-        match how {
-            How::Send if user => self.send_user_files(id, text, images, files, cx),
-            How::Send => self.send_system(id, text, "note", cx),
-            How::Steer => {
-                let message = PendingMessage::new(text, images, system).with_files(files);
-                let mid = message.id;
-                // The session is checked on the snapshot, the edit is posted: the shell never waits for the Host to learn it is gone.
-                if self.sessions().get(id).is_none() {
-                    return Err("no such session".into());
-                }
-                self.post_edit(id, SessionEdit::Enqueue { message, place: Place::Back });
-                self.persist_pending();
-                self.steer(id, mid, false, cx);
-                cx.notify();
-            }
-            How::Queue | How::Interrupt => {
-                let message = PendingMessage::new(text, images, system).with_files(files);
-                let place = if how == How::Queue { Place::Back } else { Place::FrontAndCancel };
-                if self.sessions().get(id).is_none() {
-                    return Err("no such session".into());
-                }
-                self.post_edit(id, SessionEdit::Enqueue { message, place });
-                self.persist_pending();
-                cx.notify();
-            }
-        }
-        let (kind, text) = delivered(how, id);
-        Ok(Delivered { kind, text })
-    }
-
     /// Starts a session and, with a `prompt`, sends it. Returns its key. Shared by `start_session` and `NewSession`.
     pub(super) fn start_session(&mut self, from: Option<u64>, title: Option<&str>, prompt: Option<String>, agent: Option<&str>, cwd: Option<PathBuf>, cx: &mut Context<Self>) -> String {
         // The parent's agent and folder come from the snapshot: no message to the Host, and none to wait for (card #545).
@@ -167,8 +116,18 @@ impl Moe {
                 let plan = this.update(cx, |this, _| this.door_plan_write(job.cmd.clone(), job.caller));
                 let Ok(plan) = plan else { break };
                 let plan = plan.await.unwrap_or_else(|| Err(ProtoError::new(ErrorCode::Internal, "moe is closing")));
-                let r = this.update(cx, |this, cx| plan.and_then(|plan| this.apply_write(&job.cmd, job.caller, plan, cx)));
-                let r = r.unwrap_or_else(|_| Err(ProtoError::new(ErrorCode::Internal, "moe is closing")));
+                // A delivery is the Host's whole (the loop guard, the queue, the steer): its answer is awaited, the next write waits behind it.
+                let r = match plan {
+                    Ok(moe_host::write::WritePlan::Deliver { id, how, sender, images }) => match this.update(cx, |this, _| this.deliver_command(&job.cmd, job.caller, id, how, sender, images)) {
+                        Ok(delivery) => {
+                            let r = delivery.await;
+                            let _ = this.update(cx, |_, cx| cx.notify());
+                            r
+                        }
+                        Err(_) => Err(ProtoError::new(ErrorCode::Internal, "moe is closing")),
+                    },
+                    plan => this.update(cx, |this, cx| plan.and_then(|plan| this.apply_write(&job.cmd, plan, cx))).unwrap_or_else(|_| Err(ProtoError::new(ErrorCode::Internal, "moe is closing"))),
+                };
                 if let Err(ProtoError { code, message }) = &r {
                     tracing::warn!(?code, %message, "in-process command refused");
                 }
@@ -179,17 +138,9 @@ impl Moe {
     }
 
     /// What the Host decided, done in the shell: the delivery, the stop or the archive, and the reply.
-    fn apply_write(&mut self, cmd: &Command, caller: Option<u64>, plan: moe_host::write::WritePlan, cx: &mut Context<Self>) -> Result<Reply, Failure> {
+    fn apply_write(&mut self, cmd: &Command, plan: moe_host::write::WritePlan, cx: &mut Context<Self>) -> Result<Reply, Failure> {
         use moe_host::write::WritePlan;
         match (cmd, plan) {
-            (Command::Send { message, priority, files, .. }, WritePlan::Deliver { id, how, sender, images }) => {
-                let d = self.deliver_decided(caller, id, message.clone(), images, files.clone(), priority_code(*priority), how, sender, cx).map_err(refused)?;
-                Ok(DeliveredReply { delivery: d.kind.to_string(), message: d.text }.into())
-            }
-            (Command::Steer { message, .. }, WritePlan::Deliver { id, how, sender, images }) => {
-                let d = self.deliver_decided(caller, id, message.clone(), images, vec![], "next", how, sender, cx).map_err(refused)?;
-                Ok(DeliveredReply { delivery: d.kind.to_string(), message: d.text }.into())
-            }
             (Command::Cancel { .. }, WritePlan::Stop { id, target }) => Ok(MessageReply { message: self.stop_planned(id, target, false, "", cx) }.into()),
             (Command::Stop { end, reason, .. }, WritePlan::Stop { id, target }) => {
                 let text = self.stop_planned(id, target, end.unwrap_or(false), reason.as_deref().unwrap_or("stopped by its orchestrator"), cx);
@@ -204,14 +155,21 @@ impl Moe {
         }
     }
 
-    /// [`Self::deliver_planned`] for a command the Host planned: a note from a session wakes an archived target first.
-    #[allow(clippy::too_many_arguments)]
-    fn deliver_decided(&mut self, from: Option<u64>, id: u64, msg: String, images: Vec<Img>, files: Vec<moe_core::FileRef>, priority: &str, how: How, sender: String, cx: &mut Context<Self>) -> Result<Delivered, String> {
-        let user = from.is_none();
-        if !user {
-            self.auto_unarchive(id, cx);
-        }
-        self.deliver_planned(from, user, id, msg, images, files, priority, how, sender, cx)
+    /// The Host delivers a `Send` or `Steer` it planned (card #560): a note from a session wakes an archived target first, a repeat is held by
+    /// the loop guard, and the reply is what the Host answered.
+    fn deliver_command(&self, cmd: &Command, caller: Option<u64>, id: u64, how: How, sender: String, images: Vec<Img>) -> impl std::future::Future<Output = Result<Reply, Failure>> + Send + 'static + use<> {
+        let (msg, files, priority) = match cmd {
+            Command::Send { message, priority, files, .. } => (message.clone(), files.clone(), priority_code(*priority)),
+            Command::Steer { message, .. } => (message.clone(), vec![], "next"),
+            other => return futures::future::Either::Left(std::future::ready(Err(ProtoError::new(ErrorCode::UnknownCommand, format!("{} is not a delivery", other.kind()))))),
+        };
+        let user = caller.is_none();
+        let out = moe_host::relay::Outbound { from: caller, user, to: id, msg, images, files, priority: priority.to_string(), how, sender };
+        let done = self.hcall_async("door_deliver", move |host| host.deliver_planned(out, !user));
+        futures::future::Either::Right(async move {
+            let d = done.await.unwrap_or_else(|| Err("moe is closing".into())).map_err(refused)?;
+            Ok(DeliveredReply { delivery: d.kind.to_string(), message: d.text }.into())
+        })
     }
 
     /// `AnswerPermission` (card #537): the Host decides the plan and applies it in one message, in the order the answers were posted; the

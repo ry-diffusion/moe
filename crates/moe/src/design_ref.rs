@@ -31,17 +31,6 @@ pub struct DesignDrag {
     pub preview: Option<Arc<gpui::Image>>,
 }
 
-/// Appends every attached design reference's structured `prompt_block` to the user text.
-pub(crate) fn prompt_text_with_designs(text: &str, images: &[Img]) -> String {
-    images.iter().filter_map(|i| i.design.as_deref()).fold(text.to_string(), |t, d| {
-        if t.is_empty() {
-            d.prompt_block()
-        } else {
-            format!("{t}\n\n{}", d.prompt_block())
-        }
-    })
-}
-
 /// Render scale for a dragged design element: 1× by default, never past `MAX_RENDER_SIDE`.
 pub(crate) fn render_scale(w: f64, h: f64) -> f32 {
     crate::panels::render_cap(w, h).min(1.)

@@ -1,11 +1,10 @@
 use std::path::Path;
 use gpui::Context;
-use moe_db::Card;
 use moe_proto::{ErrorCode, Overturned, ProtoError, Reply, RequestId, SettingsValues};
 use crate::app::Moe;
 use moe_host::store;
 use moe_host::orchestra::autopilot_enabled;
-use moe_host::orchestra::council::{set_fsd, budget, Subject, OverturnRefusal, ts};
+use moe_host::orchestra::council::{set_fsd, budget, OverturnRefusal, ts};
 
 impl Moe {
     /// Turns FSD on or off and says right away what changes, since it applies to running workers too.
@@ -22,13 +21,6 @@ impl Moe {
     }
 }
 impl Moe {
-    /// Sends a question that is waiting for the user to the council, when FSD is on and the
-    /// guardrails, the budget and the per-card limit allow. Otherwise nothing changes. The Host runs it all (card #511); the answer
-    /// comes back through `Done`.
-    pub(crate) fn council_consider(&mut self, card: &Card, subject: Subject, question: String) {
-        self.door_council_consider(card.clone(), subject, question);
-    }
-
     /// A tool-permission prompt of a worker in an FSD project.
     pub(crate) fn council_permission(&mut self, sid: u64, idx: usize) {
         let Some(project) = self.project_of(sid) else { return };
@@ -130,8 +122,6 @@ mod tests {
         }
         assert_eq!(moe_host::orchestra::council::model_config("not toml ["), "");
     }
-
-    use super::*;
 
     #[test]
     fn a_gate_council_started_after_the_move_to_needs_you_applies() {
