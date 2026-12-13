@@ -4,6 +4,8 @@
 //! `integrate` used to live in the shell (`orchestra/cards.rs`, `board_deferred`) because they needed the entity. They need only the Host:
 //! the slow reads (git, `df`, the ADR folder, `FigCraft`) run on `smol::unblock`, the decisions on the actor. What only a window does after
 //! them (refresh the board mirror, commit nothing itself) is a [`UiEffect`]; the daemon ignores it.
+//!
+//! The tools that need a window (the terminal's PTY, `restart_app`) are [`WindowOnly`]: the daemon answers them with that typed error.
 
 use std::path::PathBuf;
 
@@ -17,6 +19,21 @@ use crate::store;
 
 /// The tools this module answers.
 pub const BOARD_TOOLS: [&str; 9] = ["board_list", "board_add", "board_link_design", "board_design_reply", "board_decide", "adr", "set_base_branch", "spawn_worker", "integrate"];
+
+/// The tools only a window can serve (a PTY, the app's own restart).
+pub const WINDOW_ONLY: [&str; 7] = ["restart_app", "run_in_terminal", "read_terminal", "open_terminal_tab", "list_terminal_tabs", "stop_terminal_tab", "terminal"];
+
+/// A tool that needs the app's window, asked of the daemon.
+#[derive(Debug, thiserror::Error)]
+#[error("{tool} is window only: it needs the Moe app's window, which the daemon does not have")]
+pub struct WindowOnly {
+    pub tool: String,
+}
+
+/// `Some` when `tool` needs a window.
+pub fn window_only(tool: &str) -> Option<WindowOnly> {
+    WINDOW_ONLY.contains(&tool).then(|| WindowOnly { tool: tool.to_string() })
+}
 
 /// Whether [`serve_board`] answers `tool`.
 pub fn serves(tool: &str) -> bool {

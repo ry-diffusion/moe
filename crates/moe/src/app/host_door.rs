@@ -702,7 +702,7 @@ impl Moe {
 
     /// What a session Moe starts on its own begins with (the agent, level and permission mode the user last picked), posted when it changes.
     pub(crate) fn door_new_session_defaults(&self) {
-        let defaults = moe_host::orchestra::spawn::NewSessionDefaults { agent: self.agent, level: self.level, perm_mode: self.new_perm_mode.clone() };
+        let defaults = moe_host::orchestra::spawn::NewSessionDefaults { agent: self.agent, level: self.level, perm_mode: self.new_perm_mode.clone(), cwd: self.cwd.clone() };
         self.hpost("door_new_session_defaults", move |host| host.set_new_session_defaults(defaults));
     }
 

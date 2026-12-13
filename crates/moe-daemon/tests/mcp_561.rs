@@ -83,7 +83,7 @@ impl Side {
                 let prep = self.h.test_call("prepare", move |host| host.mcp_prepare(&t, &a, Some(&f), None)).expect("the actor answers");
                 futures::executor::block_on(serve_prepared(self.h.clone(), tool.into(), args, prep)).map_or_else(|| Err("not served".into()), |s| s.text)
             }
-            Door::Daemon => handle(&self.h, &self.hub, &self.dir, &moe_mcp::Request { tool: tool.into(), args, from: Some(from.into()), token: None }),
+            Door::Daemon => handle(&self.h, &self.hub, &moe_mcp::Request { tool: tool.into(), args, from: Some(from.into()), token: None }),
         }
     }
 
@@ -354,6 +354,66 @@ fn integrate_merges_runs_the_fake_gate_and_ends_the_same_in_the_app_and_the_daem
     assert!(a.iter().any(|l| l == "merged=true gate_runs=1"), "{a:?}");
 }
 
+// ---- start_session ----
+
+/// `start_session` with and without a prompt: one contract, the same session and the same saved row. Without a prompt no turn starts.
+#[test]
+fn start_session_with_and_without_a_prompt_reaches_the_same_state_in_the_app_and_the_daemon() {
+    let run = |s: &Side| -> Vec<String> {
+        let mut said = vec![];
+        let sub = s.dir.join("sub");
+        std::fs::create_dir_all(&sub).unwrap();
+        for args in [json!({"prompt": "do the thing", "title": "T"}), json!({"title": "no prompt"}), json!({"prompt": "in a folder", "cwd": sub.display().to_string()}), json!({})] {
+            let r = s.boss("start_session", args).map(|t| {
+                let v: Value = serde_json::from_str(&t).unwrap();
+                format!("status={} keys={}", v["status"], v.as_object().unwrap().len())
+            });
+            said.push(format!("{r:?}"));
+        }
+        let alias = s.boss("spawn_task", json!({"prompt": "alias"})).is_ok();
+        said.push(format!("spawn_task={alias}"));
+        s.h.test_read("barrier", |_| ()).unwrap();
+        let (boss, worker) = (s.boss.clone(), s.worker.clone());
+        let mut sessions = s.h.test_read("sessions", move |host| host.sessions.iter().filter(|x| x.key != boss && x.key != worker).map(|x| (x.title.clone(), x.parent, x.agent.code().to_string(), x.cwd.clone(), x.queued.iter().map(|q| q.text.clone()).collect::<Vec<_>>(), x.running, x.t.items.len(), x.key.clone())).collect::<Vec<_>>()).unwrap();
+        sessions.sort();
+        let keys: Vec<String> = sessions.iter().map(|x| x.7.clone()).collect();
+        for x in &sessions {
+            said.push(s.norm(&format!("{:?}", (&x.0, x.1, &x.2, &x.3, &x.4, x.5, x.6)), &[]));
+        }
+        // The saved rows: the database holds the same sessions.
+        moe_host::store::flush();
+        let mut rows = moe_host::store::with("test: sessions", |db| db.session_rows()).unwrap().into_iter().filter(|r| keys.contains(&r.key)).map(|r| s.norm(&format!("{:?}", (r.title, r.agent, r.cwd, r.parent.is_some(), r.role, r.archived)), &[])).collect::<Vec<_>>();
+        rows.sort();
+        said.extend(rows);
+        said
+    };
+    let (app, daemon) = both("start");
+    let (a, d) = (run(&app), run(&daemon));
+    compare(&a, &d);
+    assert!(a[0].contains("keys=2"), "{a:?}");
+    assert!(a[1].contains("keys=2"), "a prompt is optional: {a:?}");
+    // Without a prompt the session has nothing queued and no turn.
+    assert!(a.iter().any(|l| l.contains("\"no prompt\"") && l.contains("[]") && l.contains("false, 0")), "{a:?}");
+}
+
+// ---- window only ----
+
+/// The tools that need the app's window answer the daemon with a typed error, one per tool, never a panic.
+#[test]
+fn the_terminal_tools_and_restart_app_are_window_only_in_the_daemon() {
+    let s = Side::new(Door::Daemon, "window");
+    for tool in ["restart_app", "run_in_terminal", "read_terminal", "open_terminal_tab", "list_terminal_tabs", "stop_terminal_tab"] {
+        let err = s.boss(tool, json!({})).unwrap_err();
+        assert_eq!(err, format!("{tool} is window only: it needs the Moe app's window, which the daemon does not have"), "{tool}");
+        let typed = moe_host::mcp_board::window_only(tool).unwrap_or_else(|| panic!("{tool} is not typed as window only"));
+        assert_eq!(typed.tool, tool);
+        assert_eq!(typed.to_string(), err);
+    }
+    assert!(moe_host::mcp_board::window_only("board_list").is_none());
+    // A tool nobody serves keeps its own refusal.
+    assert!(s.boss("no_such_tool", json!({})).unwrap_err().contains("not available in the daemon"));
+}
+
 /// The daemon never starts Autopilot by itself: a Host configured as the daemon does it stays off until a project's setting says `1`.
 #[test]
 fn autopilot_stays_off_in_a_daemon_host_even_after_the_board_tools_ran() {
@@ -369,7 +429,7 @@ fn autopilot_stays_off_in_a_daemon_host_even_after_the_board_tools_ran() {
     h.test_call("role", move |host| host.session_mut(boss).unwrap().role = "coordinator".into()).unwrap();
     let hub = moe_host::hub::Hub::default();
     let key_s = h.test_read("key", move |host| host.session(boss).unwrap().key.clone()).unwrap();
-    let call = |tool: &str, args: Value| handle(&h, &hub, Path::new("/"), &moe_mcp::Request { tool: tool.into(), args, from: Some(key_s.clone()), token: None });
+    let call = |tool: &str, args: Value| handle(&h, &hub, &moe_mcp::Request { tool: tool.into(), args, from: Some(key_s.clone()), token: None });
     let k = key.clone();
     assert!(!h.test_read("off", move |host| host.autopilot_on(Path::new(&k))).unwrap());
     let _ = call("board_add", json!({"title": "x"}));

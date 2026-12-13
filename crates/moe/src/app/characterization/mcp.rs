@@ -159,13 +159,17 @@ fn workers_and_strangers_are_refused_the_orchestrators_tools(cx: &mut TestAppCon
     }
 }
 
-/// A coordinator passes the gate for the tools a worker cannot call: `start_session` without a prompt gets
-/// as far as its own argument check.
+/// A coordinator passes the gate for the tools a worker cannot call. `start_session` has one contract for the app and the daemon (card #561):
+/// the prompt is optional, and without one the session is made and no turn starts.
 #[gpui::test]
 fn the_coordinator_passes_the_gate(cx: &mut TestAppContext) {
     let (m, vcx) = moe(cx);
     add_session(&m, vcx, "pg-coord", "coordinator", "/tmp/pg");
-    assert_eq!(call(&m, vcx, &req("start_session", json!({}), Some("pg-coord"))).unwrap_err(), "prompt is required");
+    let started: Value = serde_json::from_str(&call(&m, vcx, &req("start_session", json!({}), Some("pg-coord"))).unwrap()).unwrap();
+    assert_eq!(started["status"], "started");
+    let key = started["session_id"].as_str().unwrap().to_string();
+    let (queued, running) = m.update(vcx, |m, _| m.with_host(move |h| h.sessions.iter().find(|s| s.key == key).map(|s| (s.queued.len(), s.running)).expect("the session exists")));
+    assert_eq!((queued, running), (0, false), "no prompt, no turn");
     assert_eq!(call(&m, vcx, &req("board_add", json!({}), Some("pg-coord"))).unwrap_err(), "title is required");
     assert_eq!(call(&m, vcx, &req("nope", json!({}), Some("pg-coord"))).unwrap_err(), "unknown tool nope");
 }

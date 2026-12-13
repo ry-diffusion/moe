@@ -105,6 +105,7 @@ pub fn run(opts: &Options) -> Result<(), DaemonError> {
     // No window and no person watching: Autopilot starts workers only where a project turned it on by name (ADR 0062, card #559).
     host.headless = true;
     let default_cwd = settings.cwd.clone().filter(|p| p.is_dir()).unwrap_or_else(moe_db::home_dir);
+    host.new_session.cwd.clone_from(&default_cwd);
     let actor = HostActor::start(host);
     let handle = actor.handle();
     // The hub: the one handler of the protocol. The Host serves it on its own thread after every message; a WebSocket connection is a client of it.
@@ -122,7 +123,7 @@ pub fn run(opts: &Options) -> Result<(), DaemonError> {
     handle.call("startup", moe_host::host::Host::startup).ok_or(DaemonError::Mcp("the Host actor did not start".into()))?;
 
     // 5. The sessions MCP socket.
-    mcp::listen(&sock, handle.clone(), hub.clone(), default_cwd)?;
+    mcp::listen(&sock, handle.clone(), hub.clone())?;
     // 5b. The network server: only when asked for with `--listen`, only on loopback, and only when a device is paired (ADR 0049 section 7.1).
     let (server, refused) = match opts.listen {
         None => (None, None),
