@@ -12,11 +12,6 @@ use crate::host::Host;
 use crate::mcp_rules::{Caller, ListArgs, ListQuery, ListRow, LAST_MESSAGE_CUT, authenticate_checked, cut_text, resolve_target, select_sessions};
 use crate::session::Session;
 
-/// The tools whose answer needs git, `df` or file reads: they reply through a background step.
-pub fn is_deferred_tool(tool: &str) -> bool {
-    matches!(tool, "board_list" | "board_add" | "board_move" | "board_link_design" | "board_design_reply" | "set_base_branch" | "adr" | "spawn_worker" | "integrate")
-}
-
 /// Everything a sessions-MCP call needs from the Host before the shell touches it (card #537): decided in one actor message, so the UI thread
 /// never waits for it. The caller is proven, the role guard has run, and a tool that is only a read of the sessions is already answered.
 #[derive(Debug)]
@@ -220,16 +215,6 @@ impl Host {
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn only_the_git_and_disk_tools_are_deferred() {
-        for t in ["board_list", "board_add", "board_move", "board_link_design", "board_design_reply", "set_base_branch", "adr", "spawn_worker", "integrate"] {
-            assert!(is_deferred_tool(t), "{t}");
-        }
-        for t in ["send_message", "list_sessions"] {
-            assert!(!is_deferred_tool(t), "{t}");
-        }
-    }
 
     /// Without a session behind it a caller is the untrusted role, and the in-session tools refuse it.
     #[test]

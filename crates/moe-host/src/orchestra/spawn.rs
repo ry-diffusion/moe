@@ -20,11 +20,13 @@ pub struct NewSessionDefaults {
     pub agent: AgentKind,
     pub level: moe_core::Level,
     pub perm_mode: String,
+    /// The folder a session starts in when nothing names one (the app's, the daemon's configured one).
+    pub cwd: PathBuf,
 }
 
 impl Default for NewSessionDefaults {
     fn default() -> Self {
-        Self { agent: AgentKind::Claude, level: moe_core::Level::default(), perm_mode: "default".into() }
+        Self { agent: AgentKind::Claude, level: moe_core::Level::default(), perm_mode: "default".into(), cwd: moe_db::home_dir() }
     }
 }
 

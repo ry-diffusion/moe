@@ -695,31 +695,6 @@ impl Moe {
         self.snap.projects.clone()
     }
 
-    /// The sessions as the last snapshot has them, for a view built off the UI thread (the board list's worker status): display only.
-    pub(crate) fn door_snapshot(&self) -> Arc<moe_host::actor::Snapshot> {
-        self.snap.clone()
-    }
-
-    /// The branch the last autopilot tick read (card #538): a future, awaited by the job that needs it off the UI thread.
-    pub(crate) fn door_recent_head(&self, project: &std::path::Path) -> impl std::future::Future<Output = Option<String>> + Send + 'static + use<> {
-        let project = project.to_path_buf();
-        let answer = self.hcall_async("door_recent_head", move |host| host.autopilot.recent_head(&project));
-        async move { answer.await.flatten() }
-    }
-
-    /// The free bytes the last autopilot tick read: a future, awaited off the UI thread.
-    pub(crate) fn door_recent_data_free(&self) -> impl std::future::Future<Output = Option<u64>> + Send + 'static + use<> {
-        let answer = self.hcall_async("door_recent_data_free", move |host| host.autopilot.recent_data_free());
-        async move { answer.await.flatten() }
-    }
-
-    /// A written ADR: the Host commits it or holds it behind an integrate, on its own state (posted, never awaited).
-    pub(crate) fn door_adr_written(&self, project: std::path::PathBuf, card: Option<i64>, commit: moe_host::orchestra::AdrCommit) {
-        self.hpost("door_adr_written", move |host| {
-            host.adr_written(project, card, commit);
-        });
-    }
-
     /// A worker whose first turn never started gets its brief again: the Host sets the worktree up and sends it (card #533). Posted.
     pub(crate) fn door_start_worker_brief(&self, sid: u64, id: i64, proj: std::path::PathBuf, base: String, epoch: i64, brief: String) {
         self.hpost("door_start_worker_brief", move |host| host.start_worker_brief(sid, id, proj, base, epoch, brief));
@@ -727,7 +702,7 @@ impl Moe {
 
     /// What a session Moe starts on its own begins with (the agent, level and permission mode the user last picked), posted when it changes.
     pub(crate) fn door_new_session_defaults(&self) {
-        let defaults = moe_host::orchestra::spawn::NewSessionDefaults { agent: self.agent, level: self.level, perm_mode: self.new_perm_mode.clone() };
+        let defaults = moe_host::orchestra::spawn::NewSessionDefaults { agent: self.agent, level: self.level, perm_mode: self.new_perm_mode.clone(), cwd: self.cwd.clone() };
         self.hpost("door_new_session_defaults", move |host| host.set_new_session_defaults(defaults));
     }
 
