@@ -72,6 +72,18 @@ impl Home {
     }
 }
 
+impl Home {
+    /// A card leased to a worker session that is a child of the chat `parent`, with no holder alive: the shape of a worker the daemon finds on launch.
+    fn seed_worker_card(&self, key: &str, parent: &str) -> i64 {
+        let db = moe_db::Db::open(&self.db_path()).expect("seed db");
+        let id = db.add_card(&moe_db::NewCard { project: self.root.display().to_string(), title: "seeded".into(), ..Default::default() }).expect("seed card");
+        db.lease(id, key, None, None, Duration::from_secs(600)).expect("seed lease");
+        let transcript = serde_json::to_string(&moe_core::Transcript::default()).unwrap();
+        db.save_session(&moe_db::SessionRow { key: key.into(), agent: "claude".into(), cwd: self.root.display().to_string(), title: "worker".into(), role: "worker".into(), parent: Some(parent.into()), card_id: Some(id), perm_mode: "default".into(), last_activity: moe_db::now(), transcript, ..Default::default() }).expect("seed worker");
+        id
+    }
+}
+
 /// A running daemon: its stdout lines arrive on a channel.
 struct Daemon {
     child: Child,
@@ -506,4 +518,39 @@ fn the_pair_command_prints_a_code_and_a_device_pairs_over_the_websocket() {
     // `pair --read` makes a read-only device (the second code, a second process).
     assert!(home.cli(&["revoke", "all"]).status().unwrap().success());
     assert_eq!(db.devices().unwrap().len(), 0);
+}
+
+/// Card #559: the daemon moves cards and ends workers with the same code as the desktop. A board_move over the socket changes the card (and the
+/// log the coordinator reads), and `stop_session` with `end: true` archives the worker and sends its card back to the inbox. The state is read
+/// from the temporary database after the daemon's clean stop, which saves everything the Host queued.
+#[test]
+fn the_daemon_moves_a_card_and_ends_a_worker() {
+    if !real_binary() {
+        return;
+    }
+    let home = Home::new("d");
+    home.seed_chat("h", "seedtoken");
+    let moved = home.seed_worker_card("w1", "h");
+    let ended = home.seed_worker_card("w2", "h");
+    let mut d = Daemon::start(&home, "run");
+    d.event("ready", 60);
+    let call = |tool: &str, args: Value| mcp(&home.sock(), &json!({"tool": tool, "args": args, "from": "h", "token": "seedtoken"}));
+
+    let r = call("board_move", json!({"card": moved, "lane": "needs_you", "note": "a question"}));
+    assert_eq!(r["ok"], format!("card #{moved} is now in needs_you"), "{r}\n{}", d.log());
+    let r = call("stop_session", json!({"session_id": "w2", "end": true, "reason": "not needed"}));
+    assert!(r["ok"].as_str().is_some_and(|t| t.contains(&format!("card #{ended} back to the inbox"))), "{r}\n{}", d.log());
+    // A caller that proved nothing cannot move a card it does not own.
+    let r = mcp(&home.sock(), &json!({"tool": "board_move", "args": {"card": ended, "lane": "ready"}}));
+    assert!(r["err"].is_string(), "{r}");
+
+    d.sigterm();
+    d.event("stopped", 30);
+    assert!(d.wait_exit(30).success(), "{}", d.log());
+    let db = rusqlite::Connection::open(home.db_path()).unwrap();
+    let lane = |id: i64| -> (String, Option<String>) { db.query_row("SELECT lane, note FROM cards WHERE id = ?1", [id], |r| Ok((r.get(0)?, r.get(1)?))).unwrap() };
+    assert_eq!(lane(moved), ("needs_you".to_string(), Some("a question".to_string())));
+    assert_eq!(lane(ended), ("inbox".to_string(), Some("worker ended: not needed".to_string())));
+    let archived: bool = db.query_row("SELECT archived FROM sessions WHERE key = 'w2'", [], |r| r.get(0)).unwrap();
+    assert!(archived, "the ended worker is archived");
 }

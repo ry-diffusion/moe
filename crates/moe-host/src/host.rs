@@ -271,6 +271,9 @@ pub struct Host {
     /// Finished workers and reviewers archive themselves (the setting `auto_archive`): the shell posts it when it changes and with every
     /// minute pass, so a turn that ends with no window decides with the same value (card #534).
     pub auto_archive: bool,
+    /// The daemon has no window and no person watching: Autopilot starts workers there only for a project that turned it on by name
+    /// (the stored setting is `1`), never by the default a live orchestrator gives it in the app (card #559, ADR 0062).
+    pub headless: bool,
     /// Tests only (`test-support`): the command the connect runs instead of an agent under a holder, so the real connect talks to a fake
     /// agent (card #534). Never present in a release build.
     #[cfg(any(test, feature = "test-support"))]
@@ -368,6 +371,7 @@ impl Host {
             changes: Changes::default(),
             done: Arc::default(),
             auto_archive: true,
+            headless: false,
             #[cfg(any(test, feature = "test-support"))]
             agent_command: None,
         }

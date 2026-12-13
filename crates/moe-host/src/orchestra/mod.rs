@@ -13,6 +13,7 @@ pub mod cards;
 pub mod coordinator;
 pub mod council;
 pub mod leases;
+pub mod move_exec;
 pub mod consequences;
 pub mod gates;
 pub mod integrate;
