@@ -1,9 +1,9 @@
 //! What the shell does with the Host's parked work, for a Host with no shell (ADR 0062 item 6).
 //!
 //! The Host parks results in `Done` and says `Change::Done`. The desktop's entity applies them; the daemon's pump does, for the parts that
-//! are Host calls: the launch load (transcripts, reattach of live holders, restored queues), the agent event streams, the fence of a
-//! worker whose lease expired. Whatever only a window can show or run (toasts, plugin commands, ADR commits after an integrate) is
-//! counted and logged at `warn`, so a daemon that skipped something says so.
+//! are Host calls: the launch load (transcripts, reattach of live holders, restored queues) and the agent event streams. Since card #562
+//! (ADR 0075) the lease expiry, the ADR commits, plugin sends, check results and the launch resume run on the Host itself. Whatever only a
+//! window can show or run (toasts, clipboard, open, plugin views) is counted and logged at `warn`, so a daemon that skipped something says so.
 
 use std::time::{Duration, SystemTime};
 
