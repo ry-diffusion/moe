@@ -17,11 +17,12 @@ pub const KEEP_HASHES: usize = 3;
 /// A hash older than this (and not among the newest [`KEEP_HASHES`]) is a candidate; the urgent sweep prunes at any age (the newest hashes still stay).
 pub const PRUNE_AFTER_SECS: u64 = 2 * 24 * 3600;
 pub const PRUNE_AFTER_URGENT_SECS: u64 = 0;
-/// Environment switch: without it the prune is a dry run that logs and deletes nothing (until the user has seen the list).
+/// Environment switch: the prune is on by default (decided for card #573); `MOE_PRUNE_UNITS=0` makes it a dry run that
+/// only logs what it would remove.
 pub const PRUNE_ENV: &str = "MOE_PRUNE_UNITS";
 
 pub fn prune_enabled() -> bool {
-    std::env::var_os(PRUNE_ENV).is_some_and(|v| v == "1")
+    std::env::var_os(PRUNE_ENV).is_none_or(|v| v != "0")
 }
 
 /// One unit (a hash in one profile directory) that can go, with everything that carries its hash.
