@@ -10,6 +10,10 @@ description = "Moe's headless daemon: the Host actor, the store, plugins and the
 name = "moe-daemon"
 path = "src/main.rs"
 
+[features]
+# Card #606: the stream kinds that exist only to test the multiplexer (echo, echo-control, firehose). Never on in a build of the daemon.
+test-streams = []
+
 [dependencies]
 anyhow.workspace = true
 color-eyre.workspace = true
@@ -36,6 +40,7 @@ subtle = "2"
 qrcode = { version = "0.14", default-features = false }
 
 [dev-dependencies]
+moe-daemon = { path = ".", features = ["test-streams"] }
 # Card #561: the parity tests run the daemon's handler in this process, on the in-memory store (never the user's moe.db).
 moe-host = { path = "../moe-host", features = ["test-support"] }
 moe-tmp = { path = "../moe-tmp" }
