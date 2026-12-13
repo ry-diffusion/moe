@@ -1,9 +1,9 @@
 //! What the shell does with the Host's parked work, for a Host with no shell (ADR 0062 item 6).
 //!
 //! The Host parks results in `Done` and says `Change::Done`. The desktop's entity applies them; the daemon's pump does, for the parts that
-//! are Host calls: the launch load (transcripts, reattach of live holders, restored queues), the agent event streams, the fence of a
-//! worker whose lease expired. Whatever only a window can show or run (toasts, plugin commands, ADR commits after an integrate) is
-//! counted and logged at `warn`, so a daemon that skipped something says so.
+//! are Host calls: the launch load (transcripts, reattach of live holders, restored queues) and the agent event streams. Since card #562
+//! (ADR 0075) the lease expiry, the ADR commits, plugin sends, check results and the launch resume run on the Host itself. Whatever only a
+//! window can show or run (toasts, clipboard, open, plugin views) is counted and logged at `warn`, so a daemon that skipped something says so.
 
 use std::time::{Duration, SystemTime};
 
@@ -95,14 +95,13 @@ fn apply(h: &HostHandle, hub: &moe_host::hub::Hub, done: Done) {
             skipped.push((what, n));
         }
     };
-    skip("checks", done.checks.len());
-    skip("plugin_ticks", done.plugin_ticks.len());
+    // A plugin's `send` ran on the Host (card #562); what is left is clipboard, open and plugin views: a window's.
+    skip("plugin_ticks", done.plugin_ticks.iter().filter(|t| !t.commands.is_empty()).count());
     // Card #563: the sleep note, the wake sends, the compactions, the retries and the idle flag already ran on the Host. What is left of
     // these two is a toast and the window's mirror of the flag: nothing for a daemon to do, so not a warning.
     if !done.sleep_effects.is_empty() || !done.limits_polled.is_empty() {
         tracing::debug!(toasts = done.sleep_effects.len(), polls = done.limits_polled.len(), "daemon: window-only sleep and limits effects dropped");
     }
-    skip("integrated", done.integrated.len());
     skip("ui_effects", done.ui_effects.len());
     // The Host already ran every move (gates, notices, stops); the hub's clients see the card.
     for moved in done.card_moves {
@@ -114,24 +113,6 @@ fn apply(h: &HostHandle, hub: &moe_host::hub::Hub, done: Done) {
             moe_host::store::apply_settings(rows, started);
         }
         h.post(|host| host.settings_inflight = false);
-    }
-    for expired in done.leases_expired {
-        for wid in expired.workers {
-            h.post_named("fence_worker", move |host| {
-                if host.session(wid).is_some_and(|s| s.running) {
-                    host.cancel_turn(wid);
-                }
-                host.halt_fenced_worker(wid);
-            });
-        }
-        if let Some(dir) = expired.free_target {
-            let _ = std::thread::Builder::new().name("moe-daemon-clean".into()).spawn(move || {
-                let _ = moe_host::orchestra::clean_target(&dir);
-            });
-        }
-        if let Some((project, text, _)) = expired.notice {
-            tracing::warn!(project = %project.display(), "lease expired (the coordinator is not told by the daemon yet): {text}");
-        }
     }
     for l in done.loaded {
         let ids = h.call("apply_loaded", move |host| host.apply_loaded(l.transcripts)).unwrap_or_default();
@@ -175,6 +156,8 @@ fn finish_launch(h: &HostHandle, probe: moe_host::lifecycle::LaunchProbe) {
         for id in alive {
             host.reattach(id);
         }
+        // The launch resume the desktop runs here too (card #562): unbriefed workers, cut integrates, validating cards, idle workers.
+        host.resume_on_launch();
         host.flush_restored_coordinators();
         let unsent: Vec<u64> = host.sessions.iter().filter(|s| s.has_unsent()).map(|s| s.id).collect();
         for id in unsent {

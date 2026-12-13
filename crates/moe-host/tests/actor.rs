@@ -793,8 +793,8 @@ fn new_card_in(project: &str, title: &str) -> i64 {
     moe_host::store::with("test: add card", |db| db.add_card(&moe_db::NewCard { project: project.into(), title: title.into(), ..Default::default() })).expect("card added")
 }
 
-/// A lease that ran out goes back to the inbox with the epoch bumped, and its landing on the actor parks what the card owes for the shell
-/// (the worker to fence, the target to free, the notice). The write is the awaited check-and-set on moe-io (#314), the landing is one message.
+/// A lease that ran out goes back to the inbox with the epoch bumped, and its landing on the actor applies what the card owes (card #562:
+/// the worker is fenced, the target freed, the plugins and the coordinator told) and parks only the board repaint. The write is the awaited check-and-set on moe-io (#314), the landing is one message.
 #[test]
 fn an_expired_lease_goes_back_to_the_inbox_and_the_actor_parks_what_it_owes() {
     use futures::StreamExt as _;
@@ -822,17 +822,16 @@ fn an_expired_lease_goes_back_to_the_inbox_and_the_actor_parks_what_it_owes() {
         assert!(host.lease_tick_begin(), "the pass claims the slot");
         host.lease_landed(expired);
     });
-    let owed = loop {
+    // Card #562: the Host applies what the expiry owes itself; the window only hears that the board changed.
+    loop {
         let Some(moe_host::host::Change::Done) = futures::executor::block_on(changes.next()) else { continue };
-        let owed = h.test_call("take", |host| host.take_done().leases_expired).unwrap();
-        if !owed.is_empty() {
-            break owed;
+        if h.test_call("take", |host| host.take_done().board_dirty).unwrap() {
+            break;
         }
-    };
-    let e = owed.iter().find(|e| e.card == id).expect("the expired card is parked");
-    assert_eq!(e.workers, vec![1], "the worker of the card is named so the shell fences it");
+    }
     assert!(h.test_read("slot", |host| !host.lease_tick_inflight).unwrap(), "the tick does not stay claimed");
-    assert!(e.notice.as_ref().is_some_and(|(_, text, _)| text.contains("lost the lease")));
+    let cached = h.test_read("cached", move |host| host.cached_card(id).map(|c| c.lane)).unwrap();
+    assert_eq!(cached.as_deref(), Some("inbox"), "the Host's cache has the card back in the inbox");
 }
 
 /// The tick does not stack a second heartbeat job: the flag is decided inside one message.

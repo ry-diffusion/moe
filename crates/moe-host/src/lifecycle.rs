@@ -126,26 +126,36 @@ impl Host {
         self.runtime.after(PLUGIN_TICK, move || me.post_named("plugin_timer", Host::plugin_timer)).detach();
     }
 
-    /// One plugin tick: takes what plugins asked for (a send only goes out to an idle session that exists) and parks it for the shell
-    /// when there is something to run or draw; refreshes the settings cache when it is stale and polls the limits when due.
+    /// One plugin tick: applies what plugins asked for on the Host (card #562) and parks for the shell only what a window runs; refreshes
+    /// the settings cache when it is stale and polls the limits when due.
     fn plugin_timer(&mut self) {
-        let mut tick = self.plugin_tick();
-        tick.commands.retain(|c| match c {
-            moe_plugins::Command::Send { session, .. } if !self.plugin_send_ok(*session) => {
-                tracing::warn!(session, "plugin send dropped: no such idle session");
-                false
-            }
-            _ => true,
-        });
-        if !tick.commands.is_empty() || tick.repaint || tick.reload_cards {
-            self.done.lock().unwrap_or_else(std::sync::PoisonError::into_inner).plugin_ticks.push(tick);
-            self.changes.notify(Change::Done);
-        }
+        self.plugin_tick_effects();
         if self.settings_refreshed.elapsed() >= crate::store::SETTING_TTL {
             self.refresh_settings();
         }
         self.poll_limits_if_due();
         self.arm_plugin_tick();
+    }
+
+    /// The effects of one plugin tick (card #562, ADR 0067): a plugin's `send` goes out to its idle session on the Host, the same for the
+    /// app and the daemon; the commands a window runs (clipboard, open, a plugin view) and the repaint and card-reload flags are parked for
+    /// the shell. The commands are taken from the plugins, so a tick applied again finds nothing to send.
+    pub fn plugin_tick_effects(&mut self) {
+        let mut tick = self.plugin_tick();
+        let commands = std::mem::take(&mut tick.commands);
+        for c in commands {
+            match c {
+                moe_plugins::Command::Send { session, .. } if !self.plugin_send_ok(session) => {
+                    tracing::warn!(session, "plugin send dropped: no such idle session");
+                }
+                moe_plugins::Command::Send { session, text } => self.send_prompt(session, text, vec![], vec![], None),
+                other => tick.commands.push(other),
+            }
+        }
+        if !tick.commands.is_empty() || tick.repaint || tick.reload_cards {
+            self.done.lock().unwrap_or_else(std::sync::PoisonError::into_inner).plugin_ticks.push(tick);
+            self.changes.notify(Change::Done);
+        }
     }
 
     /// Starts a settings refresh unless one is in flight; true when the read was started.

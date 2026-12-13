@@ -53,8 +53,10 @@ impl Moe {
         let done = std::mem::take(&mut *self.done.lock().unwrap_or_else(std::sync::PoisonError::into_inner));
         // The actor republished before it parked this: the snapshot the shell draws from is the last one.
         self.door_take_snapshot();
-        if done.checks_ran || !done.checks.is_empty() {
-            self.apply_check_results(done.checks, cx);
+        if done.checks_ran {
+            // The Host applied the results and sent the notes (card #562); the window refreshes its watcher list.
+            self.refresh_watchers(cx);
+            cx.notify();
         }
         if let Some((rows, started)) = done.settings {
             self.door_settings_landed();
@@ -66,10 +68,6 @@ impl Moe {
             }
         }
         self.apply_minute(done.repaint, cx);
-        let expired = done.leases_expired;
-        if !expired.is_empty() {
-            self.leases_expired(expired, cx);
-        }
         for moved in done.card_moves {
             self.after_card_moved(moved, cx);
         }

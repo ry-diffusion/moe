@@ -104,9 +104,9 @@ impl Moe {
         self.hpost("door_send_queued", move |host| host.send_queued(sid));
     }
 
-    /// The gates passed: the Host starts the reviewer (card #534). Posted.
-    pub(crate) fn door_spawn_reviewer(&self, card: moe_db::Card) {
-        self.hpost("door_spawn_reviewer", move |host| host.spawn_reviewer(&card));
+    /// The launch resume, on the Host (card #562). Posted.
+    pub(crate) fn door_resume_on_launch(&self) {
+        self.hpost("door_resume_on_launch", moe_host::host::Host::resume_on_launch);
     }
 
     /// The setting `auto_archive`, for the turn ends the Host handles with no window (card #534). Posted.
@@ -621,21 +621,10 @@ impl Moe {
     // ---- cards, spawn and the board tools (ADR 0051) ----
 
 
-    /// A card as the Host has it now (its cache, the database on a miss), asked as a message and answered later: the decisions that need the
-    /// current value wait for this in a spawn, never for the mailbox on the UI thread. `None` when the Host is gone, `Some(None)` for no such card.
-    pub(crate) fn door_card_now(&self, id: i64) -> impl std::future::Future<Output = Option<Option<moe_db::Card>>> + Send + 'static + use<> {
-        self.hcall_async("door_card_now", move |host| host.cached_card(id))
-    }
-
     /// A card a fenced write moved: into the cache, and the plan run on the Host (one message); the answer is the move to show.
     pub(crate) fn door_card_landed(&self, before: &moe_db::Card, card: &moe_db::Card, note: Option<&str>, role: &str) -> impl std::future::Future<Output = Option<moe_host::orchestra::cards::CardMoved>> + Send + 'static + use<> {
         let (before, card, note, role) = (before.clone(), card.clone(), note.map(str::to_string), role.to_string());
         self.hcall_async("door_card_landed", move |host| host.card_landed(&before, &card, note.as_deref(), &role))
-    }
-
-    /// The gates of a card the shell found in validating on launch: run on the Host, posted.
-    pub(crate) fn door_run_card_gates(&self, card: moe_db::Card) {
-        self.hpost("door_run_card_gates", move |host| host.run_card_gates(card));
     }
 
     /// The card goes into the Host's cache in place, posted: later messages (the mailbox is FIFO) see it.
@@ -643,39 +632,6 @@ impl Moe {
     pub(crate) fn door_put_card_in_cache(&self, card: &moe_db::Card) {
         let card = card.clone();
         self.hpost("door_put_card_in_cache", move |host| host.put_card_in_cache(&card));
-    }
-
-    pub(crate) fn door_halt_fenced_worker(&self, wid: u64) {
-        self.hpost("door_halt_fenced_worker", move |host| {
-        host.halt_fenced_worker(wid);
-        });
-    }
-
-    /// A live, unarchived reviewer session works on `card`.
-    pub(crate) fn door_reviewer_live(&self, card: i64) -> bool {
-        self.snap.sessions.iter().any(|s| s.role == "reviewer" && s.card_id == Some(card) && !s.archived && s.client.is_some())
-    }
-
-    /// The idle workers whose card is still in building and may have lost its last `board_move` (restart resume).
-    pub(crate) fn door_workers_to_nudge(&self) -> Vec<u64> {
-        let cards = &self.snap.cards_by_id;
-        self.snap
-            .sessions
-            .iter()
-            .filter(|s| s.role == "worker")
-            .filter_map(|s| {
-                let cid = s.card_id?;
-                let card = cards.get(&cid)?;
-                let owns = card.session_key.as_deref() == Some(s.key.as_str());
-                moe_host::orchestra::resume::should_nudge_worker(&card.lane, owns, s.running, !s.queued.is_empty(), !moe_host::orchestra::cards::needs_brief(s.archived, &s.t.items, moe_host::orchestra::cards::ran_before(&s.t)), s.archived).then_some(s.id)
-            })
-            .collect()
-    }
-
-    /// The workers that never got their first turn, asked of the Host (the live sessions, not the snapshot: it may predate the launch load).
-    pub(crate) fn door_unbriefed_workers(&self) -> impl std::future::Future<Output = Vec<(u64, i64)>> + Send + 'static + use<> {
-        let reply = self.hcall_async("door_unbriefed_workers", |host| host.unbriefed_workers());
-        async move { reply.await.unwrap_or_default() }
     }
 
     /// The session's role (`None` when there is no such session).
@@ -687,17 +643,8 @@ impl Moe {
         self.snap.session(sid).and_then(|s| s.card_id)
     }
 
-    pub(crate) fn door_session_key(&self, sid: u64) -> Option<String> {
-        self.snap.session(sid).map(|s| s.key.clone())
-    }
-
     pub(crate) fn door_projects(&self) -> Vec<std::path::PathBuf> {
         self.snap.projects.clone()
-    }
-
-    /// A worker whose first turn never started gets its brief again: the Host sets the worktree up and sends it (card #533). Posted.
-    pub(crate) fn door_start_worker_brief(&self, sid: u64, id: i64, proj: std::path::PathBuf, base: String, epoch: i64, brief: String) {
-        self.hpost("door_start_worker_brief", move |host| host.start_worker_brief(sid, id, proj, base, epoch, brief));
     }
 
     /// What a session Moe starts on its own begins with (the agent, level and permission mode the user last picked), posted when it changes.
@@ -714,19 +661,6 @@ impl Moe {
         self.hpost("door_start_check_timer", move |host| {
         host.start_check_timer();
         });
-    }
-
-    /// Probes the watches still waiting, on the host runtime.
-    pub(crate) fn door_probe_pending_checks(&self) {
-        self.hpost("door_probe_pending_checks", move |host| {
-        host.probe_checks(host.watchers_due(moe_db::now()));
-        });
-    }
-
-    /// Probe results applied and the delivery decided on the Host, in one message (card #535): which finished watches send a note and
-    /// which are dropped. The shell sends the notes, which needs the window. Answered later.
-    pub(crate) fn door_check_results(&self, results: Vec<(String, Result<moe_host::watchers::Snapshot, String>)>) -> impl std::future::Future<Output = Option<Result<moe_host::check_watches::CheckDelivery, String>>> + Send + 'static + use<> {
-        self.hcall_async("door_check_results", move |host| host.check_results(results, moe_db::now()))
     }
 }
 
