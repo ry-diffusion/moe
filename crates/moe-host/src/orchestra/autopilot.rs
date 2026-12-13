@@ -1129,4 +1129,50 @@ mod host_tests {
         assert_eq!(toast.iter().map(|l| l.0).collect::<Vec<_>>(), [1, 3]);
         assert_eq!(h.autopilot.landed.iter().map(|l| l.0).collect::<Vec<_>>(), [2], "Moe's own stay for the rebuild");
     }
+
+    /// Card #567: the orchestrator moves a card to building with no worker; the clock passes the lease timeout, the card stays in
+    /// building, the log says why and Autopilot does not start it. Memory database, injected clock, no sleep.
+    #[test]
+    fn a_card_the_orchestrator_holds_in_building_outlives_the_lease_timeout_and_autopilot_leaves_it() {
+        use crate::orchestra::cards::{MoveArgs, move_write};
+        let _one = ONE_AT_A_TIME.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+        let mut db = moe_db::Db::memory().unwrap();
+        let p = PathBuf::from("/p");
+        let key = project_key(&p);
+        db.save_session(&moe_db::SessionRow { key: "coord".into(), agent: "claude".into(), cwd: key.clone(), role: "coordinator".into(), ..Default::default() }).unwrap();
+        let id = db.add_card(&moe_db::NewCard { project: key, title: "t".into(), ..Default::default() }).unwrap();
+        let args = MoveArgs { id, lane: "building".into(), epoch: None, note: None, deps: None };
+        let (_, card) = move_write(&mut db, "coordinator", &args).unwrap().unwrap();
+        assert_eq!((card.lane.as_str(), card.session_key.as_deref()), ("building", Some("coord")));
+        assert!(db.events(id).unwrap().iter().any(|e| e.kind == "lease" && e.text.contains("held by the orchestrator")));
+        let later = moe_db::now() + 10 * super::super::LEASE.as_secs() as i64;
+        assert!(db.expire_leases(later).unwrap().is_empty(), "no timeout while the coordinator lives");
+        let card = db.card(id).unwrap();
+        assert_eq!(card.lane, "building");
+        let mut h = Host::new();
+        let cards = [card];
+        assert_eq!(h.spawn_pass(&cards, &reads_for(&cards), true).pick, None, "Autopilot does not start it");
+        // The coordinator is closed: the card goes back to the inbox, as an unheld one does today.
+        db.save_session(&moe_db::SessionRow { key: "coord".into(), agent: "claude".into(), cwd: project_key(&p), role: "coordinator".into(), archived: true, ..Default::default() }).unwrap();
+        assert_eq!(db.expire_leases(later).unwrap(), vec![id]);
+        assert_eq!(db.card(id).unwrap().lane, "inbox");
+    }
+
+    /// Card #567, the worker's side stays as it was: its lease expires, and a worker's own move to building takes no coordinator hold.
+    #[test]
+    fn a_worker_lease_still_expires_and_a_worker_move_is_not_held_by_the_orchestrator() {
+        use crate::orchestra::cards::{MoveArgs, move_write};
+        let mut db = moe_db::Db::memory().unwrap();
+        let key = project_key(Path::new("/p"));
+        db.save_session(&moe_db::SessionRow { key: "coord".into(), agent: "claude".into(), cwd: key.clone(), role: "coordinator".into(), ..Default::default() }).unwrap();
+        db.save_session(&moe_db::SessionRow { key: "w1".into(), agent: "claude".into(), cwd: key.clone(), role: "worker".into(), ..Default::default() }).unwrap();
+        let id = db.add_card(&moe_db::NewCard { project: key, title: "t".into(), ..Default::default() }).unwrap();
+        let epoch = db.lease(id, "w1", None, None, Duration::from_secs(60)).unwrap();
+        let later = moe_db::now() + 3600;
+        assert_eq!(db.expire_leases(later).unwrap(), vec![id], "the silent worker loses the card, its session being alive or not");
+        db.move_card(id, "needs_you", None, None).unwrap();
+        let args = MoveArgs { id, lane: "building".into(), epoch: Some(epoch + 1), note: None, deps: None };
+        let (_, card) = move_write(&mut db, "worker", &args).unwrap().unwrap();
+        assert_eq!(card.session_key, None, "only the coordinator's move is held by the orchestrator");
+    }
 }
