@@ -1,0 +1,65 @@
+# Publishes the signed moe-daemon (ADR 0049 section 6 Packaging, card #609). Native runners, no cross.
+# Trigger: a tag `v*`. A tag with a `-` (v2026.12.1.0-rc1) is published as a pre-release: use it to dry-run before a real release.
+# The signing key is the repository secret MOE_RELEASE_SIGNING_KEY (base64 32-byte Ed25519 seed); only its public half is in the repo
+# (crates/moe-daemon/src/release.rs, fingerprint pinned).
+name: release
+on:
+  push:
+    tags: ["v*"]
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    strategy:
+      fail-fast: true
+      matrix:
+        include:
+          - { os: ubuntu-latest, name: moe-daemon-x86_64-linux }
+          - { os: macos-latest, name: moe-daemon-aarch64-macos } # macos-latest is arm64
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+      - run: cargo build --release -p moe-daemon --locked
+      - name: Hash, sign and verify
+        env:
+          MOE_RELEASE_SIGNING_KEY: ${{ secrets.MOE_RELEASE_SIGNING_KEY }}
+          NAME: ${{ matrix.name }}
+        run: |
+          set -euo pipefail
+          test -n "$MOE_RELEASE_SIGNING_KEY" || { echo "MOE_RELEASE_SIGNING_KEY is not set"; exit 1; }
+          mkdir dist
+          cp target/release/moe-daemon "dist/$NAME"
+          (cd dist && if command -v sha256sum >/dev/null; then sha256sum "$NAME"; else shasum -a 256 "$NAME"; fi > "$NAME.sha256")
+          # The key must be the one the daemon pins, or every installer would refuse this release.
+          cargo run --release -p moe-daemon --locked --example release_sign -- public | tee /dev/stderr | grep -q "fingerprint: $(grep -o 'KEY_FINGERPRINT: &str = "[0-9a-f]*"' crates/moe-daemon/src/release.rs | grep -o '[0-9a-f]\{64\}')"
+          cargo run --release -p moe-daemon --locked --example release_sign -- sign "dist/$NAME" > "dist/$NAME.sig"
+          cat "dist/$NAME.sha256"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ${{ matrix.name }}
+          path: dist/*
+          if-no-files-found: error
+
+  publish:
+    needs: build
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          path: dist
+          merge-multiple: true
+      - run: ls -l dist
+      - env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ github.ref_name }}
+        run: |
+          set -euo pipefail
+          flags=""
+          case "$TAG" in *-*) flags="--prerelease" ;; esac
+          gh release create "$TAG" dist/* --repo "$GITHUB_REPOSITORY" --title "$TAG" --generate-notes $flags
