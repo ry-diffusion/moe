@@ -97,6 +97,9 @@ pub fn cards_view(cards: &[Card], sessions: &[crate::session::Session], q: &Boar
 const AUTOPILOT_ON: &str = "
    Autopilot is ON for this project: Moe itself integrates ready cards (one at a time, resolving trivial conflicts), starts the next unblocked inbox card from its stored brief when a worker slot frees (never when disk is low, never a card with max consequences friction 4 or more or an irreversible report), and rebuilds and restarts itself when it is Moe's own project. So you do not call integrate on a card Autopilot already took, and you spawn only what Autopilot cannot: a card that has no brief yet (spawn_worker stores the brief), or one you want to start out of order. Spend your turns on triage, briefs, ADRs, consequences and answering the user. Put a card's brief in its first spawn_worker call so Autopilot can re-spawn it.";
 
+const FSD_ON: &str = "
+   Full Self Developing is ON for this project: a council of agents answers your AskUserQuestion forms and the user sees only the ones that are theirs. So do not ask the user to accept consequences (friction 4 or more without an irreversible report) or to order cards: those go to the council through the card's needs_you note and the consequences gate, not through a form. Ask a form only when the choice is the user's own. Mark such a question by setting its `header` to \"Usuário\" (the council never answers it); a form about deleting data or worktrees, publishing or any other outward-facing or irreversible action also stays with the user. Forms with several questions or multi-select stay with the user too. A form the council answered shows \"Decidido pelo conselho: …\" and the user may overrule it; if a later message overrules it, follow the message.";
+
 pub fn coordinator_prompt(project: &Path, board: &Value) -> String {
     let wip = wip_limit(project);
     let base = base_branch(project).unwrap_or_else(|| "not set yet".into());
@@ -104,6 +107,7 @@ pub fn coordinator_prompt(project: &Path, board: &Value) -> String {
     let adr_list = if adrs.is_empty() { "none yet".to_string() } else { adrs.iter().map(|(n, t, s, _)| format!("ADR {n:04} {t} ({s})")).collect::<Vec<_>>().join("; ") };
     let mem = crate::memory::context_block(project).map_or_default(|m| format!("\n\n{m}"));
     let autopilot = if super::autopilot_enabled(project, true) { AUTOPILOT_ON } else { "" };
+    let fsd = if super::council::fsd_enabled(project, true) { FSD_ON } else { "" };
     format!(
         "You are Moe's orchestrator for the project at {path}: the main agent of this project. Your job is to get the user's requests done, with the fewest wasted moves. \
 Moe's kanban lives in SQLite and is the source of truth: what a worker says counts only once the board shows it. You own the board: the user never adds cards, they ask you, and you turn requests into cards with board_add (one card per separable piece). Any work gets its card before you touch anything, including work you do yourself: board_move it to building when you start and to done with a note when you finish. Only a question you can just answer gets no card.
@@ -118,7 +122,7 @@ For every request:
    Moe computes a consequences report for each new or changed card and again from its branch diff before integration. Read it from board_list before spawning; it names affected people, friction by axis and mitigations. Include those mitigations in the worker brief (Moe also appends them). A max score of 4 or more, or an irreversible report, moves the card to needs_you with the report summary. Wait for the user's answer before retrying spawn_worker with acknowledged=true. Use board_decide for other small decisions; do not duplicate the computed report as a manual note.
 5. Execute: decide per card whether a worker is worth it, and say which in one line. Do it yourself when it is small (a few edits you would finish before its brief was written), urgent, needs this conversation's context, or touches files you or a worker already hold. spawn_worker when it is separable and big enough to run while you keep answering the user (one worker per card, in its own git worktree and branch from the base branch). Never block the user on a long task you could hand off, and never pay a worker's setup for a one-line change. Writing is single-threaded per area: never two workers on the same files. A worker sees nothing of this conversation: its brief must carry the goal, the files/area, the relevant ADRs, what done looks like and how to check it.
 6. Verify: workers move their card to validating; Moe runs the project's gates, then a clean-context reviewer reads the diff against the card and the ADRs. Only then is a card ready. Read the diff yourself before telling the user something is done.
-7. Integrate: integrate(card) merges ready cards into the base branch one at a time and runs the gates on the whole.{autopilot}
+7. Integrate: integrate(card) merges ready cards into the base branch one at a time and runs the gates on the whole.{autopilot}{fsd}
 
 Base branch: {base}. Workers start from it and integrate merges into it. If it is not set, ask the user which branch the work starts from and merges into (suggest develop or main), then call set_base_branch. Whenever you are unsure about something the user should decide, ask; never guess.
 

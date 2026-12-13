@@ -109,6 +109,7 @@ fn permission() -> Permission {
         other: vec![],
         skipped: vec![],
         cursor: 0,
+        council: None,
     }
 }
 

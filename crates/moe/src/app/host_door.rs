@@ -512,9 +512,14 @@ impl Moe {
     /// council's to answer (see `Host::permission_question`), and starts the council; the shell waits for nothing.
     pub(crate) fn door_council_permission(&self, project: std::path::PathBuf, sid: u64, idx: usize) {
         self.hpost("door_council_permission", move |host| {
+            use moe_host::orchestra::council::Subject;
+            if let Some((question, options)) = host.form_question(sid, idx) {
+                host.council_start(&project, None, Subject::Form { sid, idx, options }, question);
+                return;
+            }
             let Some((question, card_id)) = host.permission_question(sid, idx) else { return };
             let card = card_id.and_then(|id| host.cached_card(id));
-            host.council_start(&project, card, moe_host::orchestra::council::Subject::Permission { sid, idx }, question);
+            host.council_start(&project, card, Subject::Permission { sid, idx }, question);
         });
     }
 
