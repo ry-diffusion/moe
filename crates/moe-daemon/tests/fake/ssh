@@ -1,0 +1,22 @@
+#!/bin/sh
+# A fake `ssh` for the devbox setup tests (card #605). Logs its arguments and plays the devbox: answers uname, keeps the uploaded file,
+# prints the pairing code, sleeps for the tunnel. Knobs: FAKE_LOG, FAKE_DIR, FAKE_UNAME, FAKE_HASH (what sha256sum "says" for an upload),
+# FAKE_CODE_FILE.
+echo "$*" >> "$FAKE_LOG"
+for last; do :; done
+case "$*" in
+  *" -N "*) exec sleep 30 ;;
+esac
+case "$last" in
+  "uname -sm") echo "$FAKE_UNAME" ;;
+  "sha256sum "*"moe-daemon 2>/dev/null || true") [ -f "$FAKE_DIR/installed" ] && { shasum -a 256 "$FAKE_DIR/installed" | cut -d' ' -f1; } ; true ;;
+  "mkdir -p "*) cat > "$FAKE_DIR/upload"; if [ -n "$FAKE_HASH" ]; then echo "$FAKE_HASH  f"; else shasum -a 256 "$FAKE_DIR/upload"; fi ;;
+  "chmod "*) mv "$FAKE_DIR/upload" "$FAKE_DIR/installed" ;;
+  "rm -f "*) rm -f "$FAKE_DIR/upload" ;;
+  *"pair --port"*)
+    echo "Pairing code (valid 120 s, works once):"; echo; echo "    $(cat "$FAKE_CODE_FILE")"; echo
+    echo "The device connects to ws://127.0.0.1:1/v1/pair (through an SSH tunnel or your mesh) and sends this code."
+    cat >/dev/null ;;
+  *"install --listen"*) echo "installed" ;;
+  *) echo "fake ssh: unexpected: $last" >&2; exit 9 ;;
+esac
