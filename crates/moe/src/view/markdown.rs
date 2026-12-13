@@ -142,6 +142,11 @@ const TABLE_WORD_MAX: usize = 16;
 /// Whether some table cell of `md` holds a word longer than [`TABLE_WORD_MAX`] (a path, a hash, a command): then the
 /// cells stay on one line, so no word is ever broken in the middle and the table scrolls sideways instead.
 pub(super) fn table_has_long_word(md: &str) -> bool {
+    // Only a text that holds a table (its `|---|---|` delimiter row) is looked at: a pipe in running text is not a cell (card #592).
+    let delimiter = |l: &str| l.contains('|') && l.contains('-') && l.chars().all(|c| matches!(c, '|' | '-' | ':' | ' ' | '\t'));
+    if !md.lines().any(delimiter) {
+        return false;
+    }
     md.lines()
         .filter(|l| l.contains('|'))
         .flat_map(|l| l.split('|'))
@@ -275,6 +280,7 @@ mod table_tests {
     fn long_words_are_found_in_cells_only() {
         assert!(!table_has_long_word(NARROW));
         assert!(table_has_long_word(LONG_WORD));
+        assert!(!table_has_long_word("goes through create_session/send_user | and the_daemon_already_has_its_own\n"));
         assert!(!table_has_long_word("a very long sentence without any pipes at all, extraordinarily"));
     }
 
@@ -331,5 +337,24 @@ mod table_tests {
         eprintln!("split table: joined {one}px, header alone {header_only}px");
         // Joined, the body row is part of the table; cut, it was loose text under a header alone.
         assert!(one > header_only + 10., "the body row is part of the table: {one} vs {header_only}");
+    }
+
+    /// Running text wraps inside its container, styled or not (card #592): a paragraph, a quote, a message between
+    /// sessions with pipes and a long word, and a long word without a table all grow in height as the column
+    /// narrows, and are never wider than it.
+    #[gpui::test]
+    fn running_text_wraps_in_the_available_width(cx: &mut gpui::TestAppContext) {
+        let para = "The worker sends this message to the orchestrator and it goes through the window and requires a prompt; the daemon already has its own.";
+        let quote = format!("> {para}\n");
+        let between = "goes through the window's create_session/send_user and requires a prompt | the daemon already has its own in daemon/mc, so it is not repeated here\n";
+        let longword = "see /Users/someone/projects/moe/crates/moe/src/view/markdown.rs for details and more words after it to wrap\n";
+        for md in [para, quote.as_str(), between, longword] {
+            let wide = table_height(md, 900., true, cx);
+            let narrow = table_height(md, 200., true, cx);
+            let before = table_height(md, 200., false, cx);
+            eprintln!("{md:.30?}: wide {wide}px, narrow {narrow}px, before #574 {before}px");
+            assert!(narrow > wide + 5., "did not wrap at 200px: {narrow} vs {wide} in {md:?}");
+            assert!((narrow - before).abs() < 1., "styled differs from default: {narrow} vs {before} in {md:?}");
+        }
     }
 }

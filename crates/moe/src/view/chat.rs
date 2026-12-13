@@ -469,6 +469,7 @@ impl Moe {
     pub(super) fn user_bubble(&self, id: ElementId, text: &str, images: &[Img], files: &[moe_core::FileRef], p: &Pal, cx: &mut Context<Self>) -> impl IntoElement {
         let i = &self.i18n;
         v_flex()
+            .debug_selector(|| "ub".into())
             .max_w(relative(0.85))
             .min_w_0()
             .gap(z(8.))
