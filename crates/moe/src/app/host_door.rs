@@ -114,14 +114,6 @@ impl Moe {
         self.hpost("door_set_auto_archive", move |host| host.auto_archive = on);
     }
 
-    /// A steer starts: the session comes back from the archive when it was put there, then the Host builds the request. Whether it was
-    /// unarchived, and the request. One message, so a steer decides in the order it was clicked.
-    pub(crate) fn door_begin_steer(&self, sid: u64, mid: u64, blocks_of: fn(&moe_host::session::PendingMessage) -> Vec<serde_json::Value>) -> impl std::future::Future<Output = Option<(bool, Option<super::Edited>)>> + Send + 'static + use<> {
-        self.hcall_async("door_begin_steer", move |host| {
-            let unarchived = host.auto_unarchive(sid);
-            (unarchived, host.edit(sid, super::SessionEdit::BeginSteer { mid, blocks_of }))
-        })
-    }
 }
 
 impl Moe {
@@ -506,13 +498,6 @@ impl Moe {
         });
     }
 
-    /// The council runs whole on the Host (card #511): admit, the model calls off the actor, the decision back on it.
-    pub(crate) fn door_council_consider(&self, card: moe_db::Card, subject: moe_host::orchestra::council::Subject, question: String) {
-        self.hpost("door_council_consider", move |host| {
-        host.council_consider(card, subject, question);
-        });
-    }
-
     /// Checks an overturn before the atomic flip, answered by a future (card #537): the decision and its project, or why it is refused.
     pub(crate) fn door_overturn_check(&self, id: i64) -> impl std::future::Future<Output = Option<Result<(moe_db::CouncilDecision, String), moe_host::orchestra::council::OverturnRefusal>>> + Send + 'static + use<> {
         self.hcall_async("door_overturn_check", move |host| host.overturn_check(id))
@@ -534,14 +519,6 @@ impl Moe {
     }
 
     // leases (#314: the check-and-set stays in moe-host's lease_tick_job)
-    /// Posted (card #538): in order with the delivery that follows it on the mailbox.
-    pub(crate) fn door_auto_unarchive(&self, sid: u64) {
-        self.hpost("door_auto_unarchive", move |host| {
-        host.auto_unarchive(sid);
-        });
-    }
-
-
     /// The minute pass on the Host (card #510): posted, the shell hears the rest by `Done`.
     pub(crate) fn door_minute_pass(&self, idle_on: bool, auto_archive: bool, now: std::time::SystemTime) {
         self.hpost("door_minute_pass", move |host| host.minute_pass(idle_on, auto_archive, now));
