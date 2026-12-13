@@ -36,6 +36,10 @@ pub enum Error {
     BadHost(String),
     /// The local file's hash is not the expected one: nothing was sent.
     ArtifactHash { expected: String, actual: String },
+    /// The signature is missing a valid shape, or does not match the binary under the pinned key: nothing was sent (card #609).
+    Signature(String),
+    /// The release could not be downloaded (card #609); the local build (`--binary --sha256`) is the way out.
+    Download(String),
     /// The devbox received a different file than the one sent (or than expected): the upload was removed, nothing was installed.
     RemoteHash { expected: String, actual: String },
     Unsupported(String),
@@ -49,6 +53,8 @@ impl std::fmt::Display for Error {
         match self {
             Self::BadHost(h) => write!(f, "not an SSH host name: {h:?}"),
             Self::ArtifactHash { expected, actual } => write!(f, "the binary's SHA-256 is {actual}, expected {expected}; nothing was sent"),
+            Self::Signature(d) => write!(f, "the binary's signature was refused: {d}; nothing was sent"),
+            Self::Download(d) => write!(f, "could not download the release: {d}. Fallback: build it locally (see the daemon README) and pass --binary and --sha256"),
             Self::RemoteHash { expected, actual } => write!(f, "the devbox received a file with SHA-256 {actual}, expected {expected}; the upload was removed and nothing was installed"),
             Self::Unsupported(u) => write!(f, "this release installs on Linux x86_64 only; the devbox says {u:?}"),
             Self::Ssh { step, detail } => write!(f, "ssh failed at {step}: {detail}"),
@@ -67,17 +73,21 @@ pub fn check_host(host: &str) -> Result<&str, Error> {
     if ok { Ok(host) } else { Err(Error::BadHost(host.to_string())) }
 }
 
-/// The verified artifact: a file and the SHA-256 it must have (from the build, a `.sha256` next to it, later the CI release).
+/// The verified artifact: a file and the SHA-256 it must have, and for a CI release its Ed25519 signature (base64), checked against the
+/// pinned key in [`run`]. `None` is the local-build escape hatch (`--binary --sha256`), whose origin is the user's own machine.
 #[derive(Clone, Debug)]
 pub struct Artifact {
     pub path: PathBuf,
     pub sha256: String,
+    pub signature: Option<String>,
 }
 
 #[derive(Clone, Debug)]
 pub struct Setup {
     /// The `ssh` program; the system's by default, a script in tests.
     pub ssh: PathBuf,
+    /// The key a signature must verify under: the pinned release key; a test key in tests.
+    pub verify_key: Option<ed25519_dalek::VerifyingKey>,
     pub host: String,
     pub artifact: Artifact,
     /// Where the token file goes (`<state_dir>/devboxes/<host>.token`).
@@ -98,6 +108,7 @@ impl Setup {
         check_host(host)?;
         Ok(Self {
             ssh: PathBuf::from("ssh"),
+            verify_key: None,
             host: host.to_string(),
             artifact,
             state_dir,
@@ -132,6 +143,11 @@ impl Setup {
     }
 }
 
+/// Downloads the CI-signed Linux x86-64 release with the system `curl` and verifies hash and signature (card #609).
+pub fn download_release(tag: Option<&str>, dir: &Path, key: &ed25519_dalek::VerifyingKey) -> Result<Artifact, Error> {
+    crate::release::download(Path::new("curl"), tag, crate::release::LINUX_X86_64, dir, key)
+}
+
 /// One command Moe is going to run, as the user reads it.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct PlannedCommand {
@@ -157,7 +173,8 @@ pub fn plan(setup: &Setup) -> Plan {
     let pair_port = setup.pair_remote_port.map_or("<random port>".to_string(), |p| p.to_string());
     let lp = setup.pair_local_port.map_or("<free port>".to_string(), |p| p.to_string());
     let tp = setup.tunnel_local_port.map_or("<free port>".to_string(), |p| p.to_string());
-    let mut upload = remote("upload the binary (its SHA-256 is checked on the devbox)", &format!("mkdir -p {dir} && cat > {new} && sha256sum {new}"));
+    let verified = if setup.artifact.signature.is_some() { "its signature and SHA-256 were checked here, the SHA-256 is checked again on the devbox" } else { "a local build: its SHA-256 is checked on the devbox" };
+    let mut upload = remote(&format!("upload the binary ({verified})"), &format!("mkdir -p {dir} && cat > {new} && sha256sum {new}"));
     upload.line = format!("{} < {}", upload.line, quote(&setup.artifact.path.to_string_lossy()));
     Plan {
         commands: vec![
@@ -254,6 +271,13 @@ pub fn run(setup: &Setup, _confirmed: &Confirmed) -> Result<Added, Error> {
     let actual = sha256_hex(&bytes);
     if !actual.eq_ignore_ascii_case(&setup.artifact.sha256) {
         return Err(Error::ArtifactHash { expected: setup.artifact.sha256.clone(), actual });
+    }
+    if let Some(sig) = &setup.artifact.signature {
+        let key = match &setup.verify_key {
+            Some(k) => *k,
+            None => crate::release::pinned_key()?,
+        };
+        crate::release::verify(&bytes, sig, &key)?;
     }
     drop(bytes);
     let expected = setup.artifact.sha256.to_ascii_lowercase();

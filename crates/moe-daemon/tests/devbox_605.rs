@@ -53,7 +53,7 @@ fn rig(stem: &str, uname: &str, fake_hash: Option<&str>, expected: Option<&str>)
     let main_srv = net::start(hub, 0, cfg).unwrap();
     let (lp, tp) = (pair_srv.addr().port(), main_srv.addr().port());
 
-    let mut setup = Setup::new("me@devbox", Artifact { path: bin, sha256: expected.map_or(sha.clone(), String::from) }, d.join("state"), "test mac").unwrap();
+    let mut setup = Setup::new("me@devbox", Artifact { path: bin, sha256: expected.map_or(sha.clone(), String::from), signature: None }, d.join("state"), "test mac").unwrap();
     setup.pair_local_port = Some(lp);
     setup.tunnel_local_port = Some(tp);
     setup.pair_remote_port = Some(23456);
@@ -149,4 +149,52 @@ fn the_plan_shows_the_exact_commands_and_an_option_looking_host_cannot_be_built(
     assert!(text.iter().any(|l| l.contains("install --listen 47421")));
     assert!(text.iter().any(|l| l.contains("-L ") && l.contains("-N")));
     assert!(Setup::new("-oProxyCommand=evil", r.setup.artifact.clone(), r.dir.path().into(), "x").is_err());
+}
+
+/// Card #609: a CI release carries a signature; a bad one is refused before the first ssh command.
+fn signed(stem: &str, sign_bytes: &[u8], key_seed: u8) -> Rig {
+    use base64::Engine as _;
+    use ed25519_dalek::{Signer as _, SigningKey};
+    let mut r = rig(stem, "Linux x86_64", None, None);
+    let signer = SigningKey::from_bytes(&[key_seed; 32]);
+    r.setup.artifact.signature = Some(base64::engine::general_purpose::STANDARD.encode(signer.sign(sign_bytes).to_bytes()));
+    r.setup.verify_key = Some(SigningKey::from_bytes(&[1; 32]).verifying_key());
+    r
+}
+
+#[test]
+fn a_binary_signed_with_the_right_key_installs() {
+    let r = signed("t7", b"pretend this is an ELF", 1);
+    devbox::run(&r.setup, &devbox::plan(&r.setup).confirm()).expect("a valid signature installs");
+}
+
+#[test]
+fn a_tampered_binary_is_refused_before_anything_is_sent() {
+    let r = signed("t8", b"a different binary", 1);
+    let Err(e) = devbox::run(&r.setup, &devbox::plan(&r.setup).confirm()) else { panic!("must refuse") };
+    assert!(matches!(e, Error::Signature(_)), "{e}");
+    assert_eq!(log(&r), "", "not even uname ran");
+    assert!(!r.dir.path().join("state").exists());
+}
+
+#[test]
+fn a_signature_from_another_key_or_garbage_is_refused() {
+    let r = signed("t9", b"pretend this is an ELF", 2);
+    assert!(matches!(devbox::run(&r.setup, &devbox::plan(&r.setup).confirm()), Err(Error::Signature(_))));
+    let mut g = signed("t10", b"pretend this is an ELF", 1);
+    g.setup.artifact.signature = Some("not a signature".into());
+    assert!(matches!(devbox::run(&g.setup, &devbox::plan(&g.setup).confirm()), Err(Error::Signature(_))));
+    assert_eq!(log(&r), "");
+    assert_eq!(log(&g), "");
+}
+
+#[test]
+fn download_failure_points_at_the_local_build_fallback() {
+    let d = moe_tmp::TempPath::dir("devbox-609-dl");
+    let curl = d.path().join("curl");
+    std::fs::write(&curl, "#!/bin/sh\necho 404 >&2\nexit 22\n").unwrap();
+    std::fs::set_permissions(&curl, std::os::unix::fs::PermissionsExt::from_mode(0o755)).unwrap();
+    let key = moe_daemon::release::pinned_key().unwrap();
+    let Err(e) = moe_daemon::release::download(&curl, Some("v0"), "moe-daemon-x86_64-linux", d.path(), &key) else { panic!("must fail") };
+    assert!(matches!(e, Error::Download(_)) && e.to_string().contains("--binary"), "{e}");
 }

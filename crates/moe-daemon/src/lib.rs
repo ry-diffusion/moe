@@ -15,6 +15,7 @@ pub mod mcp;
 pub mod net;
 pub mod policy;
 mod pump;
+pub mod release;
 pub mod remote;
 pub mod secret;
 pub mod service;
