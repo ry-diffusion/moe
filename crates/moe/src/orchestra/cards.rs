@@ -7,7 +7,7 @@ use crate::app::{McpStep, Moe};
 use moe_host::edit::SessionEdit;
 use moe_host::store;
 use moe_host::orchestra::UNTRUSTED;
-use moe_host::orchestra::cards::{moved_from, head_of_guarded, MoveArgs, move_precheck, move_write, moved_message};
+use moe_host::orchestra::cards::{head_of_guarded, MoveArgs, move_precheck, move_write, moved_message};
 use moe_host::orchestra::base_branch;
 
 
@@ -72,28 +72,6 @@ impl Moe {
             }
         })
         .detach();
-    }
-
-    /// A worker that lost its card: stop its agent so it can't keep writing to the worktree (conversation kept).
-    pub(crate) fn stop_fenced_worker(&mut self, wid: u64, cx: &mut Context<Self>) {
-        if self.door_sessions().get(wid).is_some_and(moe_proto::SessionRead::running) {
-            self.cancel_turn(wid, cx);
-        }
-        self.door_halt_fenced_worker(wid);
-    }
-
-    /// For lane changes the store makes itself (a lease takes inbox → building, an expiry building →
-    /// inbox): re-reads the card and tells the plugins if its lane really differs from `from`.
-    pub(crate) fn card_lane_changed(&self, id: i64, from: &str) {
-        // The Host re-reads its cache and tells the plugins in one message.
-        let from = from.to_owned();
-        self.hpost("card_lane_changed", move |host| {
-            if let Some(card) = host.cached_card(id)
-                && let Some(from) = moved_from(&from, &card)
-            {
-                host.plugins.card_moved(&card, from);
-            }
-        });
     }
 
     /// On launch, after sessions are restored: picks up what the last run left in memory only
