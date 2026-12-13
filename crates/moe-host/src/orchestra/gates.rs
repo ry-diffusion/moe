@@ -501,8 +501,14 @@ fn warm_integrate_target(from: &Path, to: &Path) {
         let _ = std::fs::create_dir_all(parent);
     }
     let started = std::time::Instant::now();
-    match std::process::Command::new("/bin/cp").arg("-c").arg("-R").arg(from).arg(to).status() {
-        Ok(s) if s.success() => tracing::info!(to = %to.display(), secs = started.elapsed().as_secs(), "integrate target cloned from the checkout's target/"),
+    match std::process::Command::new("/bin/cp").arg("-cRp").arg(from).arg(to).status() {
+        Ok(s) if s.success() => {
+            // Gates build with CARGO_INCREMENTAL=0: a cloned incremental/ is dead weight (ADR 0072).
+            for profile in super::unit_prune::profile_dirs(to) {
+                let _ = std::fs::remove_dir_all(profile.join("incremental"));
+            }
+            tracing::info!(to = %to.display(), secs = started.elapsed().as_secs(), "integrate target cloned from the checkout's target/");
+        }
         r => {
             tracing::warn!(to = %to.display(), ?r, "could not clone the integrate target; it builds cold");
             let _ = std::fs::remove_dir_all(to);
@@ -803,9 +809,14 @@ mod tests {
         let _ = std::fs::remove_dir_all(&d);
         std::fs::create_dir_all(d.join("target/debug")).unwrap();
         std::fs::write(d.join("target/debug/built"), "x").unwrap();
+        std::fs::create_dir_all(d.join("target/debug/.fingerprint")).unwrap();
+        std::fs::create_dir_all(d.join("target/debug/incremental/x")).unwrap();
         let to = d.join("int/target");
         warm_integrate_target(&d.join("target"), &to);
         assert!(to.join("debug/built").is_file(), "cloned");
+        let mtime = |p: PathBuf| std::fs::metadata(p).unwrap().modified().unwrap();
+        assert_eq!(mtime(d.join("target/debug/built")), mtime(to.join("debug/built")), "mtimes are kept, so fingerprints hold");
+        assert!(!to.join("debug/incremental").exists(), "the cloned incremental cache is dropped");
         std::fs::write(d.join("target/debug/later"), "y").unwrap();
         warm_integrate_target(&d.join("target"), &to);
         assert!(!to.join("debug/later").exists(), "an existing integrate target is left alone");
