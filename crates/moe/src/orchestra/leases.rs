@@ -30,11 +30,8 @@ impl Moe {
         self.autopilot_tick(cx);
     }
 
-    /// What the minute pass parked (card #510): the compactions that are due and a repaint.
-    pub(crate) fn apply_minute(&mut self, compactions: Vec<u64>, repaint: bool, cx: &mut Context<Self>) {
-        for sid in compactions {
-            self.start_idle_compaction(sid, cx);
-        }
+    /// What the minute pass parked (card #510): a repaint. The idle compactions start on the Host (card #563).
+    pub(crate) fn apply_minute(&mut self, repaint: bool, cx: &mut Context<Self>) {
         if repaint {
             cx.notify();
         }

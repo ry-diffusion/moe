@@ -217,11 +217,26 @@ impl Host {
                 tracing::info!(sid, after, reason = reason.code(), "turn cut off by a transient error; one automatic continue is booked");
                 self.retry_after(Duration::from_secs(after.max(0) as u64));
             }
-            RetryOutcome::Notice { reason, exhausted } => {
-                self.done.lock().unwrap_or_else(std::sync::PoisonError::into_inner).retry_notices.push((sid, reason, exhausted));
-                self.changes.notify(crate::host::Change::Done);
-            }
+            RetryOutcome::Notice { reason, exhausted } => self.retry_notice(sid, reason, exhausted),
         }
+    }
+
+    /// A transient failure with no continue: tells the project's orchestrator (card #563: applied here, so the daemon does it too).
+    fn retry_notice(&mut self, sid: u64, reason: Transient, exhausted: bool) {
+        let Some(s) = self.session(sid) else { return };
+        let title = if s.title.is_empty() { s.key.clone() } else { s.title.clone() };
+        let note = notice_text(&self.i18n, &title, reason, exhausted);
+        tracing::info!(sid, reason = reason.code(), exhausted, "transient turn failure; no automatic continue, telling the orchestrator");
+        if let Some(project) = self.project_of(sid) {
+            self.notify_coordinator(&project, note, false);
+        }
+    }
+
+    /// A continue that goes out now: the text is written and sent as the user, on the actor (card #563).
+    fn send_retry(&mut self, send: RetrySend) {
+        let text = continue_text(&self.i18n, send.reason);
+        tracing::info!(sid = send.sid, reason = send.reason.code(), "sending the automatic continue");
+        self.send_prompt(send.sid, text, vec![], vec![], None);
     }
 
     /// Runs [`Self::retry_tick`] on this actor after `delay`.
@@ -252,10 +267,8 @@ impl Host {
     /// The probe answered: decides which continues go out and parks them for the shell, which only sends the text.
     pub fn retry_probed(&mut self, now: i64, online: bool) {
         self.retry_probing = false;
-        let sends = self.retry_pass(now, online);
-        if !sends.is_empty() {
-            self.done.lock().unwrap_or_else(std::sync::PoisonError::into_inner).retry_sends.extend(sends);
-            self.changes.notify(crate::host::Change::Done);
+        for send in self.retry_pass(now, online) {
+            self.send_retry(send);
         }
     }
 
@@ -519,6 +532,9 @@ mod tests {
     /// Card #508: the booking, the probe flag and the decision live on the actor; the shell gets what to send through `Done`.
     #[test]
     fn on_the_actor_the_turn_end_books_the_probe_flag_is_a_cas_and_the_send_is_parked() {
+        fn count(h: &Host, text: &str) -> usize {
+            h.session(1).unwrap().t.items.iter().filter(|i| matches!(i, Item::User { text: t, .. } if t == text)).count()
+        }
         use crate::actor::HostActor;
         let _one = ONE_AT_A_TIME.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
         let mut h = worker_host();
@@ -542,37 +558,41 @@ mod tests {
             })
             .unwrap();
         assert!(first && second);
-        // The probe answered (here: by hand, online): the flag clears and the send is parked, once.
+        // The probe answered (here: by hand, online): the flag clears and the continue is written into the session, once.
+        let text = continue_text(&I18n::new(moe_i18n::Lang::En), Transient::Slept);
+        let (t1, t2) = (text.clone(), text);
         hd.post_named("probed", |h| h.retry_probed(NOW + 32, true));
-        let (probing, sends) = hd.test_call("after probe", |h| (h.retry_probing, h.take_done().retry_sends)).unwrap();
+        let (probing, sent, n) = hd.test_call("after probe", move |h| (h.retry_probing, h.retries[&1].sent.len(), count(h, &t1))).unwrap();
         assert!(!probing);
-        assert_eq!(sends.len(), 1);
-        assert_eq!(sends[0].sid, 1);
-        let again = hd.test_call("again", |h| {
+        assert_eq!((sent, n), (1, 1));
+        let again = hd.test_call("again", move |h| {
             h.retry_probed(NOW + 33, true);
-            h.take_done().retry_sends.len()
+            (h.retries[&1].sent.len(), count(h, &t2))
         });
-        assert_eq!(again, Some(0), "a booking is sent once");
+        assert_eq!(again, Some((1, 1)), "a booking is sent once");
     }
 
     #[test]
-    fn on_the_actor_a_notice_is_parked_for_the_shell() {
+    fn on_the_actor_a_notice_goes_to_the_orchestrator_of_the_project() {
         use crate::actor::HostActor;
         let _one = ONE_AT_A_TIME.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
         let mut h = worker_host();
         h.auto_continue = true;
+        let mut coord = session(2, "c", "coordinator", None);
+        coord.t.items.clear();
+        h.sessions.push(coord);
         let actor = HostActor::start(h);
         let hd = actor.handle();
-        let notices = hd
+        let notes = hd
             .test_call("notices", |h| {
                 // The hour's tries are used up: the third end in the hour only tells the orchestrator.
                 for k in 0..8 {
                     h.retry_turn_ended(1, Some(&sleep_failure()), false, NOW + k);
                     h.retry_pass(NOW + k + 1000, true);
                 }
-                h.take_done().retry_notices
+                h.session(2).unwrap().t.items.iter().filter(|i| matches!(i, Item::User { text, .. } if text.starts_with("[moe]"))).count()
             })
             .unwrap();
-        assert!(!notices.is_empty() && notices.iter().all(|(sid, _, _)| *sid == 1), "{notices:?}");
+        assert_eq!(notes, 1, "one notice per hour per session");
     }
 }

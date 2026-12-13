@@ -65,7 +65,7 @@ impl Moe {
                 cx.notify();
             }
         }
-        self.apply_minute(done.idle_compactions, done.repaint, cx);
+        self.apply_minute(done.repaint, cx);
         let expired = done.leases_expired;
         if !expired.is_empty() {
             self.leases_expired(expired, cx);
@@ -81,12 +81,6 @@ impl Moe {
         }
         for r in done.reattached {
             self.apply_reattached(r, cx);
-        }
-        for send in done.retry_sends {
-            self.apply_retry_send(send, cx);
-        }
-        for (sid, reason, exhausted) in done.retry_notices {
-            self.apply_retry_notice(sid, reason, exhausted, cx);
         }
         for end in done.integrated {
             self.apply_integrated(end, cx);

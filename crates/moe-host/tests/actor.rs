@@ -610,33 +610,37 @@ fn sleep_effects(h: &HostHandle) -> Vec<moe_host::sleep_host::SleepEffect> {
 /// The mailbox is FIFO, so `call` is the barrier: no sleeps.
 #[test]
 fn a_quota_limit_puts_the_agent_to_sleep_and_the_wake_continues_the_cut_turn() {
-    use moe_core::sleep::Wake;
     use moe_host::sleep_host::SleepEffect;
     let actor = actor_with(&["a", "b"]);
     let h = actor.handle();
-    h.test_call("running", |host| host.sessions[0].running = true).unwrap();
+    // No agent to talk to here: the sessions' transcripts are "not loaded", so what a wake sends is held in their queues (it never connects).
+    h.test_call("running", |host| {
+        host.sessions[0].running = true;
+        host.sessions.iter_mut().for_each(|s| s.transcript_loaded = false);
+    })
+    .unwrap();
     h.post(|host| host.turn_failed(1, "You've hit your usage limit", None, NOW));
     let (until, cut, idle_cut) = h.test_read("state", |host| (host.sleeps.until("claude"), host.sessions[0].sleep_cut, host.sessions[1].sleep_cut)).unwrap();
     assert!(until.is_some_and(|u| u > NOW), "{until:?}");
     assert!(cut && !idle_cut, "only the running turn is cut");
     let effects = sleep_effects(&h);
-    assert!(matches!(effects.as_slice(), [SleepEffect::Asleep { first: true, sessions: 2, .. }]), "{effects:?}");
-    // A second failure of the same account is not a first sleep: no second note to the orchestrator.
+    assert!(matches!(effects.as_slice(), [SleepEffect::Asleep { agent: AgentKind::Claude }]), "{effects:?}");
     h.post(|host| host.turn_failed(2, "You've hit your usage limit", None, NOW + 1));
-    let effects = sleep_effects(&h);
-    assert!(effects.iter().all(|e| !matches!(e, SleepEffect::Asleep { first: true, .. })), "{effects:?}");
+    let _ = sleep_effects(&h);
 
     // The turn ended (the cut one is no longer running): waking sends "continue" to it and clears the sleep.
     h.test_call("ended", |host| host.sessions[0].running = false).unwrap();
     h.post(|host| host.wake_now(1));
     let (until, cut) = h.test_read("state", |host| (host.sleeps.until("claude"), host.sessions[0].sleep_cut)).unwrap();
     assert_eq!((until, cut), (None, false));
-    let effects = sleep_effects(&h);
-    // Session 2 failed while the account slept, so its turn was cut too: both continue, in id order.
-    assert!(matches!(effects.as_slice(), [SleepEffect::Send { sid: 1, wake: Wake::Continue }, SleepEffect::Send { sid: 2, wake: Wake::Continue }]), "{effects:?}");
+    // Session 2 failed while the account slept, so its turn was cut too: both continue (card #563: the Host sends it, here held in the queue).
+    let held = h.test_read("held", |host| host.sessions.iter().map(|s| s.queued.iter().map(|m| m.text.clone()).collect::<Vec<_>>()).collect::<Vec<_>>()).unwrap();
+    assert_eq!(held, [vec!["continue".to_string()], vec!["continue".to_string()]]);
     // Waking again changes nothing.
     h.post(|host| host.wake_now(1));
     assert!(sleep_effects(&h).is_empty());
+    let held = h.test_read("held", |host| host.sessions.iter().map(|s| s.queued.len()).collect::<Vec<_>>()).unwrap();
+    assert_eq!(held, [1, 1], "no second continue");
 }
 
 #[test]

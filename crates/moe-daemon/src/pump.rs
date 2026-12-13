@@ -71,7 +71,8 @@ pub fn start(h: &HostHandle, hub: moe_host::hub::Hub) -> Pump {
                 let secs = now.duration_since(SystemTime::UNIX_EPOCH).map_or(0, |d| i64::try_from(d.as_secs()).unwrap_or(0));
                 handle.post_named("daemon_minute", move |host| {
                     let auto_archive = host.auto_archive;
-                    host.minute_pass(false, auto_archive, now);
+                    let idle_on = host.idle_compaction_enabled;
+                    host.minute_pass(idle_on, auto_archive, now);
                     host.retry_tick(secs);
                     host.autopilot_tick();
                 });
@@ -95,12 +96,12 @@ fn apply(h: &HostHandle, hub: &moe_host::hub::Hub, done: Done) {
         }
     };
     skip("checks", done.checks.len());
-    skip("sleep_effects", done.sleep_effects.len());
     skip("plugin_ticks", done.plugin_ticks.len());
-    skip("limits_polled", done.limits_polled.len());
-    skip("idle_compactions", done.idle_compactions.len());
-    skip("retry_sends", done.retry_sends.len());
-    skip("retry_notices", done.retry_notices.len());
+    // Card #563: the sleep note, the wake sends, the compactions, the retries and the idle flag already ran on the Host. What is left of
+    // these two is a toast and the window's mirror of the flag: nothing for a daemon to do, so not a warning.
+    if !done.sleep_effects.is_empty() || !done.limits_polled.is_empty() {
+        tracing::debug!(toasts = done.sleep_effects.len(), polls = done.limits_polled.len(), "daemon: window-only sleep and limits effects dropped");
+    }
     skip("integrated", done.integrated.len());
     skip("ui_effects", done.ui_effects.len());
     // The Host already ran every move (gates, notices, stops); the hub's clients see the card.
