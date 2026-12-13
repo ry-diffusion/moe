@@ -83,6 +83,16 @@ pub fn acquire(dir: &Path, me: Owner) -> Result<Ownership, OwnershipError> {
 mod tests {
     use super::*;
 
+    fn reacquire_within(dir: &Path, me: Owner, cap: std::time::Duration) -> Result<Ownership, OwnershipError> {
+        let start = std::time::Instant::now();
+        loop {
+            match acquire(dir, me) {
+                Err(OwnershipError::Held { .. }) if start.elapsed() < cap => std::thread::sleep(std::time::Duration::from_millis(20)),
+                other => return other,
+            }
+        }
+    }
+
     #[test]
     fn a_second_owner_is_refused_and_told_who_holds_the_store() {
         let dir = moe_tmp::TempPath::dir("moe-owner-487");
@@ -91,7 +101,9 @@ mod tests {
         assert!(matches!(&err, OwnershipError::Held { held_by, pid: Some(p), .. } if held_by == "desktop" && *p == std::process::id()), "{err}");
         assert!(!err.held_by_daemon());
         drop(first);
-        let again = acquire(&dir, Owner::Daemon).expect("released with the lock");
+        // A child another parallel test forked may hold a dup of the fd until its exec, so the lock can linger briefly after the
+        // drop (card #600). Retry only this reacquire, for up to ~2 s; a real leak still fails the test after the cap.
+        let again = reacquire_within(&dir, Owner::Daemon, std::time::Duration::from_secs(2)).expect("released with the lock");
         let err = acquire(&dir, Owner::Desktop).expect_err("held");
         assert!(err.held_by_daemon(), "the desktop must see a daemon");
         drop(again);
