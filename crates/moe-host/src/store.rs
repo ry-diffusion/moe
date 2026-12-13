@@ -228,9 +228,13 @@ pub fn read<T>(what: &str, f: impl FnOnce(&Db) -> moe_db::Result<T>) -> Option<T
     }
 }
 
-/// A unique, sortable key for a new session.
+/// A unique, sortable key for a new session. Strictly increasing within the process: the clock of some systems ticks in microseconds, so two
+/// sessions made back to back (a worker and its coordinator, a test) could get the same nanosecond count and the second row would replace the
+/// first on disk (card #506).
 pub fn new_key() -> String {
-    let n = SystemTime::now().duration_since(UNIX_EPOCH).map_or(0, |d| d.as_nanos());
+    static LAST: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+    let now = SystemTime::now().duration_since(UNIX_EPOCH).map_or(0, |d| u64::try_from(d.as_nanos()).unwrap_or(u64::MAX));
+    let n = LAST.try_update(std::sync::atomic::Ordering::SeqCst, std::sync::atomic::Ordering::SeqCst, |last| Some(now.max(last + 1))).map_or(now, |last| now.max(last + 1));
     format!("{n:x}")
 }
 
@@ -1067,13 +1071,20 @@ fn schedule_storage_migration() {
     });
 }
 
-/// Blocks until every save and delete sent so far is on disk (before quitting).
+/// Blocks until every save and delete sent so far is on disk (before quitting), for at most 30 s.
 pub fn flush() {
+    flush_within(std::time::Duration::from_secs(30));
+}
+
+/// [`flush`] with a bound of its own; false (and an error in the log) when the writer did not finish in time.
+pub fn flush_within(limit: std::time::Duration) -> bool {
     let (tx, rx) = std::sync::mpsc::channel();
     enqueue(Job::Flush(tx));
-    if rx.recv_timeout(std::time::Duration::from_secs(30)).is_err() {
-        tracing::error!("store writer did not finish within 30 s; some sessions may not be saved");
+    let ok = rx.recv_timeout(limit).is_ok();
+    if !ok {
+        tracing::error!(limit_ms = u64::try_from(limit.as_millis()).unwrap_or(u64::MAX), "store writer did not finish in time; some sessions may not be saved");
     }
+    ok
 }
 
 /// The row to store; None for a session whose saved transcript could not be read.
@@ -1395,6 +1406,14 @@ pub(crate) static STORE_TESTS: Mutex<()> = Mutex::new(());
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn keys_made_back_to_back_never_repeat_and_sort() {
+        let keys: Vec<String> = (0..10_000).map(|_| new_key()).collect();
+        let set: std::collections::HashSet<_> = keys.iter().collect();
+        assert_eq!(set.len(), keys.len());
+        assert!(keys.windows(2).all(|w| u64::from_str_radix(&w[0], 16).unwrap() < u64::from_str_radix(&w[1], 16).unwrap()));
+    }
+
     use super::*;
 
     #[test]

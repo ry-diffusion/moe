@@ -197,11 +197,55 @@ pub fn boot_host(s: &Settings, lang: moe_i18n::Lang, plugins: moe_plugins::Host,
     h
 }
 
-/// What a quit writes, the one routine of the app's quit and of the daemon's SIGTERM (card #487): every changed session to the writer, then
-/// wait for it (bounded at 30 s by `store::flush`). The mailbox is FIFO, so what was posted before the quit is saved too.
+/// How long a quit waits for the actor to run its save before it saves the published snapshot itself.
+pub const QUIT_ACTOR_BUDGET: Duration = Duration::from_millis(1500);
+/// A quit slower than this is logged as a warning: the budget of ADR 0055 is under half a second.
+pub const QUIT_SLOW: Duration = Duration::from_millis(500);
+
+/// How a quit save was done, for the log and the tests.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum QuitPath {
+    /// The actor ran the save, in order with everything posted before it.
+    Actor,
+    /// The actor did not answer within the budget (stuck, gone): the sessions of its last snapshot were saved from the caller's thread.
+    Fallback,
+}
+
+/// What a quit writes, the one routine of the app's quit and of the daemon's SIGTERM (card #487, #506): every changed session to the
+/// writer, then wait for it (bounded at 30 s by `store::flush`). The save is a message to the actor, so what was posted before the quit
+/// is saved too (the mailbox is FIFO). If the actor does not run it within [`QUIT_ACTOR_BUDGET`] the caller saves the actor's last
+/// published snapshot itself (the transcripts share their blocks, ADR 0060, so it is a copy of pointers) and logs a warning: a slow
+/// save is visible, never silent, and a stuck actor does not stop the quit from keeping the data.
 pub fn quit_save(host: &crate::actor::HostHandle) -> (crate::store::QuitStats, Duration) {
+    let (stats, took, _) = quit_save_within(host, QUIT_ACTOR_BUDGET);
+    (stats, took)
+}
+
+/// [`quit_save`] with the actor budget given, and the path taken returned.
+pub fn quit_save_within(host: &crate::actor::HostHandle, budget: Duration) -> (crate::store::QuitStats, Duration, QuitPath) {
     let started = std::time::Instant::now();
-    let stats = futures::executor::block_on(host.call_async("quit_save", |h| h.save_all())).unwrap_or_default();
+    let (tx, rx) = std::sync::mpsc::channel();
+    host.post_named("quit_save", move |h| {
+        tx.send(h.save_all()).ok();
+    });
+    let (stats, path) = if let Ok(stats) = rx.recv_timeout(budget) {
+        (stats, QuitPath::Actor)
+    } else {
+        tracing::warn!(budget_ms = u64::try_from(budget.as_millis()).unwrap_or(u64::MAX), "quit: the host actor did not run the save in time; saving its last snapshot from this thread");
+        (save_snapshot(&host.snapshot()), QuitPath::Fallback)
+    };
+
     crate::store::flush();
-    (stats, started.elapsed())
+    let took = started.elapsed();
+    if took > QUIT_SLOW {
+        tracing::warn!(ms = u64::try_from(took.as_millis()).unwrap_or(u64::MAX), ?path, ?stats, "quit save was slower than 0.5 s");
+    }
+    (stats, took, path)
+}
+
+/// The sessions of a published snapshot to the writer, as [`Host::save_all`] does for the live ones.
+pub fn save_snapshot(snap: &crate::actor::Snapshot) -> crate::store::QuitStats {
+    let parents: Vec<Option<String>> = snap.sessions.iter().map(|s| s.parent.and_then(|p| snap.sessions.iter().find(|q| q.id == p)).map(|p| p.key.clone())).collect();
+    let list: Vec<(&crate::session::Session, Option<&str>)> = snap.sessions.iter().zip(&parents).map(|(s, p)| (s, p.as_deref())).collect();
+    crate::store::save_dirty(&list)
 }

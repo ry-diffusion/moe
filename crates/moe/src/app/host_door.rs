@@ -304,14 +304,6 @@ impl Moe {
         })
     }
 
-    pub(crate) fn door_save_all(&self) -> moe_host::store::QuitStats {
-        // Every post made before the quit (a queue to persist, a save) runs first: the mailbox is FIFO, the barrier makes it explicit.
-        self.barrier();
-        // The quit is the one place the process waits for the Host on purpose: it must not leave before the last save landed. Not a render
-        // and not a handler of a frame, so the wait is not the UI's latency.
-        futures::executor::block_on(self.hcall_async("door_save_all", move |host| host.save_all())).unwrap_or_default()
-    }
-
     pub(crate) fn door_save(&self, sid: u64) {
         self.hpost("door_save", move |host| {
         host.save(sid);
@@ -1114,7 +1106,7 @@ mod tests {
     }
 
     /// Card #505: a queue posted just before quitting is saved. The actor is held busy while the post waits behind it; the quit path
-    /// (`save_all`, then the writer's flush) must not return before that post ran.
+    /// (`lifecycle::quit_save`) must not return before that post ran.
     #[gpui::test]
     fn the_quit_runs_every_pending_post_before_the_final_save(cx: &mut gpui::TestAppContext) {
         let (m, vcx) = moe(cx);
@@ -1133,8 +1125,7 @@ mod tests {
                 std::thread::sleep(std::time::Duration::from_millis(100));
                 hold_tx.send(()).ok();
             });
-            m.save_all(); // the quit: returns only after the post ran
-            moe_host::store::flush();
+            moe_host::lifecycle::quit_save(&m.host_handle()); // the quit: returns only after the post ran
         });
         let saved = moe_host::store::load_pending();
         assert_eq!(saved.queued["p505-quit"][0].text, "last words", "the queue posted before the quit was written before the writer closed");
