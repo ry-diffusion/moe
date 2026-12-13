@@ -42,11 +42,14 @@ pub struct AuthConfig {
     pub code_ttl_ms: u64,
     pub command_burst: u64,
     pub commands_per_sec: u64,
+    /// Stream frames and stream credits per device (a bulk stream is many frames, so this is far above the command rate).
+    pub stream_burst: u64,
+    pub stream_frames_per_sec: u64,
 }
 
 impl Default for AuthConfig {
     fn default() -> Self {
-        Self { idle_ms: 30 * DAY, max_connections_per_device: 4, pair_attempts: 5, auth_failures: 10, block_ms: 15 * MINUTE, code_ttl_ms: 2 * MINUTE, command_burst: 60, commands_per_sec: 20 }
+        Self { idle_ms: 30 * DAY, max_connections_per_device: 4, pair_attempts: 5, auth_failures: 10, block_ms: 15 * MINUTE, code_ttl_ms: 2 * MINUTE, command_burst: 60, commands_per_sec: 20, stream_burst: 256, stream_frames_per_sec: 1000 }
     }
 }
 
@@ -119,6 +122,7 @@ struct Inner {
     pair: Limiter<IpAddr>,
     fails: Limiter<IpAddr>,
     buckets: HashMap<String, Bucket>,
+    stream_buckets: HashMap<String, Bucket>,
     codes: Vec<PendingCode>,
     live: Live,
 }
@@ -161,6 +165,7 @@ impl Auth {
             pair: Limiter::new(cfg.pair_attempts, MINUTE, Penalty::Backoff { base: MINUTE, cap: 60 * MINUTE }),
             fails: Limiter::new(cfg.auth_failures, MINUTE, Penalty::Fixed(cfg.block_ms)),
             buckets: HashMap::new(),
+            stream_buckets: HashMap::new(),
             codes: Vec::new(),
             live: Live::default(),
         };
@@ -414,6 +419,14 @@ impl Auth {
         inner.buckets.entry(device_id.to_string()).or_insert_with(|| Bucket::new(burst, rate, now)).take(now)
     }
 
+    /// One stream frame's (or credit's) worth from the device's own bucket: a stream cannot spend the command allowance, nor the reverse.
+    pub fn take_stream_frame(&self, device_id: &str) -> bool {
+        let now = self.now();
+        let mut inner = self.inner();
+        let (burst, rate) = (self.cfg.stream_burst, self.cfg.stream_frames_per_sec);
+        inner.stream_buckets.entry(device_id.to_string()).or_insert_with(|| Bucket::new(burst, rate, now)).take(now)
+    }
+
     // ---- revoke and grant --------------------------------------------------------------------
 
     /// Deletes the device's hash and closes its connections now.
@@ -443,6 +456,7 @@ impl Auth {
             }
         }
         self.inner().buckets.remove(id);
+        self.inner().stream_buckets.remove(id);
     }
 
     /// Changes a device's scope. A device never grants to itself; the host always may. (ADR 0049 7.4, kept by ADR 0064.)
@@ -529,6 +543,10 @@ impl Session {
 
     pub fn take_command(&self) -> bool {
         self.auth.take_command(&self.device_id)
+    }
+
+    pub fn take_stream_frame(&self) -> bool {
+        self.auth.take_stream_frame(&self.device_id)
     }
 
     pub fn auth(&self) -> &Arc<Auth> {

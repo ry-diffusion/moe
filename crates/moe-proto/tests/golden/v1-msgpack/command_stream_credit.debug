@@ -1,0 +1,12 @@
+CommandFrame {
+    v: ProtoVersion(
+        1,
+    ),
+    id: RequestId(
+        1,
+    ),
+    command: StreamCredit {
+        stream: 1,
+        bytes: 65536,
+    },
+}

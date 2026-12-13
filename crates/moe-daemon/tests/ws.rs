@@ -21,7 +21,7 @@ use moe_daemon::policy::Scope;
 use moe_proto::pair::{PairFrame, PairRequest, PairedFrame};
 use tungstenite::client::IntoClientRequest as _;
 use moe_host::hub::Hub;
-use moe_proto::wire::{Frame, StreamFrame};
+use moe_proto::wire::StreamFrame;
 use moe_proto::{ClientKind, Command, CommandFrame, Delivered, Envelope, ErrorCode, Event, Hello, HelloFrame, PROTOCOL, ProtoVersion, Reply, RequestId, WelcomeFrame};
 use tungstenite::protocol::frame::coding::CloseCode;
 use tungstenite::{Message, WebSocket};
@@ -70,10 +70,8 @@ impl Rig {
         hub.set_waker(move || {
             let _ = tx.send(());
         });
-        let streams: net::StreamHandler = std::sync::Arc::new(|f: StreamFrame| vec![StreamFrame { stream: f.stream, seq: f.seq, data: f.data.iter().rev().copied().collect() }]);
         let mut cfg = Config::new(auth.clone(), Role::Main);
         cfg.ring = ring;
-        cfg.streams = Some(streams);
         cfg.project_roots = Some(Arc::new(|| vec!["/projects/app".into()]));
         let server = net::start(hub.clone(), 0, cfg).expect("the listener binds");
         let mut rig = Self { hub, server, woken, auth, token: String::new(), now };
@@ -295,21 +293,6 @@ fn resume_outside_the_buffer_is_a_resync() {
 }
 
 #[test]
-fn a_stream_frame_goes_and_comes_back_as_raw_bytes() {
-    let rig = Rig::new(16);
-    let mut c = rig.connect();
-    c.hello(1, None);
-    c.welcome();
-    let sent = StreamFrame { stream: 9, seq: 4, data: vec![0, 1, 2, 250, 251, 252, 255, b'\n'] };
-    c.send(sent.encode());
-    let back = c.binary();
-    let Ok(Frame::Stream(echo)) = Frame::parse(&back) else { panic!("expected a stream frame, got {back:?}") };
-    assert_eq!((echo.stream, echo.seq), (9, 4));
-    assert_eq!(echo.data, sent.data.iter().rev().copied().collect::<Vec<u8>>());
-    assert_eq!(back.len(), moe_proto::wire::STREAM_HEADER + sent.data.len(), "no encoding of the payload: header plus the bytes");
-}
-
-#[test]
 fn the_listener_is_on_127_0_0_1_and_no_other_address_is_accepted() {
     let rig = Rig::new(16);
     assert_eq!(rig.server.addr().ip(), IpAddr::V4(Ipv4Addr::LOCALHOST));
@@ -429,8 +412,8 @@ fn a_read_device_cannot_send_control_commands_and_nobody_can_send_local_only_one
         assert_eq!(e.code, ErrorCode::Forbidden, "{e}");
         assert!(e.message.contains("read-only"), "{e}");
     }
-    // A stream is a terminal or a port: control only.
-    c.send(StreamFrame { stream: 1, seq: 0, data: b"x".to_vec() }.encode());
+    // A stream of a kind that needs control is refused to a read device (the multiplexer's own tests are in `streams_606.rs`).
+    c.command(6, Command::OpenStream { port: 0, kind: Some("echo-control".into()) });
     assert_eq!(the_error(&mut c).code, ErrorCode::Forbidden);
     // A read command goes through to the host.
     c.command(5, Command::Ping);

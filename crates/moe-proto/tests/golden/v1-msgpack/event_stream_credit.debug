@@ -1,0 +1,11 @@
+Envelope {
+    v: ProtoVersion(
+        1,
+    ),
+    seq: 42,
+    ts: 1780000000000,
+    event: StreamCredit {
+        stream: 1,
+        bytes: 32768,
+    },
+}

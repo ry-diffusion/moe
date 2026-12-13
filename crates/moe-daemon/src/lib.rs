@@ -18,6 +18,7 @@ mod pump;
 pub mod remote;
 pub mod secret;
 pub mod service;
+pub mod streams;
 
 use std::path::PathBuf;
 

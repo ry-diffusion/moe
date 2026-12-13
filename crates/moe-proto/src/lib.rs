@@ -24,6 +24,7 @@ mod envelope;
 mod error;
 mod event;
 mod model;
+pub mod mux;
 pub mod pair;
 mod read_model;
 mod reply;
