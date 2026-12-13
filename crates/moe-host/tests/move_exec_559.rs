@@ -1,4 +1,4 @@
-//! Card #559 (ADR 0051, 0052, 0062, and ADR 0068): the executor of a card move runs on the Host, so the desktop's doors and the daemon's reach
+//! Card #559 (ADR 0051, 0052, 0062, and ADR 0067): the executor of a card move runs on the Host, so the desktop's doors and the daemon's reach
 //! the same state. Integration tests over the in-memory store (see `test_db.rs`), never the user's moe.db. A test waits for the actor with
 //! `barrier` or for the `Change::Done` the Host raises, never with a sleep, and never retries: the gate is a fake script in a temporary project.
 
