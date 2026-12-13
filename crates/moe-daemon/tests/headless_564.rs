@@ -87,11 +87,11 @@ fn autopilot_takes_a_card_from_inbox_to_validating_with_no_window() {
     let mut child = cmd.spawn().expect("start the child test process");
     let (out, err) = (child.stdout.take().unwrap(), child.stderr.take().unwrap());
     let drain = |mut pipe: Box<dyn std::io::Read + Send>| {
-        std::thread::spawn(move || {
+        std::thread::Builder::new().name("moe-test-pipe".into()).spawn(move || {
             let mut buf = Vec::new();
             let _ = pipe.read_to_end(&mut buf);
             String::from_utf8_lossy(&buf).into_owned()
-        })
+        }).unwrap()
     };
     let readers = [drain(Box::new(out)), drain(Box::new(err))];
     let started = Instant::now();
@@ -185,10 +185,7 @@ fn scenario() {
         data.display(),
         home.display()
     );
-    assert!(
-        moe_host::IN_MEMORY_STORE,
-        "this test runs on the in-memory store, never on moe.db"
-    );
+    const { assert!(moe_host::IN_MEMORY_STORE, "this test runs on the in-memory store, never on moe.db") };
 
     // 1. A project (a git repo on main) whose gate is a fake script that records each run outside the worktree.
     let dir = home.join("proj");
