@@ -1,9 +1,7 @@
 //! Session sleeping on the Host actor (card #509, ADR 0055): a plan limit puts every session of an agent account to sleep and the
 //! quota reset wakes them. The decision, the probe of the limits, the saves and the wake plan all run here, one message at a time;
-//! the shell only gets what needs its own state through [`Done::sleep_effects`] (a toast, a note to the orchestrator, the text a
-//! woken session sends) and the snapshot. The pure rules stay in `moe_core::sleep`.
-
-use std::path::PathBuf;
+//! the shell only gets what needs a window through [`Done::sleep_effects`] (the quota toasts) and the snapshot. The note to the
+//! orchestrator and what a woken session sends are applied here too (card #563), so the daemon does the same. The pure rules stay in `moe_core::sleep`.
 
 use moe_acp::AgentKind;
 use moe_core::sleep::{self, LimitMode, Wake};
@@ -18,10 +16,8 @@ use crate::edit::SessionEdit;
 pub enum SleepEffect {
     /// Migrate mode: the shell raises the quota-migration toast for the account.
     SuggestMigration { agent: AgentKind, profile: Option<String> },
-    /// The account fell asleep: the shell drops its quota toast and, when this is the first time, tells each project's orchestrator.
-    Asleep { agent: AgentKind, until: i64, sessions: usize, first: bool, projects: Vec<PathBuf> },
-    /// A session woke: the shell sends what the wake plan says (its queue, or "continue").
-    Send { sid: u64, wake: Wake },
+    /// The account fell asleep: the shell drops its quota toast.
+    Asleep { agent: AgentKind },
 }
 
 /// What a finished limits poll asks of the shell.
@@ -134,7 +130,14 @@ impl Host {
         let (sessions, projects) = self.cut_sessions_asleep(agent, profile);
         self.save_cuts();
         tracing::info!(agent = agent.code(), ?profile, until, sessions, first, "agent asleep on its plan limit");
-        self.park_sleep(SleepEffect::Asleep { agent, until, sessions, first, projects: projects.into_iter().collect() });
+        // The first sleep of an account tells each project's orchestrator (card #563: here, so the daemon does it too).
+        if first {
+            let note = format!("{} is out of quota until {}; {sessions} sessions sleeping, they resume on their own.", agent.name(), sleep::clock(until, None));
+            for p in projects {
+                self.notify_coordinator(&p, note.clone(), false);
+            }
+        }
+        self.park_sleep(SleepEffect::Asleep { agent });
     }
 
     /// What waking `key` does to each of its sessions, in order.
@@ -157,13 +160,22 @@ impl Host {
         self.save_sleeps();
         let plan = self.wake_plan(key);
         tracing::info!(key, sessions = plan.len(), "agent awake; its sessions resume");
+        let mut sends = Vec::new();
         for (sid, wake) in plan {
             self.edit(sid, SessionEdit::SetSleepCut(false));
             if wake != Wake::Idle {
-                self.park_sleep(SleepEffect::Send { sid, wake });
+                sends.push((sid, wake));
             }
         }
         self.save_cuts();
+        // The sessions are awake and saved; now each sends what its wake says, in wake order (card #563: on the actor).
+        for (sid, wake) in sends {
+            match wake {
+                Wake::Queued => self.send_queued(sid),
+                Wake::Continue => self.send_prompt(sid, "continue".into(), vec![], vec![], None),
+                Wake::Idle => {}
+            }
+        }
     }
 
     /// The "Wake now" action of a sleeping session's agent.
@@ -253,6 +265,8 @@ impl Host {
     /// repaints.
     pub fn limits_polled(&mut self, fetched: crate::board::LimitsFetch, idle_on: bool, now: i64) {
         let applied = self.apply_limits(fetched, now);
+        // Card #563: the flag lives on the Host, so the daemon's minute pass sees what the poll read.
+        self.idle_compaction_enabled = idle_on;
         for (kind, pid) in &applied.hit {
             self.quota_hit(*kind, pid.as_deref(), now);
         }
