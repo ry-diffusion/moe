@@ -43,8 +43,16 @@ pub fn build_board_snapshot(db: &moe_db::Db) -> Result<BoardSnapshot, moe_db::Db
         // Read only what the board draws (the briefs and notes in the log are kilobytes each):
         // design matches (tiny rows, matched by prefix in SQL) for the lanes that show them, and the
         // move log only for building cards, where `sent_back` reads it. Done cards load no events.
-        let shown: Vec<i64> = cards.iter().filter(|c| c.lane != "inbox").map(|c| c.id).collect();
-        let building: Vec<i64> = cards.iter().filter(|c| c.lane == "building").map(|c| c.id).collect();
+        let shown: Vec<i64> = cards
+            .iter()
+            .filter(|c| c.lane != "inbox")
+            .map(|c| c.id)
+            .collect();
+        let building: Vec<i64> = cards
+            .iter()
+            .filter(|c| c.lane == "building")
+            .map(|c| c.id)
+            .collect();
         let mut matches = db.events_of_kind(&shown, "decision", Some(crate::design_link::MATCH))?;
         let mut moves = db.events_of_kind(&building, "move", None)?;
         let (mut frames, mut blockers) = (db.card_frames_for(&ids)?, db.open_blockers_for(&ids)?);
@@ -56,8 +64,10 @@ pub fn build_board_snapshot(db: &moe_db::Db) -> Result<BoardSnapshot, moe_db::Db
                 let m = CardMeta {
                     blockers: blockers.remove(&c.id).unwrap_or_default(),
                     frames: frames.remove(&c.id).unwrap_or_default(),
-                    design_checked: c.lane != "inbox" && crate::design_link::design_checked(&matched),
-                    sent_back: c.lane == "building" && crate::host::sent_back(&moved, c.note.as_deref()),
+                    design_checked: c.lane != "inbox"
+                        && crate::design_link::design_checked(&matched),
+                    sent_back: c.lane == "building"
+                        && crate::host::sent_back(&moved, c.note.as_deref()),
                 };
                 (c.id, m)
             })
@@ -70,10 +80,15 @@ pub fn build_board_snapshot(db: &moe_db::Db) -> Result<BoardSnapshot, moe_db::Db
         }
         let revs = crate::orchestra::load_revs(db, &cards)?;
         let personas = crate::orchestra::personas::views_by_card(db)?;
-        Ok(BoardSnapshot { cards, meta, council, revs, personas })
+        Ok(BoardSnapshot {
+            cards,
+            meta,
+            council,
+            revs,
+            personas,
+        })
     }
 }
-
 
 /// Cards in the board's order: urgent first, then oldest first (the order `Db::cards` returns).
 pub fn sorted_cards(cards: impl IntoIterator<Item = moe_db::Card>) -> Vec<moe_db::Card> {
@@ -109,7 +124,11 @@ pub struct LimitsApplied {
 
 impl Host {
     /// The limits recorded for `(agent, profile_id)`; `None` profile = the default CLI account.
-    pub fn limits_for(&self, agent: AgentKind, profile_id: Option<&str>) -> Option<&crate::limits::PlanLimits> {
+    pub fn limits_for(
+        &self,
+        agent: AgentKind,
+        profile_id: Option<&str>,
+    ) -> Option<&crate::limits::PlanLimits> {
         pick_limits(&self.profile_limits, agent, profile_id)
     }
 
@@ -117,7 +136,9 @@ impl Host {
     pub fn fetch_limits(profiles: &[crate::accounts::AgentProfile]) -> LimitsFetch {
         let mut extra: Vec<((AgentKind, Option<String>), crate::limits::PlanLimits)> = vec![];
         for prof in profiles {
-            let Some(kind) = prof.agent_kind() else { continue };
+            let Some(kind) = prof.agent_kind() else {
+                continue;
+            };
             let lim = match kind {
                 AgentKind::Claude => crate::limits::fetch_claude_limits_in(Some(&prof.config_dir)),
                 AgentKind::Codex => crate::limits::fetch_codex_limits_in(Some(&prof.config_dir)),
@@ -127,7 +148,12 @@ impl Host {
                 extra.push(((kind, Some(prof.id.clone())), lim));
             }
         }
-        LimitsFetch { claude: crate::limits::fetch_claude_limits(), codex: crate::limits::fetch_codex_limits(), agy: crate::limits::fetch_agy_limits(), extra }
+        LimitsFetch {
+            claude: crate::limits::fetch_claude_limits(),
+            codex: crate::limits::fetch_codex_limits(),
+            agy: crate::limits::fetch_agy_limits(),
+            extra,
+        }
     }
 
     /// Marks a limits poll as started and returns the profiles to fetch; `None` while one runs.
@@ -145,7 +171,9 @@ impl Host {
         self.limits_in_flight = false;
         let mut out = LimitsApplied::default();
         if let Some(lim) = f.codex
-            && !self.limits_for(AgentKind::Codex, None).is_some_and(|l| l.live_codex)
+            && !self
+                .limits_for(AgentKind::Codex, None)
+                .is_some_and(|l| l.live_codex)
         {
             if lim.confirms_free(true, now) {
                 out.free.push((AgentKind::Codex, None));
@@ -173,7 +201,11 @@ impl Host {
             out.changed = true;
         }
         for ((kind, pid), lim) in f.extra {
-            if kind == AgentKind::Codex && self.limits_for(kind, pid.as_deref()).is_some_and(|l| l.live_codex) {
+            if kind == AgentKind::Codex
+                && self
+                    .limits_for(kind, pid.as_deref())
+                    .is_some_and(|l| l.live_codex)
+            {
                 continue;
             }
             let hit_5h = kind == AgentKind::Claude && lim.five_hour_hit();
@@ -192,7 +224,13 @@ impl Host {
     /// Installs `snap` in the caches. The cards that differ from the cache and a vanished card come back for the board's followers
     /// (`watched`: whether any follows), and the card list so callers need not read it again.
     pub fn apply_board_snapshot(&mut self, snap: BoardSnapshot, watched: bool) -> Applied {
-        let BoardSnapshot { cards, meta, council, revs, personas } = snap;
+        let BoardSnapshot {
+            cards,
+            meta,
+            council,
+            revs,
+            personas,
+        } = snap;
         let (mut changed, mut resync) = (vec![], false);
         if watched {
             // A card also changed when what sits beside it did (a blocker closed, a frame linked, a persona set).
@@ -214,13 +252,21 @@ impl Host {
         // Built here, not per row per frame.
         let flags = cards.iter().map(|c| {
             let back = meta.get(&c.id).is_some_and(|m| m.sent_back);
-            let reviewing = self.sessions.iter().any(|r| r.role == "reviewer" && r.card_id == Some(c.id) && !r.archived);
+            let reviewing = self
+                .sessions
+                .iter()
+                .any(|r| r.role == "reviewer" && r.card_id == Some(c.id) && !r.archived);
             (c.id, (back, reviewing))
         });
         self.card_flags = Arc::new(flags.collect());
         self.card_meta = Arc::new(meta);
         self.council_cache = Arc::new(council);
-        Applied { cards, revs, changed, resync }
+        Applied {
+            cards,
+            revs,
+            changed,
+            resync,
+        }
     }
 }
 
@@ -230,7 +276,12 @@ mod snapshot_tests {
     use moe_db::{CardFrame, Db, NewCard};
 
     fn new(db: &Db, title: &str) -> i64 {
-        db.add_card(&NewCard { project: "/p".into(), title: title.into(), ..Default::default() }).unwrap()
+        db.add_card(&NewCard {
+            project: "/p".into(),
+            title: title.into(),
+            ..Default::default()
+        })
+        .unwrap()
     }
 
     /// Every rebuild shows the last change: no card state older than the DB (the cache is rebuilt from scratch).
@@ -239,26 +290,59 @@ mod snapshot_tests {
         let mut db = Db::memory().unwrap();
         let (a, b) = (new(&db, "a"), new(&db, "b"));
         let snap = build_board_snapshot(&db).unwrap();
-        assert!(snap.meta[&b].blockers.is_empty() && snap.meta[&a].frames.is_empty() && !snap.meta[&a].design_checked);
-        assert_eq!(snap.cards.iter().map(|c| c.id).collect::<Vec<_>>(), vec![a, b]);
+        assert!(
+            snap.meta[&b].blockers.is_empty()
+                && snap.meta[&a].frames.is_empty()
+                && !snap.meta[&a].design_checked
+        );
+        assert_eq!(
+            snap.cards.iter().map(|c| c.id).collect::<Vec<_>>(),
+            vec![a, b]
+        );
 
         db.set_card_deps(b, &[a]).unwrap();
-        db.link_frame(&CardFrame { card_id: a, doc: "d".into(), frame: 1, name: "f".into(), page: "p".into(), revision: 3, linked_at: 0 }).unwrap();
+        db.link_frame(&CardFrame {
+            card_id: a,
+            doc: "d".into(),
+            frame: 1,
+            name: "f".into(),
+            page: "p".into(),
+            revision: 3,
+            linked_at: 0,
+        })
+        .unwrap();
         db.move_card(a, "building", None, Some("n")).unwrap();
         db.log(a, "decision", crate::design_link::MATCH).unwrap();
         db.add_council_decision(0, "/p", "q", "A) x", "r").unwrap();
         let snap = build_board_snapshot(&db).unwrap();
         assert_eq!(snap.meta[&b].blockers, vec![(a, "building".to_string())]);
         assert_eq!(snap.meta[&a].frames.len(), 1);
-        assert!(snap.meta[&a].design_checked, "a checked design in a building card");
-        assert_eq!(snap.council["/p"].len(), 1, "a project with a decision and no card still lists it");
-        assert_eq!(snap.cards.iter().find(|c| c.id == a).unwrap().lane, "building");
+        assert!(
+            snap.meta[&a].design_checked,
+            "a checked design in a building card"
+        );
+        assert_eq!(
+            snap.council["/p"].len(),
+            1,
+            "a project with a decision and no card still lists it"
+        );
+        assert_eq!(
+            snap.cards.iter().find(|c| c.id == a).unwrap().lane,
+            "building"
+        );
 
         db.move_card(a, "done", None, None).unwrap();
-        db.overturn_council_decision(snap.council["/p"][0].id).unwrap();
+        db.overturn_council_decision(snap.council["/p"][0].id)
+            .unwrap();
         let snap = build_board_snapshot(&db).unwrap();
-        assert!(snap.meta[&a].design_checked, "a done card keeps its design check");
-        assert!(snap.meta[&b].blockers.is_empty(), "a done dependency unblocks");
+        assert!(
+            snap.meta[&a].design_checked,
+            "a done card keeps its design check"
+        );
+        assert!(
+            snap.meta[&b].blockers.is_empty(),
+            "a done dependency unblocks"
+        );
         assert!(snap.council["/p"][0].overturned);
     }
 
@@ -269,20 +353,45 @@ mod snapshot_tests {
         let mut db = Db::memory().unwrap();
         let (a, b) = (new(&db, "a"), new(&db, "b"));
         db.set_card_deps(b, &[a]).unwrap();
-        db.link_frame(&CardFrame { card_id: b, doc: "d".into(), frame: 1, name: "Home".into(), page: "p".into(), revision: 3, linked_at: 0 }).unwrap();
+        db.link_frame(&CardFrame {
+            card_id: b,
+            doc: "d".into(),
+            frame: 1,
+            name: "Home".into(),
+            page: "p".into(),
+            revision: 3,
+            linked_at: 0,
+        })
+        .unwrap();
         let mut h = Host::new();
         h.apply_board_snapshot(build_board_snapshot(&db).unwrap(), true);
         let card = h.cards_by_id[&b].clone();
         let v = h.card_view(&card, &crate::orchestra::Shown::Lean);
-        assert_eq!(v.blockers, vec![moe_proto::Blocker { id: a, title: "inbox".into() }]);
-        assert_eq!((v.frames.len(), v.frames[0].name.as_str(), v.frames[0].revision), (1, "Home", 3));
+        assert_eq!(
+            v.blockers,
+            vec![moe_proto::Blocker {
+                id: a,
+                title: "inbox".into()
+            }]
+        );
+        assert_eq!(
+            (
+                v.frames.len(),
+                v.frames[0].name.as_str(),
+                v.frames[0].revision
+            ),
+            (1, "Home", 3)
+        );
         assert!(!v.design_checked && !v.sent_back && v.persona.is_none());
         let stub = h.card_view(&card, &crate::orchestra::Shown::Stub);
         assert!(stub.blockers.is_empty(), "a stub keeps id, title and lane");
 
         db.move_card(a, "done", None, None).unwrap();
         let applied = h.apply_board_snapshot(build_board_snapshot(&db).unwrap(), true);
-        assert!(applied.changed.iter().any(|c| c.id == b), "b's blocker closed: its card is announced though its row did not change");
+        assert!(
+            applied.changed.iter().any(|c| c.id == b),
+            "b's blocker closed: its card is announced though its row did not change"
+        );
         let after = h.card_view(&h.cards_by_id[&b].clone(), &crate::orchestra::Shown::Lean);
         assert_eq!(after.blockers.len(), 0);
     }
@@ -295,15 +404,27 @@ mod snapshot_tests {
         let (live, done, inbox) = (new(&db, "live"), new(&db, "done"), new(&db, "inbox"));
         for id in [live, done] {
             db.move_card(id, "building", None, Some("n")).unwrap();
-            db.log(id, "decision", &format!("{} Home", crate::design_link::MATCH)).unwrap();
+            db.log(
+                id,
+                "decision",
+                &format!("{} Home", crate::design_link::MATCH),
+            )
+            .unwrap();
             db.log(id, "decision", &"long brief ".repeat(500)).unwrap();
         }
         db.move_card(live, "validating", None, None).unwrap();
-        db.move_card(live, "building", None, Some("gates failed: x")).unwrap();
+        db.move_card(live, "building", None, Some("gates failed: x"))
+            .unwrap();
         db.move_card(done, "validating", None, None).unwrap();
-        db.move_card(done, "building", None, Some("gates failed: x")).unwrap();
+        db.move_card(done, "building", None, Some("gates failed: x"))
+            .unwrap();
         db.move_card(done, "done", None, None).unwrap();
-        db.log(inbox, "decision", &format!("{} Home", crate::design_link::MATCH)).unwrap();
+        db.log(
+            inbox,
+            "decision",
+            &format!("{} Home", crate::design_link::MATCH),
+        )
+        .unwrap();
 
         let snap = build_board_snapshot(&db).unwrap();
         assert!(snap.meta[&live].sent_back && snap.meta[&live].design_checked);
@@ -314,8 +435,14 @@ mod snapshot_tests {
         let ids = [live, done];
         let m = db.events_of_kind(&ids, "move", None).unwrap();
         assert!(m[&live].iter().all(|e| e.kind == "move"));
-        let d = db.events_of_kind(&ids, "decision", Some(crate::design_link::MATCH)).unwrap();
-        assert_eq!(d[&live].len(), 1, "only the match decision, not the long brief");
+        let d = db
+            .events_of_kind(&ids, "decision", Some(crate::design_link::MATCH))
+            .unwrap();
+        assert_eq!(
+            d[&live].len(),
+            1,
+            "only the match decision, not the long brief"
+        );
     }
 
     /// Manual timing on a copy of a real database: `MOE_SNAPSHOT_DB=/path/copy.db cargo test -p moe snapshot_timing -- --ignored --nocapture`.
@@ -332,7 +459,13 @@ mod snapshot_tests {
             let old = t.elapsed();
             let t = std::time::Instant::now();
             let snap = build_board_snapshot(&db).unwrap();
-            println!("round {round}: old events read {old:?} ({} cards, {} events); new snapshot {:?} ({} cards)", ids.len(), all.values().map(Vec::len).sum::<usize>(), t.elapsed(), snap.cards.len());
+            println!(
+                "round {round}: old events read {old:?} ({} cards, {} events); new snapshot {:?} ({} cards)",
+                ids.len(),
+                all.values().map(Vec::len).sum::<usize>(),
+                t.elapsed(),
+                snap.cards.len()
+            );
         }
     }
 }
@@ -343,7 +476,14 @@ mod limits_pick_tests {
     use crate::limits::{LimitWindow, PlanLimits};
 
     fn hot() -> PlanLimits {
-        PlanLimits { five_hour: Some(LimitWindow { utilization: 0.95, resets_at: None, status: None }), ..Default::default() }
+        PlanLimits {
+            five_hour: Some(LimitWindow {
+                utilization: 0.95,
+                resets_at: None,
+                status: None,
+            }),
+            ..Default::default()
+        }
     }
 
     /// A profile-B session near its cap is judged by profile B's limits, not the default account's (card #295).
@@ -353,7 +493,9 @@ mod limits_pick_tests {
         map.insert((AgentKind::Claude, None), PlanLimits::default());
         map.insert((AgentKind::Claude, Some("b".to_string())), hot());
         assert!(pick_limits(&map, AgentKind::Claude, None).is_some_and(|l| !l.near_limit()));
-        assert!(pick_limits(&map, AgentKind::Claude, Some("b")).is_some_and(PlanLimits::near_limit));
+        assert!(
+            pick_limits(&map, AgentKind::Claude, Some("b")).is_some_and(PlanLimits::near_limit)
+        );
         assert!(pick_limits(&map, AgentKind::Claude, Some("c")).is_none());
     }
 }
@@ -364,8 +506,21 @@ mod sorted_tests {
 
     #[test]
     fn cards_sort_urgent_first_then_oldest() {
-        let card = |id: i64, urgent: bool, created_at: i64| moe_db::Card { id, urgent, created_at, ..Default::default() };
-        let ids: Vec<i64> = sorted_cards([card(1, false, 10), card(2, true, 30), card(3, false, 5), card(4, true, 20)]).iter().map(|c| c.id).collect();
+        let card = |id: i64, urgent: bool, created_at: i64| moe_db::Card {
+            id,
+            urgent,
+            created_at,
+            ..Default::default()
+        };
+        let ids: Vec<i64> = sorted_cards([
+            card(1, false, 10),
+            card(2, true, 30),
+            card(3, false, 5),
+            card(4, true, 20),
+        ])
+        .iter()
+        .map(|c| c.id)
+        .collect();
         assert_eq!(ids, [4, 2, 3, 1]);
     }
 }

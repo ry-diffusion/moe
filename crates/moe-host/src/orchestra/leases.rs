@@ -1,8 +1,6 @@
-
-
-use crate::store;
 use super::AGENT_TTL;
 use crate::host::Host;
+use crate::store;
 
 /// Whether an active session keeps its card's lease alive: the worker that holds it, or the
 /// reviewer while the card is in validating (gates and review can outlast the lease).
@@ -38,7 +36,14 @@ pub fn should_stop_finished_agent(
 /// Whether a stopped worker/reviewer is archived on its own: its role is over (worker: card in
 /// ready/done; reviewer: card out of validating), nothing is pending, and the user did not
 /// unarchive it by hand after an earlier automatic archive.
-pub fn should_auto_archive(enabled: bool, role: &str, card_lane: Option<&str>, archived: bool, user_kept: bool, busy: bool) -> bool {
+pub fn should_auto_archive(
+    enabled: bool,
+    role: &str,
+    card_lane: Option<&str>,
+    archived: bool,
+    user_kept: bool,
+    busy: bool,
+) -> bool {
     if !enabled || archived || user_kept || busy {
         return false;
     }
@@ -80,7 +85,8 @@ pub fn note_manual_archive(key: &str, now_archived: bool) {
 }
 
 /// Pending work shields an idle agent only this long: a queue that never drains is a bug, not a reason to live forever.
-pub const PENDING_TTL_CAP: std::time::Duration = std::time::Duration::from_secs(AGENT_TTL.as_secs() * 4);
+pub const PENDING_TTL_CAP: std::time::Duration =
+    std::time::Duration::from_secs(AGENT_TTL.as_secs() * 4);
 
 /// Whether an idle agent should be stopped: queued or buffered messages keep it alive up to
 /// `PENDING_TTL_CAP`; a sleeping account (`asleep` = its reset is still in the future) keeps it alive
@@ -89,12 +95,12 @@ pub fn ttl_expired(idle: std::time::Duration, has_pending: bool, asleep: bool) -
     !asleep && idle > AGENT_TTL && (!has_pending || idle > PENDING_TTL_CAP)
 }
 
-
-
 impl Host {
     /// Brings an automatically archived session back (before a message reaches it). Whether it came back.
     pub fn auto_unarchive(&mut self, sid: u64) -> bool {
-        let Some(s) = self.sessions.iter_mut().find(|s| s.id == sid && s.archived) else { return false };
+        let Some(s) = self.sessions.iter_mut().find(|s| s.id == sid && s.archived) else {
+            return false;
+        };
         if archive_flag(&s.key).as_deref() != Some("auto") {
             return false;
         }
@@ -110,10 +116,19 @@ impl Host {
         let ids: Vec<u64> = self
             .sessions
             .iter()
-            .filter(|s| s.card_id == Some(card_id) && s.archived && should_auto_unarchive(&s.role, Some(lane), archive_flag(&s.key).as_deref() == Some("auto")))
+            .filter(|s| {
+                s.card_id == Some(card_id)
+                    && s.archived
+                    && should_auto_unarchive(
+                        &s.role,
+                        Some(lane),
+                        archive_flag(&s.key).as_deref() == Some("auto"),
+                    )
+            })
             .map(|s| s.id)
             .collect();
-        ids.into_iter().fold(false, |any, id| self.auto_unarchive(id) | any)
+        ids.into_iter()
+            .fold(false, |any, id| self.auto_unarchive(id) | any)
     }
 }
 
@@ -122,8 +137,8 @@ impl Host {
 use std::path::PathBuf;
 use std::time::SystemTime;
 
-use crate::session::{IdleCompactState, Session};
 use super::LEASE;
+use crate::session::{IdleCompactState, Session};
 
 /// Heartbeats the live holders and expires the silent leases, in one awaited check-and-set on moe-io (a lease write is
 /// never a fire-and-forget `send`: its result decides who owns the card, #314). The heartbeats go first in the same
@@ -141,7 +156,9 @@ pub async fn lease_tick_job(beats: Vec<(i64, i64)>) -> Vec<i64> {
 
 /// A card nobody holds any more (an orphaned lease released): an awaited write on moe-io. The released cards come back.
 pub async fn release_orphaned_job() -> Vec<i64> {
-    store::call("release orphans", |db| db.release_orphaned_leases()).await.unwrap_or_default()
+    store::call("release orphans", |db| db.release_orphaned_leases())
+        .await
+        .unwrap_or_default()
 }
 
 /// What an expired lease owes: the old workers are fenced, the target is freed, the coordinator hears it.
@@ -169,7 +186,10 @@ pub struct IdleDue {
 
 impl Host {
     pub fn sleep_until_of(&self, s: &Session) -> Option<i64> {
-        self.sleeps.until(&moe_core::sleep::key(s.agent.code(), s.profile_id.as_deref()))
+        self.sleeps.until(&moe_core::sleep::key(
+            s.agent.code(),
+            s.profile_id.as_deref(),
+        ))
     }
 
     fn limits_of(&self, s: &Session) -> Option<&crate::limits::PlanLimits> {
@@ -197,13 +217,24 @@ impl Host {
     /// tasks run, nor while idle compaction is armed or running; a sleeping account is sheltered only until its reset.
     pub fn halt_idle_agents(&mut self, idle_on: bool, now: SystemTime) {
         let now_secs = moe_db::now();
-        let asleep: Vec<bool> = self.sessions.iter().map(|s| self.sleep_until_of(s).is_some_and(|u| u > now_secs)).collect();
-        let limits: std::collections::HashMap<u64, Option<crate::limits::PlanLimits>> = self.sessions.iter().map(|s| (s.id, self.limits_of(s).cloned())).collect();
+        let asleep: Vec<bool> = self
+            .sessions
+            .iter()
+            .map(|s| self.sleep_until_of(s).is_some_and(|u| u > now_secs))
+            .collect();
+        let limits: std::collections::HashMap<u64, Option<crate::limits::PlanLimits>> = self
+            .sessions
+            .iter()
+            .map(|s| (s.id, self.limits_of(s).cloned()))
+            .collect();
         for (s, asleep) in self.sessions.iter_mut().zip(asleep).filter(|(s, _)| {
             s.client.is_some()
                 && !s.working()
                 && !s.t.tasks_running()
-                && !matches!(s.idle_compact_state(idle_on, limits.get(&s.id).and_then(Option::as_ref), now), IdleCompactState::Scheduled(_) | IdleCompactState::Running)
+                && !matches!(
+                    s.idle_compact_state(idle_on, limits.get(&s.id).and_then(Option::as_ref), now),
+                    IdleCompactState::Scheduled(_) | IdleCompactState::Running
+                )
         }) {
             let idle = now.duration_since(s.last_activity).unwrap_or_default();
             let has_pending = !s.queued.is_empty() || !s.queue.is_empty();
@@ -221,9 +252,23 @@ impl Host {
     /// silence while the quota is out is not abandonment. Waiting on its own background task counts, capped so a
     /// task that never ends still loses the card.
     pub fn lease_beats(&self, now: SystemTime) -> Vec<(i64, i64)> {
-        let waits_on_task = |s: &Session| s.client.is_some() && s.t.tasks_running() && now.duration_since(s.last_activity).is_ok_and(|d| d < 2 * LEASE);
+        let waits_on_task = |s: &Session| {
+            s.client.is_some()
+                && s.t.tasks_running()
+                && now
+                    .duration_since(s.last_activity)
+                    .is_ok_and(|d| d < 2 * LEASE)
+        };
         let mut beats = vec![];
-        for s in self.sessions.iter().filter(|s| matches!(s.role.as_str(), "worker" | "reviewer") && moe_core::sleep::renews_lease(s.running, s.connecting, self.sleep_until_of(s).is_some(), waits_on_task(s))) {
+        for s in self.sessions.iter().filter(|s| {
+            matches!(s.role.as_str(), "worker" | "reviewer")
+                && moe_core::sleep::renews_lease(
+                    s.running,
+                    s.connecting,
+                    self.sleep_until_of(s).is_some(),
+                    waits_on_task(s),
+                )
+        }) {
             if let Some(c) = s.card_id.and_then(|c| self.cached_card(c))
                 && keeps_lease(&s.role, &c.lane, c.session_key.as_deref(), &s.key)
             {
@@ -252,7 +297,10 @@ impl Host {
         self.halt_idle_agents(idle_on, now);
         let archived = self.stop_finished_agents(None, auto_archive);
         if !due.compact.is_empty() || due.any_scheduled || archived {
-            let mut done = self.done.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+            let mut done = self
+                .done
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
             done.idle_compactions.extend(due.compact);
             done.repaint = true;
             drop(done);
@@ -284,7 +332,9 @@ impl Host {
     /// Releases the cards no live session holds any more (an awaited write on moe-io, off the actor); the board is re-read when it
     /// released something.
     pub fn release_orphans(&self) {
-        let Some(me) = self.mailbox.clone() else { return };
+        let Some(me) = self.mailbox.clone() else {
+            return;
+        };
         self.runtime
             .spawn(async move {
                 if !release_orphaned_job().await.is_empty() {
@@ -299,14 +349,21 @@ impl Host {
         self.lease_tick_end();
         let owed = self.expired_leases(expired);
         if !owed.is_empty() {
-            self.done.lock().unwrap_or_else(std::sync::PoisonError::into_inner).leases_expired.extend(owed);
+            self.done
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner)
+                .leases_expired
+                .extend(owed);
             self.changes.notify(crate::host::Change::Done);
         }
     }
 
     /// The board changed under the shell (a lease released): it re-reads the board and repaints.
     pub fn board_dirty(&mut self) {
-        self.done.lock().unwrap_or_else(std::sync::PoisonError::into_inner).board_dirty = true;
+        self.done
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .board_dirty = true;
         self.changes.notify(crate::host::Change::Done);
     }
 
@@ -353,7 +410,11 @@ impl Host {
         let mut stopped = false;
         let current = self.current;
         // A pending GitHub check watch will resume its session: not finished yet.
-        let watching: Vec<String> = self.check_watches.iter().map(|w| w.session.clone()).collect();
+        let watching: Vec<String> = self
+            .check_watches
+            .iter()
+            .map(|w| w.session.clone())
+            .collect();
         let mut archived = vec![];
         let cards = self.cards_by_id.clone();
         for s in &mut self.sessions {
@@ -363,18 +424,40 @@ impl Host {
             if card_id.is_some() && s.card_id != card_id {
                 continue;
             }
-            let lane = s.card_id.and_then(|cid| cards.get(&cid).map(|c| c.lane.clone()).or_else(|| store::read("card", |db| db.card(cid)).map(|c| c.lane)));
-            if s.client.is_some() && should_stop_finished_agent(&s.role, lane.as_deref(), s.running, s.connecting, s.t.tasks_running(), s.t.awake.is_some(), !s.queued.is_empty()) {
+            let lane = s.card_id.and_then(|cid| {
+                cards
+                    .get(&cid)
+                    .map(|c| c.lane.clone())
+                    .or_else(|| store::read("card", |db| db.card(cid)).map(|c| c.lane))
+            });
+            if s.client.is_some()
+                && should_stop_finished_agent(
+                    &s.role,
+                    lane.as_deref(),
+                    s.running,
+                    s.connecting,
+                    s.t.tasks_running(),
+                    s.t.awake.is_some(),
+                    !s.queued.is_empty(),
+                )
+            {
                 tracing::info!(sid = s.id, key = %s.key, role = %s.role, card = ?s.card_id, lane = ?lane, "stopping finished worker/reviewer agent process");
                 s.halt_agent();
                 stopped = true;
             }
             if s.client.is_none() {
                 // Stopped (now or before): archive it if its role is over (never the one on screen).
-                let busy = watching.contains(&s.key) || s.working() || s.t.tasks_running() || !s.queued.is_empty()
-                    || s.t.items.iter().any(|it| matches!(it, moe_core::Item::Permission(p) if p.answer.is_none()));
+                let busy = watching.contains(&s.key)
+                    || s.working()
+                    || s.t.tasks_running()
+                    || !s.queued.is_empty()
+                    || s.t.items.iter().any(
+                        |it| matches!(it, moe_core::Item::Permission(p) if p.answer.is_none()),
+                    );
                 let kept = auto && !s.archived && archive_flag(&s.key).as_deref() == Some("kept");
-                if current != Some(s.id) && should_auto_archive(auto, &s.role, lane.as_deref(), s.archived, kept, busy) {
+                if current != Some(s.id)
+                    && should_auto_archive(auto, &s.role, lane.as_deref(), s.archived, kept, busy)
+                {
                     tracing::info!(sid = s.id, role = %s.role, card = ?s.card_id, lane = ?lane, "auto-archiving finished worker/reviewer");
                     s.archived = true;
                     archived.push(s.id);
@@ -387,20 +470,31 @@ impl Host {
     /// [`Self::worker_resumed`], and the move too (card #510): the card goes back to `building` on the actor and what follows the move is
     /// parked for the shell ([`crate::work::Done::card_moves`]); the coordinator hears it through the plan, as through any move.
     pub fn worker_resumed_moves(&mut self, sid: u64) {
-        let Some(id) = self.worker_resumed(sid) else { return };
+        let Some(id) = self.worker_resumed(sid) else {
+            return;
+        };
         match self.move_card_planned(id, "building", Some("o worker retomou")) {
             Ok(moved) => {
-                self.done.lock().unwrap_or_else(std::sync::PoisonError::into_inner).card_moves.push(moved);
+                self.done
+                    .lock()
+                    .unwrap_or_else(std::sync::PoisonError::into_inner)
+                    .card_moves
+                    .push(moved);
                 self.changes.notify(crate::host::Change::Done);
             }
-            Err(e) => tracing::warn!(card = id, error = %e, "the resumed worker's card did not move"),
+            Err(e) => {
+                tracing::warn!(card = id, error = %e, "the resumed worker's card did not move")
+            }
         }
     }
 
     /// A worker whose card waits in `needs_you` starts a new turn: the card goes back to `building` and the heal
     /// attempts reset. Returns the card the shell moves (the coordinator hears it through the move).
     pub fn worker_resumed(&mut self, sid: u64) -> Option<i64> {
-        let s = self.sessions.iter().find(|s| s.id == sid && s.role == "worker")?;
+        let s = self
+            .sessions
+            .iter()
+            .find(|s| s.id == sid && s.role == "worker")?;
         let c = s.card_id.and_then(|c| self.cached_card(c))?;
         if c.lane == "needs_you" && c.session_key.as_deref() == Some(s.key.as_str()) {
             tracing::info!(sid, card = c.id, "worker resumed; card back to building");
@@ -419,7 +513,12 @@ mod host_tests {
     use moe_core::Level;
 
     fn session(id: u64, key: &str, role: &str, card: i64) -> Session {
-        let mut s = Session::new(id, AgentKind::Claude, PathBuf::from("/tmp"), Level::default());
+        let mut s = Session::new(
+            id,
+            AgentKind::Claude,
+            PathBuf::from("/tmp"),
+            Level::default(),
+        );
         s.key = key.into();
         s.role = role.into();
         s.card_id = Some(card);
@@ -427,7 +526,16 @@ mod host_tests {
     }
 
     fn cached(h: &mut Host, id: i64, lane: &str, holder: Option<&str>) {
-        let c = moe_db::Card { id, title: "t".into(), project: "/tmp/leases-host".into(), lane: lane.into(), session_key: holder.map(str::to_string), lease_epoch: 3, worktree: Some("/tmp/wt".into()), ..Default::default() };
+        let c = moe_db::Card {
+            id,
+            title: "t".into(),
+            project: "/tmp/leases-host".into(),
+            lane: lane.into(),
+            session_key: holder.map(str::to_string),
+            lease_epoch: 3,
+            worktree: Some("/tmp/wt".into()),
+            ..Default::default()
+        };
         h.put_card_in_cache(&c);
     }
 
@@ -450,23 +558,41 @@ mod host_tests {
         other.running = true;
         let idle = session(3, "w", "worker", 7);
         h.sessions = vec![mine, other, idle];
-        assert_eq!(h.lease_beats(SystemTime::now()), vec![(7, 3)], "the running holder only");
+        assert_eq!(
+            h.lease_beats(SystemTime::now()),
+            vec![(7, 3)],
+            "the running holder only"
+        );
     }
 
     #[test]
     fn an_expired_lease_names_every_worker_and_frees_the_target() {
         let mut h = Host::new();
         cached(&mut h, 7, "inbox", None);
-        h.sessions = vec![session(1, "w", "worker", 7), session(2, "r", "reviewer", 7), session(3, "w9", "worker", 8)];
+        h.sessions = vec![
+            session(1, "w", "worker", 7),
+            session(2, "r", "reviewer", 7),
+            session(3, "w9", "worker", 8),
+        ];
         let e = h.expired_leases(vec![7]);
         assert_eq!(e.len(), 1);
-        assert_eq!((e[0].card, e[0].workers.clone(), e[0].free_target.clone()), (7, vec![1], Some(PathBuf::from("/tmp/wt"))));
+        assert_eq!(
+            (e[0].card, e[0].workers.clone(), e[0].free_target.clone()),
+            (7, vec![1], Some(PathBuf::from("/tmp/wt")))
+        );
         let (project, text, urgent) = e[0].notice.clone().expect("notice");
-        assert_eq!((project, urgent), (PathBuf::from("/tmp/leases-host"), false));
+        assert_eq!(
+            (project, urgent),
+            (PathBuf::from("/tmp/leases-host"), false)
+        );
         assert!(text.contains("lost the lease"));
         // No worker session at all: the notice does not blame one.
         h.sessions.clear();
-        let text = h.expired_leases(vec![7])[0].notice.clone().expect("notice").1;
+        let text = h.expired_leases(vec![7])[0]
+            .notice
+            .clone()
+            .expect("notice")
+            .1;
         assert!(text.contains("no worker"), "{text}");
     }
 
@@ -474,13 +600,27 @@ mod host_tests {
     fn a_finished_worker_is_archived_only_when_auto_archive_is_on_and_it_is_not_on_screen() {
         let mut h = Host::new();
         cached(&mut h, 7, "done", Some("w"));
-        h.sessions = vec![session(1, "host-leases-w", "worker", 7), session(2, "host-leases-r", "reviewer", 7)];
+        h.sessions = vec![
+            session(1, "host-leases-w", "worker", 7),
+            session(2, "host-leases-r", "reviewer", 7),
+        ];
         h.current = Some(2);
         // The pass only decides (the caller writes), so the test touches no global store state.
-        assert_eq!(h.stop_finished_pass(Some(7), false), (false, vec![]), "setting off: nothing happens");
+        assert_eq!(
+            h.stop_finished_pass(Some(7), false),
+            (false, vec![]),
+            "setting off: nothing happens"
+        );
         assert_eq!(h.stop_finished_pass(Some(7), true), (false, vec![1]));
-        assert!(h.sessions[0].archived && !h.sessions[1].archived, "the session on screen stays");
-        assert_eq!(h.stop_finished_pass(Some(8), true), (false, vec![]), "another card is not touched");
+        assert!(
+            h.sessions[0].archived && !h.sessions[1].archived,
+            "the session on screen stays"
+        );
+        assert_eq!(
+            h.stop_finished_pass(Some(8), true),
+            (false, vec![]),
+            "another card is not touched"
+        );
     }
 
     #[test]

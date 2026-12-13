@@ -34,9 +34,17 @@ pub struct Policy {
 }
 
 impl Policy {
-    pub const ROUTINE: Policy = Policy { done_after: DONE_AFTER_SECS, needs_you_after: NEEDS_YOU_AFTER_SECS, integrate_idle: INTEGRATE_IDLE_SECS };
+    pub const ROUTINE: Policy = Policy {
+        done_after: DONE_AFTER_SECS,
+        needs_you_after: NEEDS_YOU_AFTER_SECS,
+        integrate_idle: INTEGRATE_IDLE_SECS,
+    };
     /// Disk almost full: finished cards at once, integrate targets idle for a day (they are never taken while in use).
-    pub const URGENT: Policy = Policy { done_after: 0, needs_you_after: 0, integrate_idle: 24 * 3600 };
+    pub const URGENT: Policy = Policy {
+        done_after: 0,
+        needs_you_after: 0,
+        integrate_idle: 24 * 3600,
+    };
 }
 
 /// The part of a card the sweep needs.
@@ -109,15 +117,25 @@ pub(super) fn cargo_lock_held(dir: &Path) -> bool {
     let mut roots = vec![dir.to_path_buf(), dir.join("target")];
     for r in roots.clone() {
         if let Ok(rd) = std::fs::read_dir(r) {
-            roots.extend(rd.flatten().filter(|e| e.file_type().is_ok_and(|t| t.is_dir())).map(|e| e.path()));
+            roots.extend(
+                rd.flatten()
+                    .filter(|e| e.file_type().is_ok_and(|t| t.is_dir()))
+                    .map(|e| e.path()),
+            );
         }
     }
-    roots.iter().map(|r| r.join(".cargo-lock")).filter(|l| l.is_file()).any(|lock| {
-        let Ok(f) = std::fs::File::open(&lock) else { return true };
-        // SAFETY: flock on a descriptor we own; the lock is dropped with `f`.
-        let got = unsafe { libc::flock(f.as_raw_fd(), libc::LOCK_EX | libc::LOCK_NB) } == 0;
-        !got
-    })
+    roots
+        .iter()
+        .map(|r| r.join(".cargo-lock"))
+        .filter(|l| l.is_file())
+        .any(|lock| {
+            let Ok(f) = std::fs::File::open(&lock) else {
+                return true;
+            };
+            // SAFETY: flock on a descriptor we own; the lock is dropped with `f`.
+            let got = unsafe { libc::flock(f.as_raw_fd(), libc::LOCK_EX | libc::LOCK_NB) } == 0;
+            !got
+        })
 }
 
 #[cfg(not(unix))]
@@ -127,7 +145,14 @@ pub(super) fn cargo_lock_held(_dir: &Path) -> bool {
 
 /// The pure-ish core: sweeps the finished cards' worktree targets and the integrate targets under `integrate_root`.
 /// `alive` says whether a build is running in a directory. Blocking; run it off the UI thread.
-pub fn sweep(cards: &[CardRef], integrate_root: &Path, now: u64, policy: Policy, integrate_busy: bool, alive: &dyn Fn(&Path) -> bool) -> Report {
+pub fn sweep(
+    cards: &[CardRef],
+    integrate_root: &Path,
+    now: u64,
+    policy: Policy,
+    integrate_busy: bool,
+    alive: &dyn Fn(&Path) -> bool,
+) -> Report {
     let mut report = Report::default();
     for c in cards {
         let Some(wt) = &c.worktree else { continue };
@@ -168,7 +193,14 @@ pub fn sweep(cards: &[CardRef], integrate_root: &Path, now: u64, policy: Policy,
             }
         }
     }
-    tracing::info!(freed_bytes = report.bytes(), paths = report.freed.len(), kept_live = report.kept_live.len(), done_after_secs = policy.done_after, integrate_idle_secs = policy.integrate_idle, "target sweep finished");
+    tracing::info!(
+        freed_bytes = report.bytes(),
+        paths = report.freed.len(),
+        kept_live = report.kept_live.len(),
+        done_after_secs = policy.done_after,
+        integrate_idle_secs = policy.integrate_idle,
+        "target sweep finished"
+    );
     report
 }
 
@@ -180,7 +212,10 @@ pub fn sweep_stale_targets(now: u64, policy: Policy, integrate_busy: bool) -> u6
             .cards(None)?
             .into_iter()
             .map(|c| {
-                let s = c.session_key.as_ref().and_then(|k| sessions.iter().find(|s| &s.key == k));
+                let s = c
+                    .session_key
+                    .as_ref()
+                    .and_then(|k| sessions.iter().find(|s| &s.key == k));
                 CardRef {
                     id: c.id,
                     lane: c.lane,
@@ -196,12 +231,24 @@ pub fn sweep_stale_targets(now: u64, policy: Policy, integrate_busy: bool) -> u6
     if open.is_none() {
         tracing::warn!("target sweep: lsof unavailable, nothing deleted");
     }
-    sweep(&cards, &crate::settings::data_dir().join("integrate-targets"), now, policy, integrate_busy, &|d| build_alive(d, open.as_deref())).bytes()
+    sweep(
+        &cards,
+        &crate::settings::data_dir().join("integrate-targets"),
+        now,
+        policy,
+        integrate_busy,
+        &|d| build_alive(d, open.as_deref()),
+    )
+    .bytes()
 }
 
 /// For the low-disk notice: the urgent sweep, now, whatever the hourly schedule says.
 pub fn sweep_now(integrate_busy: bool) -> u64 {
-    sweep_stale_targets(secs(std::time::SystemTime::now()), Policy::URGENT, integrate_busy)
+    sweep_stale_targets(
+        secs(std::time::SystemTime::now()),
+        Policy::URGENT,
+        integrate_busy,
+    )
 }
 
 #[cfg(test)]
@@ -218,7 +265,9 @@ mod tests {
 
     /// A fake cargo worktree with a 1000-byte target under Moe's (test) worktrees root.
     fn worktree(tag: &str, card: i64) -> PathBuf {
-        let root = crate::settings::data_dir().join("worktrees").join(format!("moe-test-sweep-{tag}-{}", std::process::id()));
+        let root = crate::settings::data_dir()
+            .join("worktrees")
+            .join(format!("moe-test-sweep-{tag}-{}", std::process::id()));
         let wt = root.join(format!("card-{card}"));
         file(&wt.join("Cargo.toml"), 1);
         file(&wt.join("target/debug/deps/x"), 1000);
@@ -230,7 +279,13 @@ mod tests {
     }
 
     fn card(id: i64, lane: &str, wt: &Path, age: u64) -> CardRef {
-        CardRef { id, lane: lane.into(), worktree: Some(wt.to_path_buf()), updated_at: (NOW - age) as i64, worker_idle_since: (NOW - age) as i64 }
+        CardRef {
+            id,
+            lane: lane.into(),
+            worktree: Some(wt.to_path_buf()),
+            updated_at: (NOW - age) as i64,
+            worker_idle_since: (NOW - age) as i64,
+        }
     }
 
     fn never(_: &Path) -> bool {
@@ -240,29 +295,56 @@ mod tests {
     #[test]
     fn the_age_rule_for_finished_cards() {
         let x = DONE_AFTER_SECS;
-        assert!(!card_target_due("done", (NOW - x + 1) as i64, NOW, x), "just under X is kept");
-        assert!(card_target_due("done", (NOW - x) as i64, NOW, x), "X hours is due");
+        assert!(
+            !card_target_due("done", (NOW - x + 1) as i64, NOW, x),
+            "just under X is kept"
+        );
+        assert!(
+            card_target_due("done", (NOW - x) as i64, NOW, x),
+            "X hours is due"
+        );
         assert!(card_target_due("wontdo", 0, NOW, x));
         assert!(!card_target_due("ready", 0, NOW, x), "only done and wontdo");
         assert!(!card_target_due("building", 0, NOW, x));
-        assert!(!card_target_due("done", (NOW + 5) as i64, NOW, x), "a future timestamp is fresh");
-        assert!(card_target_due("done", NOW as i64, NOW, 0), "the urgent sweep takes a card finished this second");
+        assert!(
+            !card_target_due("done", (NOW + 5) as i64, NOW, x),
+            "a future timestamp is fresh"
+        );
+        assert!(
+            card_target_due("done", NOW as i64, NOW, 0),
+            "the urgent sweep takes a card finished this second"
+        );
     }
 
     #[test]
     fn ready_and_inbox_lose_the_target_on_the_next_pass_and_building_validating_never() {
         let none = std::env::temp_dir().join("moe-test-no-integrate-root");
         let ws: Vec<PathBuf> = (0..4).map(|i| worktree("lanes", 20 + i)).collect();
-        let cards = [card(20, "ready", &ws[0], 0), card(21, "inbox", &ws[1], 0), card(22, "building", &ws[2], 100 * HOUR), card(23, "validating", &ws[3], 100 * HOUR)];
+        let cards = [
+            card(20, "ready", &ws[0], 0),
+            card(21, "inbox", &ws[1], 0),
+            card(22, "building", &ws[2], 100 * HOUR),
+            card(23, "validating", &ws[3], 100 * HOUR),
+        ];
         for policy in [Policy::ROUTINE, Policy::URGENT] {
             let r = sweep(&cards, &none, NOW, policy, false, &|_| true);
-            assert_eq!((r.bytes(), r.kept_live.len()), (0, 2), "a live build keeps ready and inbox too");
+            assert_eq!(
+                (r.bytes(), r.kept_live.len()),
+                (0, 2),
+                "a live build keeps ready and inbox too"
+            );
             assert!(ws.iter().all(|w| w.join("target/debug/deps/x").exists()));
         }
         let r = sweep(&cards, &none, NOW, Policy::ROUTINE, false, &never);
         eprintln!("freed {} bytes in {} paths", r.bytes(), r.freed.len());
-        assert!(!ws[0].join("target").exists() && !ws[1].join("target").exists(), "ready and inbox are cleaned");
-        assert!(ws[2].join("target").exists() && ws[3].join("target").exists(), "building and validating are untouched");
+        assert!(
+            !ws[0].join("target").exists() && !ws[1].join("target").exists(),
+            "ready and inbox are cleaned"
+        );
+        assert!(
+            ws[2].join("target").exists() && ws[3].join("target").exists(),
+            "building and validating are untouched"
+        );
         assert_eq!(r.bytes(), 2000);
         for w in &ws {
             cleanup(w);
@@ -281,11 +363,18 @@ mod tests {
         let fresh = card(32, "needs_you", &ws[2], HOUR);
         let cards = [idle, active, fresh];
         let r = sweep(&cards, &none, NOW, Policy::ROUTINE, false, &|_| true);
-        assert_eq!((r.bytes(), r.kept_live.len()), (0, 1), "a live build is kept");
+        assert_eq!(
+            (r.bytes(), r.kept_live.len()),
+            (0, 1),
+            "a live build is kept"
+        );
         let r = sweep(&cards, &none, NOW, Policy::ROUTINE, false, &never);
         eprintln!("freed {} bytes in {} paths", r.bytes(), r.freed.len());
         assert!(!ws[0].join("target").exists(), "idle 24 h or more: gone");
-        assert!(ws[1].join("target").exists() && ws[2].join("target").exists(), "recent activity: kept");
+        assert!(
+            ws[1].join("target").exists() && ws[2].join("target").exists(),
+            "recent activity: kept"
+        );
         assert_eq!(r.bytes(), 1000);
         // urgent: at once, a live build still kept
         let r = sweep(&cards, &none, NOW, Policy::URGENT, false, &|d| d == ws[1]);
@@ -301,7 +390,13 @@ mod tests {
 
     #[test]
     fn the_lane_rule() {
-        let c = |lane: &str| CardRef { id: 1, lane: lane.into(), worktree: None, updated_at: 0, worker_idle_since: 0 };
+        let c = |lane: &str| CardRef {
+            id: 1,
+            lane: lane.into(),
+            worktree: None,
+            updated_at: 0,
+            worker_idle_since: 0,
+        };
         for lane in ["ready", "inbox", "done", "wontdo"] {
             assert!(lane_target_due(&c(lane), NOW, Policy::ROUTINE), "{lane}");
         }
@@ -314,22 +409,44 @@ mod tests {
     #[test]
     fn the_idle_rule_for_integrate_targets() {
         let n = INTEGRATE_IDLE_SECS;
-        assert!(!integrate_target_due(NOW - n, NOW, n, false), "exactly N days is kept");
+        assert!(
+            !integrate_target_due(NOW - n, NOW, n, false),
+            "exactly N days is kept"
+        );
         assert!(integrate_target_due(NOW - n - 1, NOW, n, false));
-        assert!(!integrate_target_due(NOW - n - 1, NOW, n, true), "never while an integrate runs");
+        assert!(
+            !integrate_target_due(NOW - n - 1, NOW, n, true),
+            "never while an integrate runs"
+        );
         assert!(!integrate_target_due(NOW + 1, NOW, n, false));
     }
 
     #[test]
     fn sweep_takes_old_done_and_wontdo_cards_and_reports_bytes_per_path() {
-        let (a, b, c, d) = (worktree("age", 1), worktree("age2", 2), worktree("age3", 3), worktree("age4", 4));
-        let cards = [card(1, "done", &a, DONE_AFTER_SECS + HOUR), card(2, "wontdo", &b, DONE_AFTER_SECS + 1), card(3, "done", &c, HOUR), card(4, "building", &d, 100 * HOUR)];
+        let (a, b, c, d) = (
+            worktree("age", 1),
+            worktree("age2", 2),
+            worktree("age3", 3),
+            worktree("age4", 4),
+        );
+        let cards = [
+            card(1, "done", &a, DONE_AFTER_SECS + HOUR),
+            card(2, "wontdo", &b, DONE_AFTER_SECS + 1),
+            card(3, "done", &c, HOUR),
+            card(4, "building", &d, 100 * HOUR),
+        ];
         let none = std::env::temp_dir().join("moe-test-no-integrate-root");
         let r = sweep(&cards, &none, NOW, Policy::ROUTINE, false, &never);
-        assert!(!a.join("target").exists() && !b.join("target").exists(), "old finished cards lose their target");
+        assert!(
+            !a.join("target").exists() && !b.join("target").exists(),
+            "old finished cards lose their target"
+        );
         assert!(a.join("Cargo.toml").exists(), "the worktree stays");
         assert!(c.join("target").exists(), "done an hour ago: kept");
-        assert!(d.join("target").exists(), "a building card is never swept, however old");
+        assert!(
+            d.join("target").exists(),
+            "a building card is never swept, however old"
+        );
         assert_eq!(r.freed.len(), 2);
         assert!(r.freed.iter().all(|(_, bytes)| *bytes == 1000));
         assert_eq!(r.bytes(), 2000);
@@ -351,7 +468,10 @@ mod tests {
         assert!(w.join("target/debug/deps/x").exists());
         assert_eq!((r.bytes(), r.kept_live.clone()), (0, vec![w.clone()]));
         // without a live build it goes
-        assert_eq!(sweep(&cards, &none, NOW, Policy::ROUTINE, false, &never).bytes(), 1000);
+        assert_eq!(
+            sweep(&cards, &none, NOW, Policy::ROUTINE, false, &never).bytes(),
+            1000
+        );
         cleanup(&w);
     }
 
@@ -359,18 +479,27 @@ mod tests {
     fn a_process_inside_the_worktree_keeps_its_target() {
         // a real process with its cwd in the fake worktree, seen through the real lsof
         let w = worktree("proc", 6);
-        let mut child = std::process::Command::new("sleep").arg("30").current_dir(&w).spawn().unwrap();
+        let mut child = std::process::Command::new("sleep")
+            .arg("30")
+            .current_dir(&w)
+            .spawn()
+            .unwrap();
         std::thread::sleep(std::time::Duration::from_millis(300));
         let open = open_paths();
         let alive = build_alive(&w, open.as_deref());
         // make the target old so only the process can be what keeps it
         let cards = [card(6, "done", &w, 100 * HOUR)];
         let none = std::env::temp_dir().join("moe-test-no-integrate-root");
-        let r = sweep(&cards, &none, NOW, Policy::ROUTINE, false, &|d| build_alive(d, open.as_deref()));
+        let r = sweep(&cards, &none, NOW, Policy::ROUTINE, false, &|d| {
+            build_alive(d, open.as_deref())
+        });
         let _ = child.kill();
         let _ = child.wait();
         assert!(alive, "lsof sees the process cwd");
-        assert!(w.join("target/debug/deps/x").exists(), "kept while the process runs");
+        assert!(
+            w.join("target/debug/deps/x").exists(),
+            "kept while the process runs"
+        );
         assert_eq!(r.bytes(), 0);
         cleanup(&w);
     }
@@ -386,12 +515,17 @@ mod tests {
         assert!(!cargo_lock_held(&w), "an unlocked lock file is not a build");
         let f = std::fs::File::open(&lock).unwrap();
         // SAFETY: flock on a descriptor we own, released when `f` drops.
-        assert_eq!(unsafe { libc::flock(f.as_raw_fd(), libc::LOCK_EX | libc::LOCK_NB) }, 0);
+        assert_eq!(
+            unsafe { libc::flock(f.as_raw_fd(), libc::LOCK_EX | libc::LOCK_NB) },
+            0
+        );
         assert!(cargo_lock_held(&w), "cargo holds it for the whole build");
         let cards = [card(7, "done", &w, 100 * HOUR)];
         let none = std::env::temp_dir().join("moe-test-no-integrate-root");
         // lsof says nothing; the lock alone keeps it
-        let r = sweep(&cards, &none, NOW, Policy::ROUTINE, false, &|d| cargo_lock_held(d));
+        let r = sweep(&cards, &none, NOW, Policy::ROUTINE, false, &|d| {
+            cargo_lock_held(d)
+        });
         assert_eq!(r.bytes(), 0);
         assert!(w.join("target/debug/deps/x").exists());
         drop(f);
@@ -411,14 +545,21 @@ mod tests {
     fn unreadable_lsof_counts_as_alive_and_a_quiet_worktree_does_not() {
         let w = worktree("quiet", 8);
         assert!(build_alive(&w, None), "no lsof: nothing is deleted blind");
-        assert!(!build_alive(&w, Some(&[])), "no process, no lock: free to clean, even right after a build");
+        assert!(
+            !build_alive(&w, Some(&[])),
+            "no process, no lock: free to clean, even right after a build"
+        );
         cleanup(&w);
     }
 
     #[test]
     fn idle_integrate_targets_go_but_not_while_an_integrate_runs_or_a_build_is_alive() {
         let root = moe_tmp::TempPath::dir("moe-test-integrate-targets");
-        let (idle, live, young) = (root.join("proj-a-1"), root.join("proj-b-2"), root.join("proj-c-3"));
+        let (idle, live, young) = (
+            root.join("proj-a-1"),
+            root.join("proj-b-2"),
+            root.join("proj-c-3"),
+        );
         for d in [&idle, &live, &young] {
             file(&d.join("debug/deps/x"), 500);
         }
@@ -430,15 +571,32 @@ mod tests {
         assert_eq!(r.bytes(), 0);
         assert!(idle.exists() && live.exists() && young.exists());
         // not running, `live` has a build in it
-        let r = sweep(&[], &root, later, Policy::ROUTINE, false, &only_young_touched);
-        assert!(!idle.exists() && !young.exists(), "idle for more than N days: gone");
+        let r = sweep(
+            &[],
+            &root,
+            later,
+            Policy::ROUTINE,
+            false,
+            &only_young_touched,
+        );
+        assert!(
+            !idle.exists() && !young.exists(),
+            "idle for more than N days: gone"
+        );
         assert!(live.join("debug/deps/x").exists(), "a build in it: kept");
         assert_eq!(r.kept_live, vec![live.clone()]);
         assert_eq!(r.freed.len(), 2);
         assert_eq!(r.bytes(), 1000);
         // a project that integrated recently keeps its warm target
         file(&young.join("debug/deps/x"), 500);
-        let r = sweep(&[], &root, secs(std::time::SystemTime::now()) + 2 * 24 * 3600, Policy::ROUTINE, false, &never);
+        let r = sweep(
+            &[],
+            &root,
+            secs(std::time::SystemTime::now()) + 2 * 24 * 3600,
+            Policy::ROUTINE,
+            false,
+            &never,
+        );
         assert!(young.exists(), "2 days idle < N");
         assert_eq!(r.bytes(), 0);
     }

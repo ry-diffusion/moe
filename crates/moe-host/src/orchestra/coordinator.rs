@@ -1,13 +1,16 @@
 use std::path::Path;
 use std::time::{Duration, Instant};
 
-use crate::host::Host;
 use super::notices::{self, Routine};
+use crate::host::Host;
 
 impl Host {
     /// The project's coordinator session, if the orchestrator is on.
     pub fn coordinator(&self, project: &Path) -> Option<u64> {
-        self.sessions.iter().find(|s| s.role == "coordinator" && s.cwd == project && !s.archived).map(|s| s.id)
+        self.sessions
+            .iter()
+            .find(|s| s.role == "coordinator" && s.cwd == project && !s.archived)
+            .map(|s| s.id)
     }
 
     /// Queues a notice for coordinator `cid`; urgent ones go first. A waking notice carries the routine ones
@@ -27,7 +30,10 @@ impl Host {
 
     /// Holds a routine event for the digest. `true` when it is the first one held: the caller starts the delay timer.
     pub fn hold_routine(&mut self, cid: u64, key: String, line: String) -> bool {
-        let (_, items) = self.coord_later.entry(cid).or_insert_with(|| (Instant::now(), vec![]));
+        let (_, items) = self
+            .coord_later
+            .entry(cid)
+            .or_insert_with(|| (Instant::now(), vec![]));
         let first = items.is_empty();
         items.push(Routine { key, line });
         self.persist_pending();
@@ -37,7 +43,9 @@ impl Host {
     /// The digest delay ran out: the digest joins the queue and `true` says to flush. A digest sent meanwhile
     /// restarted the clock, so a stale timer does nothing.
     pub fn routine_due(&mut self, cid: u64, delay: Duration) -> bool {
-        let Some((since, items)) = self.coord_later.get(&cid) else { return false };
+        let Some((since, items)) = self.coord_later.get(&cid) else {
+            return false;
+        };
         if since.elapsed() < delay {
             return false;
         }
@@ -55,7 +63,11 @@ impl Host {
         // Idle means no turn, connect or reattach in flight and a transcript to write into. A coordinator that is still reattaching
         // to its held agent has no client yet: a notice taken now would be buffered and the Host would start a second connect.
         // It stays queued (and stored) until the link lands, which flushes it (ADR 0066).
-        if !self.sessions.iter().any(|s| s.id == cid && !s.turn_active() && s.can_send()) {
+        if !self
+            .sessions
+            .iter()
+            .any(|s| s.id == cid && !s.turn_active() && s.can_send())
+        {
             return None;
         }
         let notes = self.coord_queue.remove(&cid).unwrap_or_default();
@@ -63,7 +75,13 @@ impl Host {
             return None;
         }
         tracing::info!(cid, n = notes.len(), "coordinator notified");
-        Some(notes.into_iter().map(|n| format!("[moe] {n}")).collect::<Vec<_>>().join("\n"))
+        Some(
+            notes
+                .into_iter()
+                .map(|n| format!("[moe] {n}"))
+                .collect::<Vec<_>>()
+                .join("\n"),
+        )
     }
 
     /// Tells the project's coordinator something (card #512, whole on the actor): queued, then flushed when it is idle. Urgent first.
@@ -90,7 +108,11 @@ impl Host {
         if self.hold_routine(cid, key, line)
             && let Some(me) = self.mailbox.clone()
         {
-            self.runtime.after(delay, move || me.post_named("flush_routine", move |h| h.flush_routine(cid, delay))).detach();
+            self.runtime
+                .after(delay, move || {
+                    me.post_named("flush_routine", move |h| h.flush_routine(cid, delay))
+                })
+                .detach();
         }
     }
 
@@ -103,7 +125,9 @@ impl Host {
 
     /// Sends the queued `[moe]` notes once the coordinator is idle. Cleared only after the hand-over: a crash before it keeps them stored.
     pub fn flush_coordinator(&mut self, cid: u64) {
-        let Some(text) = self.take_notices(cid) else { return };
+        let Some(text) = self.take_notices(cid) else {
+            return;
+        };
         self.send_system(cid, text, "note");
         self.save(cid);
         self.persist_pending();
@@ -125,10 +149,6 @@ impl Host {
     }
 }
 
-
-
-
-
 /// What a session owes once its idle compaction ends.
 #[derive(Debug, PartialEq, Eq)]
 pub enum CompactionFollowup {
@@ -147,13 +167,10 @@ pub fn compaction_followup(role: &str) -> CompactionFollowup {
     }
 }
 
-
 /// A worker turn ended on a card still being built: stop it once the token budget is spent.
 pub fn budget_stops_worker(lane: &str, spent: i64, budget: Option<i64>) -> bool {
     lane == "building" && moe_core::budget::over_budget(spent, budget)
 }
-
-
 
 #[cfg(test)]
 mod notice_tests {
@@ -164,7 +181,8 @@ mod notice_tests {
 
     fn host_with_coordinator() -> Host {
         let mut h = Host::new();
-        let mut s = crate::session::Session::new(2, AgentKind::Claude, "/p".into(), Level::default());
+        let mut s =
+            crate::session::Session::new(2, AgentKind::Claude, "/p".into(), Level::default());
         s.role = "coordinator".into();
         s.key = "coord".into();
         h.sessions = vec![s];
@@ -173,43 +191,66 @@ mod notice_tests {
 
     #[test]
     fn urgent_notices_jump_the_queue_and_the_rest_keep_their_order() {
-        let _one = ONE_AT_A_TIME.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+        let _one = ONE_AT_A_TIME
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
         let mut h = host_with_coordinator();
         h.queue_notice(2, "a".into(), false);
         h.queue_notice(2, "b".into(), false);
         h.queue_notice(2, "u1".into(), true);
         h.queue_notice(2, "u2".into(), true);
         h.queue_notice(2, "c".into(), false);
-        assert_eq!(h.take_notices(2).as_deref(), Some("[moe] URGENT: u2\n[moe] URGENT: u1\n[moe] a\n[moe] b\n[moe] c"));
+        assert_eq!(
+            h.take_notices(2).as_deref(),
+            Some("[moe] URGENT: u2\n[moe] URGENT: u1\n[moe] a\n[moe] b\n[moe] c")
+        );
         assert_eq!(h.take_notices(2), None, "taken once");
     }
 
     #[test]
     fn a_waking_notice_carries_the_held_routines_before_itself() {
-        let _one = ONE_AT_A_TIME.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+        let _one = ONE_AT_A_TIME
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
         let mut h = host_with_coordinator();
-        assert!(h.hold_routine(2, "1".into(), "#1 → done".into()), "the first held starts the timer");
+        assert!(
+            h.hold_routine(2, "1".into(), "#1 → done".into()),
+            "the first held starts the timer"
+        );
         assert!(!h.hold_routine(2, "2".into(), "#2 → ready".into()));
         h.queue_notice(2, "wake".into(), false);
         assert!(!h.coord_later.contains_key(&2));
-        assert_eq!(h.take_notices(2).as_deref(), Some("[moe] Since the last notice: #1 → done, #2 → ready\n[moe] wake"));
+        assert_eq!(
+            h.take_notices(2).as_deref(),
+            Some("[moe] Since the last notice: #1 → done, #2 → ready\n[moe] wake")
+        );
     }
 
     #[test]
     fn the_digest_timer_sends_alone_and_a_stale_timer_does_nothing() {
-        let _one = ONE_AT_A_TIME.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+        let _one = ONE_AT_A_TIME
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
         let mut h = host_with_coordinator();
         h.hold_routine(2, "1".into(), "#1 → done".into());
-        assert!(!h.routine_due(2, Duration::from_secs(3600)), "the clock has not run out");
+        assert!(
+            !h.routine_due(2, Duration::from_secs(3600)),
+            "the clock has not run out"
+        );
         assert!(!h.coord_queue.contains_key(&2));
         assert!(h.routine_due(2, Duration::ZERO));
         assert!(!h.routine_due(2, Duration::ZERO), "already sent");
-        assert_eq!(h.take_notices(2).as_deref(), Some("[moe] Since the last notice: #1 → done"));
+        assert_eq!(
+            h.take_notices(2).as_deref(),
+            Some("[moe] Since the last notice: #1 → done")
+        );
     }
 
     #[test]
     fn a_busy_coordinator_keeps_its_notices_and_switching_off_forgets_them() {
-        let _one = ONE_AT_A_TIME.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+        let _one = ONE_AT_A_TIME
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
         let mut h = host_with_coordinator();
         h.sessions[0].running = true;
         h.queue_notice(2, "a".into(), false);

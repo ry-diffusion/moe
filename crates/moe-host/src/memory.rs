@@ -39,7 +39,11 @@ pub fn append_rule(project: &Path, rule: &str) -> io::Result<bool> {
     };
     let needle = clean.to_lowercase();
     let duplicate = existing.lines().any(|line| {
-        let l = line.trim().trim_start_matches('-').trim_start_matches('*').trim();
+        let l = line
+            .trim()
+            .trim_start_matches('-')
+            .trim_start_matches('*')
+            .trim();
         !l.is_empty() && l.to_lowercase() == needle
     });
     if duplicate {
@@ -87,7 +91,11 @@ mod tests {
         let mem = read_memory(&dir, MAX_MEMORY_CHARS).unwrap();
         assert!(mem.contains("- Use moe_db::home_dir() instead of HOME"));
         assert!(mem.contains("- Never unwrap in production paths"));
-        assert!(context_block(&dir).unwrap().starts_with("[Project Memory (.moe/memory.md)]"));
+        assert!(
+            context_block(&dir)
+                .unwrap()
+                .starts_with("[Project Memory (.moe/memory.md)]")
+        );
 
         let short = read_memory(&dir, 16).unwrap();
         assert!(short.ends_with('…'));

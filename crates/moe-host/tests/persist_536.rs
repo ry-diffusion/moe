@@ -16,16 +16,35 @@ fn archive_and_delete_survive_a_restart_on_a_temp_file() {
     moe_host::store::replace_db_for_test(Db::open(&path).unwrap());
 
     let mut host = Host::new();
-    let ids: Vec<u64> = (0..3).map(|i| host.insert_session(AgentKind::Claude, format!("/tmp/persist-536-{i}").into(), None, None, Level::default(), "default")).collect();
+    let ids: Vec<u64> = (0..3)
+        .map(|i| {
+            host.insert_session(
+                AgentKind::Claude,
+                format!("/tmp/persist-536-{i}").into(),
+                None,
+                None,
+                Level::default(),
+                "default",
+            )
+        })
+        .collect();
     for id in &ids {
         host.save(*id);
     }
-    let keys: Vec<String> = ids.iter().map(|id| host.session(*id).unwrap().key.clone()).collect();
+    let keys: Vec<String> = ids
+        .iter()
+        .map(|id| host.session(*id).unwrap().key.clone())
+        .collect();
     let actor = HostActor::start(host);
     let h = actor.handle();
     let (archive, delete, keep) = (ids[0], ids[1], ids[2]);
-    assert_eq!(h.test_call("archive", move |host| host.archive_sessions(&[archive])), Some(true));
-    let deleted = h.test_call("delete", move |host| host.delete_sessions(vec![delete])).expect("the actor answers");
+    assert_eq!(
+        h.test_call("archive", move |host| host.archive_sessions(&[archive])),
+        Some(true)
+    );
+    let deleted = h
+        .test_call("delete", move |host| host.delete_sessions(vec![delete]))
+        .expect("the actor answers");
     assert_eq!(deleted.ids.len(), 1);
     h.test_read("barrier", |_| ()).expect("the actor answers");
 
@@ -37,8 +56,14 @@ fn archive_and_delete_survive_a_restart_on_a_temp_file() {
         n
     });
     let find = |key: &str| rows.iter().find(|s| s.key == key);
-    assert!(find(&keys[0]).is_some_and(|s| s.archived), "the archive is on disk");
+    assert!(
+        find(&keys[0]).is_some_and(|s| s.archived),
+        "the archive is on disk"
+    );
     assert!(find(&keys[1]).is_none(), "the delete is on disk");
-    assert!(find(&keys[2]).is_some_and(|s| !s.archived), "the one left alone is as it was");
+    assert!(
+        find(&keys[2]).is_some_and(|s| !s.archived),
+        "the one left alone is as it was"
+    );
     assert_eq!(keep, ids[2]);
 }

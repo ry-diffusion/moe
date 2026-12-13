@@ -27,7 +27,13 @@ fn detect_gates(dir: &Path) -> Option<String> {
     if let Ok(pkg) = std::fs::read_to_string(dir.join("package.json"))
         && serde_json::from_str::<Value>(&pkg).is_ok_and(|v| v["scripts"]["test"].is_string())
     {
-        let pm = if dir.join("bun.lockb").exists() || dir.join("bun.lock").exists() { "bun" } else if dir.join("pnpm-lock.yaml").exists() { "pnpm" } else { "npm" };
+        let pm = if dir.join("bun.lockb").exists() || dir.join("bun.lock").exists() {
+            "bun"
+        } else if dir.join("pnpm-lock.yaml").exists() {
+            "pnpm"
+        } else {
+            "npm"
+        };
         return Some(format!("{pm} test"));
     }
     if dir.join("go.mod").exists() {
@@ -62,7 +68,10 @@ pub const DEFAULT_MAX_HEAL_ATTEMPTS: u32 = 3;
 
 /// Maximum consecutive auto-heal attempts allowed for `dir`, a project root (`.moe/worktree.toml`, clamped `0..=10`).
 pub fn max_heal_attempts(dir: &Path) -> u32 {
-    worktree_scripts(dir).and_then(|s| s.max_heal_attempts).unwrap_or(DEFAULT_MAX_HEAL_ATTEMPTS).min(10)
+    worktree_scripts(dir)
+        .and_then(|s| s.max_heal_attempts)
+        .unwrap_or(DEFAULT_MAX_HEAL_ATTEMPTS)
+        .min(10)
 }
 
 fn is_signal_line(line: &str) -> bool {
@@ -150,7 +159,11 @@ pub fn extract_gate_failure(raw: &str, max_chars: usize) -> String {
 
 /// Timeout for the gates command (from `gates_timeout` in `.moe/worktree.toml`, default 20 min).
 pub fn gates_timeout(dir: &Path) -> Duration {
-    Duration::from_secs(worktree_scripts(dir).and_then(|s| s.gates_timeout).unwrap_or(20 * 60))
+    Duration::from_secs(
+        worktree_scripts(dir)
+            .and_then(|s| s.gates_timeout)
+            .unwrap_or(20 * 60),
+    )
 }
 
 /// The gate command and timeout as the base branch declares them, read once from the project checkout. An integrate
@@ -164,7 +177,10 @@ pub struct GateConfig {
 impl GateConfig {
     /// `root` is the project checkout; `dir` is where the gates will run (the guess uses its manifests).
     pub fn read(root: &Path, dir: &Path) -> Self {
-        Self { cmd: gates_cmd_from(root, dir), timeout: gates_timeout(root) }
+        Self {
+            cmd: gates_cmd_from(root, dir),
+            timeout: gates_timeout(root),
+        }
     }
 }
 
@@ -182,7 +198,12 @@ pub struct GateQueue {
 
 impl GateQueue {
     pub const fn new(cap: usize) -> Self {
-        Self { cap: if cap == 0 { 1 } else { cap }, running: 0, next_ticket: 0, serving: 0 }
+        Self {
+            cap: if cap == 0 { 1 } else { cap },
+            running: 0,
+            next_ticket: 0,
+            serving: 0,
+        }
     }
 
     /// Joins the line; the ticket is that of the caller.
@@ -220,10 +241,16 @@ impl GateQueue {
     }
 }
 
-static GATE_QUEUE: (std::sync::Mutex<GateQueue>, std::sync::Condvar) = (std::sync::Mutex::new(GateQueue::new(MAX_CONCURRENT_GATES)), std::sync::Condvar::new());
+static GATE_QUEUE: (std::sync::Mutex<GateQueue>, std::sync::Condvar) = (
+    std::sync::Mutex::new(GateQueue::new(MAX_CONCURRENT_GATES)),
+    std::sync::Condvar::new(),
+);
 
 fn gate_queue() -> std::sync::MutexGuard<'static, GateQueue> {
-    GATE_QUEUE.0.lock().unwrap_or_else(std::sync::PoisonError::into_inner)
+    GATE_QUEUE
+        .0
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
 }
 
 /// A held gate slot; released on drop (also on panic).
@@ -239,7 +266,10 @@ impl Drop for GateSlot {
 /// Blocks (on the calling dedicated thread) until it is this caller's turn. `on_wait` runs once, before blocking,
 /// when no slot is free. `stuck` is `(limit, on_stuck)`: once the wait passes `limit`, `on_stuck` runs once (a slot
 /// leaked by some path other than the gate timeout) and the wait goes on.
-fn acquire_gate_slot(on_wait: impl FnOnce(), stuck: Option<(Duration, Box<dyn FnOnce() + Send>)>) -> GateSlot {
+fn acquire_gate_slot(
+    on_wait: impl FnOnce(),
+    stuck: Option<(Duration, Box<dyn FnOnce() + Send>)>,
+) -> GateSlot {
     let mut q = gate_queue();
     let waits = q.would_wait();
     let ticket = q.enqueue();
@@ -255,18 +285,28 @@ fn acquire_gate_slot(on_wait: impl FnOnce(), stuck: Option<(Duration, Box<dyn Fn
     let mut stuck = stuck;
     while !q.try_start(ticket) {
         let Some((limit, _)) = &stuck else {
-            q = GATE_QUEUE.1.wait(q).unwrap_or_else(std::sync::PoisonError::into_inner);
+            q = GATE_QUEUE
+                .1
+                .wait(q)
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
             continue;
         };
         let left = limit.saturating_sub(began.elapsed());
         if left.is_zero() {
             let (waited, (_, on_stuck)) = (began.elapsed(), stuck.take().expect("checked above"));
             drop(q);
-            tracing::warn!(secs = waited.as_secs(), "gates have waited for a gate slot past the limit; a slot may be leaked");
+            tracing::warn!(
+                secs = waited.as_secs(),
+                "gates have waited for a gate slot past the limit; a slot may be leaked"
+            );
             let _ = std::panic::catch_unwind(std::panic::AssertUnwindSafe(on_stuck));
             q = gate_queue();
         } else {
-            q = GATE_QUEUE.1.wait_timeout(q, left).unwrap_or_else(std::sync::PoisonError::into_inner).0;
+            q = GATE_QUEUE
+                .1
+                .wait_timeout(q, left)
+                .unwrap_or_else(std::sync::PoisonError::into_inner)
+                .0;
         }
     }
     GateSlot
@@ -280,24 +320,35 @@ pub fn gates_running() -> usize {
 
 /// The note a queued card shows while it waits for a gate slot.
 pub fn waiting_for_slot_note() -> String {
-    format!("waiting for a gate slot (other gates are running; at most {MAX_CONCURRENT_GATES} at once)")
+    format!(
+        "waiting for a gate slot (other gates are running; at most {MAX_CONCURRENT_GATES} at once)"
+    )
 }
 
 /// Runs `job` on a dedicated std thread, never on the shared background executor (a gate can run for 20
 /// minutes). At most `MAX_CONCURRENT_GATES` jobs run at once, FIFO; `on_wait` is called once if this one has to
 /// queue. The gate timeout only starts when the gate process starts, so queue time is not counted.
-pub fn run_in_gate_slot<T: Send + 'static>(on_wait: impl FnOnce() + Send + 'static, job: impl FnOnce() -> T + Send + 'static) -> futures::channel::oneshot::Receiver<T> {
+pub fn run_in_gate_slot<T: Send + 'static>(
+    on_wait: impl FnOnce() + Send + 'static,
+    job: impl FnOnce() -> T + Send + 'static,
+) -> futures::channel::oneshot::Receiver<T> {
     run_in_gate_slot_watched(None, on_wait, job)
 }
 
 /// [`run_in_gate_slot`] plus the stuck-slot watchdog: `stuck = (limit, on_stuck)` runs `on_stuck` once if the wait
 /// for a slot passes `limit` (see [`slot_wait_limit`]).
-pub fn run_in_gate_slot_watched<T: Send + 'static>(stuck: Option<(Duration, Box<dyn FnOnce() + Send>)>, on_wait: impl FnOnce() + Send + 'static, job: impl FnOnce() -> T + Send + 'static) -> futures::channel::oneshot::Receiver<T> {
+pub fn run_in_gate_slot_watched<T: Send + 'static>(
+    stuck: Option<(Duration, Box<dyn FnOnce() + Send>)>,
+    on_wait: impl FnOnce() + Send + 'static,
+    job: impl FnOnce() -> T + Send + 'static,
+) -> futures::channel::oneshot::Receiver<T> {
     let (tx, rx) = futures::channel::oneshot::channel();
-    let spawned = std::thread::Builder::new().name("moe-gates".into()).spawn(move || {
-        let _slot = acquire_gate_slot(on_wait, stuck);
-        let _ = tx.send(job());
-    });
+    let spawned = std::thread::Builder::new()
+        .name("moe-gates".into())
+        .spawn(move || {
+            let _slot = acquire_gate_slot(on_wait, stuck);
+            let _ = tx.send(job());
+        });
     if let Err(e) = spawned {
         tracing::error!(error = %e, "could not start the gates thread");
     }
@@ -311,7 +362,11 @@ pub const DEFAULT_SLOT_WAIT_FACTOR: f64 = 1.5;
 /// (default 1.5, clamped 1..=20), from the project root. A gate holds its slot at most one timeout, so a longer wait
 /// means a slot leaked.
 pub fn slot_wait_limit(root: &Path) -> Duration {
-    let factor = worktree_scripts(root).and_then(|s| s.gate_slot_wait_factor).filter(|f| f.is_finite()).unwrap_or(DEFAULT_SLOT_WAIT_FACTOR).clamp(1.0, 20.0);
+    let factor = worktree_scripts(root)
+        .and_then(|s| s.gate_slot_wait_factor)
+        .filter(|f| f.is_finite())
+        .unwrap_or(DEFAULT_SLOT_WAIT_FACTOR)
+        .clamp(1.0, 20.0);
     gates_timeout(root).mul_f64(factor)
 }
 
@@ -320,19 +375,39 @@ pub fn slot_wait_limit(root: &Path) -> Duration {
 pub fn slot_watchdog(root: &Path, card: i64) -> (Duration, Box<dyn FnOnce() + Send>) {
     let limit = slot_wait_limit(root);
     let project = root.to_path_buf();
-    (limit, Box::new(move || push_gate_notice(&project, format!("[moe] gate slots look stuck: card #{card} has waited {} min for a gate slot (limit {} min); a slot may be held by a process that never ended. {} gate(s) hold slots now.", limit.as_secs() / 60, limit.as_secs() / 60, gates_running()))))
+    (
+        limit,
+        Box::new(move || {
+            push_gate_notice(
+                &project,
+                format!(
+                    "[moe] gate slots look stuck: card #{card} has waited {} min for a gate slot (limit {} min); a slot may be held by a process that never ended. {} gate(s) hold slots now.",
+                    limit.as_secs() / 60,
+                    limit.as_secs() / 60,
+                    gates_running()
+                ),
+            )
+        }),
+    )
 }
 
 /// A notice the gate machinery wants the coordinator to see; the shell drains them (they come from gate threads).
 static GATE_NOTICES: std::sync::Mutex<Vec<(PathBuf, String)>> = std::sync::Mutex::new(Vec::new());
 
 pub fn push_gate_notice(project: &Path, text: String) {
-    GATE_NOTICES.lock().unwrap_or_else(std::sync::PoisonError::into_inner).push((project.to_path_buf(), text));
+    GATE_NOTICES
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+        .push((project.to_path_buf(), text));
 }
 
 /// Takes the pending notices as (project, text).
 pub fn drain_gate_notices() -> Vec<(PathBuf, String)> {
-    std::mem::take(&mut *GATE_NOTICES.lock().unwrap_or_else(std::sync::PoisonError::into_inner))
+    std::mem::take(
+        &mut *GATE_NOTICES
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner),
+    )
 }
 
 /// Start of the result a timed-out gate run leaves: killed, and not a code failure (ADR 0023 counts no attempt).
@@ -363,7 +438,11 @@ pub fn deepest_command(table: &[(u32, u32, u64, String)], root: u32) -> Option<S
                 break;
             }
         }
-        if depth > 0 && cur == root && !cmd.trim().is_empty() && best.is_none_or(|(d, s, _)| (depth, *start) > (d, s)) {
+        if depth > 0
+            && cur == root
+            && !cmd.trim().is_empty()
+            && best.is_none_or(|(d, s, _)| (depth, *start) > (d, s))
+        {
             best = Some((depth, *start, cmd));
         }
     }
@@ -374,11 +453,25 @@ pub fn deepest_command(table: &[(u32, u32, u64, String)], root: u32) -> Option<S
 fn last_command_under(root: u32) -> Option<String> {
     use sysinfo::{ProcessRefreshKind, ProcessesToUpdate, UpdateKind};
     let mut sys = sysinfo::System::new();
-    sys.refresh_processes_specifics(ProcessesToUpdate::All, ProcessRefreshKind::new().with_cmd(UpdateKind::Always));
+    sys.refresh_processes_specifics(
+        ProcessesToUpdate::All,
+        ProcessRefreshKind::new().with_cmd(UpdateKind::Always),
+    );
     let table: Vec<_> = sys
         .processes()
         .values()
-        .map(|p| (p.pid().as_u32(), p.parent().map_or(0, sysinfo::Pid::as_u32), p.start_time(), p.cmd().iter().map(|a| a.to_string_lossy().into_owned()).collect::<Vec<_>>().join(" ")))
+        .map(|p| {
+            (
+                p.pid().as_u32(),
+                p.parent().map_or(0, sysinfo::Pid::as_u32),
+                p.start_time(),
+                p.cmd()
+                    .iter()
+                    .map(|a| a.to_string_lossy().into_owned())
+                    .collect::<Vec<_>>()
+                    .join(" "),
+            )
+        })
         .collect();
     deepest_command(&table, root)
 }
@@ -392,7 +485,9 @@ pub enum GateVerdict {
     /// Timed out and killed, first time in a row: run again. No heal attempt is counted.
     Requeue,
     /// Timed out and killed twice in a row: infrastructure, not code. Tell the orchestrator; no heal attempt counted.
-    StuckInfra { last_command: Option<String> },
+    StuckInfra {
+        last_command: Option<String>,
+    },
     /// The code failed: the only verdict that counts a heal attempt (ADR 0023).
     CodeFailed,
 }
@@ -405,8 +500,13 @@ pub const TIMEOUTS_BEFORE_STUCK: u32 = 2;
 
 /// Decides what a finished gate run means for `card` and keeps its timeout streak (any non-timeout result clears it).
 pub fn judge_gate_result(card: i64, ok: bool, out: &str) -> GateVerdict {
-    let mut streaks = TIMEOUT_STREAK.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
-    let prev = streaks.iter().find(|(c, _)| *c == card).map_or(0, |(_, n)| *n);
+    let mut streaks = TIMEOUT_STREAK
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    let prev = streaks
+        .iter()
+        .find(|(c, _)| *c == card)
+        .map_or(0, |(_, n)| *n);
     streaks.retain(|(c, _)| *c != card);
     if ok {
         return GateVerdict::Pass;
@@ -419,7 +519,9 @@ pub fn judge_gate_result(card: i64, ok: bool, out: &str) -> GateVerdict {
     }
     if prev + 1 >= TIMEOUTS_BEFORE_STUCK {
         // The streak is cleared: a person moving the card back starts a fresh count.
-        return GateVerdict::StuckInfra { last_command: last_command_of(out).map(str::to_string) };
+        return GateVerdict::StuckInfra {
+            last_command: last_command_of(out).map(str::to_string),
+        };
     }
     streaks.push((card, prev + 1));
     GateVerdict::Requeue
@@ -501,8 +603,16 @@ fn warm_integrate_target(from: &Path, to: &Path) {
         let _ = std::fs::create_dir_all(parent);
     }
     let started = std::time::Instant::now();
-    match std::process::Command::new("/bin/cp").arg("-c").arg("-R").arg(from).arg(to).status() {
-        Ok(s) if s.success() => tracing::info!(to = %to.display(), secs = started.elapsed().as_secs(), "integrate target cloned from the checkout's target/"),
+    match std::process::Command::new("/bin/cp")
+        .arg("-c")
+        .arg("-R")
+        .arg(from)
+        .arg(to)
+        .status()
+    {
+        Ok(s) if s.success() => {
+            tracing::info!(to = %to.display(), secs = started.elapsed().as_secs(), "integrate target cloned from the checkout's target/")
+        }
         r => {
             tracing::warn!(to = %to.display(), ?r, "could not clone the integrate target; it builds cold");
             let _ = std::fs::remove_dir_all(to);
@@ -535,7 +645,11 @@ impl std::fmt::Display for GateExit {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
             Self::Code(c) => write!(f, "exit code {c}"),
-            Self::Signal(s) => write!(f, "killed by signal {s}{}", signal_name(*s).map_or_else(String::new, |n| format!(" ({n})"))),
+            Self::Signal(s) => write!(
+                f,
+                "killed by signal {s}{}",
+                signal_name(*s).map_or_else(String::new, |n| format!(" ({n})"))
+            ),
             Self::Unknown => write!(f, "unknown exit status"),
         }
     }
@@ -562,21 +676,35 @@ fn failure_summary(out: &str, exit: GateExit, resources: impl FnOnce() -> (f64, 
             GateExit::Signal(_) => "likely killed (memory/OOM?)",
             _ => "it may have exited before printing anything (killed?)",
         };
-        return format!("gates failed with no output: {exit}; {hint} — free RAM {free:.1} GB, load {load:.1}");
+        return format!(
+            "gates failed with no output: {exit}; {hint} — free RAM {free:.1} GB, load {load:.1}"
+        );
     }
-    format!("{}\n[gates status: {exit}]", extract_gate_failure(out, 4_000))
+    format!(
+        "{}\n[gates status: {exit}]",
+        extract_gate_failure(out, 4_000)
+    )
 }
 
 fn run_gates_within(dir: &Path, config: &GateConfig) -> (bool, String) {
     run_gates_with(dir, config, cargo_worker_env(dir))
 }
 
-fn run_gates_with(dir: &Path, config: &GateConfig, env: Vec<(&'static str, String)>) -> (bool, String) {
+fn run_gates_with(
+    dir: &Path,
+    config: &GateConfig,
+    env: Vec<(&'static str, String)>,
+) -> (bool, String) {
     let timeout = config.timeout;
-    let Some(cmd) = config.cmd.clone() else { return (true, "no gates detected for this project (no Cargo.toml / package.json test / go.mod / mix.exs)".into()) };
+    let Some(cmd) = config.cmd.clone() else {
+        return (true, "no gates detected for this project (no Cargo.toml / package.json test / go.mod / mix.exs)".into());
+    };
     tracing::info!(dir = %dir.display(), %cmd, "gates running");
     let started = std::time::Instant::now();
-    let mut command = crate::platform::shell_command(&format!("({cmd}) 2>&1{}", crate::resources::gate_marker(dir)), true);
+    let mut command = crate::platform::shell_command(
+        &format!("({cmd}) 2>&1{}", crate::resources::gate_marker(dir)),
+        true,
+    );
     command.current_dir(dir).env("PATH", moe_acp::search_path());
     for (k, v) in env {
         command.env(k, v);
@@ -585,26 +713,54 @@ fn run_gates_with(dir: &Path, config: &GateConfig, env: Vec<(&'static str, Strin
     // step's stderr (cargo's compile errors) used to land in `err` and be dropped. Anything still on stderr is
     // appended to the output as a safety net.
     let last_cmd = std::sync::Mutex::new(None::<String>);
-    let r = crate::platform::run_in_process_group_observed(command, "gates", timeout, None, &|pid| {
-        *last_cmd.lock().unwrap_or_else(std::sync::PoisonError::into_inner) = last_command_under(pid);
-    })
-    .map(|(s, out, err)| {
-        let out = if err.trim().is_empty() { out } else if out.is_empty() { err } else { format!("{out}\n{err}") };
-        (s, out, String::new())
-    });
-    let tail = |text: &str| text.lines().rev().take(40).collect::<Vec<_>>().into_iter().rev().collect::<Vec<_>>().join("\n");
+    let r =
+        crate::platform::run_in_process_group_observed(command, "gates", timeout, None, &|pid| {
+            *last_cmd
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner) = last_command_under(pid);
+        })
+        .map(|(s, out, err)| {
+            let out = if err.trim().is_empty() {
+                out
+            } else if out.is_empty() {
+                err
+            } else {
+                format!("{out}\n{err}")
+            };
+            (s, out, String::new())
+        });
+    let tail = |text: &str| {
+        text.lines()
+            .rev()
+            .take(40)
+            .collect::<Vec<_>>()
+            .into_iter()
+            .rev()
+            .collect::<Vec<_>>()
+            .join("\n")
+    };
     let ok = r.as_ref().is_ok_and(|(s, ..)| s.success());
     let exit = r.as_ref().ok().map(|(s, ..)| GateExit::of(*s));
     tracing::info!(dir = %dir.display(), ok, secs = started.elapsed().as_secs(), status = %exit.map_or_else(|| "none (timeout or did not start)".to_string(), |e| e.to_string()), "gates finished");
     // Gate output goes to moe.log so a failure is visible there (the card note only keeps a summary).
     if let Ok((_, out, _)) = &r {
         let out = tail(out);
-        if ok { tracing::info!(dir = %dir.display(), %out, "gate output") } else { tracing::warn!(dir = %dir.display(), %out, "gate output (failed)") }
+        if ok {
+            tracing::info!(dir = %dir.display(), %out, "gate output")
+        } else {
+            tracing::warn!(dir = %dir.display(), %out, "gate output (failed)")
+        }
     }
     match r {
         Ok((_, out, _)) if !ok && ran_out_of_space(&out) => {
-            let free = super::autopilot::free_bytes(dir).map_or_else(|| "?".into(), |f| format!("{:.1}", f as f64 / (1u64 << 30) as f64));
-            (false, format!("{NO_SPACE}: {free} GB livres (gates: {cmd})"))
+            let free = super::autopilot::free_bytes(dir).map_or_else(
+                || "?".into(),
+                |f| format!("{:.1}", f as f64 / (1u64 << 30) as f64),
+            );
+            (
+                false,
+                format!("{NO_SPACE}: {free} GB livres (gates: {cmd})"),
+            )
         }
         Ok((_, out, _)) if ok => (true, format!("$ {cmd}\n{}", tail(&out))),
         Ok((_, out, _)) => {
@@ -613,7 +769,10 @@ fn run_gates_with(dir: &Path, config: &GateConfig, env: Vec<(&'static str, Strin
             let summary = failure_summary(&out, exit, || {
                 let mut sys = sysinfo::System::new();
                 sys.refresh_memory();
-                (sys.available_memory() as f64 / (1u64 << 30) as f64, sysinfo::System::load_average().one)
+                (
+                    sys.available_memory() as f64 / (1u64 << 30) as f64,
+                    sysinfo::System::load_average().one,
+                )
             });
             (false, format!("$ {cmd}\n{summary}"))
         }
@@ -623,9 +782,19 @@ fn run_gates_with(dir: &Path, config: &GateConfig, env: Vec<(&'static str, Strin
             // case is fine: the sccache server is started by a rustc inside the gate, so it dies with the group,
             // and it restarts by itself on the next sccache call.
             // The whole process group was killed (so the slot frees now); this is not a code failure.
-            let last = last_cmd.lock().unwrap_or_else(std::sync::PoisonError::into_inner).clone();
+            let last = last_cmd
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner)
+                .clone();
             tracing::warn!(dir = %dir.display(), last = ?last, "gates timed out; process group killed");
-            (false, format!("{TIMED_OUT} {} s (killed)\n$ {cmd}{}", timeout.as_secs(), last.map_or_else(String::new, |l| format!("\nlast command: {l}"))))
+            (
+                false,
+                format!(
+                    "{TIMED_OUT} {} s (killed)\n$ {cmd}{}",
+                    timeout.as_secs(),
+                    last.map_or_else(String::new, |l| format!("\nlast command: {l}"))
+                ),
+            )
         }
         Err(e) => (false, format!("gates failed to run: {e}")),
     }
@@ -645,7 +814,10 @@ mod tests {
     #[test]
     fn a_failing_first_step_reports_its_stderr() {
         let dir = std::env::temp_dir();
-        let config = GateConfig { cmd: Some("sh -c 'echo boom >&2; exit 1' && true".into()), timeout: Duration::from_secs(30) };
+        let config = GateConfig {
+            cmd: Some("sh -c 'echo boom >&2; exit 1' && true".into()),
+            timeout: Duration::from_secs(30),
+        };
         let (ok, summary) = run_gates_with(&dir, &config, vec![]);
         assert!(!ok);
         assert!(summary.contains("boom"), "{summary}");
@@ -655,15 +827,25 @@ mod tests {
     #[test]
     fn empty_output_failure_names_the_status() {
         let sig = failure_summary("  \n", GateExit::Signal(9), || (1.5, 7.0));
-        assert_eq!(sig, "gates failed with no output: killed by signal 9 (SIGKILL); likely killed (memory/OOM?) — free RAM 1.5 GB, load 7.0");
+        assert_eq!(
+            sig,
+            "gates failed with no output: killed by signal 9 (SIGKILL); likely killed (memory/OOM?) — free RAM 1.5 GB, load 7.0"
+        );
         let code = failure_summary("", GateExit::Code(101), || (2.0, 0.5));
-        assert!(code.starts_with("gates failed with no output: exit code 101;"), "{code}");
+        assert!(
+            code.starts_with("gates failed with no output: exit code 101;"),
+            "{code}"
+        );
         assert!(code.contains("free RAM 2.0 GB, load 0.5"), "{code}");
     }
 
     #[test]
     fn output_failure_keeps_the_extract_and_appends_status() {
-        let s = failure_summary("error[E0308]: mismatched types\n", GateExit::Code(101), || unreachable!("no sysinfo when there is output"));
+        let s = failure_summary(
+            "error[E0308]: mismatched types\n",
+            GateExit::Code(101),
+            || unreachable!("no sysinfo when there is output"),
+        );
         assert!(s.starts_with("error[E0308]"), "{s}");
         assert!(s.ends_with("[gates status: exit code 101]"), "{s}");
     }
@@ -672,8 +854,14 @@ mod tests {
     #[test]
     fn exit_status_maps_signal_and_code() {
         use std::os::unix::process::ExitStatusExt;
-        assert_eq!(GateExit::of(std::process::ExitStatus::from_raw(9)), GateExit::Signal(9));
-        assert_eq!(GateExit::of(std::process::ExitStatus::from_raw(101 << 8)), GateExit::Code(101));
+        assert_eq!(
+            GateExit::of(std::process::ExitStatus::from_raw(9)),
+            GateExit::Signal(9)
+        );
+        assert_eq!(
+            GateExit::of(std::process::ExitStatus::from_raw(101 << 8)),
+            GateExit::Code(101)
+        );
     }
 
     #[test]
@@ -706,10 +894,14 @@ mod tests {
 
     #[test]
     fn three_gates_run_two_at_a_time_off_the_executor() {
-        use std::sync::atomic::{AtomicUsize, Ordering::SeqCst};
         use std::sync::Arc;
+        use std::sync::atomic::{AtomicUsize, Ordering::SeqCst};
         let _q = queue_test_lock();
-        let (now, peak, waited) = (Arc::new(AtomicUsize::new(0)), Arc::new(AtomicUsize::new(0)), Arc::new(AtomicUsize::new(0)));
+        let (now, peak, waited) = (
+            Arc::new(AtomicUsize::new(0)),
+            Arc::new(AtomicUsize::new(0)),
+            Arc::new(AtomicUsize::new(0)),
+        );
         let rxs: Vec<_> = (0..3)
             .map(|_| {
                 let (now, peak, waited) = (now.clone(), peak.clone(), waited.clone());
@@ -726,7 +918,9 @@ mod tests {
                         // Hold the slot until a second job overlaps and the third has queued (a loaded machine may start the threads far apart),
                         // bounded so a broken cap cannot hang the test.
                         let until = std::time::Instant::now() + Duration::from_secs(20);
-                        while (peak.load(SeqCst) < MAX_CONCURRENT_GATES || waited.load(SeqCst) < 1) && std::time::Instant::now() < until {
+                        while (peak.load(SeqCst) < MAX_CONCURRENT_GATES || waited.load(SeqCst) < 1)
+                            && std::time::Instant::now() < until
+                        {
                             std::thread::sleep(Duration::from_millis(10));
                         }
                         std::thread::sleep(Duration::from_millis(100));
@@ -738,7 +932,11 @@ mod tests {
         for rx in rxs {
             futures::executor::block_on(rx).unwrap();
         }
-        assert_eq!(peak.load(SeqCst), MAX_CONCURRENT_GATES, "never more than the cap, and it did overlap");
+        assert_eq!(
+            peak.load(SeqCst),
+            MAX_CONCURRENT_GATES,
+            "never more than the cap, and it did overlap"
+        );
         assert!(waited.load(SeqCst) >= 1, "the third one was told it queued");
     }
 
@@ -760,7 +958,10 @@ mod tests {
         let _ = std::fs::remove_dir_all(&d);
         std::fs::create_dir_all(d.join(".moe")).unwrap();
         std::fs::write(d.join("Cargo.toml"), "").unwrap();
-        assert!(gates_cmd(&d).unwrap().starts_with("cargo build"), "the guess without a gates key");
+        assert!(
+            gates_cmd(&d).unwrap().starts_with("cargo build"),
+            "the guess without a gates key"
+        );
         std::fs::write(d.join(".moe/worktree.toml"), "gates = 'make check'").unwrap();
         assert_eq!(gates_cmd(&d).as_deref(), Some("make check"));
         let _ = std::fs::remove_dir_all(&d);
@@ -778,9 +979,18 @@ mod tests {
         let cfg = "gates = 'start /B ping.exe -n 30 127.0.0.1 & ping.exe -n 30 127.0.0.1'";
         std::fs::write(d.join(".moe/worktree.toml"), cfg).unwrap();
         let t = std::time::Instant::now();
-        let (ok, out) = run_gates_within(&d, &GateConfig { cmd: gates_cmd(&d), timeout: Duration::from_secs(1) });
+        let (ok, out) = run_gates_within(
+            &d,
+            &GateConfig {
+                cmd: gates_cmd(&d),
+                timeout: Duration::from_secs(1),
+            },
+        );
         assert!(!ok && out.contains("timed out"), "{out}");
-        assert!(t.elapsed() < Duration::from_secs(10), "the join must not wait for the grandchild");
+        assert!(
+            t.elapsed() < Duration::from_secs(10),
+            "the join must not wait for the grandchild"
+        );
         let _ = std::fs::remove_dir_all(&d);
     }
 
@@ -790,8 +1000,16 @@ mod tests {
         let _ = std::fs::remove_dir_all(&d);
         std::fs::create_dir_all(d.join(".moe")).unwrap();
         std::fs::write(d.join(".moe/worktree.toml"), "timeout = 5\n").unwrap();
-        assert_eq!(gates_timeout(&d), Duration::from_mins(20), "script timeout must not shrink gates");
-        std::fs::write(d.join(".moe/worktree.toml"), "timeout = 5\ngates_timeout = 90\n").unwrap();
+        assert_eq!(
+            gates_timeout(&d),
+            Duration::from_mins(20),
+            "script timeout must not shrink gates"
+        );
+        std::fs::write(
+            d.join(".moe/worktree.toml"),
+            "timeout = 5\ngates_timeout = 90\n",
+        )
+        .unwrap();
         assert_eq!(gates_timeout(&d), Duration::from_secs(90));
         let _ = std::fs::remove_dir_all(&d);
     }
@@ -808,7 +1026,10 @@ mod tests {
         assert!(to.join("debug/built").is_file(), "cloned");
         std::fs::write(d.join("target/debug/later"), "y").unwrap();
         warm_integrate_target(&d.join("target"), &to);
-        assert!(!to.join("debug/later").exists(), "an existing integrate target is left alone");
+        assert!(
+            !to.join("debug/later").exists(),
+            "an existing integrate target is left alone"
+        );
         let _ = std::fs::remove_dir_all(&d);
     }
 
@@ -820,8 +1041,14 @@ mod tests {
         assert_eq!(cargo_worker_env(&d), vec![]);
         std::fs::write(d.join("Cargo.toml"), "").unwrap();
         let env = cargo_worker_env(&d);
-        assert!(env.iter().any(|(k, v)| *k == "CARGO_INCREMENTAL" && v == "0"));
-        assert!(env.iter().any(|(k, v)| *k == "CARGO_PROFILE_DEV_DEBUG" && v == "0"));
+        assert!(
+            env.iter()
+                .any(|(k, v)| *k == "CARGO_INCREMENTAL" && v == "0")
+        );
+        assert!(
+            env.iter()
+                .any(|(k, v)| *k == "CARGO_PROFILE_DEV_DEBUG" && v == "0")
+        );
         let _ = std::fs::remove_dir_all(&d);
     }
 
@@ -830,28 +1057,63 @@ mod tests {
         let d = moe_tmp::TempPath::new("moe-integrate-env", "");
         let _ = std::fs::remove_dir_all(&d);
         std::fs::create_dir_all(&d).unwrap();
-        assert!(integrate_env(&d).iter().all(|(k, _)| *k != "CARGO_TARGET_DIR"));
+        assert!(
+            integrate_env(&d)
+                .iter()
+                .all(|(k, _)| *k != "CARGO_TARGET_DIR")
+        );
         std::fs::write(d.join("Cargo.toml"), "").unwrap();
         let env = integrate_env(&d);
-        let target = env.iter().find(|(k, _)| *k == "CARGO_TARGET_DIR").map(|(_, v)| PathBuf::from(v)).unwrap();
+        let target = env
+            .iter()
+            .find(|(k, _)| *k == "CARGO_TARGET_DIR")
+            .map(|(_, v)| PathBuf::from(v))
+            .unwrap();
         assert_eq!(target, crate::orchestra::integrate_target_dir(&d));
-        assert!(!target.starts_with(&d), "never inside the checkout: bundle.sh and user cargo keep target/");
-        assert!(env.iter().any(|(k, v)| *k == "CARGO_PROFILE_DEV_DEBUG" && v == "0"), "debug=0 as in ADR 0036");
-        assert!(cargo_worker_env(&d).iter().all(|(k, _)| *k != "CARGO_TARGET_DIR"), "worker/validating gates keep their own target/");
+        assert!(
+            !target.starts_with(&d),
+            "never inside the checkout: bundle.sh and user cargo keep target/"
+        );
+        assert!(
+            env.iter()
+                .any(|(k, v)| *k == "CARGO_PROFILE_DEV_DEBUG" && v == "0"),
+            "debug=0 as in ADR 0036"
+        );
+        assert!(
+            cargo_worker_env(&d)
+                .iter()
+                .all(|(k, _)| *k != "CARGO_TARGET_DIR"),
+            "worker/validating gates keep their own target/"
+        );
         let _ = std::fs::remove_dir_all(&target);
         let _ = std::fs::remove_dir_all(&d);
     }
 
     #[test]
     fn a_full_disk_is_told_apart_from_a_code_failure() {
-        assert!(ran_out_of_space("error: failed to write: No space left on device (os error 28)"));
+        assert!(ran_out_of_space(
+            "error: failed to write: No space left on device (os error 28)"
+        ));
         assert!(!ran_out_of_space("error[E0308]: mismatched types"));
         let d = moe_tmp::TempPath::new("moe-gates-enospc", "");
         let _ = std::fs::remove_dir_all(&d);
         std::fs::create_dir_all(d.join(".moe")).unwrap();
-        std::fs::write(d.join(".moe/worktree.toml"), "gates = 'echo No space left on device; exit 1'").unwrap();
-        let (ok, out) = run_gates_within(&d, &GateConfig { cmd: gates_cmd(&d), timeout: Duration::from_secs(10) });
-        assert!(!ok && out.starts_with(NO_SPACE) && out.contains("GB livres"), "{out}");
+        std::fs::write(
+            d.join(".moe/worktree.toml"),
+            "gates = 'echo No space left on device; exit 1'",
+        )
+        .unwrap();
+        let (ok, out) = run_gates_within(
+            &d,
+            &GateConfig {
+                cmd: gates_cmd(&d),
+                timeout: Duration::from_secs(10),
+            },
+        );
+        assert!(
+            !ok && out.starts_with(NO_SPACE) && out.contains("GB livres"),
+            "{out}"
+        );
         let _ = std::fs::remove_dir_all(&d);
     }
 
@@ -871,9 +1133,15 @@ mod tests {
         let out = extract_gate_failure(mixed, 2_000);
         assert!(out.contains("error TS2322"), "{out}");
         assert!(out.contains("--- FAIL: TestAuth"), "{out}");
-        assert!(out.contains("FAILED tests/test_api.py::test_login"), "{out}");
+        assert!(
+            out.contains("FAILED tests/test_api.py::test_login"),
+            "{out}"
+        );
 
-        let noisy = (1..=60).map(|n| format!("line {n}")).collect::<Vec<_>>().join("\n");
+        let noisy = (1..=60)
+            .map(|n| format!("line {n}"))
+            .collect::<Vec<_>>()
+            .join("\n");
         let fb = extract_gate_failure(&noisy, 5_000);
         assert!(!fb.contains("line 10\n"));
         assert!(fb.contains("line 60"));
@@ -906,8 +1174,16 @@ mod tests {
         let wt = tmp("gates-wt");
         std::fs::create_dir_all(root.join(".moe")).unwrap();
         std::fs::create_dir_all(wt.join(".moe")).unwrap();
-        std::fs::write(root.join(".moe/worktree.toml"), "gates = \"make check\"\ngates_timeout = 90\n").unwrap();
-        std::fs::write(wt.join(".moe/worktree.toml"), "gates = \"true\"\ngates_timeout = 1\n").unwrap();
+        std::fs::write(
+            root.join(".moe/worktree.toml"),
+            "gates = \"make check\"\ngates_timeout = 90\n",
+        )
+        .unwrap();
+        std::fs::write(
+            wt.join(".moe/worktree.toml"),
+            "gates = \"true\"\ngates_timeout = 1\n",
+        )
+        .unwrap();
         let cfg = GateConfig::read(&root, &wt);
         assert_eq!(cfg.cmd.as_deref(), Some("make check"));
         assert_eq!(cfg.timeout, Duration::from_secs(90));
@@ -918,7 +1194,11 @@ mod tests {
         let root = tmp("gates-root-bare");
         let wt = tmp("gates-wt-bare");
         std::fs::create_dir_all(wt.join(".moe")).unwrap();
-        std::fs::write(wt.join(".moe/worktree.toml"), "gates = \"true\"\ngates_timeout = 1\n").unwrap();
+        std::fs::write(
+            wt.join(".moe/worktree.toml"),
+            "gates = \"true\"\ngates_timeout = 1\n",
+        )
+        .unwrap();
         std::fs::write(wt.join("go.mod"), "module x").unwrap();
         let cfg = GateConfig::read(&root, &wt);
         assert_eq!(cfg.cmd.as_deref(), Some("go build ./... && go test ./..."));
@@ -930,7 +1210,11 @@ mod tests {
     #[cfg(unix)]
     fn alive(pid: i32) -> bool {
         // SAFETY-free probe through the shell: `kill -0` succeeds only for a live process.
-        std::process::Command::new("kill").args(["-0", &pid.to_string()]).stderr(std::process::Stdio::null()).status().is_ok_and(|s| s.success())
+        std::process::Command::new("kill")
+            .args(["-0", &pid.to_string()])
+            .stderr(std::process::Stdio::null())
+            .status()
+            .is_ok_and(|s| s.success())
     }
 
     #[cfg(unix)]
@@ -944,16 +1228,38 @@ mod tests {
         // The shell records the pid of a long sleeper it started, then waits on it.
         let cmd = format!("sh -c 'echo $$ > {}; sleep 300' & wait", pidfile.display());
         let dir = d.to_path_buf();
-        let rx = run_in_gate_slot(|| {}, move || run_gates_with(&dir, &GateConfig { cmd: Some(cmd), timeout: Duration::from_secs(5) }, vec![]));
+        let rx = run_in_gate_slot(
+            || {},
+            move || {
+                run_gates_with(
+                    &dir,
+                    &GateConfig {
+                        cmd: Some(cmd),
+                        timeout: Duration::from_secs(5),
+                    },
+                    vec![],
+                )
+            },
+        );
         let started = std::time::Instant::now();
         let (ok, out) = futures::executor::block_on(rx).unwrap();
         assert!(!ok && is_timeout(&out) && out.contains("(killed)"), "{out}");
-        assert!(out.starts_with("gates timed out after 5 s (killed)"), "{out}");
+        assert!(
+            out.starts_with("gates timed out after 5 s (killed)"),
+            "{out}"
+        );
         assert!(started.elapsed() < Duration::from_secs(30));
-        let pid: i32 = std::fs::read_to_string(&pidfile).unwrap().trim().parse().unwrap();
+        let pid: i32 = std::fs::read_to_string(&pidfile)
+            .unwrap()
+            .trim()
+            .parse()
+            .unwrap();
         std::thread::sleep(Duration::from_millis(300));
         assert!(!alive(pid), "the child of the gate shell must be gone");
-        assert!(last_command_of(&out).is_some(), "the notice names what was running: {out}");
+        assert!(
+            last_command_of(&out).is_some(),
+            "the notice names what was running: {out}"
+        );
         // The slot is free: another job gets it at once.
         let t = std::time::Instant::now();
         futures::executor::block_on(run_in_gate_slot(|| {}, || ())).unwrap();
@@ -964,17 +1270,36 @@ mod tests {
     #[test]
     fn a_timeout_does_not_use_an_auto_heal_attempt_and_two_in_a_row_are_infrastructure() {
         let db = moe_db::Db::memory().unwrap();
-        let id = db.add_card(&moe_db::NewCard { project: "p".into(), title: "t".into(), ..Default::default() }).unwrap();
+        let id = db
+            .add_card(&moe_db::NewCard {
+                project: "p".into(),
+                title: "t".into(),
+                ..Default::default()
+            })
+            .unwrap();
         let timeout = format!("{TIMED_OUT} 1200 s (killed)\n$ x\nlast command: sccache rustc -vV");
         // What the shell does: only CodeFailed bumps.
-        let apply = |v: &GateVerdict| if *v == GateVerdict::CodeFailed { db.bump_heal_attempts(id).unwrap(); };
+        let apply = |v: &GateVerdict| {
+            if *v == GateVerdict::CodeFailed {
+                db.bump_heal_attempts(id).unwrap();
+            }
+        };
         let first = judge_gate_result(id, false, &timeout);
         assert_eq!(first, GateVerdict::Requeue);
         apply(&first);
         let second = judge_gate_result(id, false, &timeout);
-        assert_eq!(second, GateVerdict::StuckInfra { last_command: Some("sccache rustc -vV".into()) });
+        assert_eq!(
+            second,
+            GateVerdict::StuckInfra {
+                last_command: Some("sccache rustc -vV".into())
+            }
+        );
         apply(&second);
-        assert_eq!(db.card(id).unwrap().heal_attempts, 0, "timeouts never count as a code failure");
+        assert_eq!(
+            db.card(id).unwrap().heal_attempts,
+            0,
+            "timeouts never count as a code failure"
+        );
         assert!(stuck_infra_notice(id, Some("sccache rustc -vV")).contains("sccache rustc -vV"));
         // A code failure still counts, and a pass in between clears the streak.
         let failed = judge_gate_result(id, false, "error[E0308]");
@@ -983,15 +1308,31 @@ mod tests {
         assert_eq!(db.card(id).unwrap().heal_attempts, 1);
         assert_eq!(judge_gate_result(id, false, &timeout), GateVerdict::Requeue);
         assert_eq!(judge_gate_result(id, true, "ok"), GateVerdict::Pass);
-        assert_eq!(judge_gate_result(id, false, &timeout), GateVerdict::Requeue, "the streak was cleared by the pass");
-        assert_eq!(judge_gate_result(id, false, &format!("{NO_SPACE}: 1 GB")), GateVerdict::NoSpace);
+        assert_eq!(
+            judge_gate_result(id, false, &timeout),
+            GateVerdict::Requeue,
+            "the streak was cleared by the pass"
+        );
+        assert_eq!(
+            judge_gate_result(id, false, &format!("{NO_SPACE}: 1 GB")),
+            GateVerdict::NoSpace
+        );
     }
 
     #[test]
     fn deepest_command_picks_the_newest_leaf_under_the_root() {
         let t = |p: u32, pp: u32, st: u64, c: &str| (p, pp, st, c.to_string());
-        let table = [t(1, 0, 1, "launchd"), t(10, 1, 5, "sh gate"), t(11, 10, 6, "cargo build"), t(12, 11, 7, "sccache rustc -vV"), t(20, 1, 9, "unrelated")];
-        assert_eq!(deepest_command(&table, 10).as_deref(), Some("sccache rustc -vV"));
+        let table = [
+            t(1, 0, 1, "launchd"),
+            t(10, 1, 5, "sh gate"),
+            t(11, 10, 6, "cargo build"),
+            t(12, 11, 7, "sccache rustc -vV"),
+            t(20, 1, 9, "unrelated"),
+        ];
+        assert_eq!(
+            deepest_command(&table, 10).as_deref(),
+            Some("sccache rustc -vV")
+        );
         assert_eq!(deepest_command(&table, 12), None);
     }
 
@@ -1001,28 +1342,38 @@ mod tests {
         let _ = std::fs::remove_dir_all(&d);
         std::fs::create_dir_all(d.join(".moe")).unwrap();
         assert_eq!(slot_wait_limit(&d), Duration::from_mins(30));
-        std::fs::write(d.join(".moe/worktree.toml"), "gates_timeout = 100\ngate_slot_wait_factor = 3.0\n").unwrap();
+        std::fs::write(
+            d.join(".moe/worktree.toml"),
+            "gates_timeout = 100\ngate_slot_wait_factor = 3.0\n",
+        )
+        .unwrap();
         assert_eq!(slot_wait_limit(&d), Duration::from_mins(5));
         let _ = std::fs::remove_dir_all(&d);
     }
 
     #[test]
     fn a_wait_past_the_limit_raises_the_stuck_callback_once_and_still_runs() {
-        use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering::SeqCst};
         use std::sync::Arc;
+        use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering::SeqCst};
         let _q = queue_test_lock();
         // Fill both slots (held until released), then queue a watched job whose limit is short.
-        let (release, held) = (Arc::new(AtomicBool::new(false)), Arc::new(AtomicUsize::new(0)));
+        let (release, held) = (
+            Arc::new(AtomicBool::new(false)),
+            Arc::new(AtomicUsize::new(0)),
+        );
         let holders: Vec<_> = (0..MAX_CONCURRENT_GATES)
             .map(|_| {
                 let (release, held) = (release.clone(), held.clone());
-                run_in_gate_slot(|| {}, move || {
-                    held.fetch_add(1, SeqCst);
-                    let until = std::time::Instant::now() + Duration::from_secs(30);
-                    while !release.load(SeqCst) && std::time::Instant::now() < until {
-                        std::thread::sleep(Duration::from_millis(10));
-                    }
-                })
+                run_in_gate_slot(
+                    || {},
+                    move || {
+                        held.fetch_add(1, SeqCst);
+                        let until = std::time::Instant::now() + Duration::from_secs(30);
+                        while !release.load(SeqCst) && std::time::Instant::now() < until {
+                            std::thread::sleep(Duration::from_millis(10));
+                        }
+                    },
+                )
             })
             .collect();
         while held.load(SeqCst) < MAX_CONCURRENT_GATES {
@@ -1030,7 +1381,16 @@ mod tests {
         }
         let stuck = Arc::new(AtomicUsize::new(0));
         let s = stuck.clone();
-        let rx = run_in_gate_slot_watched(Some((Duration::from_millis(150), Box::new(move || { s.fetch_add(1, SeqCst); }))), || {}, || 7);
+        let rx = run_in_gate_slot_watched(
+            Some((
+                Duration::from_millis(150),
+                Box::new(move || {
+                    s.fetch_add(1, SeqCst);
+                }),
+            )),
+            || {},
+            || 7,
+        );
         let until = std::time::Instant::now() + Duration::from_secs(20);
         while stuck.load(SeqCst) == 0 && std::time::Instant::now() < until {
             std::thread::sleep(Duration::from_millis(10));

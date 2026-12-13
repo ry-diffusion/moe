@@ -22,13 +22,29 @@ pub const CANCEL_GRACE: Duration = Duration::from_secs(5);
 
 /// Appends every attached design reference's structured `prompt_block` to the user text.
 pub fn prompt_text_with_designs(text: &str, images: &[Img]) -> String {
-    images.iter().filter_map(|i| i.design.as_deref()).fold(text.to_string(), |t, d| if t.is_empty() { d.prompt_block() } else { format!("{t}\n\n{}", d.prompt_block()) })
+    images
+        .iter()
+        .filter_map(|i| i.design.as_deref())
+        .fold(text.to_string(), |t, d| {
+            if t.is_empty() {
+                d.prompt_block()
+            } else {
+                format!("{t}\n\n{}", d.prompt_block())
+            }
+        })
 }
 
 impl Host {
     /// A message from the user (or another session): held while the transcript loads or the agent sleeps, otherwise unarchived, built and
     /// delivered. `system` is the kind of a message Moe writes (`note`, `migrate`, the briefs); it shows as a compact row.
-    pub fn send_prompt(&mut self, sid: u64, text: String, images: Vec<Img>, files: Vec<moe_core::FileRef>, system: Option<String>) {
+    pub fn send_prompt(
+        &mut self,
+        sid: u64,
+        text: String,
+        images: Vec<Img>,
+        files: Vec<moe_core::FileRef>,
+        system: Option<String>,
+    ) {
         if self.must_wait_for_load(sid) {
             self.hold_message(sid, text, images, files, system.as_deref());
             self.persist_pending();
@@ -36,13 +52,20 @@ impl Host {
             return;
         }
         self.auto_unarchive(sid);
-        if self.session(sid).is_some_and(|s| self.sleep_until_of(s).is_some()) {
+        if self
+            .session(sid)
+            .is_some_and(|s| self.sleep_until_of(s).is_some())
+        {
             self.hold_message(sid, text, images, files, system.as_deref());
             self.persist_pending();
             return;
         }
         let designs_text = prompt_text_with_designs(&text, &images);
-        let Some(built) = self.build_prompt(sid, text, images, files, system.as_deref(), designs_text) else { return };
+        let Some(built) =
+            self.build_prompt(sid, text, images, files, system.as_deref(), designs_text)
+        else {
+            return;
+        };
         self.prompt_built(sid, built);
     }
 
@@ -60,7 +83,12 @@ impl Host {
 
     /// The prompt is built and written in the transcript: the checkpoint is captured off the actor, the images are encoded off it, then it goes on.
     fn prompt_built(&mut self, sid: u64, built: BuiltPrompt) {
-        let BuiltPrompt { mut blocks, handoff, encode, checkpoint } = built;
+        let BuiltPrompt {
+            mut blocks,
+            handoff,
+            encode,
+            checkpoint,
+        } = built;
         if let Some((dir, ref_name)) = checkpoint {
             self.runtime
                 .spawn(async move {
@@ -77,20 +105,35 @@ impl Host {
             self.send_blocks_next(sid, blocks, handoff);
             return;
         };
-        let Some(me) = self.mailbox.clone() else { return };
+        let Some(me) = self.mailbox.clone() else {
+            return;
+        };
         // Base64 of big images is slow. The slot keeps the send order.
         self.runtime
             .spawn(async move {
-                let encoded = smol::unblock(move || images.iter().map(Img::to_block).collect::<Vec<_>>()).await;
+                let encoded =
+                    smol::unblock(move || images.iter().map(Img::to_block).collect::<Vec<_>>())
+                        .await;
                 blocks.extend(encoded);
-                me.post_named("slot_ready", move |h| h.slot_ready(sid, slot, blocks, handoff));
+                me.post_named("slot_ready", move |h| {
+                    h.slot_ready(sid, slot, blocks, handoff)
+                });
             })
             .detach();
     }
 
     /// An image prompt finished encoding: sends it, and any later prompts that were waiting behind it.
     fn slot_ready(&mut self, sid: u64, slot: u64, blocks: Vec<Value>, first: bool) {
-        let Some(Edited::Slot(ready)) = self.edit(sid, SessionEdit::FillSlot { slot, blocks, first }) else { return };
+        let Some(Edited::Slot(ready)) = self.edit(
+            sid,
+            SessionEdit::FillSlot {
+                slot,
+                blocks,
+                first,
+            },
+        ) else {
+            return;
+        };
         for (blocks, first) in ready {
             self.deliver_blocks(sid, blocks, first);
         }
@@ -127,8 +170,18 @@ impl Host {
 
     /// The session is running: the request goes out on its connection. The answer comes back as a message and ends the turn.
     fn deliver_out(&mut self, sid: u64, out: Outgoing) {
-        let Outgoing { client, acp, blocks, meta, configure_model, generation, started } = out;
-        let Some(me) = self.mailbox.clone() else { return };
+        let Outgoing {
+            client,
+            acp,
+            blocks,
+            meta,
+            configure_model,
+            generation,
+            started,
+        } = out;
+        let Some(me) = self.mailbox.clone() else {
+            return;
+        };
         self.runtime
             .spawn(async move {
                 // Agy takes its model by a separate request first; the actor decides whether the prompt may still go.
@@ -168,13 +221,20 @@ impl Host {
     /// Cancels `sid`'s turn (the stop button, `stop_session`, a model switched mid-turn). If the agent has not ended it within
     /// [`CANCEL_GRACE`] (dead or idle holder, a reply lost across a restart), the turn is closed locally.
     pub fn cancel_turn(&mut self, sid: u64) {
-        let Some(Edited::Cancel(Some(started))) = self.edit(sid, SessionEdit::BeginCancel) else { return };
-        let Some(me) = self.mailbox.clone() else { return };
+        let Some(Edited::Cancel(Some(started))) = self.edit(sid, SessionEdit::BeginCancel) else {
+            return;
+        };
+        let Some(me) = self.mailbox.clone() else {
+            return;
+        };
         self.runtime
             .after(CANCEL_GRACE, move || {
                 me.post_named("turn_stuck", move |h| {
                     if h.turn_is_stuck(sid, started) {
-                        tracing::warn!(sid, "agent did not end the cancelled turn; closing it locally");
+                        tracing::warn!(
+                            sid,
+                            "agent did not end the cancelled turn; closing it locally"
+                        );
                         h.turn_ended(sid, Ok(json!({"stopReason": "cancelled"})));
                     }
                 });

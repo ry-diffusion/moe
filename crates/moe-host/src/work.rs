@@ -73,25 +73,40 @@ pub struct Done {
 impl Host {
     /// Takes everything parked so far.
     pub fn take_done(&self) -> Done {
-        std::mem::take(&mut *self.done.lock().unwrap_or_else(std::sync::PoisonError::into_inner))
+        std::mem::take(
+            &mut *self
+                .done
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner),
+        )
     }
 
     /// Parks a card move the Host made on its own (card #511): the shell runs what follows it when [`Change::Done`] lands.
     pub fn park_card_moved(&self, moved: crate::orchestra::cards::CardMoved) {
-        self.done.lock().unwrap_or_else(std::sync::PoisonError::into_inner).card_moves.push(moved);
+        self.done
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .card_moves
+            .push(moved);
         self.changes.notify(Change::Done);
     }
 
     /// Asks the window to show something (card #512): the shell runs the effect when [`Change::Done`] lands.
     pub fn park_ui_effect(&self, effect: crate::agent_event::UiEffect) {
-        self.done.lock().unwrap_or_else(std::sync::PoisonError::into_inner).ui_effects.push(effect);
+        self.done
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .ui_effects
+            .push(effect);
         self.changes.notify(Change::Done);
     }
 
     /// One repaint after `delay` (the 16 ms frame that coalesces streaming updates).
     pub fn frame_after(&self, delay: Duration) {
         let changes = self.changes.clone();
-        self.runtime.after(delay, move || changes.notify(Change::Frame)).detach();
+        self.runtime
+            .after(delay, move || changes.notify(Change::Frame))
+            .detach();
     }
 
     /// Ticks [`Change::CheckTick`] every [`checks::INTERVAL`] for as long as the host lives.
@@ -113,8 +128,20 @@ impl Host {
         let changes = self.changes.clone();
         self.runtime
             .spawn(async move {
-                let results = smol::unblock(move || watches.into_iter().map(|w| { let result = checks::probe(&w); (w.id, result) }).collect::<Vec<_>>()).await;
-                done.lock().unwrap_or_else(std::sync::PoisonError::into_inner).checks.extend(results);
+                let results = smol::unblock(move || {
+                    watches
+                        .into_iter()
+                        .map(|w| {
+                            let result = checks::probe(&w);
+                            (w.id, result)
+                        })
+                        .collect::<Vec<_>>()
+                })
+                .await;
+                done.lock()
+                    .unwrap_or_else(std::sync::PoisonError::into_inner)
+                    .checks
+                    .extend(results);
                 changes.notify(Change::Done);
             })
             .detach();
@@ -127,25 +154,38 @@ impl Host {
         self.runtime
             .spawn(async move {
                 let rows = store::load_settings().await;
-                done.lock().unwrap_or_else(std::sync::PoisonError::into_inner).settings = Some((rows, started));
+                done.lock()
+                    .unwrap_or_else(std::sync::PoisonError::into_inner)
+                    .settings = Some((rows, started));
                 changes.notify(Change::Done);
             })
             .detach();
     }
 
     /// Reads the transcripts of `keys` from the database; `probe` runs beside the read, off the host thread.
-    pub fn load_transcripts_bg<P: Send + 'static>(&self, what: &'static str, keys: Vec<String>, probe: Option<impl FnOnce() -> P + Send + 'static>) {
+    pub fn load_transcripts_bg<P: Send + 'static>(
+        &self,
+        what: &'static str,
+        keys: Vec<String>,
+        probe: Option<impl FnOnce() -> P + Send + 'static>,
+    ) {
         let done = self.done.clone();
         let changes = self.changes.clone();
         self.runtime
             .spawn(async move {
                 let probe = probe.map(|p| smol::unblock(p));
-                let transcripts = store::read_async(what, move |db| store::load_transcripts(db, &keys)).await.unwrap_or_default();
+                let transcripts =
+                    store::read_async(what, move |db| store::load_transcripts(db, &keys))
+                        .await
+                        .unwrap_or_default();
                 let probe = match probe {
                     Some(p) => Some(Box::new(p.await) as Box<dyn std::any::Any + Send>),
                     None => None,
                 };
-                done.lock().unwrap_or_else(std::sync::PoisonError::into_inner).loaded.push(Loaded { transcripts, probe });
+                done.lock()
+                    .unwrap_or_else(std::sync::PoisonError::into_inner)
+                    .loaded
+                    .push(Loaded { transcripts, probe });
                 changes.notify(Change::Done);
             })
             .detach();

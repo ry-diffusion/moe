@@ -12,8 +12,24 @@ use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 fn git(d: &Path, args: &[&str]) {
-    let out = std::process::Command::new("git").current_dir(d).args(["-c", "user.name=t", "-c", "user.email=t@t", "-c", "commit.gpgsign=false"]).args(args).output().unwrap();
-    assert!(out.status.success(), "git {args:?}: {}", String::from_utf8_lossy(&out.stderr));
+    let out = std::process::Command::new("git")
+        .current_dir(d)
+        .args([
+            "-c",
+            "user.name=t",
+            "-c",
+            "user.email=t@t",
+            "-c",
+            "commit.gpgsign=false",
+        ])
+        .args(args)
+        .output()
+        .unwrap();
+    assert!(
+        out.status.success(),
+        "git {args:?}: {}",
+        String::from_utf8_lossy(&out.stderr)
+    );
 }
 
 /// A repo on `main` with one commit, that Moe knows as a project with `main` as its base branch.
@@ -32,10 +48,24 @@ fn project(tag: &str) -> PathBuf {
 
 /// An inbox card with its consequences report on file (so the gate does not depend on the claude CLI being installed).
 fn inbox_card(project: &Path, title: &str) -> moe_db::Card {
-    let id = moe_host::store::with("test: add card", |db| db.add_card(&moe_db::NewCard { project: project_key(project), title: title.into(), spec: "do it".into(), ..Default::default() })).expect("card added");
+    let id = moe_host::store::with("test: add card", |db| {
+        db.add_card(&moe_db::NewCard {
+            project: project_key(project),
+            title: title.into(),
+            spec: "do it".into(),
+            ..Default::default()
+        })
+    })
+    .expect("card added");
     let card = moe_host::store::with("test: card", |db| db.card(id)).unwrap();
-    let (rev, json) = (moe_host::orchestra::consequences::spec_key(&card), serde_json::to_string(&moe_core::consequences::Report::default()).unwrap());
-    moe_host::store::with("test: report", move |db| db.set_consequences(id, "spec", &rev, &json)).expect("report stored");
+    let (rev, json) = (
+        moe_host::orchestra::consequences::spec_key(&card),
+        serde_json::to_string(&moe_core::consequences::Report::default()).unwrap(),
+    );
+    moe_host::store::with("test: report", move |db| {
+        db.set_consequences(id, "spec", &rev, &json)
+    })
+    .expect("report stored");
     card
 }
 
@@ -46,8 +76,12 @@ fn barrier(h: &HostHandle) {
 /// Runs `f` on its own thread and gives up on it after `secs`: a pipe nobody opens fails the test instead of hanging it.
 fn within<T: Send + 'static>(secs: u64, what: &str, f: impl FnOnce() -> T + Send + 'static) -> T {
     let (tx, rx) = std::sync::mpsc::channel();
-    std::thread::Builder::new().name("moe-test-pipe".into()).spawn(move || drop(tx.send(f()))).unwrap();
-    rx.recv_timeout(Duration::from_secs(secs)).unwrap_or_else(|_| panic!("timed out: {what}"))
+    std::thread::Builder::new()
+        .name("moe-test-pipe".into())
+        .spawn(move || drop(tx.send(f())))
+        .unwrap();
+    rx.recv_timeout(Duration::from_secs(secs))
+        .unwrap_or_else(|_| panic!("timed out: {what}"))
 }
 
 /// Waits for the next change of the Host, or fails after a timeout.
@@ -71,7 +105,13 @@ impl GatedAgent {
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).unwrap();
         for fifo in ["seen.fifo", "go.fifo"] {
-            assert!(std::process::Command::new("mkfifo").arg(dir.join(fifo)).status().unwrap().success());
+            assert!(
+                std::process::Command::new("mkfifo")
+                    .arg(dir.join(fifo))
+                    .status()
+                    .unwrap()
+                    .success()
+            );
         }
         let d = dir.display();
         let script = format!(
@@ -89,7 +129,10 @@ while read l; do :; done"#
     }
 
     fn command(&self) -> AgentCommand {
-        AgentCommand { bin: "/bin/sh".into(), args: vec![self.dir.join("agent.sh").display().to_string()] }
+        AgentCommand {
+            bin: "/bin/sh".into(),
+            args: vec![self.dir.join("agent.sh").display().to_string()],
+        }
     }
 
     /// Blocks until the agent has the prompt (what it got is in `prompt.txt`).
@@ -105,7 +148,9 @@ while read l; do :; done"#
     #[allow(dead_code)]
     fn go(&self) {
         let go = self.dir.join("go.fifo");
-        within(30, "the agent is not waiting for go", move || std::fs::write(go, "go\n").unwrap());
+        within(30, "the agent is not waiting for go", move || {
+            std::fs::write(go, "go\n").unwrap()
+        });
     }
 }
 
@@ -114,8 +159,6 @@ impl Drop for GatedAgent {
         let _ = std::fs::remove_dir_all(&self.dir);
     }
 }
-
-
 
 #[test]
 fn spawning_an_acknowledged_needs_you_card_opens_the_turn_and_moves_it_to_building() {
@@ -127,26 +170,65 @@ fn spawning_an_acknowledged_needs_you_card_opens_the_turn_and_moves_it_to_buildi
     host.agent_command = Some(agent.command());
     let actor = HostActor::start(host);
     let h = actor.handle();
-    let mut changes = h.test_call("subscribe", |host| host.changes.subscribe()).unwrap();
+    let mut changes = h
+        .test_call("subscribe", |host| host.changes.subscribe())
+        .unwrap();
     let mut high = moe_core::consequences::Report::default();
     high.axes[0].score = 4;
-    let (rev, json) = (moe_host::orchestra::consequences::spec_key(&card), serde_json::to_string(&high).unwrap());
-    moe_host::store::with("test: report", move |db| db.set_consequences(id, "spec", &rev, &json)).expect("report stored");
+    let (rev, json) = (
+        moe_host::orchestra::consequences::spec_key(&card),
+        serde_json::to_string(&high).unwrap(),
+    );
+    moe_host::store::with("test: report", move |db| {
+        db.set_consequences(id, "spec", &rev, &json)
+    })
+    .expect("report stored");
     h.post(move |host| host.put_card_in_cache(&card));
     // First the plain spawn: the gate holds the card in needs_you.
-    let first = SpawnRequest { project: p.clone(), card: id, brief: "make it so".into(), acknowledged: false, agent: None, from: None, free: None };
-    let held = h.test_call("spawn", move |host| host.spawn_worker(first)).unwrap();
-    futures::executor::block_on(held).expect("answers").expect("held");
+    let first = SpawnRequest {
+        project: p.clone(),
+        card: id,
+        brief: "make it so".into(),
+        acknowledged: false,
+        agent: None,
+        from: None,
+        free: None,
+    };
+    let held = h
+        .test_call("spawn", move |host| host.spawn_worker(first))
+        .unwrap();
+    futures::executor::block_on(held)
+        .expect("answers")
+        .expect("held");
     moe_host::store::flush();
-    assert_eq!(moe_host::store::with("test: card", move |db| db.card(id)).unwrap().lane, "needs_you");
-    let req = SpawnRequest { project: p.clone(), card: id, brief: "make it so".into(), acknowledged: true, agent: None, from: None, free: None };
-    let rx = h.test_call("spawn", move |host| host.spawn_worker(req)).unwrap();
-    futures::executor::block_on(rx).expect("answers").expect("went through");
+    assert_eq!(
+        moe_host::store::with("test: card", move |db| db.card(id))
+            .unwrap()
+            .lane,
+        "needs_you"
+    );
+    let req = SpawnRequest {
+        project: p.clone(),
+        card: id,
+        brief: "make it so".into(),
+        acknowledged: true,
+        agent: None,
+        from: None,
+        free: None,
+    };
+    let rx = h
+        .test_call("spawn", move |host| host.spawn_worker(req))
+        .unwrap();
+    futures::executor::block_on(rx)
+        .expect("answers")
+        .expect("went through");
     let prompt = agent.wait_seen();
     assert!(prompt.contains("make it so"), "{prompt}");
     loop {
         moe_host::store::flush();
-        let lane = moe_host::store::with("test: card", move |db| db.card(id)).unwrap().lane;
+        let lane = moe_host::store::with("test: card", move |db| db.card(id))
+            .unwrap()
+            .lane;
         if lane == "building" {
             break;
         }

@@ -10,10 +10,12 @@ use std::time::{Duration, Instant};
 use windows_sys::Win32::Foundation::{CloseHandle, HANDLE};
 use windows_sys::Win32::System::JobObjects::{
     AssignProcessToJobObject, CreateJobObjectW, JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE,
-    JOBOBJECT_EXTENDED_LIMIT_INFORMATION, JobObjectExtendedLimitInformation, SetInformationJobObject,
-    TerminateJobObject,
+    JOBOBJECT_EXTENDED_LIMIT_INFORMATION, JobObjectExtendedLimitInformation,
+    SetInformationJobObject, TerminateJobObject,
 };
-use windows_sys::Win32::System::Power::{ES_CONTINUOUS, ES_SYSTEM_REQUIRED, SetThreadExecutionState};
+use windows_sys::Win32::System::Power::{
+    ES_CONTINUOUS, ES_SYSTEM_REQUIRED, SetThreadExecutionState,
+};
 use windows_sys::Win32::System::Threading::{CREATE_NEW_PROCESS_GROUP, CREATE_NO_WINDOW};
 use windows_sys::Win32::UI::Shell::ShellExecuteW;
 use windows_sys::Win32::UI::WindowsAndMessaging::SW_SHOWNORMAL;
@@ -32,11 +34,23 @@ fn shell_execute_open(target: &OsStr) -> io::Result<()> {
     let verb = to_wide_null(OsStr::new("open"));
     let file = to_wide_null(target);
     // SAFETY: `verb` and `file` are NUL-terminated UTF-16 strings kept alive across the call.
-    let rc = unsafe { ShellExecuteW(std::ptr::null_mut(), verb.as_ptr(), file.as_ptr(), std::ptr::null(), std::ptr::null(), SW_SHOWNORMAL) };
+    let rc = unsafe {
+        ShellExecuteW(
+            std::ptr::null_mut(),
+            verb.as_ptr(),
+            file.as_ptr(),
+            std::ptr::null(),
+            std::ptr::null(),
+            SW_SHOWNORMAL,
+        )
+    };
     if (rc as isize) > 32 {
         Ok(())
     } else {
-        Err(io::Error::other(format!("ShellExecuteW failed with code {}", rc as isize)))
+        Err(io::Error::other(format!(
+            "ShellExecuteW failed with code {}",
+            rc as isize
+        )))
     }
 }
 
@@ -53,7 +67,11 @@ pub fn open_in_app(dir: &Path, app: Option<&str>) -> io::Result<()> {
             }
             let escaped = dir.display().to_string().replace('\'', "''");
             Command::new("powershell.exe")
-                .args(["-NoExit", "-Command", &format!("Set-Location -LiteralPath '{escaped}'")])
+                .args([
+                    "-NoExit",
+                    "-Command",
+                    &format!("Set-Location -LiteralPath '{escaped}'"),
+                ])
                 .spawn()
                 .map(|_| ())
         }
@@ -65,7 +83,10 @@ pub fn open_in_app(dir: &Path, app: Option<&str>) -> io::Result<()> {
                 other => other,
             };
             let Some(exe) = moe_acp::which(bin) else {
-                return Err(io::Error::new(io::ErrorKind::NotFound, format!("{bin} not found on PATH")));
+                return Err(io::Error::new(
+                    io::ErrorKind::NotFound,
+                    format!("{bin} not found on PATH"),
+                ));
             };
             let mut cmd = Command::new(exe);
             cmd.arg(dir);
@@ -76,11 +97,15 @@ pub fn open_in_app(dir: &Path, app: Option<&str>) -> io::Result<()> {
 }
 
 pub fn installed_editors() -> Vec<&'static str> {
-    [("Zed", "zed"), ("Visual Studio Code", "code"), ("Cursor", "cursor")]
-        .into_iter()
-        .filter(|(_, bin)| moe_acp::which(bin).is_some())
-        .map(|(label, _)| label)
-        .collect()
+    [
+        ("Zed", "zed"),
+        ("Visual Studio Code", "code"),
+        ("Cursor", "cursor"),
+    ]
+    .into_iter()
+    .filter(|(_, bin)| moe_acp::which(bin).is_some())
+    .map(|(label, _)| label)
+    .collect()
 }
 
 pub fn relaunch(exe: &Path) -> io::Result<()> {
@@ -231,19 +256,38 @@ fn close_handle(handle: usize) {
     }
 }
 
-pub fn run_in_process_group(command: Command, label: &str, timeout: Duration) -> Result<(ExitStatus, String, String), String> {
+pub fn run_in_process_group(
+    command: Command,
+    label: &str,
+    timeout: Duration,
+) -> Result<(ExitStatus, String, String), String> {
     run_in_process_group_with_input(command, label, timeout, None)
 }
 
-pub fn run_in_process_group_with_input(command: Command, label: &str, timeout: Duration, input: Option<String>) -> Result<(ExitStatus, String, String), String> {
+pub fn run_in_process_group_with_input(
+    command: Command,
+    label: &str,
+    timeout: Duration,
+    input: Option<String>,
+) -> Result<(ExitStatus, String, String), String> {
     run_in_process_group_observed(command, label, timeout, input, &|_| {})
 }
 
 /// As `run_in_process_group_with_input`; `on_timeout` gets the child's pid right before the job is terminated (ADR 0021).
-pub fn run_in_process_group_observed(mut command: Command, label: &str, timeout: Duration, input: Option<String>, on_timeout: &dyn Fn(u32)) -> Result<(ExitStatus, String, String), String> {
+pub fn run_in_process_group_observed(
+    mut command: Command,
+    label: &str,
+    timeout: Duration,
+    input: Option<String>,
+    on_timeout: &dyn Fn(u32),
+) -> Result<(ExitStatus, String, String), String> {
     let mut child = command
         .creation_flags(CREATE_NO_WINDOW | CREATE_NEW_PROCESS_GROUP)
-        .stdin(if input.is_some() { Stdio::piped() } else { Stdio::null() })
+        .stdin(if input.is_some() {
+            Stdio::piped()
+        } else {
+            Stdio::null()
+        })
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
         .spawn()
@@ -258,16 +302,22 @@ pub fn run_in_process_group_observed(mut command: Command, label: &str, timeout:
     });
     super::feed_stdin(child.stdin.take(), input);
     let drain = |r: Option<Box<dyn Read + Send>>| {
-        std::thread::Builder::new().name("moe-drain".into()).spawn(move || {
-            r.map(|mut r| {
-                let mut b = String::new();
-                let _ = r.read_to_string(&mut b);
-                b
+        std::thread::Builder::new()
+            .name("moe-drain".into())
+            .spawn(move || {
+                r.map(|mut r| {
+                    let mut b = String::new();
+                    let _ = r.read_to_string(&mut b);
+                    b
+                })
+                .unwrap_or_default()
             })
-            .unwrap_or_default()
-        }).expect("thread spawn")
+            .expect("thread spawn")
     };
-    let (out, err) = (drain(child.stdout.take().map(|r| Box::new(r) as _)), drain(child.stderr.take().map(|r| Box::new(r) as _)));
+    let (out, err) = (
+        drain(child.stdout.take().map(|r| Box::new(r) as _)),
+        drain(child.stderr.take().map(|r| Box::new(r) as _)),
+    );
     let deadline = Instant::now() + timeout;
     let status = loop {
         match child.try_wait() {
@@ -287,7 +337,10 @@ pub fn run_in_process_group_observed(mut command: Command, label: &str, timeout:
     };
     // Close the job before joining: background descendants may still own the output pipes.
     drop(job);
-    let (out, err) = (out.join().unwrap_or_default(), err.join().unwrap_or_default());
+    let (out, err) = (
+        out.join().unwrap_or_default(),
+        err.join().unwrap_or_default(),
+    );
     status.map(|s| (s, out, err))
 }
 

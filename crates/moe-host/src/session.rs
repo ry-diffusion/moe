@@ -2,8 +2,8 @@
 
 use std::collections::VecDeque;
 use std::path::PathBuf;
-use std::sync::{Arc, Mutex};
 use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::{Arc, Mutex};
 use std::time::Instant;
 
 use moe_acp::{AgentKind, Client};
@@ -156,7 +156,8 @@ pub fn idle_compact_min_tokens() -> u64 {
 /// Mirrors Claude Code's `autoCompactEnabled` & `idleCompaction` checks (default true).
 pub fn idle_compaction_enabled() -> bool {
     let env_off = |k: &str| {
-        std::env::var(k).is_ok_and(|v| matches!(v.trim().to_ascii_lowercase().as_str(), "1" | "true" | "yes"))
+        std::env::var(k)
+            .is_ok_and(|v| matches!(v.trim().to_ascii_lowercase().as_str(), "1" | "true" | "yes"))
     };
     if env_off("DISABLE_COMPACT") || env_off("DISABLE_AUTO_COMPACT") {
         return false;
@@ -168,7 +169,9 @@ pub fn idle_compaction_enabled() -> bool {
     let Ok(text) = std::fs::read_to_string(home.join(".claude/settings.json")) else {
         return true;
     };
-    let Ok(v) = serde_json::from_str::<Value>(&text) else { return true };
+    let Ok(v) = serde_json::from_str::<Value>(&text) else {
+        return true;
+    };
     v["autoCompactEnabled"].as_bool() != Some(false) && v["idleCompaction"].as_bool() != Some(false)
 }
 
@@ -190,7 +193,16 @@ impl PendingMessage {
         static NEXT: AtomicU64 = AtomicU64::new(0);
         // Holder processes can outlive the UI and still emit receipts from an earlier launch.
         let id = moe_core::now_ms().saturating_mul(1_000) + NEXT.fetch_add(1, Ordering::Relaxed);
-        Self { id, text, images, files: vec![], system: system.map(str::to_string), steering: false, changing: false, take_back_failed: false }
+        Self {
+            id,
+            text,
+            images,
+            files: vec![],
+            system: system.map(str::to_string),
+            steering: false,
+            changing: false,
+            take_back_failed: false,
+        }
     }
 
     pub fn with_files(mut self, files: Vec<moe_core::FileRef>) -> Self {
@@ -203,11 +215,25 @@ pub use moe_proto::ModelOpt;
 
 /// Models listed before a session exists; the real list replaces it on connect.
 pub fn default_models(agent: AgentKind) -> Vec<ModelOpt> {
-    let all = ["low", "medium", "high", "xhigh", "max"].map(String::from).to_vec();
-    let m = |id: &str, name: &str, efforts: &[String]| ModelOpt { id: id.into(), name: name.into(), efforts: efforts.to_vec() };
+    let all = ["low", "medium", "high", "xhigh", "max"]
+        .map(String::from)
+        .to_vec();
+    let m = |id: &str, name: &str, efforts: &[String]| ModelOpt {
+        id: id.into(),
+        name: name.into(),
+        efforts: efforts.to_vec(),
+    };
     match agent {
-        AgentKind::Claude => vec![m("opus", "Opus", &all), m("sonnet", "Sonnet", &all), m("haiku", "Haiku", &[])],
-        AgentKind::Codex => vec![m("default", "Codex", &["low", "medium", "high", "xhigh"].map(String::from))],
+        AgentKind::Claude => vec![
+            m("opus", "Opus", &all),
+            m("sonnet", "Sonnet", &all),
+            m("haiku", "Haiku", &[]),
+        ],
+        AgentKind::Codex => vec![m(
+            "default",
+            "Codex",
+            &["low", "medium", "high", "xhigh"].map(String::from),
+        )],
         AgentKind::Agy => vec![m("default", "Gemini", &[])],
     }
 }
@@ -218,27 +244,48 @@ pub fn is_placeholder_models(models: &[ModelOpt]) -> bool {
 }
 
 /// "Orchestrator's choice" for a worker's model is only valid when the worker runs the same agent as the orchestrator.
-pub fn allow_orch_choice_for_worker_model(orch_agent: AgentKind, worker_agent: Option<AgentKind>) -> bool {
+pub fn allow_orch_choice_for_worker_model(
+    orch_agent: AgentKind,
+    worker_agent: Option<AgentKind>,
+) -> bool {
     worker_agent == Some(orch_agent)
 }
 
 /// Parses Codex's `~/.codex/models_cache.json` (or a `model/list` payload) into `ModelOpt`s.
 pub fn parse_codex_models_cache(v: &Value) -> Vec<ModelOpt> {
-    let list = v["models"].as_array().or(v["data"].as_array()).cloned().unwrap_or_default();
+    let list = v["models"]
+        .as_array()
+        .or(v["data"].as_array())
+        .cloned()
+        .unwrap_or_default();
     list.iter()
         .filter(|m| m["hidden"] != true && m["visibility"].as_str() != Some("hide"))
         .filter_map(|m| {
-            let id = m["slug"].as_str().or(m["model"].as_str()).or(m["id"].as_str())?.trim().to_string();
+            let id = m["slug"]
+                .as_str()
+                .or(m["model"].as_str())
+                .or(m["id"].as_str())?
+                .trim()
+                .to_string();
             if id.is_empty() {
                 return None;
             }
-            let name = m["display_name"].as_str().or(m["displayName"].as_str()).unwrap_or(&id).to_string();
+            let name = m["display_name"]
+                .as_str()
+                .or(m["displayName"].as_str())
+                .unwrap_or(&id)
+                .to_string();
             let efforts: Vec<String> = m["supported_reasoning_levels"]
                 .as_array()
                 .or(m["supportedReasoningEfforts"].as_array())
                 .map_or_default(|a| {
                     a.iter()
-                        .filter_map(|e| e["effort"].as_str().or(e["reasoningEffort"].as_str()).or(e.as_str()))
+                        .filter_map(|e| {
+                            e["effort"]
+                                .as_str()
+                                .or(e["reasoningEffort"].as_str())
+                                .or(e.as_str())
+                        })
                         .map(str::to_string)
                         .collect()
                 });
@@ -253,8 +300,12 @@ pub fn codex_cached_models() -> Vec<ModelOpt> {
     if home.as_os_str().is_empty() {
         return vec![];
     }
-    let Ok(bytes) = std::fs::read(home.join(".codex/models_cache.json")) else { return vec![] };
-    let Ok(v) = serde_json::from_slice::<Value>(&bytes) else { return vec![] };
+    let Ok(bytes) = std::fs::read(home.join(".codex/models_cache.json")) else {
+        return vec![];
+    };
+    let Ok(v) = serde_json::from_slice::<Value>(&bytes) else {
+        return vec![];
+    };
     parse_codex_models_cache(&v)
 }
 
@@ -265,24 +316,42 @@ pub fn parse_agy_models_output(stdout: &str) -> Vec<ModelOpt> {
         .filter_map(|line| {
             let (id, name) = line.split_once('\t')?;
             let (id, name) = (id.trim(), name.trim());
-            (!id.is_empty() && !name.is_empty()).then(|| ModelOpt { id: id.to_string(), name: name.to_string(), efforts: vec![] })
+            (!id.is_empty() && !name.is_empty()).then(|| ModelOpt {
+                id: id.to_string(),
+                name: name.to_string(),
+                efforts: vec![],
+            })
         })
         .collect()
 }
 
 /// Queries `agy models` to discover the user's available Antigravity models.
 pub fn discover_agy_models() -> Vec<ModelOpt> {
-    let Some(bin) = moe_acp::which("agy") else { return vec![] };
+    let Some(bin) = moe_acp::which("agy") else {
+        return vec![];
+    };
     // `agy models` can hang (no network, not logged in, a starved machine): bound it, or the startup discovery
     // (and every headless test that builds a `Moe`) waits for ever.
-    let Ok(mut child) = std::process::Command::new(bin).arg("models").stdin(std::process::Stdio::null()).stdout(std::process::Stdio::piped()).stderr(std::process::Stdio::null()).spawn() else { return vec![] };
-    let Some(stdout) = child.stdout.take() else { return vec![] };
+    let Ok(mut child) = std::process::Command::new(bin)
+        .arg("models")
+        .stdin(std::process::Stdio::null())
+        .stdout(std::process::Stdio::piped())
+        .stderr(std::process::Stdio::null())
+        .spawn()
+    else {
+        return vec![];
+    };
+    let Some(stdout) = child.stdout.take() else {
+        return vec![];
+    };
     let (tx, rx) = std::sync::mpsc::channel();
-    let reader = std::thread::Builder::new().name("moe-agy-models".into()).spawn(move || {
-        let mut text = String::new();
-        let _ = std::io::Read::read_to_string(&mut { stdout }, &mut text);
-        let _ = tx.send(text);
-    });
+    let reader = std::thread::Builder::new()
+        .name("moe-agy-models".into())
+        .spawn(move || {
+            let mut text = String::new();
+            let _ = std::io::Read::read_to_string(&mut { stdout }, &mut text);
+            let _ = tx.send(text);
+        });
     if reader.is_err() {
         let _ = child.kill();
         return vec![];
@@ -301,28 +370,51 @@ pub fn discover_agy_models() -> Vec<ModelOpt> {
 
 /// ACP-like `models` from a session/new result.
 pub fn parse_models(v: &Value) -> (Vec<ModelOpt>, Option<String>) {
-    let list = v["models"]["availableModels"].as_array().cloned().unwrap_or_default();
+    let list = v["models"]["availableModels"]
+        .as_array()
+        .cloned()
+        .unwrap_or_default();
     let models = list
         .iter()
         .map(|m| ModelOpt {
             id: m["modelId"].as_str().unwrap_or_default().to_string(),
-            name: m["name"].as_str().or(m["modelId"].as_str()).unwrap_or_default().to_string(),
-            efforts: m["efforts"].as_array().map_or_default(|a| a.iter().filter_map(Value::as_str).map(str::to_string).collect()),
+            name: m["name"]
+                .as_str()
+                .or(m["modelId"].as_str())
+                .unwrap_or_default()
+                .to_string(),
+            efforts: m["efforts"].as_array().map_or_default(|a| {
+                a.iter()
+                    .filter_map(Value::as_str)
+                    .map(str::to_string)
+                    .collect()
+            }),
         })
         .filter(|m| !m.id.is_empty())
         .collect();
-    (models, v["models"]["currentModelId"].as_str().map(str::to_string))
+    (
+        models,
+        v["models"]["currentModelId"].as_str().map(str::to_string),
+    )
 }
 
 /// Current branch of a folder, if it is a git checkout.
 pub fn git_branch(dir: &std::path::Path) -> Option<String> {
     // symbolic-ref also works in a repo with no commits yet (rev-parse fails there).
-    let out = std::process::Command::new("git").args(["symbolic-ref", "--short", "HEAD"]).current_dir(dir).output().ok()?;
+    let out = std::process::Command::new("git")
+        .args(["symbolic-ref", "--short", "HEAD"])
+        .current_dir(dir)
+        .output()
+        .ok()?;
     let b = String::from_utf8_lossy(&out.stdout).trim().to_string();
     if out.status.success() && !b.is_empty() {
         return Some(b);
     }
-    let out = std::process::Command::new("git").args(["rev-parse", "--short", "HEAD"]).current_dir(dir).output().ok()?;
+    let out = std::process::Command::new("git")
+        .args(["rev-parse", "--short", "HEAD"])
+        .current_dir(dir)
+        .output()
+        .ok()?;
     let b = String::from_utf8_lossy(&out.stdout).trim().to_string();
     (out.status.success() && !b.is_empty()).then_some(b)
 }
@@ -457,12 +549,20 @@ impl Session {
     /// Reserves the next place in the send order for a prompt that is still being encoded.
     pub fn reserve_slot(&mut self) -> u64 {
         self.next_slot += 1;
-        self.send_slots.push_back(SendSlot { id: self.next_slot, ready: None });
+        self.send_slots.push_back(SendSlot {
+            id: self.next_slot,
+            ready: None,
+        });
         self.next_slot
     }
 
     /// Fills a reserved slot (None if it is gone) and returns the prompts now free to go, in order.
-    pub fn fill_slot(&mut self, id: u64, blocks: Vec<Value>, first: bool) -> Vec<(Vec<Value>, bool)> {
+    pub fn fill_slot(
+        &mut self,
+        id: u64,
+        blocks: Vec<Value>,
+        first: bool,
+    ) -> Vec<(Vec<Value>, bool)> {
         if let Some(slot) = self.send_slots.iter_mut().find(|x| x.id == id) {
             slot.ready = Some((blocks, first));
         }
@@ -513,12 +613,26 @@ impl Session {
         }
     }
 
-    pub fn idle_compact_state(&self, enabled: bool, limits: Option<&crate::limits::PlanLimits>, now: std::time::SystemTime) -> IdleCompactState {
-        self.idle_compact_state_near(enabled, limits.is_some_and(crate::limits::PlanLimits::near_limit), now)
+    pub fn idle_compact_state(
+        &self,
+        enabled: bool,
+        limits: Option<&crate::limits::PlanLimits>,
+        now: std::time::SystemTime,
+    ) -> IdleCompactState {
+        self.idle_compact_state_near(
+            enabled,
+            limits.is_some_and(crate::limits::PlanLimits::near_limit),
+            now,
+        )
     }
 
     /// [`Self::idle_compact_state`] with the plan-limit check already answered (what a screen asks through `SessionRead`).
-    pub fn idle_compact_state_near(&self, enabled: bool, near_limit: bool, now: std::time::SystemTime) -> IdleCompactState {
+    pub fn idle_compact_state_near(
+        &self,
+        enabled: bool,
+        near_limit: bool,
+        now: std::time::SystemTime,
+    ) -> IdleCompactState {
         if self.agent != AgentKind::Claude {
             return IdleCompactState::Inactive;
         }
@@ -528,8 +642,20 @@ impl Session {
         if !enabled {
             return IdleCompactState::Disabled;
         }
-        let used = self.t.context.as_ref().map(|c| c.total).filter(|&t| t > 0).unwrap_or(self.t.usage.ctx_used);
-        if idle_compact_done(self.idle_compacted_at, self.last_activity, self.idle_compact_failed_at, self.idle_compact_failures, now) {
+        let used = self
+            .t
+            .context
+            .as_ref()
+            .map(|c| c.total)
+            .filter(|&t| t > 0)
+            .unwrap_or(self.t.usage.ctx_used);
+        if idle_compact_done(
+            self.idle_compacted_at,
+            self.last_activity,
+            self.idle_compact_failed_at,
+            self.idle_compact_failures,
+            now,
+        ) {
             return IdleCompactState::Done;
         }
         if self.client.is_none() && used == 0 {
@@ -537,10 +663,23 @@ impl Session {
         }
         let min_tokens = idle_compact_min_tokens();
         if used < min_tokens {
-            return if used > 0 || self.t.usage.turns > 0 { IdleCompactState::BelowThreshold { min_tokens } } else { IdleCompactState::Inactive };
+            return if used > 0 || self.t.usage.turns > 0 {
+                IdleCompactState::BelowThreshold { min_tokens }
+            } else {
+                IdleCompactState::Inactive
+            };
         }
-        let has_pending_perm = self.t.items.iter().any(|it| matches!(it, moe_core::Item::Permission(p) if p.answer.is_none()));
-        if self.client.is_none() || self.working() || self.t.tasks_running() || !self.queued.is_empty() || has_pending_perm {
+        let has_pending_perm = self
+            .t
+            .items
+            .iter()
+            .any(|it| matches!(it, moe_core::Item::Permission(p) if p.answer.is_none()));
+        if self.client.is_none()
+            || self.working()
+            || self.t.tasks_running()
+            || !self.queued.is_empty()
+            || has_pending_perm
+        {
             return IdleCompactState::Inactive;
         }
         if near_limit {
@@ -570,14 +709,20 @@ pub fn idle_compact_done(
         return false;
     }
     match failed_at {
-        Some(f) if failures == 1 => now.duration_since(f).is_ok_and(|d| d < IDLE_COMPACT_RETRY_BACKOFF),
+        Some(f) if failures == 1 => now
+            .duration_since(f)
+            .is_ok_and(|d| d < IDLE_COMPACT_RETRY_BACKOFF),
         _ => true,
     }
 }
 
 /// Computes the idle-compaction fire time (90% of a 1h prompt cache TTL = 54 min after activity),
 /// returning `None` if TTL is not 1h or the cache has already expired.
-pub fn idle_compact_schedule(cache_ttl_secs: Option<u64>, last_activity: std::time::SystemTime, now: std::time::SystemTime) -> Option<std::time::SystemTime> {
+pub fn idle_compact_schedule(
+    cache_ttl_secs: Option<u64>,
+    last_activity: std::time::SystemTime,
+    now: std::time::SystemTime,
+) -> Option<std::time::SystemTime> {
     let ttl = cache_ttl_secs.filter(|&t| t >= 3600)?;
     let expires_at = last_activity + std::time::Duration::from_secs(ttl);
     if now >= expires_at {
@@ -588,7 +733,6 @@ pub fn idle_compact_schedule(cache_ttl_secs: Option<u64>, last_activity: std::ti
 }
 
 impl Session {
-
     /// True when Moe owns this session's title and engine auto-titles (`session_info_update`)
     /// must not override it (coordinators, workers, reviewers, side sessions, child tasks,
     /// user-renamed sessions, and migrated sessions).
@@ -597,20 +741,36 @@ impl Session {
             || self.role != "chat"
             || self.card_id.is_some()
             || self.parent.is_some()
-            || self.t.items.iter().any(|it| matches!(it, moe_core::Item::Migrated { .. }))
+            || self
+                .t
+                .items
+                .iter()
+                .any(|it| matches!(it, moe_core::Item::Migrated { .. }))
     }
 
     pub fn display_title(&self) -> &str {
         if self.keeps_own_title() && !self.title.is_empty() {
             return &self.title;
         }
-        self.t.title.as_deref().filter(|s| !s.is_empty()).unwrap_or(&self.title)
+        self.t
+            .title
+            .as_deref()
+            .filter(|s| !s.is_empty())
+            .unwrap_or(&self.title)
     }
 
     /// True once the session has real conversation/activity (not a freshly opened or cleared empty shell).
     pub fn has_activity(&self) -> bool {
         self.working()
-            || self.t.items.iter().any(|it| !matches!(it, moe_core::Item::User { system: Some(_), .. }))
+            || self.t.items.iter().any(|it| {
+                !matches!(
+                    it,
+                    moe_core::Item::User {
+                        system: Some(_),
+                        ..
+                    }
+                )
+            })
     }
 
     pub fn accept_steer(&mut self, id: u64) {
@@ -649,12 +809,17 @@ impl Session {
     }
 
     pub fn folder(&self) -> String {
-        self.cwd.file_name().map_or_else(|| self.cwd.display().to_string(), |n| n.to_string_lossy().into_owned())
+        self.cwd.file_name().map_or_else(
+            || self.cwd.display().to_string(),
+            |n| n.to_string_lossy().into_owned(),
+        )
     }
 
     /// `repo:branch` for plugins like Backboard, when the folder is a git checkout.
     pub fn branch(&self) -> Option<String> {
-        self.branch_name.as_ref().map(|b| format!("{}:{b}", self.folder()))
+        self.branch_name
+            .as_ref()
+            .map(|b| format!("{}:{b}", self.folder()))
     }
 }
 
@@ -761,7 +926,12 @@ impl moe_proto::SessionRead for Session {
     fn engine_locked(&self) -> bool {
         self.client.is_some() || self.acp_id.is_some() || self.running || self.t.usage.turns > 0
     }
-    fn idle_compact_state(&self, enabled: bool, near_limit: bool, now: std::time::SystemTime) -> moe_proto::IdleCompactState {
+    fn idle_compact_state(
+        &self,
+        enabled: bool,
+        near_limit: bool,
+        now: std::time::SystemTime,
+    ) -> moe_proto::IdleCompactState {
         self.idle_compact_state_near(enabled, near_limit, now)
     }
     fn has_unsent(&self) -> bool {
@@ -769,7 +939,15 @@ impl moe_proto::SessionRead for Session {
     }
 
     fn queued(&self) -> Box<dyn Iterator<Item = moe_proto::QueuedRead<'_>> + '_> {
-        Box::new(self.queued.iter().map(|m| moe_proto::QueuedRead { id: m.id, text: &m.text, images: &m.images, files: &m.files, system: m.system.as_deref(), steering: m.steering, changing: m.changing }))
+        Box::new(self.queued.iter().map(|m| moe_proto::QueuedRead {
+            id: m.id,
+            text: &m.text,
+            images: &m.images,
+            files: &m.files,
+            system: m.system.as_deref(),
+            steering: m.steering,
+            changing: m.changing,
+        }))
     }
 }
 
@@ -787,7 +965,8 @@ mod tests {
         s.connecting = true;
         s.reattaching = true;
         s.turn_started = Some(std::time::Instant::now());
-        s.queued.push(PendingMessage::new("keep me".into(), vec![], None));
+        s.queued
+            .push(PendingMessage::new("keep me".into(), vec![], None));
         let generation = s.connection.generation();
         s.halt_agent();
         assert!(s.client.is_none() && s.acp_id.is_none());
@@ -795,7 +974,11 @@ mod tests {
         assert!(s.turn_started.is_none());
         assert!(!s.archived, "archiving is the caller's extra");
         assert_eq!(s.queued.len(), 1, "queued messages survive a stop");
-        assert_eq!(s.connection.generation(), generation, "only a handoff advances the generation (ADR 0031)");
+        assert_eq!(
+            s.connection.generation(),
+            generation,
+            "only a handoff advances the generation (ADR 0031)"
+        );
     }
 
     /// A session in the state each old stop copy met: alive, mid-turn, connecting.
@@ -809,7 +992,14 @@ mod tests {
     }
 
     fn assert_halted(s: &Session) {
-        assert!(s.client.is_none() && s.acp_id.is_none() && !s.running && !s.connecting && !s.reattaching && s.turn_started.is_none());
+        assert!(
+            s.client.is_none()
+                && s.acp_id.is_none()
+                && !s.running
+                && !s.connecting
+                && !s.reattaching
+                && s.turn_started.is_none()
+        );
     }
 
     /// Rewind and /clear keep their own extras after the halt: the transcript edit and queue reset.
@@ -836,7 +1026,8 @@ mod tests {
     #[test]
     fn plain_stops_keep_the_session_unarchived_with_its_queue() {
         let mut s = busy();
-        s.queued.push(PendingMessage::new("later".into(), vec![], None));
+        s.queued
+            .push(PendingMessage::new("later".into(), vec![], None));
         s.t.push_user("hello".into(), vec![]);
         s.halt_agent();
         assert_halted(&s);
@@ -848,7 +1039,8 @@ mod tests {
     #[test]
     fn ending_a_session_halts_and_archives_it() {
         let mut s = busy();
-        s.queued.push(PendingMessage::new("later".into(), vec![], None));
+        s.queued
+            .push(PendingMessage::new("later".into(), vec![], None));
         s.halt_and_archive();
         assert_halted(&s);
         assert!(s.archived);
@@ -859,7 +1051,11 @@ mod tests {
     fn steer_receipts_match_by_id_and_preserve_attachments() {
         let mut s = Session::new(1, AgentKind::Claude, ".".into(), Level::Off);
         let a = PendingMessage::new("same text".into(), vec![], None);
-        let mut b = PendingMessage::new("same text".into(), vec![moe_core::Img::new("image/png", vec![1, 2, 3])], None);
+        let mut b = PendingMessage::new(
+            "same text".into(),
+            vec![moe_core::Img::new("image/png", vec![1, 2, 3])],
+            None,
+        );
         b.steering = true;
         let id = b.id;
         s.queued.extend([a, b]);
@@ -867,7 +1063,9 @@ mod tests {
         s.accept_steer(id);
         s.accept_steer(id);
         assert_eq!(s.queued.len(), 1);
-        assert!(matches!(&s.t.items.to_vec()[..], [moe_core::Item::User { images, .. }] if images.len() == 1));
+        assert!(
+            matches!(&s.t.items.to_vec()[..], [moe_core::Item::User { images, .. }] if images.len() == 1)
+        );
     }
 
     #[test]
@@ -880,11 +1078,20 @@ mod tests {
         assert!(idle_compact_done(Some(t0), t0, None, 0, t0 + m(500)));
         // One failure: waits out the backoff, then retries.
         let f = t0 + m(60);
-        assert!(idle_compact_done(Some(t0), t0, Some(f), 1, f + m(1)), "no tight loop");
+        assert!(
+            idle_compact_done(Some(t0), t0, Some(f), 1, f + m(1)),
+            "no tight loop"
+        );
         assert!(idle_compact_done(Some(t0), t0, Some(f), 1, f + m(9)));
         assert!(!idle_compact_done(Some(t0), t0, Some(f), 1, f + m(10)));
         // The retry failed too: final until new activity.
-        assert!(idle_compact_done(Some(t0), t0, Some(f + m(10)), 2, f + m(500)));
+        assert!(idle_compact_done(
+            Some(t0),
+            t0,
+            Some(f + m(10)),
+            2,
+            f + m(500)
+        ));
         // New activity: runs again.
         assert!(!idle_compact_done(Some(t0), t0 + m(1), Some(f), 1, f));
     }
@@ -893,19 +1100,31 @@ mod tests {
     fn idle_compact_schedule_fires_at_90_pct_of_1h_cache() {
         let t0 = std::time::UNIX_EPOCH + std::time::Duration::from_secs(1_700_000_000);
         // 5m cache never schedules idle compaction.
-        assert_eq!(idle_compact_schedule(Some(300), t0, t0 + std::time::Duration::from_secs(60)), None);
-        assert_eq!(idle_compact_schedule(None, t0, t0 + std::time::Duration::from_secs(60)), None);
+        assert_eq!(
+            idle_compact_schedule(Some(300), t0, t0 + std::time::Duration::from_secs(60)),
+            None
+        );
+        assert_eq!(
+            idle_compact_schedule(None, t0, t0 + std::time::Duration::from_secs(60)),
+            None
+        );
         // 1h cache schedules at 54m (3240s) while still warm.
-        let at = idle_compact_schedule(Some(3600), t0, t0 + std::time::Duration::from_secs(600)).unwrap();
+        let at = idle_compact_schedule(Some(3600), t0, t0 + std::time::Duration::from_secs(600))
+            .unwrap();
         assert_eq!(at, t0 + std::time::Duration::from_mins(54));
         // Past cache expiry (60m), returns None (cache lapsed).
-        assert_eq!(idle_compact_schedule(Some(3600), t0, t0 + std::time::Duration::from_secs(3600)), None);
+        assert_eq!(
+            idle_compact_schedule(Some(3600), t0, t0 + std::time::Duration::from_secs(3600)),
+            None
+        );
     }
 
     #[test]
     fn working_and_turn_active_truth_table() {
         let mut s = Session::new(1, AgentKind::Claude, ".".into(), Level::Off);
-        let check = |s: &Session, turn: bool, working: bool| assert_eq!((s.turn_active(), s.working()), (turn, working));
+        let check = |s: &Session, turn: bool, working: bool| {
+            assert_eq!((s.turn_active(), s.working()), (turn, working))
+        };
         check(&s, false, false);
         s.running = true;
         check(&s, true, true);
@@ -926,13 +1145,21 @@ mod tests {
         let mut s = Session::new(1, AgentKind::Claude, ".".into(), Level::Off);
         let now = std::time::SystemTime::now();
         s.t.usage.ctx_used = 18_500;
-        assert_eq!(s.idle_compact_state(false, None, now), IdleCompactState::Disabled);
+        assert_eq!(
+            s.idle_compact_state(false, None, now),
+            IdleCompactState::Disabled
+        );
         assert_eq!(
             s.idle_compact_state(true, None, now),
-            IdleCompactState::BelowThreshold { min_tokens: idle_compact_min_tokens() }
+            IdleCompactState::BelowThreshold {
+                min_tokens: idle_compact_min_tokens()
+            }
         );
         s.idle_compacting = true;
-        assert_eq!(s.idle_compact_state(true, None, now), IdleCompactState::Running);
+        assert_eq!(
+            s.idle_compact_state(true, None, now),
+            IdleCompactState::Running
+        );
     }
 
     #[test]
@@ -950,7 +1177,9 @@ mod tests {
         assert_eq!(cm[0].name, "GPT-6.2-Sol");
         assert_eq!(cm[0].efforts, vec!["low", "high"]);
 
-        let agy = parse_agy_models_output("Fetching available models...\ngemini-4-neon-high\tGemini 4 Neon (High)\ngemini-4-carbon-medium\tGemini 4 Carbon (Medium)\n");
+        let agy = parse_agy_models_output(
+            "Fetching available models...\ngemini-4-neon-high\tGemini 4 Neon (High)\ngemini-4-carbon-medium\tGemini 4 Carbon (Medium)\n",
+        );
         assert_eq!(agy.len(), 2);
         assert_eq!(agy[0].id, "gemini-4-neon-high");
         assert_eq!(agy[0].name, "Gemini 4 Neon (High)");
@@ -960,9 +1189,18 @@ mod tests {
         assert!(!is_placeholder_models(&default_models(AgentKind::Claude)));
         assert!(!is_placeholder_models(&cm));
 
-        assert!(allow_orch_choice_for_worker_model(AgentKind::Claude, Some(AgentKind::Claude)));
-        assert!(!allow_orch_choice_for_worker_model(AgentKind::Claude, Some(AgentKind::Codex)));
-        assert!(!allow_orch_choice_for_worker_model(AgentKind::Claude, Some(AgentKind::Agy)));
+        assert!(allow_orch_choice_for_worker_model(
+            AgentKind::Claude,
+            Some(AgentKind::Claude)
+        ));
+        assert!(!allow_orch_choice_for_worker_model(
+            AgentKind::Claude,
+            Some(AgentKind::Codex)
+        ));
+        assert!(!allow_orch_choice_for_worker_model(
+            AgentKind::Claude,
+            Some(AgentKind::Agy)
+        ));
         assert!(!allow_orch_choice_for_worker_model(AgentKind::Claude, None));
     }
 
@@ -989,7 +1227,10 @@ mod tests {
 
         let mut migrated = Session::new(4, AgentKind::Agy, PathBuf::from("/p"), Level::Off);
         migrated.title = "Debug login".into();
-        migrated.t.items.push(moe_core::Item::Migrated { from: "Codex".into(), to: "Antigravity".into() });
+        migrated.t.items.push(moe_core::Item::Migrated {
+            from: "Codex".into(),
+            to: "Antigravity".into(),
+        });
         migrated.t.title = Some("Ready. Acknowledging migration".into());
         assert_eq!(migrated.display_title(), "Debug login");
 
@@ -1019,9 +1260,17 @@ mod send_slot_tests {
     fn prompts_leave_in_reserved_order_even_when_filled_late() {
         let mut s = Session::new(1, AgentKind::Claude, ".".into(), Level::Off);
         let (a, c) = (s.reserve_slot(), s.reserve_slot());
-        assert!(s.fill_slot(c, b(2), false).is_empty(), "the later one waits for the earlier");
+        assert!(
+            s.fill_slot(c, b(2), false).is_empty(),
+            "the later one waits for the earlier"
+        );
         let out = s.fill_slot(a, b(1), false);
-        assert_eq!(out.iter().map(|(v, _)| v[0].as_u64().unwrap()).collect::<Vec<_>>(), [1, 2]);
+        assert_eq!(
+            out.iter()
+                .map(|(v, _)| v[0].as_u64().unwrap())
+                .collect::<Vec<_>>(),
+            [1, 2]
+        );
         assert!(s.send_slots.is_empty());
     }
 }
@@ -1035,7 +1284,10 @@ impl Session {
     /// Puts a loaded transcript in. A transcript that could not be parsed is backed up, and the
     /// session carries on empty (never saved over the row if even the backup failed). True when a
     /// parsed transcript was put in.
-    pub fn apply_transcript(&mut self, loaded: Result<moe_core::Transcript, (String, String)>) -> bool {
+    pub fn apply_transcript(
+        &mut self,
+        loaded: Result<moe_core::Transcript, (String, String)>,
+    ) -> bool {
         self.transcript_loading = false;
         if self.transcript_loaded {
             return false;
@@ -1062,9 +1314,12 @@ pub fn stop_agent(s: &Session) {
             let key = s.key.clone();
             let connection = s.connection.clone();
             let generation = connection.generation();
-            std::thread::Builder::new().name("moe-holder-kill".into()).spawn(move || {
-                connection.with_holder(generation, || moe_acp::hold::kill(&key));
-            }).expect("thread spawn");
+            std::thread::Builder::new()
+                .name("moe-holder-kill".into())
+                .spawn(move || {
+                    connection.with_holder(generation, || moe_acp::hold::kill(&key));
+                })
+                .expect("thread spawn");
         }
         None => {}
     }
