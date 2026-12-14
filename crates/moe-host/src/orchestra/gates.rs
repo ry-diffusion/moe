@@ -1043,6 +1043,7 @@ mod tests {
     }
 
     #[test]
+    #[cfg(unix)] // the gate line is sh syntax (`;`, `exit`)
     fn a_full_disk_is_told_apart_from_a_code_failure() {
         assert!(ran_out_of_space("error: failed to write: No space left on device (os error 28)"));
         assert!(!ran_out_of_space("error[E0308]: mismatched types"));
