@@ -5,6 +5,15 @@ use super::{base_branch, git, run_integrate_gates, GateConfig, short, NO_SPACE};
 
 pub const REFRESH_CONSEQUENCES: &str = "the base or card branch changed; recomputing the pre-integrate consequences report";
 
+/// The pure half of [`Host::read_hold`]: the reasons from the report's rules, unless the log has the orchestrator's `leu o diff #<card>: ...`
+/// decision made after the card last moved (a card sent back and made ready again needs a new one).
+pub fn read_hold_for(report: Option<&moe_core::consequences::Report>, events: &[moe_db::CardEvent], id: i64) -> Vec<String> {
+    let why = moe_core::consequences::read_hold_reasons(report);
+    let moved = events.iter().filter(|e| e.kind == "move").map(|e| e.id).max().unwrap_or(0);
+    let decided = events.iter().any(|e| e.id > moved && e.kind == "decision" && moe_core::consequences::parse_read_record(&e.text).is_some_and(|(card, _)| card == id));
+    if decided { vec![] } else { why }
+}
+
 /// Resolves trivial conflicts, then assesses the updated branch before retrying.
 pub fn resolve_conflict_retry(r: Result<String, String>, branch: &str, worktree: Option<&Path>, base: Option<String>) -> Result<String, String> {
     match (&r, worktree, base) {
@@ -215,9 +224,22 @@ impl Host {
             let msg = format!("card #{id} is waiting for its pre-integrate consequences report; Moe is computing it in the background. Try integrate again when it appears on the card.");
             return Err(IntegrateRefusal::NeedsReport(Box::new(card), msg));
         };
+        let why = self.read_hold(&card);
+        if !why.is_empty() {
+            let record = moe_core::consequences::read_record(id, "<your decision>");
+            return Err(Said(format!("card #{id} is held until the orchestrator reads its diff ({}). Read it, then board_decide card={id} text \"{record}\"; integrate works after that.", why.join("; "))));
+        }
         self.integrating = Some(id);
         crate::store::log_card("gate log", id, "gate", &format!("{}base={} head={}", resume::INTEGRATE_STARTED, revision.base, revision.head));
         Ok(IntegrateJob { card: id, project: project.to_path_buf(), worktree: card.worktree.clone().map(PathBuf::from), branch, revision })
+    }
+
+    /// Why a ready card waits for the orchestrator to read its diff (card #618); empty when it is common or already decided. The one gate
+    /// Autopilot and the `integrate` tool both pass, on the desktop and in the daemon alike.
+    pub fn read_hold(&self, card: &Card) -> Vec<String> {
+        let report = self.consequences.resolved.get(&card.id).and_then(|rev| super::consequences::load(card.id, "diff").filter(|(key, _)| *key == rev.key())).map(|(_, r)| r);
+        let events = crate::store::read("events", |db| db.events(card.id));
+        read_hold_for(report.as_ref(), events.as_deref().unwrap_or_default(), card.id)
     }
 
     /// Applies an integrate's end to the host: the merge lock is released, the autopilot's disk watch is updated and
@@ -712,12 +734,21 @@ mod tests {
 
     /// A ready card the Host will agree to integrate: in the cache with its branch, the revision its check resolved and the report stored.
     fn ready_card(d: &Path) -> (i64, Card, DiffRevision) {
+        ready_card_with(d, common_report())
+    }
+
+    /// A report no hold rule fires on (card #618): flagged not sensitive.
+    fn common_report() -> moe_core::consequences::Report {
+        moe_core::consequences::Report { sensitive: Some(false), ..Default::default() }
+    }
+
+    fn ready_card_with(d: &Path, report: moe_core::consequences::Report) -> (i64, Card, DiffRevision) {
         let id = crate::store::with("test: add card", |db| db.add_card(&moe_db::NewCard { project: d.display().to_string(), title: "ready".into(), ..Default::default() })).expect("card added");
         let mut card = crate::store::with("test: card", |db| db.card(id)).expect("card");
         card.lane = "ready".into();
         card.branch = Some("feat".into());
         let revision = DiffRevision::for_branches(d, "main", "feat").unwrap();
-        let (key, json) = (revision.key(), serde_json::to_string(&moe_core::consequences::Report::default()).unwrap());
+        let (key, json) = (revision.key(), serde_json::to_string(&report).unwrap());
         crate::store::with("test: report", move |db| db.set_consequences(id, "diff", &key, &json)).expect("report stored");
         (id, card, revision)
     }
@@ -838,4 +869,55 @@ mod tests {
         assert!(told.first().is_some_and(|n| n.contains(NO_SPACE)), "{told:?}");
     }
 
+
+    fn decide_read(id: i64, text: &str) {
+        crate::store::log_card("test: decision", id, "decision", text);
+        crate::store::flush();
+    }
+
+    /// Card #618: a sensitive card stays ready (refused with the way out) until the orchestrator's `leu o diff` record, then integrates.
+    #[test]
+    fn a_sensitive_card_is_held_until_the_orchestrator_records_that_it_read_the_diff() {
+        use crate::actor::HostActor;
+        let _q = super::super::gates::queue_test_lock();
+        let d = repo("read-hold");
+        let report = moe_core::consequences::Report { sensitive: Some(true), ..common_report() };
+        let (id, card, revision) = ready_card_with(&d, report);
+        let actor = HostActor::start(Host::new());
+        let h = actor.handle();
+        let mut changes = h.test_call("subscribe", |host| host.changes.subscribe()).unwrap();
+        let start = |h: &crate::actor::HostHandle| {
+            let (card, revision, project) = (card.clone(), revision.clone(), d.to_path_buf());
+            h.test_call("integrate", move |host| {
+                host.put_card_in_cache(&card);
+                host.consequences.resolved.insert(id, revision);
+                host.integrate_start_with(id, &project, Box::new(|job| Box::pin(job.run_with(|_| (true, "gates passed".into())))))
+            })
+            .unwrap()
+        };
+        let refused = start(&h).expect_err("held");
+        assert!(refused.contains("held until the orchestrator reads its diff") && refused.contains("sensitive") && refused.contains(&format!("leu o diff #{id}:")), "{refused}");
+        assert_eq!(h.snapshot().integrating, None, "nothing started");
+        decide_read(id, "decided to ship it");
+        assert!(start(&h).is_err(), "free text is not the record");
+        decide_read(id, &format!("leu o diff #{}: fine", id + 1));
+        assert!(start(&h).is_err(), "a record for another card is not this card's");
+        decide_read(id, &moe_core::consequences::read_record(id, "read it, the pairing check is intact"));
+        assert!(start(&h).is_ok_and(|m| m.contains("integrating card")), "integrates after the decision");
+        let done = wait_done(&h, &mut changes, |d| !d.integrated.is_empty());
+        assert_eq!(done.card_moves.iter().map(|m| (m.card.id, m.card.lane.as_str())).collect::<Vec<_>>(), [(id, "done")]);
+    }
+
+    /// A decision made before the card last moved (sent back and made ready again) does not release it.
+    #[test]
+    fn a_read_record_older_than_the_last_move_does_not_count() {
+        let ev = |id, kind: &str, text: &str| moe_db::CardEvent { id, card_id: 3, at: 0, kind: kind.into(), text: text.into() };
+        let flagged = moe_core::consequences::Report { sensitive: Some(true), ..common_report() };
+        let events = [ev(1, "decision", "leu o diff #3: ok"), ev(2, "move", "building → ready")];
+        assert!(!read_hold_for(Some(&flagged), &events, 3).is_empty());
+        let events = [ev(1, "move", "building → ready"), ev(2, "decision", "leu o diff #3: ok")];
+        assert!(read_hold_for(Some(&flagged), &events, 3).is_empty());
+        assert!(read_hold_for(Some(&common_report()), &[], 3).is_empty(), "a common card needs no record");
+        assert!(!read_hold_for(None, &events[..1], 3).is_empty(), "no report: fail closed");
+    }
 }

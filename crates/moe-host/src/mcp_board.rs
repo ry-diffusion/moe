@@ -72,6 +72,15 @@ pub async fn serve_board(h: HostHandle, tool: &str, a: Value, from: Option<u64>,
     match tool {
         "board_decide" => plain(card_arg(&a).and_then(|id| {
             let text = a["text"].as_str().ok_or("text is required")?;
+            // `leu o diff #<card>: ...` releases a held card (card #618): only the orchestrator writes it, about the card it names.
+            if text.trim_start().get(..moe_core::consequences::READ_MARK.len()).is_some_and(|h| h.eq_ignore_ascii_case(moe_core::consequences::READ_MARK)) {
+                match moe_core::consequences::parse_read_record(text) {
+                    Some((card, _)) if card == id && role == "coordinator" => {}
+                    Some((card, _)) if card != id => return Err(format!("the record names card #{card} but the card argument is #{id}")),
+                    Some(_) => return Err("only the orchestrator records that it read the diff".into()),
+                    None => return Err(format!("a read record looks like: {}", moe_core::consequences::read_record(id, "<your decision>"))),
+                }
+            }
             store::log_card("decision", id, "decision", text);
             Ok(format!("decision logged on card #{id}"))
         })),

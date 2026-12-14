@@ -29,6 +29,10 @@ pub const AGENT_GRACE: Duration = Duration::from_secs(120);
 pub const ANNOUNCE: Duration = Duration::from_secs(30);
 /// What "Postpone" waits.
 pub const POSTPONE: Duration = Duration::from_mins(15);
+/// How long a held card sits before the orchestrator is told again.
+pub const READ_REMIND: Duration = Duration::from_mins(30);
+/// The note a held card carries in its log.
+pub const READ_HOLD_NOTE: &str = "esperando o orquestrador ler";
 pub const RESTART_TOAST: &str = "autopilot-restart";
 
 // ---- the setting ---------------------------------------------------------------------
@@ -491,9 +495,37 @@ impl Host {
             // The gates would run out of space halfway: wait for room instead.
             self.autopilot_skip(project, "low disk: integrate waits");
         } else if self.integrating.is_none() {
-            return cards.iter().find(|c| c.lane == "ready" && c.branch.is_some() && super::consequences::ready_diff_revision_in(c, &self.consequences, &reads.revs).is_some() && reads.blockers.get(&c.id).is_none_or(Vec::is_empty)).map(|c| c.id);
+            let open: Vec<&Card> = cards.iter().filter(|c| c.lane == "ready" && c.branch.is_some() && super::consequences::ready_diff_revision_in(c, &self.consequences, &reads.revs).is_some() && reads.blockers.get(&c.id).is_none_or(Vec::is_empty)).collect();
+            self.autopilot.read_held.retain(|id, _| cards.iter().any(|c| c.id == *id && c.lane == "ready"));
+            // A sensitive card waits for the orchestrator's decision that it read the diff (card #618); a common one goes on as before.
+            for c in open {
+                let why = self.read_hold(c);
+                if why.is_empty() {
+                    return Some(c.id);
+                }
+                self.read_hold_notice(project, c, &why);
+            }
         }
         None
+    }
+
+    /// A ready card is held for the orchestrator to read: the log says so once, the orchestrator is told through its coordinator queue
+    /// (ADR 0066, so an idle one wakes), and told again every [`READ_REMIND`] while the card sits.
+    pub fn read_hold_notice(&mut self, project: &Path, card: &Card, why: &[String]) {
+        let id = card.id;
+        let first = !self.autopilot.read_held.contains_key(&id);
+        if !first && self.autopilot.read_held[&id].elapsed() < READ_REMIND {
+            return;
+        }
+        self.autopilot.read_held.insert(id, std::time::Instant::now());
+        let why = why.join("; ");
+        tracing::info!(card = id, %why, first, "autopilot: ready card held until the orchestrator reads its diff");
+        if first {
+            store::log_card("read hold", id, "note", &format!("{READ_HOLD_NOTE}: {why}"));
+        }
+        let again = if first { "" } else { " (reminder: it is still waiting)" };
+        let record = moe_core::consequences::read_record(id, "<your decision>");
+        self.notify_coordinator(project, format!("Autopilot: card #{id} \"{}\" is ready but held{again}: {why}. Read its diff, then call board_decide with card={id} and text \"{record}\"; Autopilot integrates it after that.", card.title), first);
     }
 
     /// Step c and d: whether workers start in the free slots of this project, and the disk check.
@@ -1058,6 +1090,7 @@ mod host_tests {
         h.consequences.resolved.insert(5, rev.clone());
         let revs: HashMap<(i64, String), String> = [((5, "diff".to_string()), rev.key())].into();
         let reads = TickReads { cards: vec![ready.clone()], revs: revs.into(), ..TickReads::default() };
+        store_diff_report(5, &rev, moe_core::consequences::Report { sensitive: Some(false), ..Default::default() });
         let clean = ProjectProbe { checked: true, head: "develop".into(), base: Some("develop".into()), free: Some(50 << 30), min_free: 1 << 30, integrate_min_free: 1 << 30, ..ProjectProbe::default() };
         assert_eq!(h.autopilot_integrate_step(&p, &clean, &[ready.clone()], &reads), Some(5));
         h.integrating = Some(9);
@@ -1072,6 +1105,53 @@ mod host_tests {
         let mut blocked = reads;
         blocked.blockers.insert(5, vec![(4, "building".into())]);
         assert_eq!(h.autopilot_integrate_step(&p, &clean, &[ready], &blocked), None);
+    }
+
+    fn store_diff_report(id: i64, rev: &DiffRevision, report: moe_core::consequences::Report) {
+        let (key, json) = (rev.key(), serde_json::to_string(&report).unwrap());
+        store::with("test: report", move |db| db.set_consequences(id, "diff", &key, &json)).expect("stored");
+        store::flush();
+    }
+
+    /// Card #618: Autopilot passes a sensitive ready card by (it stays ready with the note, the orchestrator is told once and reminded after
+    /// `READ_REMIND`), takes the common card behind it, and takes the sensitive one after the structured decision.
+    #[test]
+    fn autopilot_holds_a_sensitive_ready_card_until_the_decision_and_takes_a_common_one() {
+        let _one = ONE_AT_A_TIME.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+        let mut h = Host::new();
+        let p = PathBuf::from("/p");
+        let rev = DiffRevision { base: "b".into(), head: "h".into() };
+        let (mut sensitive, mut common) = (card(880_101, &p, "ready"), card(880_102, &p, "ready"));
+        sensitive.branch = Some("moe/card-a".into());
+        common.branch = Some("moe/card-b".into());
+        let mut revs: HashMap<(i64, String), String> = HashMap::new();
+        for (c, report) in [
+            (&sensitive, moe_core::consequences::Report { sensitive: Some(true), ..Default::default() }),
+            (&common, moe_core::consequences::Report { sensitive: Some(false), ..Default::default() }),
+        ] {
+            h.consequences.resolved.insert(c.id, rev.clone());
+            revs.insert((c.id, "diff".into()), rev.key());
+            store_diff_report(c.id, &rev, report);
+        }
+        let cards = vec![sensitive.clone(), common.clone()];
+        let reads = TickReads { cards: cards.clone(), revs: revs.into(), ..TickReads::default() };
+        let clean = ProjectProbe { checked: true, head: "develop".into(), base: Some("develop".into()), free: Some(50 << 30), min_free: 1 << 30, integrate_min_free: 1 << 30, ..ProjectProbe::default() };
+        assert_eq!(h.autopilot_integrate_step(&p, &clean, &cards, &reads), Some(880_102), "the common card goes on, the sensitive one is passed by");
+        assert!(h.autopilot.read_held.contains_key(&880_101) && !h.autopilot.read_held.contains_key(&880_102));
+        store::flush();
+        let log = store::read("events", |db| db.events(880_101)).unwrap_or_default();
+        assert!(log.iter().any(|e| e.kind == "note" && e.text.starts_with(READ_HOLD_NOTE)), "the card carries the note");
+        // told once: the next tick does not log or notify again before the reminder is due
+        let told = h.autopilot.read_held[&880_101];
+        h.autopilot_integrate_step(&p, &clean, &cards, &reads);
+        assert_eq!(h.autopilot.read_held[&880_101], told);
+        h.autopilot.read_held.insert(880_101, std::time::Instant::now() - READ_REMIND - Duration::from_secs(1));
+        h.autopilot_integrate_step(&p, &clean, &cards, &reads);
+        assert!(h.autopilot.read_held[&880_101].elapsed() < READ_REMIND, "the reminder went out and restarted the clock");
+        // the structured decision releases it
+        store::log_card("test: decision", 880_101, "decision", &moe_core::consequences::read_record(880_101, "read it"));
+        store::flush();
+        assert_eq!(h.autopilot_integrate_step(&p, &clean, &[sensitive], &TickReads { cards: vec![], revs: reads.revs.clone(), ..TickReads::default() }), Some(880_101));
     }
 
     fn quiet(idle_s: u64) -> Quiet {
