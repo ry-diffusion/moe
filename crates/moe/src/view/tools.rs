@@ -155,7 +155,7 @@ impl Moe {
             .py(z(8.))
             .rounded(z(8.))
             .border_1()
-            .border_color(if c.failed { p.red.opacity(0.5) } else { p.line })
+            .border_color(p.line)
             .text_size(z(14.))
             .line_height(z(20.))
             .child(
@@ -169,7 +169,7 @@ impl Moe {
                 ),
             )
             .when_some(c.detail.clone(), |d, t| {
-                d.child(div().debug_selector(|| "mc-detail".into()).ml(z(24.)).text_size(z(13.)).line_height(z(18.)).text_color(if c.failed { p.red } else { p.subtle }).when(!open, |d| d.line_clamp(2).text_ellipsis()).child(t)).when(!has_more, |d| d)
+                d.child(div().debug_selector(|| "mc-detail".into()).ml(z(24.)).text_size(z(13.)).line_height(z(18.)).text_color(p.subtle).when(!open, |d| d.line_clamp(2).text_ellipsis()).child(t)).when(!has_more, |d| d)
             })
             .into_any_element()
     }
@@ -208,7 +208,7 @@ impl Moe {
             .text_color(p.muted)
             .hover(move |st| st.text_color(p.text))
             .child(label)
-            .when(t.status == ToolStatus::Failed, |d| d.child(h_flex().flex_none().gap(z(4.)).text_color(p.red).child(icon(moe_ui::status::Status::Failed.icon().unwrap_or_default(), 13., p.red)).child(i.t("tool-failed"))))
+            .when(t.status == ToolStatus::Failed, |d| d.child(h_flex().flex_none().gap(z(4.)).text_color(p.red).child(icon(moe_ui::status::Status::Failed.icon().unwrap_or_default(), 13., p.red)).child(i.t(moe_ui::status::Status::Failed.label_key()))))
             .when_some(activity, |d, a| d.child(div().flex_none().text_color(p.subtle).child(a)))
             .when(add + rem > 0, |d| {
                 d.child(h_flex().gap(z(4.)).text_size(z(12.)).font_family(mono.clone()).child(div().text_color(p.green).child(format!("+{add}"))).child(div().text_color(p.red).child(format!("−{rem}"))))
