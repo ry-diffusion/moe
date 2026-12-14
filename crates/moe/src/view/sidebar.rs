@@ -543,6 +543,14 @@ impl Moe {
                     }
                 }
             }
+            // The project's sessions that came from a group chat sit here too, marked with the chat they belong to (card #647).
+            if super::sidebar_tabs::shown() {
+                for s in self.sessions().all().filter(|s| !s.archived() && s.cwd() == proj.as_path() && s.parent().is_some_and(|c| self.is_group_chat(c))) {
+                    let chat = s.parent().and_then(|c| ix.get(c)).map_or_else(String::new, |c| c.display_title().to_string());
+                    let title = format!("{} · {}", s.display_title(), i.ta("from-chat", &[("chat", chat.into())]));
+                    list = list.child(self.session_row_inner(s, 12., Some(title), false, &visible, p, cx));
+                }
+            }
         }
         if chat_tab {
             list = self.chat_channels(&ix, &visible, p, cx);

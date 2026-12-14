@@ -23,6 +23,7 @@ mod cache;
 mod checks;
 pub(crate) mod watchers;
 mod connect;
+mod group;
 pub(crate) mod exits;
 mod host_changes;
 mod host_door;
@@ -351,9 +352,9 @@ impl Moe {
                 InputEvent::Change => {
                     let val = input.read(cx).value();
                     let empty = val.trim().is_empty();
-                    let popup = crate::slash::popup(&val).map(|(m, _)| m);
+                    let popup = this.popup_of(&val).map(|(m, _, _)| m);
                     let slash = popup.is_some();
-                    if popup == Some('@') && !this.slash_open {
+                    if popup == Some('@') && !this.slash_open && this.tab() != moe_ui::tab::MainTab::Chat {
                         this.mention_refresh(cx);
                     }
                     let empty_changed = empty != this.composer_empty;
