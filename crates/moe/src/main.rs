@@ -7,7 +7,7 @@
 //! - `moe acp claude|codex`: Moe's own ACP adapters for those CLIs.
 
 use moe_core::{ph, text};
-use moe_ui::{shimmer, spinner, tiles};
+use moe_ui::{spinner, tiles};
 mod app;
 mod autopilot_dialog;
 mod assets;

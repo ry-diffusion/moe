@@ -121,6 +121,10 @@ impl moe_ui::shell::ShellActions for Moe {
         Moe::queue_action(self, sid, mid, action, window, cx);
     }
 
+    fn group_row(&self, sid: u64, idx: usize, p: &moe_ui::theme::Pal, cx: &mut Context<Self>) -> (gpui::AnyElement, bool) {
+        Moe::group_row(self, sid, idx, p, cx)
+    }
+
     fn fork_at(&mut self, sid: u64, idx: usize, cx: &mut Context<Self>) {
         Moe::fork_at(self, sid, idx, cx);
     }

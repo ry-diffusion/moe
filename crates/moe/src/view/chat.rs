@@ -1,16 +1,13 @@
-use std::time::Duration;
-
 use gpui::{
     AnyElement, Context, FontWeight, IntoElement, div,
     img};
-use crate::shimmer::ShimmerText;
-use gpui::component::{h_flex, v_flex};
+use gpui::component::v_flex;
 use moe_core::{Img, Item};
 
 use crate::app::Moe;
 use crate::spinner::ispinner;
 use crate::theme::{Pal, z};
-use crate::theme::{SP_1, SP_2, SP_4, RAD_MD, TXT_MD, TXT_BASE, TXT_HEAD};
+use crate::theme::{SP_4, RAD_MD, TXT_MD, TXT_HEAD};
 use super::*;
 use moe_proto::client::ItemWindow;
 
@@ -32,6 +29,7 @@ pub(super) fn joined_agent(items: &moe_core::Items, start: usize, end: usize) ->
     joined_in(ItemWindow::whole(items), start, end)
 }
 
+#[cfg(test)]
 pub(super) use moe_ui::chat::joined_in;
 #[cfg(test)]
 pub(crate) use moe_ui::chat::{arrivals, list_splice};
@@ -151,34 +149,12 @@ impl Moe {
             .into_any_element()
     }
 
-    /// Builds one transcript row (an item, or a run of tool calls) after warming its images and markdown.
+    /// Builds one transcript row (an item, or a run of tool calls): warms its images and markdown, then the `Ui` draws it.
     fn chat_row(&mut self, sid: u64, start: usize, end: usize, first: bool, p: &Pal, cx: &mut Context<Self>) -> AnyElement {
         // Lazily warm only this row's uncached images and Agent markdown segments (the `Ui` reads what is missing and keeps what it warms).
         let warmth = self.ui.row_warmth(self, sid, start, end);
         self.ui.warm_row(warmth);
-        let Some(s) = self.sessions().get(sid) else { return div().into_any_element() };
-        let items = self.items_of(s);
-        let joined = (end - start > 1 && matches!(items[start], Item::Agent { .. })).then(|| joined_in(items, start, end));
-        let total = items.len();
-        let animate_from = if s.running() { total.saturating_sub(2) } else { total };
-        let it = &items[start];
-        let group = Self::is_group_message(it) && self.is_group_chat(sid);
-        let mut continued = false;
-        let row = if group {
-            let (row, cont) = self.group_row(sid, start, p, cx);
-            continued = cont;
-            row
-        } else if matches!(it, Item::Tool(_)) {
-            match it {
-                Item::Tool(tool) if end - start == 1 => self.ui.tool(&self.i18n, self, s, start, tool, p, cx),
-                _ => self.ui.steps(&self.i18n, self, s, start, end, p, cx),
-            }
-        } else {
-            self.ui.item(&self.i18n, self, s, start, joined.as_ref().unwrap_or(it), p, cx)
-        };
-        let row = if start >= animate_from { enter(row, eid("row", key(sid, start))).into_any_element() } else { row };
-        let top = if first { 24. } else if group { if continued { 0. } else { 14. } } else if matches!(it, Item::User { .. }) { 18. } else { 9. };
-        div().pt(z(top)).child(row).into_any_element()
+        self.ui.chat_row(self, &self.i18n, sid, start, end, first, p, cx)
     }
 
     /// The seed of the thinking verbs: the session and its latest user message (by absolute index, so paging does not change it).
@@ -186,50 +162,9 @@ impl Moe {
         moe_ui::chat::thinking_seed(self.items_of(s), s.id())
     }
 
-    /// Last list row: the "thinking" indicator and queued messages.
+    /// Last list row: the "thinking" indicator and queued messages (the `Ui` draws it).
     fn chat_footer(&self, sid: u64, p: &Pal, cx: &mut Context<Self>) -> AnyElement {
-        let Some(s) = self.sessions().get(sid) else { return div().into_any_element() };
-        let mut col = v_flex().w_full().gap(z(SP_2)).pt(z(SP_2)).pb(z(SP_4));
-
-        // Claude shows its own indicator only when nothing else on screen is moving:
-        // not while a tool runs, thinking streams or the answer is being written.
-        let busy_elsewhere = moe_ui::chat::busy_elsewhere(s, self.items_of(s).last());
-        // Also while a background task woke the agent after its turn (no prompt of Moe's).
-        if s.working() && !busy_elsewhere {
-            let label = if s.connecting() { self.i18n.ta("connecting", &[("name", s.agent_name().into())]) } else { String::new() };
-            let secs = s.turn_started().map_or_else(|| s.transcript().awake.map_or(0, |a| moe_core::now_ms().saturating_sub(a) / 1000), |t| t.elapsed().as_secs());
-            col = col.child(enter(
-                h_flex()
-                    .gap(z(SP_2))
-                    .text_size(z(TXT_BASE))
-                    .text_color(p.subtle)
-                    .child(thinking_glyph(eid("glyph", sid), p.acc))
-                    .child(if s.connecting() {
-                        ShimmerText::new(label).id("working").highlight_color(p.text).duration(Duration::from_millis(3000)).into_any_element()
-                    } else {
-                        // A random gerund from the whole dictionary every 2.6 s; the same turn always gets the same sequence.
-                        thinking_verb_label(eid("verbs", sid), self.i18n.lang, self.thinking_seed(s), p.text)
-                    })
-                    .when(secs >= 60, |d| d.child(div().child(secs_text(secs)))),
-                eid("working", sid),
-            ));
-        }
-        for message in s.queued().filter(|m| m.system.is_none()) {
-            col = col.child(self.queued_bubble(sid, &message, p, cx));
-        }
-        col.into_any_element()
-    }
-
-    /// A message waiting in the queue, drawn where it will land: your bubble, a little faded, "Queued" under it and its actions (card #648).
-    /// The actions show on hover and when one of them has the keyboard focus. The Host's queue commands do the work.
-    fn queued_bubble(&self, sid: u64, message: &moe_proto::QueuedRead<'_>, p: &Pal, cx: &mut Context<Self>) -> AnyElement {
-        let mid = message.id;
-        let group = format!("qmsg-{mid}");
-        v_flex().id(eid("pending-bubble", mid)).group(group.clone()).w_full().items_end().gap(z(SP_1))
-            // A full-width row like a sent message's, so the bubble keeps its 85 % width and the label sits under it, not beside it.
-            .child(h_flex().w_full().justify_end().opacity(0.60).child(self.ui.user_bubble(&self.i18n, eid("pending-text", mid), message.text, message.images, message.files, p, cx)))
-            .child(self.ui.queued_controls(&self.i18n, sid, mid, message.changing, group, p, cx))
-            .into_any_element()
+        self.ui.chat_footer(self, &self.i18n, sid, p, cx)
     }
 
     /// The one image thumbnail (it is `impl Ui` now, card #659; this keeps the callers' spelling).

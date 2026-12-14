@@ -144,11 +144,6 @@ pub(super) fn icon_slot(el: impl IntoElement) -> gpui::Div {
     div().size(z(GLYPH_MD)).flex_none().flex().items_center().justify_center().child(el)
 }
 
-/// Claude's step-in: 220 ms ease-out, 4 px rise.
-pub(super) fn enter(el: impl IntoElement, id: ElementId) -> impl IntoElement {
-    div().relative().w_full().child(el).with_animation(id, moe_ui::motion::timed(moe_ui::motion::STEP_IN), |el, v| el.opacity(v).top(z(SP_1) * (1. - v)))
-}
-
 pub(crate) fn color_of(p: &Pal, c: moe_plugins::wit_ui::Color) -> Hsla {
     use moe_plugins::wit_ui::Color;
     match c {
@@ -257,8 +252,8 @@ mod glyph_tests {
                 .child(crate::spinner::ispinner("spin", 20., Hsla::default()))
                 .child(thinking_verb_label(ElementId::Name("verbs".into()), moe_i18n::Lang::PtBr, 1, Hsla::white()))
                 // A running tool headline, a thinking preview and the connecting label.
-                .child(crate::shimmer::ShimmerText::new("cargo build").id("mc-sh").highlight_color(Hsla::white()).duration(Duration::from_millis(3000)))
-                .child(crate::shimmer::ShimmerText::new("compacting").id("compact-sh").duration(Duration::from_millis(3000)))
+                .child(moe_ui::shimmer::ShimmerText::new("cargo build").id("mc-sh").highlight_color(Hsla::white()).duration(Duration::from_millis(3000)))
+                .child(moe_ui::shimmer::ShimmerText::new("compacting").id("compact-sh").duration(Duration::from_millis(3000)))
                 .child(thinking_glyph(ElementId::Name("g".into()), Hsla::default()))
         }
     }

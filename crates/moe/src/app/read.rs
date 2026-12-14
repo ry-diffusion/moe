@@ -52,6 +52,10 @@ impl moe_ui::shell::ShellReads for Moe {
         moe_host::session::ago(t)
     }
 
+    fn is_group_chat(&self, sid: u64) -> bool {
+        Moe::is_group_chat(self, sid)
+    }
+
     fn layout_of(&self, sid: u64) -> Option<&moe_ui::tiles::Layout> {
         Moe::layout_of(self, sid)
     }

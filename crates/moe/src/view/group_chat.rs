@@ -75,11 +75,6 @@ fn clock(at: u64) -> String {
 }
 
 impl Moe {
-    /// Whether `it` is a message of a group chat (what the Discord rows draw); anything else keeps the ordinary row.
-    pub(super) fn is_group_message(it: &Item) -> bool {
-        matches!(it, Item::User { system: None, .. } | Item::BotReply { .. } | Item::Error { .. })
-    }
-
     /// The author of a message, and when it was written.
     pub(crate) fn who_of(&self, it: &Item) -> Option<(Who, u64)> {
         match it {
@@ -113,7 +108,7 @@ impl Moe {
 
     /// One message of a group chat. `prev` is the item before it, for the run it may continue. Returns the row and whether it is a continuation
     /// (the caller spaces a continued message closer to the one above).
-    pub(super) fn group_row(&self, sid: u64, idx: usize, p: &Pal, cx: &mut Context<Self>) -> (AnyElement, bool) {
+    pub(crate) fn group_row(&self, sid: u64, idx: usize, p: &Pal, cx: &mut Context<Self>) -> (AnyElement, bool) {
         let p = *p;
         let Some(s) = self.sessions().get(sid) else { return (div().into_any_element(), false) };
         let win = self.items_of(s);

@@ -53,6 +53,8 @@ pub trait ShellActions: Sized + 'static {
     fn send_suggestion(&mut self, sid: u64, idx: usize, cx: &mut Context<Self>);
     /// The card of a permission request (or the questions of an ask), still drawn by the shell.
     fn permission_card(&self, sid: u64, idx: usize, perm: &moe_core::Permission, p: &crate::theme::Pal, cx: &mut Context<Self>) -> gpui::AnyElement;
+    /// One message of a group chat (`idx` an absolute item index): the row, and whether it continues the author's run above it.
+    fn group_row(&self, sid: u64, idx: usize, p: &crate::theme::Pal, cx: &mut Context<Self>) -> (gpui::AnyElement, bool);
     /// The popover shown over a card link, built when asked (it needs the shell's data now, the app context to be made).
     fn card_tooltip(&self, id: i64) -> Option<Box<dyn FnOnce(&mut App) -> AnyView>>;
 }
@@ -79,6 +81,8 @@ pub trait ShellReads {
     fn decision_text(&self, i: &moe_i18n::I18n, d: &moe_core::Decision) -> String;
     /// "<1m", "18m", "11h", "3d" since `t`.
     fn ago(&self, t: std::time::SystemTime) -> String;
+    /// Whether `sid` is a chat of the Chat tab (a group chat: its messages are drawn as a channel).
+    fn is_group_chat(&self, sid: u64) -> bool;
     /// The panes `sid` shows (the artifact pane reads which artifact is picked).
     fn layout_of(&self, sid: u64) -> Option<&crate::tiles::Layout>;
 }
