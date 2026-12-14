@@ -177,6 +177,18 @@ pub(crate) fn color_of(p: &Pal, c: moe_plugins::wit_ui::Color) -> Hsla {
     }
 }
 
+/// [`color_of`] for the neutral notification colour (toasts and the title-bar chip).
+pub(crate) fn notice_color_of(p: &Pal, c: moe_core::notice::Color) -> Hsla {
+    use moe_core::notice::Color;
+    match c {
+        Color::Accent => p.acc,
+        Color::Red => p.red,
+        Color::Amber => p.amber,
+        Color::Green => p.green,
+        Color::Muted => p.subtle,
+    }
+}
+
 /// Expanded content at its full height, fading and sliding in as it opens. A measured
 /// height reveal clipped text that grew after it was measured (streamed, selectable).
 pub(super) fn reveal(id: ElementId, open: bool, content: impl IntoElement) -> AnyElement {

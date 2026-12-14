@@ -730,9 +730,10 @@ impl Moe {
         self.snap.plugin_shared.lock().unwrap_or_else(std::sync::PoisonError::into_inner).busy.contains(plugin)
     }
 
-    pub(crate) fn door_take_plugin_notes(&self) -> Vec<moe_plugins::NoteOp> {
+    pub(crate) fn door_take_plugin_notes(&self) -> Vec<moe_core::notice::NoteOp> {
         // The notes live in the plugins' shared state, a Mutex the snapshot carries: no wasm runs inside its critical sections.
-        std::mem::take(&mut self.snap.plugin_shared.lock().unwrap_or_else(std::sync::PoisonError::into_inner).notes)
+        let notes = std::mem::take(&mut self.snap.plugin_shared.lock().unwrap_or_else(std::sync::PoisonError::into_inner).notes);
+        notes.into_iter().map(crate::toast_wit::note_op).collect()
     }
 
     /// Where a click on `card #id` goes. Posted now, answered later (card #507); `None` when the Host is gone.

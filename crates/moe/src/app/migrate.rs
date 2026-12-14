@@ -5,7 +5,7 @@ use std::path::Path;
 use gpui::Context;
 use moe_acp::AgentKind;
 use moe_core::migrate::{BatchScope, ContinuationContext, SessionCandidate, select_batch, should_continue_after_migration};
-use moe_plugins::wit_ui::{Button, Color, Notification, Progress};
+use moe_core::notice::{Button, Color, Notification, Progress};
 
 use super::Moe;
 use moe_host::store;

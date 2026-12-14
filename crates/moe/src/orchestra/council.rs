@@ -9,7 +9,7 @@ use moe_host::orchestra::council::{set_fsd, budget, OverturnRefusal, ts};
 impl Moe {
     /// Turns FSD on or off and says right away what changes, since it applies to running workers too.
     pub fn toggle_fsd(&mut self, project: &Path, on: bool, cx: &mut Context<Self>) {
-        use moe_plugins::wit_ui::{Color, Notification, Progress};
+        use moe_core::notice::{Color, Notification, Progress};
         set_fsd(project, on);
         let title = self.i18n.t(if on { "fsd-toast-on" } else { "fsd-toast-off" });
         let mut body = if on { self.i18n.ta("fsd-toast-on-body", &[("k", (budget(project) / 1000).into())]) } else { self.i18n.t("fsd-toast-off-body") };

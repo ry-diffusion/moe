@@ -1,7 +1,7 @@
 use gpui::Context;
 #[cfg(test)]
 use moe_db::Card;
-use moe_plugins::wit_ui::{Button, Color, Notification, Progress};
+use moe_core::notice::{Button, Color, Notification, Progress};
 use crate::app::Moe;
 use moe_host::agent_event::UiEffect;
 use moe_host::orchestra::short;

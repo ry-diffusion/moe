@@ -16,9 +16,9 @@ impl Moe {
     pub(crate) fn integrate_toast(&mut self, effect: UiEffect, cx: &mut Context<Self>) {
         let UiEffect::Integrated { card, landed, note } = effect else { return };
         let (title, body, color) = if landed {
-            (self.i18n.ta("integrate-landed", &[("n", card.into())]), None, moe_plugins::wit_ui::Color::Green)
+            (self.i18n.ta("integrate-landed", &[("n", card.into())]), None, moe_core::notice::Color::Green)
         } else {
-            (self.i18n.ta("integrate-failed", &[("n", card.into())]), Some(note), moe_plugins::wit_ui::Color::Amber)
+            (self.i18n.ta("integrate-failed", &[("n", card.into())]), Some(note), moe_core::notice::Color::Amber)
         };
         self.notify_simple("integrate-ended", title, body, color, cx);
     }

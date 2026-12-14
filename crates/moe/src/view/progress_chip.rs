@@ -5,14 +5,14 @@ use gpui::{AnyElement, Context, Entity, FontWeight, IntoElement, Render, SharedS
 use gpui::component::Sizable as _;
 use gpui::component::button::{Button, ButtonVariants as _};
 use gpui::component::{h_flex, v_flex};
-use moe_plugins::wit_ui::Progress;
+use moe_core::notice::Progress;
 
 use crate::app::Moe;
 use crate::ph;
 use crate::theme::{Pal, z};
 use crate::theme::{SP_1, SP_2, SP_3, RAD_MD, TXT_SM, TXT_MD};
 use crate::toast::Toast;
-use crate::view::color_of;
+use crate::view::notice_color_of;
 
 /// Below this window width the chip shows only the icon and the count.
 pub(super) const NARROW_PX: f32 = 760.;
@@ -83,10 +83,10 @@ impl Render for ProgressList {
 
 /// An accent notice is just "running": the shared quiet colour, in the chip and in its list alike.
 /// Red, amber and green keep their meaning.
-fn notice_color(p: &Pal, c: moe_plugins::wit_ui::Color) -> gpui::Hsla {
+fn notice_color(p: &Pal, c: moe_core::notice::Color) -> gpui::Hsla {
     match c {
-        moe_plugins::wit_ui::Color::Accent => moe_ui::status::Status::Running.color(p),
-        c => color_of(p, c),
+        moe_core::notice::Color::Accent => moe_ui::status::Status::Running.color(p),
+        c => notice_color_of(p, c),
     }
 }
 
@@ -161,7 +161,7 @@ pub(super) fn progress_chip(items: &[&Toast], narrow: bool, many_label: String, 
 #[cfg(test)]
 mod tests {
     use gpui::{TestAppContext, VisualTestContext, px, size};
-    use moe_plugins::wit_ui::{Color, Notification};
+    use moe_core::notice::{Color, Notification};
 
     use super::*;
     use crate::app::characterization::moe;

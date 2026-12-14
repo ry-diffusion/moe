@@ -118,12 +118,12 @@ impl Moe {
                 let dir = self.mention_dir();
                 let rule = rule.as_str();
                 if rule.is_empty() {
-                    self.notify_simple("remember", self.i18n.t("mem-usage"), None, moe_plugins::wit_ui::Color::Amber, cx);
+                    self.notify_simple("remember", self.i18n.t("mem-usage"), None, moe_core::notice::Color::Amber, cx);
                 } else {
                     match moe_host::memory::append_rule(&dir, rule) {
-                        Ok(true) => self.notify_simple("remember", self.i18n.t("mem-saved"), Some(rule.to_string()), moe_plugins::wit_ui::Color::Green, cx),
-                        Ok(false) => self.notify_simple("remember", self.i18n.t("mem-exists"), Some(rule.to_string()), moe_plugins::wit_ui::Color::Muted, cx),
-                        Err(e) => self.notify_simple("remember", e.to_string(), None, moe_plugins::wit_ui::Color::Red, cx),
+                        Ok(true) => self.notify_simple("remember", self.i18n.t("mem-saved"), Some(rule.to_string()), moe_core::notice::Color::Green, cx),
+                        Ok(false) => self.notify_simple("remember", self.i18n.t("mem-exists"), Some(rule.to_string()), moe_core::notice::Color::Muted, cx),
+                        Err(e) => self.notify_simple("remember", e.to_string(), None, moe_core::notice::Color::Red, cx),
                     }
                 }
                 return;
@@ -179,14 +179,14 @@ impl Moe {
         self.ui_write(moe_proto::Command::Send { session_id: key, message: text, priority: None, images, files }, cx);
     }
 
-    pub(crate) fn notify_simple(&mut self, id: &str, title: String, body: Option<String>, color: moe_plugins::wit_ui::Color, cx: &mut Context<Self>) {
+    pub(crate) fn notify_simple(&mut self, id: &str, title: String, body: Option<String>, color: moe_core::notice::Color, cx: &mut Context<Self>) {
         self.notify(
             id,
-            moe_plugins::wit_ui::Notification {
+            moe_core::notice::Notification {
                 title,
                 body,
                 color,
-                progress: moe_plugins::wit_ui::Progress::None,
+                progress: moe_core::notice::Progress::None,
                 sticky: false,
                 buttons: vec![],
             },
@@ -215,7 +215,7 @@ impl Moe {
                 .await;
             if map.is_empty() {
                 let _ = this.update(cx, |this, cx| {
-                    this.notify_simple("map-empty", empty_msg, None, moe_plugins::wit_ui::Color::Muted, cx);
+                    this.notify_simple("map-empty", empty_msg, None, moe_core::notice::Color::Muted, cx);
                 });
                 return;
             }

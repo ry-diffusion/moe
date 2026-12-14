@@ -24,6 +24,7 @@ pub mod suggest;
 pub mod tab;
 pub mod theme;
 pub mod tiles;
+pub mod toast;
 pub mod ui;
 
 pub use moe_core::{ansi, text};

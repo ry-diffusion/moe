@@ -1,0 +1,44 @@
+//! Notification types for toasts and the title-bar progress chip (ADR 0014, ADR 0059). Plain mirrors of the plugin API's
+//! `notification`, `progress`, `button` and `color` (the wasmtime-generated ones live in `moe-plugins`), so `moe-ui` can
+//! hold the toast model and still build for wasm32 (ADR 0050). The shell converts at the plugin boundary, matching every
+//! variant, so a new WIT variant fails to compile there.
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Color {
+    Accent,
+    Red,
+    Amber,
+    Green,
+    Muted,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Progress {
+    None,
+    Indeterminate,
+    Fraction(f64),
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Button {
+    pub label: String,
+    pub action: String,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct Notification {
+    pub title: String,
+    pub body: Option<String>,
+    pub color: Color,
+    pub progress: Progress,
+    /// Stays until dismissed; otherwise it fades after a few seconds (never while it has progress).
+    pub sticky: bool,
+    pub buttons: Vec<Button>,
+}
+
+/// A notification change from a plugin, or from the app itself (plugin "Moe").
+#[derive(Clone, Debug, PartialEq)]
+pub enum NoteOp {
+    Set { plugin: String, id: String, n: Notification },
+    Dismiss { plugin: String, id: String },
+}

@@ -29,7 +29,7 @@ impl Moe {
     }
 
     /// Takes the notification changes plugins queued since the last call.
-    pub(crate) fn take_plugin_notes(&self) -> Vec<moe_plugins::NoteOp> {
+    pub(crate) fn take_plugin_notes(&self) -> Vec<moe_core::notice::NoteOp> {
         self.door_take_plugin_notes()
     }
 
