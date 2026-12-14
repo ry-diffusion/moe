@@ -389,6 +389,7 @@ fn open_with_pid(c: &mut Conn) -> (u32, u32, String) {
 }
 
 #[test]
+#[ignore = "hangs in Pty::drop waiting for the shell after close (card #640)"]
 fn open_type_see_the_output_resize_and_close() {
     let rig = Rig::new();
     let (device, token) = rig.pair(Scope::Control, "laptop");

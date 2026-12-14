@@ -15,6 +15,8 @@ pub enum Screen {
     Board(PathBuf),
     /// The empty chat that starts a new session.
     NewChat,
+    /// "What do you want to create?" (card #624).
+    Create,
 }
 
 impl Screen {
@@ -24,6 +26,7 @@ impl Screen {
             Screen::Session(k) => format!("s\t{k}"),
             Screen::Board(p) => format!("b\t{}", p.display()),
             Screen::NewChat => "n".into(),
+            Screen::Create => "c".into(),
         }
     }
 
@@ -33,6 +36,7 @@ impl Screen {
             Some(("s", k)) if !k.is_empty() => Some(Screen::Session(k.into())),
             Some(("b", p)) if !p.is_empty() => Some(Screen::Board(PathBuf::from(p))),
             None if line == "n" => Some(Screen::NewChat),
+            None if line == "c" => Some(Screen::Create),
             _ => None,
         }
     }

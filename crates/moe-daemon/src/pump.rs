@@ -183,7 +183,9 @@ fn listen(h: &HostHandle, sid: u64, generation: u64, mut events: futures::channe
     let spawned = std::thread::Builder::new().name(format!("moe-daemon-events-{sid}")).spawn(move || {
         futures::executor::block_on(async move {
             while let Some(ev) = events.next().await {
-                let step = h.call("agent_event", move |host| {
+                // Awaited, not `Ask::call`: this is already inside `block_on`, and a nested one panics (card #604: every agent event of a daemon
+                // session took this path, so the listener died on the first one and the session ended with "agent exited").
+                let step = h.call_async("agent_event", move |host| {
                     if !is_current_connection(&host.sessions, sid, generation) {
                         return None;
                     }
@@ -193,7 +195,8 @@ fn listen(h: &HostHandle, sid: u64, generation: u64, mut events: futures::channe
                         host.send_queued(sid);
                     }
                     Some(effects.len())
-                });
+                })
+                .await;
                 match step {
                     Some(Some(0)) => {}
                     Some(Some(n)) => tracing::debug!(sid, effects = n, "agent event effects only a window shows were not applied"),
