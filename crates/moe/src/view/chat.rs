@@ -6,16 +6,14 @@ use gpui::{
     AnyElement, Context, ElementId, FontWeight, Hsla, IntoElement, ObjectFit, div,
     img, relative};
 use crate::shimmer::ShimmerText;
-use gpui::component::button::Button;
 use gpui::component::{h_flex, v_flex};
-use moe_core::{Decision, Img, Item, ToolStatus};
+use moe_core::{Img, Item, ToolStatus};
 
 use crate::app::Moe;
-use moe_host::queue::QueueAction;
 use crate::ph;
 use crate::spinner::ispinner;
 use crate::theme::{Pal, z};
-use crate::theme::{SP_1, SP_2, SP_3, SP_4, SP_5, RAD_SM, RAD_MD, RAD_LG, ROW_LIST, TXT_SM, TXT_MD, TXT_BASE, TXT_HEAD, LEAD_BASE};
+use crate::theme::{SP_1, SP_2, SP_3, SP_4, RAD_MD, RAD_LG, TXT_SM, TXT_MD, TXT_BASE, TXT_HEAD, LEAD_BASE};
 use super::*;
 use moe_proto::client::ItemWindow;
 
@@ -28,54 +26,7 @@ pub(crate) fn transcript_rows(items: &moe_core::Items) -> Vec<(usize, usize)> {
 /// [`transcript_rows`] over a window: the rows of the items it holds, with absolute indices. A window that does not start at 0
 /// can begin with the tail of a row whose head is older; the caller decides what to do with that first row.
 pub(crate) fn rows_in(items: ItemWindow<'_>) -> Vec<(usize, usize)> {
-    let mut rows = vec![];
-    let mut i = items.base();
-    while i < items.len() {
-        let start = i;
-        // A Moe card is its own row; it also ends the group of other tools before it.
-        let plain = |it: &Item| matches!(it, Item::Tool(t) if !moe_host::moe_cards::is_card(t.server.as_deref(), t.name.as_deref()));
-        if matches!(items[i], Item::Tool(_)) {
-            if plain(&items[i]) {
-                while i < items.len() && plain(&items[i]) {
-                    i += 1;
-                }
-            } else {
-                i += 1;
-            }
-            rows.push((start, i));
-            continue;
-        }
-        if matches!(items[i], Item::Agent { .. }) {
-            i = agent_run_end(items, i);
-            rows.push((start, i));
-            continue;
-        }
-        if !matches!(items[i], Item::TurnEnd { .. }) {
-            rows.push((start, i + 1));
-        }
-        i += 1;
-    }
-    rows
-}
-
-/// Where the answer that starts at `from` (an `Item::Agent`) ends. One answer can be stored as two or more
-/// `Item::Agent`s (a late chunk after the turn's end opens a new one); only items that draw nothing sit
-/// between them, so the pieces are one markdown, not two (card #574). Old, already split transcripts qualify too.
-fn agent_run_end(items: ItemWindow<'_>, from: usize) -> usize {
-    let invisible = |it: &Item| matches!(it, Item::TurnEnd { .. } | Item::Orchestrator { decision: Decision::Done, .. });
-    let mut end = from + 1;
-    let mut j = end;
-    while j < items.len() && invisible(&items[j]) {
-        j += 1;
-    }
-    while j < items.len() && matches!(items[j], Item::Agent { .. }) {
-        end = j + 1;
-        j = end;
-        while j < items.len() && invisible(&items[j]) {
-            j += 1;
-        }
-    }
-    end
+    moe_ui::chat::rows_in(items, |it| matches!(it, Item::Tool(t) if moe_host::moe_cards::is_card(t.server.as_deref(), t.name.as_deref())))
 }
 
 /// The text and images of the `Item::Agent`s of one row, as one item (a row of a single item is that item).
@@ -84,36 +35,9 @@ pub(super) fn joined_agent(items: &moe_core::Items, start: usize, end: usize) ->
     joined_in(ItemWindow::whole(items), start, end)
 }
 
-/// [`joined_agent`] over a window.
-pub(super) fn joined_in(items: ItemWindow<'_>, start: usize, end: usize) -> Item {
-    let (mut text, mut images) = (String::new(), vec![]);
-    for it in items.range(start..end) {
-        if let Item::Agent { text: t, images: im } = it {
-            text.push_str(t);
-            images.extend(im.iter().cloned());
-        }
-    }
-    Item::Agent { text, images }
-}
-
-/// How to bring a list of `old` rows to `new`: `(at, old_end, new_count)` for `ListState::splice`
-/// (the footer row is always replaced), or `None` when nothing changed.
-pub(crate) fn list_splice(old: usize, new: usize) -> Option<(usize, usize, usize)> {
-    if old == new {
-        return None;
-    }
-    let keep = old.min(new).saturating_sub(1);
-    Some((keep, old, new - keep))
-}
-
-/// The most rows that arriving together still count as live messages (more is a catch-up: a refetch, a paste of history).
-const MAX_ARRIVALS: usize = 2;
-
-/// The row indices (footer excluded) that a list going from `old` to `new` rows (footer included) just gained at its tail, when that
-/// is a live arrival worth a rise; `None` for a reset, a shrink, no change or a catch-up of many rows.
-pub(crate) fn arrivals(old: usize, new: usize) -> Option<std::ops::Range<usize>> {
-    (old >= 1 && new > old && new - old <= MAX_ARRIVALS).then(|| old - 1..new - 1)
-}
+pub(super) use moe_ui::chat::joined_in;
+#[cfg(test)]
+pub(crate) use moe_ui::chat::{arrivals, list_splice};
 
 impl Moe {
     /// The orchestrator's welcome: what it does, the board at a glance, ways to start.
@@ -262,57 +186,17 @@ impl Moe {
             let _g = crate::slow::guard("transcript_rows");
             self.chat_rows(s)
         }; // once per transcript change; the row builder below reuses it
-        let count = rows.len() + 1; // + the footer (working indicator, queued messages)
         let key = (sid, self.thinking_expanded, self.view_mode);
         let (from_mirror, rev) = self.items_rev(s);
         let revealed = self.tick_reveals(s, moe_ui::motion::Motion::reduce(cx), self.ui.reveal_clock.get().unwrap_or_else(std::time::Instant::now));
         let queued_now = s.queued().filter(|m| m.system.is_none()).count();
-        let dequeued = self.ui.queued_seen.borrow_mut().insert(sid, queued_now).is_some_and(|was| was > queued_now);
-        let head = (from_mirror, rows.first().map_or_else(|| self.items_of(s).len(), |r| r.0));
-        if self.ui.list_key != Some(key) || self.ui.list_head.0 != from_mirror {
-            self.ui.list_key = Some(key);
-            self.list.reset(count);
-            self.list.set_follow_mode(gpui::FollowMode::Tail);
-        } else if head.1 < self.ui.list_head.1 {
-            // An older page entered the window: its rows go in before the first one, and the list keeps the row it was showing where it
-            // was (the splice moves the scroll anchor), so the reading position does not move.
-            let added = rows.iter().take_while(|r| r.0 < self.ui.list_head.1).count();
-            let _g = crate::slow::guard("list_prepend");
-            self.list.splice(0..0, added);
-            if let Some((at, old, new)) = list_splice(self.list.item_count(), count) {
-                self.list.splice(at..old, new);
-            }
-        } else if let Some((at, old, new)) = list_splice(self.list.item_count(), count) {
-            let _g = crate::slow::guard("list_splice");
-            if let Some(gained) = arrivals(old, count) {
-                // A message of yours or the agent's that just landed rises in; tool rows and the rest appear as before.
-                let now = std::time::Instant::now();
-                self.ui.fresh_rows.borrow_mut().retain(|_, t| now.duration_since(*t) < moe_ui::motion::ENTER_WINDOW);
-                for &(start, _) in gained.filter_map(|ix| rows.get(ix)) {
-                    if matches!(self.items_of(s)[start], Item::User { system: None, .. }) && dequeued {
-                        // It was a queued bubble a frame ago: it stays where it was and only loses the fade (card #648).
-                        self.ui.dequeued_rows.borrow_mut().insert((sid, start), now);
-                    // Only your messages rise in: an answer arrives as its first chunk and grows, and a row wrapped in the rise kept
-                    // showing that first chunk (card #645).
-                    } else if matches!(self.items_of(s)[start], Item::User { .. }) {
-                        self.ui.fresh_rows.borrow_mut().insert((sid, start), now);
-                    }
-                }
-            }
-            self.list.splice(at..old, new);
-        } else if self.ui.list_rev != rev && count >= 2 {
-            // Same rows, new text: the list keeps a row's element until it is spliced, so an answer that grew in place stayed drawn at
-            // its first chunk (card #645). Redraw the last row and the footer.
-            self.list.splice(count - 2..count, 2);
+        {
+            let _g = crate::slow::guard("list_sync");
+            let items = self.items_of(s);
+            let tail_kinds = rows.iter().rev().take(moe_ui::chat::MAX_ARRIVALS).map(|&(start, _)| (start, moe_ui::chat::RowKind::of(&items[start]))).collect();
+            let items_len = items.len();
+            self.ui.sync_chat_list(&self.list, moe_ui::chat::ChatFrame { sid, key, from_mirror, rev, rows: &rows, items_len, tail_kinds, queued_now, revealed });
         }
-        // Card #621: a frame of every answer being revealed; the row of one whose drawn text moved is redrawn (the list keeps a row's element).
-        for idx in revealed {
-            if let Some(ix) = rows.iter().position(|&(start, end)| start <= idx && idx < end).filter(|&ix| ix < self.list.item_count()) {
-                self.list.splice(ix..ix + 1, 1);
-            }
-        }
-        self.ui.list_rev = rev;
-        self.ui.list_head = head;
         self.apply_restore_scroll(sid, &rows, n_items);
         if self.ui.chat_find_open && self.ui.chat_find_wait {
             // ⌘F looks through the whole transcript: fetch the older pages (one at a time) and search again when they are all here.
@@ -348,7 +232,7 @@ impl Moe {
                         } else { row };
                         let row = if fresh { moe_ui::motion::enter(div().w_full().child(row), eid("row-in", sid << 32 | start as u64), moe_ui::motion::Kind::Rise, cx) } else { row };
                         // The top row of a window that is not the whole transcript: scrolling here asks for the page before it.
-                        if ix == 0 && this.ask_older(sid) { this.chat_older_header(row, &p) } else { row }
+                        if ix == 0 && this.ask_older(sid) { this.ui.chat_older_header(&this.i18n, row, &p) } else { row }
                     }
                     None => this.chat_footer(sid, &p, cx),
                 };
@@ -371,99 +255,12 @@ impl Moe {
         )
         .w_full()
         .h_full();
-        let find_bar = self.ui.chat_find_open.then(|| {
-            let total = self.ui.chat_find_matches.len();
-            let count_txt = if total == 0 {
-                "0 / 0".to_string()
-            } else {
-                format!("{} / {total}", self.ui.chat_find_idx + 1)
-            };
-            h_flex()
-                .id("chat-find-bar")
-                .absolute()
-                .top(z(SP_3))
-                .right(z(SP_4))
-                .w(z(310.))
-                .px(z(SP_2))
-                .py(z(SP_1))
-                .gap(z(SP_1))
-                .items_center()
-                .rounded(z(RAD_MD))
-                .bg(p_copy.card)
-                .border_1()
-                .border_color(p_copy.border)
-                .shadow(p_copy.card_shadow())
-                .on_key_down(cx.listener(|this, ev: &gpui::KeyDownEvent, window, cx| {
-                    if ev.keystroke.key == "escape" {
-                        this.close_chat_find(window, cx);
-                    }
-                }))
-                .child(div().flex_1().min_w_0().child(gpui::component::input::Input::new(&self.chat_find).small().appearance(false)))
-                .child(div().flex_none().text_size(z(TXT_SM)).text_color(p_copy.subtle).child(count_txt))
-                .child(
-                    div()
-                        .id("find-prev")
-                        .size(z(SP_5))
-                        .flex()
-                        .items_center()
-                        .justify_center()
-                        .rounded(z(RAD_SM))
-                        .cursor_pointer()
-                        .hover(move |st| st.bg(p_copy.hover))
-                        .child(icon(ph!("arrow-up"), 12., p_copy.muted))
-                        .on_click(cx.listener(|this, _, _, cx| this.step_chat_find(false, cx))),
-                )
-                .child(
-                    div()
-                        .id("find-next")
-                        .size(z(SP_5))
-                        .flex()
-                        .items_center()
-                        .justify_center()
-                        .rounded(z(RAD_SM))
-                        .cursor_pointer()
-                        .hover(move |st| st.bg(p_copy.hover))
-                        .child(icon(ph!("arrow-down"), 12., p_copy.muted))
-                        .on_click(cx.listener(|this, _, _, cx| this.step_chat_find(true, cx))),
-                )
-                .child(
-                    div()
-                        .id("find-close")
-                        .size(z(SP_5))
-                        .flex()
-                        .items_center()
-                        .justify_center()
-                        .rounded(z(RAD_SM))
-                        .cursor_pointer()
-                        .hover(move |st| st.bg(p_copy.hover))
-                        .child(icon(ph!("x"), 12., p_copy.muted))
-                        .on_click(cx.listener(|this, _, window, cx| this.close_chat_find(window, cx))),
-                )
-        });
+        let find_bar = self.ui.chat_find_bar(&self.chat_find, &p_copy, cx);
+        let latest = self.ui.chat_latest_button(tip_latest, &p_copy, cx);
         v_flex().relative().flex_1().min_h_0()
             .child(div().id("chat").flex_1().min_h_0().child(body))
             .when_some(find_bar, gpui::ParentElement::child)
-            .when(!self.ui.follow, |d| d.child(
-
-                h_flex().absolute().bottom(z(SP_3)).left_0().right_0().justify_center().child(
-                    div()
-                        .id("chat-latest")
-                        .size(z(ROW_LIST))
-                        .rounded_full()
-                        .bg(p_copy.card)
-                        .border_1()
-                        .border_color(p_copy.border)
-                        .shadow(p_copy.card_shadow())
-                        .flex()
-                        .items_center()
-                        .justify_center()
-                        .cursor_pointer()
-                        .hover(move |st| st.bg(p_copy.hover).border_color(p_copy.subtle))
-                        .tooltip(move |window, cx| gpui::component::tooltip::Tooltip::new(tip_latest.clone()).build(window, cx))
-                        .child(icon(ph!("arrow-down"), IC_MD, p_copy.text))
-                        .on_click(cx.listener(|this, _, _, cx| this.jump_to_latest(cx))),
-                ),
-            ))
+            .when_some(latest, gpui::ParentElement::child)
             .into_any_element()
     }
 
@@ -520,11 +317,6 @@ impl Moe {
         div().pt(z(top)).child(row).into_any_element()
     }
 
-    /// The first row with the "older messages" line over it.
-    fn chat_older_header(&self, row: AnyElement, p: &Pal) -> AnyElement {
-        v_flex().w_full().child(div().h(z(SP_4)).flex().justify_center().text_size(z(TXT_SM)).text_color(p.subtle).child(self.i18n.t("chat-older"))).child(row).into_any_element()
-    }
-
     /// The seed of the thinking verbs: the session and its latest user message (by absolute index, so paging does not change it).
     pub(crate) fn thinking_seed(&self, s: &dyn moe_proto::SessionRead) -> u64 {
         let items = self.items_of(s);
@@ -576,24 +368,12 @@ impl Moe {
     /// A message waiting in the queue, drawn where it will land: your bubble, a little faded, "Queued" under it and its actions (card #648).
     /// The actions show on hover and when one of them has the keyboard focus. The Host's queue commands do the work.
     fn queued_bubble(&self, sid: u64, message: &moe_proto::QueuedRead<'_>, p: &Pal, cx: &mut Context<Self>) -> AnyElement {
-        let i = &self.i18n;
         let mid = message.id;
         let group = format!("qmsg-{mid}");
-        let act = |id: &'static str, label: &str, tip: &str, action: QueueAction, cx: &mut Context<Self>| {
-            let (label, tip) = (label.to_string(), tip.to_string());
-            div().debug_selector(move || format!("{id}-{mid}")).child(Button::new(eid(id, mid)).ghost().xsmall().label(label).disabled(message.changing)
-                .opacity(0.).group_hover(group.clone(), |s| s.opacity(1.)).focus_visible(|s| s.opacity(1.))
-                .tooltip(tip)
-                .on_click(cx.listener(move |this, _, window, cx| this.queue_action(sid, mid, action, window, cx))))
-        };
         v_flex().id(eid("pending-bubble", mid)).group(group.clone()).w_full().items_end().gap(z(SP_1))
             // A full-width row like a sent message's, so the bubble keeps its 85 % width and the label sits under it, not beside it.
             .child(h_flex().w_full().justify_end().opacity(0.60).child(self.user_bubble(eid("pending-text", mid), message.text, message.images, message.files, p, cx)))
-            .child(h_flex().gap(z(SP_1)).items_center()
-                .child(act("queue-now", &i.t("queue-now"), &i.t("queue-now-tip"), QueueAction::SendNow, cx))
-                .child(act("queue-edit", &i.t("queue-edit"), &i.t("queue-edit-tip"), QueueAction::Edit, cx))
-                .child(act("queue-remove", &i.t("queue-remove"), &i.t("queue-remove-tip"), QueueAction::Remove, cx))
-                .child(div().pl(z(SP_1)).text_size(z(TXT_SM)).text_color(p.muted).child(i.t("queue-label"))))
+            .child(self.ui.queued_controls(&self.i18n, sid, mid, message.changing, group, p, cx))
             .into_any_element()
     }
 

@@ -110,6 +110,30 @@ impl Moe {
     }
 }
 
+impl moe_ui::shell::ShellActions for Moe {
+    fn queue_action(&mut self, sid: u64, mid: u64, op: moe_ui::shell::QueueOp, window: &mut Window, cx: &mut Context<Self>) {
+        use moe_ui::shell::QueueOp;
+        let action = match op {
+            QueueOp::SendNow => moe_host::queue::QueueAction::SendNow,
+            QueueOp::Edit => moe_host::queue::QueueAction::Edit,
+            QueueOp::Remove => moe_host::queue::QueueAction::Remove,
+        };
+        Moe::queue_action(self, sid, mid, action, window, cx);
+    }
+
+    fn step_chat_find(&mut self, forward: bool, cx: &mut Context<Self>) {
+        Moe::step_chat_find(self, forward, cx);
+    }
+
+    fn close_chat_find(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        Moe::close_chat_find(self, window, cx);
+    }
+
+    fn jump_to_latest(&mut self, cx: &mut Context<Self>) {
+        Moe::jump_to_latest(self, cx);
+    }
+}
+
 #[cfg(test)]
 mod pending_tests {
     use super::*;
