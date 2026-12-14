@@ -77,3 +77,46 @@ fn reduce_motion_still_marks_the_arrival_but_only_fades(cx: &mut gpui::TestAppCo
     assert_eq!(m.update(vcx, |m, _| m.fresh_rows.borrow().len()), 2, "the question and the answer");
     frames_until_still(vcx);
 }
+
+fn tool_call() -> serde_json::Value {
+    serde_json::json!({"sessionId": "s", "update": {"sessionUpdate": "tool_call", "toolCallId": "t1", "title": "Edit", "kind": "edit", "status": "completed", "content": [{"type": "diff", "path": "/w/f.rs", "oldText": "a", "newText": "b"}]}})
+}
+
+/// Opening and closing a tool card animates its height, and each ends and stops asking for frames. (Run under both settings.)
+fn tool_card(cx: &mut gpui::TestAppContext, reduce: bool) {
+    let (m, vcx, sid) = setup(cx, reduce);
+    m.update(vcx, |m, _| {
+        let mut s = m.session_mut(sid).unwrap();
+        s.t.apply(&tool_call());
+    });
+    m.update(vcx, |_, cx| cx.notify());
+    vcx.run_until_parked();
+    frames_until_still(vcx);
+    let idx = 6;
+    m.update(vcx, |m, cx| m.toggle_open(sid, idx, cx));
+    vcx.run_until_parked();
+    let n = frames_until_still(vcx);
+    if !reduce {
+        assert!(n >= 3, "opening animated over several frames, got {n}");
+    }
+    assert!(m.update(vcx, |m, _| m.open.contains(&(sid, idx))));
+    m.update(vcx, |m, cx| m.toggle_open(sid, idx, cx));
+    vcx.run_until_parked();
+    frames_until_still(vcx);
+    assert!(m.update(vcx, |m, _| !m.open.contains(&(sid, idx))));
+    for _ in 0..20 {
+        vcx.executor().advance_clock(Duration::from_millis(100));
+        vcx.run_until_parked();
+        assert_eq!(vcx.update(gpui::Window::simulate_next_frame), 0, "no frame after it ended");
+    }
+}
+
+#[gpui::test]
+fn tool_card_height_animates_and_stops(cx: &mut gpui::TestAppContext) {
+    tool_card(cx, false);
+}
+
+#[gpui::test]
+fn tool_card_under_reduce_motion_fades_and_stops(cx: &mut gpui::TestAppContext) {
+    tool_card(cx, true);
+}

@@ -218,7 +218,9 @@ impl Moe {
             Some(c) => self.moe_card_header(c, k, open, sid, idx, &p, cx),
             None => generic.into_any_element(),
         };
-        if !open {
+        // Just toggled: the body stays mounted while its height animates (opening or closing); otherwise it exists only when open.
+        let recent = self.toggled.get(&(sid, idx)).is_some_and(|t| t.elapsed() < moe_ui::motion::ENTER_WINDOW);
+        if !open && !recent {
             return v_flex().w_full().child(header).into_any_element();
         }
         let folder = format!("~/…/{} $", s.folder());
@@ -302,6 +304,7 @@ impl Moe {
                 d.child(card().children(t.diffs.iter().map(|df| diff_view(df, rel(&df.path), &p)))
                     .when(!t.images.is_empty(), |d| d.child(h_flex().p(z(10.)).gap(z(8.)).flex_wrap().children(t.images.iter().map(|im| self.thumb(im, 320., &p))))))
             });
+        let body = if recent { moe_ui::motion::reveal(body.into_any_element(), eid("tool-body", k), open, cx) } else { body.into_any_element() };
         v_flex().w_full().child(header).child(body).into_any_element()
     }
 }

@@ -349,6 +349,9 @@ impl Moe {
         if !self.open.remove(&(sid, idx)) {
             self.open.insert((sid, idx));
         }
+        let now = std::time::Instant::now();
+        self.toggled.retain(|_, t| now.duration_since(*t) < moe_ui::motion::ENTER_WINDOW);
+        self.toggled.insert((sid, idx), now);
         // The chat list caches row heights: an expanded row drawn at its old height overlaps the next ones.
         if self.current_id() == Some(sid) {
             self.list.remeasure();

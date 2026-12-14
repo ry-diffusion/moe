@@ -13,7 +13,7 @@
 use std::time::Duration;
 
 use gpui::{
-    Animation, AnimationExt as _, AnyElement, App, Global, IntoElement, SpringAnimation, SpringConfig, Styled, px,
+    Animation, AnimationExt as _, AnyElement, App, Global, IntoElement, ParentElement as _, SpringAnimation, SpringConfig, Styled, px,
 };
 
 /// A SwiftUI-style spring: `response` is the period in seconds, `damping` the ratio (1.0 = critically damped).
@@ -151,7 +151,7 @@ pub fn toggle<E: Styled + IntoElement + 'static>(el: E, id: impl Into<gpui::Elem
             .with_animation(gpui::ElementId::NamedChild(std::sync::Arc::new(id), if shown { "in" } else { "out" }.into()), Animation::new(REDUCED_FADE), move |el, t| el.opacity(from + (to - from) * t))
             .into_any_element();
     }
-    el.with_spring(id, SpringAnimation::new(kind.spring().config()).to(shown).from(false).with_epsilon(0.002), move |el, phase| {
+    el.with_spring(id, SpringAnimation::new(kind.spring().config()).to(shown).from(!shown).with_epsilon(0.002), move |el, phase| {
         let f = frame(kind, phase.0, false);
         el.opacity(f.opacity).relative().top(px(f.dy))
     })
@@ -178,10 +178,44 @@ pub fn apply_tokens(t: &mut gpui::component::MotionTokens, rem: f32) {
     t.distance_short = gpui::rems(SETTLE_DISTANCE / rem);
 }
 
+/// What [`reveal`] hands to gpui: the library's measured, clipped vertical reveal at a spring's progress.
+struct Reveal {
+    id: gpui::ElementId,
+    progress: f32,
+    child: AnyElement,
+}
+
+impl IntoElement for Reveal {
+    type Element = gpui::base::motion::MotionReveal;
+
+    fn into_element(self) -> Self::Element {
+        gpui::base::motion::MotionReveal::new(self.id, self.progress, self.child)
+    }
+}
+
+/// A card's body opening or closing: its height follows the [`SNAPPY`] spring (a measured, clipped reveal, so the content
+/// never reflows), interruptible like every spring. Under Reduce motion the height does not move: the body only fades
+/// ([`REDUCED_FADE`]). The caller keeps the body mounted until the close has had [`ENTER_WINDOW`] to finish.
+pub fn reveal(body: AnyElement, id: impl Into<gpui::ElementId>, shown: bool, cx: &App) -> AnyElement {
+    let id = id.into();
+    if Motion::reduce(cx) {
+        return toggle(gpui::div().child(body), id, Kind::Crossfade, shown, cx);
+    }
+    let inner = gpui::ElementId::NamedChild(std::sync::Arc::new(id.clone()), "reveal".into());
+    Reveal { id: inner, progress: 1., child: body }
+        .with_spring(id, SpringAnimation::new(SNAPPY.config()).to(shown).from(!shown).with_epsilon(0.002), |mut r, phase| {
+            #[cfg(test)]
+            tests::LAST.with(|l| l.set(Some(Frame { opacity: phase.0, dy: 0. })));
+            r.progress = phase.0.clamp(0., 1.);
+            r
+        })
+        .into_any_element()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
-    use gpui::{Context, InteractiveElement as _, ParentElement as _, Render, Window, div};
+    use gpui::{Context, InteractiveElement as _, Render, Window, div};
     use std::{cell::Cell, rc::Rc};
 
     thread_local! {
@@ -298,6 +332,72 @@ mod tests {
                 assert_eq!(f.dy, 0., "{kind:?} has no offset under reduce motion");
                 assert_eq!(f.opacity, p);
             }
+        }
+    }
+
+    struct RevealProbe {
+        shown: bool,
+    }
+
+    impl Render for RevealProbe {
+        fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+            let body = div().h(px(100.)).w_full().into_any_element();
+            div().w(px(200.)).child(div().debug_selector(|| "outer".into()).child(reveal(body, "rv", self.shown, cx)))
+        }
+    }
+
+    fn outer_h(vcx: &mut gpui::VisualTestContext) -> f32 {
+        vcx.debug_bounds("outer").map_or(-1., |b| b.size.height.as_f32())
+    }
+
+    #[test]
+    fn a_card_body_reveals_to_its_height_and_back_then_stops() {
+        let mut cx = gpui::TestAppContext::single();
+        let (host, vcx) = cx.add_window_view(|_, _| RevealProbe { shown: true });
+        let first = outer_h(vcx);
+        assert!(first < 100., "starts closed-ish, got {first}");
+        let mut mid = false;
+        for _ in 0..200 {
+            vcx.executor().advance_clock(Duration::from_millis(16));
+            vcx.run_until_parked();
+            let h = outer_h(vcx);
+            mid |= h > 5. && h < 95.;
+            if vcx.update(Window::simulate_next_frame) == 0 {
+                break;
+            }
+        }
+        assert!(mid, "the height passed through the middle");
+        assert_eq!(outer_h(vcx), 100.);
+        // Close: it goes back to 0 and stops.
+        host.update(vcx, |h, cx| {
+            h.shown = false;
+            cx.notify();
+        });
+        for _ in 0..200 {
+            vcx.executor().advance_clock(Duration::from_millis(16));
+            vcx.run_until_parked();
+            if vcx.update(Window::simulate_next_frame) == 0 {
+                break;
+            }
+        }
+        assert_eq!(outer_h(vcx), 0.);
+        for _ in 0..20 {
+            vcx.executor().advance_clock(Duration::from_millis(100));
+            vcx.run_until_parked();
+            assert_eq!(vcx.update(Window::simulate_next_frame), 0);
+        }
+    }
+
+    #[test]
+    fn reduce_motion_never_moves_the_height() {
+        let mut cx = gpui::TestAppContext::single();
+        cx.update(|cx| Motion::set_reduce(cx, true));
+        let (_, vcx) = cx.add_window_view(|_, _| RevealProbe { shown: true });
+        for _ in 0..40 {
+            assert_eq!(outer_h(vcx), 100., "full height from the first frame");
+            vcx.executor().advance_clock(Duration::from_millis(16));
+            vcx.run_until_parked();
+            vcx.update(Window::simulate_next_frame);
         }
     }
 
