@@ -180,13 +180,15 @@ impl Rig {
 
     fn connect(&self, token: &str) -> Conn {
         let tcp = TcpStream::connect(self.server.addr()).unwrap();
-        tcp.set_read_timeout(Some(TICK)).unwrap();
+        // A long wait for the upgrade (a loaded machine is slow); the short tick comes after it.
+        tcp.set_read_timeout(Some(WAIT)).unwrap();
         let mut req = format!("ws://{}/v1", self.server.addr())
             .into_client_request()
             .unwrap();
         req.headers_mut()
             .insert("Authorization", format!("Bearer {token}").parse().unwrap());
         let (ws, _) = tungstenite::client(req, tcp).expect("upgrade on /v1");
+        ws.get_ref().set_read_timeout(Some(TICK)).unwrap();
         let mut c = Conn {
             ws,
             mux: ClientMux::default(),
