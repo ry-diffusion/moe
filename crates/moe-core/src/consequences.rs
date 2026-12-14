@@ -32,7 +32,7 @@ pub struct Report {
     pub irreversible: bool,
     /// The cheap model's own flag: the change touches auth, network, secrets or remote exec (card #618). `None`: the report has no flag
     /// (an older one, or the model left it out), which counts as sensitive.
-    #[serde(default)]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub sensitive: Option<bool>,
 }
 

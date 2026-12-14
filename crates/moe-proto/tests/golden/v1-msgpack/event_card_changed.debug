@@ -58,6 +58,7 @@ Envelope {
                         "ship behind a flag",
                     ],
                     irreversible: false,
+                    sensitive: None,
                 },
             ),
             project: "",
