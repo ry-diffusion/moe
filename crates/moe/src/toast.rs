@@ -141,6 +141,7 @@ impl Toasts {
         }
     }
 
+    #[cfg(test)]
     /// Drops what has timed out; true when something went. Sticky toasts and anything with
     /// progress stay.
     pub fn expire(&mut self, now: u64) -> bool {
