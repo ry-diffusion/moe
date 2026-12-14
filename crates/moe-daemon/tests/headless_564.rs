@@ -8,6 +8,7 @@
 //! as a child process with a disposable `HOME` (and the plausible "autopilot" variables set, to prove none of them turns it on), and the child
 //! refuses to start unless its data directory is under that `HOME`. The store is the in-memory one (`test_db.rs`), never `moe.db`. Every wait has
 //! a ceiling and fails with a message; nothing sleeps for a guess.
+#![cfg(unix)] // the fake agent is a shell script and the data dir follows HOME only on unix; on Windows it would refuse (or touch the real one)
 
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
