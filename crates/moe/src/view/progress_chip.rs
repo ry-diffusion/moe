@@ -30,12 +30,12 @@ impl Render for ProgressList {
             .toasts
             .bar_items()
             .into_iter()
-            .map(|t| (t.plugin.clone(), t.id.clone(), t.n.title.clone(), t.n.body.clone(), t.n.progress, color_of(&p, t.n.color)))
+            .map(|t| (t.plugin.clone(), t.id.clone(), t.n.title.clone(), t.n.body.clone(), t.n.progress, notice_color(&p, t.n.color)))
             .collect();
         let close = moe.read(cx).i18n.t("progress-close");
         v_flex()
             .w(z(300.))
-            .p(z(10.))
+            .p(z(12.))
             .gap(z(8.))
             .rounded(z(10.))
             .bg(p.chrome)
@@ -80,6 +80,15 @@ impl Render for ProgressList {
     }
 }
 
+/// An accent notice is just "running": the shared quiet colour, in the chip and in its list alike.
+/// Red, amber and green keep their meaning.
+fn notice_color(p: &Pal, c: moe_plugins::wit_ui::Color) -> gpui::Hsla {
+    match c {
+        moe_plugins::wit_ui::Color::Accent => moe_ui::status::Status::Running.color(p),
+        c => color_of(p, c),
+    }
+}
+
 /// The 2 px fill under a notice: only a known fraction draws one (an indeterminate notice has the spinner).
 fn thin_bar(p: &Pal, progress: Progress, color: gpui::Hsla) -> Option<gpui::Div> {
     match progress {
@@ -94,7 +103,7 @@ fn thin_bar(p: &Pal, progress: Progress, color: gpui::Hsla) -> Option<gpui::Div>
 pub(super) fn progress_chip(items: &[&Toast], narrow: bool, many_label: String, one_label: String, moe: Entity<Moe>, p: Pal) -> AnyElement {
     let n = items.len();
     let first = items[0];
-    let color = color_of(&p, first.n.color);
+        let color = notice_color(&p, first.n.color);
     let text: Option<String> = match (n, narrow) {
         (1, false) => Some(first.n.title.clone()),
         (1, true) => None,
@@ -112,7 +121,7 @@ pub(super) fn progress_chip(items: &[&Toast], narrow: bool, many_label: String, 
         .tooltip(tip)
         .child(
             h_flex()
-                .gap(z(6.))
+                .gap(z(8.))
                 .items_center()
                 .child(moe_ui::spinner::ispinner("tb-progress-sp", crate::view::IC_SM, color))
                 .children(text.map(|t| div().min_w_0().max_w(z(180.)).truncate().text_size(z(12.)).text_color(p.muted).child(t))),

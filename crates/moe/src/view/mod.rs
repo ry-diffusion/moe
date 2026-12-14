@@ -432,15 +432,20 @@ mod busy_badge_tests {
     }
 }
 
-/// Status icon of a subagent step: spinner while running, red cross on failure, green check when done.
-pub(crate) fn step_status_icon(id: impl Into<ElementId>, size: f32, st: &moe_core::SubagentStep, p: &Pal) -> AnyElement {
-    if !st.done {
-        crate::spinner::ispinner(id, size, p.muted).into_any_element()
-    } else if st.failed {
-        icon(crate::ph!("x"), size, p.red).into_any_element()
-    } else {
-        icon(crate::ph!("check"), size, p.green).into_any_element()
+/// The shared status glyph (card #622): the spinner while running, otherwise the state's icon, all in the state's colour.
+pub(crate) fn status_icon(id: impl Into<ElementId>, size: f32, st: moe_ui::status::Status, p: &Pal) -> AnyElement {
+    let color = st.color(p);
+    match st.icon() {
+        // The spinner takes raw pixels, the icons are zoomed: scale it so a row does not shift when it finishes.
+        None => crate::spinner::ispinner(id, size * moe_ui::theme::ZOOM, color).into_any_element(),
+        Some(path) => icon(path, size, color).into_any_element(),
     }
+}
+
+/// Status icon of a subagent step: spinner while running, failure or done icon after.
+pub(crate) fn step_status_icon(id: impl Into<ElementId>, size: f32, st: &moe_core::SubagentStep, p: &Pal) -> AnyElement {
+    use moe_ui::status::Status;
+    status_icon(id, size, if !st.done { Status::Running } else if st.failed { Status::Failed } else { Status::Ok }, p)
 }
 
 /// Card #460 (ADR 0055, follow-up 1): the views read sessions through `Moe::sessions()`, not `host.sessions`. This
@@ -485,5 +490,41 @@ mod session_reads_ratchet {
         let n = count();
         // Equal, not just "at most": a read removed must lower the constant in the same commit, so it can never creep back.
         assert_eq!(n, BYPASS_READS, "{n} bypass reads in the views ({PATTERNS:?}), the ratchet holds {BYPASS_READS}: read through `Moe::sessions()`/`current()`/`current_id()`, and lower BYPASS_READS when a read goes");
+    }
+}
+
+/// Card #622: every state renders through `status_icon` in light and dark, in a box of the same size,
+/// so a row never shifts when its state changes.
+#[cfg(test)]
+mod status_icon_tests {
+    use gpui::{Context, InteractiveElement as _, IntoElement, ParentElement as _, Render, Styled as _, TestAppContext, Window, div, px};
+    use moe_ui::status::Status;
+
+    use super::{Pal, status_icon};
+
+    struct Probe(Status, bool);
+
+    impl Render for Probe {
+        fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+            let (st, dark) = (self.0, self.1);
+            div().size(px(200.)).child(div().debug_selector(|| "probe".into()).child(status_icon("probe-sp", 16., st, &Pal::new(dark))))
+        }
+    }
+
+    #[gpui::test]
+    fn each_state_draws_in_light_and_dark_in_one_box(cx: &mut TestAppContext) {
+        let mut sizes = vec![];
+        for dark in [false, true] {
+            for st in Status::ALL {
+                let (_, vcx) = cx.add_window_view(|_, _| Probe(st, dark));
+                vcx.run_until_parked();
+                let b = vcx.debug_bounds("probe").unwrap_or_else(|| panic!("{st:?} dark={dark} drew nothing"));
+                sizes.push((st, dark, b.size));
+            }
+        }
+        let first = sizes[0].2;
+        for (st, dark, s) in &sizes {
+            assert_eq!(*s, first, "{st:?} dark={dark} changes the box");
+        }
     }
 }

@@ -945,3 +945,7 @@ set-bot-delete = Delete bot
 set-bot-add = Add a bot
 set-bot-cap = { $n } of { $max } bots of your own
 set-bot-error = Could not save the bots: { $why }
+status-running = Running
+status-ok = Done
+status-failed = Failed
+status-waiting = Waiting

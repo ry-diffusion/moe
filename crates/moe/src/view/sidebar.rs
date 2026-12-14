@@ -178,10 +178,10 @@ impl Moe {
             Badge::Building => (ph!("wrench"), lane("building")),
             Badge::Validating => (ph!("list-checks"), lane("validating")),
             Badge::Review => (ph!("shield"), (self.i18n.t("badge-review"), crate::board_view::lane_accent("validating", p))),
-            Badge::Ready => (ph!("check-circle"), lane("ready")),
+            Badge::Ready => (moe_ui::status::Status::Ok.icon().unwrap_or_default(), lane("ready")),
             Badge::NeedsYou => (ph!("chat-circle"), lane("needs_you")),
             Badge::Integrating => (ph!("git-merge"), (self.i18n.t("badge-integrating"), crate::board_view::lane_accent("ready", p))),
-            Badge::Failed => (ph!("warning-circle"), (self.i18n.t("badge-failed"), p.red)),
+            Badge::Failed => (moe_ui::status::Status::Failed.icon().unwrap_or_default(), (self.i18n.t("badge-failed"), moe_ui::status::Status::Failed.color(p))),
         };
         // Icon-sized rows; the hover card carries the full lane label. Review keeps its word.
         Some(

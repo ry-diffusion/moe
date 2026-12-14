@@ -14,7 +14,6 @@ use crate::app::{Moe, TranscriptView};
 use moe_host::plugin_glue::decision_text;
 use crate::ph;
 use moe_host::session::ago;
-use crate::spinner::ispinner;
 use crate::theme::{Pal, z};
 use super::*;
 
@@ -75,11 +74,11 @@ impl Moe {
                 };
                 if !mcards.is_empty() {
                     let cards: Vec<AnyElement> = mcards.iter().enumerate().map(|(n, c)| self.moe_card_header(c, k.wrapping_add(n as u64 * 1_000_003), open, sid, idx, &p, cx)).collect();
-                    return v_flex().w_full().gap(z(6.)).children(cards).into_any_element();
+                    return v_flex().w_full().gap(z(8.)).children(cards).into_any_element();
                 }
                 v_flex()
                     .w_full()
-                    .gap(z(6.))
+                    .gap(z(8.))
                     .child(
                         h_flex()
                             .id(eid("sys", k))
@@ -95,7 +94,7 @@ impl Moe {
                     .child(reveal(
                         eid("sysc", k),
                         open && more,
-                        div().ml(z(22.)).pl(z(12.)).border_l_2().border_color(p.line).text_size(z(13.)).line_height(z(19.)).text_color(p.muted).child(self.md_view(eid("sysmd", k), text, cx)),
+                        div().ml(z(24.)).pl(z(12.)).border_l_2().border_color(p.line).text_size(z(13.)).line_height(z(19.)).text_color(p.muted).child(self.md_view(eid("sysmd", k), text, cx)),
                     ))
                     .into_any_element()
             }
@@ -129,7 +128,7 @@ impl Moe {
                             .gap(z(2.))
                             .text_size(z(13.))
                             .text_color(p.subtle)
-                            .when_some(ago_text, |d, a| d.child(div().pr(z(6.)).child(i.ta("ago", &[("t", a.into())]))))
+                            .when_some(ago_text, |d, a| d.child(div().pr(z(8.)).child(i.ta("ago", &[("t", a.into())]))))
                             .child(act("u-fork", ph!("git-fork"), i.t("u-fork")).on_click(cx.listener(move |this, _, _, cx| this.fork_at(sid, idx, cx))))
                             .child(act("u-rewind", ph!("clock"), i.t("u-rewind")).on_click(cx.listener(move |this, _, window, cx| this.open_rewind_dialog(sid, idx, window, cx))))
                             .child(act("u-retry", ph!("arrow-clockwise"), i.t("u-retry")).on_click(cx.listener(move |this, _, _, cx| this.retry(sid, idx, cx))))
@@ -181,7 +180,7 @@ impl Moe {
                 v_flex()
                     .w_full()
                     .min_w_0()
-                    .gap(z(6.))
+                    .gap(z(8.))
                     .child(
                         h_flex()
                             .gap(z(8.))
@@ -235,7 +234,7 @@ impl Moe {
                     (false, None, _) => self.i18n.t("compacted"),
                 };
                 h_flex()
-                    .gap(z(10.))
+                    .gap(z(8.))
                     .py(z(4.))
                     .child(div().flex_1().h(z(1.)).bg(p.line))
                     .child(div().text_size(z(13.)).text_color(p.subtle).child(label))
@@ -243,12 +242,12 @@ impl Moe {
                     .into_any_element()
             }
             Item::Migrated { from, to } => h_flex()
-                .gap(z(10.))
+                .gap(z(8.))
                 .py(z(4.))
                 .child(div().flex_1().h(z(1.)).bg(p.line))
                 .child(
                     h_flex()
-                        .gap(z(6.))
+                        .gap(z(8.))
                         .items_center()
                         .text_size(z(12.5))
                         .text_color(p.subtle)
@@ -259,7 +258,7 @@ impl Moe {
                 .into_any_element(),
             Item::Chapter { title } => h_flex()
                 .w_full()
-                .gap(z(10.))
+                .gap(z(8.))
                 .py(z(4.))
                 .child(div().flex_1().h(z(1.)).bg(p.line))
                 .child(
@@ -278,7 +277,7 @@ impl Moe {
             Item::TurnEnd { secs, stop } => {
                 let plan = self.items_of(s).range(0..idx).rev().take_while(|x| !matches!(x, Item::User { .. })).find_map(|x| if let Item::Plan(p) = x { Some(p) } else { None });
                 h_flex()
-                    .gap(z(6.))
+                    .gap(z(8.))
                     .text_size(z(13.))
                     .text_color(p.subtle)
                     .child(i.ta("worked-for", &[("secs", secs_text(*secs).into())]))
@@ -321,7 +320,7 @@ impl Moe {
             .w_full()
             .items_start()
             .gap(z(12.))
-            .px(z(14.))
+            .px(z(16.))
             .py(z(12.))
             .rounded(z(12.))
             .border_1()
@@ -342,7 +341,7 @@ impl Moe {
                 v_flex()
                     .flex_1()
                     .min_w_0()
-                    .gap(z(5.))
+                    .gap(z(4.))
                     .child(div().text_size(z(13.5)).font_weight(FontWeight::SEMIBOLD).text_color(tone).child(headline))
                     .child(
                         div()
@@ -357,7 +356,7 @@ impl Moe {
                         d.child(
                             h_flex()
                                 .pt(z(2.))
-                                .gap(z(6.))
+                                .gap(z(8.))
                                 .flex_wrap()
                                 .children(meta.into_iter().map(|tag| {
                                     div()
@@ -418,12 +417,12 @@ impl Moe {
                 .child(ShimmerText::new(preview(trimmed, true)).id(eid("think-sh", k)).highlight_color(p.text).duration(Duration::from_millis(3000)))
                 .into_any_element()
         } else if open {
-            div().min_w_0().truncate().font_weight(FontWeight::MEDIUM).child(i.t("thought")).into_any_element()
+            div().min_w_0().truncate().child(i.t("thought")).into_any_element()
         } else {
             h_flex()
                 .min_w_0()
-                .gap(z(6.))
-                .child(div().flex_none().font_weight(FontWeight::MEDIUM).text_color(p.muted).child(i.t("thought")))
+                .gap(z(8.))
+                .child(div().flex_none().text_color(p.muted).child(i.t("thought")))
                 .child(div().min_w_0().truncate().text_color(p.subtle).child(preview(trimmed, false)))
                 .into_any_element()
         };
@@ -432,7 +431,7 @@ impl Moe {
             .child(
                 h_flex()
                     .id(eid("th", k))
-                    .gap(z(6.))
+                    .gap(z(8.))
                     .py(z(2.))
                     .min_w_0()
                     .text_size(z(14.))
@@ -486,7 +485,7 @@ impl Moe {
             let current = tools.last().map(|t| tool_label(i, t, &base, &p, &eid("steps-sh", k)));
             let secs = s.turn_started().map_or(0, |t| t.elapsed().as_secs());
             h_flex()
-                .gap(z(6.))
+                .gap(z(8.))
                 .min_w_0()
                 .children(current)
                 .when(secs >= 60, |d| d.child(div().text_color(p.subtle).child(secs_text(secs))))
@@ -500,7 +499,7 @@ impl Moe {
         };
         let header = h_flex()
             .id(eid("steps", k))
-            .gap(z(6.))
+            .gap(z(8.))
             .rounded(z(5.))
             .py(z(2.))
             .cursor_pointer()
@@ -511,7 +510,7 @@ impl Moe {
             .child(label)
             .child(icon(if open { ph!("caret-down") } else { ph!("caret-right") }, 14., p.subtle))
             .on_click(cx.listener(move |this, _, _, cx| this.toggle_open(sid, group, cx)));
-        let mut list = v_flex().pt(z(4.)).pl(z(10.)).gap(z(2.)).border_l_1().border_color(p.line);
+        let mut list = v_flex().pt(z(4.)).pl(z(12.)).gap(z(2.)).border_l_1().border_color(p.line);
         if open {
             for (n, it) in win.range(from..to).enumerate() {
                 if let Item::Tool(t) = it {
@@ -531,7 +530,7 @@ impl Moe {
         let (from, to) = (done.saturating_sub(1) as f32 / total as f32, done as f32 / total as f32);
         v_flex()
             .gap(z(4.))
-            .p(z(14.))
+            .p(z(16.))
             .rounded(z(12.))
             .border_1()
             .border_color(p.border)
@@ -555,12 +554,12 @@ impl Moe {
             )
             .children(steps.iter().enumerate().map(|(n, st)| {
                 let marker: AnyElement = match st.status {
-                    StepStatus::Done => icon(ph!("check-circle"), 15., p.green).into_any_element(),
-                    StepStatus::Running => ispinner(eid("stepsp", k * 100 + n as u64), 15., p.muted).into_any_element(),
+                    StepStatus::Done => crate::view::status_icon("", 15., moe_ui::status::Status::Ok, &p),
+                    StepStatus::Running => crate::view::status_icon(eid("stepsp", k * 100 + n as u64), 15., moe_ui::status::Status::Running, &p),
                     StepStatus::Pending => div().size(z(13.)).m(z(1.)).rounded_full().border_1().border_color(p.subtle).into_any_element(),
                 };
                 h_flex()
-                    .gap(z(10.))
+                    .gap(z(8.))
                     .h(z(26.))
                     .text_size(z(14.))
                     .child(div().w(z(15.)).flex().justify_center().child(marker))
