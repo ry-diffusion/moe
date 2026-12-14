@@ -154,3 +154,45 @@ fn the_reveal_is_on_by_default(cx: &mut gpui::TestAppContext) {
     let (m, vcx) = moe(cx);
     assert_eq!(m.update(vcx, |m, _| m.reveal_on), std::env::var_os("MOE_STREAM_REVEAL").is_none_or(|v| v != "0"));
 }
+
+fn cpu() -> Duration {
+    // SAFETY: getrusage fills the struct we hand it.
+    let mut ru: libc::rusage = unsafe { std::mem::zeroed() };
+    unsafe { libc::getrusage(libc::RUSAGE_SELF, &raw mut ru) };
+    let tv = |t: libc::timeval| Duration::new(t.tv_sec as u64, t.tv_usec as u32 * 1000);
+    tv(ru.ru_utime) + tv(ru.ru_stime)
+}
+
+/// Card #621's CPU numbers (debug build, headless): per frame while a 6 kB answer is revealed, and per frame once idle.
+#[gpui::test]
+fn cpu_while_revealing_and_when_idle(cx: &mut gpui::TestAppContext) {
+    let (m, vcx, sid) = setup(cx, false, true);
+    for _ in 0..10 {
+        frame(&m, vcx);
+    }
+    set_running(&m, vcx, sid, true);
+    let base_idle = cpu();
+    for _ in 0..100 {
+        frame(&m, vcx);
+    }
+    let baseline = (cpu() - base_idle) / 100;
+    push(&m, vcx, sid, &"palavra código café ".repeat(300));
+    let (t0, mut frames) = (cpu(), 0u32);
+    while drawn(&m, vcx, sid).0 < drawn(&m, vcx, sid).1 {
+        frame(&m, vcx);
+        frames += 1;
+        assert!(frames < 1000);
+    }
+    let reveal = (cpu() - t0) / frames;
+    set_running(&m, vcx, sid, false);
+    for _ in 0..40 {
+        frame(&m, vcx);
+    }
+    assert!(!pending(&m, vcx));
+    let t1 = cpu();
+    for _ in 0..300 {
+        frame(&m, vcx);
+    }
+    let idle = (cpu() - t1) / 300;
+    eprintln!("CPU621: reveal {frames} frames, {reveal:?}/frame; baseline (no reveal) {baseline:?}/frame; idle after the end {idle:?}/frame");
+}
