@@ -38,7 +38,7 @@ fn mirrored() -> Vec<(Command, &'static str, &'static [&'static str])> {
             "send_message",
             &["images", "files"],
         ),
-        (Command::Stop { session_id: s("k"), end: Some(true), reason: Some(s("r")) }, "stop_session", &[]),
+        (Command::Stop { session_id: s("k"), end: Some(true), reason: Some(s("r")), lane: Some(Lane::NeedsYou) }, "stop_session", &[]),
         (Command::BoardSnapshot { project: Some(s("p")), card: Some(1), lanes: vec![Lane::Done], all: Some(true) }, "board_list", &[]),
         (Command::GetCard { card: 1, project: Some(s("p")) }, "board_list", &[]),
         // A remote caller has no lease, so `epoch` is deliberately not on the wire.

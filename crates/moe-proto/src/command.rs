@@ -123,6 +123,9 @@ pub enum Command {
         end: Option<bool>,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         reason: Option<String>,
+        /// With `end`: where the worker's card goes, `inbox` (default) or `needs_you`, in the step that drops its lease (card #615).
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        lane: Option<Lane>,
     },
     /// Archives the session, or unarchives it when it already is. With `session_ids` the whole set
     /// (`session_id` and those) shares one target: archive, unless every one already is archived.

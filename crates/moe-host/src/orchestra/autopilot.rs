@@ -264,6 +264,9 @@ pub struct TickReads {
     pub blockers: HashMap<i64, Vec<(i64, String)>>,
     /// Inbox cards proposed from `FigCraft`: a person starts them (decision text starts with `design_link::PROPOSED`).
     pub proposed: HashSet<i64>,
+    /// Inbox cards whose worker the orchestrator ended (`stop_session` end) and that nothing moved or spawned since: Autopilot
+    /// leaves them alone (card #615, ADR 0082).
+    pub stopped: HashSet<i64>,
     /// The last brief of each inbox card.
     pub briefs: HashMap<i64, String>,
 }
@@ -275,6 +278,8 @@ pub trait TickSource {
     fn open_blockers(&self, ids: &[i64]) -> moe_db::Result<HashMap<i64, Vec<(i64, String)>>>;
     /// Events of one kind per card, optionally only those whose text starts with the prefix.
     fn events_of_kind(&self, ids: &[i64], kind: &str, prefix: Option<&str>) -> moe_db::Result<HashMap<i64, Vec<moe_db::CardEvent>>>;
+    /// Of `ids`, the cards whose newest move/lease/stopped event is a stop by the orchestrator.
+    fn stopped(&self, ids: &[i64]) -> moe_db::Result<HashSet<i64>>;
 }
 
 pub struct DbSource<'a>(pub &'a moe_db::Db);
@@ -292,9 +297,12 @@ impl TickSource for DbSource<'_> {
     fn events_of_kind(&self, ids: &[i64], kind: &str, prefix: Option<&str>) -> moe_db::Result<HashMap<i64, Vec<moe_db::CardEvent>>> {
         self.0.events_of_kind(ids, kind, prefix)
     }
+    fn stopped(&self, ids: &[i64]) -> moe_db::Result<HashSet<i64>> {
+        self.0.stopped_cards(ids)
+    }
 }
 
-/// Four queries and the cards, for any number of cards (the counting test holds this to it).
+/// Five queries and the cards, for any number of cards (the counting test holds this to it).
 pub fn load_tick(src: &impl TickSource) -> moe_db::Result<TickReads> {
     let cards = src.cards()?;
     let inbox: Vec<i64> = cards.iter().filter(|c| c.lane == "inbox").map(|c| c.id).collect();
@@ -302,8 +310,9 @@ pub fn load_tick(src: &impl TickSource) -> moe_db::Result<TickReads> {
     let revs = super::Revs::from(src.revs(&open)?);
     let blockers = src.open_blockers(&open)?;
     let proposed = src.events_of_kind(&inbox, "decision", Some(crate::design_link::PROPOSED))?.into_keys().collect();
+    let stopped = src.stopped(&inbox)?;
     let briefs = src.events_of_kind(&inbox, "brief", None)?.into_iter().filter_map(|(id, ev)| Some((id, ev.into_iter().next_back()?.text))).collect();
-    Ok(TickReads { cards, revs, blockers, proposed, briefs })
+    Ok(TickReads { cards, revs, blockers, proposed, stopped, briefs })
 }
 
 /// Workers running in the project (the predicate of `Db::wip`), from its cards.
@@ -542,7 +551,7 @@ impl Host {
                 urgent: c.urgent,
                 created_at: c.created_at,
                 blocked: reads.blockers.get(&c.id).is_some_and(|b| !b.is_empty()),
-                held: self.autopilot.spawn_failed.contains(&c.id) || pending_ids.contains(&c.id) || reads.proposed.contains(&c.id),
+                held: self.autopilot.spawn_failed.contains(&c.id) || pending_ids.contains(&c.id) || reads.proposed.contains(&c.id) || reads.stopped.contains(&c.id),
             })
             .collect();
         // A card without its report waits for the orchestrator; it is told once.
@@ -1022,6 +1031,26 @@ mod host_tests {
         let moved = [card(2, &p, "inbox")];
         h.spawn_pass(&moved, &reads_for(&moved), true);
         assert!(h.autopilot.spawn_failed.is_empty(), "card 1 left the inbox");
+    }
+
+    /// Card #615: a card whose worker the orchestrator ended is held back like a failed spawn, however many passes run.
+    #[test]
+    fn a_card_the_orchestrator_stopped_is_not_picked_pass_after_pass() {
+        let _one = ONE_AT_A_TIME.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+        let mut h = Host::new();
+        let p = PathBuf::from("/p");
+        let cards = [card(1, &p, "inbox"), card(2, &p, "inbox")];
+        let mut reads = reads_for(&cards);
+        reads.stopped.insert(1);
+        for _ in 0..3 {
+            assert_eq!(h.spawn_pass(&cards, &reads, true).pick.map(|(id, _)| id), Some(2));
+        }
+        let only = [card(1, &p, "inbox")];
+        let mut reads = reads_for(&only);
+        reads.stopped.insert(1);
+        assert_eq!(h.spawn_pass(&only, &reads, true).pick, None, "nothing else to start: nothing starts");
+        reads.stopped.clear();
+        assert_eq!(h.spawn_pass(&only, &reads, true).pick.map(|(id, _)| id), Some(1), "a later move or spawn clears the mark");
     }
 
     #[test]

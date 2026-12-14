@@ -144,13 +144,17 @@ mod tests {
             self.reads.set(self.reads.get() + 1);
             Ok(ids.iter().map(|id| (*id, vec![moe_db::CardEvent { id: *id, card_id: *id, at: 0, kind: kind.into(), text: format!("t{id}") }])).collect())
         }
+        fn stopped(&self, ids: &[i64]) -> moe_db::Result<HashSet<i64>> {
+            self.reads.set(self.reads.get() + 1);
+            Ok(ids.iter().copied().collect())
+        }
     }
 
     fn board(n: i64) -> Vec<Card> {
         (1..=n).map(|id| Card { id, project: "/p".into(), lane: ["inbox", "ready", "building", "done"][(id % 4) as usize].into(), ..Default::default() }).collect()
     }
 
-    /// The reads of a tick do not grow with the board: 5 queries for 4 cards and for 4000.
+    /// The reads of a tick do not grow with the board: 6 queries for 4 cards and for 4000.
     #[test]
     fn a_tick_reads_a_constant_number_of_times_whatever_the_card_count() {
         let counts: Vec<usize> = [4, 40, 4000]
@@ -159,11 +163,11 @@ mod tests {
                 let fake = Fake { cards: board(n), reads: Cell::new(0) };
                 let reads = load_tick(&fake).unwrap();
                 assert_eq!(reads.cards.len(), n as usize);
-                assert!(!reads.briefs.is_empty() && !reads.proposed.is_empty() && !reads.blockers.is_empty());
+                assert!(!reads.briefs.is_empty() && !reads.proposed.is_empty() && !reads.blockers.is_empty() && !reads.stopped.is_empty());
                 fake.reads.get()
             })
             .collect();
-        assert_eq!(counts, [5, 5, 5], "one read per kind of data, not per card");
+        assert_eq!(counts, [6, 6, 6], "one read per kind of data, not per card");
     }
 
     #[test]
