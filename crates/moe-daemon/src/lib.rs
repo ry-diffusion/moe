@@ -20,6 +20,7 @@ pub mod remote;
 pub mod secret;
 pub mod service;
 pub mod streams;
+pub mod term_stream;
 
 use std::path::PathBuf;
 

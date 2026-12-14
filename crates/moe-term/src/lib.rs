@@ -1,6 +1,9 @@
 //! Terminal backend for Moe's side panel. No UI: the app renders [`Grid`].
 
 mod keys;
+mod raw;
+
+pub use raw::RawPty;
 
 pub use keys::{key_bytes, key_bytes_mode};
 

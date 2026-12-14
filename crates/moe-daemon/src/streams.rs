@@ -14,12 +14,13 @@
 //!   not open is refused and counted ([`Mux::strays`]), so a buggy client cannot make the daemon do work per frame for nothing.
 
 use std::collections::{BTreeMap, HashMap};
+use std::path::PathBuf;
 use std::sync::{Arc, Mutex, PoisonError};
 
 use moe_proto::wire::StreamFrame;
 use moe_proto::{ErrorCode, Event, ProtoError, StreamOpened};
 
-pub use moe_proto::mux::{DEFAULT_CREDIT_WINDOW, MAX_STREAM_CHUNK};
+pub use moe_proto::mux::{DEFAULT_CREDIT_WINDOW, MAX_STREAM_CHUNK, TERM_KIND};
 
 use crate::policy::Scope;
 
@@ -38,6 +39,11 @@ pub trait Backend: Send {
     fn read(&mut self, max: usize) -> Read;
     /// How many of the bytes written have now been dealt with (the client may send that many more).
     fn consumed(&mut self) -> usize;
+    /// Resizes the terminal behind the stream (kinds that are not a terminal refuse).
+    fn resize(&mut self, cols: u16, rows: u16) -> Result<(), ProtoError> {
+        let _ = (cols, rows);
+        Err(ProtoError::new(ErrorCode::BadRequest, "this stream is not a terminal"))
+    }
 }
 
 /// What a backend has for the client.
@@ -55,15 +61,25 @@ pub trait Kinds: Send + Sync {
     fn need(&self, kind: &str) -> Option<Scope>;
     /// Starts one (`port` is the one the client named, for kinds that have one).
     fn open(&self, kind: &str, port: u16) -> Result<Box<dyn Backend>, ProtoError>;
+    /// Like [`Self::open`], for kinds that start in one of the Host's project folders (`roots`): the terminal (#608).
+    fn open_in(&self, kind: &str, port: u16, roots: &[PathBuf]) -> Result<Box<dyn Backend>, ProtoError> {
+        let _ = roots;
+        self.open(kind, port)
+    }
 }
 
-/// The kinds of a normal build. There is none yet: terminals (#608) and forwards (#607) register here. Test builds add the test kinds.
+/// The project folders of the Host, read when a stream opens.
+pub type Roots = Arc<dyn Fn() -> Vec<PathBuf> + Send + Sync>;
+
+/// The kinds of a normal build: the terminal (#608; forwards, #607, register here too). Test builds add the test kinds.
 #[derive(Default)]
 pub struct Builtin;
 
 impl Kinds for Builtin {
     fn need(&self, kind: &str) -> Option<Scope> {
-        let _ = kind;
+        if kind == TERM_KIND {
+            return Some(Scope::Control);
+        }
         #[cfg(any(test, feature = "test-streams"))]
         return test_kinds::need(kind);
         #[cfg(not(any(test, feature = "test-streams")))]
@@ -77,6 +93,13 @@ impl Kinds for Builtin {
             return Ok(b);
         }
         Err(ProtoError::new(ErrorCode::NotAvailable, format!("stream kind {kind:?} is not served by this daemon")))
+    }
+
+    fn open_in(&self, kind: &str, port: u16, roots: &[PathBuf]) -> Result<Box<dyn Backend>, ProtoError> {
+        if kind == TERM_KIND {
+            return crate::term_stream::open(roots);
+        }
+        self.open(kind, port)
     }
 }
 
@@ -169,6 +192,8 @@ pub struct Pumped {
     pub events: Vec<Event>,
     /// A stream sent something and may have more: come back soon.
     pub busy: bool,
+    /// The kinds of the streams that ended on their own this tick (for the audit).
+    pub ended: Vec<String>,
 }
 
 /// The streams of one connection.
@@ -179,11 +204,26 @@ pub struct Mux {
     streams: BTreeMap<u32, Open>,
     next_id: u32,
     strays: u32,
+    roots: Option<Roots>,
+}
+
+/// Why a resize was not done.
+#[derive(Debug, PartialEq, Eq)]
+pub enum ResizeError {
+    Fault(Fault),
+    Refused(ProtoError),
 }
 
 impl Mux {
     pub fn new(device: &str, cfg: StreamsConfig, registry: Arc<Registry>) -> Self {
-        Self { device: device.to_string(), cfg, registry, streams: BTreeMap::new(), next_id: 1, strays: 0 }
+        Self { device: device.to_string(), cfg, registry, streams: BTreeMap::new(), next_id: 1, strays: 0, roots: None }
+    }
+
+    /// The Host's project folders, for the kinds that start in one.
+    #[must_use]
+    pub fn with_roots(mut self, roots: Option<Roots>) -> Self {
+        self.roots = roots;
+        self
     }
 
     /// Frames for unknown streams so far; the connection closes past [`MAX_STRAY_FRAMES`].
@@ -215,7 +255,8 @@ impl Mux {
             .registry
             .acquire(&self.device, self.cfg.max_per_device)
             .ok_or_else(|| ProtoError::new(ErrorCode::Busy, format!("this device already has {} streams open", self.cfg.max_per_device)))?;
-        let backend = self.cfg.kinds.open(kind, port)?;
+        let roots = self.roots.as_ref().map_or_else(Vec::new, |r| r());
+        let backend = self.cfg.kinds.open_in(kind, port, &roots)?;
         let id = self.next_id;
         self.next_id = self.next_id.wrapping_add(1).max(1);
         let window = self.cfg.window;
@@ -229,6 +270,18 @@ impl Mux {
     /// The client closed `stream`. `false` when it was not open.
     pub fn close(&mut self, stream: u32) -> bool {
         self.streams.remove(&stream).is_some()
+    }
+
+    /// Closes every stream (the connection is ending, or its device was revoked): their backends are dropped now.
+    pub fn close_all(&mut self) {
+        self.streams.clear();
+    }
+
+    /// Resizes the terminal `stream` (the size is range-checked by the backend, so a bad one is refused and the stream goes on).
+    pub fn resize(&mut self, scope: Scope, stream: u32, cols: u16, rows: u16) -> Result<(), ResizeError> {
+        self.allowed(stream, scope).map_err(ResizeError::Fault)?;
+        let Some(s) = self.streams.get_mut(&stream) else { return Err(ResizeError::Fault(self.stray(stream))) };
+        s.backend.resize(cols, rows).map_err(ResizeError::Refused)
     }
 
     /// The fault for a request about a stream that is not open; counts a stray.
@@ -329,7 +382,9 @@ impl Mux {
             }
         }
         for (id, reason) in ended {
-            self.streams.remove(&id);
+            if let Some(s) = self.streams.remove(&id) {
+                out.ended.push(s.kind);
+            }
             out.events.push(Event::StreamClosed { stream: id, reason });
         }
         out

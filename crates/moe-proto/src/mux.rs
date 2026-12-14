@@ -25,6 +25,27 @@ pub const MAX_STREAM_CHUNK: usize = 16 * 1024;
 /// Credit never grows past this, so a peer cannot overflow the counter by granting forever.
 const MAX_CREDIT: u64 = 16 * 1024 * 1024;
 
+/// The stream kind of a remote terminal (card #608): raw bytes in, raw bytes out, and the control scope (ADR 0078).
+pub const TERM_KIND: &str = "term";
+/// A terminal's columns and rows are at least this and at most [`MAX_TERM_DIM`]; the daemon refuses a resize outside it.
+pub const MIN_TERM_DIM: u16 = 1;
+pub const MAX_TERM_DIM: u16 = 1000;
+
+/// The `OpenStream` command that opens a remote terminal (`port` is not used by this kind).
+pub fn term_open() -> Command {
+    Command::OpenStream { port: 0, kind: Some(TERM_KIND.into()) }
+}
+
+/// The name a terminal stream goes by in `TermResize` (whose `tab` is a string): `stream:<id>`.
+pub fn term_tab(stream: u32) -> String {
+    format!("stream:{stream}")
+}
+
+/// The stream id a `TermResize` tab names, or `None` for a tab of the Host's own (a local terminal).
+pub fn term_stream_of(tab: &str) -> Option<u32> {
+    tab.strip_prefix("stream:")?.parse().ok()
+}
+
 /// What the caller puts on the socket.
 #[derive(Clone, Debug, PartialEq)]
 pub enum Out {
@@ -43,6 +64,8 @@ pub enum MuxError {
     Overrun(u32),
     /// A frame whose sequence number is not the next one.
     OutOfOrder { stream: u32, want: u32, got: u32 },
+    /// A terminal size outside [`MIN_TERM_DIM`]..=[`MAX_TERM_DIM`].
+    BadSize { cols: u16, rows: u16 },
 }
 
 impl std::fmt::Display for MuxError {
@@ -51,6 +74,7 @@ impl std::fmt::Display for MuxError {
             MuxError::UnknownStream(s) => write!(f, "stream {s} is not open"),
             MuxError::Overrun(s) => write!(f, "stream {s}: the peer sent more than its credit"),
             MuxError::OutOfOrder { stream, want, got } => write!(f, "stream {stream}: frame {got} where {want} was expected"),
+            MuxError::BadSize { cols, rows } => write!(f, "a terminal of {cols}x{rows} is outside {MIN_TERM_DIM}..={MAX_TERM_DIM}"),
         }
     }
 }
@@ -195,6 +219,19 @@ impl ClientMux {
         let n = data.len().min(window.saturating_sub(s.tx.len()));
         s.tx.extend(&data[..n]);
         Ok(n)
+    }
+
+    /// Queues a `TermResize` for the terminal `stream`; refused here when the size is outside the range the daemon accepts.
+    pub fn resize_term(&mut self, stream: u32, cols: u16, rows: u16) -> Result<(), MuxError> {
+        if !self.is_open(stream) {
+            return Err(MuxError::UnknownStream(stream));
+        }
+        let ok = (MIN_TERM_DIM..=MAX_TERM_DIM).contains(&cols) && (MIN_TERM_DIM..=MAX_TERM_DIM).contains(&rows);
+        if !ok {
+            return Err(MuxError::BadSize { cols, rows });
+        }
+        self.out.push(Out::Command(Command::TermResize { tab: term_tab(stream), cols, rows }));
+        Ok(())
     }
 
     /// Closes `stream` from this side: forgets it and queues `CloseStream`.
