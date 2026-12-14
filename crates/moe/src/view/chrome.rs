@@ -230,7 +230,7 @@ impl Moe {
             (!items.is_empty()).then(|| {
                 let one = i.ta("progress-one", &[("title", items[0].n.title.as_str().into())]);
                 let many = i.ta("progress-many", &[("n", (items.len() as i64).into())]);
-                super::progress_chip::progress_chip(&items, viewport < z(super::progress_chip::NARROW_PX), many, one, cx.entity(), p)
+                super::progress_chip::progress_chip(&items, viewport < z(super::progress_chip::NARROW_PX), many, one, cx.entity(), Some(self.pop_state(crate::app::exits::Pop::Progress)), p)
             })
         };
         #[cfg(target_os = "macos")]
@@ -254,8 +254,15 @@ impl Moe {
                             // Memory only: the stats were read on the plugin tick (card #302).
                             let rows = moe_host::iostats::slowest(6).into_iter().map(|s| (s.what, i.ta("slow-io-row", &[("ms", s.max_ms.into()), ("n", s.count.into())]))).collect();
                             let pop = super::popovers::SlowIoPopover { title: i.t("slow-io"), body: i.t("slow-io-body"), slowest_title: i.t("slow-io-slowest"), rows };
+                            let (open, leaving) = self.pop_state(crate::app::exits::Pop::SlowIo);
+                            let moe = cx.entity();
                             d.child(
                                 gpui::component::popover::Popover::new("slow-io-popover")
+                                    .open(open)
+                                    .on_open_change(move |open, _, cx| {
+                                        let open = *open;
+                                        moe.update(cx, |this, cx| this.pop_set(crate::app::exits::Pop::SlowIo, open, cx));
+                                    })
                                     .anchor(gpui::Anchor::TopRight)
                                     .appearance(false)
                                     .trigger(
@@ -263,7 +270,7 @@ impl Moe {
                                     )
                                     .content(move |_, _, cx| {
                                         let e = cx.new(|_| pop.clone());
-                                        moe_ui::motion::enter(gpui::div().child(e), "slow-io-in", moe_ui::motion::Kind::Slide, cx)
+                                        moe_ui::motion::leaving(gpui::div().child(e), "slow-io-in", moe_ui::motion::Kind::Slide, !leaving, cx)
                                     }),
                             )
                         })
