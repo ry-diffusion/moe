@@ -34,7 +34,8 @@ fn the_idea_becomes_a_plan_and_nothing_is_written_before_the_yes(cx: &mut TestAp
     std::fs::create_dir_all(&folder).unwrap();
     std::fs::write(folder.join("mine"), "x").unwrap();
     m.update(vcx, super::super::Moe::create_confirm);
-    vcx.run_until_parked();
+    // The Host answers on its own thread: settle waits for it (run_until_parked alone flaked under a loaded gate).
+    super::settle(&m, vcx);
     m.read_with(vcx, |m, _| {
         let c = m.create.as_ref().unwrap();
         assert!(matches!(c.stage, Stage::Plan(_)) && c.error.is_some(), "back to the plan with a sentence");
