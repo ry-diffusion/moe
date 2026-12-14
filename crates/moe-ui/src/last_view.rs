@@ -50,6 +50,23 @@ impl LastView {
     }
 }
 
+/// The restored chat's rows are built: scrolls `list` to where the reader was, unless the transcript grew meanwhile (then the end is where
+/// the news is) or they were at the end. `rows` are the chat's rows as absolute item ranges, `items` the transcript's length.
+pub fn restore_scroll(list: &gpui::ListState, mark: ScrollMark, rows: &[(usize, usize)], items: usize) {
+    if mark.follow || mark.items != items {
+        return;
+    }
+    let Some(ix) = rows.iter().position(|&(start, end)| start <= mark.item && mark.item < end.max(start + 1)) else { return };
+    list.scroll_to(gpui::ListOffset { item_ix: ix, offset_in_item: gpui::px(mark.offset) });
+}
+
+/// Where `list` is now, in transcript items (the rows' absolute start), for the shell to remember.
+pub fn scroll_mark_of(list: &gpui::ListState, rows: &[(usize, usize)], items: usize) -> Option<ScrollMark> {
+    let top = list.logical_scroll_top();
+    let &(item, _) = rows.get(top.item_ix)?;
+    Some(ScrollMark { item, offset: f32::from(top.offset_in_item), items, follow: list.is_following_tail() })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
