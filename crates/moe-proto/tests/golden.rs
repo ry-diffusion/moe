@@ -384,11 +384,15 @@ fn an_item_with_an_image_goes_by_hash() {
 /// optional, so a reply saved without one reads and is written back without the field.
 #[test]
 fn a_bot_reply_is_a_new_item_variant() {
-    let item = Item::BotReply { bot: s("fujoshi"), name: s("Fujoshi"), avatar: Some(s("F")), text: s("Oi!") };
+    let item = Item::BotReply { bot: s("fujoshi"), name: s("Fujoshi"), avatar: Some(s("F")), text: s("Oi!"), at: 0, tools: 0 };
     golden("event_item_appended_bot_reply", &ev(Event::ItemAppended { session_id: s("a1b2c3"), index: 5, item }));
     let no_avatar: Item = serde_json::from_str(r#"{"BotReply":{"bot":"moe","name":"Moe","text":"ok"}}"#).unwrap();
-    assert_eq!(no_avatar, Item::BotReply { bot: s("moe"), name: s("Moe"), avatar: None, text: s("ok") });
+    assert_eq!(no_avatar, Item::BotReply { bot: s("moe"), name: s("Moe"), avatar: None, text: s("ok"), at: 0, tools: 0 });
     assert!(serde_json::to_value(&no_avatar).unwrap()["BotReply"].get("avatar").is_none(), "an absent avatar is not written");
+    // Card #647: the hour and the folded tool count are additive too; zero is not written, and a reply from before reads as zero.
+    assert!(serde_json::to_value(&no_avatar).unwrap()["BotReply"].get("at").is_none() && serde_json::to_value(&no_avatar).unwrap()["BotReply"].get("tools").is_none());
+    let timed: Item = serde_json::from_str(r#"{"BotReply":{"bot":"project:/p","name":"Projeto A","text":"ok","at":1700000000,"tools":5}}"#).unwrap();
+    assert_eq!(timed, Item::BotReply { bot: s("project:/p"), name: s("Projeto A"), avatar: None, text: s("ok"), at: 1_700_000_000, tools: 5 });
 }
 
 /// Card #478: the board extras are additive. A card from before them decodes with the defaults, a card without them

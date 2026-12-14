@@ -5,6 +5,7 @@
 //! Views that still read the shell's `Moe` entity stay in `crates/moe` until card #355.
 
 pub mod exit;
+pub mod group_chat;
 pub mod mirror;
 pub mod avatar;
 pub mod avatar_art;
@@ -15,6 +16,7 @@ pub mod platform;
 pub mod shimmer;
 pub mod spinner;
 pub mod status;
+pub mod tab;
 pub mod theme;
 pub mod tiles;
 

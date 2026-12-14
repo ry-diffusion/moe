@@ -65,6 +65,12 @@ impl FooterAction {
 }
 
 impl Moe {
+    /// The name the user's messages carry in a group chat: the footer's.
+    pub(crate) fn user_first_name(&self) -> String {
+        let login = std::env::var("USER").ok();
+        account_name(system_full_name(login.as_deref()).as_deref(), login.as_deref(), &self.i18n.t("sb-account-fallback"))
+    }
+
     /// The footer's avatar (cards #626 and #643): the mascot of the first bot, in place of the letter. It thinks while any
     /// conversation is working and goes back to idle (and eventually to sleep) when none is.
     fn footer_avatar(&self, bot: &str, cx: &mut Context<Self>) -> AnyElement {
@@ -120,11 +126,14 @@ fn menu(entity: Entity<Moe>, archived: usize) -> impl Fn(PopupMenu, &mut Window,
             let e = entity.clone();
             menu.item(PopupMenuItem::new(label).on_click(move |_, window, cx| e.update(cx, |m, cx| a.run(m, window, cx))))
         };
-        menu = menu.item(PopupMenuItem::label(talk));
-        for b in bots {
-            menu = item(format!("@{b}"), FooterAction::TalkTo(b), menu);
+        // In the tabs window the Fujoshi is already in every chat (card #647): "Talk to a bot" is only for the rollback screen.
+        if !crate::app::tabs_enabled() {
+            menu = menu.item(PopupMenuItem::label(talk));
+            for b in bots {
+                menu = item(format!("@{b}"), FooterAction::TalkTo(b), menu);
+            }
+            menu = menu.separator();
         }
-        menu = menu.separator();
         if archived > 0 {
             menu = item(arch, FooterAction::Archived, menu);
         }
@@ -139,19 +148,20 @@ impl Moe {
         let login = std::env::var("USER").ok();
         let name = account_name(system_full_name(login.as_deref()).as_deref(), login.as_deref(), &i.t("sb-account-fallback"));
         let bot = self.door_bots().first().map_or_else(|| "Moe".to_string(), |b| b.name.clone());
+        let tabs = crate::app::tabs_enabled();
         let archived = self.sessions().all().filter(|s| s.archived()).count();
         let who = Button::new("sb-account")
             .ghost()
             .small()
             .w_full()
-            .tooltip(format!("{name} · {bot}"))
+            .tooltip(if tabs { name.clone() } else { format!("{name} · {bot}") })
             .child(
                 h_flex()
                     .w_full()
                     .gap(z(8.))
                     .items_center()
                     .child(self.footer_avatar(&bot, cx))
-                    .child(div().flex_1().min_w_0().truncate().text_size(z(13.5)).text_color(p.text).child(format!("{name} · {bot}")))
+                    .child(div().flex_1().min_w_0().truncate().text_size(z(13.5)).text_color(p.text).child(if tabs { name.clone() } else { format!("{name} · {bot}") }))
                     .child(icon(ph!("caret-down"), 11., p.muted)),
             )
             .dropdown_menu_with_anchor(gpui::Anchor::BottomLeft, menu(cx.entity(), archived));

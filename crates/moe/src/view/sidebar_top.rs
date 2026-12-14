@@ -80,7 +80,8 @@ pub(super) fn new_menu(entity: Entity<Moe>) -> impl Fn(PopupMenu, &mut Window, &
             let m = entity.read(cx);
             (m.door_bots().iter().map(|b| b.name.clone()).collect::<Vec<_>>(), m.i18n.t("sb-footer-talk"))
         };
-        if !bots.is_empty() {
+        // No "talk to a bot" in the tabs window: the Fujoshi is in every chat (card #647).
+        if !bots.is_empty() && !crate::app::tabs_enabled() {
             menu = menu.separator().item(PopupMenuItem::label(talk));
             for b in bots {
                 let e = entity.clone();

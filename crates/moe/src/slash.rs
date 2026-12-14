@@ -27,6 +27,19 @@ pub fn popup(text: &str) -> Option<(char, &str)> {
     word.strip_prefix('@').map(|q| ('@', q))
 }
 
+/// The "@" being typed in a group chat (card #647): where its "@" is and what follows it, when that is the start of some participant's
+/// name. The name may have spaces ("@Projeto A"), so the query is everything after the last "@" that opens a word, as long as a name still
+/// starts with it. `None` when the text ends in a completed name plus more words, or no "@" opens a word.
+pub fn group_query<'a>(text: &'a str, names: &[String]) -> Option<(usize, &'a str)> {
+    let at = text.char_indices().rev().find(|&(i, c)| c == '@' && (i == 0 || text[..i].chars().next_back().is_some_and(char::is_whitespace)))?.0;
+    let q = &text[at + 1..];
+    if q.contains('\n') {
+        return None;
+    }
+    let lower = q.to_lowercase();
+    names.iter().any(|n| n.to_lowercase().starts_with(&lower)).then_some((at, q))
+}
+
 /// Commands matching `q`: names that start with it first, then names that contain it, then
 /// names holding its letters in order (fuzzy).
 pub fn filter<'a>(cmds: &'a [Cmd], q: &str) -> Vec<&'a Cmd> {
@@ -97,7 +110,11 @@ impl Moe {
             return vec![];
         }
         let text = self.composer.read(cx).value().to_string();
-        let Some((mark, q)) = popup(&text) else { return vec![] };
+        let Some((mark, q, at)) = self.popup_of(&text) else { return vec![] };
+        if mark == '@' && at.is_some() {
+            // A group chat (card #647): "@" lists the participants you can call, the projects and the Fujoshi.
+            return self.group_items(q);
+        }
         if mark == '@' {
             // The bots come first and need no listing; the files wait for theirs (card #616).
             let cached = self.mention_cache.get(&self.mention_dir());
@@ -138,8 +155,11 @@ impl Moe {
     pub fn slash_pick(&mut self, idx: usize, window: &mut Window, cx: &mut Context<Self>) {
         let Some(c) = self.slash_items(cx).into_iter().nth(idx) else { return };
         let text = self.composer.read(cx).value().to_string();
-        let mark = popup(&text).map_or('/', |(m, _)| m);
-        let value = complete(&text, mark, &c.name);
+        let (mark, at) = self.popup_of(&text).map_or(('/', None), |(m, _, at)| (m, at));
+        let value = match at {
+            Some(at) => format!("{}@{} ", &text[..at], c.name),
+            None => complete(&text, mark, &c.name),
+        };
         self.slash_open = false;
         self.composer.update(cx, |s, cx| {
             crate::app::fill_composer(s, value, window, cx);
@@ -195,6 +215,18 @@ mod tests {
         assert_eq!(popup("a@b.com"), None);
         assert_eq!(popup("mail a@"), None);
         assert_eq!(popup("@src/a now"), None);
+    }
+
+    #[test]
+    fn a_group_query_runs_through_the_spaces_of_a_name() {
+        let names = vec!["Projeto A".to_string(), "Fujoshi".to_string()];
+        assert_eq!(group_query("@", &names), Some((0, "")));
+        assert_eq!(group_query("oi @Proj", &names), Some((3, "Proj")));
+        assert_eq!(group_query("@projeto a", &names), Some((0, "projeto a")), "the space belongs to the name");
+        assert_eq!(group_query("@Projeto A faz isso", &names), None, "a whole name and more words: the popup is over");
+        assert_eq!(group_query("a@b", &names), None);
+        assert_eq!(group_query("@Projeto\nA", &names), None);
+        assert_eq!(group_query("@zzz", &names), None);
     }
 
     #[test]

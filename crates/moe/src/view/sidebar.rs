@@ -17,22 +17,27 @@ use super::session_index::{NO_BRANCH, SessionIndex};
 /// The project's discovered icon (Orca-style, resolved in the background), else a
 /// colored initial.
 fn project_icon(dir: &std::path::Path, found: Option<&PathBuf>, p: &Pal) -> AnyElement {
+    project_icon_sized(dir, found, p, 18.)
+}
+
+/// [`project_icon`] at `size` points (the group chat draws it as a message's avatar).
+pub(super) fn project_icon_sized(dir: &std::path::Path, found: Option<&PathBuf>, p: &Pal, size: f32) -> AnyElement {
     if let Some(f) = found {
-        return img(f.clone()).size(z(18.)).rounded(z(5.)).flex_none().into_any_element();
+        return img(f.clone()).size(z(size)).rounded(z(size * 0.28)).flex_none().into_any_element();
     }
     let name = dir.file_name().map_or_default(|n| n.to_string_lossy().into_owned());
     let hues = [0.02, 0.08, 0.13, 0.33, 0.52, 0.6, 0.75, 0.9];
     let hue = hues[(hash(&name) % hues.len() as u64) as usize];
     let bg = gpui::hsla(hue, 0.55, if p.dark { 0.45 } else { 0.55 }, 1.);
     div()
-        .size(z(18.))
+        .size(z(size))
         .flex_none()
-        .rounded(z(5.))
+        .rounded(z(size * 0.28))
         .bg(bg)
         .flex()
         .items_center()
         .justify_center()
-        .text_size(z(11.))
+        .text_size(z(size * 0.6))
         .font_weight(FontWeight::BOLD)
         .text_color(gpui::white())
         .child(name.chars().next().map_or_default(|c| c.to_uppercase().to_string()))
@@ -247,7 +252,10 @@ impl Moe {
         // Pre-collect visible session order so Shift+Click selects the exact contiguous visual range.
         let ix = SessionIndex::build(self.sessions().all());
         let mut vis_ids: Vec<u64> = vec![];
-        for proj in self.projects() {
+        // The Chat tab lists chats, not projects (card #647).
+        let chat_tab = self.tab() == moe_ui::tab::MainTab::Chat;
+        let projects: &[PathBuf] = if chat_tab { &[] } else { self.projects() };
+        for proj in projects {
             if self.collapsed.contains(proj) {
                 continue;
             }
@@ -278,7 +286,7 @@ impl Moe {
         // Once per render, not per worktree × session: that scan was ~25% of the main thread while agents animate.
         let now = jiff::ZonedDateTime::now();
         let live = live_cwds(self.sessions().all().map(|s| (s.cwd(), s.archived())));
-        for (n, proj) in self.projects().iter().enumerate() {
+        for (n, proj) in projects.iter().enumerate() {
             let name = self.project_name(proj);
             let folded = self.collapsed.contains(proj);
             let (busy, on) = {
@@ -540,6 +548,17 @@ impl Moe {
                     }
                 }
             }
+            // The project's sessions that came from a group chat sit here too, marked with the chat they belong to (card #647).
+            if super::sidebar_tabs::shown() {
+                for s in self.sessions().all().filter(|s| !s.archived() && s.cwd() == proj.as_path() && s.parent().is_some_and(|c| self.is_group_chat(c))) {
+                    let chat = s.parent().and_then(|c| ix.get(c)).map_or_else(String::new, |c| c.display_title().to_string());
+                    let title = format!("{} · {}", s.display_title(), i.ta("from-chat", &[("chat", chat.into())]));
+                    list = list.child(self.session_row_inner(s, 12., Some(title), false, &visible, p, cx));
+                }
+            }
+        }
+        if chat_tab {
+            list = self.chat_channels(&ix, &visible, p, cx);
         }
         let running_n = self.sessions().all().filter(|s| s.working() && !s.archived() && !moe_core::is_side(s.role())).count();
         let sel_count = self.selected_sessions.len();
@@ -553,6 +572,7 @@ impl Moe {
             .gap(z(5.))
             .border_r_1()
             .border_color(p.line)
+            .when(super::sidebar_tabs::shown(), |d| d.child(self.tab_row(p, cx)))
             .child({
                 let q_now = self.sidebar_search.read(cx).value().to_string();
                 let plus = sidebar_top::new_button("sb-new", i.t("new-menu"), p, sidebar_top::new_menu(cx.entity()));
@@ -606,7 +626,7 @@ impl Moe {
                                 .items_center()
                                 .text_size(z(12.5))
                                 .text_color(p.muted)
-                                .child(div().flex_1().child(i.t("projects")))
+                                .child(div().flex_1().child(i.t(if chat_tab { "chats" } else { "projects" })))
                                 .when(!classic() && running_n > 0, |d| {
                                     d.child(
                                         h_flex()

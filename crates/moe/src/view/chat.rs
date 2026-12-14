@@ -351,11 +351,13 @@ impl Moe {
                     }
                     None => this.chat_footer(sid, &p, cx),
                 };
+                // A group chat is a channel, not a column: its messages use the whole width (card #647).
+                let wide = this.is_group_chat(sid);
                 div().w_full().flex().justify_center().child(
                     v_flex()
                         .w_full()
-                        .max_w(z(COLUMN) + gutter_px * 2.)
-                        .px(gutter_px)
+                        .when(!wide, |d| d.max_w(z(COLUMN) + gutter_px * 2.))
+                        .px(if wide { z(0.) } else { gutter_px })
                         .when(is_match, |d| {
                             d.rounded(z(10.))
                                 .bg(p.amber.opacity(if is_active_match { 0.14 } else { 0.06 }))
@@ -498,7 +500,13 @@ impl Moe {
         let total = items.len();
         let animate_from = if s.running() { total.saturating_sub(2) } else { total };
         let it = &items[start];
-        let row = if matches!(it, Item::Tool(_)) {
+        let group = Self::is_group_message(it) && self.is_group_chat(sid);
+        let mut continued = false;
+        let row = if group {
+            let (row, cont) = self.group_row(sid, start, p, cx);
+            continued = cont;
+            row
+        } else if matches!(it, Item::Tool(_)) {
             match it {
                 Item::Tool(tool) if end - start == 1 => self.tool(s, start, tool, p, cx),
                 _ => self.steps(s, start, end, p, cx),
@@ -507,7 +515,7 @@ impl Moe {
             self.item(s, start, joined.as_ref().unwrap_or(it), p, cx)
         };
         let row = if start >= animate_from { enter(row, eid("row", key(sid, start))).into_any_element() } else { row };
-        let top = if first { 24. } else if matches!(it, Item::User { .. }) { 18. } else { 9. };
+        let top = if first { 24. } else if group { if continued { 0. } else { 14. } } else if matches!(it, Item::User { .. }) { 18. } else { 9. };
         div().pt(z(top)).child(row).into_any_element()
     }
 
