@@ -23,7 +23,7 @@ impl Moe {
             let Some(ids) = ids.await else { return };
             this.update(cx, |this, cx| {
                 // Reads parked for a transcript that just came in: the actor serves them after this message.
-                if moe_host::read::host_sessions_enabled() {
+                if this.follow_sessions {
                     this.sync_session_mirror(cx);
                 }
                 if !this.launched {
@@ -53,8 +53,11 @@ impl Moe {
         // The launch resume is the Host's (card #562): the same one the daemon runs.
         self.door_resume_on_launch();
         self.deliver_restored(cx);
+        self.restore_last_view(cx);
+        // From here on the screen is saved when it changes (card #625); the first write is the one that stood.
+        self.save_last_view();
         // Followers that attached before the launch finished refetch what they hold (ADR 0049: Resync).
-        if moe_host::read::host_sessions_enabled() {
+        if self.follow_sessions {
             self.hub.resync_sessions(u64::try_from(moe_db::now()).unwrap_or(0) * 1000);
             self.sync_session_mirror(cx);
         }

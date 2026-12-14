@@ -1054,13 +1054,6 @@ impl Moe {
         host.profile_limits.retain(|(_, pid), _| pid.as_deref() != Some(id));
         });
     }
-
-    /// Brings the search snapshots up to date with the sessions (all, or only the archived ones); the vec goes in and comes back.
-    pub(crate) fn door_refresh_search_snapshots(&self, mut snaps: Vec<crate::search::SnapSession>, archived_only: bool) -> Vec<crate::search::SnapSession> {
-        // From the snapshot (card #538): a search shows what the last published state has, and the next keystroke refreshes again.
-        crate::search::refresh_snapshots(&mut snaps, self.snap.sessions.iter().filter(|s| !archived_only || s.archived));
-        snaps
-    }
 }
 
 #[cfg(test)]

@@ -157,7 +157,7 @@ impl Moe {
         self.session_client = Some(sc);
     }
 
-    /// The items of a session as a view reads them: the mirror's window when the host path is on and the mirror holds the session
+    /// The items of a session as a view reads them: the mirror's window when the mirror holds the session
     /// (the newest page, plus whatever came after or was asked for), else the session's own transcript. Absolute indices either way.
     pub fn items_of<'a>(&'a self, s: &'a dyn moe_proto::SessionRead) -> ItemWindow<'a> {
         match self.session_client.as_ref().and_then(|c| c.1.session(s.key())) {
