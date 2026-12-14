@@ -113,7 +113,7 @@ impl Moe {
         let items = self.slash_items(cx);
         let slash = (!items.is_empty()).then(|| {
             let mark = crate::slash::popup(self.composer.read(cx).value().as_ref()).map_or('/', |(m, _)| m);
-            SlashSnap { sel: self.slash_sel.min(items.len() - 1), cmds: items, mark }
+            SlashSnap { sel: self.ui.slash_sel.min(items.len() - 1), cmds: items, mark }
         });
         let sleep = self.sleep_snap();
         let sid = self.current_id();

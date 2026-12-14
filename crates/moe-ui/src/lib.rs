@@ -9,13 +9,19 @@ pub mod mirror;
 pub mod avatar;
 pub mod avatar_art;
 pub mod last_view;
+pub mod mention;
 pub mod motion;
 pub mod nav;
 pub mod platform;
 pub mod shimmer;
+pub mod slash;
 pub mod spinner;
 pub mod status;
+pub mod suggest;
 pub mod theme;
 pub mod tiles;
+pub mod ui;
 
 pub use moe_core::{ansi, text};
+
+pub use ui::Ui;

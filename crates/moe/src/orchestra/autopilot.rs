@@ -25,7 +25,7 @@ impl Moe {
     /// Posted only when the value changes, so a keystroke that changes nothing is not a message in the mailbox.
     pub(crate) fn post_window_quiet(&mut self, cx: &Context<Self>) {
         let typed = !self.composer.read(cx).value().trim().is_empty();
-        let now = (typed, self.slash_open || self.chat_find_open || self.design_pick.is_some());
+        let now = (typed, self.ui.slash_open || self.chat_find_open || self.design_pick.is_some());
         if changed(&mut self.window_quiet_sent, now) {
             self.door_window_quiet(now.0, now.1);
         }
