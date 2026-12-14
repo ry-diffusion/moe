@@ -96,12 +96,12 @@ pub(crate) struct Avatars {
 }
 
 /// With several chibis on screen only one animates (blinks, tilts, dreams): the biggest; on a tie the one of a
-/// conversation (its working line or its answer) beats the footer. Active moods (thinking, speaking, happy, sad) are
+/// conversation (its answer) beats the footer. Active moods (thinking, speaking, happy, sad) are
 /// not affected: parking only holds the rest frame.
 pub(crate) fn lead(shown: &[(Slot, f32)]) -> Option<Slot> {
     let rank = |s: Slot| match s {
         Slot::Hero => 3,
-        Slot::Working(_) | Slot::Voice(_) => 2,
+        Slot::Voice(_) => 2,
         Slot::Footer => 1,
     };
     shown.iter().copied().max_by(|a, b| a.1.total_cmp(&b.1).then(rank(a.0).cmp(&rank(b.0)))).map(|(s, _)| s)
@@ -247,7 +247,7 @@ mod tests {
     fn the_biggest_chibi_leads_and_a_conversation_beats_the_footer() {
         assert_eq!(lead(&[]), None);
         assert_eq!(lead(&[(Slot::Footer, 26.), (Slot::Hero, 144.)]), Some(Slot::Hero));
-        assert_eq!(lead(&[(Slot::Footer, 30.), (Slot::Working(3), 30.)]), Some(Slot::Working(3)));
+        assert_eq!(lead(&[(Slot::Footer, 30.), (Slot::Voice(3), 30.)]), Some(Slot::Voice(3)));
         assert_eq!(lead(&[(Slot::Footer, 26.)]), Some(Slot::Footer));
     }
 
