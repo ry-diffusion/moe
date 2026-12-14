@@ -22,13 +22,17 @@ pub struct BotHelper {
     pub sid: u64,
     /// How many items of the conversation the helper has been told about.
     pub seen: usize,
-    /// The helper may not call the board tools: its MCP role is `bot` (`check_role`).
-    pub limited: bool,
+    /// What the helper may do through the sessions MCP: its role is `bot` (talk only) or `bot-board` (it may also send the orchestrator a
+    /// request), never `side` (`check_role`, ADR 0053).
+    pub tools: BotTools,
 }
+
+/// How many times bots may hand the conversation to each other after one message of the user (card #616): the chain ends there.
+pub const MAX_HOPS: u8 = 3;
 
 /// What a bot is told the first time: who it is and the conversation, as one preamble.
 pub fn first_preamble(bot: &Bot, context: &str) -> String {
-    format!("{}\n\n## The conversation you were called into\n\nThe user is talking with another agent and wrote \"@{}\" to bring you in. Answer only the last request; the conversation so far is below.\n\n{context}", bot.instructions, bot.name)
+    format!("{}\n\n## The conversation you were called into\n\nThe user is talking with another agent and wrote \"@{}\" to bring you in. Answer only the last request. To bring another bot in, start a line with its name (\"@Name what you ask\"); bots hand over a few times at most. The conversation so far is below.\n\n{context}", bot.instructions, bot.name)
 }
 
 /// What a bot is told when it comes back: what happened in the conversation since it last looked, cut to the #566 limit.
@@ -51,14 +55,25 @@ impl Host {
         Ok(())
     }
 
-    /// The MCP role of a session: `bot` for a bot's helper that has no board tools, else the session's own (`check_role`, ADR 0053).
+    /// The MCP role of a session: a bot's helper gets the bot's own role, else the session's (`check_role`, ADR 0053).
     pub fn mcp_role_of(&self, sid: u64, role: &str) -> String {
-        if self.bot_helpers.iter().any(|h| h.sid == sid && h.limited) { "bot".to_string() } else { role.to_string() }
+        match self.bot_helpers.iter().find(|h| h.sid == sid).map(|h| h.tools) {
+            Some(BotTools::None) => crate::orchestra::BOT.to_string(),
+            Some(BotTools::Board) => crate::orchestra::BOT_BOARD.to_string(),
+            None => role.to_string(),
+        }
     }
 
     /// "@Name text" typed in conversation `main` (`shown` is what the user wrote): the message is put in the conversation, the bot's
     /// helper is asked, and the answer lands later (`bot_turn_done`). The conversation's own agent is not called.
     pub fn bot_ask(&mut self, main: u64, bot_id: &str, shown: String, ask: String) {
+        self.bot_hops.remove(&main);
+        self.bot_ask_inner(main, bot_id, Some(shown), ask);
+    }
+
+    /// `shown` is the user's own message to put in the conversation; a bot handing over to another shows nothing here, its own reply (which
+    /// holds the "@Other ...") is already on screen.
+    fn bot_ask_inner(&mut self, main: u64, bot_id: &str, shown: Option<String>, ask: String) {
         let Some(bot) = self.all_bots().into_iter().find(|b| b.id == bot_id) else {
             tracing::warn!(main, bot_id, "bot_ask: no such bot");
             return;
@@ -78,26 +93,25 @@ impl Host {
         let main_len = m.t.items.len();
         let existing = self.bot_helpers.iter().position(|h| h.main == main && h.bot == bot.id && self.session(h.sid).is_some_and(|s| !s.archived && s.agent == agent && s.profile_id == bot.profile_id));
         let missed = existing.map(|i| items_markdown(self.session(main).map(|m| m.t.items.iter().skip(self.bot_helpers[i].seen)).into_iter().flatten()));
-        self.push_item(main, Item::User { text: shown, images: vec![], files: vec![], at: now, system: None });
+        if let Some(shown) = shown {
+            self.push_item(main, Item::User { text: shown, images: vec![], files: vec![], at: now, system: None });
+        }
         let seen = self.session(main).map_or(main_len, |m| m.t.items.len());
-        let (sid, text) = match (existing, missed) {
-            (Some(i), Some(missed)) => {
-                self.bot_helpers[i].seen = seen;
-                (self.bot_helpers[i].sid, format!("{}{ask}", catch_up(&missed)))
-            }
-            _ => {
-                let sid = self.start_bot_helper(main, &bot, agent, &title, &context);
-                self.bot_helpers.retain(|h| !(h.main == main && h.bot == bot.id));
-                self.bot_helpers.push(BotHelper { main, bot: bot.id.clone(), sid, seen, limited: bot.tools == BotTools::None });
-                (sid, ask)
-            }
+        let (sid, text) = if let (Some(i), Some(missed)) = (existing, missed) {
+            self.bot_helpers[i].seen = seen;
+            (self.bot_helpers[i].sid, format!("{}{ask}", catch_up(&missed)))
+        } else {
+            let sid = self.start_bot_helper(main, &bot, agent, &title, &context);
+            self.bot_helpers.retain(|h| !(h.main == main && h.bot == bot.id));
+            self.bot_helpers.push(BotHelper { main, bot: bot.id.clone(), sid, seen, tools: bot.tools });
+            (sid, ask)
         };
         tracing::info!(main, helper = sid, bot = %bot.id, "bot asked");
         self.send_prompt(sid, text, vec![], vec![], None);
     }
 
     fn start_bot_helper(&mut self, main: u64, bot: &Bot, agent: AgentKind, title: &str, context: &str) -> u64 {
-        // A bot with the board tools works for the project (a card is filed there); another reads where the conversation is.
+        // A bot that can reach the orchestrator works for the project (it asks the project's orchestrator); another reads where the conversation is.
         let cwd = match bot.tools {
             BotTools::Board => self.project_of(main),
             BotTools::None => None,
@@ -146,13 +160,41 @@ impl Host {
                 _ => {}
             }
         }
-        let item = if !said.is_empty() {
-            Item::BotReply { bot: bot.id.clone(), name: bot.name.clone(), avatar: Some(bot.avatar.clone()).filter(|a| !a.is_empty()), text: said.join("\n\n") }
-        } else {
+        let item = if said.is_empty() {
             Item::Error { text: format!("@{}: {}", bot.name, failed.first().map_or("no answer", String::as_str)) }
+        } else {
+            Item::BotReply { bot: bot.id.clone(), name: bot.name.clone(), avatar: Some(bot.avatar.clone()).filter(|a| !a.is_empty()), text: said.join("\n\n") }
         };
         // `seen` stays: the next catch-up repeats the helper's own answer, which costs a few lines and loses nothing the agent said meanwhile.
+        let reply = match &item {
+            Item::BotReply { text, .. } => Some(text.clone()),
+            _ => None,
+        };
         self.push_item(h.main, item);
+        if let Some(text) = reply {
+            self.bot_chain(h.main, &bot, &text);
+        }
         self.changes.notify(crate::host::Change::Sessions);
+    }
+
+    /// A bot's answer that starts a line with "@Other request" hands the conversation to that bot: bots talk to each other, at most
+    /// [`MAX_HOPS`] times after one message of the user, and never the same ask three times (the guard of #560, `LoopGuard`).
+    fn bot_chain(&mut self, main: u64, from: &Bot, reply: &str) {
+        let bots = self.all_bots();
+        let Some((to, ask)) = reply.lines().find_map(|l| crate::bots::parse_mention(l, &bots).filter(|(b, _)| b.id != from.id)) else { return };
+        let (to_id, ask) = (to.id.clone(), ask.to_string());
+        let hops = self.bot_hops.get(&main).copied().unwrap_or(0);
+        if hops >= MAX_HOPS {
+            tracing::info!(main, hops, "bots stopped handing over: the hop limit");
+            self.push_item(main, Item::Error { text: format!("The bots stopped after {MAX_HOPS} hand-overs; write to them again to go on.") });
+            return;
+        }
+        if self.loop_guard.check(&format!("bot:{}", from.id), main, &ask) != moe_core::loopguard::Verdict::Deliver {
+            tracing::warn!(main, from = %from.id, to = %to_id, "bot hand-over repeated: not delivered");
+            self.push_item(main, Item::Error { text: format!("@{} asked @{} the same thing again; stopped.", from.name, to_id) });
+            return;
+        }
+        self.bot_hops.insert(main, hops + 1);
+        self.bot_ask_inner(main, &to_id, None, format!("@{} asks you: {ask}", from.name));
     }
 }

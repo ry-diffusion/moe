@@ -8,15 +8,18 @@ use moe_acp::AgentKind;
 use moe_db::Card;
 use serde_json::{Value, json};
 
-use super::{BOT, UNTRUSTED, git};
+use super::{BOT, BOT_BOARD, UNTRUSTED, git};
 
 /// matter only for `board_move`. Coordinators and chats may do all; a caller that proved no session
 /// (role `untrusted`, or anything unknown, never "all") is held to the worker's limits.
 pub fn tool_allowed(role: &str, tool: &str, from_lane: Option<&str>, to_lane: Option<&str>) -> Result<(), String> {
-    let role = if matches!(role, "coordinator" | "chat" | "side" | "worker" | "reviewer" | BOT) { role } else { UNTRUSTED };
+    let role = if matches!(role, "coordinator" | "chat" | "side" | "worker" | "reviewer" | BOT | BOT_BOARD) { role } else { UNTRUSTED };
     let r = match role {
         // A bot without the board tools (card #616, ADR 0083): conversation only; it cannot touch the board, other sessions or the app.
-        BOT if matches!(tool, "spawn_worker" | "integrate" | "set_base_branch" | "board_add" | "board_move" | "board_link_design" | "start_session" | "spawn_task" | "restart_app" | "stop_session" | "dismiss_task" | "send_message") => Err(format!("this bot has no board tools and cannot call {tool}")),
+        // A bot never creates cards or touches sessions itself (ADR 0007: the orchestrator decides which cards exist). The one that may reach
+        // the orchestrator (Moe) sends it the request with `send_message`; the others cannot even do that.
+        BOT | BOT_BOARD if matches!(tool, "spawn_worker" | "integrate" | "set_base_branch" | "board_add" | "board_move" | "board_link_design" | "start_session" | "spawn_task" | "restart_app" | "stop_session" | "dismiss_task") => Err(format!("a bot cannot call {tool}; ask the orchestrator with send_message")),
+        BOT if tool == "send_message" => Err("this bot has no board tools and cannot send messages".into()),
         "worker" | "reviewer" | UNTRUSTED if matches!(tool, "spawn_worker" | "integrate" | "set_base_branch" | "board_add" | "board_link_design" | "start_session" | "spawn_task" | "restart_app") => Err(format!("a {role} cannot call {tool}; ask the orchestrator with a note on your card")),
         "worker" | "reviewer" if tool == "board_move" && from_lane == Some("done") => Err("this card was already integrated and is done; nothing to do, end your turn".into()),
         "worker" | UNTRUSTED if tool == "board_move" && !matches!(to_lane, Some("building" | "validating" | "needs_you")) => Err("a worker moves its card only to building, validating or needs_you".into()),
@@ -285,6 +288,26 @@ mod tests {
         assert_eq!(out["checked_out"], "develop");
         assert_eq!(out["wip_limit"], 3);
         assert_eq!(out["adrs"][0]["n"], 2);
+    }
+
+    /// Card #616: no bot creates or moves cards (ADR 0007); one that may reach the orchestrator can `send_message` it, the others cannot; both may read.
+    #[test]
+    fn a_bot_never_writes_the_board_and_only_moe_may_message_the_orchestrator() {
+        for role in [BOT, BOT_BOARD] {
+            for tool in ["board_add", "board_move", "spawn_worker", "integrate", "set_base_branch", "board_link_design", "start_session", "spawn_task", "restart_app", "stop_session", "dismiss_task"] {
+                let e = tool_allowed(role, tool, None, Some("building")).unwrap_err();
+                assert!(e.contains("a bot cannot call") && e.contains(tool), "{role} {tool}: {e}");
+            }
+            for tool in ["board_list", "get_session", "list_sessions", "artifact", "update_plan"] {
+                assert!(tool_allowed(role, tool, None, None).is_ok(), "{role} {tool}");
+            }
+        }
+        assert!(tool_allowed(BOT_BOARD, "send_message", None, None).is_ok());
+        assert!(tool_allowed(BOT, "send_message", None, None).unwrap_err().contains("cannot send messages"));
+        // Today's roles are as they were: the Moe bot's helper is a `side` session, a conversation's own agent is a `chat`.
+        for role in ["side", "chat", "coordinator"] {
+            assert!(tool_allowed(role, "board_add", None, None).is_ok(), "{role}");
+        }
     }
 
     /// One guard per worktree, the same one every time; two worktrees do not share it.

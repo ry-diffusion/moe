@@ -337,7 +337,7 @@ fn every_kind_has_a_fixture_and_every_fixture_a_kind() {
     let kinds: Vec<_> = events().iter().map(Event::kind).collect();
     assert_eq!(kinds, Event::KINDS, "Event::KINDS and the event samples disagree");
 
-    let mut want: BTreeSet<String> = ["hello", "hello_fresh", "welcome", "error_codes", "event_unknown_kind", "event_unknown_error_code", "command_answer_permission_answers", "command_answer_permission_remember", "command_answer_permission_remember_never", "command_archive_bulk", "command_set_council_pick_auto", "command_set_council_pick_engine", "event_settings_changed_global", "event_settings_changed_all", "command_answer_permission_multi", "event_result_untyped"].map(s).into();
+    let mut want: BTreeSet<String> = ["hello", "hello_fresh", "welcome", "error_codes", "event_unknown_kind", "event_unknown_error_code", "command_answer_permission_answers", "command_answer_permission_remember", "command_answer_permission_remember_never", "command_archive_bulk", "command_set_council_pick_auto", "command_set_council_pick_engine", "event_settings_changed_global", "event_settings_changed_all", "command_answer_permission_multi", "event_result_untyped", "event_item_appended_bot_reply"].map(s).into();
     want.extend(Reply::KINDS.iter().map(|k| format!("reply_{k}")));
     want.extend(Command::KINDS.iter().map(|k| format!("command_{k}")));
     want.extend(Event::KINDS.iter().map(|k| format!("event_{k}")));
@@ -377,6 +377,17 @@ fn an_item_with_an_image_goes_by_hash() {
     assert_eq!(img["mime"], "image/png");
     assert_eq!(img["sha256"].as_str().unwrap().len(), 64);
     assert!(img.get("data").is_none(), "bytes must not ride in the item");
+}
+
+/// Card #616 (ADR 0083): a bot's answer is a new transcript variant, so only it gets a fixture; the existing items keep theirs. The avatar is
+/// optional, so a reply saved without one reads and is written back without the field.
+#[test]
+fn a_bot_reply_is_a_new_item_variant() {
+    let item = Item::BotReply { bot: s("fujoshi"), name: s("Fujoshi"), avatar: Some(s("F")), text: s("Oi!") };
+    golden("event_item_appended_bot_reply", &ev(Event::ItemAppended { session_id: s("a1b2c3"), index: 5, item }));
+    let no_avatar: Item = serde_json::from_str(r#"{"BotReply":{"bot":"moe","name":"Moe","text":"ok"}}"#).unwrap();
+    assert_eq!(no_avatar, Item::BotReply { bot: s("moe"), name: s("Moe"), avatar: None, text: s("ok") });
+    assert!(serde_json::to_value(&no_avatar).unwrap()["BotReply"].get("avatar").is_none(), "an absent avatar is not written");
 }
 
 /// Card #478: the board extras are additive. A card from before them decodes with the defaults, a card without them

@@ -15,7 +15,8 @@ pub enum BotTools {
     /// Conversation only: the board tools are refused. The default of a bot the user creates.
     #[default]
     None,
-    /// The orchestrator's board tools (`board_add`, `board_move`, `spawn_worker`...): what the Moe bot has.
+    /// May send the project's orchestrator a request (`send_message`), which files the card (ADR 0007): what the Moe bot has. It never
+    /// creates or moves cards itself.
     Board,
 }
 
@@ -46,7 +47,7 @@ pub struct Bot {
 pub const MOE: &str = "moe";
 pub const FUJOSHI: &str = "fujoshi";
 
-const MOE_INSTRUCTIONS: &str = "You are Moe, the coding bot and orchestrator of this project, called from inside a conversation with \"@Moe\". Answer in the conversation. If the user asks you to implement, fix or build something, turn it into a card on the board with the board_add tool: a short title and a spec drawn from what was discussed in the conversation above (the goal, the decisions already taken, what is out of scope). Then tell the user the card number. If they only ask a question, answer it and do not create a card.";
+const MOE_INSTRUCTIONS: &str = "You are Moe, the coding bot of this project, called from inside a conversation with \"@Moe\". Answer in the conversation. If the user asks you to implement, fix or build something, do not create the card yourself: hand it to the project's orchestrator with the send_message tool (session_id \"orchestrator\"): a short title and a spec drawn from what was discussed in the conversation above (the goal, the decisions already taken, what is out of scope); the orchestrator files the card. Then tell the user you passed it on. If they only ask a question, answer it and send nothing. You may bring another bot in by starting a line with its name, for example \"@Fujoshi what do you think?\".";
 const FUJOSHI_INSTRUCTIONS: &str = "You are Fujoshi, a conversation bot called from inside a conversation with \"@Fujoshi\". Talk with the user about what the conversation is about: answer, brainstorm, explain. You have no tools to change the board or the code; do not claim to have changed anything.";
 
 /// The two bots every install has. Moe first: it is the default.
@@ -139,7 +140,7 @@ pub fn load() -> Vec<Bot> {
 
 pub fn save(custom: &[Bot]) {
     if let Ok(json) = serde_json::to_string(custom) {
-        crate::store::send("save bots", move |db| db.set_setting(SETTING, &json));
+        crate::store::set_setting("save bots", SETTING, &json);
     }
 }
 

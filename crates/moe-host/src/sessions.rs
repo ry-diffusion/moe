@@ -254,6 +254,17 @@ pub fn fresh_session(id: u64, agent: AgentKind, cwd: PathBuf, parent: Option<u64
 mod tests {
     use super::*;
 
+    /// Card #616: a bot's answer is part of the conversation a later bot (or a fork) is given, under its own name.
+    #[test]
+    fn a_bot_reply_is_in_the_markdown_under_its_name() {
+        let items = [
+            Item::User { text: "hi".into(), images: vec![], files: vec![], at: 0, system: None },
+            Item::BotReply { bot: "fujoshi".into(), name: "Fujoshi".into(), avatar: None, text: "oi!".into() },
+            Item::Agent { text: "ok".into(), images: vec![] },
+        ];
+        assert_eq!(items_markdown(items.iter()), "**You:** hi\n\n**@Fujoshi:** oi!\n\nok\n\n");
+    }
+
     /// Holds the store lock and, on drop, waits for the writes the test queued (so the quit tests never see them).
     struct Serial(#[allow(dead_code)] std::sync::MutexGuard<'static, ()>);
     impl Drop for Serial {

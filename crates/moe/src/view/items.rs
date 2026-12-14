@@ -177,7 +177,7 @@ impl Moe {
             }
             Item::BotReply { name, avatar, text, .. } => {
                 // A bot's answer (card #616): its avatar and name above the text, the conversation's own agent is not the author.
-                let badge = avatar.clone().filter(|a| !a.trim().is_empty()).unwrap_or_else(|| name.chars().next().map(|c| c.to_uppercase().to_string()).unwrap_or_default());
+                let badge = avatar.clone().filter(|a| !a.trim().is_empty()).unwrap_or_else(|| name.chars().next().map_or_default(|c| c.to_uppercase().to_string()));
                 v_flex()
                     .w_full()
                     .min_w_0()
