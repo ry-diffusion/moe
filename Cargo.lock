@@ -5760,6 +5760,7 @@ dependencies = [
  "gpui-kit",
  "moe-core",
  "moe-i18n",
+ "moe-proto",
  "serde",
  "serde_json",
  "tracing",

@@ -13,6 +13,7 @@ pub mod mention;
 pub mod motion;
 pub mod nav;
 pub mod platform;
+pub mod search;
 pub mod shimmer;
 pub mod slash;
 pub mod spinner;
