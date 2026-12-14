@@ -869,6 +869,7 @@ set-sign-follow = Follow the global setting
 # Sidebar top row: the "+" menu (card #492)
 new-menu = New…
 new-menu-chat = New conversation
+new-menu-project = New project (open a folder)
 new-menu-folder = Add existing folder
 
 progress-one = { $title }: in progress
