@@ -128,10 +128,11 @@ pub(super) fn progress_chip(items: &[&Toast], narrow: bool, many_label: String, 
                 .trigger(trigger)
                 .content(move |_, _, cx| {
                     let moe = moe.clone();
-                    cx.new(|cx| {
+                    let list = cx.new(|cx| {
                         cx.observe(&moe, |_, _, cx| cx.notify()).detach();
                         ProgressList { moe }
-                    })
+                    });
+                    moe_ui::motion::enter(gpui::div().child(list), "tb-progress-in", moe_ui::motion::Kind::Slide, cx)
                 }),
         )
         .children(fill.map(|f| div().w_full().h(z(2.)).rounded_full().bg(p.fill).overflow_hidden().child(div().h_full().w(relative(f.clamp(0., 1.) as f32)).bg(color))));

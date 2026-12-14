@@ -1,8 +1,7 @@
-use std::time::Duration;
 
 use gpui::{
-    Animation, AnyElement, Context, FontWeight, IntoElement, ObjectFit, SharedString, div,
-    ease_out_quint, img};
+    AnyElement, Context, FontWeight, IntoElement, ObjectFit, SharedString, div,
+    img};
 use gpui::component::button::Button;
 use gpui::component::menu::PopupMenuItem;
 use gpui::component::{Icon, h_flex, v_flex};
@@ -217,15 +216,16 @@ impl Moe {
         let info = self.band_info(&tree);
         let mut n = 0;
         let Some(body) = self.ui_node(&info, &tree, &mut n, p, cx) else { return div().into_any_element() };
-        div()
+        let band = div()
             .w_full()
             .max_w(z(COLUMN) + gutter * 2.)
             .mx_auto()
             .px(gutter)
             .pb(z(6.))
             // Desktop: body 0.875rem, at most 11 lines + 40px tall, scrolling past that.
-            .child(div().id("agent-band").w_full().min_w_0().rounded(z(10.)).border_1().border_color(p.line).bg(p.fill).px(z(12.)).py(z(8.)).max_h(z(11. * 20. + 40.)).overflow_y_scroll().text_size(z(14.)).line_height(z(20.)).text_color(p.text).child(body))
-            .into_any_element()
+            .child(div().id("agent-band").w_full().min_w_0().rounded(z(10.)).border_1().border_color(p.line).bg(p.fill).px(z(12.)).py(z(8.)).max_h(z(11. * 20. + 40.)).overflow_y_scroll().text_size(z(14.)).line_height(z(20.)).text_color(p.text).child(body));
+        // A band that appears drops in (the id is the band's, so an update of its content does not replay it).
+        moe_ui::motion::enter(band, "agent-band-in", moe_ui::motion::Kind::Banner, cx)
     }
 
     /// Claude Desktop's note layout (band-layout.js m_/s_/o_): a row of texts then buttons, or a
@@ -487,7 +487,7 @@ impl Moe {
                         }
                         d.child(row)
                     })
-                    .with_animation(SharedString::from(format!("band-{plugin}-{id}")), Animation::new(Duration::from_millis(220)).with_easing(ease_out_quint()), gpui::Styled::opacity)
+                    .with_animation(SharedString::from(format!("band-{plugin}-{id}")), moe_ui::motion::timed(moe_ui::motion::STEP_IN), gpui::Styled::opacity)
             }))
             .into_any_element()
     }

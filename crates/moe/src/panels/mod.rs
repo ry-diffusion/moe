@@ -177,11 +177,6 @@ pub(super) fn grow(mut d: gpui::Div, w: f32) -> gpui::Div {
     d
 }
 
-/// Claude's --cds-ease-out, cubic-bezier(.165, .84, .44, 1), is the quartic ease-out.
-pub(super) fn ease_out_quart(t: f32) -> f32 {
-    1. - (1. - t).powi(4)
-}
-
 pub(super) fn relative_85() -> gpui::DefiniteLength {
     gpui::relative(0.85)
 }

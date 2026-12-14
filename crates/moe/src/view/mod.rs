@@ -6,7 +6,7 @@ use std::time::Duration;
 
 use gpui::{
     Animation, AnimationExt as _, AnyElement, Context, ElementId, FontWeight, Hsla, IntoElement, Render, Window, div,
-    ease_out_quint, prelude::*, svg};
+    prelude::*, svg};
 
 use gpui::component::button::ButtonVariants as _;
 use gpui::component::menu::DropdownMenu as _;
@@ -32,7 +32,7 @@ mod inspector;
 mod file_chip;
 mod iobox;
 pub(crate) use iobox::fence;
-pub(crate) use iobox::open_dialog;
+pub(crate) use iobox::{dialog_body, open_dialog, open_dialog_with};
 pub(crate) use iobox::open_preview_dialog;
 mod items;
 mod markdown;
@@ -147,7 +147,7 @@ pub(super) fn icon_slot(el: impl IntoElement) -> gpui::Div {
 
 /// Claude's step-in: 220 ms ease-out, 4 px rise.
 pub(super) fn enter(el: impl IntoElement, id: ElementId) -> impl IntoElement {
-    div().relative().w_full().child(el).with_animation(id, Animation::new(Duration::from_millis(220)).with_easing(ease_out_quint()), |el, v| el.opacity(v).top(z(4. * (1. - v))))
+    div().relative().w_full().child(el).with_animation(id, moe_ui::motion::timed(moe_ui::motion::STEP_IN), |el, v| el.opacity(v).top(z(4. * (1. - v))))
 }
 
 pub(crate) fn secs_text(s: u64) -> String {
@@ -178,7 +178,7 @@ pub(super) fn reveal(id: ElementId, open: bool, content: impl IntoElement) -> An
     div()
         .w_full()
         .child(content)
-        .with_animation(id, Animation::new(Duration::from_millis(220)).with_easing(ease_out_quint()), |el, v| el.opacity(v).mt(z(-6. * (1. - v))))
+        .with_animation(id, moe_ui::motion::timed(moe_ui::motion::STEP_IN), |el, v| el.opacity(v).mt(z(-6. * (1. - v))))
         .into_any_element()
 }
 
@@ -356,6 +356,8 @@ impl Render for Moe {
         let acc = p.acc;
         // A design element dragged from the Design tab lands in the composer wherever it is dropped on the chat.
         let chat_col = v_flex().size_full().min_w_0().overflow_hidden().bg(p.content).drag_over::<crate::design_ref::DesignDrag>(move |st, _, _, _| st.bg(acc.opacity(0.06))).on_drop(cx.listener(|this, d: &crate::design_ref::DesignDrag, _, cx| this.add_design_ref(d, cx))).child(chat).when(board.is_none(), |d| d.child(self.bands(&p, gutter, cx)).child(self.agent_band(&p, gutter, cx)).child(self.composer(&p, gutter, cx))).into_any_element();
+        // Orchestrator ⇄ Board: the incoming tab fades in (the id differs per tab, so it plays on a switch only, not on a session change).
+        let chat_col = moe_ui::motion::enter(div().size_full().child(chat_col), if board.is_some() { "tab-board" } else { "tab-chat" }, moe_ui::motion::Kind::Crossfade, cx);
         let main_area = if let (Some(sid), None) = (self.current_id(), &board) { div().flex_1().min_w_0().h_full().pt(z(BAR_H)).child(self.tiles_view(sid, chat_col, &p, window, cx)).into_any_element() } else {
             self.hide_browser();
             div().flex_1().min_w_0().h_full().pt(z(BAR_H)).child(chat_col).into_any_element()

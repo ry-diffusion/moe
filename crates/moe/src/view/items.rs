@@ -2,8 +2,8 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use gpui::{
-    Animation, AnyElement, Context, FontWeight, IntoElement, div,
-    ease_out_quint, relative};
+    AnyElement, Context, FontWeight, IntoElement, div,
+    relative};
 use gpui::component::button::Button;
 use crate::shimmer::ShimmerText;
 use gpui::component::text::TextView;
@@ -549,7 +549,7 @@ impl Moe {
             .child(
                 div().h(z(3.)).my(z(4.)).w_full().rounded_full().bg(p.fill).child(div().h_full().rounded_full().bg(p.green).with_animation(
                     eid("planbar", k * 100 + done as u64),
-                    Animation::new(Duration::from_millis(500)).with_easing(ease_out_quint()),
+                    moe_ui::motion::timed(moe_ui::motion::FILL),
                     move |el, v| el.w(relative(from + (to - from) * v)),
                 )),
             )

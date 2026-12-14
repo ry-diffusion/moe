@@ -764,7 +764,7 @@ impl Moe {
             .child(div().flex_1().min_h_0().child(body))
             .with_animation(
                 SharedString::from(format!("pane-in-{pane:?}-{}", self.panels.opened.get(&pane).copied().unwrap_or(0))),
-                gpui::Animation::new(Duration::from_millis(300)).with_easing(ease_out_quart),
+                moe_ui::motion::timed(moe_ui::motion::PANE_IN),
                 |el, t| el.opacity(t).relative().left(px((1. - t) * 24.)),
             );
         card.into_any_element()
