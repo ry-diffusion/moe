@@ -13,7 +13,7 @@
 use std::time::Duration;
 
 use gpui::{
-    Animation, AnimationExt as _, AnyElement, App, Global, IntoElement, ParentElement as _, SpringAnimation, SpringConfig, Styled, px,
+    Animation, AnimationExt as _, AnyElement, App, Global, InteractiveElement, IntoElement, ParentElement, SpringAnimation, SpringConfig, Styled, px,
 };
 
 /// A SwiftUI-style spring: `response` is the period in seconds, `damping` the ratio (1.0 = critically damped).
@@ -35,6 +35,17 @@ impl Spring {
 pub const SMOOTH: Spring = Spring { response: 0.35, damping: 1.0 };
 /// ~0.25 s with a slight bounce, only where the gesture asks for it (a tool card's height).
 pub const SNAPPY: Spring = Spring { response: 0.25, damping: 0.85 };
+
+/// What an exit runs on (card #633): the smooth spring, faster, so leaving is shorter than arriving.
+pub const EXIT: Spring = Spring { response: 0.16, damping: 1.0 };
+/// How long an exiting item stays in the tree: the [`EXIT`] spring settled within 1 %, rounded up. The model removes the item
+/// after this, on a timer of exactly this length (never on the render clock: nothing renders while it waits).
+pub const EXIT_DURATION: Duration = Duration::from_millis(200);
+
+/// The wait before an exiting item leaves the model. Under Reduce motion it is the [`REDUCED_FADE`], the only fade.
+pub fn exit_duration(reduce: bool) -> Duration {
+    if reduce { REDUCED_FADE } else { EXIT_DURATION }
+}
 
 /// How long a live arrival keeps its entry wrapper: past the slowest spring's settle, so nothing is cut short, and short
 /// enough that a row scrolled back into view much later does not play again.
@@ -160,11 +171,24 @@ pub fn toggle<E: Styled + IntoElement + 'static>(el: E, id: impl Into<gpui::Elem
             .with_animation(gpui::ElementId::NamedChild(std::sync::Arc::new(id), if shown { "in" } else { "out" }.into()), Animation::new(REDUCED_FADE), move |el, t| el.opacity(from + (to - from) * t))
             .into_any_element();
     }
-    el.with_spring(id, SpringAnimation::new(kind.spring().config()).to(shown).from(!shown).with_epsilon(0.002), move |el, phase| {
+    let spring = if shown { kind.spring() } else { EXIT };
+    el.with_spring(id, SpringAnimation::new(spring.config()).to(shown).from(!shown).with_epsilon(0.002), move |el, phase| {
         let f = frame(kind, phase.0, false);
         el.opacity(f.opacity).relative().top(px(f.dy))
     })
     .into_any_element()
+}
+
+/// An item whose visibility the model owns (card #633): [`toggle`] while it is shown, and while it is leaving (`shown` false)
+/// it is also closed to input here, at the routing layer: an overlay takes every mouse event over it (nothing reaches the item's
+/// own handlers) and its descendants get no key. Showing it again (`shown` true) retargets the same spring from where it is.
+pub fn leaving<E: Styled + IntoElement + ParentElement + InteractiveElement + 'static>(el: E, id: impl Into<gpui::ElementId>, kind: Kind, shown: bool, cx: &App) -> AnyElement {
+    let el = if shown {
+        el
+    } else {
+        el.relative().capture_key_down(|_, _, cx| cx.stop_propagation()).child(gpui::div().absolute().top_0().left_0().size_full().occlude())
+    };
+    toggle(el, id, kind, shown, cx)
 }
 
 /// A spring sampled into a curve for the places that only take an easing (the library's dialog entrance): the time it
@@ -239,7 +263,7 @@ pub fn reveal(body: AnyElement, id: impl Into<gpui::ElementId>, shown: bool, cx:
 #[cfg(test)]
 mod tests {
     use super::*;
-    use gpui::{Context, InteractiveElement as _, Render, Window, div};
+    use gpui::{Context, Render, Window, div};
     use std::{cell::Cell, rc::Rc};
 
     thread_local! {
