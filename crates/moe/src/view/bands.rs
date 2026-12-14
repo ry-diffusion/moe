@@ -10,6 +10,7 @@ use gpui::component::{Icon, h_flex, v_flex};
 use crate::app::Moe;
 use crate::ph;
 use crate::theme::{Pal, z};
+use crate::theme::{SP_1, SP_2, SP_3, SP_6, RAD_SM, RAD_MD, RAD_LG, TXT_SM, TXT_MD, TXT_BASE, LEAD_SM, LEAD_MD};
 use super::*;
 
 fn solid(v: &serde_json::Value) -> bool {
@@ -223,9 +224,9 @@ impl Moe {
             .max_w(z(COLUMN) + gutter * 2.)
             .mx_auto()
             .px(gutter)
-            .pb(z(6.))
+            .pb(z(SP_2))
             // Desktop: body 0.875rem, at most 11 lines + 40px tall, scrolling past that.
-            .child(div().id("agent-band").w_full().min_w_0().rounded(z(10.)).border_1().border_color(p.line).bg(p.fill).px(z(12.)).py(z(8.)).max_h(z(11. * 20. + 40.)).overflow_y_scroll().text_size(z(14.)).line_height(z(20.)).text_color(p.text).child(body));
+            .child(div().id("agent-band").w_full().min_w_0().rounded(z(RAD_MD)).border_1().border_color(p.line).bg(p.fill).px(z(SP_3)).py(z(SP_2)).max_h(z(LEAD_MD) * 11. + z(SP_6)).overflow_y_scroll().text_size(z(TXT_BASE)).line_height(z(LEAD_MD)).text_color(p.text).child(body));
         // A band that appears drops in (the id is the band's, so an update of its content does not replay it).
         moe_ui::motion::leaving(band, "agent-band-in", moe_ui::motion::Kind::Banner, !leaving, cx)
     }
@@ -242,7 +243,7 @@ impl Moe {
         let dismiss = btns.iter().find(|b| b["props"]["role"] == "dismiss");
         let (more, acts): (Vec<&Value>, Vec<&Value>) = btns.iter().filter(|b| b["props"]["role"] != "dismiss").partition(|b| keeps && b["props"]["dimColor"] == true);
 
-        let gap = z(8.); // --cds-gap-sm
+        let gap = z(SP_2); // --cds-gap-sm
         let mut actions = h_flex().flex_none().flex_wrap().items_center().gap(gap).max_w_full().children(acts.iter().filter_map(|b| self.ui_node(info, b, n, p, cx)));
         if !more.is_empty() {
             *n += 1;
@@ -258,13 +259,13 @@ impl Moe {
         }
 
         let titled = keeps.then(|| note_title(copy[0])).flatten();
-        let mut inner = v_flex().flex_1().min_w_0().gap(z(5.));
+        let mut inner = v_flex().flex_1().min_w_0().gap(z(SP_1));
         if let Some((title, first)) = titled {
             let mut body = v_flex()
                 .id(eid("note-copy", *n))
                 .w_full()
                 .min_w_0()
-                .gap(z(6.))
+                .gap(z(SP_2))
                 .max_h(z(180.))
                 .overflow_y_scroll()
                 .text_color(p.muted)
@@ -286,7 +287,7 @@ impl Moe {
                 .child(div().font_weight(FontWeight::SEMIBOLD).text_color(p.text).child(title))
                 .child(body);
         } else if copy.iter().any(|c| info.rich(c)) {
-            let mut body = v_flex().id(eid("note-copy", *n)).w_full().min_w_0().gap(z(6.)).max_h(z(180.)).overflow_y_scroll();
+            let mut body = v_flex().id(eid("note-copy", *n)).w_full().min_w_0().gap(z(SP_2)).max_h(z(180.)).overflow_y_scroll();
             for c in &copy {
                 if info.rich(c) {
                     if let Some(el) = self.ui_node(info, c, n, p, cx) {
@@ -302,7 +303,7 @@ impl Moe {
         }
         let inner = inner.child(actions).into_any_element();
         Some(match dismiss {
-            Some(x) => h_flex().w_full().items_start().gap(z(5.)).child(inner).child(div().flex_none().ml(z(5.)).children(self.ui_node(info, x, n, p, cx))).into_any_element(),
+            Some(x) => h_flex().w_full().items_start().gap(z(SP_1)).child(inner).child(div().flex_none().ml(z(SP_1)).children(self.ui_node(info, x, n, p, cx))).into_any_element(),
             None => inner,
         })
     }
@@ -329,7 +330,7 @@ impl Moe {
                     let texts: Vec<&serde_json::Value> = node["children"].as_array().into_iter().flatten().filter(|v| solid(v)).collect();
                     return Some(ui_paragraph(&texts, p));
                 }
-                let gap = z(props["gap"].as_f64().unwrap_or(0.) as f32 * 6.);
+                let gap = z(SP_2) * props["gap"].as_f64().unwrap_or(0.) as f32;
                 let d = if row { h_flex().flex_wrap().gap(gap) } else { v_flex().gap(gap) };
                 d.when(props["flexGrow"].as_f64().unwrap_or(0.) > 0., gpui::Styled::flex_1)
                     .when(props["alignItems"] == "center", gpui::Styled::items_center)
@@ -366,10 +367,10 @@ impl Moe {
                 let p2 = *p;
                 h_flex()
                     .id(eid("agent-btn", *n))
-                    .gap(z(4.))
-                    .px(z(10.)) // --cds-pad-md
-                    .py(z(4.))
-                    .rounded(z(7.)) // --cds-radius
+                    .gap(z(SP_1))
+                    .px(z(SP_3)) // --cds-pad-md
+                    .py(z(SP_2))
+                    .rounded(z(RAD_SM)) // --cds-radius
                     .text_color(color)
                     .when(primary, |d| d.bg(p.text))
                     .when(!primary, |d| d.hover(move |st| st.bg(p2.hover).text_color(p2.text)))
@@ -402,15 +403,15 @@ impl Moe {
                 div()
                     .w_full()
                     .min_w_0()
-                    .rounded(z(6.))
+                    .rounded(z(RAD_SM))
                     .border_1()
                     .border_color(p.line)
                     .bg(p.code_bg)
-                    .px(z(8.))
-                    .py(z(6.))
+                    .px(z(SP_3))
+                    .py(z(SP_2))
                     .font_family(mono)
-                    .text_size(z(12.5))
-                    .line_height(z(18.))
+                    .text_size(z(TXT_MD))
+                    .line_height(z(LEAD_SM))
                     .child(super::iobox::code_inline(eid("band-code", *n), &src, lang))
                     .into_any_element()
             }
@@ -437,7 +438,7 @@ impl Moe {
                         Some(name) => self.i18n.ta("boot-plugin", &[("name", name.into())]),
                         None => self.i18n.t("plugins-loading"),
                     };
-                    h_flex().w_full().max_w(z(COLUMN) + gutter * 2.).mx_auto().px(gutter).gap(z(8.)).items_center().text_size(z(12.)).text_color(p.subtle).child(crate::spinner::ispinner("plugins-loading-spinner", 12., p.subtle)).child(text).into_any_element()
+                    h_flex().w_full().max_w(z(COLUMN) + gutter * 2.).mx_auto().px(gutter).gap(z(SP_2)).items_center().text_size(z(TXT_SM)).text_color(p.subtle).child(crate::spinner::ispinner("plugins-loading-spinner", 12., p.subtle)).child(text).into_any_element()
                 }
                 None => div().into_any_element(),
             };
@@ -452,9 +453,9 @@ impl Moe {
             .max_w(z(COLUMN) + gutter * 2.)
             .mx_auto()
             .px(gutter)
-            .gap(z(6.))
+            .gap(z(SP_2))
             .children(bands.into_iter().map(|((plugin, id), b)| {
-                let mut top = h_flex().flex_wrap().gap(z(10.)).font_family(mono.clone()).text_size(z(12.5));
+                let mut top = h_flex().flex_wrap().gap(z(SP_3)).font_family(mono.clone()).text_size(z(TXT_MD));
                 for (n, c) in b.chips.iter().enumerate() {
                     let el = click(plugin.clone(), c.action.clone(), format!("{plugin}-{id}-chip-{n}"), cx);
                     top = top.child(el.when(c.on, |d| d.text_color(p.acc).font_weight(FontWeight::BOLD).child(format!("[ {} ]", c.label))).when(!c.on, |d| d.text_color(p.subtle).child(c.label.clone())));
@@ -466,14 +467,14 @@ impl Moe {
                 }
                 let has_top = !b.chips.is_empty() || !b.buttons.is_empty();
                 v_flex()
-                    .px(z(12.))
-                    .py(z(8.))
-                    .rounded(z(12.))
+                    .px(z(SP_3))
+                    .py(z(SP_2))
+                    .rounded(z(RAD_LG))
                     .bg(p.code_bg)
-                    .gap(z(6.))
+                    .gap(z(SP_2))
                     .when(has_top, |d| d.child(top))
                     .when(!b.metrics.is_empty(), |d| {
-                        d.child(h_flex().items_start().font_family(mono.clone()).text_size(z(12.)).children(b.metrics.iter().map(|m| {
+                        d.child(h_flex().items_start().font_family(mono.clone()).text_size(z(TXT_SM)).children(b.metrics.iter().map(|m| {
                             v_flex()
                                 .flex_1()
                                 .child(div().text_color(p.subtle).child(m.label.clone()))
@@ -482,7 +483,7 @@ impl Moe {
                         })))
                     })
                     .when_some(b.notice.clone(), |d, n| {
-                        let mut row = h_flex().gap(z(10.)).text_size(z(12.5)).child(div().text_color(p.acc).child("✦")).child(div().flex_1().child(n.text));
+                        let mut row = h_flex().gap(z(SP_3)).text_size(z(TXT_MD)).child(div().text_color(p.acc).child("✦")).child(div().flex_1().child(n.text));
                         for (k, bt) in n.buttons.iter().enumerate() {
                             let el = click(plugin.clone(), bt.action.clone(), format!("{plugin}-{id}-n-{k}"), cx);
                             row = row.child(el.text_color(p.muted).hover(move |st| st.text_color(p.text)).child(bt.label.clone()));

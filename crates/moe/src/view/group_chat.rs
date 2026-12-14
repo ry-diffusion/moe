@@ -6,6 +6,7 @@
 //! hues) are `moe_ui::group_chat`; the colours are the theme's, only tinted per participant.
 
 use std::path::PathBuf;
+use crate::theme::{SP_1, SP_2, SP_3, SP_4, RAD_SM, RAD_MD, ROW_MAIN, TXT_SM, TXT_MD, TXT_BASE, LEAD_BASE, GLYPH_MD, GLYPH_LG};
 
 use gpui::component::{h_flex, v_flex};
 use gpui::{AnyElement, Context, Hsla, IntoElement, div};
@@ -20,11 +21,11 @@ use crate::app::Moe;
 use crate::ph;
 
 /// Avatar size of a message, in points.
-const FACE: f32 = 36.;
+const FACE: f32 = ROW_MAIN;
 /// Width of the members list at the right of a chat.
 pub(super) const MEMBERS_W: f32 = 200.;
 /// Width of the left gutter that holds the avatar (or the hour of a continued message).
-const GUTTER_W: f32 = 52.;
+const GUTTER_W: f32 = ROW_MAIN + SP_4;
 
 /// What a reply is answering: set by the "reply" action on a message, shown above the composer until sent or dismissed.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -106,7 +107,7 @@ impl Moe {
             Kind::You => round(still(Character::Moe, Mood::Idle, size).into_any_element()),
             Kind::Fujoshi => self.voice_avatar(sid, live, Character::Fujoshi, size, cx),
             Kind::Project(path) => div().size(z(size)).flex_none().child(super::sidebar::project_icon_sized(path, self.project_icon_file(path).as_ref(), p, size)).into_any_element(),
-            Kind::Other => div().size(z(size)).rounded_full().bg(p.card).border_1().border_color(p.border).flex().items_center().justify_center().text_size(z(size * 0.4)).child(who.name.chars().next().map_or_default(|c| c.to_uppercase().to_string())).into_any_element(),
+            Kind::Other => div().size(z(size)).rounded_full().bg(p.card).border_1().border_color(p.border).flex().items_center().justify_center().text_size(z(size) * 0.4).child(who.name.chars().next().map_or_default(|c| c.to_uppercase().to_string())).into_any_element(),
         }
     }
 
@@ -124,12 +125,12 @@ impl Moe {
         if let Item::Error { text } = &it {
             let row = h_flex()
                 .w_full()
-                .px(z(16.))
-                .gap(z(8.))
+                .px(z(SP_4))
+                .gap(z(SP_2))
                 .items_center()
-                .text_size(z(13.))
+                .text_size(z(TXT_MD))
                 .text_color(p.red)
-                .child(div().w(z(GUTTER_W - 16.)).flex_none().flex().justify_end().child(icon(ph!("warning-circle"), 15., p.red)))
+                .child(div().w(z(GUTTER_W - SP_4)).flex_none().flex().justify_end().child(icon(ph!("warning-circle"), 15., p.red)))
                 .child(div().flex_1().min_w_0().child(text.clone()))
                 .into_any_element();
             return (row, false);
@@ -149,26 +150,26 @@ impl Moe {
         let hour = clock(at);
         // The left gutter: the avatar on a run's first message, its hour on hover for the rest.
         let gutter = if cont {
-            div().w(z(GUTTER_W - 16.)).flex_none().pt(z(3.)).flex().justify_end().text_size(z(10.5)).text_color(p.subtle).invisible().group_hover(gid.clone(), gpui::Styled::visible).child(hour.clone())
+            div().w(z(GUTTER_W - SP_4)).flex_none().pt(z(SP_1)).flex().justify_end().text_size(z(TXT_SM)).text_color(p.subtle).invisible().group_hover(gid.clone(), gpui::Styled::visible).child(hour.clone())
         } else {
             div().w(z(FACE)).flex_none().debug_selector(move || format!("gm-face-{idx}")).child(self.face(sid, live, &who, &p, cx))
         };
         let header = (!cont).then(|| {
-            h_flex().gap(z(8.)).items_baseline().debug_selector(move || format!("gm-head-{idx}")).child(div().text_size(z(14.5)).font_weight(gpui::FontWeight::BOLD).text_color(color).child(who.name.clone())).child(div().text_size(z(11.)).text_color(p.subtle).child(hour.clone()))
+            h_flex().gap(z(SP_2)).items_baseline().debug_selector(move || format!("gm-head-{idx}")).child(div().text_size(z(TXT_BASE)).font_weight(gpui::FontWeight::BOLD).text_color(color).child(who.name.clone())).child(div().text_size(z(TXT_SM)).text_color(p.subtle).child(hour.clone()))
         });
         let quote_line = quote.as_ref().map(|q| self.quote_line(sid, q, &p, cx));
         // A reply that just arrived appears word by word, as an answer does (card #621); the rest is drawn whole.
         let shown = if matches!(it, Item::BotReply { .. }) { &text[..self.revealed_len(sid, idx, &text)] } else { text.as_str() };
-        let body = div().text_size(z(15.)).line_height(z(22.)).child(self.md_view(eid("gmd", k), shown, cx).stream_fade(self.reveal_on));
+        let body = div().text_size(z(TXT_BASE)).line_height(z(LEAD_BASE)).child(self.md_view(eid("gmd", k), shown, cx).stream_fade(self.reveal_on));
         let tools_line = (tools > 0).then(|| {
             let open = matches!(who.kind, Kind::Project(_));
             let label = self.i18n.ta("group-tools", &[("n", u64::from(tools).into())]);
             let who_path = if let Kind::Project(path) = &who.kind { Some(path.clone()) } else { None };
             h_flex()
                 .id(eid("gtools", k))
-                .gap(z(4.))
+                .gap(z(SP_1))
                 .items_center()
-                .text_size(z(12.5))
+                .text_size(z(TXT_MD))
                 .text_color(p.subtle)
                 .when(open, |d| d.cursor_pointer().hover(move |st| st.text_color(p.text)))
                 .child(div().child(label))
@@ -184,16 +185,16 @@ impl Moe {
         let reply = ReplyTo { sid, author: who.id.clone(), name: who.name.clone(), snippet: snippet(&text) };
         let project = if let Kind::Project(path) = &who.kind { Some(path.clone()) } else { None };
         let act = |id: &'static str, icon_path: &'static str, tip: String| {
-            div().id(eid(id, k)).size(z(26.)).flex().items_center().justify_center().rounded(z(6.)).cursor_pointer().hover(move |st| st.bg(p.hover)).tooltip(move |window, cx| gpui::component::tooltip::Tooltip::new(tip.clone()).build(window, cx)).child(icon(icon_path, 14., p.muted))
+            div().id(eid(id, k)).size(z(GLYPH_LG)).flex().items_center().justify_center().rounded(z(RAD_SM)).cursor_pointer().hover(move |st| st.bg(p.hover)).tooltip(move |window, cx| gpui::component::tooltip::Tooltip::new(tip.clone()).build(window, cx)).child(icon(icon_path, 14., p.muted))
         };
         let bar = h_flex()
             .debug_selector(move || format!("gm-bar-{idx}"))
             .absolute()
-            .top(z(-14.))
-            .right(z(16.))
-            .p(z(2.))
-            .gap(z(1.))
-            .rounded(z(8.))
+            .top(z(-SP_4))
+            .right(z(SP_4))
+            .p(z(SP_1))
+            .gap(z(SP_1))
+            .rounded(z(RAD_MD))
             .bg(p.card)
             .border_1()
             .border_color(p.border)
@@ -209,14 +210,14 @@ impl Moe {
             .group(gid.clone())
             .relative()
             .w_full()
-            .px(z(16.))
-            .py(z(2.))
-            .gap(z(12.))
+            .px(z(SP_4))
+            .py(z(SP_1))
+            .gap(z(SP_3))
             .items_start()
-            .rounded(z(6.))
+            .rounded(z(RAD_SM))
             .hover(move |st| st.bg(p.hover))
             .child(gutter)
-            .child(v_flex().flex_1().min_w_0().gap(z(2.)).children(header).children(quote_line).child(body).children(tools_line))
+            .child(v_flex().flex_1().min_w_0().gap(z(SP_1)).children(header).children(quote_line).child(body).children(tools_line))
             .child(bar)
             .into_any_element();
         (row, cont)
@@ -227,11 +228,11 @@ impl Moe {
         let who = self.participant_named(sid, &q.name);
         let color = name_color(&who, p);
         h_flex()
-            .gap(z(6.))
+            .gap(z(SP_2))
             .items_center()
-            .text_size(z(12.5))
+            .text_size(z(TXT_MD))
             .text_color(p.subtle)
-            .child(div().w(z(14.)).h(z(10.)).flex_none().border_l_2().border_t_2().border_color(p.line).rounded_tl(z(5.)))
+            .child(div().w(z(SP_4)).h(z(SP_3)).flex_none().border_l_2().border_t_2().border_color(p.line).rounded_tl(z(RAD_SM)))
             .child(self.face_sized(sid, false, &who, 16., p, cx))
             .child(div().flex_none().font_weight(gpui::FontWeight::SEMIBOLD).text_color(color).child(who.name.clone()))
             .child(div().flex_1().min_w_0().truncate().child(q.snippet.clone()))
@@ -304,13 +305,13 @@ impl Moe {
             .w(z(MEMBERS_W))
             .h_full()
             .flex_none()
-            .px(z(10.))
-            .pt(z(12.))
-            .gap(z(2.))
+            .px(z(SP_3))
+            .pt(z(SP_3))
+            .gap(z(SP_1))
             .bg(p.card)
             .border_l_1()
             .border_color(p.line)
-            .child(div().px(z(6.)).pb(z(6.)).text_size(z(12.)).font_weight(gpui::FontWeight::SEMIBOLD).text_color(p.subtle).child(self.i18n.ta("group-members", &[("n", (members.len() as u64).into())])));
+            .child(div().px(z(SP_2)).pb(z(SP_2)).text_size(z(TXT_SM)).font_weight(gpui::FontWeight::SEMIBOLD).text_color(p.subtle).child(self.i18n.ta("group-members", &[("n", (members.len() as u64).into())])));
         for (n, (who, working)) in members.into_iter().enumerate() {
             let color = name_color(&who, &p);
             let dot = if working { p.amber } else { p.green };
@@ -320,16 +321,16 @@ impl Moe {
                 h_flex()
                     .id(eid("member", n as u64))
                     .debug_selector(move || format!("member-{n}"))
-                    .h(z(36.))
-                    .px(z(6.))
-                    .gap(z(8.))
+                    .h(z(ROW_MAIN))
+                    .px(z(SP_2))
+                    .gap(z(SP_2))
                     .items_center()
-                    .rounded(z(7.))
+                    .rounded(z(RAD_SM))
                     .when(path.is_some(), |d| d.cursor_pointer().hover(move |st| st.bg(p.hover)))
-                    .child(div().relative().size(z(28.)).flex_none().child(self.face_sized(sid, false, &who, 28., &p, cx)).child(
-                        div().id(eid("member-dot", n as u64)).debug_selector(move || format!("member-dot-{n}")).absolute().right(z(-2.)).bottom(z(-2.)).size(z(10.)).rounded_full().bg(dot).border_2().border_color(p.card).tooltip(move |window, cx| gpui::component::tooltip::Tooltip::new(tip.clone()).build(window, cx)),
+                    .child(div().relative().size(z(GLYPH_LG)).flex_none().child(self.face_sized(sid, false, &who, 28., &p, cx)).child(
+                        div().id(eid("member-dot", n as u64)).debug_selector(move || format!("member-dot-{n}")).absolute().right(z(-2.)).bottom(z(-2.)).size(z(SP_3)).rounded_full().bg(dot).border_2().border_color(p.card).tooltip(move |window, cx| gpui::component::tooltip::Tooltip::new(tip.clone()).build(window, cx)),
                     ))
-                    .child(div().flex_1().min_w_0().truncate().text_size(z(13.5)).font_weight(gpui::FontWeight::MEDIUM).text_color(color).child(who.name.clone()))
+                    .child(div().flex_1().min_w_0().truncate().text_size(z(TXT_BASE)).font_weight(gpui::FontWeight::MEDIUM).text_color(color).child(who.name.clone()))
                     .on_click(cx.listener(move |this, _, _, cx| {
                         if let Some(path) = &path {
                             this.open_participant_session(sid, path, cx);
@@ -344,7 +345,7 @@ impl Moe {
     pub(super) fn channel_faces(&self, sid: u64, p: &Pal, cx: &mut Context<Self>) -> AnyElement {
         let mut row = h_flex().flex_none().items_center();
         for (n, (who, _)) in self.members_of(sid).into_iter().skip(1).enumerate() {
-            row = row.child(div().when(n > 0, |d| d.ml(z(-5.))).rounded_full().border_1().border_color(p.chrome).child(self.face_sized(sid, false, &who, 15., p, cx)));
+            row = row.child(div().when(n > 0, |d| d.ml(z(-SP_1))).rounded_full().border_1().border_color(p.chrome).child(self.face_sized(sid, false, &who, 15., p, cx)));
         }
         row.into_any_element()
     }
@@ -372,10 +373,10 @@ impl Moe {
         };
         let still = moe_ui::motion::Motion::reduce(cx);
         let dot = |n: u64| {
-            let d = div().size(z(4.)).rounded_full().bg(p.subtle);
+            let d = div().size(z(SP_1)).rounded_full().bg(p.subtle);
             if still { d.opacity(0.6).into_any_element() } else { d.with_animation(eid("typing-dot", n), moe_ui::motion::typing_dot(n), |el, v| el.opacity(0.25 + 0.75 * v)).into_any_element() }
         };
-        Some(h_flex().h(z(18.)).px(z(18.)).gap(z(6.)).items_center().text_size(z(12.)).text_color(p.subtle).child(h_flex().gap(z(3.)).child(dot(0)).child(dot(1)).child(dot(2))).child(div().child(text)).into_any_element())
+        Some(h_flex().h(z(GLYPH_MD)).px(z(SP_4)).gap(z(SP_2)).items_center().text_size(z(TXT_SM)).text_color(p.subtle).child(h_flex().gap(z(SP_1)).child(dot(0)).child(dot(1)).child(dot(2))).child(div().child(text)).into_any_element())
     }
 
     /// The bar above the composer while a reply is pending: the quoted author and start, and a button to drop it.
@@ -388,13 +389,13 @@ impl Moe {
             h_flex()
                 .id("reply-bar")
                 .w_full()
-                .px(z(12.))
-                .py(z(6.))
-                .gap(z(6.))
+                .px(z(SP_3))
+                .py(z(SP_2))
+                .gap(z(SP_2))
                 .items_center()
-                .rounded_t(z(10.))
+                .rounded_t(z(RAD_MD))
                 .bg(p.fill)
-                .text_size(z(12.5))
+                .text_size(z(TXT_MD))
                 .text_color(p.subtle)
                 .child(div().child(self.i18n.t("group-replying")))
                 .child(div().font_weight(gpui::FontWeight::SEMIBOLD).text_color(color).child(to.name.clone()))
@@ -402,11 +403,11 @@ impl Moe {
                 .child(
                     div()
                         .id("reply-cancel")
-                        .size(z(20.))
+                        .size(z(GLYPH_MD))
                         .flex()
                         .items_center()
                         .justify_center()
-                        .rounded(z(5.))
+                        .rounded(z(RAD_SM))
                         .cursor_pointer()
                         .hover(move |st| st.bg(p.hover))
                         .child(icon(ph!("x"), 11., p.muted))

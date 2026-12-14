@@ -8,6 +8,7 @@ use moe_core::{Diff, Tool, ToolStatus, one_line};
 use crate::app::Moe;
 use crate::ph;
 use crate::theme::{Pal, z};
+use crate::theme::{SP_1, SP_2, SP_3, SP_5, RAD_MD, TXT_SM, TXT_MD, TXT_BASE, LEAD_SM, LEAD_MD};
 use super::*;
 
 /// A tool's one-line text; an MCP call reads like Claude's: "Used backboard: list tasks".
@@ -52,7 +53,7 @@ pub(super) fn tool_label(i: &moe_i18n::I18n, t: &Tool, base: &str, p: &Pal, id: 
         ToolStatus::Done => verb.to_string(),
     });
     h_flex()
-        .gap(z(4.))
+        .gap(z(SP_1))
         .min_w_0()
         .child(div().flex_none().text_color(p.subtle).when(live, |d| d.child(shimmer(verb.clone()))).when(!live, |d| d.child(verb.clone())))
         .child(div().min_w_0().truncate().text_color(p.text).child(meta))
@@ -119,7 +120,7 @@ impl Moe {
         let glyph = if c.failed { moe_ui::status::Status::Failed.icon().unwrap_or(c.icon) } else { c.icon };
         let chip = |lane: &str| {
             let a = crate::board_view::lane_accent(lane, &p);
-            div().flex_none().px(z(8.)).rounded_full().text_size(z(12.)).text_color(a).bg(p.tint(a)).child(i.t(&format!("lane-{lane}")))
+            div().flex_none().px(z(SP_2)).rounded_full().text_size(z(TXT_SM)).text_color(a).bg(p.tint(a)).child(i.t(&format!("lane-{lane}")))
         };
         let target = c.target.clone();
         let headline_el: AnyElement = if c.live {
@@ -131,7 +132,7 @@ impl Moe {
             .id(eid("mc", k))
             .flex_1()
             .min_w_0()
-            .gap(z(8.))
+            .gap(z(SP_2))
             .when(target.is_some(), gpui::Styled::cursor_pointer)
             .child(icon(glyph, 16., tint))
             .child(div().flex_none().text_color(if c.failed { p.red } else { p.text }).child(headline_el))
@@ -150,16 +151,16 @@ impl Moe {
         v_flex()
             .debug_selector(|| "mc-card".into())
             .w_full()
-            .gap(z(4.))
-            .px(z(12.))
-            .py(z(8.))
-            .rounded(z(8.))
+            .gap(z(SP_1))
+            .px(z(SP_3))
+            .py(z(SP_2))
+            .rounded(z(RAD_MD))
             .border_1()
             .border_color(p.line)
-            .text_size(z(14.))
-            .line_height(z(20.))
+            .text_size(z(TXT_BASE))
+            .line_height(z(LEAD_MD))
             .child(
-                h_flex().gap(z(8.)).child(main).child(
+                h_flex().gap(z(SP_2)).child(main).child(
                     div()
                         .id(eid("mc-caret", k))
                         .flex_none()
@@ -169,7 +170,7 @@ impl Moe {
                 ),
             )
             .when_some(c.detail.clone(), |d, t| {
-                d.child(div().debug_selector(|| "mc-detail".into()).ml(z(24.)).text_size(z(13.)).line_height(z(18.)).text_color(p.subtle).when(!open, |d| d.line_clamp(2).text_ellipsis()).child(t)).when(!has_more, |d| d)
+                d.child(div().debug_selector(|| "mc-detail".into()).ml(z(SP_5)).text_size(z(TXT_MD)).line_height(z(LEAD_SM)).text_color(p.subtle).when(!open, |d| d.line_clamp(2).text_ellipsis()).child(t)).when(!has_more, |d| d)
             })
             .into_any_element()
     }
@@ -200,18 +201,18 @@ impl Moe {
         let mcard = self.moe_card_for(t);
         let generic = h_flex()
             .id(eid("tool", k))
-            .gap(z(8.))
-            .min_h(z(24.))
+            .gap(z(SP_2))
+            .min_h(z(SP_5))
             .cursor_pointer()
-            .text_size(z(14.))
-            .line_height(z(20.))
+            .text_size(z(TXT_BASE))
+            .line_height(z(LEAD_MD))
             .text_color(p.muted)
             .hover(move |st| st.text_color(p.text))
             .child(label)
-            .when(t.status == ToolStatus::Failed, |d| d.child(h_flex().flex_none().gap(z(4.)).text_color(p.red).child(icon(moe_ui::status::Status::Failed.icon().unwrap_or_default(), 13., p.red)).child(i.t(moe_ui::status::Status::Failed.label_key()))))
+            .when(t.status == ToolStatus::Failed, |d| d.child(h_flex().flex_none().gap(z(SP_1)).text_color(p.red).child(icon(moe_ui::status::Status::Failed.icon().unwrap_or_default(), 13., p.red)).child(i.t(moe_ui::status::Status::Failed.label_key()))))
             .when_some(activity, |d, a| d.child(div().flex_none().text_color(p.subtle).child(a)))
             .when(add + rem > 0, |d| {
-                d.child(h_flex().gap(z(4.)).text_size(z(12.)).font_family(mono.clone()).child(div().text_color(p.green).child(format!("+{add}"))).child(div().text_color(p.red).child(format!("−{rem}"))))
+                d.child(h_flex().gap(z(SP_1)).text_size(z(TXT_SM)).font_family(mono.clone()).child(div().text_color(p.green).child(format!("+{add}"))).child(div().text_color(p.red).child(format!("−{rem}"))))
             })
             .child(icon(if open { ph!("caret-down") } else { ph!("caret-right") }, 14., p.subtle))
             .on_click(cx.listener(move |this, _, _, cx| this.toggle_open(sid, idx, cx)));
@@ -230,8 +231,8 @@ impl Moe {
             let from = lines.len().saturating_sub(400);
             lines[from..].join("\n")
         };
-        let heading = |key: &str| div().text_size(z(14.)).font_weight(FontWeight::SEMIBOLD).text_color(p.text).child(i.t(key));
-        let card = || v_flex().w_full().min_w_0().rounded(z(8.)).border_1().border_color(p.border).overflow_hidden().font_family(mono.clone()).text_size(z(13.)).line_height(z(19.));
+        let heading = |key: &str| div().text_size(z(TXT_BASE)).font_weight(FontWeight::SEMIBOLD).text_color(p.text).child(i.t(key));
+        let card = || v_flex().w_full().min_w_0().rounded(z(RAD_MD)).border_1().border_color(p.border).overflow_hidden().font_family(mono.clone()).text_size(z(TXT_MD)).line_height(z(LEAD_MD));
         let has_output = !out_tail.is_empty() || !t.diffs.is_empty() || !t.images.is_empty();
         let input = iobox::input_text(t);
         let in_lang = input.as_deref().map_or_default(|x| iobox::lang_for(t, x, true));
@@ -252,12 +253,12 @@ impl Moe {
         let body = v_flex()
             .w_full()
             .min_w_0()
-            .mt(z(8.))
-            .gap(z(8.))
+            .mt(z(SP_2))
+            .gap(z(SP_2))
             .when(!t.subagent_steps.is_empty(), |d| {
                 let steps_title = i.ta("subagent-steps", &[("n", (t.subagent_steps.len() as i64).into())]);
                 let mono_s = mono.clone();
-                d.child(div().text_size(z(14.)).font_weight(FontWeight::SEMIBOLD).text_color(p.text).child(steps_title))
+                d.child(div().text_size(z(TXT_BASE)).font_weight(FontWeight::SEMIBOLD).text_color(p.text).child(steps_title))
                     .child(
                         v_flex()
                             .id(eid("substeps", k))
@@ -265,24 +266,24 @@ impl Moe {
                             .min_w_0()
                             .max_h(z(240.))
                             .overflow_y_scroll()
-                            .rounded(z(8.))
+                            .rounded(z(RAD_MD))
                             .border_1()
                             .border_color(p.border)
                             .bg(p.code_bg)
-                            .p(z(8.))
-                            .gap(z(4.))
+                            .p(z(SP_2))
+                            .gap(z(SP_1))
                             .children(t.subagent_steps.iter().enumerate().map(|(si, st)| {
                                 let status_ic = step_status_icon(eid("substep", k * 1000 + si as u64), 11., st, &p);
                                 h_flex()
                                     .w_full()
                                     .min_w_0()
-                                    .gap(z(8.))
+                                    .gap(z(SP_2))
                                     .items_center()
-                                    .text_size(z(12.))
+                                    .text_size(z(TXT_SM))
                                     .child(status_ic)
                                     .child(div().flex_none().text_color(if st.failed { p.red } else { p.text }).child(st.name.clone()))
                                     .when_some(st.detail.as_ref(), |row, det| {
-                                        row.child(div().flex_1().min_w_0().truncate().font_family(mono_s.clone()).text_size(z(11.5)).text_color(p.subtle).child(rel(det)))
+                                        row.child(div().flex_1().min_w_0().truncate().font_family(mono_s.clone()).text_size(z(TXT_SM)).text_color(p.subtle).child(rel(det)))
                                     })
                             })),
                     )
@@ -292,18 +293,18 @@ impl Moe {
                 // Keep the prompt inside the text flow, so wrapped lines use the whole card.
                 let shown = if t.command.is_some() { format!("{folder} {shown}") } else { shown };
                 d.child(h_flex().justify_between().items_center().child(heading("tool-input")).children(in_btn))
-                    .child(card().child(div().id(eid("in", k)).w_full().min_w_0().px(z(12.)).py(z(8.))
+                    .child(card().child(div().id(eid("in", k)).w_full().min_w_0().px(z(SP_3)).py(z(SP_2))
                         .child(div().w_full().min_w_0().max_h(z(160.)).overflow_hidden().child(iobox::code_inline(eid("in-t", k), &shown, &in_lang)))))
 
             })
             .child(h_flex().justify_between().items_center().child(heading("tool-output")).children(out_btn))
-            .when(!has_output, |d| d.child(div().text_size(z(13.)).text_color(p.subtle).child(i.t(if live { "tool-waiting" } else { "tool-no-output" }))))
+            .when(!has_output, |d| d.child(div().text_size(z(TXT_MD)).text_color(p.subtle).child(i.t(if live { "tool-waiting" } else { "tool-no-output" }))))
             .when(!out_tail.is_empty() && t.diffs.is_empty(), |d| {
                 d.child(iobox::scroll_box(format!("io-out-{sid}-{}", t.id), 400., iobox::code(eid("out", k), &out_tail, &out_lang)))
             })
             .when(!t.diffs.is_empty() || !t.images.is_empty(), |d| {
                 d.child(card().children(t.diffs.iter().map(|df| diff_view(df, rel(&df.path), &p)))
-                    .when(!t.images.is_empty(), |d| d.child(h_flex().p(z(12.)).gap(z(8.)).flex_wrap().children(t.images.iter().map(|im| self.thumb(im, 320., &p))))))
+                    .when(!t.images.is_empty(), |d| d.child(h_flex().p(z(SP_3)).gap(z(SP_2)).flex_wrap().children(t.images.iter().map(|im| self.thumb(im, 320., &p))))))
             });
         let body = if recent { moe_ui::motion::reveal(body.into_any_element(), eid("tool-body", k), open, cx) } else { body.into_any_element() };
         v_flex().w_full().child(header).child(body).into_any_element()

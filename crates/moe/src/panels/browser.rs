@@ -7,6 +7,7 @@ use gpui::component::{h_flex, v_flex};
 use crate::app::Moe;
 use crate::ph;
 use crate::theme::{Pal, z};
+use crate::theme::{SP_1, SP_2, SP_4, RAD_SM, GLYPH_LG};
 use super::*;
 
 impl Moe {
@@ -33,7 +34,7 @@ impl Moe {
                     tracing::info!(%url, "browser pane opened");
                     self.panels.web = Some(Rc::new(w));
                 }
-                Err(e) => return div().p(z(16.)).text_color(p.red).child(format!("{e}")).into_any_element(),
+                Err(e) => return div().p(z(SP_4)).text_color(p.red).child(format!("{e}")).into_any_element(),
             }
         }
         if let Some(u) = self.panels.web.as_ref().and_then(|w| w.url())
@@ -46,8 +47,8 @@ impl Moe {
         let nav = |id: &'static str, ic: &'static str, cx: &mut Context<Self>, f: fn(&moe_web::Web)| {
             div()
                 .id(id)
-                .size(z(26.))
-                .rounded(z(6.))
+                .size(z(GLYPH_LG))
+                .rounded(z(RAD_SM))
                 .flex()
                 .items_center()
                 .justify_center()
@@ -70,8 +71,8 @@ impl Moe {
                 h_flex()
                     .h(z(40.))
                     .flex_none()
-                    .px(z(8.))
-                    .gap(z(4.))
+                    .px(z(SP_2))
+                    .gap(z(SP_1))
                     .border_b_1()
                     .border_color(p.line)
                     .child(nav("web-back", ph!("caret-left"), cx, moe_web::Web::back))
@@ -81,8 +82,8 @@ impl Moe {
                     .child(
                         div()
                             .id("web-pick")
-                            .size(z(26.))
-                            .rounded(z(6.))
+                            .size(z(GLYPH_LG))
+                            .rounded(z(RAD_SM))
                             .flex()
                             .items_center()
                             .justify_center()

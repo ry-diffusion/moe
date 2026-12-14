@@ -15,6 +15,7 @@ use moe_host::plugin_glue::decision_text;
 use crate::ph;
 use moe_host::session::ago;
 use crate::theme::{Pal, z};
+use crate::theme::{SP_1, SP_2, SP_3, SP_4, SP_5, RAD_SM, RAD_MD, RAD_LG, TXT_SM, TXT_MD, TXT_BASE, LEAD_MD, LEAD_BASE, GLYPH_LG};
 use super::*;
 
 /// Detects legacy saved duplicate error strings (`"{msg}\n\n**Error:** {msg}"` or `"**Error:** {msg}"`).
@@ -74,17 +75,17 @@ impl Moe {
                 };
                 if !mcards.is_empty() {
                     let cards: Vec<AnyElement> = mcards.iter().enumerate().map(|(n, c)| self.moe_card_header(c, k.wrapping_add(n as u64 * 1_000_003), open, sid, idx, &p, cx)).collect();
-                    return v_flex().w_full().gap(z(8.)).children(cards).into_any_element();
+                    return v_flex().w_full().gap(z(SP_2)).children(cards).into_any_element();
                 }
                 v_flex()
                     .w_full()
-                    .gap(z(8.))
+                    .gap(z(SP_2))
                     .child(
                         h_flex()
                             .id(eid("sys", k))
-                            .gap(z(8.))
+                            .gap(z(SP_2))
                             .min_w_0()
-                            .text_size(z(14.))
+                            .text_size(z(TXT_BASE))
                             .text_color(p.subtle)
                             .when(more, |d| d.cursor_pointer().hover(move |st| st.text_color(p.muted)).on_click(cx.listener(move |this, _, _, cx| this.toggle_open(sid, idx, cx))))
                             .child(icon(if kind == "note" { ph!("lightning") } else if kind.starts_with("plugin:") { ph!("chat-circle") } else { ph!("tree-structure") }, 14., p.subtle))
@@ -94,7 +95,7 @@ impl Moe {
                     .child(reveal(
                         eid("sysc", k),
                         open && more,
-                        div().ml(z(24.)).pl(z(12.)).border_l_2().border_color(p.line).text_size(z(13.)).line_height(z(19.)).text_color(p.muted).child(self.md_view(eid("sysmd", k), text, cx)),
+                        div().ml(z(SP_5)).pl(z(SP_3)).border_l_2().border_color(p.line).text_size(z(TXT_MD)).line_height(z(LEAD_MD)).text_color(p.muted).child(self.md_view(eid("sysmd", k), text, cx)),
                     ))
                     .into_any_element()
             }
@@ -104,8 +105,8 @@ impl Moe {
                 let act = |id: &'static str, ic: &'static str, tip: String| {
                     div()
                         .id(eid(id, k))
-                        .size(z(22.))
-                        .rounded(z(5.))
+                        .size(z(SP_5))
+                        .rounded(z(RAD_SM))
                         .flex()
                         .items_center()
                         .justify_center()
@@ -118,17 +119,17 @@ impl Moe {
                     .group("umsg")
                     .w_full()
                     .items_end()
-                    .gap(z(4.))
+                    .gap(z(SP_1))
                     .child(self.user_bubble(eid("umd", k), text, images, files, &p, cx))
                     // Claude's footer under your message, on hover: time, fork, retry, edit, copy.
                     .child(
                         h_flex()
                             .invisible()
                             .group_hover("umsg", gpui::Styled::visible)
-                            .gap(z(2.))
-                            .text_size(z(13.))
+                            .gap(z(SP_1))
+                            .text_size(z(TXT_MD))
                             .text_color(p.subtle)
-                            .when_some(ago_text, |d, a| d.child(div().pr(z(8.)).child(i.ta("ago", &[("t", a.into())]))))
+                            .when_some(ago_text, |d, a| d.child(div().pr(z(SP_2)).child(i.ta("ago", &[("t", a.into())]))))
                             .child(act("u-fork", ph!("git-fork"), i.t("u-fork")).on_click(cx.listener(move |this, _, _, cx| this.fork_at(sid, idx, cx))))
                             .child(act("u-rewind", ph!("clock"), i.t("u-rewind")).on_click(cx.listener(move |this, _, window, cx| this.open_rewind_dialog(sid, idx, window, cx))))
                             .child(act("u-retry", ph!("arrow-clockwise"), i.t("u-retry")).on_click(cx.listener(move |this, _, _, cx| this.retry(sid, idx, cx))))
@@ -154,9 +155,9 @@ impl Moe {
                 let body = v_flex()
                     .flex_1()
                     .min_w_0()
-                    .gap(z(8.))
-                    .text_size(z(15.))
-                    .line_height(z(22.))
+                    .gap(z(SP_2))
+                    .text_size(z(TXT_BASE))
+                    .line_height(z(LEAD_BASE))
                     // Keep rich items in the transcript while Markdown arrives in engine chunks.
                     .children(segs.iter().enumerate().map(|(n, seg)| match seg {
                         // The id is stable: the row is redrawn (list splice) when the text grows, so the view keeps its state and the tip's fade plays.
@@ -177,9 +178,9 @@ impl Moe {
                         Segment::Svg(svg) => svg_view(svg, 420.),
                         Segment::Mermaid(src) => mermaid_view(src, &p, cx.theme().mono_font_family.clone()),
                     }))
-                    .when(!images.is_empty(), |d| d.child(h_flex().gap(z(8.)).flex_wrap().children(images.iter().map(|im| self.thumb(im, 360., &p)))));
+                    .when(!images.is_empty(), |d| d.child(h_flex().gap(z(SP_2)).flex_wrap().children(images.iter().map(|im| self.thumb(im, 360., &p)))));
                 // The chibi beside the answer (card #626): alive for the newest one, a still frame for the rest.
-                h_flex().w_full().min_w_0().items_start().gap(z(10.)).child(div().flex_none().pt(z(1.)).child(face)).child(body).into_any_element()
+                h_flex().w_full().min_w_0().items_start().gap(z(SP_3)).child(div().flex_none().pt(z(SP_1)).child(face)).child(body).into_any_element()
             }
             Item::BotReply { name, avatar, text, .. } => {
                 // A bot's answer (card #616): its avatar and name above the text, the conversation's own agent is not the author.
@@ -192,18 +193,18 @@ impl Moe {
                 v_flex()
                     .w_full()
                     .min_w_0()
-                    .gap(z(8.))
+                    .gap(z(SP_2))
                     .child(
                         h_flex()
-                            .gap(z(8.))
+                            .gap(z(SP_2))
                             .items_center()
                             .child(match chibi {
                                 Some(c) => c,
-                                None => div().size(z(22.)).rounded_full().bg(p.card).border_1().border_color(p.border).flex().items_center().justify_center().text_size(z(13.)).child(badge).into_any_element(),
+                                None => div().size(z(SP_5)).rounded_full().bg(p.card).border_1().border_color(p.border).flex().items_center().justify_center().text_size(z(TXT_MD)).child(badge).into_any_element(),
                             })
-                            .child(div().text_size(z(14.)).font_weight(gpui::FontWeight::SEMIBOLD).text_color(p.muted).child(format!("@{name}"))),
+                            .child(div().text_size(z(TXT_BASE)).font_weight(gpui::FontWeight::SEMIBOLD).text_color(p.muted).child(format!("@{name}"))),
                     )
-                    .child(div().text_size(z(15.)).line_height(z(22.)).child(self.md_view(eid("botmd", k), text, cx)))
+                    .child(div().text_size(z(TXT_BASE)).line_height(z(LEAD_BASE)).child(self.md_view(eid("botmd", k), text, cx)))
                     .into_any_element()
             }
             Item::Thought { text } => self.thought(s, idx, text, &p, cx),
@@ -220,8 +221,8 @@ impl Moe {
                     Decision::Stop { .. } => p.subtle,
                 };
                 h_flex()
-                    .gap(z(8.))
-                    .text_size(z(13.))
+                    .gap(z(SP_2))
+                    .text_size(z(TXT_MD))
                     .text_color(color)
                     .child(icon(ph!("tree-structure"), 14., color))
                     .child(div().flex_1().min_w_0().child(decision_text(i, decision)))
@@ -232,8 +233,8 @@ impl Moe {
             }
             Item::Artifact { id, version } => self.artifact_card(s, id, *version, &p, cx),
             Item::Compact { done: false, idle, .. } => h_flex()
-                .gap(z(8.))
-                .text_size(z(15.))
+                .gap(z(SP_2))
+                .text_size(z(TXT_BASE))
                 .text_color(p.subtle)
                 .child(thinking_glyph(eid("cglyph", k), p.acc))
                 .child(ShimmerText::new(self.i18n.t(if *idle { "compacting-idle" } else { "compacting" })).id(eid("compact-sh", k)).highlight_color(p.text).duration(Duration::from_millis(3000)))
@@ -249,22 +250,22 @@ impl Moe {
                     (false, None, _) => self.i18n.t("compacted"),
                 };
                 h_flex()
-                    .gap(z(8.))
-                    .py(z(4.))
+                    .gap(z(SP_2))
+                    .py(z(SP_1))
                     .child(div().flex_1().h(z(1.)).bg(p.line))
-                    .child(div().text_size(z(13.)).text_color(p.subtle).child(label))
+                    .child(div().text_size(z(TXT_MD)).text_color(p.subtle).child(label))
                     .child(div().flex_1().h(z(1.)).bg(p.line))
                     .into_any_element()
             }
             Item::Migrated { from, to } => h_flex()
-                .gap(z(8.))
-                .py(z(4.))
+                .gap(z(SP_2))
+                .py(z(SP_1))
                 .child(div().flex_1().h(z(1.)).bg(p.line))
                 .child(
                     h_flex()
-                        .gap(z(8.))
+                        .gap(z(SP_2))
                         .items_center()
-                        .text_size(z(12.5))
+                        .text_size(z(TXT_MD))
                         .text_color(p.subtle)
                         .child(icon(ph!("arrows-left-right"), 12., p.subtle))
                         .child(self.i18n.ta("migrated-divider", &[("from", from.clone().into()), ("to", to.clone().into())])),
@@ -273,15 +274,15 @@ impl Moe {
                 .into_any_element(),
             Item::Chapter { title } => h_flex()
                 .w_full()
-                .gap(z(8.))
-                .py(z(4.))
+                .gap(z(SP_2))
+                .py(z(SP_1))
                 .child(div().flex_1().h(z(1.)).bg(p.line))
                 .child(
                     div()
                         .min_w_0()
                         .whitespace_normal()
                         .text_center()
-                        .text_size(z(12.))
+                        .text_size(z(TXT_SM))
                         .font_weight(FontWeight::SEMIBOLD)
                         .text_color(p.subtle)
                         .child(title.clone()),
@@ -292,8 +293,8 @@ impl Moe {
             Item::TurnEnd { secs, stop } => {
                 let plan = self.items_of(s).range(0..idx).rev().take_while(|x| !matches!(x, Item::User { .. })).find_map(|x| if let Item::Plan(p) = x { Some(p) } else { None });
                 h_flex()
-                    .gap(z(8.))
-                    .text_size(z(13.))
+                    .gap(z(SP_2))
+                    .text_size(z(TXT_MD))
                     .text_color(p.subtle)
                     .child(i.ta("worked-for", &[("secs", secs_text(*secs).into())]))
                     .when_some(plan, |d, plan| {
@@ -334,18 +335,18 @@ impl Moe {
         h_flex()
             .w_full()
             .items_start()
-            .gap(z(12.))
-            .px(z(16.))
-            .py(z(12.))
-            .rounded(z(12.))
+            .gap(z(SP_3))
+            .px(z(SP_4))
+            .py(z(SP_3))
+            .rounded(z(RAD_LG))
             .border_1()
             .border_color(tone.opacity(0.32))
             .bg(tone.opacity(if p.dark { 0.09 } else { 0.06 }))
             .child(
                 div()
-                    .size(z(28.))
+                    .size(z(GLYPH_LG))
                     .flex_none()
-                    .rounded(z(8.))
+                    .rounded(z(RAD_MD))
                     .bg(tone.opacity(0.16))
                     .flex()
                     .items_center()
@@ -356,30 +357,30 @@ impl Moe {
                 v_flex()
                     .flex_1()
                     .min_w_0()
-                    .gap(z(4.))
-                    .child(div().text_size(z(13.5)).font_weight(FontWeight::SEMIBOLD).text_color(tone).child(headline))
+                    .gap(z(SP_1))
+                    .child(div().text_size(z(TXT_BASE)).font_weight(FontWeight::SEMIBOLD).text_color(tone).child(headline))
                     .child(
                         div()
                             .w_full()
                             .min_w_0()
-                            .text_size(z(14.))
-                            .line_height(z(20.))
+                            .text_size(z(TXT_BASE))
+                            .line_height(z(LEAD_MD))
                             .text_color(p.text)
                             .child(TextView::markdown(eid("errmsg", k), main_msg).selectable(true)),
                     )
                     .when(!meta.is_empty(), |d| {
                         d.child(
                             h_flex()
-                                .pt(z(2.))
-                                .gap(z(8.))
+                                .pt(z(SP_1))
+                                .gap(z(SP_2))
                                 .flex_wrap()
                                 .children(meta.into_iter().map(|tag| {
                                     div()
-                                        .px(z(8.))
-                                        .py(z(2.))
-                                        .rounded(z(6.))
+                                        .px(z(SP_2))
+                                        .py(z(SP_1))
+                                        .rounded(z(RAD_SM))
                                         .bg(tone.opacity(0.13))
-                                        .text_size(z(12.))
+                                        .text_size(z(TXT_SM))
                                         .text_color(p.muted)
                                         .child(tag)
                                 })),
@@ -389,17 +390,17 @@ impl Moe {
             .child(
                 h_flex()
                     .flex_none()
-                    .gap(z(2.))
+                    .gap(z(SP_1))
                     .when_some(retry_idx, |d, uidx| {
                         d.child(
                             cds_icon_btn(eid("err-retry", k), ph!("arrow-clockwise"), IC_SM, false, true, i.t("u-retry"), p)
-                                .size(z(24.))
+                                .size(z(SP_5))
                                 .on_click(cx.listener(move |this, _, _, cx| this.retry(sid, uidx, cx))),
                         )
                     })
                     .child(
                         cds_icon_btn(eid("err-copy", k), ph!("copy-simple"), IC_SM, false, true, i.t("u-copy"), p)
-                            .size(z(24.))
+                            .size(z(SP_5))
                             .on_click(cx.listener(move |_, _, _, cx| {
                                 cx.write_to_clipboard(gpui::ClipboardItem::new_string(copy_str.clone()));
                             })),
@@ -438,7 +439,7 @@ impl Moe {
         } else {
             h_flex()
                 .min_w_0()
-                .gap(z(8.))
+                .gap(z(SP_2))
                 .child(div().flex_none().text_color(p.muted).child(i.t("thought")))
                 .child(div().min_w_0().truncate().text_color(p.subtle).child(preview(trimmed, false)))
                 .into_any_element()
@@ -448,11 +449,11 @@ impl Moe {
             .child(
                 h_flex()
                     .id(eid("th", k))
-                    .gap(z(8.))
-                    .py(z(2.))
+                    .gap(z(SP_2))
+                    .py(z(SP_1))
                     .min_w_0()
-                    .text_size(z(14.))
-                    .line_height(z(20.))
+                    .text_size(z(TXT_BASE))
+                    .line_height(z(LEAD_MD))
                     .text_color(p.subtle)
                     .child(label)
                     .when(!trimmed.is_empty(), |d| {
@@ -466,15 +467,15 @@ impl Moe {
                 d.child(
                     div()
                         .id(eid("thb", k))
-                        .mt(z(4.))
-                        .ml(z(4.))
-                        .pl(z(12.))
+                        .mt(z(SP_1))
+                        .ml(z(SP_1))
+                        .pl(z(SP_3))
                         .max_h(z(260.))
                         .overflow_y_scroll()
                         .border_l_2()
                         .border_color(p.line)
-                        .text_size(z(13.5))
-                        .line_height(z(20.))
+                        .text_size(z(TXT_BASE))
+                        .line_height(z(LEAD_MD))
                         .text_color(p.muted)
                         .child(self.md_view(eid("thmd", k), trimmed, cx)),
                 )
@@ -502,7 +503,7 @@ impl Moe {
             let current = tools.last().map(|t| tool_label(i, t, &base, &p, &eid("steps-sh", k)));
             let secs = s.turn_started().map_or(0, |t| t.elapsed().as_secs());
             h_flex()
-                .gap(z(8.))
+                .gap(z(SP_2))
                 .min_w_0()
                 .children(current)
                 .when(secs >= 60, |d| d.child(div().text_color(p.subtle).child(secs_text(secs))))
@@ -516,18 +517,18 @@ impl Moe {
         };
         let header = h_flex()
             .id(eid("steps", k))
-            .gap(z(8.))
-            .rounded(z(5.))
-            .py(z(2.))
+            .gap(z(SP_2))
+            .rounded(z(RAD_SM))
+            .py(z(SP_1))
             .cursor_pointer()
-            .text_size(z(14.))
-            .line_height(z(20.))
+            .text_size(z(TXT_BASE))
+            .line_height(z(LEAD_MD))
             .text_color(if open { p.text } else { p.muted })
             .hover(move |st| st.bg(p.hover).text_color(p.text))
             .child(label)
             .child(icon(if open { ph!("caret-down") } else { ph!("caret-right") }, 14., p.subtle))
             .on_click(cx.listener(move |this, _, _, cx| this.toggle_open(sid, group, cx)));
-        let mut list = v_flex().pt(z(4.)).pl(z(12.)).gap(z(2.)).border_l_1().border_color(p.line);
+        let mut list = v_flex().pt(z(SP_1)).pl(z(SP_3)).gap(z(SP_1)).border_l_1().border_color(p.line);
         if open {
             for (n, it) in win.range(from..to).enumerate() {
                 if let Item::Tool(t) = it {
@@ -546,16 +547,16 @@ impl Moe {
         let total = steps.len().max(1);
         let (from, to) = (done.saturating_sub(1) as f32 / total as f32, done as f32 / total as f32);
         v_flex()
-            .gap(z(4.))
-            .p(z(16.))
-            .rounded(z(12.))
+            .gap(z(SP_1))
+            .p(z(SP_4))
+            .rounded(z(RAD_LG))
             .border_1()
             .border_color(p.border)
             .bg(p.card)
             .child(
                 h_flex()
-                    .gap(z(8.))
-                    .text_size(z(14.))
+                    .gap(z(SP_2))
+                    .text_size(z(TXT_BASE))
                     .font_weight(FontWeight::SEMIBOLD)
                     .child(icon(ph!("list-checks"), 15., p.muted))
                     .child(i.t("plan"))
@@ -563,7 +564,7 @@ impl Moe {
                     .child(div().text_color(p.subtle).font_weight(FontWeight::NORMAL).child(i.ta("steps", &[("done", done.into()), ("total", steps.len().into())]))),
             )
             .child(
-                div().h(z(3.)).my(z(4.)).w_full().rounded_full().bg(p.fill).child(div().h_full().rounded_full().bg(p.green).with_animation(
+                div().h(z(SP_1)).my(z(SP_1)).w_full().rounded_full().bg(p.fill).child(div().h_full().rounded_full().bg(p.green).with_animation(
                     eid("planbar", k * 100 + done as u64),
                     moe_ui::motion::timed(moe_ui::motion::FILL),
                     move |el, v| el.w(relative(from + (to - from) * v)),
@@ -573,13 +574,13 @@ impl Moe {
                 let marker: AnyElement = match st.status {
                     StepStatus::Done => crate::view::status_icon("", 15., moe_ui::status::Status::Ok, &p),
                     StepStatus::Running => crate::view::status_icon(eid("stepsp", k * 100 + n as u64), 15., moe_ui::status::Status::Running, &p),
-                    StepStatus::Pending => div().size(z(13.)).m(z(1.)).rounded_full().border_1().border_color(p.subtle).into_any_element(),
+                    StepStatus::Pending => div().size(z(SP_3)).m(z(SP_1)).rounded_full().border_1().border_color(p.subtle).into_any_element(),
                 };
                 h_flex()
-                    .gap(z(8.))
-                    .h(z(26.))
-                    .text_size(z(14.))
-                    .child(div().w(z(15.)).flex().justify_center().child(marker))
+                    .gap(z(SP_2))
+                    .h(z(GLYPH_LG))
+                    .text_size(z(TXT_BASE))
+                    .child(div().w(z(SP_4)).flex().justify_center().child(marker))
                     .child(div().when(st.status == StepStatus::Done, |d| d.line_through().text_color(p.subtle)).when(st.status == StepStatus::Running, |d| d.font_weight(FontWeight::MEDIUM)).child(st.content.clone()))
             }))
             .into_any_element()

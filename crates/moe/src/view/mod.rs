@@ -15,6 +15,7 @@ use gpui::component::{ActiveTheme as _, Disableable as _, Sizable as _, h_flex, 
 
 use crate::app::{Moe, NewSession, NewProject, Stop, ToggleSidebar, ToggleInspector, ToggleLang, OpenFolder, AttachImage, CopyLast, OpenSettings, GoBack, ShowTerminal, ShowBrowser, ShowSide, ShowChanges, ShowDesign, ShowResources, ToggleSideArea, OpenBoard, Minimize, Zoom, GoForward, FocusComposer, ClearSelection, FindInChat, FindNext, FindPrev, CloseFind};
 use crate::theme::{Pal, z};
+use crate::theme::{SP_1, SP_2, SP_3, SP_4, SP_6, RAD_MD, ROW_LIST, TXT_BASE, GLYPH_MD};
 use moe_proto::SessionRead;
 
 mod artifacts;
@@ -74,7 +75,7 @@ use tools::tool_label;
 // Workspace dimensions shared by the rail, toolbar, and transcript.
 const COLUMN: f32 = 744.;
 
-const GUTTER: f32 = 32.;
+const GUTTER: f32 = SP_6;
 
 const SIDEBAR_W: f32 = 248.;
 
@@ -82,10 +83,10 @@ const INSPECTOR_W: f32 = 292.;
 
 const BAR_H: f32 = 40.;
 
-const ROW_H: f32 = 30.;
+const ROW_H: f32 = ROW_LIST;
 
 // Claude Desktop (CDS) icon scale calibrated for Moe's ZOOM (1.2):
-// md = 20px (z(17.) ≈ 20.4px), sm = 16px (z(14.) ≈ 16.8px), xs = 12-13px (z(11.5) ≈ 13.8px).
+// md = 20px (z(SP_4) ≈ 20.4px), sm = 16px (z(SP_4) ≈ 16.8px), xs = 12-13px (z(SP_3) ≈ 13.8px).
 pub(crate) const IC_XS: f32 = 11.5;
 
 pub(crate) const IC_SM: f32 = 14.;
@@ -149,12 +150,12 @@ pub(crate) fn busy_badge(id: impl Into<ElementId>, size: f32, color: Hsla, bg: H
 
 /// Fixed 18×18 centered slot so leading sidebar icons and labels share one vertical grid.
 pub(super) fn icon_slot(el: impl IntoElement) -> gpui::Div {
-    div().size(z(18.)).flex_none().flex().items_center().justify_center().child(el)
+    div().size(z(GLYPH_MD)).flex_none().flex().items_center().justify_center().child(el)
 }
 
 /// Claude's step-in: 220 ms ease-out, 4 px rise.
 pub(super) fn enter(el: impl IntoElement, id: ElementId) -> impl IntoElement {
-    div().relative().w_full().child(el).with_animation(id, moe_ui::motion::timed(moe_ui::motion::STEP_IN), |el, v| el.opacity(v).top(z(4. * (1. - v))))
+    div().relative().w_full().child(el).with_animation(id, moe_ui::motion::timed(moe_ui::motion::STEP_IN), |el, v| el.opacity(v).top(z(SP_1) * (1. - v)))
 }
 
 pub(crate) fn secs_text(s: u64) -> String {
@@ -185,7 +186,7 @@ pub(super) fn reveal(id: ElementId, open: bool, content: impl IntoElement) -> An
     div()
         .w_full()
         .child(content)
-        .with_animation(id, moe_ui::motion::timed(moe_ui::motion::STEP_IN), |el, v| el.opacity(v).mt(z(-6. * (1. - v))))
+        .with_animation(id, moe_ui::motion::timed(moe_ui::motion::STEP_IN), |el, v| el.opacity(v).mt(z(-SP_2) * (1. - v)))
         .into_any_element()
 }
 
@@ -199,7 +200,7 @@ pub struct DragSession {
 impl Render for DragSession {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let p = Pal::of(cx);
-        div().px(z(10.)).py(z(5.)).rounded(z(8.)).bg(p.card).border_1().border_color(p.border).shadow_md().text_size(z(14.)).text_color(p.text).child(self.title.clone())
+        div().px(z(SP_3)).py(z(SP_1)).rounded(z(RAD_MD)).bg(p.card).border_1().border_color(p.border).shadow_md().text_size(z(TXT_BASE)).text_color(p.text).child(self.title.clone())
     }
 }
 
@@ -213,7 +214,7 @@ pub(crate) fn glyph(id: &'static str, color: Hsla) -> impl IntoElement {
 }
 
 pub(super) fn thinking_glyph(id: ElementId, color: Hsla) -> impl IntoElement {
-    div().w(z(14.)).flex().justify_center().text_color(color).font_weight(FontWeight::BOLD).with_animation(id, Animation::new(Duration::from_millis(GLYPH_CYCLE_MS)).repeat().with_steps(GLYPH_FRAMES.len()), |el, v| el.child(glyph_frame(v)))
+    div().w(z(SP_4)).flex().justify_center().text_color(color).font_weight(FontWeight::BOLD).with_animation(id, Animation::new(Duration::from_millis(GLYPH_CYCLE_MS)).repeat().with_steps(GLYPH_FRAMES.len()), |el, v| el.child(glyph_frame(v)))
 }
 
 /// The running-row pulse dot: 1100 ms, 11 steps (100 ms), so it re-renders 10 times a second, not per display frame (card #332).
@@ -299,7 +300,7 @@ mod glyph_tests {
     impl Render for AllHost {
         fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
             div()
-                .child(div().size(z(5.)).with_animation("pulse", pulse_animation(), gpui::Styled::opacity))
+                .child(div().size(z(SP_1)).with_animation("pulse", pulse_animation(), gpui::Styled::opacity))
                 .child(crate::spinner::ispinner("spin", 20., Hsla::default()))
                 .child(thinking_verb_label(ElementId::Name("verbs".into()), moe_i18n::Lang::PtBr, 1, Hsla::white()))
                 // A running tool headline, a thinking preview and the connecting label.
@@ -373,7 +374,7 @@ impl Render for Moe {
                 chat_width = (chat_width - gpui::px(crate::panels::SPLITTER_LINE)) / (1. + flex);
             }
         }
-        let gutter = z(if chat_width <= z(560.) { 16. } else { GUTTER });
+        let gutter = if chat_width <= z(560.) { z(SP_4) } else { z(GUTTER) };
         let creating = self.create.is_some();
         let chat = match &board {
             _ if creating => self.create_view(&p, cx),

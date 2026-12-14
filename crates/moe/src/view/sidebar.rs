@@ -10,6 +10,7 @@ use crate::app::Moe;
 use crate::ph;
 use moe_host::session::ago;
 use crate::theme::{Pal, z};
+use crate::theme::{SP_1, SP_2, SP_3, SP_4, SP_5, RAD_SM, RAD_MD, ROW_LIST, ROW_MAIN, TXT_SM, TXT_MD, TXT_BASE, GLYPH_MD, GLYPH_LG};
 use super::*;
 use super::session_index::{NO_BRANCH, SessionIndex};
 
@@ -17,13 +18,13 @@ use super::session_index::{NO_BRANCH, SessionIndex};
 /// The project's discovered icon (Orca-style, resolved in the background), else a
 /// colored initial.
 fn project_icon(dir: &std::path::Path, found: Option<&PathBuf>, p: &Pal) -> AnyElement {
-    project_icon_sized(dir, found, p, 18.)
+    project_icon_sized(dir, found, p, GLYPH_MD)
 }
 
 /// [`project_icon`] at `size` points (the group chat draws it as a message's avatar).
 pub(super) fn project_icon_sized(dir: &std::path::Path, found: Option<&PathBuf>, p: &Pal, size: f32) -> AnyElement {
     if let Some(f) = found {
-        return img(f.clone()).size(z(size)).rounded(z(size * 0.28)).flex_none().into_any_element();
+        return img(f.clone()).size(z(size)).rounded(z(size) * 0.28).flex_none().into_any_element();
     }
     let name = dir.file_name().map_or_default(|n| n.to_string_lossy().into_owned());
     let hues = [0.02, 0.08, 0.13, 0.33, 0.52, 0.6, 0.75, 0.9];
@@ -32,12 +33,12 @@ pub(super) fn project_icon_sized(dir: &std::path::Path, found: Option<&PathBuf>,
     div()
         .size(z(size))
         .flex_none()
-        .rounded(z(size * 0.28))
+        .rounded(z(size) * 0.28)
         .bg(bg)
         .flex()
         .items_center()
         .justify_center()
-        .text_size(z(size * 0.6))
+        .text_size(z(size) * 0.6)
         .font_weight(FontWeight::BOLD)
         .text_color(gpui::white())
         .child(name.chars().next().map_or_default(|c| c.to_uppercase().to_string()))
@@ -51,7 +52,7 @@ fn meta_slide(hovered: bool, v: f32, w: f32) -> f32 {
     (1. - v) * if hovered { w } else { -w }
 }
 
-const ACTION_GAP: f32 = 8.;
+const ACTION_GAP: f32 = SP_2;
 
 /// The old sidebar structure (separate Archived/Settings rows, "+" menu, no recency headers, `#id` card names) stays
 /// reachable with `MOE_SIDEBAR=classic` until the redesign (card #623) passes review.
@@ -105,7 +106,7 @@ fn trailing_with_actions(
         });
     }
     if hovered {
-        let row = h_flex().absolute().right_0().top_0().bottom_0().items_center().gap(z(4.)).pl(z(ACTION_GAP)).children(actions);
+        let row = h_flex().absolute().right_0().top_0().bottom_0().items_center().gap(z(SP_1)).pl(z(ACTION_GAP)).children(actions);
         cell = cell.child(div().flex_none().w(z(w)).h_full()).child(
             row.with_animation(
                 ElementId::from((eid_, "actions")),
@@ -131,7 +132,7 @@ impl Moe {
         let title = title_override.unwrap_or_else(|| if s.display_title().is_empty() { self.i18n.t("untitled") } else { s.display_title().to_string() });
         let running = s.working();
         let status = if running { p.acc } else if s.failed() { p.red } else if s.transcript().usage.turns > 0 { p.green } else { p.subtle };
-        let indicator = div().size(z(5.)).flex_none().rounded_full().bg(status);
+        let indicator = div().size(z(SP_1)).flex_none().rounded_full().bg(status);
         let indicator = if running {
             indicator.with_animation(eid("pulse", id), pulse_animation(), gpui::Styled::opacity).into_any_element()
         } else {
@@ -146,25 +147,25 @@ impl Moe {
             .w_full()
             .h(z(ROW_H))
             .pl(z(indent))
-            .pr(z(8.))
-            .gap(z(8.))
-            .rounded(z(7.))
+            .pr(z(SP_2))
+            .gap(z(SP_2))
+            .rounded(z(RAD_SM))
             .cursor_pointer()
-            .text_size(z(13.5))
+            .text_size(z(TXT_BASE))
             .when(multi_on, |d| d.bg(p.sel).border_1().border_color(p.acc.opacity(0.45)).text_color(p.text).font_weight(FontWeight::MEDIUM))
             .when(!multi_on && on, |d| d.bg(p.sel).text_color(p.text).font_weight(FontWeight::MEDIUM)
-                .child(div().absolute().left(z(1.)).top(z(6.)).bottom(z(6.)).w(z(2.)).rounded_full().bg(p.acc)))
+                .child(div().absolute().left(z(1.)).top(z(SP_2)).bottom(z(SP_2)).w(z(2.)).rounded_full().bg(p.acc)))
             .when(!multi_on && !on, |d| d.text_color(p.muted).hover(move |st| st.bg(p.hover).text_color(p.text)))
             .child(if multi_on {
-                icon_slot(div().size(z(15.)).rounded(z(4.)).bg(p.acc).flex().items_center().justify_center().child(icon(ph!("check"), 10.5, gpui::white()))).into_any_element()
+                icon_slot(div().size(z(SP_4)).rounded(z(RAD_SM)).bg(p.acc).flex().items_center().justify_center().child(icon(ph!("check"), 10.5, gpui::white()))).into_any_element()
             } else {
-                icon_slot(img(format!("agents/{}.svg", s.agent_code())).size(z(15.))).into_any_element()
+                icon_slot(img(format!("agents/{}.svg", s.agent_code())).size(z(SP_4))).into_any_element()
             })
             .child(div().flex_1().min_w_0().truncate().child(title.clone()))
             .when_some(badge, gpui::ParentElement::child)
-            .when_some(self.sleeping_until(id), |d, until| d.child(h_flex().flex_none().gap(z(3.)).items_center().text_size(z(11.)).text_color(p.amber)
+            .when_some(self.sleeping_until(id), |d, until| d.child(h_flex().flex_none().gap(z(SP_1)).items_center().text_size(z(TXT_SM)).text_color(p.amber)
                 .child(icon(ph!("clock"), 11., p.amber)).child(Self::sleep_clock(until))))
-            .when(s.has_activity(), |d| d.child(div().flex_none().text_right().text_size(z(11.)).text_color(if (on || multi_on) && !classic() { p.muted } else { p.subtle }).child(ago(s.last_activity()))))
+            .when(s.has_activity(), |d| d.child(div().flex_none().text_right().text_size(z(TXT_SM)).text_color(if (on || multi_on) && !classic() { p.muted } else { p.subtle }).child(ago(s.last_activity()))))
             .child(indicator)
             .when_some(leading_card_id(s).and_then(|cid| self.card_popover_for(cid)), |d, pop| {
                 d.tooltip(move |_, cx| cx.new(|_| pop.clone()).into())
@@ -203,9 +204,9 @@ impl Moe {
         Some(
             h_flex()
                 .flex_none()
-                .gap(z(3.))
+                .gap(z(SP_1))
                 .child(icon(ic, 12., color))
-                .when(kind == Badge::Review, |d| d.child(div().text_size(z(11.)).text_color(color).child(label)))
+                .when(kind == Badge::Review, |d| d.child(div().text_size(z(TXT_SM)).text_color(color).child(label)))
                 .into_any_element(),
         )
     }
@@ -215,12 +216,12 @@ impl Moe {
         h_flex()
             .id(eid("branch", key_n))
             .w_full()
-            .h(z(26.))
-            .pl(z(10.))
-            .pr(z(8.))
-            .gap(z(7.))
-            .rounded(z(6.))
-            .text_size(z(12.))
+            .h(z(GLYPH_LG))
+            .pl(z(SP_3))
+            .pr(z(SP_2))
+            .gap(z(SP_2))
+            .rounded(z(RAD_SM))
+            .text_size(z(TXT_SM))
             .text_color(p.subtle)
             .hover(move |st| st.bg(p.hover).text_color(p.muted))
             .child(icon(ph!("git-branch"), IC_SM, p.subtle))
@@ -230,7 +231,7 @@ impl Moe {
             .child(trailing_with_actions(
                 ("branch-t", key_n),
                 hover,
-                last.map(|t| div().text_size(z(12.)).text_color(p.subtle).child(ago(t)).into_any_element()),
+                last.map(|t| div().text_size(z(TXT_SM)).text_color(p.subtle).child(ago(t)).into_any_element()),
                 vec![div()
                     .id(eid("branch-new", key_n))
                     .cursor_pointer()
@@ -282,7 +283,7 @@ impl Moe {
         let archived_shown = archived_rows_to_build(archived_ids.len(), self.archived_pages);
         vis_ids.extend(archived_ids.iter().take(archived_shown));
         let visible = Arc::new(vis_ids);
-        let mut list = v_flex().gap(z(1.));
+        let mut list = v_flex().gap(z(SP_1));
         // Once per render, not per worktree × session: that scan was ~25% of the main thread while agents animate.
         let now = jiff::ZonedDateTime::now();
         let live = live_cwds(self.sessions().all().map(|s| (s.cwd(), s.archived())));
@@ -300,13 +301,13 @@ impl Moe {
                 h_flex()
                     .id(eid("proj", n as u64))
                     .w_full()
-                    .h(z(ROW_H))
-                    .mt(z(if n == 0 { 0. } else { 12. }))
-                    .px(z(8.))
-                    .gap(z(8.))
-                    .rounded(z(8.))
+                    .h(z(ROW_MAIN))
+                    .mt(if n == 0 { gpui::px(0.) } else { z(SP_3) })
+                    .px(z(SP_2))
+                    .gap(z(SP_2))
+                    .rounded(z(RAD_MD))
                     .cursor_pointer()
-                    .text_size(z(14.))
+                    .text_size(z(TXT_BASE))
                     .font_weight(FontWeight::SEMIBOLD)
                     .when(on, |d| d.bg(p.sel))
                     .when(!on, |d| d.hover(move |st| st.bg(p.hover)))
@@ -314,7 +315,7 @@ impl Moe {
                         div()
                             .id(eid("proj-fold", n as u64))
                             .flex_none()
-                            .w(z(10.))
+                            .w(z(SP_3))
                             .flex()
                             .items_center()
                             .justify_center()
@@ -331,15 +332,15 @@ impl Moe {
                     .child(
                         div()
                             .relative()
-                            .size(z(18.))
+                            .size(z(GLYPH_MD))
                             .flex_none()
                             .child(project_icon(proj, self.project_icon_file(proj).as_ref(), &p)),
                     )
                     .child(div().flex_1().min_w_0().truncate().child(name))
                     .when_some(self.sleeping_until(coord.map_or(0, moe_proto::SessionRead::id)).filter(|_| coord.is_some()), |d, until| {
-                        d.child(h_flex().flex_none().gap(z(3.)).items_center().text_size(z(11.)).font_weight(FontWeight::NORMAL).text_color(p.amber).child(icon(ph!("clock"), 11., p.amber)).child(Self::sleep_clock(until)))
+                        d.child(h_flex().flex_none().gap(z(SP_1)).items_center().text_size(z(TXT_SM)).font_weight(FontWeight::NORMAL).text_color(p.amber).child(icon(ph!("clock"), 11., p.amber)).child(Self::sleep_clock(until)))
                     })
-                    .when(coord.is_some_and(|c| c.failed() && !busy), |d| d.child(div().size(z(5.)).flex_none().rounded_full().bg(p.red)))
+                    .when(coord.is_some_and(|c| c.failed() && !busy), |d| d.child(div().size(z(SP_1)).flex_none().rounded_full().bg(p.red)))
                     // Busy: the working glyph replaces the time (kept as its tooltip); idle: the time.
                     // Time/glyph and the hover actions share one cell: flush right, sliding left on hover.
                     .child({
@@ -355,7 +356,7 @@ impl Moe {
                                         .into_any_element(),
                                 )
                             }
-                            (Some(t), false) => Some(div().flex_none().text_size(z(12.)).font_weight(FontWeight::NORMAL).text_color(p.subtle).child(ago(t)).into_any_element()),
+                            (Some(t), false) => Some(div().flex_none().text_size(z(TXT_SM)).font_weight(FontWeight::NORMAL).text_color(p.subtle).child(ago(t)).into_any_element()),
                             (None, true) => Some(div().flex_none().child(thinking_glyph(eid("proj-glyph", n as u64), p.acc)).into_any_element()),
                             (None, false) => None,
                         };
@@ -424,13 +425,13 @@ impl Moe {
                                     h_flex()
                                         .id(eid("card-grp", card_id as u64))
                                         .w_full()
-                                        .h(z(ROW_H - 2.))
-                                        .pl(z(26.))
-                                        .pr(z(8.))
-                                        .gap(z(6.))
-                                        .rounded(z(6.))
+                                        .h(z(ROW_H) - gpui::px(2.))
+                                        .pl(z(SP_5))
+                                        .pr(z(SP_2))
+                                        .gap(z(SP_2))
+                                        .rounded(z(RAD_SM))
                                         .cursor_pointer()
-                                        .text_size(z(13.))
+                                        .text_size(z(TXT_MD))
                                         .text_color(p.muted)
                                         .hover(move |st| st.bg(p.hover).text_color(p.text))
                                         .child(div().flex_1().min_w_0().truncate().child(card_title))
@@ -468,7 +469,7 @@ impl Moe {
                                 .w_full()
                                 .h(z(ROW_H))
                                 .pl(z(49.))
-                                .text_size(z(13.5))
+                                .text_size(z(TXT_BASE))
                                 .text_color(p.subtle)
                                 .cursor_pointer()
                                 .hover(move |st| st.text_color(p.text))
@@ -492,11 +493,11 @@ impl Moe {
                 list = list.child(
                     h_flex()
                         .id(eid("wt-hidden", n as u64))
-                        .h(z(26.))
-                        .pl(z(10.))
-                        .gap(z(8.))
+                        .h(z(GLYPH_LG))
+                        .pl(z(SP_3))
+                        .gap(z(SP_2))
                         .cursor_pointer()
-                        .text_size(z(13.))
+                        .text_size(z(TXT_MD))
                         .text_color(p.subtle)
                         .hover(move |st| st.text_color(p.muted))
                         .child(icon(if shown { ph!("caret-down") } else { ph!("caret-right") }, IC_SM, p.subtle))
@@ -533,10 +534,10 @@ impl Moe {
                     if let Some((_, r)) = marks.iter().find(|(at, _)| *at == row) {
                         list = list.child(
                             div()
-                                .px(z(if b == NO_BRANCH && main { 12. } else { 24. }))
-                                .pt(z(if row == 0 { 2. } else { 8. }))
-                                .pb(z(2.))
-                                .text_size(z(11.5))
+                                .px(z(if b == NO_BRANCH && main { SP_3 } else { SP_5 }))
+                                .pt(if row == 0 { z(SP_1) } else { z(SP_2) })
+                                .pb(z(SP_1))
+                                .text_size(z(TXT_SM))
                                 .font_weight(FontWeight::SEMIBOLD)
                                 .text_color(p.subtle)
                                 .child(i.t(r.key())),
@@ -567,9 +568,9 @@ impl Moe {
             .w(z(w))
             .h_full()
             .flex_none()
-            .px(z(8.))
-            .pt(z(BAR_H + 10.))
-            .gap(z(5.))
+            .px(z(SP_2))
+            .pt(z(BAR_H + SP_2))
+            .gap(z(SP_1))
             .border_r_1()
             .border_color(p.line)
             .when(super::sidebar_tabs::shown(), |d| d.child(self.tab_row(p, cx)))
@@ -582,11 +583,11 @@ impl Moe {
                     .id("sb-search-wrap")
                     .debug_selector(|| "sb-search-wrap".into())
                     .track_focus(&search_focus)
-                    .h(z(ROW_H))
-                    .px(z(8.))
-                    .gap(z(6.))
+                    .h(z(ROW_MAIN))
+                    .px(z(SP_2))
+                    .gap(z(SP_2))
                     .items_center()
-                    .rounded(z(7.))
+                    .rounded(z(RAD_SM))
                     .border_1()
                     .border_color(gpui::transparent_black())
                     .hover(move |st| st.bg(p.hover))
@@ -598,8 +599,8 @@ impl Moe {
                             div()
                                 .id("sb-search-clear")
                                 .cursor_pointer()
-                                .p(z(2.))
-                                .rounded(z(4.))
+                                .p(z(SP_1))
+                                .rounded(z(RAD_SM))
                                 .hover(move |st| st.bg(p.hover))
                                 .child(icon(ph!("x"), 11., p.subtle))
                                 .on_click(cx.listener(|this, _, window, cx| {
@@ -619,12 +620,12 @@ impl Moe {
                         .min_h_0()
                         .child(
                             h_flex()
-                                .pl(z(8.))
-                                .pr(z(6.))
-                                .pt(z(6.))
-                                .pb(z(2.))
+                                .pl(z(SP_2))
+                                .pr(z(SP_2))
+                                .pt(z(SP_2))
+                                .pb(z(SP_1))
                                 .items_center()
-                                .text_size(z(12.5))
+                                .text_size(z(TXT_MD))
                                 .text_color(p.muted)
                                 .child(div().flex_1().child(i.t(if chat_tab { "chats" } else { "projects" })))
                                 .when(!classic() && running_n > 0, |d| {
@@ -632,16 +633,16 @@ impl Moe {
                                         h_flex()
                                             .id("sb-running")
                                             .flex_none()
-                                            .gap(z(5.))
+                                            .gap(z(SP_1))
                                             .items_center()
-                                            .text_size(z(11.5))
+                                            .text_size(z(TXT_SM))
                                             .text_color(p.acc)
                                             .child(thinking_glyph("sb-running-glyph".into(), p.acc))
                                             .child(i.ta("sb-running", &[("n", running_n.into())])),
                                     )
                                 }),
                         )
-                        .child(div().id("projects").track_scroll(&self.projects_scroll).flex_1().min_h_0().overflow_y_scroll().pb(z(12.))
+                        .child(div().id("projects").track_scroll(&self.projects_scroll).flex_1().min_h_0().overflow_y_scroll().pb(z(SP_3))
                         // Archived replaces the project list: appended below it, it opened off-screen and the click looked dead.
                         .when(!self.show_archived, |d| d.child(list)).when(self.show_archived, |d| {
                             let ids = &archived_ids;
@@ -663,7 +664,7 @@ impl Moe {
                                 });
                             }
                             let search_focus = gpui::Focusable::focus_handle(self.archived_search.read(cx), cx);
-                            let mut arch = v_flex().pt(z(12.)).child(div().px(z(8.)).pb(z(4.)).text_size(z(13.)).text_color(p.subtle).child(i.t("archived"))).child(
+                            let mut arch = v_flex().pt(z(SP_3)).child(div().px(z(SP_2)).pb(z(SP_1)).text_size(z(TXT_MD)).text_color(p.subtle).child(i.t("archived"))).child(
                                 h_flex()
                                     .id("archived-search-wrap")
                                     .track_focus(&search_focus)
@@ -674,11 +675,11 @@ impl Moe {
                                     }))
                                     .w_full()
                                     .h(z(ROW_H))
-                                    .px(z(8.))
-                                    .mb(z(4.))
-                                    .gap(z(6.))
+                                    .px(z(SP_2))
+                                    .mb(z(SP_1))
+                                    .gap(z(SP_2))
                                     .items_center()
-                                    .rounded(z(7.))
+                                    .rounded(z(RAD_SM))
                                     .border_1()
                                     .border_color(gpui::transparent_black())
                                     .hover(move |st| st.bg(p.hover))
@@ -690,8 +691,8 @@ impl Moe {
                                             div()
                                                 .id("archived-search-clear")
                                                 .cursor_pointer()
-                                                .p(z(2.))
-                                                .rounded(z(4.))
+                                                .p(z(SP_1))
+                                                .rounded(z(RAD_SM))
                                                 .hover(move |st| st.bg(p.hover))
                                                 .child(icon(ph!("x"), 11., p.subtle))
                                                 .on_click(cx.listener(|this, _, window, cx| {
@@ -702,7 +703,7 @@ impl Moe {
                                     }),
                             );
                             if !aq.is_empty() && ids.is_empty() {
-                                arch = arch.child(div().px(z(10.)).py(z(8.)).text_size(z(12.5)).text_color(p.subtle).child(i.t("search-no-results")));
+                                arch = arch.child(div().px(z(SP_3)).py(z(SP_2)).text_size(z(TXT_MD)).text_color(p.subtle).child(i.t("search-no-results")));
                             }
                             for id in ids.iter().take(shown) {
                                 if let Some(s) = ix.get(*id) {
@@ -715,11 +716,11 @@ impl Moe {
                 } else {
                     // Cached by `sidebar_search_changed` (debounced); render never searches (#284).
                     let (hits, searching) = self.sb_search.view(&q);
-                    let mut res = v_flex().id("sb-search-results").flex_1().min_h_0().overflow_y_scroll().gap(z(4.)).pb(z(12.));
+                    let mut res = v_flex().id("sb-search-results").flex_1().min_h_0().overflow_y_scroll().gap(z(SP_1)).pb(z(SP_3));
                     if hits.is_empty() && searching {
                         // Debounce window: nothing to show yet.
                     } else if hits.is_empty() {
-                        res = res.child(div().px(z(10.)).py(z(16.)).text_size(z(12.5)).text_color(p.subtle).child(i.t("search-no-results")));
+                        res = res.child(div().px(z(SP_3)).py(z(SP_4)).text_size(z(TXT_MD)).text_color(p.subtle).child(i.t("search-no-results")));
                     } else {
                         for h in hits.iter().cloned() {
                             let (hit_sid, hit_q) = (h.sid, q.clone());
@@ -728,24 +729,24 @@ impl Moe {
                                 v_flex()
                                     .id(eid("sb-hit", h.sid))
                                     .w_full()
-                                    .px(z(8.))
-                                    .py(z(6.))
-                                    .gap(z(2.))
-                                    .rounded(z(8.))
+                                    .px(z(SP_2))
+                                    .py(z(SP_2))
+                                    .gap(z(SP_1))
+                                    .rounded(z(RAD_MD))
                                     .cursor_pointer()
                                     .when(active, |d| d.bg(p.sel))
                                     .hover(move |st| st.bg(p.hover))
                                     .child(
                                         h_flex()
                                             .w_full()
-                                            .gap(z(6.))
+                                            .gap(z(SP_2))
                                             .items_center()
-                                            .child(div().flex_1().min_w_0().truncate().text_size(z(13.)).font_weight(FontWeight::MEDIUM).text_color(p.text).child(h.title))
-                                            .when(h.archived, |d| d.child(div().flex_none().text_size(z(10.5)).text_color(p.subtle).child(i.t("archived"))))
-                                            .when(h.match_count > 0, |d| d.child(div().flex_none().text_size(z(10.5)).text_color(p.acc).child(h.match_count.to_string()))),
+                                            .child(div().flex_1().min_w_0().truncate().text_size(z(TXT_MD)).font_weight(FontWeight::MEDIUM).text_color(p.text).child(h.title))
+                                            .when(h.archived, |d| d.child(div().flex_none().text_size(z(TXT_SM)).text_color(p.subtle).child(i.t("archived"))))
+                                            .when(h.match_count > 0, |d| d.child(div().flex_none().text_size(z(TXT_SM)).text_color(p.acc).child(h.match_count.to_string()))),
                                     )
                                     .when_some(h.snippet, |d, sn| {
-                                        d.child(div().w_full().min_w_0().truncate().text_size(z(11.5)).text_color(p.muted).child(sn))
+                                        d.child(div().w_full().min_w_0().truncate().text_size(z(TXT_SM)).text_color(p.muted).child(sn))
                                     })
                                     .on_click(cx.listener(move |this, _, window, cx| {
                                         this.open_search_hit(hit_sid, hit_q.clone(), window, cx);
@@ -761,25 +762,25 @@ impl Moe {
                 d.child(
                     h_flex()
                         .w_full()
-                        .px(z(10.))
-                        .py(z(6.))
-                        .gap(z(6.))
+                        .px(z(SP_3))
+                        .py(z(SP_2))
+                        .gap(z(SP_2))
                         .items_center()
-                        .rounded(z(9.))
+                        .rounded(z(RAD_MD))
                         .border_1()
                         .border_color(p.acc.opacity(0.35))
                         .bg(p.card)
-                        .child(div().flex_1().min_w_0().truncate().text_size(z(12.5)).font_weight(FontWeight::MEDIUM).text_color(p.text).child(i.ta("sel-count", &[("n", sel_count.into())])))
+                        .child(div().flex_1().min_w_0().truncate().text_size(z(TXT_MD)).font_weight(FontWeight::MEDIUM).text_color(p.text).child(i.ta("sel-count", &[("n", sel_count.into())])))
                         .child(
                             cds_icon_btn("bulk-archive", ph!("bookmark-simple"), IC_SM, false, true, i.t("m-archive"), p)
-                                .size(z(24.))
+                                .size(z(SP_5))
                                 .on_click(cx.listener(move |this, _, _, cx| this.archive_via_client(ids_arch.clone(), cx))),
                         )
                         .child(
                             div()
                                 .id("bulk-delete")
-                                .size(z(24.))
-                                .rounded(z(6.))
+                                .size(z(SP_5))
+                                .rounded(z(RAD_SM))
                                 .flex()
                                 .items_center()
                                 .justify_center()
@@ -794,15 +795,15 @@ impl Moe {
                         )
                         .child(
                             cds_icon_btn("bulk-clear", ph!("arrow-clockwise"), IC_XS, false, true, i.t("sel-clear"), p)
-                                .size(z(24.))
+                                .size(z(SP_5))
                                 .on_click(cx.listener(|this, _, _, cx| this.clear_session_selection(cx))),
                         ),
                 )
             })
-            .when(!classic(), |d| d.child(v_flex().py(z(6.)).border_t_1().border_color(p.line).child(self.sidebar_footer(p, cx))))
+            .when(!classic(), |d| d.child(v_flex().py(z(SP_2)).border_t_1().border_color(p.line).child(self.sidebar_footer(p, cx))))
             .when(classic(), |d| d.child(
                 v_flex()
-                    .py(z(8.))
+                    .py(z(SP_2))
                     .border_t_1()
                     .border_color(p.line)
                     .when(self.sessions().all().any(moe_proto::SessionRead::archived), |d| {
@@ -810,12 +811,12 @@ impl Moe {
                         d.child(
                             h_flex()
                                 .id("archived-toggle")
-                                .h(z(32.))
-                                .px(z(8.))
-                                .gap(z(8.))
-                                .rounded(z(8.))
+                                .h(z(ROW_LIST))
+                                .px(z(SP_2))
+                                .gap(z(SP_2))
+                                .rounded(z(RAD_MD))
                                 .cursor_pointer()
-                                .text_size(z(14.))
+                                .text_size(z(TXT_BASE))
                                 .text_color(p.muted)
                                 .hover(move |st| st.bg(p.hover))
                                 .when(self.show_archived, |d| d.bg(p.sel).text_color(p.text))
@@ -833,12 +834,12 @@ impl Moe {
                     .child(
                         h_flex()
                             .id("sidebar-settings")
-                            .h(z(32.))
-                            .px(z(8.))
-                            .gap(z(8.))
-                            .rounded(z(8.))
+                            .h(z(ROW_LIST))
+                            .px(z(SP_2))
+                            .gap(z(SP_2))
+                            .rounded(z(RAD_MD))
                             .cursor_pointer()
-                            .text_size(z(14.))
+                            .text_size(z(TXT_BASE))
                             .text_color(p.muted)
                             .hover(move |st| st.bg(p.hover))
                             .child(icon_slot(icon(ph!("gear-six"), IC_MD, p.muted)))
@@ -982,13 +983,13 @@ mod tests {
     }
 
     /// Proves the headless harness (gpui test-support, no real window): the view renders and
-    /// the project icon is laid out at its 18pt size.
+    /// the project icon is laid out at its `GLYPH_MD` size.
     #[gpui::test]
     fn project_row_icon_renders_headless(cx: &mut gpui::TestAppContext) {
         let (_, cx) = cx.add_window_view(|_, _| IconHarness);
         let b = cx.debug_bounds("project-icon").expect("project icon was laid out");
         // Layout snaps to device pixels, so compare with a tolerance.
-        let want = f32::from(z(18.));
+        let want = f32::from(z(GLYPH_MD));
         assert!((f32::from(b.size.width) - want).abs() < 1., "width {:?}", b.size.width);
         assert!((f32::from(b.size.height) - want).abs() < 1., "height {:?}", b.size.height);
     }

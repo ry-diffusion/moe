@@ -26,6 +26,7 @@ fn lane_older(count: usize) -> usize {
 use crate::app::Moe;
 use crate::ph;
 use crate::theme::{Pal, z};
+use crate::theme::{SP_1, SP_2, SP_3, SP_4, SP_5, SP_6, RAD_SM, RAD_MD, RAD_LG, ROW_LIST, ROW_MAIN, TXT_SM, TXT_MD, TXT_BASE, TXT_HEAD, LEAD_SM, GLYPH_LG};
 
 /// "Reviewers" label: the engine and model a card's reviewer opens with.
 pub(crate) fn reviewer_label(a: AgentKind, m: Option<&str>, models: &[moe_host::session::ModelOpt], t: &str) -> String {
@@ -185,16 +186,16 @@ impl Render for DragCard {
         let mono = cx.theme().mono_font_family.clone();
         v_flex()
             .w(z(248.))
-            .px(z(12.))
-            .py(z(10.))
-            .gap(z(4.))
-            .rounded(z(10.))
+            .px(z(SP_3))
+            .py(z(SP_3))
+            .gap(z(SP_1))
+            .rounded(z(RAD_MD))
             .bg(p.card)
             .border_1()
             .border_color(p.acc.opacity(0.65))
             .shadow_md()
-            .child(div().font_family(mono).text_size(z(11.)).text_color(p.subtle).child(format!("#{}", self.id)))
-            .child(div().text_size(z(13.5)).font_weight(FontWeight::MEDIUM).text_color(p.text).line_clamp(2).child(self.title.clone()))
+            .child(div().font_family(mono).text_size(z(TXT_SM)).text_color(p.subtle).child(format!("#{}", self.id)))
+            .child(div().text_size(z(TXT_BASE)).font_weight(FontWeight::MEDIUM).text_color(p.text).line_clamp(2).child(self.title.clone()))
     }
 }
 
@@ -244,12 +245,12 @@ pub(crate) fn lane_accent(lane: &str, p: &Pal) -> Hsla {
 /// Every row wraps inside the lane (`min_w_0`).
 fn consequences_section(r: &moe_core::consequences::Report, i: &moe_i18n::I18n, p: &Pal) -> gpui::Div {
     let line = |label: String, text: String, color: Hsla| {
-        div().w_full().min_w_0().text_size(z(11.5)).line_height(z(16.)).text_color(p.muted).child(div().child(format!("{label} {text}")).text_color(color))
+        div().w_full().min_w_0().text_size(z(TXT_SM)).line_height(z(LEAD_SM)).text_color(p.muted).child(div().child(format!("{label} {text}")).text_color(color))
     };
-    let head = |key: &str| div().w_full().min_w_0().pt(z(2.)).text_size(z(10.5)).font_weight(FontWeight::SEMIBOLD).text_color(p.subtle).child(i.t(key));
-    let mut d = v_flex().w_full().min_w_0().gap(z(3.)).p(z(8.)).rounded(z(8.)).bg(p.fill).child(head("consequences-title"));
+    let head = |key: &str| div().w_full().min_w_0().pt(z(SP_1)).text_size(z(TXT_SM)).font_weight(FontWeight::SEMIBOLD).text_color(p.subtle).child(i.t(key));
+    let mut d = v_flex().w_full().min_w_0().gap(z(SP_1)).p(z(SP_2)).rounded(z(RAD_MD)).bg(p.fill).child(head("consequences-title"));
     if r.irreversible {
-        d = d.child(div().w_full().min_w_0().text_size(z(11.5)).font_weight(FontWeight::MEDIUM).text_color(p.red).child(i.t("consequences-irreversible")));
+        d = d.child(div().w_full().min_w_0().text_size(z(TXT_SM)).font_weight(FontWeight::MEDIUM).text_color(p.red).child(i.t("consequences-irreversible")));
     }
     if !r.affected.is_empty() {
         d = d.child(head("consequences-affected"));
@@ -273,7 +274,7 @@ fn consequences_section(r: &moe_core::consequences::Report, i: &moe_i18n::I18n, 
 
 fn board_project_badge(dir: &Path, icon_file: Option<PathBuf>, p: &Pal) -> AnyElement {
     if let Some(f) = icon_file {
-        return img(f).size(z(26.)).rounded(z(7.)).flex_none().into_any_element();
+        return img(f).size(z(GLYPH_LG)).rounded(z(RAD_SM)).flex_none().into_any_element();
     }
     let initial = dir
         .file_name()
@@ -283,8 +284,8 @@ fn board_project_badge(dir: &Path, icon_file: Option<PathBuf>, p: &Pal) -> AnyEl
         .to_uppercase()
         .to_string();
     div()
-        .size(z(26.))
-        .rounded(z(7.))
+        .size(z(GLYPH_LG))
+        .rounded(z(RAD_SM))
         .flex_none()
         .flex()
         .items_center()
@@ -292,7 +293,7 @@ fn board_project_badge(dir: &Path, icon_file: Option<PathBuf>, p: &Pal) -> AnyEl
         .bg(p.acc.opacity(if p.dark { 0.18 } else { 0.14 }))
         .border_1()
         .border_color(p.acc.opacity(0.32))
-        .text_size(z(13.))
+        .text_size(z(TXT_MD))
         .font_weight(FontWeight::SEMIBOLD)
         .text_color(p.acc)
         .child(initial)
@@ -415,10 +416,10 @@ impl Moe {
             .small()
             .child(
                 h_flex()
-                    .gap(z(5.))
+                    .gap(z(SP_1))
                     .items_center()
-                    .child(img(format!("agents/{}.svg", orch_agent.code())).size(z(13.)).flex_none())
-                    .child(div().text_size(z(12.)).text_color(p.text).child(orch_engine_label))
+                    .child(img(format!("agents/{}.svg", orch_agent.code())).size(z(SP_3)).flex_none())
+                    .child(div().text_size(z(TXT_SM)).text_color(p.text).child(orch_engine_label))
                     .child(crate::view::icon(ph!("caret-down"), 11., p.subtle)),
             )
             .dropdown_menu({
@@ -458,10 +459,10 @@ impl Moe {
             .small()
             .child(
                 h_flex()
-                    .gap(z(5.))
+                    .gap(z(SP_1))
                     .items_center()
-                    .child(img(format!("agents/{}.svg", rev_agent.code())).size(z(13.)).flex_none())
-                    .child(div().text_size(z(12.)).text_color(p.muted).child(reviewer_label_s))
+                    .child(img(format!("agents/{}.svg", rev_agent.code())).size(z(SP_3)).flex_none())
+                    .child(div().text_size(z(TXT_SM)).text_color(p.muted).child(reviewer_label_s))
                     .child(crate::view::icon(ph!("caret-down"), 11., p.subtle)),
             )
             .dropdown_menu({
@@ -475,10 +476,10 @@ impl Moe {
             .small()
             .child(
                 h_flex()
-                    .gap(z(5.))
+                    .gap(z(SP_1))
                     .items_center()
-                    .when_some(worker_agent, |d, a| d.child(img(format!("agents/{}.svg", a.code())).size(z(13.)).flex_none()))
-                    .child(div().text_size(z(12.)).text_color(p.muted).child(worker_engine_label))
+                    .when_some(worker_agent, |d, a| d.child(img(format!("agents/{}.svg", a.code())).size(z(SP_3)).flex_none()))
+                    .child(div().text_size(z(TXT_SM)).text_color(p.muted).child(worker_engine_label))
                     .child(crate::view::icon(ph!("caret-down"), 11., p.subtle)),
             )
             .dropdown_menu({
@@ -533,16 +534,16 @@ impl Moe {
         let autopilot_toggle = h_flex()
             .id("board-autopilot")
             .flex_none()
-            .h(z(30.))
-            .px(z(10.))
-            .gap(z(6.))
+            .h(z(ROW_LIST))
+            .px(z(SP_3))
+            .gap(z(SP_2))
             .items_center()
-            .rounded(z(8.))
+            .rounded(z(RAD_MD))
             .cursor_pointer()
             .bg(if auto_on { p.acc.opacity(0.14) } else { p.chrome })
             .border_1()
             .border_color(if auto_on { p.acc.opacity(0.45) } else { p.line })
-            .text_size(z(12.5))
+            .text_size(z(TXT_MD))
             .font_weight(FontWeight::MEDIUM)
             .text_color(if auto_on { p.acc } else { p.muted })
             .hover(move |st| st.bg(p.hover))
@@ -552,7 +553,7 @@ impl Moe {
             .child(crate::view::icon(ph!("lightning"), 13., if auto_on { p.acc } else { p.subtle }))
             .child(i.t(if auto_on { "autopilot-on" } else { "autopilot-off" }))
             .when(extras_on, |d| {
-                d.child(div().id("board-autopilot-extras").size(z(6.)).rounded_full().bg(p.acc).tooltip(move |window, cx| gpui::component::tooltip::Tooltip::new(extras_tip.clone()).build(window, cx)))
+                d.child(div().id("board-autopilot-extras").size(z(SP_2)).rounded_full().bg(p.acc).tooltip(move |window, cx| gpui::component::tooltip::Tooltip::new(extras_tip.clone()).build(window, cx)))
             });
         // ---- Header ---------------------------------------------------------------------
         let details = self.board_details;
@@ -561,12 +562,12 @@ impl Moe {
         let header = h_flex()
             .w_full()
             .items_center()
-            .gap(z(8.))
+            .gap(z(SP_2))
             .flex_wrap()
             .child(board_project_badge(project, icon_file, &p))
             .child(
                 div()
-                    .text_size(z(19.))
+                    .text_size(z(TXT_HEAD))
                     .font_weight(FontWeight::SEMIBOLD)
                     .text_color(p.text)
                     .truncate()
@@ -576,9 +577,9 @@ impl Moe {
                 h_flex()
                     .when(!details, gpui::Styled::hidden)
                     .flex_none()
-                    .h(z(24.))
-                    .px(z(9.))
-                    .gap(z(6.))
+                    .h(z(SP_5))
+                    .px(z(SP_2))
+                    .gap(z(SP_2))
                     .items_center()
                     .rounded_full()
                     .bg(p.chrome)
@@ -586,14 +587,14 @@ impl Moe {
                     .border_color(if waiting > 0 { p.amber.opacity(0.4) } else { p.line })
                     .child(
                         div()
-                            .size(z(6.))
+                            .size(z(SP_2))
                             .rounded_full()
                             .bg(if waiting > 0 { p.amber } else if wip > 0 { p.acc } else { p.subtle }),
                     )
                     .child(
                         div()
                             .font_family(mono.clone())
-                            .text_size(z(11.5))
+                            .text_size(z(TXT_SM))
                             .text_color(if waiting > 0 { p.amber } else { p.muted })
                             .child(wip_label),
                     ),
@@ -604,34 +605,34 @@ impl Moe {
                 h_flex()
                     .when(!details, gpui::Styled::hidden)
                     .flex_none()
-                    .gap(z(4.))
+                    .gap(z(SP_1))
                     .items_center()
-                    .px(z(4.))
-                    .py(z(2.))
-                    .rounded(z(8.))
+                    .px(z(SP_1))
+                    .py(z(SP_1))
+                    .rounded(z(RAD_MD))
                     .bg(p.chrome)
                     .border_1()
                     .border_color(p.line)
                     .child(orch_picker)
-                    .child(div().w(px(1.)).h(z(16.)).bg(p.line))
+                    .child(div().w(px(1.)).h(z(SP_4)).bg(p.line))
                     .child(workers_picker)
-                    .child(div().w(px(1.)).h(z(16.)).bg(p.line))
+                    .child(div().w(px(1.)).h(z(SP_4)).bg(p.line))
                     .child(reviewers_picker),
             )
             .child(
                 h_flex()
                     .id("board-orch-btn")
                     .flex_none()
-                    .h(z(30.))
-                    .px(z(12.))
-                    .gap(z(6.))
+                    .h(z(ROW_LIST))
+                    .px(z(SP_3))
+                    .gap(z(SP_2))
                     .items_center()
-                    .rounded(z(8.))
+                    .rounded(z(RAD_MD))
                     .cursor_pointer()
                     .bg(if coord.is_some() { p.chrome } else { p.acc })
                     .border_1()
                     .border_color(if coord.is_some() { p.border } else { p.acc })
-                    .text_size(z(12.5))
+                    .text_size(z(TXT_MD))
                     .font_weight(FontWeight::MEDIUM)
                     .text_color(if coord.is_some() {
                         p.text
@@ -665,33 +666,33 @@ impl Moe {
 
         // ---- Plain-words strip and the Details switch (card #624) -------------------------
         let plain_line = |key: &str, titles: &[String], color: gpui::Hsla| -> Option<AnyElement> {
-            (!titles.is_empty()).then(|| div().text_size(z(14.)).text_color(color).child(i.ta(key, &[("what", titles.join(", ").into())])).into_any_element())
+            (!titles.is_empty()).then(|| div().text_size(z(TXT_BASE)).text_color(color).child(i.ta(key, &[("what", titles.join(", ").into())])).into_any_element())
         };
         let plain_strip = h_flex()
             .id("board-plain")
             .w_full()
             .items_start()
-            .gap(z(12.))
+            .gap(z(SP_3))
             .child(
                 v_flex()
                     .flex_1()
                     .min_w_0()
-                    .gap(z(3.))
+                    .gap(z(SP_1))
                     .children(plain_line("plain-doing", &plain.doing, p.text))
                     .children(plain_line("plain-ready", &plain.ready, p.green))
                     .children(plain_line("plain-need-you", &plain.need_you, p.amber))
-                    .when(plain.doing.is_empty() && plain.ready.is_empty() && plain.need_you.is_empty(), |d| d.child(div().text_size(z(14.)).text_color(p.muted).child(i.t("plain-idle"))))
-                    .when(plain.done > 0, |d| d.child(div().text_size(z(12.5)).text_color(p.muted).child(i.ta("plain-done", &[("n", plain.done.into())])))),
+                    .when(plain.doing.is_empty() && plain.ready.is_empty() && plain.need_you.is_empty(), |d| d.child(div().text_size(z(TXT_BASE)).text_color(p.muted).child(i.t("plain-idle"))))
+                    .when(plain.done > 0, |d| d.child(div().text_size(z(TXT_MD)).text_color(p.muted).child(i.ta("plain-done", &[("n", plain.done.into())])))),
             )
             .child(
                 div()
                     .id("board-details-toggle")
                     .flex_none()
-                    .px(z(10.))
-                    .py(z(5.))
-                    .rounded(z(8.))
+                    .px(z(SP_3))
+                    .py(z(SP_1))
+                    .rounded(z(RAD_MD))
                     .cursor_pointer()
-                    .text_size(z(12.5))
+                    .text_size(z(TXT_MD))
                     .text_color(p.muted)
                     .hover(move |s| s.bg(p.hover))
                     .child(i.t(if details { "plain-hide-details" } else { "plain-details" }))
@@ -734,11 +735,11 @@ impl Moe {
             .id("orch-status")
             .w_full()
             .min_w_0()
-            .gap(z(10.))
-            .px(z(12.))
-            .py(z(9.))
+            .gap(z(SP_3))
+            .px(z(SP_3))
+            .py(z(SP_2))
             .items_center()
-            .rounded(z(10.))
+            .rounded(z(RAD_MD))
             .bg(status_bg)
             .border_1()
             .border_color(status_border)
@@ -751,18 +752,18 @@ impl Moe {
                 }
             }))
             .child(status_icon)
-            .child(div().flex_none().text_size(z(13.)).font_weight(FontWeight::SEMIBOLD).text_color(state_color).child(state))
+            .child(div().flex_none().text_size(z(TXT_MD)).font_weight(FontWeight::SEMIBOLD).text_color(state_color).child(state))
             .when(has_line, |d| {
-                d.child(div().flex_none().text_size(z(12.)).text_color(p.subtle.opacity(0.6)).child("·"))
-                    .child(div().flex_1().min_w_0().truncate().text_size(z(12.5)).text_color(if is_error { p.text.opacity(0.88) } else { p.subtle }).child(line))
+                d.child(div().flex_none().text_size(z(TXT_SM)).text_color(p.subtle.opacity(0.6)).child("·"))
+                    .child(div().flex_1().min_w_0().truncate().text_size(z(TXT_MD)).text_color(if is_error { p.text.opacity(0.88) } else { p.subtle }).child(line))
             })
             .when(!has_line, |d| d.child(div().flex_1()))
             .child(
                 h_flex()
                     .flex_none()
-                    .gap(z(4.))
+                    .gap(z(SP_1))
                     .items_center()
-                    .text_size(z(12.))
+                    .text_size(z(TXT_SM))
                     .font_weight(FontWeight::MEDIUM)
                     .text_color(if is_error { p.red } else { p.acc })
                     .child(orch_cta_label)
@@ -773,19 +774,19 @@ impl Moe {
         let empty_banner = cards.is_empty().then(|| {
             h_flex()
                 .w_full()
-                .px(z(14.))
-                .py(z(11.))
-                .gap(z(12.))
+                .px(z(SP_4))
+                .py(z(SP_3))
+                .gap(z(SP_3))
                 .items_center()
-                .rounded(z(10.))
+                .rounded(z(RAD_MD))
                 .bg(p.card)
                 .border_1()
                 .border_color(p.line)
                 .child(
                     div()
-                        .size(z(30.))
+                        .size(z(ROW_LIST))
                         .flex_none()
-                        .rounded(z(8.))
+                        .rounded(z(RAD_MD))
                         .bg(p.acc.opacity(0.12))
                         .flex()
                         .items_center()
@@ -796,25 +797,25 @@ impl Moe {
                     v_flex()
                         .flex_1()
                         .min_w_0()
-                        .gap(z(2.))
-                        .child(div().text_size(z(13.)).font_weight(FontWeight::SEMIBOLD).text_color(p.text).child(i.t("board-empty")))
-                        .child(div().text_size(z(12.)).line_height(z(17.)).text_color(p.subtle).child(i.t("board-empty-hint"))),
+                        .gap(z(SP_1))
+                        .child(div().text_size(z(TXT_MD)).font_weight(FontWeight::SEMIBOLD).text_color(p.text).child(i.t("board-empty")))
+                        .child(div().text_size(z(TXT_SM)).line_height(z(LEAD_SM)).text_color(p.subtle).child(i.t("board-empty-hint"))),
                 )
                 .child(
                     h_flex()
                         .id("board-empty-cta")
                         .flex_none()
-                        .h(z(28.))
-                        .px(z(10.))
-                        .gap(z(5.))
+                        .h(z(GLYPH_LG))
+                        .px(z(SP_3))
+                        .gap(z(SP_1))
                         .items_center()
-                        .rounded(z(7.))
+                        .rounded(z(RAD_SM))
                         .bg(p.fill)
                         .border_1()
                         .border_color(p.border)
                         .cursor_pointer()
                         .hover(move |st| st.bg(p.hover).border_color(p.acc.opacity(0.5)))
-                        .text_size(z(12.))
+                        .text_size(z(TXT_SM))
                         .font_weight(FontWeight::MEDIUM)
                         .text_color(p.text)
                         .child(if coord.is_some() { i.t("orch-open") } else { i.t("orch-start") })
@@ -829,7 +830,7 @@ impl Moe {
 
         // ---- Full-height Kanban lanes (min_w 224px so titles never truncate) ------------
         let lanes_scroll = self.board_lanes_scroll.clone();
-        let mut lanes = h_flex().id("lanes").items_stretch().gap(z(10.)).w_full().flex_1().min_h_0().overflow_x_scroll().restrict_scroll_to_axis().track_scroll(&lanes_scroll);
+        let mut lanes = h_flex().id("lanes").items_stretch().gap(z(SP_3)).w_full().flex_1().min_h_0().overflow_x_scroll().restrict_scroll_to_axis().track_scroll(&lanes_scroll);
         for lane in LANES {
             let mut in_lane: Vec<&Card> = cards.iter().filter(|c| c.lane.code() == lane).collect();
             let count = in_lane.len();
@@ -847,8 +848,8 @@ impl Moe {
                 .id(SharedString::from(format!("lane-list-{lane}")))
                 .flex_1()
                 .min_h_0()
-                .p(z(8.))
-                .gap(z(8.))
+                .p(z(SP_2))
+                .gap(z(SP_2))
                 .overflow_y_scroll()
                 .on_scroll(move |ev, window, cx| {
                     let d = ev.delta.pixel_delta(window.line_height());
@@ -874,9 +875,9 @@ impl Moe {
                 list = list.child(
                     v_flex()
                         .w_full()
-                        .px(z(12.))
-                        .py(z(18.))
-                        .rounded(z(9.))
+                        .px(z(SP_3))
+                        .py(z(SP_4))
+                        .rounded(z(RAD_MD))
                         .border_1()
                         .border_color(p.line.opacity(0.65))
                         .bg(p.content.opacity(if p.dark { 0.35 } else { 0.45 }))
@@ -885,8 +886,8 @@ impl Moe {
                         .child(
                             div()
                                 .text_center()
-                                .text_size(z(11.5))
-                                .line_height(z(16.5))
+                                .text_size(z(TXT_SM))
+                                .line_height(z(LEAD_SM))
                                 .text_color(p.subtle.opacity(0.85))
                                 .child(i.t(&format!("lane-empty-{lane}"))),
                         ),
@@ -896,21 +897,21 @@ impl Moe {
                     list = list.child(self.card_view(c, accent, &p, cx));
                 }
                 if older > 0 {
-                    list = list.child(div().w_full().py(z(6.)).text_center().text_size(z(11.5)).text_color(p.subtle).child(i.ta("lane-older", &[("n", older.into())])));
+                    list = list.child(div().w_full().py(z(SP_2)).text_center().text_size(z(TXT_SM)).text_color(p.subtle).child(i.ta("lane-older", &[("n", older.into())])));
                 }
             }
 
             let lane_indicator: AnyElement = if lane == "done" {
                 crate::view::icon(Status::Ok.icon().unwrap_or_default(), 13., accent).into_any_element()
             } else {
-                div().flex_none().size(z(7.)).rounded_full().bg(accent).into_any_element()
+                div().flex_none().size(z(SP_2)).rounded_full().bg(accent).into_any_element()
             };
 
             let lane_header = h_flex()
                 .flex_none()
-                .h(z(36.))
-                .px(z(11.))
-                .gap(z(7.))
+                .h(z(ROW_MAIN))
+                .px(z(SP_3))
+                .gap(z(SP_2))
                 .items_center()
                 .border_b_1()
                 .border_color(p.line.opacity(0.75))
@@ -921,7 +922,7 @@ impl Moe {
                         .flex_1()
                         .min_w_0()
                         .truncate()
-                        .text_size(z(12.5))
+                        .text_size(z(TXT_MD))
                         .font_weight(FontWeight::SEMIBOLD)
                         .text_color(if count > 0 { p.text } else { p.muted })
                         .child(i.t(&format!("lane-{lane}"))),
@@ -931,27 +932,27 @@ impl Moe {
                         h_flex()
                             .id("watcher-open")
                             .flex_none()
-                            .gap(z(4.))
-                            .px(z(7.))
-                            .py(z(1.5))
+                            .gap(z(SP_1))
+                            .px(z(SP_2))
+                            .py(z(SP_1))
                             .items_center()
                             .rounded_full()
                             .cursor_pointer()
                             .bg(p.fill)
                             .hover(move |s| s.bg(p.hover))
                             .child(crate::view::icon(ph!("plus"), 11., p.subtle))
-                            .child(div().text_size(z(11.)).text_color(p.subtle).child(i.t("watcher-button")))
+                            .child(div().text_size(z(TXT_SM)).text_color(p.subtle).child(i.t("watcher-button")))
                             .on_click(cx.listener(|this, _, _, cx| this.toggle_watcher_panel(cx))),
                     )
                 })
                 .child(
                     div()
                         .flex_none()
-                        .px(z(7.))
-                        .py(z(1.5))
+                        .px(z(SP_2))
+                        .py(z(SP_1))
                         .rounded_full()
                         .font_family(mono.clone())
-                        .text_size(z(11.))
+                        .text_size(z(TXT_SM))
                         .font_weight(FontWeight::MEDIUM)
                         .bg(if highlight_count { p.tint(accent) } else { p.fill })
                         .text_color(if highlight_count { accent } else { p.subtle })
@@ -966,7 +967,7 @@ impl Moe {
                     .h_full()
                     .min_h_0()
                     .overflow_hidden()
-                    .rounded(z(12.))
+                    .rounded(z(RAD_LG))
                     .bg(p.chrome.opacity(if p.dark { 0.62 } else { 0.72 }))
                     .border_1()
                     .border_color(if lane == "needs_you" && count > 0 { p.amber.opacity(0.32) } else { p.line })
@@ -988,10 +989,10 @@ impl Moe {
             .relative()
             .min_w_0()
             .min_h_0()
-            .pt(z(16.))
-            .px(z(20.))
-            .pb(z(16.))
-            .gap(z(12.))
+            .pt(z(SP_4))
+            .px(z(SP_5))
+            .pb(z(SP_4))
+            .gap(z(SP_3))
             .child(header)
             .child(plain_strip)
             .child(status)
@@ -1023,24 +1024,24 @@ impl Moe {
                 h_flex()
                     .id(eid("watcher-row", n as i64))
                     .w_full()
-                    .px(z(9.))
-                    .py(z(6.))
-                    .gap(z(7.))
+                    .px(z(SP_2))
+                    .py(z(SP_2))
+                    .gap(z(SP_2))
                     .items_center()
-                    .rounded(z(8.))
+                    .rounded(z(RAD_MD))
                     .border_1()
                     .border_color(p.line)
                     .bg(p.chrome)
-                    .child(div().flex_none().size(z(6.)).rounded_full().bg(dot))
-                    .child(div().flex_1().min_w_0().truncate().text_size(z(12.)).text_color(if ended { p.subtle } else { p.text }).child(w.target.clone()))
-                    .child(div().flex_none().text_size(z(11.)).text_color(p.subtle).child(i.t(&format!("watcher-state-{}", w.state))))
+                    .child(div().flex_none().size(z(SP_2)).rounded_full().bg(dot))
+                    .child(div().flex_1().min_w_0().truncate().text_size(z(TXT_SM)).text_color(if ended { p.subtle } else { p.text }).child(w.target.clone()))
+                    .child(div().flex_none().text_size(z(TXT_SM)).text_color(p.subtle).child(i.t(&format!("watcher-state-{}", w.state))))
                     .when(!ended, |d| {
                         d.child(
                             div()
                                 .id(eid("watcher-pause", n as i64))
                                 .flex_none()
                                 .cursor_pointer()
-                                .text_size(z(11.))
+                                .text_size(z(TXT_SM))
                                 .text_color(p.acc)
                                 .child(i.t(if paused { "watcher-resume" } else { "watcher-pause" }))
                                 .on_click(cx.listener(move |this, _, _, cx| this.pause_watcher(pid.clone(), !paused, cx))),
@@ -1069,11 +1070,11 @@ impl Moe {
             let on = panel.triggers[n];
             h_flex()
                 .id(eid("watcher-trigger", n as i64))
-                .gap(z(6.))
+                .gap(z(SP_2))
                 .items_center()
                 .cursor_pointer()
-                .child(div().flex_none().size(z(13.)).rounded(z(3.)).border_1().border_color(if on { p.acc } else { p.border }).bg(if on { p.acc } else { p.chrome }))
-                .child(div().text_size(z(12.)).text_color(p.text).child(i.t(&format!("watcher-trigger-{}", t.code()))))
+                .child(div().flex_none().size(z(SP_3)).rounded(z(RAD_SM)).border_1().border_color(if on { p.acc } else { p.border }).bg(if on { p.acc } else { p.chrome }))
+                .child(div().text_size(z(TXT_SM)).text_color(p.text).child(i.t(&format!("watcher-trigger-{}", t.code()))))
                 .on_click(cx.listener(move |this, _, _, cx| {
                     if let Some(panel) = this.watcher_panel.as_mut() {
                         panel.triggers[n] = !panel.triggers[n];
@@ -1085,9 +1086,9 @@ impl Moe {
             v_flex()
                 .absolute()
                 .top(z(60.))
-                .right(z(24.))
+                .right(z(SP_5))
                 .w(z(360.))
-                .rounded(z(10.))
+                .rounded(z(RAD_MD))
                 .bg(p.card)
                 .border_1()
                 .border_color(p.border)
@@ -1096,12 +1097,12 @@ impl Moe {
                 .child(
                     h_flex()
                         .w_full()
-                        .px(z(10.))
-                        .py(z(7.))
+                        .px(z(SP_3))
+                        .py(z(SP_2))
                         .items_center()
                         .border_b_1()
                         .border_color(p.line)
-                        .child(div().flex_1().text_size(z(12.5)).font_weight(FontWeight::MEDIUM).text_color(p.text).child(i.t("watcher-command")))
+                        .child(div().flex_1().text_size(z(TXT_MD)).font_weight(FontWeight::MEDIUM).text_color(p.text).child(i.t("watcher-command")))
                         .child(div().id("watcher-close").cursor_pointer().child(crate::view::icon(ph!("x"), 13., p.subtle)).on_click(cx.listener(|this, _, _, cx| {
                             this.watcher_panel = None;
                             cx.notify();
@@ -1109,12 +1110,12 @@ impl Moe {
                 )
                 .child(
                     v_flex()
-                        .p(z(10.))
-                        .gap(z(8.))
+                        .p(z(SP_3))
+                        .gap(z(SP_2))
                         .child(gpui::component::input::Input::new(&self.watcher_input).small())
-                        .child(div().text_size(z(11.)).text_color(p.subtle).child(i.t("watcher-triggers")))
-                        .child(v_flex().gap(z(5.)).children(triggers))
-                        .when_some(panel.error.clone(), |d, e| d.child(div().text_size(z(11.5)).text_color(p.red).child(e)))
+                        .child(div().text_size(z(TXT_SM)).text_color(p.subtle).child(i.t("watcher-triggers")))
+                        .child(v_flex().gap(z(SP_1)).children(triggers))
+                        .when_some(panel.error.clone(), |d, e| d.child(div().text_size(z(TXT_SM)).text_color(p.red).child(e)))
                         .child(
                             h_flex().justify_end().child(
                                 Button::new("watcher-add")
@@ -1143,16 +1144,16 @@ impl Moe {
             .min_w_0()
             .flex_wrap()
             .items_center()
-            .gap(z(6.))
-            .child(div().font_family(mono.clone()).text_size(z(11.)).text_color(p.subtle).child(format!("#{id}")));
+            .gap(z(SP_2))
+            .child(div().font_family(mono.clone()).text_size(z(TXT_SM)).text_color(p.subtle).child(format!("#{id}")));
         if c.urgent {
             top_meta = top_meta.child(
                 div()
-                    .px(z(6.))
-                    .py(z(1.))
+                    .px(z(SP_2))
+                    .py(z(SP_1))
                     .rounded_full()
                     .bg(p.tint(p.red))
-                    .text_size(z(10.5))
+                    .text_size(z(TXT_SM))
                     .font_weight(FontWeight::MEDIUM)
                     .text_color(p.red)
                     .child(i.t("card-urgent")),
@@ -1163,11 +1164,11 @@ impl Moe {
             let refs = blockers.iter().map(|b| format!("#{}", b.id)).collect::<Vec<_>>().join(", ");
             top_meta = top_meta.child(
                 div()
-                    .px(z(6.))
-                    .py(z(1.))
+                    .px(z(SP_2))
+                    .py(z(SP_1))
                     .rounded_full()
                     .bg(p.tint(p.amber))
-                    .text_size(z(10.5))
+                    .text_size(z(TXT_SM))
                     .font_weight(FontWeight::MEDIUM)
                     .text_color(p.amber)
                     .child(i.ta("card-waits-for", &[("deps", refs.into())])),
@@ -1184,12 +1185,12 @@ impl Moe {
             top_meta = top_meta.child(
                 div()
                     .id(eid("consequences", id))
-                    .px(z(6.))
-                    .py(z(1.))
+                    .px(z(SP_2))
+                    .py(z(SP_1))
                     .rounded_full()
                     .cursor_pointer()
                     .bg(p.tint(color))
-                    .text_size(z(10.5))
+                    .text_size(z(TXT_SM))
                     .font_weight(FontWeight::MEDIUM)
                     .text_color(color)
                     .tooltip({
@@ -1211,11 +1212,11 @@ impl Moe {
         if c.attempts > 1 {
             top_meta = top_meta.child(
                 div()
-                    .px(z(6.))
-                    .py(z(1.))
+                    .px(z(SP_2))
+                    .py(z(SP_1))
                     .rounded_full()
                     .bg(p.fill)
-                    .text_size(z(10.5))
+                    .text_size(z(TXT_SM))
                     .text_color(p.subtle)
                     .child(i.ta("card-attempt", &[("n", c.attempts.into())])),
             );
@@ -1233,33 +1234,33 @@ impl Moe {
             h_flex()
                 .w_full()
                 .flex_wrap()
-                .gap(z(4.))
+                .gap(z(SP_1))
                 .children(frames.iter().map(|f| {
                     h_flex()
                         .max_w_full()
-                        .px(z(6.))
-                        .py(z(2.))
-                        .gap(z(4.))
+                        .px(z(SP_2))
+                        .py(z(SP_1))
+                        .gap(z(SP_1))
                         .items_center()
-                        .rounded(z(5.))
+                        .rounded(z(RAD_SM))
                         .bg(p.fill)
                         .child(crate::view::icon(ph!("bookmark-simple"), 11., p.subtle))
-                        .child(div().min_w_0().truncate().text_size(z(11.)).text_color(p.muted).child(f.name.clone()))
+                        .child(div().min_w_0().truncate().text_size(z(TXT_SM)).text_color(p.muted).child(f.name.clone()))
                 }))
                 .when_some(changed, |d, (doc, frame)| {
                     d.child(
                         h_flex()
                             .id(eid("design-changed", id))
-                            .px(z(6.))
-                            .py(z(2.))
-                            .gap(z(4.))
+                            .px(z(SP_2))
+                            .py(z(SP_1))
+                            .gap(z(SP_1))
                             .items_center()
                             .rounded_full()
                             .bg(p.amber.opacity(0.16))
                             .cursor_pointer()
                             .child(crate::view::icon(ph!("warning-circle"), 11., p.amber))
-                            .child(div().text_size(z(10.5)).text_color(p.amber).child(changed_l.clone()))
-                            .child(div().text_size(z(10.5)).text_color(p.amber).font_weight(FontWeight::MEDIUM).child(compare_l.clone()))
+                            .child(div().text_size(z(TXT_SM)).text_color(p.amber).child(changed_l.clone()))
+                            .child(div().text_size(z(TXT_SM)).text_color(p.amber).font_weight(FontWeight::MEDIUM).child(compare_l.clone()))
                             .on_click(cx.listener(move |this, _, window, cx| {
                                 cx.stop_propagation();
                                 this.compare_design(doc.clone(), frame, window, cx);
@@ -1269,14 +1270,14 @@ impl Moe {
                 .when(checked, |d| {
                     d.child(
                         h_flex()
-                            .px(z(6.))
-                            .py(z(2.))
-                            .gap(z(4.))
+                            .px(z(SP_2))
+                            .py(z(SP_1))
+                            .gap(z(SP_1))
                             .items_center()
                             .rounded_full()
                             .bg(p.tint(Status::Ok.color(&p)))
                             .child(crate::view::icon(Status::Ok.icon().unwrap_or_default(), 11., Status::Ok.color(&p)))
-                            .child(div().text_size(z(10.5)).text_color(Status::Ok.color(&p)).child(i.t("card-design-checked"))),
+                            .child(div().text_size(z(TXT_SM)).text_color(Status::Ok.color(&p)).child(i.t("card-design-checked"))),
                     )
                 })
         });
@@ -1285,14 +1286,14 @@ impl Moe {
         let branch_pill = c.branch.as_deref().filter(|b| !b.is_empty()).map(|branch| {
             h_flex()
                 .max_w_full()
-                .px(z(7.))
-                .py(z(2.))
-                .gap(z(4.))
+                .px(z(SP_2))
+                .py(z(SP_1))
+                .gap(z(SP_1))
                 .items_center()
-                .rounded(z(5.))
+                .rounded(z(RAD_SM))
                 .bg(p.fill)
                 .child(crate::view::icon(ph!("git-branch"), 11., p.subtle))
-                .child(div().min_w_0().truncate().font_family(mono.clone()).text_size(z(11.)).text_color(p.muted).child(branch.to_string()))
+                .child(div().min_w_0().truncate().font_family(mono.clone()).text_size(z(TXT_SM)).text_color(p.muted).child(branch.to_string()))
         });
 
         // Live worker footer: agent icon, state, plan progress bar, and sanitized last line.
@@ -1319,20 +1320,20 @@ impl Moe {
 
             v_flex()
                 .w_full()
-                .pt(z(7.))
-                .mt(z(2.))
-                .gap(z(5.))
+                .pt(z(SP_2))
+                .mt(z(SP_1))
+                .gap(z(SP_1))
                 .border_t_1()
                 .border_color(p.line)
                 .child(
                     h_flex()
                         .w_full()
                         .items_center()
-                        .gap(z(6.))
-                        .text_size(z(11.5))
+                        .gap(z(SP_2))
+                        .text_size(z(TXT_SM))
                         .text_color(if active { p.text } else { p.subtle })
-                        .child(img(format!("agents/{}.svg", w.agent_code())).size(z(13.)).flex_none())
-                        .when(active, |d| d.child(div().flex_none().size(z(6.)).rounded_full().bg(p.acc)))
+                        .child(img(format!("agents/{}.svg", w.agent_code())).size(z(SP_3)).flex_none())
+                        .when(active, |d| d.child(div().flex_none().size(z(SP_2)).rounded_full().bg(p.acc)))
                         .when(asleep.is_some(), |d| d.child(crate::view::icon(ph!("clock"), 12., p.amber)))
                         .child(
                             div()
@@ -1348,18 +1349,18 @@ impl Moe {
                             d.child(
                                 h_flex()
                                     .flex_none()
-                                    .gap(z(5.))
+                                    .gap(z(SP_1))
                                     .items_center()
                                     .child(
                                         div()
-                                            .w(z(34.))
-                                            .h(z(4.))
+                                            .w(z(ROW_MAIN))
+                                            .h(z(SP_1))
                                             .rounded_full()
                                             .bg(p.fill)
                                             .overflow_hidden()
-                                            .child(div().h_full().w(px(f32::from(z(34.)) * ratio)).rounded_full().bg(if done == n { p.green } else { p.acc })),
+                                            .child(div().h_full().w(px(f32::from(z(SP_6)) * ratio)).rounded_full().bg(if done == n { p.green } else { p.acc })),
                                     )
-                                    .child(div().font_family(mono.clone()).text_size(z(10.5)).text_color(p.subtle).child(format!("{done}/{n}"))),
+                                    .child(div().font_family(mono.clone()).text_size(z(TXT_SM)).text_color(p.subtle).child(format!("{done}/{n}"))),
                             )
                         }),
                 )
@@ -1369,7 +1370,7 @@ impl Moe {
                             .w_full()
                             .min_w_0()
                             .truncate()
-                            .text_size(z(11.5))
+                            .text_size(z(TXT_SM))
                             .text_color(if last_err { p.red } else { p.subtle })
                             .child(last),
                     )
@@ -1387,9 +1388,9 @@ impl Moe {
             .min_w_0()
             // The lane scrolls; a card must keep its height instead of shrinking under the clip.
             .flex_none()
-            .gap(z(6.))
-            .p(z(11.))
-            .rounded(z(10.))
+            .gap(z(SP_2))
+            .p(z(SP_3))
+            .rounded(z(RAD_MD))
             .bg(p.card)
             .border_1()
             .border_color(if c.urgent { p.red.opacity(0.45) } else { p.border })
@@ -1401,9 +1402,9 @@ impl Moe {
                 div()
                     .w_full()
                     .min_w_0()
-                    .text_size(z(13.5))
+                    .text_size(z(TXT_BASE))
                     .font_weight(FontWeight::MEDIUM)
-                    .line_height(z(18.5))
+                    .line_height(z(LEAD_SM))
                     .text_color(p.text)
                     .line_clamp(3)
                     .child(title.clone()),
@@ -1413,11 +1414,11 @@ impl Moe {
                     div()
                         .w_full()
                         .min_w_0()
-                        .pl(z(8.))
+                        .pl(z(SP_2))
                         .border_l_2()
                         .border_color(lane_color.opacity(0.55))
-                        .text_size(z(12.))
-                        .line_height(z(16.5))
+                        .text_size(z(TXT_SM))
+                        .line_height(z(LEAD_SM))
                         .text_color(p.muted)
                         .line_clamp(2)
                         .child(n),
@@ -1480,8 +1481,8 @@ impl Moe {
         let (card, items) = self.design_pick.as_ref()?;
         let card = *card;
         let body = match items {
-            Err(e) => div().p(z(10.)).text_size(z(12.)).text_color(p.red).child(e.clone()).into_any_element(),
-            Ok(v) if v.is_empty() => div().p(z(10.)).text_size(z(12.)).text_color(p.subtle).child(i.t("card-link-design-loading")).into_any_element(),
+            Err(e) => div().p(z(SP_3)).text_size(z(TXT_SM)).text_color(p.red).child(e.clone()).into_any_element(),
+            Ok(v) if v.is_empty() => div().p(z(SP_3)).text_size(z(TXT_SM)).text_color(p.subtle).child(i.t("card-link-design-loading")).into_any_element(),
             Ok(v) => v_flex()
                 .id("design-pick-list")
                 .max_h(z(320.))
@@ -1491,13 +1492,13 @@ impl Moe {
                     h_flex()
                         .id(eid("design-pick", n as i64))
                         .w_full()
-                        .px(z(10.))
-                        .py(z(5.))
-                        .gap(z(8.))
+                        .px(z(SP_3))
+                        .py(z(SP_1))
+                        .gap(z(SP_2))
                         .cursor_pointer()
                         .hover(move |s| s.bg(p.fill))
-                        .child(div().flex_1().min_w_0().truncate().text_size(z(12.5)).text_color(p.text).child(it.name.clone()))
-                        .child(div().flex_none().text_size(z(11.)).text_color(p.subtle).child(it.page.clone()))
+                        .child(div().flex_1().min_w_0().truncate().text_size(z(TXT_MD)).text_color(p.text).child(it.name.clone()))
+                        .child(div().flex_none().text_size(z(TXT_SM)).text_color(p.subtle).child(it.page.clone()))
                         .on_click(cx.listener(move |this, _, _, cx| {
                             this.design_pick = None;
                             this.link_designs(card, vec![moe_host::design_link::DesignRef { doc: it.doc.clone(), frame: it.frame }], cx);
@@ -1510,9 +1511,9 @@ impl Moe {
             v_flex()
                 .absolute()
                 .top(z(60.))
-                .right(z(24.))
+                .right(z(SP_5))
                 .w(z(340.))
-                .rounded(z(10.))
+                .rounded(z(RAD_MD))
                 .bg(p.card)
                 .border_1()
                 .border_color(p.border)
@@ -1521,12 +1522,12 @@ impl Moe {
                 .child(
                     h_flex()
                         .w_full()
-                        .px(z(10.))
-                        .py(z(7.))
+                        .px(z(SP_3))
+                        .py(z(SP_2))
                         .items_center()
                         .border_b_1()
                         .border_color(p.line)
-                        .child(div().flex_1().text_size(z(12.5)).font_weight(FontWeight::MEDIUM).text_color(p.text).child(i.ta("card-link-design-title", &[("id", card.into())])))
+                        .child(div().flex_1().text_size(z(TXT_MD)).font_weight(FontWeight::MEDIUM).text_color(p.text).child(i.ta("card-link-design-title", &[("id", card.into())])))
                         .child(
                             div().id("design-pick-close").cursor_pointer().child(crate::view::icon(ph!("x"), 13., p.subtle)).on_click(cx.listener(|this, _, _, cx| {
                                 this.design_pick = None;

@@ -5,6 +5,7 @@ use gpui::component::{h_flex, v_flex};
 
 use crate::app::Moe;
 use crate::theme::{Pal, z};
+use crate::theme::{SP_1, SP_2, SP_3, SP_4, SP_5, RAD_SM, TXT_SM};
 use crate::tiles::Pane;
 use super::*;
 
@@ -30,18 +31,18 @@ impl Moe {
         let p = *p;
         let mono = cx.theme().mono_font_family.clone();
         // Grid size from the space the panel has (cell ≈ 0.6em wide, 1.35em tall).
-        let font = z(12.5);
+        let font = z(SP_3);
         let (cw, lh) = (f32::from(font) * 0.6, f32::from(font) * 1.35);
         // Grid from the tile's last painted size.
         let b = self.panels.term_bounds.get();
         let (bw, bh) = if b.size.width > px(0.) { (f32::from(b.size.width), f32::from(b.size.height)) } else { (f32::from(z(480.)), f32::from(window.viewport_size().height) * 0.6) };
-        let cols = ((bw - f32::from(z(24.))) / cw).max(20.) as u16;
-        let rows = ((bh - f32::from(z(24.))) / lh).max(5.) as u16;
+        let cols = ((bw - f32::from(z(SP_5))) / cw).max(20.) as u16;
+        let rows = ((bh - f32::from(z(SP_5))) / lh).max(5.) as u16;
         let cwd = self.sessions().get(sid).map_or_else(|| self.cwd.clone(), |s| s.cwd().to_path_buf());
         if self.panels.terms.get(&sid).is_none_or(Vec::is_empty)
             && let Err(e) = self.open_term_tab(sid, &cwd, None, false, rows, cols)
         {
-            return div().p(z(16.)).text_color(p.red).child(format!("{e}")).into_any_element();
+            return div().p(z(SP_4)).text_color(p.red).child(format!("{e}")).into_any_element();
         }
         let active = self.panels.term_tab.get(&sid).copied();
         let tabs = self.panels.terms.get_mut(&sid).expect("opened above");
@@ -92,19 +93,19 @@ impl Moe {
             lines = lines.child(line);
         }
         if exited {
-            lines = lines.child(div().pt(z(8.)).text_color(p.subtle).child(self.i18n.t("term-exited")));
+            lines = lines.child(div().pt(z(SP_2)).text_color(p.subtle).child(self.i18n.t("term-exited")));
         }
         let cell = self.panels.term_bounds.clone();
         // Tabs show once there is more than one (the agent's own runs, dev servers, …).
         let tab_strip = (strip.len() > 1).then(|| {
-            h_flex().flex_none().gap(z(2.)).px(z(6.)).py(z(4.)).bg(gpui::rgb(0x161616)).children(strip.into_iter().map(|(id, title, dead)| {
+            h_flex().flex_none().gap(z(SP_1)).px(z(SP_2)).py(z(SP_1)).bg(gpui::rgb(0x161616)).children(strip.into_iter().map(|(id, title, dead)| {
                 let on = id == active_id;
                 h_flex()
                     .id(SharedString::from(format!("term-tab-{id}")))
-                    .px(z(8.))
-                    .h(z(24.))
-                    .rounded(z(6.))
-                    .text_size(z(12.))
+                    .px(z(SP_2))
+                    .h(z(SP_5))
+                    .rounded(z(RAD_SM))
+                    .text_size(z(TXT_SM))
                     .max_w(z(180.))
                     .text_color(if on { p.text } else { p.muted })
                     .when(on, |d| d.bg(p.fill))
@@ -123,7 +124,7 @@ impl Moe {
             .size_full()
             .overflow_hidden()
             .child(gpui::canvas(move |b, _, _| cell.set(b), |_, (), _, _| {}).absolute().size_full())
-            .p(z(12.))
+            .p(z(SP_3))
             .bg(gpui::rgb(0x111111))
             .track_focus(&self.panels.term_focus)
             .on_mouse_down(gpui::MouseButton::Left, cx.listener(|this, _, window, cx| window.focus(&this.panels.term_focus, cx)))

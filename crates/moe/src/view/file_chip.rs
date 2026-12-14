@@ -11,6 +11,7 @@ use moe_i18n::I18n;
 
 use super::icon;
 use crate::theme::{Pal, z};
+use crate::theme::{SP_2, RAD_MD, TXT_SM, TXT_MD, GLYPH_MD};
 
 const DATA: &[&str] = &["csv", "tsv", "json", "jsonl", "sqlite", "db", "parquet", "xlsx", "xls", "sql"];
 const CODE: &[&str] = &[
@@ -48,12 +49,12 @@ pub(crate) fn file_chip(id: ElementId, f: &FileRef, i: &I18n, p: &Pal, trailing:
     let warn = f.unreachable;
     h_flex()
         .id(id.clone())
-        .gap(z(8.))
-        .px(z(8.))
-        .py(z(6.))
+        .gap(z(SP_2))
+        .px(z(SP_2))
+        .py(z(SP_2))
         .items_center()
         .max_w(z(300.))
-        .rounded(z(10.))
+        .rounded(z(RAD_MD))
         .border_1()
         .border_color(if warn { p.amber } else { p.border })
         .bg(p.hover.opacity(0.4))
@@ -68,15 +69,15 @@ pub(crate) fn file_chip(id: ElementId, f: &FileRef, i: &I18n, p: &Pal, trailing:
         .child(
             gpui::component::v_flex()
                 .min_w_0()
-                .child(div().text_size(z(13.)).text_color(p.text).truncate().child(f.name.clone()))
-                .child(div().text_size(z(11.)).text_color(p.subtle).truncate().child(file_detail(f, i))),
+                .child(div().text_size(z(TXT_MD)).text_color(p.text).truncate().child(f.name.clone()))
+                .child(div().text_size(z(TXT_SM)).text_color(p.subtle).truncate().child(file_detail(f, i))),
         )
         .when(warn, |d| d.child(icon(ph!("warning-circle"), 14., p.amber)))
         .when_some(parent, |d, dir| {
             d.child(
                 div()
                     .id(ElementId::Name(format!("{id:?}-reveal").into()))
-                    .size(z(20.))
+                    .size(z(GLYPH_MD))
                     .flex_none()
                     .rounded_full()
                     .flex()
