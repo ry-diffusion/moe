@@ -130,7 +130,7 @@ fn open_slash(m: &gpui::Entity<crate::app::Moe>, vcx: &mut gpui::VisualTestConte
             if open {
                 m.composer.update(cx, |s, cx| s.set_value("/", w, cx));
             }
-            m.slash_open = open;
+            m.ui.slash_open = open;
             cx.notify();
         });
     });

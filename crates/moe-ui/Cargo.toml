@@ -9,6 +9,8 @@ description = "Moe's GPUI views and view state (ADR 0049, amended by ADR 0050). 
 [dependencies]
 gpui.workspace = true
 moe-core.workspace = true
+moe-i18n.workspace = true
+moe-proto.workspace = true
 serde.workspace = true
 tracing.workspace = true
 

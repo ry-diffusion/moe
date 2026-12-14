@@ -15,6 +15,7 @@ pub mod orchestrator;
 pub mod permrules;
 pub mod persona;
 pub mod repomap;
+pub mod search;
 pub mod sleep;
 pub mod text;
 pub mod transcript;

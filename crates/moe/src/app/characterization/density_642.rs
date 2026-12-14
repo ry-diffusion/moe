@@ -53,7 +53,7 @@ fn density_of_the_code_tab_with_a_conversation_and_the_slash_list(cx: &mut gpui:
     vcx.update(|w, cx| {
         m.update(cx, |m, cx| {
             m.composer.update(cx, |s, cx| s.set_value("/", w, cx));
-            m.slash_open = true;
+            m.ui.slash_open = true;
             cx.notify();
         });
     });

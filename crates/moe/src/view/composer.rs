@@ -210,7 +210,7 @@ impl Moe {
                 .bg(p.card)
                 .shadow(p.card_shadow())
                 .on_mouse_down_out(cx.listener(|this, _, _, cx| {
-                    this.slash_open = false;
+                    this.ui.slash_open = false;
                     cx.notify();
                 }));
             for (n, c) in cmds.into_iter().enumerate() {
@@ -274,16 +274,16 @@ impl Moe {
                     .capture_action(cx.listener(|this, _: &input::MoveDown, _, cx| this.slash_key(cx, |t, cx| t.slash_move(1, cx))))
                     .capture_action(cx.listener(|this, _: &input::Escape, _, cx| {
                         this.slash_key(cx, |t, cx| {
-                            t.slash_open = false;
+                            t.ui.slash_open = false;
                             cx.notify();
                         });
                     }))
                     .capture_action(cx.listener(|this, _: &input::Enter, window, cx| {
-                        let sel = this.slash_sel;
+                        let sel = this.ui.slash_sel;
                         this.slash_key(cx, |t, cx| t.slash_pick(sel, window, cx));
                     }))
                     .capture_action(cx.listener(|this, _: &input::IndentInline, window, cx| {
-                        let sel = this.slash_sel;
+                        let sel = this.ui.slash_sel;
                         this.slash_key(cx, |t, cx| t.slash_pick(sel, window, cx));
                         this.suggest_accept(window, cx); // no-op unless empty with no popup
                     }))
