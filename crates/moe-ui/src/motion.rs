@@ -154,6 +154,26 @@ pub fn toggle<E: Styled + IntoElement + 'static>(el: E, id: impl Into<gpui::Elem
     .into_any_element()
 }
 
+/// A spring sampled into a curve for the places that only take an easing (the library's dialog entrance): the time it
+/// takes to settle within 1 % and 33 evenly spaced samples of its position.
+pub fn sampled(spring: Spring) -> (Duration, Vec<f32>) {
+    let (d, f) = gpui::sampled_easing(spring.config(), 0.01);
+    (d, (0..=32).map(|i| f(i as f32 / 32.)).collect())
+}
+
+/// Points the library's theme motion at this module, so a dialog (`DialogEntrance::FadeSlide`) uses the smooth spring
+/// and settles [`SETTLE_DISTANCE`] points. `rem` is the window's rem size in points.
+pub fn apply_tokens(t: &mut gpui::component::MotionTokens, rem: f32) {
+    use gpui::base::motion::{Easing, LinearStop};
+    let (d, samples) = sampled(SMOOTH);
+    t.duration_normal = d;
+    if let Ok(e) = Easing::linear_stops(samples.into_iter().map(LinearStop::new)) {
+        t.easing_enter = e.clone();
+        t.easing_exit = e;
+    }
+    t.distance_short = gpui::rems(SETTLE_DISTANCE / rem);
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -275,6 +295,17 @@ mod tests {
                 assert_eq!(f.opacity, p);
             }
         }
+    }
+
+    #[test]
+    fn tokens_follow_the_smooth_spring() {
+        let mut t = gpui::component::MotionTokens::default();
+        apply_tokens(&mut t, 16.);
+        let (d, _) = sampled(SMOOTH);
+        assert_eq!(t.duration_normal, d);
+        assert!(d.as_secs_f32() > 0.2 && d.as_secs_f32() < 0.8, "{d:?}");
+        assert_eq!(t.distance_short, gpui::rems(SETTLE_DISTANCE / 16.));
+        assert!((t.easing_enter.sample(1.) - 1.).abs() < 0.02 && t.easing_enter.sample(0.) == 0.);
     }
 
     #[test]

@@ -305,7 +305,7 @@ impl Moe {
             .px(gutter)
             .pt(z(6.))
             .pb(z(10.))
-            .when_some(slash_list, gpui::ParentElement::child)
+            .when_some(slash_list, |d, list| d.child(moe_ui::motion::enter(list, "slash-list-in", moe_ui::motion::Kind::Slide, cx)))
             .children(self.sleep_band(&p, cx))
             .children(self.queue_band(&p, cx))
             .child(
@@ -558,7 +558,10 @@ impl Moe {
                     .p_0()
                     .child(img(context_ring_img(pct, &p)).size(z(16.))),
             )
-            .content(move |_, _, cx| cx.new(|_| popover.clone()))
+            .content(move |_, _, cx| {
+                let e = cx.new(|_| popover.clone());
+                moe_ui::motion::enter(gpui::div().child(e), "composer-ctx-in", moe_ui::motion::Kind::Slide, cx)
+            })
             .into_any_element()
     }
 

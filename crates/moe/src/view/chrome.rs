@@ -261,7 +261,10 @@ impl Moe {
                                     .trigger(
                                         Button::new("tb-slow-io").ghost().xsmall().icon(Icon::empty().path(ph!("warning-circle")).text_color(p.amber)).label(i.t("slow-io")).text_color(p.amber),
                                     )
-                                    .content(move |_, _, cx| cx.new(|_| pop.clone())),
+                                    .content(move |_, _, cx| {
+                                        let e = cx.new(|_| pop.clone());
+                                        moe_ui::motion::enter(gpui::div().child(e), "slow-io-in", moe_ui::motion::Kind::Slide, cx)
+                                    }),
                             )
                         })
                         .when_some(orch_switch, |d, (proj, on_board)| {

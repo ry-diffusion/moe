@@ -32,7 +32,7 @@ mod inspector;
 mod file_chip;
 mod iobox;
 pub(crate) use iobox::fence;
-pub(crate) use iobox::open_dialog;
+pub(crate) use iobox::{dialog_body, open_dialog, open_dialog_with};
 pub(crate) use iobox::open_preview_dialog;
 mod items;
 mod markdown;

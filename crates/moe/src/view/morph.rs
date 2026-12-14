@@ -319,7 +319,7 @@ where
     let Some(from) = from.filter(|_| !reduced) else {
         tracing::debug!(trigger, reduced, "morph skipped, plain dialog");
         let probe = Probe(Rc::new(Shared::default()));
-        window.open_dialog(cx, move |d, w, cx| build(d, w, cx, &probe));
+        super::open_dialog_with(window, cx, move |d, w, cx| build(d, w, cx, &probe));
         return;
     };
     let Ok(layer_e) = layer(cx).downcast::<MorphLayer>() else { return };

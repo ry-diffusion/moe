@@ -169,7 +169,7 @@ impl Moe {
             }
         };
         tracing::info!(project = %project.display(), "edit project");
-        window.open_dialog(cx, move |d, _, cx| {
+        crate::view::open_dialog_with(window, cx, move |d, _, cx| {
             let m = entity.read(cx);
             let icon = m.project_icon_file(&project);
             let (e1, e2, p1, p2) = (entity.clone(), entity.clone(), project.clone(), project.clone());
@@ -177,7 +177,7 @@ impl Moe {
             d.bg(p.content)
                 .title(t_title.clone())
                 .w(crate::theme::z(460.))
-                .child(
+                .child(crate::view::dialog_body(
                     gpui::component::v_flex()
                         .gap(crate::theme::z(14.))
                         .child(gpui::component::v_flex().gap(crate::theme::z(6.)).child(gpui::div().text_size(crate::theme::z(13.)).text_color(p.muted).child(t_name.clone())).child(gpui::component::input::Input::new(&input)))
@@ -192,8 +192,7 @@ impl Moe {
                                     .child(Button::new("proj-icon-pick").small().label(t_pick.clone()).on_click(move |_, _, cx| e1.update(cx, |m, cx| m.pick_project_icon(p1.clone(), cx))))
                                     .child(Button::new("proj-icon-auto").small().ghost().label(t_auto.clone()).on_click(move |_, _, cx| e2.update(cx, |m, cx| m.set_project_icon(&p2, None, cx)))),
                             ),
-                        ),
-                )
+                        ), cx))
                 .footer(
                     gpui::component::h_flex()
                         .w_full()

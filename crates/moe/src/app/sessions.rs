@@ -175,10 +175,10 @@ impl Moe {
         let lbl_cancel = self.i18n.t("rewind-cancel");
         let moe = cx.entity();
 
-        window.open_dialog(cx, move |d, _, _| {
+        crate::view::open_dialog_with(window, cx, move |d, _, cx| {
             let (m1, m2) = (moe.clone(), moe.clone());
             let (b_txt, exc, l_both, l_chat, l_cancel) = (body.clone(), excerpt.clone(), lbl_both.clone(), lbl_chat.clone(), lbl_cancel.clone());
-            d.title(title.clone()).w(gpui::px(440.)).child(
+            d.title(title.clone()).w(gpui::px(440.)).child(crate::view::dialog_body(
                 v_flex()
                     .gap(gpui::px(12.))
                     .child(gpui::div().text_size(gpui::px(13.)).child(b_txt))
@@ -222,8 +222,7 @@ impl Moe {
                                         }),
                                 )
                             }),
-                    ),
-            )
+                    ), cx))
         });
     }
 

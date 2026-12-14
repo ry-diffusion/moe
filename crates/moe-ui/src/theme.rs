@@ -118,6 +118,7 @@ pub fn apply_theme_with(appearance: Option<&str>, window: Option<&mut Window>, c
             t.mono_font_family = m.into();
         }
         t.font_size = z(14.);
+        crate::motion::apply_tokens(&mut t.motion, 16. * ZOOM);
         t.radius = z(8.);
         t.radius_lg = z(14.);
         // Code blocks follow light/dark (syntect highlighting).
