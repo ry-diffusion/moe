@@ -323,8 +323,17 @@ done"#,
     screen.until("the session mirror to know the worker", |s| s.view.session_mirror().session(&key).is_some());
     screen.view.transcript(&key);
 
+    screen.until("the brief's turn to end (a send into a running turn is the daemon's typed not_available)", |s| {
+        let _ = s;
+        h.test_read("idle", {
+            let key = key.clone();
+            move |host| host.sessions.iter().any(|x| x.key == key && !x.running && x.turn_started.is_none())
+        })
+        .unwrap_or(false)
+    });
     // 7. Send: the fake agent gets the text and its answer arrives as a transcript item.
-    let Ok(Reply::Delivered(d)) = screen.ask(Cmd::Send { session_id: key.clone(), message: "hello from the native client".into(), priority: None, images: vec![], files: vec![] }) else { panic!("Send was not delivered") };
+    let sent = screen.ask(Cmd::Send { session_id: key.clone(), message: "hello from the native client".into(), priority: None, images: vec![], files: vec![] });
+    let Ok(Reply::Delivered(d)) = sent else { panic!("Send was not delivered: {sent:?}") };
     assert!(d.delivery == "sent" || d.delivery == "queued", "{d:?}");
     screen.until("the agent to get the message", |_| std::fs::read_to_string(&prompts).is_ok_and(|p| p.contains("hello from the native client")));
     screen.until("the answer in the transcript", |s| s.transcript_has(&key, "pong"));
