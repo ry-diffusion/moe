@@ -9,6 +9,7 @@
 mod imp {
     use std::collections::HashMap;
     use std::io::{self, Read, Write};
+    use std::mem::ManuallyDrop;
     use std::os::fd::AsRawFd;
     use std::path::Path;
 
@@ -17,7 +18,7 @@ mod imp {
 
     /// A shell on a PTY. Dropping it kills the shell and everything in its process group (no orphan is left behind).
     pub struct RawPty {
-        pty: tty::Pty,
+        pty: ManuallyDrop<tty::Pty>,
         pid: u32,
     }
 
@@ -60,7 +61,7 @@ mod imp {
             tracing::debug!(?cwd, rows, cols, "spawning a raw pty");
             let pty = tty::new(&opts, size(rows, cols), 0)?;
             let pid = pty.child().id();
-            Ok(Self { pty, pid })
+            Ok(Self { pty: ManuallyDrop::new(pty), pid })
         }
 
         pub fn pid(&self) -> u32 {
@@ -132,29 +133,77 @@ mod imp {
     }
 
     impl Drop for RawPty {
+        /// Never blocks: the kill happens here, the draining and the reaping on a thread of their own (card #640).
+        ///
+        /// The PTY layer's own drop `wait`s for the shell while still holding the master. A shell killed with unread output queued on
+        /// the tty sits in `exit` until that output drains, and nobody reads the master any more: a deadlock that froze the daemon's
+        /// connection thread. So the order is: signal the groups, then keep reading the master (on the reaper) until the shell is
+        /// really gone, and only then let the PTY layer drop, when its `wait` returns at once.
         fn drop(&mut self) {
-            // The shell is its session's leader (the PTY layer calls setsid): its pid is its process group. The foreground job (another
-            // group) is killed outright; the shell first gets a hangup so it passes one to the background jobs it keeps, a moment to do
-            // so, then SIGKILL: a shell may ignore the hangup, and the `wait` in the PTY's own drop would then hang forever.
             let pid = self.pid as i32;
-            // SAFETY: plain signals to our own child and its groups; the fd is the PTY master this struct owns.
+            // SAFETY: the field is taken once, here, and never used again.
+            let pty = unsafe { ManuallyDrop::take(&mut self.pty) };
+            // The shell is its session's leader (the PTY layer calls setsid): its pid is its process group. The foreground job
+            // (another group) is killed outright; the shell first gets a hangup so it passes one to the background jobs it keeps,
+            // then, after a moment, SIGKILL: a shell may ignore the hangup.
+            // SAFETY: plain signals to our own child and its groups; the fd is the PTY master `pty` owns.
             unsafe {
-                let fg = libc::tcgetpgrp(self.pty.file().as_raw_fd());
+                let fg = libc::tcgetpgrp(pty.file().as_raw_fd());
                 if fg > 1 && fg != pid {
                     libc::killpg(fg, libc::SIGKILL);
                 }
                 libc::killpg(pid, libc::SIGHUP);
-                let end = std::time::Instant::now() + std::time::Duration::from_millis(300);
-                let mut status = 0;
-                while std::time::Instant::now() < end
-                    && libc::waitpid(pid, &raw mut status, libc::WNOHANG) == 0
-                {
-                    std::thread::sleep(std::time::Duration::from_millis(10));
-                }
-                libc::killpg(pid, libc::SIGKILL);
-                libc::kill(pid, libc::SIGKILL);
+            }
+            let reaper = std::thread::Builder::new()
+                .name("moe-term-reaper".into())
+                .spawn(move || reap(pty, pid));
+            if let Err(e) = reaper {
+                tracing::warn!(pid, error = %e, "no thread to reap the shell; the PTY layer will");
             }
         }
+    }
+
+    /// True once the child is gone or a zombie, without reaping it (so the PTY layer's `wait` still owns the reaping).
+    fn gone(pid: i32) -> bool {
+        // SAFETY: waitid on our own child with WNOHANG | WNOWAIT: it only reports. A zeroed `siginfo_t` is a valid out value.
+        unsafe {
+            let mut info: libc::siginfo_t = std::mem::zeroed();
+            let r = libc::waitid(
+                libc::P_PID,
+                pid as libc::id_t,
+                &raw mut info,
+                libc::WEXITED | libc::WNOHANG | libc::WNOWAIT,
+            );
+            // An error (already reaped) means gone; success with `si_signo` still 0 (zeroed above) means nothing to report yet.
+            r != 0 || info.si_signo != 0
+        }
+    }
+
+    /// Reads the master dry until the shell is gone, with SIGKILL after a grace period, then drops the PTY (its `wait` returns).
+    fn reap(pty: tty::Pty, pid: i32) {
+        let started = std::time::Instant::now();
+        let mut killed = false;
+        let mut buf = [0u8; 16 * 1024];
+        loop {
+            if gone(pid) {
+                break;
+            }
+            if !killed && started.elapsed() >= std::time::Duration::from_millis(300) {
+                killed = true;
+                // SAFETY: signals to our own child and its group.
+                unsafe {
+                    libc::killpg(pid, libc::SIGKILL);
+                    libc::kill(pid, libc::SIGKILL);
+                }
+            }
+            match pty.file().read(&mut buf) {
+                Ok(n) if n > 0 => {}
+                // Nothing right now (the master is non-blocking), or closed/EIO: wait a moment and look again.
+                _ => std::thread::sleep(std::time::Duration::from_millis(5)),
+            }
+        }
+        drop(pty);
+        tracing::debug!(pid, "shell reaped");
     }
 }
 
@@ -200,5 +249,39 @@ impl RawPty {
     }
     pub fn exited(&mut self) -> bool {
         true
+    }
+}
+
+#[cfg(all(test, unix))]
+#[allow(unsafe_code)] // a signal-0 probe
+mod tests {
+    use super::RawPty;
+    use std::time::{Duration, Instant};
+
+    /// A shell flooding the tty with nobody reading used to hang the drop forever (card #640).
+    #[test]
+    fn dropping_a_pty_whose_shell_floods_the_tty_returns_at_once() {
+        let mut pty = RawPty::spawn_with(
+            std::path::Path::new("/"),
+            24,
+            80,
+            "/bin/sh",
+            &["-c".into(), "yes".into()],
+            &[],
+        )
+        .expect("spawn");
+        let pid = pty.pid() as i32;
+        std::thread::sleep(Duration::from_millis(300)); // let the buffer fill
+        let _ = pty.exited();
+        let t = Instant::now();
+        drop(pty);
+        assert!(t.elapsed() < Duration::from_secs(2), "drop took {:?}", t.elapsed());
+        // The reaper finishes the job off-thread: the shell is gone soon after.
+        let end = Instant::now() + Duration::from_secs(10);
+        // SAFETY: signal 0 only probes.
+        while unsafe { libc::kill(pid, 0) } == 0 {
+            assert!(Instant::now() < end, "shell {pid} outlived the drop");
+            std::thread::sleep(Duration::from_millis(20));
+        }
     }
 }
