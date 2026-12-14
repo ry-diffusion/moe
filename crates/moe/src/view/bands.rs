@@ -213,7 +213,8 @@ impl Moe {
     /// The agent's plugin band, drawn from the tree Claude Code's engine renders for
     /// Claude Desktop (Box / Text / Button / Svg); presses go back by handle.
     pub(super) fn agent_band(&self, p: &Pal, gutter: gpui::Pixels, cx: &mut Context<Self>) -> AnyElement {
-        let Some(tree) = self.current().and_then(|s| s.transcript().above_prompt.clone()) else { return div().into_any_element() };
+        // Drawn from what `sync_exits` saw: the band keeps its last tree while it leaves (card #633).
+        let Some(((_, tree), leaving)) = self.exits.agent.shown().map(|(a, l)| (a.clone(), l)) else { return div().into_any_element() };
         let info = self.band_info(&tree);
         let mut n = 0;
         let Some(body) = self.ui_node(&info, &tree, &mut n, p, cx) else { return div().into_any_element() };
@@ -226,7 +227,7 @@ impl Moe {
             // Desktop: body 0.875rem, at most 11 lines + 40px tall, scrolling past that.
             .child(div().id("agent-band").w_full().min_w_0().rounded(z(10.)).border_1().border_color(p.line).bg(p.fill).px(z(12.)).py(z(8.)).max_h(z(11. * 20. + 40.)).overflow_y_scroll().text_size(z(14.)).line_height(z(20.)).text_color(p.text).child(body));
         // A band that appears drops in (the id is the band's, so an update of its content does not replay it).
-        moe_ui::motion::enter(band, "agent-band-in", moe_ui::motion::Kind::Banner, cx)
+        moe_ui::motion::leaving(band, "agent-band-in", moe_ui::motion::Kind::Banner, !leaving, cx)
     }
 
     /// Claude Desktop's note layout (band-layout.js m_/s_/o_): a row of texts then buttons, or a

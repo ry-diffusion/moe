@@ -36,7 +36,9 @@ impl Moe {
     /// The 250 ms tick of the shell's own part: toast expiry and the end of the startup screen. The plugin tick itself runs on the
     /// Host's actor (card #509) and arrives by `Done` (see `apply_plugin_tick`).
     pub(super) fn pump_plugins(&mut self, cx: &mut Context<Self>) {
-        if self.pump_toasts() {
+        let (clock, reduce) = (cx.background_executor().now(), moe_ui::motion::Motion::reduce(cx));
+        if self.pump_toasts(clock, reduce) {
+            self.arm_exit_wake(cx);
             cx.notify();
         }
         // The session rows are read before the first frame (`Moe::new`) and plugins load in the background (card #319):

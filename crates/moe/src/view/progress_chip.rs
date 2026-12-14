@@ -100,7 +100,7 @@ fn thin_bar(p: &Pal, progress: Progress, color: gpui::Hsla) -> Option<gpui::Div>
 }
 
 /// The chip for `items` (never empty). `narrow`: icon and count only. `labels`: (many "N in progress", one "title: in progress").
-pub(super) fn progress_chip(items: &[&Toast], narrow: bool, many_label: String, one_label: String, moe: Entity<Moe>, p: Pal) -> AnyElement {
+pub(super) fn progress_chip(items: &[&Toast], narrow: bool, many_label: String, one_label: String, moe: Entity<Moe>, pop: Option<(bool, bool)>, p: Pal) -> AnyElement {
     let n = items.len();
     let first = items[0];
         let color = notice_color(&p, first.n.color);
@@ -126,12 +126,21 @@ pub(super) fn progress_chip(items: &[&Toast], narrow: bool, many_label: String, 
                 .child(moe_ui::spinner::ispinner("tb-progress-sp", crate::view::IC_SM, color))
                 .children(text.map(|t| div().min_w_0().max_w(z(180.)).truncate().text_size(z(12.)).text_color(p.muted).child(t))),
         );
+    // `pop`: (open, leaving) when the shell owns the popover so its close can leave with an exit (card #633); `None` leaves it to the library.
+    let (controlled, leaving) = (pop.is_some(), pop.is_some_and(|(_, l)| l));
+    let owner = moe.clone();
     let chip = v_flex()
         .flex_none()
         .items_center()
         .debug_selector(|| "tb-progress".into())
         .child(
             gpui::component::popover::Popover::new("tb-progress-popover")
+                .when(controlled, |pp| {
+                    pp.open(pop.is_some_and(|(o, _)| o)).on_open_change(move |open, _, cx| {
+                        let open = *open;
+                        owner.update(cx, |this, cx| this.pop_set(crate::app::exits::Pop::Progress, open, cx));
+                    })
+                })
                 .anchor(gpui::Anchor::TopRight)
                 .appearance(false)
                 .trigger(trigger)
@@ -141,7 +150,7 @@ pub(super) fn progress_chip(items: &[&Toast], narrow: bool, many_label: String, 
                         cx.observe(&moe, |_, _, cx| cx.notify()).detach();
                         ProgressList { moe }
                     });
-                    moe_ui::motion::enter(gpui::div().child(list), "tb-progress-in", moe_ui::motion::Kind::Slide, cx)
+                    moe_ui::motion::leaving(gpui::div().child(list), "tb-progress-in", moe_ui::motion::Kind::Slide, !leaving, cx)
                 }),
         )
         .children(fill.map(|f| div().w_full().h(z(2.)).rounded_full().bg(p.fill).overflow_hidden().child(div().h_full().w(relative(f.clamp(0., 1.) as f32)).bg(color))));
@@ -215,7 +224,7 @@ mod tests {
             let m = self.0.clone();
             let items: Vec<Toast> = m.read(cx).toasts.bar_items().into_iter().map(|t| Toast { plugin: t.plugin.clone(), id: t.id.clone(), n: t.n.clone(), at: 0 }).collect();
             let refs: Vec<&Toast> = items.iter().collect();
-            div().child(progress_chip(&refs, false, "2 in progress".into(), "one".into(), m, Pal::of(cx)))
+            div().child(progress_chip(&refs, false, "2 in progress".into(), "one".into(), m, None, Pal::of(cx)))
         }
     }
 
