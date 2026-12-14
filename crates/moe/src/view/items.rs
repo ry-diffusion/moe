@@ -156,7 +156,10 @@ impl Moe {
                     .line_height(z(22.))
                     // Keep rich items in the transcript while Markdown arrives in engine chunks.
                     .children(segs.iter().enumerate().map(|(n, seg)| match seg {
-                        Segment::Text(t) => self.md_view(eid("md", k * 64 + n as u64), t, cx)
+                        // The text's length is in the id: a view whose text grew in place kept the space of the new text but painted only the first
+                        // chunk, so a streamed answer looked cut until a reload (card #645). shortcut: one parse per chunk; key on k alone again once
+                        // gpui-base repaints a TextView whose source grew.
+                        Segment::Text(t) => self.md_view(gpui::ElementId::Name(format!("md-{}-{}", k * 64 + n as u64, t.len()).into()), t, cx)
                             // No streamed fade-in: its frames only come when something else repaints the window, so with nothing animating the
                             // rest of an answer stayed transparent (card #645). shortcut: back when the fade drives its own frames in this list.
                             .stream_fade(false)
