@@ -783,7 +783,7 @@ $null = [Console]::In.ReadLine()
         {
             let pid_file = dir.join("grand.pid");
             let server = {
-                let (sock, dir, pid_file) = (sock.clone(), dir.clone(), pid_file.clone());
+                let (sock, dir, pid_file) = (sock.clone(), dir.to_path_buf(), pid_file.clone());
                 let (prog, args) = shell_inline(&format!(
                     r#"$p = Start-Process -WindowStyle Hidden -PassThru powershell.exe -ArgumentList '-NoProfile','-Command','Start-Sleep -Seconds 60'; [IO.File]::WriteAllText('{}', $p.Id); [Console]::Out.WriteLine('{{"jsonrpc":"2.0","method":"session/update","params":{{"n":1}}}}'); $null = [Console]::In.ReadLine()"#,
                     pid_file.display()
@@ -844,7 +844,7 @@ $null = [Console]::In.ReadLine()
                 pid_file.display()
             ));
             let server = {
-                let dir = dir.clone();
+                let dir = dir.to_path_buf();
                 std::thread::spawn(move || serve_at(&dir.join("h.sock"), &dir, prog, &args, Duration::from_secs(1)).unwrap())
             };
             let t = Instant::now();

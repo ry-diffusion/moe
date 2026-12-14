@@ -689,9 +689,22 @@ mod tests {
         assert!(matches!(rx.try_recv(), Ok(Event::Seq(7))));
     }
 
+    /// A connected pair of byte streams: a Unix socket pair, and on Windows (no std Unix sockets) a loopback TCP pair.
+    #[cfg(unix)]
+    fn stream_pair() -> (std::os::unix::net::UnixStream, std::os::unix::net::UnixStream) {
+        std::os::unix::net::UnixStream::pair().unwrap()
+    }
+
+    #[cfg(not(unix))]
+    fn stream_pair() -> (std::net::TcpStream, std::net::TcpStream) {
+        let l = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let a = std::net::TcpStream::connect(l.local_addr().unwrap()).unwrap();
+        (a, l.accept().unwrap().0)
+    }
+
     #[test]
     fn send_returns_at_once_when_the_peer_does_not_read() {
-        let (a, _b) = std::os::unix::net::UnixStream::pair().unwrap();
+        let (a, _b) = stream_pair();
         let c = Client::new(Box::new(a), None, None, 1, 0);
         let big = "x".repeat(1 << 20);
         let start = std::time::Instant::now();
@@ -705,7 +718,7 @@ mod tests {
     #[test]
     fn queued_writes_keep_their_order() {
         use std::io::BufRead;
-        let (a, b) = std::os::unix::net::UnixStream::pair().unwrap();
+        let (a, b) = stream_pair();
         let c = Client::new(Box::new(a), None, None, 1, 0);
         for n in 0..200 {
             c.notify("m", json!({"n": n}));
@@ -720,7 +733,7 @@ mod tests {
     #[test]
     fn queued_writes_are_flushed_when_the_client_is_dropped() {
         use std::io::BufRead;
-        let (a, b) = std::os::unix::net::UnixStream::pair().unwrap();
+        let (a, b) = stream_pair();
         let c = Client::new(Box::new(a), None, None, 1, 0);
         c.notify("last", json!({}));
         drop(c);
@@ -730,7 +743,7 @@ mod tests {
 
     #[test]
     fn a_dead_peer_fails_the_pending_request() {
-        let (a, b) = std::os::unix::net::UnixStream::pair().unwrap();
+        let (a, b) = stream_pair();
         drop(b);
         let c = Client::new(Box::new(a), None, None, 1, 0);
         let rx = c.request("ping", json!({}));

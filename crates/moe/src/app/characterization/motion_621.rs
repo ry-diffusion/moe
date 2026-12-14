@@ -155,6 +155,8 @@ fn the_reveal_is_on_by_default(cx: &mut gpui::TestAppContext) {
     assert_eq!(m.update(vcx, |m, _| m.reveal_on), std::env::var_os("MOE_STREAM_REVEAL").is_none_or(|v| v != "0"));
 }
 
+// getrusage + the `libc` dependency are macOS-only here, so the CPU measurement is too.
+#[cfg(target_os = "macos")]
 #[allow(clippy::undocumented_unsafe_blocks, unsafe_code)]
 fn cpu() -> Duration {
     // SAFETY: getrusage fills the struct we hand it.
@@ -165,6 +167,7 @@ fn cpu() -> Duration {
 }
 
 /// Card #621's CPU numbers (debug build, headless): per frame while a 6 kB answer is revealed, and per frame once idle.
+#[cfg(target_os = "macos")] // measures CPU through `cpu()`, which is macOS-only
 #[gpui::test]
 fn cpu_while_revealing_and_when_idle(cx: &mut gpui::TestAppContext) {
     let (m, vcx, sid) = setup(cx, false, true);

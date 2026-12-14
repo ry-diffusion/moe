@@ -348,7 +348,13 @@ fn board_add_and_decide(cx: &mut TestAppContext) {
     moe_host::store::flush();
     let events = moe_host::store::with("test: events", |db| db.events(id)).unwrap();
     assert!(events.iter().any(|e| e.kind == "decision" && e.text == "go left"));
-    assert_eq!(call(&m, vcx, &req("board_decide", json!({"card": id}), Some("ba-coord"))).unwrap_err(), "text is required");
+    let last = call(&m, vcx, &req("board_decide", json!({"card": id}), Some("ba-coord"))).unwrap_err();
+    // Flaked on macOS CI as "project is required": the caller stopped being proven between two calls (card #655). If it happens again this says which
+    // way: the session left the Host, or a token for its key appeared (a bare key then stops proving it).
+    if last != "text is required" {
+        let keys = m.update(vcx, |m, _| m.with_host(|h| h.sessions.iter().map(|s| (s.id, s.key.clone())).collect::<Vec<_>>()));
+        panic!("board_decide without text answered {last:?}; sessions {keys:?}, tokens {:?}", moe_host::store::read("tokens", moe_db::Db::session_tokens));
+    }
 }
 
 /// A worker's `board_move`: only its own card, only to building / validating / `needs_you`, never from done,
