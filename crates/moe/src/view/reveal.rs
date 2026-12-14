@@ -6,91 +6,23 @@
 
 use std::time::Instant;
 
-use moe_core::Item;
 use moe_proto::SessionRead;
 
 use crate::app::Moe;
 
+#[cfg(test)]
 pub use moe_ui::reveal::*;
 
 impl Moe {
     /// Bytes of `text` (the answer at `idx`) to draw: all of it unless a reveal is under way.
     pub(crate) fn revealed_len(&self, sid: u64, idx: usize, text: &str) -> usize {
-        let len = text.len();
-        let Some(r) = self.ui.reveals.borrow().get(&(sid, idx)).copied() else { return len };
-        let mut n = r.shown.min(len);
-        while !text.is_char_boundary(n) {
-            n += 1;
-        }
-        n
+        self.ui.revealed_len(sid, idx, text)
     }
 
     /// One frame of every answer being revealed in the open session. Returns the items whose drawn text moved.
     /// `reveal_pending` says whether another frame is wanted.
     pub(super) fn tick_reveals(&self, s: &dyn SessionRead, reduce: bool, now: Instant) -> Vec<usize> {
-        let sid = s.id();
-        if !self.ui.reveal_on || reduce {
-            self.ui.reveals.borrow_mut().clear();
-            self.ui.reveal_pending.set(false);
-            return vec![];
-        }
-        let finishing = !s.working();
-        let win = self.items_of(s);
-        let last = (0..win.len()).rev().find(|&i| matches!(win.get(i), Some(Item::Agent { .. })));
-        let last_reply = (0..win.len()).rev().find(|&i| matches!(win.get(i), Some(Item::BotReply { .. })));
-        let mut reveals = self.ui.reveals.take();
-        reveals.retain(|&(id, idx), _| id == sid && matches!(win.get(idx), Some(Item::Agent { .. } | Item::BotReply { .. })));
-        if let Some(i) = last {
-            // First sight of an answer: drawn whole (an old session opens without animating).
-            if let Some(Item::Agent { text, .. }) = win.get(i) {
-                reveals.entry((sid, i)).or_insert_with(|| Reveal::whole(text.len(), now));
-            }
-        }
-        // A participant's reply arrives whole (card #647): the one that came in while the chat is open is revealed like an answer that
-        // streams; the ones the chat already had when it was opened, or showed before, are drawn whole.
-        // `seen` holds one past the index of the newest reply this chat has shown (0: none yet), from its first frame on.
-        let now_seen = last_reply.map_or(0, |i| i + 1);
-        let was = self.ui.reveal_replies.borrow_mut().insert(sid, now_seen);
-        if let Some(i) = last_reply
-            && let Some(Item::BotReply { text, .. }) = win.get(i)
-        {
-            if was.is_some_and(|w| now_seen > w) {
-                reveals.insert((sid, i), Reveal { shown: 0, len: text.len(), at: now, tail_until: now });
-            } else {
-                reveals.entry((sid, i)).or_insert_with(|| Reveal::whole(text.len(), now));
-            }
-        }
-        let mut moved = vec![];
-        let mut pending = false;
-        for (&(_, idx), r) in &mut reveals {
-            let Some(Item::Agent { text, .. } | Item::BotReply { text, .. }) = win.get(idx) else { continue };
-            let finishing = finishing && matches!(win.get(idx), Some(Item::Agent { .. }));
-            let len = text.len();
-            if len < r.len {
-                // The text was replaced by a shorter one: draw it whole.
-                *r = Reveal::whole(len, now);
-            } else if len > r.len {
-                if r.shown == r.len {
-                    r.at = now; // idle until now: the pace starts with this chunk
-                }
-                r.len = len;
-            }
-            // Another render in the same frame (dt ~ 0) does not move the pace on: time does, not the number of renders.
-            let dt = now.saturating_duration_since(r.at);
-            if r.shown < r.len && dt >= MIN_DT {
-                let to = next_shown(text, r.shown, dt, finishing);
-                if to != r.shown {
-                    r.shown = to;
-                    moved.push(idx);
-                    r.tail_until = now + FADE_TAIL;
-                }
-                r.at = now;
-            }
-            pending |= r.pending(now);
-        }
-        self.ui.reveals.replace(reveals);
-        self.ui.reveal_pending.set(pending);
-        moved
+        self.ui.tick_reveals(s.id(), s.working(), self.items_of(s), reduce, now)
     }
 }
 
