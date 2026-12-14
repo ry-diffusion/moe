@@ -1,8 +1,7 @@
-use std::time::Duration;
 
 use gpui::{
-    Animation, AnyElement, Context, ExternalPaths, FontWeight, IntoElement, div,
-    ease_out_quint, img};
+    AnyElement, Context, ExternalPaths, FontWeight, IntoElement, div,
+    img};
 use gpui::component::button::Button;
 use gpui::component::input::{self, Textarea};
 use gpui::component::menu::PopupMenuItem;
@@ -223,7 +222,7 @@ impl Moe {
                                 cx.notify();
                             })),
                     )
-                    .with_animation(eid("att", n as u64), Animation::new(Duration::from_millis(240)).with_easing(ease_out_quint()), gpui::Styled::opacity),
+                    .with_animation(eid("att", n as u64), moe_ui::motion::timed(moe_ui::motion::PANEL), gpui::Styled::opacity),
             );
         }
         let mut atts = atts;

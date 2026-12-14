@@ -40,6 +40,15 @@ pub const SNAPPY: Spring = Spring { response: 0.25, damping: 0.85 };
 /// enough that a row scrolled back into view much later does not play again.
 pub const ENTER_WINDOW: Duration = Duration::from_millis(1500);
 
+/// Durations of the timeline-driven one-shots (geometry that is not a spring: a panel's width, a progress fill). All use
+/// [`ease_move`]. gpui's own reduce-motion flag makes them land on the end state at once.
+pub const STEP_IN: Duration = Duration::from_millis(220);
+pub const PANEL: Duration = Duration::from_millis(240);
+pub const SLIDE: Duration = Duration::from_millis(160);
+pub const PANE_IN: Duration = Duration::from_millis(300);
+pub const FILL: Duration = Duration::from_millis(500);
+pub const SPLASH: Duration = Duration::from_millis(600);
+
 /// The only fade under reduce motion.
 pub const REDUCED_FADE: Duration = Duration::from_millis(150);
 
@@ -176,6 +185,21 @@ pub fn apply_tokens(t: &mut gpui::component::MotionTokens, rem: f32) {
         t.easing_exit = e;
     }
     t.distance_short = gpui::rems(SETTLE_DISTANCE / rem);
+}
+
+/// Ease-out quint, the one curve for timeline-driven moves (the morph, a panel's width): fast start, long soft landing.
+pub fn ease_move(t: f32) -> f32 {
+    1. - (1. - t.clamp(0., 1.)).powi(5)
+}
+
+/// A one-shot animation of `duration` along [`ease_move`].
+pub fn timed(duration: Duration) -> Animation {
+    Animation::new(duration).with_easing(ease_move)
+}
+
+/// The nth item of a staggered entrance: 300 ms plus 70 ms each.
+pub fn stagger(n: usize) -> Animation {
+    timed(Duration::from_millis(300 + 70 * n as u64))
 }
 
 /// What [`reveal`] hands to gpui: the library's measured, clipped vertical reveal at a spring's progress.

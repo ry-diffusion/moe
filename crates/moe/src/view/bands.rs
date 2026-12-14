@@ -1,8 +1,7 @@
-use std::time::Duration;
 
 use gpui::{
-    Animation, AnyElement, Context, FontWeight, IntoElement, ObjectFit, SharedString, div,
-    ease_out_quint, img};
+    AnyElement, Context, FontWeight, IntoElement, ObjectFit, SharedString, div,
+    img};
 use gpui::component::button::Button;
 use gpui::component::menu::PopupMenuItem;
 use gpui::component::{Icon, h_flex, v_flex};
@@ -488,7 +487,7 @@ impl Moe {
                         }
                         d.child(row)
                     })
-                    .with_animation(SharedString::from(format!("band-{plugin}-{id}")), Animation::new(Duration::from_millis(220)).with_easing(ease_out_quint()), gpui::Styled::opacity)
+                    .with_animation(SharedString::from(format!("band-{plugin}-{id}")), moe_ui::motion::timed(moe_ui::motion::STEP_IN), gpui::Styled::opacity)
             }))
             .into_any_element()
     }

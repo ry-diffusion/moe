@@ -6,7 +6,7 @@ use std::time::Duration;
 
 use gpui::{
     Animation, AnimationExt as _, AnyElement, Context, ElementId, FontWeight, Hsla, IntoElement, Render, Window, div,
-    ease_out_quint, prelude::*, svg};
+    prelude::*, svg};
 
 use gpui::component::button::ButtonVariants as _;
 use gpui::component::menu::DropdownMenu as _;
@@ -147,7 +147,7 @@ pub(super) fn icon_slot(el: impl IntoElement) -> gpui::Div {
 
 /// Claude's step-in: 220 ms ease-out, 4 px rise.
 pub(super) fn enter(el: impl IntoElement, id: ElementId) -> impl IntoElement {
-    div().relative().w_full().child(el).with_animation(id, Animation::new(Duration::from_millis(220)).with_easing(ease_out_quint()), |el, v| el.opacity(v).top(z(4. * (1. - v))))
+    div().relative().w_full().child(el).with_animation(id, moe_ui::motion::timed(moe_ui::motion::STEP_IN), |el, v| el.opacity(v).top(z(4. * (1. - v))))
 }
 
 pub(crate) fn secs_text(s: u64) -> String {
@@ -178,7 +178,7 @@ pub(super) fn reveal(id: ElementId, open: bool, content: impl IntoElement) -> An
     div()
         .w_full()
         .child(content)
-        .with_animation(id, Animation::new(Duration::from_millis(220)).with_easing(ease_out_quint()), |el, v| el.opacity(v).mt(z(-6. * (1. - v))))
+        .with_animation(id, moe_ui::motion::timed(moe_ui::motion::STEP_IN), |el, v| el.opacity(v).mt(z(-6. * (1. - v))))
         .into_any_element()
 }
 

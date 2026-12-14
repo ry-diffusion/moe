@@ -3,8 +3,8 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use gpui::{
-    Animation, AnyElement, Context, ElementId, FontWeight, Hsla, IntoElement, ObjectFit, SharedString, div,
-    ease_out_quint, img, relative};
+    AnyElement, Context, ElementId, FontWeight, Hsla, IntoElement, ObjectFit, SharedString, div,
+    img, relative};
 use crate::shimmer::ShimmerText;
 use gpui::component::{h_flex, v_flex};
 use moe_core::{Decision, Img, Item, ToolStatus};
@@ -222,7 +222,7 @@ impl Moe {
                             s.focus(window, cx);
                         });
                     }))
-                    .with_animation(eid("sug-in", n as u64), Animation::new(Duration::from_millis(300 + n as u64 * 70)).with_easing(ease_out_quint()), gpui::Styled::opacity)
+                    .with_animation(eid("sug-in", n as u64), moe_ui::motion::stagger(n), gpui::Styled::opacity)
             })))
             .into_any_element()
     }
@@ -609,7 +609,7 @@ impl Moe {
             .justify_center()
             .gap(z(18.))
             .bg(p.content.opacity(1.))
-            .child(img("moe/mark.png").size(z(96.)).with_animation("splash-mark", Animation::new(Duration::from_millis(600)).with_easing(ease_out_quint()), |el, v| el.opacity(v).size(z(84. + 12. * v))))
+            .child(img("moe/mark.png").size(z(96.)).with_animation("splash-mark", moe_ui::motion::timed(moe_ui::motion::SPLASH), |el, v| el.opacity(v).size(z(84. + 12. * v))))
             .child(div().text_size(z(22.)).font_weight(FontWeight::SEMIBOLD).child("Moe"))
             .child(ispinner("splash-spinner", 20., p.muted))
             .child(div().text_size(z(13.)).text_color(p.subtle).child(text))

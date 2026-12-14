@@ -1,10 +1,9 @@
 use std::path::PathBuf;
 use std::sync::Arc;
-use std::time::Duration;
 
 use gpui::{
-    Animation, AnyElement, Context, ElementId, FontWeight, IntoElement, div,
-    ease_out_quint, img};
+    AnyElement, Context, ElementId, FontWeight, IntoElement, div,
+    img};
 use gpui::component::{h_flex, v_flex};
 
 use crate::app::Moe;
@@ -47,7 +46,6 @@ fn meta_slide(hovered: bool, v: f32, w: f32) -> f32 {
     (1. - v) * if hovered { w } else { -w }
 }
 
-const SLIDE_MS: u64 = 160;
 const ACTION_GAP: f32 = 8.;
 
 impl Moe {
@@ -84,7 +82,7 @@ fn trailing_with_actions(
             Some(h) => m
                 .with_animation(
                     ElementId::from((eid_.clone(), if h { "in" } else { "out" })),
-                    Animation::new(Duration::from_millis(SLIDE_MS)).with_easing(ease_out_quint()),
+                    moe_ui::motion::timed(moe_ui::motion::SLIDE),
                     move |el, v| el.left(z(meta_slide(h, v, w))),
                 )
                 .into_any_element(),
@@ -95,7 +93,7 @@ fn trailing_with_actions(
         cell = cell.child(div().flex_none().w(z(w)).h_full()).child(
             row.with_animation(
                 ElementId::from((eid_, "actions")),
-                Animation::new(Duration::from_millis(SLIDE_MS)).with_easing(ease_out_quint()),
+                moe_ui::motion::timed(moe_ui::motion::SLIDE),
                 gpui::Styled::opacity,
             ),
         );
@@ -780,7 +778,7 @@ impl Moe {
             );
         div().flex_none().h_full().overflow_hidden().child(content).with_animation(
             eid("sidebar", self.sidebar_anim),
-            Animation::new(Duration::from_millis(240)).with_easing(ease_out_quint()),
+            moe_ui::motion::timed(moe_ui::motion::PANEL),
             move |el, v| {
                 let t = if open { v } else { 1. - v };
                 el.w(z(w * t)).opacity(t)
