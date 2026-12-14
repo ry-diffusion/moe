@@ -132,8 +132,8 @@ fn a_message_that_leaves_the_queue_becomes_a_row_without_the_rise(cx: &mut gpui:
     });
     vcx.run_until_parked();
     frame(vcx);
-    assert_eq!(m.update(vcx, |m, _| m.dequeued_rows.borrow().len()), 1, "the row fades from the queued look in place");
-    assert!(m.update(vcx, |m, _| m.fresh_rows.borrow().is_empty()), "and does not rise from below");
+    assert_eq!(m.update(vcx, |m, _| m.ui.dequeued_rows.borrow().len()), 1, "the row fades from the queued look in place");
+    assert!(m.update(vcx, |m, _| m.ui.fresh_rows.borrow().is_empty()), "and does not rise from below");
     for _ in 0..400 {
         vcx.executor().advance_clock(Duration::from_millis(16));
         vcx.run_until_parked();

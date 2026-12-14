@@ -221,7 +221,7 @@ impl Moe {
             None => generic.into_any_element(),
         };
         // Just toggled: the body stays mounted while its height animates (opening or closing); otherwise it exists only when open.
-        let recent = self.toggled.get(&(sid, idx)).is_some_and(|t| t.elapsed() < moe_ui::motion::ENTER_WINDOW);
+        let recent = self.ui.toggled.get(&(sid, idx)).is_some_and(|t| t.elapsed() < moe_ui::motion::ENTER_WINDOW);
         if !open && !recent {
             return v_flex().w_full().child(header).into_any_element();
         }

@@ -18,8 +18,8 @@ fn setup(cx: &mut gpui::TestAppContext, reduce: bool, on: bool) -> (gpui::Entity
     cx.update(|cx| moe_ui::motion::Motion::set_reduce(cx, reduce));
     let (m, vcx) = moe(cx);
     let sid = m.update(vcx, |m, _| {
-        m.reveal_on = on;
-        m.reveal_clock.set(Some(BASE.with(|b| *b)));
+        m.ui.reveal_on = on;
+        m.ui.reveal_clock.set(Some(BASE.with(|b| *b)));
         CLOCK.with(|c| c.set(Duration::ZERO));
         let id = m.with_host(|h| h.next_id.fetch_add(1, std::sync::atomic::Ordering::Relaxed));
         let mut s = Session::new(id, AgentKind::Claude, "/m621".into(), Level::default());
@@ -43,7 +43,7 @@ fn frame(m: &gpui::Entity<crate::app::Moe>, vcx: &mut gpui::VisualTestContext) -
         c.set(c.get() + Duration::from_millis(16));
         c.get()
     });
-    m.update(vcx, |m, _| m.reveal_clock.set(Some(BASE.with(|b| *b) + at)));
+    m.update(vcx, |m, _| m.ui.reveal_clock.set(Some(BASE.with(|b| *b) + at)));
     vcx.executor().advance_clock(Duration::from_millis(16));
     vcx.run_until_parked();
     let n = vcx.update(gpui::Window::simulate_next_frame);
@@ -66,7 +66,7 @@ fn set_running(m: &gpui::Entity<crate::app::Moe>, vcx: &mut gpui::VisualTestCont
 }
 
 fn pending(m: &gpui::Entity<crate::app::Moe>, vcx: &mut gpui::VisualTestContext) -> bool {
-    m.update(vcx, |m, _| m.reveal_pending.get())
+    m.update(vcx, |m, _| m.ui.reveal_pending.get())
 }
 
 fn push(m: &gpui::Entity<crate::app::Moe>, vcx: &mut gpui::VisualTestContext, sid: u64, more: &str) {
@@ -152,7 +152,7 @@ fn with_the_setting_off_the_answer_is_drawn_whole(cx: &mut gpui::TestAppContext)
 #[gpui::test]
 fn the_reveal_is_on_by_default(cx: &mut gpui::TestAppContext) {
     let (m, vcx) = moe(cx);
-    assert_eq!(m.update(vcx, |m, _| m.reveal_on), std::env::var_os("MOE_STREAM_REVEAL").is_none_or(|v| v != "0"));
+    assert_eq!(m.update(vcx, |m, _| m.ui.reveal_on), std::env::var_os("MOE_STREAM_REVEAL").is_none_or(|v| v != "0"));
 }
 
 #[allow(clippy::undocumented_unsafe_blocks, unsafe_code)]

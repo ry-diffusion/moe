@@ -260,7 +260,7 @@ impl Moe {
             self.panels.change_open = None;
         }
         self.door_rewind_session(sid, idx);
-        self.list_key = None;
+        self.ui.list_key = None;
         self.restore_attachments(images, true);
         self.files = files;
         self.composer.update(cx, |st, cx| {
@@ -355,8 +355,8 @@ impl Moe {
             self.open.insert((sid, idx));
         }
         let now = std::time::Instant::now();
-        self.toggled.retain(|_, t| now.duration_since(*t) < moe_ui::motion::ENTER_WINDOW);
-        self.toggled.insert((sid, idx), now);
+        self.ui.toggled.retain(|_, t| now.duration_since(*t) < moe_ui::motion::ENTER_WINDOW);
+        self.ui.toggled.insert((sid, idx), now);
         // The chat list caches row heights: an expanded row drawn at its old height overlaps the next ones.
         if self.current_id() == Some(sid) {
             self.list.remeasure();

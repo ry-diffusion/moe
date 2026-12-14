@@ -265,18 +265,18 @@ impl Moe {
         let count = rows.len() + 1; // + the footer (working indicator, queued messages)
         let key = (sid, self.thinking_expanded, self.view_mode);
         let (from_mirror, rev) = self.items_rev(s);
-        let revealed = self.tick_reveals(s, moe_ui::motion::Motion::reduce(cx), self.reveal_clock.get().unwrap_or_else(std::time::Instant::now));
+        let revealed = self.tick_reveals(s, moe_ui::motion::Motion::reduce(cx), self.ui.reveal_clock.get().unwrap_or_else(std::time::Instant::now));
         let queued_now = s.queued().filter(|m| m.system.is_none()).count();
-        let dequeued = self.queued_seen.borrow_mut().insert(sid, queued_now).is_some_and(|was| was > queued_now);
+        let dequeued = self.ui.queued_seen.borrow_mut().insert(sid, queued_now).is_some_and(|was| was > queued_now);
         let head = (from_mirror, rows.first().map_or_else(|| self.items_of(s).len(), |r| r.0));
-        if self.list_key != Some(key) || self.list_head.0 != from_mirror {
-            self.list_key = Some(key);
+        if self.ui.list_key != Some(key) || self.ui.list_head.0 != from_mirror {
+            self.ui.list_key = Some(key);
             self.list.reset(count);
             self.list.set_follow_mode(gpui::FollowMode::Tail);
-        } else if head.1 < self.list_head.1 {
+        } else if head.1 < self.ui.list_head.1 {
             // An older page entered the window: its rows go in before the first one, and the list keeps the row it was showing where it
             // was (the splice moves the scroll anchor), so the reading position does not move.
-            let added = rows.iter().take_while(|r| r.0 < self.list_head.1).count();
+            let added = rows.iter().take_while(|r| r.0 < self.ui.list_head.1).count();
             let _g = crate::slow::guard("list_prepend");
             self.list.splice(0..0, added);
             if let Some((at, old, new)) = list_splice(self.list.item_count(), count) {
@@ -287,20 +287,20 @@ impl Moe {
             if let Some(gained) = arrivals(old, count) {
                 // A message of yours or the agent's that just landed rises in; tool rows and the rest appear as before.
                 let now = std::time::Instant::now();
-                self.fresh_rows.borrow_mut().retain(|_, t| now.duration_since(*t) < moe_ui::motion::ENTER_WINDOW);
+                self.ui.fresh_rows.borrow_mut().retain(|_, t| now.duration_since(*t) < moe_ui::motion::ENTER_WINDOW);
                 for &(start, _) in gained.filter_map(|ix| rows.get(ix)) {
                     if matches!(self.items_of(s)[start], Item::User { system: None, .. }) && dequeued {
                         // It was a queued bubble a frame ago: it stays where it was and only loses the fade (card #648).
-                        self.dequeued_rows.borrow_mut().insert((sid, start), now);
+                        self.ui.dequeued_rows.borrow_mut().insert((sid, start), now);
                     // Only your messages rise in: an answer arrives as its first chunk and grows, and a row wrapped in the rise kept
                     // showing that first chunk (card #645).
                     } else if matches!(self.items_of(s)[start], Item::User { .. }) {
-                        self.fresh_rows.borrow_mut().insert((sid, start), now);
+                        self.ui.fresh_rows.borrow_mut().insert((sid, start), now);
                     }
                 }
             }
             self.list.splice(at..old, new);
-        } else if self.list_rev != rev && count >= 2 {
+        } else if self.ui.list_rev != rev && count >= 2 {
             // Same rows, new text: the list keeps a row's element until it is spliced, so an answer that grew in place stayed drawn at
             // its first chunk (card #645). Redraw the last row and the footer.
             self.list.splice(count - 2..count, 2);
@@ -311,18 +311,18 @@ impl Moe {
                 self.list.splice(ix..ix + 1, 1);
             }
         }
-        self.list_rev = rev;
-        self.list_head = head;
+        self.ui.list_rev = rev;
+        self.ui.list_head = head;
         self.apply_restore_scroll(sid, &rows, n_items);
-        if self.chat_find_open && self.chat_find_wait {
+        if self.ui.chat_find_open && self.ui.chat_find_wait {
             // ⌘F looks through the whole transcript: fetch the older pages (one at a time) and search again when they are all here.
             if !self.ask_older(sid) {
-                self.chat_find_wait = false;
+                self.ui.chat_find_wait = false;
                 self.recompute_chat_find(true, cx);
             }
         }
         // Scrolling up drops the tail-follow (list does it); reaching the bottom again brings it back.
-        self.follow = self.list.is_following_tail();
+        self.ui.follow = self.list.is_following_tail();
         if let Some(mark) = self.scroll_mark_of(&rows, n_items) {
             self.note_scroll(&skey, mark, cx);
         }
@@ -336,13 +336,13 @@ impl Moe {
                     return div().into_any_element();
                 }
                 tracing::trace!(row = ix, of = rows.len(), "transcript row built");
-                let is_match = this.chat_find_open && this.chat_find_matches.contains(&ix);
-                let is_active_match = this.chat_find_open && this.chat_find_matches.get(this.chat_find_idx) == Some(&ix);
-                let fresh = rows.get(ix).is_some_and(|&(start, _)| this.fresh_rows.borrow().get(&(sid, start)).is_some_and(|t| t.elapsed() < moe_ui::motion::ENTER_WINDOW));
+                let is_match = this.ui.chat_find_open && this.ui.chat_find_matches.contains(&ix);
+                let is_active_match = this.ui.chat_find_open && this.ui.chat_find_matches.get(this.ui.chat_find_idx) == Some(&ix);
+                let fresh = rows.get(ix).is_some_and(|&(start, _)| this.ui.fresh_rows.borrow().get(&(sid, start)).is_some_and(|t| t.elapsed() < moe_ui::motion::ENTER_WINDOW));
                 let inner = match rows.get(ix) {
                     Some(&(start, end)) => {
                         let row = this.chat_row(sid, start, end, ix == 0, &p, cx);
-                        let settling = rows.get(ix).is_some_and(|&(start, _)| this.dequeued_rows.borrow().get(&(sid, start)).is_some_and(|t| t.elapsed() < moe_ui::motion::ENTER_WINDOW));
+                        let settling = rows.get(ix).is_some_and(|&(start, _)| this.ui.dequeued_rows.borrow().get(&(sid, start)).is_some_and(|t| t.elapsed() < moe_ui::motion::ENTER_WINDOW));
                         let row = if settling {
                             div().w_full().child(row).with_animation(eid("row-dq", sid << 32 | rows[ix].0 as u64), moe_ui::motion::timed(moe_ui::motion::PANEL), |el, v| el.opacity(0.6 + 0.4 * v)).into_any_element()
                         } else { row };
@@ -371,12 +371,12 @@ impl Moe {
         )
         .w_full()
         .h_full();
-        let find_bar = self.chat_find_open.then(|| {
-            let total = self.chat_find_matches.len();
+        let find_bar = self.ui.chat_find_open.then(|| {
+            let total = self.ui.chat_find_matches.len();
             let count_txt = if total == 0 {
                 "0 / 0".to_string()
             } else {
-                format!("{} / {total}", self.chat_find_idx + 1)
+                format!("{} / {total}", self.ui.chat_find_idx + 1)
             };
             h_flex()
                 .id("chat-find-bar")
@@ -443,7 +443,7 @@ impl Moe {
         v_flex().relative().flex_1().min_h_0()
             .child(div().id("chat").flex_1().min_h_0().child(body))
             .when_some(find_bar, gpui::ParentElement::child)
-            .when(!self.follow, |d| d.child(
+            .when(!self.ui.follow, |d| d.child(
 
                 h_flex().absolute().bottom(z(SP_3)).left_0().right_0().justify_center().child(
                     div()

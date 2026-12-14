@@ -394,7 +394,7 @@ impl Render for Moe {
             None => self.chat(&p, gutter, cx),
         };
         // Card #621: an answer being revealed asks for its own frames, and stops asking when it is all drawn.
-        if self.reveal_pending.get() {
+        if self.ui.reveal_pending.get() {
             window.request_animation_frame();
         }
         // The chat column is the session's main tile; panes open beside it (crate::tiles).

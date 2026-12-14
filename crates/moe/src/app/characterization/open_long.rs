@@ -29,7 +29,7 @@ fn open_long_session_first_frame(cx: &mut gpui::TestAppContext) {
     m.update(vcx, |_, cx| cx.notify());
     vcx.run_until_parked();
     let first = first.elapsed();
-    let rendered = m.update(vcx, |m, _| m.list_key.is_some());
+    let rendered = m.update(vcx, |m, _| m.ui.list_key.is_some());
     assert!(rendered, "the chat rendered");
     let again = Instant::now();
     for _ in 0..20 {
