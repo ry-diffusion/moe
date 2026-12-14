@@ -187,6 +187,10 @@ pub struct Moe {
     /// `ENTER_WINDOW` so the height can animate; one that is merely open (scrolled into view) is drawn plain.
     pub toggled: HashMap<(u64, usize), std::time::Instant>,
     pub fresh_rows: std::cell::RefCell<HashMap<(u64, usize), std::time::Instant>>,
+    /// Rows that were a queued bubble a frame before (card #648): they fade from the queued look to a normal message instead of rising.
+    pub dequeued_rows: std::cell::RefCell<HashMap<(u64, usize), std::time::Instant>>,
+    /// How many of your messages each session had queued at the last frame.
+    pub queued_seen: std::cell::RefCell<HashMap<u64, usize>>,
     /// The chat follows new output (mirrors the list's tail-follow). Scrolling up drops it (so a
     /// running turn never pulls the user back down); reaching the bottom again, sending or
     /// switching session brings it back.
@@ -443,6 +447,8 @@ impl Moe {
             list_rev: 0,
             toggled: HashMap::new(),
             fresh_rows: std::cell::RefCell::default(),
+            dequeued_rows: std::cell::RefCell::default(),
+            queued_seen: std::cell::RefCell::default(),
             follow: true,
             open: HashSet::new(),
             exit_wake: exits::ExitWake::default(),

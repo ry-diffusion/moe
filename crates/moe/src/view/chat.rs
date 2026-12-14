@@ -6,10 +6,12 @@ use gpui::{
     AnyElement, Context, ElementId, FontWeight, Hsla, IntoElement, ObjectFit, div,
     img, relative};
 use crate::shimmer::ShimmerText;
+use gpui::component::button::Button;
 use gpui::component::{h_flex, v_flex};
 use moe_core::{Decision, Img, Item, ToolStatus};
 
 use crate::app::Moe;
+use moe_host::queue::QueueAction;
 use crate::ph;
 use crate::spinner::ispinner;
 use crate::theme::{Pal, z};
@@ -262,6 +264,8 @@ impl Moe {
         let count = rows.len() + 1; // + the footer (working indicator, queued messages)
         let key = (sid, self.thinking_expanded, self.view_mode);
         let (from_mirror, rev) = self.items_rev(s);
+        let queued_now = s.queued().filter(|m| m.system.is_none()).count();
+        let dequeued = self.queued_seen.borrow_mut().insert(sid, queued_now).is_some_and(|was| was > queued_now);
         let head = (from_mirror, rows.first().map_or_else(|| self.items_of(s).len(), |r| r.0));
         if self.list_key != Some(key) || self.list_head.0 != from_mirror {
             self.list_key = Some(key);
@@ -283,7 +287,10 @@ impl Moe {
                 let now = std::time::Instant::now();
                 self.fresh_rows.borrow_mut().retain(|_, t| now.duration_since(*t) < moe_ui::motion::ENTER_WINDOW);
                 for &(start, _) in gained.filter_map(|ix| rows.get(ix)) {
-                    if matches!(self.items_of(s)[start], Item::User { .. } | Item::Agent { .. }) {
+                    if matches!(self.items_of(s)[start], Item::User { system: None, .. }) && dequeued {
+                        // It was a queued bubble a frame ago: it stays where it was and only loses the fade (card #648).
+                        self.dequeued_rows.borrow_mut().insert((sid, start), now);
+                    } else if matches!(self.items_of(s)[start], Item::User { .. } | Item::Agent { .. }) {
                         self.fresh_rows.borrow_mut().insert((sid, start), now);
                     }
                 }
@@ -325,6 +332,10 @@ impl Moe {
                 let inner = match rows.get(ix) {
                     Some(&(start, end)) => {
                         let row = this.chat_row(sid, start, end, ix == 0, &p, cx);
+                        let settling = rows.get(ix).is_some_and(|&(start, _)| this.dequeued_rows.borrow().get(&(sid, start)).is_some_and(|t| t.elapsed() < moe_ui::motion::ENTER_WINDOW));
+                        let row = if settling {
+                            div().w_full().child(row).with_animation(eid("row-dq", sid << 32 | rows[ix].0 as u64), moe_ui::motion::timed(moe_ui::motion::PANEL), |el, v| el.opacity(0.6 + 0.4 * v)).into_any_element()
+                        } else { row };
                         let row = if fresh { moe_ui::motion::enter(div().w_full().child(row), eid("row-in", sid << 32 | start as u64), moe_ui::motion::Kind::Rise, cx) } else { row };
                         // The top row of a window that is not the whole transcript: scrolling here asks for the page before it.
                         if ix == 0 && this.ask_older(sid) { this.chat_older_header(row, &p) } else { row }
@@ -539,14 +550,32 @@ impl Moe {
             ));
         }
         for message in s.queued().filter(|m| m.system.is_none()) {
-            let status = self.i18n.t(if message.steering { "queue-steering" } else { "queue-deferred" });
-            col = col.child(
-                v_flex().id(eid("pending-bubble", message.id)).w_full().items_end().gap(z(3.)).opacity(0.60)
-                    .child(self.user_bubble(eid("pending-text", message.id), message.text, message.images, message.files, p, cx))
-                    .child(div().text_size(z(12.)).text_color(p.muted).child(status)),
-            );
+            col = col.child(self.queued_bubble(sid, &message, p, cx));
         }
         col.into_any_element()
+    }
+
+    /// A message waiting in the queue, drawn where it will land: your bubble, a little faded, "Queued" under it and its actions (card #648).
+    /// The actions show on hover and when one of them has the keyboard focus. The Host's queue commands do the work.
+    fn queued_bubble(&self, sid: u64, message: &moe_proto::QueuedRead<'_>, p: &Pal, cx: &mut Context<Self>) -> AnyElement {
+        let i = &self.i18n;
+        let mid = message.id;
+        let group = format!("qmsg-{mid}");
+        let act = |id: &'static str, label: &str, tip: &str, action: QueueAction, cx: &mut Context<Self>| {
+            let (label, tip) = (label.to_string(), tip.to_string());
+            div().debug_selector(move || format!("{id}-{mid}")).child(Button::new(eid(id, mid)).ghost().xsmall().label(label).disabled(message.changing)
+                .opacity(0.).group_hover(group.clone(), |s| s.opacity(1.)).focus_visible(|s| s.opacity(1.))
+                .tooltip(tip)
+                .on_click(cx.listener(move |this, _, window, cx| this.queue_action(sid, mid, action, window, cx))))
+        };
+        v_flex().id(eid("pending-bubble", mid)).group(group.clone()).w_full().items_end().gap(z(3.))
+            .child(div().opacity(0.60).child(self.user_bubble(eid("pending-text", mid), message.text, message.images, message.files, p, cx)))
+            .child(div().text_size(z(12.)).text_color(p.muted).child(i.t("queue-label")))
+            .child(h_flex().gap(z(2.))
+                .child(act("queue-now", &i.t("queue-now"), &i.t("queue-now-tip"), QueueAction::SendNow, cx))
+                .child(act("queue-edit", &i.t("queue-edit"), &i.t("queue-edit-tip"), QueueAction::Edit, cx))
+                .child(act("queue-remove", &i.t("queue-remove"), &i.t("queue-remove-tip"), QueueAction::Remove, cx)))
+            .into_any_element()
     }
 
     pub(super) fn user_bubble(&self, id: ElementId, text: &str, images: &[Img], files: &[moe_core::FileRef], p: &Pal, cx: &mut Context<Self>) -> impl IntoElement {

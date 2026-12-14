@@ -44,22 +44,17 @@ ask-dismiss = Dispensar pergunta
 band-more = Mais opções
 u-send = Enviar
 queue-send = Enviar ao turno atual · ⌘↵ para enfileirar
-queue-count = { $n ->
-    [one] Uma mensagem pendente
-   *[other] { $n } mensagens pendentes
-    }
-queue-steering = Aguardando a próxima etapa
-queue-deferred = Aguardando o fim do turno
 queue-images = { $n ->
     [one] [Imagem]
    *[other] [{ $n } imagens]
     }
-queue-actions = Ações da mensagem pendente
-queue-edit = Editar no campo de mensagem
+queue-label = Na fila
+queue-edit = Editar
+queue-edit-tip = Voltar para o campo de mensagem
 queue-now = Enviar agora
-queue-remove = Remover da fila
-queue-expand = Expandir mensagens pendentes
-queue-collapse = Recolher mensagens pendentes
+queue-now-tip = Enviar para o turno atual
+queue-remove = Apagar
+queue-remove-tip = Apagar esta mensagem da fila
 queue-change-failed = Não foi possível alterar a mensagem. Ela pode já estar a caminho.
 queue-take-back-failed = Não foi possível retirar a mensagem. Pressione Parar ou Esc novamente para interromper o turno.
 chat-latest = Ir para o fim da conversa

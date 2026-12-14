@@ -1,40 +1,16 @@
 
 use gpui::{
-    AnyElement, Context, ExternalPaths, FontWeight, IntoElement, div,
+    AnyElement, Context, ExternalPaths, IntoElement, div,
     img};
 use gpui::component::button::Button;
 use gpui::component::input::{self, Textarea};
 use gpui::component::menu::PopupMenuItem;
-use gpui::component::{Icon, h_flex, v_flex};
+use gpui::component::{h_flex, v_flex};
 
 use crate::app::Moe;
-use moe_host::queue::QueueAction;
 use crate::ph;
 use crate::theme::{Pal, z};
 use super::*;
-
-/// Thumbnails a queued message shows before collapsing the rest into "+N".
-const THUMBS_SHOWN: usize = 3;
-
-fn extra_thumbs(n: usize) -> usize {
-    n.saturating_sub(THUMBS_SHOWN)
-}
-
-/// One queued message as the queue band draws it.
-pub(crate) struct QueueMsg {
-    id: u64,
-    text: String,
-    images: Vec<moe_core::Img>,
-    steering: bool,
-    changing: bool,
-}
-
-/// The queue band's content (owned, so it can be drawn while it leaves).
-pub(crate) struct QueueSnap {
-    pub(crate) sid: u64,
-    collapsed: bool,
-    messages: Vec<QueueMsg>,
-}
 
 impl Moe {
     /// The model picker: engine (before the first turn), model and effort in one menu.
@@ -120,65 +96,6 @@ impl Moe {
             .child(Button::new("wake-now").ghost().xsmall().label(i.t("sleep-wake-now"))
                 .on_click(cx.listener(move |this, _, _, cx| this.wake_now(sid, cx))))
             .into_any_element()
-    }
-
-    /// What the queue band shows, as owned data: the band keeps drawing it while it leaves (card #633), after the queue is empty.
-    pub(crate) fn queue_snap(&self) -> Option<QueueSnap> {
-        let s = self.current()?;
-        let queued: Vec<_> = s.queued().filter(|m| m.system.is_none()).collect();
-        let mut messages = Vec::new();
-        for steering in [true, false] {
-            messages.extend(queued.iter().filter(|m| m.steering == steering).map(|m| QueueMsg { id: m.id, text: m.text.to_string(), images: m.images.to_vec(), steering: m.steering, changing: m.changing }));
-        }
-        (!messages.is_empty()).then(|| QueueSnap { sid: s.id(), collapsed: s.queue_collapsed(), messages })
-    }
-
-    fn queue_band(&self, snap: &QueueSnap, p: &Pal, cx: &mut Context<Self>) -> AnyElement {
-        let sid = snap.sid;
-        let messages: Vec<&QueueMsg> = snap.messages.iter().collect();
-        let first = messages[0];
-        let i = &self.i18n;
-        let header = h_flex().w_full().justify_between().gap(z(8.))
-            .child(div().flex_none().font_weight(FontWeight::SEMIBOLD).child(i.ta("queue-count", &[("n", (messages.len() as u64).into())])))
-            .when(snap.collapsed, |d| d.child(h_flex().flex_1().min_w_0().overflow_hidden().gap(z(6.)).text_color(p.muted)
-                .children(first.images.iter().take(THUMBS_SHOWN).map(|im| self.thumb(im, 20., p)))
-                .when(extra_thumbs(first.images.len()) > 0, |d| d.child(format!("+{}", extra_thumbs(first.images.len()))))
-                .child(div().min_w_0().truncate().child(first.text.clone()))))
-            .child(Button::new("queue-toggle").ghost().xsmall()
-                .icon(Icon::empty().path(if snap.collapsed { ph!("caret-down") } else { ph!("caret-up") }))
-                .tooltip(i.t(if snap.collapsed { "queue-expand" } else { "queue-collapse" }))
-                .on_click(cx.listener(move |this, _, _, cx| {
-                    this.toggle_queue_collapsed(sid, cx);
-                })));
-        let entity = cx.entity();
-        let labels = [(QueueAction::Edit, i.t("queue-edit")), (QueueAction::SendNow, i.t("queue-now")), (QueueAction::Remove, i.t("queue-remove"))];
-        let rows = div().id("queue-rows").w_full().max_h(z(168.)).overflow_y_scroll().children(messages.iter().map(|m| {
-            let mid = m.id;
-            let entity = entity.clone();
-            let labels = labels.clone();
-            h_flex().id(eid("queue-row", mid)).items_center().w_full().gap(z(8.)).py(z(5.)).border_t_1().border_color(p.line)
-                .child(icon(if m.steering { ph!("lightning") } else { ph!("clock") }, 15., if m.steering { p.acc } else { p.subtle }))
-                .child(div().flex_1().min_w_0().line_clamp(2).child(m.text.clone()))
-                .when(!m.images.is_empty(), |d| d.child(h_flex().flex_none().items_center().gap(z(4.)).children(m.images.iter().take(THUMBS_SHOWN).map(|im| self.thumb(im, 28., p)))
-                    .when(extra_thumbs(m.images.len()) > 0, |d| d.child(div().text_color(p.muted).child(format!("+{}", extra_thumbs(m.images.len())))))))
-                .when(m.steering, |d| d.child(Button::new(eid("queue-now", mid)).ghost().xsmall().icon(Icon::empty().path(ph!("paper-plane-tilt")))
-                    .tooltip(i.t("queue-now")).disabled(m.changing)
-                    .on_click(cx.listener(move |this, _, window, cx| this.queue_action(sid, mid, QueueAction::SendNow, window, cx)))))
-                .child(Button::new(eid("queue-actions", mid)).ghost().xsmall().icon(Icon::empty().path(ph!("dots-three")))
-                    .tooltip(i.t("queue-actions")).disabled(m.changing)
-                    .dropdown_menu(move |mut menu, _, _| {
-                        for (action, label) in &labels {
-                            let entity = entity.clone();
-                            let action = *action;
-                            menu = menu.item(PopupMenuItem::new(label.clone()).on_click(move |_, window, cx| {
-                                entity.update(cx, |this, cx| this.queue_action(sid, mid, action, window, cx));
-                            }));
-                        }
-                        menu
-                    }))
-        }));
-        v_flex().mb(z(7.)).px(z(11.)).py(z(4.)).rounded(z(10.)).border_1().border_color(p.line).bg(p.fill)
-            .text_size(z(13.)).child(header).when(!snap.collapsed, |d| d.child(rows)).into_any_element()
     }
 
     pub(super) fn composer(&self, p: &Pal, gutter: gpui::Pixels, cx: &mut Context<Self>) -> AnyElement {
@@ -333,7 +250,6 @@ impl Moe {
             .pb(z(10.))
             .when_some(slash_list, |d, list| d.child(moe_ui::motion::leaving(list, "slash-list-in", moe_ui::motion::Kind::Slide, !slash_leaving, cx)))
             .children(self.exits.sleep.shown().map(|(snap, leaving)| moe_ui::motion::leaving(div().w_full().child(self.sleep_band(snap, &p, cx)), "sleep-band-in", moe_ui::motion::Kind::Banner, !leaving, cx)))
-            .children(self.exits.queue.shown().map(|(snap, leaving)| moe_ui::motion::leaving(div().w_full().child(self.queue_band(snap, &p, cx)), "queue-band-in", moe_ui::motion::Kind::Banner, !leaving, cx)))
             .child(
                 v_flex()
                     .id("composer")
@@ -625,14 +541,5 @@ impl Moe {
             }
             menu.max_h(z(420.)).scrollable(true)
         })
-    }
-}
-
-#[cfg(test)]
-mod tests {
-
-    #[test]
-    fn queue_thumbs_cap_at_three() {
-        assert_eq!([0, 1, 3, 4, 7].map(super::extra_thumbs), [0, 0, 0, 1, 4]);
     }
 }
