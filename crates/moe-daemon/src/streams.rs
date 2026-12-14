@@ -110,11 +110,13 @@ pub struct StreamsConfig {
     pub max_per_device: usize,
     /// The credit granted to the client at open and replenished as the backend consumes.
     pub window: u32,
+    /// Forwarded ports (kind absent): off unless the daemon was started with `--forward-ports` (card #607).
+    pub ports: Arc<crate::ports::Ports>,
 }
 
 impl Default for StreamsConfig {
     fn default() -> Self {
-        Self { kinds: Arc::new(Builtin), max_per_device: MAX_STREAMS_PER_DEVICE, window: DEFAULT_CREDIT_WINDOW }
+        Self { kinds: Arc::new(Builtin), max_per_device: MAX_STREAMS_PER_DEVICE, window: DEFAULT_CREDIT_WINDOW, ports: crate::ports::Ports::off() }
     }
 }
 
@@ -239,32 +241,41 @@ impl Mux {
         self.streams.is_empty()
     }
 
-    /// Opens a stream. `kind` absent is a forwarded port (#607: control, not served yet). The refusal is the typed error to answer with.
+    /// Opens a stream. `kind` absent is a forwarded port: control, and only a port the device was allowed ([`crate::ports::Ports::allow`]).
+    /// The refusal is the typed error to answer with.
     pub fn open(&mut self, kind: Option<&str>, port: u16, scope: Scope) -> Result<(StreamOpened, String), ProtoError> {
-        let Some(kind) = kind else {
-            if scope != Scope::Control {
-                return Err(ProtoError::new(ErrorCode::Forbidden, "a forwarded port needs the control scope; this device is read-only"));
+        let (name, need) = match kind {
+            Some(kind) => {
+                let need = self.cfg.kinds.need(kind).ok_or_else(|| ProtoError::new(ErrorCode::NotAvailable, format!("stream kind {kind:?} is not served by this daemon")))?;
+                (kind, need)
             }
-            return Err(ProtoError::new(ErrorCode::NotAvailable, "port forwarding is not served yet"));
+            None => ("port", Scope::Control),
         };
-        let need = self.cfg.kinds.need(kind).ok_or_else(|| ProtoError::new(ErrorCode::NotAvailable, format!("stream kind {kind:?} is not served by this daemon")))?;
         if need == Scope::Control && scope != Scope::Control {
-            return Err(ProtoError::new(ErrorCode::Forbidden, format!("a {kind} stream needs the control scope; this device is read-only")));
+            return Err(ProtoError::new(ErrorCode::Forbidden, format!("a {name} stream needs the control scope; this device is read-only")));
+        }
+        if kind.is_none() && !self.cfg.ports.is_allowed(&self.device, port) {
+            return Err(ProtoError::new(ErrorCode::Forbidden, format!("port {port} is not allowed for this device; allow it first (forward_port)")));
         }
         let permit = self
             .registry
             .acquire(&self.device, self.cfg.max_per_device)
             .ok_or_else(|| ProtoError::new(ErrorCode::Busy, format!("this device already has {} streams open", self.cfg.max_per_device)))?;
-        let roots = self.roots.as_ref().map_or_else(Vec::new, |r| r());
-        let backend = self.cfg.kinds.open_in(kind, port, &roots)?;
+        let backend = match kind {
+            Some(kind) => {
+                let roots = self.roots.as_ref().map_or_else(Vec::new, |r| r());
+                self.cfg.kinds.open_in(kind, port, &roots)?
+            }
+            None => self.cfg.ports.open(&self.device, port)?,
+        };
         let id = self.next_id;
         self.next_id = self.next_id.wrapping_add(1).max(1);
         let window = self.cfg.window;
         self.streams.insert(
             id,
-            Open { kind: kind.to_string(), need, backend, in_left: u64::from(window), to_grant: 0, next_in_seq: 0, out_credit: 0, next_out_seq: 0, _permit: permit },
+            Open { kind: name.to_string(), need, backend, in_left: u64::from(window), to_grant: 0, next_in_seq: 0, out_credit: 0, next_out_seq: 0, _permit: permit },
         );
-        Ok((StreamOpened { stream: id, window: Some(window) }, kind.to_string()))
+        Ok((StreamOpened { stream: id, window: Some(window) }, name.to_string()))
     }
 
     /// The client closed `stream`. `false` when it was not open.

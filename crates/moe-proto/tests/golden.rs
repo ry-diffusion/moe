@@ -216,7 +216,7 @@ fn events() -> Vec<Event> {
         Event::Notice { level: NoticeLevel::Warn, title: s("Disk is low"), body: Some(s("2 GB left.")), session_id: Some(s("a1b2c3")) },
         Event::ResourceSample { cpu_percent: 12.5, mem_bytes: 1_073_741_824, processes: 214 },
         Event::TermOutput { tab: s("t-1"), data: s("aGkK") },
-        Event::PortDetected { port: 3000, process: Some(s("node")) },
+        Event::PortDetected { port: 3000, process: Some(s("node")), session: None },
         Event::StreamData { stream: 1, data: s("aGkK") },
         Event::StreamClosed { stream: 1, reason: Some(s("peer closed")) },
         Event::StreamCredit { stream: 1, bytes: 32_768 },
