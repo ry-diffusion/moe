@@ -16,6 +16,7 @@ pub mod chat;
 pub mod avatar_art;
 pub mod avatar_stage;
 pub mod iobox;
+pub mod items;
 pub mod last_view;
 pub mod markdown;
 pub mod mention;

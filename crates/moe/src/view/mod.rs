@@ -5,7 +5,7 @@ use std::path::PathBuf;
 use std::time::Duration;
 
 use gpui::{
-    Animation, AnimationExt as _, AnyElement, Context, ElementId, FontWeight, Hsla, IntoElement, Render, Window, div,
+    Animation, AnimationExt as _, Context, ElementId, Hsla, IntoElement, Render, Window, div,
     prelude::*, svg};
 
 use gpui::component::button::ButtonVariants as _;
@@ -15,7 +15,7 @@ use gpui::component::{ActiveTheme as _, Disableable as _, Sizable as _, h_flex, 
 
 use crate::app::{Moe, NewSession, NewProject, Stop, ToggleSidebar, ToggleInspector, ToggleLang, OpenFolder, AttachImage, CopyLast, OpenSettings, GoBack, ShowTerminal, ShowBrowser, ShowSide, ShowChanges, ShowDesign, ShowResources, ToggleSideArea, OpenBoard, Minimize, Zoom, GoForward, FocusComposer, ClearSelection, FindInChat, FindNext, FindPrev, CloseFind};
 use crate::theme::{Pal, z};
-use crate::theme::{SP_1, SP_2, SP_3, SP_4, SP_6, RAD_MD, ROW_LIST, TXT_BASE, GLYPH_MD};
+use crate::theme::{SP_1, SP_3, SP_4, SP_6, RAD_MD, ROW_LIST, TXT_BASE, GLYPH_MD};
 use moe_proto::SessionRead;
 
 pub(crate) mod avatars;
@@ -37,7 +37,6 @@ pub(crate) use moe_ui::iobox::fence;
 pub(crate) use moe_ui::iobox::{dialog_body, open_dialog, open_dialog_with};
 pub(crate) use moe_ui::iobox::open_preview_dialog;
 use moe_ui::iobox;
-mod items;
 mod markdown;
 pub(crate) mod reveal;
 pub(crate) use moe_ui::morph;
@@ -55,18 +54,12 @@ use popovers::ContextPopover;
 use popovers::LimitRow;
 use moe_ui::artifacts::artifact_icon;
 use chrome::cds_icon_btn;
-use moe_ui::artifacts::chart_view;
 use popovers::context_ring;
 use popovers::context_ring_img;
 use markdown::leading_card_id;
-use moe_ui::chat::legacy_error_text;
-use moe_ui::artifacts::mermaid_view;
 use popovers::render_limit_rows;
 use popovers::session_context_usage;
-use moe_ui::tools::steps_summary;
 use moe_ui::artifacts::svg_for_theme;
-use moe_ui::artifacts::svg_view;
-use moe_ui::tools::tool_label;
 
 // Workspace dimensions shared by the rail, toolbar, and transcript.
 const COLUMN: f32 = 744.;
@@ -91,6 +84,8 @@ pub(crate) const IC_MD: f32 = 17.;
 
 /// Keys in `Moe::open` for the inspector's expandable sections (never a transcript index).
 const CTX_KEY: usize = usize::MAX - 1;
+
+pub(crate) use moe_ui::kit::{secs_text, tokens_text, thinking_glyph, thinking_verb_label};
 
 const MCP_KEY: usize = usize::MAX - 2;
 
@@ -154,14 +149,6 @@ pub(super) fn enter(el: impl IntoElement, id: ElementId) -> impl IntoElement {
     div().relative().w_full().child(el).with_animation(id, moe_ui::motion::timed(moe_ui::motion::STEP_IN), |el, v| el.opacity(v).top(z(SP_1) * (1. - v)))
 }
 
-pub(crate) fn secs_text(s: u64) -> String {
-    if s >= 3600 { format!("{}h{:02}m", s / 3600, s / 60 % 60) } else if s >= 60 { format!("{}m{:02}s", s / 60, s % 60) } else { format!("{s}s") }
-}
-
-pub(super) fn tokens_text(n: u64) -> String {
-    if n >= 1_000_000 { format!("{:.1}M", n as f64 / 1e6) } else if n >= 1000 { format!("{:.1}k", n as f64 / 1e3) } else { n.to_string() }
-}
-
 pub(crate) fn color_of(p: &Pal, c: moe_plugins::wit_ui::Color) -> Hsla {
     use moe_plugins::wit_ui::Color;
     match c {
@@ -183,19 +170,6 @@ pub(crate) fn notice_color_of(p: &Pal, c: moe_core::notice::Color) -> Hsla {
         Color::Green => p.green,
         Color::Muted => p.subtle,
     }
-}
-
-/// Expanded content at its full height, fading and sliding in as it opens. A measured
-/// height reveal clipped text that grew after it was measured (streamed, selectable).
-pub(super) fn reveal(id: ElementId, open: bool, content: impl IntoElement) -> AnyElement {
-    if !open {
-        return div().into_any_element();
-    }
-    div()
-        .w_full()
-        .child(content)
-        .with_animation(id, moe_ui::motion::timed(moe_ui::motion::STEP_IN), |el, v| el.opacity(v).mt(z(-SP_2) * (1. - v)))
-        .into_any_element()
 }
 
 /// What a dragged session row carries, and its drag preview.
@@ -221,44 +195,15 @@ pub(crate) fn glyph(id: &'static str, color: Hsla) -> impl IntoElement {
     thinking_glyph(ElementId::Name(id.into()), color)
 }
 
-pub(super) fn thinking_glyph(id: ElementId, color: Hsla) -> impl IntoElement {
-    div().w(z(SP_4)).flex().justify_center().text_color(color).font_weight(FontWeight::BOLD).with_animation(id, Animation::new(Duration::from_millis(GLYPH_CYCLE_MS)).repeat().with_steps(GLYPH_FRAMES.len()), |el, v| el.child(glyph_frame(v)))
-}
-
 /// The running-row pulse dot: 1100 ms, 11 steps (100 ms), so it re-renders 10 times a second, not per display frame (card #332).
 pub(super) fn pulse_animation() -> Animation {
     Animation::new(Duration::from_millis(1100)).repeat().with_easing(gpui::pulsating_between(0.4, 1.)).with_steps(11)
 }
 
-/// Steps in one cycle of the rotating "thinking" verbs (~44 min before the sequence repeats).
-pub(super) const VERB_STEPS: usize = 1024;
-
-/// The live "thinking" word: a gerund from the whole list, a new one every 2.6 s, the same sequence for the same `seed` (a turn).
-pub(crate) fn thinking_verb_label(id: ElementId, lang: moe_i18n::Lang, seed: u64, highlight: Hsla) -> AnyElement {
-    div()
-        .with_animation(id, verbs_animation(VERB_STEPS), move |el, v| {
-            let n = ((v * VERB_STEPS as f32) as u64).min(VERB_STEPS as u64 - 1);
-            el.child(crate::shimmer::ShimmerText::new(format!("{}…", lang.thinking_verb(seed, n))).id("working").highlight_color(highlight).duration(Duration::from_millis(moe_i18n::THINKING_VERB_MS)))
-        })
-        .into_any_element()
-}
-
-/// The rotating "thinking" verbs: one step per verb of a 2600 ms-per-verb cycle (card #332).
-pub(super) fn verbs_animation(len: usize) -> Animation {
-    Animation::new(Duration::from_millis(moe_i18n::THINKING_VERB_MS * len as u64)).repeat().with_steps(len)
-}
-
-const GLYPH_FRAMES: [&str; 10] = ["·", "✢", "✳", "✶", "✻", "✽", "✻", "✶", "✳", "✢"];
-const GLYPH_CYCLE_MS: u64 = 1200;
-
-/// The glyph drawn at animation progress `v` (0..1).
-fn glyph_frame(v: f32) -> &'static str {
-    GLYPH_FRAMES[((v * GLYPH_FRAMES.len() as f32) as usize).min(GLYPH_FRAMES.len() - 1)]
-}
-
 #[cfg(test)]
 mod glyph_tests {
     use super::*;
+    use moe_ui::kit::glyph_frame;
     use std::{cell::Cell, rc::Rc};
 
     struct Host {
@@ -487,7 +432,9 @@ mod busy_badge_tests {
     }
 }
 
-pub(crate) use moe_ui::status::{status_icon, step_status_icon};
+pub(crate) use moe_ui::status::step_status_icon;
+#[cfg(test)]
+pub(crate) use moe_ui::status::status_icon;
 
 /// Card #460 (ADR 0055, follow-up 1): the views read sessions through `Moe::sessions()`, not `host.sessions`. This
 /// counts the reads that still go around that door and only lets the number go down; lower `BYPASS_READS` in the same

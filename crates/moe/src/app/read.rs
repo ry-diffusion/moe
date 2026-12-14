@@ -36,6 +36,22 @@ impl moe_ui::shell::ShellReads for Moe {
         self.door_card(id).map(|c| c.title)
     }
 
+    fn thinking_expanded(&self) -> bool {
+        self.thinking_expanded
+    }
+
+    fn view_mode(&self) -> moe_ui::ui::TranscriptView {
+        self.view_mode
+    }
+
+    fn decision_text(&self, i: &moe_i18n::I18n, d: &moe_core::Decision) -> String {
+        moe_host::plugin_glue::decision_text(i, d)
+    }
+
+    fn ago(&self, t: std::time::SystemTime) -> String {
+        moe_host::session::ago(t)
+    }
+
     fn layout_of(&self, sid: u64) -> Option<&moe_ui::tiles::Layout> {
         Moe::layout_of(self, sid)
     }
