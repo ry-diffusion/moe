@@ -1,7 +1,9 @@
 # Only the orchestrator creates cards
 
-Status: superseded by [ADR 0083](0083-bots-moe-fujoshi-or-a-custom-bot-answer-inside-any-conversat.md)
+Status: accepted
 Date: 2026-11-29
+
+Amended by [ADR 0083](0083-bots-moe-fujoshi-or-a-custom-bot-answer-inside-any-conversat.md) (bots ask the orchestrator; no bot creates a card).
 
 ## Context
 
