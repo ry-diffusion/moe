@@ -10,7 +10,7 @@ use crate::ui::Ui;
 
 /// Rewrites `#<id>` references to existing board cards as `[#<id>](moe-card://<id>)` links,
 /// skipping fenced code blocks, inline code spans, existing markdown links, and URL fragments.
-pub fn linkify_card_refs(md: &str, cards: &std::collections::HashMap<i64, String>) -> String {
+pub fn linkify_card_refs(md: &str, cards: &std::collections::HashMap<i64, String, impl std::hash::BuildHasher>) -> String {
     if cards.is_empty() || !md.contains('#') {
         return md.to_string();
     }
