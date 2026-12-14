@@ -434,6 +434,7 @@ fn a_read_device_cannot_send_control_commands_and_nobody_can_send_local_only_one
 }
 
 #[test]
+#[cfg(unix)] // the projects and cwds are unix paths ("/projects/app" is not absolute on Windows)
 fn a_remote_client_cannot_pick_a_free_working_directory() {
     let rig = Rig::new(16);
     let mut c = rig.connect();
