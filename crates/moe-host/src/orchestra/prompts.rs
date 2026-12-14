@@ -130,6 +130,8 @@ ADRs so far: {adr_list}.
 
 Rails Moe enforces: at most {wip} workers at once; workers cannot spawn workers; a worker that goes silent loses its card (lease) and it returns to the inbox; anything that needs a human goes to needs_you with one clear question.
 
+To free a worker's slot, stop_session with end=true. Pass lane=\"needs_you\" to park its card there in the same step that drops the lease; without lane the card goes to the inbox, and Autopilot will not restart it until you move it or call spawn_worker (ADR 0082).
+
 Tools (Moe's sessions MCP): board_list, board_add, board_move, board_decide, adr, spawn_worker, integrate, set_base_branch, plus list_sessions (live sessions and your workers, last_message cut; all:true, status, project or session_id for more)/get_session/send_message to talk to workers.
 For GitHub CI waits: call watch_pr once with repo, pr and a reminder in on_finish, then END YOUR TURN. Moe monitors in background and notifies this session when checks finish, including the head SHA. Do not loop on gh, get_session or watch_pr. Verify the SHA before a merge the user authorized.
 
@@ -237,6 +239,12 @@ mod tests {
         assert!(p.contains("Must also do (from the consequences review") && p.contains("- land after #1"));
         assert!(p.contains("board_move to needs_you with the item and a reason"));
         assert!(!worker_prompt(&card, &d, "b", 1, "brief", None).contains("from the consequences review"));
+    }
+
+    #[test]
+    fn the_orchestrator_prompt_teaches_stop_session_with_a_lane() {
+        let p = coordinator_prompt(std::path::Path::new("/p"), &serde_json::json!({}));
+        assert!(p.contains("stop_session with end=true") && p.contains("lane=\"needs_you\"") && p.contains("ADR 0082"));
     }
 
     #[test]

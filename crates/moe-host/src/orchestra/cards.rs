@@ -690,6 +690,20 @@ impl Host {
         Ok(CardMoved { card, view })
     }
 
+    /// The orchestrator ended the card's worker (card #615): the cache changes now and one write on moe-io drops the lease and moves the card
+    /// to `lane` in a single transaction, with the `stopped` event Autopilot reads. Then the plan of what follows, run, as for any move.
+    pub fn stop_card_planned(&mut self, id: i64, lane: &str, note: &str, reason: &str) -> Result<CardMoved, String> {
+        let before = self.cached_card(id).ok_or("no such card")?;
+        let card = before.stopped(lane, Some(note), moe_db::now()).map_err(|_| "move refused (bad lane)".to_string())?;
+        self.put_card_in_cache(&card);
+        let (lane_w, note_w, reason_w) = (lane.to_string(), note.to_string(), reason.to_string());
+        crate::store::send("stop worker card", move |db| db.stop_worker_card(id, &lane_w, Some(&note_w), &reason_w).map(|_| ()));
+        let plan = self.plan_card_move(&before, &card, Some(note));
+        self.apply_move_plan(&before, &card, plan, Some(note));
+        let view = self.card_view(&card, &super::Shown::Lean);
+        Ok(CardMoved { card, view })
+    }
+
     /// A card a fenced write (the check-and-set on moe-io) already moved: into the cache, and the plan of what follows, run. `role` is the
     /// caller's; a worker's "WRONG REPO:" hand-off is logged for the orchestrator, and any other question it escalates goes to the council.
     pub fn card_landed(&mut self, before: &Card, card: &Card, note: Option<&str>, role: &str) -> CardMoved {

@@ -164,7 +164,7 @@ fn ending_a_worker_leaves_a_ready_card_where_it_is() {
     cache(&h, id);
     let target = moe_host::write::StopTarget { running: false, card: Some(id) };
     let sid = h.test_call("s", move |host| host.create_background_session(moe_acp::AgentKind::Claude, PathBuf::from("/tmp"), None, None)).unwrap();
-    let (text, moved) = h.test_call("stop", move |host| host.stop_planned(sid, &target, true, "x")).unwrap();
+    let (text, moved) = h.test_call("stop", move |host| host.stop_planned(sid, &target, true, "x", None)).unwrap();
     assert!(moved.is_none(), "{text}");
     assert_eq!(state(id, &p).0, "ready");
 }

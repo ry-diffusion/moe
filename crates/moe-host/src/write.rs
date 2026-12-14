@@ -59,23 +59,69 @@ pub struct StopTarget {
     pub card: Option<i64>,
 }
 
+/// Where `stop_session` with `end` sends the worker's card (card #615): the inbox, or parked in `needs_you`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum StopLane {
+    Inbox,
+    NeedsYou,
+}
+
+impl StopLane {
+    pub fn code(self) -> &'static str {
+        match self {
+            StopLane::Inbox => "inbox",
+            StopLane::NeedsYou => "needs_you",
+        }
+    }
+}
+
+/// Why a `stop_session` lane was refused, before anything was stopped.
+#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
+pub enum StopError {
+    #[error("unknown lane {0:?}; the lanes are inbox, building, validating, needs_you, ready, done")]
+    UnknownLane(String),
+    #[error("lane {0:?} is not a place for an ended worker's card; use inbox or needs_you")]
+    NotAStopLane(String),
+    #[error("lane only applies with end: true")]
+    LaneWithoutEnd,
+}
+
+/// Checks the lane `stop_session` was given: none (the card goes to the inbox), or `inbox` / `needs_you` together with `end`.
+pub fn stop_lane(lane: Option<&str>, end: bool) -> Result<Option<StopLane>, StopError> {
+    let Some(l) = lane else { return Ok(None) };
+    if !moe_db::LANES.contains(&l) {
+        return Err(StopError::UnknownLane(l.to_string()));
+    }
+    let picked = match l {
+        "inbox" => StopLane::Inbox,
+        "needs_you" => StopLane::NeedsYou,
+        other => return Err(StopError::NotAStopLane(other.to_string())),
+    };
+    if end { Ok(Some(picked)) } else { Err(StopError::LaneWithoutEnd) }
+}
+
 /// What `stop_session` answers: a cancel says what happens to the turn, an end says the session is stopped and archived and where its card went.
-pub fn stop_message(id: u64, target: &StopTarget, end: bool) -> String {
+pub fn stop_message(id: u64, target: &StopTarget, end: bool, lane: Option<StopLane>) -> String {
     if !end {
         return if target.running { format!("cancelled: session {id}'s turn stops (closed locally in 5 s if the agent doesn't answer)") } else { format!("session {id} was not running") };
     }
-    format!("ended: session {id} stopped and archived{}", target.card.map_or(String::new(), |c| format!("; card #{c} back to the inbox")))
+    let to = match lane.unwrap_or(StopLane::Inbox) {
+        StopLane::Inbox => "back to the inbox".to_string(),
+        StopLane::NeedsYou => "in needs_you with no worker (Autopilot leaves it there)".to_string(),
+    };
+    format!("ended: session {id} stopped and archived{}", target.card.map_or(String::new(), |c| format!("; card #{c} {to}")))
 }
 
 impl Host {
     /// Stops session `id` once its target is known (card #559: the desktop and the daemon run this one): a running turn is cancelled; with
-    /// `end` the session halts and archives and its worker's card, if it is not ready or done, loses the lease and goes back to the inbox.
-    pub fn stop_planned(&mut self, id: u64, target: &StopTarget, end: bool, reason: &str) -> (String, Option<crate::orchestra::cards::CardMoved>) {
+    /// `end` the session halts and archives and its worker's card, if it is not ready or done, loses the lease and goes to `lane`
+    /// (default the inbox) in the same database step, and Autopilot is told not to restart it (card #615).
+    pub fn stop_planned(&mut self, id: u64, target: &StopTarget, end: bool, reason: &str, lane: Option<StopLane>) -> (String, Option<crate::orchestra::cards::CardMoved>) {
         tracing::info!(sid = id, end, reason, "stop_session");
         if target.running {
             self.cancel_turn(id);
         }
-        let text = stop_message(id, target, end);
+        let text = stop_message(id, target, end, lane);
         if !end {
             return (text, None);
         }
@@ -83,8 +129,7 @@ impl Host {
         self.save(id);
         let mut moved = None;
         if let Some(c) = target.card.and_then(|c| crate::store::read("card", |db| db.card(c))).filter(|c| !matches!(c.lane.as_str(), "ready" | "done")) {
-            crate::store::send("release", move |db| db.release(c.id));
-            match self.move_card_planned(c.id, "inbox", Some(&format!("worker ended: {reason}"))) {
+            match self.stop_card_planned(c.id, lane.unwrap_or(StopLane::Inbox).code(), &format!("worker ended: {reason}"), reason) {
                 Ok(m) => moved = Some(m),
                 Err(e) => tracing::warn!(card = c.id, error = %e, "the ended worker's card was not moved"),
             }
@@ -99,7 +144,7 @@ pub enum WritePlan {
     /// `Send` or `Steer`: the message goes to `id` by `how`, with the images taken out of the stash.
     Deliver { id: u64, how: Delivery, sender: String, images: Vec<Img> },
     /// `Cancel` or `Stop`: the session and what it holds.
-    Stop { id: u64, target: StopTarget },
+    Stop { id: u64, target: StopTarget, lane: Option<StopLane> },
     /// `Archive`: the sessions, all resolved.
     Archive { ids: Vec<u64> },
 }
@@ -253,9 +298,13 @@ impl Host {
                 Ok(WritePlan::Deliver { id, how, sender: sender(self), images: vec![] })
             }
             Command::Cancel { session_id } | Command::Stop { session_id, .. } => {
+                let lane = match cmd {
+                    Command::Stop { end, lane, .. } => stop_lane(lane.map(moe_proto::Lane::code), end.unwrap_or(false)).map_err(|e| ProtoError::new(ErrorCode::BadRequest, e.to_string()))?,
+                    _ => None,
+                };
                 let id = self.resolve_session(session_id, caller).map_err(missing)?;
                 let target = self.stop_target(caller, id).map_err(refused)?;
-                Ok(WritePlan::Stop { id, target })
+                Ok(WritePlan::Stop { id, target, lane })
             }
             Command::Archive { session_id, session_ids } => {
                 let ids = std::iter::once(session_id).chain(session_ids).map(|k| self.resolve_session(k, caller).map_err(missing)).collect::<Result<Vec<_>, _>>()?;

@@ -22,6 +22,14 @@ const START_COLS: u16 = 80;
 /// Input held for a shell that is not reading. The credit window already bounds a well-behaved client to less than this.
 const MAX_PENDING: usize = 256 * 1024;
 
+/// The shells of the terminals open now: roots of port detection (card #607), so a dev server started in a terminal is offered.
+static SHELLS: std::sync::Mutex<Vec<u32>> = std::sync::Mutex::new(Vec::new());
+
+/// The pids of the shells of the terminal streams open now.
+pub fn shell_pids() -> Vec<u32> {
+    SHELLS.lock().unwrap_or_else(std::sync::PoisonError::into_inner).clone()
+}
+
 pub struct TermBackend {
     pty: RawPty,
     pending: VecDeque<u8>,
@@ -62,6 +70,7 @@ fn start(
         ProtoError::new(ErrorCode::Internal, "the terminal could not be started")
     })?;
     tracing::info!(pid = pty.pid(), ?cwd, "terminal stream opened");
+    SHELLS.lock().unwrap_or_else(std::sync::PoisonError::into_inner).push(pty.pid());
     Ok(Box::new(TermBackend {
         pty,
         pending: VecDeque::new(),
@@ -92,6 +101,8 @@ impl TermBackend {
 
 impl Drop for TermBackend {
     fn drop(&mut self) {
+        let pid = self.pty.pid();
+        SHELLS.lock().unwrap_or_else(std::sync::PoisonError::into_inner).retain(|p| *p != pid);
         tracing::info!(
             pid = self.pty.pid(),
             "terminal stream closed; killing its shell"

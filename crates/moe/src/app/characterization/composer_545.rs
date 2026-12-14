@@ -41,7 +41,7 @@ fn the_stop_button_still_stops(cx: &mut TestAppContext) {
     assert!(m.update(vcx, |m, _| m.barrier()));
     assert!(stopped(&m, vcx), "the Host asked the agent to cancel the turn");
     // And a Stop that ends the session, after the Cancel, in order.
-    let answers = ui_writes(&m, vcx, vec![Command::Stop { session_id: "c545-stop".into(), end: Some(true), reason: None }]);
+    let answers = ui_writes(&m, vcx, vec![Command::Stop { session_id: "c545-stop".into(), end: Some(true), reason: None, lane: None }]);
     assert!(answers[0].is_ok(), "{answers:?}");
     assert!(m.update(vcx, |m, _| m.barrier()));
     assert!(m.update(vcx, |m, _| m.with_host(move |h| h.sessions.iter().find(|s| s.id == id).unwrap().archived)));

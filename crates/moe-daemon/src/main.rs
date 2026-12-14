@@ -29,6 +29,7 @@ Stops on SIGTERM or SIGINT after saving; agent holders keep running.
 
   --expect-data-dir-under <dir>  exit before opening anything if the data directory is not inside <dir>
   --listen [<port>]              open the protocol server on 127.0.0.1 (a free port when none is given)
+  --forward-ports                (debug builds only) offer the ports of the processes Moe started; a device forwards one only once allowed
 
 A device paired with `pair` can run commands on this machine (scope control); `pair --read` makes a device that only watches.
 The code is printed on this console and works once, for 2 minutes.
@@ -151,6 +152,7 @@ fn main() -> Result<()> {
                         }
                         opts.listen = Some(port.unwrap_or(0));
                     }
+                    "--forward-ports" => opts.forward_ports = true,
                     _ => return Err(eyre!("unknown argument {a}\n{USAGE}")),
                 }
             }
