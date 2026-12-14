@@ -38,7 +38,7 @@ while read l; do :; done"#
     // The plan is shown in plain words before anything exists.
     let i = moe_i18n::I18n::new(Lang::PtBr);
     let shown: Vec<String> = plan.steps.iter().map(|k| plan.text(&i, k)).collect();
-    assert!(shown.iter().any(|s| s.contains("Rojo") && s.contains("Luau")), "{shown:?}");
+    assert!(shown.iter().any(|s| s.contains("Rojo") && !s.contains("Luau") && !s.contains("git")), "{shown:?}");
     assert!(!plan.folder().exists(), "nothing is created before the yes");
 
     let mut host = Host::new();

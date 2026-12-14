@@ -84,8 +84,11 @@ impl Moe {
                         let mut row = h_flex().gap(z(8.)).items_center();
                         card = card.child(div().text_color(p.muted).child(i.t(&format!("{key}-body"))));
                         if id.action().is_some() {
-                            let copied = s.copied == Some(id);
-                            row = row.child(Button::new(eid("setup-act", n as u64)).primary().small().label(if copied { i.t("setup-copied") } else { i.t(&format!("{key}-button")) }).on_click(cx.listener(move |this, _, _, cx| this.setup_act(id, cx))));
+                            if s.serve_tab.is_some() && id == SetupId::Serve {
+                                row = row.child(div().text_size(z(12.)).text_color(p.muted).child(i.t("setup-serve-running"))).child(Button::new(eid("setup-stop", n as u64)).small().label(i.t("setup-serve-stop")).on_click(cx.listener(|this, _, _, cx| this.setup_stop(cx))));
+                            } else {
+                                row = row.child(Button::new(eid("setup-act", n as u64)).primary().small().label(i.t(&format!("{key}-button"))).on_click(cx.listener(move |this, _, _, cx| this.setup_act(id, cx))));
+                            }
                         }
                         if ask {
                             row = row.child(Button::new(eid("setup-ok", n as u64)).small().label(i.t("setup-i-did-it")).on_click(cx.listener(move |this, _, _, cx| this.setup_confirm(id, cx))));
@@ -93,6 +96,10 @@ impl Moe {
                             row = row.child(div().text_size(z(12.)).text_color(p.muted).child(i.t("setup-waiting")));
                         }
                         card = card.child(row);
+                        if id.copy_command().is_some() && self.board_details {
+                            let copied = s.copied == Some(id);
+                            card = card.child(div().id(eid("setup-copy", n as u64)).text_size(z(12.)).text_color(p.muted).cursor_pointer().hover(move |s| s.text_color(p.text)).child(if copied { i.t("setup-copied") } else { i.t("setup-serve-copy") }).on_click(cx.listener(move |this, _, _, cx| this.setup_copy(id, cx))));
+                        }
                     }
                     col = col.child(card);
                 }

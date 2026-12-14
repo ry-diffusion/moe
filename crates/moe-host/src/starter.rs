@@ -319,8 +319,8 @@ pub enum SetupId {
 pub enum SetupAction {
     /// Opens the page in the browser.
     Open(&'static str),
-    /// Copies the command to the clipboard (`{folder}` is the project folder).
-    Copy(&'static str),
+    /// Moe types the command in a terminal tab of its own, in the project folder (visible, and the user can stop it).
+    Run(&'static str),
 }
 
 /// Where the step stands.
@@ -358,9 +358,14 @@ impl SetupId {
             SetupId::Studio => SetupAction::Open("https://create.roblox.com/docs/studio/setup"),
             SetupId::Rojo => SetupAction::Open("https://rojo.space/docs/v7/getting-started/installation/"),
             SetupId::Plugin => SetupAction::Open("https://create.roblox.com/marketplace/asset/13916111004/Rojo"),
-            SetupId::Serve => SetupAction::Copy("cd \"{folder}\" && rojo serve"),
+            SetupId::Serve => SetupAction::Run("rojo serve"),
             SetupId::Connect => return None,
         })
+    }
+
+    /// The command for a small "copy" link in the details, for the user who prefers their own terminal (`{folder}` is the project folder).
+    pub fn copy_command(self) -> Option<&'static str> {
+        (self == SetupId::Serve).then_some("cd \"{folder}\" && rojo serve")
     }
 
     /// Moe's own look at this step. Steps that live inside Studio (the plugin from the Creator Store, the Connect click) are `AskUser`.

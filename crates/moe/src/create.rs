@@ -31,6 +31,8 @@ pub(crate) struct SetupView {
     /// Steps the user said they did (the ones Moe cannot see).
     pub confirmed: HashSet<SetupId>,
     pub copied: Option<SetupId>,
+    /// The terminal tab Moe opened for `rojo serve`: the session it belongs to and the tab.
+    pub serve_tab: Option<(u64, u32)>,
 }
 
 impl SetupView {
@@ -174,7 +176,7 @@ impl Moe {
         let ids = SetupId::for_kind(created.plan.kind);
         if let Some(c) = &mut self.create {
             c.error = None;
-            c.stage = Stage::Setup(SetupView { created, states: ids.iter().map(|i| (*i, None)).collect(), confirmed: HashSet::new(), copied: None });
+            c.stage = Stage::Setup(SetupView { created, states: ids.iter().map(|i| (*i, None)).collect(), confirmed: HashSet::new(), copied: None, serve_tab: None });
         }
         self.recheck_setup(cx);
         cx.notify();
@@ -222,13 +224,66 @@ impl Moe {
                     tracing::warn!(url, error = %e, "could not open the page");
                 }
             }
-            SetupAction::Copy(cmd) => {
-                let Some(Stage::Setup(s)) = self.create.as_mut().map(|c| &mut c.stage) else { return };
-                let text = cmd.replace("{folder}", &s.created.folder.display().to_string());
-                cx.write_to_clipboard(gpui::ClipboardItem::new_string(text));
-                s.copied = Some(id);
+            SetupAction::Run(cmd) => self.setup_run(id, cmd),
+        }
+        cx.notify();
+    }
+
+    /// Moe types `cmd` in a terminal tab of the project's orchestrator (the mechanism of the agent's terminal tools), where the user
+    /// sees it and can stop it. A second click while it runs does nothing.
+    fn setup_run(&mut self, id: SetupId, cmd: &str) {
+        let Some(Stage::Setup(s)) = self.create.as_ref().map(|c| &c.stage) else { return };
+        if s.serve_tab.is_some() {
+            return;
+        }
+        let folder = s.created.folder.clone();
+        let Some(sid) = self.coordinator(&folder).and_then(|c| self.sessions().get(c)).map(moe_proto::SessionRead::id) else {
+            let msg = self.i18n.t("setup-serve-no-chat");
+            if let Some(c) = &mut self.create {
+                c.error = Some(msg);
+            }
+            return;
+        };
+        let title = Some(cmd.to_string());
+        match self.open_term_tab(sid, &folder, title, false, 30, 110) {
+            Ok(tab) => {
+                tracing::info!(sid, tab, cmd, step = ?id, "setup step started in a terminal tab");
+                if let Some(t) = self.panels.terms.get(&sid).and_then(|v| v.iter().find(|t| t.id == tab)) {
+                    t.term.write(format!("{cmd}\r").as_bytes());
+                }
+                if let Some(Stage::Setup(s)) = self.create.as_mut().map(|c| &mut c.stage) {
+                    s.serve_tab = Some((sid, tab));
+                }
+                if let Some(c) = &mut self.create {
+                    c.error = None;
+                }
+            }
+            Err(e) => {
+                tracing::warn!(error = %e, "could not open a terminal tab");
+                if let Some(c) = &mut self.create {
+                    c.error = Some(self.i18n.ta("create-failed", &[("reason", e.to_string().into())]));
+                }
             }
         }
+    }
+
+    /// "Stop": Ctrl-C in the tab Moe opened.
+    pub fn setup_stop(&mut self, cx: &mut Context<Self>) {
+        let Some(Stage::Setup(s)) = self.create.as_mut().map(|c| &mut c.stage) else { return };
+        if let Some((sid, tab)) = s.serve_tab.take()
+            && let Some(t) = self.panels.terms.get(&sid).and_then(|v| v.iter().find(|t| t.id == tab))
+        {
+            t.term.write(b"\x03");
+        }
+        cx.notify();
+    }
+
+    /// The small "copy the command" link in the details.
+    pub fn setup_copy(&mut self, id: SetupId, cx: &mut Context<Self>) {
+        let Some(cmd) = id.copy_command() else { return };
+        let Some(Stage::Setup(s)) = self.create.as_mut().map(|c| &mut c.stage) else { return };
+        cx.write_to_clipboard(gpui::ClipboardItem::new_string(cmd.replace("{folder}", &s.created.folder.display().to_string())));
+        s.copied = Some(id);
         cx.notify();
     }
 

@@ -65,7 +65,7 @@ fn the_setup_steps_are_drawn_and_the_user_can_confirm_the_ones_moe_cannot_see(cx
     m.update(vcx, |m, cx| {
         m.open_create(cx);
         let created = Created { folder: plan.folder(), plan: plan.clone(), cards: vec![] };
-        m.create.as_mut().unwrap().stage = Stage::Setup(SetupView { created, states: ids.iter().map(|i| (*i, None)).collect(), confirmed: std::collections::HashSet::default(), copied: None });
+        m.create.as_mut().unwrap().stage = Stage::Setup(SetupView { created, states: ids.iter().map(|i| (*i, None)).collect(), confirmed: std::collections::HashSet::default(), copied: None, serve_tab: None });
         cx.notify();
     });
     vcx.run_until_parked();
@@ -77,5 +77,35 @@ fn the_setup_steps_are_drawn_and_the_user_can_confirm_the_ones_moe_cannot_see(cx
     m.read_with(vcx, |m, _| match &m.create.as_ref().unwrap().stage {
         Stage::Setup(s) => assert!(s.is_done(SetupId::Connect) && !s.all_done()),
         _ => panic!("setup stage"),
+    });
+}
+
+/// "Turn it on for me" types `rojo serve` in a terminal tab of the project's orchestrator, and "Stop" lets go of it. Without an
+/// orchestrator yet the user gets a sentence, not a silent click.
+#[gpui::test]
+fn the_serve_step_runs_in_a_moe_terminal_tab_and_can_be_stopped(cx: &mut TestAppContext) {
+    use crate::create::{SetupView, Stage};
+    use moe_host::starter::{self, Created, SetupId};
+    let (m, vcx) = moe(cx);
+    let folder = moe_tmp::TempPath::new("c624-serve", "");
+    std::fs::create_dir_all(&folder).unwrap();
+    let plan = starter::plan("um jogo no Roblox sobre gatos", &folder);
+    m.update(vcx, |m, cx| {
+        m.open_create(cx);
+        let created = Created { folder: folder.to_path_buf(), plan: plan.clone(), cards: vec![] };
+        let states = SetupId::for_kind(plan.kind).iter().map(|i| (*i, None)).collect();
+        m.create.as_mut().unwrap().stage = Stage::Setup(SetupView { created, states, confirmed: std::collections::HashSet::new(), copied: None, serve_tab: None });
+        m.setup_act(SetupId::Serve, cx);
+    });
+    m.read_with(vcx, |m, _| assert!(m.create.as_ref().unwrap().error.is_some(), "no orchestrator yet: a sentence"));
+    let sid = super::add_session(&m, vcx, "c624-coord", "coordinator", &folder.display().to_string());
+    m.update(vcx, |m, cx| {
+        m.setup_act(SetupId::Serve, cx);
+        let Some(Stage::Setup(s)) = m.create.as_ref().map(|c| &c.stage) else { panic!("setup") };
+        assert_eq!(s.serve_tab.map(|t| t.0), Some(sid), "the tab is the orchestrator's");
+        assert_eq!(m.panels.terms.get(&sid).map(Vec::len), Some(1));
+        m.setup_stop(cx);
+        let Some(Stage::Setup(s)) = m.create.as_ref().map(|c| &c.stage) else { panic!("setup") };
+        assert!(s.serve_tab.is_none());
     });
 }
