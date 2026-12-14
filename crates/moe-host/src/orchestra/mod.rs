@@ -25,6 +25,7 @@ pub mod personas;
 pub mod picks;
 pub mod prompts;
 pub mod resume;
+pub mod sccache;
 pub mod spawn;
 pub mod state;
 pub mod target_sweep;

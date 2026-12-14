@@ -2,11 +2,13 @@
 //! itself (`Moe::notify`). `Toasts` is the pure model (stacking, expiry, "+N more"); `render`
 //! draws it.
 
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use gpui::{Animation, AnimationExt as _, Context, FontWeight, IntoElement, SharedString, div, prelude::*, relative, svg};
 use gpui::component::{h_flex, v_flex};
 use moe_plugins::{NoteOp, wit_ui::{Notification, Progress}};
+
+use moe_ui::exit::Exits;
 
 use crate::app::Moe;
 use crate::ph;
@@ -43,8 +45,16 @@ pub fn route(n: &Notification, header: bool) -> Route {
     if header && !matches!(n.progress, Progress::None) && n.buttons.is_empty() { Route::Bar } else { Route::Toast }
 }
 
+/// A toast whose lifetime is over at `now`: sticky ones and ones with progress stay.
+fn timed_out(t: &Toast, now: u64) -> bool {
+    !t.n.sticky && matches!(t.n.progress, Progress::None) && now.saturating_sub(t.at) >= LIFETIME_MS
+}
+
 pub struct Toasts {
     items: Vec<Toast>,
+    /// Toasts that are leaving (card #633): still in `items` and drawn, until their exit is over. A separate field, so the
+    /// model behaves as before when nothing leaves.
+    exiting: Exits<(String, String)>,
     /// The "progress in the title bar" setting (ADR 0059).
     header: bool,
 }
@@ -57,7 +67,7 @@ impl Default for Toasts {
 
 impl Toasts {
     pub fn new(header: bool) -> Self {
-        Self { items: Vec::new(), header }
+        Self { items: Vec::new(), exiting: Exits::default(), header }
     }
 
     pub fn header(&self) -> bool {
@@ -76,13 +86,47 @@ impl Toasts {
     /// Shows a toast, or updates in place the one with the same (plugin, id).
     pub fn set(&mut self, plugin: &str, id: &str, n: Notification, now: u64) {
         match self.items.iter_mut().find(|t| t.plugin == plugin && t.id == id) {
-            Some(t) => (t.n, t.at) = (n, now),
+            Some(t) => {
+                (t.n, t.at) = (n, now);
+                // Updated while leaving: it is wanted again, so the exit stops.
+                self.exiting.cancel(&(plugin.to_string(), id.to_string()));
+            }
             None => self.items.push(Toast { plugin: plugin.into(), id: id.into(), n, at: now }),
         }
     }
 
     pub fn dismiss(&mut self, plugin: &str, id: &str) {
         self.items.retain(|t| !(t.plugin == plugin && t.id == id));
+        self.exiting.forget(&(plugin.to_string(), id.to_string()));
+    }
+
+    /// Starts the exit of a toast: it stays in the stack, drawn leaving and closed to input, until [`Toasts::sweep`] after the
+    /// exit duration. True when it started now (not for an unknown toast, nor one already leaving).
+    pub fn leave(&mut self, plugin: &str, id: &str, now: Instant, reduce: bool) -> bool {
+        self.items.iter().any(|t| t.plugin == plugin && t.id == id) && self.exiting.begin((plugin.to_string(), id.to_string()), now, reduce)
+    }
+
+    pub fn is_leaving(&self, plugin: &str, id: &str) -> bool {
+        self.exiting.is_leaving(&(plugin.to_string(), id.to_string()))
+    }
+
+    /// Like [`Toasts::expire`], but what timed out leaves with an exit instead of vanishing. True when something started leaving.
+    pub fn expire_leaving(&mut self, at: u64, now: Instant, reduce: bool) -> bool {
+        let timed_out: Vec<(String, String)> = self.items.iter().filter(|t| timed_out(t, at)).map(|t| (t.plugin.clone(), t.id.clone())).collect();
+        timed_out.into_iter().fold(false, |any, (p, i)| self.leave(&p, &i, now, reduce) | any)
+    }
+
+    /// Removes the toasts whose exit is over; true when any went.
+    pub fn sweep(&mut self, now: Instant) -> bool {
+        let done = self.exiting.finished(now);
+        let before = self.items.len();
+        self.items.retain(|t| !done.contains(&(t.plugin.clone(), t.id.clone())));
+        self.items.len() != before
+    }
+
+    /// When the next exit ends (the time to wake at); `None` when nothing leaves.
+    pub fn next_exit(&self) -> Option<Instant> {
+        self.exiting.next_deadline()
     }
 
     /// Drops every plugin's toasts, keeping the app's own: a restarted plugin host has no memory of them.
@@ -97,11 +141,12 @@ impl Toasts {
         }
     }
 
+    #[cfg(test)]
     /// Drops what has timed out; true when something went. Sticky toasts and anything with
     /// progress stay.
     pub fn expire(&mut self, now: u64) -> bool {
         let before = self.items.len();
-        self.items.retain(|t| t.n.sticky || !matches!(t.n.progress, Progress::None) || now.saturating_sub(t.at) < LIFETIME_MS);
+        self.items.retain(|t| !timed_out(t, now));
         self.items.len() != before
     }
 
@@ -115,6 +160,15 @@ impl Toasts {
 }
 
 impl Moe {
+    /// The × of a toast: it leaves with its exit, then the sweep removes it.
+    pub(crate) fn dismiss_toast(&mut self, plugin: &str, id: &str, cx: &mut Context<Self>) {
+        let (now, reduce) = (cx.background_executor().now(), moe_ui::motion::Motion::reduce(cx));
+        if self.toasts.leave(plugin, id, now, reduce) {
+            self.arm_exit_wake(cx);
+        }
+        cx.notify();
+    }
+
     /// Raises a toast from the app itself; button clicks route to `Moe::app_toast_action`.
     pub fn notify(&mut self, id: &str, n: Notification) {
         let now = self.boot_started.elapsed().as_millis() as u64;
@@ -122,12 +176,18 @@ impl Moe {
     }
 
     /// Applies plugin notification changes and expires old toasts; true when the stack changed.
-    pub(crate) fn pump_toasts(&mut self) -> bool {
+    pub(crate) fn pump_toasts(&mut self, clock: Instant, reduce: bool) -> bool {
         let now = self.boot_started.elapsed().as_millis() as u64;
         let ops = self.take_plugin_notes();
         let mut changed = !ops.is_empty();
         for op in ops {
-            self.toasts.apply(op, now);
+            match op {
+                // A dismissal leaves with its exit (card #633); the sweep removes it.
+                NoteOp::Dismiss { plugin, id } => {
+                    self.toasts.leave(&plugin, &id, clock, reduce);
+                }
+                op @ NoteOp::Set { .. } => self.toasts.apply(op, now),
+            }
         }
         // A queued write that failed: the cache shows the new value, so tell the user it is not on disk.
         for (what, error) in moe_host::store::take_failed_writes() {
@@ -142,7 +202,7 @@ impl Moe {
             self.io_slow = slow;
             changed = true;
         }
-        self.toasts.expire(now) || changed
+        self.toasts.expire_leaving(now, clock, reduce) || changed
     }
 
     /// The stack, anchored bottom-right above the composer: the corner the eye is already on
@@ -156,6 +216,7 @@ impl Moe {
             let (plugin, id) = (t.plugin.clone(), t.id.clone());
             let color = color_of(&p, t.n.color);
             let key = format!("toast-{plugin}-{id}");
+            let leaving = self.toasts.is_leaving(&plugin, &id);
             let mut card = v_flex()
                 .w_full()
                 .px(z(12.))
@@ -183,14 +244,15 @@ impl Moe {
                             let (pl, i2) = (plugin.clone(), id.clone());
                             div()
                                 .id(SharedString::from(format!("{key}-x")))
+                                .debug_selector({
+                                    let sel = format!("toast-x-{id}");
+                                    move || sel
+                                })
                                 .cursor_pointer()
                                 .p(z(2.))
                                 .rounded(z(6.))
                                 .hover(move |s| s.bg(p.hover))
-                                .on_click(cx.listener(move |this, _, _, cx| {
-                                    this.toasts.dismiss(&pl, &i2);
-                                    cx.notify();
-                                }))
+                                .on_click(cx.listener(move |this, _, _, cx| this.dismiss_toast(&pl, &i2, cx)))
                                 .child(svg().path(ph!("x")).size(z(12.)).text_color(p.subtle))
                         }),
                 );
@@ -228,7 +290,7 @@ impl Moe {
                         .child(b.label.clone())
                 })));
             }
-            col = col.child(moe_ui::motion::enter(card, SharedString::from(format!("{key}-in")), moe_ui::motion::Kind::Banner, cx));
+            col = col.child(moe_ui::motion::leaving(card, SharedString::from(format!("{key}-in")), moe_ui::motion::Kind::Banner, !leaving, cx));
         }
         if more > 0 {
             col = col.child(div().px(z(10.)).py(z(3.)).rounded_full().bg(p.card).text_size(z(11.)).text_color(p.subtle).child(i.ta("toast-more", &[("n", (more as i64).into())])));

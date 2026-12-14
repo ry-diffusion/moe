@@ -58,6 +58,12 @@ pub fn sccache() -> Option<PathBuf> {
     }
 }
 
+/// The sccache binary when `dir` should use it: installed, and not turned off by `.moe/worktree.toml` or the cargo
+/// config (see `sccache::enabled`, ADR 0089).
+pub fn sccache_for(dir: &Path) -> Option<PathBuf> {
+    sccache().filter(|_| super::sccache::enabled(dir))
+}
+
 /// Default maximum consecutive auto-heal attempts when gates fail.
 pub const DEFAULT_MAX_HEAL_ATTEMPTS: u32 = 3;
 
@@ -495,7 +501,7 @@ pub fn cargo_worker_env(dir: &Path) -> Vec<(&'static str, String)> {
         ("CARGO_INCREMENTAL", "0".into()),
         ("CARGO_PROFILE_DEV_DEBUG", "0".into()),
     ];
-    if let Some(s) = sccache() {
+    if let Some(s) = sccache_for(dir) {
         env.push(("RUSTC_WRAPPER", s.display().to_string()));
         if std::env::var_os("SCCACHE_CACHE_SIZE").is_none() {
             env.push(("SCCACHE_CACHE_SIZE", "4G".into()));
@@ -628,6 +634,10 @@ fn run_gates_with(dir: &Path, config: &GateConfig, env: Vec<(&'static str, Strin
     let started = std::time::Instant::now();
     let mut command = crate::platform::shell_command(&format!("({cmd}) 2>&1{}", crate::resources::gate_marker(dir)), true);
     command.current_dir(dir).env("PATH", moe_acp::search_path());
+    // A server that serialised itself would time this run out (card #637): stop it before it is used.
+    if let Some((_, bin)) = env.iter().find(|(k, _)| *k == "RUSTC_WRAPPER") {
+        super::sccache::watch(Path::new(bin));
+    }
     for (k, v) in env {
         command.env(k, v);
     }
@@ -992,6 +1002,20 @@ mod tests {
         let env = cargo_worker_env(&d);
         assert!(env.iter().any(|(k, v)| *k == "CARGO_INCREMENTAL" && v == "0"));
         assert!(env.iter().any(|(k, v)| *k == "CARGO_PROFILE_DEV_DEBUG" && v == "0"));
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
+    #[test]
+    fn sccache_false_in_the_worktree_toml_keeps_the_wrapper_out_of_the_env_and_the_rest_in() {
+        let d = moe_tmp::TempPath::new("moe-cargo-env-off", "");
+        let _ = std::fs::remove_dir_all(&d);
+        std::fs::create_dir_all(d.join(".moe")).unwrap();
+        std::fs::write(d.join("Cargo.toml"), "").unwrap();
+        std::fs::write(d.join(".moe/worktree.toml"), "sccache = false\n").unwrap();
+        let env = cargo_worker_env(&d);
+        assert!(env.iter().all(|(k, _)| *k != "RUSTC_WRAPPER" && *k != "SCCACHE_CACHE_SIZE"));
+        assert!(env.iter().any(|(k, v)| *k == "CARGO_INCREMENTAL" && v == "0"));
+        assert!(sccache_for(&d).is_none());
         let _ = std::fs::remove_dir_all(&d);
     }
 

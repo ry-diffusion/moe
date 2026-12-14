@@ -555,7 +555,7 @@ impl Moe {
             .border_color(p.line)
             .child({
                 let q_now = self.sidebar_search.read(cx).value().to_string();
-                let plus = if classic() { sidebar_top::new_button(i.t("new-menu"), p, sidebar_top::new_menu(cx.entity())) } else { sidebar_top::more_button(i.t("new-menu"), p, sidebar_top::new_menu(cx.entity())) };
+                let plus = sidebar_top::new_button("sb-new", i.t("new-menu"), p, sidebar_top::new_menu(cx.entity()));
                 let search_focus = gpui::Focusable::focus_handle(self.sidebar_search.read(cx), cx);
                 let search_box = h_flex()
                     .w_full()
@@ -588,18 +588,7 @@ impl Moe {
                                 })),
                         )
                     });
-                let top = sidebar_top::top_row(search_box, plus);
-                if classic() {
-                    top.into_any_element()
-                } else {
-                    let this = cx.entity();
-                    v_flex()
-                        .w_full()
-                        .gap(z(6.))
-                        .child(sidebar_top::new_chat_row(i.t("sb-new"), p, move |window, cx| this.update(cx, |m, cx| m.new_session(window, cx))))
-                        .child(top)
-                        .into_any_element()
-                }
+                sidebar_top::top_row(search_box, plus)
             })
             .child({
                 let q_raw = self.sidebar_search.read(cx).value().to_string();

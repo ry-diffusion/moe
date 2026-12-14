@@ -145,8 +145,8 @@ impl Moe {
                     return self.error_card(s, idx, err_msg, &p, cx);
                 }
                 let copy_code = i.t("act-copy-content");
-                let streaming_last = s.running() && idx + 1 == self.items_of(s).len();
-                let segs = self.get_cached_segments(sid, idx).unwrap_or_else(|| Arc::new(moe_core::segments(text)));
+                // Only a cache entry for this exact text: one warmed at an earlier chunk would draw the answer cut (card #645).
+                let segs = self.get_cached_segments(sid, idx).filter(|_| self.has_cached_segments(sid, idx, text.len())).unwrap_or_else(|| Arc::new(moe_core::segments(text)));
                 let live = self.voice_is_live(s, idx);
                 let face = self.voice_avatar(sid, live, moe_ui::avatar::Character::Moe, p.acc, 26., cx);
                 let body = v_flex()
@@ -157,8 +157,13 @@ impl Moe {
                     .line_height(z(22.))
                     // Keep rich items in the transcript while Markdown arrives in engine chunks.
                     .children(segs.iter().enumerate().map(|(n, seg)| match seg {
-                        Segment::Text(t) => self.md_view(eid("md", k * 64 + n as u64), t, cx)
-                            .stream_fade(streaming_last)
+                        // The text's length is in the id: a view whose text grew in place kept the space of the new text but painted only the first
+                        // chunk, so a streamed answer looked cut until a reload (card #645). shortcut: one parse per chunk; key on k alone again once
+                        // gpui-base repaints a TextView whose source grew.
+                        Segment::Text(t) => self.md_view(gpui::ElementId::Name(format!("md-{}-{}", k * 64 + n as u64, t.len()).into()), t, cx)
+                            // No streamed fade-in: its frames only come when something else repaints the window, so with nothing animating the
+                            // rest of an answer stayed transparent (card #645). shortcut: back when the fade drives its own frames in this list.
+                            .stream_fade(false)
                             .code_block_actions({
                                 let copy_code = copy_code.clone();
                                 move |block, _, _| {
@@ -419,9 +424,11 @@ impl Moe {
         let preview = |t: &str, last: bool| {
             let mut parts = t.split('\n').map(str::trim).filter(|x| !x.is_empty());
             let x = if last { parts.next_back() } else { parts.next() };
-            x.map_or_else(|| i.t(if last { "thinking" } else { "thought" }), str::to_string)
+            x.map_or_else(|| i.t("thought"), str::to_string)
         };
-        let label: AnyElement = if streaming {
+        let label: AnyElement = if streaming && trimmed.is_empty() {
+            div().min_w_0().truncate().child(thinking_verb_label(eid("think-verbs", k), i.lang, self.thinking_seed(s), p.text)).into_any_element()
+        } else if streaming {
             div()
                 .min_w_0()
                 .truncate()

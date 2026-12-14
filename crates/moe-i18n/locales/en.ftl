@@ -308,7 +308,6 @@ perm-default-d = Always ask before making changes
 perm-acceptEdits-d = Automatically accept all file edits
 perm-plan-d = Create a plan before making changes
 perm-bypassPermissions-d = Accepts all permissions
-thinking-verbs = Thinking|Noodling|Razzmatazzing|Cogitating|Pondering|Contemplating|Brewing|Cooking|Flibbertigibbeting|Percolating|Mulling|Ruminating|Simmering|Marinating|Tinkering|Puttering|Doodling|Moseying|Schlepping|Finagling|Discombobulating|Bamboozling|Hornswoggling|Lollygagging|Dillydallying|Kerfuffling|Wrangling|Conjuring|Concocting|Whittling|Spelunking|Moonwalking|Boondoggling|Gallivanting|Hullaballooing|Skedaddling|Zigzagging|Jitterbugging|Shimmying|Bebopping|Kneading|Fermenting|Distilling|Alchemizing|Transmuting|Tessellating|Untangling|Unfurling|Crystallizing|Synthesizing|Scheming|Plotting|Hatching|Cerebrating|Deliberating|Woolgathering|Daydreaming|Philosophizing|Gesticulating|Befuddling|Frolicking|Canoodling|Hobnobbing|Shenaniganing|Tomfoolering|Whatchamacalliting
 m-unarchive = Unarchive
 board = Board
 board-wip = { $n }/{ $max } working{ $waiting ->
@@ -870,6 +869,7 @@ set-sign-follow = Follow the global setting
 # Sidebar top row: the "+" menu (card #492)
 new-menu = New…
 new-menu-chat = New conversation
+new-menu-project = New project (open a folder)
 new-menu-folder = Add existing folder
 
 progress-one = { $title }: in progress

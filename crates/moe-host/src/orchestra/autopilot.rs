@@ -356,6 +356,38 @@ pub fn forget_moved(failed: &mut HashSet<i64>, inbox: impl Iterator<Item = i64>)
     failed.retain(|id| inbox.contains(id));
 }
 
+/// The most a spec-built brief grows to (characters); the last decision always stays whole (card #635).
+pub const BRIEF_CAP: usize = 12_000;
+
+/// Title of the decisions section of a brief built from the spec.
+pub const DECISIONS_TITLE: &str = "Decisões do orquestrador (valem sobre a spec)";
+
+/// Whether a decision record is bookkeeping that stays out of a brief: the automatic consequences go-ahead
+/// (`consequences acknowledged <rev>`) and the `leu o diff #<card>: ...` records (card #618). Exact prefixes, nothing else.
+pub fn is_bookkeeping_decision(text: &str) -> bool {
+    let t = text.trim_start();
+    t.starts_with(super::consequences::ACK_PREFIX) || t.get(..moe_core::consequences::READ_MARK.len()).is_some_and(|h| h.eq_ignore_ascii_case(moe_core::consequences::READ_MARK))
+}
+
+/// The spec followed by the card's decisions (kind `decision`, oldest first, each with its UTC date), bookkeeping left out.
+/// The one place the cap is applied: past `cap` the end is cut, but the last decision is kept whole.
+pub fn brief_with_decisions(spec: &str, decisions: &[moe_db::CardEvent], cap: usize) -> String {
+    let spec = spec.trim();
+    let lines: Vec<String> = decisions
+        .iter()
+        .filter(|e| e.kind == "decision" && !is_bookkeeping_decision(&e.text))
+        .map(|e| format!("- {}: {}", jiff::Timestamp::from_second(e.at).map_or_else(|_| "?".into(), |t| t.strftime("%Y-%m-%d").to_string()), e.text.trim()))
+        .collect();
+    let Some((last, before)) = lines.split_last() else { return spec.to_string() };
+    let head = std::iter::once(format!("{spec}\n\n{DECISIONS_TITLE}:")).chain(before.iter().cloned()).collect::<Vec<_>>().join("\n");
+    let tail = format!("\n{last}");
+    if head.chars().count() + tail.chars().count() <= cap {
+        return head + &tail;
+    }
+    let kept: String = head.chars().take(cap.saturating_sub(tail.chars().count() + 1)).collect();
+    format!("{kept}…{tail}")
+}
+
 /// What to brief the worker with: the last spawn's brief, else the card's own spec.
 pub fn brief_of(cards: &[Card], id: i64, briefs: &HashMap<i64, String>) -> Option<String> {
     briefs.get(&id).cloned().or_else(|| cards.iter().find(|c| c.id == id).map(|c| c.spec.trim().to_string()).filter(|s| !s.is_empty()))
@@ -1008,6 +1040,35 @@ mod host_tests {
     fn set(key: String, v: &str) {
         store::set_setting("test setting", &key, v);
         store::flush();
+    }
+
+    fn dec(at: i64, text: &str) -> moe_db::CardEvent {
+        moe_db::CardEvent { id: 0, card_id: 1, at, kind: "decision".into(), text: text.into() }
+    }
+
+    #[test]
+    fn a_brief_carries_the_decisions_in_order_without_the_bookkeeping() {
+        let log = [
+            dec(1_765_670_400, "escopo mudou: chibis em código"),
+            dec(1_765_670_500, "consequences acknowledged abc123"),
+            dec(1_765_670_600, "leu o diff #618: ok"),
+            dec(1_765_756_800, "usar wasmtime"),
+        ];
+        let b = brief_with_decisions("  a spec ", &log, BRIEF_CAP);
+        assert_eq!(b, format!("a spec\n\n{DECISIONS_TITLE}:\n- 2025-12-14: escopo mudou: chibis em código\n- 2025-12-15: usar wasmtime"));
+        assert_eq!(brief_with_decisions("a spec", &[dec(0, "consequences acknowledged x")], BRIEF_CAP), "a spec", "nothing left: the spec alone");
+        assert!(is_bookkeeping_decision("Leu o diff #7: x") && !is_bookkeeping_decision("consequences are high") && !is_bookkeeping_decision("decided: leu o diff"));
+    }
+
+    #[test]
+    fn the_cap_cuts_the_end_but_keeps_the_last_decision_whole() {
+        let last = "a última decisão inteira";
+        let log = [dec(0, &"x".repeat(200)), dec(0, last)];
+        let b = brief_with_decisions(&"s".repeat(100), &log, 120);
+        assert!(b.ends_with(&format!("\n- 1970-01-01: {last}")), "{b}");
+        assert!(b.contains('…') && b.chars().count() <= 120);
+        let big = brief_with_decisions("s", &[dec(0, &"y".repeat(500))], 50);
+        assert!(big.ends_with(&"y".repeat(500)), "a last decision longer than the cap stays whole");
     }
 
     #[test]

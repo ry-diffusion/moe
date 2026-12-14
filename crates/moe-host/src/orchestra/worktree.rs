@@ -264,6 +264,8 @@ pub struct WorktreeScripts {
     /// Gates wait for disk (estimate + `min_free_gb`) instead of failing, run one at a time when it is tight, and go back to the
     /// queue on ENOSPC (ADR 0088). Default false: the earlier behaviour.
     pub gate_disk_queue: Option<bool>,
+    /// `false` keeps gates and workers off sccache; `true` forces it on. Beats the global cargo config (ADR 0089).
+    pub sccache: Option<bool>,
 }
 
 /// The scripts of the worktree `dir`; None when there is no file, or when it does not parse (logged).

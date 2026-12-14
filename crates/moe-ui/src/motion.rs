@@ -13,7 +13,7 @@
 use std::time::Duration;
 
 use gpui::{
-    Animation, AnimationExt as _, AnyElement, App, Global, IntoElement, ParentElement as _, SpringAnimation, SpringConfig, Styled, px,
+    Animation, AnimationExt as _, AnyElement, App, Global, InteractiveElement, IntoElement, ParentElement, SpringAnimation, SpringConfig, Styled, px,
 };
 
 /// A SwiftUI-style spring: `response` is the period in seconds, `damping` the ratio (1.0 = critically damped).
@@ -35,6 +35,17 @@ impl Spring {
 pub const SMOOTH: Spring = Spring { response: 0.35, damping: 1.0 };
 /// ~0.25 s with a slight bounce, only where the gesture asks for it (a tool card's height).
 pub const SNAPPY: Spring = Spring { response: 0.25, damping: 0.85 };
+
+/// What an exit runs on (card #633): the smooth spring, faster, so leaving is shorter than arriving.
+pub const EXIT: Spring = Spring { response: 0.16, damping: 1.0 };
+/// How long an exiting item stays in the tree: the [`EXIT`] spring settled within 1 %, rounded up. The model removes the item
+/// after this, on a timer of exactly this length (never on the render clock: nothing renders while it waits).
+pub const EXIT_DURATION: Duration = Duration::from_millis(200);
+
+/// The wait before an exiting item leaves the model. Under Reduce motion it is the [`REDUCED_FADE`], the only fade.
+pub fn exit_duration(reduce: bool) -> Duration {
+    if reduce { REDUCED_FADE } else { EXIT_DURATION }
+}
 
 /// How long a live arrival keeps its entry wrapper: past the slowest spring's settle, so nothing is cut short, and short
 /// enough that a row scrolled back into view much later does not play again.
@@ -197,11 +208,26 @@ pub fn toggle<E: Styled + IntoElement + 'static>(el: E, id: impl Into<gpui::Elem
             .with_animation(gpui::ElementId::NamedChild(std::sync::Arc::new(id), if shown { "in" } else { "out" }.into()), Animation::new(REDUCED_FADE), move |el, t| el.opacity(from + (to - from) * t))
             .into_any_element();
     }
-    el.with_spring(id, SpringAnimation::new(kind.spring().config()).to(shown).from(!shown).with_epsilon(0.002), move |el, phase| {
+    let spring = if shown { kind.spring() } else { EXIT };
+    el.with_spring(id, SpringAnimation::new(spring.config()).to(shown).from(!shown).with_epsilon(0.002), move |el, phase| {
         let f = frame(kind, phase.0, false);
+        #[cfg(test)]
+        tests::LAST.with(|l| l.set(Some(f)));
         el.opacity(f.opacity).relative().top(px(f.dy))
     })
     .into_any_element()
+}
+
+/// An item whose visibility the model owns (card #633): [`toggle`] while it is shown, and while it is leaving (`shown` false)
+/// it is also closed to input here, at the routing layer: an overlay takes every mouse event over it (nothing reaches the item's
+/// own handlers) and its descendants get no key. Showing it again (`shown` true) retargets the same spring from where it is.
+pub fn leaving<E: Styled + IntoElement + ParentElement + InteractiveElement + 'static>(el: E, id: impl Into<gpui::ElementId>, kind: Kind, shown: bool, cx: &App) -> AnyElement {
+    let el = if shown {
+        el
+    } else {
+        el.relative().capture_key_down(|_, _, cx| cx.stop_propagation()).child(gpui::div().absolute().top_0().left_0().size_full().occlude())
+    };
+    toggle(el, id, kind, shown, cx)
 }
 
 /// A spring sampled into a curve for the places that only take an easing (the library's dialog entrance): the time it
@@ -303,7 +329,7 @@ mod tests {
         v.step(0., SMOOTH, 1. / 240.);
         assert!((v.pos - p).abs() < 0.05, "no jump on retarget");
     }
-    use gpui::{Context, InteractiveElement as _, Render, Window, div};
+    use gpui::{Context, Render, StatefulInteractiveElement as _, Window, div};
     use std::{cell::Cell, rc::Rc};
 
     thread_local! {
@@ -505,6 +531,115 @@ mod tests {
         for kind in [Kind::Settle, Kind::Slide, Kind::Rise, Kind::Banner, Kind::Crossfade] {
             assert_eq!(frame(kind, 1., false), Frame { opacity: 1., dy: 0. });
             assert_eq!(frame(kind, 0., false).opacity, 0.);
+        }
+    }
+
+    struct Leaver {
+        shown: bool,
+        reduce_clicks: Rc<Cell<usize>>,
+        keys: Rc<Cell<usize>>,
+        focus: Option<gpui::FocusHandle>,
+    }
+
+    impl Render for Leaver {
+        fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+            let (clicks, keys) = (self.reduce_clicks.clone(), self.keys.clone());
+            let focus = self.focus.get_or_insert_with(|| cx.focus_handle()).clone();
+            let body = div()
+                .id("item")
+                .track_focus(&focus)
+                .size(px(40.))
+                .on_click(move |_, _, _| clicks.set(clicks.get() + 1))
+                .on_key_down(move |_, _, _| keys.set(keys.get() + 1))
+                .debug_selector(|| "item".into());
+            div().size(px(200.)).child(leaving(body, "leaver", Kind::Banner, self.shown, cx))
+        }
+    }
+
+    fn leaver(cx: &mut gpui::TestAppContext, reduce: bool) -> (gpui::Entity<Leaver>, &mut gpui::VisualTestContext, Rc<Cell<usize>>) {
+        cx.update(|cx| Motion::set_reduce(cx, reduce));
+        let clicks = Rc::new(Cell::new(0));
+        let c = clicks.clone();
+        let (host, vcx) = cx.add_window_view(move |_, _| Leaver { shown: true, reduce_clicks: c, keys: Rc::new(Cell::new(0)), focus: None });
+        drive(vcx);
+        (host, vcx, clicks)
+    }
+
+    fn click(vcx: &mut gpui::VisualTestContext) {
+        let at = vcx.debug_bounds("item").unwrap().center();
+        vcx.simulate_click(at, gpui::Modifiers::none());
+    }
+
+    fn set_shown(host: &gpui::Entity<Leaver>, vcx: &mut gpui::VisualTestContext, shown: bool) {
+        host.update(vcx, |h, cx| {
+            h.shown = shown;
+            cx.notify();
+        });
+        vcx.run_until_parked();
+    }
+
+    #[test]
+    fn an_item_that_leaves_takes_no_click_and_one_that_is_back_does() {
+        for reduce in [false, true] {
+            let mut cx = gpui::TestAppContext::single();
+            let (host, vcx, clicks) = leaver(&mut cx, reduce);
+            let at = vcx.debug_bounds("item").unwrap().center();
+            vcx.simulate_click(at, gpui::Modifiers::none());
+            assert_eq!(clicks.get(), 1, "reduce={reduce}: a shown item takes the click");
+            set_shown(&host, vcx, false);
+            vcx.executor().advance_clock(Duration::from_millis(30));
+            vcx.run_until_parked();
+            click(vcx);
+            assert_eq!(clicks.get(), 1, "reduce={reduce}: no click reaches an item that is leaving");
+            set_shown(&host, vcx, true);
+            drive(vcx);
+            click(vcx);
+            assert_eq!(clicks.get(), 2, "reduce={reduce}: shown again, it takes clicks again");
+        }
+    }
+
+    #[test]
+    fn an_item_that_leaves_takes_no_key() {
+        let mut cx = gpui::TestAppContext::single();
+        let keys = Rc::new(Cell::new(0));
+        let k = keys.clone();
+        let (host, vcx) = cx.add_window_view(move |_, _| Leaver { shown: true, reduce_clicks: Rc::new(Cell::new(0)), keys: k, focus: None });
+        drive(vcx);
+        // The key goes to the focused element: focus the item, then press.
+        let focus = host.read_with(vcx, |h, _| h.focus.clone().unwrap());
+        vcx.update(|w, cx| w.focus(&focus, cx));
+        vcx.simulate_keystrokes("a");
+        assert_eq!(keys.get(), 1, "a shown item gets the key");
+        set_shown(&host, vcx, false);
+        vcx.simulate_keystrokes("a");
+        assert_eq!(keys.get(), 1, "a leaving item gets none");
+    }
+
+    #[test]
+    fn leaving_then_shown_again_continues_from_where_the_spring_was_and_settles() {
+        let mut cx = gpui::TestAppContext::single();
+        let (host, vcx, _) = leaver(&mut cx, false);
+        assert_eq!(LAST.with(Cell::get).unwrap().opacity, 1.);
+        set_shown(&host, vcx, false);
+        for _ in 0..4 {
+            vcx.executor().advance_clock(Duration::from_millis(16));
+            vcx.run_until_parked();
+            vcx.update(Window::simulate_next_frame);
+        }
+        let mid = LAST.with(Cell::get).unwrap().opacity;
+        assert!(mid > 0.02 && mid < 0.98, "mid exit: {mid}");
+        set_shown(&host, vcx, true);
+        vcx.executor().advance_clock(Duration::from_millis(16));
+        vcx.run_until_parked();
+        vcx.update(Window::simulate_next_frame);
+        let after = LAST.with(Cell::get).unwrap().opacity;
+        assert!(after > mid - 0.25, "no jump back to hidden: {mid} then {after}");
+        drive(vcx);
+        assert_eq!(LAST.with(Cell::get).unwrap().opacity, 1., "it comes back whole");
+        for _ in 0..20 {
+            vcx.executor().advance_clock(Duration::from_millis(100));
+            vcx.run_until_parked();
+            assert_eq!(vcx.update(Window::simulate_next_frame), 0, "and stops asking for frames");
         }
     }
 }

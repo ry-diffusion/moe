@@ -230,7 +230,7 @@ impl Moe {
             (!items.is_empty()).then(|| {
                 let one = i.ta("progress-one", &[("title", items[0].n.title.as_str().into())]);
                 let many = i.ta("progress-many", &[("n", (items.len() as i64).into())]);
-                super::progress_chip::progress_chip(&items, viewport < z(super::progress_chip::NARROW_PX), many, one, cx.entity(), p)
+                super::progress_chip::progress_chip(&items, viewport < z(super::progress_chip::NARROW_PX), many, one, cx.entity(), Some(self.pop_state(crate::app::exits::Pop::Progress)), p)
             })
         };
         #[cfg(target_os = "macos")]
@@ -243,6 +243,7 @@ impl Moe {
                     h_flex().flex_none().h_full().gap(z(2.)).pr(z(8.))
                         .when(open, |d| d.w(z(SIDEBAR_W - left_pad)).border_r_1().border_color(p.line))
                         .child(tool("toggle-sidebar", ph!("sidebar-simple"), open, true, format!("{} (⌃⌘S)", i.t("sidebar"))).on_click(cx.listener(|this, _, _, cx| this.toggle_sidebar(cx))))
+                        .when(!open, |d| d.child(div().flex_none().debug_selector(|| "tb-new".into()).child(super::sidebar_top::new_button("tb-new", i.t("new-menu"), p, super::sidebar_top::new_menu(cx.entity())))))
                         .child(tool("tb-back", ph!("caret-left"), false, back, format!("{} (⌘[)", i.t("m-back"))).when(back, |d| d.on_click(cx.listener(|this, _, _, cx| this.go(true, cx)))))
                         .child(tool("tb-fwd", ph!("caret-right"), false, fwd, format!("{} (⌘])", i.t("m-forward"))).when(fwd, |d| d.on_click(cx.listener(|this, _, _, cx| this.go(false, cx))))),
                 )
@@ -254,8 +255,15 @@ impl Moe {
                             // Memory only: the stats were read on the plugin tick (card #302).
                             let rows = moe_host::iostats::slowest(6).into_iter().map(|s| (s.what, i.ta("slow-io-row", &[("ms", s.max_ms.into()), ("n", s.count.into())]))).collect();
                             let pop = super::popovers::SlowIoPopover { title: i.t("slow-io"), body: i.t("slow-io-body"), slowest_title: i.t("slow-io-slowest"), rows };
+                            let (open, leaving) = self.pop_state(crate::app::exits::Pop::SlowIo);
+                            let moe = cx.entity();
                             d.child(
                                 gpui::component::popover::Popover::new("slow-io-popover")
+                                    .open(open)
+                                    .on_open_change(move |open, _, cx| {
+                                        let open = *open;
+                                        moe.update(cx, |this, cx| this.pop_set(crate::app::exits::Pop::SlowIo, open, cx));
+                                    })
                                     .anchor(gpui::Anchor::TopRight)
                                     .appearance(false)
                                     .trigger(
@@ -263,7 +271,7 @@ impl Moe {
                                     )
                                     .content(move |_, _, cx| {
                                         let e = cx.new(|_| pop.clone());
-                                        moe_ui::motion::enter(gpui::div().child(e), "slow-io-in", moe_ui::motion::Kind::Slide, cx)
+                                        moe_ui::motion::leaving(gpui::div().child(e), "slow-io-in", moe_ui::motion::Kind::Slide, !leaving, cx)
                                     }),
                             )
                         })

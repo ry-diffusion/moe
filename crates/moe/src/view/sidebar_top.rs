@@ -4,8 +4,8 @@
 
 use gpui::component::button::{Button, ButtonVariants as _};
 use gpui::component::menu::{DropdownMenu as _, PopupMenu, PopupMenuItem};
-use gpui::component::{Sizable as _, h_flex};
-use gpui::{AnyElement, Context, Entity, IntoElement, Window, div, prelude::*};
+use gpui::component::{Icon, Sizable as _, h_flex};
+use gpui::{AnyElement, Context, Entity, IntoElement, Styled as _, Window, div, prelude::*};
 
 use crate::app::Moe;
 use crate::ph;
@@ -26,14 +26,23 @@ pub(super) enum NewAction {
 }
 
 impl NewAction {
-    pub(super) const ALL: [Self; 4] = [Self::Idea, Self::Conversation, Self::Project, Self::ExistingFolder];
+    pub(super) const ALL: [Self; 4] = [Self::Conversation, Self::Project, Self::Idea, Self::ExistingFolder];
 
     fn label_key(self) -> &'static str {
         match self {
             Self::Idea => "create-menu",
             Self::Conversation => "new-menu-chat",
-            Self::Project => "new-project",
+            Self::Project => "new-menu-project",
             Self::ExistingFolder => "new-menu-folder",
+        }
+    }
+
+    fn icon(self) -> &'static str {
+        match self {
+            Self::Idea => ph!("lightning"),
+            Self::Conversation => ph!("chat-circle"),
+            Self::Project => ph!("folder-plus"),
+            Self::ExistingFolder => ph!("folder-simple"),
         }
     }
 
@@ -58,48 +67,37 @@ impl NewAction {
     }
 }
 
-/// The "+" menu body for `entity`.
+/// The "+" menu body for `entity`: the four ways to start, a separator, then "Talk to a bot" with the footer menu's bots.
+/// The menu is the component's popup, so arrows, Enter and Esc work, and every item has a label and an icon.
 pub(super) fn new_menu(entity: Entity<Moe>) -> impl Fn(PopupMenu, &mut Window, &mut Context<PopupMenu>) -> PopupMenu + 'static {
     move |mut menu, _, cx| {
         for a in NewAction::ALL {
             let label = format!("{}  {}", entity.read(cx).i18n.t(a.label_key()), a.hint()).trim_end().to_string();
             let e = entity.clone();
-            menu = menu.item(PopupMenuItem::new(label).on_click(move |_, window, cx| e.update(cx, |m, cx| a.run(m, window, cx))));
+            menu = menu.item(PopupMenuItem::new(label).icon(Icon::empty().path(a.icon())).on_click(move |_, window, cx| e.update(cx, |m, cx| a.run(m, window, cx))));
         }
-        menu.min_w(z(210.))
+        let (bots, talk) = {
+            let m = entity.read(cx);
+            (m.door_bots().iter().map(|b| b.name.clone()).collect::<Vec<_>>(), m.i18n.t("sb-footer-talk"))
+        };
+        if !bots.is_empty() {
+            menu = menu.separator().item(PopupMenuItem::label(talk));
+            for b in bots {
+                let e = entity.clone();
+                let bot = b.clone();
+                menu = menu.item(PopupMenuItem::new(format!("@{b}")).icon(Icon::empty().path(ph!("paper-plane-tilt"))).on_click(move |_, window, cx| {
+                    e.update(cx, |m, cx| m.new_chat_with_bot(&bot, window, cx));
+                }));
+            }
+        }
+        menu.min_w(z(230.))
     }
 }
 
-/// The "+" button. `label` is both its tooltip and its accessible name; the menu opens from the keyboard (Enter/Space) too.
-pub(super) fn new_button(label: String, p: Pal, menu: impl Fn(PopupMenu, &mut Window, &mut Context<PopupMenu>) -> PopupMenu + 'static) -> AnyElement {
-    Button::new("sb-new").ghost().small().tooltip(label).child(icon(ph!("plus"), IC_MD, p.muted)).dropdown_menu(menu).into_any_element()
-}
-
-/// The redesigned layout's menu button: the big "New chat" row below is the obvious start, so this one is the quiet
-/// "more ways to start" (an idea, a project, a folder); "Start from an idea" (card #624) lives here, next to the "New chat" row.
-pub(super) fn more_button(label: String, p: Pal, menu: impl Fn(PopupMenu, &mut Window, &mut Context<PopupMenu>) -> PopupMenu + 'static) -> AnyElement {
-    Button::new("sb-new").ghost().small().tooltip(label).child(icon(ph!("folder-plus"), IC_MD, p.muted)).dropdown_menu(menu).into_any_element()
-}
-
-/// The obvious "New chat" row at the top of the redesigned sidebar: a full-width accent-outlined button with the shortcut.
-/// It is a real button, so Tab reaches it and Enter/Space press it; `label` is its accessible name.
-pub(super) fn new_chat_row(label: String, p: Pal, on_click: impl Fn(&mut Window, &mut gpui::App) + 'static) -> AnyElement {
-    Button::new("sb-new-chat")
-        .outline()
-        .small()
-        .w_full()
-        .tooltip(format!("{label}  ⌘N"))
-        .child(
-            h_flex()
-                .w_full()
-                .gap(z(8.))
-                .items_center()
-                .child(icon(ph!("plus"), IC_MD, p.acc))
-                .child(div().flex_1().min_w_0().truncate().text_size(z(13.5)).text_color(p.text).child(label))
-                .child(div().flex_none().text_size(z(11.5)).text_color(p.subtle).child("⌘N")),
-        )
-        .on_click(move |_, window, cx| on_click(window, cx))
-        .into_any_element()
+/// The "+" button, `id` tells the sidebar's from the collapsed title bar's. `label` is its tooltip and accessible name;
+/// the menu opens from the keyboard (Enter/Space) too. It is as big as the title bar's icon buttons (27 px).
+pub(super) fn new_button(id: &'static str, label: String, p: Pal, menu: impl Fn(PopupMenu, &mut Window, &mut Context<PopupMenu>) -> PopupMenu + 'static) -> AnyElement {
+    Button::new(id).ghost().small().w(z(27.)).h(z(27.)).tooltip(label).child(icon(ph!("plus"), IC_MD, p.muted)).dropdown_menu(menu).into_any_element()
 }
 
 /// `search_box` fills the row, the "+" keeps its natural size at the right: a narrow sidebar shrinks the field only.
@@ -130,7 +128,7 @@ mod tests {
     impl gpui::Render for Row {
         fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
             let p = Pal::new(true);
-            let plus = new_button("New…".into(), p, |m, _, _| m);
+            let plus = new_button("sb-new", "New…".into(), p, |m, _, _| m);
             div().w(gpui::px(self.0)).child(top_row(div().h(gpui::px(30.)).debug_selector(|| "sb-search".into()), plus))
         }
     }
@@ -232,11 +230,26 @@ mod tests {
         vcx.run_until_parked();
         assert!(vcx.debug_bounds("sb-top").is_some() && vcx.debug_bounds("sb-new").is_some(), "top row drawn");
         assert!(vcx.debug_bounds("sb-search-wrap").is_some(), "search kept");
+        assert!(vcx.debug_bounds("sb-new-chat").is_none(), "the wide New chat button is gone");
+        let (s, n) = (vcx.debug_bounds("sb-search-wrap").unwrap(), vcx.debug_bounds("sb-new").unwrap());
+        assert!(s.right() <= n.left() + gpui::px(1.), "search and + share a row: {s:?} {n:?}");
         for lang in [moe_i18n::Lang::En, moe_i18n::Lang::PtBr] {
             let i = moe_i18n::I18n::new(lang);
-            for k in ["new-menu", "create-menu", "new-menu-chat", "new-project", "new-menu-folder"] {
+            for k in ["new-menu", "create-menu", "new-menu-chat", "new-menu-project", "new-menu-folder", "sb-footer-talk"] {
                 assert_ne!(i.t(k), k, "{} has {k}", lang.code());
             }
         }
+    }
+
+    /// With the sidebar collapsed the "+" moves to the title bar.
+    #[gpui::test]
+    fn collapsed_sidebar_puts_the_plus_in_the_title_bar(cx: &mut TestAppContext) {
+        let (m, vcx) = moe(cx);
+        m.update(vcx, |m, cx| {
+            m.sidebar_open = false;
+            cx.notify();
+        });
+        vcx.run_until_parked();
+        assert!(vcx.debug_bounds("tb-new").is_some(), "the + is in the title bar");
     }
 }
