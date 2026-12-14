@@ -243,7 +243,7 @@ impl Moe {
             .items_end()
             .when(!images.is_empty(), |d| {
                 d.child(h_flex().gap(z(SP_2)).flex_wrap().justify_end().children(images.iter().map(|im| match &im.design {
-                    Some(m) => self.design_chip(m, Some(im), false, None, p, cx),
+                    Some(m) => self.ui.design_chip(&self.i18n, m, Some(im), false, None, p, cx),
                     None => self.thumb(im, 200., p),
                 })))
             })

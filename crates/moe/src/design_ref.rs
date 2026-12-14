@@ -4,20 +4,19 @@
 //! and cached; without it the dragged thumbnail is used and the details say they are unavailable.
 
 use std::collections::{HashMap, VecDeque};
-use std::hash::{Hash, Hasher};
 use std::path::Path;
 use std::sync::Arc;
 
 use gpui::prelude::FluentBuilder as _;
-use gpui::{AnyElement, AnyWindowHandle, Context, ElementId, InteractiveElement, IntoElement, ObjectFit, ParentElement, Render, StatefulInteractiveElement, Styled, StyledImage, Window, div, img, px};
-use gpui::component::{h_flex, v_flex};
+use gpui::{AnyElement, AnyWindowHandle, Context, ElementId, InteractiveElement, IntoElement, ParentElement, Render, StatefulInteractiveElement, Styled, Window, div, img};
+use gpui::component::h_flex;
 use moe_core::{DesignMeta, Img};
 use moe_figcraft::Source;
 
 use crate::app::Moe;
 use crate::ph;
 use crate::theme::{Pal, z};
-use crate::theme::{SP_1, SP_2, SP_3, RAD_SM, RAD_MD, ROW_LIST, TXT_SM, TXT_MD, GLYPH_MD};
+use crate::theme::{SP_2, SP_3, RAD_SM, RAD_MD, ROW_LIST, TXT_MD, GLYPH_MD};
 use crate::view::icon;
 
 /// What a drag from the Design tab carries.
@@ -45,14 +44,6 @@ impl DesignDrag {
 
 fn same_target(a: &DesignMeta, b: &DesignMeta) -> bool {
     a.doc == b.doc && a.frame == b.frame && a.layer.as_ref().map(|l| l.0) == b.layer.as_ref().map(|l| l.0)
-}
-
-fn element_id(meta: &DesignMeta) -> u64 {
-    let mut h = std::collections::hash_map::DefaultHasher::new();
-    meta.doc.hash(&mut h);
-    meta.frame.hash(&mut h);
-    meta.layer.as_ref().map(|l| l.0).hash(&mut h);
-    h.finish()
 }
 
 impl Render for DesignDrag {
@@ -377,65 +368,9 @@ impl Moe {
                         this.design_refs.remove(id);
                         cx.notify();
                     }));
-                self.design_chip(&r.meta, r.img.as_ref(), r.loading, Some(rm.into_any_element()), p, cx)
+                self.ui.design_chip(&self.i18n, &r.meta, r.img.as_ref(), r.loading, Some(rm.into_any_element()), p, cx)
             })
             .collect()
-    }
-
-    /// One chip: preview (click to enlarge), name, frame › layer, and a note while loading or
-    /// when `FigCraft`'s details are unavailable.
-    pub(crate) fn design_chip(&self, meta: &DesignMeta, im: Option<&Img>, loading: bool, trailing: Option<AnyElement>, p: &Pal, cx: &mut Context<Self>) -> AnyElement {
-        let path = match &meta.layer {
-            Some((_, l)) => format!("{} › {l}", meta.frame_name),
-            None => meta.frame_name.clone(),
-        };
-        let note = if loading {
-            Some(self.i18n.t("design-chip-loading"))
-        } else if meta.facts.is_empty() {
-            Some(self.i18n.t("design-chip-unavailable"))
-        } else {
-            None
-        };
-        h_flex()
-            .gap(z(SP_3))
-            .p(z(SP_2))
-            .items_center()
-            .max_w(px(380.))
-            .rounded(z(RAD_MD))
-            .border_1()
-            .border_color(p.border)
-            .bg(p.hover.opacity(0.4))
-            .child({
-                let m = meta.clone();
-                let preview = im.and_then(|im| self.texture_cached(im));
-                div()
-                    .id(ElementId::NamedInteger("dchip-preview".into(), element_id(meta)))
-                    .size(z(56.))
-                    .flex_none()
-                    .rounded(z(RAD_MD))
-                    .overflow_hidden()
-                    .cursor_pointer()
-                    .bg(p.hover)
-                    .when_some(preview, |d, texture| d.child(img(texture).size_full().object_fit(ObjectFit::Contain)))
-                    .on_click(cx.listener(move |this, _, window, cx| this.design_open_ref(&m, window, cx)))
-                    .into_any_element()
-            })
-            .child(
-                v_flex()
-                    .id(ElementId::NamedInteger("dchip-open".into(), element_id(meta)))
-                    .cursor_pointer()
-                    .on_click(cx.listener({
-                        let m = meta.clone();
-                        move |this, _, window, cx| this.design_open_ref(&m, window, cx)
-                    }))
-                    .min_w_0()
-                    .gap(z(SP_1))
-                    .child(div().text_size(z(TXT_MD)).text_color(p.text).truncate().child(meta.name().to_string()))
-                    .child(div().text_size(z(TXT_SM)).text_color(p.muted).truncate().child(path))
-                    .when_some(note, |d, n| d.child(div().text_size(z(TXT_SM)).text_color(p.subtle).child(n))),
-            )
-            .children(trailing)
-            .into_any_element()
     }
 }
 

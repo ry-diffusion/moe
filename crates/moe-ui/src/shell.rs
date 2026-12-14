@@ -33,6 +33,8 @@ pub trait ShellActions: Sized + 'static {
     fn open_create(&mut self, cx: &mut Context<Self>);
     /// A suggestion pill: put `text` in the composer and focus it.
     fn fill_composer(&mut self, text: String, window: &mut Window, cx: &mut Context<Self>);
+    /// A design chip was clicked: open that element in the Design tab.
+    fn design_open_ref(&mut self, meta: &moe_core::DesignMeta, window: &mut Window, cx: &mut Context<Self>);
     /// The popover shown over a card link, built when asked (it needs the shell's data now, the app context to be made).
     fn card_tooltip(&self, id: i64) -> Option<Box<dyn FnOnce(&mut App) -> AnyView>>;
 }

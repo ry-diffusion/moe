@@ -152,6 +152,10 @@ impl moe_ui::shell::ShellActions for Moe {
         Moe::open_card_ref(self, id, cx);
     }
 
+    fn design_open_ref(&mut self, meta: &moe_core::DesignMeta, window: &mut Window, cx: &mut Context<Self>) {
+        Moe::design_open_ref(self, meta, window, cx);
+    }
+
     fn card_tooltip(&self, id: i64) -> Option<Box<dyn FnOnce(&mut gpui::App) -> gpui::AnyView>> {
         self.card_tooltip_for(id)
     }
