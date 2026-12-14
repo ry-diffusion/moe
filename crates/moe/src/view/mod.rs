@@ -430,15 +430,19 @@ mod busy_badge_tests {
     }
 }
 
-/// Status icon of a subagent step: spinner while running, red cross on failure, green check when done.
-pub(crate) fn step_status_icon(id: impl Into<ElementId>, size: f32, st: &moe_core::SubagentStep, p: &Pal) -> AnyElement {
-    if !st.done {
-        crate::spinner::ispinner(id, size, p.muted).into_any_element()
-    } else if st.failed {
-        icon(crate::ph!("x"), size, p.red).into_any_element()
-    } else {
-        icon(crate::ph!("check"), size, p.green).into_any_element()
+/// The shared status glyph (card #622): the spinner while running, otherwise the state's icon, all in the state's colour.
+pub(crate) fn status_icon(id: impl Into<ElementId>, size: f32, st: moe_ui::status::Status, p: &Pal) -> AnyElement {
+    let color = st.color(p);
+    match st.icon() {
+        None => crate::spinner::ispinner(id, size, color).into_any_element(),
+        Some(path) => icon(path, size, color).into_any_element(),
     }
+}
+
+/// Status icon of a subagent step: spinner while running, failure or done icon after.
+pub(crate) fn step_status_icon(id: impl Into<ElementId>, size: f32, st: &moe_core::SubagentStep, p: &Pal) -> AnyElement {
+    use moe_ui::status::Status;
+    status_icon(id, size, if !st.done { Status::Running } else if st.failed { Status::Failed } else { Status::Ok }, p)
 }
 
 /// Card #460 (ADR 0055, follow-up 1): the views read sessions through `Moe::sessions()`, not `host.sessions`. This

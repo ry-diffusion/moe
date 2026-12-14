@@ -14,7 +14,6 @@ use crate::app::{Moe, TranscriptView};
 use moe_host::plugin_glue::decision_text;
 use crate::ph;
 use moe_host::session::ago;
-use crate::spinner::ispinner;
 use crate::theme::{Pal, z};
 use super::*;
 
@@ -555,8 +554,8 @@ impl Moe {
             )
             .children(steps.iter().enumerate().map(|(n, st)| {
                 let marker: AnyElement = match st.status {
-                    StepStatus::Done => icon(ph!("check-circle"), 15., p.green).into_any_element(),
-                    StepStatus::Running => ispinner(eid("stepsp", k * 100 + n as u64), 15., p.muted).into_any_element(),
+                    StepStatus::Done => crate::view::status_icon("", 15., moe_ui::status::Status::Ok, &p),
+                    StepStatus::Running => crate::view::status_icon(eid("stepsp", k * 100 + n as u64), 15., moe_ui::status::Status::Running, &p),
                     StepStatus::Pending => div().size(z(13.)).m(z(1.)).rounded_full().border_1().border_color(p.subtle).into_any_element(),
                 };
                 h_flex()
