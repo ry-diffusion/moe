@@ -1,0 +1,46 @@
+# Card #626: animated bot avatars (spike results)
+
+Only the Inochi2D path was run live. Code: `spikes/avatar-lab` (standalone crate, own lockfile, no
+workspace or moe-proto/moe-daemon change) and `crates/moe/src/avatar_lab.rs` (debug window, off unless
+`MOE_AVATAR_LAB=<local .inp>` is set). The sample model is Arch-chan (CC0, Speykious/arch-chan, ships both
+`.inp` and `.moc3`), kept outside the repo under `~/Library/Application Support/Moe/avatar-lab/models`.
+
+Run: `cd spikes/avatar-lab && cargo build`, then
+`MOE_AVATAR_LAB="<path>/Arch Chan Model.inp" MOE_AVATAR_LAB_BIN=spikes/avatar-lab/target/debug/avatar-lab moe`.
+Measure: `python3 -I spikes/avatar-lab/measure.py <helper> <model.inp>`.
+
+## Comparison
+
+| | Inochi2D (inox2d) | Live2D Cubism | Rive (rive-rs) |
+|---|---|---|---|
+| Ran in Moe | yes, 5 states | no | no |
+| Licence | BSD-2 (inox2d), model CC0 here | Cubism Core proprietary, not redistributable; Release License for businesses >10M JPY/yr, signed >=1 month before release; Components under Live2D Open Software License | MIT, but **Rive no longer maintains this runtime** (README warning, 2026) |
+| In the public repo | yes | Core no: user downloads it | yes, but dead upstream |
+| Rendering | OpenGL (git main); wgpu renderer is stuck at 0.1.0 | Web SDK in a wry webview | Vello + C++ runtime (cc build) |
+| Models | Inochi Creator (free), Arch-chan/Midori/Aka | most ready-made models (moc3) | Rive editor (account), .riv marketplace |
+| Effort | medium: git dep, hidden GL window, own rig-to-state table | high: licence flow + download + webview bridge | not worth it: unmaintained |
+
+## Findings (Inochi2D)
+
+- crates.io `inox2d 0.2.0` panics (`attempt to subtract with overflow`, params.rs:85) on 1-D params of a
+  real rig, and its `inox2d-wgpu 0.1.0` only exists for it. The maintained path is git main + `inox2d-opengl`
+  (pinned to rev d4dd9dd); the OpenGL context is a hidden winit window, frames are read back and sent as PNG.
+- Visual: Arch-chan renders correctly; blink, breathe, head look-up (thinking), jaw (speaking), smile + tilt
+  (happy), brows down + head down (sad). Param names are per rig, so each character needs a state table.
+- Debug build, 256 px, 30 fps (so absolute CPU is inflated; PNG encode and CPU mesh deform are unoptimised):
+  animating about 45-48% of one core, 77 MB RSS (215 MB at load), **paused 0.0% CPU, 0 fps**.
+  GPU: system-wide "Device Utilization" was noisy (15-20%, same as baseline with nothing running), so no
+  per-process GPU number was obtained; the paused helper does no GL work (event loop in `Wait`).
+- Binary: helper debug binary 7.7 MB. Not measured in release (debug builds only tonight).
+- Pause rule: the panel pauses the helper when its window loses focus or reduce-motion is on.
+
+## Not verified
+
+- The Moe debug window was compiled but not launched (a second Moe instance would share the user's DB).
+- Live2D and Rive were not run: Cubism Core needs a licence click-through download, and rive-rs is unmaintained.
+
+## Recommendation
+
+Inochi2D. It is the only one that fits an open repo end to end. Next: render at a face crop, release-build
+the CPU numbers, replace PNG-over-stdout by raw RGBA or shared memory, and an ADR before any of it enters moe.
+Live2D stays a later optional plugin if the user wants ready-made models and accepts the licence.

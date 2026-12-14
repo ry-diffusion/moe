@@ -1,0 +1,23 @@
+# Card #626 spike. Standalone on purpose: its own empty [workspace] keeps the root Cargo.lock
+# and the shared workspace untouched (no new deps land in moe until a winner is chosen).
+# inox2d comes from git because the crates.io 0.2.0 release panics on 1-D params of real rigs and
+# has no maintained wgpu renderer; only the OpenGL one tracks main.
+[package]
+name = "avatar-lab"
+version = "0.0.0"
+edition = "2024"
+publish = false
+license = "AGPL-3.0-only"
+
+[workspace]
+
+[dependencies]
+inox2d = { git = "https://github.com/Inochi2D/inox2d", rev = "d4dd9dd" }
+inox2d-opengl = { git = "https://github.com/Inochi2D/inox2d", rev = "d4dd9dd" }
+glam = "0.29"
+glow = "0.14"
+glutin = "0.31"
+glutin-winit = "0.4"
+raw-window-handle = "0.5"
+winit = { version = "0.29", features = ["rwh_05"] }
+image = { version = "0.25", default-features = false, features = ["png"] }

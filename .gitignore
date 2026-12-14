@@ -12,3 +12,4 @@
 /assets/plugins/private-*
 .DS_Store
 .wrangler/
+/spikes/avatar-lab/target
