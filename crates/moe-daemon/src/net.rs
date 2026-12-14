@@ -255,7 +255,7 @@ mod server {
     fn next(ws: &mut Ws) -> Result<Option<Message>, Ended> {
         match ws.read() {
             Ok(m) => Ok(Some(m)),
-            Err(WsError::Io(e)) if matches!(e.kind(), ErrorKind::WouldBlock | ErrorKind::TimedOut) => Ok(None),
+            Err(WsError::Io(e)) if matches!(e.kind(), ErrorKind::WouldBlock | ErrorKind::TimedOut | ErrorKind::Interrupted) => Ok(None),
             Err(WsError::ConnectionClosed | WsError::AlreadyClosed) => Err(Ended::Gone),
             Err(WsError::Capacity(_)) => Err(Ended::TooBig),
             Err(e) => {
@@ -287,7 +287,7 @@ mod server {
         let _ = ws.get_ref().set_read_timeout(Some(POLL));
         for _ in 0..10 {
             match ws.read() {
-                Err(WsError::Io(e)) if matches!(e.kind(), ErrorKind::WouldBlock | ErrorKind::TimedOut) => {}
+                Err(WsError::Io(e)) if matches!(e.kind(), ErrorKind::WouldBlock | ErrorKind::TimedOut | ErrorKind::Interrupted) => {}
                 Err(_) => break,
                 Ok(_) => {}
             }
