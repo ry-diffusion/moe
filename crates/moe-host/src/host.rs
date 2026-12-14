@@ -154,6 +154,8 @@ pub struct Host {
     pub next_id: Arc<std::sync::atomic::AtomicU64>,
     /// [moe] notes waiting for a busy coordinator, per coordinator session.
     pub coord_queue: HashMap<u64, Vec<String>>,
+    /// The events taken per session on its current connection, and the turn results waiting for the last of them (card #650).
+    pub turn_wait: crate::turn_wait::TurnWait,
     /// The loop guard of messages between sessions (card #560): the Host decides, so the desktop and the daemon block the same loop.
     pub loop_guard: moe_core::loopguard::LoopGuard,
     /// Routine notes held back for a digest (when the first one arrived, the notes), per coordinator (card #214).
@@ -326,6 +328,7 @@ impl Host {
             current_token: 0,
             next_id: Arc::new(std::sync::atomic::AtomicU64::new(1)),
             coord_queue: HashMap::new(),
+            turn_wait: crate::turn_wait::TurnWait::default(),
             loop_guard: moe_core::loopguard::LoopGuard::default(),
             coord_later: HashMap::new(),
             pending_empty: false,
