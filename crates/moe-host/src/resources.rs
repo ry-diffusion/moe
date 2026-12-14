@@ -332,15 +332,7 @@ pub fn dir_size(dir: &Path) -> u64 {
         .sum()
 }
 
-pub fn fmt_bytes(b: u64) -> String {
-    const U: [&str; 5] = ["B", "KB", "MB", "GB", "TB"];
-    let (mut v, mut i) = (b as f64, 0);
-    while v >= 1024. && i < U.len() - 1 {
-        v /= 1024.;
-        i += 1;
-    }
-    if i == 0 { format!("{b} B") } else { format!("{v:.1} {}", U[i]) }
-}
+pub use moe_core::text::fmt_bytes;
 
 #[cfg(test)]
 mod tests {

@@ -16,6 +16,17 @@ pub fn ellipsize(s: &str, max: usize) -> String {
     if s.chars().count() <= max { s.to_string() } else { cut_chars(s, max.saturating_sub(1)) }
 }
 
+/// "512 B", "1.5 KB", "3.0 GB": a byte count for a person.
+pub fn fmt_bytes(b: u64) -> String {
+    const U: [&str; 5] = ["B", "KB", "MB", "GB", "TB"];
+    let (mut v, mut i) = (b as f64, 0);
+    while v >= 1024. && i < U.len() - 1 {
+        v /= 1024.;
+        i += 1;
+    }
+    if i == 0 { format!("{b} B") } else { format!("{v:.1} {}", U[i]) }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
