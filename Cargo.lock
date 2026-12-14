@@ -5559,6 +5559,7 @@ version = "2026.11.1"
 dependencies = [
  "base64 0.22.1",
  "moe-acp",
+ "moe-core",
  "moe-tmp",
  "serde_json",
  "thiserror 2.0.21",
@@ -5759,6 +5760,7 @@ name = "moe-ui"
 version = "2026.11.1"
 dependencies = [
  "gpui-kit",
+ "imagesize 0.14.0",
  "moe-core",
  "moe-i18n",
  "moe-proto",

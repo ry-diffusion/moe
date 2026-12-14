@@ -2,8 +2,9 @@
 //! workers, plan steps. The same icon, colour and word for each state, so a glance reads the same
 //! on every screen. Only presentation: callers keep their own state names and map them here.
 
-use gpui::Hsla;
+use gpui::{AnyElement, ElementId, Hsla, IntoElement};
 
+use crate::kit::icon;
 use crate::theme::Pal;
 
 /// The four things a thing in flight can be.
@@ -63,6 +64,33 @@ pub fn contrast(a: Hsla, b: Hsla) -> f32 {
     }
     let (x, y) = (lum(a), lum(b));
     (x.max(y) + 0.05) / (x.min(y) + 0.05)
+}
+
+/// The shared status glyph (card #622): the spinner while running, otherwise the state's icon, all in the state's colour.
+pub fn status_icon(id: impl Into<ElementId>, size: f32, st: Status, p: &Pal) -> AnyElement {
+    let color = st.color(p);
+    match st.icon() {
+        // The spinner takes raw pixels, the icons are zoomed: scale it so a row does not shift when it finishes.
+        None => crate::spinner::ispinner(id, size * crate::theme::ZOOM, color).into_any_element(),
+        Some(path) => icon(path, size, color).into_any_element(),
+    }
+}
+
+/// Status icon of a subagent step: spinner while running, failure or done icon after.
+pub fn step_status_icon(id: impl Into<ElementId>, size: f32, st: &moe_core::SubagentStep, p: &Pal) -> AnyElement {
+    status_icon(id, size, if !st.done { Status::Running } else if st.failed { Status::Failed } else { Status::Ok }, p)
+}
+
+/// The colour of a board lane: its text, icons and chips.
+pub fn lane_accent(lane: &str, p: &Pal) -> Hsla {
+    match lane {
+        "building" => p.acc,
+        // Opaque: these colour text and icons, and a faded colour fails WCAG AA (card #622).
+        "validating" => p.acc,
+        "needs_you" => Status::Waiting.color(p),
+        "ready" | "done" => Status::Ok.color(p),
+        _ => p.subtle,
+    }
 }
 
 #[cfg(test)]

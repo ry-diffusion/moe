@@ -230,16 +230,7 @@ fn clean_status_line(raw: &str) -> (String, bool) {
     (trimmed.to_string(), false)
 }
 
-pub(crate) fn lane_accent(lane: &str, p: &Pal) -> Hsla {
-    match lane {
-        "building" => p.acc,
-        // Opaque: these colour text and icons, and a faded colour fails WCAG AA (card #622).
-        "validating" => p.acc,
-        "needs_you" => Status::Waiting.color(p),
-        "ready" | "done" => Status::Ok.color(p),
-        _ => p.subtle,
-    }
-}
+pub(crate) use moe_ui::status::lane_accent;
 
 /// The Consequences section of a card: who is affected, the five axes with their reasons, mitigations.
 /// Every row wraps inside the lane (`min_w_0`).

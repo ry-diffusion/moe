@@ -41,7 +41,7 @@ pub mod mcp_rules;
 pub mod mcp_serve;
 pub mod memory;
 pub mod migrate;
-pub mod moe_cards;
+pub use moe_core::moe_cards;
 pub mod orchestra;
 pub mod ownership;
 pub mod pending;

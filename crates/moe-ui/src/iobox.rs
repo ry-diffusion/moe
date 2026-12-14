@@ -8,14 +8,19 @@ use gpui::{AnyElement, App, ClipboardItem, ElementId, IntoElement, ScrollHandle,
 use gpui::component::button::{Button, ButtonVariants as _};
 use gpui::component::text::{TextView, TextViewStyle};
 use gpui::component::{Icon, Sizable as _, WindowExt as _, h_flex, v_flex};
-use moe_core::Tool;
+use gpui::{img, ObjectFit};
+use moe_core::{Img, Tool};
+use moe_i18n::I18n;
+use std::sync::Arc;
 
-use crate::ph;
+use moe_core::ph;
 use crate::theme::{Pal, z};
 use crate::theme::{SP_2, SP_3, RAD_MD, TXT_BASE};
+use crate::kit::eid;
+use crate::ui::Ui;
 
 /// Lines of Input shown in the row before it is cut with "…".
-pub(super) const INPUT_LINES: usize = 3;
+pub const INPUT_LINES: usize = 3;
 
 /// The extension of the file a Read/Edit/Write title names (its last word), if any.
 fn path_ext(title: &str) -> Option<&str> {
@@ -29,7 +34,7 @@ fn looks_like_diff(text: &str) -> bool {
 }
 
 /// The fence language a tool's text is highlighted with ("" = plain). `input`: the Input box, not the Output.
-pub(super) fn lang_for(t: &Tool, text: &str, input: bool) -> String {
+pub fn lang_for(t: &Tool, text: &str, input: bool) -> String {
     let by_ext = || {
         path_ext(&t.title).map(|e| match e.to_ascii_lowercase().as_str() {
             "rs" => "rust".into(),
@@ -54,12 +59,12 @@ pub(super) fn lang_for(t: &Tool, text: &str, input: bool) -> String {
 }
 
 /// The Input text of a tool: its shell command, or an MCP call's arguments as pretty JSON.
-pub(super) fn input_text(t: &Tool) -> Option<String> {
-    t.command.as_deref().map(moe_adapters::display_command).or_else(|| t.server.as_ref().and(t.input.as_ref()).and_then(moe_core::ToolInput::pretty))
+pub fn input_text(t: &Tool) -> Option<String> {
+    t.command.as_deref().map(moe_core::text::display_command).or_else(|| t.server.as_ref().and(t.input.as_ref()).and_then(moe_core::ToolInput::pretty))
 }
 
 /// At most `max` lines; when cut, the shown lines plus a "…" line.
-pub(super) fn compact(text: &str, max: usize) -> (String, bool) {
+pub fn compact(text: &str, max: usize) -> (String, bool) {
     let lines: Vec<&str> = text.lines().collect();
     if lines.len() <= max {
         return (text.to_string(), false);
@@ -68,22 +73,22 @@ pub(super) fn compact(text: &str, max: usize) -> (String, bool) {
 }
 
 /// A fenced block whose fence outgrows any backtick run inside the text.
-pub(crate) fn fence(text: &str, lang: &str) -> String {
+pub fn fence(text: &str, lang: &str) -> String {
     let run = text.split(|c| c != '`').map(str::len).max().unwrap_or(0);
     let f = "`".repeat((run + 1).max(3));
     format!("{f}{lang}\n{text}\n{f}")
 }
 
 /// Highlighted, selectable mono text (the markdown renderer's fenced-code highlighting).
-pub(super) fn code(id: ElementId, text: &str, lang: &str) -> TextView {
-    let clean = crate::ansi::strip_ansi(text);
+pub fn code(id: ElementId, text: &str, lang: &str) -> TextView {
+    let clean = moe_core::ansi::strip_ansi(text);
     let block = gpui::StyleRefinement::default().rounded(z(RAD_MD));
     TextView::markdown(id, fence(&clean, lang)).style(TextViewStyle::default().code_block(block)).selectable(true)
 }
 
 /// Highlighted, selectable mono text with no inner card/border/language badge — for inline
 /// command inputs that already live inside a card alongside a `$ ` prompt prefix.
-pub(super) fn code_inline(id: ElementId, text: &str, lang: &str) -> TextView {
+pub fn code_inline(id: ElementId, text: &str, lang: &str) -> TextView {
     let block = gpui::StyleRefinement::default()
         .bg(gpui::transparent_black())
         .border_0()
@@ -100,7 +105,7 @@ thread_local! { static HANDLES: RefCell<HashMap<String, ScrollHandle>> = RefCell
 
 /// A box scrolling on its own: the wheel is consumed here while the box can still move that way,
 /// so the virtualized transcript under it stays put (gpui's list runs its handler after children's).
-pub(super) fn scroll_box(key: String, max_h: f32, child: impl IntoElement) -> AnyElement {
+pub fn scroll_box(key: String, max_h: f32, child: impl IntoElement) -> AnyElement {
     let handle = HANDLES.with(|h| h.borrow_mut().entry(key.clone()).or_default().clone());
     let probe = handle.clone();
     div()
@@ -122,35 +127,35 @@ pub(super) fn scroll_box(key: String, max_h: f32, child: impl IntoElement) -> An
 
 /// A modal with a title, a body and the standard close (×, Esc, click outside). Card #71's image
 /// viewer reuses it.
-pub(crate) fn open_dialog(window: &mut Window, cx: &mut App, title: String, w: f32, body: impl Fn(&mut Window, &mut App) -> AnyElement + 'static) {
+pub fn open_dialog(window: &mut Window, cx: &mut App, title: String, w: f32, body: impl Fn(&mut Window, &mut App) -> AnyElement + 'static) {
     let bg = Pal::of(cx).content;
     // Solid: the theme background is transparent so the window blur shows behind the sidebar.
     open_dialog_with(window, cx, move |d, window, cx| d.bg(bg).title(title.clone()).w(z(w)).child(dialog_body(body(window, cx), cx)));
 }
 
 /// Every plain dialog opens through here (card #620): it enters and leaves with the library's fade + settle, whose curve
-/// and distance come from `moe_ui::motion` (see `apply_tokens`). Under Reduce motion the surface is instant and only
+/// and distance come from `crate::motion` (see `apply_tokens`). Under Reduce motion the surface is instant and only
 /// the body fades (see [`dialog_body`]).
-pub(crate) fn open_dialog_with(window: &mut Window, cx: &mut App, build: impl Fn(gpui::component::dialog::Dialog, &mut Window, &mut App) -> gpui::component::dialog::Dialog + 'static) {
+pub fn open_dialog_with(window: &mut Window, cx: &mut App, build: impl Fn(gpui::component::dialog::Dialog, &mut Window, &mut App) -> gpui::component::dialog::Dialog + 'static) {
     use gpui::component::dialog::DialogEntrance;
     window.open_dialog(cx, move |d, w, cx| {
-        let entrance = if moe_ui::motion::Motion::reduce(cx) { DialogEntrance::None } else { DialogEntrance::FadeSlide };
+        let entrance = if crate::motion::Motion::reduce(cx) { DialogEntrance::None } else { DialogEntrance::FadeSlide };
         build(d, w, cx).entrance(entrance)
     });
 }
 
-/// The body of a dialog: under Reduce motion it fades in over [`moe_ui::motion::REDUCED_FADE`]; otherwise untouched
+/// The body of a dialog: under Reduce motion it fades in over [`crate::motion::REDUCED_FADE`]; otherwise untouched
 /// (the surface carries the motion).
-pub(crate) fn dialog_body(body: impl IntoElement, cx: &App) -> AnyElement {
-    if moe_ui::motion::Motion::reduce(cx) {
-        moe_ui::motion::enter(div().child(body.into_any_element()), "dialog-body", moe_ui::motion::Kind::Crossfade, cx)
+pub fn dialog_body(body: impl IntoElement, cx: &App) -> AnyElement {
+    if crate::motion::Motion::reduce(cx) {
+        crate::motion::enter(div().child(body.into_any_element()), "dialog-body", crate::motion::Kind::Crossfade, cx)
     } else {
         body.into_any_element()
     }
 }
 
 /// Suggested filename for downloading an image (`moe-YYYYMMDD-HHMMSS.<ext>`).
-pub(super) fn suggested_image_name(mime: &str, unix_secs: u64) -> String {
+pub fn suggested_image_name(mime: &str, unix_secs: u64) -> String {
     let ext = match mime {
         "image/jpeg" => "jpg",
         "image/gif" => "gif",
@@ -176,7 +181,7 @@ pub(super) fn suggested_image_name(mime: &str, unix_secs: u64) -> String {
 
 /// Opens an image in-app with the picture fitted to the dialog plus Open (system app) and
 /// Download (native save dialog) buttons (card #71).
-pub(super) fn open_image_dialog(
+pub fn open_image_dialog(
     window: &mut Window,
     cx: &mut App,
     trigger: &str,
@@ -188,8 +193,8 @@ pub(super) fn open_image_dialog(
 ) {
     let bg = Pal::of(cx).content;
     let aspect = imagesize::blob_size(&image.bytes).ok().map(|s| (s.width as f32, s.height as f32));
-    let kind = super::morph::Kind::Image { texture: texture.clone(), aspect };
-    super::morph::open(window, cx, trigger, kind, move |d, _, cx, probe| {
+    let kind = crate::morph::Kind::Image { texture: texture.clone(), aspect };
+    crate::morph::open(window, cx, trigger, kind, move |d, _, cx, probe| {
         let p = Pal::of(cx);
         let (im_open, im_dl) = (image.clone(), image.clone());
         let (open_l, dl_l) = (open_label.clone(), download_label.clone());
@@ -199,7 +204,7 @@ pub(super) fn open_image_dialog(
         let max_h = f32::from(z(560.));
         let picture: AnyElement = match aspect {
             Some(nat) => {
-                let (w, h) = super::morph::fit_size(nat, (probe.avail_w(780.), max_h));
+                let (w, h) = crate::morph::fit_size(nat, (probe.avail_w(780.), max_h));
                 div()
                     .relative()
                     .debug_selector(|| "morph-picture".to_string())
@@ -237,7 +242,7 @@ pub(super) fn open_image_dialog(
                             .small()
                             .icon(Icon::empty().path(ph!("arrow-square-out")))
                             .label(open_l)
-                            .on_click(move |_, _, cx| super::artifacts::open_image(&im_open, cx)),
+                            .on_click(move |_, _, cx| crate::artifacts::open_image(&im_open, cx)),
                     )
                     .child(
                         Button::new("img-dlg-dl")
@@ -248,12 +253,8 @@ pub(super) fn open_image_dialog(
                                 let bytes = im_dl.bytes.clone();
                                 let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_secs());
                                 let name = suggested_image_name(&im_dl.mime, now);
-                                let dir = Some(moe_db::home_dir())
-                                    .filter(|h| !h.as_os_str().is_empty())
-                                    .map(|h| h.join("Downloads"))
-                                    .filter(|p| p.is_dir())
-                                    .unwrap_or_else(std::env::temp_dir);
-                                let rx = moe_ui::platform::platform(cx).pick_new_path(cx, &dir, Some(&name));
+                                let platform = crate::platform::platform(cx);
+                                let rx = platform.pick_new_path(cx, &platform.downloads_dir(), Some(&name));
                                 cx.spawn(async move |_| {
                                     if let Some(dest) = rx.await
                                         && let Err(e) = std::fs::write(&dest, &*bytes)
@@ -271,7 +272,7 @@ pub(super) fn open_image_dialog(
 }
 
 /// The tool's full Input and Output, each scrollable, selectable and copyable.
-pub(super) fn open_tool_dialog(window: &mut Window, cx: &mut App, title: String, sections: Vec<(String, String, String)>, k: u64) {
+pub fn open_tool_dialog(window: &mut Window, cx: &mut App, title: String, sections: Vec<(String, String, String)>, k: u64) {
     open_dialog(window, cx, title, 900., move |_, cx| {
         let p = Pal::of(cx);
         v_flex().gap(z(SP_3)).children(sections.iter().enumerate().map(|(n, (label, text, lang))| {
@@ -287,7 +288,7 @@ pub(super) fn open_tool_dialog(window: &mut Window, cx: &mut App, title: String,
 }
 
 /// Modal dialog showing text/code/diff with Copy and optional action button (e.g. Symbol Map or Diff).
-pub(crate) fn open_preview_dialog(
+pub fn open_preview_dialog(
     window: &mut Window,
     cx: &mut App,
     title: String,
@@ -330,6 +331,38 @@ pub(crate) fn open_preview_dialog(
             )
             .into_any_element()
     });
+}
+
+impl Ui {
+    /// The one image thumbnail: hover shows a larger preview, click opens an in-app dialog
+    /// with Open (system viewer) and Download (save as).
+    /// An image the decoder has no texture for falls back to the "[Image]" text.
+    pub fn thumb(&self, i: &I18n, image: &Img, max: f32, p: &Pal) -> AnyElement {
+        let Some(t) = self.texture_cached(image) else {
+            return div().text_color(p.muted).child(i.ta("queue-images", &[("n", 1u64.into())])).into_any_element();
+        };
+        let (preview, dlg_tex, pal, file) = (t.clone(), t.clone(), *p, image.clone());
+        let (dlg_title, open_l, dl_l) = (i.t("img-dialog-title"), i.t("img-open"), i.t("img-download"));
+        let key = (Arc::as_ptr(&image.bytes).cast::<u8>() as u64).wrapping_mul(31).wrapping_add(max as u64);
+        let trigger = format!("thumb-{key}");
+        let tracker = crate::morph::tracker(trigger.clone());
+        div().id(eid("thumb", key))
+            .relative().flex_none().rounded(z(RAD_MD)).overflow_hidden().border_1().border_color(p.border).cursor_pointer()
+            .child(match imagesize::blob_size(&image.bytes) {
+                // The box takes the image's own proportions, so the border hugs it.
+                Ok(sz) if sz.width > 0 && sz.height > 0 => {
+                    let k = (max / sz.width as f32).min(max / sz.height as f32).min(1.);
+                    img(t).w(z(sz.width as f32 * k)).h(z(sz.height as f32 * k))
+                }
+                _ => img(t).max_w(z(max)).max_h(z(max)).object_fit(ObjectFit::Contain),
+            })
+            .child(tracker)
+            .tooltip(move |_, cx| cx.new(|_| crate::artifacts::ImgPreview(preview.clone(), pal)).into())
+            .on_click(move |_, window, cx| {
+                open_image_dialog(window, cx, &trigger, dlg_tex.clone(), file.clone(), dlg_title.clone(), open_l.clone(), dl_l.clone());
+            })
+            .into_any_element()
+    }
 }
 
 #[cfg(test)]
@@ -386,7 +419,7 @@ mod tests {
 #[cfg(test)]
 mod morph_tests {
     use super::*;
-    use crate::view::morph::testkit;
+    use crate::morph::testkit;
     use gpui::{TestAppContext, px, size};
 
     /// A PNG header declaring `w`x`h` (enough for `imagesize`; the pixels never decode).

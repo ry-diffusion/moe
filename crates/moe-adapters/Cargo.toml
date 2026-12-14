@@ -11,6 +11,7 @@ base64.workspace = true
 thiserror.workspace = true
 tracing.workspace = true
 moe-acp.workspace = true
+moe-core.workspace = true
 
 [dev-dependencies]
 moe-tmp = { path = "../moe-tmp" }

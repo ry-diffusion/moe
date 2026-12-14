@@ -27,6 +27,18 @@ impl moe_ui::shell::ShellReads for Moe {
     fn lane_count(&self, project: &std::path::Path, lane: &str) -> usize {
         self.door_lane_count(project, lane)
     }
+
+    fn is_open(&self, sid: u64, idx: usize) -> bool {
+        self.open.contains(&(sid, idx))
+    }
+
+    fn card_title(&self, id: i64) -> Option<String> {
+        self.door_card(id).map(|c| c.title)
+    }
+
+    fn layout_of(&self, sid: u64) -> Option<&moe_ui::tiles::Layout> {
+        Moe::layout_of(self, sid)
+    }
 }
 
 #[cfg(test)]

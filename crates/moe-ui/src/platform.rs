@@ -41,6 +41,10 @@ pub trait Platform {
     fn open_in_app(&self, dir: &Path, app: Option<&str>) -> io::Result<()>;
     /// Editors installed on this machine, for the "open in" menu. Empty when there are none.
     fn installed_editors(&self) -> Vec<&'static str>;
+    /// Where a save dialog starts for a download (the user's Downloads folder when there is one, else a temp folder).
+    fn downloads_dir(&self) -> PathBuf {
+        std::env::temp_dir()
+    }
 }
 
 /// The platform with nothing: pickers cancel, the clipboard is empty, opening fails.

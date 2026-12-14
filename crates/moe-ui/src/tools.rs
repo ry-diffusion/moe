@@ -1,19 +1,28 @@
+//! A tool call in the chat (card #659): the step's one-line label, the caption of a settled group, a Moe tool's card, and the expanded
+//! Input/Output of a step. `tool` and `moe_card_header` are `impl Ui`: opening a row, going to a card or a session go through
+//! [`ShellActions`]; what they read (the open rows, the board, the sessions) comes through [`ShellReads`].
+
 use std::time::Duration;
 
-use gpui::{AnyElement, Context, ElementId, FontWeight, IntoElement, div};
-use crate::shimmer::ShimmerText;
-use gpui::component::{h_flex, v_flex};
-use moe_core::{Diff, Tool, ToolStatus, one_line};
+use gpui::component::{h_flex, v_flex, ActiveTheme as _};
+use gpui::{div, prelude::*, AnyElement, Context, ElementId, FontWeight};
+use moe_core::{ph, Diff, Tool, ToolStatus, one_line};
+use moe_i18n::I18n;
+use moe_proto::SessionRead;
 
-use crate::app::Moe;
-use crate::ph;
-use crate::theme::{Pal, z};
-use crate::theme::{SP_1, SP_2, SP_3, SP_5, RAD_MD, TXT_SM, TXT_MD, TXT_BASE, LEAD_SM, LEAD_MD};
-use super::*;
+use crate::artifacts::diff_view;
+use crate::iobox;
+use crate::kit::{eid, icon, key};
+use crate::shell::{ShellActions, ShellReads};
+use crate::shimmer::ShimmerText;
+use crate::status::step_status_icon;
+use crate::theme::{z, Pal};
+use crate::theme::{LEAD_MD, LEAD_SM, RAD_MD, SP_1, SP_2, SP_3, SP_5, TXT_BASE, TXT_MD, TXT_SM};
+use crate::ui::Ui;
 
 /// A tool's one-line text; an MCP call reads like Claude's: "Used backboard: list tasks".
-fn tool_text(i: &moe_i18n::I18n, t: &Tool, base: &str) -> String {
-    let title = if t.command.is_some() { moe_adapters::display_command(&t.title) } else { t.title.clone() };
+fn tool_text(i: &I18n, t: &Tool, base: &str) -> String {
+    let title = if t.command.is_some() { moe_core::text::display_command(&t.title) } else { t.title.clone() };
     let title = one_line(&title.replace(base, ""));
     if t.server.is_none() {
         return title;
@@ -29,7 +38,7 @@ fn tool_text(i: &moe_i18n::I18n, t: &Tool, base: &str) -> String {
 /// A step's label like Claude Code's: a quiet verb ("Ran", "Read", "Failed to read"; shimmering
 /// while it runs) and the subject in full ink: a command's description or the command, a file, a
 /// subagent's description. Other tools (MCP calls say "Used …" themselves) are one text.
-pub(super) fn tool_label(i: &moe_i18n::I18n, t: &Tool, base: &str, p: &Pal, id: &ElementId) -> AnyElement {
+pub fn tool_label(i: &I18n, t: &Tool, base: &str, p: &Pal, id: &ElementId) -> AnyElement {
     let text = tool_text(i, t, base);
     let agent = t.title.strip_prefix("Agent: ");
     let (verb, meta) = match t.kind.as_str() {
@@ -62,7 +71,7 @@ pub(super) fn tool_label(i: &moe_i18n::I18n, t: &Tool, base: &str, p: &Pal, id: 
 
 /// Claude Code's caption for a settled group of steps: "Ran 3 commands, read 2 files, used a tool",
 /// a failure as "(1 failed)" on its part, past 3 parts "and 4 more actions".
-pub(super) fn steps_summary(i: &moe_i18n::I18n, tools: &[&Tool]) -> String {
+pub fn steps_summary(i: &I18n, tools: &[&Tool]) -> String {
     use moe_core::StepWork as W;
     let failed = |meta: String, n: usize| if n == 0 { meta } else { i.ta("sum-failed", &[("meta", meta.into()), ("n", n.into())]) };
     let (parts, more) = moe_core::step_counts(tools);
@@ -89,10 +98,10 @@ pub(super) fn steps_summary(i: &moe_i18n::I18n, tools: &[&Tool]) -> String {
     c.next().map_or(s.clone(), |f| f.to_uppercase().chain(c).collect())
 }
 
-impl Moe {
+impl Ui {
     /// The card for a call to one of Moe's own tools (None: draw the generic row).
-    fn moe_card_for(&self, t: &Tool) -> Option<moe_host::moe_cards::MoeCard> {
-        use moe_host::moe_cards::{Lookup, State};
+    fn moe_card_for(&self, reads: &impl ShellReads, t: &Tool) -> Option<moe_core::moe_cards::MoeCard> {
+        use moe_core::moe_cards::{Lookup, State};
         if t.server.as_deref() != Some("moe") {
             return None;
         }
@@ -101,25 +110,25 @@ impl Moe {
             ToolStatus::Done => State::Done,
             ToolStatus::Failed => State::Failed,
         };
-        let card_title = |n: i64| self.door_card(n).map(|c| c.title);
+        let card_title = |n: i64| reads.card_title(n);
         let session = |v: &serde_json::Value| {
             let (key, num) = (v.as_str(), v.as_u64().or_else(|| v.as_str().and_then(|k| k.parse().ok())));
-            self.sessions().all().find(|s| key.is_some_and(|k| s.key() == k) || num == Some(s.id())).map(|s| (s.id(), s.card_id(), s.display_title().to_string()))
+            reads.sessions().all().find(|s| key.is_some_and(|k| s.key() == k) || num == Some(s.id())).map(|s| (s.id(), s.card_id(), s.display_title().to_string()))
         };
-        moe_host::moe_cards::card(t.name.as_deref()?, t.input.as_ref().map_or(&serde_json::Value::Null, moe_core::ToolInput::value), &t.output, state, &Lookup { card_title: &card_title, session: &session })
+        moe_core::moe_cards::card(t.name.as_deref()?, t.input.as_ref().map_or(&serde_json::Value::Null, moe_core::ToolInput::value), &t.output, state, &Lookup { card_title: &card_title, session: &session })
     }
 
     /// A Moe card row: icon, headline, card title, lane chip(s); a note under it (2 lines, all of
     /// it when open). A click focuses the card or session; the caret opens the details.
-    pub(super) fn moe_card_header(&self, c: &moe_host::moe_cards::MoeCard, k: u64, open: bool, sid: u64, idx: usize, p: &Pal, cx: &mut Context<Self>) -> AnyElement {
-        use moe_host::moe_cards::Target;
-        let (i, p) = (&self.i18n, *p);
+    pub fn moe_card_header<V: ShellActions>(&self, i: &I18n, c: &moe_core::moe_cards::MoeCard, k: u64, open: bool, sid: u64, idx: usize, p: &Pal, cx: &mut Context<V>) -> AnyElement {
+        use moe_core::moe_cards::Target;
+        let p = *p;
         let args: Vec<(&str, moe_i18n::Value)> = c.args.iter().map(|(n, v)| (*n, if *n == "what" && v.starts_with("mc-") { i.t(v).into() } else { v.clone().into() })).collect();
         let headline = i.ta(&c.key, &args).trim_end().to_string();
-        let tint = if c.failed { moe_ui::status::Status::Failed.color(&p) } else { p.muted };
-        let glyph = if c.failed { moe_ui::status::Status::Failed.icon().unwrap_or(c.icon) } else { c.icon };
+        let tint = if c.failed { crate::status::Status::Failed.color(&p) } else { p.muted };
+        let glyph = if c.failed { crate::status::Status::Failed.icon().unwrap_or(c.icon) } else { c.icon };
         let chip = |lane: &str| {
-            let a = crate::board_view::lane_accent(lane, &p);
+            let a = crate::status::lane_accent(lane, &p);
             div().flex_none().px(z(SP_2)).rounded_full().text_size(z(TXT_SM)).text_color(a).bg(p.tint(a)).child(i.t(&format!("lane-{lane}")))
         };
         let target = c.target.clone();
@@ -140,10 +149,10 @@ impl Moe {
             .when_some(c.lane.clone(), |d, (from, to)| {
                 d.when(!from.is_empty(), |d| d.child(chip(&from)).child(icon(ph!("caret-right"), 12., p.subtle))).child(chip(&to))
             })
-            .on_click(cx.listener(move |this, _, _, cx| match &target {
+            .on_click(cx.listener(move |this: &mut V, _, _, cx| match &target {
                 Some(Target::Card(n)) => this.open_card_ref(*n, cx),
                 Some(Target::Session(s)) => {
-                    this.select(*s, cx);
+                    this.select_session(*s, cx);
                 }
                 None => {}
             }));
@@ -166,7 +175,7 @@ impl Moe {
                         .flex_none()
                         .cursor_pointer()
                         .child(icon(if open { ph!("caret-down") } else { ph!("caret-right") }, 14., p.subtle))
-                        .on_click(cx.listener(move |this, _, _, cx| this.toggle_open(sid, idx, cx))),
+                        .on_click(cx.listener(move |this: &mut V, _, _, cx| this.toggle_open(sid, idx, cx))),
                 ),
             )
             .when_some(c.detail.clone(), |d, t| {
@@ -177,12 +186,11 @@ impl Moe {
 
     /// One step like Claude Code's: no icon, the label shimmering while it runs, "Failed" in red
     /// when it failed; open, it shows Input and Output.
-    pub(super) fn tool(&self, s: &dyn SessionRead, idx: usize, t: &Tool, p: &Pal, cx: &mut Context<Self>) -> AnyElement {
-        let i = &self.i18n;
+    pub fn tool<V: ShellActions>(&self, i: &I18n, reads: &impl ShellReads, s: &dyn SessionRead, idx: usize, t: &Tool, p: &Pal, cx: &mut Context<V>) -> AnyElement {
         let (sid, k, p) = (s.id(), key(s.id(), idx), *p);
         let base = format!("{}/", s.cwd().display());
         let rel = |x: &str| x.replace(&base, "");
-        let open = self.open.contains(&(sid, idx));
+        let open = reads.is_open(sid, idx);
         let mono = cx.theme().mono_font_family.clone();
         let live = matches!(t.status, ToolStatus::Pending | ToolStatus::Running);
         let (rem, add) = t.diffs.iter().map(Diff::stats).fold((0, 0), |a, b| (a.0 + b.0, a.1 + b.1));
@@ -190,7 +198,7 @@ impl Moe {
         // A running subagent: "<latest tool> · <count>", or finished step count when collapsed.
         let activity = if live {
             t.activity.as_ref().map(|(name, n)| {
-                let name = crate::text::ellipsize(name, 24);
+                let name = moe_core::text::ellipsize(name, 24);
                 format!("{name} · {n}")
             })
         } else if !t.subagent_steps.is_empty() {
@@ -198,7 +206,7 @@ impl Moe {
         } else {
             None
         };
-        let mcard = self.moe_card_for(t);
+        let mcard = self.moe_card_for(reads, t);
         let generic = h_flex()
             .id(eid("tool", k))
             .gap(z(SP_2))
@@ -209,19 +217,19 @@ impl Moe {
             .text_color(p.muted)
             .hover(move |st| st.text_color(p.text))
             .child(label)
-            .when(t.status == ToolStatus::Failed, |d| d.child(h_flex().flex_none().gap(z(SP_1)).text_color(p.red).child(icon(moe_ui::status::Status::Failed.icon().unwrap_or_default(), 13., p.red)).child(i.t(moe_ui::status::Status::Failed.label_key()))))
+            .when(t.status == ToolStatus::Failed, |d| d.child(h_flex().flex_none().gap(z(SP_1)).text_color(p.red).child(icon(crate::status::Status::Failed.icon().unwrap_or_default(), 13., p.red)).child(i.t(crate::status::Status::Failed.label_key()))))
             .when_some(activity, |d, a| d.child(div().flex_none().text_color(p.subtle).child(a)))
             .when(add + rem > 0, |d| {
                 d.child(h_flex().gap(z(SP_1)).text_size(z(TXT_SM)).font_family(mono.clone()).child(div().text_color(p.green).child(format!("+{add}"))).child(div().text_color(p.red).child(format!("−{rem}"))))
             })
             .child(icon(if open { ph!("caret-down") } else { ph!("caret-right") }, 14., p.subtle))
-            .on_click(cx.listener(move |this, _, _, cx| this.toggle_open(sid, idx, cx)));
+            .on_click(cx.listener(move |this: &mut V, _, _, cx| this.toggle_open(sid, idx, cx)));
         let header: AnyElement = match &mcard {
-            Some(c) => self.moe_card_header(c, k, open, sid, idx, &p, cx),
+            Some(c) => self.moe_card_header(i, c, k, open, sid, idx, &p, cx),
             None => generic.into_any_element(),
         };
         // Just toggled: the body stays mounted while its height animates (opening or closing); otherwise it exists only when open.
-        let recent = self.ui.toggled.get(&(sid, idx)).is_some_and(|t| t.elapsed() < moe_ui::motion::ENTER_WINDOW);
+        let recent = self.toggled.get(&(sid, idx)).is_some_and(|t| t.elapsed() < crate::motion::ENTER_WINDOW);
         if !open && !recent {
             return v_flex().w_full().child(header).into_any_element();
         }
@@ -304,9 +312,9 @@ impl Moe {
             })
             .when(!t.diffs.is_empty() || !t.images.is_empty(), |d| {
                 d.child(card().children(t.diffs.iter().map(|df| diff_view(df, rel(&df.path), &p)))
-                    .when(!t.images.is_empty(), |d| d.child(h_flex().p(z(SP_3)).gap(z(SP_2)).flex_wrap().children(t.images.iter().map(|im| self.thumb(im, 320., &p))))))
+                    .when(!t.images.is_empty(), |d| d.child(h_flex().p(z(SP_3)).gap(z(SP_2)).flex_wrap().children(t.images.iter().map(|im| self.thumb(i, im, 320., &p))))))
             });
-        let body = if recent { moe_ui::motion::reveal(body.into_any_element(), eid("tool-body", k), open, cx) } else { body.into_any_element() };
+        let body = if recent { crate::motion::reveal(body.into_any_element(), eid("tool-body", k), open, cx) } else { body.into_any_element() };
         v_flex().w_full().child(header).child(body).into_any_element()
     }
 }
