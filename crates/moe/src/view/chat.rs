@@ -526,14 +526,7 @@ impl Moe {
                         ShimmerText::new(label).id("working").highlight_color(p.text).duration(Duration::from_millis(3000)).into_any_element()
                     } else {
                         // A random gerund from the whole dictionary every 2.6 s; the same turn always gets the same sequence.
-                        let (lang, seed) = (self.i18n.lang, self.thinking_seed(s));
-                        let hl = p.text;
-                        div()
-                            .with_animation(eid("verbs", sid), verbs_animation(VERB_STEPS), move |el, v| {
-                                let n = ((v * VERB_STEPS as f32) as u64).min(VERB_STEPS as u64 - 1);
-                                el.child(ShimmerText::new(format!("{}…", lang.thinking_verb(seed, n))).id("working").highlight_color(hl).duration(Duration::from_millis(moe_i18n::THINKING_VERB_MS)))
-                            })
-                            .into_any_element()
+                        thinking_verb_label(eid("verbs", sid), self.i18n.lang, self.thinking_seed(s), p.text)
                     })
                     .when(secs >= 60, |d| d.child(div().child(secs_text(secs)))),
                 eid("working", sid),

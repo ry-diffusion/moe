@@ -70,15 +70,30 @@ impl Lang {
         }
     }
 
-    /// The verb for step `step` (one per [`THINKING_VERB_MS`]) of the turn identified by `seed`: pseudo-random over the whole list,
-    /// and the same for the same `(seed, step)` on every render.
+    /// The verb for step `step` (one per [`THINKING_VERB_MS`]) of the turn identified by `seed`: a seeded walk through the whole list
+    /// (random start, a stride coprime to the length), so no word repeats within a cycle; the same `(seed, step)` always gives the same word.
     pub fn thinking_verb(self, seed: u64, step: u64) -> &'static str {
+        fn mix(mut z: u64) -> u64 {
+            z = z.wrapping_add(0x9E37_79B9_7F4A_7C15);
+            z = (z ^ (z >> 30)).wrapping_mul(0xBF58_476D_1CE4_E5B9);
+            z = (z ^ (z >> 27)).wrapping_mul(0x94D0_49BB_1331_11EB);
+            z ^ (z >> 31)
+        }
+        fn gcd(a: u64, b: u64) -> u64 {
+            if b == 0 { a } else { gcd(b, a % b) }
+        }
         let list = self.thinking_verbs();
-        let mut z = seed.wrapping_add(step.wrapping_add(1).wrapping_mul(0x9E37_79B9_7F4A_7C15));
-        z = (z ^ (z >> 30)).wrapping_mul(0xBF58_476D_1CE4_E5B9);
-        z = (z ^ (z >> 27)).wrapping_mul(0x94D0_49BB_1331_11EB);
-        z ^= z >> 31;
-        list.get((z % list.len().max(1) as u64) as usize).copied().unwrap_or("Thinking")
+        let len = list.len() as u64;
+        if len == 0 {
+            return "Thinking";
+        }
+        let h = mix(seed);
+        let mut stride = mix(h) % len;
+        while stride == 0 || gcd(stride, len) != 1 {
+            stride = (stride + 1) % len;
+        }
+        let at = (h % len + (step % len) * stride) % len;
+        list.get(at as usize).copied().unwrap_or("Thinking")
     }
 
     fn source(self) -> (&'static str, LanguageIdentifier) {
@@ -183,8 +198,9 @@ mod tests {
     fn thinking_verb_is_deterministic_and_varies() {
         for lang in [Lang::En, Lang::PtBr] {
             assert_eq!(lang.thinking_verb(7, 3), lang.thinking_verb(7, 3));
-            let words: std::collections::HashSet<_> = (0..50).map(|n| lang.thinking_verb(7, n)).collect();
-            assert!(words.len() > 40, "{lang:?}: {} distinct of 50", words.len());
+            let n = lang.thinking_verbs().len() as u64;
+            let words: std::collections::HashSet<_> = (0..n).map(|n| lang.thinking_verb(7, n)).collect();
+            assert_eq!(words.len() as u64, n, "{lang:?}: a full cycle visits every word once");
             let other: Vec<_> = (0..10).map(|n| lang.thinking_verb(8, n)).collect();
             assert_ne!(other, (0..10).map(|n| lang.thinking_verb(7, n)).collect::<Vec<_>>());
         }
