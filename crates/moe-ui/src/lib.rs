@@ -11,6 +11,7 @@ pub mod avatar;
 pub mod chat;
 pub mod avatar_art;
 pub mod last_view;
+pub mod markdown;
 pub mod mention;
 pub mod motion;
 pub mod nav;

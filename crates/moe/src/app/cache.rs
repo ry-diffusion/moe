@@ -93,6 +93,16 @@ impl Moe {
         self.ui.get_cached_segments(sid, idx)
     }
 
+    /// Keeps the `Ui`'s card titles (what `#123` links against) in step with the board's cards, copying only when the cards changed.
+    pub fn sync_card_titles(&mut self) {
+        let cards = self.door_cards_by_id();
+        if self.card_titles_src.as_ref().is_some_and(|c| Arc::ptr_eq(c, &cards)) {
+            return;
+        }
+        self.ui.card_titles = cards.iter().map(|(id, c)| (*id, c.title.clone())).collect();
+        self.card_titles_src = Some(cards);
+    }
+
     /// Coalesces rapid streaming updates to at most one UI repaint per 16 ms frame (60 fps).
     pub fn schedule_notify(&mut self) {
         if self.notify_scheduled {

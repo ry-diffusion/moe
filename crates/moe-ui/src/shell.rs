@@ -3,7 +3,7 @@
 
 use std::path::Path;
 
-use gpui::{Context, Window};
+use gpui::{AnyView, App, Context, Window};
 use moe_proto::client::ItemWindow;
 use moe_proto::{SessionRead, SessionsRead};
 
@@ -25,6 +25,10 @@ pub trait ShellActions: Sized + 'static {
     fn close_chat_find(&mut self, window: &mut Window, cx: &mut Context<Self>);
     /// The "latest" button: scroll to the tail and follow it.
     fn jump_to_latest(&mut self, cx: &mut Context<Self>);
+    /// A click on a `#123` link of a message: go to that card's session or board.
+    fn open_card_ref(&mut self, id: i64, cx: &mut Context<Self>);
+    /// The popover shown over a card link, built when asked (it needs the shell's data now, the app context to be made).
+    fn card_tooltip(&self, id: i64) -> Option<Box<dyn FnOnce(&mut App) -> AnyView>>;
 }
 
 /// What the screens read from the shell (card #657): the sessions, the items of one as a view reads them, and a project's board at a glance.

@@ -352,6 +352,7 @@ impl Render for Moe {
         // Nothing a frame reads may wait for the Host's mailbox (card #502): the guard counts it if something does.
         let _no_waiting = moe_host::actor::render_scope();
         self.avatar_frame();
+        self.sync_card_titles();
         let p = Pal::of(cx);
         self.sync_exits(cx);
         self.sync_placeholder(window, cx);
