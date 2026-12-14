@@ -94,7 +94,11 @@ fn thin_bar(p: &Pal, progress: Progress, color: gpui::Hsla) -> Option<gpui::Div>
 pub(super) fn progress_chip(items: &[&Toast], narrow: bool, many_label: String, one_label: String, moe: Entity<Moe>, p: Pal) -> AnyElement {
     let n = items.len();
     let first = items[0];
-    let color = color_of(&p, first.n.color);
+    // An accent spinner is just "running": the shared quiet colour. Red, amber and green keep their meaning.
+    let color = match first.n.color {
+        moe_plugins::wit_ui::Color::Accent => moe_ui::status::Status::Running.color(&p),
+        c => color_of(&p, c),
+    };
     let text: Option<String> = match (n, narrow) {
         (1, false) => Some(first.n.title.clone()),
         (1, true) => None,
