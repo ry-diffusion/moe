@@ -250,7 +250,8 @@ mod cost_tests {
         assert_eq!(diff_sessions(&h, &mut seen).len(), 16_000, "first sight: one SessionUpserted each");
         let t = std::time::Instant::now();
         for _ in 0..5 {
-            assert!(diff_sessions(&h, &mut seen).is_empty());
+            let evs = diff_sessions(&h, &mut seen);
+            assert!(evs.is_empty(), "{evs:?}");
         }
         let per_step = t.elapsed() / 5;
         assert!(per_step < std::time::Duration::from_millis(250), "an idle step over 16000 sessions took {per_step:?}");
