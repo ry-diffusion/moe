@@ -103,8 +103,7 @@ mod tests {
     /// A client that follows the board, so it is told of settings changes.
     fn follower(m: &gpui::Entity<super::Moe>, vcx: &mut Vcx) -> Transport {
         let mut c = m.update(vcx, |m, _| m.hub.connect());
-        let Transport::InProcess(ip) = &mut c;
-        ip.follow_board();
+        c.follow_board();
         c
     }
 

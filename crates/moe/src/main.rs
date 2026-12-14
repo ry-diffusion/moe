@@ -12,7 +12,9 @@ mod app;
 mod autopilot_dialog;
 mod assets;
 mod design_ref;
+mod board_plain;
 mod board_view;
+mod create;
 mod client;
 mod mention;
 mod native_platform;
@@ -31,6 +33,8 @@ mod settings_permissions;
 mod local_auth;
 mod settings_push;
 mod settings_remote;
+#[cfg(debug_assertions)]
+mod settings_connect;
 mod settings_bots;
 mod settings_signature;
 mod settings_rules;

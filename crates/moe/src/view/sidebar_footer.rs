@@ -5,7 +5,7 @@
 use gpui::component::button::{Button, ButtonVariants as _};
 use gpui::component::menu::{DropdownMenu as _, PopupMenu, PopupMenuItem};
 use gpui::component::{Sizable as _, h_flex};
-use gpui::{AnyElement, Context, Entity, FontWeight, IntoElement, Window, div, prelude::*};
+use gpui::{AnyElement, Context, Entity, IntoElement, Window, div, prelude::*};
 
 use crate::app::Moe;
 use crate::ph;
@@ -44,28 +44,6 @@ fn system_full_name(login: Option<&str>) -> Option<String> {
     .clone()
 }
 
-/// First letter of `name`, upper-cased, for the avatar.
-pub(super) fn initial(name: &str) -> String {
-    name.chars().next().map_or_else(String::new, |c| c.to_uppercase().to_string())
-}
-
-/// The avatar: a round accent chip with the initial.
-fn avatar(name: &str, p: Pal) -> AnyElement {
-    div()
-        .size(z(24.))
-        .flex_none()
-        .rounded_full()
-        .bg(p.acc)
-        .flex()
-        .items_center()
-        .justify_center()
-        .text_size(z(12.))
-        .font_weight(FontWeight::BOLD)
-        .text_color(gpui::white())
-        .child(initial(name))
-        .into_any_element()
-}
-
 /// What the footer's menu does when an item is chosen.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(super) enum FooterAction {
@@ -87,6 +65,22 @@ impl FooterAction {
 }
 
 impl Moe {
+    /// The footer's avatar (card #626): the chibi of the first bot, in place of the letter. It thinks while any
+    /// conversation is working and goes back to idle (and eventually to sleep) when none is.
+    fn footer_avatar(&self, bot: &str, p: Pal, cx: &mut Context<Self>) -> AnyElement {
+        let busy = self.sessions().all().any(moe_proto::SessionRead::working);
+        let v = self.avatar_view(super::avatars::Slot::Footer, moe_ui::avatar::Character::of_bot(bot), p.acc, 26., cx);
+        v.update(cx, |v, cx| {
+            use moe_ui::avatar::Mood;
+            if busy {
+                v.set_mood(Mood::Thinking, cx);
+            } else if v.mood() == Mood::Thinking {
+                v.set_mood(Mood::Idle, cx);
+            }
+        });
+        v.into_any_element()
+    }
+
     /// A new chat whose composer starts with "@bot ".
     pub(super) fn new_chat_with_bot(&mut self, bot: &str, window: &mut Window, cx: &mut Context<Self>) {
         self.new_session(window, cx);
@@ -145,7 +139,7 @@ impl Moe {
                     .w_full()
                     .gap(z(8.))
                     .items_center()
-                    .child(avatar(&name, p))
+                    .child(self.footer_avatar(&bot, p, cx))
                     .child(div().flex_1().min_w_0().truncate().text_size(z(13.5)).text_color(p.text).child(format!("{name} · {bot}")))
                     .child(icon(ph!("caret-down"), 11., p.muted)),
             )
@@ -179,8 +173,6 @@ mod tests {
         assert_eq!(account_name(Some("  "), Some("  "), "You"), "You");
         assert_eq!(account_name(None, None, "Você"), "Você");
         assert_eq!(account_name(None, Some("root"), "You"), "You");
-        assert_eq!(initial("Ada"), "A");
-        assert_eq!(initial(""), "");
     }
 
     #[test]
