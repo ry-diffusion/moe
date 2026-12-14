@@ -42,8 +42,8 @@ status that needs a legend.
 5. **Readable names:** a card's group row shows the card title; the `#id` is no longer printed (it is still in the hover card).
 6. **Footer (this is #617):** avatar, "<name> · <bot> ⌄" opening a menu with "Talk to a bot" (@Moe, @Fujoshi, custom
    bots: opens a new chat with "@Bot " typed), "Archived (N)" and "Settings", plus the devices icon at the right
-   (opens Settings, where the paired devices are). The name is the OS login with a capital, "You" when unknown: Moe has
-   no account name of its own yet. The bot shown is the first bot (Moe, the default, ADR 0083).
+   (opens Settings, where the paired devices are). The name is the first name of the system's full user name (`id -F` on macOS, the passwd GECOS on Linux), else the
+   login with a capital, "You" when unknown: Moe has no account name of its own yet. The bot shown is the first bot (Moe, the default, ADR 0083).
 7. **Old structure kept:** `MOE_SIDEBAR=classic` draws the previous sidebar (old footer, old "+", no headers, `#id`
    names). Remove it, and `classic()` in `view/sidebar.rs`, once the review passes (contract step).
 
@@ -78,7 +78,7 @@ Projects                               [ search…                ][📁+]
     chat                                    Yesterday
 -----------------------------              Other work folders (14)
 Archived · 960                         -----------------------------
-Settings                               (Z) Zesmoi · Moe ⌄          [💻]
+Settings                               (A) Ada · Moe ⌄          [💻]
 ```
 
 ## 5. Checklist before integrate (run on a real window)

@@ -12,12 +12,36 @@ use crate::ph;
 use crate::theme::{Pal, z};
 use super::{IC_MD, icon};
 
-/// The name shown in the footer: the OS user's login with a capital, or `fallback` when there is none.
-pub(super) fn account_name(login: Option<&str>, fallback: &str) -> String {
+/// The name shown in the footer: the first name of the system's full user name, else the login with a capital, else `fallback`.
+pub(super) fn account_name(full: Option<&str>, login: Option<&str>, fallback: &str) -> String {
+    let first = full.and_then(|f| f.split_whitespace().next()).filter(|f| !f.is_empty());
+    if let Some(f) = first {
+        return f.to_string();
+    }
     let login = login.map(str::trim).filter(|l| !l.is_empty() && *l != "root");
     let Some(l) = login else { return fallback.to_string() };
     let mut c = l.chars();
     c.next().map_or_else(|| fallback.to_string(), |f| f.to_uppercase().chain(c).collect())
+}
+
+/// The full name in a passwd line (`login:x:uid:gid:GECOS:home:shell`): the GECOS field up to its first comma.
+pub(super) fn gecos_name(line: &str) -> Option<String> {
+    let g = line.trim().split(':').nth(4)?.split(',').next()?.trim();
+    (!g.is_empty()).then(|| g.to_string())
+}
+
+/// The system's full name for the current user, asked once: `id -F` on macOS (what `NSFullUserName` returns), the passwd GECOS on Linux.
+fn system_full_name(login: Option<&str>) -> Option<String> {
+    static NAME: std::sync::OnceLock<Option<String>> = std::sync::OnceLock::new();
+    NAME.get_or_init(|| {
+        let run = |cmd: &str, args: &[&str]| std::process::Command::new(cmd).args(args).output().ok().filter(|o| o.status.success()).map(|o| String::from_utf8_lossy(&o.stdout).trim().to_string());
+        if cfg!(target_os = "macos") {
+            run("id", &["-F"]).filter(|n| !n.is_empty())
+        } else {
+            run("getent", &["passwd", login?]).and_then(|l| gecos_name(&l))
+        }
+    })
+    .clone()
 }
 
 /// First letter of `name`, upper-cased, for the avatar.
@@ -108,7 +132,7 @@ impl Moe {
     pub(super) fn sidebar_footer(&self, p: Pal, cx: &mut Context<Self>) -> AnyElement {
         let i = &self.i18n;
         let login = std::env::var("USER").ok();
-        let name = account_name(login.as_deref(), &i.t("sb-account-fallback"));
+        let name = account_name(system_full_name(login.as_deref()).as_deref(), login.as_deref(), &i.t("sb-account-fallback"));
         let bot = self.door_bots().first().map_or_else(|| "Moe".to_string(), |b| b.name.clone());
         let archived = self.sessions().all().filter(|s| s.archived()).count();
         let who = Button::new("sb-account")
@@ -149,13 +173,21 @@ mod tests {
     use super::*;
 
     #[test]
-    fn the_name_is_the_login_with_a_capital_or_the_fallback() {
-        assert_eq!(account_name(Some("zesmoi"), "You"), "Zesmoi");
-        assert_eq!(account_name(Some("  "), "You"), "You");
-        assert_eq!(account_name(None, "Você"), "Você");
-        assert_eq!(account_name(Some("root"), "You"), "You");
-        assert_eq!(initial("Zesmoi"), "Z");
+    fn the_name_is_the_first_name_then_the_login_then_the_fallback() {
+        assert_eq!(account_name(Some("Ada Lovelace"), Some("ada99"), "You"), "Ada");
+        assert_eq!(account_name(None, Some("ada"), "You"), "Ada");
+        assert_eq!(account_name(Some("  "), Some("  "), "You"), "You");
+        assert_eq!(account_name(None, None, "Você"), "Você");
+        assert_eq!(account_name(None, Some("root"), "You"), "You");
+        assert_eq!(initial("Ada"), "A");
         assert_eq!(initial(""), "");
+    }
+
+    #[test]
+    fn gecos_gives_the_full_name_before_the_first_comma() {
+        assert_eq!(gecos_name("ada:x:1000:1000:Ada Lovelace,,,:/home/ada:/bin/sh").as_deref(), Some("Ada Lovelace"));
+        assert_eq!(gecos_name("ada:x:1000:1000::/home/ada:/bin/sh"), None);
+        assert_eq!(gecos_name("garbage"), None);
     }
 
     /// The redesigned sidebar draws the "New chat" row and the footer, and every new string exists in both languages.
