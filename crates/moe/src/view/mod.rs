@@ -335,6 +335,7 @@ impl Render for Moe {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         // Nothing a frame reads may wait for the Host's mailbox (card #502): the guard counts it if something does.
         let _no_waiting = moe_host::actor::render_scope();
+        self.avatar_frame();
         let p = Pal::of(cx);
         self.sync_exits(cx);
         self.sync_placeholder(window, cx);

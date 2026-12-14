@@ -91,11 +91,37 @@ pub(crate) fn is_chibi(bot: &str) -> bool {
 pub(crate) struct Avatars {
     views: RefCell<HashMap<Slot, Entity<AvatarView>>>,
     memory: RefCell<HashMap<u64, Memory>>,
+    /// The slots drawn in the current frame and their size, to pick the one that animates (card #636).
+    shown: RefCell<Vec<(Slot, f32)>>,
+}
+
+/// With several chibis on screen only one animates (blinks, tilts, dreams): the biggest; on a tie the one of a
+/// conversation (its answer) beats the footer. Active moods (thinking, speaking, happy, sad) are
+/// not affected: parking only holds the rest frame.
+pub(crate) fn lead(shown: &[(Slot, f32)]) -> Option<Slot> {
+    let rank = |s: Slot| match s {
+        Slot::Hero => 3,
+        Slot::Voice(_) => 2,
+        Slot::Footer => 1,
+    };
+    shown.iter().copied().max_by(|a, b| a.1.total_cmp(&b.1).then(rank(a.0).cmp(&rank(b.0)))).map(|(s, _)| s)
 }
 
 impl Moe {
     /// The live view for `slot`, created on first use. `who` and `accent` follow the conversation.
     pub(super) fn avatar_view(&self, slot: Slot, who: Character, accent: Hsla, size: f32, cx: &mut Context<Self>) -> Entity<AvatarView> {
+        {
+            let mut shown = self.avatars.shown.borrow_mut();
+            if shown.is_empty() {
+                // First chibi of the frame: once the frame is built, see who leads.
+                let this = cx.entity();
+                cx.defer(move |cx| {
+                    this.update(cx, |m, cx| m.avatar_lead(cx));
+                });
+            }
+            shown.retain(|(s, _)| *s != slot);
+            shown.push((slot, size));
+        }
         let existing = self.avatars.views.borrow().get(&slot).cloned();
         if let Some(v) = existing {
             v.update(cx, |v, cx| v.set_character(who, accent, cx));
@@ -117,6 +143,20 @@ impl Moe {
         }
         self.avatars.views.borrow_mut().insert(slot, v.clone());
         v
+    }
+
+    /// Starts a frame's count of the chibis on screen (call at the top of the shell's render).
+    pub(super) fn avatar_frame(&self) {
+        self.avatars.shown.borrow_mut().clear();
+    }
+
+    /// Parks every live chibi but the lead of the frame that was just drawn.
+    fn avatar_lead(&self, cx: &mut Context<Self>) {
+        let lead = lead(&self.avatars.shown.borrow());
+        let views: Vec<_> = self.avatars.views.borrow().iter().map(|(s, v)| (*s, v.clone())).collect();
+        for (slot, v) in views {
+            v.update(cx, |v, cx| v.set_parked(Some(slot) != lead, cx));
+        }
     }
 
     /// Feeds a session's state to its avatars (call once per render of that session).
@@ -203,6 +243,39 @@ mod tests {
         assert_eq!(Character::of_bot("Moe"), Character::Moe);
     }
 
+    #[test]
+    fn the_biggest_chibi_leads_and_a_conversation_beats_the_footer() {
+        assert_eq!(lead(&[]), None);
+        assert_eq!(lead(&[(Slot::Footer, 26.), (Slot::Hero, 144.)]), Some(Slot::Hero));
+        assert_eq!(lead(&[(Slot::Footer, 30.), (Slot::Voice(3), 30.)]), Some(Slot::Voice(3)));
+        assert_eq!(lead(&[(Slot::Footer, 26.)]), Some(Slot::Footer));
+    }
+
+    /// Hero and footer are both on the empty screen: only the big one blinks; the footer holds its rest frame.
+    #[gpui::test]
+    fn with_two_chibis_in_view_only_one_animates(cx: &mut gpui::TestAppContext) {
+        use std::time::Duration;
+        let (m, vcx) = crate::app::characterization::moe(cx);
+        m.update(vcx, |m, cx| {
+            m.sidebar_open = true;
+            cx.notify();
+        });
+        vcx.run_until_parked();
+        let get = |slot| m.read_with(vcx, |m, _| m.avatars.views.borrow().get(&slot).cloned());
+        let (hero, footer) = (get(Slot::Hero).expect("hero chibi"), get(Slot::Footer).expect("footer chibi"));
+        assert!(!hero.read_with(vcx, |v, _| v.is_parked()) && footer.read_with(vcx, |v, _| v.is_parked()), "the big one leads");
+        // The hero greets (happy), so the footer is the idle one here: it must hold still all through.
+        let (h0, f0) = (hero.read_with(vcx, |v, _| v.frames()), footer.read_with(vcx, |v, _| v.frames()));
+        for _ in 0..(40 * 15) {
+            vcx.executor().advance_clock(Duration::from_millis(66));
+            vcx.run_until_parked();
+        }
+        let (h1, f1) = (hero.read_with(vcx, |v, _| v.frames()) - h0, footer.read_with(vcx, |v, _| v.frames()) - f0);
+        assert!(h1 > 10, "the lead blinks and tilts: {h1}");
+        assert!(f1 <= 20, "the parked one only settles, got {f1} frames");
+        assert!(footer.read_with(vcx, |v, _| v.is_resting()), "and holds its rest frame");
+    }
+
     /// The footer carries a live chibi where the letter used to be, and it is the only thing ticking on an idle screen.
     #[gpui::test]
     fn the_footer_chibi_is_alive_and_stops_under_reduce_motion(cx: &mut gpui::TestAppContext) {
@@ -214,13 +287,15 @@ mod tests {
         });
         vcx.run_until_parked();
         let footer = m.read_with(vcx, |m, _| m.avatars.views.borrow().get(&Slot::Footer).cloned()).expect("footer chibi");
+        // On the empty screen the hero leads and the footer is parked, but it still reacts: a finished turn makes it happy.
+        footer.update(vcx, |v, cx| v.set_mood(Mood::Happy, cx));
         let f0 = footer.read_with(vcx, |v, _| v.frames());
-        for _ in 0..30 {
-            vcx.executor().advance_clock(Duration::from_millis(66));
+        for _ in 0..60 {
+            vcx.executor().advance_clock(Duration::from_millis(33));
             vcx.run_until_parked();
         }
         let f1 = footer.read_with(vcx, |v, _| v.frames());
-        assert!((27..=33).contains(&(f1 - f0)), "idle breathes at about 15 fps, got {} frames in 2 s", f1 - f0);
+        assert!((54..=66).contains(&(f1 - f0)), "an active mood runs at about 30 fps, got {} frames in 2 s", f1 - f0);
         vcx.update(|_, cx| moe_ui::motion::Motion::set_reduce(cx, true));
         footer.update(vcx, |_, cx| cx.notify());
         vcx.run_until_parked();
