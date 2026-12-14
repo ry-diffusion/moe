@@ -134,6 +134,15 @@ pub fn is_shell_command(cmd: &Command) -> bool {
 }
 
 
+fn status_of(code: &str) -> moe_proto::SessionStatus {
+    match code {
+        "connecting" => moe_proto::SessionStatus::Connecting,
+        "running" => moe_proto::SessionStatus::Running,
+        "idle" => moe_proto::SessionStatus::Idle,
+        _ => moe_proto::SessionStatus::Closed,
+    }
+}
+
 /// The events for what changed in the sessions since the followers were last told (see [`SeenSession`]):
 /// a new or changed session is `SessionUpserted`, a new status `StatusChanged`, each new transcript item
 /// `ItemAppended`, a changed last item `ItemUpdated`. A session seen for the first time gets only its
@@ -142,12 +151,22 @@ fn diff_sessions(host: &Host, seen: &mut std::collections::HashMap<String, SeenS
     use moe_proto::Event;
     let mut out = Vec::new();
     for s in &host.sessions {
+        let quick = (s.t.items.rev(), s.parent, s.cwd.clone(), s.transcript_loaded);
+        if let Some(old) = seen.get(&s.key)
+            && old.quick == quick
+            && old.info.title == s.display_title()
+            && old.info.turns == s.t.usage.turns
+            && old.info.tokens == s.t.usage.tokens
+            && status_of(s.status()) == old.info.status
+        {
+            continue;
+        }
         let info = host.session_info(s, Some(crate::mcp_rules::LAST_MESSAGE_CUT));
         let s: &dyn moe_proto::SessionRead = s;
         let (items, key) = (&s.transcript().items, info.session_id.clone());
         let Some(old) = seen.get_mut(&key) else {
             out.push(Event::SessionUpserted { session: info.clone() });
-            seen.insert(key, SeenSession { info, loaded: s.transcript_loaded(), items: items.len(), last_item: items.last().cloned(), open_permissions: Vec::new() });
+            seen.insert(key, SeenSession { info, loaded: s.transcript_loaded(), items: items.len(), last_item: items.last().cloned(), open_permissions: Vec::new(), quick });
             continue;
         };
         // A transcript that just came in from the store is not an append: followers read it by page.
@@ -193,6 +212,7 @@ fn diff_sessions(host: &Host, seen: &mut std::collections::HashMap<String, SeenS
         }
         old.items = items.len();
         old.info = info;
+        old.quick = quick;
     }
     seen.retain(|k, _| host.sessions.iter().any(|s| s.key == *k));
     out

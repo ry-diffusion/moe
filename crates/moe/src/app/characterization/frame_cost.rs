@@ -79,9 +79,17 @@ fn frame_cost_700_sessions_long_transcript(cx: &mut gpui::TestAppContext) {
         s.t.apply(&serde_json::json!({"sessionId": "s", "update": {"sessionUpdate": "plugin_ui", "tree": band()}}));
         drop(s);
         m.with_host(move |h| h.current = Some(cur));
+        // The sessions above were built in the Host after the mirror's follower attached, which a real start never does (a stored session
+        // loads before the views follow it): the follower starts from scratch at the first frame, as it does at launch.
         cur
     });
     assert!(m.update(vcx, |m, _| m.sessions().get(current).is_some()));
+    // The setup above is ~2000 messages to the Host (a push per session, the long transcript); with the session mirror on (the default since
+    // card #612) the Host diffs every session for its follower after each of them, and the shell repaints for each. A real start has no such
+    // burst, so the burst is drained here, outside the timed frames. Its cost is `setup_drain` in the line below.
+    let drain = Instant::now();
+    vcx.run_until_parked();
+    let drain = drain.elapsed();
     let mut times = vec![];
     for _ in 0..=FRAMES {
         let t = Instant::now();
@@ -92,6 +100,10 @@ fn frame_cost_700_sessions_long_transcript(cx: &mut gpui::TestAppContext) {
     let first = times.remove(0);
     times.sort();
     let median = times[times.len() / 2];
-    println!("frame_cost: {SESSIONS} sessions, {} items: first {first:?}, median of {FRAMES} {median:?}, worst {:?}", ITEMS / 3 * 3, times.last().unwrap());
+    println!("frame_cost: {SESSIONS} sessions, {} items: setup_drain {drain:?}, first {first:?}, median of {FRAMES} {median:?}, worst {:?}", ITEMS / 3 * 3, times.last().unwrap());
+    // The 700 sessions live in the Host of this test only, but the binary's tests share one process: leave the Host as found, so a later test
+    // that reads every session (the mirror's) does not pay for them.
+    m.update(vcx, |m, _| m.with_host(|h| h.sessions.retain(|s| !s.key.starts_with("fc-"))));
+    vcx.run_until_parked();
     assert!(median < Duration::from_secs(2), "median frame {median:?}");
 }

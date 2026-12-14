@@ -15,9 +15,11 @@ fn the_review_follows_the_transcript_and_is_not_rebuilt_while_it_is_still(cx: &m
     let (m, vcx) = moe(cx);
     let id = add_session(&m, vcx, "d481-review", "chat", "/w");
     m.update(vcx, |m, _| {
+        // The old path's cache: with the host path on, the digest comes from the host (see `mirror_612`).
+        m.session_client = None;
         let digest = |m: &crate::app::Moe| m.digest(m.sessions().get(id).unwrap());
         let first = digest(m);
-        assert!(first.review_files.is_empty());
+        assert_eq!(first.review_files, vec![]);
         assert!(Rc::ptr_eq(&first, &digest(m)), "nothing changed: the same derivation");
         m.session_mut(id).unwrap().t.apply(&tool("1", "edit", Some(("/w/a.rs", "1", "2"))));
         let files = |d: &moe_proto::SessionDigest| d.review_files.iter().map(|f| (f.path.clone(), f.added, f.removed)).collect::<Vec<_>>();
@@ -42,18 +44,20 @@ fn the_subagent_list_follows_the_transcript(cx: &mut gpui::TestAppContext) {
     let (m, vcx) = moe(cx);
     let id = add_session(&m, vcx, "d481-agents", "chat", "/w");
     m.update(vcx, |m, _| {
+        // The old path's cache: with the host path on, the digest comes from the host (see `mirror_612`).
+        m.session_client = None;
         let digest = |m: &crate::app::Moe| m.digest(m.sessions().get(id).unwrap());
         let ix = |m: &crate::app::Moe| digest(m).agent_tools.iter().map(|t| t.index).collect::<Vec<_>>();
-        assert!(ix(m).is_empty());
+        assert_eq!(ix(m), Vec::<usize>::new());
         m.session_mut(id).unwrap().t.apply(&tool("1", "Read file", None));
         let plain = digest(m);
-        assert!(plain.agent_tools.is_empty());
+        assert_eq!(plain.agent_tools, vec![]);
         assert!(Rc::ptr_eq(&plain, &digest(m)));
         m.session_mut(id).unwrap().t.apply(&tool("2", "Agent: look around", None));
         assert_eq!(ix(m), vec![1]);
         // Rewinding to before it drops it again.
         m.session_mut(id).unwrap().t.items.truncate(1);
-        assert!(ix(m).is_empty());
+        assert_eq!(ix(m), Vec::<usize>::new());
     });
 }
 

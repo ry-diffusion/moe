@@ -7,7 +7,7 @@ use gpui::TestAppContext;
 use moe_core::{Item, Tool, ToolStatus};
 use moe_proto::client::{FIRST_PAGE, ItemWindow, OLDER_PAGE};
 
-use super::{add_session, moe, settle, sync_mirror};
+use super::{add_session, moe, settle, sync_mirror_of};
 use crate::app::Moe;
 
 fn tool(n: usize) -> Item {
@@ -47,12 +47,12 @@ fn rows_with_items(win: ItemWindow<'_>) -> Vec<((usize, usize), Vec<Item>)> {
     crate::view::rows_in(win).into_iter().map(|(a, b)| ((a, b), win.range(a..b).cloned().collect())).collect()
 }
 
-fn load_all(m: &gpui::Entity<Moe>, vcx: &mut gpui::VisualTestContext, id: u64) {
+fn load_all(m: &gpui::Entity<Moe>, vcx: &mut gpui::VisualTestContext, id: u64, key: &str) {
     for _ in 0..40 {
         if !m.update(vcx, |m, _| m.ask_older(id)) {
             return;
         }
-        sync_mirror(m, vcx);
+        sync_mirror_of(m, vcx, &[key]);
     }
     panic!("older pages never ended");
 }
@@ -62,13 +62,13 @@ fn the_mirror_and_the_old_path_give_the_same_rows(cx: &mut TestAppContext) {
     let (m, vcx) = moe(cx);
     let id = add_session(&m, vcx, "p612-rows", "chat", "/tmp/p612");
     m.update(vcx, |m, _| fill(m, id, 10)); // 70 items: inside the first page
-    sync_mirror(&m, vcx);
+    sync_mirror_of(&m, vcx, &["p612-rows"]);
     m.update(vcx, |m, _| {
         let s = m.sessions().get(id).unwrap();
         let old = rows_with_items(ItemWindow::whole(&s.transcript().items));
         let new = rows_with_items(m.items_of(s));
         assert!(m.items_rev(s).0, "the view reads the mirror");
-        assert!(!old.is_empty());
+        assert_ne!(old.len(), 0);
         assert_eq!(new, old, "the same rows with the same items");
         assert_eq!(m.chat_rows(s).as_slice(), old.iter().map(|r| r.0).collect::<Vec<_>>().as_slice());
         assert_eq!(m.items_of(s).len(), s.transcript().items.len());
@@ -80,7 +80,7 @@ fn a_long_session_shows_every_item_after_scrolling_to_the_top(cx: &mut TestAppCo
     let (m, vcx) = moe(cx);
     let id = add_session(&m, vcx, "p612-long", "chat", "/tmp/p612");
     m.update(vcx, |m, _| fill(m, id, 143)); // 1001 items
-    sync_mirror(&m, vcx);
+    sync_mirror_of(&m, vcx, &["p612-long"]);
     let total = m.update(vcx, |m, _| m.sessions().get(id).unwrap().transcript().items.len());
     assert_eq!(total, 1001);
     m.update(vcx, |m, _| {
@@ -88,7 +88,7 @@ fn a_long_session_shows_every_item_after_scrolling_to_the_top(cx: &mut TestAppCo
         let w = m.items_of(s);
         assert_eq!((w.len(), w.base()), (1001, 1001 - FIRST_PAGE), "opening holds the newest page only");
     });
-    load_all(&m, vcx, id);
+    load_all(&m, vcx, id, "p612-long");
     m.update(vcx, |m, _| {
         let s = m.sessions().get(id).unwrap();
         let w = m.items_of(s);
@@ -106,7 +106,7 @@ fn the_first_row_of_a_partial_window_is_never_a_cut_run(cx: &mut TestAppContext)
     let (m, vcx) = moe(cx);
     let id = add_session(&m, vcx, "p612-cut", "chat", "/tmp/p612");
     m.update(vcx, |m, _| fill(m, id, 30)); // 210 items, the window starts mid-turn
-    sync_mirror(&m, vcx);
+    sync_mirror_of(&m, vcx, &["p612-cut"]);
     m.update(vcx, |m, _| {
         let s = m.sessions().get(id).unwrap();
         let w = m.items_of(s);
@@ -133,11 +133,11 @@ fn scrolling_to_the_top_of_1000_items_does_not_jump(cx: &mut TestAppContext) {
         m.session_mut(id).unwrap().transcript_loaded = true;
         m.with_host(move |h| h.current = Some(id));
     });
-    sync_mirror(&m, vcx);
+    sync_mirror_of(&m, vcx, &["p612-jump"]);
     let frame = |m: &gpui::Entity<Moe>, vcx: &mut gpui::VisualTestContext| {
         m.update(vcx, |_, cx| cx.notify());
         vcx.run_until_parked();
-        sync_mirror(m, vcx);
+        sync_mirror_of(m, vcx, &["p612-jump"]);
         m.update(vcx, |_, cx| cx.notify());
         vcx.run_until_parked();
     };
@@ -199,7 +199,7 @@ fn the_digest_of_a_long_session_has_what_the_old_part_holds(cx: &mut TestAppCont
         t.apply(&serde_json::json!({"sessionId": "s", "update": {"sessionUpdate": "tool_call", "toolCallId": "e1", "title": "edit", "kind": "edit", "status": "completed", "content": [{"type": "diff", "path": "/w612/old.rs", "oldText": "1", "newText": "2"}]}}));
     });
     m.update(vcx, |m, _| fill(m, id, 30)); // 210 more items: the two tools are behind the newest page
-    sync_mirror(&m, vcx);
+    sync_mirror_of(&m, vcx, &["p612-digest"]);
     let old = m.update(vcx, |m, _| {
         let s = m.sessions().get(id).unwrap();
         assert!(m.items_of(s).base() > 2, "the mirror's window does not hold the old tools");
@@ -207,7 +207,7 @@ fn the_digest_of_a_long_session_has_what_the_old_part_holds(cx: &mut TestAppCont
     });
     assert_eq!((old.agent_tools.len(), old.review_files.len()), (1, 1));
     // First call asks; the answer lands once the host has served it.
-    m.update(vcx, |m, _| assert!(m.digest(m.sessions().get(id).unwrap()).agent_tools.is_empty()));
+    m.update(vcx, |m, _| assert_eq!(m.digest(m.sessions().get(id).unwrap()).agent_tools, vec![]));
     settle(&m, vcx);
     let got = m.update(vcx, |m, _| m.digest(m.sessions().get(id).unwrap()));
     assert_eq!(*got, old, "the host's digest is the whole transcript's");

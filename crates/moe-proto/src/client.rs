@@ -128,6 +128,9 @@ pub struct MirrorSession {
     fetched: bool,
     /// The id of the `GetTranscriptPage` in flight, if any.
     page_in_flight: Option<RequestId>,
+    /// A view reads this session's items, so its newest page is fetched; the others stay as facts only (a host with hundreds of
+    /// sessions must not pull a page of each at start).
+    interested: bool,
     /// Changes whenever the window does (an item, a page, a reset), so a view can cache what it derives from the window.
     rev: u64,
 }
@@ -185,14 +188,28 @@ impl SessionMirror {
         self.sessions.keys().map(String::as_str)
     }
 
-    /// The commands the mirror needs sent now: the newest page of each session it knows and has not
+    /// The commands the mirror needs sent now: the newest page of each wanted session it has not
     /// fetched. Pass each command's id back to [`Self::sent`].
     pub fn wanted(&self, limit: usize) -> Vec<(String, Command)> {
         self.sessions
             .iter()
-            .filter(|(_, s)| !s.fetched && s.page_in_flight.is_none())
+            .filter(|(_, s)| s.interested && !s.fetched && s.page_in_flight.is_none())
             .map(|(k, _)| (k.clone(), Command::GetTranscriptPage { session_id: k.clone(), before: None, limit }))
             .collect()
+    }
+
+    /// A view wants the items of `key`: its newest page is fetched on the next [`Self::wanted`].
+    pub fn want(&mut self, key: &str) {
+        if let Some(s) = self.sessions.get_mut(key) {
+            s.interested = true;
+        }
+    }
+
+    /// Every session the mirror knows is wanted (a client that shows them all, and the tests).
+    pub fn want_all(&mut self) {
+        for s in self.sessions.values_mut() {
+            s.interested = true;
+        }
     }
 
     /// Older items for a session whose view scrolled up: the page before the window.
@@ -236,7 +253,7 @@ impl SessionMirror {
                     s.info = session;
                 } else {
                     let key = session.session_id.clone();
-                    self.sessions.insert(key, MirrorSession { info: session, base: 0, items: Vec::new(), total: 0, fetched: false, page_in_flight: None, rev: next_rev() });
+                    self.sessions.insert(key, MirrorSession { info: session, base: 0, items: Vec::new(), total: 0, fetched: false, page_in_flight: None, interested: false, rev: next_rev() });
                 }
                 true
             }
@@ -410,6 +427,7 @@ impl<'a> ItemWindow<'a> {
     }
 
     /// Every item the window holds, oldest first.
+    #[allow(clippy::iter_without_into_iter)] // a boxed walk; callers name it
     pub fn iter(&self) -> WindowIter<'a> {
         self.range(self.base..self.total)
     }
@@ -462,6 +480,6 @@ mod window_tests {
         assert_eq!(whole.rposition_in(0..10, is("7")), Some(7));
         assert_eq!(part.rposition_in(0..10, is("7")), Some(7));
         assert_eq!(part.rposition_in(0..6, is("7")), None);
-        assert_eq!(part.iter().rev().next(), whole.iter().rev().next());
+        assert_eq!(part.iter().next_back(), whole.iter().next_back());
     }
 }

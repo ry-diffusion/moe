@@ -144,6 +144,9 @@ impl Moe {
             ip.follow_sessions();
             (t, SessionMirror::default())
         });
+        for key in self.want_items.borrow_mut().drain() {
+            sc.1.want(&key);
+        }
         for (key, cmd) in sc.1.wanted(FIRST_PAGE) {
             let id = sc.0.send(cmd);
             sc.1.sent(&key, id);
@@ -157,8 +160,13 @@ impl Moe {
     /// The items of a session as a view reads them: the mirror's window when the host path is on and the mirror holds the session
     /// (the newest page, plus whatever came after or was asked for), else the session's own transcript. Absolute indices either way.
     pub fn items_of<'a>(&'a self, s: &'a dyn moe_proto::SessionRead) -> ItemWindow<'a> {
-        match self.session_client.as_ref().and_then(|c| c.1.session(s.key())).filter(|m| m.is_fetched()) {
-            Some(m) => m.window(),
+        match self.session_client.as_ref().and_then(|c| c.1.session(s.key())) {
+            Some(m) if m.is_fetched() => m.window(),
+            // Not fetched yet: the view reads the session's own items this frame and the mirror is told to fetch its page.
+            Some(_) => {
+                self.want_items.borrow_mut().insert(s.key().to_string());
+                ItemWindow::whole(&s.transcript().items)
+            }
             None => ItemWindow::whole(&s.transcript().items),
         }
     }
@@ -178,10 +186,13 @@ impl Moe {
 
     /// What changes when [`Self::items_of`] changes: `(from the mirror, revision)`, for caches of what a view derives from the items.
     pub fn items_rev(&self, s: &dyn moe_proto::SessionRead) -> (bool, u64) {
-        match self.session_client.as_ref().and_then(|c| c.1.session(s.key())).filter(|m| m.is_fetched()) {
-            Some(m) => (true, m.rev()),
-            None => (false, s.transcript().items.rev()),
+        if let Some(m) = self.session_client.as_ref().and_then(|c| c.1.session(s.key())).filter(|m| m.is_fetched()) {
+            return (true, m.rev());
         }
+        if self.session_client.as_ref().is_some_and(|c| c.1.session(s.key()).is_some()) {
+            self.want_items.borrow_mut().insert(s.key().to_string());
+        }
+        (false, s.transcript().items.rev())
     }
 
     /// Records a card change for the clients following the board; free when none does.

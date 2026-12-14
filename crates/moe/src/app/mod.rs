@@ -195,6 +195,8 @@ pub struct Moe {
     /// The board view's client and the mirror its events keep. Built on first use.
     pub(crate) board_client: Option<(crate::client::Transport, crate::client::BoardMirror)>,
     /// The session follower and the mirror its events keep (ADR 0049, phase 1.6). Built on first use, only with `MOE_HOST_SESSIONS`.
+    /// Sessions whose items a view read before the mirror had them: the next sync fetches their newest page.
+    pub(crate) want_items: std::cell::RefCell<HashSet<String>>,
     pub(crate) session_client: Option<(crate::client::Transport, crate::client::SessionMirror)>,
     /// `board_prefs` read once per board change (or every 3 s), kept by the shell: the render reads it.
     pub(in crate::app) board_prefs_cache: std::cell::RefCell<HashMap<PathBuf, (u64, Instant, moe_host::host::BoardPrefs)>>,
@@ -418,6 +420,7 @@ impl Moe {
             board_version: 0,
             hub,
             board_client: None,
+            want_items: std::cell::RefCell::default(),
             session_client: None,
             hub_shell: hub_shell.clone(),
             write_queue: write::WriteQueue::default(),

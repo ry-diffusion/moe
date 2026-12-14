@@ -198,10 +198,8 @@ fn a_streaming_agent_shows_the_same_through_the_mirror(cx: &mut TestAppContext) 
             events.push(up(json!({"sessionUpdate": "tool_call_update", "toolCallId": "t1", "status": "completed"})));
         }
     }
-    let mut seq = 1;
-    for ev in events {
-        deliver(&m, vcx, id, vec![ev], seq);
-        seq += 1;
+    for (n, ev) in events.into_iter().enumerate() {
+        deliver(&m, vcx, id, vec![ev], n as u64 + 1);
         crate::app::characterization::sync_mirror(&m, vcx);
         m.update(vcx, |m, _| {
             let s = m.sessions().get(id).unwrap();

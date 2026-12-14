@@ -221,6 +221,9 @@ impl Moe {
     pub(super) fn chat(&mut self, p: &Pal, gutter: gpui::Pixels, cx: &mut Context<Self>) -> AnyElement {
         // The mirror (when the host path is on) catches up with the events and pages that arrived since the last frame.
         if self.session_client.is_some() {
+            if let Some(key) = self.current_id().and_then(|id| self.sessions().get(id).map(|s| s.key().to_string())) {
+                self.want_items.borrow_mut().insert(key); // the open conversation: its newest page is fetched now
+            }
             self.sync_session_mirror(cx);
         }
         let Some(sid) = self.current_id() else { return self.hero(p, cx) };
