@@ -431,8 +431,7 @@ mod tests {
         let id = add_session(&m, vcx, "wr-k", "chat", "/tmp/w347");
         let mut client = m.update(vcx, |m, _| {
             let mut t = m.hub.connect();
-            let crate::client::Transport::InProcess(ip) = &mut t;
-            ip.follow_sessions();
+            t.follow_sessions();
             t
         });
         let pull = |m: &gpui::Entity<Moe>, vcx: &mut gpui::VisualTestContext, client: &mut crate::client::Transport| {

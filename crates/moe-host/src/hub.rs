@@ -16,20 +16,48 @@ use moe_proto::{CardView, Command, Envelope, Event, PROTOCOL, ProtoError, Reply,
 
 pub use moe_proto::client::{BoardMirror, Client, FIRST_PAGE, MirrorSession, SessionMirror};
 
-/// How a client reaches a host. The WebSocket variant arrives with the daemon (ADR 0049, phase 2).
+/// How a client reaches a host: this process's own Host ([`Transport::InProcess`]) or a daemon over WebSocket (card #604, ADR 0063).
+/// A screen reads mirrors through [`Client`] and does not tell them apart; what differs (what to follow, how it connects) is a method here.
 pub enum Transport {
     InProcess(InProcess),
+    WebSocket(crate::ws_client::WsClient),
+}
+
+impl Transport {
+    /// Starts following the board. A WebSocket connection follows the board and the sessions from its `hello`, so this is a no-op there.
+    pub fn follow_board(&mut self) {
+        if let Transport::InProcess(c) = self {
+            c.follow_board();
+        }
+    }
+
+    /// Starts following the sessions (see [`Transport::follow_board`]).
+    pub fn follow_sessions(&mut self) {
+        if let Transport::InProcess(c) = self {
+            c.follow_sessions();
+        }
+    }
+
+    /// The in-process half, for the code that is the Host's own (tests, the hub's server).
+    pub fn in_process(&mut self) -> Option<&mut InProcess> {
+        match self {
+            Transport::InProcess(c) => Some(c),
+            Transport::WebSocket(_) => None,
+        }
+    }
 }
 
 impl Client for Transport {
     fn send(&mut self, cmd: Command) -> RequestId {
         match self {
             Transport::InProcess(c) => c.send(cmd),
+            Transport::WebSocket(c) => c.send(cmd),
         }
     }
     fn poll(&mut self) -> Vec<Envelope> {
         match self {
             Transport::InProcess(c) => c.poll(),
+            Transport::WebSocket(c) => c.poll(),
         }
     }
 }
@@ -180,11 +208,16 @@ impl Hub {
 
     /// A client wired to this host with no subscription.
     pub fn connect(&self) -> Transport {
+        Transport::InProcess(self.connect_in_process())
+    }
+
+    /// The in-process half itself, for the code that serves this hub (the daemon's connections, tests): it needs `attach` and `client_id`.
+    pub fn connect_in_process(&self) -> InProcess {
         let mut s = self.lock();
         s.next_client += 1;
         let cid = s.next_client;
         s.clients.insert(cid, ClientState::default());
-        Transport::InProcess(InProcess { hub: self.clone(), cid, board: false, sessions: false })
+        InProcess { hub: self.clone(), cid, board: false, sessions: false }
     }
 
     /// True while a client follows the board; the host skips the change records otherwise.
@@ -524,8 +557,7 @@ mod tests {
     fn a_burst_of_edits_is_one_batch_with_one_board_version() {
         let hub = Hub::default();
         let mut c = hub.connect();
-        let Transport::InProcess(ip) = &mut c;
-        ip.follow_board();
+        c.follow_board();
         hub.card_changed(card(1, Lane::Inbox, false));
         hub.card_changed(card(2, Lane::Inbox, false));
         hub.card_changed(card(1, Lane::Building, false));

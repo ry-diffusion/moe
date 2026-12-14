@@ -122,7 +122,7 @@ mod server {
     use std::thread::JoinHandle;
     use std::time::{Duration, Instant};
 
-    use moe_host::hub::{Client as _, Hub, Transport};
+    use moe_host::hub::{Client as _, Hub};
     use moe_proto::pair::{PairFrame, Paired, PairedFrame};
     use moe_proto::wire::Frame;
     use moe_proto::{Command, CommandFrame, DeviceInfo, DevicesReply, Envelope, ErrorCode, Event, HelloFrame, PROTOCOL, ProtoError, Reply, RequestId, Welcome, WelcomeFrame};
@@ -460,7 +460,7 @@ mod server {
         };
 
         // Attach to the hub: follow, and replay or resync, under one lock; then the welcome goes first.
-        let Transport::InProcess(mut client) = hub.connect();
+        let mut client = hub.connect_in_process();
         let (head_seq, resumed) = client.attach(hello.resume_from, now_ms());
         tracing::info!(device = %session.device_id, client = ?hello.client, version = version.0, head_seq, ?resumed, "client connected");
         let welcome = WelcomeFrame { welcome: Welcome { protocol_min: *served.start(), protocol_max: *served.end(), head_seq } };
