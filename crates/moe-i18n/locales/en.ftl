@@ -945,3 +945,23 @@ set-bot-delete = Delete bot
 set-bot-add = Add a bot
 set-bot-cap = { $n } of { $max } bots of your own
 set-bot-error = Could not save the bots: { $why }
+
+# Sidebar redesign (card #623)
+sb-new = New chat
+sb-today = Today
+sb-yesterday = Yesterday
+sb-week = Last 7 days
+sb-older = Earlier
+sb-running = { $n ->
+    [one] 1 working
+   *[other] { $n } working
+}
+sb-more-folders = Other work folders ({ $n })
+sb-more-folders-open = Hide other work folders
+sb-account-fallback = You
+sb-footer-aria = Account menu: { $name }, bot { $bot }
+sb-footer-talk = Talk to a bot
+sb-footer-archived = Archived ({ $n })
+sb-footer-settings = Settings
+sb-devices = Devices
+sb-card-working = working
