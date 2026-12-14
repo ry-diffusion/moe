@@ -1,7 +1,7 @@
 //! What a screen asks of the shell (card #656). The screens are `impl Ui`; they cannot call `Moe`, so the few things the chat does to the
 //! shell go through this trait, which `Moe` implements. Small on purpose: it grows with the screens that move, one action at a time.
 
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 use gpui::{AnyView, App, Context, Window};
 use moe_proto::client::ItemWindow;
@@ -27,6 +27,12 @@ pub trait ShellActions: Sized + 'static {
     fn jump_to_latest(&mut self, cx: &mut Context<Self>);
     /// A click on a `#123` link of a message: go to that card's session or board.
     fn open_card_ref(&mut self, id: i64, cx: &mut Context<Self>);
+    /// The orchestrator's welcome: a click on the board's counts opens `project`'s board.
+    fn open_board(&mut self, project: PathBuf, cx: &mut Context<Self>);
+    /// The hero's "create" button.
+    fn open_create(&mut self, cx: &mut Context<Self>);
+    /// A suggestion pill: put `text` in the composer and focus it.
+    fn fill_composer(&mut self, text: String, window: &mut Window, cx: &mut Context<Self>);
     /// The popover shown over a card link, built when asked (it needs the shell's data now, the app context to be made).
     fn card_tooltip(&self, id: i64) -> Option<Box<dyn FnOnce(&mut App) -> AnyView>>;
 }

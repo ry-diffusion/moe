@@ -1,19 +1,17 @@
-use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::Duration;
 
 use gpui::{
-    AnyElement, Context, ElementId, FontWeight, Hsla, IntoElement, ObjectFit, div,
+    AnyElement, Context, ElementId, FontWeight, IntoElement, ObjectFit, div,
     img, relative};
 use crate::shimmer::ShimmerText;
 use gpui::component::{h_flex, v_flex};
 use moe_core::{Img, Item};
 
 use crate::app::Moe;
-use crate::ph;
 use crate::spinner::ispinner;
 use crate::theme::{Pal, z};
-use crate::theme::{SP_1, SP_2, SP_3, SP_4, RAD_MD, RAD_LG, TXT_SM, TXT_MD, TXT_BASE, TXT_HEAD, LEAD_BASE};
+use crate::theme::{SP_1, SP_2, SP_3, SP_4, RAD_MD, TXT_MD, TXT_BASE, TXT_HEAD, LEAD_BASE};
 use super::*;
 use moe_proto::client::ItemWindow;
 
@@ -40,118 +38,9 @@ pub(super) use moe_ui::chat::joined_in;
 pub(crate) use moe_ui::chat::{arrivals, list_splice};
 
 impl Moe {
-    /// The orchestrator's welcome: what it does, the board at a glance, ways to start.
-    fn orchestrator_empty(&self, project: PathBuf, p: &Pal, cx: &mut Context<Self>) -> AnyElement {
-        let i = &self.i18n;
-        let p = *p;
-        let count = |l: &str| moe_ui::shell::ShellReads::lane_count(self, &project, l);
-        let stat = |label: String, n: usize, color: Hsla| {
-            v_flex()
-                .items_center()
-                .gap(z(SP_1))
-                .px(z(SP_4))
-                .py(z(SP_3))
-                .rounded(z(RAD_LG))
-                .bg(p.fill)
-                .min_w(z(96.))
-                .child(div().text_size(z(TXT_HEAD)).font_weight(FontWeight::SEMIBOLD).text_color(if n > 0 { color } else { p.subtle }).child(n.to_string()))
-                .child(div().text_size(z(TXT_SM)).text_color(p.subtle).child(label))
-        };
-        let sugs = ["orch-sug-state", "orch-sug-fix", "orch-sug-plan", "orch-sug-review"];
-        let pb = project.clone();
-        v_flex()
-            .flex_1()
-            .items_center()
-            .justify_center()
-            .gap(z(SP_4))
-            .px(z(GUTTER))
-            // enter() spans the width: each piece centers itself inside it.
-            .child(enter(
-                div().flex().justify_center().child(div().size(z(64.)).rounded(z(RAD_LG)).bg(p.acc.opacity(0.14)).flex().items_center().justify_center().child(icon(ph!("tree-structure"), 30., p.acc))),
-                eid("orch-e-i", 0),
-            ))
-            .child(enter(div().text_center().text_size(z(TXT_HEAD)).font_weight(FontWeight::SEMIBOLD).child(i.ta("orch-session", &[("name", self.project_name(&project).into())])), eid("orch-e-t", 0)))
-            .child(enter(div().flex().justify_center().child(div().w_full().max_w(z(560.)).text_center().text_color(p.muted).child(i.t("orch-empty-sub"))), eid("orch-e-s", 0)))
-            .child(enter(
-                h_flex()
-                    .w_full()
-                    .justify_center()
-                    .flex_wrap()
-                    .id("orch-e-board")
-                    .gap(z(SP_2))
-                    .cursor_pointer()
-                    .child(stat(i.t("lane-inbox"), count("inbox"), p.text))
-                    .child(stat(i.t("lane-building"), count("building") + count("validating"), p.acc))
-                    .child(stat(i.t("lane-needs_you"), count("needs_you"), p.amber))
-                    .child(stat(i.t("lane-ready"), count("ready"), p.green))
-                    .on_click(cx.listener(move |this, _, _, cx| this.open_board(pb.clone(), cx))),
-                eid("orch-e-b", 0),
-            ))
-            .child(h_flex().gap(z(SP_2)).flex_wrap().justify_center().max_w(z(640.)).children(sugs.iter().enumerate().map(|(n, k)| {
-                let text = i.t(k);
-                let fill = text.clone();
-                div()
-                    .id(eid("orch-sug", n as u64))
-                    .px(z(SP_3))
-                    .py(z(SP_2))
-                    .rounded(z(999.))
-                    .border_1()
-                    .border_color(p.border)
-                    .text_size(z(TXT_MD))
-                    .text_color(p.muted)
-                    .cursor_pointer()
-                    .hover(move |s| s.bg(p.hover).text_color(p.text))
-                    .child(text)
-                    .on_click(cx.listener(move |this, _, window, cx| {
-                        let v = fill.clone();
-                        this.composer.update(cx, |s, cx| {
-                            s.set_value(v, window, cx);
-                            s.focus(window, cx);
-                        });
-                    }))
-            })))
-            .into_any_element()
-    }
-
-    fn hero(&self, p: &Pal, cx: &mut Context<Self>) -> AnyElement {
-        let i = &self.i18n;
-        let sugs = ["sug-build", "sug-review", "sug-audit", "sug-feature"];
-        let p = *p;
-        v_flex()
-            .flex_1()
-            .items_center()
-            .justify_center()
-            .gap(z(SP_4))
-            .px(z(GUTTER))
-            .child(enter(div().flex().justify_center().child(self.ui.avatar_view(moe_ui::avatar_stage::Slot::Hero, moe_ui::avatar::Character::Moe, f32::from(z(120.)), cx)), eid("hero-i", 0)))
-            .child(enter(div().text_center().text_size(z(TXT_HEAD)).font_weight(FontWeight::SEMIBOLD).child(i.t("hero-title")), eid("hero-t", 0)))
-            .child(enter(div().text_center().text_color(p.muted).child(i.ta("hero-sub-in", &[("name", self.cwd.file_name().map_or_default(|n| n.to_string_lossy().into_owned()).into())])), eid("hero-s", 0)))
-            .child(h_flex().gap(z(SP_2)).flex_wrap().justify_center().children(sugs.iter().enumerate().map(|(n, k)| {
-                let text = i.t(k);
-                let fill = text.clone();
-                div()
-                    .id(eid("sug", n as u64))
-                    .px(z(SP_3))
-                    .py(z(SP_2))
-                    .rounded(z(999.))
-                    .border_1()
-                    .border_color(p.border)
-                    .text_size(z(TXT_MD))
-                    .text_color(p.muted)
-                    .cursor_pointer()
-                    .hover(move |s| s.bg(p.hover).text_color(p.text))
-                    .child(text)
-                    .on_click(cx.listener(move |this, _, window, cx| {
-                        let v = fill.clone();
-                        this.composer.update(cx, |s, cx| {
-                            s.set_value(v, window, cx);
-                            s.focus(window, cx);
-                        });
-                    }))
-                    .with_animation(eid("sug-in", n as u64), moe_ui::motion::stagger(n), gpui::Styled::opacity)
-            })))
-            .child(gpui::component::button::Button::new("hero-create").label(i.t("create-hero")).on_click(cx.listener(|this, _, _, cx| this.open_create(cx))))
-            .into_any_element()
+    /// The hero of a new conversation (the `Ui` draws it; the working folder's name comes from here).
+    fn hero_view(&self, p: &Pal, cx: &mut Context<Self>) -> AnyElement {
+        self.ui.hero(&self.i18n, self.cwd.file_name().map_or_default(|n| n.to_string_lossy().into_owned()), p, cx)
     }
 
     pub(super) fn chat(&mut self, p: &Pal, gutter: gpui::Pixels, cx: &mut Context<Self>) -> AnyElement {
@@ -162,8 +51,8 @@ impl Moe {
             }
             self.sync_session_mirror(cx);
         }
-        let Some(sid) = self.current_id() else { return self.hero(p, cx) };
-        let Some(s) = self.sessions().get(sid) else { return self.hero(p, cx) };
+        let Some(sid) = self.current_id() else { return self.hero_view(p, cx) };
+        let Some(s) = self.sessions().get(sid) else { return self.hero_view(p, cx) };
         if !s.transcript_loaded() {
             return v_flex().flex_1().items_center().justify_center().child(div().text_color(p.muted).child(self.i18n.t("loading-conversation"))).into_any_element();
         }
@@ -171,12 +60,12 @@ impl Moe {
         let win = self.items_of(s);
         let (n_items, skey) = (win.len(), s.key().to_string());
         if win.is_empty() && !s.connecting() {
-            return self.hero(p, cx);
+            return self.hero_view(p, cx);
         }
         // An orchestrator nobody has talked to yet (or just /clear-ed): its own welcome.
         if s.role() == "coordinator" && !s.running() && !s.connecting() && win.iter().all(|it| matches!(it, Item::User { system: Some(_), .. })) {
             let cwd = s.cwd().to_path_buf();
-            return self.orchestrator_empty(cwd, p, cx);
+            return self.ui.orchestrator_empty(&self.i18n, self, cwd.clone(), self.project_name(&cwd), p, cx);
         }
         let gutter_px = gutter;
         let p = *p;

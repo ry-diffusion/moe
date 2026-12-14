@@ -133,6 +133,21 @@ impl moe_ui::shell::ShellActions for Moe {
         Moe::jump_to_latest(self, cx);
     }
 
+    fn open_board(&mut self, project: std::path::PathBuf, cx: &mut Context<Self>) {
+        Moe::open_board(self, project, cx);
+    }
+
+    fn open_create(&mut self, cx: &mut Context<Self>) {
+        Moe::open_create(self, cx);
+    }
+
+    fn fill_composer(&mut self, text: String, window: &mut Window, cx: &mut Context<Self>) {
+        self.composer.update(cx, |s, cx| {
+            s.set_value(text, window, cx);
+            s.focus(window, cx);
+        });
+    }
+
     fn open_card_ref(&mut self, id: i64, cx: &mut Context<Self>) {
         Moe::open_card_ref(self, id, cx);
     }
