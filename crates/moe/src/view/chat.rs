@@ -224,6 +224,7 @@ impl Moe {
                     }))
                     .with_animation(eid("sug-in", n as u64), moe_ui::motion::stagger(n), gpui::Styled::opacity)
             })))
+            .child(gpui::component::button::Button::new("hero-create").label(i.t("create-hero")).on_click(cx.listener(|this, _, _, cx| this.open_create(cx))))
             .into_any_element()
     }
 

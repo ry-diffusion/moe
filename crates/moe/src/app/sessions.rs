@@ -30,6 +30,9 @@ pub fn drop_selection(selected: &mut HashSet<u64>, anchor: &mut Option<u64>, gon
 impl Moe {
     /// What the main area shows now.
     pub fn current_screen(&self) -> Screen {
+        if self.create.is_some() {
+            return Screen::Create;
+        }
         match (&self.board, self.current()) {
             (Some(p), _) => Screen::Board(p.clone()),
             (None, Some(s)) => Screen::Session(s.key().to_string()),
@@ -41,7 +44,7 @@ impl Moe {
     fn screen_is_live(&self, screen: &Screen) -> bool {
         match screen {
             Screen::Session(key) => self.sessions().by_key(key).is_some(),
-            Screen::Board(_) | Screen::NewChat => true,
+            Screen::Board(_) | Screen::NewChat | Screen::Create => true,
         }
     }
 
@@ -84,7 +87,9 @@ impl Moe {
                 }
             }
             Screen::Board(project) => self.show_board(project.clone(), cx),
+            Screen::Create => self.show_create(cx),
             Screen::NewChat => {
+                self.create = None;
                 self.door_set_current(None);
                 self.board = None;
                 cx.notify();
@@ -452,6 +457,7 @@ impl Moe {
     /// Opens a session without touching the back/forward history.
     pub(super) fn show(&mut self, id: u64, cx: &mut Context<Self>) {
         self.board = None;
+        self.create = None;
         self.door_set_current(Some(id));
         self.ensure_loaded(id, cx);
         if let Some(cwd) = self.sessions().get(id).map(|s| s.cwd().to_path_buf()) {
