@@ -151,9 +151,12 @@ fn diff_sessions(host: &Host, seen: &mut std::collections::HashMap<String, SeenS
     use moe_proto::Event;
     let mut out = Vec::new();
     for s in &host.sessions {
-        let quick = (s.t.items.rev(), s.parent, s.cwd.clone(), s.transcript_loaded);
+        // The idle path compares by reference: nothing is cloned or allocated for a session that did not change.
         if let Some(old) = seen.get(&s.key)
-            && old.quick == quick
+            && old.quick.0 == s.t.items.rev()
+            && old.quick.1 == s.parent
+            && old.quick.2 == s.cwd
+            && old.quick.3 == s.transcript_loaded
             && old.info.title == s.display_title()
             && old.info.turns == s.t.usage.turns
             && old.info.tokens == s.t.usage.tokens
@@ -161,6 +164,7 @@ fn diff_sessions(host: &Host, seen: &mut std::collections::HashMap<String, SeenS
         {
             continue;
         }
+        let quick = (s.t.items.rev(), s.parent, s.cwd.clone(), s.transcript_loaded);
         let info = host.session_info(s, Some(crate::mcp_rules::LAST_MESSAGE_CUT));
         let s: &dyn moe_proto::SessionRead = s;
         let (items, key) = (&s.transcript().items, info.session_id.clone());
