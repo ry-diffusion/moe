@@ -988,7 +988,7 @@ impl Moe {
         let sessions = &self.snap.sessions;
         let kids = sessions
             .iter()
-            .filter(|s| s.parent == Some(sid) && !s.archived && s.role != "side")
+            .filter(|s| s.parent == Some(sid) && !s.archived && !moe_core::is_side(&s.role))
             .map(|s| (s.id, s.display_title().to_string(), s.status(), s.working()))
             .collect();
         let tasks = sessions.iter().find(|s| s.id == sid).map_or_default(|s| s.t.tasks.clone());

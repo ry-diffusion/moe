@@ -59,8 +59,7 @@ impl Host {
 
     /// Who made an MCP call, proven by its token (see `authenticate_checked`).
     pub fn authenticate_call(&self, tool: &str, from: Option<&str>, token: Option<&str>) -> Caller {
-        let roles: Vec<String> = self.sessions.iter().map(|s| self.mcp_role_of(s.id, &s.role)).collect();
-        let sessions: Vec<(u64, &str, &str)> = self.sessions.iter().zip(&roles).map(|(s, r)| (s.id, s.key.as_str(), r.as_str())).collect();
+        let sessions: Vec<(u64, &str, &str)> = self.sessions.iter().map(|s| (s.id, s.key.as_str(), s.role.as_str())).collect();
         let tokens = crate::store::read("session tokens", moe_db::Db::session_tokens);
         let c = authenticate_checked(&sessions, tokens.as_deref(), from, token);
         if c.session.is_none() {

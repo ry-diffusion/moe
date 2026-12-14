@@ -47,7 +47,7 @@ pub fn search_sessions(sessions: &[Session], query: &str, limit: usize) -> Vec<S
     }
     let mut hits = vec![];
     for s in sessions {
-        if s.role == "side" {
+        if moe_core::is_side(&s.role) {
             continue;
         }
         let title = s.display_title().to_string();
@@ -117,7 +117,7 @@ pub fn refresh_snapshots<'a>(snaps: &mut Vec<SnapSession>, sessions: impl IntoIt
             branch: s.branch_name.clone(),
             folder: s.folder(),
             archived: s.archived,
-            side: s.role == "side",
+            side: moe_core::is_side(&s.role),
             texts,
             fp,
         });

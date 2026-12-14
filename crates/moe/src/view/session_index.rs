@@ -34,7 +34,7 @@ impl<'a> SessionIndex<'a> {
         for s in all {
             ix.by_id.insert(s.id(), s);
             if let Some(parent) = s.parent()
-                && s.role() != "side"
+                && !moe_core::is_side(s.role())
             {
                 ix.children.entry(parent).or_default().push(s);
             }
@@ -139,10 +139,10 @@ pub(crate) mod tests {
 
     // The scans the sidebar did per row before the index; kept here as the reference the index must agree with.
     fn old_children(all: &[Session], id: u64) -> Vec<u64> {
-        all.iter().filter(|c| c.parent() == Some(id) && c.role() != "side").map(|s| s.id).collect()
+        all.iter().filter(|c| c.parent() == Some(id) && !moe_core::is_side(c.role())).map(|s| s.id).collect()
     }
     fn old_agents(all: &[Session], cid: u64) -> Vec<u64> {
-        all.iter().filter(|w| w.parent() == Some(cid) && !w.archived() && w.role() != "side").map(|s| s.id).collect()
+        all.iter().filter(|w| w.parent() == Some(cid) && !w.archived() && !moe_core::is_side(w.role())).map(|s| s.id).collect()
     }
     fn old_chat_groups(all: &[Session], proj: &Path, wts: &[moe_host::projects::Worktree]) -> Vec<(PathBuf, String, bool)> {
         let mut groups: Vec<(PathBuf, String, bool)> = vec![];

@@ -423,7 +423,7 @@ impl Host {
     pub fn cut_sessions_asleep(&mut self, agent: AgentKind, profile: Option<&str>) -> (usize, BTreeSet<PathBuf>) {
         let mut projects = BTreeSet::new();
         let mut n = 0;
-        for s in self.sessions.iter_mut().filter(|s| !s.archived && s.role != "side" && s.agent == agent && s.profile_id.as_deref() == profile) {
+        for s in self.sessions.iter_mut().filter(|s| !s.archived && !moe_core::is_side(&s.role) && s.agent == agent && s.profile_id.as_deref() == profile) {
             n += 1;
             s.sleep_cut |= s.turn_active();
             if let Some(c) = s.card_id.and_then(|c| crate::store::read("card", |db| db.card(c)))

@@ -138,7 +138,7 @@ pub fn step(st: &mut State, inp: &Input) -> (Vec<Note>, usize) {
 
 /// Side chats live in a panel and are never `current`: they would stay "off screen" and "unseen" forever.
 fn listed(archived: bool, role: &str) -> bool {
-    !archived && role != "side"
+    !archived && !moe_core::is_side(role)
 }
 
 /// Whose turn end Autopilot makes routine: workers and reviewers, and the orchestrator when the

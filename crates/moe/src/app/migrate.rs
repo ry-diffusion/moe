@@ -118,7 +118,7 @@ impl Moe {
         let count = self
             .sessions()
             .all()
-            .filter(|s| !s.archived() && s.role() != "side" && Self::agent_of(*s) == from_agent && s.profile_id() == from_profile)
+            .filter(|s| !s.archived() && !moe_core::is_side(s.role()) && Self::agent_of(*s) == from_agent && s.profile_id() == from_profile)
             .count();
         if count == 0 {
             return;
@@ -222,7 +222,7 @@ impl Moe {
                 let ids: Vec<(u64, Option<String>)> = self
                     .sessions()
                     .all()
-                    .filter(|s| !s.archived() && s.role() != "side" && Self::agent_of(*s) == agent && s.profile_id() == from_p.as_deref())
+                    .filter(|s| !s.archived() && !moe_core::is_side(s.role()) && Self::agent_of(*s) == agent && s.profile_id() == from_p.as_deref())
                     .map(|s| (s.id(), s.model().map(str::to_string)))
                     .collect();
                 for (id, model) in ids {
