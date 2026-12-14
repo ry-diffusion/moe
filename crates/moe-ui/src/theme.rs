@@ -3,6 +3,8 @@
 use gpui::{App, BoxShadow, Hsla, Window, point, px, rgb};
 use gpui::component::{ActiveTheme, Theme};
 
+pub use crate::scale::*;
+
 /// Workspace zoom, shared by the chat, sidebar, and native panels.
 pub const ZOOM: f32 = 1.2;
 

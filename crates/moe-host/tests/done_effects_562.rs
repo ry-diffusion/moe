@@ -3,6 +3,8 @@
 //! speaking ACP) as the coordinator, once as the app's Host and once as the daemon's (`headless`), and compares the database and what the
 //! agent was told. The store is the in-memory one (`test_db.rs`); the actor is awaited by its mailbox or its `Change::Done`, never by a sleep.
 //! This binary owns the store: its tests run one at a time.
+// The fakes (gh, agents) are `#!/bin/sh` scripts with unix modes: unix only.
+#![cfg(unix)]
 
 use std::sync::Mutex;
 use std::time::Duration;

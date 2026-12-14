@@ -19,6 +19,7 @@ pub mod agent_event;
 pub mod attribution;
 pub mod bot_reply;
 pub mod bots;
+pub mod participants;
 pub mod board;
 pub mod checkpoint;
 pub mod check_watches;

@@ -10,6 +10,7 @@ use moe_core::{Artifact, ChartKind, ChartSpec, Diff, Img};
 use crate::app::Moe;
 use crate::ph;
 use crate::theme::{Pal, z};
+use crate::theme::{SP_1, SP_2, SP_3, SP_4, RAD_SM, RAD_MD, RAD_LG, ROW_LIST, ROW_MAIN, TXT_SM, TXT_MD, TXT_BASE};
 use super::*;
 
 pub(super) fn artifact_icon(kind: &str) -> &'static str {
@@ -43,13 +44,13 @@ pub(super) fn chart_view(c: &ChartSpec, key: u64, p: &Pal) -> AnyElement {
     };
     v_flex()
         .w_full()
-        .gap(z(8.))
-        .p(z(14.))
-        .rounded(z(12.))
+        .gap(z(SP_2))
+        .p(z(SP_4))
+        .rounded(z(RAD_LG))
         .border_1()
         .border_color(p.border)
         .bg(p.card)
-        .when_some(c.title.clone(), |d, t| d.child(div().text_size(z(14.)).font_weight(FontWeight::MEDIUM).child(t)))
+        .when_some(c.title.clone(), |d, t| d.child(div().text_size(z(TXT_BASE)).font_weight(FontWeight::MEDIUM).child(t)))
         .child(div().w_full().h(z(240.)).child(chart))
         .into_any_element()
 }
@@ -83,11 +84,11 @@ pub(super) fn svg_view(src: &str, max: f32) -> AnyElement {
 pub(super) fn mermaid_view(src: &str, p: &Pal, mono: SharedString) -> AnyElement {
     v_flex()
         .w_full()
-        .rounded(z(8.))
+        .rounded(z(RAD_MD))
         .border_1()
         .border_color(p.border)
-        .child(div().px(z(12.)).py(z(6.)).border_b_1().border_color(p.line).text_size(z(12.)).text_color(p.subtle).child("mermaid"))
-        .child(div().px(z(12.)).py(z(10.)).font_family(mono).text_size(z(13.)).text_color(p.muted).child(src.to_string()))
+        .child(div().px(z(SP_3)).py(z(SP_2)).border_b_1().border_color(p.line).text_size(z(TXT_SM)).text_color(p.subtle).child("mermaid"))
+        .child(div().px(z(SP_3)).py(z(SP_3)).font_family(mono).text_size(z(TXT_MD)).text_color(p.muted).child(src.to_string()))
         .into_any_element()
 }
 
@@ -96,7 +97,7 @@ pub(super) struct ImgPreview(pub(super) Arc<gpui::Image>, pub(super) Pal);
 
 impl Render for ImgPreview {
     fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
-        div().p(z(4.)).rounded(z(10.)).bg(self.1.card).border_1().border_color(self.1.border).shadow(self.1.card_shadow())
+        div().p(z(SP_1)).rounded(z(RAD_MD)).bg(self.1.card).border_1().border_color(self.1.border).shadow(self.1.card_shadow())
             .child(img(self.0.clone()).max_w(z(320.)).max_h(z(320.)).object_fit(ObjectFit::Contain))
     }
 }
@@ -132,9 +133,9 @@ pub(super) fn diff_view(df: &Diff, path: String, p: &Pal) -> impl IntoElement {
     v_flex()
         .border_t_1()
         .border_color(p.line)
-        .child(div().px(z(12.)).py(z(6.)).text_color(p.subtle).child(path))
-        .children(removed.into_iter().map(move |l| div().px(z(12.)).bg(p.red.opacity(0.10)).text_color(p.red).child(l)))
-        .children(added.into_iter().map(move |l| div().px(z(12.)).bg(p.green.opacity(0.10)).text_color(p.green).child(l)))
+        .child(div().px(z(SP_3)).py(z(SP_2)).text_color(p.subtle).child(path))
+        .children(removed.into_iter().map(move |l| div().px(z(SP_3)).bg(p.red.opacity(0.10)).text_color(p.red).child(l)))
+        .children(added.into_iter().map(move |l| div().px(z(SP_3)).bg(p.green.opacity(0.10)).text_color(p.green).child(l)))
 }
 
 impl Moe {
@@ -151,21 +152,21 @@ impl Moe {
             .id(SharedString::from(format!("art-{sid}-{id}-{version}")))
             .w(z(332.))
             .max_w_full()
-            .p(z(10.))
-            .gap(z(10.))
-            .rounded(z(8.))
+            .p(z(SP_3))
+            .gap(z(SP_3))
+            .rounded(z(RAD_MD))
             .border_1()
             .border_color(if open { p.acc } else { p.border })
             .bg(p.card)
             .cursor_pointer()
             .hover(move |st| st.border_color(p.subtle))
-            .child(div().size(z(31.)).flex_none().rounded(z(6.)).bg(p.sel).flex().items_center().justify_center().child(icon(artifact_icon(&a.kind), 16., p.acc)))
+            .child(div().size(z(ROW_LIST)).flex_none().rounded(z(RAD_SM)).bg(p.sel).flex().items_center().justify_center().child(icon(artifact_icon(&a.kind), 16., p.acc)))
             .child(
                 v_flex()
                     .min_w_0()
                     .flex_1()
-                    .child(div().truncate().text_size(z(15.)).font_weight(FontWeight::MEDIUM).child(a.title.clone()))
-                    .child(div().text_size(z(13.)).text_color(p.subtle).child(format!("{} · v{}", i.t(&format!("art-{}", a.kind)), a.version))),
+                    .child(div().truncate().text_size(z(TXT_BASE)).font_weight(FontWeight::MEDIUM).child(a.title.clone()))
+                    .child(div().text_size(z(TXT_MD)).text_color(p.subtle).child(format!("{} · v{}", i.t(&format!("art-{}", a.kind)), a.version))),
             )
             .on_click(cx.listener(move |this, _, _, cx| {
                 this.show_artifact(sid, id2.clone(), Some(version), cx);
@@ -196,13 +197,13 @@ impl Moe {
             "mermaid" => mermaid_view(&a.content, &p, mono.clone()),
             "diff" => v_flex()
                 .font_family(mono.clone())
-                .text_size(z(13.))
+                .text_size(z(TXT_MD))
                 .children(a.content.lines().map(|l| {
                     let c = if l.starts_with('+') && !l.starts_with("+++") { Some(p.green) } else if l.starts_with('-') && !l.starts_with("---") { Some(p.red) } else { None };
-                    div().px(z(8.)).when_some(c, |d, c| d.text_color(c).bg(c.opacity(0.08))).child(l.to_string())
+                    div().px(z(SP_2)).when_some(c, |d, c| d.text_color(c).bg(c.opacity(0.08))).child(l.to_string())
                 }))
                 .into_any_element(),
-            "code" | "html" => div().font_family(mono.clone()).text_size(z(13.)).child(a.content.clone()).into_any_element(),
+            "code" | "html" => div().font_family(mono.clone()).text_size(z(TXT_MD)).child(a.content.clone()).into_any_element(),
             _ => TextView::markdown("art-md", a.content.clone()).selectable(true).into_any_element(),
         };
         let (cid, copy_text) = (a.id.clone(), a.content.clone());
@@ -217,13 +218,13 @@ impl Moe {
                 .min_h_0()
                 .child(
                     h_flex()
-                        .h(z(35.))
+                        .h(z(ROW_MAIN))
                         .flex_none()
-                        .px(z(10.))
-                        .gap(z(6.))
+                        .px(z(SP_3))
+                        .gap(z(SP_2))
                         .border_b_1()
                         .border_color(p.line)
-                        .child(div().flex_1().min_w_0().truncate().text_size(z(14.)).font_weight(FontWeight::MEDIUM).child(a.title.clone()))
+                        .child(div().flex_1().min_w_0().truncate().text_size(z(TXT_BASE)).font_weight(FontWeight::MEDIUM).child(a.title.clone()))
                         .when(artifacts.len() > 1, |d| d.child(
                             Button::new("art-switch").ghost().xsmall().icon(Icon::empty().path(ph!("caret-down")))
                                 .tooltip(i.t("art-switch"))
@@ -257,7 +258,7 @@ impl Moe {
                             cx.write_to_clipboard(gpui::ClipboardItem::new_string(copy_text.clone()));
                         })),
                 )
-                .child(div().id("art-body").flex_1().min_h_0().overflow_y_scroll().p(z(16.)).text_size(z(14.)).child(body))
+                .child(div().id("art-body").flex_1().min_h_0().overflow_y_scroll().p(z(SP_4)).text_size(z(TXT_BASE)).child(body))
                 .into_any_element(),
         )
     }

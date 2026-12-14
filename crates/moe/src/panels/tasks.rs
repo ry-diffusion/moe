@@ -7,6 +7,7 @@ use moe_core::{BgTask, TaskStatus};
 use crate::app::Moe;
 use crate::ph;
 use crate::theme::{Pal, z};
+use crate::theme::{SP_1, SP_2, SP_3, SP_4, SP_5, SP_6, RAD_SM, ROW_LIST, ROW_MAIN, TXT_SM, TXT_MD, TXT_BASE};
 use super::*;
 
 /// Tasks depth-first under their parents, as (depth, index); a task whose parent isn't listed
@@ -60,22 +61,22 @@ impl Moe {
     pub(super) fn tasks_panel(&mut self, sid: u64, p: &Pal, cx: &mut Context<Self>) -> AnyElement {
         let p = *p;
         let (kids, tasks) = self.door_tasks_panel(sid);
-        let mut list = v_flex().gap(z(2.)).p(z(8.));
+        let mut list = v_flex().gap(z(SP_1)).p(z(SP_2));
         if kids.is_empty() && tasks.is_empty() {
-            list = list.child(div().p(z(12.)).text_size(z(13.)).text_color(p.subtle).child(self.i18n.t("tasks-none")));
+            list = list.child(div().p(z(SP_3)).text_size(z(TXT_MD)).text_color(p.subtle).child(self.i18n.t("tasks-none")));
         }
         for (id, title, status, busy) in kids {
             list = list.child(
                 h_flex()
                     .id(SharedString::from(format!("task-{id}")))
-                    .h(z(32.))
-                    .px(z(8.))
-                    .gap(z(8.))
-                    .rounded(z(6.))
+                    .h(z(ROW_LIST))
+                    .px(z(SP_2))
+                    .gap(z(SP_2))
+                    .rounded(z(RAD_SM))
                     .cursor_pointer()
                     .hover(move |st| st.bg(p.hover))
-                    .text_size(z(13.))
-                    .child(div().size(z(7.)).rounded_full().bg(if busy { p.acc } else { p.subtle }))
+                    .text_size(z(TXT_MD))
+                    .child(div().size(z(SP_2)).rounded_full().bg(if busy { p.acc } else { p.subtle }))
                     .child(div().flex_1().min_w_0().truncate().child(title))
                     .child(div().text_color(p.subtle).child(status))
                     .on_click(cx.listener(move |this, _, _, cx| this.select(id, cx))),
@@ -85,7 +86,7 @@ impl Moe {
         // "Running" and a foldable "Finished", each task followed by its children.
         let now = moe_core::now_ms();
         let tree = task_tree(&tasks);
-        let mut sections = v_flex().min_w_0().px(z(12.)).py(z(12.)).gap(z(32.));
+        let mut sections = v_flex().min_w_0().px(z(SP_3)).py(z(SP_3)).gap(z(SP_6));
         for running in [true, false] {
             let mut rows: Vec<(usize, &BgTask)> = vec![];
             let mut in_section = false;
@@ -101,7 +102,7 @@ impl Moe {
                 continue;
             }
             let closed = !running && self.panels.tasks_done_closed;
-            let mut head = h_flex().id(if running { "bg-running" } else { "bg-finished" }).h(z(24.)).px(z(6.)).gap(z(4.)).text_size(z(12.)).font_weight(FontWeight::MEDIUM).text_color(p.subtle).child(self.i18n.t(if running { "tasks-running" } else { "tasks-finished" }));
+            let mut head = h_flex().id(if running { "bg-running" } else { "bg-finished" }).h(z(SP_5)).px(z(SP_2)).gap(z(SP_1)).text_size(z(TXT_SM)).font_weight(FontWeight::MEDIUM).text_color(p.subtle).child(self.i18n.t(if running { "tasks-running" } else { "tasks-finished" }));
             if !running {
                 head = head.cursor_pointer().child(crate::view::icon(if closed { ph!("caret-right") } else { ph!("caret-down") }, 12., p.subtle)).on_click(cx.listener(|this, _, _, cx| {
                     this.panels.tasks_done_closed = !this.panels.tasks_done_closed;
@@ -140,28 +141,28 @@ impl Moe {
             TaskStatus::Stopped => Some((i.t("tasks-stopped"), p.subtle)),
             _ => None,
         };
-        let pad = z(6. + 20. * depth as f32);
+        let pad = z(SP_2 + SP_5 * depth as f32);
         let tid = t.id.clone();
         let row = h_flex()
             .id(SharedString::from(format!("bg-{}", t.id)))
-            .h(z(36.))
+            .h(z(ROW_MAIN))
             .w_full()
             .min_w_0()
-            .gap(z(4.))
+            .gap(z(SP_1))
             .pl(pad)
-            .pr(z(6.))
-            .rounded(z(6.))
+            .pr(z(SP_2))
+            .rounded(z(RAD_SM))
             .cursor_pointer()
             .hover(move |st| st.bg(p.hover))
-            .text_size(z(if top { 14. } else { 12. }))
+            .text_size(z(if top { TXT_BASE } else { TXT_SM }))
             .text_color(if top { p.text } else { p.subtle })
             .child(crate::view::icon(if open { ph!("caret-down") } else { ph!("caret-right") }, 12., p.subtle))
             .child(div().flex_1().min_w_0().truncate().child(moe_core::one_line(&t.title)))
             .child(
                 h_flex()
                     .flex_none()
-                    .gap(z(6.))
-                    .text_size(z(12.))
+                    .gap(z(SP_2))
+                    .text_size(z(TXT_SM))
                     .text_color(p.subtle)
                     .when_some(status, |d, (s, c)| d.child(div().text_color(c).child(s)))
                     .child(crate::view::secs_text(t.elapsed_ms(now) / 1000)),
@@ -178,7 +179,7 @@ impl Moe {
             } else {
                 t.summary.clone()
             };
-            div().pl(pad + z(16.)).pr(z(6.)).pb(z(8.)).text_size(z(12.)).text_color(p.subtle).child(text)
+            div().pl(pad + z(SP_4)).pr(z(SP_2)).pb(z(SP_2)).text_size(z(TXT_SM)).text_color(p.subtle).child(text)
         });
         v_flex().child(row).children(body).into_any_element()
     }

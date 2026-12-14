@@ -1108,3 +1108,39 @@ set-connect-unavailable = That is not possible remotely yet.
 set-connect-forbidden = This device may only read.
 set-connect-notfound = That session or card is not on the host.
 set-connect-failed = It did not go through: { $why }
+
+# The Chat | Code tabs (card #647)
+tab-chat = Chat
+tab-code = Code
+chats = Chats
+chats-empty = No chats yet. Write below to start one.
+group-badge-project = Project
+group-badge-fujoshi = Chat companion
+group-unknown = There is no project called "{ $name }" here.
+group-empty-ask = Write what you want from { $name } after its name.
+from-chat = from chat { $chat }
+
+# The group chat, like a channel (card #647)
+group-placeholder = Talk in { $name }
+group-new-chat = a new chat
+group-copy = Copy
+group-reply = Reply
+group-open-code = Open in Code
+group-replying = Replying to
+group-tools = { $n ->
+    [one] used 1 tool
+   *[other] used { $n } tools
+}
+group-typing-one = { $name } is typing…
+group-typing-two = { $a } and { $b } are typing…
+group-typing-many = Several are typing…
+
+# What the chat says when a participant cannot answer (card #647)
+bot-still-answering = @{ $name } is still answering the last request.
+bot-failed = @{ $name }: { $why }
+bot-no-answer = no answer
+bot-hops-stopped = They stopped after { $n } hand-overs; write again to go on.
+bot-same-again = @{ $from } asked @{ $to } the same thing again; stopped.
+group-members = Members — { $n }
+group-working = Working
+group-free = Free

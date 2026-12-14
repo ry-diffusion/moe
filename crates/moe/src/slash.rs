@@ -13,7 +13,11 @@ impl Moe {
             return vec![];
         }
         let text = self.composer.read(cx).value().to_string();
-        let Some((mark, q)) = popup(&text) else { return vec![] };
+        let Some((mark, q, at)) = self.popup_of(&text) else { return vec![] };
+        if mark == '@' && at.is_some() {
+            // A group chat (card #647): "@" lists the participants you can call, the projects and the Fujoshi.
+            return self.group_items(q);
+        }
         if mark == '@' {
             // The bots come first and need no listing; the files wait for theirs (card #616).
             let bots: Vec<&str> = moe_host::bots::matching(self.door_bots(), q).into_iter().map(|b| b.name.as_str()).collect();
@@ -43,8 +47,11 @@ impl Moe {
     pub fn slash_pick(&mut self, idx: usize, window: &mut Window, cx: &mut Context<Self>) {
         let Some(c) = self.slash_items(cx).into_iter().nth(idx) else { return };
         let text = self.composer.read(cx).value().to_string();
-        let mark = popup(&text).map_or('/', |(m, _)| m);
-        let value = complete(&text, mark, &c.name);
+        let (mark, at) = self.popup_of(&text).map_or(('/', None), |(m, _, at)| (m, at));
+        let value = match at {
+            Some(at) => format!("{}@{} ", &text[..at], c.name),
+            None => complete(&text, mark, &c.name),
+        };
         self.ui.slash_close();
         self.composer.update(cx, |s, cx| {
             crate::app::fill_composer(s, value, window, cx);

@@ -197,3 +197,37 @@ fn cpu_while_revealing_and_when_idle(cx: &mut gpui::TestAppContext) {
     let idle = cpu().saturating_sub(t1) / 300;
     eprintln!("CPU621: reveal {frames} frames, {reveal:?}/frame; baseline (no reveal) {baseline:?}/frame; idle after the end {idle:?}/frame");
 }
+
+/// A participant's reply arrives whole (card #647): the one that comes in while the chat is open is revealed like an answer that streams, the ones
+/// it already had are drawn whole, and Reduce motion draws it whole.
+#[gpui::test]
+fn a_reply_that_arrives_in_a_group_chat_is_revealed_and_an_old_one_is_not(cx: &mut gpui::TestAppContext) {
+    let (m, vcx, sid) = setup(cx, false, true);
+    let reply = |text: &str| Item::BotReply { bot: "fujoshi".into(), name: "Fujoshi".into(), avatar: None, text: text.into(), at: 1, tools: 0 };
+    let drawn_reply = |m: &gpui::Entity<crate::app::Moe>, vcx: &mut gpui::VisualTestContext| {
+        m.update(vcx, |m, _| {
+            let s = m.sessions().get(sid).unwrap();
+            let win = m.items_of(s);
+            let idx = (0..win.len()).rev().find(|&i| matches!(win.get(i), Some(Item::BotReply { .. }))).unwrap();
+            let Some(Item::BotReply { text, .. }) = win.get(idx) else { unreachable!() };
+            (m.revealed_len(sid, idx, text), text.len())
+        })
+    };
+    let add = |m: &gpui::Entity<crate::app::Moe>, vcx: &mut gpui::VisualTestContext, it: Item| {
+        m.update(vcx, |m, cx| {
+            m.session_mut(sid).unwrap().t.items.push(it);
+            cx.notify();
+        });
+        vcx.run_until_parked();
+    };
+    frame(&m, vcx); // the chat is open: this is its first frame
+    add(&m, vcx, reply(&"first reply ".repeat(30)));
+    frame(&m, vcx);
+    let (shown, len) = drawn_reply(&m, vcx);
+    assert!(shown < len, "the reply that arrived while the chat was open is being revealed ({shown}/{len})");
+    for _ in 0..200 {
+        frame(&m, vcx);
+    }
+    let (shown, len) = drawn_reply(&m, vcx);
+    assert_eq!(shown, len, "and ends whole");
+}

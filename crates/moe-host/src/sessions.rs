@@ -259,7 +259,7 @@ mod tests {
     fn a_bot_reply_is_in_the_markdown_under_its_name() {
         let items = [
             Item::User { text: "hi".into(), images: vec![], files: vec![], at: 0, system: None },
-            Item::BotReply { bot: "fujoshi".into(), name: "Fujoshi".into(), avatar: None, text: "oi!".into() },
+            Item::BotReply { bot: "fujoshi".into(), name: "Fujoshi".into(), avatar: None, text: "oi!".into(), at: 0, tools: 0 },
             Item::Agent { text: "ok".into(), images: vec![] },
         ];
         assert_eq!(items_markdown(items.iter()), "**You:** hi\n\n**@Fujoshi:** oi!\n\nok\n\n");

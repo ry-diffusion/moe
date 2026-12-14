@@ -9,6 +9,7 @@ use gpui::component::{Icon, TitleBar, h_flex};
 use crate::app::{Moe, TranscriptView};
 use crate::ph;
 use crate::theme::{Pal, z};
+use crate::theme::{SP_1, SP_2, SP_3, SP_5, RAD_SM, RAD_MD, TXT_SM, TXT_MD, TXT_BASE, GLYPH_LG};
 use super::*;
 
 /// Cached list of installed external editors (avoids per-frame filesystem lookups).
@@ -36,9 +37,9 @@ pub(super) fn cds_icon_btn(
     };
     div()
         .id(id)
-        .size(z(27.))
+        .size(z(GLYPH_LG))
         .flex_none()
-        .rounded(z(7.))
+        .rounded(z(RAD_SM))
         .flex()
         .items_center()
         .justify_center()
@@ -106,18 +107,18 @@ impl Moe {
             div().w(z(320.)).max_w_full().child(gpui::component::input::Input::new(&self.rename_input).small()).into_any_element()
         } else {
             h_flex()
-                .gap(z(7.))
+                .gap(z(SP_2))
                 .min_w_0()
                 .when(has_session || self.board.is_some(), |d| d
-                    .child(div().min_w_0().max_w(z(114.)).truncate().text_size(z(12.)).text_color(p.subtle).child(project))
-                    .child(div().flex_none().text_size(z(13.)).text_color(p.subtle).child("/")))
+                    .child(div().min_w_0().max_w(z(114.)).truncate().text_size(z(TXT_SM)).text_color(p.subtle).child(project))
+                    .child(div().flex_none().text_size(z(TXT_MD)).text_color(p.subtle).child("/")))
                 .child(
                     div()
                         .id("tb-title")
                         .debug_selector(|| "tb-title".into())
                         .min_w_0()
                         .truncate()
-                        .text_size(z(14.))
+                        .text_size(z(TXT_BASE))
                         .font_weight(FontWeight::SEMIBOLD)
                         .text_color(p.text)
                         .child(title)
@@ -240,7 +241,7 @@ impl Moe {
         TitleBar::new().h(z(BAR_H)).pl(z(left_pad)).bg(gpui::transparent_black()).border_b_1().border_color(p.line).child(
             h_flex().debug_selector(|| "tb-row".into()).w(viewport - z(left_pad)).h_full().min_w_0().overflow_hidden()
                 .child(
-                    h_flex().flex_none().h_full().gap(z(2.)).pr(z(8.))
+                    h_flex().flex_none().h_full().gap(z(SP_1)).pr(z(SP_2))
                         .when(open, |d| d.w(z(SIDEBAR_W - left_pad)).border_r_1().border_color(p.line))
                         .child(tool("toggle-sidebar", ph!("sidebar-simple"), open, true, format!("{} (⌃⌘S)", i.t("sidebar"))).on_click(cx.listener(|this, _, _, cx| this.toggle_sidebar(cx))))
                         .when(!open, |d| d.child(div().flex_none().debug_selector(|| "tb-new".into()).child(super::sidebar_top::new_button("tb-new", i.t("new-menu"), p, super::sidebar_top::new_menu(cx.entity())))))
@@ -248,7 +249,7 @@ impl Moe {
                         .child(tool("tb-fwd", ph!("caret-right"), false, fwd, format!("{} (⌘])", i.t("m-forward"))).when(fwd, |d| d.on_click(cx.listener(|this, _, _, cx| this.go(false, cx))))),
                 )
                 .child(
-                    h_flex().debug_selector(|| "tb-mid".into()).flex_1().min_w_0().h_full().pl(z(12.)).pr(z(10.)).gap(z(8.))
+                    h_flex().debug_selector(|| "tb-mid".into()).flex_1().min_w_0().h_full().pl(z(SP_3)).pr(z(SP_3)).gap(z(SP_2))
                         .child(div().flex_1().min_w_0().overflow_hidden().child(title_el))
                         .children(progress_chip)
                         .when(self.io_slow, |d| {
@@ -277,14 +278,14 @@ impl Moe {
                         })
                         .when_some(orch_switch, |d, (proj, on_board)| {
                             let seg = |id: &'static str, label: String, on: bool| {
-                                div().id(id).flex_none().h(z(22.)).px(z(10.)).flex().items_center().rounded(z(6.)).text_size(z(12.)).cursor_pointer()
+                                div().id(id).flex_none().h(z(SP_5)).px(z(SP_3)).flex().items_center().rounded(z(RAD_SM)).text_size(z(TXT_SM)).cursor_pointer()
                                     .when(on, |d| d.bg(p.fill).text_color(p.text).font_weight(FontWeight::SEMIBOLD))
                                     .when(!on, |d| d.text_color(p.muted).hover(move |st| st.text_color(p.text)))
                                     .child(label)
                             };
                             let (pa, pb) = (proj.clone(), proj);
                             d.child(
-                                h_flex().flex_none().gap(z(2.)).p(z(2.)).rounded(z(8.)).border_1().border_color(p.line)
+                                h_flex().flex_none().gap(z(SP_1)).p(z(SP_1)).rounded(z(RAD_MD)).border_1().border_color(p.line)
                                     .child(seg("sw-orch", i.t("view-orch"), !on_board).on_click(cx.listener(move |this, _, _, cx| {
                                         if on_board {
                                             this.start_orchestrator(pa.clone(), cx);
@@ -298,15 +299,15 @@ impl Moe {
                             )
                         })
                         .when(has_session, |d| d.child(
-                            h_flex().flex_none().gap(z(2.))
+                            h_flex().flex_none().gap(z(SP_1))
                                 .children(plugin_buttons.into_iter().map(|(pl, id, label, ic, dot, on, busy)| {
                                     let btn_id = SharedString::from(format!("tb-pl-{pl}-{id}"));
                                     let fg = if on { p.text } else { p.muted };
                                     let mut btn = div()
                                         .id(btn_id)
-                                        .size(z(27.))
+                                        .size(z(GLYPH_LG))
                                         .flex_none()
-                                        .rounded(z(7.))
+                                        .rounded(z(RAD_SM))
                                         .flex()
                                         .items_center()
                                         .justify_center()
@@ -320,9 +321,9 @@ impl Moe {
                                         btn = btn.child(
                                             div()
                                                 .absolute()
-                                                .top(z(4.))
-                                                .right(z(4.))
-                                                .size(z(5.5))
+                                                .top(z(SP_1))
+                                                .right(z(SP_1))
+                                                .size(z(SP_1))
                                                 .rounded_full()
                                                 .bg(dot_c),
                                         );
@@ -338,11 +339,11 @@ impl Moe {
                                     d.child(
                                         div()
                                             .id("tb-pl-loading")
-                                            .size(z(28.))
+                                            .size(z(GLYPH_LG))
                                             .flex()
                                             .items_center()
                                             .justify_center()
-                                            .rounded(z(6.))
+                                            .rounded(z(RAD_SM))
                                             .tooltip(move |w, cx| gpui::component::tooltip::Tooltip::new(tip.clone()).build(w, cx))
                                             .child(crate::spinner::ispinner("tb-pl-loading-sp", IC_SM, p.muted)),
                                     )

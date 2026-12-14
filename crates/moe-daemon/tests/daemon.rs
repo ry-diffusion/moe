@@ -1,6 +1,8 @@
 //! Card #487 (ADR 0062): the daemon is a real process over a temporary HOME. A test never opens the user's `moe.db`: the child gets a
 //! temporary HOME, a temporary `MOE_SOCK`, and `--expect-data-dir-under` so it refuses anything outside; the seeded database is written
 //! under that HOME by this test, which first asserts the path is not the real data directory.
+// The daemon process is reached over a Unix socket here: unix only.
+#![cfg(unix)]
 
 use std::io::{BufRead as _, BufReader, Read as _, Write as _};
 use std::os::unix::net::{UnixListener, UnixStream};

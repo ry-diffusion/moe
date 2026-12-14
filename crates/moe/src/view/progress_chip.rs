@@ -10,6 +10,7 @@ use moe_plugins::wit_ui::Progress;
 use crate::app::Moe;
 use crate::ph;
 use crate::theme::{Pal, z};
+use crate::theme::{SP_1, SP_2, SP_3, RAD_MD, TXT_SM, TXT_MD};
 use crate::toast::Toast;
 use crate::view::color_of;
 
@@ -35,9 +36,9 @@ impl Render for ProgressList {
         let close = moe.read(cx).i18n.t("progress-close");
         v_flex()
             .w(z(300.))
-            .p(z(12.))
-            .gap(z(8.))
-            .rounded(z(10.))
+            .p(z(SP_3))
+            .gap(z(SP_2))
+            .rounded(z(RAD_MD))
             .bg(p.chrome)
             .border_1()
             .border_color(p.line)
@@ -47,18 +48,18 @@ impl Render for ProgressList {
                 let m = moe.clone();
                 let close_tip = close.clone();
                 v_flex()
-                    .gap(z(4.))
+                    .gap(z(SP_1))
                     .child(
                         h_flex()
-                            .gap(z(8.))
+                            .gap(z(SP_2))
                             .items_start()
                             .child(
                                 v_flex()
                                     .flex_1()
                                     .min_w_0()
-                                    .child(div().text_size(z(10.5)).text_color(p.subtle).child(plugin.clone()))
-                                    .child(div().text_size(z(13.)).font_weight(FontWeight::SEMIBOLD).text_color(p.text).child(title))
-                                    .children(body.map(|b| div().text_size(z(12.)).text_color(p.muted).child(b))),
+                                    .child(div().text_size(z(TXT_SM)).text_color(p.subtle).child(plugin.clone()))
+                                    .child(div().text_size(z(TXT_MD)).font_weight(FontWeight::SEMIBOLD).text_color(p.text).child(title))
+                                    .children(body.map(|b| div().text_size(z(TXT_SM)).text_color(p.muted).child(b))),
                             )
                             .child(
                                 // A real button: focusable, Enter/Space work, and the tooltip is its label.
@@ -66,7 +67,7 @@ impl Render for ProgressList {
                                     .ghost()
                                     .xsmall()
                                     .tooltip(close_tip)
-                                    .child(svg().path(ph!("x")).size(z(12.)).text_color(p.subtle))
+                                    .child(svg().path(ph!("x")).size(z(SP_3)).text_color(p.subtle))
                                     .on_click(move |_, _, cx| {
                                         m.update(cx, |this, cx| {
                                             this.toasts.dismiss(&pl, &i2);
@@ -121,10 +122,10 @@ pub(super) fn progress_chip(items: &[&Toast], narrow: bool, many_label: String, 
         .tooltip(tip)
         .child(
             h_flex()
-                .gap(z(8.))
+                .gap(z(SP_2))
                 .items_center()
                 .child(moe_ui::spinner::ispinner("tb-progress-sp", crate::view::IC_SM, color))
-                .children(text.map(|t| div().min_w_0().max_w(z(180.)).truncate().text_size(z(12.)).text_color(p.muted).child(t))),
+                .children(text.map(|t| div().min_w_0().max_w(z(180.)).truncate().text_size(z(TXT_SM)).text_color(p.muted).child(t))),
         );
     // `pop`: (open, leaving) when the shell owns the popover so its close can leave with an exit (card #633); `None` leaves it to the library.
     let (controlled, leaving) = (pop.is_some(), pop.is_some_and(|(_, l)| l));

@@ -16,6 +16,7 @@ use crate::app::Moe;
 use crate::ph;
 use moe_host::resources::{self, Entry, Owner, Targets};
 use crate::theme::{Pal, z};
+use crate::theme::{SP_1, SP_2, SP_3, SP_4, SP_5, RAD_SM, ROW_LIST, ROW_MAIN, TXT_SM, TXT_MD, GLYPH_MD, GLYPH_LG};
 use super::*;
 
 const SAMPLE_EVERY: Duration = Duration::from_secs(2);
@@ -73,12 +74,12 @@ fn confirm(window: &mut Window, cx: &mut App, title: String, body: String, ok: S
         let p = Pal::of(cx);
         let on_ok = on_ok.clone();
         v_flex()
-            .gap(z(14.))
-            .child(div().text_size(z(13.)).text_color(p.muted).child(body.clone()))
+            .gap(z(SP_4))
+            .child(div().text_size(z(TXT_MD)).text_color(p.muted).child(body.clone()))
             .child(
                 h_flex()
                     .justify_end()
-                    .gap(z(8.))
+                    .gap(z(SP_2))
                     .child(Button::new("res-cancel").ghost().small().label(cancel.clone()).on_click(|_, window, cx| window.close_dialog(cx)))
                     .child(Button::new("res-ok").primary().small().label(ok.clone()).on_click(move |_, window, cx| {
                         window.close_dialog(cx);
@@ -95,7 +96,7 @@ fn cell(w: f32, text: String, color: Hsla) -> gpui::Div {
 
 /// Indent steps shown before the depth hint takes over.
 const INDENT_LEVELS: usize = 4;
-const INDENT_STEP: f32 = 12.;
+const INDENT_STEP: f32 = SP_3;
 
 /// A process row's indent in px (capped, so the name column never runs out of room) and, below
 /// the cap, the depth to show as a "↳ n" hint instead.
@@ -250,19 +251,19 @@ impl Moe {
         let mut out = v_flex().child(
             h_flex()
                 .id(key.clone())
-                .h(z(32.))
+                .h(z(ROW_LIST))
                 .w_full()
-                .px(z(8.))
-                .pl(z(8. + indent))
-                .gap(z(6.))
-                .rounded(z(6.))
+                .px(z(SP_2))
+                .pl(z(SP_2 + indent))
+                .gap(z(SP_2))
+                .rounded(z(RAD_SM))
                 .cursor_pointer()
                 .when(hot, |d| d.bg(p.red.opacity(0.10)))
                 .hover({
                     let h = p.hover;
                     move |st| st.bg(h)
                 })
-                .text_size(z(13.))
+                .text_size(z(TXT_MD))
                 .child(crate::view::icon(if open { ph!("caret-down") } else { ph!("caret-right") }, 12., p.subtle))
                 .child(div().flex_1().min_w_0().truncate().child(label))
                 .child(cell(W_CPU, cpu_text(e.cpu), col))
@@ -300,12 +301,12 @@ impl Moe {
                 let mono = cx.theme().mono_font_family.clone();
                 out = out.child(
                     h_flex()
-                        .h(z(26.))
+                        .h(z(GLYPH_LG))
                         .w_full()
-                        .pl(z(8. + indent + 20. + step))
-                        .pr(z(8.))
-                        .gap(z(6.))
-                        .text_size(z(12.))
+                        .pl(z(SP_2 + indent + GLYPH_MD + step))
+                        .pr(z(SP_2))
+                        .gap(z(SP_2))
+                        .text_size(z(TXT_SM))
                         .text_color(p.subtle)
                         .child(
                             h_flex()
@@ -313,12 +314,12 @@ impl Moe {
                                 .flex_1()
                                 .min_w_0()
                                 .overflow_hidden()
-                                .gap(z(6.))
+                                .gap(z(SP_2))
                                 .tooltip(move |window, cx| gpui::component::tooltip::Tooltip::new(cmd.clone()).build(window, cx))
                                 .when_some(hint, |d, n| d.child(div().flex_none().child(format!("↳ {n}"))))
                                 .child(div().flex_shrink(1.).min_w_0().truncate().child(shown))
                                 // The pid is the first thing to go when the row is short.
-                                .child(div().flex_shrink(100.).min_w_0().overflow_hidden().whitespace_nowrap().font_family(mono).text_size(z(11.)).text_color(p.subtle.opacity(0.7)).child(pr.pid.to_string())),
+                                .child(div().flex_shrink(100.).min_w_0().overflow_hidden().whitespace_nowrap().font_family(mono).text_size(z(TXT_SM)).text_color(p.subtle.opacity(0.7)).child(pr.pid.to_string())),
                         )
                         .child(cell(W_CPU, cpu_text(pr.cpu), p.subtle))
                         .child(cell(W_MEM, resources::fmt_bytes(pr.mem), p.subtle))
@@ -331,7 +332,7 @@ impl Moe {
     }
 
     fn res_head(&self, text: String, p: &Pal) -> gpui::Div {
-        div().px(z(10.)).pt(z(14.)).pb(z(4.)).text_size(z(12.)).font_weight(FontWeight::MEDIUM).text_color(p.subtle).child(text)
+        div().px(z(SP_3)).pt(z(SP_4)).pb(z(SP_1)).text_size(z(TXT_SM)).font_weight(FontWeight::MEDIUM).text_color(p.subtle).child(text)
     }
 
     pub(super) fn resources_panel(&mut self, p: &Pal, cx: &mut Context<Self>) -> AnyElement {
@@ -348,7 +349,7 @@ impl Moe {
         let busy = r.disk.values().any(Option::is_none);
 
         let sort_btn = |id: &'static str, by: SortBy, w: Option<f32>, text: String, cx: &mut Context<Self>| {
-            let d = h_flex().id(id).flex_none().justify_end().gap(z(2.)).cursor_pointer().text_color(if sort == by { p.text } else { p.subtle }).child(text);
+            let d = h_flex().id(id).flex_none().justify_end().gap(z(SP_1)).cursor_pointer().text_color(if sort == by { p.text } else { p.subtle }).child(text);
             let d = match w {
                 Some(w) => d.w(z(w)),
                 None => d,
@@ -359,11 +360,11 @@ impl Moe {
             }))
         };
         let header = h_flex()
-            .px(z(8.))
-            .pl(z(26.))
-            .h(z(24.))
-            .gap(z(6.))
-            .text_size(z(12.))
+            .px(z(SP_2))
+            .pl(z(SP_5))
+            .h(z(SP_5))
+            .gap(z(SP_2))
+            .text_size(z(TXT_SM))
             .text_color(p.subtle)
             .child(div().flex_1().child(i.t("res-name")))
             .child(sort_btn("res-sort-cpu", SortBy::Cpu, Some(W_CPU), i.t("res-cpu"), cx))
@@ -371,11 +372,11 @@ impl Moe {
             .child(sort_btn("res-sort-disk", SortBy::Disk, Some(W_DISK), i.t("res-disk"), cx))
             .child(div().w(z(W_ACT)).flex_none());
         let totals = h_flex()
-            .px(z(8.))
-            .pl(z(26.))
-            .h(z(34.))
-            .gap(z(6.))
-            .text_size(z(13.))
+            .px(z(SP_2))
+            .pl(z(SP_5))
+            .h(z(ROW_MAIN))
+            .gap(z(SP_2))
+            .text_size(z(TXT_MD))
             .font_weight(FontWeight::MEDIUM)
             .child(div().flex_1().child(i.t("res-total")))
             .child(cell(W_CPU, cpu_text(cpu), p.text))
@@ -383,7 +384,7 @@ impl Moe {
             .child(cell(W_DISK, if disk_total > 0 { resources::fmt_bytes(disk_total) } else { String::new() }, p.text))
             .child(div().w(z(W_ACT)).flex_none());
 
-        let mut body = v_flex().w_full().p(z(8.)).child(totals).child(header);
+        let mut body = v_flex().w_full().p(z(SP_2)).child(totals).child(header);
         let by = |e: &&Entry, d: u64| -> f64 {
             match sort {
                 SortBy::Cpu => f64::from(e.cpu),
@@ -470,7 +471,7 @@ impl Moe {
             .disabled(busy)
             .on_click(cx.listener(|this, _, _, cx| this.res_measure(cx)));
         body = body.child(h_flex().items_center().child(self.res_head(i.t("res-worktrees"), &p).flex_1()).child(measure));
-        body = body.child(div().px(z(10.)).pb(z(6.)).text_size(z(11.)).text_color(p.subtle).child(i.t("res-apparent")));
+        body = body.child(div().px(z(SP_3)).pb(z(SP_2)).text_size(z(TXT_SM)).text_color(p.subtle).child(i.t("res-apparent")));
         for w in wts {
             let size = match r.disk.get(&w.dir) {
                 Some(Some(b)) => resources::fmt_bytes(*b),
@@ -497,11 +498,11 @@ impl Moe {
                 }));
             body = body.child(
                 h_flex()
-                    .h(z(32.))
-                    .px(z(8.))
-                    .pl(z(26.))
-                    .gap(z(6.))
-                    .text_size(z(13.))
+                    .h(z(ROW_LIST))
+                    .px(z(SP_2))
+                    .pl(z(SP_5))
+                    .gap(z(SP_2))
+                    .text_size(z(TXT_MD))
                     .child(div().flex_1().min_w_0().truncate().child(format!("#{} · {}", w.card, w.branch)))
                     .child(div().w(z(W_CPU + W_MEM)).flex_none())
                     .child(cell(W_DISK, size, p.muted))

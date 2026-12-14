@@ -10,6 +10,7 @@ use gpui::{AnyElement, Context, Entity, IntoElement, Styled as _, Window, div, p
 use crate::app::Moe;
 use crate::ph;
 use crate::theme::{Pal, z};
+use crate::theme::{SP_1, GLYPH_LG};
 use super::{IC_MD, icon};
 
 /// What the "+" menu starts. Each maps to the handler that already existed.
@@ -80,7 +81,8 @@ pub(super) fn new_menu(entity: Entity<Moe>) -> impl Fn(PopupMenu, &mut Window, &
             let m = entity.read(cx);
             (m.door_bots().iter().map(|b| b.name.clone()).collect::<Vec<_>>(), m.i18n.t("sb-footer-talk"))
         };
-        if !bots.is_empty() {
+        // No "talk to a bot" in the tabs window: the Fujoshi is in every chat (card #647).
+        if !bots.is_empty() && !crate::app::tabs_enabled() {
             menu = menu.separator().item(PopupMenuItem::label(talk));
             for b in bots {
                 let e = entity.clone();
@@ -97,7 +99,7 @@ pub(super) fn new_menu(entity: Entity<Moe>) -> impl Fn(PopupMenu, &mut Window, &
 /// The "+" button, `id` tells the sidebar's from the collapsed title bar's. `label` is its tooltip and accessible name;
 /// the menu opens from the keyboard (Enter/Space) too. It is as big as the title bar's icon buttons (27 px).
 pub(super) fn new_button(id: &'static str, label: String, p: Pal, menu: impl Fn(PopupMenu, &mut Window, &mut Context<PopupMenu>) -> PopupMenu + 'static) -> AnyElement {
-    Button::new(id).ghost().small().w(z(27.)).h(z(27.)).tooltip(label).child(icon(ph!("plus"), IC_MD, p.muted)).dropdown_menu(menu).into_any_element()
+    Button::new(id).ghost().small().w(z(GLYPH_LG)).h(z(GLYPH_LG)).tooltip(label).child(icon(ph!("plus"), IC_MD, p.muted)).dropdown_menu(menu).into_any_element()
 }
 
 /// `search_box` fills the row, the "+" keeps its natural size at the right: a narrow sidebar shrinks the field only.
@@ -106,7 +108,7 @@ pub(super) fn top_row(search_box: impl IntoElement, plus: AnyElement) -> impl In
         .id("sb-top")
         .debug_selector(|| "sb-top".into())
         .w_full()
-        .gap(z(4.))
+        .gap(z(SP_1))
         .items_center()
         .child(div().flex_1().min_w_0().child(search_box))
         .child(div().flex_none().debug_selector(|| "sb-new".into()).child(plus))

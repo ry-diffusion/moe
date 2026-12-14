@@ -23,6 +23,7 @@ mod cache;
 mod checks;
 pub(crate) mod watchers;
 mod connect;
+mod group;
 pub(crate) mod exits;
 mod host_changes;
 mod host_door;
@@ -43,6 +44,8 @@ mod sessions;
 mod settings;
 mod settings_write;
 mod sleep;
+pub(crate) mod tabs;
+pub(crate) use tabs::enabled as tabs_enabled;
 /// The setting that holds the back/forward history across restarts.
 const NAV_KEY: &str = "nav_history";
 /// The setting that holds the screen and scroll position to come back to at launch (card #625).
@@ -138,6 +141,13 @@ pub struct Moe {
     pub boot_started: Instant,
     /// Back/forward through the screens visited: sessions, boards and the new chat (card #450).
     pub(crate) nav: moe_ui::nav::Nav,
+    /// The window's tab (card #647) and the screen each tab last showed, so switching back lands where the reader left.
+    pub(crate) tab: moe_ui::tab::MainTab,
+    pub(crate) tab_screens: HashMap<moe_ui::tab::MainTab, moe_ui::nav::Screen>,
+    /// The message a group-chat reply quotes, until it is sent or dropped (card #647).
+    /// The members list at the right of a group chat is shown (it folds away with the inspector's toggle).
+    pub(crate) members_open: bool,
+    pub(crate) reply_to: Option<crate::view::group_chat::ReplyTo>,
     /// The screen and scroll of the last run, waiting for the launch load to finish before it is shown (card #625).
     pub(crate) restore_view: Option<moe_ui::last_view::LastView>,
     /// Scroll to apply once the restored session's rows are built (the key it belongs to, and the mark).
@@ -189,6 +199,8 @@ pub struct Moe {
     pub fresh_rows: std::cell::RefCell<HashMap<(u64, usize), std::time::Instant>>,
     /// Card #621: the answers being revealed at a smooth pace (on by default; `MOE_STREAM_REVEAL=0` turns it off), and whether another frame is wanted.
     pub reveals: std::cell::RefCell<HashMap<(u64, usize), crate::view::reveal::Reveal>>,
+    /// The newest participant reply (`Item::BotReply`) each chat has shown: one past it is new and is revealed, the ones up to it are drawn whole (card #647).
+    pub reveal_replies: std::cell::RefCell<HashMap<u64, usize>>,
     pub reveal_on: bool,
     /// Tests drive the reveal's clock by hand (real time is how long a debug render took).
     pub reveal_clock: std::cell::Cell<Option<std::time::Instant>>,
@@ -341,9 +353,9 @@ impl Moe {
                 InputEvent::Change => {
                     let val = input.read(cx).value();
                     let empty = val.trim().is_empty();
-                    let popup = crate::slash::popup(&val).map(|(m, _)| m);
+                    let popup = this.popup_of(&val).map(|(m, _, _)| m);
                     let slash = popup.is_some();
-                    if popup == Some('@') && !this.ui.slash_open {
+                    if popup == Some('@') && !this.ui.slash_open && this.tab() != moe_ui::tab::MainTab::Chat {
                         this.mention_refresh(cx);
                     }
                     let empty_changed = empty != this.composer_empty;
@@ -422,6 +434,10 @@ impl Moe {
             booting: true,
             boot_started: Instant::now(),
             nav: moe_ui::nav::Nav::decode(&moe_host::store::setting(NAV_KEY).unwrap_or_default()),
+            tab: moe_ui::tab::initial(moe_host::store::setting(moe_ui::tab::KEY).as_deref(), tabs::enabled()),
+            tab_screens: HashMap::new(),
+            members_open: true,
+            reply_to: None,
             restore_view: moe_host::store::setting(LAST_VIEW_KEY).and_then(|t| moe_ui::last_view::LastView::decode(&t)),
             restore_scroll: None,
             scroll_mark: None,
@@ -449,6 +465,7 @@ impl Moe {
             toggled: HashMap::new(),
             fresh_rows: std::cell::RefCell::default(),
             reveals: std::cell::RefCell::default(),
+            reveal_replies: std::cell::RefCell::default(),
             reveal_clock: std::cell::Cell::new(None),
             reveal_on: std::env::var_os("MOE_STREAM_REVEAL").is_none_or(|v| v != "0"),
             reveal_pending: std::cell::Cell::new(false),

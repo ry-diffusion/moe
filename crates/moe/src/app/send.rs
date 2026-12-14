@@ -134,6 +134,12 @@ impl Moe {
             }
             None => {}
         }
+        // The Chat tab is a group chat (card #647): the message goes to the Fujoshi, or to the project it calls; attachments stay with the
+        // chat's own agent below, so nothing the user attached is dropped.
+        if self.writing_in_group() && self.attachments.is_empty() && self.files.is_empty() && !text.is_empty() {
+            self.send_to_group(text, cx);
+            return;
+        }
         // "@Bot text" (card #616, ADR 0083): the bot answers in this conversation; the conversation's own agent is not called. Attachments keep
         // the message with the agent, so nothing the user attached is dropped.
         if self.attachments.is_empty()
@@ -164,7 +170,7 @@ impl Moe {
         let key = if let Some(key) = self.cur().map(|s| s.key.clone()) {
             key
         } else {
-            let cmd = moe_proto::Command::NewSession { title: None, prompt: None, agent: Some(self.agent.code().to_string()), cwd: self.cwd.display().to_string(), model: None, effort: None, perm_mode: None };
+            let cmd = moe_proto::Command::NewSession { title: None, prompt: None, agent: Some(self.agent.code().to_string()), cwd: self.new_chat_cwd().display().to_string(), model: None, effort: None, perm_mode: None };
             let Ok(started) = self.call::<moe_proto::SessionStarted>(cmd, cx) else { return };
             started.session_id
         };

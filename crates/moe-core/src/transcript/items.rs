@@ -233,6 +233,12 @@ pub enum Item {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         avatar: Option<String>,
         text: String,
+        /// Unix seconds when it answered (card #647: the hour of the message and the grouping of a run); 0 in replies from before.
+        #[serde(default, skip_serializing_if = "is_zero")]
+        at: u64,
+        /// How many tool calls its turn made, folded under the reply ("used 5 tools"); 0 when none or unknown.
+        #[serde(default, skip_serializing_if = "is_zero")]
+        tools: u32,
     },
     Thought { text: String },
     Tool(Tool),
@@ -318,4 +324,8 @@ pub(super) fn merge_commands(old: &[Cmd], update: &Value) -> Vec<Cmd> {
         }
     }
     out
+}
+
+fn is_zero<T: Default + PartialEq>(n: &T) -> bool {
+    *n == T::default()
 }

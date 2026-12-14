@@ -812,9 +812,10 @@ fn the_port_of_a_child_of_a_terminals_shell_is_offered_and_one_from_outside_is_n
     let dir = std::env::temp_dir().join(format!("moe-607-term-{}", std::process::id()));
     std::fs::create_dir_all(&dir).unwrap();
     let exe = std::env::current_exe().unwrap().to_string_lossy().into_owned();
-    // The shell starts the fake server in the background, so the listener is a child of the shell, not the shell itself
-    // (`<&0` keeps the terminal as its stdin: a background job otherwise reads /dev/null, and the child stops at that end of input).
-    let script = r#""$EXE" child_listener --exact --nocapture --test-threads=1 >/dev/null <&0 & wait"#.to_string();
+    // The shell runs the fake server as a command that is not its last (`; :`), so the shell forks and the listener is a child of the
+    // shell, not the shell itself. It is not a background job on purpose: dash (`sh` on Debian and Ubuntu, the Linux runner) gives a
+    // background job /dev/null as stdin before it applies `<&0`, so the listener read end of input and left at once; bash does not.
+    let script = r#""$EXE" child_listener --exact --nocapture --test-threads=1 >/dev/null; :"#.to_string();
     let env = [("EXE".to_string(), exe), ("MOE_607_CHILD".to_string(), "1".to_string()), ("HOME".to_string(), dir.to_string_lossy().into_owned())];
     let term = moe_daemon::term_stream::open_with(std::slice::from_ref(&dir), "sh", &["-c".to_string(), script], &env).expect("a terminal opens");
     let ports = Ports::new(moe_daemon::ports::shells(), Duration::from_millis(50));

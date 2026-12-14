@@ -118,6 +118,8 @@ fn native_client_over_websocket_lists_sends_and_sees_a_card_move() {
 struct Proxy {
     addr: std::net::SocketAddr,
     live: Arc<std::sync::Mutex<Vec<std::net::TcpStream>>>,
+    /// While set, a new connection is accepted and dropped at once: the link stays down until the test lets it back.
+    held: Arc<std::sync::atomic::AtomicBool>,
 }
 
 impl Proxy {
@@ -126,8 +128,13 @@ impl Proxy {
         let addr = listener.local_addr().unwrap();
         let live: Arc<std::sync::Mutex<Vec<std::net::TcpStream>>> = Arc::default();
         let l = live.clone();
+        let held: Arc<std::sync::atomic::AtomicBool> = Arc::default();
+        let h = held.clone();
         std::thread::Builder::new().name("moe-test-proxy".into()).spawn(move || {
             for client in listener.incoming().flatten() {
+                if h.load(std::sync::atomic::Ordering::SeqCst) {
+                    continue;
+                }
                 let Ok(server) = std::net::TcpStream::connect(to) else { continue };
                 for s in [&client, &server] {
                     if let Ok(c) = s.try_clone() {
@@ -142,14 +149,21 @@ impl Proxy {
                 }
             }
         }).unwrap();
-        Self { addr, live }
+        Self { addr, live, held }
     }
 
-    /// Cuts every connection now; new ones are accepted.
+    /// Cuts every connection now and keeps refusing new ones until `release`. A fast reconnect (a quick runner) would otherwise
+    /// beat the test's next line and turn "a command sent while down" into a command sent on the new link.
     fn sever(&self) {
+        self.held.store(true, std::sync::atomic::Ordering::SeqCst);
         for s in self.live.lock().unwrap().drain(..) {
             let _ = s.shutdown(std::net::Shutdown::Both);
         }
+    }
+
+    /// Lets new connections through again.
+    fn release(&self) {
+        self.held.store(false, std::sync::atomic::Ordering::SeqCst);
     }
 }
 
@@ -371,6 +385,7 @@ done"#,
     screen.until("the client to notice the drop", |s| !matches!(s.link(), Some(Link::Connected { .. })));
     let lost = screen.view.send(Cmd::Ping);
     screen.until("an error for the command sent while down", |s| s.seen.iter().any(|e| matches!(&e.event, Event::Error { id: Some(i), error } if *i == lost && error.code == ErrorCode::NotAvailable)));
+    proxy.release();
     screen.until("the client to be connected again", |s| s.link().is_some_and(|l| matches!(l, Link::Connected { .. })));
     let Ok(_) = screen.ask(Cmd::Ping) else { panic!("a ping after the reconnect") };
 

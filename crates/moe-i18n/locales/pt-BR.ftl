@@ -1108,3 +1108,39 @@ set-connect-unavailable = Ainda não dá para fazer isso remotamente.
 set-connect-forbidden = Este dispositivo só pode ler.
 set-connect-notfound = Essa sessão ou card não está no host.
 set-connect-failed = Não deu certo: { $why }
+
+# As abas Chat | Code (card #647)
+tab-chat = Chat
+tab-code = Code
+chats = Chats
+chats-empty = Nenhum chat ainda. Escreva abaixo para começar um.
+group-badge-project = Projeto
+group-badge-fujoshi = Companhia do chat
+group-unknown = Não há projeto chamado "{ $name }" aqui.
+group-empty-ask = Escreva o que você quer de { $name } depois do nome.
+from-chat = do chat { $chat }
+
+# O chat em grupo, como um canal (card #647)
+group-placeholder = Conversar em { $name }
+group-new-chat = um novo chat
+group-copy = Copiar
+group-reply = Responder
+group-open-code = Abrir no Code
+group-replying = Respondendo a
+group-tools = { $n ->
+    [one] usou 1 ferramenta
+   *[other] usou { $n } ferramentas
+}
+group-typing-one = { $name } está digitando…
+group-typing-two = { $a } e { $b } estão digitando…
+group-typing-many = Vários estão digitando…
+
+# O que o chat diz quando um participante não consegue responder (card #647)
+bot-still-answering = @{ $name } ainda está respondendo ao último pedido.
+bot-failed = @{ $name }: { $why }
+bot-no-answer = sem resposta
+bot-hops-stopped = Pararam depois de { $n } repasses; escreva de novo para continuar.
+bot-same-again = @{ $from } pediu a @{ $to } a mesma coisa de novo; parei.
+group-members = Membros — { $n }
+group-working = Trabalhando
+group-free = Livre

@@ -1,4 +1,5 @@
 use std::path::PathBuf;
+use crate::theme::{SP_2, SP_3, SP_4, SP_6};
 
 use gpui::{Context, Window};
 use moe_host::projects::{NewProjectAction, git_changes, list_worktrees, resolve_icon};
@@ -179,15 +180,15 @@ impl Moe {
                 .w(crate::theme::z(460.))
                 .child(crate::view::dialog_body(
                     gpui::component::v_flex()
-                        .gap(crate::theme::z(14.))
-                        .child(gpui::component::v_flex().gap(crate::theme::z(6.)).child(gpui::div().text_size(crate::theme::z(13.)).text_color(p.muted).child(t_name.clone())).child(gpui::component::input::Input::new(&input)))
+                        .gap(crate::theme::z(SP_4))
+                        .child(gpui::component::v_flex().gap(crate::theme::z(SP_2)).child(gpui::div().text_size(crate::theme::z(SP_3)).text_color(p.muted).child(t_name.clone())).child(gpui::component::input::Input::new(&input)))
                         .child(
-                            gpui::component::v_flex().gap(crate::theme::z(6.)).child(gpui::div().text_size(crate::theme::z(13.)).text_color(p.muted).child(t_icon.clone())).child(
+                            gpui::component::v_flex().gap(crate::theme::z(SP_2)).child(gpui::div().text_size(crate::theme::z(SP_3)).text_color(p.muted).child(t_icon.clone())).child(
                                 gpui::component::h_flex()
-                                    .gap(crate::theme::z(10.))
+                                    .gap(crate::theme::z(SP_3))
                                     .child(match icon {
-                                        Some(f) => gpui::img(f).size(crate::theme::z(36.)).rounded(crate::theme::z(8.)).into_any_element(),
-                                        None => gpui::div().size(crate::theme::z(36.)).rounded(crate::theme::z(8.)).bg(p.fill).into_any_element(),
+                                        Some(f) => gpui::img(f).size(crate::theme::z(SP_6)).rounded(crate::theme::z(SP_2)).into_any_element(),
+                                        None => gpui::div().size(crate::theme::z(SP_6)).rounded(crate::theme::z(SP_2)).bg(p.fill).into_any_element(),
                                     })
                                     .child(Button::new("proj-icon-pick").small().label(t_pick.clone()).on_click(move |_, _, cx| e1.update(cx, |m, cx| m.pick_project_icon(p1.clone(), cx))))
                                     .child(Button::new("proj-icon-auto").small().ghost().label(t_auto.clone()).on_click(move |_, _, cx| e2.update(cx, |m, cx| m.set_project_icon(&p2, None, cx)))),
@@ -197,7 +198,7 @@ impl Moe {
                     gpui::component::h_flex()
                         .w_full()
                         .justify_end()
-                        .gap(crate::theme::z(8.))
+                        .gap(crate::theme::z(SP_2))
                         .child(Button::new("proj-cancel").ghost().label(t_cancel.clone()).on_click(|_, window, cx| window.close_dialog(cx)))
                         .child(Button::new("proj-save").primary().label(t_save.clone()).on_click(move |_, window, cx| s1(window, cx))),
                 )

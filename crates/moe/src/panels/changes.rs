@@ -11,6 +11,7 @@ use gpui::component::{Icon, h_flex, v_flex};
 use crate::app::Moe;
 use crate::ph;
 use crate::theme::{Pal, z};
+use crate::theme::{SP_1, SP_2, SP_3, SP_4, SP_5, RAD_SM, RAD_MD, ROW_LIST, TXT_SM, TXT_MD, GLYPH_MD};
 use super::*;
 use super::diff;
 
@@ -305,22 +306,22 @@ impl Moe {
         let blast_label = self.i18n.t("br-btn");
         let header = h_flex()
             .w_full()
-            .px(z(8.))
-            .pt(z(8.))
-            .pb(z(4.))
-            .gap(z(6.))
+            .px(z(SP_2))
+            .pt(z(SP_2))
+            .pb(z(SP_1))
+            .gap(z(SP_2))
             .items_center()
             .flex_wrap()
             .when(!info.branch.is_empty(), |d| {
                 d.child(
                     h_flex()
-                        .gap(z(4.))
-                        .px(z(7.))
-                        .py(z(2.))
-                        .rounded(z(6.))
+                        .gap(z(SP_1))
+                        .px(z(SP_2))
+                        .py(z(SP_1))
+                        .rounded(z(RAD_SM))
                         .bg(p.fill)
                         .items_center()
-                        .text_size(z(12.))
+                        .text_size(z(TXT_SM))
                         .text_color(p.text)
                         .child(crate::view::icon(ph!("git-branch"), 12., p.subtle))
                         .child(info.branch.clone())
@@ -389,23 +390,23 @@ impl Moe {
             let (cwd_commit, cwd_stage) = (cwd.clone(), cwd.clone());
             let branch_now = info.branch.clone();
             let mut box_el = v_flex()
-                .px(z(8.))
-                .py(z(4.))
-                .gap(z(6.))
+                .px(z(SP_2))
+                .py(z(SP_1))
+                .gap(z(SP_2))
                 .child(
                     div()
-                        .rounded(z(8.))
+                        .rounded(z(RAD_MD))
                         .border_1()
                         .border_color(p.border)
                         .bg(p.card)
-                        .px(z(8.))
-                        .py(z(4.))
-                        .text_size(z(12.5))
+                        .px(z(SP_2))
+                        .py(z(SP_1))
+                        .text_size(z(TXT_MD))
                         .child(Textarea::new(&self.panels.commit_input).appearance(false)),
                 )
                 .child(
                     h_flex()
-                        .gap(z(6.))
+                        .gap(z(SP_2))
                         .items_center()
                         .child(
                             Button::new("chg-commit")
@@ -472,11 +473,11 @@ impl Moe {
             if let Some((is_err, msg)) = &self.panels.git_action_msg {
                 box_el = box_el.child(
                     div()
-                        .px(z(8.))
-                        .py(z(4.))
-                        .rounded(z(6.))
+                        .px(z(SP_2))
+                        .py(z(SP_1))
+                        .rounded(z(RAD_SM))
                         .bg(if *is_err { p.red.opacity(0.1) } else { p.green.opacity(0.1) })
-                        .text_size(z(11.5))
+                        .text_size(z(TXT_SM))
                         .text_color(if *is_err { p.red } else { p.green })
                         .child(msg.clone()),
                 );
@@ -489,20 +490,20 @@ impl Moe {
             .flatten()
             .map(|(is_err, msg)| {
                 div()
-                    .mx(z(8.))
-                    .px(z(8.))
-                    .py(z(4.))
-                    .rounded(z(6.))
+                    .mx(z(SP_2))
+                    .px(z(SP_2))
+                    .py(z(SP_1))
+                    .rounded(z(RAD_SM))
                     .bg(if is_err { p.red.opacity(0.1) } else { p.green.opacity(0.1) })
-                    .text_size(z(11.5))
+                    .text_size(z(TXT_SM))
                     .text_color(if is_err { p.red } else { p.green })
                     .child(msg)
             });
 
         // ---- File list with stage checkboxes --------------------------------------
-        let mut list = v_flex().gap(z(2.)).p(z(8.));
+        let mut list = v_flex().gap(z(SP_1)).p(z(SP_2));
         if loaded && files.is_empty() {
-            list = list.child(div().p(z(12.)).text_size(z(13.)).text_color(p.subtle).child(self.i18n.t("changes-none")));
+            list = list.child(div().p(z(SP_3)).text_size(z(TXT_MD)).text_color(p.subtle).child(self.i18n.t("changes-none")));
         }
         for (f, a, r) in &files {
             let fp = f.clone();
@@ -514,20 +515,20 @@ impl Moe {
             list = list.child(
                 h_flex()
                     .id(SharedString::from(format!("chg-{f}")))
-                    .h(z(30.))
-                    .px(z(8.))
-                    .gap(z(8.))
-                    .rounded(z(6.))
+                    .h(z(ROW_LIST))
+                    .px(z(SP_2))
+                    .gap(z(SP_2))
+                    .rounded(z(RAD_SM))
                     .cursor_pointer()
                     .when(on, |d| d.bg(p.sel))
                     .hover(move |st| st.bg(p.hover))
-                    .text_size(z(13.))
+                    .text_size(z(TXT_MD))
                     .child(
                         div()
                             .id(SharedString::from(format!("chg-stg-{f}")))
-                            .size(z(15.))
+                            .size(z(SP_4))
                             .flex_none()
-                            .rounded(z(4.))
+                            .rounded(z(RAD_SM))
                             .border_1()
                             .border_color(if is_staged { p.acc } else { p.border })
                             .when(is_staged, |d| d.bg(p.acc))
@@ -546,7 +547,7 @@ impl Moe {
                             })),
                     )
                     .child(div().flex_1().min_w_0().truncate().child(f.clone()))
-                    .when(is_untracked, |d| d.child(div().text_size(z(11.)).text_color(p.amber).child("U")))
+                    .when(is_untracked, |d| d.child(div().text_size(z(TXT_SM)).text_color(p.amber).child("U")))
                     .when(!is_untracked, |d| {
                         d.child(div().text_color(p.green).child(format!("+{a}")))
                             .child(div().text_color(p.red).child(format!("−{r}")))
@@ -566,11 +567,11 @@ impl Moe {
             let mode_l = self.i18n.t(if select_mode { "changes-comment-mode" } else { "changes-select-text" });
             let raw_copy = raw.clone();
             let toolbar = h_flex()
-                .px(z(10.))
-                .pb(z(4.))
-                .gap(z(6.))
+                .px(z(SP_3))
+                .pb(z(SP_1))
+                .gap(z(SP_2))
                 .items_center()
-                .child(div().flex_1().min_w_0().truncate().text_size(z(11.5)).text_color(p.subtle).child(f.clone()))
+                .child(div().flex_1().min_w_0().truncate().text_size(z(TXT_SM)).text_color(p.subtle).child(f.clone()))
                 .child(
                     Button::new("chg-diff-mode")
                         .ghost()
@@ -590,10 +591,10 @@ impl Moe {
                         .on_click(move |_, _, cx| cx.write_to_clipboard(ClipboardItem::new_string(raw_copy.clone()))),
                 );
             let body = if select_mode {
-                let block = gpui::StyleRefinement::default().rounded(z(8.));
+                let block = gpui::StyleRefinement::default().rounded(z(RAD_MD));
                 div()
-                    .px(z(8.))
-                    .pb(z(12.))
+                    .px(z(SP_2))
+                    .pb(z(SP_3))
                     .child(
                         TextView::markdown(SharedString::from(format!("chg-sel-{sid}-{f}")), crate::view::fence(&raw, "diff"))
                             .style(TextViewStyle::default().code_block(block))
@@ -609,7 +610,7 @@ impl Moe {
         let pending = self.panels.comments.get(&sid).map_or(0, Vec::len);
         let send = (pending > 0).then(|| {
             let label = self.i18n.ta("changes-send-review", &[("n", pending.into())]);
-            div().px(z(8.)).pt(z(8.)).child(Button::new("chg-send-review").small().primary().label(label).on_click(cx.listener(move |this, _, _, cx| {
+            div().px(z(SP_2)).pt(z(SP_2)).child(Button::new("chg-send-review").small().primary().label(label).on_click(cx.listener(move |this, _, _, cx| {
                 let comments = this.panels.comments.remove(&sid).unwrap_or_default();
                 this.panels.comment_edit = None;
                 if !comments.is_empty() {
@@ -636,7 +637,7 @@ impl Moe {
     fn diff_lines(&mut self, sid: u64, file: &str, lines: Vec<diff::DLine>, p: &Pal, cx: &mut Context<Self>) -> AnyElement {
         let p = *p;
         let mono = cx.theme().mono_font_family.clone();
-        let mut col = v_flex().px(z(12.)).pb(z(12.)).text_size(z(12.)).font_family(mono).bg(p.code_bg).rounded(z(8.)).py(z(6.));
+        let mut col = v_flex().px(z(SP_3)).pb(z(SP_3)).text_size(z(TXT_SM)).font_family(mono).bg(p.code_bg).rounded(z(RAD_MD)).py(z(SP_2));
         for (i, l) in lines.into_iter().enumerate() {
             let color = match l.kind {
                 diff::Kind::Add => p.green,
@@ -645,8 +646,8 @@ impl Moe {
                 _ => p.muted,
             };
             let gid = SharedString::from(format!("chg-line-{i}"));
-            let mut row = h_flex().id(gid.clone()).group(gid.clone()).items_start().gap(z(4.)).child(
-                div().w(z(18.)).flex_none().when(l.commentable(), |d| {
+            let mut row = h_flex().id(gid.clone()).group(gid.clone()).items_start().gap(z(SP_1)).child(
+                div().w(z(GLYPH_MD)).flex_none().when(l.commentable(), |d| {
                     let (file, l, tip) = (file.to_string(), l.clone(), self.i18n.t("changes-comment"));
                     let existing = self.panels.comments.get(&sid).and_then(|v| v.iter().find(|c| c.at(&file, &l)).cloned());
                     d.child(
@@ -682,13 +683,13 @@ impl Moe {
     fn comment_editor(&self, sid: u64, p: &Pal, cx: &mut Context<Self>) -> AnyElement {
         let (save_t, cancel_t) = (self.i18n.t("changes-comment-save"), self.i18n.t("changes-comment-cancel"));
         v_flex()
-            .ml(z(22.))
-            .my(z(4.))
-            .gap(z(6.))
-            .child(div().rounded(z(8.)).border_1().border_color(p.border).bg(p.card).px(z(8.)).py(z(4.)).child(Textarea::new(&self.panels.comment_input).appearance(false)))
+            .ml(z(SP_5))
+            .my(z(SP_1))
+            .gap(z(SP_2))
+            .child(div().rounded(z(RAD_MD)).border_1().border_color(p.border).bg(p.card).px(z(SP_2)).py(z(SP_1)).child(Textarea::new(&self.panels.comment_input).appearance(false)))
             .child(
                 h_flex()
-                    .gap(z(6.))
+                    .gap(z(SP_2))
                     .child(Button::new("chg-comment-save").small().primary().label(save_t).on_click(cx.listener(move |this, _, _, cx| {
                         let body = this.panels.comment_input.read(cx).value().trim().to_string();
                         if let Some(mut c) = this.panels.comment_edit.take() {
@@ -713,12 +714,12 @@ impl Moe {
     fn comment_marker(&self, sid: u64, i: usize, c: diff::Comment, p: &Pal, cx: &mut Context<Self>) -> AnyElement {
         let (edit, key) = (c.clone(), c.clone());
         h_flex()
-            .ml(z(22.))
-            .my(z(2.))
-            .px(z(8.))
-            .py(z(4.))
-            .gap(z(8.))
-            .rounded(z(6.))
+            .ml(z(SP_5))
+            .my(z(SP_1))
+            .px(z(SP_2))
+            .py(z(SP_1))
+            .gap(z(SP_2))
+            .rounded(z(RAD_SM))
             .border_l_2()
             .border_color(p.acc)
             .bg(p.hover)

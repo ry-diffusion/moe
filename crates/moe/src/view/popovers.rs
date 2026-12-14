@@ -9,6 +9,7 @@ use crate::app::Moe;
 use crate::ph;
 use moe_proto::SessionRead;
 use crate::theme::{Pal, z};
+use crate::theme::{SP_1, SP_2, SP_3, SP_4, RAD_SM, RAD_MD, RAD_LG, ROW_MAIN, TXT_SM, TXT_MD, TXT_BASE, LEAD_SM, GLYPH_LG};
 use super::*;
 
 /// Authoritative context window usage: prefers `get_context_usage` (`s.t.context`) over raw
@@ -42,35 +43,35 @@ fn usage_color(pct: f32, p: &Pal) -> Hsla {
 }
 
 pub(super) fn render_limit_rows(rows: &[LimitRow], p: &Pal) -> impl IntoElement {
-    v_flex().gap(z(7.)).children(rows.iter().map(|r| {
+    v_flex().gap(z(SP_2)).children(rows.iter().map(|r| {
         let pct = r.pct.clamp(0., 1.);
         let bar_color = usage_color(pct, p);
         v_flex()
-            .gap(z(3.))
+            .gap(z(SP_1))
             .child(
                 h_flex()
                     .w_full()
                     .items_center()
                     .justify_between()
                     .flex_wrap()
-                    .gap(z(6.))
-                    .text_size(z(11.5))
+                    .gap(z(SP_2))
+                    .text_size(z(TXT_SM))
                     .child(div().flex_none().max_w_full().text_color(p.muted).child(r.label.clone()))
                     .child(
                         h_flex()
                             .flex_none()
                             .max_w_full()
                             .flex_wrap()
-                            .gap(z(6.))
+                            .gap(z(SP_2))
                             .items_center()
-                            .when_some(r.reset.clone(), |d, rs| d.child(div().text_size(z(11.)).text_color(p.subtle).child(rs)))
+                            .when_some(r.reset.clone(), |d, rs| d.child(div().text_size(z(TXT_SM)).text_color(p.subtle).child(rs)))
                             .child(div().font_weight(FontWeight::MEDIUM).text_color(bar_color).child(format!("{:.0}%", pct * 100.))),
                     ),
             )
             .child(
                 div()
                     .w_full()
-                    .h(z(4.))
+                    .h(z(SP_1))
                     .rounded_full()
                     .bg(p.fill)
                     .overflow_hidden()
@@ -130,7 +131,7 @@ impl Render for ContextPopover {
         .collect::<Vec<_>>()
         .join(" · ");
 
-        let mut bar = h_flex().w_full().h(z(5.)).rounded_full().bg(p.fill).overflow_hidden();
+        let mut bar = h_flex().w_full().h(z(SP_1)).rounded_full().bg(p.fill).overflow_hidden();
         if !self.categories.is_empty() {
             for (name, tok, kind, _) in &self.categories {
                 if kind == "used" && *tok > 0 {
@@ -143,9 +144,9 @@ impl Render for ContextPopover {
 
         v_flex()
             .w(z(268.))
-            .p(z(12.))
-            .gap(z(8.))
-            .rounded(z(12.))
+            .p(z(SP_3))
+            .gap(z(SP_2))
+            .rounded(z(RAD_LG))
             .border_1()
             .border_color(p.border)
             .bg(p.card)
@@ -157,8 +158,8 @@ impl Render for ContextPopover {
                     .items_baseline()
                     .justify_between()
                     .flex_wrap()
-                    .gap(z(6.))
-                    .child(div().flex_none().max_w_full().text_size(z(13.)).font_weight(FontWeight::SEMIBOLD).text_color(p.text).child(self.title.clone()))
+                    .gap(z(SP_2))
+                    .child(div().flex_none().max_w_full().text_size(z(TXT_MD)).font_weight(FontWeight::SEMIBOLD).text_color(p.text).child(self.title.clone()))
                     .when(has_data, |d| {
                         d.child(
                             h_flex()
@@ -166,8 +167,8 @@ impl Render for ContextPopover {
                                 .max_w_full()
                                 .flex_wrap()
                                 .items_baseline()
-                                .gap(z(6.))
-                                .text_size(z(12.))
+                                .gap(z(SP_2))
+                                .text_size(z(TXT_SM))
                                 .child(div().font_weight(FontWeight::MEDIUM).text_color(bar_color).child(self.used_label.clone()))
                                 .when(!summary.is_empty(), |d| d.child(div().text_color(p.subtle).child(summary))),
                         )
@@ -175,38 +176,38 @@ impl Render for ContextPopover {
             )
             .when(has_data, |d| d.child(bar))
             .when(!has_data, |d| {
-                d.child(div().text_size(z(12.5)).text_color(p.muted).child(self.send_hint.clone()))
+                d.child(div().text_size(z(TXT_MD)).text_color(p.muted).child(self.send_hint.clone()))
             })
             .when(!self.categories.is_empty(), |d| {
-                d.child(v_flex().gap(z(4.)).pt(z(2.)).children(self.categories.iter().map(|(name, tok, kind, label)| {
+                d.child(v_flex().gap(z(SP_1)).pt(z(SP_1)).children(self.categories.iter().map(|(name, tok, kind, label)| {
                     let pct_s = if kind == "deferred" { "—".to_string() } else { format!("{:.1}%", *tok as f64 / max * 100.) };
                     h_flex()
-                        .gap(z(7.))
-                        .text_size(z(12.))
-                        .child(div().size(z(8.)).rounded(z(2.)).flex_none().bg(if kind == "free" { p.fill } else { cat_color(name) }))
+                        .gap(z(SP_2))
+                        .text_size(z(TXT_SM))
+                        .child(div().size(z(SP_2)).rounded(z(2.)).flex_none().bg(if kind == "free" { p.fill } else { cat_color(name) }))
                         .child(div().flex_1().min_w_0().truncate().text_color(p.muted).child(label.clone()))
                         .child(div().text_color(p.subtle).child(tokens_text(*tok)))
-                        .child(div().w(z(38.)).text_right().text_color(p.subtle).child(pct_s))
+                        .child(div().w(z(ROW_MAIN)).text_right().text_color(p.subtle).child(pct_s))
                 })))
             })
             .when_some(self.idle_compact.clone(), |d, (lbl, val, accent)| {
                 d.child(
                     h_flex()
-                        .pt(z(2.))
-                        .gap(z(8.))
-                        .text_size(z(12.))
+                        .pt(z(SP_1))
+                        .gap(z(SP_2))
+                        .text_size(z(TXT_SM))
                         .child(div().flex_1().min_w_0().truncate().text_color(p.subtle).child(lbl))
                         .child(div().text_color(if accent { p.acc } else { p.muted }).child(val)),
                 )
             })
             .when(!self.limits.is_empty(), |d| {
                 d.child(div().h(z(1.)).bg(p.line))
-                    .child(div().text_size(z(12.)).font_weight(FontWeight::SEMIBOLD).text_color(p.text).child(self.limits_title.clone()))
+                    .child(div().text_size(z(TXT_SM)).font_weight(FontWeight::SEMIBOLD).text_color(p.text).child(self.limits_title.clone()))
                     .child(render_limit_rows(&self.limits, &p))
             })
             .when(!stats.is_empty(), |d| {
                 d.child(div().h(z(1.)).bg(p.line))
-                    .child(div().text_size(z(11.5)).text_color(p.subtle).child(stats))
+                    .child(div().text_size(z(TXT_SM)).text_color(p.subtle).child(stats))
             })
     }
 }
@@ -246,9 +247,9 @@ impl Render for CardPopover {
         let body_spec = if self.note.is_none() { self.spec.clone() } else { None };
         v_flex()
             .w(z(316.))
-            .p(z(12.))
-            .gap(z(8.))
-            .rounded(z(11.))
+            .p(z(SP_3))
+            .gap(z(SP_2))
+            .rounded(z(RAD_MD))
             .bg(p.card)
             .border_1()
             .border_color(if self.urgent { p.red.opacity(0.45) } else { p.border })
@@ -257,12 +258,12 @@ impl Render for CardPopover {
                 h_flex()
                     .w_full()
                     .items_center()
-                    .gap(z(6.))
+                    .gap(z(SP_2))
                     .child(
                         div()
                             .flex_none()
                             .font_family(mono.clone())
-                            .text_size(z(11.5))
+                            .text_size(z(TXT_SM))
                             .font_weight(FontWeight::SEMIBOLD)
                             .text_color(p.acc)
                             .child(format!("#{}", self.id)),
@@ -270,16 +271,16 @@ impl Render for CardPopover {
                     .child(
                         h_flex()
                             .flex_none()
-                            .px(z(7.))
-                            .py(z(1.5))
-                            .gap(z(5.))
+                            .px(z(SP_2))
+                            .py(z(SP_1))
+                            .gap(z(SP_1))
                             .items_center()
                             .rounded_full()
                             .bg(lane_color.opacity(if p.dark { 0.16 } else { 0.12 }))
-                            .child(div().size(z(6.)).rounded_full().bg(lane_color))
+                            .child(div().size(z(SP_2)).rounded_full().bg(lane_color))
                             .child(
                                 div()
-                                    .text_size(z(11.))
+                                    .text_size(z(TXT_SM))
                                     .font_weight(FontWeight::MEDIUM)
                                     .text_color(lane_color)
                                     .child(self.lane_label.clone()),
@@ -289,11 +290,11 @@ impl Render for CardPopover {
                         d.child(
                             div()
                                 .flex_none()
-                                .px(z(6.))
-                                .py(z(1.5))
+                                .px(z(SP_2))
+                                .py(z(SP_1))
                                 .rounded_full()
                                 .bg(p.red.opacity(if p.dark { 0.16 } else { 0.12 }))
-                                .text_size(z(10.5))
+                                .text_size(z(TXT_SM))
                                 .font_weight(FontWeight::MEDIUM)
                                 .text_color(p.red)
                                 .child(self.urgent_label.clone()),
@@ -304,16 +305,16 @@ impl Render for CardPopover {
                         div()
                             .max_w(z(100.))
                             .truncate()
-                            .text_size(z(11.))
+                            .text_size(z(TXT_SM))
                             .text_color(p.subtle)
                             .child(self.project.clone()),
                     ),
             )
             .child(
                 div()
-                    .text_size(z(13.5))
+                    .text_size(z(TXT_BASE))
                     .font_weight(FontWeight::SEMIBOLD)
-                    .line_height(z(18.5))
+                    .line_height(z(LEAD_SM))
                     .text_color(p.text)
                     .line_clamp(2)
                     .child(self.title.clone()),
@@ -321,11 +322,11 @@ impl Render for CardPopover {
             .when_some(self.note.as_deref().map(|n| truncate_popover_text(n, 160)), |d, note| {
                 d.child(
                     div()
-                        .pl(z(8.))
+                        .pl(z(SP_2))
                         .border_l_2()
                         .border_color(lane_color.opacity(0.55))
-                        .text_size(z(12.))
-                        .line_height(z(16.5))
+                        .text_size(z(TXT_SM))
+                        .line_height(z(LEAD_SM))
                         .text_color(p.muted)
                         .max_h(z(52.))
                         .overflow_hidden()
@@ -335,32 +336,32 @@ impl Render for CardPopover {
             .when_some(body_spec.as_deref().map(|s| truncate_popover_text(s, 160)), |d, spec| {
                 d.child(
                     div()
-                        .text_size(z(12.))
-                        .line_height(z(16.5))
+                        .text_size(z(TXT_SM))
+                        .line_height(z(LEAD_SM))
                         .text_color(p.subtle)
                         .max_h(z(52.))
                         .overflow_hidden()
                         .child(spec),
                 )
             })
-            .when_some(self.persona.clone(), |d, line| d.child(div().text_size(z(11.5)).line_height(z(16.)).text_color(p.muted).max_h(z(48.)).overflow_hidden().child(line)))
+            .when_some(self.persona.clone(), |d, line| d.child(div().text_size(z(TXT_SM)).line_height(z(LEAD_SM)).text_color(p.muted).max_h(z(48.)).overflow_hidden().child(line)))
             .child(
                 h_flex()
                     .w_full()
-                    .pt(z(6.))
+                    .pt(z(SP_2))
                     .border_t_1()
                     .border_color(p.line)
                     .items_center()
-                    .gap(z(8.))
+                    .gap(z(SP_2))
                     .when_some(self.branch.clone(), |d, br| {
                         d.child(
                             h_flex()
                                 .min_w_0()
-                                .px(z(6.))
-                                .py(z(1.5))
-                                .gap(z(4.))
+                                .px(z(SP_2))
+                                .py(z(SP_1))
+                                .gap(z(SP_1))
                                 .items_center()
-                                .rounded(z(5.))
+                                .rounded(z(RAD_SM))
                                 .bg(p.fill)
                                 .child(icon(ph!("git-branch"), 11., p.subtle))
                                 .child(
@@ -368,7 +369,7 @@ impl Render for CardPopover {
                                         .max_w(z(110.))
                                         .truncate()
                                         .font_family(mono.clone())
-                                        .text_size(z(10.5))
+                                        .text_size(z(TXT_SM))
                                         .text_color(p.muted)
                                         .child(br),
                                 ),
@@ -378,25 +379,25 @@ impl Render for CardPopover {
                         d.child(
                             h_flex()
                                 .flex_none()
-                                .gap(z(4.))
+                                .gap(z(SP_1))
                                 .items_center()
-                                .child(img(format!("agents/{code}.svg")).size(z(12.)).flex_none())
-                                .when(active, |d| d.child(div().size(z(5.)).rounded_full().bg(p.acc)))
-                                .child(div().text_size(z(11.)).text_color(if active { p.text } else { p.subtle }).child(st)),
+                                .child(img(format!("agents/{code}.svg")).size(z(SP_3)).flex_none())
+                                .when(active, |d| d.child(div().size(z(SP_1)).rounded_full().bg(p.acc)))
+                                .child(div().text_size(z(TXT_SM)).text_color(if active { p.text } else { p.subtle }).child(st)),
                         )
                     })
                     .when_some(self.external_id.clone(), |d, ext| {
                         d.child(
                             h_flex()
                                 .flex_none()
-                                .gap(z(3.))
+                                .gap(z(SP_1))
                                 .items_center()
                                 .child(icon(ph!("bookmark-simple"), 11., p.subtle))
-                                .child(div().font_family(mono.clone()).text_size(z(10.5)).text_color(p.subtle).child(ext)),
+                                .child(div().font_family(mono.clone()).text_size(z(TXT_SM)).text_color(p.subtle).child(ext)),
                         )
                     })
                     .child(div().flex_1())
-                    .child(div().flex_none().text_size(z(10.5)).text_color(p.subtle).child(self.click_hint.clone())),
+                    .child(div().flex_none().text_size(z(TXT_SM)).text_color(p.subtle).child(self.click_hint.clone())),
             )
     }
 }
@@ -434,7 +435,7 @@ pub(super) fn context_ring_img(pct: f32, p: &Pal) -> Arc<gpui::Image> {
 
 /// A small progress ring for context use (inspector & composer).
 pub(super) fn context_ring(pct: f32, p: &Pal) -> AnyElement {
-    div().size(z(26.)).flex().items_center().justify_center().child(img(context_ring_img(pct, p)).size(z(16.))).into_any_element()
+    div().size(z(GLYPH_LG)).flex().items_center().justify_center().child(img(context_ring_img(pct, p)).size(z(SP_4))).into_any_element()
 }
 
 impl Moe {
@@ -525,20 +526,20 @@ impl Render for SlowIoPopover {
         let p = Pal::of(cx);
         v_flex()
             .w(z(268.))
-            .p(z(12.))
-            .gap(z(8.))
-            .rounded(z(10.))
+            .p(z(SP_3))
+            .gap(z(SP_2))
+            .rounded(z(RAD_MD))
             .bg(p.chrome)
             .border_1()
             .border_color(p.line)
-            .child(div().text_size(z(13.)).font_weight(FontWeight::SEMIBOLD).text_color(p.text).child(self.title.clone()))
-            .child(div().text_size(z(12.)).text_color(p.muted).child(self.body.clone()))
-            .child(div().text_size(z(11.)).font_weight(FontWeight::SEMIBOLD).text_color(p.subtle).child(self.slowest_title.clone()))
+            .child(div().text_size(z(TXT_MD)).font_weight(FontWeight::SEMIBOLD).text_color(p.text).child(self.title.clone()))
+            .child(div().text_size(z(TXT_SM)).text_color(p.muted).child(self.body.clone()))
+            .child(div().text_size(z(TXT_SM)).font_weight(FontWeight::SEMIBOLD).text_color(p.subtle).child(self.slowest_title.clone()))
             .children(self.rows.iter().map(|(what, stat)| {
                 h_flex()
                     .justify_between()
-                    .gap(z(8.))
-                    .text_size(z(12.))
+                    .gap(z(SP_2))
+                    .text_size(z(TXT_SM))
                     .child(div().min_w_0().truncate().text_color(p.text).child(what.clone()))
                     .child(div().flex_none().text_color(p.muted).child(stat.clone()))
             }))

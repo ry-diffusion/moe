@@ -1,5 +1,7 @@
 //! Card #605: the "add a devbox" flow against a fake `ssh` script (tests/fake/ssh) and a real pairing server and listener on loopback.
 //! Nothing here touches a real host, the user's HOME or the user's ssh configuration.
+// The fakes are `#!/bin/sh` scripts made executable with unix modes: unix only.
+#![cfg(unix)]
 
 use std::path::PathBuf;
 use std::sync::Arc;

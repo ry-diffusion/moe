@@ -17,6 +17,7 @@ use crate::app::Moe;
 use crate::design_ref::DesignDrag;
 use crate::ph;
 use crate::theme::{Pal, z};
+use crate::theme::{SP_1, SP_2, SP_3, SP_5, RAD_SM, RAD_MD, TXT_SM, GLYPH_MD};
 use crate::tiles::Pane;
 use moe_core::DesignMeta;
 use super::*;
@@ -169,13 +170,13 @@ fn pop_card(p: &Pal, id: (&'static str, usize), at: (f32, f32), left: bool, size
         .w(z(236.))
         .max_h(z((size.1 - 8.).max(60.)))
         .overflow_y_scroll()
-        .gap(z(6.))
-        .p(z(8.))
-        .rounded(z(8.))
+        .gap(z(SP_2))
+        .p(z(SP_2))
+        .rounded(z(RAD_MD))
         .border_1()
         .border_color(p.line)
         .bg(p.content)
-        .text_size(z(12.))
+        .text_size(z(TXT_SM))
         .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
 }
 
@@ -200,19 +201,19 @@ impl Moe {
         let chip = |id: SharedString, label: String, on: bool| {
             div()
                 .id(id)
-                .px(z(8.))
-                .h(z(24.))
+                .px(z(SP_2))
+                .h(z(SP_5))
                 .flex()
                 .items_center()
-                .rounded(z(6.))
+                .rounded(z(RAD_SM))
                 .cursor_pointer()
-                .text_size(z(12.))
+                .text_size(z(TXT_SM))
                 .text_color(if on { p.text } else { p.subtle })
                 .when(on, |d| d.bg(p.sel))
                 .hover(move |s| s.bg(p.hover))
                 .child(label)
         };
-        let mut bar = h_flex().w_full().flex_wrap().gap(z(4.)).px(z(8.)).py(z(6.)).items_center();
+        let mut bar = h_flex().w_full().flex_wrap().gap(z(SP_1)).px(z(SP_2)).py(z(SP_2)).items_center();
         if d.docs.len() > 1 {
             for doc in &d.docs {
                 let id = doc.id.clone();
@@ -264,7 +265,7 @@ impl Moe {
         let frames = outline.zip(d.page).and_then(|(o, pg)| o.pages.iter().find(|x| x.id == pg)).map_or_default(|x| x.frames.clone());
         let (doc, rev) = (d.doc.clone().unwrap_or_default(), outline.map_or(0, |o| o.revision));
         let th = th_;
-        let mut strip = h_flex().flex_wrap().gap(z(10.)).p(z(8.)).items_start();
+        let mut strip = h_flex().flex_wrap().gap(z(SP_3)).p(z(SP_2)).items_start();
         for f in frames.iter().take(MAX_THUMBS) {
             let key = cache_key(&doc, f.id, rev, thumb_scale(f.width, f.height, th));
             let on = d.frame == Some(f.id);
@@ -277,14 +278,14 @@ impl Moe {
             let drag = drag_payload(d, fid, None, thumb_im.clone());
             let thumb = match &thumb_im {
                 Some(im) => img(im.clone()).size_full().object_fit(ObjectFit::Cover).into_any_element(),
-                None => div().text_size(z(11.)).text_color(p.subtle).child(i.t("design-loading")).into_any_element(),
+                None => div().text_size(z(TXT_SM)).text_color(p.subtle).child(i.t("design-loading")).into_any_element(),
             };
             strip = strip.child(
                 v_flex()
                     .id(SharedString::from(format!("dz-th-{fid}")))
                     .w(z(tw))
                     .flex_none()
-                    .gap(z(4.))
+                    .gap(z(SP_1))
                     .cursor_pointer()
                     .on_click(cx.listener(move |this, _, window, cx| {
                         this.design_lightbox(fid, window, cx);
@@ -298,7 +299,7 @@ impl Moe {
                             .flex()
                             .items_center()
                             .justify_center()
-                            .rounded(z(6.))
+                            .rounded(z(RAD_SM))
                             .overflow_hidden()
                             .border_1()
                             .border_color(if on { p.acc } else { p.line })
@@ -306,11 +307,11 @@ impl Moe {
                             .child(thumb)
                             .when(open_n > 0, |c| {
                                 c.relative().child(
-                                    div().absolute().top(z(4.)).right(z(4.)).min_w(z(18.)).h(z(18.)).px(z(4.)).flex().items_center().justify_center().rounded_full().bg(p.acc).text_size(z(10.)).text_color(gpui::white()).child(open_n.to_string()),
+                                    div().absolute().top(z(SP_1)).right(z(SP_1)).min_w(z(GLYPH_MD)).h(z(GLYPH_MD)).px(z(SP_1)).flex().items_center().justify_center().rounded_full().bg(p.acc).text_size(z(TXT_SM)).text_color(gpui::white()).child(open_n.to_string()),
                                 )
                             }),
                     )
-                    .child(div().w_full().truncate().text_size(z(11.)).text_color(if on { p.text } else { p.muted }).child(f.name.clone())),
+                    .child(div().w_full().truncate().text_size(z(TXT_SM)).text_color(if on { p.text } else { p.muted }).child(f.name.clone())),
             );
         }
         // Open threads that have no pin to show: no frame or position, or a frame whose boxes failed to load.
@@ -323,7 +324,7 @@ impl Moe {
         v_flex()
             .size_full()
             .child(bar)
-            .when_some(d.error.clone(), |c, e| c.child(div().px(z(10.)).py(z(6.)).text_size(z(12.)).text_color(p.amber).child(e)))
+            .when_some(d.error.clone(), |c, e| c.child(div().px(z(SP_3)).py(z(SP_2)).text_size(z(TXT_SM)).text_color(p.amber).child(e)))
             .child(
                 // The screens as a grid that scrolls; a click opens one in the lightbox.
                 v_flex()
@@ -340,8 +341,8 @@ impl Moe {
                     }))
                     .when(!frames.is_empty(), |c| c.child(strip))
                     .when(!unpinned.is_empty(), |c| {
-                        let mut col = v_flex().gap(z(2.)).px(z(10.)).py(z(6.)).border_t_1().border_color(p.line).child(
-                            div().text_size(z(12.)).font_weight(FontWeight::MEDIUM).text_color(p.muted).child(format!("{} ({})", i.t("design-comments"), unpinned.len())),
+                        let mut col = v_flex().gap(z(SP_1)).px(z(SP_3)).py(z(SP_2)).border_t_1().border_color(p.line).child(
+                            div().text_size(z(TXT_SM)).font_weight(FontWeight::MEDIUM).text_color(p.muted).child(format!("{} ({})", i.t("design-comments"), unpinned.len())),
                         );
                         for (n, (frame, text)) in unpinned.iter().take(8).enumerate() {
                             let frame = *frame;
@@ -349,7 +350,7 @@ impl Moe {
                                 div()
                                     .id(("dz-unpinned", n))
                                     .truncate()
-                                    .text_size(z(12.))
+                                    .text_size(z(TXT_SM))
                                     .text_color(p.text)
                                     .when(frame.is_some(), gpui::Styled::cursor_pointer)
                                     .child(text.clone())
@@ -362,7 +363,7 @@ impl Moe {
                         }
                         c.child(col)
                     })
-                    .when(outline.is_some() && frames.is_empty(), |c| c.child(div().p(z(12.)).text_size(z(12.)).text_color(p.subtle).child(i.t("design-empty-page")))),
+                    .when(outline.is_some() && frames.is_empty(), |c| c.child(div().p(z(SP_3)).text_size(z(TXT_SM)).text_color(p.subtle).child(i.t("design-empty-page")))),
             )
             .into_any_element()
     }
@@ -405,7 +406,7 @@ impl Moe {
         });
 
         let vp = window.viewport_size();
-        let zoom = f32::from(z(1.));
+        let zoom = f32::from(z(SP_1));
         let (max_w, max_h) = (f32::from(vp.width) / zoom * 0.86, f32::from(vp.height) / zoom * 0.72);
         // Fit the frame inside the window, keeping its proportions; the border hugs it.
         let (w, h) = if max_w / ratio <= max_h { (max_w, max_w / ratio) } else { (max_h * ratio, max_h) };
@@ -468,7 +469,7 @@ impl Moe {
                 .justify_center()
                 .child(match pic {
                     Some(im) => img(im).size_full().object_fit(ObjectFit::Fill).into_any_element(),
-                    None => div().text_size(z(12.)).text_color(p.subtle).child(loading.clone()).into_any_element(),
+                    None => div().text_size(z(TXT_SM)).text_color(p.subtle).child(loading.clone()).into_any_element(),
                 })
                 .child(gpui::canvas(move |bb, _, _| bounds.set(bb), |_, (), _, _| {}).absolute().size_full());
             if can_pick {
@@ -484,18 +485,18 @@ impl Moe {
                 shot = shot.child(boxed(l, p.acc).border_2());
             }
             if let Some(l) = hover.and_then(|i| layers.get(i)).filter(|_| root.is_some()) {
-                shot = shot.child(boxed(l, p.acc).child(div().absolute().top_0().left_0().px(z(4.)).bg(p.acc).text_size(z(10.)).text_color(gpui::white()).child(l.name.clone())));
+                shot = shot.child(boxed(l, p.acc).child(div().absolute().top_0().left_0().px(z(SP_1)).bg(p.acc).text_size(z(TXT_SM)).text_color(gpui::white()).child(l.name.clone())));
             }
             if let (Some(pt), Some(r)) = (pin, root.as_ref()) {
                 let (fx, fy) = at(r, pt);
-                shot = shot.child(div().absolute().left(z(fx * zw - 6.)).top(z(fy * zh - 6.)).size(z(12.)).rounded_full().bg(p.acc).border_2().border_color(gpui::white()));
+                shot = shot.child(div().absolute().left(z(fx * zw - 6.)).top(z(fy * zh - 6.)).size(z(SP_3)).rounded_full().bg(p.acc).border_2().border_color(gpui::white()));
             }
             let e_pinch = entity.clone();
             let mut view = div()
                 .relative()
                 .w(z(w))
                 .h(z(h))
-                .rounded(z(8.))
+                .rounded(z(RAD_MD))
                 .overflow_hidden()
                 .border_1()
                 .border_color(p.line)
@@ -527,7 +528,7 @@ impl Moe {
                         .absolute()
                         .left(z(px_ - 9.))
                         .top(z(py_ - 9.))
-                        .size(z(18.))
+                        .size(z(GLYPH_MD))
                         .flex()
                         .items_center()
                         .justify_center()
@@ -536,7 +537,7 @@ impl Moe {
                         .bg(if c.resolved { p.subtle } else { p.acc })
                         .border_1()
                         .border_color(gpui::white())
-                        .text_size(z(10.))
+                        .text_size(z(TXT_SM))
                         .text_color(gpui::white())
                         .child((n + 1).to_string())
                         .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
@@ -546,16 +547,16 @@ impl Moe {
                 );
                 if open_comment == Some(c.id) {
                     let mut card = pop_card(&p, ("dz-pop", n), (px_, py_), fx > 0.55, (w, h)).child(
-                        h_flex().gap(z(6.)).child(div().flex_1().truncate().font_weight(FontWeight::MEDIUM).text_color(p.text).child(c.author.clone())).child(div().text_size(z(10.)).text_color(p.subtle).child(ago_secs(c.created))),
+                        h_flex().gap(z(SP_2)).child(div().flex_1().truncate().font_weight(FontWeight::MEDIUM).text_color(p.text).child(c.author.clone())).child(div().text_size(z(TXT_SM)).text_color(p.subtle).child(ago_secs(c.created))),
                     );
                     card = card.child(div().text_color(p.text).child(c.text.clone()));
                     for r in &c.replies {
                         card = card.child(
                             v_flex()
-                                .pl(z(8.))
+                                .pl(z(SP_2))
                                 .border_l_1()
                                 .border_color(p.line)
-                                .child(h_flex().gap(z(6.)).child(div().flex_1().truncate().text_size(z(11.)).text_color(p.muted).child(r.author.clone())).child(div().text_size(z(10.)).text_color(p.subtle).child(ago_secs(r.created))))
+                                .child(h_flex().gap(z(SP_2)).child(div().flex_1().truncate().text_size(z(TXT_SM)).text_color(p.muted).child(r.author.clone())).child(div().text_size(z(TXT_SM)).text_color(p.subtle).child(ago_secs(r.created))))
                                 .child(div().text_color(p.text).child(r.text.clone())),
                         );
                     }
@@ -565,7 +566,7 @@ impl Moe {
                         card.child(div().child(Input::new(&reply_in).small()))
                             .child(
                                 h_flex()
-                                    .gap(z(6.))
+                                    .gap(z(SP_2))
                                     .child(gpui::component::button::Button::new("dz-reply").primary().small().label(reply_l.clone()).on_click(move |_, window, cx| {
                                         e_rep.update(cx, |m, cx| m.lb_reply(window, cx));
                                     }))
@@ -595,15 +596,15 @@ impl Moe {
                 view = view.child(pop);
             }
             let status = match (&error, &picked, comment_mode) {
-                (Some(e), _, _) => div().truncate().text_size(z(12.)).text_color(p.amber).child(e.clone()).into_any_element(),
-                (None, _, true) => div().truncate().text_size(z(12.)).text_color(p.subtle).child(hint_l.clone()).into_any_element(),
+                (Some(e), _, _) => div().truncate().text_size(z(TXT_SM)).text_color(p.amber).child(e.clone()).into_any_element(),
+                (None, _, true) => div().truncate().text_size(z(TXT_SM)).text_color(p.subtle).child(hint_l.clone()).into_any_element(),
                 (None, Some(l), false) => {
                     let preview = d.doc.as_deref().and_then(|doc| any_scale(&d.images, doc, frame, d.outline.as_ref()?.revision)).cloned();
                     let drag = drag_payload(d, frame, Some(l), preview);
                     div()
                         .id("dz-lb-layer")
                         .truncate()
-                        .text_size(z(12.))
+                        .text_size(z(TXT_SM))
                         .text_color(p.muted)
                         .child(l.name.clone())
                         .when_some(drag, |t, dr| {
@@ -621,7 +622,7 @@ impl Moe {
             let fit = zoom <= 1.0001;
             let pct = format!("{:.0}%", zoom * w / (lb_w as f32).max(1.) * 100.);
             v_flex()
-                .gap(z(12.))
+                .gap(z(SP_3))
                 .track_focus(&focus)
                 .on_key_down(move |ev, _, cx| {
                     e_key.update(cx, |m, cx| m.lb_key(ev, cx));
@@ -630,7 +631,7 @@ impl Moe {
                 .child(
                     h_flex()
                         .w_full()
-                        .gap(z(8.))
+                        .gap(z(SP_2))
                         .child(div().flex_1().min_w_0().child(status))
                         .child(zicon("dz-lb-zout", ph!("magnifying-glass-minus"), zout_l.clone()).on_click(move |_, _, cx| {
                             e_zout.update(cx, |m, cx| m.lb_zoom_by(1. / 1.5, None, cx));
@@ -756,7 +757,7 @@ impl Moe {
         let at = match at {
             Some(pos) => {
                 let b = lb.bounds.get();
-                let k = f32::from(z(1.));
+                let k = f32::from(z(SP_1));
                 (f32::from(pos.x - b.origin.x) / k + lb.pan.0, f32::from(pos.y - b.origin.y) / k + lb.pan.1)
             }
             None => (size.0 / 2., size.1 / 2.),
@@ -784,7 +785,7 @@ impl Moe {
         if ev.modifiers.platform || ev.modifiers.control {
             self.lb_zoom_by((f32::from(delta.y) / 120.).exp(), Some(ev.position), cx);
         } else if let Some(lb) = self.panels.design.lb.as_mut() {
-            let k = f32::from(z(1.));
+            let k = f32::from(z(SP_1));
             lb.pan = clamp_pan((lb.pan.0 + f32::from(delta.x) / k, lb.pan.1 + f32::from(delta.y) / k), lb.size, lb.zoom);
             cx.notify();
         }

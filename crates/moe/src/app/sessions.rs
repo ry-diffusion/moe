@@ -41,7 +41,7 @@ impl Moe {
     }
 
     /// A history entry still worth going to: a session that exists, any board, the new chat.
-    fn screen_is_live(&self, screen: &Screen) -> bool {
+    pub(in crate::app) fn screen_is_live(&self, screen: &Screen) -> bool {
         match screen {
             Screen::Session(key) => self.sessions().by_key(key).is_some(),
             Screen::Board(_) | Screen::NewChat | Screen::Create => true,
@@ -72,7 +72,9 @@ impl Moe {
     }
 
     /// Writes the history to the settings (it is small: at most 100 lines).
-    pub(crate) fn save_nav(&self) {
+    pub(crate) fn save_nav(&mut self) {
+        // The screen decides the tab (a chat of the Chat tab, a project's session or board of Code).
+        self.sync_tab();
         moe_host::store::set_setting("nav history", NAV_KEY, &self.nav.encode());
         // The screen changes where the history is written: one more small write, so the next launch opens here (card #625).
         self.save_last_view();

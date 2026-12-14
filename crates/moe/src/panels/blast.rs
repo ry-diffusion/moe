@@ -8,6 +8,7 @@ use gpui::component::{Icon, h_flex, v_flex};
 use crate::app::Moe;
 use crate::ph;
 use crate::theme::{Pal, z};
+use crate::theme::{SP_1, SP_2, SP_3, RAD_SM, RAD_MD, TXT_SM, TXT_MD};
 use super::changes::git_out;
 use super::*;
 
@@ -80,34 +81,34 @@ impl Moe {
             let e_audit = entity.clone();
             let audit_prompt = report.audit_prompt();
             v_flex()
-                .gap(z(12.))
+                .gap(z(SP_3))
                 .child(
                     h_flex()
                         .w_full()
-                        .gap(z(8.))
+                        .gap(z(SP_2))
                         .flex_wrap()
                         .items_center()
                         .child(
                             div()
-                                .px(z(8.))
-                                .py(z(3.))
+                                .px(z(SP_2))
+                                .py(z(SP_1))
                                 .rounded_full()
                                 .bg(risk_bg)
-                                .text_size(z(11.5))
+                                .text_size(z(TXT_SM))
                                 .font_weight(FontWeight::SEMIBOLD)
                                 .text_color(risk_fg)
                                 .child(risk_label.clone()),
                         )
-                        .child(div().text_size(z(12.5)).text_color(p.muted).child(callers_label.clone()))
+                        .child(div().text_size(z(TXT_MD)).text_color(p.muted).child(callers_label.clone()))
                         .children(report.summary_flags.iter().map(|&rf| {
                             div()
-                                .px(z(7.))
-                                .py(z(2.))
-                                .rounded(z(6.))
+                                .px(z(SP_2))
+                                .py(z(SP_1))
+                                .rounded(z(RAD_SM))
                                 .border_1()
                                 .border_color(p.line)
                                 .bg(p.chrome)
-                                .text_size(z(11.))
+                                .text_size(z(TXT_SM))
                                 .text_color(p.text)
                                 .child(flag_name(rf))
                         })),
@@ -118,7 +119,7 @@ impl Moe {
                         .max_h(z(420.))
                         .overflow_y_scroll()
                         .child(
-                            v_flex().gap(z(8.)).children(report.nodes.iter().enumerate().map(|(idx, node)| {
+                            v_flex().gap(z(SP_2)).children(report.nodes.iter().enumerate().map(|(idx, node)| {
                                 let path_pick = node.path.clone();
                                 let e_pick = entity.clone();
                                 let syms_text = if node.symbols.is_empty() {
@@ -129,9 +130,9 @@ impl Moe {
                                 v_flex()
                                     .id(("br-node", idx))
                                     .w_full()
-                                    .p(z(10.))
-                                    .gap(z(6.))
-                                    .rounded(z(8.))
+                                    .p(z(SP_3))
+                                    .gap(z(SP_2))
+                                    .rounded(z(RAD_MD))
                                     .bg(p.chrome)
                                     .border_1()
                                     .border_color(p.line)
@@ -148,39 +149,39 @@ impl Moe {
                                     .child(
                                         h_flex()
                                             .w_full()
-                                            .gap(z(6.))
+                                            .gap(z(SP_2))
                                             .items_center()
-                                            .child(div().font_family(mono.clone()).text_size(z(12.5)).font_weight(FontWeight::MEDIUM).text_color(p.text).child(format!("{}{}", node.path, syms_text)))
+                                            .child(div().font_family(mono.clone()).text_size(z(TXT_MD)).font_weight(FontWeight::MEDIUM).text_color(p.text).child(format!("{}{}", node.path, syms_text)))
                                             .child(div().flex_1())
-                                            .child(div().font_family(mono.clone()).text_size(z(11.)).text_color(p.green).child(format!("+{}", node.added)))
-                                            .child(div().font_family(mono.clone()).text_size(z(11.)).text_color(p.red).child(format!("-{}", node.removed))),
+                                            .child(div().font_family(mono.clone()).text_size(z(TXT_SM)).text_color(p.green).child(format!("+{}", node.added)))
+                                            .child(div().font_family(mono.clone()).text_size(z(TXT_SM)).text_color(p.red).child(format!("-{}", node.removed))),
                                     )
                                     .child(
                                         h_flex()
-                                            .gap(z(6.))
+                                            .gap(z(SP_2))
                                             .flex_wrap()
                                             .items_center()
                                             .children(node.risks.iter().map(|&rf| {
                                                 div()
-                                                    .px(z(6.))
-                                                    .py(z(1.))
+                                                    .px(z(SP_2))
+                                                    .py(z(SP_1))
                                                     .rounded_full()
                                                     .bg(p.red.opacity(if p.dark { 0.16 } else { 0.10 }))
-                                                    .text_size(z(10.5))
+                                                    .text_size(z(TXT_SM))
                                                     .text_color(p.red)
                                                     .child(flag_name(rf))
                                             }))
                                             .when(node.callers.is_empty(), |d| {
-                                                d.child(div().text_size(z(11.)).text_color(p.subtle).child(no_callers_lbl.clone()))
+                                                d.child(div().text_size(z(TXT_SM)).text_color(p.subtle).child(no_callers_lbl.clone()))
                                             })
                                             .children(node.callers.iter().map(|c| {
                                                 div()
-                                                    .px(z(6.))
-                                                    .py(z(1.))
-                                                    .rounded(z(5.))
+                                                    .px(z(SP_2))
+                                                    .py(z(SP_1))
+                                                    .rounded(z(RAD_SM))
                                                     .bg(p.fill)
                                                     .font_family(mono.clone())
-                                                    .text_size(z(10.5))
+                                                    .text_size(z(TXT_SM))
                                                     .text_color(p.muted)
                                                     .child(format!("← {c}"))
                                             })),
@@ -192,7 +193,7 @@ impl Moe {
                     h_flex()
                         .w_full()
                         .justify_end()
-                        .gap(z(8.))
+                        .gap(z(SP_2))
                         .child(
                             Button::new("br-close")
                                 .outline()

@@ -15,6 +15,7 @@ use moe_host::queue::QueueAction;
 use crate::ph;
 use crate::spinner::ispinner;
 use crate::theme::{Pal, z};
+use crate::theme::{SP_1, SP_2, SP_3, SP_4, SP_5, RAD_SM, RAD_MD, RAD_LG, ROW_LIST, TXT_SM, TXT_MD, TXT_BASE, TXT_HEAD, LEAD_BASE};
 use super::*;
 use moe_proto::client::ItemWindow;
 
@@ -124,14 +125,14 @@ impl Moe {
         let stat = |label: String, n: usize, color: Hsla| {
             v_flex()
                 .items_center()
-                .gap(z(2.))
-                .px(z(16.))
-                .py(z(10.))
-                .rounded(z(12.))
+                .gap(z(SP_1))
+                .px(z(SP_4))
+                .py(z(SP_3))
+                .rounded(z(RAD_LG))
                 .bg(p.fill)
                 .min_w(z(96.))
-                .child(div().text_size(z(20.)).font_weight(FontWeight::SEMIBOLD).text_color(if n > 0 { color } else { p.subtle }).child(n.to_string()))
-                .child(div().text_size(z(12.)).text_color(p.subtle).child(label))
+                .child(div().text_size(z(TXT_HEAD)).font_weight(FontWeight::SEMIBOLD).text_color(if n > 0 { color } else { p.subtle }).child(n.to_string()))
+                .child(div().text_size(z(TXT_SM)).text_color(p.subtle).child(label))
         };
         let sugs = ["orch-sug-state", "orch-sug-fix", "orch-sug-plan", "orch-sug-review"];
         let pb = project.clone();
@@ -139,14 +140,14 @@ impl Moe {
             .flex_1()
             .items_center()
             .justify_center()
-            .gap(z(16.))
+            .gap(z(SP_4))
             .px(z(GUTTER))
             // enter() spans the width: each piece centers itself inside it.
             .child(enter(
-                div().flex().justify_center().child(div().size(z(64.)).rounded(z(18.)).bg(p.acc.opacity(0.14)).flex().items_center().justify_center().child(icon(ph!("tree-structure"), 30., p.acc))),
+                div().flex().justify_center().child(div().size(z(64.)).rounded(z(RAD_LG)).bg(p.acc.opacity(0.14)).flex().items_center().justify_center().child(icon(ph!("tree-structure"), 30., p.acc))),
                 eid("orch-e-i", 0),
             ))
-            .child(enter(div().text_center().text_size(z(26.)).font_weight(FontWeight::SEMIBOLD).child(i.ta("orch-session", &[("name", self.project_name(&project).into())])), eid("orch-e-t", 0)))
+            .child(enter(div().text_center().text_size(z(TXT_HEAD)).font_weight(FontWeight::SEMIBOLD).child(i.ta("orch-session", &[("name", self.project_name(&project).into())])), eid("orch-e-t", 0)))
             .child(enter(div().flex().justify_center().child(div().w_full().max_w(z(560.)).text_center().text_color(p.muted).child(i.t("orch-empty-sub"))), eid("orch-e-s", 0)))
             .child(enter(
                 h_flex()
@@ -154,7 +155,7 @@ impl Moe {
                     .justify_center()
                     .flex_wrap()
                     .id("orch-e-board")
-                    .gap(z(8.))
+                    .gap(z(SP_2))
                     .cursor_pointer()
                     .child(stat(i.t("lane-inbox"), count("inbox"), p.text))
                     .child(stat(i.t("lane-building"), count("building") + count("validating"), p.acc))
@@ -163,17 +164,17 @@ impl Moe {
                     .on_click(cx.listener(move |this, _, _, cx| this.open_board(pb.clone(), cx))),
                 eid("orch-e-b", 0),
             ))
-            .child(h_flex().gap(z(8.)).flex_wrap().justify_center().max_w(z(640.)).children(sugs.iter().enumerate().map(|(n, k)| {
+            .child(h_flex().gap(z(SP_2)).flex_wrap().justify_center().max_w(z(640.)).children(sugs.iter().enumerate().map(|(n, k)| {
                 let text = i.t(k);
                 let fill = text.clone();
                 div()
                     .id(eid("orch-sug", n as u64))
-                    .px(z(12.))
-                    .py(z(7.))
+                    .px(z(SP_3))
+                    .py(z(SP_2))
                     .rounded(z(999.))
                     .border_1()
                     .border_color(p.border)
-                    .text_size(z(13.))
+                    .text_size(z(TXT_MD))
                     .text_color(p.muted)
                     .cursor_pointer()
                     .hover(move |s| s.bg(p.hover).text_color(p.text))
@@ -197,22 +198,22 @@ impl Moe {
             .flex_1()
             .items_center()
             .justify_center()
-            .gap(z(14.))
+            .gap(z(SP_4))
             .px(z(GUTTER))
             .child(enter(div().flex().justify_center().child(self.avatar_view(super::avatars::Slot::Hero, moe_ui::avatar::Character::Moe, f32::from(z(120.)), cx)), eid("hero-i", 0)))
-            .child(enter(div().text_center().text_size(z(26.25)).font_weight(FontWeight::SEMIBOLD).child(i.t("hero-title")), eid("hero-t", 0)))
+            .child(enter(div().text_center().text_size(z(TXT_HEAD)).font_weight(FontWeight::SEMIBOLD).child(i.t("hero-title")), eid("hero-t", 0)))
             .child(enter(div().text_center().text_color(p.muted).child(i.ta("hero-sub-in", &[("name", self.cwd.file_name().map_or_default(|n| n.to_string_lossy().into_owned()).into())])), eid("hero-s", 0)))
-            .child(h_flex().gap(z(8.)).flex_wrap().justify_center().children(sugs.iter().enumerate().map(|(n, k)| {
+            .child(h_flex().gap(z(SP_2)).flex_wrap().justify_center().children(sugs.iter().enumerate().map(|(n, k)| {
                 let text = i.t(k);
                 let fill = text.clone();
                 div()
                     .id(eid("sug", n as u64))
-                    .px(z(12.))
-                    .py(z(7.))
+                    .px(z(SP_3))
+                    .py(z(SP_2))
                     .rounded(z(999.))
                     .border_1()
                     .border_color(p.border)
-                    .text_size(z(13.))
+                    .text_size(z(TXT_MD))
                     .text_color(p.muted)
                     .cursor_pointer()
                     .hover(move |s| s.bg(p.hover).text_color(p.text))
@@ -351,13 +352,15 @@ impl Moe {
                     }
                     None => this.chat_footer(sid, &p, cx),
                 };
+                // A group chat is a channel, not a column: its messages use the whole width (card #647).
+                let wide = this.is_group_chat(sid);
                 div().w_full().flex().justify_center().child(
                     v_flex()
                         .w_full()
-                        .max_w(z(COLUMN) + gutter_px * 2.)
-                        .px(gutter_px)
+                        .when(!wide, |d| d.max_w(z(COLUMN) + gutter_px * 2.))
+                        .px(if wide { z(0.) } else { gutter_px })
                         .when(is_match, |d| {
-                            d.rounded(z(10.))
+                            d.rounded(z(RAD_MD))
                                 .bg(p.amber.opacity(if is_active_match { 0.14 } else { 0.06 }))
                                 .border_1()
                                 .border_color(p.amber.opacity(if is_active_match { 0.55 } else { 0.22 }))
@@ -378,14 +381,14 @@ impl Moe {
             h_flex()
                 .id("chat-find-bar")
                 .absolute()
-                .top(z(10.))
-                .right(z(16.))
+                .top(z(SP_3))
+                .right(z(SP_4))
                 .w(z(310.))
-                .px(z(8.))
-                .py(z(5.))
-                .gap(z(4.))
+                .px(z(SP_2))
+                .py(z(SP_1))
+                .gap(z(SP_1))
                 .items_center()
-                .rounded(z(10.))
+                .rounded(z(RAD_MD))
                 .bg(p_copy.card)
                 .border_1()
                 .border_color(p_copy.border)
@@ -396,15 +399,15 @@ impl Moe {
                     }
                 }))
                 .child(div().flex_1().min_w_0().child(gpui::component::input::Input::new(&self.chat_find).small().appearance(false)))
-                .child(div().flex_none().text_size(z(11.5)).text_color(p_copy.subtle).child(count_txt))
+                .child(div().flex_none().text_size(z(TXT_SM)).text_color(p_copy.subtle).child(count_txt))
                 .child(
                     div()
                         .id("find-prev")
-                        .size(z(22.))
+                        .size(z(SP_5))
                         .flex()
                         .items_center()
                         .justify_center()
-                        .rounded(z(5.))
+                        .rounded(z(RAD_SM))
                         .cursor_pointer()
                         .hover(move |st| st.bg(p_copy.hover))
                         .child(icon(ph!("arrow-up"), 12., p_copy.muted))
@@ -413,11 +416,11 @@ impl Moe {
                 .child(
                     div()
                         .id("find-next")
-                        .size(z(22.))
+                        .size(z(SP_5))
                         .flex()
                         .items_center()
                         .justify_center()
-                        .rounded(z(5.))
+                        .rounded(z(RAD_SM))
                         .cursor_pointer()
                         .hover(move |st| st.bg(p_copy.hover))
                         .child(icon(ph!("arrow-down"), 12., p_copy.muted))
@@ -426,11 +429,11 @@ impl Moe {
                 .child(
                     div()
                         .id("find-close")
-                        .size(z(22.))
+                        .size(z(SP_5))
                         .flex()
                         .items_center()
                         .justify_center()
-                        .rounded(z(5.))
+                        .rounded(z(RAD_SM))
                         .cursor_pointer()
                         .hover(move |st| st.bg(p_copy.hover))
                         .child(icon(ph!("x"), 12., p_copy.muted))
@@ -442,10 +445,10 @@ impl Moe {
             .when_some(find_bar, gpui::ParentElement::child)
             .when(!self.follow, |d| d.child(
 
-                h_flex().absolute().bottom(z(10.)).left_0().right_0().justify_center().child(
+                h_flex().absolute().bottom(z(SP_3)).left_0().right_0().justify_center().child(
                     div()
                         .id("chat-latest")
-                        .size(z(30.))
+                        .size(z(ROW_LIST))
                         .rounded_full()
                         .bg(p_copy.card)
                         .border_1()
@@ -498,7 +501,13 @@ impl Moe {
         let total = items.len();
         let animate_from = if s.running() { total.saturating_sub(2) } else { total };
         let it = &items[start];
-        let row = if matches!(it, Item::Tool(_)) {
+        let group = Self::is_group_message(it) && self.is_group_chat(sid);
+        let mut continued = false;
+        let row = if group {
+            let (row, cont) = self.group_row(sid, start, p, cx);
+            continued = cont;
+            row
+        } else if matches!(it, Item::Tool(_)) {
             match it {
                 Item::Tool(tool) if end - start == 1 => self.tool(s, start, tool, p, cx),
                 _ => self.steps(s, start, end, p, cx),
@@ -507,13 +516,13 @@ impl Moe {
             self.item(s, start, joined.as_ref().unwrap_or(it), p, cx)
         };
         let row = if start >= animate_from { enter(row, eid("row", key(sid, start))).into_any_element() } else { row };
-        let top = if first { 24. } else if matches!(it, Item::User { .. }) { 18. } else { 9. };
+        let top = if first { 24. } else if group { if continued { 0. } else { 14. } } else if matches!(it, Item::User { .. }) { 18. } else { 9. };
         div().pt(z(top)).child(row).into_any_element()
     }
 
     /// The first row with the "older messages" line over it.
     fn chat_older_header(&self, row: AnyElement, p: &Pal) -> AnyElement {
-        v_flex().w_full().child(div().h(z(16.)).flex().justify_center().text_size(z(11.)).text_color(p.subtle).child(self.i18n.t("chat-older"))).child(row).into_any_element()
+        v_flex().w_full().child(div().h(z(SP_4)).flex().justify_center().text_size(z(TXT_SM)).text_color(p.subtle).child(self.i18n.t("chat-older"))).child(row).into_any_element()
     }
 
     /// The seed of the thinking verbs: the session and its latest user message (by absolute index, so paging does not change it).
@@ -526,7 +535,7 @@ impl Moe {
     /// Last list row: the "thinking" indicator and queued messages.
     fn chat_footer(&self, sid: u64, p: &Pal, cx: &mut Context<Self>) -> AnyElement {
         let Some(s) = self.sessions().get(sid) else { return div().into_any_element() };
-        let mut col = v_flex().w_full().gap(z(9.)).pt(z(9.)).pb(z(14.));
+        let mut col = v_flex().w_full().gap(z(SP_2)).pt(z(SP_2)).pb(z(SP_4));
 
         // Claude shows its own indicator only when nothing else on screen is moving:
         // not while a tool runs, thinking streams or the answer is being written.
@@ -544,8 +553,8 @@ impl Moe {
             let secs = s.turn_started().map_or_else(|| s.transcript().awake.map_or(0, |a| moe_core::now_ms().saturating_sub(a) / 1000), |t| t.elapsed().as_secs());
             col = col.child(enter(
                 h_flex()
-                    .gap(z(8.))
-                    .text_size(z(15.))
+                    .gap(z(SP_2))
+                    .text_size(z(TXT_BASE))
                     .text_color(p.subtle)
                     .child(thinking_glyph(eid("glyph", sid), p.acc))
                     .child(if s.connecting() {
@@ -577,13 +586,14 @@ impl Moe {
                 .tooltip(tip)
                 .on_click(cx.listener(move |this, _, window, cx| this.queue_action(sid, mid, action, window, cx))))
         };
-        v_flex().id(eid("pending-bubble", mid)).group(group.clone()).w_full().items_end().gap(z(3.))
-            .child(div().opacity(0.60).child(self.user_bubble(eid("pending-text", mid), message.text, message.images, message.files, p, cx)))
-            .child(div().text_size(z(12.)).text_color(p.muted).child(i.t("queue-label")))
-            .child(h_flex().gap(z(2.))
+        v_flex().id(eid("pending-bubble", mid)).group(group.clone()).w_full().items_end().gap(z(SP_1))
+            // A full-width row like a sent message's, so the bubble keeps its 85 % width and the label sits under it, not beside it.
+            .child(h_flex().w_full().justify_end().opacity(0.60).child(self.user_bubble(eid("pending-text", mid), message.text, message.images, message.files, p, cx)))
+            .child(h_flex().gap(z(SP_1)).items_center()
                 .child(act("queue-now", &i.t("queue-now"), &i.t("queue-now-tip"), QueueAction::SendNow, cx))
                 .child(act("queue-edit", &i.t("queue-edit"), &i.t("queue-edit-tip"), QueueAction::Edit, cx))
-                .child(act("queue-remove", &i.t("queue-remove"), &i.t("queue-remove-tip"), QueueAction::Remove, cx)))
+                .child(act("queue-remove", &i.t("queue-remove"), &i.t("queue-remove-tip"), QueueAction::Remove, cx))
+                .child(div().pl(z(SP_1)).text_size(z(TXT_SM)).text_color(p.muted).child(i.t("queue-label"))))
             .into_any_element()
     }
 
@@ -593,20 +603,20 @@ impl Moe {
             .debug_selector(|| "ub".into())
             .max_w(relative(0.85))
             .min_w_0()
-            .gap(z(8.))
+            .gap(z(SP_2))
             .items_end()
             .when(!images.is_empty(), |d| {
-                d.child(h_flex().gap(z(6.)).flex_wrap().justify_end().children(images.iter().map(|im| match &im.design {
+                d.child(h_flex().gap(z(SP_2)).flex_wrap().justify_end().children(images.iter().map(|im| match &im.design {
                     Some(m) => self.design_chip(m, Some(im), false, None, p, cx),
                     None => self.thumb(im, 200., p),
                 })))
             })
             .when(!files.is_empty(), |d| {
-                d.child(h_flex().gap(z(6.)).flex_wrap().justify_end().children(files.iter().enumerate().map(|(n, f)| super::file_chip::file_chip(ElementId::Name(format!("{id:?}-file-{n}").into()), f, i, p, None))))
+                d.child(h_flex().gap(z(SP_2)).flex_wrap().justify_end().children(files.iter().enumerate().map(|(n, f)| super::file_chip::file_chip(ElementId::Name(format!("{id:?}-file-{n}").into()), f, i, p, None))))
             })
             .when(!text.is_empty(), |d| {
-                d.child(div().max_w_full().min_w_0().px(z(14.)).py(z(10.)).rounded(z(11.))
-                    .border_1().border_color(p.acc.opacity(0.20)).bg(p.sel).text_size(z(14.5)).line_height(z(21.))
+                d.child(div().max_w_full().min_w_0().px(z(SP_4)).py(z(SP_3)).rounded(z(RAD_MD))
+                    .border_1().border_color(p.acc.opacity(0.20)).bg(p.sel).text_size(z(TXT_BASE)).line_height(z(LEAD_BASE))
                     .child(self.md_view(id, text, cx)))
             })
     }
@@ -624,7 +634,7 @@ impl Moe {
         let trigger = format!("thumb-{key}");
         let tracker = super::morph::tracker(trigger.clone());
         div().id(eid("thumb", key))
-            .relative().flex_none().rounded(z(8.)).overflow_hidden().border_1().border_color(p.border).cursor_pointer()
+            .relative().flex_none().rounded(z(RAD_MD)).overflow_hidden().border_1().border_color(p.border).cursor_pointer()
             .child(match imagesize::blob_size(&image.bytes) {
                 // The box takes the image's own proportions, so the border hugs it.
                 Ok(sz) if sz.width > 0 && sz.height > 0 => {
@@ -656,12 +666,12 @@ impl Moe {
             .size_full()
             .items_center()
             .justify_center()
-            .gap(z(18.))
+            .gap(z(SP_4))
             .bg(p.content.opacity(1.))
-            .child(img("moe/mark.png").size(z(96.)).with_animation("splash-mark", moe_ui::motion::timed(moe_ui::motion::SPLASH), |el, v| el.opacity(v).size(z(84. + 12. * v))))
-            .child(div().text_size(z(22.)).font_weight(FontWeight::SEMIBOLD).child("Moe"))
+            .child(img("moe/mark.png").size(z(96.)).with_animation("splash-mark", moe_ui::motion::timed(moe_ui::motion::SPLASH), |el, v| el.opacity(v).size(z(96.) * (0.875 + 0.125 * v))))
+            .child(div().text_size(z(TXT_HEAD)).font_weight(FontWeight::SEMIBOLD).child("Moe"))
             .child(ispinner("splash-spinner", 20., p.muted))
-            .child(div().text_size(z(13.)).text_color(p.subtle).child(text))
+            .child(div().text_size(z(TXT_MD)).text_color(p.subtle).child(text))
             .into_any_element()
     }
 }

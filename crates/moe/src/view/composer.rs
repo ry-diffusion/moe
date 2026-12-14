@@ -10,6 +10,7 @@ use gpui::component::{h_flex, v_flex};
 use crate::app::Moe;
 use crate::ph;
 use crate::theme::{Pal, z};
+use crate::theme::{SP_1, SP_2, SP_3, SP_4, RAD_SM, RAD_MD, RAD_LG, ROW_LIST, TXT_MD, TXT_BASE, GLYPH_MD, GLYPH_LG};
 use super::*;
 
 impl Moe {
@@ -37,9 +38,9 @@ impl Moe {
         let effort_names: std::collections::HashMap<String, String> = ["low", "medium", "high", "xhigh", "max", "minimal", "none"].iter().map(|e| ((*e).to_string(), i.t(&format!("effort-{e}")))).collect();
         Button::new("model-picker").ghost().small().child(
             h_flex()
-                .gap(z(5.))
+                .gap(z(SP_1))
                 .items_center()
-                .child(img(format!("agents/{}.svg", agent.code())).size(z(13.)).flex_none())
+                .child(img(format!("agents/{}.svg", agent.code())).size(z(SP_3)).flex_none())
                 .child(div().text_color(p.text).child(label)),
         ).dropdown_menu(move |menu, _, _| {
             let mut menu = menu.min_w(z(220.));
@@ -90,7 +91,7 @@ impl Moe {
     fn sleep_band(&self, snap: &(u64, String), p: &Pal, cx: &mut Context<Self>) -> AnyElement {
         let (sid, at) = (snap.0, snap.1.clone());
         let i = &self.i18n;
-        h_flex().w_full().items_center().gap(z(8.)).px(z(12.)).py(z(6.)).text_size(z(12.5)).text_color(p.muted)
+        h_flex().w_full().items_center().gap(z(SP_2)).px(z(SP_3)).py(z(SP_2)).text_size(z(TXT_MD)).text_color(p.muted)
             .child(icon(ph!("clock"), 13., p.amber))
             .child(div().flex_1().min_w_0().truncate().child(i.ta("sleep-composer", &[("at", at.into())])))
             .child(Button::new("wake-now").ghost().xsmall().label(i.t("sleep-wake-now"))
@@ -107,9 +108,9 @@ impl Moe {
         let stop_tip = i.t("m-stop");
         let stop = div()
             .id("stop")
-            .size(z(28.))
+            .size(z(GLYPH_LG))
             .flex_none()
-            .rounded(z(8.))
+            .rounded(z(RAD_MD))
             .border_1()
             .border_color(p.border)
             .bg(p.hover)
@@ -123,9 +124,9 @@ impl Moe {
             .on_click(cx.listener(|this, _, window, cx| this.stop(window, cx)));
         let send = div()
             .id("send")
-            .size(z(28.))
+            .size(z(GLYPH_LG))
             .flex_none()
-            .rounded(z(8.))
+            .rounded(z(RAD_MD))
             .flex()
             .items_center()
             .justify_center()
@@ -138,7 +139,7 @@ impl Moe {
             .when(empty, |d| d.bg(p.hover.opacity(0.5)))
             .tooltip(move |window, cx| gpui::component::tooltip::Tooltip::new(send_tip.clone()).build(window, cx))
             .child(icon(ph!("arrow-up"), IC_SM, if empty { p.subtle.opacity(0.55) } else { p.content }));
-        let mut atts = h_flex().gap(z(8.)).flex_wrap();
+        let mut atts = h_flex().gap(z(SP_2)).flex_wrap();
         for (n, im) in self.attachments.iter().enumerate() {
             atts = atts.child(
                 div()
@@ -148,9 +149,9 @@ impl Moe {
                         div()
                             .id(eid("rm", n as u64))
                             .absolute()
-                            .top(z(-6.))
-                            .right(z(-6.))
-                            .size(z(20.))
+                            .top(z(-SP_2))
+                            .right(z(-SP_2))
+                            .size(z(GLYPH_MD))
                             .rounded_full()
                             .bg(p.text)
                             .flex()
@@ -172,7 +173,7 @@ impl Moe {
         for (n, f) in self.files.iter().enumerate() {
             let rm = div()
                 .id(eid("frm", n as u64))
-                .size(z(20.))
+                .size(z(GLYPH_MD))
                 .flex_none()
                 .rounded_full()
                 .flex()
@@ -200,9 +201,10 @@ impl Moe {
             let (cmds, sel, mark) = (snap.cmds.clone(), snap.sel, snap.mark);
             let mut list = v_flex()
                 .id("slash-list")
-                .mb(z(6.))
-                .p(z(4.))
-                .rounded(z(12.))
+                .debug_selector(|| "slash-list".into())
+                .mb(z(SP_2))
+                .p(z(SP_1))
+                .rounded(z(RAD_LG))
                 .border_1()
                 .border_color(p.border)
                 .bg(p.card)
@@ -216,15 +218,17 @@ impl Moe {
                 list = list.child(
                     h_flex()
                         .id(eid("slash", n as u64))
-                        .gap(z(10.))
-                        .px(z(10.))
-                        .py(z(6.))
-                        .rounded(z(8.))
+                        .debug_selector(move || format!("slash-{n}"))
+                        .gap(z(SP_3))
+                        .px(z(SP_3))
+                        .min_h(z(ROW_LIST))
+                        .items_center()
+                        .rounded(z(RAD_MD))
                         .cursor_pointer()
                         .when(n == sel, |d| d.bg(p.hover))
                         .hover(move |st| st.bg(p.hover))
-                        .child(div().flex_none().text_size(z(14.)).text_color(p.text).child(format!("{mark}{}", c.name)))
-                        .child(div().min_w_0().truncate().text_size(z(13.)).text_color(p.subtle).child(desc))
+                        .child(div().flex_none().text_size(z(TXT_BASE)).text_color(p.text).child(format!("{mark}{}", c.name)))
+                        .child(div().min_w_0().truncate().text_size(z(TXT_MD)).text_color(p.subtle).child(desc))
                         .on_click(cx.listener(move |this, _, window, cx| this.slash_pick(n, window, cx))),
                 );
             }
@@ -237,24 +241,27 @@ impl Moe {
         let cur_branch = self.current().and_then(|s| s.branch_name().map(str::to_string));
         let can_pick_folder = self.current().is_none();
         let attach_btn = cds_icon_btn("attach", ph!("plus"), IC_MD, false, true, i.t("attach"), p)
-            .size(z(28.))
-            .rounded(z(8.))
+            .size(z(GLYPH_LG))
+            .rounded(z(RAD_MD))
             .on_click(cx.listener(|this, _, _, cx| this.pick_images(cx)));
         // New Claude Code composer: clean floating rounded input pill + external chin bar beneath.
+        let wide = self.writing_in_group();
+        let reply_bar = if wide { self.reply_bar(&p, cx) } else { None };
+        let typing = if wide { self.typing_line(&p, cx) } else { None };
         div()
             .w_full()
-            .max_w(z(COLUMN) + gutter * 2.)
-            .mx_auto()
-            .px(gutter)
-            .pt(z(6.))
-            .pb(z(10.))
+            .when(!wide, |d| d.max_w(z(COLUMN) + gutter * 2.).mx_auto())
+            .px(if wide { z(SP_4) } else { gutter })
+            .pt(z(SP_2))
+            .pb(z(SP_3))
+            .children(reply_bar)
             .when_some(slash_list, |d, list| d.child(moe_ui::motion::leaving(list, "slash-list-in", moe_ui::motion::Kind::Slide, !slash_leaving, cx)))
             .children(self.exits.sleep.shown().map(|(snap, leaving)| moe_ui::motion::leaving(div().w_full().child(self.sleep_band(snap, &p, cx)), "sleep-band-in", moe_ui::motion::Kind::Banner, !leaving, cx)))
             .child(
                 v_flex()
                     .id("composer")
                     .key_context("Composer")
-                    .rounded(z(14.))
+                    .rounded(z(RAD_LG))
                     .border_1()
                     .border_color(p.border)
                     .bg(p.card)
@@ -286,57 +293,57 @@ impl Moe {
                             cx.stop_propagation();
                         }
                     }))
-                    .when(has_atts, |d| d.child(atts.px(z(12.)).pt(z(10.)).pb(z(4.))))
+                    .when(has_atts, |d| d.child(atts.px(z(SP_3)).pt(z(SP_3)).pb(z(SP_1))))
                     .child(
                         h_flex()
                             .w_full()
                             .min_w_0()
                             .when(typed.contains('\n'), gpui::Styled::items_end)
                             .when(!typed.contains('\n'), gpui::Styled::items_center)
-                            .gap(z(6.))
-                            .px(z(8.))
-                            .py(z(7.))
+                            .gap(z(SP_2))
+                            .px(z(SP_2))
+                            .py(z(SP_2))
                             .child(attach_btn)
                             .child(
                                 div()
                                     .flex_1()
                                     .min_w_0()
-                                    .text_size(z(15.))
+                                    .text_size(z(TXT_BASE))
                                     .child(Textarea::new(&self.composer).appearance(false)),
                             )
                             .child(
                                 h_flex()
                                     .flex_none()
                                     .items_center()
-                                    .gap(z(4.))
+                                    .gap(z(SP_1))
                                     .when(running, |d| d.child(stop))
                                     .when(!running || !empty, |d| d.child(send)),
                             ),
                     ),
             )
-            .child(
+            .when(!wide, |d| d.child(
                 // External chin row below the composer card, matching Claude Desktop's new Code composer.
                 h_flex()
                     .w_full()
                     .min_w_0()
-                    .h(z(28.))
+                    .h(z(GLYPH_LG))
                     .items_center()
                     .justify_between()
-                    .gap(z(8.))
-                    .px(z(4.))
-                    .pt(z(4.))
+                    .gap(z(SP_2))
+                    .px(z(SP_1))
+                    .pt(z(SP_1))
                     .child(
                         h_flex()
                             .min_w_0()
                             .items_center()
-                            .gap(z(12.))
-                            .text_size(z(12.5))
+                            .gap(z(SP_3))
+                            .text_size(z(TXT_MD))
                             .text_color(p.muted)
                             .child(
                                 h_flex()
                                     .flex_none()
                                     .items_center()
-                                    .gap(z(5.))
+                                    .gap(z(SP_1))
                                     .child(icon(ph!("laptop"), IC_SM, p.muted))
                                     .child(i.t("this-computer")),
                             )
@@ -345,10 +352,10 @@ impl Moe {
                                     .id("chin-folder")
                                     .min_w_0()
                                     .items_center()
-                                    .gap(z(5.))
-                                    .px(z(4.))
-                                    .py(z(2.))
-                                    .rounded(z(6.))
+                                    .gap(z(SP_1))
+                                    .px(z(SP_1))
+                                    .py(z(SP_1))
+                                    .rounded(z(RAD_SM))
                                     .when(can_pick_folder, |d| {
                                         d.cursor_pointer()
                                             .hover(move |st| st.bg(p.hover).text_color(p.text))
@@ -362,7 +369,7 @@ impl Moe {
                                     h_flex()
                                         .min_w_0()
                                         .items_center()
-                                        .gap(z(5.))
+                                        .gap(z(SP_1))
                                         .text_color(p.subtle)
                                         .child(icon(ph!("git-branch"), IC_SM, p.subtle))
                                         .child(div().min_w_0().truncate().max_w(z(140.)).child(b)),
@@ -373,12 +380,13 @@ impl Moe {
                         h_flex()
                             .flex_none()
                             .items_center()
-                            .gap(z(4.))
+                            .gap(z(SP_1))
                             .child(self.model_picker(&p, cx))
                             .child(self.mode_picker(&p, cx))
                             .child(self.composer_context_ring(&p, cx)),
                     ),
-            )
+            ))
+            .children(typing)
             .into_any_element()
     }
 
@@ -502,10 +510,10 @@ impl Moe {
                     .ghost()
                     .xsmall()
                     .rounded_full()
-                    .w(z(26.))
-                    .h(z(26.))
+                    .w(z(GLYPH_LG))
+                    .h(z(GLYPH_LG))
                     .p_0()
-                    .child(img(context_ring_img(pct, &p)).size(z(16.))),
+                    .child(img(context_ring_img(pct, &p)).size(z(SP_4))),
             )
             .content(move |_, _, cx| {
                 let e = cx.new(|_| popover.clone());
@@ -532,7 +540,7 @@ impl Moe {
                 let (l, d) = (l.clone(), d.clone());
                 let item = PopupMenuItem::element(move |_, cx| {
                     let p = Pal::of(cx);
-                    v_flex().py(z(2.)).child(div().text_size(z(14.)).child(l.clone())).child(div().text_size(z(13.)).text_color(p.subtle).child(d.clone()))
+                    v_flex().py(z(SP_1)).child(div().text_size(z(TXT_BASE)).child(l.clone())).child(div().text_size(z(TXT_MD)).text_color(p.subtle).child(d.clone()))
                 });
                 menu = menu.item(item.checked(*m == current).on_click(move |_, _, cx| {
                     let m3 = m2.clone();
