@@ -22,7 +22,7 @@ impl Moe {
                 col = col.child(div().pt(z(24.)).text_center().text_size(z(14.)).text_color(p.subtle).child(i.t("side-empty")));
             }
             Some(s) => {
-                for (n, it) in s.transcript().items.iter().enumerate() {
+                for (n, it) in self.items_of(s).iter().enumerate().map(|(n, it)| (n + self.items_of(s).base(), it)) {
                     let k = (s.id() << 20) as usize + n;
                     match it {
                         Item::User { text, .. } => {

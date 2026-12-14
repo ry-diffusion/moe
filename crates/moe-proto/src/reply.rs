@@ -16,6 +16,8 @@ pub enum Reply {
     Sessions(SessionsReply),
     Session(SessionReply),
     TranscriptPage(TranscriptPage),
+    SessionDigest(SessionDigest),
+    SearchHits(SearchHits),
     BoardSnapshot(BoardSnapshotReply),
     Card(Box<CardView>),
     DirListing(DirListing),
@@ -45,7 +47,7 @@ pub enum Reply {
 impl Reply {
     /// Every `kind` string, in declaration order. Golden fixtures cover each one.
     pub const KINDS: &'static [&'static str] = &[
-        "projects", "sessions", "session", "transcript_page", "board_snapshot", "card", "dir_listing", "blob", "session_started", "delivered", "message", "answered",
+        "projects", "sessions", "session", "transcript_page", "session_digest", "search_hits", "board_snapshot", "card", "dir_listing", "blob", "session_started", "delivered", "message", "answered",
         "archived", "blob_stored", "moved", "card_note", "settings", "overturned", "term_opened", "stream_opened", "devices", "ack", "pong", "unknown",
     ];
 
@@ -56,6 +58,8 @@ impl Reply {
             Reply::Sessions(_) => "sessions",
             Reply::Session(_) => "session",
             Reply::TranscriptPage(_) => "transcript_page",
+            Reply::SessionDigest(_) => "session_digest",
+            Reply::SearchHits(_) => "search_hits",
             Reply::BoardSnapshot(_) => "board_snapshot",
             Reply::Card(_) => "card",
             Reply::DirListing(_) => "dir_listing",
@@ -117,6 +121,8 @@ responses! {
     Sessions(SessionsReply) = "sessions",
     Session(SessionReply) = "session",
     TranscriptPage(TranscriptPage) = "transcript_page",
+    SessionDigest(SessionDigest) = "session_digest",
+    SearchHits(SearchHits) = "search_hits",
     BoardSnapshot(BoardSnapshotReply) = "board_snapshot",
     DirListing(DirListing) = "dir_listing",
     Blob(BlobData) = "blob",
@@ -211,6 +217,51 @@ pub struct TranscriptPage {
     /// Older items exist before the first one returned.
     pub has_more: bool,
     pub loaded: bool,
+}
+
+/// One subagent tool call of a transcript, with its index in the whole transcript.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct IndexedTool {
+    pub index: usize,
+    pub tool: moe_core::Tool,
+}
+
+/// What the diffs of a transcript changed in one file.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ReviewFile {
+    /// Relative to the session's folder when it is inside it.
+    pub path: String,
+    pub added: usize,
+    pub removed: usize,
+}
+
+/// `GetSessionDigest`: what the inspector derives from the whole transcript.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct SessionDigest {
+    /// How many items the transcript had when this was computed.
+    pub total: usize,
+    /// The `Agent: ...` tool calls, oldest first.
+    pub agent_tools: Vec<IndexedTool>,
+    /// The files the diffs touched, in the order they first appear.
+    pub review_files: Vec<ReviewFile>,
+}
+
+/// One session the sidebar search matched.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SearchHit {
+    pub session_id: String,
+    pub title: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub snippet: Option<String>,
+    pub archived: bool,
+    /// How many items matched.
+    pub match_count: usize,
+}
+
+/// `SearchSessions`: the matches, in the host's session order.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SearchHits {
+    pub hits: Vec<SearchHit>,
 }
 
 /// `BoardSnapshot`: the cards and the board version they were taken at.

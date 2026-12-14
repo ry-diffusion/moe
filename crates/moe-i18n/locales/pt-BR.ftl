@@ -4,6 +4,7 @@ composer-placeholder = Descreva uma tarefa ou faça uma pergunta
 pick-folder = Escolha a pasta do projeto
 attach = Anexar arquivos ou imagens (⇧⌘A)
 loading-conversation = Carregando a conversa…
+chat-older = Carregando mensagens anteriores…
 connect-hint = Se o agente pedir login, rode ele uma vez no terminal (claude, codex ou agy) e tente de novo.
 untitled = Nova sessão
 new-session = Nova sessão

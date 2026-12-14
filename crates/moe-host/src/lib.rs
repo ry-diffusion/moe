@@ -50,6 +50,7 @@ pub mod projects;
 pub mod plugin_glue;
 pub mod resources;
 pub mod retry;
+pub mod search;
 pub mod retry_host;
 pub mod send;
 pub mod session;

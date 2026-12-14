@@ -14,6 +14,7 @@ mod derive_cache;
 mod files;
 mod host_reads;
 mod mirror;
+mod mirror_612;
 mod frame_cost;
 mod wrap_592;
 mod nav;
@@ -133,7 +134,30 @@ pub(crate) fn board_cards(m: &Entity<Moe>, vcx: &mut VisualTestContext, project:
 /// The session mirror pulled up to date: asks, lets the host answer, folds in (a few rounds, as the pages chain).
 pub(crate) fn sync_mirror(m: &Entity<Moe>, vcx: &mut VisualTestContext) {
     for _ in 0..3 {
+        m.update(vcx, |m, cx| {
+            m.sync_session_mirror(cx);
+            if let Some(c) = m.session_client.as_mut() {
+                c.1.want_all(); // the tests read every session through the mirror
+            }
+        });
         m.update(vcx, Moe::sync_session_mirror);
+        settle(m, vcx);
+    }
+    m.update(vcx, Moe::sync_session_mirror);
+}
+
+/// [`sync_mirror`] for the sessions with these keys only: a shared test database holds the sessions of every earlier test, and the
+/// views fetch a page of what they show, not of all of them.
+pub(crate) fn sync_mirror_of(m: &Entity<Moe>, vcx: &mut VisualTestContext, keys: &[&str]) {
+    for _ in 0..4 {
+        m.update(vcx, |m, cx| {
+            m.sync_session_mirror(cx);
+            if let Some(c) = m.session_client.as_mut() {
+                for k in keys {
+                    c.1.want(k);
+                }
+            }
+        });
         settle(m, vcx);
     }
     m.update(vcx, Moe::sync_session_mirror);

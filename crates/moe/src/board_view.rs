@@ -335,7 +335,7 @@ impl Moe {
             None => (i.t("orch-off"), i.t("orch-off-hint"), false),
             Some(c) if c.connecting() => (i.t("orch-starting"), String::new(), false),
             Some(c) => {
-                let latest = c.transcript().items.iter().rev().find_map(|item| match item {
+                let latest = self.items_of(c).iter().rev().find_map(|item| match item {
                     Item::Error { text: err } if !err.trim().is_empty() => Some((err.as_str(), true)),
                     Item::Agent { text, .. } if !text.trim().is_empty() => Some((text.as_str(), false)),
                     _ => None,

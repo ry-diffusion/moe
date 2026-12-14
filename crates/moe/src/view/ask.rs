@@ -84,7 +84,7 @@ impl Moe {
             let Some(note) = &perm.council else { return line.into_any_element() };
             // The council's answer (ADR 0069): the record stays visible; while the turn has not moved past the form (it is the last item),
             // the user can answer differently, which goes out as a message. Later it is just a message the user types.
-            let last = self.sessions().get(sid).is_some_and(|s| s.transcript().items.len() == idx + 1);
+            let last = self.sessions().get(sid).is_some_and(|s| self.items_of(s).len() == idx + 1);
             let question = perm.questions.first().map_or_default(|q| q.question.clone());
             let others = perm.questions.first().map_or_default(|q| q.options.iter().enumerate().filter(|(o, _)| !perm.is_picked(0, *o)).map(|(_, (l, _))| l.clone()).collect::<Vec<_>>());
             return v_flex()

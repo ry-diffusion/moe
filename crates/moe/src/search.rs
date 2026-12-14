@@ -5,6 +5,7 @@
 
 use std::sync::Arc;
 
+#[cfg(test)]
 use moe_core::Item;
 
 use moe_host::session::Session;
@@ -19,71 +20,10 @@ pub struct SessionHit {
     pub match_count: usize,
 }
 
-/// Extracts searchable plain text from a transcript item.
-pub fn item_text(it: &Item) -> Option<String> {
-    match it {
-        Item::User { text, system: None, .. } | Item::Agent { text, .. } | Item::Thought { text } | Item::Error { text } => {
-            (!text.is_empty()).then(|| text.clone())
-        }
-        Item::Tool(t) => {
-            let mut parts = vec![t.title.as_str()];
-            if let Some(cmd) = t.command.as_deref() {
-                parts.push(cmd);
-            }
-            if !t.output.is_empty() {
-                parts.push(t.output.as_str());
-            }
-            let joined = parts.join("\n");
-            (!joined.is_empty()).then_some(joined)
-        }
-        _ => None,
-    }
-}
-
-/// Case-insensitive substring test without allocating. `needle_lower` must already be lowercase
-/// (`str::to_lowercase`). ASCII needles scan bytes in place; others fall back to lowercasing the
-/// haystack. (Only exotic folds differ from the fallback: U+212A KELVIN SIGN and U+0130 are not
-/// matched by ASCII `k`/`i` on the fast path.)
-pub fn contains_ci(hay: &str, needle_lower: &str) -> bool {
-    if !needle_lower.is_ascii() {
-        return hay.to_lowercase().contains(needle_lower);
-    }
-    let n = needle_lower.as_bytes();
-    let Some((&first, rest)) = n.split_first() else {
-        return true;
-    };
-    let h = hay.as_bytes();
-    if h.len() < n.len() {
-        return false;
-    }
-    let last_start = h.len() - n.len();
-    let mut i = 0;
-    while i <= last_start {
-        if h[i].to_ascii_lowercase() == first && h[i + 1..i + n.len()].iter().zip(rest).all(|(a, b)| a.to_ascii_lowercase() == *b) {
-            return true;
-        }
-        i += 1;
-    }
-    false
-}
-
-/// True when any searchable text of `it` contains `q_lower`, without cloning item text.
-pub fn item_matches(it: &Item, q_lower: &str) -> bool {
-    match it {
-        Item::User { text, system: None, .. } | Item::Agent { text, .. } | Item::Thought { text } | Item::Error { text } => contains_ci(text, q_lower),
-        Item::Tool(t) => {
-            if q_lower.contains('\n') {
-                // The query may span the joined parts; take the allocating path.
-                return item_text(it).is_some_and(|txt| contains_ci(&txt, q_lower));
-            }
-            contains_ci(&t.title, q_lower) || t.command.as_deref().is_some_and(|c| contains_ci(c, q_lower)) || contains_ci(&t.output, q_lower)
-        }
-        _ => false,
-    }
-}
+pub use moe_host::search::{contains_ci, item_matches, item_text, snippet};
 
 /// Returns the indices into `rows` (from `transcript_rows`) that contain `query` (case-insensitive).
-pub fn matching_rows(items: &moe_core::Items, rows: &[(usize, usize)], query: &str) -> Vec<usize> {
+pub fn matching_rows(items: moe_proto::client::ItemWindow<'_>, rows: &[(usize, usize)], query: &str) -> Vec<usize> {
     let q = query.trim().to_lowercase();
     if q.is_empty() {
         return vec![];
@@ -95,28 +35,6 @@ pub fn matching_rows(items: &moe_core::Items, rows: &[(usize, usize)], query: &s
             hit.then_some(row_idx)
         })
         .collect()
-}
-
-/// Extracts a compact single-line snippet around the first case-insensitive match of `query`.
-pub fn snippet(text: &str, query: &str, radius: usize) -> Option<String> {
-    let q = query.trim().to_lowercase();
-    if q.is_empty() {
-        return None;
-    }
-    let lower = text.to_lowercase();
-    let byte_pos = lower.find(&q)?;
-    let char_pos = lower[..byte_pos].chars().count();
-    let chars: Vec<char> = text.chars().collect();
-    let start = char_pos.saturating_sub(radius);
-    let end = (char_pos + q.chars().count() + radius).min(chars.len());
-    let slice: String = chars[start..end]
-        .iter()
-        .map(|&c| if c == '\n' || c == '\r' || c == '\t' { ' ' } else { c })
-        .collect();
-    let trimmed = slice.trim();
-    let prefix = if start > 0 { "…" } else { "" };
-    let suffix = if end < chars.len() { "…" } else { "" };
-    Some(format!("{prefix}{trimmed}{suffix}"))
 }
 
 /// Searches all sessions (active + archived) by title, branch, folder, and message content.
@@ -331,8 +249,8 @@ mod tests {
             Item::User { text: "Thanks!".into(), images: vec![], files: vec![], at: 0, system: None },
         ];
         let rows = vec![(0, 1), (1, 2), (2, 3)];
-        assert_eq!(matching_rows(&items.clone().into(), &rows, "sqlite"), vec![1]);
-        assert_eq!(matching_rows(&items.clone().into(), &rows, ""), Vec::<usize>::new());
+        assert_eq!(matching_rows(moe_proto::client::ItemWindow::whole(&items.clone().into()), &rows, "sqlite"), vec![1]);
+        assert_eq!(matching_rows(moe_proto::client::ItemWindow::whole(&items.clone().into()), &rows, ""), Vec::<usize>::new());
         let sn = snippet("prefix text SQLite query suffix", "sqlite", 8).unwrap();
         assert!(sn.contains("SQLite"));
     }
@@ -424,5 +342,48 @@ mod tests {
         refresh_snapshots(&mut snaps, &sessions);
         assert_eq!(Arc::as_ptr(&snaps[0].texts), kept, "unchanged session reuses its snapshot");
         assert_eq!(search_snapshots(&snaps, "oauth", 40).len(), 2);
+    }
+
+    /// Card #612: the host's `SearchSessions` gives what the sidebar search gave before, for a fixed corpus: hits by title, branch, folder and
+    /// text, a match only in an old item (far outside the newest page), an archived session, a side chat, the limit, and an empty query.
+    #[test]
+    fn the_host_search_gives_the_same_hits_as_the_sidebar_search_did() {
+        let mk = |id: u64, title: &str, cwd: &str| {
+            let mut s = Session::new(id, AgentKind::Claude, PathBuf::from(cwd), Level::default());
+            s.title = title.into();
+            s
+        };
+        let mut a = mk(1, "Fix auth bug", "/tmp/app");
+        a.t.items.push(Item::Agent { text: "Updated OAuth token refresh".into(), images: vec![] });
+        let mut old = mk(2, "Long one", "/tmp/long");
+        old.t.items.push(Item::Agent { text: "the NEEDLE is here, far back".into(), images: vec![] });
+        for i in 0..400 {
+            old.t.items.push(Item::User { text: format!("filler {i}"), images: vec![], files: vec![], at: 0, system: None });
+        }
+        old.t.items.push(Item::Agent { text: "another needle at the end".into(), images: vec![] });
+        let mut arch = mk(3, "Archived one", "/tmp/arch");
+        arch.archived = true;
+        arch.t.items.push(Item::Agent { text: "oauth again, archived".into(), images: vec![] });
+        let mut side = mk(4, "oauth side", "/tmp/side");
+        side.role = "side".into();
+        let mut by_folder = mk(5, "Nothing", "/tmp/oauth-folder");
+        by_folder.branch_name = Some("feat/needle".into());
+        by_folder.t.items.push(Item::Tool(moe_core::Tool { id: "t".into(), title: "Run".into(), kind: "execute".into(), status: moe_core::ToolStatus::Done, command: Some("grep NeEdLe".into()), output: "out".into(), diffs: vec![], images: vec![], server: None, name: None, input: None, activity: None, subagent_steps: vec![] }));
+        let sessions = vec![a, old, arch, side, by_folder];
+        let mut snaps = vec![];
+        refresh_snapshots(&mut snaps, &sessions);
+        for q in ["oauth", "NEEDLE", "needle", "  Needle ", "auth", "zzz", "", "archived", "folder"] {
+            for limit in [40, 1, usize::MAX] {
+                let want = search_sessions(&sessions, q, limit);
+                assert_eq!(want, search_snapshots(&snaps, q, limit), "the two old paths agree for {q:?}");
+                let got = moe_host::search::search_sessions(&sessions, q, limit, false);
+                let got: Vec<SessionHit> = got.hits.into_iter().map(|h| SessionHit { sid: sessions.iter().find(|s| s.key == h.session_id).unwrap().id, title: h.title, snippet: h.snippet, archived: h.archived, match_count: h.match_count }).collect();
+                assert_eq!(got, want, "query {q:?} limit {limit}");
+            }
+        }
+        let needle = moe_host::search::search_sessions(&sessions, "needle", 40, false);
+        assert_eq!(needle.hits.iter().find(|h| h.session_id == sessions[1].key).map(|h| h.match_count), Some(2), "the old item counts");
+        let archived = moe_host::search::search_sessions(&sessions, "oauth", 40, true);
+        assert!(archived.hits.iter().all(|h| h.archived) && archived.hits.len() == 1);
     }
 }

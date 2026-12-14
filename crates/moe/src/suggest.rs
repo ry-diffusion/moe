@@ -22,7 +22,7 @@ impl Moe {
     pub fn suggestion(&self) -> Option<String> {
         let example = self.i18n.t("suggest-example");
         let agent = self.cur().and_then(|s| s.t.suggestion.as_deref());
-        let fresh = self.cur().is_none_or(|s| s.t.items.is_empty());
+        let fresh = self.cur().is_none_or(|s| self.items_of(s).is_empty());
         choose(agent, fresh, &example).map(str::to_string)
     }
 

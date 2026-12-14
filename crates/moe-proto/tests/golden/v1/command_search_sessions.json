@@ -1,0 +1,10 @@
+{
+  "data": {
+    "archived_only": true,
+    "limit": 40,
+    "query": "oauth"
+  },
+  "id": "c-1",
+  "type": "search_sessions",
+  "v": 1
+}
