@@ -41,7 +41,9 @@ mod popovers;
 mod progress_chip;
 mod session_index;
 mod sidebar;
+mod sidebar_footer;
 mod sidebar_menus;
+mod sidebar_recent;
 mod sidebar_top;
 mod tools;
 

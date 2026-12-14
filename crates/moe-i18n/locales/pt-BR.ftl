@@ -949,3 +949,23 @@ status-running = Rodando
 status-ok = Pronto
 status-failed = Falhou
 status-waiting = Esperando
+
+# Sidebar redesign (card #623)
+sb-new = Nova conversa
+sb-today = Hoje
+sb-yesterday = Ontem
+sb-week = Últimos 7 dias
+sb-older = Antes
+sb-running = { $n ->
+    [one] 1 trabalhando
+   *[other] { $n } trabalhando
+}
+sb-more-folders = Outras pastas de trabalho ({ $n })
+sb-more-folders-open = Esconder outras pastas de trabalho
+sb-account-fallback = Você
+sb-footer-aria = Menu da conta: { $name }, bot { $bot }
+sb-footer-talk = Falar com um bot
+sb-footer-archived = Arquivadas ({ $n })
+sb-footer-settings = Ajustes
+sb-devices = Dispositivos
+sb-card-working = trabalhando
