@@ -53,3 +53,29 @@ fn leaving_the_screen_closes_it_and_the_menu_has_the_entry(cx: &mut TestAppConte
     }
     assert_eq!(Screen::decode(&Screen::Create.encode()), Some(Screen::Create));
 }
+
+/// The steps only the user can do are drawn one card each, the ones Moe cannot see have "I did it", and answering it marks the step done.
+#[gpui::test]
+fn the_setup_steps_are_drawn_and_the_user_can_confirm_the_ones_moe_cannot_see(cx: &mut TestAppContext) {
+    use crate::create::{SetupView, Stage};
+    use moe_host::starter::{self, Created, SetupId};
+    let (m, vcx) = moe(cx);
+    let plan = starter::plan("um jogo no Roblox sobre gatos", std::path::Path::new("/tmp/c624-none"));
+    let ids = SetupId::for_kind(plan.kind);
+    m.update(vcx, |m, cx| {
+        m.open_create(cx);
+        let created = Created { folder: plan.folder(), plan: plan.clone(), cards: vec![] };
+        m.create.as_mut().unwrap().stage = Stage::Setup(SetupView { created, states: ids.iter().map(|i| (*i, None)).collect(), confirmed: std::collections::HashSet::default(), copied: None });
+        cx.notify();
+    });
+    vcx.run_until_parked();
+    for sel in ["setup-step-0", "setup-step-1", "setup-step-2", "setup-step-3", "setup-step-4"] {
+        assert!(vcx.debug_bounds(sel).is_some(), "{sel} is drawn");
+    }
+    assert_eq!(ids.len(), 5);
+    m.update(vcx, |m, cx| m.setup_confirm(SetupId::Connect, cx));
+    m.read_with(vcx, |m, _| match &m.create.as_ref().unwrap().stage {
+        Stage::Setup(s) => assert!(s.is_done(SetupId::Connect) && !s.all_done()),
+        _ => panic!("setup stage"),
+    });
+}

@@ -78,7 +78,7 @@ impl Moe {
                     let done = s.is_done(id);
                     let key = id.key();
                     let ask = !done && (matches!(seen, Some(SetupState::AskUser)) || id == SetupId::Connect);
-                    let mut card = v_flex().gap(z(6.)).p(z(12.)).rounded(z(10.)).border_1().border_color(if done { p.green } else { p.border }).bg(p.card);
+                    let mut card = v_flex().debug_selector(move || format!("setup-step-{n}")).gap(z(6.)).p(z(12.)).rounded(z(10.)).border_1().border_color(if done { p.green } else { p.border }).bg(p.card);
                     card = card.child(div().font_weight(FontWeight::MEDIUM).child(format!("{} {}", if done { "✓" } else { "•" }, i.t(&format!("{key}-{}", if done { "done" } else { "title" })))));
                     if !done {
                         let mut row = h_flex().gap(z(8.)).items_center();
