@@ -7,7 +7,5 @@ setup = "sh scripts/worktree-setup.sh"
 gates = "cargo build --workspace --quiet && cargo test --workspace --quiet && cargo test -p moe-daemon --quiet && cargo clippy --workspace --all-targets --quiet -- -D warnings && cargo check --target wasm32-unknown-unknown -p moe-core -p moe-proto -p moe-i18n -p moe-ui --quiet && sh scripts/check-linux.sh"
 # Autopilot starts no worker and integrates nothing below this much free disk (GB). Default: cold worker build (4) + 2.
 min_free_gb = 6
-# Gates wait for disk in the queue instead of failing, and run one at a time when it is tight (ADR 0088): on 2026-12-14 the disk hit 3.5 GB with 4 cards.
-gate_disk_queue = true
 # A card waiting for a gate slot longer than gates_timeout x this factor (default 1.5) raises a coordinator notice (a leaked slot).
 # gate_slot_wait_factor = 1.5
