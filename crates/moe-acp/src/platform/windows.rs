@@ -47,6 +47,10 @@ impl DetachedChild {
     pub fn wait(&mut self) -> std::io::Result<std::process::ExitStatus> {
         self.0.wait()
     }
+
+    /// Releases what the OS keeps for a finished holder. A plain child keeps nothing, so this is a
+    /// no-op; it exists so the callers in `hold` are the same on every platform.
+    pub fn cleanup(&self) {}
 }
 
 /// Starts `cmd` detached from Moe (own process group, no window) with stdout and stderr on `log`.
