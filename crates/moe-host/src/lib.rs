@@ -62,5 +62,6 @@ pub mod settings;
 pub mod store;
 pub mod turn;
 pub mod watchers;
+pub mod ws_client;
 pub mod work;
 pub mod write;

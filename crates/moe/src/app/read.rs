@@ -116,8 +116,7 @@ impl Moe {
     pub fn board_cards_via_client(&mut self, project: &Path, _cx: &mut Context<Self>) -> Arc<Vec<CardView>> {
         let mut bc = self.board_client.take().unwrap_or_else(|| {
             let mut t = self.hub.connect();
-            let Transport::InProcess(ip) = &mut t;
-            ip.follow_board();
+            t.follow_board();
             (t, BoardMirror::default())
         });
         // The first pull (and a resync) asks for a snapshot; the answer and the events after it arrive from the actor and are folded
@@ -140,8 +139,7 @@ impl Moe {
     pub fn sync_session_mirror(&mut self, _cx: &mut Context<Self>) {
         let mut sc = self.session_client.take().unwrap_or_else(|| {
             let mut t = self.hub.connect();
-            let Transport::InProcess(ip) = &mut t;
-            ip.follow_sessions();
+            t.follow_sessions();
             (t, SessionMirror::default())
         });
         for key in self.want_items.borrow_mut().drain() {
@@ -345,8 +343,7 @@ mod tests {
         let id = add_session(&m, vcx, "ev-s", "chat", "/tmp/ev");
         let mut client = m.update(vcx, |m, _| {
             let mut t = m.hub.connect();
-            let crate::client::Transport::InProcess(ip) = &mut t;
-            ip.follow_sessions();
+            t.follow_sessions();
             t
         });
         let mut pull = |m: &gpui::Entity<Moe>, vcx: &mut gpui::VisualTestContext| {
