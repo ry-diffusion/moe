@@ -10,6 +10,7 @@ use gpui::{AnyElement, Context, Entity, IntoElement, Window, div, prelude::*};
 use crate::app::Moe;
 use crate::ph;
 use crate::theme::{Pal, z};
+use crate::theme::{SP_1, SP_2, TXT_BASE};
 use super::{IC_MD, icon};
 
 /// The name shown in the footer: the first name of the system's full user name, else the login with a capital, else `fallback`.
@@ -158,10 +159,10 @@ impl Moe {
             .child(
                 h_flex()
                     .w_full()
-                    .gap(z(8.))
+                    .gap(z(SP_2))
                     .items_center()
                     .child(self.footer_avatar(&bot, cx))
-                    .child(div().flex_1().min_w_0().truncate().text_size(z(13.5)).text_color(p.text).child(if tabs { name.clone() } else { format!("{name} · {bot}") }))
+                    .child(div().flex_1().min_w_0().truncate().text_size(z(TXT_BASE)).text_color(p.text).child(if tabs { name.clone() } else { format!("{name} · {bot}") }))
                     .child(icon(ph!("caret-down"), 11., p.muted)),
             )
             .dropdown_menu_with_anchor(gpui::Anchor::BottomLeft, menu(cx.entity(), archived));
@@ -175,7 +176,7 @@ impl Moe {
             .id("sb-footer")
             .debug_selector(|| "sb-footer".into())
             .w_full()
-            .gap(z(4.))
+            .gap(z(SP_1))
             .items_center()
             .child(div().flex_1().min_w_0().child(who))
             .child(div().flex_none().child(devices))

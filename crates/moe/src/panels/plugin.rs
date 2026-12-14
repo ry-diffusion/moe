@@ -5,6 +5,7 @@ use gpui::component::{h_flex, v_flex};
 use crate::app::Moe;
 use crate::ph;
 use crate::theme::{Pal, z};
+use crate::theme::{SP_1, SP_2, SP_3, SP_4, SP_5, SP_6, RAD_SM, RAD_MD, TXT_SM, TXT_MD, TXT_BASE, GLYPH_LG};
 use crate::tiles::Pane;
 use super::*;
 
@@ -51,11 +52,11 @@ pub(super) fn plugin_badge(b: &moe_plugins::wit_ui::Badge, p: &Pal) -> AnyElemen
     let c = crate::view::color_of(p, b.color);
     div()
         .flex_none()
-        .px(z(7.))
-        .py(z(1.5))
+        .px(z(SP_2))
+        .py(z(SP_1))
         .rounded_full()
         .bg(c.opacity(if p.dark { 0.16 } else { 0.12 }))
-        .text_size(z(11.))
+        .text_size(z(TXT_SM))
         .font_weight(FontWeight::MEDIUM)
         .text_color(c)
         .child(b.text.clone())
@@ -66,9 +67,9 @@ pub(super) fn plugin_badge(b: &moe_plugins::wit_ui::Badge, p: &Pal) -> AnyElemen
 fn loading_block(id: impl Into<gpui::ElementId>, label: impl Into<SharedString>, p: &Pal) -> gpui::Div {
     v_flex()
         .items_center()
-        .gap(z(10.))
+        .gap(z(SP_3))
         .child(crate::spinner::ispinner(id, 22., p.muted))
-        .child(div().text_size(z(13.)).text_color(p.subtle).child(label.into()))
+        .child(div().text_size(z(TXT_MD)).text_color(p.subtle).child(label.into()))
 }
 
 fn plugin_view_btn(
@@ -103,15 +104,15 @@ fn plugin_view_btn(
     let mut el = h_flex()
         .id(SharedString::from(id))
         .flex_none()
-        .h(z(if compact { 24. } else { 28. }))
-        .px(z(if compact { 8. } else { 10. }))
-        .gap(z(5.))
+        .h(z(if compact { SP_5 } else { GLYPH_LG }))
+        .px(z(if compact { SP_2 } else { SP_3 }))
+        .gap(z(SP_1))
         .items_center()
-        .rounded(z(6.))
+        .rounded(z(RAD_SM))
         .bg(bg)
         .border_1()
         .border_color(border)
-        .text_size(z(if compact { 11.5 } else { 12. }))
+        .text_size(z(TXT_SM))
         .font_weight(FontWeight::MEDIUM)
         .text_color(fg)
         .when(disabled, |d| d.opacity(0.45))
@@ -202,13 +203,13 @@ impl Moe {
                 .flex()
                 .items_center()
                 .justify_center()
-                .p(z(24.))
+                .p(z(SP_5))
                 .child(if busy.is_empty() {
                     v_flex()
                         .items_center()
-                        .gap(z(8.))
+                        .gap(z(SP_2))
                         .child(crate::view::icon(ph!("lightning"), 26., p.subtle))
-                        .child(div().text_size(z(13.)).text_color(p.subtle).child(self.i18n.t("panel-plugin-empty")))
+                        .child(div().text_size(z(TXT_MD)).text_color(p.subtle).child(self.i18n.t("panel-plugin-empty")))
                 } else {
                     loading_block("plugin-view-loading", self.i18n.t("panel-plugin-loading"), &p)
                 })
@@ -216,7 +217,7 @@ impl Moe {
         };
 
         let is_busy = self.plugin_is_busy(plugin);
-        let mut body = v_flex().w_full().min_w_0().p(z(12.)).gap(z(14.));
+        let mut body = v_flex().w_full().min_w_0().p(z(SP_3)).gap(z(SP_4));
 
         if is_busy && view.sections.is_empty() {
             return div()
@@ -225,7 +226,7 @@ impl Moe {
                 .flex()
                 .items_center()
                 .justify_center()
-                .p(z(24.))
+                .p(z(SP_5))
                 .child(loading_block(SharedString::from(format!("pv-sp-{plugin}-{view_id}")), self.i18n.t("panel-plugin-loading"), &p))
                 .into_any_element();
         }
@@ -233,36 +234,36 @@ impl Moe {
         if is_busy {
             body = body.child(
                 h_flex()
-                    .px(z(8.))
-                    .py(z(5.))
-                    .gap(z(7.))
+                    .px(z(SP_2))
+                    .py(z(SP_1))
+                    .gap(z(SP_2))
                     .items_center()
-                    .rounded(z(6.))
+                    .rounded(z(RAD_SM))
                     .bg(p.fill)
                     .child(crate::spinner::ispinner(SharedString::from(format!("pv-busy-{plugin}-{view_id}")), 13., p.muted))
-                    .child(div().text_size(z(11.5)).text_color(p.muted).child(self.i18n.t("panel-plugin-updating"))),
+                    .child(div().text_size(z(TXT_SM)).text_color(p.muted).child(self.i18n.t("panel-plugin-updating"))),
             );
         }
 
         if let Some(sub) = &view.subtitle {
             body = body.child(
                 div()
-                    .px(z(2.))
-                    .text_size(z(12.))
+                    .px(z(SP_1))
+                    .text_size(z(TXT_SM))
                     .text_color(p.subtle)
                     .child(sub.clone()),
             );
         }
 
         for (si, section) in view.sections.iter().enumerate() {
-            let mut sec_el = v_flex().w_full().min_w_0().gap(z(8.));
+            let mut sec_el = v_flex().w_full().min_w_0().gap(z(SP_2));
             if section.title.is_some() || section.meta.is_some() {
                 sec_el = sec_el.child(
                     h_flex()
                         .w_full()
                         .min_w_0()
-                        .px(z(2.))
-                        .gap(z(8.))
+                        .px(z(SP_1))
+                        .gap(z(SP_2))
                         .items_center()
                         .when_some(section.title.clone(), |d, t| {
                             d.child(
@@ -270,7 +271,7 @@ impl Moe {
                                     .flex_1()
                                     .min_w_0()
                                     .truncate()
-                                    .text_size(z(11.5))
+                                    .text_size(z(TXT_SM))
                                     .font_weight(FontWeight::SEMIBOLD)
                                     .text_color(p.subtle)
                                     .child(t),
@@ -281,7 +282,7 @@ impl Moe {
                                 div()
                                     .flex_none()
                                     .font_family(mono.clone())
-                                    .text_size(z(11.))
+                                    .text_size(z(TXT_SM))
                                     .text_color(p.subtle)
                                     .child(m),
                             )
@@ -319,19 +320,19 @@ impl Moe {
         match block {
             Block::Chips(chips) => h_flex()
                 .flex_wrap()
-                .gap(z(6.))
+                .gap(z(SP_2))
                 .children(chips.iter().enumerate().map(|(ci, ch)| {
                     let pl = plugin.to_string();
                     let act = ch.action.clone();
                     let on = ch.on;
                     div()
                         .id(SharedString::from(format!("{bkey}-ch{ci}")))
-                        .px(z(10.))
-                        .py(z(4.))
-                        .rounded(z(7.))
+                        .px(z(SP_3))
+                        .py(z(SP_1))
+                        .rounded(z(RAD_SM))
                         .border_1()
                         .cursor_pointer()
-                        .text_size(z(12.))
+                        .text_size(z(TXT_SM))
                         .font_weight(if on { FontWeight::MEDIUM } else { FontWeight::NORMAL })
                         .when(on, |d| d.bg(p.sel).border_color(p.acc.opacity(0.45)).text_color(p.acc))
                         .when(!on, |d| {
@@ -350,31 +351,31 @@ impl Moe {
                 v_flex()
                     .w_full()
                     .min_w_0()
-                    .p(z(10.))
-                    .gap(z(8.))
-                    .rounded(z(8.))
+                    .p(z(SP_3))
+                    .gap(z(SP_2))
+                    .rounded(z(RAD_MD))
                     .bg(c.opacity(if p.dark { 0.11 } else { 0.08 }))
                     .border_1()
                     .border_color(c.opacity(if p.dark { 0.34 } else { 0.28 }))
                     .child(
                         h_flex()
                             .items_start()
-                            .gap(z(8.))
-                            .child(div().mt(z(5.)).size(z(7.)).flex_none().rounded_full().bg(c))
+                            .gap(z(SP_2))
+                            .child(div().mt(z(SP_1)).size(z(SP_2)).flex_none().rounded_full().bg(c))
                             .child(
                                 v_flex()
                                     .flex_1()
                                     .min_w_0()
-                                    .gap(z(3.))
+                                    .gap(z(SP_1))
                                     .child(
                                         div()
-                                            .text_size(z(12.5))
+                                            .text_size(z(TXT_MD))
                                             .font_weight(FontWeight::MEDIUM)
                                             .text_color(p.text)
                                             .child(bn.title.clone()),
                                     )
                                     .when_some(bn.detail.clone(), |d, det| {
-                                        d.child(div().text_size(z(12.)).text_color(p.muted).child(det))
+                                        d.child(div().text_size(z(TXT_SM)).text_color(p.muted).child(det))
                                     }),
                             ),
                     )
@@ -382,8 +383,8 @@ impl Moe {
                         d.child(
                             h_flex()
                                 .flex_wrap()
-                                .gap(z(6.))
-                                .pl(z(15.))
+                                .gap(z(SP_2))
+                                .pl(z(SP_4))
                                 .children(bn.buttons.iter().enumerate().map(|(bi, bt)| {
                                     plugin_view_btn(plugin, format!("{bkey}-bb{bi}"), bt, false, &p, cx)
                                 })),
@@ -393,25 +394,25 @@ impl Moe {
             }
 
             Block::Stats(stats) => {
-                let mut grid = v_flex().w_full().min_w_0().gap(z(6.));
+                let mut grid = v_flex().w_full().min_w_0().gap(z(SP_2));
                 for pair in stats.chunks(2) {
-                    let mut row = h_flex().w_full().min_w_0().gap(z(6.));
+                    let mut row = h_flex().w_full().min_w_0().gap(z(SP_2));
                     for st in pair {
                         let val_color = st.color.map_or(p.text, |c| crate::view::color_of(&p, c));
                         row = row.child(
                             v_flex()
                                 .flex_1()
                                 .min_w_0()
-                                .px(z(10.))
-                                .py(z(8.))
-                                .gap(z(2.))
-                                .rounded(z(8.))
+                                .px(z(SP_3))
+                                .py(z(SP_2))
+                                .gap(z(SP_1))
+                                .rounded(z(RAD_MD))
                                 .bg(p.chrome)
                                 .border_1()
                                 .border_color(p.line)
                                 .child(
                                     div()
-                                        .text_size(z(11.))
+                                        .text_size(z(TXT_SM))
                                         .text_color(p.subtle)
                                         .truncate()
                                         .child(st.label.clone()),
@@ -419,14 +420,14 @@ impl Moe {
                                 .child(
                                     div()
                                         .font_family(mono.clone())
-                                        .text_size(z(13.))
+                                        .text_size(z(TXT_MD))
                                         .font_weight(FontWeight::SEMIBOLD)
                                         .text_color(val_color)
                                         .truncate()
                                         .child(st.value.clone()),
                                 )
                                 .when_some(st.sub.clone(), |d, sub| {
-                                    d.child(div().text_size(z(11.)).text_color(p.muted).truncate().child(sub))
+                                    d.child(div().text_size(z(TXT_SM)).text_color(p.muted).truncate().child(sub))
                                 }),
                         );
                     }
@@ -437,7 +438,7 @@ impl Moe {
 
             Block::Actions(buttons) => h_flex()
                 .flex_wrap()
-                .gap(z(6.))
+                .gap(z(SP_2))
                 .children(buttons.iter().enumerate().map(|(bi, bt)| {
                     plugin_view_btn(plugin, format!("{bkey}-ab{bi}"), bt, false, &p, cx)
                 }))
@@ -446,7 +447,7 @@ impl Moe {
             Block::Rows(rows) => v_flex()
                 .w_full()
                 .min_w_0()
-                .gap(z(5.))
+                .gap(z(SP_1))
                 .children(rows.iter().enumerate().map(|(ri, r)| {
                     let pl = plugin.to_string();
                     let act = r.action.clone();
@@ -456,11 +457,11 @@ impl Moe {
                         .id(SharedString::from(format!("{bkey}-r{ri}")))
                         .w_full()
                         .min_w_0()
-                        .px(z(10.))
-                        .py(z(8.))
-                        .gap(z(9.))
+                        .px(z(SP_3))
+                        .py(z(SP_2))
+                        .gap(z(SP_2))
                         .items_center()
-                        .rounded(z(8.))
+                        .rounded(z(RAD_MD))
                         .border_1()
                         .when(sel, |d| d.bg(p.sel).border_color(p.acc.opacity(0.45)))
                         .when(!sel, |d| d.bg(p.chrome).border_color(p.line))
@@ -468,16 +469,16 @@ impl Moe {
                             d.cursor_pointer().when(!sel, |d| d.hover(move |st| st.bg(p.hover).border_color(p.border)))
                         })
                         .when_some(r.dot, |d, c| {
-                            d.child(div().size(z(7.)).flex_none().rounded_full().bg(crate::view::color_of(&p, c)))
+                            d.child(div().size(z(SP_2)).flex_none().rounded_full().bg(crate::view::color_of(&p, c)))
                         })
                         .child(
                             v_flex()
                                 .flex_1()
                                 .min_w_0()
-                                .gap(z(2.))
+                                .gap(z(SP_1))
                                 .child(
                                     div()
-                                        .text_size(z(12.5))
+                                        .text_size(z(TXT_MD))
                                         .font_weight(FontWeight::MEDIUM)
                                         .text_color(p.text)
                                         .truncate()
@@ -487,7 +488,7 @@ impl Moe {
                                     d.child(
                                         div()
                                             .font_family(mono.clone())
-                                            .text_size(z(11.))
+                                            .text_size(z(TXT_SM))
                                             .text_color(p.muted)
                                             .truncate()
                                             .child(sub),
@@ -499,7 +500,7 @@ impl Moe {
                                 div()
                                     .flex_none()
                                     .font_family(mono.clone())
-                                    .text_size(z(11.))
+                                    .text_size(z(TXT_SM))
                                     .text_color(p.subtle)
                                     .child(m),
                             )
@@ -509,7 +510,7 @@ impl Moe {
                             d.child(
                                 h_flex()
                                     .flex_none()
-                                    .gap(z(4.))
+                                    .gap(z(SP_1))
                                     .children(r.actions.iter().enumerate().map(|(ai, bt)| {
                                         plugin_view_btn(plugin, format!("{bkey}-r{ri}-a{ai}"), bt, true, &p, cx)
                                     })),
@@ -525,7 +526,7 @@ impl Moe {
             Block::Kvs(kvs) => v_flex()
                 .w_full()
                 .min_w_0()
-                .rounded(z(8.))
+                .rounded(z(RAD_MD))
                 .bg(p.chrome)
                 .border_1()
                 .border_color(p.line)
@@ -534,19 +535,19 @@ impl Moe {
                     h_flex()
                         .w_full()
                         .min_w_0()
-                        .px(z(10.))
-                        .py(z(6.))
-                        .gap(z(10.))
+                        .px(z(SP_3))
+                        .py(z(SP_2))
+                        .gap(z(SP_3))
                         .items_center()
                         .when(ki > 0, |d| d.border_t_1().border_color(p.line))
-                        .child(div().flex_none().text_size(z(11.5)).text_color(p.subtle).child(kv.key.clone()))
+                        .child(div().flex_none().text_size(z(TXT_SM)).text_color(p.subtle).child(kv.key.clone()))
                         .child(
                             div()
                                 .flex_1()
                                 .min_w_0()
                                 .text_right()
                                 .truncate()
-                                .text_size(z(12.))
+                                .text_size(z(TXT_SM))
                                 .text_color(p.text)
                                 .when(kv.mono, |d| d.font_family(mono.clone()))
                                 .child(kv.value.clone()),
@@ -557,7 +558,7 @@ impl Moe {
             Block::Code(cb) => v_flex()
                 .w_full()
                 .min_w_0()
-                .rounded(z(8.))
+                .rounded(z(RAD_MD))
                 .bg(p.code_bg)
                 .border_1()
                 .border_color(p.line)
@@ -565,11 +566,11 @@ impl Moe {
                 .when_some(cb.title.clone(), |d, t| {
                     d.child(
                         div()
-                            .px(z(10.))
-                            .py(z(5.))
+                            .px(z(SP_3))
+                            .py(z(SP_1))
                             .border_b_1()
                             .border_color(p.line)
-                            .text_size(z(11.))
+                            .text_size(z(TXT_SM))
                             .font_weight(FontWeight::MEDIUM)
                             .text_color(p.subtle)
                             .child(t),
@@ -579,11 +580,11 @@ impl Moe {
                     v_flex()
                         .w_full()
                         .min_w_0()
-                        .px(z(10.))
-                        .py(z(8.))
-                        .gap(z(2.))
+                        .px(z(SP_3))
+                        .py(z(SP_2))
+                        .gap(z(SP_1))
                         .font_family(mono.clone())
-                        .text_size(z(11.5))
+                        .text_size(z(TXT_SM))
                         .text_color(p.text)
                         .children(cb.text.lines().map(|line| {
                             let color = if line.starts_with("retagged") || line.starts_with('+') {
@@ -603,25 +604,25 @@ impl Moe {
             Block::Text(t) => div()
                 .w_full()
                 .min_w_0()
-                .px(z(2.))
-                .text_size(z(12.5))
+                .px(z(SP_1))
+                .text_size(z(TXT_MD))
                 .text_color(p.muted)
                 .child(t.clone())
                 .into_any_element(),
 
             Block::Empty(em) => v_flex()
                 .w_full()
-                .py(z(36.))
-                .px(z(16.))
+                .py(z(SP_6))
+                .px(z(SP_4))
                 .items_center()
                 .justify_center()
-                .gap(z(8.))
+                .gap(z(SP_2))
                 .when_some(em.icon.as_deref(), |d, ic| {
                     d.child(crate::view::icon(plugin_icon_path(Some(ic)), 28., p.subtle))
                 })
                 .child(
                     div()
-                        .text_size(z(14.))
+                        .text_size(z(TXT_BASE))
                         .font_weight(FontWeight::SEMIBOLD)
                         .text_color(p.text)
                         .text_center()
@@ -631,7 +632,7 @@ impl Moe {
                     d.child(
                         div()
                             .max_w(z(280.))
-                            .text_size(z(12.5))
+                            .text_size(z(TXT_MD))
                             .text_color(p.muted)
                             .text_center()
                             .child(b),
@@ -640,20 +641,20 @@ impl Moe {
                 .when_some(em.status.clone(), |d, st| {
                     d.child(
                         h_flex()
-                            .mt(z(4.))
-                            .gap(z(6.))
+                            .mt(z(SP_1))
+                            .gap(z(SP_2))
                             .items_center()
-                            .child(div().size(z(6.)).rounded_full().bg(p.subtle))
-                            .child(div().text_size(z(12.)).text_color(p.subtle).child(st)),
+                            .child(div().size(z(SP_2)).rounded_full().bg(p.subtle))
+                            .child(div().text_size(z(TXT_SM)).text_color(p.subtle).child(st)),
                     )
                 })
                 .when(!em.actions.is_empty(), |d| {
                     d.child(
                         h_flex()
-                            .mt(z(8.))
+                            .mt(z(SP_2))
                             .flex_wrap()
                             .justify_center()
-                            .gap(z(6.))
+                            .gap(z(SP_2))
                             .children(em.actions.iter().enumerate().map(|(ai, bt)| {
                                 plugin_view_btn(plugin, format!("{bkey}-ea{ai}"), bt, false, &p, cx)
                             })),

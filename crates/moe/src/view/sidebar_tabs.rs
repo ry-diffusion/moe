@@ -12,6 +12,7 @@ use super::session_index::SessionIndex;
 use crate::app::Moe;
 use crate::ph;
 use crate::theme::{Pal, z};
+use crate::theme::{SP_1, SP_2, SP_3, RAD_SM, RAD_MD, TXT_MD, TXT_BASE};
 use super::{ROW_H, icon};
 
 /// The switcher exists unless `MOE_CHAT_TAB=0` rolled the window back to the single screen.
@@ -37,7 +38,7 @@ impl Moe {
     /// Two equal segments; the one on screen is filled. Clicking the other one switches tab.
     pub(super) fn tab_row(&self, p: Pal, cx: &mut Context<Self>) -> impl IntoElement {
         let now = self.tab();
-        let mut row = h_flex().id("sb-tabs").debug_selector(|| "sb-tabs".into()).w_full().p(z(2.)).gap(z(2.)).rounded(z(9.)).bg(p.fill);
+        let mut row = h_flex().id("sb-tabs").debug_selector(|| "sb-tabs".into()).w_full().p(z(SP_1)).gap(z(SP_1)).rounded(z(RAD_MD)).bg(p.fill);
         for t in MainTab::ALL {
             let on = t == now;
             row = row.child(
@@ -46,12 +47,12 @@ impl Moe {
                     .debug_selector(move || format!("sb-tab-{}", t.encode()))
                     .flex_1()
                     .h(z(ROW_H))
-                    .gap(z(6.))
+                    .gap(z(SP_2))
                     .items_center()
                     .justify_center()
-                    .rounded(z(7.))
+                    .rounded(z(RAD_SM))
                     .cursor_pointer()
-                    .text_size(z(13.))
+                    .text_size(z(TXT_MD))
                     .when(on, |d| d.bg(p.sel).text_color(p.text).font_weight(FontWeight::MEDIUM))
                     .when(!on, |d| d.text_color(p.muted).hover(move |st| st.bg(p.hover).text_color(p.text)))
                     .child(icon(tab_icon(t), 14., if on { p.acc } else { p.muted }))
@@ -73,12 +74,12 @@ impl Moe {
             .debug_selector(move || format!("channel-{id}"))
             .w_full()
             .h(z(ROW_H))
-            .px(z(8.))
-            .gap(z(8.))
+            .px(z(SP_2))
+            .gap(z(SP_2))
             .items_center()
-            .rounded(z(7.))
+            .rounded(z(RAD_SM))
             .cursor_pointer()
-            .text_size(z(13.5))
+            .text_size(z(TXT_BASE))
             .when(on, |d| d.bg(p.sel).text_color(p.text).font_weight(FontWeight::MEDIUM))
             .when(!on, |d| d.text_color(p.muted).hover(move |st| st.bg(p.hover).text_color(p.text)))
             .child(icon(ph!("chat-circle"), 15., if on { p.acc } else { p.subtle }))
@@ -91,10 +92,10 @@ impl Moe {
     /// The Chat tab's list: every unarchived chat of the chats home, newest activity first as the list keeps them.
     pub(super) fn chat_channels(&self, ix: &SessionIndex<'_>, visible: &Arc<Vec<u64>>, p: Pal, cx: &mut Context<Self>) -> gpui::Div {
         let _ = ix;
-        let mut list = v_flex().gap(z(1.));
+        let mut list = v_flex().gap(z(SP_1));
         let chats: Vec<&dyn SessionRead> = self.sessions().all().filter(|s| !s.archived() && self.is_group_chat(s.id())).collect();
         if chats.is_empty() {
-            return list.child(div().px(z(10.)).py(z(8.)).text_size(z(12.5)).text_color(p.subtle).child(self.i18n.t("chats-empty")));
+            return list.child(div().px(z(SP_3)).py(z(SP_2)).text_size(z(TXT_MD)).text_color(p.subtle).child(self.i18n.t("chats-empty")));
         }
         for s in chats {
             list = list.child(self.channel_row(s, visible, p, cx));

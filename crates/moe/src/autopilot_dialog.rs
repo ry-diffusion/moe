@@ -16,6 +16,7 @@ use moe_proto::Command;
 use crate::app::Moe;
 use crate::board_view::{ModelClick, PickSpec, pick_menu};
 use crate::theme::{Pal, z};
+use crate::theme::{SP_1, SP_2, SP_3, SP_4, TXT_SM, TXT_MD, TXT_BASE, LEAD_SM};
 
 pub(crate) struct AutopilotDialog {
     main: Entity<Moe>,
@@ -41,17 +42,17 @@ pub(crate) fn open(window: &mut Window, cx: &mut gpui::App, main: Entity<Moe>, p
 fn row(p: &Pal, title: String, desc: String, switch: Switch) -> gpui::Div {
     h_flex()
         .w_full()
-        .gap(z(14.))
+        .gap(z(SP_4))
         .items_start()
         .child(
             v_flex()
                 .flex_1()
                 .min_w_0()
-                .gap(z(3.))
-                .child(div().text_size(z(14.)).font_weight(FontWeight::SEMIBOLD).text_color(p.text).child(title))
-                .child(div().text_size(z(12.5)).line_height(z(18.)).text_color(p.muted).child(desc)),
+                .gap(z(SP_1))
+                .child(div().text_size(z(TXT_BASE)).font_weight(FontWeight::SEMIBOLD).text_color(p.text).child(title))
+                .child(div().text_size(z(TXT_MD)).line_height(z(LEAD_SM)).text_color(p.muted).child(desc)),
         )
-        .child(div().pt(z(2.)).flex_none().child(switch))
+        .child(div().pt(z(SP_1)).flex_none().child(switch))
 }
 
 impl Render for AutopilotDialog {
@@ -104,7 +105,7 @@ impl Render for AutopilotDialog {
                 .w_full()
                 .justify_between()
                 .items_center()
-                .child(div().text_size(z(13.)).text_color(p.text).child(role_name))
+                .child(div().text_size(z(TXT_MD)).text_color(p.text).child(role_name))
                 .child(Button::new(id).outline().small().label(label).dropdown_menu(move |menu, _, cx| {
                     let models = e.read(cx).models_for(engine);
                     pick_menu(menu.min_w(z(220.)), &e, &proj, PickSpec::new(&key, &[AgentKind::Claude, AgentKind::Codex], cur, (engine, model.clone()), models).auto(auto.clone()).click(ModelClick::PinEngine))
@@ -116,9 +117,9 @@ impl Render for AutopilotDialog {
             let text = format!("#{} {}{}", d.card_id, if d.overturned { "↩ " } else { "" }, d.choice.chars().take(70).collect::<String>());
             h_flex()
                 .w_full()
-                .gap(z(8.))
+                .gap(z(SP_2))
                 .items_center()
-                .child(div().flex_1().min_w_0().truncate().text_size(z(12.5)).text_color(if d.overturned { p.subtle } else { p.text }).child(text))
+                .child(div().flex_1().min_w_0().truncate().text_size(z(TXT_MD)).text_color(if d.overturned { p.subtle } else { p.text }).child(text))
                 .child(
                     Button::new(("ap-dlg-undo", id as u64))
                         .ghost()
@@ -128,23 +129,23 @@ impl Render for AutopilotDialog {
                         .on_click(move |_, _, cx| e.update(cx, |this, cx| this.overturn_via_client(id, cx))),
                 )
         });
-        let section = |label: String| div().pt(z(4.)).text_size(z(12.)).font_weight(FontWeight::SEMIBOLD).text_color(p.subtle).child(label);
+        let section = |label: String| div().pt(z(SP_1)).text_size(z(TXT_SM)).font_weight(FontWeight::SEMIBOLD).text_color(p.subtle).child(label);
 
         v_flex()
-            .gap(z(16.))
+            .gap(z(SP_4))
             .child(auto_row)
             .child(gate_row)
             .child(council_row)
             .child(
                 v_flex()
-                    .gap(z(8.))
-                    .pl(z(12.))
+                    .gap(z(SP_2))
+                    .pl(z(SP_3))
                     .border_l_1()
                     .border_color(p.line)
                     .child(section(t_members))
                     .children(members)
                     .child(section(t_head))
-                    .when(decisions.is_empty(), |d| d.child(div().text_size(z(12.5)).text_color(p.subtle).child(t_none.clone())))
+                    .when(decisions.is_empty(), |d| d.child(div().text_size(z(TXT_MD)).text_color(p.subtle).child(t_none.clone())))
                     .children(recent),
             )
             .into_any_element()

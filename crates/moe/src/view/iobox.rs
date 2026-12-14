@@ -12,6 +12,7 @@ use moe_core::Tool;
 
 use crate::ph;
 use crate::theme::{Pal, z};
+use crate::theme::{SP_2, SP_3, RAD_MD, TXT_BASE};
 
 /// Lines of Input shown in the row before it is cut with "…".
 pub(super) const INPUT_LINES: usize = 3;
@@ -76,7 +77,7 @@ pub(crate) fn fence(text: &str, lang: &str) -> String {
 /// Highlighted, selectable mono text (the markdown renderer's fenced-code highlighting).
 pub(super) fn code(id: ElementId, text: &str, lang: &str) -> TextView {
     let clean = crate::ansi::strip_ansi(text);
-    let block = gpui::StyleRefinement::default().rounded(z(8.));
+    let block = gpui::StyleRefinement::default().rounded(z(RAD_MD));
     TextView::markdown(id, fence(&clean, lang)).style(TextViewStyle::default().code_block(block)).selectable(true)
 }
 
@@ -204,7 +205,7 @@ pub(super) fn open_image_dialog(
                     .debug_selector(|| "morph-picture".to_string())
                     .w(gpui::px(w))
                     .h(gpui::px(h))
-                    .rounded(z(8.))
+                    .rounded(z(RAD_MD))
                     .overflow_hidden()
                     .bg(p.fill)
                     .child(gpui::img(texture.clone()).size_full().object_fit(gpui::ObjectFit::Contain))
@@ -215,21 +216,21 @@ pub(super) fn open_image_dialog(
                 .relative()
                 .debug_selector(|| "morph-picture".to_string())
                 .max_h(gpui::px(max_h))
-                .rounded(z(8.))
+                .rounded(z(RAD_MD))
                 .overflow_hidden()
                 .child(gpui::img(texture.clone()).max_w_full().max_h(gpui::px(max_h)).object_fit(gpui::ObjectFit::Contain))
                 .child(probe.mark_box())
                 .into_any_element(),
         };
         let body = v_flex()
-            .gap(z(12.))
+            .gap(z(SP_3))
             .items_center()
             .child(div().relative().w_full().flex().justify_center().child(probe.mark_avail()).child(picture))
             .child(
                 h_flex()
                     .w_full()
                     .justify_end()
-                    .gap(z(8.))
+                    .gap(z(SP_2))
                     .child(
                         Button::new("img-dlg-open")
                             .outline()
@@ -273,11 +274,11 @@ pub(super) fn open_image_dialog(
 pub(super) fn open_tool_dialog(window: &mut Window, cx: &mut App, title: String, sections: Vec<(String, String, String)>, k: u64) {
     open_dialog(window, cx, title, 900., move |_, cx| {
         let p = Pal::of(cx);
-        v_flex().gap(z(12.)).children(sections.iter().enumerate().map(|(n, (label, text, lang))| {
+        v_flex().gap(z(SP_3)).children(sections.iter().enumerate().map(|(n, (label, text, lang))| {
             let copy = text.clone();
-            v_flex().gap(z(6.))
+            v_flex().gap(z(SP_2))
                 .child(h_flex().justify_between().items_center()
-                    .child(div().text_size(z(14.)).text_color(p.text).child(label.clone()))
+                    .child(div().text_size(z(TXT_BASE)).text_color(p.text).child(label.clone()))
                     .child(Button::new(("io-copy", k * 4 + n as u64)).ghost().xsmall().icon(Icon::empty().path(ph!("copy-simple")))
                         .on_click(move |_, _, cx| cx.write_to_clipboard(ClipboardItem::new_string(copy.clone())))))
                 .child(scroll_box(format!("io-dlg-{k}-{n}"), 360., code(ElementId::Name(format!("io-dlg-t-{k}-{n}").into()), text, lang)))
@@ -300,13 +301,13 @@ pub(crate) fn open_preview_dialog(
         let copy_lbl = copy_label.clone();
         let act = action.clone();
         v_flex()
-            .gap(z(10.))
+            .gap(z(SP_3))
             .child(scroll_box("preview-dlg-scroll".into(), 480., code(ElementId::Name("preview-dlg-code".into()), &text, lang)))
             .child(
                 h_flex()
                     .w_full()
                     .justify_end()
-                    .gap(z(8.))
+                    .gap(z(SP_2))
                     .child(
                         Button::new("preview-dlg-copy")
                             .outline()

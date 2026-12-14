@@ -12,6 +12,7 @@ use moe_core::{Permission, one_line};
 use crate::app::{Moe, AskPick, AskUp, AskDown, AskEnter, AskSubmit};
 use crate::ph;
 use crate::theme::{Pal, z};
+use crate::theme::{SP_1, SP_2, SP_3, SP_4, RAD_SM, RAD_MD, RAD_LG, TXT_SM, TXT_MD, TXT_BASE};
 use super::*;
 use moe_host::edit::AskEdit;
 
@@ -28,33 +29,33 @@ impl Moe {
         // Once answered, a permission is history: one quiet line, not a card.
         if let Some(a) = &perm.answer {
             return h_flex()
-                .gap(z(8.))
-                .text_size(z(13.))
+                .gap(z(SP_2))
+                .text_size(z(TXT_MD))
                 .text_color(p.subtle)
                 .child(icon(ph!("shield"), 13., p.subtle))
                 .child(div().min_w_0().truncate().child(format!("{a} · {}", one_line(&moe_adapters::display_command(&perm.title).replace(&base, "")))))
                 .into_any_element();
         }
         let card = v_flex()
-            .gap(z(8.))
-            .p(z(14.))
-            .rounded(z(12.))
+            .gap(z(SP_2))
+            .p(z(SP_4))
+            .rounded(z(RAD_LG))
             .border_1()
             .border_color(p.amber.opacity(0.6))
             .bg(p.amber.opacity(0.06))
             .child(
                 h_flex()
-                    .gap(z(8.))
-                    .text_size(z(14.))
+                    .gap(z(SP_2))
+                    .text_size(z(TXT_BASE))
                     .child(icon(ph!("shield"), 16., p.amber))
                     .child(div().font_weight(FontWeight::SEMIBOLD).child(i.t("permission")))
                     .child(div().min_w_0().truncate().text_color(p.muted).child(one_line(&moe_adapters::display_command(&perm.title).replace(&base, "")))),
             )
-            .when_some(perm.command.clone(), |d, c| d.child(div().px(z(10.)).py(z(7.)).rounded(z(8.)).bg(p.code_bg).font_family(mono).text_size(z(13.)).child(c)))
+            .when_some(perm.command.clone(), |d, c| d.child(div().px(z(SP_3)).py(z(SP_2)).rounded(z(RAD_MD)).bg(p.code_bg).font_family(mono).text_size(z(TXT_MD)).child(c)))
             .child(match &perm.answer {
-                Some(a) => div().text_size(z(13.)).text_color(p.subtle).child(format!("→ {a}")).into_any_element(),
+                Some(a) => div().text_size(z(TXT_MD)).text_color(p.subtle).child(format!("→ {a}")).into_any_element(),
                 None => h_flex()
-                    .gap(z(6.))
+                    .gap(z(SP_2))
                     .children(perm.options.iter().enumerate().map(|(n, o)| {
                         let b = Button::new(eid("perm", k * 10 + n as u64)).small().label(o.name.clone()).on_click(cx.listener(move |this, _, _, cx| this.answer_permission(sid, idx, n, cx)));
                         if o.kind == "allow_once" { b.primary() } else { b.ghost() }
@@ -80,7 +81,7 @@ impl Moe {
         let i = &self.i18n;
         let (k, p) = (key(sid, idx), *p);
         if let Some(a) = &perm.answer {
-            let line = h_flex().gap(z(8.)).text_size(z(13.)).text_color(p.subtle).child(icon(ph!("chat-circle"), 13., p.subtle)).child(div().min_w_0().truncate().child(a.clone()));
+            let line = h_flex().gap(z(SP_2)).text_size(z(TXT_MD)).text_color(p.subtle).child(icon(ph!("chat-circle"), 13., p.subtle)).child(div().min_w_0().truncate().child(a.clone()));
             let Some(note) = &perm.council else { return line.into_any_element() };
             // The council's answer (ADR 0069): the record stays visible; while the turn has not moved past the form (it is the last item),
             // the user can answer differently, which goes out as a message. Later it is just a message the user types.
@@ -88,11 +89,11 @@ impl Moe {
             let question = perm.questions.first().map_or_default(|q| q.question.clone());
             let others = perm.questions.first().map_or_default(|q| q.options.iter().enumerate().filter(|(o, _)| !perm.is_picked(0, *o)).map(|(_, (l, _))| l.clone()).collect::<Vec<_>>());
             return v_flex()
-                .gap(z(4.))
+                .gap(z(SP_1))
                 .child(line)
-                .child(div().text_size(z(12.)).text_color(p.subtle).child(note.clone()))
+                .child(div().text_size(z(TXT_SM)).text_color(p.subtle).child(note.clone()))
                 .when(last, |d| {
-                    d.child(h_flex().gap(z(6.)).flex_wrap().child(div().text_size(z(12.)).text_color(p.subtle).child(i.t("council-form-overrule"))).children(others.into_iter().enumerate().map(|(n, label)| {
+                    d.child(h_flex().gap(z(SP_2)).flex_wrap().child(div().text_size(z(TXT_SM)).text_color(p.subtle).child(i.t("council-form-overrule"))).children(others.into_iter().enumerate().map(|(n, label)| {
                         let (q, l) = (question.clone(), label.clone());
                         Button::new(eid("councilform", k * 10 + n as u64)).xsmall().ghost().label(label).on_click(cx.listener(move |this, _, _, cx| {
                             this.send_user(sid, format!("[moe] I overrule the council's answer to \"{q}\": I choose \"{l}\". Use this instead."), vec![], cx);
@@ -110,12 +111,12 @@ impl Moe {
         let preview = perm.preview(page).map(str::to_string);
         // Radio (single) or checkbox (multi), 16px, as Claude's `yR`.
         let mark = move |on: bool| {
-            let d = div().flex_none().mt(z(2.)).size(z(16.)).border_1().flex().items_center().justify_center();
-            let d = if multi { d.rounded(z(4.)) } else { d.rounded_full() };
+            let d = div().flex_none().mt(z(SP_1)).size(z(SP_4)).border_1().flex().items_center().justify_center();
+            let d = if multi { d.rounded(z(RAD_SM)) } else { d.rounded_full() };
             match (on, multi) {
                 (false, _) => d.border_color(p.subtle),
                 (true, true) => d.border_color(p.acc).bg(p.acc).child(icon(ph!("check"), 12., gpui::white())),
-                (true, false) => d.border_color(p.acc).child(div().size(z(8.)).rounded_full().bg(p.acc)),
+                (true, false) => d.border_color(p.acc).child(div().size(z(SP_2)).rounded_full().bg(p.acc)),
             }
         };
         let rows = x.options.iter().map(|(l, d)| (l.clone(), d.clone())).chain([(i.t("ask-other"), String::new())]).enumerate().map(|(o, (label, desc))| {
@@ -124,21 +125,21 @@ impl Moe {
                 .id(eid("askopt", k * 100 + o as u64))
                 .w_full()
                 .items_start()
-                .gap(z(10.))
-                .px(z(14.))
-                .py(z(12.))
+                .gap(z(SP_3))
+                .px(z(SP_4))
+                .py(z(SP_3))
                 .cursor_pointer()
                 .when(multi && cursor == o, |d| d.bg(p.hover))
                 .hover(move |st| st.bg(p.hover))
                 .child(mark(on))
-                .child(v_flex().flex_1().min_w_0().gap(z(2.)).text_size(z(14.)).child(div().text_color(p.text).child(label)).when(!desc.is_empty(), |d| d.child(div().text_color(p.muted).child(desc))))
-                .when(o < 9, |d| d.child(div().flex_none().text_size(z(12.)).text_color(p.subtle).child((o + 1).to_string())))
+                .child(v_flex().flex_1().min_w_0().gap(z(SP_1)).text_size(z(TXT_BASE)).child(div().text_color(p.text).child(label)).when(!desc.is_empty(), |d| d.child(div().text_color(p.muted).child(desc))))
+                .when(o < 9, |d| d.child(div().flex_none().text_size(z(TXT_SM)).text_color(p.subtle).child((o + 1).to_string())))
                 .on_click(cx.listener(move |this, _, window, cx| this.pick_answer(sid, idx, o, window, cx)));
             v_flex()
                 .child(row)
-                .when(o == n && on, |d| d.child(div().pl(z(40.)).pr(z(14.)).pb(z(12.)).child(input::Input::new(&self.ask_other).small())))
+                .when(o == n && on, |d| d.child(div().pl(z(40.)).pr(z(SP_4)).pb(z(SP_3)).child(input::Input::new(&self.ask_other).small())))
                 .when_some(preview.clone().filter(|_| on && o < n), |d, md| {
-                    d.child(div().id(eid("askpv", k)).px(z(14.)).pb(z(12.)).max_h(z(240.)).overflow_y_scroll().text_size(z(14.)).text_color(p.muted).child(TextView::markdown(eid("askprevmd", k), md).selectable(true)))
+                    d.child(div().id(eid("askpv", k)).px(z(SP_4)).pb(z(SP_3)).max_h(z(240.)).overflow_y_scroll().text_size(z(TXT_BASE)).text_color(p.muted).child(TextView::markdown(eid("askprevmd", k), md).selectable(true)))
                 })
         });
         let pager = (total > 1).then(|| {
@@ -149,8 +150,8 @@ impl Moe {
             };
             h_flex()
                 .flex_none()
-                .gap(z(4.))
-                .text_size(z(12.))
+                .gap(z(SP_1))
+                .text_size(z(TXT_SM))
                 .text_color(p.muted)
                 .child(caret("askprev", ph!("caret-left"), page.saturating_sub(1), page == 0, i.t("ask-prev-q")))
                 .child(i.ta("ask-of", &[("position", (page + 1).into()), ("count", total.into())]))
@@ -162,7 +163,7 @@ impl Moe {
             .track_focus(&self.ask_focus)
             .w_full()
             .max_w(z(480.))
-            .rounded(z(12.))
+            .rounded(z(RAD_LG))
             .border_1()
             .border_color(p.border)
             .bg(p.card)
@@ -186,11 +187,11 @@ impl Moe {
             .child(
                 h_flex()
                     .items_start()
-                    .gap(z(10.))
-                    .px(z(14.))
-                    .py(z(10.))
+                    .gap(z(SP_3))
+                    .px(z(SP_4))
+                    .py(z(SP_3))
                     .bg(p.fill)
-                    .child(div().flex_1().min_w_0().text_size(z(14.)).text_color(p.text).child(x.question.clone()))
+                    .child(div().flex_1().min_w_0().text_size(z(TXT_BASE)).text_color(p.text).child(x.question.clone()))
                     .children(pager)
                     .when_some(dismiss, |d, o| {
                         d.child(Button::new(eid("askx", k)).ghost().xsmall().icon(Icon::empty().path(ph!("x"))).tooltip(i.t("ask-dismiss")).on_click(cx.listener(move |this, _, _, cx| this.answer_permission(sid, idx, o, cx))))
@@ -200,10 +201,10 @@ impl Moe {
             .child(
                 h_flex()
                     .justify_end()
-                    .gap(z(8.))
-                    .px(z(14.))
-                    .pt(z(10.))
-                    .pb(z(14.))
+                    .gap(z(SP_2))
+                    .px(z(SP_4))
+                    .pt(z(SP_3))
+                    .pb(z(SP_4))
                     .child(Button::new(eid("askskip", k)).small().outline().label(i.t("ask-skip")).on_click(cx.listener(move |this, _, window, cx| this.ask_focused(sid, idx, window, cx, AskEdit::Skip))))
                     .child(
                         Button::new(eid("asksend", k))

@@ -17,6 +17,7 @@ use moe_figcraft::Source;
 use crate::app::Moe;
 use crate::ph;
 use crate::theme::{Pal, z};
+use crate::theme::{SP_1, SP_2, SP_3, RAD_SM, RAD_MD, ROW_LIST, TXT_SM, TXT_MD, GLYPH_MD};
 use crate::view::icon;
 
 /// What a drag from the Design tab carries.
@@ -58,17 +59,17 @@ impl Render for DesignDrag {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let p = Pal::of(cx);
         h_flex()
-            .gap(z(8.))
-            .p(z(6.))
-            .pr(z(12.))
+            .gap(z(SP_2))
+            .p(z(SP_2))
+            .pr(z(SP_3))
             .items_center()
-            .rounded(z(10.))
+            .rounded(z(RAD_MD))
             .bg(p.card)
             .border_1()
             .border_color(p.acc.opacity(0.65))
             .shadow_md()
-            .when_some(self.preview.clone(), |d, im| d.child(img(im).h(z(32.)).max_w(z(56.)).rounded(z(5.))))
-            .child(div().text_size(z(13.)).text_color(p.text).child(self.meta.name().to_string()))
+            .when_some(self.preview.clone(), |d, im| d.child(img(im).h(z(ROW_LIST)).max_w(z(56.)).rounded(z(RAD_SM))))
+            .child(div().text_size(z(TXT_MD)).text_color(p.text).child(self.meta.name().to_string()))
     }
 }
 
@@ -360,7 +361,7 @@ impl Moe {
                 let id = r.id;
                 let rm = div()
                     .id(ElementId::NamedInteger("dref-rm".into(), id))
-                    .size(z(20.))
+                    .size(z(GLYPH_MD))
                     .flex_none()
                     .rounded_full()
                     .flex()
@@ -396,11 +397,11 @@ impl Moe {
             None
         };
         h_flex()
-            .gap(z(10.))
-            .p(z(6.))
+            .gap(z(SP_3))
+            .p(z(SP_2))
             .items_center()
             .max_w(px(380.))
-            .rounded(z(10.))
+            .rounded(z(RAD_MD))
             .border_1()
             .border_color(p.border)
             .bg(p.hover.opacity(0.4))
@@ -411,7 +412,7 @@ impl Moe {
                     .id(ElementId::NamedInteger("dchip-preview".into(), element_id(meta)))
                     .size(z(56.))
                     .flex_none()
-                    .rounded(z(8.))
+                    .rounded(z(RAD_MD))
                     .overflow_hidden()
                     .cursor_pointer()
                     .bg(p.hover)
@@ -428,10 +429,10 @@ impl Moe {
                         move |this, _, window, cx| this.design_open_ref(&m, window, cx)
                     }))
                     .min_w_0()
-                    .gap(z(1.))
-                    .child(div().text_size(z(13.)).text_color(p.text).truncate().child(meta.name().to_string()))
-                    .child(div().text_size(z(12.)).text_color(p.muted).truncate().child(path))
-                    .when_some(note, |d, n| d.child(div().text_size(z(11.)).text_color(p.subtle).child(n))),
+                    .gap(z(SP_1))
+                    .child(div().text_size(z(TXT_MD)).text_color(p.text).truncate().child(meta.name().to_string()))
+                    .child(div().text_size(z(TXT_SM)).text_color(p.muted).truncate().child(path))
+                    .when_some(note, |d, n| d.child(div().text_size(z(TXT_SM)).text_color(p.subtle).child(n))),
             )
             .children(trailing)
             .into_any_element()

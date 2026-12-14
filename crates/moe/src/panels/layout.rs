@@ -9,6 +9,7 @@ use gpui::component::{h_flex, v_flex};
 use crate::app::Moe;
 use crate::ph;
 use crate::theme::{Pal, z};
+use crate::theme::{SP_1, SP_2, SP_3, SP_4, SP_5, RAD_SM, RAD_MD, ROW_LIST, ROW_MAIN, TXT_SM, TXT_MD, TXT_BASE};
 use crate::tiles::{Dir, Frame, Layout, Node, Pane, Placement};
 use super::*;
 
@@ -237,7 +238,7 @@ impl Moe {
             .w(px(w))
             .h(px(h))
             .bg(p.card)
-            .rounded(z(10.))
+            .rounded(z(RAD_MD))
             .border_1()
             .border_color(p.border)
             .shadow_lg()
@@ -256,15 +257,15 @@ impl Moe {
             .child(
                 h_flex()
                     .id(SharedString::from(format!("popup-head-{pane:?}")))
-                    .h(z(34.))
+                    .h(z(ROW_MAIN))
                     .flex_none()
-                    .px(z(10.))
-                    .gap(z(7.))
+                    .px(z(SP_3))
+                    .gap(z(SP_2))
                     .items_center()
                     .bg(p.chrome)
                     .border_b_1()
                     .border_color(p.line)
-                    .text_size(z(13.))
+                    .text_size(z(TXT_MD))
                     .font_weight(FontWeight::MEDIUM)
                     .text_color(p.text)
                     .cursor(CursorStyle::OpenHand)
@@ -303,7 +304,7 @@ impl Moe {
                     .absolute()
                     .right_0()
                     .bottom_0()
-                    .size(z(16.))
+                    .size(z(SP_4))
                     .cursor(CursorStyle::ResizeUpLeftDownRight)
                     .on_mouse_down(MouseButton::Left, corner_grab),
             )
@@ -436,9 +437,9 @@ impl Moe {
                         .min_h_0()
                         .child(
                             h_flex()
-                                .h(z(30.))
+                                .h(z(ROW_LIST))
                                 .flex_none()
-                                .px(z(8.))
+                                .px(z(SP_2))
                                 .items_center()
                                 .justify_end()
                                 .bg(p.chrome)
@@ -492,7 +493,7 @@ impl Moe {
             .id("side-dock-tabs")
             .flex_1()
             .min_w_0()
-            .gap(z(4.))
+            .gap(z(SP_1))
             .items_center()
             .overflow_hidden()
             .children(tabs.into_iter().map(|(key, ic, label, is_on, view, busy, badge, pane)| {
@@ -503,24 +504,24 @@ impl Moe {
                 let (menu_entity, menu_tr, menu_view) = (tab_entity.clone(), tab_tr.clone(), view.clone());
                 h_flex()
                     .id(SharedString::from(format!("dock-tab-{key}")))
-                    .h(z(24.))
+                    .h(z(SP_5))
                     .flex_none()
-                    .px(z(8.))
-                    .gap(z(5.))
+                    .px(z(SP_2))
+                    .gap(z(SP_1))
                     .items_center()
-                    .rounded(z(6.))
+                    .rounded(z(RAD_SM))
                     .cursor_pointer()
-                    .text_size(z(12.))
+                    .text_size(z(TXT_SM))
                     .when(is_on, |d| d.bg(p.fill).text_color(p.text).font_weight(FontWeight::MEDIUM))
                     .when(!is_on, |d| d.text_color(p.muted).hover(move |st| st.bg(p.hover).text_color(p.text)))
                     .child(leading)
                     .child(div().max_w(z(120.)).truncate().child(label))
-                    .when_some(badge, |d, c| d.child(div().size(z(5.5)).flex_none().rounded_full().bg(crate::view::color_of(&p, c))))
+                    .when_some(badge, |d, c| d.child(div().size(z(SP_1)).flex_none().rounded_full().bg(crate::view::color_of(&p, c))))
                     .child(
                         div()
                             .id(SharedString::from(format!("dock-tab-x-{key}")))
-                            .p(z(2.))
-                            .rounded(z(4.))
+                            .p(z(SP_1))
+                            .rounded(z(RAD_SM))
                             .hover(move |st| st.bg(p.hover))
                             .child(crate::view::icon(ph!("x"), 10., p.subtle))
                             .on_click(cx.listener(move |this, _, _, cx| {
@@ -594,7 +595,7 @@ impl Moe {
                 h_flex()
                     .flex_1()
                     .min_w_0()
-                    .gap(z(4.))
+                    .gap(z(SP_1))
                     .overflow_hidden()
                     .children(plugin_views.iter().enumerate().map(|(idx, ((pl, id), v))| {
                         let is_active = active_key.is_some_and(|k| k.0 == *pl && k.1 == *id);
@@ -612,18 +613,18 @@ impl Moe {
                         .into_any_element();
                         h_flex()
                             .id(SharedString::from(format!("pv-tab-{idx}-{pl}-{id}")))
-                            .h(z(24.))
-                            .px(z(8.))
-                            .gap(z(5.))
-                            .rounded(z(6.))
+                            .h(z(SP_5))
+                            .px(z(SP_2))
+                            .gap(z(SP_1))
+                            .rounded(z(RAD_SM))
                             .cursor_pointer()
-                            .text_size(z(12.5))
+                            .text_size(z(TXT_MD))
                             .when(is_active, |d| d.bg(p.fill).text_color(p.text).font_weight(FontWeight::MEDIUM))
                             .when(!is_active, |d| d.text_color(p.muted).hover(move |st| st.bg(p.hover).text_color(p.text)))
                             .child(leading)
                             .child(div().max_w(z(130.)).truncate().child(v.title.clone()))
                             .when_some(v.badge.as_ref(), |d, b| {
-                                d.child(div().size(z(5.5)).flex_none().rounded_full().bg(crate::view::color_of(&p, b.color)))
+                                d.child(div().size(z(SP_1)).flex_none().rounded_full().bg(crate::view::color_of(&p, b.color)))
                             })
                             .on_click(cx.listener(move |this, _, _, cx| this.show_plugin_view(sid, pl_c.clone(), id_c.clone(), cx)))
                     }))
@@ -635,17 +636,17 @@ impl Moe {
                 h_flex()
                     .flex_1()
                     .min_w_0()
-                    .gap(z(6.))
+                    .gap(z(SP_2))
                     .items_center()
                     .child(
                         h_flex()
-                            .h(z(24.))
-                            .px(z(8.))
-                            .gap(z(6.))
-                            .rounded(z(6.))
+                            .h(z(SP_5))
+                            .px(z(SP_2))
+                            .gap(z(SP_2))
+                            .rounded(z(RAD_SM))
                             .bg(p.fill)
                             .text_color(p.text)
-                            .text_size(z(12.5))
+                            .text_size(z(TXT_MD))
                             .font_weight(FontWeight::MEDIUM)
                             .child(leading)
                             .child(div().min_w_0().truncate().child(v.title.clone())),
@@ -656,7 +657,7 @@ impl Moe {
                 h_flex()
                     .flex_1()
                     .min_w_0()
-                    .gap(z(7.))
+                    .gap(z(SP_2))
                     .items_center()
                     .child(crate::view::icon(header_icon, crate::view::IC_MD, p.muted))
                     .child(div().flex_1().min_w_0().truncate().child(title))
@@ -666,7 +667,7 @@ impl Moe {
             h_flex()
                 .flex_1()
                 .min_w_0()
-                .gap(z(7.))
+                .gap(z(SP_2))
                 .items_center()
                 .child(crate::view::icon(header_icon, crate::view::IC_MD, p.muted))
                 .child(div().flex_1().min_w_0().truncate().child(title))
@@ -706,15 +707,15 @@ impl Moe {
             .overflow_hidden()
             .child(
                 h_flex()
-                    .h(z(34.))
+                    .h(z(ROW_MAIN))
                     .flex_none()
-                    .px(z(8.))
-                    .gap(z(4.))
+                    .px(z(SP_2))
+                    .gap(z(SP_1))
                     .bg(p.chrome)
                     .font_weight(FontWeight::MEDIUM)
                     .border_b_1()
                     .border_color(p.line)
-                    .text_size(z(13.))
+                    .text_size(z(TXT_MD))
                     .text_color(p.muted)
                     .child(header_left)
                     .children(header_actions)
@@ -781,32 +782,32 @@ impl Moe {
     /// No pane chosen: the list, centered, with shortcuts.
     fn picker(&self, sid: u64, plugin_views: &[((String, String), moe_plugins::wit_ui::View)], p: &Pal, cx: &mut Context<Self>) -> AnyElement {
         let p = *p;
-        let mut list = v_flex().gap(z(4.)).w_full().max_w(z(340.)).px(z(12.));
+        let mut list = v_flex().gap(z(SP_1)).w_full().max_w(z(340.)).px(z(SP_3));
         for q in self.pane_choices(sid) {
             let label = self.i18n.t(pane_key(q));
             list = list.child(
                 h_flex()
                     .id(SharedString::from(format!("pick-{q:?}")))
-                    .h(z(36.))
-                    .px(z(10.))
-                    .gap(z(12.))
-                    .rounded(z(8.))
+                    .h(z(ROW_MAIN))
+                    .px(z(SP_3))
+                    .gap(z(SP_3))
+                    .rounded(z(RAD_MD))
                     .cursor_pointer()
                     .hover(move |st| st.bg(p.hover))
                     .child(crate::view::icon(pane_icon(q), 18., p.muted))
-                    .child(div().flex_1().text_size(z(15.)).text_color(p.text).child(label))
-                    .child(div().text_size(z(13.)).text_color(p.subtle).child(pane_shortcut(q)))
+                    .child(div().flex_1().text_size(z(TXT_BASE)).text_color(p.text).child(label))
+                    .child(div().text_size(z(TXT_MD)).text_color(p.subtle).child(pane_shortcut(q)))
                     .on_click(cx.listener(move |this, _, window, cx| this.toggle_pane(q, window, cx))),
             );
         }
         if !plugin_views.is_empty() {
             list = list
-                .child(div().h(z(1.)).my(z(8.)).bg(p.line))
+                .child(div().h(z(1.)).my(z(SP_2)).bg(p.line))
                 .child(
                     div()
-                        .px(z(10.))
-                        .pb(z(2.))
-                        .text_size(z(11.5))
+                        .px(z(SP_3))
+                        .pb(z(SP_1))
+                        .text_size(z(TXT_SM))
                         .font_weight(FontWeight::MEDIUM)
                         .text_color(p.subtle)
                         .child(self.i18n.t("panel-plugins-section")),
@@ -816,10 +817,10 @@ impl Moe {
                 list = list.child(
                     h_flex()
                         .id(SharedString::from(format!("pick-pl-{idx}-{pl}-{id}")))
-                        .h(z(38.))
-                        .px(z(10.))
-                        .gap(z(12.))
-                        .rounded(z(8.))
+                        .h(z(ROW_MAIN))
+                        .px(z(SP_3))
+                        .gap(z(SP_3))
+                        .rounded(z(RAD_MD))
                         .cursor_pointer()
                         .hover(move |st| st.bg(p.hover))
                         .child(crate::view::icon(plugin_icon_path(v.icon.as_deref()), 18., p.muted))
@@ -827,9 +828,9 @@ impl Moe {
                             v_flex()
                                 .flex_1()
                                 .min_w_0()
-                                .child(div().text_size(z(14.)).text_color(p.text).truncate().child(v.title.clone()))
+                                .child(div().text_size(z(TXT_BASE)).text_color(p.text).truncate().child(v.title.clone()))
                                 .when_some(v.subtitle.clone(), |d, sub| {
-                                    d.child(div().text_size(z(11.5)).text_color(p.subtle).truncate().child(sub))
+                                    d.child(div().text_size(z(TXT_SM)).text_color(p.subtle).truncate().child(sub))
                                 }),
                         )
                         .when_some(v.badge.as_ref(), |d, b| d.child(plugin_badge(b, &p)))

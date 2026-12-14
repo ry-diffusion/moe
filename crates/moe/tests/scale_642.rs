@@ -13,46 +13,12 @@
 use std::path::{Path, PathBuf};
 
 /// Files whose lengths are computed from data; a number in the formula is part of the geometry, not a space.
-const EXPRESSIONS: &[(&str, &str)] = &[];
+const EXPRESSIONS: &[(&str, &str)] = &[
+    ("panels/design.rs", "canvas geometry: positions and sizes are the picture's own coordinates (pan, zoom, a pin's offset), computed from data"),
+];
 
 /// Files not on the scale yet (card #642, expand → migrate → contract). Empty when the card is done.
-const LEGACY: &[&str] = &[
-    "app/projects.rs",
-    "autopilot_dialog.rs",
-    "board_view.rs",
-    "design_ref.rs",
-    "panels/blast.rs",
-    "panels/browser.rs",
-    "panels/changes.rs",
-    "panels/design.rs",
-    "panels/layout.rs",
-    "panels/plugin.rs",
-    "panels/side.rs",
-    "panels/taskmgr.rs",
-    "panels/tasks.rs",
-    "panels/terminal.rs",
-    "toast.rs",
-    "view/artifacts.rs",
-    "view/ask.rs",
-    "view/bands.rs",
-    "view/chat.rs",
-    "view/chrome.rs",
-    "view/composer.rs",
-    "view/create.rs",
-    "view/file_chip.rs",
-    "view/group_chat.rs",
-    "view/inspector.rs",
-    "view/iobox.rs",
-    "view/items.rs",
-    "view/mod.rs",
-    "view/popovers.rs",
-    "view/progress_chip.rs",
-    "view/sidebar.rs",
-    "view/sidebar_footer.rs",
-    "view/sidebar_tabs.rs",
-    "view/sidebar_top.rs",
-    "view/tools.rs",
-];
+const LEGACY: &[&str] = &[];
 
 fn files(dir: &Path, out: &mut Vec<PathBuf>) {
     for e in std::fs::read_dir(dir).expect("src is readable").flatten() {
