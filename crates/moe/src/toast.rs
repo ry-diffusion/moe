@@ -185,7 +185,7 @@ impl Moe {
                 NoteOp::Dismiss { plugin, id } => {
                     self.toasts.leave(&plugin, &id, clock, reduce);
                 }
-                op => self.toasts.apply(op, now),
+                op @ NoteOp::Set { .. } => self.toasts.apply(op, now),
             }
         }
         // A queued write that failed: the cache shows the new value, so tell the user it is not on disk.

@@ -20,6 +20,22 @@ fn extra_thumbs(n: usize) -> usize {
     n.saturating_sub(THUMBS_SHOWN)
 }
 
+/// One queued message as the queue band draws it.
+pub(crate) struct QueueMsg {
+    id: u64,
+    text: String,
+    images: Vec<moe_core::Img>,
+    steering: bool,
+    changing: bool,
+}
+
+/// The queue band's content (owned, so it can be drawn while it leaves).
+pub(crate) struct QueueSnap {
+    pub(crate) sid: u64,
+    collapsed: bool,
+    messages: Vec<QueueMsg>,
+}
+
 impl Moe {
     /// The model picker: engine (before the first turn), model and effort in one menu.
     fn model_picker(&self, p: &Pal, cx: &mut Context<Self>) -> impl IntoElement {
@@ -90,37 +106,47 @@ impl Moe {
     }
 
     /// "Sleeping until 13:00 · Message will be sent at 13:00" with a Wake now button (card #151).
-    fn sleep_band(&self, p: &Pal, cx: &mut Context<Self>) -> Option<AnyElement> {
+    pub(crate) fn sleep_snap(&self) -> Option<(u64, String)> {
         let sid = self.current_id()?;
-        let at = Self::sleep_clock(self.sleeping_until(sid)?);
+        Some((sid, Self::sleep_clock(self.sleeping_until(sid)?)))
+    }
+
+    fn sleep_band(&self, snap: &(u64, String), p: &Pal, cx: &mut Context<Self>) -> AnyElement {
+        let (sid, at) = (snap.0, snap.1.clone());
         let i = &self.i18n;
-        Some(h_flex().w_full().items_center().gap(z(8.)).px(z(12.)).py(z(6.)).text_size(z(12.5)).text_color(p.muted)
+        h_flex().w_full().items_center().gap(z(8.)).px(z(12.)).py(z(6.)).text_size(z(12.5)).text_color(p.muted)
             .child(icon(ph!("clock"), 13., p.amber))
             .child(div().flex_1().min_w_0().truncate().child(i.ta("sleep-composer", &[("at", at.into())])))
             .child(Button::new("wake-now").ghost().xsmall().label(i.t("sleep-wake-now"))
                 .on_click(cx.listener(move |this, _, _, cx| this.wake_now(sid, cx))))
-            .into_any_element())
+            .into_any_element()
     }
 
-    fn queue_band(&self, p: &Pal, cx: &mut Context<Self>) -> Option<AnyElement> {
+    /// What the queue band shows, as owned data: the band keeps drawing it while it leaves (card #633), after the queue is empty.
+    pub(crate) fn queue_snap(&self) -> Option<QueueSnap> {
         let s = self.current()?;
-        let sid = s.id();
         let queued: Vec<_> = s.queued().filter(|m| m.system.is_none()).collect();
-        let mut messages: Vec<&moe_proto::QueuedRead<'_>> = Vec::new();
+        let mut messages = Vec::new();
         for steering in [true, false] {
-            messages.extend(queued.iter().filter(|m| m.steering == steering));
+            messages.extend(queued.iter().filter(|m| m.steering == steering).map(|m| QueueMsg { id: m.id, text: m.text.to_string(), images: m.images.to_vec(), steering: m.steering, changing: m.changing }));
         }
-        let first = messages.first()?;
+        (!messages.is_empty()).then(|| QueueSnap { sid: s.id(), collapsed: s.queue_collapsed(), messages })
+    }
+
+    fn queue_band(&self, snap: &QueueSnap, p: &Pal, cx: &mut Context<Self>) -> AnyElement {
+        let sid = snap.sid;
+        let messages: Vec<&QueueMsg> = snap.messages.iter().collect();
+        let first = messages[0];
         let i = &self.i18n;
         let header = h_flex().w_full().justify_between().gap(z(8.))
             .child(div().flex_none().font_weight(FontWeight::SEMIBOLD).child(i.ta("queue-count", &[("n", (messages.len() as u64).into())])))
-            .when(s.queue_collapsed(), |d| d.child(h_flex().flex_1().min_w_0().overflow_hidden().gap(z(6.)).text_color(p.muted)
+            .when(snap.collapsed, |d| d.child(h_flex().flex_1().min_w_0().overflow_hidden().gap(z(6.)).text_color(p.muted)
                 .children(first.images.iter().take(THUMBS_SHOWN).map(|im| self.thumb(im, 20., p)))
                 .when(extra_thumbs(first.images.len()) > 0, |d| d.child(format!("+{}", extra_thumbs(first.images.len()))))
-                .child(div().min_w_0().truncate().child(first.text.to_string()))))
+                .child(div().min_w_0().truncate().child(first.text.clone()))))
             .child(Button::new("queue-toggle").ghost().xsmall()
-                .icon(Icon::empty().path(if s.queue_collapsed() { ph!("caret-down") } else { ph!("caret-up") }))
-                .tooltip(i.t(if s.queue_collapsed() { "queue-expand" } else { "queue-collapse" }))
+                .icon(Icon::empty().path(if snap.collapsed { ph!("caret-down") } else { ph!("caret-up") }))
+                .tooltip(i.t(if snap.collapsed { "queue-expand" } else { "queue-collapse" }))
                 .on_click(cx.listener(move |this, _, _, cx| {
                     this.toggle_queue_collapsed(sid, cx);
                 })));
@@ -132,7 +158,7 @@ impl Moe {
             let labels = labels.clone();
             h_flex().id(eid("queue-row", mid)).items_center().w_full().gap(z(8.)).py(z(5.)).border_t_1().border_color(p.line)
                 .child(icon(if m.steering { ph!("lightning") } else { ph!("clock") }, 15., if m.steering { p.acc } else { p.subtle }))
-                .child(div().flex_1().min_w_0().line_clamp(2).child(m.text.to_string()))
+                .child(div().flex_1().min_w_0().line_clamp(2).child(m.text.clone()))
                 .when(!m.images.is_empty(), |d| d.child(h_flex().flex_none().items_center().gap(z(4.)).children(m.images.iter().take(THUMBS_SHOWN).map(|im| self.thumb(im, 28., p)))
                     .when(extra_thumbs(m.images.len()) > 0, |d| d.child(div().text_color(p.muted).child(format!("+{}", extra_thumbs(m.images.len())))))))
                 .when(m.steering, |d| d.child(Button::new(eid("queue-now", mid)).ghost().xsmall().icon(Icon::empty().path(ph!("paper-plane-tilt")))
@@ -151,8 +177,8 @@ impl Moe {
                         menu
                     }))
         }));
-        Some(v_flex().mb(z(7.)).px(z(11.)).py(z(4.)).rounded(z(10.)).border_1().border_color(p.line).bg(p.fill)
-            .text_size(z(13.)).child(header).when(!s.queue_collapsed(), |d| d.child(rows)).into_any_element())
+        v_flex().mb(z(7.)).px(z(11.)).py(z(4.)).rounded(z(10.)).border_1().border_color(p.line).bg(p.fill)
+            .text_size(z(13.)).child(header).when(!snap.collapsed, |d| d.child(rows)).into_any_element()
     }
 
     pub(super) fn composer(&self, p: &Pal, gutter: gpui::Pixels, cx: &mut Context<Self>) -> AnyElement {
@@ -251,9 +277,10 @@ impl Moe {
         let has_atts = !self.attachments.is_empty() || !self.files.is_empty() || !self.design_refs.list.is_empty();
         let typed = self.composer.read(cx).value().to_string();
         // "/" lists the agent's commands and skills (slash.rs); Up/Down/Enter/Tab/Esc are caught below.
-        let mark = crate::slash::popup(&typed).map_or('/', |(m, _)| m);
-        let slash_list = Some(self.slash_items(cx)).filter(|c| !c.is_empty()).map(|cmds| {
-            let sel = self.slash_sel.min(cmds.len() - 1);
+        // The list is drawn from what `sync_exits` saw this frame: it keeps its last content while it leaves (card #633).
+        let slash_leaving = self.exits.slash.is_leaving();
+        let slash_list = self.exits.slash.shown().map(|(snap, _)| {
+            let (cmds, sel, mark) = (snap.cmds.clone(), snap.sel, snap.mark);
             let mut list = v_flex()
                 .id("slash-list")
                 .mb(z(6.))
@@ -304,9 +331,9 @@ impl Moe {
             .px(gutter)
             .pt(z(6.))
             .pb(z(10.))
-            .when_some(slash_list, |d, list| d.child(moe_ui::motion::enter(list, "slash-list-in", moe_ui::motion::Kind::Slide, cx)))
-            .children(self.sleep_band(&p, cx).map(|b| moe_ui::motion::enter(div().w_full().child(b), "sleep-band-in", moe_ui::motion::Kind::Banner, cx)))
-            .children(self.queue_band(&p, cx).map(|b| moe_ui::motion::enter(div().w_full().child(b), "queue-band-in", moe_ui::motion::Kind::Banner, cx)))
+            .when_some(slash_list, |d, list| d.child(moe_ui::motion::leaving(list, "slash-list-in", moe_ui::motion::Kind::Slide, !slash_leaving, cx)))
+            .children(self.exits.sleep.shown().map(|(snap, leaving)| moe_ui::motion::leaving(div().w_full().child(self.sleep_band(snap, &p, cx)), "sleep-band-in", moe_ui::motion::Kind::Banner, !leaving, cx)))
+            .children(self.exits.queue.shown().map(|(snap, leaving)| moe_ui::motion::leaving(div().w_full().child(self.queue_band(snap, &p, cx)), "queue-band-in", moe_ui::motion::Kind::Banner, !leaving, cx)))
             .child(
                 v_flex()
                     .id("composer")
@@ -501,7 +528,7 @@ impl Moe {
 
     /// Composer context ring with Claude Desktop-style hover popover (percentage, progress bar,
     /// category breakdown, usage limits, stats). Hover-only — clicking does not open the inspector.
-    fn composer_context_ring(&self, p: &Pal, _cx: &mut Context<Self>) -> AnyElement {
+    fn composer_context_ring(&self, p: &Pal, cx: &mut Context<Self>) -> AnyElement {
         let i = &self.i18n;
         let p = *p;
         let (pct, ctx_used, ctx_size, ctx_detail, cost, tokens, turns, elapsed_secs) = match self.current() {
@@ -544,7 +571,14 @@ impl Moe {
             tokens_label: i.t("st-tokens"),
             turns_label: i.ta("st-turns", &[("n", turns.into())]),
         };
+        let (open, leaving) = self.pop_state(crate::app::exits::Pop::Ctx);
+        let moe = cx.entity();
         gpui::component::popover::Popover::new("composer-ctx-popover")
+            .open(open)
+            .on_open_change(move |open, _, cx| {
+                let open = *open;
+                moe.update(cx, |this, cx| this.pop_set(crate::app::exits::Pop::Ctx, open, cx));
+            })
             .anchor(gpui::Anchor::BottomRight)
             .appearance(false)
             .trigger(
@@ -559,7 +593,7 @@ impl Moe {
             )
             .content(move |_, _, cx| {
                 let e = cx.new(|_| popover.clone());
-                moe_ui::motion::enter(gpui::div().child(e), "composer-ctx-in", moe_ui::motion::Kind::Slide, cx)
+                moe_ui::motion::leaving(gpui::div().child(e), "composer-ctx-in", moe_ui::motion::Kind::Slide, !leaving, cx)
             })
             .into_any_element()
     }

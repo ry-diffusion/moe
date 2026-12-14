@@ -23,7 +23,7 @@ mod cache;
 mod checks;
 pub(crate) mod watchers;
 mod connect;
-mod exits;
+pub(crate) mod exits;
 mod host_changes;
 mod host_door;
 mod last_view;
@@ -187,6 +187,8 @@ pub struct Moe {
     pub(crate) toasts: crate::toast::Toasts,
     /// The one timer that lets leaving things go (card #633).
     pub(crate) exit_wake: exits::ExitWake,
+    /// What leaves in the view: bands, the `/` list, popovers, the outgoing tab.
+    pub(crate) exits: exits::ViewExits,
     /// Texture per image address. The `Arc<[u8]>` is kept so the address can't be reused while cached.
     textures: HashMap<usize, (Arc<[u8]>, Arc<gpui::Image>)>,
     /// Inspector "Review" totals per session, keyed by a cheap transcript fingerprint.
@@ -429,6 +431,7 @@ impl Moe {
             follow: true,
             open: HashSet::new(),
             exit_wake: exits::ExitWake::default(),
+            exits: exits::ViewExits::default(),
             toasts: crate::toast::Toasts::new(s.progress_in_header.unwrap_or(true)),
             textures: HashMap::new(),
                     digest_cache: std::cell::RefCell::default(),

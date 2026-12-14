@@ -85,18 +85,15 @@ impl<T> Lingering<T> {
     /// Feeds what the surface shows now (`None` = nothing). `Some` shows it, or shows it again if it was leaving (the exit is
     /// interrupted, never completed afterwards). `None` starts the exit of the last content, once.
     pub fn observe(&mut self, now_shown: Option<T>, now: Instant, reduce: bool) {
-        match now_shown {
-            Some(v) => {
-                self.last = Some(v);
-                self.until = None;
-            }
-            None => {
-                if self.last.is_some() && self.until.is_none() {
-                    self.until = Some(now + exit_duration(reduce));
-                }
-                self.sweep(now);
-            }
+        if let Some(v) = now_shown {
+            self.last = Some(v);
+            self.until = None;
+            return;
         }
+        if self.last.is_some() && self.until.is_none() {
+            self.until = Some(now + exit_duration(reduce));
+        }
+        self.sweep(now);
     }
 
     /// Lets go of the content once its exit is over; true when it did.
@@ -149,7 +146,7 @@ mod tests {
         assert!(e.begin("a", t, false));
         assert!(!e.begin("a", t + Duration::from_millis(50), false), "asking again does not restart it");
         assert_eq!(e.next_deadline(), Some(t + EXIT_DURATION));
-        assert!(e.finished(t + EXIT_DURATION - Duration::from_millis(1)).is_empty(), "still in the tree");
+        assert!(e.finished(t + Duration::from_millis(199)).is_empty(), "still in the tree");
         assert!(e.is_leaving(&"a"));
         assert_eq!(e.finished(t + EXIT_DURATION), ["a"]);
         assert!(e.next_deadline().is_none(), "nothing left to wake for");
