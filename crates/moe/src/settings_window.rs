@@ -119,6 +119,8 @@ pub struct SettingsWindow {
     role_picks: RolePicks,
     push_ui: crate::settings_push::PushUi,
     remote_ui: Option<Entity<crate::settings_remote::RemoteSection>>,
+    #[cfg(debug_assertions)]
+    connect_ui: Option<Entity<crate::settings_connect::ConnectSection>>,
     last_fp: Option<SettingsFingerprint>,
     _sub: Subscription,
     _sub_focus: Subscription,
@@ -180,6 +182,8 @@ impl SettingsWindow {
             role_picks: RolePicks::default(),
             push_ui: crate::settings_push::PushUi::default(),
             remote_ui: None,
+            #[cfg(debug_assertions)]
+            connect_ui: None,
             last_fp: None,
             _sub,
             _sub_focus,
@@ -202,6 +206,10 @@ impl SettingsWindow {
 }
 
 impl SettingsWindow {
+    #[cfg(debug_assertions)]
+    pub fn connect_ui_mut(&mut self) -> &mut Option<Entity<crate::settings_connect::ConnectSection>> {
+        &mut self.connect_ui
+    }
     pub fn remote_ui_mut(&mut self) -> &mut Option<Entity<crate::settings_remote::RemoteSection>> {
         &mut self.remote_ui
     }
@@ -309,6 +317,11 @@ impl Render for SettingsWindow {
         let perms_page = crate::settings_permissions::page(self, &i18n, p, cx);
         let push_item = crate::settings_push::item(self, &i18n, p, window, cx);
         let remote_item = crate::settings_remote::item(self, &i18n, cx);
+        // The remote client is debug-only and off until its security review passes (card #604).
+        #[cfg(debug_assertions)]
+        let connect_item = Some(crate::settings_connect::item(self, &i18n, window, cx));
+        #[cfg(not(debug_assertions))]
+        let connect_item: Option<gpui::component::setting::SettingItem> = None;
         let m = self.main.read(cx);
         let i = &m.i18n;
         let main_window = self.main_window;
@@ -441,6 +454,7 @@ impl Render for SettingsWindow {
                 )
                 .item(push_item)
                 .item(remote_item)
+                .items(connect_item)
                 .item(
                     SettingItem::new(
                         i.t("set-blast-radius"),

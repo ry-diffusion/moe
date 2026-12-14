@@ -240,8 +240,7 @@ fn an_unloaded_session_loads_on_demand_and_pages(cx: &mut TestAppContext) {
     });
     let mut client = m.update(vcx, |m, _| {
         let mut t = m.hub.connect();
-        let crate::client::Transport::InProcess(ip) = &mut t;
-        ip.follow_sessions();
+        t.follow_sessions();
         t
     });
     let ask = client.send(Command::GetTranscriptPage { session_id: "h349-archived".into(), before: None, limit: 50 });

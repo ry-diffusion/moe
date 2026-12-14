@@ -16,7 +16,7 @@ pub mod net;
 pub mod platform;
 pub mod policy;
 pub mod ports;
-mod pump;
+pub mod pump;
 pub mod release;
 pub mod remote;
 pub mod secret;
