@@ -144,6 +144,8 @@ pub struct Moe {
     pub(crate) scroll_save_pending: bool,
     pub view_mode: TranscriptView,
     /// The "what do you want to create?" screen, while it is open (card #624).
+    /// Whether the project view shows gates, workers and pickers (card #624); off, it speaks in plain words.
+    pub(crate) board_details: bool,
     pub create_input: Entity<TextareaState>,
     pub(crate) create: Option<crate::create::CreateFlow>,
     /// Session whose title is being edited, and its input.
@@ -405,6 +407,7 @@ impl Moe {
             scroll_save_pending: false,
             view_mode: TranscriptView::Normal,
             create: None,
+            board_details: false,
             create_input: cx.new(|cx| TextareaState::new(window, cx).auto_grow(3, 8).placeholder(create_placeholder)),
             renaming: None,
             rename_input: cx.new(|cx| gpui::component::input::InputState::new(window, cx)),
