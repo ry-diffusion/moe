@@ -18,9 +18,9 @@ use moe_daemon::net::{self, Config, Role};
 use moe_daemon::policy::Scope;
 use moe_host::actor::HostActor;
 use moe_host::host::{AgentCommand, Host};
-use moe_host::hub::{BoardMirror, Client as _, SessionMirror, Transport};
+use moe_host::remote_view::{Outcome, RemoteView};
 use moe_host::orchestra::project_key;
-use moe_host::ws_client::{Link, Refusal, Secret, WsClient, WsConfig};
+use moe_host::ws_client::{Link, Refusal, Secret, WsConfig};
 use moe_proto::{Command as Cmd, ErrorCode, Event, Lane, Reply, RequestId, SessionsReply};
 use serde_json::json;
 
@@ -126,7 +126,7 @@ impl Proxy {
         let addr = listener.local_addr().unwrap();
         let live: Arc<std::sync::Mutex<Vec<std::net::TcpStream>>> = Arc::default();
         let l = live.clone();
-        std::thread::spawn(move || {
+        std::thread::Builder::new().name("moe-test-proxy".into()).spawn(move || {
             for client in listener.incoming().flatten() {
                 let Ok(server) = std::net::TcpStream::connect(to) else { continue };
                 for s in [&client, &server] {
@@ -135,13 +135,13 @@ impl Proxy {
                     }
                 }
                 for (mut from, mut into) in [(client.try_clone().unwrap(), server.try_clone().unwrap()), (server, client)] {
-                    std::thread::spawn(move || {
+                    let _ = std::thread::Builder::new().name("moe-test-pipe".into()).spawn(move || {
                         let _ = std::io::copy(&mut from, &mut into);
                         let _ = into.shutdown(std::net::Shutdown::Both);
                     });
                 }
             }
-        });
+        }).unwrap();
         Self { addr, live }
     }
 
@@ -153,42 +153,23 @@ impl Proxy {
     }
 }
 
-/// The client side of the scenario: the transport as the screens hold it, and the mirrors they read.
+/// The client side of the scenario: the same `RemoteView` the connection screen holds, plus a log of every envelope for the checks.
 struct Screen {
-    t: Transport,
-    board: BoardMirror,
-    sessions: SessionMirror,
+    view: RemoteView,
     /// Every envelope seen, oldest first, for a failure message and for the checks.
     seen: Vec<moe_proto::Envelope>,
+    outcomes: Vec<Outcome>,
 }
 
 impl Screen {
-    fn new(t: Transport) -> Self {
-        Self { t, board: BoardMirror::default(), sessions: SessionMirror::default(), seen: Vec::new() }
+    fn new(view: RemoteView) -> Self {
+        Self { view, seen: Vec::new(), outcomes: Vec::new() }
     }
 
-    /// One turn of what a view does: fetch what the mirrors want, fold in what arrived.
     fn pump(&mut self) {
-        let link_up = matches!(&self.t, Transport::WebSocket(w) if w.is_connected());
-        if link_up && self.board.needs_fetch() {
-            let id = self.t.send(Cmd::BoardSnapshot { project: None, card: None, lanes: vec![], all: Some(true) });
-            self.board.fetch_sent(id);
-        }
-        if link_up && self.sessions.needs_list() {
-            let id = self.t.send(SessionMirror::list_command());
-            self.sessions.list_sent(id);
-        }
-        if link_up {
-            for (key, cmd) in self.sessions.wanted(moe_host::hub::FIRST_PAGE) {
-                let id = self.t.send(cmd);
-                self.sessions.sent(&key, id);
-            }
-        }
-        for env in self.t.poll() {
-            self.board.apply(env.clone());
-            self.sessions.apply(env.clone());
-            self.seen.push(env);
-        }
+        let (envs, outs) = self.view.pump();
+        self.seen.extend(envs);
+        self.outcomes.extend(outs);
     }
 
     fn until(&mut self, what: &str, mut check: impl FnMut(&mut Screen) -> bool) {
@@ -198,28 +179,21 @@ impl Screen {
             if check(self) {
                 return;
             }
-            assert!(Instant::now() < end, "timed out after {STEP:?}: {what}\nlink: {:?}\nseen: {:?}\nmirror: {:?}", self.link(), self.seen.iter().map(|e| (e.seq, e.event.kind())).collect::<Vec<_>>(), self.sessions.keys().map(|k| (k.to_string(), self.sessions.session(k).map(|s| (s.is_fetched(), s.window().iter().map(|i| format!("{i:?}").chars().take(90).collect::<String>()).collect::<Vec<_>>())))).collect::<Vec<_>>());
+            assert!(Instant::now() < end, "timed out after {STEP:?}: {what}\nlink: {:?}\nseen: {:?}", self.link(), self.seen.iter().map(|e| (e.seq, e.event.kind())).collect::<Vec<_>>());
             std::thread::sleep(Duration::from_millis(15));
         }
     }
 
     fn link(&self) -> Option<Link> {
-        match &self.t {
-            Transport::WebSocket(w) => Some(w.link()),
-            Transport::InProcess(_) => None,
-        }
+        self.view.link()
     }
 
     /// Sends and waits for the answer to exactly this command.
     fn ask(&mut self, cmd: Cmd) -> Result<Reply, moe_proto::ProtoError> {
-        let id: RequestId = self.t.send(cmd);
+        let id: RequestId = self.view.send(cmd);
         let mut out = None;
         self.until("the answer to a command", |s| {
-            out = s.seen.iter().find_map(|e| match &e.event {
-                Event::Reply { id: i, reply } if *i == id => Some(Ok(reply.clone())),
-                Event::Error { id: Some(i), error } if *i == id => Some(Err(error.clone())),
-                _ => None,
-            });
+            out = s.seen.iter().find_map(|e| RemoteView::is_reply_to(e, id).map(|r| r.cloned().map_err(Clone::clone)));
             out.is_some()
         });
         out.unwrap()
@@ -232,15 +206,8 @@ impl Screen {
         })
     }
 
-    fn transcript_has(&self, key: &str, text: &str) -> bool {
-        self.sessions.session(key).is_some_and(|s| s.window().iter().any(|i| format!("{i:?}").contains(text)))
-    }
-}
-
-fn ws(t: &Transport) -> &WsClient {
-    match t {
-        Transport::WebSocket(w) => w,
-        Transport::InProcess(_) => panic!("not a websocket"),
+    fn transcript_has(&mut self, key: &str, text: &str) -> bool {
+        self.view.transcript(key).iter().any(|l| l.contains(text))
     }
 }
 
@@ -347,14 +314,14 @@ done"#,
     let proxy = Proxy::start(addr);
 
     // 5. The native client connects by WebSocket with the paired token.
-    let mut screen = Screen::new(Transport::WebSocket(WsClient::connect(cfg(proxy.addr, &token), None)));
+    let mut screen = Screen::new(RemoteView::connect(cfg(proxy.addr, &token), None));
     screen.until("the connection", |s| s.link().is_some_and(|l| matches!(l, Link::Connected { .. })));
 
     // 6. It lists the sessions (a typed reply) and its mirror learns of them from the events.
     let Ok(Reply::Sessions(SessionsReply { sessions, .. })) = screen.ask(Cmd::ListSessions { all: Some(true), status: None, project: None, session_id: None }) else { panic!("ListSessions did not answer with the sessions") };
     assert!(sessions.iter().any(|s| s.session_id == key), "the worker's session is listed: {sessions:?}");
-    screen.until("the session mirror to know the worker", |s| s.sessions.session(&key).is_some());
-    screen.sessions.want(&key);
+    screen.until("the session mirror to know the worker", |s| s.view.session_mirror().session(&key).is_some());
+    screen.view.transcript(&key);
 
     // 7. Send: the fake agent gets the text and its answer arrives as a transcript item.
     let Ok(Reply::Delivered(d)) = screen.ask(Cmd::Send { session_id: key.clone(), message: "hello from the native client".into(), priority: None, images: vec![], files: vec![] }) else { panic!("Send was not delivered") };
@@ -372,36 +339,36 @@ done"#,
         })
         .unwrap_or(false)
     });
-    match screen.ask(Cmd::Steer { session_id: key.clone(), message: "steering words".into() }) {
-        Ok(Reply::Delivered(_)) => {}
-        Err(e) => assert_eq!(e.code, ErrorCode::NotAvailable, "a steer the daemon cannot serve is a typed error: {e}"),
-        other => panic!("unexpected steer answer {other:?}"),
+    screen.view.steer(&key, "steering words");
+    screen.until("the answer to the steer", |s| s.outcomes.iter().any(|o| matches!(o, Outcome::Done(_) | Outcome::Failed { .. })));
+    match screen.outcomes.last().unwrap() {
+        Outcome::Done(_) => {}
+        Outcome::Failed { code, detail, .. } => assert_eq!(*code, ErrorCode::NotAvailable, "a steer the daemon cannot serve is a typed error: {detail}"),
     }
 
     // 9. The board: the snapshot has the card, and a move made on the host (the worker's own board_move) arrives as CardChanged.
-    screen.until("the board snapshot", |s| s.board.loaded());
-    assert!(screen.board.project(&project).iter().any(|c| c.id == id), "the card is on the remote board");
+    screen.until("the board snapshot", |s| s.view.board().loaded());
+    assert!(screen.view.board_cards(&project).iter().any(|c| c.id == id), "the card is on the remote board");
     let proof = moe_host::store::with("test: tokens", |db| db.session_tokens()).and_then(|t| t.into_iter().find(|(k, _)| *k == key).map(|(_, t)| t)).expect("the worker has a token");
     let said = handle(&h, &hub, &moe_mcp::Request { tool: "board_move".into(), args: json!({"card": id, "lane": "needs_you", "epoch": epoch, "note": "a question"}), from: Some(key.clone()), token: Some(proof) });
     assert!(said.is_ok(), "board_move: {said:?}");
     screen.until("the card to show needs_you", |s| s.card_lane(id) == Some(Lane::NeedsYou));
-    screen.until("the board mirror to agree", |s| s.board.project(&project).iter().any(|c| c.id == id && c.lane == Lane::NeedsYou));
+    screen.until("the board mirror to agree", |s| s.view.board_cards(&project).iter().any(|c| c.id == id && c.lane == Lane::NeedsYou));
 
     // 10. A dropped link: the client reconnects by itself and resumes (no resync needed inside the ring); a command sent while
     // it is down fails at once with a typed error and is never replayed.
-    let before = ws(&screen.t).link();
-    assert!(matches!(before, Link::Connected { .. }));
+    assert!(matches!(screen.link(), Some(Link::Connected { .. })));
     proxy.sever();
     screen.until("the client to notice the drop", |s| !matches!(s.link(), Some(Link::Connected { .. })));
-    let lost = screen.t.send(Cmd::Ping);
+    let lost = screen.view.send(Cmd::Ping);
     screen.until("an error for the command sent while down", |s| s.seen.iter().any(|e| matches!(&e.event, Event::Error { id: Some(i), error } if *i == lost && error.code == ErrorCode::NotAvailable)));
     screen.until("the client to be connected again", |s| s.link().is_some_and(|l| matches!(l, Link::Connected { .. })));
     let Ok(_) = screen.ask(Cmd::Ping) else { panic!("a ping after the reconnect") };
 
     // 11. A bad token is refused for good: nothing retries, and commands still get an answer.
-    let mut bad = Screen::new(Transport::WebSocket(WsClient::connect(cfg(addr, "not-a-device-token"), None)));
+    let mut bad = Screen::new(RemoteView::connect(cfg(addr, "not-a-device-token"), None));
     bad.until("the refusal", |s| matches!(s.link(), Some(Link::Refused(Refusal::Token))));
-    let id = bad.t.send(Cmd::Ping);
+    let id = bad.view.send(Cmd::Ping);
     bad.until("an error on a refused link", |s| s.seen.iter().any(|e| matches!(&e.event, Event::Error { id: Some(i), .. } if *i == id)));
     assert!(matches!(bad.link(), Some(Link::Refused(Refusal::Token))), "still refused, no retry");
 

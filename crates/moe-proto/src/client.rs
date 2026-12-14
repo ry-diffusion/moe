@@ -42,6 +42,11 @@ impl BoardMirror {
         self.loaded
     }
 
+    /// Every card the mirror holds, in the board's order (card #604: a remote screen counts them by lane).
+    pub fn cards(&self) -> &[CardView] {
+        &self.cards
+    }
+
     /// Folds one envelope in. Returns true when the cards changed.
     pub fn apply(&mut self, env: Envelope) -> bool {
         match env.event {

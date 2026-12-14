@@ -476,6 +476,7 @@ mod tests {
     /// is exactly the frozen v1 one (protocol 1, `resume_from` empty at first), a command is a v1 `CommandFrame` with the client's own id, and
     /// after the link breaks the next `hello` resumes from the last `seq` seen. A command in flight when it broke is answered with an error.
     #[test]
+    #[allow(clippy::result_large_err)]
     fn the_first_frames_are_the_v1_contract_and_a_reconnect_resumes_from_the_last_seq() {
         use moe_proto::{ProtoVersion, Welcome};
         let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();

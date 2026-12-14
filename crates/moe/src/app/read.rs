@@ -13,7 +13,7 @@ use moe_proto::client::ItemWindow;
 use moe_proto::{CardView, Command, ProtoError, Reply, RequestId};
 
 use super::*;
-use crate::client::{BoardMirror, Client, FIRST_PAGE, SessionMirror, Transport};
+use crate::client::{BoardMirror, Client, FIRST_PAGE, SessionMirror};
 #[cfg(test)]
 use moe_host::orchestra::Shown;
 
