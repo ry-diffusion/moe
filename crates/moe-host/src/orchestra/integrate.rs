@@ -914,10 +914,10 @@ mod tests {
         let ev = |id, kind: &str, text: &str| moe_db::CardEvent { id, card_id: 3, at: 0, kind: kind.into(), text: text.into() };
         let flagged = moe_core::consequences::Report { sensitive: Some(true), ..common_report() };
         let events = [ev(1, "decision", "leu o diff #3: ok"), ev(2, "move", "building → ready")];
-        assert!(!read_hold_for(Some(&flagged), &events, 3).is_empty());
+        assert_eq!(read_hold_for(Some(&flagged), &events, 3), ["the report flags it sensitive"]);
         let events = [ev(1, "move", "building → ready"), ev(2, "decision", "leu o diff #3: ok")];
-        assert!(read_hold_for(Some(&flagged), &events, 3).is_empty());
-        assert!(read_hold_for(Some(&common_report()), &[], 3).is_empty(), "a common card needs no record");
-        assert!(!read_hold_for(None, &events[..1], 3).is_empty(), "no report: fail closed");
+        assert_eq!(read_hold_for(Some(&flagged), &events, 3), Vec::<String>::new());
+        assert_eq!(read_hold_for(Some(&common_report()), &[], 3), Vec::<String>::new(), "a common card needs no record");
+        assert_eq!(read_hold_for(None, &events[..1], 3), ["there is no consequences report"], "no report: fail closed");
     }
 }

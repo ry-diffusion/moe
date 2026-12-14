@@ -1145,7 +1145,7 @@ mod host_tests {
         let told = h.autopilot.read_held[&880_101];
         h.autopilot_integrate_step(&p, &clean, &cards, &reads);
         assert_eq!(h.autopilot.read_held[&880_101], told);
-        h.autopilot.read_held.insert(880_101, std::time::Instant::now() - READ_REMIND - Duration::from_secs(1));
+        h.autopilot.read_held.insert(880_101, std::time::Instant::now().checked_sub(READ_REMIND + Duration::from_secs(1)).expect("an instant 30 minutes back"));
         h.autopilot_integrate_step(&p, &clean, &cards, &reads);
         assert!(h.autopilot.read_held[&880_101].elapsed() < READ_REMIND, "the reminder went out and restarted the clock");
         // the structured decision releases it
