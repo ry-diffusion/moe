@@ -10,7 +10,7 @@ use crate::app::Moe;
 use crate::ph;
 use moe_host::session::ago;
 use crate::theme::{Pal, z};
-use crate::theme::{SP_1, SP_2, SP_3, SP_4, SP_5, RAD_SM, RAD_MD, ROW_LIST, TXT_SM, TXT_MD, TXT_BASE, GLYPH_MD, GLYPH_LG};
+use crate::theme::{SP_1, SP_2, SP_3, SP_4, SP_5, RAD_SM, RAD_MD, ROW_LIST, ROW_MAIN, TXT_SM, TXT_MD, TXT_BASE, GLYPH_MD, GLYPH_LG};
 use super::*;
 use super::session_index::{NO_BRANCH, SessionIndex};
 
@@ -18,7 +18,7 @@ use super::session_index::{NO_BRANCH, SessionIndex};
 /// The project's discovered icon (Orca-style, resolved in the background), else a
 /// colored initial.
 fn project_icon(dir: &std::path::Path, found: Option<&PathBuf>, p: &Pal) -> AnyElement {
-    project_icon_sized(dir, found, p, 18.)
+    project_icon_sized(dir, found, p, GLYPH_MD)
 }
 
 /// [`project_icon`] at `size` points (the group chat draws it as a message's avatar).
@@ -301,7 +301,7 @@ impl Moe {
                 h_flex()
                     .id(eid("proj", n as u64))
                     .w_full()
-                    .h(z(ROW_H))
+                    .h(z(ROW_MAIN))
                     .mt(if n == 0 { gpui::px(0.) } else { z(SP_3) })
                     .px(z(SP_2))
                     .gap(z(SP_2))
@@ -583,7 +583,7 @@ impl Moe {
                     .id("sb-search-wrap")
                     .debug_selector(|| "sb-search-wrap".into())
                     .track_focus(&search_focus)
-                    .h(z(ROW_H))
+                    .h(z(ROW_MAIN))
                     .px(z(SP_2))
                     .gap(z(SP_2))
                     .items_center()
@@ -983,13 +983,13 @@ mod tests {
     }
 
     /// Proves the headless harness (gpui test-support, no real window): the view renders and
-    /// the project icon is laid out at its 18pt size.
+    /// the project icon is laid out at its `GLYPH_MD` size.
     #[gpui::test]
     fn project_row_icon_renders_headless(cx: &mut gpui::TestAppContext) {
         let (_, cx) = cx.add_window_view(|_, _| IconHarness);
         let b = cx.debug_bounds("project-icon").expect("project icon was laid out");
         // Layout snaps to device pixels, so compare with a tolerance.
-        let want = f32::from(z(SP_4));
+        let want = f32::from(z(GLYPH_MD));
         assert!((f32::from(b.size.width) - want).abs() < 1., "width {:?}", b.size.width);
         assert!((f32::from(b.size.height) - want).abs() < 1., "height {:?}", b.size.height);
     }

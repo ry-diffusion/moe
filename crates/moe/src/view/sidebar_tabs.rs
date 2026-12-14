@@ -12,7 +12,7 @@ use super::session_index::SessionIndex;
 use crate::app::Moe;
 use crate::ph;
 use crate::theme::{Pal, z};
-use crate::theme::{SP_1, SP_2, SP_3, RAD_SM, RAD_MD, TXT_MD, TXT_BASE};
+use crate::theme::{SP_1, SP_2, SP_3, RAD_SM, RAD_MD, ROW_MAIN, TXT_MD, TXT_BASE};
 use super::{ROW_H, icon};
 
 /// The switcher exists unless `MOE_CHAT_TAB=0` rolled the window back to the single screen.
@@ -46,7 +46,7 @@ impl Moe {
                     .id(("sb-tab", t as usize))
                     .debug_selector(move || format!("sb-tab-{}", t.encode()))
                     .flex_1()
-                    .h(z(ROW_H))
+                    .h(z(ROW_MAIN))
                     .gap(z(SP_2))
                     .items_center()
                     .justify_center()

@@ -1,6 +1,6 @@
 //! Card #642: the numbers the density change moves. Each scene is drawn headless and the bounds of the named elements are printed
 //! (`cargo test -p moe density_642 -- --nocapture`) so the card can quote before and after. The asserts lock only what must hold
-//! on any scale: the rows are drawn, and a clickable list row is at least `H_LIST` tall once the scale lands.
+//! on any scale: the rows are drawn, and a / and @ entry is `ROW_LIST` tall and the search box `ROW_MAIN`.
 
 use std::time::Duration;
 
@@ -46,6 +46,8 @@ fn density_of_the_code_tab_with_a_conversation_and_the_slash_list(cx: &mut gpui:
     });
     settle(&m, vcx);
     frame(vcx);
+    let top = vcx.debug_bounds("sb-search-wrap").expect("the search box is drawn");
+    assert!(top.size.height.as_f32() >= moe_ui::theme::z(moe_ui::scale::ROW_MAIN).as_f32() - 0.5, "the search box is a main row");
     let names = ["tb-wrap", "tb-row", "tb-new", "tb-title", "sb-top", "sb-new", "sb-search", "sb-search-wrap", "sb-footer", "sb-tabs", "ub"];
     report(vcx, "code", &names);
     vcx.update(|w, cx| {
@@ -59,7 +61,8 @@ fn density_of_the_code_tab_with_a_conversation_and_the_slash_list(cx: &mut gpui:
     frame(vcx);
     let got = report(vcx, "slash", &["slash-list", "slash-0", "slash-1"]);
     let row = got[1].1.expect("the first row of the list is drawn");
-    assert!(row.size.height.as_f32() > 0., "a row has a height");
+    let want = moe_ui::theme::z(moe_ui::scale::ROW_LIST).as_f32();
+    assert!((row.size.height.as_f32() - want).abs() < 0.5, "a / and @ entry is a list row ({want}px), not {}", row.size.height.as_f32());
 }
 
 #[gpui::test]

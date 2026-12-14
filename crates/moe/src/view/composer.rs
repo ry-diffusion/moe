@@ -10,7 +10,7 @@ use gpui::component::{h_flex, v_flex};
 use crate::app::Moe;
 use crate::ph;
 use crate::theme::{Pal, z};
-use crate::theme::{SP_1, SP_2, SP_3, SP_4, RAD_SM, RAD_MD, RAD_LG, TXT_MD, TXT_BASE, GLYPH_MD, GLYPH_LG};
+use crate::theme::{SP_1, SP_2, SP_3, SP_4, RAD_SM, RAD_MD, RAD_LG, ROW_LIST, TXT_MD, TXT_BASE, GLYPH_MD, GLYPH_LG};
 use super::*;
 
 impl Moe {
@@ -221,7 +221,8 @@ impl Moe {
                         .debug_selector(move || format!("slash-{n}"))
                         .gap(z(SP_3))
                         .px(z(SP_3))
-                        .py(z(SP_2))
+                        .min_h(z(ROW_LIST))
+                        .items_center()
                         .rounded(z(RAD_MD))
                         .cursor_pointer()
                         .when(n == sel, |d| d.bg(p.hover))

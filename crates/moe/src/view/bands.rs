@@ -369,7 +369,7 @@ impl Moe {
                     .id(eid("agent-btn", *n))
                     .gap(z(SP_1))
                     .px(z(SP_3)) // --cds-pad-md
-                    .py(z(SP_1))
+                    .py(z(SP_2))
                     .rounded(z(RAD_SM)) // --cds-radius
                     .text_color(color)
                     .when(primary, |d| d.bg(p.text))
@@ -407,7 +407,7 @@ impl Moe {
                     .border_1()
                     .border_color(p.line)
                     .bg(p.code_bg)
-                    .px(z(SP_2))
+                    .px(z(SP_3))
                     .py(z(SP_2))
                     .font_family(mono)
                     .text_size(z(TXT_MD))
