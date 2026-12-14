@@ -84,3 +84,36 @@ position, so a re-render at rest paints the same paths instead of tessellating a
 Measured (debug build, sandbox HOME, empty screen, window visible, machine under load ~4): 60 s average 3.4-3.75% of a
 core. The same build with the chibi forced to never animate measures 3.2-3.45%, so the chibi now costs about 0.3 points
 (it was 5+); the rest is the app's other redraws (the composer's caret blink, a full-window draw each time).
+
+## Card #643: the blob mascot
+
+The humanoid chibis were dropped (too unsettling): the avatar is now a flat blob in the style of the team avatars the
+user pointed at: one solid colour (no outline, no shine, no shadow), a soft lopsided ball, and two short white pill eyes
+close together, up and to the right of the centre. Moe is the fixed orange #d47554 of the logo (not the theme accent);
+Fujoshi is the same blob in pink with a thin white ring around one eye. Mood, in that same minimal vocabulary: idle
+breathes (squash and stretch) and blinks in the #636 bursts; thinking slides the pills up and to the side with a slow
+sway (and the bubble); speaking bounces once per syllable; happy has ^ ^ eyes and a hop; sad flattens a little, the
+pills sink and lean, and a tear runs; sleeping has two lying-down dashes and z z z.
+
+Two drawings, picked by size (`Detail::for_size`): `Small` (32 px and under: footer, sidebar items, working line) is the blob and two
+bigger pills (no ring) with bolder decorations; `Full` is for the empty screen and bigger. The footer
+mascot hops once (320 ms) when the pointer enters it; nothing under Reduce motion.
+
+Contact sheet, committed as `avatars-643-sheet.png` (6 moods x 2 characters x 24, 48, 128 px): `AVATAR_SVG=/path/sheet.svg cargo test -p moe-ui dump_sheet --
+--ignored`, then `rsvg-convert sheet.svg -o sheet.png`.
+
+Idle CPU, measured like #636 (debug build, sandbox HOME, empty screen, window visible, 60 s after 25 s), final blob,
+three alternating pairs in one session: the build as it is, and the same build with the mascot's frame timer forced off
+(it never animates). CPU over 60 s, in % of one core (machine load average at the start of each run in brackets):
+
+| run | animated | never animates |
+|---|---|---|
+| 1 | 1.18 (45) | 4.08 (39) |
+| 2 | 3.70 (58) | 3.20 (18) |
+| 3 | 3.97 (20) | 3.32 (47) |
+| mean | 2.95 | 3.53 |
+
+The machine never got calm (load 18-58, other builds running), so the absolute numbers are noisy: the spread between
+runs is larger than any difference between the two columns. What the table does show is that the animated mascot is
+not above the one that never animates, and both sit in the #636 range (3.4-3.75%, taken at load ~4). The wake-up
+schedule is the #636 one (same bursts, same frame rates) and a frame now builds 3 to about 10 paths instead of about 60.

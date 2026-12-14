@@ -5,7 +5,7 @@
 use std::cell::RefCell;
 use std::collections::HashMap;
 
-use gpui::{AnyElement, AppContext as _, Context, Entity, Hsla, IntoElement as _};
+use gpui::{AnyElement, AppContext as _, Context, Entity, IntoElement as _};
 use moe_core::Item;
 use moe_proto::SessionRead;
 use moe_ui::avatar::{AvatarView, Character, Mood, still};
@@ -108,8 +108,8 @@ pub(crate) fn lead(shown: &[(Slot, f32)]) -> Option<Slot> {
 }
 
 impl Moe {
-    /// The live view for `slot`, created on first use. `who` and `accent` follow the conversation.
-    pub(super) fn avatar_view(&self, slot: Slot, who: Character, accent: Hsla, size: f32, cx: &mut Context<Self>) -> Entity<AvatarView> {
+    /// The live view for `slot`, created on first use. `who` follows the conversation.
+    pub(super) fn avatar_view(&self, slot: Slot, who: Character, size: f32, cx: &mut Context<Self>) -> Entity<AvatarView> {
         {
             let mut shown = self.avatars.shown.borrow_mut();
             if shown.is_empty() {
@@ -124,10 +124,10 @@ impl Moe {
         }
         let existing = self.avatars.views.borrow().get(&slot).cloned();
         if let Some(v) = existing {
-            v.update(cx, |v, cx| v.set_character(who, accent, cx));
+            v.update(cx, |v, cx| v.set_character(who, cx));
             return v;
         }
-        let v = cx.new(|cx| AvatarView::new(who, accent, size, cx));
+        let v = cx.new(|cx| AvatarView::new(who, size, cx));
         // A view born mid-turn starts where the turn is; the empty screen greets you.
         let start = match slot {
             Slot::Hero => Some(Mood::Happy),
@@ -192,12 +192,12 @@ impl Moe {
     }
 
     /// The avatar beside an answer: live (animating) for the newest answer of a session, a still frame for the rest.
-    pub(super) fn voice_avatar(&self, sid: u64, live: bool, who: Character, accent: Hsla, size: f32, cx: &mut Context<Self>) -> AnyElement {
+    pub(super) fn voice_avatar(&self, sid: u64, live: bool, who: Character, size: f32, cx: &mut Context<Self>) -> AnyElement {
         if live {
-            let v = self.avatar_view(Slot::Voice(sid), who, accent, size, cx);
+            let v = self.avatar_view(Slot::Voice(sid), who, size, cx);
             return v.into_any_element();
         }
-        still(who, Mood::Idle, accent, size).into_any_element()
+        still(who, Mood::Idle, size).into_any_element()
     }
 }
 
@@ -305,5 +305,55 @@ mod tests {
             vcx.run_until_parked();
         }
         assert!(footer.read_with(vcx, |v, _| v.frames()) - f2 <= 1, "Reduce motion: no timer, no redraw");
+    }
+
+    /// A pointer over the footer mascot makes it hop once, even while it is parked; under Reduce motion nothing moves.
+    #[gpui::test]
+    fn hovering_the_footer_mascot_hops_it_once(cx: &mut gpui::TestAppContext) {
+        use std::time::Duration;
+        let (m, vcx) = crate::app::characterization::moe(cx);
+        m.update(vcx, |m, cx| {
+            m.sidebar_open = true;
+            cx.notify();
+        });
+        vcx.run_until_parked();
+        let footer = m
+            .read_with(vcx, |m, _| {
+                m.avatars.views.borrow().get(&Slot::Footer).cloned()
+            })
+            .expect("footer mascot");
+        assert!(
+            footer.read_with(vcx, |v, _| v.is_parked()),
+            "the hero leads, the footer is parked"
+        );
+        let f0 = footer.read_with(vcx, |v, _| v.frames());
+        footer.update(vcx, moe_ui::avatar::AvatarView::poke);
+        for _ in 0..40 {
+            vcx.executor().advance_clock(Duration::from_millis(33));
+            vcx.run_until_parked();
+        }
+        let hopped = footer.read_with(vcx, |v, _| v.frames()) - f0;
+        assert!(
+            (5..=14).contains(&hopped),
+            "about 10 frames of 33 ms, got {hopped}"
+        );
+        assert!(
+            footer.read_with(vcx, |v, _| v.is_resting()),
+            "and back to the rest frame"
+        );
+        vcx.update(|_, cx| moe_ui::motion::Motion::set_reduce(cx, true));
+        footer.update(vcx, |_, cx| cx.notify());
+        vcx.run_until_parked();
+        let f1 = footer.read_with(vcx, |v, _| v.frames());
+        footer.update(vcx, moe_ui::avatar::AvatarView::poke);
+        for _ in 0..20 {
+            vcx.executor().advance_clock(Duration::from_millis(33));
+            vcx.run_until_parked();
+        }
+        assert_eq!(
+            footer.read_with(vcx, |v, _| v.frames()),
+            f1,
+            "Reduce motion: no hop"
+        );
     }
 }

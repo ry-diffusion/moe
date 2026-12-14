@@ -1,4 +1,5 @@
-//! The bot avatar (card #626): a chibi drawn in code with a state machine behind it.
+//! The bot avatar (card #626): a mascot drawn in code with a state machine behind it. Since card #643 it is the blob of
+//! the Moe logo (Moe in the logo's orange, Fujoshi in pink-lilac with a monocle); the mood lives in the squash, the eyes and a bounce.
 //!
 //! [`AvatarState`] is pure (no window, no clock): feed it events and `step(dt)`, read a [`Pose`]. Every expression
 //! channel is a [`SpringValue`] on [`SMOOTH`] or [`SNAPPY`] from `motion.rs`, so a change of mood in mid-flight
@@ -15,8 +16,8 @@ use std::time::Duration;
 
 use gpui::{Context, Hsla, IntoElement, Path, PathBuilder, Render, Styled as _, Window, canvas, div, point, px, prelude::*};
 
+pub use crate::avatar_art::{Character, Detail};
 use crate::avatar_art::{Paint, Pose, Seg, Shape, shapes};
-pub use crate::avatar_art::Character;
 use crate::motion::{Motion, SMOOTH, SNAPPY, Spring, SpringValue};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -25,7 +26,7 @@ pub enum Mood {
     Idle,
     /// Eyes up, a bubble with three dots.
     Thinking,
-    /// The mouth follows the text as it arrives.
+    /// A small bounce per chunk of text as it arrives.
     Speaking,
     /// A hop, sparkles (and hearts for Fujoshi). Returns to idle by itself.
     Happy,
@@ -45,8 +46,10 @@ const ZZZ_GAP: f32 = 3.0;
 /// How long Happy and Sad last before she settles back to idle.
 const HAPPY_FOR: f32 = 2.6;
 const SAD_FOR: f32 = 4.0;
-/// The mouth keeps moving this long after the last text chunk.
+/// The bounce keeps going this long after the last text chunk.
 const TALK_TAIL: f32 = 0.45;
+/// The hover hop of the footer chibi lasts this long (under the 400 ms of the brief).
+pub const POKE_FOR: f32 = 0.32;
 
 /// The Reduce-motion look of the looping decorations (a frozen, pleasant phase).
 const STILL_PHASE: f32 = 0.31;
@@ -60,12 +63,7 @@ enum Ch {
     EyeHappy,
     LookX,
     LookY,
-    Brow,
-    Mouth,
-    Smile,
-    Blush,
-    Arms,
-    Perk,
+    Talk,
     Dots,
     Sparkle,
     Tear,
@@ -73,13 +71,13 @@ enum Ch {
     Hearts,
 }
 
-const N: usize = 18;
+const N: usize = 13;
 
 impl Ch {
-    /// Quick things (the hop, the mouth, the lids, the pop of a bubble) use the bouncy spring; the rest ease.
+    /// Quick things (the hop, the bounce of speech, the lids, the pop of a bubble) use the bouncy spring; the rest ease.
     fn spring(self) -> Spring {
         match self {
-            Ch::Hop | Ch::Mouth | Ch::EyeOpen | Ch::Dots | Ch::Arms | Ch::Sparkle => SNAPPY,
+            Ch::Hop | Ch::Talk | Ch::EyeOpen | Ch::Dots | Ch::Sparkle => SNAPPY,
             _ => SMOOTH,
         }
     }
@@ -112,6 +110,8 @@ pub struct AvatarState {
     settled: bool,
     /// Not the chibi that animates: idle and asleep she holds the rest frame, no blinks, no tilts, no z z z.
     parked: bool,
+    /// Seconds left of the hover hop (card #643); 0 when none.
+    poke_for: f32,
 }
 
 impl AvatarState {
@@ -137,6 +137,7 @@ impl AvatarState {
             zzz_clock: 0.,
             settled: true,
             parked: false,
+            poke_for: 0.,
         };
         s.snap();
         s
@@ -185,7 +186,7 @@ impl AvatarState {
         }
     }
 
-    /// Text arrived (`chars` of it): the mouth moves for a moment. Also puts her in Speaking.
+    /// Text arrived (`chars` of it): it bounces for a moment. Also puts it in Speaking.
     pub fn speak(&mut self, chars: usize) {
         self.set_mood(Mood::Speaking);
         self.idle_for = 0.;
@@ -195,6 +196,14 @@ impl AvatarState {
         self.settled = false;
         if self.reduced {
             self.snap();
+        }
+    }
+
+    /// The pointer is over her: one short hop (about [`POKE_FOR`] long), whatever the mood. Nothing under Reduce motion.
+    pub fn poke(&mut self) {
+        if !self.reduced && self.poke_for <= 0. {
+            self.poke_for = POKE_FOR;
+            self.settled = false;
         }
     }
 
@@ -220,7 +229,12 @@ impl AvatarState {
     /// Holding the rest frame: idle or asleep, settled, no blink, tilt or "z z z" under way or due. Nothing needs a
     /// frame until [`rest_wait`](Self::rest_wait) runs out (or an event comes). The active moods never rest.
     pub fn at_rest(&self) -> bool {
-        if !self.settled || self.blink_for > 0. || self.tilt_for > 0. || self.zzz_for > 0. {
+        if !self.settled
+            || self.poke_for > 0.
+            || self.blink_for > 0.
+            || self.tilt_for > 0.
+            || self.zzz_for > 0.
+        {
             return false;
         }
         match self.mood {
@@ -265,6 +279,9 @@ impl AvatarState {
 
     /// Time between frames for the mood: 30 fps while she acts, 15/12 fps in an idle burst, 8 asleep.
     pub fn frame_interval(&self) -> Duration {
+        if self.poke_for > 0. {
+            return Duration::from_millis(33);
+        }
         match self.mood {
             // A head tilt is slow: 12 fps shows it as smooth as 15 and costs a fifth less. A blink needs its 15.
             Mood::Idle if self.blink_for <= 0. => Duration::from_millis(83),
@@ -279,9 +296,6 @@ impl AvatarState {
         let set = |t: &mut [f32; N], c: Ch, v: f32| t[c as usize] = v;
         let calm = !self.reduced;
         t[Ch::EyeOpen as usize] = 1.;
-        t[Ch::Perk as usize] = 0.8;
-        t[Ch::Smile as usize] = 0.25;
-        t[Ch::Blush as usize] = 0.;
 
         match self.mood {
             Mood::Idle => {
@@ -321,40 +335,31 @@ impl AvatarState {
                 }
             }
             Mood::Thinking => {
-                set(&mut t, Ch::LookX, 0.55);
+                // Eyes up and to the side, and a slow sway of the whole blob.
+                let sway = if calm { (self.clock * 1.4).sin() } else { 0. };
+                set(&mut t, Ch::LookX, 0.55 + 0.25 * sway);
                 set(&mut t, Ch::LookY, -0.85);
-                set(&mut t, Ch::Tilt, 0.1);
-                set(&mut t, Ch::Brow, 0.7);
+                set(&mut t, Ch::Tilt, 0.08 + 0.07 * sway);
                 set(&mut t, Ch::Dots, 1.);
-                set(&mut t, Ch::Perk, 1.);
-                set(&mut t, Ch::Smile, 0.);
-                set(&mut t, Ch::Mouth, 0.);
+                set(&mut t, Ch::Talk, 0.);
             }
             Mood::Speaking => {
                 let talking = self.clock < self.talk_until;
+                // Eyes on the reader: also what tells a speaking mascot from an idle one when nothing moves.
+                set(&mut t, Ch::LookX, -0.3);
                 if talking && calm {
-                    // Syllables at about 7 Hz, with a slower swell over them.
-                    let beat = (self.clock * 14.).sin().abs() * (0.65 + 0.35 * (self.clock * 4.7).sin());
-                    set(&mut t, Ch::Mouth, 0.2 + 0.8 * beat * self.talk_beat);
+                    // A bounce per syllable, about 3.5 a second, with a slower swell over them.
+                    let beat = (self.clock * 11.).sin().abs() * (0.65 + 0.35 * (self.clock * 4.7).sin());
+                    set(&mut t, Ch::Talk, 0.2 + 0.8 * beat * self.talk_beat);
                     set(&mut t, Ch::Tilt, 0.04 * (self.clock * 3.).sin());
-                } else if talking {
-                    set(&mut t, Ch::Mouth, 0.5);
                 } else {
-                    set(&mut t, Ch::Mouth, 0.);
+                    set(&mut t, Ch::Talk, 0.);
                 }
-                set(&mut t, Ch::Brow, 0.2);
-                set(&mut t, Ch::Smile, 0.5);
             }
             Mood::Happy => {
                 set(&mut t, Ch::EyeHappy, 1.);
-                set(&mut t, Ch::Smile, 1.);
-                set(&mut t, Ch::Mouth, 0.55);
-                set(&mut t, Ch::Blush, 1.);
-                set(&mut t, Ch::Brow, 0.6);
-                set(&mut t, Ch::Arms, 1.);
                 set(&mut t, Ch::Sparkle, 1.);
                 set(&mut t, Ch::Hearts, 1.);
-                set(&mut t, Ch::Perk, 1.);
                 if calm && self.age < 1.3 {
                     // Two quick hops that fade out, on the bouncy spring.
                     set(&mut t, Ch::Hop, 5. * (self.age * 9.).sin().abs() * (1. - self.age / 1.3));
@@ -365,12 +370,9 @@ impl AvatarState {
             }
             Mood::Sad => {
                 set(&mut t, Ch::Droop, 1.);
-                set(&mut t, Ch::Smile, -0.9);
-                set(&mut t, Ch::Brow, -1.);
                 set(&mut t, Ch::LookY, 0.7);
                 set(&mut t, Ch::Tear, 1.);
                 set(&mut t, Ch::EyeOpen, 0.85);
-                set(&mut t, Ch::Perk, 0.);
                 set(&mut t, Ch::Tilt, -0.05);
                 if self.age > SAD_FOR {
                     self.set_mood(Mood::Idle);
@@ -397,10 +399,16 @@ impl AvatarState {
                     }
                 }
                 set(&mut t, Ch::Zzz, if !calm || self.zzz_for > 0. { 1. } else { 0. });
-                set(&mut t, Ch::Mouth, 0.);
-                set(&mut t, Ch::Smile, 0.1);
-                set(&mut t, Ch::Perk, 0.2);
+                set(&mut t, Ch::Talk, 0.);
             }
+        }
+        if self.poke_for > 0. {
+            // One quick hop on a sine, written straight onto the channel (no spring: it ends exactly on time).
+            self.poke_for = (self.poke_for - dt).max(0.);
+            let x = 1. - self.poke_for / POKE_FOR;
+            let hop = 6. * (x * std::f32::consts::PI).sin();
+            self.ch[Ch::Hop as usize].snap(hop);
+            set(&mut t, Ch::Hop, hop);
         }
         if self.blink_for > 0. {
             self.blink_for -= dt;
@@ -430,7 +438,7 @@ impl AvatarState {
             self.settled = true;
             return;
         }
-        let springs = [Ch::Tilt, Ch::Droop, Ch::Hop, Ch::EyeOpen, Ch::EyeHappy, Ch::LookX, Ch::LookY, Ch::Brow, Ch::Mouth, Ch::Smile, Ch::Blush, Ch::Arms, Ch::Perk, Ch::Dots, Ch::Sparkle, Ch::Tear, Ch::Zzz, Ch::Hearts];
+        let springs = [Ch::Tilt, Ch::Droop, Ch::Hop, Ch::EyeOpen, Ch::EyeHappy, Ch::LookX, Ch::LookY, Ch::Talk, Ch::Dots, Ch::Sparkle, Ch::Tear, Ch::Zzz, Ch::Hearts];
         for c in springs {
             self.ch[c as usize].step(t[c as usize], c.spring(), dt);
         }
@@ -450,7 +458,7 @@ impl AvatarState {
     pub fn pose(&self) -> Pose {
         let g = |c: Ch| self.ch[c as usize].pos;
         let still = self.reduced;
-        // Breathing and the sway of the ahoge fade out as she settles into the rest frame (Idle) and are gone while she
+        // Breathing and the sway of thinking fade out as she settles into the rest frame (Idle) and are gone while she
         // sleeps: the rest frame is one still picture, so the frame timer can be off.
         let gain = match self.mood {
             Mood::Idle if self.parked => 0.,
@@ -462,19 +470,13 @@ impl AvatarState {
         Pose {
             tilt: g(Ch::Tilt),
             droop: g(Ch::Droop).clamp(0., 1.2),
-            hop: g(Ch::Hop).max(0.),
-            squash: breath * 0.018,
+            // Speaking is a small bounce, one per syllable.
+            hop: g(Ch::Hop).max(0.) + g(Ch::Talk).clamp(0., 1.) * 3.5,
+            squash: breath * 0.04,
             eye_open: g(Ch::EyeOpen).clamp(0., 1.1),
             eye_happy: g(Ch::EyeHappy),
             look_x: g(Ch::LookX).clamp(-1., 1.),
             look_y: g(Ch::LookY).clamp(-1., 1.),
-            brow: g(Ch::Brow).clamp(-1., 1.),
-            mouth_open: g(Ch::Mouth).clamp(0., 1.),
-            smile: g(Ch::Smile).clamp(-1., 1.),
-            blush: g(Ch::Blush).clamp(0., 1.),
-            arms: g(Ch::Arms).clamp(0., 1.1),
-            ahoge_sway: if still { 0. } else { gain * (0.1 * (self.clock * 2.1).sin() + 0.05 * (self.clock * 0.7).sin()) },
-            ahoge_perk: g(Ch::Perk).clamp(0., 1.),
             dots: g(Ch::Dots).clamp(0., 1.2),
             sparkle: g(Ch::Sparkle).clamp(0., 1.),
             tear: g(Ch::Tear).clamp(0., 1.),
@@ -519,12 +521,12 @@ fn build(shape: &Shape, origin: gpui::Point<gpui::Pixels>, k: f32) -> Option<Pat
 /// The built paths of one frame, in window coordinates, with what they were built from.
 #[derive(Default)]
 struct Built {
-    key: Option<(Character, Hsla, Pose, gpui::Point<gpui::Pixels>, f32)>,
+    key: Option<(Character, Pose, gpui::Point<gpui::Pixels>, f32)>,
     paths: Vec<(Path, Hsla)>,
 }
 
 /// The tessellated paths of the rest frame (card #636), shared with the paint closure: while the pose, the character,
-/// the accent and the place on screen stay the same, a re-render paints these again instead of tessellating again.
+/// the place on screen stay the same, a re-render paints these again instead of tessellating again.
 #[derive(Clone, Default)]
 pub struct RestPaths {
     built: Rc<RefCell<Built>>,
@@ -538,11 +540,11 @@ impl RestPaths {
     }
 }
 
-fn paint_scene(who: Character, pose: Pose, accent: Hsla, bounds: gpui::Bounds<gpui::Pixels>, window: &mut Window, cache: Option<&RestPaths>) {
+fn paint_scene(who: Character, pose: Pose, bounds: gpui::Bounds<gpui::Pixels>, window: &mut Window, cache: Option<&RestPaths>) {
     let side = f32::from(bounds.size.width.min(bounds.size.height));
     let k = side / 100.;
     let origin = point(bounds.origin.x + (bounds.size.width - px(side)) * 0.5, bounds.origin.y + (bounds.size.height - px(side)) * 0.5);
-    let key = (who, accent, pose, origin, side);
+    let key = (who, pose, origin, side);
     if let Some(c) = cache {
         let b = c.built.borrow();
         if b.key.as_ref() == Some(&key) {
@@ -553,7 +555,7 @@ fn paint_scene(who: Character, pose: Pose, accent: Hsla, bounds: gpui::Bounds<gp
         }
     }
     let mut built = Vec::new();
-    for shape in shapes(who, &pose, accent) {
+    for shape in shapes(who, &pose, Detail::for_size(side)) {
         let color = match shape.paint {
             Paint::Fill(c) | Paint::Stroke(c, _) => c,
         };
@@ -572,19 +574,18 @@ fn paint_scene(who: Character, pose: Pose, accent: Hsla, bounds: gpui::Bounds<gp
 }
 
 /// One frame of `pose`, `size` points square.
-pub fn pose_element(who: Character, pose: Pose, accent: Hsla, size: f32) -> impl IntoElement {
-    div().size(px(size)).flex_none().child(canvas(|_, _, _| (), move |bounds, (), window, _| paint_scene(who, pose, accent, bounds, window, None)).size_full())
+pub fn pose_element(who: Character, pose: Pose, size: f32) -> impl IntoElement {
+    div().size(px(size)).flex_none().child(canvas(|_, _, _| (), move |bounds, (), window, _| paint_scene(who, pose, bounds, window, None)).size_full())
 }
 
 /// A fixed expression, no timers: for old messages.
-pub fn still(who: Character, mood: Mood, accent: Hsla, size: f32) -> impl IntoElement {
-    pose_element(who, still_pose(mood), accent, size)
+pub fn still(who: Character, mood: Mood, size: f32) -> impl IntoElement {
+    pose_element(who, still_pose(mood), size)
 }
 
 /// The live avatar: owns the state machine and its timer.
 pub struct AvatarView {
     who: Character,
-    accent: Hsla,
     size: f32,
     state: AvatarState,
     /// A timer task is alive (it steps frames, or sleeps until the next burst).
@@ -606,10 +607,10 @@ enum Tick {
 }
 
 impl AvatarView {
-    pub fn new(who: Character, accent: Hsla, size: f32, cx: &mut Context<Self>) -> Self {
+    pub fn new(who: Character, size: f32, cx: &mut Context<Self>) -> Self {
         let mut state = AvatarState::new(0x9E37_79B9 ^ ((who as u64 + 1) * 7919));
         state.set_reduced(Motion::reduce(cx));
-        Self { who, accent, size, state, ticking: false, resting: false, epoch: 0, frames: 0, rest_paths: RestPaths::default(), visibility: None }
+        Self { who, size, state, ticking: false, resting: false, epoch: 0, frames: 0, rest_paths: RestPaths::default(), visibility: None }
     }
 
     pub fn mood(&self) -> Mood {
@@ -661,6 +662,16 @@ impl AvatarView {
         }
     }
 
+    /// The pointer came over it: one short hop (nothing under Reduce motion).
+    pub fn poke(&mut self, cx: &mut Context<Self>) {
+        if self.state.is_reduced() {
+            return;
+        }
+        self.wake();
+        self.state.poke();
+        cx.notify();
+    }
+
     pub fn speak(&mut self, chars: usize, cx: &mut Context<Self>) {
         self.wake();
         self.state.speak(chars);
@@ -676,10 +687,9 @@ impl AvatarView {
         }
     }
 
-    pub fn set_character(&mut self, who: Character, accent: Hsla, cx: &mut Context<Self>) {
-        if self.who != who || self.accent != accent {
+    pub fn set_character(&mut self, who: Character, cx: &mut Context<Self>) {
+        if self.who != who {
             self.who = who;
-            self.accent = accent;
             cx.notify();
         }
     }
@@ -759,21 +769,16 @@ impl Render for AvatarView {
             }));
         }
         self.ensure_ticking(window, cx);
-        let (who, accent, pose) = (self.who, self.accent, self.state.pose());
+        let (who, pose) = (self.who, self.state.pose());
         // At rest the same frame is painted again and again: keep its tessellation.
         let cache = (self.state.at_rest() || self.state.is_reduced()).then(|| self.rest_paths.clone());
-        div().size(px(self.size)).flex_none().child(canvas(|_, _, _| (), move |bounds, (), window, _| paint_scene(who, pose, accent, bounds, window, cache.as_ref())).size_full())
+        div().size(px(self.size)).flex_none().child(canvas(|_, _, _| (), move |bounds, (), window, _| paint_scene(who, pose, bounds, window, cache.as_ref())).size_full())
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use gpui::hsla;
-
-    fn accent() -> Hsla {
-        hsla(0.6, 0.8, 0.55, 1.)
-    }
 
     fn run(s: &mut AvatarState, secs: f32) {
         for _ in 0..(secs * 30.) as usize {
@@ -787,8 +792,8 @@ mod tests {
     fn every_mood_draws_something_for_both_characters() {
         for who in [Character::Moe, Character::Fujoshi] {
             for m in MOODS {
-                let sh = shapes(who, &still_pose(m), accent());
-                assert!(sh.len() > 20, "{who:?} {m:?} drew {} shapes", sh.len());
+                let sh = shapes(who, &still_pose(m), Detail::Full);
+                assert!(sh.len() >= 3, "{who:?} {m:?} drew {} shapes", sh.len());
                 for shape in &sh {
                     for seg in &shape.segs {
                         let pts: Vec<_> = match *seg {
@@ -807,23 +812,76 @@ mod tests {
     fn moods_look_different_and_characters_too() {
         let mut seen = Vec::new();
         for m in MOODS {
-            let sh = shapes(Character::Moe, &still_pose(m), accent());
+            let sh = shapes(Character::Moe, &still_pose(m), Detail::Full);
             assert!(!seen.contains(&sh), "{m:?} looks like another mood");
             seen.push(sh);
         }
         for m in MOODS {
-            assert_ne!(shapes(Character::Moe, &still_pose(m), accent()), shapes(Character::Fujoshi, &still_pose(m), accent()), "{m:?}");
+            assert_ne!(shapes(Character::Moe, &still_pose(m), Detail::Full), shapes(Character::Fujoshi, &still_pose(m), Detail::Full), "{m:?}");
         }
     }
 
     #[test]
-    fn only_fujoshi_gets_hearts_and_glasses() {
+    fn only_fujoshi_gets_hearts_and_a_monocle() {
         let happy = Pose { hearts: 1., ..still_pose(Mood::Happy) };
         let none = Pose { hearts: 0., ..happy };
-        let n = |who, p: &Pose| shapes(who, p, accent()).len();
+        let n = |who, p: &Pose| shapes(who, p, Detail::Full).len();
         assert_eq!(n(Character::Moe, &happy), n(Character::Moe, &none), "Moe has no hearts");
         assert!(n(Character::Fujoshi, &happy) >= n(Character::Fujoshi, &none) + 3, "Fujoshi floats three hearts");
-        assert!(n(Character::Fujoshi, &none) > n(Character::Moe, &none), "glasses, bow and twin tails are hers");
+        assert!(n(Character::Fujoshi, &none) > n(Character::Moe, &none), "the monocle is hers");
+    }
+
+    #[test]
+    fn the_small_drawing_is_its_own_with_bigger_eyes() {
+        // Idle, small: the blob and two pills, nothing else, all flat fills (no outline, no shine).
+        let tall = |d| {
+            let sh = shapes(Character::Moe, &still_pose(Mood::Idle), d);
+            assert!(sh.iter().all(|s| matches!(s.paint, Paint::Fill(_))), "flat colours only");
+            let ys: Vec<f32> = sh[1].segs.iter().flat_map(|g| match *g {
+                Seg::M(p) | Seg::L(p) => vec![p.1],
+                Seg::C(a, b, c) => vec![a.1, b.1, c.1],
+                Seg::Z => vec![],
+            }).collect();
+            (sh.len(), ys.iter().copied().fold(f32::MIN, f32::max) - ys.iter().copied().fold(f32::MAX, f32::min))
+        };
+        assert_eq!(tall(Detail::Small).0, 3, "blob + two pills");
+        assert!(tall(Detail::Small).1 > tall(Detail::Full).1, "bigger pills when small");
+        assert_eq!(Detail::for_size(26.), Detail::Small);
+        assert_eq!(Detail::for_size(32.), Detail::Small);
+        assert_eq!(Detail::for_size(33.), Detail::Full);
+        for who in [Character::Moe, Character::Fujoshi] {
+            for m in MOODS {
+                assert_ne!(
+                    shapes(who, &still_pose(m), Detail::Small),
+                    shapes(who, &still_pose(m), Detail::Full),
+                    "{who:?} {m:?}"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn a_poke_is_one_short_hop_and_nothing_under_reduce_motion() {
+        let mut s = AvatarState::new(3);
+        s.poke();
+        assert!(s.animating());
+        let mut peak = 0.0f32;
+        // 11 frames of 1/30 s: 367 ms, under the 400 ms of the brief.
+        for _ in 0..11 {
+            s.step(1. / 30.);
+            peak = peak.max(s.pose().hop);
+        }
+        assert!(peak > 3., "it hops: {peak}");
+        assert!(
+            s.pose().hop < 0.1,
+            "and has landed by 400 ms: {}",
+            s.pose().hop
+        );
+        let mut r = AvatarState::new(3);
+        r.set_reduced(true);
+        r.poke();
+        r.step(0.1);
+        assert_eq!(r.pose().hop, 0.);
     }
 
     #[test]
@@ -862,7 +920,7 @@ mod tests {
     }
 
     #[test]
-    fn the_mouth_follows_the_text_and_closes_after() {
+    fn it_bounces_with_the_text_and_settles_after() {
         let mut s = AvatarState::new(5);
         s.speak(40);
         let mut opened = 0.0f32;
@@ -872,11 +930,11 @@ mod tests {
                 s.speak(40); // text keeps arriving for a second
             }
             s.step(1. / 30.);
-            opened = opened.max(s.pose().mouth_open);
-            closed_after = i > 70 && s.pose().mouth_open < 0.05;
+            opened = opened.max(s.pose().hop);
+            closed_after = i > 70 && s.pose().hop < 0.1;
         }
-        assert!(opened > 0.4, "mouth opened: {opened}");
-        assert!(closed_after, "mouth closed once the text stopped");
+        assert!(opened > 1.2, "bounced: {opened}");
+        assert!(closed_after, "still once the text stopped");
         assert_eq!(s.mood(), Mood::Speaking);
     }
 
@@ -1093,12 +1151,14 @@ mod tests {
         }
     }
 
-    /// Draws every mood of both characters into one SVG sheet, to look at the art: `AVATAR_SVG=/path/sheet.svg cargo test -p moe-ui dump_sheet -- --ignored`.
+    /// The contact sheet (card #643): 6 moods x 2 characters x sizes 24, 48 and 128, each at the drawing its size uses.
+    /// `AVATAR_SVG=/path/sheet.svg cargo test -p moe-ui dump_sheet -- --ignored`, then `rsvg-convert sheet.svg -o sheet.png`.
     #[test]
     #[ignore = "writes a file; for looking at the art"]
     fn dump_sheet() {
         let Ok(path) = std::env::var("AVATAR_SVG") else { return };
-        let mut out = String::from("<svg xmlns='http://www.w3.org/2000/svg' width='1260' height='430' viewBox='0 0 1260 430'><rect width='100%' height='100%' fill='#f4f1ec'/>");
+        let (cw, block) = (150., 230.);
+        let mut out = format!("<svg xmlns='http://www.w3.org/2000/svg' width='{}' height='{}'><rect width='100%' height='100%' fill='#f4f1ec'/>", cw * 6., block * 2.);
         let rgb = |c: Hsla| {
             let r = gpui::Rgba::from(c);
             format!("rgb({},{},{})", (r.r * 255.) as u8, (r.g * 255.) as u8, (r.b * 255.) as u8)
@@ -1107,28 +1167,34 @@ mod tests {
             for (col, m) in MOODS.into_iter().enumerate() {
                 let mut st = AvatarState::new(1);
                 st.set_mood(m);
-                for _ in 0..40 {
+                for i in 0..40 {
+                    if m == Mood::Speaking && i < 36 {
+                        st.speak(30);
+                    }
                     st.step(1. / 30.);
                 }
-                // Happy mid-hop looks best a little after the first beat.
-                out += &format!("<g transform='translate({},{}) scale(2.0)'>", col * 210, row * 215);
-                for sh in shapes(who, &st.pose(), accent()) {
-                    let d: String = sh
-                        .segs
-                        .iter()
-                        .map(|g| match *g {
-                            Seg::M(p) => format!("M{:.2} {:.2}", p.0, p.1),
-                            Seg::L(p) => format!("L{:.2} {:.2}", p.0, p.1),
-                            Seg::C(a, b, c) => format!("C{:.2} {:.2} {:.2} {:.2} {:.2} {:.2}", a.0, a.1, b.0, b.1, c.0, c.1),
-                            Seg::Z => "Z".into(),
-                        })
-                        .collect();
-                    match sh.paint {
-                        Paint::Fill(c) => out += &format!("<path d='{d}' fill='{}' fill-opacity='{:.2}'/>", rgb(c), c.a),
-                        Paint::Stroke(c, w) => out += &format!("<path d='{d}' fill='none' stroke='{}' stroke-opacity='{:.2}' stroke-width='{w}' stroke-linecap='round' stroke-linejoin='round'/>", rgb(c), c.a),
+                let mut y = row as f32 * block + 6.;
+                for size in [128., 48., 24.] {
+                    out += &format!("<g transform='translate({},{y}) scale({})'>", col as f32 * cw + 10., size / 100.);
+                    for sh in shapes(who, &st.pose(), Detail::for_size(size)) {
+                        let d: String = sh
+                            .segs
+                            .iter()
+                            .map(|g| match *g {
+                                Seg::M(p) => format!("M{:.2} {:.2}", p.0, p.1),
+                                Seg::L(p) => format!("L{:.2} {:.2}", p.0, p.1),
+                                Seg::C(a, b, c) => format!("C{:.2} {:.2} {:.2} {:.2} {:.2} {:.2}", a.0, a.1, b.0, b.1, c.0, c.1),
+                                Seg::Z => "Z".into(),
+                            })
+                            .collect();
+                        match sh.paint {
+                            Paint::Fill(c) => out += &format!("<path d='{d}' fill='{}' fill-opacity='{:.2}'/>", rgb(c), c.a),
+                            Paint::Stroke(c, w) => out += &format!("<path d='{d}' fill='none' stroke='{}' stroke-opacity='{:.2}' stroke-width='{}' stroke-linecap='round' stroke-linejoin='round'/>", rgb(c), c.a, w.max(1. / (size / 100.))),
+                        }
                     }
+                    out += "</g>";
+                    y += size + 10.;
                 }
-                out += "</g>";
             }
         }
         out += "</svg>";
@@ -1141,7 +1207,7 @@ mod tests {
 
     #[gpui::test]
     fn the_view_rests_between_bursts_and_keeps_its_tessellation(cx: &mut TestAppContext) {
-        let (view, vcx) = cx.add_window_view(|_, cx| AvatarView::new(Character::Moe, accent(), 48., cx));
+        let (view, vcx) = cx.add_window_view(|_, cx| AvatarView::new(Character::Moe, 48., cx));
         let ents = view.clone();
         let mut at_rest = 0;
         let f0 = ents.read_with(vcx, |v, _| v.frames());
@@ -1181,7 +1247,7 @@ mod tests {
 
     #[gpui::test]
     fn the_view_ticks_while_visible_and_stops_when_reduced(cx: &mut TestAppContext) {
-        let (view, vcx) = cx.add_window_view(|_, cx| AvatarView::new(Character::Moe, accent(), 48., cx));
+        let (view, vcx) = cx.add_window_view(|_, cx| AvatarView::new(Character::Moe, 48., cx));
         let ents = view.clone();
         ents.update(vcx, |v, cx| v.set_mood(Mood::Thinking, cx));
         let f0 = ents.read_with(vcx, |v, _| v.frames());

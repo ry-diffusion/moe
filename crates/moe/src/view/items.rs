@@ -148,7 +148,7 @@ impl Moe {
                 // Only a cache entry for this exact text: one warmed at an earlier chunk would draw the answer cut (card #645).
                 let segs = self.get_cached_segments(sid, idx).filter(|_| self.has_cached_segments(sid, idx, text.len())).unwrap_or_else(|| Arc::new(moe_core::segments(text)));
                 let live = self.voice_is_live(s, idx);
-                let face = self.voice_avatar(sid, live, moe_ui::avatar::Character::Moe, p.acc, 26., cx);
+                let face = self.voice_avatar(sid, live, moe_ui::avatar::Character::Moe, 26., cx);
                 let body = v_flex()
                     .flex_1()
                     .min_w_0()
@@ -188,7 +188,7 @@ impl Moe {
                 // Moe and Fujoshi are drawn (card #626); other bots keep their letter or emoji.
                 let chibi = super::avatars::is_chibi(name).then(|| {
                     let live = self.voice_is_live(s, idx);
-                    self.voice_avatar(sid, live, moe_ui::avatar::Character::of_bot(name), p.acc, 26., cx)
+                    self.voice_avatar(sid, live, moe_ui::avatar::Character::of_bot(name), 26., cx)
                 });
                 v_flex()
                     .w_full()
