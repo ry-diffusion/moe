@@ -793,7 +793,7 @@ mod tests {
         for who in [Character::Moe, Character::Fujoshi] {
             for m in MOODS {
                 let sh = shapes(who, &still_pose(m), Detail::Full);
-                assert!(sh.len() >= 6, "{who:?} {m:?} drew {} shapes", sh.len());
+                assert!(sh.len() >= 3, "{who:?} {m:?} drew {} shapes", sh.len());
                 for shape in &sh {
                     for seg in &shape.segs {
                         let pts: Vec<_> = match *seg {
@@ -832,21 +832,20 @@ mod tests {
     }
 
     #[test]
-    fn the_small_drawing_is_its_own_with_a_thicker_outline() {
-        let width = |d| {
-            shapes(Character::Moe, &still_pose(Mood::Idle), d)
-                .iter()
-                .find_map(|s| match s.paint {
-                    Paint::Stroke(_, w) => Some(w),
-                    Paint::Fill(_) => None,
-                })
+    fn the_small_drawing_is_its_own_with_bigger_eyes() {
+        // Idle, small: the blob and two pills, nothing else, all flat fills (no outline, no shine).
+        let tall = |d| {
+            let sh = shapes(Character::Moe, &still_pose(Mood::Idle), d);
+            assert!(sh.iter().all(|s| matches!(s.paint, Paint::Fill(_))), "flat colours only");
+            let ys: Vec<f32> = sh[1].segs.iter().flat_map(|g| match *g {
+                Seg::M(p) | Seg::L(p) => vec![p.1],
+                Seg::C(a, b, c) => vec![a.1, b.1, c.1],
+                Seg::Z => vec![],
+            }).collect();
+            (sh.len(), ys.iter().cloned().fold(f32::MIN, f32::max) - ys.iter().cloned().fold(f32::MAX, f32::min))
         };
-        assert!(
-            width(Detail::Small) > width(Detail::Full),
-            "{:?} vs {:?}",
-            width(Detail::Small),
-            width(Detail::Full)
-        );
+        assert_eq!(tall(Detail::Small).0, 3, "blob + two pills");
+        assert!(tall(Detail::Small).1 > tall(Detail::Full).1, "bigger pills when small");
         assert_eq!(Detail::for_size(26.), Detail::Small);
         assert_eq!(Detail::for_size(32.), Detail::Small);
         assert_eq!(Detail::for_size(33.), Detail::Full);

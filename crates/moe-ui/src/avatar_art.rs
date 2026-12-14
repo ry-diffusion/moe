@@ -185,30 +185,17 @@ impl Detail {
 #[derive(Clone, Copy)]
 struct Style {
     small: bool,
-    /// Outline width in box units (half of it shows outside the shape).
-    outline: f32,
-    /// Eye half-width and half-height, and the width of the eye lines (shut, happy) and of the monocle.
-    eye: (f32, f32),
+    /// Length and width of an eye pill, in box units.
+    pill: (f32, f32),
+    /// Width of the closed-eye and happy-eye strokes.
     line: f32,
     /// Scale of the decorations (bubble, tear, sparkles, z z z).
     deco: f32,
 }
 
 impl Style {
-    const SMALL: Style = Style {
-        small: true,
-        outline: 5.,
-        eye: (6., 9.6),
-        line: 4.2,
-        deco: 1.35,
-    };
-    const FULL: Style = Style {
-        small: false,
-        outline: 2.6,
-        eye: (4.9, 8.),
-        line: 2.6,
-        deco: 1.0,
-    };
+    const SMALL: Style = Style { small: true, pill: (24., 12.), line: 5.2, deco: 1.35 };
+    const FULL: Style = Style { small: false, pill: (17., 8.4), line: 3.2, deco: 1.0 };
 
     fn of(d: Detail) -> Self {
         match d {
@@ -218,45 +205,45 @@ impl Style {
     }
 }
 
+/// One flat colour for the body, white for the eyes. No outline, no shine, no shadow.
 struct Look {
     body: Hsla,
-    rim: Hsla,
-    shine: Hsla,
-    ink: Hsla,
 }
 
-/// Moe is the blob of the logo, a fixed orange (#d47554, the body of `assets/moe-mark.png`, not the theme's accent);
-/// Fujoshi is the same blob in pink-lilac.
+/// Moe is the fixed orange of the logo (#d47554, not the theme's accent); Fujoshi is pink.
 fn look(who: Character) -> Look {
-    let ink = hsla(0.65, 0.4, 0.14, 1.);
-    let body = match who {
-        Character::Moe => gpui::rgb(0xd47554).into(),
-        Character::Fujoshi => hsla(0.83, 0.55, 0.72, 1.),
-    };
     Look {
-        body,
-        rim: Hsla {
-            l: body.l * 0.74,
-            s: body.s.min(0.75),
-            ..body
+        body: match who {
+            Character::Moe => gpui::rgb(0xd47554).into(),
+            Character::Fujoshi => hsla(0.9, 0.62, 0.68, 1.),
         },
-        shine: Hsla {
-            l: (body.l + 0.18).min(0.94),
-            a: 0.85,
-            ..body
-        },
-        ink,
     }
 }
 
-/// The blob: a ball, a hair flatter underneath so it sits on the floor.
+/// The blob: a soft, slightly lopsided ball that still reads as a ball, a hair flatter underneath.
 fn blob() -> Vec<Seg> {
     vec![
-        Seg::M(P(12., 54.)),
-        Seg::C(P(12., 33.), P(29., 16.), P(50., 16.)),
-        Seg::C(P(71., 16.), P(88., 33.), P(88., 54.)),
-        Seg::C(P(88., 74.), P(74., 91.), P(50., 91.)),
-        Seg::C(P(26., 91.), P(12., 74.), P(12., 54.)),
+        Seg::M(P(13., 56.)),
+        Seg::C(P(11., 34.), P(30., 15.), P(52., 16.)),
+        Seg::C(P(72., 17.), P(89., 34.), P(88., 55.)),
+        Seg::C(P(87., 76.), P(70., 91.), P(49., 90.)),
+        Seg::C(P(28., 90.), P(14., 77.), P(13., 56.)),
+        Seg::Z,
+    ]
+}
+
+/// A capsule `len` long and `w` wide, centred on `c` and turned `rot` radians (clockwise on screen).
+fn pill(c: P, len: f32, w: f32, rot: f32) -> Vec<Seg> {
+    let (r, a) = (w / 2., (len - w).max(0.) / 2.);
+    let (s, co) = rot.sin_cos();
+    let p = |x: f32, y: f32| P(c.0 + x * co - y * s, c.1 + x * s + y * co);
+    vec![
+        Seg::M(p(-r, -a)),
+        Seg::C(p(-r, -a - r * K), p(-r * K, -a - r), p(0., -a - r)),
+        Seg::C(p(r * K, -a - r), p(r, -a - r * K), p(r, -a)),
+        Seg::L(p(r, a)),
+        Seg::C(p(r, a + r * K), p(r * K, a + r), p(0., a + r)),
+        Seg::C(p(-r * K, a + r), p(-r, a + r * K), p(-r, a)),
         Seg::Z,
     ]
 }
@@ -265,115 +252,47 @@ fn blob() -> Vec<Seg> {
 pub fn shapes(who: Character, pose: &Pose, detail: Detail) -> Vec<Shape> {
     let l = look(who);
     let st = Style::of(detail);
-    let mut s = Scene {
-        out: Vec::with_capacity(24),
-        tfs: Vec::new(),
-    };
+    let mut s = Scene { out: Vec::with_capacity(16), tfs: Vec::new() };
     let hop = pose.hop;
     let flat = pose.droop;
 
-    // Ground shadow: shrinks as the blob leaves the floor.
-    let sh = 1. - (hop / 14.).clamp(0., 0.5);
-    s.ellipse(50., 94., 31. * sh, 2.6 * sh, hsla(0., 0., 0.1, 0.14 * sh));
-
     // Squash and stretch about the base; sadness flattens it.
-    let tf = Tf {
-        pivot: P(50., 92.),
-        sx: 1. + pose.squash * 0.8 + flat * 0.06,
-        sy: 1. - pose.squash - flat * 0.1,
-        rot: pose.tilt,
-        dx: 0.,
-        dy: -hop,
-    };
+    let tf = Tf { pivot: P(50., 90.), sx: 1. + pose.squash * 0.8 + flat * 0.06, sy: 1. - pose.squash - flat * 0.1, rot: pose.tilt, dx: 0., dy: -hop };
     s.with(tf, |s| {
         s.fill(blob(), l.body);
-        s.stroke(blob(), l.rim, st.outline);
-        if !st.small {
-            s.stroke(
-                vec![
-                    Seg::M(P(23., 50.)),
-                    Seg::C(P(24., 38.), P(30., 29.), P(40., 24.)),
-                ],
-                l.shine,
-                3.2,
-            );
-        }
-        eyes(s, &l, &st, pose, who);
+        eyes(s, &st, pose, who);
     });
 
     // Decorations ride the hop but not the squash.
-    s.with(
-        Tf {
-            dy: -hop * 0.6,
-            ..Tf::ID
-        },
-        |s| decorations(s, &st, pose, who),
-    );
+    s.with(Tf { dy: -hop * 0.6, ..Tf::ID }, |s| decorations(s, &st, pose, who));
     s.out
 }
 
-fn eyes(s: &mut Scene, l: &Look, st: &Style, pose: &Pose, who: Character) {
-    let (rx, ry) = st.eye;
+/// Two white pills, close together and off to the upper right of the centre.
+fn eyes(s: &mut Scene, st: &Style, pose: &Pose, who: Character) {
+    let white = hsla(0., 0., 1., 1.);
+    let (len, w) = st.pill;
     // Sad eyes sink; thinking eyes slide up and to the side.
-    let y = 50. + pose.droop * 8.;
-    for x in [39., 61.] {
+    let y = 44. + pose.droop * 7.;
+    let (lx, ly) = (pose.look_x * 4., pose.look_y * 5.);
+    for (i, x) in [58., 74.].into_iter().enumerate() {
+        let (cx, cy) = (x + lx, y + ly);
         if pose.eye_happy > 0.5 {
             // ^ ^
-            s.stroke(
-                vec![
-                    Seg::M(P(x - rx - 1.5, y + 3.)),
-                    Seg::C(
-                        P(x - rx * 0.5, y - 7.),
-                        P(x + rx * 0.5, y - 7.),
-                        P(x + rx + 1.5, y + 3.),
-                    ),
-                ],
-                l.ink,
-                st.line + 0.4,
-            );
+            s.stroke(vec![Seg::M(P(cx - 6.5, cy + 4.)), Seg::C(P(cx - 4., cy - 6.), P(cx + 4., cy - 6.), P(cx + 6.5, cy + 4.))], white, st.line);
         } else if pose.eye_open < 0.16 {
-            s.stroke(
-                vec![
-                    Seg::M(P(x - rx - 1.5, y + 1.)),
-                    Seg::L(P(x + rx + 1.5, y + 1.)),
-                ],
-                l.ink,
-                st.line,
-            );
+            // A lying-down dash.
+            s.fill(pill(P(cx, cy + 3.), 14., st.line, std::f32::consts::FRAC_PI_2 - 0.1), white);
         } else {
             let o = pose.eye_open.clamp(0., 1.);
-            let (lx, ly) = (pose.look_x * 4., pose.look_y * 5.);
-            s.ellipse(x + lx, y + ly + 1. * (1. - o), rx, ry * o, l.ink);
-            if !st.small && o > 0.5 {
-                s.ellipse(
-                    x + lx - 1.2,
-                    y + ly - 3. * o,
-                    1.5,
-                    1.8,
-                    hsla(0., 0., 1., 0.9),
-                );
-            }
+            // Both lean the same way; sad turns the right one the other way (inner ends up).
+            let rot = if i == 0 { 0.3 + pose.droop * 0.15 } else { 0.3 - pose.droop * 0.75 };
+            s.fill(pill(P(cx, cy), (len * o).max(w), w, rot), white);
         }
     }
-    if who == Character::Fujoshi {
-        // Her signature: one little round monocle over the right eye, with a chain-less glint.
-        let frame = hsla(0.9, 0.5, 0.36, 1.);
-        let r = if st.small { 11.5 } else { 11. };
-        s.fill(ellipse(61., y, r, r), hsla(0.55, 0.3, 0.98, 0.2));
-        s.stroke(
-            ellipse(61., y, r, r),
-            frame,
-            if st.small { 3.6 } else { 2.2 },
-        );
-        if !st.small {
-            let g = (pose.phase * 0.7).rem_euclid(1.);
-            let gx = 62. - 5. + 10. * g;
-            s.stroke(
-                vec![Seg::M(P(gx - 1., y - 7.)), Seg::L(P(gx - 3., y - 2.))],
-                hsla(0., 0., 1., 0.7 * (g * (1. - g) * 4.)),
-                1.5,
-            );
-        }
+    if who == Character::Fujoshi && !st.small {
+        // Her signature: a thin white ring around the right eye.
+        s.stroke(ellipse(74. + lx, y + ly, 11., 11.), white, 2.2);
     }
 }
 
@@ -383,7 +302,7 @@ fn decorations(s: &mut Scene, st: &Style, pose: &Pose, who: Character) {
     // A tear running down from the sunken eye.
     if pose.tear > 0.01 {
         let t = (ph * 0.55).rem_euclid(1.);
-        let (x, y) = (31., 66. + 14. * t);
+        let (x, y) = (53., 58. + 14. * t);
         let c = hsla(0.56, 0.85, 0.7, (0.95 * pose.tear * (1. - t * t)).min(1.));
         s.fill(
             vec![

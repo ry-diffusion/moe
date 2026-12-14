@@ -87,14 +87,16 @@ core. The same build with the chibi forced to never animate measures 3.2-3.45%, 
 
 ## Card #643: the blob mascot
 
-The humanoid chibis were dropped (too unsettling): the avatar is now the blob of `assets/moe-mark.png`, a ball (a
-hair flatter underneath) with two tall oval eyes a little above the middle. Moe is the fixed orange #d47554 of the logo, not the theme accent; Fujoshi is the same blob in pink-lilac with a round
-monocle over one eye. Mood: idle breathes (squash and stretch) and blinks in the #636 bursts; thinking looks up and to
-the side with a slow sway (and the bubble); speaking bounces once per syllable; happy has ^ ^ eyes and a hop; sad
-flattens, the eyes sink and a tear runs; sleeping has line eyes and z z z.
+The humanoid chibis were dropped (too unsettling): the avatar is now a flat blob in the style of the team avatars the
+user pointed at: one solid colour (no outline, no shine, no shadow), a soft lopsided ball, and two short white pill eyes
+close together, up and to the right of the centre. Moe is the fixed orange #d47554 of the logo (not the theme accent);
+Fujoshi is the same blob in pink with a thin white ring around one eye. Mood, in that same minimal vocabulary: idle
+breathes (squash and stretch) and blinks in the #636 bursts; thinking slides the pills up and to the side with a slow
+sway (and the bubble); speaking bounces once per syllable; happy has ^ ^ eyes and a hop; sad flattens a little, the
+pills sink and lean, and a tear runs; sleeping has two lying-down dashes and z z z.
 
-Two drawings, picked by size (`Detail::for_size`): `Small` (32 px and under: footer, sidebar items, working line) has
-a thicker outline, bigger eyes, no shine and bolder decorations; `Full` is for the empty screen and bigger. The footer
+Two drawings, picked by size (`Detail::for_size`): `Small` (32 px and under: footer, sidebar items, working line) is the blob and two
+bigger pills (no ring) with bolder decorations; `Full` is for the empty screen and bigger. The footer
 mascot hops once (320 ms) when the pointer enters it; nothing under Reduce motion.
 
 Contact sheet, committed as `avatars-643-sheet.png` (6 moods x 2 characters x 24, 48, 128 px): `AVATAR_SVG=/path/sheet.svg cargo test -p moe-ui dump_sheet --
