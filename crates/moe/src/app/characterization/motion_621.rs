@@ -155,6 +155,7 @@ fn the_reveal_is_on_by_default(cx: &mut gpui::TestAppContext) {
     assert_eq!(m.update(vcx, |m, _| m.reveal_on), std::env::var_os("MOE_STREAM_REVEAL").is_none_or(|v| v != "0"));
 }
 
+#[allow(clippy::undocumented_unsafe_blocks, unsafe_code)]
 fn cpu() -> Duration {
     // SAFETY: getrusage fills the struct we hand it.
     let mut ru: libc::rusage = unsafe { std::mem::zeroed() };
@@ -175,7 +176,7 @@ fn cpu_while_revealing_and_when_idle(cx: &mut gpui::TestAppContext) {
     for _ in 0..100 {
         frame(&m, vcx);
     }
-    let baseline = (cpu() - base_idle) / 100;
+    let baseline = cpu().saturating_sub(base_idle) / 100;
     push(&m, vcx, sid, &"palavra código café ".repeat(300));
     let (t0, mut frames) = (cpu(), 0u32);
     while drawn(&m, vcx, sid).0 < drawn(&m, vcx, sid).1 {
@@ -183,7 +184,7 @@ fn cpu_while_revealing_and_when_idle(cx: &mut gpui::TestAppContext) {
         frames += 1;
         assert!(frames < 1000);
     }
-    let reveal = (cpu() - t0) / frames;
+    let reveal = cpu().saturating_sub(t0) / frames;
     set_running(&m, vcx, sid, false);
     for _ in 0..40 {
         frame(&m, vcx);
@@ -193,6 +194,6 @@ fn cpu_while_revealing_and_when_idle(cx: &mut gpui::TestAppContext) {
     for _ in 0..300 {
         frame(&m, vcx);
     }
-    let idle = (cpu() - t1) / 300;
+    let idle = cpu().saturating_sub(t1) / 300;
     eprintln!("CPU621: reveal {frames} frames, {reveal:?}/frame; baseline (no reveal) {baseline:?}/frame; idle after the end {idle:?}/frame");
 }
