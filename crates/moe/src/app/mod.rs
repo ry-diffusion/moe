@@ -68,15 +68,7 @@ actions!(moe, [NewSession, NewProject, Stop, ToggleSidebar, ToggleInspector, Tog
 #[action(namespace = moe, no_json)]
 pub struct AskPick(pub usize);
 
-/// How much of the work the chat shows (Claude's "transcript view").
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum TranscriptView {
-    Normal,
-    /// Thinking stays open.
-    Thinking,
-    /// Thinking and every step group stay open.
-    Verbose,
-}
+pub use moe_ui::ui::TranscriptView;
 
 pub struct Moe {
     pub i18n: I18n,
@@ -185,34 +177,21 @@ pub struct Moe {
     /// Virtualized transcript: one list row per item / tool run, plus a footer row.
     pub list: ListState,
     /// What the list was last reset for (session, thinking expanded, view mode).
-    pub list_key: Option<(u64, bool, TranscriptView)>,
     /// Where the list's rows came from last time (the mirror's window or the session's own items) and the item index its first row
     /// started at: a switch of source resets the list, an older page entering the mirror's window splices rows in before the first one.
-    pub list_head: (bool, usize),
     /// The transcript revision the chat list last drew (card #645).
-    pub list_rev: u64,
     /// Chat rows that just arrived live ((session, first item) → when): only these enter with a rise (card #620). A row the list
     /// builds because it was scrolled into view is not here, so scrolling never animates.
     /// Rows (a tool card, a thought) the user just opened or closed ((session, index) → when): they keep their reveal wrapper for
     /// `ENTER_WINDOW` so the height can animate; one that is merely open (scrolled into view) is drawn plain.
-    pub toggled: HashMap<(u64, usize), std::time::Instant>,
-    pub fresh_rows: std::cell::RefCell<HashMap<(u64, usize), std::time::Instant>>,
     /// Card #621: the answers being revealed at a smooth pace (on by default; `MOE_STREAM_REVEAL=0` turns it off), and whether another frame is wanted.
-    pub reveals: std::cell::RefCell<HashMap<(u64, usize), crate::view::reveal::Reveal>>,
     /// The newest participant reply (`Item::BotReply`) each chat has shown: one past it is new and is revealed, the ones up to it are drawn whole (card #647).
-    pub reveal_replies: std::cell::RefCell<HashMap<u64, usize>>,
-    pub reveal_on: bool,
     /// Tests drive the reveal's clock by hand (real time is how long a debug render took).
-    pub reveal_clock: std::cell::Cell<Option<std::time::Instant>>,
-    pub reveal_pending: std::cell::Cell<bool>,
     /// Rows that were a queued bubble a frame before (card #648): they fade from the queued look to a normal message instead of rising.
-    pub dequeued_rows: std::cell::RefCell<HashMap<(u64, usize), std::time::Instant>>,
     /// How many of your messages each session had queued at the last frame.
-    pub queued_seen: std::cell::RefCell<HashMap<u64, usize>>,
     /// The chat follows new output (mirrors the list's tail-follow). Scrolling up drops it (so a
     /// running turn never pulls the user back down); reaching the bottom again, sending or
     /// switching session brings it back.
-    pub follow: bool,
     /// Expanded cards: (session id, item index).
     pub open: HashSet<(u64, usize)>,
     pub(crate) toasts: crate::toast::Toasts,
@@ -287,15 +266,11 @@ pub struct Moe {
     /// Sidebar conversation search input (filters active + archived sessions by title & content).
     pub sidebar_search: Entity<gpui::component::input::InputState>,
     /// In-chat ⌘F search bar state (#68).
-    pub chat_find_open: bool,
     /// Cached sidebar search hits for `sb_search.query` (#284); recomputed only when the query changes.
     pub sb_search: crate::search::SbSearch,
     pub chat_find: Entity<gpui::component::input::InputState>,
-    pub chat_find_matches: Vec<usize>,
-    pub chat_find_idx: usize,
     /// The find waits for the older pages of the mirror's window: it looks through the whole transcript, as it always did, so the pages come
     /// in (the chat asks for them each frame) and the matches are computed again when the window holds everything.
-    pub chat_find_wait: bool,
     pub feat_blast_radius: bool,
     pub start_figcraft: bool,
     /// Finished workers/reviewers archive themselves and come back when needed.
@@ -459,19 +434,6 @@ impl Moe {
             projects_scroll: gpui::ScrollHandle::new(),
             git_changes: HashMap::new(),
             list: ListState::new(0, gpui::ListAlignment::Top, gpui::px(600.)),
-            list_key: None,
-            list_head: (false, 0),
-            list_rev: 0,
-            toggled: HashMap::new(),
-            fresh_rows: std::cell::RefCell::default(),
-            reveals: std::cell::RefCell::default(),
-            reveal_replies: std::cell::RefCell::default(),
-            reveal_clock: std::cell::Cell::new(None),
-            reveal_on: std::env::var_os("MOE_STREAM_REVEAL").is_none_or(|v| v != "0"),
-            reveal_pending: std::cell::Cell::new(false),
-            dequeued_rows: std::cell::RefCell::default(),
-            queued_seen: std::cell::RefCell::default(),
-            follow: true,
             open: HashSet::new(),
             exit_wake: exits::ExitWake::default(),
             exits: exits::ViewExits::default(),
@@ -513,12 +475,8 @@ impl Moe {
             panels: crate::panels::Panels::new(window, cx, side_placeholder),
             idle_compaction_enabled: moe_host::session::idle_compaction_enabled(),
             sidebar_search: cx.new(|cx| gpui::component::input::InputState::new(window, cx).placeholder(sb_search_ph)),
-            chat_find_open: false,
             chat_find: cx.new(|cx| gpui::component::input::InputState::new(window, cx).placeholder(chat_find_ph)),
-            chat_find_matches: vec![],
             sb_search: crate::search::SbSearch::default(),
-            chat_find_idx: 0,
-            chat_find_wait: false,
             feat_blast_radius: s.feat_blast_radius.unwrap_or(true),
             start_figcraft: s.start_figcraft.unwrap_or(false),
             auto_archive: s.auto_archive.unwrap_or(true),
@@ -699,20 +657,20 @@ impl Moe {
 
     /// Opens the in-chat ⌘F search bar and focuses its input (#68).
     pub fn open_chat_find(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        self.chat_find_open = true;
+        self.ui.chat_find_open = true;
         self.chat_find.update(cx, |s, cx| s.focus(window, cx));
         self.recompute_chat_find(true, cx);
         cx.notify();
     }
 
     pub fn close_chat_find(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if !self.chat_find_open {
+        if !self.ui.chat_find_open {
             return;
         }
-        self.chat_find_open = false;
-        self.chat_find_wait = false;
-        self.chat_find_matches.clear();
-        self.chat_find_idx = 0;
+        self.ui.chat_find_open = false;
+        self.ui.chat_find_wait = false;
+        self.ui.chat_find_matches.clear();
+        self.ui.chat_find_idx = 0;
         self.composer.update(cx, |s, cx| s.focus(window, cx));
         cx.notify();
     }
@@ -774,7 +732,7 @@ impl Moe {
 
     pub fn recompute_chat_find(&mut self, jump_first: bool, cx: &mut Context<Self>) {
         let query = self.chat_find.read(cx).value().to_string();
-        self.chat_find_wait = !query.trim().is_empty() && self.cur().is_some_and(|s| self.items_of(s).has_older());
+        self.ui.chat_find_wait = !query.trim().is_empty() && self.cur().is_some_and(|s| self.items_of(s).has_older());
         let matches = self
             .cur()
             .map_or_default(|s| {
@@ -782,30 +740,30 @@ impl Moe {
                 let rows = self.chat_rows(s);
                 crate::search::matching_rows(self.items_of(s), &rows, &query)
             });
-        self.chat_find_matches = matches;
-        if self.chat_find_matches.is_empty() {
-            self.chat_find_idx = 0;
-        } else if jump_first || self.chat_find_idx >= self.chat_find_matches.len() {
-            self.chat_find_idx = 0;
-            let row = self.chat_find_matches[0];
-            self.follow = false;
+        self.ui.chat_find_matches = matches;
+        if self.ui.chat_find_matches.is_empty() {
+            self.ui.chat_find_idx = 0;
+        } else if jump_first || self.ui.chat_find_idx >= self.ui.chat_find_matches.len() {
+            self.ui.chat_find_idx = 0;
+            let row = self.ui.chat_find_matches[0];
+            self.ui.follow = false;
             self.list.scroll_to_reveal_item(row);
         }
         cx.notify();
     }
 
     pub fn step_chat_find(&mut self, forward: bool, cx: &mut Context<Self>) {
-        if !self.chat_find_open {
+        if !self.ui.chat_find_open {
             return;
         }
-        if self.chat_find_matches.is_empty() {
+        if self.ui.chat_find_matches.is_empty() {
             self.recompute_chat_find(true, cx);
             return;
         }
-        let len = self.chat_find_matches.len();
-        self.chat_find_idx = if forward { (self.chat_find_idx + 1) % len } else { (self.chat_find_idx + len - 1) % len };
-        let row = self.chat_find_matches[self.chat_find_idx];
-        self.follow = false;
+        let len = self.ui.chat_find_matches.len();
+        self.ui.chat_find_idx = if forward { (self.ui.chat_find_idx + 1) % len } else { (self.ui.chat_find_idx + len - 1) % len };
+        let row = self.ui.chat_find_matches[self.ui.chat_find_idx];
+        self.ui.follow = false;
         self.list.scroll_to_reveal_item(row);
         cx.notify();
     }
@@ -814,7 +772,7 @@ impl Moe {
     pub fn open_search_hit(&mut self, sid: u64, query: String, window: &mut Window, cx: &mut Context<Self>) {
         self.select(sid, cx);
         if !query.trim().is_empty() {
-            self.chat_find_open = true;
+            self.ui.chat_find_open = true;
             self.chat_find.update(cx, |s, cx| s.set_value(query, window, cx));
             self.recompute_chat_find(true, cx);
         }

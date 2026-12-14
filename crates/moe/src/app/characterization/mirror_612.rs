@@ -249,17 +249,17 @@ fn chat_find_finds_a_match_in_an_old_item_beyond_the_first_page(cx: &mut TestApp
     });
     for _ in 0..40 {
         frame(&m, vcx);
-        if !m.update(vcx, |m, _| m.chat_find_wait) {
+        if !m.update(vcx, |m, _| m.ui.chat_find_wait) {
             break;
         }
     }
     m.update(vcx, |m, _| {
         let s = m.sessions().get(id).unwrap();
         assert_eq!(m.items_of(s).base(), 0, "the find brought every page in");
-        assert!(!m.chat_find_wait);
+        assert!(!m.ui.chat_find_wait);
         // The same rows the whole transcript gives, and the match is the row of item 0.
         let want = crate::search::matching_rows(ItemWindow::whole(&s.transcript().items), &crate::view::transcript_rows(&s.transcript().items), "zzneedle");
         assert_eq!(want, vec![0]);
-        assert_eq!(m.chat_find_matches, want);
+        assert_eq!(m.ui.chat_find_matches, want);
     });
 }

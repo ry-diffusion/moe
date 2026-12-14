@@ -104,7 +104,7 @@ impl Moe {
     }
 
     pub fn jump_to_latest(&mut self, cx: &mut Context<Self>) {
-        self.follow = true;
+        self.ui.follow = true;
         self.list.set_follow_mode(gpui::FollowMode::Tail);
         cx.notify();
     }

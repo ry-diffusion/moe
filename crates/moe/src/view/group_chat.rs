@@ -160,7 +160,7 @@ impl Moe {
         let quote_line = quote.as_ref().map(|q| self.quote_line(sid, q, &p, cx));
         // A reply that just arrived appears word by word, as an answer does (card #621); the rest is drawn whole.
         let shown = if matches!(it, Item::BotReply { .. }) { &text[..self.revealed_len(sid, idx, &text)] } else { text.as_str() };
-        let body = div().text_size(z(TXT_BASE)).line_height(z(LEAD_BASE)).child(self.md_view(eid("gmd", k), shown, cx).stream_fade(self.reveal_on));
+        let body = div().text_size(z(TXT_BASE)).line_height(z(LEAD_BASE)).child(self.md_view(eid("gmd", k), shown, cx).stream_fade(self.ui.reveal_on));
         let tools_line = (tools > 0).then(|| {
             let open = matches!(who.kind, Kind::Project(_));
             let label = self.i18n.ta("group-tools", &[("n", u64::from(tools).into())]);

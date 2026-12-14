@@ -43,7 +43,7 @@ fn frames_until_still(vcx: &mut gpui::VisualTestContext) -> usize {
 #[gpui::test]
 fn history_does_not_animate_a_live_message_does(cx: &mut gpui::TestAppContext) {
     let (m, vcx, sid) = setup(cx, false);
-    assert!(m.update(vcx, |m, _| m.fresh_rows.borrow().is_empty()), "opened history is not an arrival");
+    assert!(m.update(vcx, |m, _| m.ui.fresh_rows.borrow().is_empty()), "opened history is not an arrival");
     frames_until_still(vcx);
 
     m.update(vcx, |m, _| {
@@ -52,7 +52,7 @@ fn history_does_not_animate_a_live_message_does(cx: &mut gpui::TestAppContext) {
     });
     m.update(vcx, |_, cx| cx.notify());
     vcx.run_until_parked();
-    assert_eq!(m.update(vcx, |m, _| m.fresh_rows.borrow().len()), 1, "the new message is a live arrival");
+    assert_eq!(m.update(vcx, |m, _| m.ui.fresh_rows.borrow().len()), 1, "the new message is a live arrival");
     // It animates for a few frames, then nothing is requested any more.
     let n = frames_until_still(vcx);
     assert!(n >= 3, "it animated over several frames, got {n}");
@@ -74,7 +74,7 @@ fn reduce_motion_still_marks_the_arrival_but_only_fades(cx: &mut gpui::TestAppCo
     });
     m.update(vcx, |_, cx| cx.notify());
     vcx.run_until_parked();
-    assert_eq!(m.update(vcx, |m, _| m.fresh_rows.borrow().len()), 1, "the question; an answer grows in place and does not rise (card #645)");
+    assert_eq!(m.update(vcx, |m, _| m.ui.fresh_rows.borrow().len()), 1, "the question; an answer grows in place and does not rise (card #645)");
     frames_until_still(vcx);
 }
 

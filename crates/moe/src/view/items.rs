@@ -163,7 +163,7 @@ impl Moe {
                         // The id is stable: the row is redrawn (list splice) when the text grows, so the view keeps its state and the tip's fade plays.
                         Segment::Text(t) => self.md_view(gpui::ElementId::Name(format!("md-{}", k * 64 + n as u64).into()), t, cx)
                             // The tip's fade: only with the reveal on, which keeps asking for frames until it has played out (card #621).
-                            .stream_fade(self.reveal_on)
+                            .stream_fade(self.ui.reveal_on)
                             .code_block_actions({
                                 let copy_code = copy_code.clone();
                                 move |block, _, _| {

@@ -2,12 +2,22 @@
 //! #355). Fields move here group by group; the shell holds one `Ui` and the screens become `impl Ui`, which reach the shell only through
 //! the inputs they are given (and, later, a trait of actions). No `gpui` entity in here: it stays plain data a test builds with `default()`.
 
+use std::cell::{Cell, RefCell};
 use std::collections::{HashMap, HashSet};
 use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::Instant;
 
-#[derive(Default)]
+/// How much of the work the chat shows (Claude's "transcript view").
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum TranscriptView {
+    Normal,
+    /// Thinking stays open.
+    Thinking,
+    /// Thinking and every step group stay open.
+    Verbose,
+}
+
 pub struct Ui {
     /// The "/" or "@" popup of the composer is showing.
     pub slash_open: bool,
@@ -17,4 +27,62 @@ pub struct Ui {
     pub mention_cache: HashMap<PathBuf, (Instant, Arc<Vec<String>>)>,
     /// Folders whose listing runs now.
     pub mention_loading: HashSet<PathBuf>,
+    /// What the list was last reset for (session, thinking expanded, view mode).
+    pub list_key: Option<(u64, bool, TranscriptView)>,
+    /// Where the list's rows came from last time (the mirror's window or the session's own items) and the item index its first row started at.
+    pub list_head: (bool, usize),
+    /// The transcript revision the chat list last drew (card #645).
+    pub list_rev: u64,
+    /// Rows the user just opened or closed ((session, index) → when): they keep their reveal wrapper for `ENTER_WINDOW`.
+    pub toggled: HashMap<(u64, usize), Instant>,
+    /// Chat rows that just arrived live ((session, first item) → when): only these enter with a rise (card #620).
+    pub fresh_rows: RefCell<HashMap<(u64, usize), Instant>>,
+    /// Card #621: the answers being revealed at a smooth pace.
+    pub reveals: RefCell<HashMap<(u64, usize), crate::reveal::Reveal>>,
+    /// The newest participant reply each chat has shown: one past it is new and is revealed (card #647).
+    pub reveal_replies: RefCell<HashMap<u64, usize>>,
+    pub reveal_on: bool,
+    /// Tests drive the reveal's clock by hand.
+    pub reveal_clock: Cell<Option<Instant>>,
+    pub reveal_pending: Cell<bool>,
+    /// Rows that were a queued bubble a frame before (card #648).
+    pub dequeued_rows: RefCell<HashMap<(u64, usize), Instant>>,
+    /// How many of your messages each session had queued at the last frame.
+    pub queued_seen: RefCell<HashMap<u64, usize>>,
+    /// The chat follows new output; scrolling up drops it.
+    pub follow: bool,
+    /// In-chat ⌘F search bar state (#68).
+    pub chat_find_open: bool,
+    pub chat_find_matches: Vec<usize>,
+    pub chat_find_idx: usize,
+    /// The find waits for the older pages of the mirror's window.
+    pub chat_find_wait: bool,
+}
+
+impl Default for Ui {
+    fn default() -> Self {
+        Self {
+            slash_open: false,
+            slash_sel: 0,
+            mention_cache: HashMap::new(),
+            mention_loading: HashSet::new(),
+            list_key: None,
+            list_head: (false, 0),
+            list_rev: 0,
+            toggled: HashMap::new(),
+            fresh_rows: RefCell::default(),
+            reveals: RefCell::default(),
+            reveal_replies: RefCell::default(),
+            reveal_on: std::env::var_os("MOE_STREAM_REVEAL").is_none_or(|v| v != "0"),
+            reveal_clock: Cell::new(None),
+            reveal_pending: Cell::new(false),
+            dequeued_rows: RefCell::default(),
+            queued_seen: RefCell::default(),
+            follow: true,
+            chat_find_open: false,
+            chat_find_matches: Vec::new(),
+            chat_find_idx: 0,
+            chat_find_wait: false,
+        }
+    }
 }

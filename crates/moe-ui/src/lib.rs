@@ -14,6 +14,7 @@ pub mod mention;
 pub mod motion;
 pub mod nav;
 pub mod platform;
+pub mod reveal;
 pub mod scale;
 pub mod search;
 pub mod shimmer;
