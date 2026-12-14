@@ -69,10 +69,6 @@ impl Moe {
         self.sync_mirror();
     }
 
-    pub fn texture_cached(&self, img: &Img) -> Option<Arc<gpui::Image>> {
-        self.ui.texture_cached(img)
-    }
-
     /// Cached GPU texture source for a chat image (the `Ui` keeps it, card #657).
     pub fn texture(&mut self, img: &Img) -> Arc<gpui::Image> {
         self.ui.texture(img)

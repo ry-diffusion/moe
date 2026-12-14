@@ -12,6 +12,7 @@ moe-core.workspace = true
 moe-i18n.workspace = true
 moe-proto.workspace = true
 serde.workspace = true
+imagesize = "0.14" # reads an image's size from its header (pure Rust, builds for wasm32)
 tracing.workspace = true
 
 [dev-dependencies]

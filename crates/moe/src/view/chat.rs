@@ -1,8 +1,7 @@
-use std::sync::Arc;
 use std::time::Duration;
 
 use gpui::{
-    AnyElement, Context, ElementId, FontWeight, IntoElement, ObjectFit, div,
+    AnyElement, Context, ElementId, FontWeight, IntoElement, div,
     img, relative};
 use crate::shimmer::ShimmerText;
 use gpui::component::{h_flex, v_flex};
@@ -257,34 +256,9 @@ impl Moe {
             })
     }
 
-    /// The one image thumbnail: hover shows a larger preview, click opens an in-app dialog
-    /// with Open (system viewer) and Download (save as).
-    /// An image the decoder has no texture for falls back to the "[Image]" text.
+    /// The one image thumbnail (it is `impl Ui` now, card #659; this keeps the callers' spelling).
     pub(crate) fn thumb(&self, image: &Img, max: f32, p: &Pal) -> AnyElement {
-        let Some(t) = self.texture_cached(image) else {
-            return div().text_color(p.muted).child(self.i18n.ta("queue-images", &[("n", 1u64.into())])).into_any_element();
-        };
-        let (preview, dlg_tex, pal, file) = (t.clone(), t.clone(), *p, image.clone());
-        let (dlg_title, open_l, dl_l) = (self.i18n.t("img-dialog-title"), self.i18n.t("img-open"), self.i18n.t("img-download"));
-        let key = (Arc::as_ptr(&image.bytes).cast::<u8>() as u64).wrapping_mul(31).wrapping_add(max as u64);
-        let trigger = format!("thumb-{key}");
-        let tracker = super::morph::tracker(trigger.clone());
-        div().id(eid("thumb", key))
-            .relative().flex_none().rounded(z(RAD_MD)).overflow_hidden().border_1().border_color(p.border).cursor_pointer()
-            .child(match imagesize::blob_size(&image.bytes) {
-                // The box takes the image's own proportions, so the border hugs it.
-                Ok(sz) if sz.width > 0 && sz.height > 0 => {
-                    let k = (max / sz.width as f32).min(max / sz.height as f32).min(1.);
-                    img(t).w(z(sz.width as f32 * k)).h(z(sz.height as f32 * k))
-                }
-                _ => img(t).max_w(z(max)).max_h(z(max)).object_fit(ObjectFit::Contain),
-            })
-            .child(tracker)
-            .tooltip(move |_, cx| cx.new(|_| ImgPreview(preview.clone(), pal)).into())
-            .on_click(move |_, window, cx| {
-                super::iobox::open_image_dialog(window, cx, &trigger, dlg_tex.clone(), file.clone(), dlg_title.clone(), open_l.clone(), dl_l.clone());
-            })
-            .into_any_element()
+        self.ui.thumb(&self.i18n, image, max, p)
     }
 
     /// Startup screen while plugins compile/load.

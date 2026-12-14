@@ -32,8 +32,8 @@ use gpui::{
 };
 use gpui::component::{ActiveTheme as _, WindowExt as _, dialog::{Dialog, DialogEntrance}};
 
-pub(crate) const OPEN_MS: u64 = 280;
-pub(crate) const CLOSE_MS: u64 = 220;
+pub const OPEN_MS: u64 = 280;
+pub const CLOSE_MS: u64 = 220;
 /// Corner radius of a trigger (buttons, thumbnails) and of a dialog frame.
 const FROM_RADIUS: f32 = 8.;
 const TO_RADIUS: f32 = 10.;
@@ -51,7 +51,7 @@ fn lerp(a: f32, b: f32, t: f32) -> f32 {
 
 /// The moving element's rect and corner radius at progress `t` (clamped to 0..=1; linear: easing
 /// is the [`Timeline`]'s job so this stays monotonic and testable).
-pub(crate) fn morph_frame(from: Bounds<Pixels>, to: Bounds<Pixels>, t: f32) -> (Bounds<Pixels>, Pixels) {
+pub fn morph_frame(from: Bounds<Pixels>, to: Bounds<Pixels>, t: f32) -> (Bounds<Pixels>, Pixels) {
     let t = if t.is_nan() { 0. } else { t.clamp(0., 1.) };
     let l = |a: Pixels, b: Pixels| px(lerp(f32::from(a), f32::from(b), t));
     let b = Bounds::new(point(l(from.origin.x, to.origin.x), l(from.origin.y, to.origin.y)), size(l(from.size.width, to.size.width), l(from.size.height, to.size.height)));
@@ -62,26 +62,26 @@ pub(crate) fn morph_frame(from: Bounds<Pixels>, to: Bounds<Pixels>, t: f32) -> (
 /// Eased progress between two values over a duration. A reversal starts at the current value,
 /// so the element never jumps.
 #[derive(Clone, Copy, Debug, PartialEq)]
-pub(crate) struct Timeline {
+pub struct Timeline {
     from: f32,
     to: f32,
     secs: f32,
 }
 
 impl Timeline {
-    pub(crate) fn open() -> Self {
+    pub fn open() -> Self {
         Self { from: 0., to: 1., secs: OPEN_MS as f32 / 1000. }
     }
     /// A close starting at `from` (1.0 for a landed dialog, less when interrupted mid-open).
-    pub(crate) fn close_from(from: f32) -> Self {
+    pub fn close_from(from: f32) -> Self {
         let from = from.clamp(0., 1.);
         Self { from, to: 0., secs: CLOSE_MS as f32 / 1000. * from.max(0.3) }
     }
-    pub(crate) fn at(&self, elapsed: f32) -> f32 {
+    pub fn at(&self, elapsed: f32) -> f32 {
         let u = (elapsed / self.secs).clamp(0., 1.);
-        lerp(self.from, self.to, moe_ui::motion::ease_move(u))
+        lerp(self.from, self.to, crate::motion::ease_move(u))
     }
-    pub(crate) fn done(&self, elapsed: f32) -> bool {
+    pub fn done(&self, elapsed: f32) -> bool {
         elapsed >= self.secs
     }
 }
@@ -99,7 +99,7 @@ fn panel_rect(body: Bounds<Pixels>, title_top: Pixels) -> Bounds<Pixels> {
 
 /// The size a picture of `natural` pixels takes in a box of at most `max` (w, h): aspect kept,
 /// never enlarged past its natural size (object-fit: contain, scale-down).
-pub(crate) fn fit_size(natural: (f32, f32), max: (f32, f32)) -> (f32, f32) {
+pub fn fit_size(natural: (f32, f32), max: (f32, f32)) -> (f32, f32) {
     let (w, h) = natural;
     if w <= 0. || h <= 0. || max.0 <= 0. || max.1 <= 0. {
         return (w.max(0.), h.max(0.));
@@ -128,7 +128,7 @@ thread_local! {
 
 /// An invisible child that records its parent's window bounds under `key` on every paint. The
 /// parent must be `.relative()` (the probe is absolute and fills it).
-pub(crate) fn tracker(key: impl Into<SharedString>) -> impl IntoElement {
+pub fn tracker(key: impl Into<SharedString>) -> impl IntoElement {
     let key: SharedString = key.into();
     canvas(
         move |b, _, _| {
@@ -161,7 +161,7 @@ fn on_screen(b: Bounds<Pixels>, window: &Window) -> bool {
 
 /// What moves.
 #[derive(Clone)]
-pub(crate) enum Kind {
+pub enum Kind {
     /// A dialog frame filled with `bg`, sized by what the dialog measures (see [`Probe::title`]).
     Panel { bg: Hsla },
     /// The picture itself; `aspect` is its natural size, used to fit it in the lightbox.
@@ -182,24 +182,24 @@ struct Shared {
 }
 
 /// Passed to the dialog builder so an image lightbox can mark its picture box.
-pub(crate) struct Probe(Rc<Shared>);
+pub struct Probe(Rc<Shared>);
 
 impl Probe {
     /// The content width measured at the last layout, or `fallback` before the first one.
-    pub(crate) fn avail_w(&self, fallback: f32) -> f32 {
+    pub fn avail_w(&self, fallback: f32) -> f32 {
         let w = self.0.avail_w.get();
         if w > 0. { w } else { fallback }
     }
 
     /// An absolute child that records its parent's width: the room the picture can take.
-    pub(crate) fn mark_avail(&self) -> impl IntoElement + use<> {
+    pub fn mark_avail(&self) -> impl IntoElement + use<> {
         let s = self.0.clone();
         canvas(move |b, _, _| s.avail_w.set(f32::from(b.size.width)), |_, (), _, _| {}).absolute().top_0().left_0().size_full()
     }
 
     /// Wraps the dialog's title so its top is measured (panel kind: the surface starts a padding
     /// above it). The wrapper adds nothing visible.
-    pub(crate) fn title<T: IntoElement>(&self, title: T) -> impl IntoElement + use<T> {
+    pub fn title<T: IntoElement>(&self, title: T) -> impl IntoElement + use<T> {
         let s = self.0.clone();
         let mark = canvas(move |b, _, _| s.title_top.set(Some(b.origin.y)), |_, (), _, _| {}).absolute().top_0().left_0().size_full();
         div().relative().child(title).child(mark)
@@ -217,7 +217,7 @@ impl Probe {
     }
 
     /// An absolute child that records its parent's bounds as the morph target (image kind).
-    pub(crate) fn mark_box(&self) -> impl IntoElement + use<> {
+    pub fn mark_box(&self) -> impl IntoElement + use<> {
         let s = self.0.clone();
         canvas(move |b, _, _| s.probe.set(Some(b)), |_, (), _, _| {}).absolute().top_0().left_0().size_full()
     }
@@ -267,7 +267,7 @@ struct Active {
     checked: bool,
 }
 
-pub(crate) struct MorphLayer {
+pub struct MorphLayer {
     active: Option<Active>,
 }
 
@@ -275,7 +275,7 @@ struct LayerGlobal(Entity<MorphLayer>);
 impl Global for LayerGlobal {}
 
 /// The layer entity (created on first use); `Moe::render` mounts it.
-pub(crate) fn layer(cx: &mut App) -> AnyView {
+pub fn layer(cx: &mut App) -> AnyView {
     if let Some(g) = cx.try_global::<LayerGlobal>() {
         return g.0.clone().into();
     }
@@ -310,7 +310,7 @@ thread_local! {
 /// Opens a dialog that morphs out of the element tracked under `trigger` (see [`tracker`]).
 /// `build` is the same builder `open_dialog` takes, plus the [`Probe`]. Falls back to a plain
 /// `open_dialog` with Reduce motion on or when the trigger's rect is unknown.
-pub(crate) fn open<F>(window: &mut Window, cx: &mut App, trigger: &str, kind: Kind, build: F)
+pub fn open<F>(window: &mut Window, cx: &mut App, trigger: &str, kind: Kind, build: F)
 where
     F: Fn(Dialog, &mut Window, &mut App, &Probe) -> Dialog + 'static,
 {
@@ -319,7 +319,7 @@ where
     let Some(from) = from.filter(|_| !reduced) else {
         tracing::debug!(trigger, reduced, "morph skipped, plain dialog");
         let probe = Probe(Rc::new(Shared::default()));
-        super::open_dialog_with(window, cx, move |d, w, cx| build(d, w, cx, &probe));
+        crate::iobox::open_dialog_with(window, cx, move |d, w, cx| build(d, w, cx, &probe));
         return;
     };
     let Ok(layer_e) = layer(cx).downcast::<MorphLayer>() else { return };
@@ -487,14 +487,14 @@ impl Render for MorphLayer {
 
 /// Headless harness shared by the morph tests (here and in the dialogs that use it).
 #[cfg(test)]
-pub(crate) mod testkit {
+pub mod testkit {
     use super::*;
     use gpui::{Context, TestAppContext, VisualTestContext};
     use gpui::component::Root;
 
-    pub(crate) const TRIGGER: &str = "testkit-trigger";
+    pub const TRIGGER: &str = "testkit-trigger";
 
-    pub(crate) struct Host;
+    pub struct Host;
 
     impl Render for Host {
         fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
@@ -506,7 +506,7 @@ pub(crate) mod testkit {
     }
 
     /// A window of `win` size with Root (dialogs), the morph layer and a tracked trigger, drawn once.
-    pub(crate) fn host(cx: &mut TestAppContext, win: gpui::Size<Pixels>) -> &mut VisualTestContext {
+    pub fn host(cx: &mut TestAppContext, win: gpui::Size<Pixels>) -> &mut VisualTestContext {
         cx.update(gpui::component::init);
         let (_, vcx) = cx.add_window_view(|w, cx| {
             let v = cx.new(|_| Host);
@@ -518,12 +518,12 @@ pub(crate) mod testkit {
         vcx
     }
 
-    pub(crate) fn open(vcx: &mut VisualTestContext, f: impl FnOnce(&mut Window, &mut App)) {
+    pub fn open(vcx: &mut VisualTestContext, f: impl FnOnce(&mut Window, &mut App)) {
         vcx.update(|w, cx| f(w, cx));
     }
 
     /// Draws until the morph has landed (it runs on wall-clock time) and returns its target rect.
-    pub(crate) fn land(vcx: &mut VisualTestContext) -> Option<Bounds<Pixels>> {
+    pub fn land(vcx: &mut VisualTestContext) -> Option<Bounds<Pixels>> {
         for _ in 0..80 {
             vcx.update(|w, cx| {
                 w.refresh();
@@ -548,7 +548,7 @@ pub(crate) mod testkit {
             l.read(cx).active.as_ref().map(|a| (a.to, a.phase))
         })
     }
-    pub(crate) fn target(vcx: &mut VisualTestContext) -> Option<Bounds<Pixels>> {
+    pub fn target(vcx: &mut VisualTestContext) -> Option<Bounds<Pixels>> {
         state(vcx).and_then(|s| s.0)
     }
     fn landed(vcx: &mut VisualTestContext) -> bool {
@@ -556,7 +556,7 @@ pub(crate) mod testkit {
     }
 
     /// Same rect within 1 px on every edge.
-    pub(crate) fn assert_close(a: Bounds<Pixels>, b: Bounds<Pixels>, what: &str) {
+    pub fn assert_close(a: Bounds<Pixels>, b: Bounds<Pixels>, what: &str) {
         let d = |x: Pixels, y: Pixels| f32::from(x - y).abs();
         let ok = d(a.origin.x, b.origin.x) <= 1. && d(a.origin.y, b.origin.y) <= 1. && d(a.size.width, b.size.width) <= 1. && d(a.size.height, b.size.height) <= 1.;
         assert!(ok, "{what}: morph target {a:?} vs painted {b:?}");

@@ -30,4 +30,11 @@ impl Platform for Native {
     fn installed_editors(&self) -> Vec<&'static str> {
         moe_host::platform::installed_editors()
     }
+    fn downloads_dir(&self) -> PathBuf {
+        Some(moe_db::home_dir())
+            .filter(|h| !h.as_os_str().is_empty())
+            .map(|h| h.join("Downloads"))
+            .filter(|p| p.is_dir())
+            .unwrap_or_else(std::env::temp_dir)
+    }
 }
