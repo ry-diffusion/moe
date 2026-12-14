@@ -225,7 +225,7 @@ pub(crate) fn thinking_verb_label(id: ElementId, lang: moe_i18n::Lang, seed: u64
     div()
         .with_animation(id, verbs_animation(VERB_STEPS), move |el, v| {
             let n = ((v * VERB_STEPS as f32) as u64).min(VERB_STEPS as u64 - 1);
-            el.child(ShimmerText::new(format!("{}…", lang.thinking_verb(seed, n))).id("working").highlight_color(highlight).duration(Duration::from_millis(moe_i18n::THINKING_VERB_MS)))
+            el.child(crate::shimmer::ShimmerText::new(format!("{}…", lang.thinking_verb(seed, n))).id("working").highlight_color(highlight).duration(Duration::from_millis(moe_i18n::THINKING_VERB_MS)))
         })
         .into_any_element()
 }
