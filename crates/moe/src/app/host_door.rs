@@ -274,10 +274,10 @@ impl Moe {
         self.hpost("door_reattach", move |host| host.reattach(sid));
     }
 
-    /// An agent event, whole, as one message (card #537): `None` when a newer connection took over, else the Host's effects for the shell
+    /// A batch of agent events, whole, as one message (cards #537, #650): `None` when a newer connection took over, else the Host's effects for the shell
     /// and what the fold did. The consumer awaits it in its own task, event by event, so the order of the agent's events holds.
-    pub(crate) fn door_take_event(&self, sid: u64, generation: u64, ev: moe_acp::Event, lang: moe_i18n::Lang) -> impl std::future::Future<Output = Option<Option<(Vec<moe_host::agent_event::UiEffect>, moe_host::connect::Applied)>>> + Send + 'static + use<> {
-        self.hcall_async("door_take_event", move |host| host.take_event(sid, generation, ev, lang))
+    pub(crate) fn door_take_events(&self, sid: u64, generation: u64, events: Vec<moe_acp::Event>, lang: moe_i18n::Lang) -> impl std::future::Future<Output = Option<Option<Vec<(Vec<moe_host::agent_event::UiEffect>, moe_host::connect::Applied)>>>> + Send + 'static + use<> {
+        self.hcall_async("door_take_events", move |host| host.take_events(sid, generation, events, lang))
     }
 }
 

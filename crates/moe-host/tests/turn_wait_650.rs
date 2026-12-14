@@ -102,3 +102,19 @@ fn a_result_of_an_old_connection_is_dropped() {
     std::thread::sleep(Duration::from_millis(400));
     assert!(running(&h), "a stale result never closes the new connection's turn");
 }
+
+/// Card #650, measurement (`cargo test -p moe-host --test turn_wait_650 -- --ignored --nocapture`): the time for the Host to apply 3000
+/// small chunks, one message each against batches of 256. Only the actor's side of the round trip: the shell's UI hop comes on top of each message.
+#[test]
+#[ignore = "timing"]
+fn timing_one_by_one_against_batches() {
+    for (name, size) in [("one by one", 1usize), ("batches of 256", 256)] {
+        let (_actor, h, generation) = actor(Duration::from_secs(30));
+        let start = std::time::Instant::now();
+        for from in (0..3000usize).step_by(size) {
+            let part: Vec<Event> = (from..(from + size).min(3000)).map(|i| chunk(&format!("{i} "))).collect();
+            h.test_call_quiet("take", move |host| host.take_events(1, generation, part, moe_i18n::Lang::detect())).unwrap();
+        }
+        println!("{name}: {:?} for 3000 chunks, {} messages", start.elapsed(), 3000usize.div_ceil(size));
+    }
+}

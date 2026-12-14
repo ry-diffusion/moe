@@ -58,6 +58,16 @@ impl Host {
         Some((effects, applied))
     }
 
+    /// A batch of agent events from connection `generation`, folded in order as one actor message (card #650): what the shell had already
+    /// drained from the agent's channel. `None` when a newer connection took over (the whole batch is refused, as one event is); else the
+    /// Host's effects and the fold of each event, in the order they arrived.
+    pub fn take_events(&mut self, sid: u64, generation: u64, events: Vec<Event>, lang: moe_i18n::Lang) -> Option<Vec<(Vec<UiEffect>, crate::connect::Applied)>> {
+        if !crate::connect::is_current_connection(&self.sessions, sid, generation) {
+            return None;
+        }
+        Some(events.into_iter().filter_map(|ev| self.take_event(sid, generation, ev, lang)).collect())
+    }
+
     /// First phase of an agent event: updates the live plan limits (Claude's and Codex's rate limits) and returns the UI
     /// effects the event asks for, in the order the shell runs them. Does not touch the transcript.
     pub fn observe_agent_event(&mut self, sid: u64, ev: &Event) -> Vec<UiEffect> {
@@ -128,6 +138,27 @@ mod tests {
         assert!(h.profile_limits.contains_key(&(AgentKind::Claude, None)));
         let ok = Event::Update(json!({"update": {"sessionUpdate": "session_info_update", "_meta": {"moe": {"rateLimit": {"status": "allowed"}}}}}));
         assert_eq!(h.observe_agent_event(1, &ok), vec![]);
+    }
+
+    fn texts(h: &Host) -> Vec<String> {
+        h.sessions[0].t.items.iter().filter_map(|i| if let moe_core::Item::Agent { text, .. } = i { Some(text.clone()) } else { None }).collect()
+    }
+
+    /// Card #650: a batch of chunks folds to the same transcript as the same chunks one at a time, and a stale generation refuses it whole.
+    #[test]
+    fn a_batch_folds_like_one_event_at_a_time_and_a_stale_generation_refuses_it() {
+        let chunk = |i: usize| Event::Update(json!({"update": {"sessionUpdate": "agent_message_chunk", "content": {"type": "text", "text": format!("{i} ")}}}));
+        let lang = moe_i18n::Lang::detect();
+        let (mut one, mut batch) = (host(), host());
+        let generation = one.sessions[0].connection.generation();
+        for i in 0..500 {
+            one.take_event(1, generation, chunk(i), lang);
+        }
+        let results = batch.take_events(1, generation, (0..500).map(chunk).collect(), lang).expect("current generation");
+        assert_eq!(results.len(), 500);
+        assert_eq!(texts(&one), texts(&batch));
+        assert_eq!(batch.turn_wait_taken(1), 500);
+        assert!(batch.take_events(1, generation + 1, vec![chunk(0)], lang).is_none());
     }
 
     #[test]

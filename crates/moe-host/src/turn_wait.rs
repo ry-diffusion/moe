@@ -62,6 +62,11 @@ impl TurnWait {
 }
 
 impl Host {
+    /// Events taken on the session's current connection (tests).
+    pub fn turn_wait_taken(&self, sid: u64) -> u64 {
+        self.turn_wait.taken.get(&sid).map_or(0, |e| e.1)
+    }
+
     /// One more event of connection `generation` was taken and folded.
     pub(crate) fn event_taken(&mut self, sid: u64, generation: u64) {
         self.turn_wait.count(sid, generation);
