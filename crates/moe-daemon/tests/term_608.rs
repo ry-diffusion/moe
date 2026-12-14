@@ -389,7 +389,6 @@ fn open_with_pid(c: &mut Conn) -> (u32, u32, String) {
 }
 
 #[test]
-#[ignore = "hangs in Pty::drop waiting for the shell after close (card #640)"]
 fn open_type_see_the_output_resize_and_close() {
     let rig = Rig::new();
     let (device, token) = rig.pair(Scope::Control, "laptop");
@@ -427,6 +426,24 @@ fn open_type_see_the_output_resize_and_close() {
         "{:?}",
         rig.auth.audit_lines(50)
     );
+}
+
+#[test]
+fn closing_a_stream_whose_shell_floods_the_tty_finishes_in_under_two_seconds() {
+    // Card #640: a shell with output queued on the tty cannot exit until it drains; the drop used to wait for it while holding the master.
+    let rig = Rig::new();
+    let (device, token) = rig.pair(Scope::Control, "laptop");
+    let mut c = rig.connect(&token);
+    let (s, shell, mut seen) = open_with_pid(&mut c);
+    type_line(&mut c, s, "yes");
+    read_until(&mut c, s, &mut seen, "the flood", |t| t.contains("y\r\ny\r\ny\r\n"));
+    std::thread::sleep(Duration::from_millis(300));
+    let t = Instant::now();
+    c.mux.close(s);
+    c.flush();
+    wait_streams(&rig, &device, 0);
+    assert!(t.elapsed() < Duration::from_secs(2), "the close took {:?}", t.elapsed());
+    wait_gone(shell, "the closed stream");
 }
 
 #[test]
