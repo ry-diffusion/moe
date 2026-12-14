@@ -13,6 +13,7 @@ pub mod last_view;
 pub mod motion;
 pub mod nav;
 pub mod platform;
+pub mod scale;
 pub mod shimmer;
 pub mod spinner;
 pub mod status;

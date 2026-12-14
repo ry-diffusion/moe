@@ -200,6 +200,7 @@ impl Moe {
             let (cmds, sel, mark) = (snap.cmds.clone(), snap.sel, snap.mark);
             let mut list = v_flex()
                 .id("slash-list")
+                .debug_selector(|| "slash-list".into())
                 .mb(z(6.))
                 .p(z(4.))
                 .rounded(z(12.))
@@ -216,6 +217,7 @@ impl Moe {
                 list = list.child(
                     h_flex()
                         .id(eid("slash", n as u64))
+                        .debug_selector(move || format!("slash-{n}"))
                         .gap(z(10.))
                         .px(z(10.))
                         .py(z(6.))
