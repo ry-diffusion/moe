@@ -1,0 +1,287 @@
+//! Moe's motion, in one place (card #620). Every spring, duration and travel distance of the app is named here;
+//! a screen never writes its own curve. `scripts/check-motion.sh` greps the other files for inline curves.
+//!
+//! The springs follow SwiftUI: a `response` (the period, in seconds) and a damping ratio (1.0 = no bounce).
+//! They run on gpui's `with_spring`, so they are interruptible (a retarget in mid-flight continues from the
+//! current position and velocity, with no jump) and they stop asking for frames the moment they settle: nothing
+//! animates, and nothing re-renders, once a transition is over.
+//!
+//! Reduce motion (the macOS accessibility setting, mirrored in [`Motion`]) turns every transition into a short
+//! fade: no offset, no scale, no height change. gpui's own `cx.reduce_motion()` is left alone on purpose: it jumps
+//! straight to the end state, with no fade at all.
+
+use std::time::Duration;
+
+use gpui::{
+    Animation, AnimationExt as _, AnyElement, App, Global, IntoElement, SpringAnimation, SpringConfig, Styled, px,
+};
+
+/// A SwiftUI-style spring: `response` is the period in seconds, `damping` the ratio (1.0 = critically damped).
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Spring {
+    pub response: f32,
+    pub damping: f32,
+}
+
+impl Spring {
+    /// Unit mass: stiffness = (2π/response)², damping = 2·ratio·(2π/response).
+    pub fn config(self) -> SpringConfig {
+        let w = std::f32::consts::TAU / self.response;
+        SpringConfig::new(w * w, 2. * self.damping * w, 1.)
+    }
+}
+
+/// ~0.35 s, no bounce: things that come in and go out (dialogs, popovers, menus, banners, chat lines, tabs).
+pub const SMOOTH: Spring = Spring { response: 0.35, damping: 1.0 };
+/// ~0.25 s with a slight bounce, only where the gesture asks for it (a tool card's height).
+pub const SNAPPY: Spring = Spring { response: 0.25, damping: 0.85 };
+
+/// The only fade under reduce motion.
+pub const REDUCED_FADE: Duration = Duration::from_millis(150);
+
+/// Dialogs, sheets and confirmations settle from this far above (GPUI cannot scale a plain element).
+pub const SETTLE_DISTANCE: f32 = 4.;
+/// Popovers and menus slide in from their origin by this much.
+pub const SLIDE_DISTANCE: f32 = 6.;
+/// A new chat line rises by this much.
+pub const RISE_DISTANCE: f32 = 6.;
+/// Toasts and banners come from this far above.
+pub const BANNER_DISTANCE: f32 = 10.;
+
+/// What a transition does besides the fade.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Kind {
+    /// Dialogs, sheets, confirmations: fade + settle from above.
+    Settle,
+    /// Popovers and menus: fade + a small slide from the origin (below the trigger → in place).
+    Slide,
+    /// A new chat line: fade + a small rise.
+    Rise,
+    /// Toasts and banners: fade + drop from above.
+    Banner,
+    /// Tab switch: fade only.
+    Crossfade,
+}
+
+impl Kind {
+    /// The vertical travel at the start; positive = starts below its place.
+    pub fn distance(self) -> f32 {
+        match self {
+            Kind::Settle => -SETTLE_DISTANCE,
+            Kind::Slide => -SLIDE_DISTANCE,
+            Kind::Rise => RISE_DISTANCE,
+            Kind::Banner => -BANNER_DISTANCE,
+            Kind::Crossfade => 0.,
+        }
+    }
+
+    pub fn spring(self) -> Spring {
+        SMOOTH
+    }
+}
+
+/// One frame of a transition: what to apply to the element.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Frame {
+    pub opacity: f32,
+    /// Vertical offset in points (0 at rest).
+    pub dy: f32,
+}
+
+/// The frame at spring `phase` (0 = hidden, 1 = shown; a bouncy spring may pass 1). Under `reduce` only the fade is kept.
+pub fn frame(kind: Kind, phase: f32, reduce: bool) -> Frame {
+    let opacity = phase.clamp(0., 1.);
+    if reduce {
+        return Frame { opacity, dy: 0. };
+    }
+    Frame { opacity, dy: kind.distance() * (1. - phase) }
+}
+
+/// The user's motion preference. A global so a surface reads it where it renders.
+#[derive(Clone, Copy, Debug, Default)]
+pub struct Motion {
+    pub reduce: bool,
+}
+
+impl Global for Motion {}
+
+impl Motion {
+    pub fn reduce(cx: &App) -> bool {
+        cx.try_global::<Motion>().is_some_and(|m| m.reduce)
+    }
+
+    pub fn set_reduce(cx: &mut App, reduce: bool) {
+        cx.set_global(Motion { reduce });
+    }
+}
+
+/// `el` fades (and moves, per `kind`) in when it first appears under `id`. Keep the id stable while it is on screen:
+/// the spring's state lives under it. Nothing is requested once it has settled.
+pub fn enter<E: Styled + IntoElement + 'static>(el: E, id: impl Into<gpui::ElementId>, kind: Kind, cx: &App) -> AnyElement {
+    let id = id.into();
+    if Motion::reduce(cx) {
+        return el
+            .with_animation(id, Animation::new(REDUCED_FADE), |el, t| {
+                let f = frame(Kind::Crossfade, t, true);
+                #[cfg(test)]
+                tests::LAST.with(|l| l.set(Some(f)));
+                el.opacity(f.opacity)
+            })
+            .into_any_element();
+    }
+    el.with_spring(id, SpringAnimation::new(kind.spring().config()).to(true).from(false).with_epsilon(0.002), move |el, phase| {
+        let f = frame(kind, phase.0, false);
+        #[cfg(test)]
+        tests::LAST.with(|l| l.set(Some(f)));
+        el.opacity(f.opacity).relative().top(px(f.dy))
+    })
+    .into_any_element()
+}
+
+/// Like [`enter`], but follows `shown` in both directions (an exit runs the same spring back; a retarget keeps its velocity).
+pub fn toggle<E: Styled + IntoElement + 'static>(el: E, id: impl Into<gpui::ElementId>, kind: Kind, shown: bool, cx: &App) -> AnyElement {
+    let id = id.into();
+    if Motion::reduce(cx) {
+        let (from, to) = if shown { (0., 1.) } else { (1., 0.) };
+        return el
+            .with_animation(gpui::ElementId::NamedChild(std::sync::Arc::new(id), if shown { "in" } else { "out" }.into()), Animation::new(REDUCED_FADE), move |el, t| el.opacity(from + (to - from) * t))
+            .into_any_element();
+    }
+    el.with_spring(id, SpringAnimation::new(kind.spring().config()).to(shown).from(false).with_epsilon(0.002), move |el, phase| {
+        let f = frame(kind, phase.0, false);
+        el.opacity(f.opacity).relative().top(px(f.dy))
+    })
+    .into_any_element()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use gpui::{Context, InteractiveElement as _, ParentElement as _, Render, Window, div};
+    use std::{cell::Cell, rc::Rc};
+
+    thread_local! {
+        pub(super) static LAST: Cell<Option<Frame>> = const { Cell::new(None) };
+    }
+
+    struct Probe {
+        renders: Rc<Cell<usize>>,
+        kind: Kind,
+        shown: bool,
+    }
+
+    impl Render for Probe {
+        fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+            self.renders.set(self.renders.get() + 1);
+            let body = div().id("body").size(px(40.));
+            div().child(if self.shown { enter(body, "probe", self.kind, cx).into_any_element() } else { div().into_any_element() })
+        }
+    }
+
+    /// Runs frames until nothing asks for another one; returns how many it took.
+    fn drive(vcx: &mut gpui::VisualTestContext) -> usize {
+        for n in 0..400 {
+            vcx.executor().advance_clock(Duration::from_millis(16));
+            vcx.run_until_parked();
+            if vcx.update(Window::simulate_next_frame) == 0 {
+                return n;
+            }
+        }
+        panic!("the transition never finished");
+    }
+
+    fn run(kind: Kind, reduce: bool) -> (Frame, Frame, usize, usize, usize) {
+        LAST.with(|l| l.set(None));
+        let mut out = None;
+        let mut cx = gpui::TestAppContext::single();
+        cx.update(|cx| Motion::set_reduce(cx, reduce));
+        let renders = Rc::new(Cell::new(0));
+        let r = renders.clone();
+        let (_, vcx) = cx.add_window_view(move |_, _| Probe { renders: r, kind, shown: true });
+        let first = LAST.with(Cell::get).expect("rendered once");
+        let frames = drive(vcx);
+        let last = LAST.with(Cell::get).unwrap();
+        let after_done = renders.get();
+        for _ in 0..30 {
+            vcx.executor().advance_clock(Duration::from_millis(50));
+            vcx.run_until_parked();
+            assert_eq!(vcx.update(Window::simulate_next_frame), 0, "no frame requested after it ends");
+        }
+        out.replace((first, last, frames, after_done, renders.get()));
+        out.unwrap()
+    }
+
+    #[test]
+    fn every_kind_starts_hidden_ends_at_rest_and_stops_rendering() {
+        for kind in [Kind::Settle, Kind::Slide, Kind::Rise, Kind::Banner] {
+            let (first, last, frames, done, later) = run(kind, false);
+            assert_eq!(first.opacity, 0., "{kind:?} starts hidden");
+            assert_eq!(first.dy, kind.distance(), "{kind:?} starts offset");
+            assert_eq!(last, Frame { opacity: 1., dy: 0. }, "{kind:?} ends at rest");
+            assert!(frames > 5, "{kind:?} animates over several frames, got {frames}");
+            assert_eq!(done, later, "{kind:?} re-renders nothing after it ends");
+        }
+    }
+
+    #[test]
+    fn reduce_motion_renders_only_a_fade() {
+        for kind in [Kind::Settle, Kind::Slide, Kind::Rise, Kind::Banner] {
+            let (first, last, _, done, later) = run(kind, true);
+            assert_eq!((first.opacity, first.dy), (0., 0.), "{kind:?}: starts transparent, in place");
+            assert_eq!(last, Frame { opacity: 1., dy: 0. });
+            assert_eq!(done, later);
+        }
+    }
+
+    #[test]
+    fn springs_match_swiftui_response() {
+        let (w, z) = SMOOTH.config().canonical();
+        assert!((w - std::f32::consts::TAU / 0.35).abs() < 1e-3 && (z - 1.).abs() < 1e-4);
+        let (_, z) = SNAPPY.config().canonical();
+        assert!((z - 0.85).abs() < 1e-4);
+    }
+
+    #[test]
+    fn smooth_has_no_overshoot_and_settles_near_response() {
+        let c = SMOOTH.config();
+        let mut s = gpui::SpringState::default();
+        let mut max = 0f32;
+        for _ in 0..120 {
+            s = c.step(s, 1., 1. / 120.);
+            max = max.max(s.position);
+        }
+        assert!(max <= 1.0001, "smooth never passes the target: {max}");
+        assert!(c.settle_time(gpui::SpringState::default(), 1., 0.002).as_secs_f32() < 0.9);
+    }
+
+    #[test]
+    fn snappy_bounces_a_little() {
+        let c = SNAPPY.config();
+        let mut s = gpui::SpringState::default();
+        let mut max = 0f32;
+        for _ in 0..120 {
+            s = c.step(s, 1., 1. / 120.);
+            max = max.max(s.position);
+        }
+        assert!(max > 1.0 && max < 1.05, "slight bounce, got {max}");
+    }
+
+    #[test]
+    fn reduce_motion_is_fade_only() {
+        for kind in [Kind::Settle, Kind::Slide, Kind::Rise, Kind::Banner, Kind::Crossfade] {
+            for p in [0., 0.3, 0.7, 1.] {
+                let f = frame(kind, p, true);
+                assert_eq!(f.dy, 0., "{kind:?} has no offset under reduce motion");
+                assert_eq!(f.opacity, p);
+            }
+        }
+    }
+
+    #[test]
+    fn frames_end_at_rest() {
+        for kind in [Kind::Settle, Kind::Slide, Kind::Rise, Kind::Banner, Kind::Crossfade] {
+            assert_eq!(frame(kind, 1., false), Frame { opacity: 1., dy: 0. });
+            assert_eq!(frame(kind, 0., false).opacity, 0.);
+        }
+    }
+}
