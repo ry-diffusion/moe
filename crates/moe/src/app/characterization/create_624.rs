@@ -33,7 +33,7 @@ fn the_idea_becomes_a_plan_and_nothing_is_written_before_the_yes(cx: &mut TestAp
     // The folder appears between the plan and the yes: it is refused and left alone.
     std::fs::create_dir_all(&folder).unwrap();
     std::fs::write(folder.join("mine"), "x").unwrap();
-    m.update(vcx, |m, cx| m.create_confirm(cx));
+    m.update(vcx, super::super::Moe::create_confirm);
     vcx.run_until_parked();
     m.read_with(vcx, |m, _| {
         let c = m.create.as_ref().unwrap();
@@ -45,7 +45,7 @@ fn the_idea_becomes_a_plan_and_nothing_is_written_before_the_yes(cx: &mut TestAp
 #[gpui::test]
 fn leaving_the_screen_closes_it_and_the_menu_has_the_entry(cx: &mut TestAppContext) {
     let (m, vcx) = moe(cx);
-    m.update(vcx, |m, cx| m.open_create(cx));
+    m.update(vcx, super::super::Moe::open_create);
     m.update(vcx, |m, cx| m.navigate(Screen::NewChat, cx));
     assert!(m.read_with(vcx, |m, _| m.create.is_none() && m.current_screen() == Screen::NewChat));
     for lang in [moe_i18n::Lang::En, moe_i18n::Lang::PtBr] {

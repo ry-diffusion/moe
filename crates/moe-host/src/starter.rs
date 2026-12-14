@@ -3,8 +3,8 @@
 //! for the plan, shows it, and creates the folder after the user says yes.
 //!
 //! The Roblox layout is Rojo's own `place` template (rojo-rbx/rojo `assets/project-templates/place`, rojo 7.7): a
-//! `default.project.json` that maps `src/shared`, `src/server` and `src/client` to ReplicatedStorage, ServerScriptService
-//! and StarterPlayerScripts, with Luau files (`.luau`; `init.server.luau` is a Script, `init.client.luau` a LocalScript).
+//! `default.project.json` that maps `src/shared`, `src/server` and `src/client` to `ReplicatedStorage`, `ServerScriptService`
+//! and `StarterPlayerScripts`, with Luau files (`.luau`; `init.server.luau` is a `Script`, `init.client.luau` a `LocalScript`).
 //! `rojo serve` listens on port 34872 by default (rojo.space/docs/v7/project-format, `servePort`).
 
 use std::io::{Read as _, Write as _};
@@ -85,7 +85,7 @@ pub fn free_name(parent: &Path, name: &str) -> String {
     if !parent.join(name).exists() {
         return name.to_string();
     }
-    (2..).map(|n| format!("{name}-{n}")).find(|c| !parent.join(c).exists()).unwrap_or_else(|| name.to_string())
+    (2..1000).map(|n| format!("{name}-{n}")).find(|c| !parent.join(c).exists()).unwrap_or_else(|| name.to_string())
 }
 
 /// Where new projects go unless the user changes it: `~/Moe`, or the folder saved in the settings.
@@ -282,12 +282,11 @@ impl crate::host::Host {
         for c in &plan.cards {
             let (title, spec) = (plan.text(&i, c.title), plan.text(&i, c.spec));
             let card = moe_db::NewCard { project: key.clone(), title: title.clone(), spec, ..Default::default() };
-            match crate::store::with("starter card", |db| db.add_card(&card)) {
-                Some(id) => {
-                    tracing::info!(id, %title, "starter card opened");
-                    cards.push(title);
-                }
-                None => tracing::warn!(%title, "starter card not saved"),
+            if let Some(id) = crate::store::with("starter card", |db| db.add_card(&card)) {
+                tracing::info!(id, %title, "starter card opened");
+                cards.push(title);
+            } else {
+                tracing::warn!(%title, "starter card not saved");
             }
         }
         Ok(Created { folder, plan: plan.clone(), cards })
@@ -397,7 +396,7 @@ fn studio_installed() -> bool {
 fn rojo_installed() -> bool {
     let exe = if cfg!(windows) { "rojo.exe" } else { "rojo" };
     let home = moe_db::home_dir();
-    let mut dirs: Vec<PathBuf> = std::env::var_os("PATH").map(|p| std::env::split_paths(&p).collect()).unwrap_or_default();
+    let mut dirs: Vec<PathBuf> = std::env::var_os("PATH").map_or_default(|p| std::env::split_paths(&p).collect());
     dirs.extend([".rokit/bin", ".aftman/bin", ".foreman/bin", ".cargo/bin"].map(|d| home.join(d)));
     dirs.extend(["/opt/homebrew/bin", "/usr/local/bin"].map(PathBuf::from));
     dirs.iter().any(|d| d.join(exe).is_file())
@@ -414,7 +413,7 @@ fn rojo_plugin_file() -> Option<PathBuf> {
     std::fs::read_dir(dir?).ok()?.flatten().map(|e| e.path()).find(|p| p.file_name().is_some_and(|n| n.to_string_lossy().to_lowercase().contains("rojo")))
 }
 
-/// True when something answers Rojo's `/api/rojo` on this port with HTTP 200 (the body is MessagePack since 7.7, so only the status is read).
+/// True when something answers Rojo's `/api/rojo` on this port with HTTP 200 (the body is `MessagePack` since 7.7, so only the status is read).
 pub fn rojo_serving(port: u16) -> bool {
     let addr = SocketAddr::from(([127, 0, 0, 1], port));
     let Ok(mut s) = TcpStream::connect_timeout(&addr, Duration::from_millis(400)) else { return false };
@@ -467,7 +466,7 @@ mod tests {
         assert!(p.steps.contains(&"plan-roblox-tools") && p.steps.contains(&"plan-roblox-you"));
         assert_eq!(p.cards.len(), 3);
         assert_eq!(SetupId::for_kind(Kind::Roblox).len(), 5);
-        assert!(SetupId::for_kind(Kind::Site).is_empty());
+        assert_eq!(SetupId::for_kind(Kind::Site), []);
     }
 
     #[test]

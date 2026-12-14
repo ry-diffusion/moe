@@ -170,7 +170,7 @@ impl Moe {
         self.discover_worktrees(folder.clone(), cx);
         // The orchestrator starts with the idea, what Moe did and the cards: nothing else to type.
         let brief = starter::brief(&created.plan, &self.i18n, &created.cards);
-        let _ = self.spawn_coordinator(folder, Some(brief), cx);
+        self.spawn_coordinator(folder, Some(brief), cx).detach();
         let ids = SetupId::for_kind(created.plan.kind);
         if let Some(c) = &mut self.create {
             c.error = None;
