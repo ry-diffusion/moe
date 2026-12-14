@@ -3,7 +3,7 @@
 //! [`AvatarState`] is pure (no window, no clock): feed it events and `step(dt)`, read a [`Pose`]. Every expression
 //! channel is a [`SpringValue`] on [`SMOOTH`] or [`SNAPPY`] from `motion.rs`, so a change of mood in mid-flight
 //! continues from where the chibi is instead of jumping. [`AvatarView`] runs it: frames only while something moves
-//! (30 fps while she acts, 15 and 10 during the short bursts of idle and sleep). Idle and asleep she *rests*: after
+//! (30 fps while she acts; 15 fps for a blink, 12 for a tilt and 8 for the z z z, only during the bursts). Idle and asleep she *rests*: after
 //! [`REST_AFTER`] seconds without an event she holds one frame and the frame timer is off; a blink every 4-8 s, now and
 //! then a head tilt, and the "z z z" of sleep every ~3 s are bursts that wake it for a moment (card #636). No frames
 //! while the window is not visible, none under Reduce motion, where the expression changes and nothing else does. [`still`] draws one expression with no state at all, for the
@@ -40,7 +40,7 @@ pub const SLEEP_AFTER: f32 = 90.;
 /// Idle without an event for this long: she stops breathing and holds the rest frame.
 pub const REST_AFTER: f32 = 5.;
 /// Sleeping: one burst of "z z z" lasts this long, then she rests for [`ZZZ_GAP`].
-const ZZZ_BURST: f32 = 1.8;
+const ZZZ_BURST: f32 = 1.4;
 const ZZZ_GAP: f32 = 3.0;
 /// How long Happy and Sad last before she settles back to idle.
 const HAPPY_FOR: f32 = 2.6;
@@ -97,6 +97,8 @@ pub struct AvatarState {
     rng: u64,
     blink_in: f32,
     blink_for: f32,
+    /// The blink in flight is the first of a double one.
+    blink_double: bool,
     tilt_in: f32,
     tilt_for: f32,
     tilt_to: f32,
@@ -124,6 +126,7 @@ impl AvatarState {
             rng: seed | 1,
             blink_in: 2.,
             blink_for: 0.,
+            blink_double: false,
             tilt_in: 5.,
             tilt_for: 0.,
             tilt_to: 0.,
@@ -260,11 +263,13 @@ impl AvatarState {
         }
     }
 
-    /// Time between frames for the mood: 30 fps while she acts, 15 idle, 10 asleep.
+    /// Time between frames for the mood: 30 fps while she acts, 15/12 fps in an idle burst, 8 asleep.
     pub fn frame_interval(&self) -> Duration {
         match self.mood {
+            // A head tilt is slow: 12 fps shows it as smooth as 15 and costs a fifth less. A blink needs its 15.
+            Mood::Idle if self.blink_for <= 0. => Duration::from_millis(83),
             Mood::Idle => Duration::from_millis(66),
-            Mood::Sleeping => Duration::from_millis(100),
+            Mood::Sleeping => Duration::from_millis(125),
             _ => Duration::from_millis(33),
         }
     }
@@ -285,18 +290,21 @@ impl AvatarState {
                     if !self.parked {
                         self.blink_in -= dt;
                         if self.blink_in <= 0. && self.blink_for <= 0. {
-                            self.blink_for = 0.14;
+                            self.blink_for = 0.1;
                             self.blink_in = 4. + self.rand() * 4.;
-                            // Sometimes a double blink.
-                            if self.rand() < 0.2 {
+                            // Sometimes a double blink (never two in a row).
+                            let second = self.blink_double;
+                            self.blink_double = false;
+                            if !second && self.rand() < 0.2 {
                                 self.blink_in = 0.35;
+                                self.blink_double = true;
                             }
                         }
                         self.tilt_in -= dt;
                         if self.tilt_in <= 0. && self.tilt_for <= 0. {
-                            self.tilt_for = 1.0 + self.rand() * 0.6;
+                            self.tilt_for = 0.7 + self.rand() * 0.4;
                             self.tilt_to = if self.rand() < 0.5 { -0.13 } else { 0.13 };
-                            self.tilt_in = 12. + self.rand() * 14.;
+                            self.tilt_in = 40. + self.rand() * 40.;
                         }
                     }
                     if self.tilt_for > 0. {
@@ -396,8 +404,11 @@ impl AvatarState {
         }
         if self.blink_for > 0. {
             self.blink_for -= dt;
-            if self.mood == Mood::Idle {
-                set(&mut t, Ch::EyeOpen, 0.);
+            if self.mood == Mood::Idle && !self.reduced {
+                // A blink is two crisp frames (shut, open), not a spring: the cheapest burst that still reads as a blink.
+                let v = if self.blink_for > 0. { 0. } else { 1. };
+                self.ch[Ch::EyeOpen as usize].snap(v);
+                set(&mut t, Ch::EyeOpen, v);
             }
         }
         t
@@ -423,7 +434,8 @@ impl AvatarState {
         for c in springs {
             self.ch[c as usize].step(t[c as usize], c.spring(), dt);
         }
-        self.settled = self.ch.iter().zip(t).all(|(c, v)| c.settled(v));
+        // Within a hair of the target is settled: the last 1% is invisible and costs half a second of frames.
+        self.settled = self.ch.iter().zip(t).all(|(c, v)| (c.pos - v).abs() < 0.012 && c.vel.abs() < 0.15);
     }
 
     /// Lands every channel on its target at once.
@@ -681,18 +693,14 @@ impl AvatarView {
             return Tick::Stop;
         }
         if self.state.at_rest() {
-            return match self.state.rest_wait() {
-                Some(wait) => {
-                    self.resting = true;
-                    Tick::Rest(wait)
-                }
-                None => {
-                    // Parked: nothing is due until an event (its render starts the timer again).
-                    self.resting = false;
-                    self.ticking = false;
-                    Tick::Stop
-                }
-            };
+            if let Some(wait) = self.state.rest_wait() {
+                self.resting = true;
+                return Tick::Rest(wait);
+            }
+            // Parked: nothing is due until an event (its render starts the timer again).
+            self.resting = false;
+            self.ticking = false;
+            return Tick::Stop;
         }
         self.resting = false;
         Tick::Frame(self.state.frame_interval())

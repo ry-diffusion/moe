@@ -66,3 +66,21 @@ Measure: `python3 -I spikes/avatar-lab/measure.py <helper> <model.inp>`.
 Inochi2D. It is the only one that fits an open repo end to end. Next: render at a face crop, release-build
 the CPU numbers, replace PNG-over-stdout by raw RGBA or shared memory, and an ADR before any of it enters moe.
 Live2D stays a later optional plugin if the user wants ready-made models and accepts the licence.
+
+## Card #636: the chibi rests when nothing happens
+
+The 15 fps breathing and the endless 10 fps sleep loop cost 7-8% of a core in a debug build. Now `AvatarState` has a
+*rest frame*: idle, 5 s after the last event (mood change, text, un-parking) she stops breathing and holds one frame,
+and `AvatarView` stops stepping frames. What wakes the timer for a moment: a two-frame blink every 4-8 s (never two
+double blinks in a row), a head tilt every 40-80 s, and the "z z z" of sleep (a 1.4 s burst, then ~3 s at rest). The
+view sleeps on a one-shot timer until the next burst is due; an event bumps an epoch so a task asleep on a long timer is
+replaced at once. Thinking, speaking, happy and sad are untouched (30 fps, never at rest).
+
+Only one chibi animates: the biggest on screen (the hero beats the footer; a conversation's chibi beats the footer on a
+tie). The others are *parked*: idle they hold the rest frame, no blinks, no breathing; they still react to events.
+The tessellated paths of the rest frame are cached in the view (`RestPaths`), keyed by pose, character, accent and
+position, so a re-render at rest paints the same paths instead of tessellating again.
+
+Measured (debug build, sandbox HOME, empty screen, window visible, machine under load ~4): 60 s average 3.4-3.75% of a
+core. The same build with the chibi forced to never animate measures 3.2-3.45%, so the chibi now costs about 0.3 points
+(it was 5+); the rest is the app's other redraws (the composer's caret blink, a full-window draw each time).
