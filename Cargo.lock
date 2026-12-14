@@ -5620,6 +5620,7 @@ dependencies = [
  "signal-hook",
  "smol",
  "subtle",
+ "sysinfo",
  "tracing",
  "tracing-subscriber",
  "tungstenite",

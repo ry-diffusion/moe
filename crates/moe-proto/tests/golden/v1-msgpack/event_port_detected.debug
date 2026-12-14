@@ -9,5 +9,6 @@ Envelope {
         process: Some(
             "node",
         ),
+        session: None,
     },
 }

@@ -114,7 +114,7 @@ impl Config {
 }
 
 mod server {
-    use std::collections::HashMap;
+    use std::collections::{HashMap, HashSet};
     use std::io::ErrorKind;
     use std::net::{IpAddr, Ipv4Addr, SocketAddr, TcpListener, TcpStream};
     use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
@@ -131,7 +131,8 @@ mod server {
     use tungstenite::{Error as WsError, Message, WebSocket};
 
     use super::{Access, BindError, Config, MAX_CONNECTIONS, MAX_FRAME, ROUTES, ensure_loopback};
-    use crate::audit::AuditResult;
+    use crate::audit::{AuditEntry, AuditResult};
+    use crate::ports::{Dropped, Ports};
     use crate::auth::{AdminError, Auth, AuthError, PairError, Session};
     use crate::policy::{self, Scope};
     use crate::secret::sha256_hex;
@@ -471,6 +472,10 @@ mod server {
         let mut asked: HashMap<RequestId, Pending> = HashMap::new();
         let mut looked = Instant::now();
         let mut mux = Mux::new(&session.device_id, cfg.streams.clone(), registry.clone());
+        // Forwarded ports (card #607): what this connection has told its client is listening, and whether the device may forward at all.
+        let ports = cfg.streams.ports.clone();
+        let mut told: HashSet<(u16, u32)> = HashSet::new();
+        let mut can_forward = session.scope_now().is_ok_and(|s| s == Scope::Control);
         let mut waiting = POLL;
         loop {
             if stop.load(Ordering::Acquire) {
@@ -485,6 +490,10 @@ mod server {
                     && match session.scope_now() {
                         Err(_) => true,
                         Ok(scope) => {
+                            can_forward = scope == Scope::Control;
+                            if !can_forward {
+                                audit_dropped(&auth, ports.drop_device(&session.device_id, "downgraded"));
+                            }
                             for (event, kind) in mux.enforce(scope) {
                                 auth.audit_for(&session, "stream_close", AuditResult::Denied, Some(format!("stream:{kind}")), None);
                                 hub.tell(client.client_id(), event, now_ms());
@@ -493,6 +502,7 @@ mod server {
                         }
                     });
             if revoked {
+                audit_dropped(&auth, ports.drop_device(&session.device_id, "revoked"));
                 if !mux.is_empty() {
                     auth.audit_for(&session, "stream_close", AuditResult::Denied, Some(format!("streams:{}", mux.len())), Some("revoked".into()));
                 }
@@ -501,6 +511,14 @@ mod server {
             }
             if due {
                 looked = Instant::now();
+            }
+            // Ports: an allow whose process went is over (its streams end on this very turn); a new listener is offered, to a device that may forward.
+            let (offers, gone) = ports.refresh(false);
+            audit_dropped(&auth, gone);
+            if can_forward {
+                for o in crate::ports::unannounced(&mut told, &offers) {
+                    hub.tell(client.client_id(), Event::PortDetected { port: o.port, process: Some(o.process), session: o.session }, now_ms());
+                }
             }
             // The streams' turn: what their backends have, within the clients' credit; then what they consumed, granted back.
             let pumped = mux.pump();
@@ -595,6 +613,16 @@ mod server {
                                     deny(ErrorCode::Forbidden, AuditResult::Denied, why);
                                 } else if let Some(cwd) = policy::cwd_of(&frame.command).filter(|cwd| !inside_a_project(cfg, cwd)) {
                                     deny(ErrorCode::Forbidden, AuditResult::Denied, format!("{cwd} is not a project folder; a free-form working directory is available only on the host itself"));
+                                } else if let Some(answer) = port_command(&ports, &session.device_id, &frame.command) {
+                                    let (result, target) = match &answer {
+                                        Ok((_, target)) => (AuditResult::Ok, Some(target.clone())),
+                                        Err(_) => (AuditResult::Denied, target),
+                                    };
+                                    auth.audit_for(&session, kind, result, target, Some(digest));
+                                    tell(&client, match answer {
+                                        Ok((reply, _)) => Event::Reply { id: frame.id, reply },
+                                        Err(error) => Event::Error { id: Some(frame.id), error },
+                                    });
                                 } else if let Some(answer) = stream_command(&mut mux, scope, &frame.command) {
                                     match answer {
                                         Ok(reply) => {
@@ -646,6 +674,31 @@ mod server {
         // What the Host did not answer before this connection ended is in the log as such.
         for (_, p) in asked {
             auth.audit_for(&session, p.kind, AuditResult::Unanswered, p.target, Some(p.digest));
+        }
+    }
+
+    /// The port commands, answered here (the Host knows nothing of ports): `None` for every other command. The text is the audit target:
+    /// the port and the process, so the log says what was forwarded (ADR 0049 section 6).
+    fn port_command(ports: &Ports, device: &str, cmd: &Command) -> Option<Result<(Reply, String), ProtoError>> {
+        let off = || ProtoError::new(ErrorCode::NotAvailable, "port forwarding is off on this daemon (it is started with --forward-ports)");
+        Some(match cmd {
+            Command::ForwardPort { .. } | Command::UnforwardPort { .. } if !ports.is_on() => Err(off()),
+            Command::ForwardPort { port } => ports.allow(device, *port).map(|o| (Reply::Ack, format!("port:{}:{}", o.port, o.process))),
+            Command::UnforwardPort { port } => ports
+                .unallow(device, *port)
+                .map(|d| (Reply::Ack, format!("port:{}:{} ({})", d.port, d.process, d.why)))
+                .ok_or_else(|| ProtoError::new(ErrorCode::NotFound, format!("port {port} is not forwarded for this device"))),
+            _ => return None,
+        })
+    }
+
+    /// Ends of allows, in the audit log with the device, the port and the process.
+    fn audit_dropped(auth: &Auth, dropped: Vec<Dropped>) {
+        for d in dropped {
+            let mut e = AuditEntry::new("forward_end", AuditResult::Ok);
+            e.device_id = Some(d.device);
+            e.target = Some(format!("port:{}:{} ({})", d.port, d.process, d.why));
+            auth.audit(e);
         }
     }
 

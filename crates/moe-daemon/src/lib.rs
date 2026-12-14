@@ -13,7 +13,9 @@ pub mod devbox;
 pub mod limits;
 pub mod mcp;
 pub mod net;
+pub mod platform;
 pub mod policy;
+pub mod ports;
 mod pump;
 pub mod release;
 pub mod remote;
@@ -37,6 +39,9 @@ pub struct Options {
     /// `--listen [port]`: open the protocol server on `127.0.0.1` (`Some(0)` picks a free port). Off by default, and with no setting or
     /// environment variable that turns it on (ADR 0049 section 7.1). It opens only when at least one device is paired.
     pub listen: Option<u16>,
+    /// `--forward-ports`: offer the listening ports of the processes Moe started and forward those a device is allowed (card #607, ADR 0049
+    /// section 6). Debug builds only until the security review passes: a release build refuses to start with it.
+    pub forward_ports: bool,
 }
 
 #[derive(Debug)]
@@ -50,6 +55,8 @@ pub enum DaemonError {
     SocketInUse(PathBuf),
     Mcp(String),
     Signals(std::io::Error),
+    /// `--forward-ports` in a release build.
+    ForwardPortsDebugOnly,
 }
 
 impl std::fmt::Display for DaemonError {
@@ -61,6 +68,7 @@ impl std::fmt::Display for DaemonError {
             DaemonError::SocketInUse(p) => write!(f, "something already answers on {}: a Moe is running on this data directory", p.display()),
             DaemonError::Mcp(e) => write!(f, "sessions MCP socket: {e}"),
             DaemonError::Signals(e) => write!(f, "signal handlers: {e}"),
+            DaemonError::ForwardPortsDebugOnly => write!(f, "--forward-ports is available in debug builds only until its security review passes (card #607)"),
         }
     }
 }
@@ -80,6 +88,9 @@ pub fn log_filter(default: &str) -> tracing_subscriber::EnvFilter {
 
 /// Runs until SIGTERM or SIGINT. Prints one JSON line on stdout when ready (`{"event":"ready",...}`) and one when it has saved and is stopping.
 pub fn run(opts: &Options) -> Result<(), DaemonError> {
+    if opts.forward_ports && !cfg!(debug_assertions) {
+        return Err(DaemonError::ForwardPortsDebugOnly);
+    }
     // 1. Nothing is opened before the data directory is the one the caller expects.
     let data_dir = moe_db::data_dir();
     if let Some(expected) = &opts.expect_data_dir_under
@@ -136,7 +147,7 @@ pub fn run(opts: &Options) -> Result<(), DaemonError> {
     // 5b. The network server: only when asked for with `--listen`, only on loopback, and only when a device is paired (ADR 0049 section 7.1).
     let (server, refused) = match opts.listen {
         None => (None, None),
-        Some(port) => start_server(&hub, &handle, port, &data_dir),
+        Some(port) => start_server(&hub, &handle, port, &data_dir, opts.forward_ports),
     };
     println!("{}", serde_json::json!({"event": "ready", "pid": std::process::id(), "data_dir": data_dir, "socket": sock, "remote_enabled": server.is_some(), "remote_addr": server_addr(server.as_ref()), "remote_refused": refused}));
 
@@ -155,7 +166,7 @@ pub fn run(opts: &Options) -> Result<(), DaemonError> {
 }
 
 /// Opens the server, or says why not (the rules live in [`remote::open_listener`], shared with the desktop's Settings action).
-fn start_server(hub: &moe_host::hub::Hub, handle: &moe_host::actor::HostHandle, port: u16, data_dir: &std::path::Path) -> (Option<net::Server>, Option<String>) {
+fn start_server(hub: &moe_host::hub::Hub, handle: &moe_host::actor::HostHandle, port: u16, data_dir: &std::path::Path, forward_ports: bool) -> (Option<net::Server>, Option<String>) {
     let refuse = |why: String| {
         tracing::warn!("--listen given, but no listener is opened: {why}");
         (None, Some(why))
@@ -165,7 +176,12 @@ fn start_server(hub: &moe_host::hub::Hub, handle: &moe_host::actor::HostHandle, 
         Err(e) => return refuse(format!("the device store did not open: {e}")),
     };
     let auth = auth::Auth::new(db, auth::system_clock(), auth::AuthConfig::default(), Some(cli::audit_file(data_dir)));
-    match remote::open_listener(hub, remote::roots_of(handle), port, &auth) {
+    let mut streams = streams::StreamsConfig::default();
+    if forward_ports {
+        tracing::warn!("--forward-ports: ports of the processes Moe started can be forwarded to a device that was allowed them (debug build, security review pending)");
+        streams.ports = ports::Ports::new(ports::holders(), ports::DEFAULT_INTERVAL);
+    }
+    match remote::open_listener_with(hub, remote::roots_of(handle), port, &auth, streams) {
         Ok(s) => (Some(s), None),
         Err(e) => refuse(e.to_string()),
     }

@@ -35,10 +35,16 @@ impl std::fmt::Display for Refusal {
 
 /// Opens the `/v1` server on `127.0.0.1:port` (0 = a free port), only when at least one device is paired.
 pub fn open_listener(hub: &Hub, roots: RootsFn, port: u16, auth: &Arc<Auth>) -> Result<Server, Refusal> {
+    open_listener_with(hub, roots, port, auth, crate::streams::StreamsConfig::default())
+}
+
+/// [`open_listener`] with the streams the server serves (the daemon's `--forward-ports` passes forwarded ports here).
+pub fn open_listener_with(hub: &Hub, roots: RootsFn, port: u16, auth: &Arc<Auth>, streams: crate::streams::StreamsConfig) -> Result<Server, Refusal> {
     if auth.device_count() == 0 {
         return Err(Refusal::NoDevice);
     }
     let mut cfg = Config::new(auth.clone(), Role::Main);
+    cfg.streams = streams;
     cfg.project_roots = Some(roots);
     net::start(hub.clone(), port, cfg).map_err(|e| Refusal::Bind(e.to_string()))
 }
