@@ -237,7 +237,7 @@ pub(super) fn open_image_dialog(
                             .small()
                             .icon(Icon::empty().path(ph!("arrow-square-out")))
                             .label(open_l)
-                            .on_click(move |_, _, cx| super::artifacts::open_image(&im_open, cx)),
+                            .on_click(move |_, _, cx| moe_ui::artifacts::open_image(&im_open, cx)),
                     )
                     .child(
                         Button::new("img-dlg-dl")

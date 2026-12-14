@@ -10,6 +10,7 @@ pub mod file_chip;
 pub mod group_chat;
 pub mod kit;
 pub mod mirror;
+pub mod artifacts;
 pub mod avatar;
 pub mod chat;
 pub mod avatar_art;

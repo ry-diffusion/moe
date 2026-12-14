@@ -18,7 +18,6 @@ use crate::theme::{Pal, z};
 use crate::theme::{SP_1, SP_2, SP_3, SP_4, SP_6, RAD_MD, ROW_LIST, TXT_BASE, GLYPH_MD};
 use moe_proto::SessionRead;
 
-mod artifacts;
 pub(crate) mod avatars;
 mod ask;
 mod bands;
@@ -54,22 +53,22 @@ mod sidebar_top;
 mod tools;
 
 use popovers::ContextPopover;
-use artifacts::ImgPreview;
+use moe_ui::artifacts::ImgPreview;
 use popovers::LimitRow;
-use artifacts::artifact_icon;
+use moe_ui::artifacts::artifact_icon;
 use chrome::cds_icon_btn;
-use artifacts::chart_view;
+use moe_ui::artifacts::chart_view;
 use popovers::context_ring;
 use popovers::context_ring_img;
-use artifacts::diff_view;
+use moe_ui::artifacts::diff_view;
 use markdown::leading_card_id;
 use moe_ui::chat::legacy_error_text;
-use artifacts::mermaid_view;
+use moe_ui::artifacts::mermaid_view;
 use popovers::render_limit_rows;
 use popovers::session_context_usage;
 use tools::steps_summary;
-use artifacts::svg_for_theme;
-use artifacts::svg_view;
+use moe_ui::artifacts::svg_for_theme;
+use moe_ui::artifacts::svg_view;
 use tools::tool_label;
 
 // Workspace dimensions shared by the rail, toolbar, and transcript.

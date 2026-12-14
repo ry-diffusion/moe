@@ -1,19 +1,25 @@
+//! The artifacts of a conversation (card #659): the chart, SVG, mermaid and diff views a message draws, the artifact's card in the chat, the
+//! side panel that shows one, and the image thumbnail's hover card. The card and the panel are `impl Ui`: what they do to the shell (show an
+//! artifact) goes through [`ShellActions`], and the pane layout they read comes through [`ShellReads`].
+
 use std::sync::Arc;
 
-use gpui::{AnyElement, Context, FontWeight, IntoElement, ObjectFit, Render, SharedString, Window, div, img};
-use gpui::component::button::Button;
-use gpui::component::menu::PopupMenuItem;
+use gpui::component::button::{Button, ButtonVariants as _};
+use gpui::component::menu::{DropdownMenu as _, PopupMenuItem};
 use gpui::component::text::TextView;
-use gpui::component::{Icon, h_flex, v_flex};
-use moe_core::{Artifact, ChartKind, ChartSpec, Diff, Img};
+use gpui::component::{h_flex, v_flex, ActiveTheme as _, Icon, Sizable as _};
+use gpui::{div, img, prelude::*, AnyElement, Context, FontWeight, ObjectFit, Render, SharedString, Window};
+use moe_core::{ph, Artifact, ChartKind, ChartSpec, Diff, Img};
+use moe_i18n::I18n;
+use moe_proto::SessionRead;
 
-use crate::app::Moe;
-use crate::ph;
-use crate::theme::{Pal, z};
-use crate::theme::{SP_1, SP_2, SP_3, SP_4, RAD_SM, RAD_MD, RAD_LG, ROW_LIST, ROW_MAIN, TXT_SM, TXT_MD, TXT_BASE};
-use super::*;
+use crate::kit::{eid, icon};
+use crate::shell::{ShellActions, ShellReads};
+use crate::theme::{z, Pal};
+use crate::theme::{RAD_LG, RAD_MD, RAD_SM, ROW_LIST, ROW_MAIN, SP_1, SP_2, SP_3, SP_4, TXT_BASE, TXT_MD, TXT_SM};
+use crate::ui::Ui;
 
-pub(super) fn artifact_icon(kind: &str) -> &'static str {
+pub fn artifact_icon(kind: &str) -> &'static str {
     match kind {
         "chart" => ph!("database"),
         "svg" | "mermaid" => ph!("tree-structure"),
@@ -24,7 +30,7 @@ pub(super) fn artifact_icon(kind: &str) -> &'static str {
 }
 
 /// Native chart (gpui-component plots): bar, line, area or pie.
-pub(super) fn chart_view(c: &ChartSpec, key: u64, p: &Pal) -> AnyElement {
+pub fn chart_view(c: &ChartSpec, key: u64, p: &Pal) -> AnyElement {
     use gpui::component::chart::{AreaChart, BarChart, LineChart, PieChart};
     let data = c.points.clone();
     let palette = [p.acc, p.green, p.amber, p.red, gpui::hsla(0.6, 0.55, 0.55, 1.), gpui::hsla(0.75, 0.45, 0.6, 1.)];
@@ -57,7 +63,7 @@ pub(super) fn chart_view(c: &ChartSpec, key: u64, p: &Pal) -> AnyElement {
 
 /// An SVG drawn as an image (no scripts: GPUI rasterizes it).
 /// Keeps a mod SVG's `prefers-color-scheme: dark` rules only in dark mode (resvg ignores media queries).
-pub(super) fn svg_for_theme(src: &str, dark: bool) -> String {
+pub fn svg_for_theme(src: &str, dark: bool) -> String {
     const KEY: &str = "@media (prefers-color-scheme:dark){";
     let Some(i) = src.find(KEY) else { return src.to_string() };
     let start = i + KEY.len();
@@ -75,13 +81,13 @@ pub(super) fn svg_for_theme(src: &str, dark: bool) -> String {
     format!("{}{}{}", &src[..i], if dark { &src[start..end] } else { "" }, &src[end + 1..])
 }
 
-pub(super) fn svg_view(src: &str, max: f32) -> AnyElement {
+pub fn svg_view(src: &str, max: f32) -> AnyElement {
     let image = std::sync::Arc::new(gpui::Image::from_bytes(gpui::ImageFormat::Svg, src.as_bytes().to_vec()));
     img(image).max_w(z(max)).max_h(z(max)).object_fit(ObjectFit::Contain).into_any_element()
 }
 
 /// Mermaid source, shown as code (native rendering is not there yet; the browser button draws it).
-pub(super) fn mermaid_view(src: &str, p: &Pal, mono: SharedString) -> AnyElement {
+pub fn mermaid_view(src: &str, p: &Pal, mono: SharedString) -> AnyElement {
     v_flex()
         .w_full()
         .rounded(z(RAD_MD))
@@ -93,7 +99,7 @@ pub(super) fn mermaid_view(src: &str, p: &Pal, mono: SharedString) -> AnyElement
 }
 
 /// Hover card for a thumbnail: the picture up to 320 px, aspect ratio kept.
-pub(super) struct ImgPreview(pub(super) Arc<gpui::Image>, pub(super) Pal);
+pub struct ImgPreview(pub Arc<gpui::Image>, pub Pal);
 
 impl Render for ImgPreview {
     fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
@@ -103,12 +109,12 @@ impl Render for ImgPreview {
 }
 
 /// Full size: Moe has no overlay to reuse, so the system viewer opens the picture.
-pub(super) fn open_image(image: &Img, cx: &gpui::App) {
+pub fn open_image(image: &Img, cx: &gpui::App) {
     let ext = match image.mime.as_str() { "image/jpeg" => "jpg", "image/gif" => "gif", "image/webp" => "webp", _ => "png" };
     let dir = std::env::temp_dir().join("moe-images");
     let path = dir.join(format!("{:x}.{ext}", image.bytes.iter().fold(image.bytes.len(), |h, b| h.wrapping_mul(31).wrapping_add(*b as usize))));
     match std::fs::create_dir_all(&dir).and_then(|()| std::fs::write(&path, &*image.bytes)) {
-        Ok(()) => drop(moe_ui::platform::platform(cx).open_path(path.as_os_str())),
+        Ok(()) => drop(crate::platform::platform(cx).open_path(path.as_os_str())),
         Err(e) => tracing::warn!(error = %e, "image not written"),
     }
 }
@@ -119,12 +125,12 @@ fn open_in_browser(content: &str, kind: &str, cx: &gpui::App) {
     let path = dir.join(format!("{:x}.{}", content.len() ^ content.bytes().fold(0usize, |h, b| h.wrapping_mul(31).wrapping_add(b as usize)), if kind == "svg" { "svg" } else { "html" }));
     let r = std::fs::create_dir_all(&dir).and_then(|()| std::fs::write(&path, content));
     match r {
-        Ok(()) => drop(moe_ui::platform::platform(cx).open_path(path.as_os_str())),
+        Ok(()) => drop(crate::platform::platform(cx).open_path(path.as_os_str())),
         Err(e) => tracing::warn!(error = %e, "artifact not written"),
     }
 }
 
-pub(super) fn diff_view(df: &Diff, path: String, p: &Pal) -> impl IntoElement {
+pub fn diff_view(df: &Diff, path: String, p: &Pal) -> impl IntoElement {
     let old: Vec<&str> = df.old.as_deref().unwrap_or("").lines().collect();
     let new: Vec<&str> = df.new.lines().collect();
     let removed: Vec<String> = old.iter().filter(|l| !new.contains(l)).take(40).map(|l| format!("- {l}")).collect();
@@ -138,15 +144,21 @@ pub(super) fn diff_view(df: &Diff, path: String, p: &Pal) -> impl IntoElement {
         .children(added.into_iter().map(move |l| div().px(z(SP_3)).bg(p.green.opacity(0.10)).text_color(p.green).child(l)))
 }
 
-impl Moe {
-    pub(super) fn artifact_card(&self, s: &dyn SessionRead, id: &str, version: u32, p: &Pal, cx: &mut Context<Self>) -> AnyElement {
+/// The artifact the pane shows: the one picked, else the newest.
+fn selected_artifact<'a>(reads: &impl ShellReads, session: &'a dyn SessionRead) -> Option<&'a Artifact> {
+    reads.layout_of(session.id()).and_then(|l| l.artifact.as_ref())
+        .and_then(|(id, v)| session.transcript().artifact(id, *v))
+        .or_else(|| session.transcript().artifacts.last())
+}
+
+impl Ui {
+    pub fn artifact_card<V: ShellActions>(&self, i: &I18n, reads: &impl ShellReads, s: &dyn SessionRead, id: &str, version: u32, p: &Pal, cx: &mut Context<V>) -> AnyElement {
         let Some(a) = s.transcript().artifact(id, Some(version)) else { return div().into_any_element() };
-        let i = &self.i18n;
         let p = *p;
         let (sid, id2) = (s.id(), id.to_string());
-        let open = self.layout_of(sid).is_some_and(|layout| {
+        let open = reads.layout_of(sid).is_some_and(|layout| {
             layout.shows(crate::tiles::Pane::Artifact)
-                && self.selected_artifact(s).is_some_and(|a| a.id == id && a.version == version)
+                && selected_artifact(reads, s).is_some_and(|a| a.id == id && a.version == version)
         });
         h_flex()
             .id(SharedString::from(format!("art-{sid}-{id}-{version}")))
@@ -168,27 +180,20 @@ impl Moe {
                     .child(div().truncate().text_size(z(TXT_BASE)).font_weight(FontWeight::MEDIUM).child(a.title.clone()))
                     .child(div().text_size(z(TXT_MD)).text_color(p.subtle).child(format!("{} · v{}", i.t(&format!("art-{}", a.kind)), a.version))),
             )
-            .on_click(cx.listener(move |this, _, _, cx| {
+            .on_click(cx.listener(move |this: &mut V, _, _, cx| {
                 this.show_artifact(sid, id2.clone(), Some(version), cx);
             }))
             .into_any_element()
     }
 
-    fn selected_artifact<'a>(&self, session: &'a dyn SessionRead) -> Option<&'a Artifact> {
-        self.layout_of(session.id()).and_then(|l| l.artifact.as_ref())
-            .and_then(|(id, v)| session.transcript().artifact(id, *v))
-            .or_else(|| session.transcript().artifacts.last())
-    }
-
     /// The session artifact inside the same resizable dock as the other panes.
-    pub(crate) fn artifact_panel(&self, sid: u64, p: &Pal, cx: &mut Context<Self>) -> Option<AnyElement> {
-        let s = self.sessions().get(sid)?;
-        let a = self.selected_artifact(s)?;
+    pub fn artifact_panel<V: ShellActions>(&self, i: &I18n, reads: &impl ShellReads, sid: u64, p: &Pal, cx: &mut Context<V>) -> Option<AnyElement> {
+        let s = reads.sessions().get(sid)?;
+        let a = selected_artifact(reads, s)?;
         let versions: Vec<u32> = s.transcript().artifacts.iter().filter(|x| x.id == a.id).map(|x| x.version).collect();
         let mut seen = std::collections::HashSet::new();
         let artifacts: Vec<_> = s.transcript().artifacts.iter().rev().filter(|x| seen.insert(&x.id))
             .map(|x| (x.id.clone(), x.title.clone(), x.id == a.id)).collect();
-        let i = &self.i18n;
         let p = *p;
         let mono = cx.theme().mono_font_family.clone();
         let body: AnyElement = match a.kind.as_str() {
@@ -232,7 +237,7 @@ impl Moe {
                                     for (id, title, checked) in &artifacts {
                                         let (e, id) = (artifact_entity.clone(), id.clone());
                                         menu = menu.item(PopupMenuItem::new(title.clone()).checked(*checked).on_click(move |_, _, cx| {
-                                            e.update(cx, |m, cx| m.show_artifact(sid, id.clone(), None, cx));
+                                            e.update(cx, |m: &mut V, cx| m.show_artifact(sid, id.clone(), None, cx));
                                         }));
                                     }
                                     menu
@@ -245,7 +250,7 @@ impl Moe {
                                     for &v in versions.iter().rev() {
                                         let (e, id) = (version_entity.clone(), cid.clone());
                                         menu = menu.item(PopupMenuItem::new(format!("v{v}")).checked(v == active_version).on_click(move |_, _, cx| {
-                                            e.update(cx, |m, cx| m.show_artifact(sid, id.clone(), Some(v), cx));
+                                            e.update(cx, |m: &mut V, cx| m.show_artifact(sid, id.clone(), Some(v), cx));
                                         }));
                                     }
                                     menu

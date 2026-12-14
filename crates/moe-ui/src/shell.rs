@@ -35,6 +35,8 @@ pub trait ShellActions: Sized + 'static {
     fn fill_composer(&mut self, text: String, window: &mut Window, cx: &mut Context<Self>);
     /// A design chip was clicked: open that element in the Design tab.
     fn design_open_ref(&mut self, meta: &moe_core::DesignMeta, window: &mut Window, cx: &mut Context<Self>);
+    /// A click on an artifact: show it (the version, or the newest) in the artifact pane.
+    fn show_artifact(&mut self, sid: u64, id: String, version: Option<u32>, cx: &mut Context<Self>);
     /// The popover shown over a card link, built when asked (it needs the shell's data now, the app context to be made).
     fn card_tooltip(&self, id: i64) -> Option<Box<dyn FnOnce(&mut App) -> AnyView>>;
 }
@@ -49,4 +51,6 @@ pub trait ShellReads {
     fn items_of<'a>(&'a self, s: &'a dyn SessionRead) -> ItemWindow<'a>;
     /// How many cards of `project` sit in `lane` (the orchestrator's welcome shows the board's counts).
     fn lane_count(&self, project: &Path, lane: &str) -> usize;
+    /// The panes `sid` shows (the artifact pane reads which artifact is picked).
+    fn layout_of(&self, sid: u64) -> Option<&crate::tiles::Layout>;
 }

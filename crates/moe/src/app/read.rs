@@ -27,6 +27,10 @@ impl moe_ui::shell::ShellReads for Moe {
     fn lane_count(&self, project: &std::path::Path, lane: &str) -> usize {
         self.door_lane_count(project, lane)
     }
+
+    fn layout_of(&self, sid: u64) -> Option<&moe_ui::tiles::Layout> {
+        Moe::layout_of(self, sid)
+    }
 }
 
 #[cfg(test)]

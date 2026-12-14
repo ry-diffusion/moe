@@ -152,6 +152,10 @@ impl moe_ui::shell::ShellActions for Moe {
         Moe::open_card_ref(self, id, cx);
     }
 
+    fn show_artifact(&mut self, sid: u64, id: String, version: Option<u32>, cx: &mut Context<Self>) {
+        Moe::show_artifact(self, sid, id, version, cx);
+    }
+
     fn design_open_ref(&mut self, meta: &moe_core::DesignMeta, window: &mut Window, cx: &mut Context<Self>) {
         Moe::design_open_ref(self, meta, window, cx);
     }

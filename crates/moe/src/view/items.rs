@@ -219,7 +219,7 @@ impl Moe {
                     })
                     .into_any_element()
             }
-            Item::Artifact { id, version } => self.artifact_card(s, id, *version, &p, cx),
+            Item::Artifact { id, version } => self.ui.artifact_card(&self.i18n, self, s, id, *version, &p, cx),
             Item::Compact { done: false, idle, .. } => h_flex()
                 .gap(z(SP_2))
                 .text_size(z(TXT_BASE))

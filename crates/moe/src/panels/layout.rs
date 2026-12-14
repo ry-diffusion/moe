@@ -349,7 +349,7 @@ impl Moe {
             Pane::Tasks => self.tasks_panel(sid, p, cx),
             Pane::Design => self.design_panel(sid, p, window, cx),
             Pane::Resources => self.resources_panel(p, cx),
-            Pane::Artifact => self.artifact_panel(sid, p, cx).unwrap_or_else(|| div().into_any_element()),
+            Pane::Artifact => self.ui.artifact_panel(&self.i18n, self, sid, p, cx).unwrap_or_else(|| div().into_any_element()),
             Pane::Plugin => self.plugin_view_panel(sid, plugin_views, p, cx),
             Pane::Chat => div().into_any_element(),
         }
