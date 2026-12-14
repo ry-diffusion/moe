@@ -84,9 +84,4 @@ impl Moe {
         self.restore_scroll = None;
         moe_ui::last_view::restore_scroll(&self.list, mark, rows, items);
     }
-
-    /// Where the list is now, in transcript items (the rows' absolute start), for [`Self::note_scroll`].
-    pub(crate) fn scroll_mark_of(&self, rows: &[(usize, usize)], items: usize) -> Option<ScrollMark> {
-        moe_ui::last_view::scroll_mark_of(&self.list, rows, items)
-    }
 }

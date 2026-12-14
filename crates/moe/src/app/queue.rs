@@ -111,6 +111,35 @@ impl Moe {
 }
 
 impl moe_ui::shell::ShellActions for Moe {
+    fn ui_mut(&mut self) -> &mut moe_ui::ui::Ui {
+        &mut self.ui
+    }
+
+    fn sync_open_session_mirror(&mut self, cx: &mut Context<Self>) {
+        if self.session_client.is_some() {
+            if let Some(key) = self.current_id().and_then(|id| self.sessions().get(id).map(|s| s.key().to_string())) {
+                self.want_items.borrow_mut().insert(key); // the open conversation: its newest page is fetched now
+            }
+            self.sync_session_mirror(cx);
+        }
+    }
+
+    fn ask_older(&mut self, sid: u64) -> bool {
+        Moe::ask_older(self, sid)
+    }
+
+    fn recompute_chat_find(&mut self, jump_first: bool, cx: &mut Context<Self>) {
+        Moe::recompute_chat_find(self, jump_first, cx);
+    }
+
+    fn apply_restore_scroll(&mut self, sid: u64, rows: &[(usize, usize)], items: usize) {
+        Moe::apply_restore_scroll(self, sid, rows, items);
+    }
+
+    fn note_scroll(&mut self, key: &str, mark: moe_ui::last_view::ScrollMark, cx: &mut Context<Self>) {
+        Moe::note_scroll(self, key, mark, cx);
+    }
+
     fn queue_action(&mut self, sid: u64, mid: u64, op: moe_ui::shell::QueueOp, window: &mut Window, cx: &mut Context<Self>) {
         use moe_ui::shell::QueueOp;
         let action = match op {

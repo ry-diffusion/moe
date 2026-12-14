@@ -62,7 +62,7 @@ use popovers::session_context_usage;
 use moe_ui::artifacts::svg_for_theme;
 
 // Workspace dimensions shared by the rail, toolbar, and transcript.
-const COLUMN: f32 = 744.;
+const COLUMN: f32 = moe_ui::chat::COLUMN;
 
 const GUTTER: f32 = SP_6;
 

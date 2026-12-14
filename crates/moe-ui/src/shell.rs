@@ -17,6 +17,18 @@ pub enum QueueOp {
 
 /// The shell's actions the chat view triggers. `Self` is the entity the views are drawn for (`Context<Self>`).
 pub trait ShellActions: Sized + 'static {
+    /// The screen state, to write (the list's bookkeeping, the find bar, the follow flag).
+    fn ui_mut(&mut self) -> &mut crate::ui::Ui;
+    /// The open session's mirror catches up with the events and pages that arrived since the last frame (the open conversation's newest page is wanted).
+    fn sync_open_session_mirror(&mut self, cx: &mut Context<Self>);
+    /// Asks for the page before the mirror's window of `sid` (once); true when the window has older items.
+    fn ask_older(&mut self, sid: u64) -> bool;
+    /// ⌘F: search again over the rows the chat shows.
+    fn recompute_chat_find(&mut self, jump_first: bool, cx: &mut Context<Self>);
+    /// The restored chat's rows are built: scroll to where the reader was (once).
+    fn apply_restore_scroll(&mut self, sid: u64, rows: &[(usize, usize)], items: usize);
+    /// The chat on screen is scrolled to `mark`: remember it (and write it once the reader stops).
+    fn note_scroll(&mut self, key: &str, mark: crate::last_view::ScrollMark, cx: &mut Context<Self>);
     /// A button of a queued message (card #648).
     fn queue_action(&mut self, sid: u64, mid: u64, op: QueueOp, window: &mut Window, cx: &mut Context<Self>);
     /// ⌘F: the next or previous match.
@@ -63,6 +75,24 @@ pub trait ShellActions: Sized + 'static {
 /// Reads only, no `&mut`: a screen that is `impl Ui` takes `&impl ShellReads` next to its own `&Ui`, so a test can hand it a fake and the
 /// shell never has to be a `gpui` entity to be read. What a read needs to warm (textures, segments) lives in the `Ui` itself.
 pub trait ShellReads {
+    /// The screen state, to read.
+    fn ui(&self) -> &crate::ui::Ui;
+    /// The language of the texts.
+    fn i18n(&self) -> &moe_i18n::I18n;
+    /// The chat's list.
+    fn list(&self) -> &gpui::ListState;
+    /// The ⌘F bar's input.
+    fn chat_find_input(&self) -> &gpui::Entity<gpui::component::input::InputState>;
+    /// The session on screen.
+    fn current_id(&self) -> Option<u64>;
+    /// The chat's rows of a session (item ranges), walked again only when its items change.
+    fn chat_rows(&self, s: &dyn SessionRead) -> std::rc::Rc<Vec<(usize, usize)>>;
+    /// What changes when [`Self::items_of`] changes: `(from the mirror, revision)`.
+    fn items_rev(&self, s: &dyn SessionRead) -> (bool, u64);
+    /// The name of a project folder.
+    fn project_name(&self, project: &Path) -> String;
+    /// The name of the working folder a new conversation starts in (the hero says it).
+    fn cwd_name(&self) -> String;
     /// The sessions the screens read.
     fn sessions(&self) -> &dyn SessionsRead;
     /// The items of a session: the mirror's window when it holds the session, else the session's own transcript. Absolute indices.

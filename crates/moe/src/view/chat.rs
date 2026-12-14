@@ -7,7 +7,7 @@ use moe_core::{Img, Item};
 use crate::app::Moe;
 use crate::spinner::ispinner;
 use crate::theme::{Pal, z};
-use crate::theme::{SP_4, RAD_MD, TXT_MD, TXT_HEAD};
+use crate::theme::{SP_4, TXT_MD, TXT_HEAD};
 use super::*;
 use moe_proto::client::ItemWindow;
 
@@ -35,136 +35,14 @@ pub(super) use moe_ui::chat::joined_in;
 pub(crate) use moe_ui::chat::{arrivals, list_splice};
 
 impl Moe {
-    /// The hero of a new conversation (the `Ui` draws it; the working folder's name comes from here).
-    fn hero_view(&self, p: &Pal, cx: &mut Context<Self>) -> AnyElement {
-        self.ui.hero(&self.i18n, self.cwd.file_name().map_or_default(|n| n.to_string_lossy().into_owned()), p, cx)
-    }
-
+    /// The chat of the open session (the `Ui` draws it; see [`moe_ui::Ui::chat`]).
     pub(super) fn chat(&mut self, p: &Pal, gutter: gpui::Pixels, cx: &mut Context<Self>) -> AnyElement {
-        // The mirror catches up with the events and pages that arrived since the last frame.
-        if self.session_client.is_some() {
-            if let Some(key) = self.current_id().and_then(|id| self.sessions().get(id).map(|s| s.key().to_string())) {
-                self.want_items.borrow_mut().insert(key); // the open conversation: its newest page is fetched now
-            }
-            self.sync_session_mirror(cx);
-        }
-        let Some(sid) = self.current_id() else { return self.hero_view(p, cx) };
-        let Some(s) = self.sessions().get(sid) else { return self.hero_view(p, cx) };
-        if !s.transcript_loaded() {
-            return v_flex().flex_1().items_center().justify_center().child(div().text_color(p.muted).child(self.i18n.t("loading-conversation"))).into_any_element();
-        }
-        self.ui.avatar_sync(self, s, cx);
-        let win = self.items_of(s);
-        let (n_items, skey) = (win.len(), s.key().to_string());
-        if win.is_empty() && !s.connecting() {
-            return self.hero_view(p, cx);
-        }
-        // An orchestrator nobody has talked to yet (or just /clear-ed): its own welcome.
-        if s.role() == "coordinator" && !s.running() && !s.connecting() && win.iter().all(|it| matches!(it, Item::User { system: Some(_), .. })) {
-            let cwd = s.cwd().to_path_buf();
-            return self.ui.orchestrator_empty(&self.i18n, self, cwd.clone(), self.project_name(&cwd), p, cx);
-        }
-        let gutter_px = gutter;
-        let p = *p;
-        let _g = crate::slow::guard("chat render");
-        let rows = {
-            let _g = crate::slow::guard("transcript_rows");
-            self.chat_rows(s)
-        }; // once per transcript change; the row builder below reuses it
-        let key = (sid, self.thinking_expanded, self.view_mode);
-        let (from_mirror, rev) = self.items_rev(s);
-        let revealed = self.tick_reveals(s, moe_ui::motion::Motion::reduce(cx), self.ui.reveal_clock.get().unwrap_or_else(std::time::Instant::now));
-        let queued_now = s.queued().filter(|m| m.system.is_none()).count();
-        {
-            let _g = crate::slow::guard("list_sync");
-            let items = self.items_of(s);
-            let tail_kinds = rows.iter().rev().take(moe_ui::chat::MAX_ARRIVALS).map(|&(start, _)| (start, moe_ui::chat::RowKind::of(&items[start]))).collect();
-            let items_len = items.len();
-            self.ui.sync_chat_list(&self.list, moe_ui::chat::ChatFrame { sid, key, from_mirror, rev, rows: &rows, items_len, tail_kinds, queued_now, revealed });
-        }
-        self.apply_restore_scroll(sid, &rows, n_items);
-        if self.ui.chat_find_open && self.ui.chat_find_wait {
-            // ⌘F looks through the whole transcript: fetch the older pages (one at a time) and search again when they are all here.
-            if !self.ask_older(sid) {
-                self.ui.chat_find_wait = false;
-                self.recompute_chat_find(true, cx);
-            }
-        }
-        // Scrolling up drops the tail-follow (list does it); reaching the bottom again brings it back.
-        self.ui.follow = self.list.is_following_tail();
-        if let Some(mark) = self.scroll_mark_of(&rows, n_items) {
-            self.note_scroll(&skey, mark, cx);
-        }
-        let p_copy = p;
-        let tip_latest = self.i18n.t("chat-latest");
-        // Only the rows in (or near) the viewport are built, so a long transcript costs what's visible.
-        let body = gpui::list(
-            self.list.clone(),
-            cx.processor(move |this, ix: usize, _window, cx| {
-                if this.sessions().get(sid).is_none() {
-                    return div().into_any_element();
-                }
-                tracing::trace!(row = ix, of = rows.len(), "transcript row built");
-                let is_match = this.ui.chat_find_open && this.ui.chat_find_matches.contains(&ix);
-                let is_active_match = this.ui.chat_find_open && this.ui.chat_find_matches.get(this.ui.chat_find_idx) == Some(&ix);
-                let fresh = rows.get(ix).is_some_and(|&(start, _)| this.ui.fresh_rows.borrow().get(&(sid, start)).is_some_and(|t| t.elapsed() < moe_ui::motion::ENTER_WINDOW));
-                let inner = match rows.get(ix) {
-                    Some(&(start, end)) => {
-                        let row = this.chat_row(sid, start, end, ix == 0, &p, cx);
-                        let settling = rows.get(ix).is_some_and(|&(start, _)| this.ui.dequeued_rows.borrow().get(&(sid, start)).is_some_and(|t| t.elapsed() < moe_ui::motion::ENTER_WINDOW));
-                        let row = if settling {
-                            div().w_full().child(row).with_animation(eid("row-dq", sid << 32 | rows[ix].0 as u64), moe_ui::motion::timed(moe_ui::motion::PANEL), |el, v| el.opacity(0.6 + 0.4 * v)).into_any_element()
-                        } else { row };
-                        let row = if fresh { moe_ui::motion::enter(div().w_full().child(row), eid("row-in", sid << 32 | start as u64), moe_ui::motion::Kind::Rise, cx) } else { row };
-                        // The top row of a window that is not the whole transcript: scrolling here asks for the page before it.
-                        if ix == 0 && this.ask_older(sid) { this.ui.chat_older_header(&this.i18n, row, &p) } else { row }
-                    }
-                    None => this.chat_footer(sid, &p, cx),
-                };
-                // A group chat is a channel, not a column: its messages use the whole width (card #647).
-                let wide = this.is_group_chat(sid);
-                div().w_full().flex().justify_center().child(
-                    v_flex()
-                        .w_full()
-                        .when(!wide, |d| d.max_w(z(COLUMN) + gutter_px * 2.))
-                        .px(if wide { z(0.) } else { gutter_px })
-                        .when(is_match, |d| {
-                            d.rounded(z(RAD_MD))
-                                .bg(p.amber.opacity(if is_active_match { 0.14 } else { 0.06 }))
-                                .border_1()
-                                .border_color(p.amber.opacity(if is_active_match { 0.55 } else { 0.22 }))
-                        })
-                        .child(inner),
-                ).into_any_element()
-            }),
-        )
-        .w_full()
-        .h_full();
-        let find_bar = self.ui.chat_find_bar(&self.chat_find, &p_copy, cx);
-        let latest = self.ui.chat_latest_button(tip_latest, &p_copy, cx);
-        v_flex().relative().flex_1().min_h_0()
-            .child(div().id("chat").flex_1().min_h_0().child(body))
-            .when_some(find_bar, gpui::ParentElement::child)
-            .when_some(latest, gpui::ParentElement::child)
-            .into_any_element()
-    }
-
-    /// Builds one transcript row (an item, or a run of tool calls): warms its images and markdown, then the `Ui` draws it.
-    fn chat_row(&mut self, sid: u64, start: usize, end: usize, first: bool, p: &Pal, cx: &mut Context<Self>) -> AnyElement {
-        // Lazily warm only this row's uncached images and Agent markdown segments (the `Ui` reads what is missing and keeps what it warms).
-        let warmth = self.ui.row_warmth(self, sid, start, end);
-        self.ui.warm_row(warmth);
-        self.ui.chat_row(self, &self.i18n, sid, start, end, first, p, cx)
+        moe_ui::Ui::chat(self, p, gutter, cx)
     }
 
     /// The seed of the thinking verbs: the session and its latest user message (by absolute index, so paging does not change it).
     pub(crate) fn thinking_seed(&self, s: &dyn moe_proto::SessionRead) -> u64 {
         moe_ui::chat::thinking_seed(self.items_of(s), s.id())
-    }
-
-    /// Last list row: the "thinking" indicator and queued messages (the `Ui` draws it).
-    fn chat_footer(&self, sid: u64, p: &Pal, cx: &mut Context<Self>) -> AnyElement {
-        self.ui.chat_footer(self, &self.i18n, sid, p, cx)
     }
 
     /// The one image thumbnail (it is `impl Ui` now, card #659; this keeps the callers' spelling).
