@@ -40,6 +40,8 @@ pub use worktree::*;
 
 /// The role of an MCP caller that did not prove which session it is.
 pub const UNTRUSTED: &str = "untrusted";
+/// The MCP role of a bot helper that has no board tools (card #616, ADR 0083): never stored on a session, mapped by Host::mcp_role_of.
+pub const BOT: &str = "bot";
 
 /// Workers at once when the project has no limit of its own.
 pub const WIP_LIMIT: i64 = 3;

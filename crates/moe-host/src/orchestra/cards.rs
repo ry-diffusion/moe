@@ -8,13 +8,15 @@ use moe_acp::AgentKind;
 use moe_db::Card;
 use serde_json::{Value, json};
 
-use super::{UNTRUSTED, git};
+use super::{BOT, UNTRUSTED, git};
 
 /// matter only for `board_move`. Coordinators and chats may do all; a caller that proved no session
 /// (role `untrusted`, or anything unknown, never "all") is held to the worker's limits.
 pub fn tool_allowed(role: &str, tool: &str, from_lane: Option<&str>, to_lane: Option<&str>) -> Result<(), String> {
-    let role = if matches!(role, "coordinator" | "chat" | "side" | "worker" | "reviewer") { role } else { UNTRUSTED };
+    let role = if matches!(role, "coordinator" | "chat" | "side" | "worker" | "reviewer" | BOT) { role } else { UNTRUSTED };
     let r = match role {
+        // A bot without the board tools (card #616, ADR 0083): conversation only; it cannot touch the board, other sessions or the app.
+        BOT if matches!(tool, "spawn_worker" | "integrate" | "set_base_branch" | "board_add" | "board_move" | "board_link_design" | "start_session" | "spawn_task" | "restart_app" | "stop_session" | "dismiss_task" | "send_message") => Err(format!("this bot has no board tools and cannot call {tool}")),
         "worker" | "reviewer" | UNTRUSTED if matches!(tool, "spawn_worker" | "integrate" | "set_base_branch" | "board_add" | "board_link_design" | "start_session" | "spawn_task" | "restart_app") => Err(format!("a {role} cannot call {tool}; ask the orchestrator with a note on your card")),
         "worker" | "reviewer" if tool == "board_move" && from_lane == Some("done") => Err("this card was already integrated and is done; nothing to do, end your turn".into()),
         "worker" | UNTRUSTED if tool == "board_move" && !matches!(to_lane, Some("building" | "validating" | "needs_you")) => Err("a worker moves its card only to building, validating or needs_you".into()),

@@ -220,6 +220,10 @@ pub struct Host {
     // ---- profiles, limits and project settings (card #449, stage 3) ----
     /// Extra isolated agent account profiles (`CLAUDE_CONFIG_DIR` / `CODEX_HOME`, ADR 0018).
     pub agent_profiles: Vec<crate::accounts::AgentProfile>,
+    /// The user's bots (card #616, the setting `bots`); the built-in ones are in code (`bots::all`).
+    pub bots: Vec<crate::bots::Bot>,
+    /// The hidden sessions that answer for a bot in a conversation.
+    pub bot_helpers: Vec<crate::bot_reply::BotHelper>,
     /// Usage limits keyed by `(agent, profile_id)` (`None` = default CLI profile).
     pub profile_limits: HashMap<(moe_acp::AgentKind, Option<String>), crate::limits::PlanLimits>,
     pub limits_fetched: Option<Instant>,
@@ -354,6 +358,8 @@ impl Host {
             plugin_cards_version: 0,
             perm_rules: Vec::new(),
             agent_profiles: Vec::new(),
+            bots: Vec::new(),
+            bot_helpers: Vec::new(),
             profile_limits: HashMap::new(),
             limits_fetched: None,
             settings_inflight: false,

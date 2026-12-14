@@ -34,11 +34,17 @@ pub fn transcript_context(s: &Session) -> String {
 
 /// User and agent messages as Markdown (tools summarized by title).
 pub fn transcript_markdown(s: &Session) -> String {
-    let mut out = format!("# {}\n\n", s.display_title());
-    for it in &s.t.items {
+    format!("# {}\n\n{}", s.display_title(), items_markdown(s.t.items.iter()))
+}
+
+/// The messages of `items` as Markdown: yours, the agent's, the bots' (named, card #616) and the tools by title.
+pub fn items_markdown<'a>(items: impl Iterator<Item = &'a Item>) -> String {
+    let mut out = String::new();
+    for it in items {
         match it {
             Item::User { text, .. } => out.push_str(&format!("**You:** {text}\n\n")),
             Item::Agent { text, .. } => out.push_str(&format!("{text}\n\n")),
+            Item::BotReply { name, text, .. } => out.push_str(&format!("**@{name}:** {text}\n\n")),
             Item::Tool(t) => out.push_str(&format!("- {}\n", t.title)),
             _ => {}
         }
