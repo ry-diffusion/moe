@@ -435,7 +435,7 @@ pub struct AvatarView {
 
 impl AvatarView {
     pub fn new(who: Character, accent: Hsla, size: f32, cx: &mut Context<Self>) -> Self {
-        let mut state = AvatarState::new(0x9E37_79B9 ^ (who as u64 + 1) * 7919);
+        let mut state = AvatarState::new(0x9E37_79B9 ^ ((who as u64 + 1) * 7919));
         state.set_reduced(Motion::reduce(cx));
         Self { who, accent, size, state, ticking: false, frames: 0, visibility: None }
     }

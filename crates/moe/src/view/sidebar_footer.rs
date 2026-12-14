@@ -44,11 +44,6 @@ fn system_full_name(login: Option<&str>) -> Option<String> {
     .clone()
 }
 
-/// First letter of `name`, upper-cased, for the avatar.
-pub(super) fn initial(name: &str) -> String {
-    name.chars().next().map_or_else(String::new, |c| c.to_uppercase().to_string())
-}
-
 /// What the footer's menu does when an item is chosen.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(super) enum FooterAction {
@@ -73,7 +68,7 @@ impl Moe {
     /// The footer's avatar (card #626): the chibi of the first bot, in place of the letter. It thinks while any
     /// conversation is working and goes back to idle (and eventually to sleep) when none is.
     fn footer_avatar(&self, bot: &str, p: Pal, cx: &mut Context<Self>) -> AnyElement {
-        let busy = self.sessions().all().any(|s| s.working());
+        let busy = self.sessions().all().any(moe_proto::SessionRead::working);
         let v = self.avatar_view(super::avatars::Slot::Footer, moe_ui::avatar::Character::of_bot(bot), p.acc, 26., cx);
         v.update(cx, |v, cx| {
             use moe_ui::avatar::Mood;
@@ -178,8 +173,6 @@ mod tests {
         assert_eq!(account_name(Some("  "), Some("  "), "You"), "You");
         assert_eq!(account_name(None, None, "Você"), "Você");
         assert_eq!(account_name(None, Some("root"), "You"), "You");
-        assert_eq!(initial("Ada"), "A");
-        assert_eq!(initial(""), "");
     }
 
     #[test]

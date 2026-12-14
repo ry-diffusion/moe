@@ -107,7 +107,7 @@ struct Scene {
     tfs: Vec<Tf>,
 }
 
-const K: f32 = 0.552_284_75;
+const K: f32 = 0.552_284_8;
 
 impl Scene {
     fn push(&mut self, segs: Vec<Seg>, paint: Paint) {

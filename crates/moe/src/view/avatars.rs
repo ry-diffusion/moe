@@ -209,7 +209,7 @@ mod tests {
     #[test]
     fn opening_a_finished_session_cues_nothing() {
         let mut m = Memory::default();
-        assert!(drive(&mut m, seen(false, Some((5, 400)), true)).is_empty());
+        assert_eq!(drive(&mut m, seen(false, Some((5, 400)), true)), Vec::<Cue>::new());
     }
 
     #[test]

@@ -1,4 +1,26 @@
-# Card #626: animated bot avatars (spike results)
+# Card #626: animated bot avatars
+
+## What shipped
+
+The chibis are drawn in code (vector paths, MIT with the repo, no art files): `crates/moe-ui/src/avatar_art.rs`
+(Moe: accent-coloured hoodie, ahoge, star clip; Fujoshi: lilac, glasses, twin tails, bow, hearts when happy),
+`crates/moe-ui/src/avatar.rs` (state machine: idle, thinking, speaking, happy, sad, sleeping; every channel is a spring
+on SMOOTH/SNAPPY through `motion::SpringValue`, so transitions are interruptible) and `crates/moe/src/view/avatars.rs`
+(which character and mood, from what the session is doing). Seen in: the working line, the newest answer (still frames
+on older ones), the sidebar footer (in place of the letter) and the empty screen. Moe and Fujoshi bots are drawn; other bots
+keep their letter or emoji.
+
+Cost: a timer only while the view is visible: 30 fps while she acts, 15 idle, 10 asleep, none when the window is hidden
+or covered, none under Reduce motion (the expression changes, nothing moves).
+Measured on a debug build in a sandbox HOME, empty screen (big chibi plus footer chibi), window shown: 7-8% of a core;
+window hidden: 0.3%. Release will be well below the debug figure (paths are tessellated every frame).
+
+Art preview: `AVATAR_SVG=/tmp/sheet.svg cargo test -p moe-ui dump_sheet -- --ignored`, then open the SVG.
+
+## Research that led here (Inochi2D / Live2D / Rive)
+
+The first plan was to pick a runtime. The decision changed to art drawn in code; Inochi2D stays for #627 when there is art.
+The spike crate was removed from the branch. What it found:
 
 Only the Inochi2D path was run live. Code: `spikes/avatar-lab` (standalone crate, own lockfile, no
 workspace or moe-proto/moe-daemon change) and `crates/moe/src/avatar_lab.rs` (debug window, off unless
@@ -6,7 +28,7 @@ workspace or moe-proto/moe-daemon change) and `crates/moe/src/avatar_lab.rs` (de
 `.inp` and `.moc3`), kept outside the repo under `~/Library/Application Support/Moe/avatar-lab/models`.
 
 Run: `cd spikes/avatar-lab && cargo build`, then
-`MOE_AVATAR_LAB="<path>/Arch Chan Model.inp" MOE_AVATAR_LAB_BIN=spikes/avatar-lab/target/debug/avatar-lab moe`.
+
 Measure: `python3 -I spikes/avatar-lab/measure.py <helper> <model.inp>`.
 
 ## Comparison
