@@ -283,7 +283,9 @@ impl Moe {
                 let now = std::time::Instant::now();
                 self.fresh_rows.borrow_mut().retain(|_, t| now.duration_since(*t) < moe_ui::motion::ENTER_WINDOW);
                 for &(start, _) in gained.filter_map(|ix| rows.get(ix)) {
-                    if matches!(self.items_of(s)[start], Item::User { .. } | Item::Agent { .. }) {
+                    // Only your messages rise in: an answer arrives as its first chunk and grows, and a row wrapped in the rise kept
+                    // showing that first chunk (card #645).
+                    if matches!(self.items_of(s)[start], Item::User { .. }) {
                         self.fresh_rows.borrow_mut().insert((sid, start), now);
                     }
                 }

@@ -74,7 +74,7 @@ fn reduce_motion_still_marks_the_arrival_but_only_fades(cx: &mut gpui::TestAppCo
     });
     m.update(vcx, |_, cx| cx.notify());
     vcx.run_until_parked();
-    assert_eq!(m.update(vcx, |m, _| m.fresh_rows.borrow().len()), 2, "the question and the answer");
+    assert_eq!(m.update(vcx, |m, _| m.fresh_rows.borrow().len()), 1, "the question; an answer grows in place and does not rise (card #645)");
     frames_until_still(vcx);
 }
 
