@@ -43,6 +43,11 @@ pub fn socket_path() -> PathBuf {
     std::env::var_os("MOE_SOCK").map_or_else(platform::default_socket_path, PathBuf::from)
 }
 
+/// Whether something accepts connections on the socket at `path` (a Moe is running on it).
+pub fn socket_answers(path: &Path) -> bool {
+    UnixStream::connect(path).is_ok()
+}
+
 /// A fresh session secret: 16 random bytes as 32 hex digits. `/dev/urandom` is the source; where it
 /// is missing (Windows) the bytes come from hashing the clock, the pid and a counter, which the
 /// agents of a user's own machine cannot guess from outside but is weaker, so it is logged.

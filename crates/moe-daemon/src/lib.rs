@@ -6,6 +6,7 @@
 //! SIGTERM or SIGINT with the quit routine of the app (`lifecycle::quit_save`); holders keep running (ADR 0003).
 
 mod ask;
+mod stop;
 pub mod audit;
 pub mod auth;
 pub mod cli;
@@ -103,11 +104,11 @@ pub fn run(opts: &Options) -> Result<(), DaemonError> {
         return Err(DaemonError::InMemoryStore);
     }
     // 2. SIGTERM, SIGINT and SIGHUP are caught from here on and read by this thread at the end; the default action (dying unsaved) is gone.
-    let mut signals = signal_hook::iterator::Signals::new([signal_hook::consts::SIGTERM, signal_hook::consts::SIGINT, signal_hook::consts::SIGHUP]).map_err(DaemonError::Signals)?;
+    let mut signals = stop::StopSignals::install().map_err(DaemonError::Signals)?;
     // 3. One owner of the store; and nobody else on the sessions socket.
     let _owner = ownership::acquire(&data_dir, Owner::Daemon).map_err(DaemonError::Ownership)?;
     let sock = moe_mcp::socket_path();
-    if std::os::unix::net::UnixStream::connect(&sock).is_ok() {
+    if moe_mcp::socket_answers(&sock) {
         return Err(DaemonError::SocketInUse(sock));
     }
     tracing::info!(version = moe_core::version::full(), data_dir = %data_dir.display(), "moe-daemon starting");
@@ -153,7 +154,7 @@ pub fn run(opts: &Options) -> Result<(), DaemonError> {
     println!("{}", serde_json::json!({"event": "ready", "pid": std::process::id(), "data_dir": data_dir, "socket": sock, "remote_enabled": server.is_some(), "remote_addr": server_addr(server.as_ref()), "remote_refused": refused}));
 
     // 6. Until a signal.
-    let signal = signals.forever().next();
+    let signal = signals.wait();
     tracing::info!(?signal, "stop requested; saving");
     drop(server);
     pump.stop();

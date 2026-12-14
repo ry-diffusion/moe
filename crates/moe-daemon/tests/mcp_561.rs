@@ -46,6 +46,10 @@ impl Side {
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(dir.join(".moe")).unwrap();
         git(&dir, &["init", "-q", "-b", "main"]);
+        // The merge commit is made by the code under test, not by `git()` above: a runner without a global identity (CI) needs it in the repo.
+        for kv in [["user.name", "t"], ["user.email", "t@t"], ["commit.gpgsign", "false"]] {
+            git(&dir, &["config", kv[0], kv[1]]);
+        }
         std::fs::write(dir.join(".moe/worktree.toml"), "gates = 'sh gate.sh'\nmin_free_gb = 0\n").unwrap();
         std::fs::write(dir.join("gate.sh"), "echo ran >> ran.txt\n").unwrap();
         std::fs::write(dir.join(".gitignore"), "ran.txt\n").unwrap();

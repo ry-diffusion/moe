@@ -31,7 +31,6 @@ moe-plugins.workspace = true
 moe-proto.workspace = true
 moe-term.workspace = true
 dirs.workspace = true
-signal-hook = "0.4"
 tungstenite.workspace = true
 sha2.workspace = true
 base64.workspace = true
@@ -42,6 +41,12 @@ qrcode = { version = "0.14", default-features = false }
 ed25519-dalek = "3"
 # Card #607: the process table, to find the trees of the processes Moe started.
 sysinfo = { version = "0.31", default-features = false, features = ["system"] }
+
+[target.'cfg(unix)'.dependencies]
+signal-hook = "0.4"
+
+[target.'cfg(windows)'.dependencies]
+windows-sys = { version = "0.61", features = ["Win32_Foundation", "Win32_System_Console"] }
 
 [dev-dependencies]
 moe-daemon = { path = ".", features = ["test-streams"] }

@@ -407,19 +407,43 @@ fn connect_retry(port: u16, within: Duration) -> Result<TcpStream, Error> {
 
 /// The token in a `0600` file inside a `0700` directory; replaced atomically. The value is never logged.
 pub fn store_token(state_dir: &Path, host: &str, token: &str) -> Result<PathBuf, Error> {
-    use std::os::unix::fs::{DirBuilderExt as _, OpenOptionsExt as _, PermissionsExt as _};
     let dir = state_dir.join("devboxes");
-    std::fs::DirBuilder::new().recursive(true).mode(0o700).create(&dir).map_err(io)?;
-    std::fs::set_permissions(&dir, std::fs::Permissions::from_mode(0o700)).map_err(io)?;
+    private_dir(&dir)?;
     let name: String = host.chars().map(|c| if c.is_ascii_alphanumeric() || c == '.' || c == '-' { c } else { '_' }).collect();
     let file = dir.join(format!("{name}.token"));
     let tmp = dir.join(format!("{name}.token.tmp"));
     let _ = std::fs::remove_file(&tmp);
-    let mut f = std::fs::OpenOptions::new().write(true).create_new(true).mode(0o600).open(&tmp).map_err(io)?;
+    let mut f = create_private_file(&tmp)?;
     f.write_all(token.as_bytes()).map_err(io)?;
     f.sync_all().map_err(io)?;
     std::fs::rename(&tmp, &file).map_err(io)?;
     Ok(file)
+}
+
+/// A `0700` directory on Unix. On Windows there are no mode bits: the directory lives under the user's profile, whose ACL already keeps
+/// other users out (ADR 0021), so it is just created.
+#[cfg(unix)]
+fn private_dir(dir: &Path) -> Result<(), Error> {
+    use std::os::unix::fs::{DirBuilderExt as _, PermissionsExt as _};
+    std::fs::DirBuilder::new().recursive(true).mode(0o700).create(dir).map_err(io)?;
+    std::fs::set_permissions(dir, std::fs::Permissions::from_mode(0o700)).map_err(io)
+}
+
+#[cfg(not(unix))]
+fn private_dir(dir: &Path) -> Result<(), Error> {
+    std::fs::create_dir_all(dir).map_err(io)
+}
+
+/// A new `0600` file on Unix; on Windows a new file inheriting the profile directory's ACL (see [`private_dir`]).
+#[cfg(unix)]
+fn create_private_file(path: &Path) -> Result<std::fs::File, Error> {
+    use std::os::unix::fs::OpenOptionsExt as _;
+    std::fs::OpenOptions::new().write(true).create_new(true).mode(0o600).open(path).map_err(io)
+}
+
+#[cfg(not(unix))]
+fn create_private_file(path: &Path) -> Result<std::fs::File, Error> {
+    std::fs::OpenOptions::new().write(true).create_new(true).open(path).map_err(io)
 }
 
 /// Handshake and `ListProjects` over the tunnel with the device's token: the proof that the devbox answers and its projects appear.
@@ -472,6 +496,7 @@ mod tests {
         }
     }
 
+    #[cfg(unix)]
     #[test]
     fn the_token_file_is_0600_in_a_0700_directory() {
         use std::os::unix::fs::PermissionsExt as _;
