@@ -286,15 +286,49 @@ pub fn link_dir(src: &Path, dst: &Path) -> io::Result<()> {
     std::os::unix::fs::symlink(src, dst)
 }
 
+/// The login shell for gates: `zsh` (macOS, and the dev machines whose profile sets up cargo and sccache),
+/// else `bash`, else `/bin/sh`, each found on the search path. A fixed `/bin/zsh` does not exist on the
+/// GitHub Linux runners, and the gates then failed with "No such file or directory" (card #646).
+fn login_shell(find: impl Fn(&str) -> Option<std::path::PathBuf>) -> (std::path::PathBuf, &'static str) {
+    for name in ["zsh", "bash"] {
+        if let Some(p) = find(name) {
+            return (p, "-lc");
+        }
+    }
+    (std::path::PathBuf::from("/bin/sh"), "-c")
+}
+
 pub fn shell_command(script: &str, login: bool) -> Command {
     if login {
-        let mut c = Command::new("/bin/zsh");
-        c.args(["-lc", script]);
+        let (shell, flag) = login_shell(moe_acp::which);
+        let mut c = Command::new(shell);
+        c.args([flag, script]);
         c
     } else {
         let mut c = Command::new("/bin/sh");
         c.args(["-c", script]);
         c
+    }
+}
+
+#[cfg(test)]
+mod login_shell_tests {
+    use super::login_shell;
+    use std::path::PathBuf;
+
+    #[test]
+    fn prefers_zsh_then_bash_then_sh() {
+        let only = |names: &'static [&'static str]| move |n: &str| names.contains(&n).then(|| PathBuf::from(format!("/x/{n}")));
+        assert_eq!(login_shell(only(&["zsh", "bash"])), (PathBuf::from("/x/zsh"), "-lc"));
+        assert_eq!(login_shell(only(&["bash"])), (PathBuf::from("/x/bash"), "-lc"));
+        assert_eq!(login_shell(only(&[])), (PathBuf::from("/bin/sh"), "-c"));
+    }
+
+    #[test]
+    fn the_shell_the_gate_uses_exists_here() {
+        let c = super::shell_command("true", true);
+        let prog = PathBuf::from(c.get_program());
+        assert!(prog.is_file(), "{} must exist", prog.display());
     }
 }
 
