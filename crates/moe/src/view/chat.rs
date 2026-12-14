@@ -197,7 +197,7 @@ impl Moe {
             .justify_center()
             .gap(z(14.))
             .px(z(GUTTER))
-            .child(enter(div().flex().justify_center().child(img("moe/mark.png").size(z(56.))), eid("hero-i", 0)))
+            .child(enter(div().flex().justify_center().child(self.avatar_view(super::avatars::Slot::Hero, moe_ui::avatar::Character::Moe, p.acc, f32::from(z(120.)), cx)), eid("hero-i", 0)))
             .child(enter(div().text_center().text_size(z(26.25)).font_weight(FontWeight::SEMIBOLD).child(i.t("hero-title")), eid("hero-t", 0)))
             .child(enter(div().text_center().text_color(p.muted).child(i.ta("hero-sub-in", &[("name", self.cwd.file_name().map_or_default(|n| n.to_string_lossy().into_owned()).into())])), eid("hero-s", 0)))
             .child(h_flex().gap(z(8.)).flex_wrap().justify_center().children(sugs.iter().enumerate().map(|(n, k)| {
@@ -241,6 +241,7 @@ impl Moe {
         if !s.transcript_loaded() {
             return v_flex().flex_1().items_center().justify_center().child(div().text_color(p.muted).child(self.i18n.t("loading-conversation"))).into_any_element();
         }
+        self.avatar_sync(s, cx);
         let win = self.items_of(s);
         let (n_items, skey) = (win.len(), s.key().to_string());
         if win.is_empty() && !s.connecting() {
@@ -514,7 +515,7 @@ impl Moe {
                     .gap(z(8.))
                     .text_size(z(15.))
                     .text_color(p.subtle)
-                    .child(thinking_glyph(eid("glyph", sid), p.acc))
+                    .child(self.avatar_view(super::avatars::Slot::Working(sid), super::avatars::responder(&self.items_of(s)), p.acc, 30., cx))
                     .child(if s.connecting() {
                         ShimmerText::new(label).id("working").highlight_color(p.text).duration(Duration::from_millis(3000)).into_any_element()
                     } else {
