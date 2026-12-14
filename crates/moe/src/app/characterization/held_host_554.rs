@@ -21,7 +21,7 @@ fn an_edit_and_a_create_do_not_wait_with_the_host_held(cx: &mut TestAppContext) 
     let waits = moe_host::actor::blocking_calls();
     let new = m.update(vcx, |m, cx| {
         // The posted edit, the awaited ones (clear, a suggestion; the idle compaction runs on the Host since #563) and the create, all with the Host busy.
-        m.toggle_queue_collapsed(id, cx);
+        m.post_edit(id, moe_host::edit::SessionEdit::ToggleQueueCollapsed);
         m.clear_session(id, cx);
         m.send_suggestion(id, 0, cx);
         let new = m.create_session(AgentKind::Claude, "/tmp/s554-held".into(), None, cx);

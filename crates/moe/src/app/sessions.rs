@@ -342,12 +342,6 @@ impl Moe {
         moe_acp::AgentKind::from_code(s.agent_code()).unwrap_or(moe_acp::AgentKind::Claude)
     }
 
-    /// Collapses or expands the queued messages of a session (a write the composer asks for).
-    pub fn toggle_queue_collapsed(&mut self, sid: u64, cx: &mut Context<Self>) {
-        self.post_edit(sid, SessionEdit::ToggleQueueCollapsed);
-        cx.notify();
-    }
-
     /// Changes session `sid` by naming the change; the host applies it (card #462). The shell holds no `&mut Session` and never waits: a
     /// change whose answer nobody reads is posted here, one with an answer is awaited in a spawn (`door_edit_async`, card #554).
     pub fn post_edit(&self, sid: u64, edit: SessionEdit) {

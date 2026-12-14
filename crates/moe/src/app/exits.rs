@@ -12,7 +12,6 @@ use moe_core::Cmd;
 use moe_ui::exit::Lingering;
 
 use super::Moe;
-use crate::view::composer::QueueSnap;
 
 /// The `/` and `@` list as it was drawn: kept while the list leaves.
 pub struct SlashSnap {
@@ -68,7 +67,6 @@ pub struct TabExit {
 pub struct ViewExits {
     pub slash: Lingering<SlashSnap>,
     pub sleep: Lingering<(u64, String)>,
-    pub queue: Lingering<QueueSnap>,
     pub agent: Lingering<(u64, Arc<serde_json::Value>)>,
     pub tab: TabExit,
     /// Whether each popover is asked open (what the user did), apart from whether it is still drawn (it leaves first).
@@ -87,7 +85,7 @@ impl Moe {
     /// The earliest moment something that is leaving should be let go.
     fn next_exit_deadline(&self) -> Option<Instant> {
         let e = &self.exits;
-        let mut all = vec![self.toasts.next_exit(), e.slash.deadline(), e.sleep.deadline(), e.queue.deadline(), e.agent.deadline(), e.tab.leaving.deadline()];
+        let mut all = vec![self.toasts.next_exit(), e.slash.deadline(), e.sleep.deadline(), e.agent.deadline(), e.tab.leaving.deadline()];
         all.extend(e.pop.iter().map(Lingering::deadline));
         all.into_iter().flatten().min()
     }
@@ -101,7 +99,7 @@ impl Moe {
     pub(crate) fn sweep_exits(&mut self, now: Instant) -> bool {
         let e = &mut self.exits;
         let mut any = self.toasts.sweep(now);
-        any |= e.slash.sweep(now) | e.sleep.sweep(now) | e.queue.sweep(now) | e.agent.sweep(now) | e.tab.leaving.sweep(now);
+        any |= e.slash.sweep(now) | e.sleep.sweep(now) | e.agent.sweep(now) | e.tab.leaving.sweep(now);
         for l in &mut e.pop {
             any |= l.sweep(now);
         }
@@ -117,15 +115,12 @@ impl Moe {
             let mark = crate::slash::popup(self.composer.read(cx).value().as_ref()).map_or('/', |(m, _)| m);
             SlashSnap { sel: self.slash_sel.min(items.len() - 1), cmds: items, mark }
         });
-        let (sleep, queue) = (self.sleep_snap(), self.queue_snap());
+        let sleep = self.sleep_snap();
         let sid = self.current_id();
         let agent = sid.zip(self.current().and_then(|s| s.transcript().above_prompt.clone()));
         // Another session's band is not drawn leaving in this one: switching sessions drops them at once.
         if self.exits.sleep.shown().is_some_and(|(s, _)| Some(s.0) != sid) {
             self.exits.sleep = Lingering::default();
-        }
-        if self.exits.queue.shown().is_some_and(|(s, _)| Some(s.sid) != sid) {
-            self.exits.queue = Lingering::default();
         }
         if self.exits.agent.shown().is_some_and(|(s, _)| Some(s.0) != sid) {
             self.exits.agent = Lingering::default();
@@ -133,7 +128,6 @@ impl Moe {
         let e = &mut self.exits;
         e.slash.observe(slash, now, reduce);
         e.sleep.observe(sleep, now, reduce);
-        e.queue.observe(queue, now, reduce);
         e.agent.observe(agent, now, reduce);
         for p in Pop::ALL {
             let want = e.pop_want[p.at()];

@@ -34,6 +34,7 @@ mod held_host_554;
 mod composer_545;
 mod held_host_545;
 mod create_624;
+mod queued_648;
 
 use gpui::{Entity, TestAppContext, VisualTestContext};
 use moe_acp::AgentKind;

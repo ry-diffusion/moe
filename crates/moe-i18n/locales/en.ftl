@@ -44,22 +44,17 @@ ask-dismiss = Dismiss question
 band-more = More options
 u-send = Send
 queue-send = Steer the current turn · ⌘↵ to queue
-queue-count = { $n ->
-    [one] One message pending
-   *[other] { $n } messages pending
-    }
-queue-steering = Waiting for the next step
-queue-deferred = Waiting for the turn to finish
 queue-images = { $n ->
     [one] [Image]
    *[other] [{ $n } images]
     }
-queue-actions = Pending message actions
-queue-edit = Edit in composer
+queue-label = Queued
+queue-edit = Edit
+queue-edit-tip = Move it back to the composer
 queue-now = Send now
-queue-remove = Remove from queue
-queue-expand = Expand pending messages
-queue-collapse = Collapse pending messages
+queue-now-tip = Send it into the current turn
+queue-remove = Delete
+queue-remove-tip = Delete this queued message
 queue-change-failed = Couldn’t change that message. It may already be on its way.
 queue-take-back-failed = Couldn’t take back the message. Press Stop or Esc again to interrupt the turn.
 chat-latest = Jump to latest
