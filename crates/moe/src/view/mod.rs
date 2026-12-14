@@ -27,7 +27,7 @@ pub(crate) use chat::rows_in;
 #[cfg(test)]
 pub(crate) use chat::transcript_rows;
 mod chrome;
-mod composer;
+pub(crate) mod composer;
 mod inspector;
 mod file_chip;
 mod iobox;
@@ -321,6 +321,7 @@ impl Render for Moe {
         // Nothing a frame reads may wait for the Host's mailbox (card #502): the guard counts it if something does.
         let _no_waiting = moe_host::actor::render_scope();
         let p = Pal::of(cx);
+        self.sync_exits(cx);
         self.sync_placeholder(window, cx);
         // A new question card takes the keyboard, unless the user is mid-message (Claude yields to a draft too).
         if self.ask_autofocus.is_some() && self.ask_autofocus == self.current_id() {
@@ -359,10 +360,19 @@ impl Render for Moe {
         // A design element dragged from the Design tab lands in the composer wherever it is dropped on the chat.
         let chat_col = v_flex().size_full().min_w_0().overflow_hidden().bg(p.content).drag_over::<crate::design_ref::DesignDrag>(move |st, _, _, _| st.bg(acc.opacity(0.06))).on_drop(cx.listener(|this, d: &crate::design_ref::DesignDrag, _, cx| this.add_design_ref(d, cx))).child(chat).when(board.is_none(), |d| d.child(self.bands(&p, gutter, cx)).child(self.agent_band(&p, gutter, cx)).child(self.composer(&p, gutter, cx))).into_any_element();
         // Orchestrator ⇄ Board: the incoming tab fades in (the id differs per tab, so it plays on a switch only, not on a session change).
-        let chat_col = moe_ui::motion::enter(div().size_full().child(chat_col), if board.is_some() { "tab-board" } else { "tab-chat" }, moe_ui::motion::Kind::Crossfade, cx);
-        let main_area = if let (Some(sid), None) = (self.current_id(), &board) { div().flex_1().min_w_0().h_full().pt(z(BAR_H)).child(self.tiles_view(sid, chat_col, &p, window, cx)).into_any_element() } else {
+        let chat_col = moe_ui::motion::toggle(div().size_full().child(chat_col), if board.is_some() { "tab-board" } else { "tab-chat" }, moe_ui::motion::Kind::Crossfade, true, cx);
+        // The tab that just left fades out under it, closed to input, until its exit is over (card #633).
+        let outgoing = self.exits.tab.leaving.shown().map(|(was, _)| was.clone()).map(|was| {
+            let body = match &was {
+                crate::app::exits::Tab::Board(project) => self.board_view(project, &p, cx),
+                crate::app::exits::Tab::Chat => self.chat(&p, gutter, cx),
+            };
+            let id = if was.is_board() { "tab-board" } else { "tab-chat" };
+            div().absolute().top(z(BAR_H)).left_0().right_0().bottom_0().child(moe_ui::motion::leaving(div().size_full().min_w_0().overflow_hidden().bg(p.content).child(body), id, moe_ui::motion::Kind::Crossfade, false, cx))
+        });
+        let main_area = if let (Some(sid), None) = (self.current_id(), &board) { div().relative().flex_1().min_w_0().h_full().pt(z(BAR_H)).child(self.tiles_view(sid, chat_col, &p, window, cx)).children(outgoing).into_any_element() } else {
             self.hide_browser();
-            div().flex_1().min_w_0().h_full().pt(z(BAR_H)).child(chat_col).into_any_element()
+            div().relative().flex_1().min_w_0().h_full().pt(z(BAR_H)).child(chat_col).children(outgoing).into_any_element()
         };
         let booting = self.booting;
         v_flex()
