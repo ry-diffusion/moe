@@ -140,3 +140,24 @@ fn toast_enters_and_stops(cx: &mut gpui::TestAppContext) {
         assert_eq!(vcx.update(gpui::Window::simulate_next_frame), 0, "no frame after it ended");
     }
 }
+
+/// Switching between the Orchestrator and the Board fades the incoming tab in, then stops; a plain re-render does not replay it.
+#[gpui::test]
+fn tab_switch_crossfades_and_stops(cx: &mut gpui::TestAppContext) {
+    let (m, vcx, _) = setup(cx, false);
+    frames_until_still(vcx);
+    m.update(vcx, |m, cx| m.open_board(std::path::PathBuf::from("/m620"), cx));
+    vcx.run_until_parked();
+    let n = frames_until_still(vcx);
+    assert!(n >= 3, "the board faded in over several frames, got {n}");
+    m.update(vcx, |_, cx| cx.notify());
+    vcx.run_until_parked();
+    assert_eq!(vcx.update(gpui::Window::simulate_next_frame), 0, "a re-render of the same tab does not replay it");
+    m.update(vcx, |m, cx| {
+        m.board = None;
+        cx.notify();
+    });
+    vcx.run_until_parked();
+    let n = frames_until_still(vcx);
+    assert!(n >= 3, "the orchestrator faded back in, got {n}");
+}
