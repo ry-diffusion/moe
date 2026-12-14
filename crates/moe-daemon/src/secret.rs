@@ -4,7 +4,6 @@
 //! it. The only ways to the value are [`Token::expose`] and [`PairingCode::expose`], called where the secret is shown to its owner
 //! once (the pairing reply, the host console). The server keeps the SHA-256 of a token ([`TokenHash`]), never the token.
 
-use std::io::Read as _;
 
 use base64::Engine as _;
 use base64::engine::general_purpose::URL_SAFE_NO_PAD;
@@ -19,7 +18,8 @@ pub const CODE_BYTES: usize = 16;
 /// `n` bytes from the operating system's random source.
 pub fn random_bytes<const N: usize>() -> std::io::Result<[u8; N]> {
     let mut out = [0u8; N];
-    std::fs::File::open("/dev/urandom")?.read_exact(&mut out)?;
+    // getrandom, not /dev/urandom: Windows has no such file and pairing failed there.
+    getrandom::fill(&mut out).map_err(|e| std::io::Error::other(e.to_string()))?;
     Ok(out)
 }
 

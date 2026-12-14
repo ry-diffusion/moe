@@ -36,6 +36,8 @@ sha2.workspace = true
 base64.workspace = true
 # Constant-time comparison of token hashes (ADR 0049 section 7.7).
 subtle = "2"
+# OS randomness that also works on Windows (already in the lockfile).
+getrandom = "0.3"
 # The pairing code as a QR on the host's console.
 qrcode = { version = "0.14", default-features = false }
 ed25519-dalek = "3"
