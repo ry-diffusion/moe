@@ -515,7 +515,7 @@ impl Moe {
                     .gap(z(8.))
                     .text_size(z(15.))
                     .text_color(p.subtle)
-                    .child(self.avatar_view(super::avatars::Slot::Working(sid), super::avatars::responder(&self.items_of(s)), p.acc, 30., cx))
+                    .child(thinking_glyph(eid("glyph", sid), p.acc))
                     .child(if s.connecting() {
                         ShimmerText::new(label).id("working").highlight_color(p.text).duration(Duration::from_millis(3000)).into_any_element()
                     } else {

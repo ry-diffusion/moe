@@ -17,8 +17,6 @@ use crate::app::Moe;
 pub(crate) enum Slot {
     Hero,
     Footer,
-    /// Next to the "thinking" line of a session.
-    Working(u64),
     /// Beside the newest answer of a session.
     Voice(u64),
 }
@@ -89,20 +87,6 @@ pub(crate) fn is_chibi(bot: &str) -> bool {
     b.eq_ignore_ascii_case("moe") || b.eq_ignore_ascii_case("fujoshi")
 }
 
-/// Who answers in this transcript: the bot the last message mentioned, else Moe.
-pub(crate) fn responder(items: &moe_proto::client::ItemWindow<'_>) -> Character {
-    for it in items.iter().rev() {
-        match it {
-            Item::User { system: Some(_), .. } => {}
-            Item::User { text, .. } => {
-                return text.trim_start().strip_prefix('@').and_then(|r| r.split_whitespace().next()).map_or(Character::Moe, Character::of_bot);
-            }
-            _ => {}
-        }
-    }
-    Character::Moe
-}
-
 #[derive(Default)]
 pub(crate) struct Avatars {
     views: RefCell<HashMap<Slot, Entity<AvatarView>>>,
@@ -121,7 +105,7 @@ impl Moe {
         // A view born mid-turn starts where the turn is; the empty screen greets you.
         let start = match slot {
             Slot::Hero => Some(Mood::Happy),
-            Slot::Working(sid) | Slot::Voice(sid) => match self.avatars.memory.borrow().get(&sid).map(|m| m.phase) {
+            Slot::Voice(sid) => match self.avatars.memory.borrow().get(&sid).map(|m| m.phase) {
                 Some(Phase::Thinking) => Some(Mood::Thinking),
                 Some(Phase::Speaking) => Some(Mood::Speaking),
                 _ => None,
@@ -149,8 +133,7 @@ impl Moe {
         let errored = (last_user..n).any(|i| matches!(win.get(i), Some(Item::Error { .. })));
         let seen = Seen { working: s.working(), voice, voice_is_last: voice_idx.is_some_and(|i| i + 1 == n), errored };
         let cues = drive(self.avatars.memory.borrow_mut().entry(sid).or_default(), seen);
-        for slot in [Slot::Working(sid), Slot::Voice(sid)] {
-            let Some(v) = self.avatars.views.borrow().get(&slot).cloned() else { continue };
+        if let Some(v) = self.avatars.views.borrow().get(&Slot::Voice(sid)).cloned() {
             for cue in &cues {
                 v.update(cx, |v, cx| match *cue {
                     Cue::Mood(m) => v.set_mood(m, cx),
