@@ -170,6 +170,7 @@ pub(crate) fn sync_mirror_of(m: &Entity<Moe>, vcx: &mut VisualTestContext, keys:
 pub(crate) fn moe(cx: &mut TestAppContext) -> (Entity<Moe>, &mut VisualTestContext) {
     // One test at a time: they share the in-memory database, and `pending_queues` is one setting (ADR 0038).
     static ONE_AT_A_TIME: std::sync::Mutex<()> = std::sync::Mutex::new(());
+    static HOLDER: std::sync::Mutex<String> = std::sync::Mutex::new(String::new());
     thread_local! {
         static HELD: std::cell::RefCell<Option<std::sync::MutexGuard<'static, ()>>> = const { std::cell::RefCell::new(None) };
     }
@@ -179,7 +180,6 @@ pub(crate) fn moe(cx: &mut TestAppContext) -> (Entity<Moe>, &mut VisualTestConte
     // The tests queue here (each holds the lock for its whole run), so under load a test can wait minutes while the runner prints
     // "running for over 60 seconds": a queue, not a deadlock (card #628: 44 s alone, 183 s with one busy loop per core). The ceiling
     // is far above that; past it the holder is stuck, and the message names it instead of letting the gate be killed by its timeout.
-    static HOLDER: std::sync::Mutex<String> = std::sync::Mutex::new(String::new());
     let me = std::thread::current().name().unwrap_or("?").to_string();
     let waited = std::time::Instant::now();
     let guard = loop {
@@ -188,7 +188,7 @@ pub(crate) fn moe(cx: &mut TestAppContext) -> (Entity<Moe>, &mut VisualTestConte
             Err(std::sync::TryLockError::Poisoned(p)) => break p.into_inner(),
             Err(std::sync::TryLockError::WouldBlock) => {
                 let holder = HOLDER.lock().unwrap_or_else(std::sync::PoisonError::into_inner).clone();
-                assert!(waited.elapsed() < std::time::Duration::from_secs(900), "test `{me}` waited 15 min for the one-at-a-time lock, held by `{holder}`: that test is stuck (card #628)");
+                assert!(waited.elapsed() < std::time::Duration::from_mins(15), "test `{me}` waited 15 min for the one-at-a-time lock, held by `{holder}`: that test is stuck (card #628)");
                 std::thread::sleep(std::time::Duration::from_millis(20));
             }
         }
