@@ -307,6 +307,7 @@ impl Moe {
     pub(crate) fn show_board(&mut self, project: PathBuf, cx: &mut Context<Self>) {
         tracing::info!(project = %project.display(), "board opened");
         self.board = Some(project);
+        self.create = None;
         self.deselect();
         // Read off the UI thread; the loop applies it on the Host, asks for the reports and repaints.
         self.refresh_board_async(cx);

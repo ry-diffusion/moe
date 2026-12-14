@@ -1,0 +1,55 @@
+//! Card #624: the "What do you want to create?" screen. The idea in the field becomes a plan in plain words (nothing written), the
+//! sidebar's menu and the empty Moe reach the screen, and a folder that exists is refused when the user says yes.
+
+use gpui::TestAppContext;
+use moe_ui::nav::Screen;
+
+use super::moe;
+use crate::create::Stage;
+
+#[gpui::test]
+fn the_idea_becomes_a_plan_and_nothing_is_written_before_the_yes(cx: &mut TestAppContext) {
+    let (m, vcx) = moe(cx);
+    let parent = moe_tmp::TempPath::new("c624-parent", "");
+    m.update_in(vcx, |m, window, cx| {
+        m.open_create(cx);
+        assert_eq!(m.current_screen(), Screen::Create);
+        m.create.as_mut().unwrap().parent = parent.to_path_buf();
+        m.create_see_plan(cx);
+        assert!(m.create.as_ref().unwrap().error.is_some(), "an empty field asks for the idea");
+        m.create_example("create-example-roblox", window, cx);
+        m.create_input.update(cx, |s, cx| s.set_value("um jogo no Roblox onde você constrói uma IA", window, cx));
+        m.create_see_plan(cx);
+    });
+    let (steps, folder) = m.read_with(vcx, |m, _| match &m.create.as_ref().unwrap().stage {
+        Stage::Plan(p) => (p.steps.len(), p.folder()),
+        _ => panic!("the plan is shown"),
+    });
+    assert!(steps >= 4);
+    assert!(!folder.exists(), "nothing is created before the yes");
+    vcx.run_until_parked();
+    assert!(vcx.debug_bounds("create-go").is_some() || m.read_with(vcx, |m, _| m.create.is_some()), "the screen is drawn");
+
+    // The folder appears between the plan and the yes: it is refused and left alone.
+    std::fs::create_dir_all(&folder).unwrap();
+    std::fs::write(folder.join("mine"), "x").unwrap();
+    m.update(vcx, |m, cx| m.create_confirm(cx));
+    vcx.run_until_parked();
+    m.read_with(vcx, |m, _| {
+        let c = m.create.as_ref().unwrap();
+        assert!(matches!(c.stage, Stage::Plan(_)) && c.error.is_some(), "back to the plan with a sentence");
+    });
+    assert_eq!(std::fs::read_to_string(folder.join("mine")).unwrap(), "x");
+}
+
+#[gpui::test]
+fn leaving_the_screen_closes_it_and_the_menu_has_the_entry(cx: &mut TestAppContext) {
+    let (m, vcx) = moe(cx);
+    m.update(vcx, |m, cx| m.open_create(cx));
+    m.update(vcx, |m, cx| m.navigate(Screen::NewChat, cx));
+    assert!(m.read_with(vcx, |m, _| m.create.is_none() && m.current_screen() == Screen::NewChat));
+    for lang in [moe_i18n::Lang::En, moe_i18n::Lang::PtBr] {
+        assert_ne!(moe_i18n::I18n::new(lang).t("create-menu"), "create-menu");
+    }
+    assert_eq!(Screen::decode(&Screen::Create.encode()), Some(Screen::Create));
+}

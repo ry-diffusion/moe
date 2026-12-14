@@ -27,6 +27,7 @@ pub(crate) use chat::rows_in;
 #[cfg(test)]
 pub(crate) use chat::transcript_rows;
 mod chrome;
+mod create;
 mod composer;
 mod inspector;
 mod file_chip;
@@ -348,14 +349,16 @@ impl Render for Moe {
             }
         }
         let gutter = z(if chat_width <= z(560.) { 16. } else { GUTTER });
+        let creating = self.create.is_some();
         let chat = match &board {
+            _ if creating => self.create_view(&p, cx),
             Some(project) => self.board_view(project, &p, cx),
             None => self.chat(&p, gutter, cx),
         };
         // The chat column is the session's main tile; panes open beside it (crate::tiles).
         let acc = p.acc;
         // A design element dragged from the Design tab lands in the composer wherever it is dropped on the chat.
-        let chat_col = v_flex().size_full().min_w_0().overflow_hidden().bg(p.content).drag_over::<crate::design_ref::DesignDrag>(move |st, _, _, _| st.bg(acc.opacity(0.06))).on_drop(cx.listener(|this, d: &crate::design_ref::DesignDrag, _, cx| this.add_design_ref(d, cx))).child(chat).when(board.is_none(), |d| d.child(self.bands(&p, gutter, cx)).child(self.agent_band(&p, gutter, cx)).child(self.composer(&p, gutter, cx))).into_any_element();
+        let chat_col = v_flex().size_full().min_w_0().overflow_hidden().bg(p.content).drag_over::<crate::design_ref::DesignDrag>(move |st, _, _, _| st.bg(acc.opacity(0.06))).on_drop(cx.listener(|this, d: &crate::design_ref::DesignDrag, _, cx| this.add_design_ref(d, cx))).child(chat)        .when(board.is_none() && !creating, |d| d.child(self.bands(&p, gutter, cx)).child(self.agent_band(&p, gutter, cx)).child(self.composer(&p, gutter, cx))).into_any_element();
         let main_area = if let (Some(sid), None) = (self.current_id(), &board) { div().flex_1().min_w_0().h_full().pt(z(BAR_H)).child(self.tiles_view(sid, chat_col, &p, window, cx)).into_any_element() } else {
             self.hide_browser();
             div().flex_1().min_w_0().h_full().pt(z(BAR_H)).child(chat_col).into_any_element()

@@ -13,6 +13,7 @@ mod autopilot_dialog;
 mod assets;
 mod design_ref;
 mod board_view;
+mod create;
 mod client;
 mod mention;
 mod native_platform;
