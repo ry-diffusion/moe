@@ -176,7 +176,25 @@ pub(crate) fn moe(cx: &mut TestAppContext) -> (Entity<Moe>, &mut VisualTestConte
     // A guard this thread still holds (a retry, or a test that calls `moe()` twice) is released first: locking again
     // would wait on ourselves for ever, turning a failure into a hang.
     HELD.with(|h| drop(h.borrow_mut().take()));
-    HELD.with(|h| *h.borrow_mut() = Some(ONE_AT_A_TIME.lock().unwrap_or_else(std::sync::PoisonError::into_inner)));
+    // The tests queue here (each holds the lock for its whole run), so under load a test can wait minutes while the runner prints
+    // "running for over 60 seconds": a queue, not a deadlock (card #628: 44 s alone, 183 s with one busy loop per core). The ceiling
+    // is far above that; past it the holder is stuck, and the message names it instead of letting the gate be killed by its timeout.
+    static HOLDER: std::sync::Mutex<String> = std::sync::Mutex::new(String::new());
+    let me = std::thread::current().name().unwrap_or("?").to_string();
+    let waited = std::time::Instant::now();
+    let guard = loop {
+        match ONE_AT_A_TIME.try_lock() {
+            Ok(g) => break g,
+            Err(std::sync::TryLockError::Poisoned(p)) => break p.into_inner(),
+            Err(std::sync::TryLockError::WouldBlock) => {
+                let holder = HOLDER.lock().unwrap_or_else(std::sync::PoisonError::into_inner).clone();
+                assert!(waited.elapsed() < std::time::Duration::from_secs(900), "test `{me}` waited 15 min for the one-at-a-time lock, held by `{holder}`: that test is stuck (card #628)");
+                std::thread::sleep(std::time::Duration::from_millis(20));
+            }
+        }
+    };
+    *HOLDER.lock().unwrap_or_else(std::sync::PoisonError::into_inner) = me;
+    HELD.with(|h| *h.borrow_mut() = Some(guard));
     // Many headless windows share the machine (and the gates run beside other builds): a starved actor thread is slow, not stuck.
     moe_host::actor::START_BUDGET_MS.store(120_000, std::sync::atomic::Ordering::Relaxed);
     moe_host::actor::PANIC_ON_RENDER_WAIT.store(true, std::sync::atomic::Ordering::Relaxed);
