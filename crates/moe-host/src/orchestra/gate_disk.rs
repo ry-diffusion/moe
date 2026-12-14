@@ -243,6 +243,19 @@ mod tests {
         assert!(queue_enabled(&d));
     }
 
+    /// Manual: `MOE_MEASURE_PROJECT=<checkout> MOE_MEASURE_WORKTREES="<wt>\n<wt>" cargo test -p moe-host --lib -- --ignored --nocapture measure_real_gate_cost`.
+    /// Prints what `measure_gate_cost` (the estimate's source) says for each worktree, next to its plain size.
+    #[test]
+    #[ignore = "manual measurement of real worktree targets"]
+    fn measure_real_gate_cost() {
+        let (Ok(project), Ok(list)) = (std::env::var("MOE_MEASURE_PROJECT"), std::env::var("MOE_MEASURE_WORKTREES")) else { return };
+        for wt in list.lines().filter(|l| !l.trim().is_empty()) {
+            let unshared = measure_gate_cost(Path::new(&project), Path::new(wt));
+            let plain = super::super::tmp_sweep::dir_size(&Path::new(wt).join("target"));
+            println!("MEASURE {wt}: unshared {:.2} GB, plain {:.2} GB", unshared as f64 / GB as f64, plain as f64 / GB as f64);
+        }
+    }
+
     #[test]
     fn the_card_note_says_why_it_waits() {
         let n = waiting_for_disk_note(3 * GB, 10 * GB);

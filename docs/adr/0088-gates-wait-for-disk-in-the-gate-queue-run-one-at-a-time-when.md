@@ -25,3 +25,12 @@ Failing as before and relying on people: rejected, that is the incident. A globa
 ## Consequences
 
 A card can sit in validating for a long time with a full disk; the note on the card and the urgent sweep make it visible and fix it. The estimate resets on restart (the 8 GB default applies again). If a gate really needs more than the estimate and the disk is just above it, ENOSPC can still happen, and then the card goes back to the queue instead of needs_you; it waits until the disk has room, so a permanently full disk keeps it waiting (the single orchestrator notice says so). Default off: enable per project once seen working.
+
+## Measurement (2026-12-14, card #629)
+
+`measure_gate_cost` (the function that feeds the estimate; run with the ignored test `measure_real_gate_cost`) on the worker targets of cards whose gates had really run on this machine, with the checkout's own `target/` absent (so unshared = plain size, a cold build): #630 8.8 GB, #629 7.6 GB, #628 5.8 GB, #633 3.9 GB, #635 2.6 GB, #619 0.5 GB (a young target). With a warm clone of the checkout's target (ADR 0072) the unshared part of a worker target was about 2.3 GB, which matches the incident: three gates took the disk from 7 GB to 0.1 GB, about 2.3 GB each.
+
+- **8 GB default:** kept. It sits at the top of the cold range (5.8 to 8.8 GB for the full workspace gate) and it is only used until the first gate of a project is measured; the warm case then lowers it by itself (the estimate is the last measured gate, clamped 1 to 16 GB). Too high costs a wait, too low costs ENOSPC, and ENOSPC is now only a requeue.
+- **2x rule:** kept. Under 2x the estimate (16 GB at the default, 4.6 GB at a warm 2.3 GB) two gates could not both fit if each grows to its estimate; at 2x or more they can. The measure reads the whole worker target at the end of the gate, so it also counts what the worker built before; the estimate therefore errs high, which is the safe side.
+- **Limit of this evidence:** a handful of targets on one machine, measured after the fact, not a trace of free disk during one gate. If waits turn out too long in practice, lower `DEFAULT_GATE_BYTES`; the per-project measured value already does it for projects with a warm origin.
+- **Moe's own project turns the queue on** in the same change, at the orchestrator's request (disk reached 3.5 GB with 4 cards on 2026-12-14); every other project keeps it off.
