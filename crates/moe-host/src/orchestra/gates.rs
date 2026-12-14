@@ -248,6 +248,16 @@ impl Drop for GateSlot {
     }
 }
 
+/// Takes the slot when it is `ticket`'s turn. The new head of the line must hear that it is the head now: it sleeps on the condvar with
+/// no timeout when no disk poll is set, and only a finished gate used to wake it (so two gates that queued together ran one after the other).
+fn take_slot(q: &mut GateQueue, ticket: u64) -> bool {
+    let started = q.try_start(ticket);
+    if started {
+        GATE_QUEUE.1.notify_all();
+    }
+    started
+}
+
 /// Blocks (on the calling dedicated thread) until it is this caller's turn. `on_wait` runs once, before blocking,
 /// when no slot is free. `stuck` is `(limit, on_stuck)`: once the wait passes `limit`, `on_stuck` runs once (a slot
 /// leaked by some path other than the gate timeout) and the wait goes on.
@@ -292,7 +302,7 @@ fn acquire_gate_slot(on_wait: impl FnOnce(), stuck: Option<(Duration, Box<dyn Fn
                 }
             }
         }
-        if poll.is_none() && q.try_start(ticket) {
+        if poll.is_none() && take_slot(&mut q, ticket) {
             break;
         }
         let mut wait = poll;
@@ -893,6 +903,41 @@ mod tests {
             futures::executor::block_on(rx).unwrap();
         }
         assert_eq!(peak.load(SeqCst), 2);
+    }
+
+    /// Card #663: the gate behind the head of the line sleeps with no timeout; when the head takes its slot the next one must be woken,
+    /// not left until the head finishes. Here the head holds its slot for the whole test and the second gate must still start.
+    #[test]
+    fn the_gate_behind_the_head_starts_when_the_head_takes_its_slot_not_when_it_ends() {
+        use std::sync::atomic::{AtomicBool, Ordering::SeqCst};
+        use std::sync::Arc;
+        let _q = queue_test_lock();
+        let idle_by = std::time::Instant::now() + Duration::from_secs(30);
+        while (gates_running() > 0 || gate_queue().waiting() > 0) && std::time::Instant::now() < idle_by {
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        // A stands in for the head of the line: it has its ticket but has not taken a slot yet.
+        let head = gate_queue().enqueue();
+        let (queued, ran) = (Arc::new(AtomicBool::new(false)), Arc::new(AtomicBool::new(false)));
+        let (q2, r2) = (queued.clone(), ran.clone());
+        let rx = run_in_gate_slot(move || q2.store(true, SeqCst), move || r2.store(true, SeqCst));
+        let until = std::time::Instant::now() + Duration::from_secs(10);
+        while !queued.load(SeqCst) && std::time::Instant::now() < until {
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        // Let it reach its sleep on the condvar, then the head takes its slot (and keeps it).
+        std::thread::sleep(Duration::from_millis(200));
+        assert!(take_slot(&mut gate_queue(), head));
+        let until = std::time::Instant::now() + Duration::from_secs(10);
+        while !ran.load(SeqCst) && std::time::Instant::now() < until {
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        let started = ran.load(SeqCst);
+        // Give the head's slot back so the second gate can end even when the assertion below is about to fail.
+        gate_queue().finish();
+        GATE_QUEUE.1.notify_all();
+        futures::executor::block_on(rx).unwrap();
+        assert!(started, "the second gate started while the head still held its slot");
     }
 
     #[test]

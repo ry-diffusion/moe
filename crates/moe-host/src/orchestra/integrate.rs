@@ -632,6 +632,7 @@ mod tests {
 
     #[test]
     fn a_failing_gate_undoes_the_merge_through_the_job() {
+        let _q = super::super::gates::queue_test_lock();
         let d = repo("job-fails");
         let job = job_for(&d);
         let r = smol::block_on(job.run_with(|_| (false, "boom".into())));
