@@ -179,6 +179,8 @@ pub struct Moe {
     /// Where the list's rows came from last time (the mirror's window or the session's own items) and the item index its first row
     /// started at: a switch of source resets the list, an older page entering the mirror's window splices rows in before the first one.
     pub list_head: (bool, usize),
+    /// The transcript revision the chat list last drew (card #645).
+    pub list_rev: u64,
     /// Chat rows that just arrived live ((session, first item) → when): only these enter with a rise (card #620). A row the list
     /// builds because it was scrolled into view is not here, so scrolling never animates.
     /// Rows (a tool card, a thought) the user just opened or closed ((session, index) → when): they keep their reveal wrapper for
@@ -438,6 +440,7 @@ impl Moe {
             list: ListState::new(0, gpui::ListAlignment::Top, gpui::px(600.)),
             list_key: None,
             list_head: (false, 0),
+            list_rev: 0,
             toggled: HashMap::new(),
             fresh_rows: std::cell::RefCell::default(),
             follow: true,
