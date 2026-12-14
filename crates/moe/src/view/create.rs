@@ -112,6 +112,13 @@ impl Moe {
         if let Some(e) = error {
             col = col.child(div().text_color(p.red).child(e.clone()));
         }
-        v_flex().flex_1().size_full().items_center().overflow_y_hidden().child(col).into_any_element()
+        // The screen settles in like a dialog; the stage is part of the id so each step (idea, plan, setup) plays it once.
+        let stage_id = match stage {
+            Stage::Idea => "create-idea",
+            Stage::Plan(_) => "create-plan",
+            Stage::Working => "create-working",
+            Stage::Setup(_) => "create-setup",
+        };
+        moe_ui::motion::enter(v_flex().flex_1().size_full().items_center().overflow_y_hidden().child(col), stage_id, moe_ui::motion::Kind::Settle, cx)
     }
 }

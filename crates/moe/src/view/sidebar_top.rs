@@ -76,7 +76,7 @@ pub(super) fn new_button(label: String, p: Pal, menu: impl Fn(PopupMenu, &mut Wi
 }
 
 /// The redesigned layout's menu button: the big "New chat" row below is the obvious start, so this one is the quiet
-/// "more ways to start" (project, folder) and does not repeat the plus.
+/// "more ways to start" (an idea, a project, a folder); "Start from an idea" (card #624) lives here, next to the "New chat" row.
 pub(super) fn more_button(label: String, p: Pal, menu: impl Fn(PopupMenu, &mut Window, &mut Context<PopupMenu>) -> PopupMenu + 'static) -> AnyElement {
     Button::new("sb-new").ghost().small().tooltip(label).child(icon(ph!("folder-plus"), IC_MD, p.muted)).dropdown_menu(menu).into_any_element()
 }
