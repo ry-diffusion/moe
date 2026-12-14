@@ -145,7 +145,6 @@ impl Moe {
                     return self.error_card(s, idx, err_msg, &p, cx);
                 }
                 let copy_code = i.t("act-copy-content");
-                let streaming_last = s.running() && idx + 1 == self.items_of(s).len();
                 let segs = self.get_cached_segments(sid, idx).unwrap_or_else(|| Arc::new(moe_core::segments(text)));
                 let live = self.voice_is_live(s, idx);
                 let face = self.voice_avatar(sid, live, moe_ui::avatar::Character::Moe, p.acc, 26., cx);
@@ -158,7 +157,9 @@ impl Moe {
                     // Keep rich items in the transcript while Markdown arrives in engine chunks.
                     .children(segs.iter().enumerate().map(|(n, seg)| match seg {
                         Segment::Text(t) => self.md_view(eid("md", k * 64 + n as u64), t, cx)
-                            .stream_fade(streaming_last)
+                            // No streamed fade-in: its frames only come when something else repaints the window, so with nothing animating the
+                            // rest of an answer stayed transparent (card #645). shortcut: back when the fade drives its own frames in this list.
+                            .stream_fade(false)
                             .code_block_actions({
                                 let copy_code = copy_code.clone();
                                 move |block, _, _| {
