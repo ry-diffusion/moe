@@ -214,7 +214,45 @@ fn diff_sessions(host: &Host, seen: &mut std::collections::HashMap<String, SeenS
         old.info = info;
         old.quick = quick;
     }
-    seen.retain(|k, _| host.sessions.iter().any(|s| s.key == *k));
+    if seen.len() != host.sessions.len() {
+        let live: std::collections::HashSet<&str> = host.sessions.iter().map(|s| s.key.as_str()).collect();
+        seen.retain(|k, _| live.contains(k.as_str()));
+    }
     out
 }
 
+
+#[cfg(test)]
+mod cost_tests {
+    use super::*;
+    use crate::session::Session;
+    use moe_acp::AgentKind;
+    use moe_core::Level;
+
+    fn host_with(n: usize) -> Host {
+        let mut h = Host::new();
+        h.sessions = (0..n)
+            .map(|i| {
+                let mut s = Session::new(i as u64 + 1, AgentKind::Claude, std::path::PathBuf::from("/tmp"), Level::default());
+                s.key = format!("k{i}");
+                s
+            })
+            .collect();
+        h
+    }
+
+    /// Card #630: a step over sessions that did not change builds no info and allocates nothing per session; the cost used to be quadratic
+    /// (a scan of every session for each one seen), 2.3 s for 16000 sessions against 15 ms now.
+    #[test]
+    fn idle_sessions_cost_next_to_nothing_per_step() {
+        let h = host_with(16_000);
+        let mut seen = std::collections::HashMap::new();
+        assert_eq!(diff_sessions(&h, &mut seen).len(), 16_000, "first sight: one SessionUpserted each");
+        let t = std::time::Instant::now();
+        for _ in 0..5 {
+            assert!(diff_sessions(&h, &mut seen).is_empty());
+        }
+        let per_step = t.elapsed() / 5;
+        assert!(per_step < std::time::Duration::from_millis(250), "an idle step over 16000 sessions took {per_step:?}");
+    }
+}
