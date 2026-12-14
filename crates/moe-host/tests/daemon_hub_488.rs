@@ -52,7 +52,7 @@ impl Drop for Fake {
 }
 
 
-use moe_host::hub::{Client as _, Hub, Transport};
+use moe_host::hub::{Client as _, Hub};
 use moe_host::hub_serve::Shell;
 use moe_proto::{Command, ErrorCode, Event, ProtoError, Reply, RequestId};
 
@@ -117,7 +117,7 @@ fn a_send_over_the_hub_reaches_the_agent_and_the_followers_see_the_item() {
     let (actor, hub) = daemon_host(&fake);
     let h = actor.handle();
     let mut changes = h.test_call("subscribe", |host| host.changes.subscribe()).unwrap();
-    let Transport::InProcess(mut client) = hub.connect();
+    let mut client = hub.connect_in_process();
     let (_, resumed) = client.attach(None, 0);
     assert_eq!(resumed, moe_host::hub::Resumed::Fresh);
     barrier(&h);
@@ -145,7 +145,7 @@ fn a_command_the_daemon_does_not_serve_yet_answers_not_available_and_never_goes_
     let fake = Fake::start("moe-488-unavailable");
     let (actor, hub) = daemon_host(&fake);
     let h = actor.handle();
-    let Transport::InProcess(mut client) = hub.connect();
+    let mut client = hub.connect_in_process();
     let asks = [
         client.send(Command::TermOpen { cwd: None, title: None }),
         client.send(Command::Cancel { session_id: "chat-488".into() }),

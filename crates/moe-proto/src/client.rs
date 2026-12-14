@@ -42,6 +42,11 @@ impl BoardMirror {
         self.loaded
     }
 
+    /// Every card the mirror holds, in the board's order (card #604: a remote screen counts them by lane).
+    pub fn cards(&self) -> &[CardView] {
+        &self.cards
+    }
+
     /// Folds one envelope in. Returns true when the cards changed.
     pub fn apply(&mut self, env: Envelope) -> bool {
         match env.event {
@@ -165,6 +170,10 @@ pub struct SessionMirror {
     sessions: HashMap<String, MirrorSession>,
     /// Page request ids to the session they were for.
     asked: HashMap<RequestId, String>,
+    /// The id of the `ListSessions` in flight, if any (card #604).
+    listing: Option<RequestId>,
+    /// True once a `ListSessions` answer was folded in (and false again after a `Resync`).
+    listed: bool,
 }
 
 fn next_rev() -> u64 {
@@ -180,6 +189,22 @@ pub const OLDER_PAGE: usize = 100;
 pub const FIRST_PAGE: usize = 100;
 
 impl SessionMirror {
+    /// A client that joins a running host (a WebSocket connection, card #604) is told only what changes after it joined, so it asks for
+    /// the sessions that exist once: true until that answer arrives, and again after a `Resync`. The in-process client does not need it.
+    pub fn needs_list(&self) -> bool {
+        !self.listed && self.listing.is_none()
+    }
+
+    /// Records that `id` is the in-flight `ListSessions { all: Some(true), .. }` the mirror asked for.
+    pub fn list_sent(&mut self, id: RequestId) {
+        self.listing = Some(id);
+    }
+
+    /// The command [`Self::needs_list`] asks for.
+    pub fn list_command() -> Command {
+        Command::ListSessions { all: Some(true), status: None, project: None, session_id: None }
+    }
+
     pub fn session(&self, key: &str) -> Option<&MirrorSession> {
         self.sessions.get(key)
     }
@@ -249,12 +274,7 @@ impl SessionMirror {
     fn apply_event(&mut self, env: Envelope) -> bool {
         match env.event {
             Event::SessionUpserted { session } => {
-                if let Some(s) = self.sessions.get_mut(&session.session_id) {
-                    s.info = session;
-                } else {
-                    let key = session.session_id.clone();
-                    self.sessions.insert(key, MirrorSession { info: session, base: 0, items: Vec::new(), total: 0, fetched: false, page_in_flight: None, interested: false, rev: next_rev() });
-                }
+                self.upsert(session);
                 true
             }
             Event::StatusChanged { session_id, status } => match self.sessions.get_mut(&session_id) {
@@ -297,6 +317,8 @@ impl SessionMirror {
                 false
             }
             Event::Resync { .. } => {
+                self.listed = false;
+                self.listing = None;
                 for s in self.sessions.values_mut() {
                     s.items.clear();
                     s.base = 0;
@@ -304,6 +326,27 @@ impl SessionMirror {
                     s.page_in_flight = None;
                 }
                 self.asked.clear();
+                false
+            }
+            Event::Reply { id, reply } if self.listing == Some(id) => {
+                self.listing = None;
+                match reply.into_response::<crate::SessionsReply>() {
+                    Ok(list) => {
+                        for info in list.sessions {
+                            self.upsert(info);
+                        }
+                        self.listed = true;
+                        true
+                    }
+                    Err(e) => {
+                        tracing::error!(error = %e, "session list did not decode");
+                        false
+                    }
+                }
+            }
+            Event::Error { id: Some(id), error } if self.listing == Some(id) => {
+                self.listing = None;
+                tracing::error!(message = %error.message, "session list refused");
                 false
             }
             Event::Reply { id, reply } => match self.asked.remove(&id) {
@@ -329,6 +372,15 @@ impl SessionMirror {
                 false
             }
             _ => false,
+        }
+    }
+
+    fn upsert(&mut self, session: crate::SessionInfo) {
+        if let Some(s) = self.sessions.get_mut(&session.session_id) {
+            s.info = session;
+        } else {
+            let key = session.session_id.clone();
+            self.sessions.insert(key, MirrorSession { info: session, base: 0, items: Vec::new(), total: 0, fetched: false, page_in_flight: None, interested: false, rev: next_rev() });
         }
     }
 

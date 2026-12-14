@@ -31,6 +31,8 @@ moe-i18n.workspace = true
 moe-mcp.workspace = true
 moe-plugins.workspace = true
 moe-db.workspace = true
+# Card #604: the native client's WebSocket transport (ADR 0063).
+tungstenite.workspace = true
 # Already in the lockfile through GPUI; only the process table is needed here.
 sysinfo = { version = "0.31", default-features = false, features = ["system"] }
 
