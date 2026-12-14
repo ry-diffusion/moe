@@ -3,6 +3,7 @@ use std::time::Duration;
 
 use serde_json::Value;
 
+use super::gate_disk::{Admission, DiskCheck, DiskWaitMark};
 use super::worktree_scripts;
 
 /// The project's own checks, guessed from what it is built with.
@@ -196,6 +197,11 @@ impl GateQueue {
         self.running >= self.cap || self.serving < self.next_ticket
     }
 
+    /// Whether the ticket is next in line and a slot is free (only then does the disk decide).
+    pub fn can_start(&self, ticket: u64) -> bool {
+        ticket == self.serving + 1 && self.running < self.cap
+    }
+
     /// Takes a slot if it is this ticket's turn and one is free.
     pub fn try_start(&mut self, ticket: u64) -> bool {
         if ticket == self.serving + 1 && self.running < self.cap {
@@ -239,7 +245,7 @@ impl Drop for GateSlot {
 /// Blocks (on the calling dedicated thread) until it is this caller's turn. `on_wait` runs once, before blocking,
 /// when no slot is free. `stuck` is `(limit, on_stuck)`: once the wait passes `limit`, `on_stuck` runs once (a slot
 /// leaked by some path other than the gate timeout) and the wait goes on.
-fn acquire_gate_slot(on_wait: impl FnOnce(), stuck: Option<(Duration, Box<dyn FnOnce() + Send>)>) -> GateSlot {
+fn acquire_gate_slot(on_wait: impl FnOnce(), stuck: Option<(Duration, Box<dyn FnOnce() + Send>)>, mut disk: Option<DiskCheck>) -> GateSlot {
     let mut q = gate_queue();
     let waits = q.would_wait();
     let ticket = q.enqueue();
@@ -253,22 +259,55 @@ fn acquire_gate_slot(on_wait: impl FnOnce(), stuck: Option<(Duration, Box<dyn Fn
         q = gate_queue();
     }
     let mut stuck = stuck;
-    while !q.try_start(ticket) {
-        let Some((limit, _)) = &stuck else {
-            q = GATE_QUEUE.1.wait(q).unwrap_or_else(std::sync::PoisonError::into_inner);
-            continue;
-        };
-        let left = limit.saturating_sub(began.elapsed());
-        if left.is_zero() {
-            let (waited, (_, on_stuck)) = (began.elapsed(), stuck.take().expect("checked above"));
+    let mut disk_mark: Option<DiskWaitMark> = None;
+    loop {
+        // Only the head of the line asks the disk; others wait their turn. While it is the head, `running` can only fall.
+        let mut poll = None;
+        if let Some(d) = disk.as_mut().filter(|_| q.can_start(ticket)) {
+            let running = q.running();
             drop(q);
-            tracing::warn!(secs = waited.as_secs(), "gates have waited for a gate slot past the limit; a slot may be leaked");
-            let _ = std::panic::catch_unwind(std::panic::AssertUnwindSafe(on_stuck));
+            let verdict = d.admit(running);
             q = gate_queue();
-        } else {
-            q = GATE_QUEUE.1.wait_timeout(q, left).unwrap_or_else(std::sync::PoisonError::into_inner).0;
+            if verdict != Admission::Go {
+                poll = Some(d.poll);
+                if let Admission::WaitDisk { free, need } = verdict {
+                    if disk_mark.is_none() {
+                        disk_mark = Some(DiskWaitMark::new());
+                        tracing::info!(free, need, "gate waiting for disk");
+                        if let Some(f) = d.on_wait.take() {
+                            drop(q);
+                            let _ = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| f(free, need)));
+                            q = gate_queue();
+                        }
+                    }
+                } else {
+                    // Tight disk: waiting for the running gate, not for room; not counted for the sweep.
+                    disk_mark = None;
+                }
+            }
         }
+        if poll.is_none() && q.try_start(ticket) {
+            break;
+        }
+        let mut wait = poll;
+        if let Some((limit, _)) = &stuck {
+            let left = limit.saturating_sub(began.elapsed());
+            if left.is_zero() {
+                let (waited, (_, on_stuck)) = (began.elapsed(), stuck.take().expect("checked above"));
+                drop(q);
+                tracing::warn!(secs = waited.as_secs(), "gates have waited for a gate slot past the limit; a slot may be leaked");
+                let _ = std::panic::catch_unwind(std::panic::AssertUnwindSafe(on_stuck));
+                q = gate_queue();
+                continue;
+            }
+            wait = Some(wait.map_or(left, |p| p.min(left)));
+        }
+        q = match wait {
+            Some(t) => GATE_QUEUE.1.wait_timeout(q, t).unwrap_or_else(std::sync::PoisonError::into_inner).0,
+            None => GATE_QUEUE.1.wait(q).unwrap_or_else(std::sync::PoisonError::into_inner),
+        };
     }
+    drop(disk_mark);
     GateSlot
 }
 
@@ -293,9 +332,14 @@ pub fn run_in_gate_slot<T: Send + 'static>(on_wait: impl FnOnce() + Send + 'stat
 /// [`run_in_gate_slot`] plus the stuck-slot watchdog: `stuck = (limit, on_stuck)` runs `on_stuck` once if the wait
 /// for a slot passes `limit` (see [`slot_wait_limit`]).
 pub fn run_in_gate_slot_watched<T: Send + 'static>(stuck: Option<(Duration, Box<dyn FnOnce() + Send>)>, on_wait: impl FnOnce() + Send + 'static, job: impl FnOnce() -> T + Send + 'static) -> futures::channel::oneshot::Receiver<T> {
+    run_in_gate_slot_disk(stuck, None, on_wait, job)
+}
+
+/// [`run_in_gate_slot_watched`] plus the disk check of ADR 0088: with `disk`, the job starts only when the disk admits it.
+pub fn run_in_gate_slot_disk<T: Send + 'static>(stuck: Option<(Duration, Box<dyn FnOnce() + Send>)>, disk: Option<DiskCheck>, on_wait: impl FnOnce() + Send + 'static, job: impl FnOnce() -> T + Send + 'static) -> futures::channel::oneshot::Receiver<T> {
     let (tx, rx) = futures::channel::oneshot::channel();
     let spawned = std::thread::Builder::new().name("moe-gates".into()).spawn(move || {
-        let _slot = acquire_gate_slot(on_wait, stuck);
+        let _slot = acquire_gate_slot(on_wait, stuck, disk);
         let _ = tx.send(job());
     });
     if let Err(e) = spawned {
@@ -746,6 +790,121 @@ mod tests {
         }
         assert_eq!(peak.load(SeqCst), MAX_CONCURRENT_GATES, "never more than the cap, and it did overlap");
         assert!(waited.load(SeqCst) >= 1, "the third one was told it queued");
+    }
+
+    /// A fake disk: the free bytes are an atomic the test moves.
+    fn fake_disk(free: &std::sync::Arc<std::sync::atomic::AtomicU64>, estimate: u64, min_free: u64, on_wait: Option<Box<dyn FnOnce(u64, u64) + Send>>) -> DiskCheck {
+        let f = free.clone();
+        DiskCheck { free: Box::new(move || Some(f.load(std::sync::atomic::Ordering::SeqCst))), estimate, min_free, poll: Duration::from_millis(10), on_wait, cancelled: None }
+    }
+
+    #[test]
+    fn a_gate_waits_in_the_queue_for_disk_and_starts_when_there_is_room() {
+        use std::sync::atomic::{AtomicU64, AtomicBool, Ordering::SeqCst};
+        use std::sync::Arc;
+        const GB: u64 = 1 << 30;
+        let _q = queue_test_lock();
+        let free = Arc::new(AtomicU64::new(3 * GB));
+        let (told, started) = (Arc::new(AtomicU64::new(0)), Arc::new(AtomicBool::new(false)));
+        let t = told.clone();
+        let s = started.clone();
+        let disk = fake_disk(&free, 8 * GB, 2 * GB, Some(Box::new(move |f, need| t.store(f / GB * 1000 + need / GB, SeqCst))));
+        let rx = run_in_gate_slot_disk(None, Some(disk), || {}, move || s.store(true, SeqCst));
+        let until = std::time::Instant::now() + Duration::from_secs(10);
+        while super::super::gate_disk::gates_waiting_for_disk() == 0 && std::time::Instant::now() < until {
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        assert_eq!(super::super::gate_disk::gates_waiting_for_disk(), 1, "it is queued for disk, not failed");
+        std::thread::sleep(Duration::from_millis(100));
+        assert!(!started.load(SeqCst), "10 GB are needed, 3 are free: it does not start");
+        assert_eq!(told.load(SeqCst), 3010, "the card was told, with 3 GB free and 10 GB needed");
+        assert_eq!(gates_running(), 0, "waiting for disk holds no slot");
+        free.store(11 * GB, SeqCst);
+        futures::executor::block_on(rx).unwrap();
+        assert!(started.load(SeqCst));
+        assert_eq!(super::super::gate_disk::gates_waiting_for_disk(), 0);
+    }
+
+    #[test]
+    fn a_tight_disk_runs_one_gate_at_a_time_even_with_two_slots() {
+        use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering::SeqCst};
+        use std::sync::Arc;
+        const GB: u64 = 1 << 30;
+        let _q = queue_test_lock();
+        // 12 GB free: enough for one 8 GB gate plus 2 GB, below twice the estimate (16 GB).
+        let free = Arc::new(AtomicU64::new(12 * GB));
+        let (now, peak) = (Arc::new(AtomicUsize::new(0)), Arc::new(AtomicUsize::new(0)));
+        let rxs: Vec<_> = (0..3)
+            .map(|_| {
+                let (now, peak) = (now.clone(), peak.clone());
+                run_in_gate_slot_disk(None, Some(fake_disk(&free, 8 * GB, 2 * GB, None)), || {}, move || {
+                    let n = now.fetch_add(1, SeqCst) + 1;
+                    peak.fetch_max(n, SeqCst);
+                    std::thread::sleep(Duration::from_millis(80));
+                    now.fetch_sub(1, SeqCst);
+                })
+            })
+            .collect();
+        for rx in rxs {
+            futures::executor::block_on(rx).unwrap();
+        }
+        assert_eq!(peak.load(SeqCst), 1, "never two at once while the disk is under 2x the estimate");
+    }
+
+    #[test]
+    fn with_room_for_two_estimates_two_gates_overlap() {
+        use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering::SeqCst};
+        use std::sync::Arc;
+        const GB: u64 = 1 << 30;
+        let _q = queue_test_lock();
+        let free = Arc::new(AtomicU64::new(40 * GB));
+        let (now, peak) = (Arc::new(AtomicUsize::new(0)), Arc::new(AtomicUsize::new(0)));
+        let rxs: Vec<_> = (0..2)
+            .map(|_| {
+                let (now, peak) = (now.clone(), peak.clone());
+                run_in_gate_slot_disk(None, Some(fake_disk(&free, 8 * GB, 2 * GB, None)), || {}, move || {
+                    let n = now.fetch_add(1, SeqCst) + 1;
+                    peak.fetch_max(n, SeqCst);
+                    let until = std::time::Instant::now() + Duration::from_secs(10);
+                    while peak.load(SeqCst) < 2 && std::time::Instant::now() < until {
+                        std::thread::sleep(Duration::from_millis(5));
+                    }
+                    now.fetch_sub(1, SeqCst);
+                })
+            })
+            .collect();
+        for rx in rxs {
+            futures::executor::block_on(rx).unwrap();
+        }
+        assert_eq!(peak.load(SeqCst), 2);
+    }
+
+    #[test]
+    fn a_gate_that_hit_enospc_runs_again_only_after_the_disk_has_room() {
+        use std::sync::atomic::{AtomicU64, Ordering::SeqCst};
+        use std::sync::Arc;
+        const GB: u64 = 1 << 30;
+        let _q = queue_test_lock();
+        let free = Arc::new(AtomicU64::new(10 * GB));
+        // First run: the disk fills in the middle and the gate reports ENOSPC.
+        let f = free.clone();
+        let first = run_in_gate_slot_disk(None, Some(fake_disk(&free, 8 * GB, 2 * GB, None)), || {}, move || {
+            f.store(GB / 10, SeqCst);
+            (false, format!("{NO_SPACE}: 0.1 GB livres (gates: x)"))
+        });
+        let (ok, out) = futures::executor::block_on(first).unwrap();
+        assert!(!ok && is_no_space(&out));
+        assert_eq!(judge_gate_result(777_001, ok, &out), GateVerdict::NoSpace);
+        assert_eq!(super::super::gate_disk::no_space_route(true), super::super::gate_disk::NoSpaceRoute::BackToQueue);
+        // The requeued run (what the card's NoSpace arm starts) waits: 0.1 GB free.
+        let ran = Arc::new(std::sync::atomic::AtomicBool::new(false));
+        let r = ran.clone();
+        let again = run_in_gate_slot_disk(None, Some(fake_disk(&free, 8 * GB, 2 * GB, None)), || {}, move || r.store(true, SeqCst));
+        std::thread::sleep(Duration::from_millis(150));
+        assert!(!ran.load(SeqCst), "no room: it waits instead of failing again");
+        free.store(20 * GB, SeqCst);
+        futures::executor::block_on(again).unwrap();
+        assert!(ran.load(SeqCst));
     }
 
     #[test]
