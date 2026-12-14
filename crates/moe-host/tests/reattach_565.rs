@@ -2,6 +2,8 @@
 //! lost (ADR 0033 guard per session, ADR 0031/0032 callbacks tied to their connection, ADR 0066 notices wait for a ready coordinator).
 //! The held agents are fake: bare sockets under a short temp HOME for the attach count, a shell agent over stdio for what reaches
 //! the agent. In-memory store, temp folders; never the user's Moe. No sleeps, no retries.
+// Held agents are Unix sockets and a shell agent: unix only.
+#![cfg(unix)]
 
 use std::os::unix::net::UnixListener;
 use std::sync::Arc;
