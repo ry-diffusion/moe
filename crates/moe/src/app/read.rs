@@ -16,6 +16,42 @@ use super::*;
 use crate::client::{BoardMirror, Client, FIRST_PAGE, SessionMirror};
 /// The screens' reads of the shell (card #657): the same borrows the inherent methods hand out, through the trait the `Ui` screens take.
 impl moe_ui::shell::ShellReads for Moe {
+    fn ui(&self) -> &moe_ui::ui::Ui {
+        &self.ui
+    }
+
+    fn i18n(&self) -> &moe_i18n::I18n {
+        &self.i18n
+    }
+
+    fn list(&self) -> &gpui::ListState {
+        &self.list
+    }
+
+    fn chat_find_input(&self) -> &gpui::Entity<gpui::component::input::InputState> {
+        &self.chat_find
+    }
+
+    fn current_id(&self) -> Option<u64> {
+        Moe::current_id(self)
+    }
+
+    fn chat_rows(&self, s: &dyn moe_proto::SessionRead) -> std::rc::Rc<Vec<(usize, usize)>> {
+        Moe::chat_rows(self, s)
+    }
+
+    fn items_rev(&self, s: &dyn moe_proto::SessionRead) -> (bool, u64) {
+        Moe::items_rev(self, s)
+    }
+
+    fn project_name(&self, project: &std::path::Path) -> String {
+        Moe::project_name(self, project)
+    }
+
+    fn cwd_name(&self) -> String {
+        self.cwd.file_name().map_or_default(|n| n.to_string_lossy().into_owned())
+    }
+
     fn sessions(&self) -> &dyn moe_proto::SessionsRead {
         Moe::sessions(self)
     }
@@ -50,6 +86,10 @@ impl moe_ui::shell::ShellReads for Moe {
 
     fn ago(&self, t: std::time::SystemTime) -> String {
         moe_host::session::ago(t)
+    }
+
+    fn is_group_chat(&self, sid: u64) -> bool {
+        Moe::is_group_chat(self, sid)
     }
 
     fn layout_of(&self, sid: u64) -> Option<&moe_ui::tiles::Layout> {

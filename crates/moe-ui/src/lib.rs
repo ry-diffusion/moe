@@ -31,6 +31,7 @@ pub mod scale;
 pub mod search;
 pub mod shimmer;
 pub mod slash;
+pub mod slow;
 pub mod spinner;
 pub mod status;
 pub mod suggest;

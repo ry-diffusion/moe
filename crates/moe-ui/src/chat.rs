@@ -3,22 +3,24 @@
 //! What needs the shell's data (sessions, textures, markdown, avatars) stays in the shell and hands this module what it reads; what the
 //! chat asks of the shell goes through [`ShellActions`].
 
-use std::time::Instant;
+use std::time::{Duration, Instant};
 
 use gpui::component::button::{Button, ButtonVariants as _};
 use gpui::component::{h_flex, v_flex, Disableable as _, Sizable as _};
 use gpui::{
-    div, prelude::*, AnyElement, Context, ElementId, Entity, FollowMode, ListState, Stateful, Div,
+    div, prelude::*, AnimationExt as _, AnyElement, Context, ElementId, Entity, FollowMode, ListState, Stateful, Div,
 };
 use moe_core::{Decision, Img, Item, ToolStatus};
 use moe_i18n::I18n;
 use moe_proto::client::ItemWindow;
 use moe_proto::SessionRead;
 
+use crate::kit::{key, secs_text, step_in, thinking_glyph, thinking_verb_label};
 use crate::motion;
+use crate::shimmer::ShimmerText;
 use crate::reveal::{next_shown, Reveal, FADE_TAIL, MIN_DT};
 use crate::shell::{QueueOp, ShellActions, ShellReads};
-use crate::theme::{z, Pal, RAD_MD, RAD_SM, ROW_LIST, SP_1, SP_2, SP_3, SP_4, SP_5, TXT_SM};
+use crate::theme::{z, Pal, RAD_MD, RAD_SM, ROW_LIST, SP_1, SP_2, SP_3, SP_4, SP_5, TXT_BASE, TXT_SM};
 use crate::ui::{TranscriptView, Ui};
 
 /// Normal icon size of the shell (`IC_MD`).
@@ -460,5 +462,201 @@ pub fn busy_elsewhere(s: &dyn SessionRead, last: Option<&Item>) -> bool {
         Some(Item::Permission(p)) => p.answer.is_none(),
         Some(Item::Compact { done, .. }) => !done,
         _ => false,
+    }
+}
+
+/// Whether `it` is a message of a group chat (what the Discord rows draw); anything else keeps the ordinary row.
+pub fn is_group_message(it: &Item) -> bool {
+    matches!(it, Item::User { system: None, .. } | Item::BotReply { .. } | Item::Error { .. })
+}
+
+impl Ui {
+    /// One transcript row (an item, or a run of tool calls). Its images and markdown were warmed by the shell first ([`Self::warm_row`]).
+    pub fn chat_row<V: ShellActions + ShellReads>(&self, shell: &V, i: &I18n, sid: u64, start: usize, end: usize, first: bool, p: &Pal, cx: &mut Context<V>) -> AnyElement {
+        let Some(s) = shell.sessions().get(sid) else { return div().into_any_element() };
+        let items = shell.items_of(s);
+        let joined = (end - start > 1 && matches!(items[start], Item::Agent { .. })).then(|| joined_in(items, start, end));
+        let total = items.len();
+        let animate_from = if s.running() { total.saturating_sub(2) } else { total };
+        let it = &items[start];
+        let group = is_group_message(it) && shell.is_group_chat(sid);
+        let mut continued = false;
+        let row = if group {
+            let (row, cont) = shell.group_row(sid, start, p, cx);
+            continued = cont;
+            row
+        } else if matches!(it, Item::Tool(_)) {
+            match it {
+                Item::Tool(tool) if end - start == 1 => self.tool(i, shell, s, start, tool, p, cx),
+                _ => self.steps(i, shell, s, start, end, p, cx),
+            }
+        } else {
+            self.item(i, shell, s, start, joined.as_ref().unwrap_or(it), p, cx)
+        };
+        let row = if start >= animate_from { step_in(row, eid("row", key(sid, start))).into_any_element() } else { row };
+        let top = if first { 24. } else if group { if continued { 0. } else { 14. } } else if matches!(it, Item::User { .. }) { 18. } else { 9. };
+        div().pt(z(top)).child(row).into_any_element()
+    }
+
+    /// Last list row: the "thinking" indicator and queued messages.
+    pub fn chat_footer<V: ShellActions + ShellReads>(&self, shell: &V, i: &I18n, sid: u64, p: &Pal, cx: &mut Context<V>) -> AnyElement {
+        let Some(s) = shell.sessions().get(sid) else { return div().into_any_element() };
+        let mut col = v_flex().w_full().gap(z(SP_2)).pt(z(SP_2)).pb(z(SP_4));
+
+        // Claude shows its own indicator only when nothing else on screen is moving:
+        // not while a tool runs, thinking streams or the answer is being written.
+        let busy_elsewhere = busy_elsewhere(s, shell.items_of(s).last());
+        // Also while a background task woke the agent after its turn (no prompt of Moe's).
+        if s.working() && !busy_elsewhere {
+            let label = if s.connecting() { i.ta("connecting", &[("name", s.agent_name().into())]) } else { String::new() };
+            let secs = s.turn_started().map_or_else(|| s.transcript().awake.map_or(0, |a| moe_core::now_ms().saturating_sub(a) / 1000), |t| t.elapsed().as_secs());
+            col = col.child(step_in(
+                h_flex()
+                    .gap(z(SP_2))
+                    .text_size(z(TXT_BASE))
+                    .text_color(p.subtle)
+                    .child(thinking_glyph(eid("glyph", sid), p.acc))
+                    .child(if s.connecting() {
+                        ShimmerText::new(label).id("working").highlight_color(p.text).duration(Duration::from_millis(3000)).into_any_element()
+                    } else {
+                        // A random gerund from the whole dictionary every 2.6 s; the same turn always gets the same sequence.
+                        thinking_verb_label(eid("verbs", sid), i.lang, thinking_seed(shell.items_of(s), sid), p.text)
+                    })
+                    .when(secs >= 60, |d| d.child(div().child(secs_text(secs)))),
+                eid("working", sid),
+            ));
+        }
+        for message in s.queued().filter(|m| m.system.is_none()) {
+            col = col.child(self.queued_bubble(i, sid, &message, p, cx));
+        }
+        col.into_any_element()
+    }
+
+    /// A message waiting in the queue, drawn where it will land: your bubble, a little faded, "Queued" under it and its actions (card #648).
+    /// The actions show on hover and when one of them has the keyboard focus. The Host's queue commands do the work.
+    fn queued_bubble<V: ShellActions>(&self, i: &I18n, sid: u64, message: &moe_proto::QueuedRead<'_>, p: &Pal, cx: &mut Context<V>) -> AnyElement {
+        let mid = message.id;
+        let group = format!("qmsg-{mid}");
+        v_flex().id(eid("pending-bubble", mid)).group(group.clone()).w_full().items_end().gap(z(SP_1))
+            // A full-width row like a sent message's, so the bubble keeps its 85 % width and the label sits under it, not beside it.
+            .child(h_flex().w_full().justify_end().opacity(0.60).child(self.user_bubble(i, eid("pending-text", mid), message.text, message.images, message.files, p, cx)))
+            .child(self.queued_controls(i, sid, mid, message.changing, group, p, cx))
+            .into_any_element()
+    }
+}
+
+/// The width of the chat's column.
+pub const COLUMN: f32 = 744.;
+
+impl Ui {
+    /// The chat of the open session: the hero, the loading or the orchestrator's welcome when there is nothing to list, else the list of rows
+    /// (built lazily: only those in or near the viewport) with the ⌘F bar and the "latest" button over it.
+    pub fn chat<V: ShellActions + ShellReads>(shell: &mut V, p: &Pal, gutter: gpui::Pixels, cx: &mut Context<V>) -> AnyElement {
+        // The mirror catches up with the events and pages that arrived since the last frame.
+        shell.sync_open_session_mirror(cx);
+        let hero = |shell: &V, cx: &mut Context<V>| shell.ui().hero(shell.i18n(), shell.cwd_name(), p, cx);
+        let Some(sid) = shell.current_id() else { return hero(shell, cx) };
+        let Some(s) = shell.sessions().get(sid) else { return hero(shell, cx) };
+        if !s.transcript_loaded() {
+            return v_flex().flex_1().items_center().justify_center().child(div().text_color(p.muted).child(shell.i18n().t("loading-conversation"))).into_any_element();
+        }
+        shell.ui().avatar_sync(&*shell, s, cx);
+        let win = shell.items_of(s);
+        let (n_items, skey) = (win.len(), s.key().to_string());
+        if win.is_empty() && !s.connecting() {
+            return hero(shell, cx);
+        }
+        // An orchestrator nobody has talked to yet (or just /clear-ed): its own welcome.
+        if s.role() == "coordinator" && !s.running() && !s.connecting() && win.iter().all(|it| matches!(it, Item::User { system: Some(_), .. })) {
+            let cwd = s.cwd().to_path_buf();
+            return shell.ui().orchestrator_empty(shell.i18n(), &*shell, cwd.clone(), shell.project_name(&cwd), p, cx);
+        }
+        let gutter_px = gutter;
+        let p = *p;
+        let _g = crate::slow::guard("chat render");
+        let rows = {
+            let _g = crate::slow::guard("transcript_rows");
+            shell.chat_rows(s)
+        }; // once per transcript change; the row builder below reuses it
+        let key = (sid, shell.thinking_expanded(), shell.view_mode());
+        let (from_mirror, rev) = shell.items_rev(s);
+        let ui = shell.ui();
+        let revealed = ui.tick_reveals(sid, s.working(), shell.items_of(s), motion::Motion::reduce(cx), ui.reveal_clock.get().unwrap_or_else(Instant::now));
+        let queued_now = s.queued().filter(|m| m.system.is_none()).count();
+        let list = shell.list().clone();
+        {
+            let _g = crate::slow::guard("list_sync");
+            let items = shell.items_of(s);
+            let tail_kinds = rows.iter().rev().take(MAX_ARRIVALS).map(|&(start, _)| (start, RowKind::of(&items[start]))).collect();
+            let items_len = items.len();
+            shell.ui_mut().sync_chat_list(&list, ChatFrame { sid, key, from_mirror, rev, rows: &rows, items_len, tail_kinds, queued_now, revealed });
+        }
+        shell.apply_restore_scroll(sid, &rows, n_items);
+        if shell.ui().chat_find_open && shell.ui().chat_find_wait {
+            // ⌘F looks through the whole transcript: fetch the older pages (one at a time) and search again when they are all here.
+            if !shell.ask_older(sid) {
+                shell.ui_mut().chat_find_wait = false;
+                shell.recompute_chat_find(true, cx);
+            }
+        }
+        // Scrolling up drops the tail-follow (list does it); reaching the bottom again brings it back.
+        shell.ui_mut().follow = list.is_following_tail();
+        if let Some(mark) = crate::last_view::scroll_mark_of(&list, &rows, n_items) {
+            shell.note_scroll(&skey, mark, cx);
+        }
+        let tip_latest = shell.i18n().t("chat-latest");
+        // Only the rows in (or near) the viewport are built, so a long transcript costs what's visible.
+        let body = gpui::list(
+            list,
+            cx.processor(move |this: &mut V, ix: usize, _window, cx| {
+                if this.sessions().get(sid).is_none() {
+                    return div().into_any_element();
+                }
+                tracing::trace!(row = ix, of = rows.len(), "transcript row built");
+                let is_match = this.ui().chat_find_open && this.ui().chat_find_matches.contains(&ix);
+                let is_active_match = this.ui().chat_find_open && this.ui().chat_find_matches.get(this.ui().chat_find_idx) == Some(&ix);
+                let fresh = rows.get(ix).is_some_and(|&(start, _)| this.ui().fresh_rows.borrow().get(&(sid, start)).is_some_and(|t| t.elapsed() < motion::ENTER_WINDOW));
+                let inner = match rows.get(ix) {
+                    Some(&(start, end)) => {
+                        // Lazily warm only this row's uncached images and Agent markdown segments (the `Ui` reads what is missing and keeps what it warms).
+                        let warmth = this.ui().row_warmth(&*this, sid, start, end);
+                        this.ui_mut().warm_row(warmth);
+                        let row = this.ui().chat_row(&*this, this.i18n(), sid, start, end, ix == 0, &p, cx);
+                        let settling = rows.get(ix).is_some_and(|&(start, _)| this.ui().dequeued_rows.borrow().get(&(sid, start)).is_some_and(|t| t.elapsed() < motion::ENTER_WINDOW));
+                        let row = if settling {
+                            div().w_full().child(row).with_animation(eid("row-dq", sid << 32 | rows[ix].0 as u64), motion::timed(motion::PANEL), |el, v| el.opacity(0.6 + 0.4 * v)).into_any_element()
+                        } else { row };
+                        let row = if fresh { motion::enter(div().w_full().child(row), eid("row-in", sid << 32 | start as u64), motion::Kind::Rise, cx) } else { row };
+                        // The top row of a window that is not the whole transcript: scrolling here asks for the page before it.
+                        if ix == 0 && this.ask_older(sid) { this.ui().chat_older_header(this.i18n(), row, &p) } else { row }
+                    }
+                    None => this.ui().chat_footer(&*this, this.i18n(), sid, &p, cx),
+                };
+                // A group chat is a channel, not a column: its messages use the whole width (card #647).
+                let wide = this.is_group_chat(sid);
+                div().w_full().flex().justify_center().child(
+                    v_flex()
+                        .w_full()
+                        .when(!wide, |d| d.max_w(z(COLUMN) + gutter_px * 2.))
+                        .px(if wide { z(0.) } else { gutter_px })
+                        .when(is_match, |d| {
+                            d.rounded(z(RAD_MD))
+                                .bg(p.amber.opacity(if is_active_match { 0.14 } else { 0.06 }))
+                                .border_1()
+                                .border_color(p.amber.opacity(if is_active_match { 0.55 } else { 0.22 }))
+                        })
+                        .child(inner),
+                ).into_any_element()
+            }),
+        )
+        .w_full()
+        .h_full();
+        let find_bar = shell.ui().chat_find_bar(shell.chat_find_input(), &p, cx);
+        let latest = shell.ui().chat_latest_button(tip_latest, &p, cx);
+        v_flex().relative().flex_1().min_h_0()
+            .child(div().id("chat").flex_1().min_h_0().child(body))
+            .when_some(find_bar, gpui::ParentElement::child)
+            .when_some(latest, gpui::ParentElement::child)
+            .into_any_element()
     }
 }

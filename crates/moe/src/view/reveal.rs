@@ -4,10 +4,6 @@
 //! drawn; [`next_shown`] moves it forward a frame at a time (a base reading speed that speeds up so the picture is never
 //! more than [`MAX_LAG`] behind, and drains the rest within [`FINISH`] once the turn is over). On by default; `MOE_STREAM_REVEAL=0` turns it off, and it is off under Reduce motion. An answer seen for the first time (an old session) is drawn whole.
 
-use std::time::Instant;
-
-use moe_proto::SessionRead;
-
 use crate::app::Moe;
 
 #[cfg(test)]
@@ -17,12 +13,6 @@ impl Moe {
     /// Bytes of `text` (the answer at `idx`) to draw: all of it unless a reveal is under way.
     pub(crate) fn revealed_len(&self, sid: u64, idx: usize, text: &str) -> usize {
         self.ui.revealed_len(sid, idx, text)
-    }
-
-    /// One frame of every answer being revealed in the open session. Returns the items whose drawn text moved.
-    /// `reveal_pending` says whether another frame is wanted.
-    pub(super) fn tick_reveals(&self, s: &dyn SessionRead, reduce: bool, now: Instant) -> Vec<usize> {
-        self.ui.tick_reveals(s.id(), s.working(), self.items_of(s), reduce, now)
     }
 }
 

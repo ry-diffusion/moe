@@ -62,7 +62,7 @@ use popovers::session_context_usage;
 use moe_ui::artifacts::svg_for_theme;
 
 // Workspace dimensions shared by the rail, toolbar, and transcript.
-const COLUMN: f32 = 744.;
+const COLUMN: f32 = moe_ui::chat::COLUMN;
 
 const GUTTER: f32 = SP_6;
 
@@ -142,11 +142,6 @@ pub(crate) fn busy_badge(id: impl Into<ElementId>, size: f32, color: Hsla, bg: H
 /// Fixed 18×18 centered slot so leading sidebar icons and labels share one vertical grid.
 pub(super) fn icon_slot(el: impl IntoElement) -> gpui::Div {
     div().size(z(GLYPH_MD)).flex_none().flex().items_center().justify_center().child(el)
-}
-
-/// Claude's step-in: 220 ms ease-out, 4 px rise.
-pub(super) fn enter(el: impl IntoElement, id: ElementId) -> impl IntoElement {
-    div().relative().w_full().child(el).with_animation(id, moe_ui::motion::timed(moe_ui::motion::STEP_IN), |el, v| el.opacity(v).top(z(SP_1) * (1. - v)))
 }
 
 pub(crate) fn color_of(p: &Pal, c: moe_plugins::wit_ui::Color) -> Hsla {
@@ -257,8 +252,8 @@ mod glyph_tests {
                 .child(crate::spinner::ispinner("spin", 20., Hsla::default()))
                 .child(thinking_verb_label(ElementId::Name("verbs".into()), moe_i18n::Lang::PtBr, 1, Hsla::white()))
                 // A running tool headline, a thinking preview and the connecting label.
-                .child(crate::shimmer::ShimmerText::new("cargo build").id("mc-sh").highlight_color(Hsla::white()).duration(Duration::from_millis(3000)))
-                .child(crate::shimmer::ShimmerText::new("compacting").id("compact-sh").duration(Duration::from_millis(3000)))
+                .child(moe_ui::shimmer::ShimmerText::new("cargo build").id("mc-sh").highlight_color(Hsla::white()).duration(Duration::from_millis(3000)))
+                .child(moe_ui::shimmer::ShimmerText::new("compacting").id("compact-sh").duration(Duration::from_millis(3000)))
                 .child(thinking_glyph(ElementId::Name("g".into()), Hsla::default()))
         }
     }

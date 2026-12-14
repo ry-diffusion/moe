@@ -4,7 +4,7 @@
 
 use std::time::Duration;
 
-use gpui::{Context, ListOffset, px};
+use gpui::Context;
 use moe_ui::last_view::{LastView, ScrollMark};
 use moe_ui::nav::Screen;
 
@@ -75,25 +75,13 @@ impl Moe {
         self.sync_tab();
     }
 
-    /// The restored chat's rows are built: scrolls to where the reader was, unless the transcript grew meanwhile (then the end is where
-    /// the news is) or they were at the end.
+    /// The restored chat's rows are built: scrolls to where the reader was (see [`moe_ui::last_view::restore_scroll`]); done once.
     pub(crate) fn apply_restore_scroll(&mut self, sid: u64, rows: &[(usize, usize)], items: usize) {
         let Some((want, mark)) = self.restore_scroll else { return };
         if want != sid {
             return;
         }
         self.restore_scroll = None;
-        if mark.follow || mark.items != items {
-            return;
-        }
-        let Some(ix) = rows.iter().position(|&(start, end)| start <= mark.item && mark.item < end.max(start + 1)) else { return };
-        self.list.scroll_to(ListOffset { item_ix: ix, offset_in_item: px(mark.offset) });
-    }
-
-    /// Where the list is now, in transcript items (the rows' absolute start), for [`Self::note_scroll`].
-    pub(crate) fn scroll_mark_of(&self, rows: &[(usize, usize)], items: usize) -> Option<ScrollMark> {
-        let top = self.list.logical_scroll_top();
-        let &(item, _) = rows.get(top.item_ix)?;
-        Some(ScrollMark { item, offset: f32::from(top.offset_in_item), items, follow: self.list.is_following_tail() })
+        moe_ui::last_view::restore_scroll(&self.list, mark, rows, items);
     }
 }

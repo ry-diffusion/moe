@@ -5,7 +5,7 @@ use std::time::Duration;
 
 use gpui::{Animation, AnimationExt as _, AnyElement, Div, ElementId, FontWeight, Hsla, IntoElement, Stateful, Styled as _, div, prelude::*, svg};
 
-use crate::theme::{Pal, GLYPH_LG, RAD_SM, SP_2, SP_4};
+use crate::theme::{Pal, GLYPH_LG, RAD_SM, SP_1, SP_2, SP_4};
 
 use crate::theme::z;
 
@@ -107,4 +107,9 @@ pub fn reveal(id: ElementId, open: bool, content: impl IntoElement) -> AnyElemen
         .child(content)
         .with_animation(id, crate::motion::timed(crate::motion::STEP_IN), |el, v| el.opacity(v).mt(z(-SP_2) * (1. - v)))
         .into_any_element()
+}
+
+/// Claude's step-in: 220 ms ease-out, 4 px rise.
+pub fn step_in(el: impl IntoElement, id: ElementId) -> impl IntoElement {
+    div().relative().w_full().child(el).with_animation(id, crate::motion::timed(crate::motion::STEP_IN), |el, v| el.opacity(v).top(z(SP_1) * (1. - v)))
 }
