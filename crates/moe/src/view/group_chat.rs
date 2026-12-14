@@ -5,7 +5,6 @@
 //! quoted message's avatar and beginning. Under the composer, "Name is typing…" while a participant is in a turn. The rules (runs, quotes,
 //! hues) are `moe_ui::group_chat`; the colours are the theme's, only tinted per participant.
 
-use std::path::PathBuf;
 use crate::theme::{SP_1, SP_2, SP_3, SP_4, RAD_SM, RAD_MD, ROW_MAIN, TXT_SM, TXT_MD, TXT_BASE, LEAD_BASE, GLYPH_MD, GLYPH_LG};
 
 use gpui::component::{h_flex, v_flex};
@@ -13,7 +12,7 @@ use gpui::{AnyElement, Context, Hsla, IntoElement, div};
 use moe_core::Item;
 use moe_host::participants::project_of;
 use moe_ui::avatar::{Character, Mood, still};
-use moe_ui::group_chat::{Quote, continues, hue_of, snippet, split_quote};
+use moe_ui::group_chat::{Kind, Quote, ReplyTo, Who, continues, hue_of, snippet, split_quote};
 use moe_proto::SessionRead;
 
 use super::*;
@@ -26,32 +25,6 @@ const FACE: f32 = ROW_MAIN;
 pub(super) const MEMBERS_W: f32 = 200.;
 /// Width of the left gutter that holds the avatar (or the hour of a continued message).
 const GUTTER_W: f32 = ROW_MAIN + SP_4;
-
-/// What a reply is answering: set by the "reply" action on a message, shown above the composer until sent or dismissed.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub(crate) struct ReplyTo {
-    pub sid: u64,
-    /// The author's participant id (`you`, `fujoshi`, `project:<path>`): a reply with no "@" goes to that project.
-    pub author: String,
-    pub name: String,
-    pub snippet: String,
-}
-
-/// Who wrote a message of the chat.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub(crate) struct Who {
-    pub id: String,
-    pub name: String,
-    pub kind: Kind,
-}
-
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub(crate) enum Kind {
-    You,
-    Fujoshi,
-    Project(PathBuf),
-    Other,
-}
 
 /// The colour of a participant's name: its hue, kept readable on the theme.
 fn name_color(who: &Who, p: &Pal) -> Hsla {

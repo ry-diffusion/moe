@@ -22,7 +22,7 @@ fn project_icon(dir: &std::path::Path, found: Option<&PathBuf>, p: &Pal) -> AnyE
 }
 
 /// [`project_icon`] at `size` points (the group chat draws it as a message's avatar).
-pub(super) fn project_icon_sized(dir: &std::path::Path, found: Option<&PathBuf>, p: &Pal, size: f32) -> AnyElement {
+pub(crate) fn project_icon_sized(dir: &std::path::Path, found: Option<&PathBuf>, p: &Pal, size: f32) -> AnyElement {
     if let Some(f) = found {
         return img(f.clone()).size(z(size)).rounded(z(size) * 0.28).flex_none().into_any_element();
     }

@@ -43,7 +43,7 @@ pub(crate) use moe_ui::morph;
 mod popovers;
 mod progress_chip;
 mod session_index;
-mod sidebar;
+pub(crate) mod sidebar;
 mod sidebar_footer;
 mod sidebar_menus;
 mod sidebar_recent;

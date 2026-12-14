@@ -1,5 +1,33 @@
 //! The look of the group chat (card #647), as pure rules: which messages run together under one avatar and name, how a reply that quotes
-//! another message is written into the text and read back, and a stable hue for a participant. No gpui: the view in `crates/moe` draws it.
+//! another message is written into the text and read back, and a stable hue for a participant. No gpui: [`crate::group_view`] draws it.
+
+use std::path::PathBuf;
+
+/// What a reply is answering: set by the "reply" action on a message, shown above the composer until sent or dismissed.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ReplyTo {
+    pub sid: u64,
+    /// The author's participant id (`you`, `fujoshi`, `project:<path>`): a reply with no "@" goes to that project.
+    pub author: String,
+    pub name: String,
+    pub snippet: String,
+}
+
+/// Who wrote a message of the chat.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Who {
+    pub id: String,
+    pub name: String,
+    pub kind: Kind,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Kind {
+    You,
+    Fujoshi,
+    Project(PathBuf),
+    Other,
+}
 
 /// Messages of one author closer than this many seconds run together: no avatar or name is repeated (Discord's five minutes).
 pub const RUN_SECS: u64 = 300;

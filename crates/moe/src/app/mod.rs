@@ -137,7 +137,7 @@ pub struct Moe {
     /// The message a group-chat reply quotes, until it is sent or dropped (card #647).
     /// The members list at the right of a group chat is shown (it folds away with the inspector's toggle).
     pub(crate) members_open: bool,
-    pub(crate) reply_to: Option<crate::view::group_chat::ReplyTo>,
+    pub(crate) reply_to: Option<moe_ui::group_chat::ReplyTo>,
     /// The screen and scroll of the last run, waiting for the launch load to finish before it is shown (card #625).
     pub(crate) restore_view: Option<moe_ui::last_view::LastView>,
     /// Scroll to apply once the restored session's rows are built (the key it belongs to, and the mark).
