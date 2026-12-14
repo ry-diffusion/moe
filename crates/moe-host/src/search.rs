@@ -116,7 +116,7 @@ pub fn search_sessions(sessions: &[Session], query: &str, limit: usize, archived
         return SearchHits { hits };
     }
     for s in sessions.iter().filter(|s| !archived_only || s.archived) {
-        if s.role == "side" {
+        if moe_core::is_side(&s.role) {
             continue;
         }
         let title = s.display_title().to_string();

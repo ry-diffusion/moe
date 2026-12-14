@@ -147,10 +147,10 @@ fn fujoshi_answers_in_place_with_the_conversation_as_context() {
         .test_read("helpers", |host| {
             let helper = host.bot_helpers[0].clone();
             let s = host.session(helper.sid).unwrap();
-            (host.bot_helpers.len(), (s.role.clone(), s.parent, host.mcp_role_of(helper.sid, &s.role)), host.session(1).unwrap().role.clone())
+            (host.bot_helpers.len(), (s.role.clone(), s.parent), host.session(1).unwrap().role.clone())
         })
         .unwrap();
-    assert_eq!((helpers, role.0.as_str(), role.1, role.2.as_str(), parent_role.as_str()), (1, "side", Some(1), "bot", "chat"));
+    assert_eq!((helpers, role.0.as_str(), role.1, parent_role.as_str()), (1, "bot", Some(1), "chat"), "the role is stored on the helper session");
     let refused = moe_host::mcp::check_role("board_add", &json!({"title": "x"}), "bot").unwrap_err();
     assert!(refused.contains("a bot cannot call board_add"), "{refused}");
     assert!(moe_host::mcp::check_role("board_list", &json!({}), "bot").is_ok(), "reading is still allowed");
@@ -205,7 +205,7 @@ fn moe_hands_implement_to_the_orchestrator_and_no_bot_files_a_card() {
     assert!(prompt.contains("do not create the card yourself"), "{prompt}");
     let keys = h
         .test_read("keys", |host| {
-            let of = |id: &str| host.bot_helpers.iter().find(|x| x.bot == id).map(|x| (host.session(x.sid).unwrap().key.clone(), host.mcp_role_of(x.sid, "side")));
+            let of = |id: &str| host.bot_helpers.iter().find(|x| x.bot == id).map(|x| (host.session(x.sid).unwrap().key.clone(), host.session(x.sid).unwrap().role.clone()));
             (of("moe").unwrap(), of("fujoshi"))
         })
         .unwrap();

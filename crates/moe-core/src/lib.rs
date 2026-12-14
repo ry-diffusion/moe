@@ -34,3 +34,9 @@ macro_rules! ph {
         concat!("phosphor/", $name, ".svg")
     };
 }
+
+/// A hidden helper session: a side chat, or a bot's helper (card #616, roles `bot` and `bot-board`). Lists, searches and batches skip them.
+/// The bot roles are also the MCP roles `check_role` limits, so they are stored on the session and survive a restart.
+pub fn is_side(role: &str) -> bool {
+    matches!(role, "side" | "bot" | "bot-board")
+}

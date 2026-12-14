@@ -1,5 +1,5 @@
 //! A bot answers inside the conversation (card #616, ADR 0083). "@Bot text" does not reach the conversation's agent: the Host runs a
-//! hidden helper session for the bot (role `side`, so every list that hides side chats hides it too), sends it the conversation
+//! hidden helper session for the bot (role `bot` or `bot-board`, which `moe_core::is_side` hides like a side chat), sends it the conversation
 //! so far (`transcript_context`, cut at the #566 limit) with the bot's instructions, and when the helper's turn ends its words
 //! come back to the conversation as an `Item::BotReply`. One helper lives per conversation and bot; it is reused while it stays idle.
 
@@ -22,9 +22,6 @@ pub struct BotHelper {
     pub sid: u64,
     /// How many items of the conversation the helper has been told about.
     pub seen: usize,
-    /// What the helper may do through the sessions MCP: its role is `bot` (talk only) or `bot-board` (it may also send the orchestrator a
-    /// request), never `side` (`check_role`, ADR 0053).
-    pub tools: BotTools,
 }
 
 /// How many times bots may hand the conversation to each other after one message of the user (card #616): the chain ends there.
@@ -53,15 +50,6 @@ impl Host {
         self.bots = crate::bots::validate(custom)?;
         crate::bots::save(&self.bots);
         Ok(())
-    }
-
-    /// The MCP role of a session: a bot's helper gets the bot's own role, else the session's (`check_role`, ADR 0053).
-    pub fn mcp_role_of(&self, sid: u64, role: &str) -> String {
-        match self.bot_helpers.iter().find(|h| h.sid == sid).map(|h| h.tools) {
-            Some(BotTools::None) => crate::orchestra::BOT.to_string(),
-            Some(BotTools::Board) => crate::orchestra::BOT_BOARD.to_string(),
-            None => role.to_string(),
-        }
     }
 
     /// "@Name text" typed in conversation `main` (`shown` is what the user wrote): the message is put in the conversation, the bot's
@@ -103,14 +91,15 @@ impl Host {
         } else {
             let sid = self.start_bot_helper(main, &bot, agent, &title, &context);
             self.bot_helpers.retain(|h| !(h.main == main && h.bot == bot.id));
-            self.bot_helpers.push(BotHelper { main, bot: bot.id.clone(), sid, seen, tools: bot.tools });
+            self.bot_helpers.push(BotHelper { main, bot: bot.id.clone(), sid, seen });
             (sid, ask)
         };
         tracing::info!(main, helper = sid, bot = %bot.id, "bot asked");
         self.send_prompt(sid, text, vec![], vec![], None);
     }
 
-    fn start_bot_helper(&mut self, main: u64, bot: &Bot, agent: AgentKind, title: &str, context: &str) -> u64 {
+    /// The hidden session for `bot` in conversation `main`, with its role stored on it; nothing is sent yet.
+    pub fn start_bot_helper(&mut self, main: u64, bot: &Bot, agent: AgentKind, title: &str, context: &str) -> u64 {
         // A bot that can reach the orchestrator works for the project (it asks the project's orchestrator); another reads where the conversation is.
         let cwd = match bot.tools {
             BotTools::Board => self.project_of(main),
@@ -122,9 +111,15 @@ impl Host {
         if let Some(s) = self.session_mut(sid) {
             s.profile_id.clone_from(&bot.profile_id);
         }
+        // The role is the session's own, so it is saved with it and still limits the helper's MCP calls after a restart (`check_role`, ADR 0053):
+        // `bot` (talk only) or `bot-board` (it may also send the orchestrator a request), never `side`, which is not limited.
+        let role = match bot.tools {
+            BotTools::None => crate::orchestra::BOT,
+            BotTools::Board => crate::orchestra::BOT_BOARD,
+        };
         self.edit(
             sid,
-            SessionEdit::Assign(Assign { role: Some("side"), title: Some(format!("↳ @{} · {title}", bot.name)), level: Some(Level::Off), preamble: Some(first_preamble(bot, context)), ..Assign::default() }),
+            SessionEdit::Assign(Assign { role: Some(role), title: Some(format!("↳ @{} · {title}", bot.name)), level: Some(Level::Off), preamble: Some(first_preamble(bot, context)), ..Assign::default() }),
         );
         sid
     }
