@@ -145,7 +145,8 @@ impl Moe {
                     return self.error_card(s, idx, err_msg, &p, cx);
                 }
                 let copy_code = i.t("act-copy-content");
-                let segs = self.get_cached_segments(sid, idx).unwrap_or_else(|| Arc::new(moe_core::segments(text)));
+                // Only a cache entry for this exact text: one warmed at an earlier chunk would draw the answer cut (card #645).
+                let segs = self.get_cached_segments(sid, idx).filter(|_| self.has_cached_segments(sid, idx, text.len())).unwrap_or_else(|| Arc::new(moe_core::segments(text)));
                 let live = self.voice_is_live(s, idx);
                 let face = self.voice_avatar(sid, live, moe_ui::avatar::Character::Moe, p.acc, 26., cx);
                 let body = v_flex()
@@ -156,7 +157,10 @@ impl Moe {
                     .line_height(z(22.))
                     // Keep rich items in the transcript while Markdown arrives in engine chunks.
                     .children(segs.iter().enumerate().map(|(n, seg)| match seg {
-                        Segment::Text(t) => self.md_view(eid("md", k * 64 + n as u64), t, cx)
+                        // The text's length is in the id: a view whose text grew in place kept the space of the new text but painted only the first
+                        // chunk, so a streamed answer looked cut until a reload (card #645). shortcut: one parse per chunk; key on k alone again once
+                        // gpui-base repaints a TextView whose source grew.
+                        Segment::Text(t) => self.md_view(gpui::ElementId::Name(format!("md-{}-{}", k * 64 + n as u64, t.len()).into()), t, cx)
                             // No streamed fade-in: its frames only come when something else repaints the window, so with nothing animating the
                             // rest of an answer stayed transparent (card #645). shortcut: back when the fade drives its own frames in this list.
                             .stream_fade(false)

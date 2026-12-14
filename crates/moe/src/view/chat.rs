@@ -261,7 +261,7 @@ impl Moe {
         }; // once per transcript change; the row builder below reuses it
         let count = rows.len() + 1; // + the footer (working indicator, queued messages)
         let key = (sid, self.thinking_expanded, self.view_mode);
-        let (from_mirror, _) = self.items_rev(s);
+        let (from_mirror, rev) = self.items_rev(s);
         let head = (from_mirror, rows.first().map_or_else(|| self.items_of(s).len(), |r| r.0));
         if self.list_key != Some(key) || self.list_head.0 != from_mirror {
             self.list_key = Some(key);
@@ -283,13 +283,20 @@ impl Moe {
                 let now = std::time::Instant::now();
                 self.fresh_rows.borrow_mut().retain(|_, t| now.duration_since(*t) < moe_ui::motion::ENTER_WINDOW);
                 for &(start, _) in gained.filter_map(|ix| rows.get(ix)) {
-                    if matches!(self.items_of(s)[start], Item::User { .. } | Item::Agent { .. }) {
+                    // Only your messages rise in: an answer arrives as its first chunk and grows, and a row wrapped in the rise kept
+                    // showing that first chunk (card #645).
+                    if matches!(self.items_of(s)[start], Item::User { .. }) {
                         self.fresh_rows.borrow_mut().insert((sid, start), now);
                     }
                 }
             }
             self.list.splice(at..old, new);
+        } else if self.list_rev != rev && count >= 2 {
+            // Same rows, new text: the list keeps a row's element until it is spliced, so an answer that grew in place stayed drawn at
+            // its first chunk (card #645). Redraw the last row and the footer.
+            self.list.splice(count - 2..count, 2);
         }
+        self.list_rev = rev;
         self.list_head = head;
         self.apply_restore_scroll(sid, &rows, n_items);
         if self.chat_find_open && self.chat_find_wait {
