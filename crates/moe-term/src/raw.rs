@@ -133,7 +133,7 @@ mod imp {
     }
 
     impl Drop for RawPty {
-        /// Never blocks: the kill happens here, the draining and the reaping on a thread of their own (card #640).
+        /// Never blocks: SIGKILL goes out here, the draining and the reaping on a thread of their own (card #640).
         ///
         /// The PTY layer's own drop `wait`s for the shell while still holding the master. A shell killed with unread output queued on
         /// the tty sits in `exit` until that output drains, and nobody reads the master any more: a deadlock that froze the daemon's
@@ -143,17 +143,9 @@ mod imp {
             let pid = self.pid as i32;
             // SAFETY: the field is taken once, here, and never used again.
             let pty = unsafe { ManuallyDrop::take(&mut self.pty) };
-            // The shell is its session's leader (the PTY layer calls setsid): its pid is its process group. The foreground job
-            // (another group) is killed outright; the shell first gets a hangup so it passes one to the background jobs it keeps,
-            // then, after a moment, SIGKILL: a shell may ignore the hangup.
-            // SAFETY: plain signals to our own child and its groups; the fd is the PTY master `pty` owns.
-            unsafe {
-                let fg = libc::tcgetpgrp(pty.file().as_raw_fd());
-                if fg > 1 && fg != pid {
-                    libc::killpg(fg, libc::SIGKILL);
-                }
-                libc::killpg(pid, libc::SIGHUP);
-            }
+            // SAFETY: the fd is the PTY master `pty` owns.
+            let fg = unsafe { libc::tcgetpgrp(pty.file().as_raw_fd()) };
+            kill_all(pid, fg);
             let reaper = std::thread::Builder::new()
                 .name("moe-term-reaper".into())
                 .spawn(move || reap(pty, pid));
@@ -163,8 +155,21 @@ mod imp {
         }
     }
 
+    /// SIGKILL to the shell's group (it is its session's leader: the PTY layer calls setsid), to the foreground job's group when that
+    /// is another one, and to the shell itself. Nothing is left to block on the tty or to outlive the terminal.
+    pub(crate) fn kill_all(pid: i32, fg: i32) {
+        // SAFETY: plain signals to our own child and its groups.
+        unsafe {
+            if fg > 1 && fg != pid {
+                libc::killpg(fg, libc::SIGKILL);
+            }
+            libc::killpg(pid, libc::SIGKILL);
+            libc::kill(pid, libc::SIGKILL);
+        }
+    }
+
     /// True once the child is gone or a zombie, without reaping it (so the PTY layer's `wait` still owns the reaping).
-    fn gone(pid: i32) -> bool {
+    pub(crate) fn gone(pid: i32) -> bool {
         // SAFETY: waitid on our own child with WNOHANG | WNOWAIT: it only reports. A zeroed `siginfo_t` is a valid out value.
         unsafe {
             let mut info: libc::siginfo_t = std::mem::zeroed();
@@ -179,22 +184,12 @@ mod imp {
         }
     }
 
-    /// Reads the master dry until the shell is gone, with SIGKILL after a grace period, then drops the PTY (its `wait` returns).
+    /// Reads the master dry until the shell is gone, then drops the PTY (its `wait` returns).
     fn reap(pty: tty::Pty, pid: i32) {
-        let started = std::time::Instant::now();
-        let mut killed = false;
         let mut buf = [0u8; 16 * 1024];
         loop {
             if gone(pid) {
                 break;
-            }
-            if !killed && started.elapsed() >= std::time::Duration::from_millis(300) {
-                killed = true;
-                // SAFETY: signals to our own child and its group.
-                unsafe {
-                    libc::killpg(pid, libc::SIGKILL);
-                    libc::kill(pid, libc::SIGKILL);
-                }
             }
             match pty.file().read(&mut buf) {
                 Ok(n) if n > 0 => {}
@@ -209,6 +204,8 @@ mod imp {
 
 #[cfg(unix)]
 pub use imp::RawPty;
+#[cfg(unix)]
+pub(crate) use imp::{gone, kill_all};
 
 /// Not available off Unix.
 #[cfg(not(unix))]

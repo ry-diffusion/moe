@@ -262,6 +262,24 @@ impl Term {
 
 impl Drop for Term {
     fn drop(&mut self) {
+        // Card #640: the loop's `Pty` drop waits for the shell, and a shell with unread tty output cannot exit. So SIGKILL first, and
+        // stop the loop only once the shell is gone: until then the loop keeps draining the master.
+        #[cfg(unix)]
+        if let Some(pid) = self.pid {
+            let pid = pid as i32;
+            raw::kill_all(pid, -1);
+            let tx = self.notifier.0.clone();
+            let spawned = std::thread::Builder::new().name("moe-term-stop".into()).spawn(move || {
+                let end = std::time::Instant::now() + std::time::Duration::from_secs(10);
+                while !raw::gone(pid) && std::time::Instant::now() < end {
+                    std::thread::sleep(std::time::Duration::from_millis(5));
+                }
+                let _ = tx.send(Msg::Shutdown);
+            });
+            if spawned.is_ok() {
+                return;
+            }
+        }
         let _ = self.notifier.0.send(Msg::Shutdown);
     }
 }
@@ -390,5 +408,23 @@ mod tests {
         assert_eq!(indexed(16), Rgb { r: 0, g: 0, b: 0 });
         assert_eq!(indexed(231), Rgb { r: 255, g: 255, b: 255 });
         assert_eq!(indexed(232), Rgb { r: 8, g: 8, b: 8 });
+    }
+
+    /// Card #640: a shell that floods the tty and ignores SIGHUP used to hang the loop thread's `Pty` drop forever.
+    #[cfg(unix)]
+    #[test]
+    #[allow(unsafe_code)] // a signal-0 probe
+    fn dropping_a_term_whose_shell_floods_the_tty_ends_the_shell() {
+        let shell = Shell::new("/bin/sh".into(), vec!["-c".into(), "trap '' HUP; yes".into()]);
+        let t = Term::spawn_cmd(&std::env::temp_dir(), 10, 40, shell).unwrap();
+        let pid = t.pid().unwrap() as i32;
+        std::thread::sleep(Duration::from_millis(300));
+        drop(t);
+        let end = Instant::now() + Duration::from_secs(5);
+        // SAFETY: signal 0 only probes.
+        while unsafe { libc::kill(pid, 0) } == 0 {
+            assert!(Instant::now() < end, "shell {pid} outlived the terminal");
+            std::thread::sleep(Duration::from_millis(20));
+        }
     }
 }
