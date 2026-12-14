@@ -132,7 +132,7 @@ impl Conn {
                 None
             }
             Ok(_) => Some(Got::Other),
-            Err(tungstenite::Error::Io(e)) if matches!(e.kind(), std::io::ErrorKind::WouldBlock | std::io::ErrorKind::TimedOut) => None,
+            Err(tungstenite::Error::Io(e)) if matches!(e.kind(), std::io::ErrorKind::WouldBlock | std::io::ErrorKind::TimedOut | std::io::ErrorKind::Interrupted) => None,
             Err(_) => {
                 self.closed.get_or_insert((CloseCode::Abnormal, "gone".into()));
                 None
