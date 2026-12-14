@@ -15,6 +15,7 @@ pub mod platform;
 pub mod shimmer;
 pub mod spinner;
 pub mod status;
+pub mod tab;
 pub mod theme;
 pub mod tiles;
 

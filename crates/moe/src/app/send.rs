@@ -164,7 +164,7 @@ impl Moe {
         let key = if let Some(key) = self.cur().map(|s| s.key.clone()) {
             key
         } else {
-            let cmd = moe_proto::Command::NewSession { title: None, prompt: None, agent: Some(self.agent.code().to_string()), cwd: self.cwd.display().to_string(), model: None, effort: None, perm_mode: None };
+            let cmd = moe_proto::Command::NewSession { title: None, prompt: None, agent: Some(self.agent.code().to_string()), cwd: self.new_chat_cwd().display().to_string(), model: None, effort: None, perm_mode: None };
             let Ok(started) = self.call::<moe_proto::SessionStarted>(cmd, cx) else { return };
             started.session_id
         };

@@ -247,7 +247,10 @@ impl Moe {
         // Pre-collect visible session order so Shift+Click selects the exact contiguous visual range.
         let ix = SessionIndex::build(self.sessions().all());
         let mut vis_ids: Vec<u64> = vec![];
-        for proj in self.projects() {
+        // The Chat tab lists chats, not projects (card #647).
+        let chat_tab = self.tab() == moe_ui::tab::MainTab::Chat;
+        let projects: &[PathBuf] = if chat_tab { &[] } else { self.projects() };
+        for proj in projects {
             if self.collapsed.contains(proj) {
                 continue;
             }
@@ -278,7 +281,7 @@ impl Moe {
         // Once per render, not per worktree × session: that scan was ~25% of the main thread while agents animate.
         let now = jiff::ZonedDateTime::now();
         let live = live_cwds(self.sessions().all().map(|s| (s.cwd(), s.archived())));
-        for (n, proj) in self.projects().iter().enumerate() {
+        for (n, proj) in projects.iter().enumerate() {
             let name = self.project_name(proj);
             let folded = self.collapsed.contains(proj);
             let (busy, on) = {
@@ -541,6 +544,9 @@ impl Moe {
                 }
             }
         }
+        if chat_tab {
+            list = self.chat_channels(&ix, &visible, p, cx);
+        }
         let running_n = self.sessions().all().filter(|s| s.working() && !s.archived() && !moe_core::is_side(s.role())).count();
         let sel_count = self.selected_sessions.len();
         let sel_ids: Vec<u64> = self.selected_sessions.iter().copied().collect();
@@ -553,6 +559,7 @@ impl Moe {
             .gap(z(5.))
             .border_r_1()
             .border_color(p.line)
+            .when(super::sidebar_tabs::shown(), |d| d.child(self.tab_row(p, cx)))
             .child({
                 let q_now = self.sidebar_search.read(cx).value().to_string();
                 let plus = sidebar_top::new_button("sb-new", i.t("new-menu"), p, sidebar_top::new_menu(cx.entity()));
@@ -606,7 +613,7 @@ impl Moe {
                                 .items_center()
                                 .text_size(z(12.5))
                                 .text_color(p.muted)
-                                .child(div().flex_1().child(i.t("projects")))
+                                .child(div().flex_1().child(i.t(if chat_tab { "chats" } else { "projects" })))
                                 .when(!classic() && running_n > 0, |d| {
                                     d.child(
                                         h_flex()

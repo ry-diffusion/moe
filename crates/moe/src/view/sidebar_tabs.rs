@@ -1,0 +1,77 @@
+//! The Chat | Code switcher at the top of the sidebar (card #647), like the Claude app's, and the Chat tab's list of chats.
+
+use std::sync::Arc;
+
+use gpui::component::{h_flex, v_flex};
+use gpui::{Context, FontWeight, IntoElement, div, prelude::*};
+use moe_proto::SessionRead;
+use moe_ui::tab::MainTab;
+
+use super::session_index::SessionIndex;
+use crate::app::Moe;
+use crate::ph;
+use crate::theme::{Pal, z};
+use super::{ROW_H, icon};
+
+/// The switcher exists unless `MOE_CHAT_TAB=0` rolled the window back to the single screen.
+pub(super) fn shown() -> bool {
+    crate::app::tabs_enabled()
+}
+
+fn label_key(t: MainTab) -> &'static str {
+    match t {
+        MainTab::Chat => "tab-chat",
+        MainTab::Code => "tab-code",
+    }
+}
+
+fn tab_icon(t: MainTab) -> &'static str {
+    match t {
+        MainTab::Chat => ph!("chat-circle"),
+        MainTab::Code => ph!("terminal-window"),
+    }
+}
+
+impl Moe {
+    /// Two equal segments; the one on screen is filled. Clicking the other one switches tab.
+    pub(super) fn tab_row(&self, p: Pal, cx: &mut Context<Self>) -> impl IntoElement {
+        let now = self.tab();
+        let mut row = h_flex().id("sb-tabs").debug_selector(|| "sb-tabs".into()).w_full().p(z(2.)).gap(z(2.)).rounded(z(9.)).bg(p.fill);
+        for t in MainTab::ALL {
+            let on = t == now;
+            row = row.child(
+                h_flex()
+                    .id(("sb-tab", t as usize))
+                    .debug_selector(move || format!("sb-tab-{}", t.encode()))
+                    .flex_1()
+                    .h(z(ROW_H))
+                    .gap(z(6.))
+                    .items_center()
+                    .justify_center()
+                    .rounded(z(7.))
+                    .cursor_pointer()
+                    .text_size(z(13.))
+                    .when(on, |d| d.bg(p.sel).text_color(p.text).font_weight(FontWeight::MEDIUM))
+                    .when(!on, |d| d.text_color(p.muted).hover(move |st| st.bg(p.hover).text_color(p.text)))
+                    .child(icon(tab_icon(t), 14., if on { p.acc } else { p.muted }))
+                    .child(div().child(self.i18n.t(label_key(t))))
+                    .on_click(cx.listener(move |this, _, _, cx| this.set_tab(t, cx))),
+            );
+        }
+        row
+    }
+
+    /// The Chat tab's list: every unarchived chat of the chats home, newest activity first as the list keeps them.
+    pub(super) fn chat_channels(&self, ix: &SessionIndex<'_>, visible: &Arc<Vec<u64>>, p: Pal, cx: &mut Context<Self>) -> gpui::Div {
+        let _ = ix;
+        let mut list = v_flex().gap(z(1.));
+        let chats: Vec<&dyn SessionRead> = self.sessions().all().filter(|s| !s.archived() && self.is_group_chat(s.id())).collect();
+        if chats.is_empty() {
+            return list.child(div().px(z(10.)).py(z(8.)).text_size(z(12.5)).text_color(p.subtle).child(self.i18n.t("chats-empty")));
+        }
+        for s in chats {
+            list = list.child(self.session_row(s, 8., visible, p, cx));
+        }
+        list
+    }
+}

@@ -47,6 +47,7 @@ mod sidebar;
 mod sidebar_footer;
 mod sidebar_menus;
 mod sidebar_recent;
+mod sidebar_tabs;
 mod sidebar_top;
 mod tools;
 

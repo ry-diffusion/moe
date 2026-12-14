@@ -1108,3 +1108,9 @@ set-connect-unavailable = Ainda não dá para fazer isso remotamente.
 set-connect-forbidden = Este dispositivo só pode ler.
 set-connect-notfound = Essa sessão ou card não está no host.
 set-connect-failed = Não deu certo: { $why }
+
+# As abas Chat | Code (card #647)
+tab-chat = Chat
+tab-code = Code
+chats = Chats
+chats-empty = Nenhum chat ainda. Escreva abaixo para começar um.

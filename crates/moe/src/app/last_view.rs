@@ -72,6 +72,7 @@ impl Moe {
             Screen::Board(project) => self.show_board(project.clone(), cx),
             Screen::NewChat | Screen::Create => {}
         }
+        self.sync_tab();
     }
 
     /// The restored chat's rows are built: scrolls to where the reader was, unless the transcript grew meanwhile (then the end is where

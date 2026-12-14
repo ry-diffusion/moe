@@ -43,6 +43,8 @@ mod sessions;
 mod settings;
 mod settings_write;
 mod sleep;
+pub(crate) mod tabs;
+pub(crate) use tabs::enabled as tabs_enabled;
 /// The setting that holds the back/forward history across restarts.
 const NAV_KEY: &str = "nav_history";
 /// The setting that holds the screen and scroll position to come back to at launch (card #625).
@@ -138,6 +140,9 @@ pub struct Moe {
     pub boot_started: Instant,
     /// Back/forward through the screens visited: sessions, boards and the new chat (card #450).
     pub(crate) nav: moe_ui::nav::Nav,
+    /// The window's tab (card #647) and the screen each tab last showed, so switching back lands where the reader left.
+    pub(crate) tab: moe_ui::tab::MainTab,
+    pub(crate) tab_screens: HashMap<moe_ui::tab::MainTab, moe_ui::nav::Screen>,
     /// The screen and scroll of the last run, waiting for the launch load to finish before it is shown (card #625).
     pub(crate) restore_view: Option<moe_ui::last_view::LastView>,
     /// Scroll to apply once the restored session's rows are built (the key it belongs to, and the mark).
@@ -427,6 +432,8 @@ impl Moe {
             booting: true,
             boot_started: Instant::now(),
             nav: moe_ui::nav::Nav::decode(&moe_host::store::setting(NAV_KEY).unwrap_or_default()),
+            tab: moe_ui::tab::initial(moe_host::store::setting(moe_ui::tab::KEY).as_deref(), tabs::enabled()),
+            tab_screens: HashMap::new(),
             restore_view: moe_host::store::setting(LAST_VIEW_KEY).and_then(|t| moe_ui::last_view::LastView::decode(&t)),
             restore_scroll: None,
             scroll_mark: None,
