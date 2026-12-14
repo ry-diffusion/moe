@@ -1,5 +1,6 @@
 use std::time::Duration;
 
+use moe_ui::status::Status;
 use gpui::{
     Animation, AnyElement, Context, FontWeight, IntoElement, ObjectFit, SharedString, div,
     ease_out_quint, img};
@@ -82,9 +83,9 @@ fn ui_tone(c: &serde_json::Value, p: &Pal) -> Option<gpui::Hsla> {
     match c.as_str() {
         Some("suggestion") => Some(p.acc),
         Some("inactive") => Some(p.subtle),
-        Some("warning") => Some(p.amber),
-        Some("success") => Some(p.green),
-        Some("error") => Some(p.red),
+        Some("warning") => Some(Status::Waiting.color(p)),
+        Some("success") => Some(Status::Ok.color(p)),
+        Some("error") => Some(Status::Failed.color(p)),
         _ => None,
     }
 }
