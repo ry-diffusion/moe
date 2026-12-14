@@ -12,3 +12,5 @@ min_free_gb = 6
 gates_timeout = 2400
 # A card waiting for a gate slot longer than gates_timeout x this factor (default 1.5) raises a coordinator notice (a leaked slot).
 # gate_slot_wait_factor = 1.5
+# Gates wait for disk instead of failing, run one at a time when it is tight, and go back to the queue on ENOSPC (ADR 0088, card #638).
+gate_disk_queue = true
