@@ -115,10 +115,11 @@ impl Moe {
         let (i, p) = (&self.i18n, *p);
         let args: Vec<(&str, moe_i18n::Value)> = c.args.iter().map(|(n, v)| (*n, if *n == "what" && v.starts_with("mc-") { i.t(v).into() } else { v.clone().into() })).collect();
         let headline = i.ta(&c.key, &args).trim_end().to_string();
-        let tint = if c.failed { p.red } else { p.muted };
+        let tint = if c.failed { moe_ui::status::Status::Failed.color(&p) } else { p.muted };
+        let glyph = if c.failed { moe_ui::status::Status::Failed.icon().unwrap_or(c.icon) } else { c.icon };
         let chip = |lane: &str| {
             let a = crate::board_view::lane_accent(lane, &p);
-            div().flex_none().px(z(7.)).rounded_full().text_size(z(12.)).text_color(a).bg(a.opacity(0.14)).child(i.t(&format!("lane-{lane}")))
+            div().flex_none().px(z(7.)).rounded_full().text_size(z(12.)).text_color(a).bg(p.tint(a)).child(i.t(&format!("lane-{lane}")))
         };
         let target = c.target.clone();
         let headline_el: AnyElement = if c.live {
@@ -132,7 +133,7 @@ impl Moe {
             .min_w_0()
             .gap(z(8.))
             .when(target.is_some(), gpui::Styled::cursor_pointer)
-            .child(icon(c.icon, 15., tint))
+            .child(icon(glyph, 15., tint))
             .child(div().flex_none().font_weight(FontWeight::MEDIUM).text_color(if c.failed { p.red } else { p.text }).child(headline_el))
             .when_some(c.title.clone(), |d, t| d.child(div().min_w_0().truncate().text_color(p.muted).child(t)))
             .when_some(c.lane.clone(), |d, (from, to)| {
@@ -207,7 +208,7 @@ impl Moe {
             .text_color(p.muted)
             .hover(move |st| st.text_color(p.text))
             .child(label)
-            .when(t.status == ToolStatus::Failed, |d| d.child(div().flex_none().text_color(p.red).child(i.t("tool-failed"))))
+            .when(t.status == ToolStatus::Failed, |d| d.child(h_flex().flex_none().gap(z(4.)).text_color(p.red).child(icon(moe_ui::status::Status::Failed.icon().unwrap_or_default(), 13., p.red)).child(i.t("tool-failed"))))
             .when_some(activity, |d, a| d.child(div().flex_none().text_color(p.subtle).child(a)))
             .when(add + rem > 0, |d| {
                 d.child(h_flex().gap(z(4.)).text_size(z(12.)).font_family(mono.clone()).child(div().text_color(p.green).child(format!("+{add}"))).child(div().text_color(p.red).child(format!("−{rem}"))))
