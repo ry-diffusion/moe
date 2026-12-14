@@ -1,7 +1,4 @@
-use gpui::Context;
 use moe_proto::SessionRead;
-
-use crate::app::Moe;
 
 #[cfg(test)]
 use moe_ui::markdown::{table_has_long_word, table_style};
@@ -13,13 +10,6 @@ pub(super) fn leading_card_id(s: &dyn SessionRead) -> Option<i64> {
     let rest = s.display_title().trim_start().strip_prefix('#')?;
     let digits: String = rest.chars().take_while(char::is_ascii_digit).collect();
     if digits.is_empty() { None } else { digits.parse().ok() }
-}
-
-impl Moe {
-    /// One markdown view of the chat; the `Ui` draws it, the shell answers its card links (card #657).
-    pub(super) fn md_view(&self, id: gpui::ElementId, text: &str, cx: &mut Context<Self>) -> gpui::component::text::TextView {
-        self.ui.md_view(id, text, cx)
-    }
 }
 
 #[cfg(test)]

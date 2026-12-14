@@ -246,8 +246,8 @@ impl Moe {
             .on_click(cx.listener(|this, _, _, cx| this.pick_images(cx)));
         // New Claude Code composer: clean floating rounded input pill + external chin bar beneath.
         let wide = self.writing_in_group();
-        let reply_bar = if wide { self.reply_bar(&p, cx) } else { None };
-        let typing = if wide { self.typing_line(&p, cx) } else { None };
+        let reply_bar = if wide { self.ui.reply_bar(self, &p, cx) } else { None };
+        let typing = if wide { self.ui.typing_line(self, &p, cx) } else { None };
         div()
             .w_full()
             .when(!wide, |d| d.max_w(z(COLUMN) + gutter * 2.).mx_auto())

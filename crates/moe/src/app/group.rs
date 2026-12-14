@@ -9,6 +9,21 @@ use moe_host::participants::{FUJOSHI_NAME, Mentionable, Route, route};
 use super::*;
 
 impl Moe {
+    /// "Reply" on a message: the composer will quote it.
+    pub(crate) fn start_reply(&mut self, to: moe_ui::group_chat::ReplyTo, window: &mut gpui::Window, cx: &mut Context<Self>) {
+        self.reply_to = Some(to);
+        self.composer.update(cx, |s, cx| s.focus(window, cx));
+        cx.notify();
+    }
+
+    /// Opens, in the Code tab, the session that answers for `project` in chat `sid` (the same conversation the chat shows its answers from).
+    pub(crate) fn open_participant_session(&mut self, sid: u64, project: &std::path::Path, cx: &mut Context<Self>) {
+        let found = self.sessions().all().find(|s| s.parent() == Some(sid) && s.cwd() == project && !s.archived() && s.role() == "chat").map(moe_proto::SessionRead::id);
+        if let Some(id) = found {
+            self.select(id, cx);
+        }
+    }
+
     /// Whether the composer's message is for the group chat: the Chat tab is open (the chat on screen, or the empty one that starts a chat).
     pub(crate) fn writing_in_group(&self) -> bool {
         self.tab() == moe_ui::tab::MainTab::Chat

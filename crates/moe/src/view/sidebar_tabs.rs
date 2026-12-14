@@ -68,7 +68,7 @@ impl Moe {
         let (id, on) = (s.id(), self.current_id() == Some(s.id()));
         let title = if s.display_title().is_empty() { self.i18n.t("group-new-chat") } else { s.display_title().to_string() };
         let vis = visible.clone();
-        let faces = self.channel_faces(id, &p, cx);
+        let faces = self.ui.channel_faces(self, id, &p, cx);
         h_flex()
             .id(("channel", id as usize))
             .debug_selector(move || format!("channel-{id}"))

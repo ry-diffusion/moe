@@ -57,7 +57,7 @@ fn drawn(m: &gpui::Entity<crate::app::Moe>, vcx: &mut gpui::VisualTestContext, s
         let win = m.items_of(s);
         let idx = (0..win.len()).rev().find(|&i| matches!(win.get(i), Some(Item::Agent { .. }))).unwrap();
         let Some(Item::Agent { text, .. }) = win.get(idx) else { unreachable!() };
-        (m.revealed_len(sid, idx, text), text.len())
+        (m.ui.revealed_len(sid, idx, text), text.len())
     })
 }
 
@@ -213,7 +213,7 @@ fn a_reply_that_arrives_in_a_group_chat_is_revealed_and_an_old_one_is_not(cx: &m
             let win = m.items_of(s);
             let idx = (0..win.len()).rev().find(|&i| matches!(win.get(i), Some(Item::BotReply { .. }))).unwrap();
             let Some(Item::BotReply { text, .. }) = win.get(idx) else { unreachable!() };
-            (m.revealed_len(sid, idx, text), text.len())
+            (m.ui.revealed_len(sid, idx, text), text.len())
         })
     };
     let add = |m: &gpui::Entity<crate::app::Moe>, vcx: &mut gpui::VisualTestContext, it: Item| {
