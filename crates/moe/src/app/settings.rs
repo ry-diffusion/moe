@@ -130,12 +130,12 @@ impl Moe {
         let bg = crate::theme::Pal::of(cx).content;
         // Solid + full-bleed (p_0 + overflow_hidden, no top title bar) so the Settings sidebar runs
         // edge-to-edge top-to-bottom like macOS System Settings; the × close button stays top-right.
-        window.open_dialog(cx, move |d, _, _| {
+        crate::view::open_dialog_with(window, cx, move |d, _, cx| {
             d.bg(bg)
                 .p_0()
                 .overflow_hidden()
                 .w(crate::theme::z(820.))
-                .child(gpui::div().h(crate::theme::z(580.)).child(view.clone()))
+                .child(crate::view::dialog_body(gpui::div().h(crate::theme::z(580.)).child(view.clone()), cx))
         });
     }
 

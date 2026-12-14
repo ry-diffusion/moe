@@ -1,8 +1,7 @@
-use std::time::Duration;
 
 use gpui::{
-    Animation, AnyElement, Context, ExternalPaths, FontWeight, IntoElement, div,
-    ease_out_quint, img};
+    AnyElement, Context, ExternalPaths, FontWeight, IntoElement, div,
+    img};
 use gpui::component::button::Button;
 use gpui::component::input::{self, Textarea};
 use gpui::component::menu::PopupMenuItem;
@@ -223,7 +222,7 @@ impl Moe {
                                 cx.notify();
                             })),
                     )
-                    .with_animation(eid("att", n as u64), Animation::new(Duration::from_millis(240)).with_easing(ease_out_quint()), gpui::Styled::opacity),
+                    .with_animation(eid("att", n as u64), moe_ui::motion::timed(moe_ui::motion::PANEL), gpui::Styled::opacity),
             );
         }
         let mut atts = atts;
@@ -305,9 +304,9 @@ impl Moe {
             .px(gutter)
             .pt(z(6.))
             .pb(z(10.))
-            .when_some(slash_list, gpui::ParentElement::child)
-            .children(self.sleep_band(&p, cx))
-            .children(self.queue_band(&p, cx))
+            .when_some(slash_list, |d, list| d.child(moe_ui::motion::enter(list, "slash-list-in", moe_ui::motion::Kind::Slide, cx)))
+            .children(self.sleep_band(&p, cx).map(|b| moe_ui::motion::enter(div().w_full().child(b), "sleep-band-in", moe_ui::motion::Kind::Banner, cx)))
+            .children(self.queue_band(&p, cx).map(|b| moe_ui::motion::enter(div().w_full().child(b), "queue-band-in", moe_ui::motion::Kind::Banner, cx)))
             .child(
                 v_flex()
                     .id("composer")
@@ -558,7 +557,10 @@ impl Moe {
                     .p_0()
                     .child(img(context_ring_img(pct, &p)).size(z(16.))),
             )
-            .content(move |_, _, cx| cx.new(|_| popover.clone()))
+            .content(move |_, _, cx| {
+                let e = cx.new(|_| popover.clone());
+                moe_ui::motion::enter(gpui::div().child(e), "composer-ctx-in", moe_ui::motion::Kind::Slide, cx)
+            })
             .into_any_element()
     }
 

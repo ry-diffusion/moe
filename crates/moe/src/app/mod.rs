@@ -176,6 +176,12 @@ pub struct Moe {
     /// Where the list's rows came from last time (the mirror's window or the session's own items) and the item index its first row
     /// started at: a switch of source resets the list, an older page entering the mirror's window splices rows in before the first one.
     pub list_head: (bool, usize),
+    /// Chat rows that just arrived live ((session, first item) → when): only these enter with a rise (card #620). A row the list
+    /// builds because it was scrolled into view is not here, so scrolling never animates.
+    /// Rows (a tool card, a thought) the user just opened or closed ((session, index) → when): they keep their reveal wrapper for
+    /// `ENTER_WINDOW` so the height can animate; one that is merely open (scrolled into view) is drawn plain.
+    pub toggled: HashMap<(u64, usize), std::time::Instant>,
+    pub fresh_rows: std::cell::RefCell<HashMap<(u64, usize), std::time::Instant>>,
     /// The chat follows new output (mirrors the list's tail-follow). Scrolling up drops it (so a
     /// running turn never pulls the user back down); reaching the bottom again, sending or
     /// switching session brings it back.
@@ -424,6 +430,8 @@ impl Moe {
             list: ListState::new(0, gpui::ListAlignment::Top, gpui::px(600.)),
             list_key: None,
             list_head: (false, 0),
+            toggled: HashMap::new(),
+            fresh_rows: std::cell::RefCell::default(),
             follow: true,
             open: HashSet::new(),
             toasts: crate::toast::Toasts::new(s.progress_in_header.unwrap_or(true)),

@@ -6,7 +6,7 @@ use std::time::Duration;
 
 use gpui::{
     Animation, AnimationExt as _, AnyElement, Context, ElementId, FontWeight, Hsla, IntoElement, Render, Window, div,
-    ease_out_quint, prelude::*, svg};
+    prelude::*, svg};
 
 use gpui::component::button::ButtonVariants as _;
 use gpui::component::menu::DropdownMenu as _;
@@ -33,7 +33,7 @@ mod inspector;
 mod file_chip;
 mod iobox;
 pub(crate) use iobox::fence;
-pub(crate) use iobox::open_dialog;
+pub(crate) use iobox::{dialog_body, open_dialog, open_dialog_with};
 pub(crate) use iobox::open_preview_dialog;
 mod items;
 mod markdown;
@@ -42,7 +42,9 @@ mod popovers;
 mod progress_chip;
 mod session_index;
 mod sidebar;
+mod sidebar_footer;
 mod sidebar_menus;
+mod sidebar_recent;
 mod sidebar_top;
 mod tools;
 
@@ -148,7 +150,7 @@ pub(super) fn icon_slot(el: impl IntoElement) -> gpui::Div {
 
 /// Claude's step-in: 220 ms ease-out, 4 px rise.
 pub(super) fn enter(el: impl IntoElement, id: ElementId) -> impl IntoElement {
-    div().relative().w_full().child(el).with_animation(id, Animation::new(Duration::from_millis(220)).with_easing(ease_out_quint()), |el, v| el.opacity(v).top(z(4. * (1. - v))))
+    div().relative().w_full().child(el).with_animation(id, moe_ui::motion::timed(moe_ui::motion::STEP_IN), |el, v| el.opacity(v).top(z(4. * (1. - v))))
 }
 
 pub(crate) fn secs_text(s: u64) -> String {
@@ -179,7 +181,7 @@ pub(super) fn reveal(id: ElementId, open: bool, content: impl IntoElement) -> An
     div()
         .w_full()
         .child(content)
-        .with_animation(id, Animation::new(Duration::from_millis(220)).with_easing(ease_out_quint()), |el, v| el.opacity(v).mt(z(-6. * (1. - v))))
+        .with_animation(id, moe_ui::motion::timed(moe_ui::motion::STEP_IN), |el, v| el.opacity(v).mt(z(-6. * (1. - v))))
         .into_any_element()
 }
 
@@ -358,7 +360,9 @@ impl Render for Moe {
         // The chat column is the session's main tile; panes open beside it (crate::tiles).
         let acc = p.acc;
         // A design element dragged from the Design tab lands in the composer wherever it is dropped on the chat.
-        let chat_col = v_flex().size_full().min_w_0().overflow_hidden().bg(p.content).drag_over::<crate::design_ref::DesignDrag>(move |st, _, _, _| st.bg(acc.opacity(0.06))).on_drop(cx.listener(|this, d: &crate::design_ref::DesignDrag, _, cx| this.add_design_ref(d, cx))).child(chat)        .when(board.is_none() && !creating, |d| d.child(self.bands(&p, gutter, cx)).child(self.agent_band(&p, gutter, cx)).child(self.composer(&p, gutter, cx))).into_any_element();
+        let chat_col = v_flex().size_full().min_w_0().overflow_hidden().bg(p.content).drag_over::<crate::design_ref::DesignDrag>(move |st, _, _, _| st.bg(acc.opacity(0.06))).on_drop(cx.listener(|this, d: &crate::design_ref::DesignDrag, _, cx| this.add_design_ref(d, cx))).child(chat).when(board.is_none() && !creating, |d| d.child(self.bands(&p, gutter, cx)).child(self.agent_band(&p, gutter, cx)).child(self.composer(&p, gutter, cx))).into_any_element();
+        // Orchestrator ⇄ Board: the incoming tab fades in (the id differs per tab, so it plays on a switch only, not on a session change).
+        let chat_col = moe_ui::motion::enter(div().size_full().child(chat_col), if board.is_some() { "tab-board" } else { "tab-chat" }, moe_ui::motion::Kind::Crossfade, cx);
         let main_area = if let (Some(sid), None) = (self.current_id(), &board) { div().flex_1().min_w_0().h_full().pt(z(BAR_H)).child(self.tiles_view(sid, chat_col, &p, window, cx)).into_any_element() } else {
             self.hide_browser();
             div().flex_1().min_w_0().h_full().pt(z(BAR_H)).child(chat_col).into_any_element()
@@ -433,15 +437,20 @@ mod busy_badge_tests {
     }
 }
 
-/// Status icon of a subagent step: spinner while running, red cross on failure, green check when done.
-pub(crate) fn step_status_icon(id: impl Into<ElementId>, size: f32, st: &moe_core::SubagentStep, p: &Pal) -> AnyElement {
-    if !st.done {
-        crate::spinner::ispinner(id, size, p.muted).into_any_element()
-    } else if st.failed {
-        icon(crate::ph!("x"), size, p.red).into_any_element()
-    } else {
-        icon(crate::ph!("check"), size, p.green).into_any_element()
+/// The shared status glyph (card #622): the spinner while running, otherwise the state's icon, all in the state's colour.
+pub(crate) fn status_icon(id: impl Into<ElementId>, size: f32, st: moe_ui::status::Status, p: &Pal) -> AnyElement {
+    let color = st.color(p);
+    match st.icon() {
+        // The spinner takes raw pixels, the icons are zoomed: scale it so a row does not shift when it finishes.
+        None => crate::spinner::ispinner(id, size * moe_ui::theme::ZOOM, color).into_any_element(),
+        Some(path) => icon(path, size, color).into_any_element(),
     }
+}
+
+/// Status icon of a subagent step: spinner while running, failure or done icon after.
+pub(crate) fn step_status_icon(id: impl Into<ElementId>, size: f32, st: &moe_core::SubagentStep, p: &Pal) -> AnyElement {
+    use moe_ui::status::Status;
+    status_icon(id, size, if !st.done { Status::Running } else if st.failed { Status::Failed } else { Status::Ok }, p)
 }
 
 /// Card #460 (ADR 0055, follow-up 1): the views read sessions through `Moe::sessions()`, not `host.sessions`. This
@@ -486,5 +495,41 @@ mod session_reads_ratchet {
         let n = count();
         // Equal, not just "at most": a read removed must lower the constant in the same commit, so it can never creep back.
         assert_eq!(n, BYPASS_READS, "{n} bypass reads in the views ({PATTERNS:?}), the ratchet holds {BYPASS_READS}: read through `Moe::sessions()`/`current()`/`current_id()`, and lower BYPASS_READS when a read goes");
+    }
+}
+
+/// Card #622: every state renders through `status_icon` in light and dark, in a box of the same size,
+/// so a row never shifts when its state changes.
+#[cfg(test)]
+mod status_icon_tests {
+    use gpui::{Context, InteractiveElement as _, IntoElement, ParentElement as _, Render, Styled as _, TestAppContext, Window, div, px};
+    use moe_ui::status::Status;
+
+    use super::{Pal, status_icon};
+
+    struct Probe(Status, bool);
+
+    impl Render for Probe {
+        fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+            let (st, dark) = (self.0, self.1);
+            div().size(px(200.)).child(div().debug_selector(|| "probe".into()).child(status_icon("probe-sp", 16., st, &Pal::new(dark))))
+        }
+    }
+
+    #[gpui::test]
+    fn each_state_draws_in_light_and_dark_in_one_box(cx: &mut TestAppContext) {
+        let mut sizes = vec![];
+        for dark in [false, true] {
+            for st in Status::ALL {
+                let (_, vcx) = cx.add_window_view(|_, _| Probe(st, dark));
+                vcx.run_until_parked();
+                let b = vcx.debug_bounds("probe").unwrap_or_else(|| panic!("{st:?} dark={dark} drew nothing"));
+                sizes.push((st, dark, b.size));
+            }
+        }
+        let first = sizes[0].2;
+        for (st, dark, s) in &sizes {
+            assert_eq!(*s, first, "{st:?} dark={dark} changes the box");
+        }
     }
 }

@@ -124,7 +124,28 @@ pub(super) fn scroll_box(key: String, max_h: f32, child: impl IntoElement) -> An
 pub(crate) fn open_dialog(window: &mut Window, cx: &mut App, title: String, w: f32, body: impl Fn(&mut Window, &mut App) -> AnyElement + 'static) {
     let bg = Pal::of(cx).content;
     // Solid: the theme background is transparent so the window blur shows behind the sidebar.
-    window.open_dialog(cx, move |d, window, cx| d.bg(bg).title(title.clone()).w(z(w)).child(body(window, cx)));
+    open_dialog_with(window, cx, move |d, window, cx| d.bg(bg).title(title.clone()).w(z(w)).child(dialog_body(body(window, cx), cx)));
+}
+
+/// Every plain dialog opens through here (card #620): it enters and leaves with the library's fade + settle, whose curve
+/// and distance come from `moe_ui::motion` (see `apply_tokens`). Under Reduce motion the surface is instant and only
+/// the body fades (see [`dialog_body`]).
+pub(crate) fn open_dialog_with(window: &mut Window, cx: &mut App, build: impl Fn(gpui::component::dialog::Dialog, &mut Window, &mut App) -> gpui::component::dialog::Dialog + 'static) {
+    use gpui::component::dialog::DialogEntrance;
+    window.open_dialog(cx, move |d, w, cx| {
+        let entrance = if moe_ui::motion::Motion::reduce(cx) { DialogEntrance::None } else { DialogEntrance::FadeSlide };
+        build(d, w, cx).entrance(entrance)
+    });
+}
+
+/// The body of a dialog: under Reduce motion it fades in over [`moe_ui::motion::REDUCED_FADE`]; otherwise untouched
+/// (the surface carries the motion).
+pub(crate) fn dialog_body(body: impl IntoElement, cx: &App) -> AnyElement {
+    if moe_ui::motion::Motion::reduce(cx) {
+        moe_ui::motion::enter(div().child(body.into_any_element()), "dialog-body", moe_ui::motion::Kind::Crossfade, cx)
+    } else {
+        body.into_any_element()
+    }
 }
 
 /// Suggested filename for downloading an image (`moe-YYYYMMDD-HHMMSS.<ext>`).

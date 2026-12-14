@@ -78,6 +78,7 @@ fn card() -> CardView {
             axes: std::array::from_fn(|i| moe_core::consequences::Axis { score: u8::try_from(i).unwrap(), reason: format!("axis {i}") }),
             mitigations: vec![s("ship behind a flag")],
             irreversible: false,
+            sensitive: None,
         }),
         project: String::new(),
         created_at: 0,

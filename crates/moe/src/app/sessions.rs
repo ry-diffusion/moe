@@ -184,10 +184,10 @@ impl Moe {
         let lbl_cancel = self.i18n.t("rewind-cancel");
         let moe = cx.entity();
 
-        window.open_dialog(cx, move |d, _, _| {
+        crate::view::open_dialog_with(window, cx, move |d, _, cx| {
             let (m1, m2) = (moe.clone(), moe.clone());
             let (b_txt, exc, l_both, l_chat, l_cancel) = (body.clone(), excerpt.clone(), lbl_both.clone(), lbl_chat.clone(), lbl_cancel.clone());
-            d.title(title.clone()).w(gpui::px(440.)).child(
+            d.title(title.clone()).w(gpui::px(440.)).child(crate::view::dialog_body(
                 v_flex()
                     .gap(gpui::px(12.))
                     .child(gpui::div().text_size(gpui::px(13.)).child(b_txt))
@@ -231,8 +231,7 @@ impl Moe {
                                         }),
                                 )
                             }),
-                    ),
-            )
+                    ), cx))
         });
     }
 
@@ -359,6 +358,9 @@ impl Moe {
         if !self.open.remove(&(sid, idx)) {
             self.open.insert((sid, idx));
         }
+        let now = std::time::Instant::now();
+        self.toggled.retain(|_, t| now.duration_since(*t) < moe_ui::motion::ENTER_WINDOW);
+        self.toggled.insert((sid, idx), now);
         // The chat list caches row heights: an expanded row drawn at its old height overlaps the next ones.
         if self.current_id() == Some(sid) {
             self.list.remeasure();

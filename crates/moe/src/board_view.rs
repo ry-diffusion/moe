@@ -1,6 +1,7 @@
 //! The kanban board of a project (orchestrator mode): full-height lanes of cards from
 //! SQLite, drag-and-drop between lanes, live worker status, and the project's coordinator.
 
+use moe_ui::status::Status;
 use std::path::{Path, PathBuf};
 
 use gpui::{AnyElement, Context, FontWeight, Hsla, IntoElement, Render, SharedString, Window, div, img, prelude::*, px};
@@ -231,10 +232,10 @@ fn clean_status_line(raw: &str) -> (String, bool) {
 pub(crate) fn lane_accent(lane: &str, p: &Pal) -> Hsla {
     match lane {
         "building" => p.acc,
-        "validating" => p.acc.opacity(0.85),
-        "needs_you" => p.amber,
-        "ready" => p.green,
-        "done" => p.green.opacity(0.7),
+        // Opaque: these colour text and icons, and a faded colour fails WCAG AA (card #622).
+        "validating" => p.acc,
+        "needs_you" => Status::Waiting.color(p),
+        "ready" | "done" => Status::Ok.color(p),
         _ => p.subtle,
     }
 }
@@ -900,7 +901,7 @@ impl Moe {
             }
 
             let lane_indicator: AnyElement = if lane == "done" {
-                crate::view::icon(ph!("check-circle"), 13., accent).into_any_element()
+                crate::view::icon(Status::Ok.icon().unwrap_or_default(), 13., accent).into_any_element()
             } else {
                 div().flex_none().size(z(7.)).rounded_full().bg(accent).into_any_element()
             };
@@ -1273,9 +1274,9 @@ impl Moe {
                             .gap(z(4.))
                             .items_center()
                             .rounded_full()
-                            .bg(p.green.opacity(0.14))
-                            .child(crate::view::icon(ph!("check-circle"), 11., p.green))
-                            .child(div().text_size(z(10.5)).text_color(p.green).child(i.t("card-design-checked"))),
+                            .bg(p.tint(Status::Ok.color(&p)))
+                            .child(crate::view::icon(Status::Ok.icon().unwrap_or_default(), 11., Status::Ok.color(&p)))
+                            .child(div().text_size(z(10.5)).text_color(Status::Ok.color(&p)).child(i.t("card-design-checked"))),
                     )
                 })
         });
@@ -1562,5 +1563,24 @@ mod tests {
             ("Working on auth.rs now".into(), false)
         );
         assert_eq!(clean_status_line("   \n  "), (String::new(), false));
+    }
+}
+
+#[cfg(test)]
+mod lane_accent_tests {
+    use super::*;
+
+    /// Card #622: every lane accent is readable (WCAG AA 4.5:1) as text or icon on the board's surfaces, light and dark.
+    #[test]
+    fn lane_accents_pass_wcag_aa() {
+        for dark in [false, true] {
+            let p = Pal::new(dark);
+            for lane in ["inbox", "building", "validating", "needs_you", "ready", "done"] {
+                for (name, surface) in [("content", p.content), ("card", p.card)] {
+                    let r = moe_ui::status::contrast(lane_accent(lane, &p), surface);
+                    assert!(r >= 4.5, "{lane} on {name} (dark={dark}): {r:.2}");
+                }
+            }
+        }
     }
 }

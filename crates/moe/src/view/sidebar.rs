@@ -1,10 +1,9 @@
 use std::path::PathBuf;
 use std::sync::Arc;
-use std::time::Duration;
 
 use gpui::{
-    Animation, AnyElement, Context, ElementId, FontWeight, IntoElement, div,
-    ease_out_quint, img};
+    AnyElement, Context, ElementId, FontWeight, IntoElement, div,
+    img};
 use gpui::component::{h_flex, v_flex};
 
 use crate::app::Moe;
@@ -47,8 +46,18 @@ fn meta_slide(hovered: bool, v: f32, w: f32) -> f32 {
     (1. - v) * if hovered { w } else { -w }
 }
 
-const SLIDE_MS: u64 = 160;
 const ACTION_GAP: f32 = 8.;
+
+/// The old sidebar structure (separate Archived/Settings rows, "+" menu, no recency headers, `#id` card names) stays
+/// reachable with `MOE_SIDEBAR=classic` until the redesign (card #623) passes review.
+fn classic() -> bool {
+    std::env::var("MOE_SIDEBAR").is_ok_and(|v| v == "classic")
+}
+
+/// A card's title for a plain reader: the title first, the number only in the tooltip.
+fn plain_card_name(card_id: i64, title: Option<&str>, fallback: Option<&str>) -> String {
+    title.or(fallback).filter(|t| !t.is_empty()).map_or_else(|| format!("#{card_id}"), str::to_string)
+}
 
 impl Moe {
     /// Records the hover state of a row with hover-only actions; repaints only on change.
@@ -84,7 +93,7 @@ fn trailing_with_actions(
             Some(h) => m
                 .with_animation(
                     ElementId::from((eid_.clone(), if h { "in" } else { "out" })),
-                    Animation::new(Duration::from_millis(SLIDE_MS)).with_easing(ease_out_quint()),
+                    moe_ui::motion::timed(moe_ui::motion::SLIDE),
                     move |el, v| el.left(z(meta_slide(h, v, w))),
                 )
                 .into_any_element(),
@@ -95,7 +104,7 @@ fn trailing_with_actions(
         cell = cell.child(div().flex_none().w(z(w)).h_full()).child(
             row.with_animation(
                 ElementId::from((eid_, "actions")),
-                Animation::new(Duration::from_millis(SLIDE_MS)).with_easing(ease_out_quint()),
+                moe_ui::motion::timed(moe_ui::motion::SLIDE),
                 gpui::Styled::opacity,
             ),
         );
@@ -150,7 +159,7 @@ impl Moe {
             .when_some(badge, gpui::ParentElement::child)
             .when_some(self.sleeping_until(id), |d, until| d.child(h_flex().flex_none().gap(z(3.)).items_center().text_size(z(11.)).text_color(p.amber)
                 .child(icon(ph!("clock"), 11., p.amber)).child(Self::sleep_clock(until))))
-            .when(s.has_activity(), |d| d.child(div().flex_none().text_right().text_size(z(11.)).text_color(p.subtle).child(ago(s.last_activity()))))
+            .when(s.has_activity(), |d| d.child(div().flex_none().text_right().text_size(z(11.)).text_color(if (on || multi_on) && !classic() { p.muted } else { p.subtle }).child(ago(s.last_activity()))))
             .child(indicator)
             .when_some(leading_card_id(s).and_then(|cid| self.card_popover_for(cid)), |d, pop| {
                 d.tooltip(move |_, cx| cx.new(|_| pop.clone()).into())
@@ -180,10 +189,10 @@ impl Moe {
             Badge::Building => (ph!("wrench"), lane("building")),
             Badge::Validating => (ph!("list-checks"), lane("validating")),
             Badge::Review => (ph!("shield"), (self.i18n.t("badge-review"), crate::board_view::lane_accent("validating", p))),
-            Badge::Ready => (ph!("check-circle"), lane("ready")),
+            Badge::Ready => (moe_ui::status::Status::Ok.icon().unwrap_or_default(), lane("ready")),
             Badge::NeedsYou => (ph!("chat-circle"), lane("needs_you")),
             Badge::Integrating => (ph!("git-merge"), (self.i18n.t("badge-integrating"), crate::board_view::lane_accent("ready", p))),
-            Badge::Failed => (ph!("warning-circle"), (self.i18n.t("badge-failed"), p.red)),
+            Badge::Failed => (moe_ui::status::Status::Failed.icon().unwrap_or_default(), (self.i18n.t("badge-failed"), moe_ui::status::Status::Failed.color(p))),
         };
         // Icon-sized rows; the hover card carries the full lane label. Review keeps its word.
         Some(
@@ -267,6 +276,7 @@ impl Moe {
         let visible = Arc::new(vis_ids);
         let mut list = v_flex().gap(z(1.));
         // Once per render, not per worktree × session: that scan was ~25% of the main thread while agents animate.
+        let now = jiff::ZonedDateTime::now();
         let live = live_cwds(self.sessions().all().map(|s| (s.cwd(), s.archived())));
         for (n, proj) in self.projects().iter().enumerate() {
             let name = self.project_name(proj);
@@ -391,11 +401,15 @@ impl Moe {
                                 }
                             }
                             AgentGroup::Card { card_id, sessions } => {
-                                let card_title = self
-                                    .card_title(card_id)
-                                    .map(|title| format!("#{card_id} {title}"))
-                                    .or_else(|| sessions.first().and_then(|sid| ix.get(*sid)).map(|s| s.display_title().to_string()))
-                                    .unwrap_or_else(|| format!("#{card_id}"));
+                                let card_title = if classic() {
+                                    self.card_title(card_id)
+                                        .map(|title| format!("#{card_id} {title}"))
+                                        .or_else(|| sessions.first().and_then(|sid| ix.get(*sid)).map(|s| s.display_title().to_string()))
+                                        .unwrap_or_else(|| format!("#{card_id}"))
+                                } else {
+                                    let first = sessions.first().and_then(|sid| ix.get(*sid)).map(|s| s.display_title().to_string());
+                                    plain_card_name(card_id, self.card_title(card_id).as_deref(), first.as_deref())
+                                };
                                 let badge = self.badge_for_card(card_id, "worker", &p).or_else(|| self.badge_for_card(card_id, "reviewer", &p));
                                 let first_sid = sessions.first().copied();
                                 list = list.child(
@@ -478,7 +492,13 @@ impl Moe {
                         .text_color(p.subtle)
                         .hover(move |st| st.text_color(p.muted))
                         .child(icon(if shown { ph!("caret-down") } else { ph!("caret-right") }, IC_SM, p.subtle))
-                        .child(div().truncate().child(i.ta(if shown { "wt-showing" } else { "wt-hidden" }, &[("n", unused.len().into())])))
+                        .child(div().truncate().child(if classic() {
+                            i.ta(if shown { "wt-showing" } else { "wt-hidden" }, &[("n", unused.len().into())])
+                        } else if shown {
+                            i.t("sb-more-folders-open")
+                        } else {
+                            i.ta("sb-more-folders", &[("n", unused.len().into())])
+                        }))
                         .on_click(cx.listener(move |this, _, _, cx| {
                             if !this.show_worktrees.remove(&pc) {
                                 this.show_worktrees.insert(pc.clone());
@@ -500,7 +520,20 @@ impl Moe {
                 if b != NO_BRANCH || !main {
                     list = list.child(self.branch_row(hash(&format!("{}{b}", dir.display())), &b, main, last, dir.clone(), p, cx));
                 }
-                for &s in in_group {
+                let marks = if classic() { vec![] } else { sidebar_recent::headers(&now, &in_group.iter().map(|s| s.has_activity().then(|| s.last_activity())).collect::<Vec<_>>()) };
+                for (row, &s) in in_group.iter().enumerate() {
+                    if let Some((_, r)) = marks.iter().find(|(at, _)| *at == row) {
+                        list = list.child(
+                            div()
+                                .px(z(if b == NO_BRANCH && main { 12. } else { 24. }))
+                                .pt(z(if row == 0 { 2. } else { 8. }))
+                                .pb(z(2.))
+                                .text_size(z(11.5))
+                                .font_weight(FontWeight::SEMIBOLD)
+                                .text_color(p.subtle)
+                                .child(i.t(r.key())),
+                        );
+                    }
                     list = list.child(self.session_row(s, if b == NO_BRANCH && main { 12. } else { 24. }, &visible, p, cx));
                     for &child in ix.children(s.id()) {
                         list = list.child(self.session_row(child, 44., &visible, p, cx));
@@ -508,6 +541,7 @@ impl Moe {
                 }
             }
         }
+        let running_n = self.sessions().all().filter(|s| s.working() && !s.archived() && !moe_core::is_side(s.role())).count();
         let sel_count = self.selected_sessions.len();
         let sel_ids: Vec<u64> = self.selected_sessions.iter().copied().collect();
         let content = v_flex()
@@ -521,7 +555,7 @@ impl Moe {
             .border_color(p.line)
             .child({
                 let q_now = self.sidebar_search.read(cx).value().to_string();
-                let plus = sidebar_top::new_button(i.t("new-menu"), p, sidebar_top::new_menu(cx.entity()));
+                let plus = if classic() { sidebar_top::new_button(i.t("new-menu"), p, sidebar_top::new_menu(cx.entity())) } else { sidebar_top::more_button(i.t("new-menu"), p, sidebar_top::new_menu(cx.entity())) };
                 let search_focus = gpui::Focusable::focus_handle(self.sidebar_search.read(cx), cx);
                 let search_box = h_flex()
                     .w_full()
@@ -554,7 +588,18 @@ impl Moe {
                                 })),
                         )
                     });
-                sidebar_top::top_row(search_box, plus)
+                let top = sidebar_top::top_row(search_box, plus);
+                if classic() {
+                    top.into_any_element()
+                } else {
+                    let this = cx.entity();
+                    v_flex()
+                        .w_full()
+                        .gap(z(6.))
+                        .child(sidebar_top::new_chat_row(i.t("sb-new"), p, move |window, cx| this.update(cx, |m, cx| m.new_session(window, cx))))
+                        .child(top)
+                        .into_any_element()
+                }
             })
             .child({
                 let q_raw = self.sidebar_search.read(cx).value().to_string();
@@ -572,7 +617,20 @@ impl Moe {
                                 .items_center()
                                 .text_size(z(12.5))
                                 .text_color(p.muted)
-                                .child(div().flex_1().child(i.t("projects"))),
+                                .child(div().flex_1().child(i.t("projects")))
+                                .when(!classic() && running_n > 0, |d| {
+                                    d.child(
+                                        h_flex()
+                                            .id("sb-running")
+                                            .flex_none()
+                                            .gap(z(5.))
+                                            .items_center()
+                                            .text_size(z(11.5))
+                                            .text_color(p.acc)
+                                            .child(thinking_glyph("sb-running-glyph".into(), p.acc))
+                                            .child(i.ta("sb-running", &[("n", running_n.into())])),
+                                    )
+                                }),
                         )
                         .child(div().id("projects").track_scroll(&self.projects_scroll).flex_1().min_h_0().overflow_y_scroll().pb(z(12.))
                         // Archived replaces the project list: appended below it, it opened off-screen and the click looked dead.
@@ -732,7 +790,8 @@ impl Moe {
                         ),
                 )
             })
-            .child(
+            .when(!classic(), |d| d.child(v_flex().py(z(6.)).border_t_1().border_color(p.line).child(self.sidebar_footer(p, cx))))
+            .when(classic(), |d| d.child(
                 v_flex()
                     .py(z(8.))
                     .border_t_1()
@@ -777,10 +836,10 @@ impl Moe {
                             .child(i.t("settings"))
                             .on_click(cx.listener(|this, _, window, cx| this.open_settings(window, cx))),
                     ),
-            );
+            ));
         div().flex_none().h_full().overflow_hidden().child(content).with_animation(
             eid("sidebar", self.sidebar_anim),
-            Animation::new(Duration::from_millis(240)).with_easing(ease_out_quint()),
+            moe_ui::motion::timed(moe_ui::motion::PANEL),
             move |el, v| {
                 let t = if open { v } else { 1. - v };
                 el.w(z(w * t)).opacity(t)

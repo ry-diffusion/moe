@@ -28,7 +28,7 @@ use std::time::Instant;
 
 use gpui::{
     AnyElement, AnyView, App, AppContext as _, AsyncApp, Bounds, Context, Entity, Global, Hsla, IntoElement, Pixels, Render,
-    SharedString, Window, canvas, deferred, div, ease_out_quint, img, point, prelude::*, px, size,
+    SharedString, Window, canvas, deferred, div, img, point, prelude::*, px, size,
 };
 use gpui::component::{ActiveTheme as _, WindowExt as _, dialog::{Dialog, DialogEntrance}};
 
@@ -79,7 +79,7 @@ impl Timeline {
     }
     pub(crate) fn at(&self, elapsed: f32) -> f32 {
         let u = (elapsed / self.secs).clamp(0., 1.);
-        lerp(self.from, self.to, ease_out_quint()(u))
+        lerp(self.from, self.to, moe_ui::motion::ease_move(u))
     }
     pub(crate) fn done(&self, elapsed: f32) -> bool {
         elapsed >= self.secs
@@ -319,7 +319,7 @@ where
     let Some(from) = from.filter(|_| !reduced) else {
         tracing::debug!(trigger, reduced, "morph skipped, plain dialog");
         let probe = Probe(Rc::new(Shared::default()));
-        window.open_dialog(cx, move |d, w, cx| build(d, w, cx, &probe));
+        super::open_dialog_with(window, cx, move |d, w, cx| build(d, w, cx, &probe));
         return;
     };
     let Ok(layer_e) = layer(cx).downcast::<MorphLayer>() else { return };

@@ -75,6 +75,33 @@ pub(super) fn new_button(label: String, p: Pal, menu: impl Fn(PopupMenu, &mut Wi
     Button::new("sb-new").ghost().small().tooltip(label).child(icon(ph!("plus"), IC_MD, p.muted)).dropdown_menu(menu).into_any_element()
 }
 
+/// The redesigned layout's menu button: the big "New chat" row below is the obvious start, so this one is the quiet
+/// "more ways to start" (project, folder) and does not repeat the plus.
+pub(super) fn more_button(label: String, p: Pal, menu: impl Fn(PopupMenu, &mut Window, &mut Context<PopupMenu>) -> PopupMenu + 'static) -> AnyElement {
+    Button::new("sb-new").ghost().small().tooltip(label).child(icon(ph!("folder-plus"), IC_MD, p.muted)).dropdown_menu(menu).into_any_element()
+}
+
+/// The obvious "New chat" row at the top of the redesigned sidebar: a full-width accent-outlined button with the shortcut.
+/// It is a real button, so Tab reaches it and Enter/Space press it; `label` is its accessible name.
+pub(super) fn new_chat_row(label: String, p: Pal, on_click: impl Fn(&mut Window, &mut gpui::App) + 'static) -> AnyElement {
+    Button::new("sb-new-chat")
+        .outline()
+        .small()
+        .w_full()
+        .tooltip(format!("{label}  ⌘N"))
+        .child(
+            h_flex()
+                .w_full()
+                .gap(z(8.))
+                .items_center()
+                .child(icon(ph!("plus"), IC_MD, p.acc))
+                .child(div().flex_1().min_w_0().truncate().text_size(z(13.5)).text_color(p.text).child(label))
+                .child(div().flex_none().text_size(z(11.5)).text_color(p.subtle).child("⌘N")),
+        )
+        .on_click(move |_, window, cx| on_click(window, cx))
+        .into_any_element()
+}
+
 /// `search_box` fills the row, the "+" keeps its natural size at the right: a narrow sidebar shrinks the field only.
 pub(super) fn top_row(search_box: impl IntoElement, plus: AnyElement) -> impl IntoElement {
     h_flex()

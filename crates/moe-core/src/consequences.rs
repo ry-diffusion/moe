@@ -30,6 +30,10 @@ pub struct Report {
     pub axes: [Axis; 5],
     pub mitigations: Vec<String>,
     pub irreversible: bool,
+    /// The cheap model's own flag: the change touches auth, network, secrets or remote exec (card #618). `None`: the report has no flag
+    /// (an older one, or the model left it out), which counts as sensitive.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub sensitive: Option<bool>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -80,6 +84,45 @@ impl Report {
         let list = self.mitigations.iter().map(|m| format!("- {m}")).collect::<Vec<_>>().join("\n");
         format!("\n\nMust also do (from the consequences review; max friction {}/5{}):\n{list}", self.max_axis(), if self.irreversible { ", irreversible" } else { "" })
     }
+}
+
+// ---- who reads the diff before it lands (card #618) -----------------------------------------
+
+/// A review score at or above this holds the card for the orchestrator to read.
+pub const READ_HOLD_AT: u8 = 4;
+const REVIEW_AXIS: usize = 3;
+/// Why a card must wait for the orchestrator to read its diff; empty when it is common. Fail closed: no report, no flag and no paths
+/// and a report without the flag count as sensitive. The rule is the report's own: review >= 4, or its auth/net/secrets/exec mark.
+pub fn read_hold_reasons(report: Option<&Report>) -> Vec<String> {
+    let Some(r) = report else { return vec!["there is no consequences report".into()] };
+    let mut why = vec![];
+    if r.axes[REVIEW_AXIS].score >= READ_HOLD_AT {
+        why.push(format!("review {}/5", r.axes[REVIEW_AXIS].score));
+    }
+    match r.sensitive {
+        None => why.push("the report has no sensitivity flag".into()),
+        Some(true) => why.push("the report flags it sensitive".into()),
+        Some(false) => {}
+    }
+    why
+}
+
+/// The marker of the structured decision: `leu o diff #<card>: <what was decided>`.
+pub const READ_MARK: &str = "leu o diff";
+
+/// The text to log with `board_decide` for card `id` (the decision after the colon).
+pub fn read_record(id: i64, decision: &str) -> String {
+    format!("{READ_MARK} #{id}: {}", decision.trim())
+}
+
+/// The card and the decision of a `leu o diff #<card>: <decision>` record; `None` for any other text, an empty decision included.
+pub fn parse_read_record(text: &str) -> Option<(i64, &str)> {
+    let t = text.trim_start();
+    let head = t.get(..READ_MARK.len()).filter(|h| h.eq_ignore_ascii_case(READ_MARK))?;
+    let rest = t[head.len()..].trim_start().strip_prefix('#')?;
+    let (num, decision) = rest.split_once(':')?;
+    let decision = decision.trim();
+    (!decision.is_empty()).then(|| num.trim().parse().ok().map(|id| (id, decision)))?
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -152,10 +195,11 @@ pub fn build_prompt(i: &Input) -> String {
         "You assess the consequences of {stage} on a software project. Answer with ONE JSON object and nothing else:
 {{\"affected\":[{{\"who\":\"users\",\"how\":\"...\"}}],
  \"friction\":{{\"breaking\":{{\"score\":0,\"reason\":\"...\"}},\"ux\":{{\"score\":0,\"reason\":\"...\"}},\"coordination\":{{\"score\":0,\"reason\":\"...\"}},\"review\":{{\"score\":0,\"reason\":\"...\"}},\"rollback\":{{\"score\":0,\"reason\":\"...\"}}}},
- \"mitigations\":[\"...\"],\"irreversible\":false}}
+ \"mitigations\":[\"...\"],\"irreversible\":false,\"sensitive\":false}}
 Scores are integers 0 (none) to 5 (severe); every reason is one short line.
 affected: users, features and screens, dependent projects, running cards that overlap, existing user data/settings/transcripts, people who must act.
 breaking = breaking change or migration; ux = disruption to users; coordination = clashes with running cards or people; review = review/test effort; rollback = how hard it is to undo. irreversible = true only if it cannot be undone (data loss, published, sent).
+sensitive = true if the change touches authentication or authorization, the network (listeners, sockets, pairing, protocols), secrets or credentials, or running commands remotely; false otherwise.
 
 Card: {title}
 Spec:
@@ -234,7 +278,8 @@ fn report(v: &Value) -> Option<Report> {
         (!s.is_empty()).then(|| s.to_string())
     }).collect::<Option<Vec<_>>>()?;
     let irreversible = v.get("irreversible")?.as_bool()?;
-    Some(Report { affected, axes, mitigations, irreversible })
+    let sensitive = v.get("sensitive").and_then(Value::as_bool);
+    Some(Report { affected, axes, mitigations, irreversible, sensitive })
 }
 
 /// Every balanced `{…}` in the text that parses as a JSON object.
@@ -387,5 +432,47 @@ mod tests {
         assert!(parse(GOOD).unwrap().brief_block().contains("- flag it"));
         assert!(parse(GOOD).unwrap().brief_block().contains("Must also do (from the consequences review"));
         assert_eq!(Report::default().brief_block(), "");
+    }
+
+    fn common() -> Report {
+        let mut r = parse(GOOD).unwrap();
+        r.sensitive = Some(false);
+        r
+    }
+
+    #[test]
+    fn a_common_report_does_not_hold_the_card() {
+        assert_eq!(read_hold_reasons(Some(&common())), Vec::<String>::new());
+    }
+
+    #[test]
+    fn the_hold_fails_closed_and_follows_the_report() {
+        assert_eq!(read_hold_reasons(None).len(), 1, "no report");
+        let mut r = common();
+        r.sensitive = None;
+        assert!(read_hold_reasons(Some(&r))[0].contains("no sensitivity flag"));
+        let mut r = common();
+        r.axes[REVIEW_AXIS].score = 4;
+        assert!(read_hold_reasons(Some(&r))[0].contains("review 4/5"));
+        let mut r = common();
+        r.sensitive = Some(true);
+        assert!(read_hold_reasons(Some(&r))[0].contains("sensitive"));
+    }
+
+    #[test]
+    fn the_sensitive_flag_is_optional_in_a_reply_and_in_stored_json() {
+        assert_eq!(parse(GOOD).unwrap().sensitive, None);
+        assert_eq!(parse(&GOOD.replace("\"irreversible\":false", "\"irreversible\":false,\"sensitive\":true")).unwrap().sensitive, Some(true));
+        let old = r#"{"affected":[],"axes":[{"score":0,"reason":""},{"score":0,"reason":""},{"score":0,"reason":""},{"score":0,"reason":""},{"score":0,"reason":""}],"mitigations":[],"irreversible":false}"#;
+        assert_eq!(serde_json::from_str::<Report>(old).unwrap().sensitive, None);
+    }
+
+    #[test]
+    fn the_read_record_is_structured() {
+        assert_eq!(parse_read_record(&read_record(618, "  ok to land ")), Some((618, "ok to land")));
+        assert_eq!(parse_read_record("Leu o diff #7: fine"), Some((7, "fine")));
+        for bad in ["leu o diff", "leu o diff #7", "leu o diff #7:  ", "leu o diff 7: x", "leu o diff #x: y", "decided to ship", ""] {
+            assert_eq!(parse_read_record(bad), None, "{bad}");
+        }
     }
 }

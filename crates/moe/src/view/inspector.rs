@@ -1,9 +1,8 @@
 use std::sync::Arc;
-use std::time::Duration;
 
 use gpui::{
-    Animation, AnyElement, Context, FontWeight, IntoElement, SharedString, div,
-    ease_out_quint, img, relative};
+    AnyElement, Context, FontWeight, IntoElement, SharedString, div,
+    img, relative};
 use gpui::component::button::Button;
 use gpui::component::{h_flex, v_flex};
 use moe_core::Artifact;
@@ -370,7 +369,7 @@ impl Moe {
             .flex()
             .justify_end()
             .child(div().id("inspector").h_full().overflow_y_scroll().child(content))
-            .with_animation(eid("inspector", self.inspector_anim), Animation::new(Duration::from_millis(240)).with_easing(ease_out_quint()), move |el, v| {
+            .with_animation(eid("inspector", self.inspector_anim), moe_ui::motion::timed(moe_ui::motion::PANEL), move |el, v| {
                 let t = if open { v } else { 1. - v };
                 el.w(w * t).opacity(t)
             })
