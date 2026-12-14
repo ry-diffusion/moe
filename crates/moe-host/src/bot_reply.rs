@@ -76,7 +76,7 @@ impl Host {
             return;
         };
         if self.bot_helpers.iter().any(|h| h.main == main && h.bot == bot.id && self.session(h.sid).is_some_and(|s| s.running)) {
-            self.push_item(main, Item::Error { text: format!("@{} is still answering the last request", bot.name) });
+            self.push_item(main, Item::Error { text: self.i18n.ta("bot-still-answering", &[("name", bot.name.clone().into())]) });
             return;
         }
         let agent = bot.agent.as_deref().and_then(AgentKind::from_code).unwrap_or(m.agent);
@@ -162,7 +162,7 @@ impl Host {
             }
         }
         let item = if said.is_empty() {
-            Item::Error { text: format!("@{}: {}", bot.name, failed.first().map_or("no answer", String::as_str)) }
+            Item::Error { text: self.i18n.ta("bot-failed", &[("name", bot.name.clone().into()), ("why", failed.first().cloned().unwrap_or_else(|| self.i18n.t("bot-no-answer")).into())]) }
         } else {
             Item::BotReply { bot: bot.id.clone(), name: bot.name.clone(), avatar: Some(bot.avatar.clone()).filter(|a| !a.is_empty()), text: said.join("\n\n"), at: u64::try_from(crate::retry_host::now_secs()).unwrap_or(0), tools }
         };
@@ -183,12 +183,12 @@ impl Host {
         let hops = self.bot_hops.get(&main).copied().unwrap_or(0);
         if hops >= MAX_HOPS {
             tracing::info!(main, hops, "participants stopped handing over: the hop limit");
-            self.push_item(main, Item::Error { text: format!("The bots stopped after {MAX_HOPS} hand-overs; write to them again to go on.") });
+            self.push_item(main, Item::Error { text: self.i18n.ta("bot-hops-stopped", &[("n", u64::from(MAX_HOPS).into())]) });
             return false;
         }
         if self.loop_guard.check(&format!("bot:{}", from.id), main, ask) != moe_core::loopguard::Verdict::Deliver {
             tracing::warn!(main, from = %from.id, to = to_name, "hand-over repeated: not delivered");
-            self.push_item(main, Item::Error { text: format!("@{} asked @{to_name} the same thing again; stopped.", from.name) });
+            self.push_item(main, Item::Error { text: self.i18n.ta("bot-same-again", &[("from", from.name.clone().into()), ("to", to_name.to_string().into())]) });
             return false;
         }
         self.bot_hops.insert(main, hops + 1);
@@ -252,7 +252,7 @@ impl Host {
         if let Some((sid, _)) = existing
             && self.session(sid).is_some_and(|s| s.running)
         {
-            self.push_item(main, Item::Error { text: format!("@{name} is still answering the last request") });
+            self.push_item(main, Item::Error { text: self.i18n.ta("bot-still-answering", &[("name", name.clone().into())]) });
             return;
         }
         let now = u64::try_from(crate::retry_host::now_secs()).unwrap_or(0);

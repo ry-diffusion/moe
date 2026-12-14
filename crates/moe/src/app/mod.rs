@@ -197,6 +197,8 @@ pub struct Moe {
     pub fresh_rows: std::cell::RefCell<HashMap<(u64, usize), std::time::Instant>>,
     /// Card #621: the answers being revealed at a smooth pace (on by default; `MOE_STREAM_REVEAL=0` turns it off), and whether another frame is wanted.
     pub reveals: std::cell::RefCell<HashMap<(u64, usize), crate::view::reveal::Reveal>>,
+    /// The newest participant reply (`Item::BotReply`) each chat has shown: one past it is new and is revealed, the ones up to it are drawn whole (card #647).
+    pub reveal_replies: std::cell::RefCell<HashMap<u64, usize>>,
     pub reveal_on: bool,
     /// Tests drive the reveal's clock by hand (real time is how long a debug render took).
     pub reveal_clock: std::cell::Cell<Option<std::time::Instant>>,
@@ -465,6 +467,7 @@ impl Moe {
             toggled: HashMap::new(),
             fresh_rows: std::cell::RefCell::default(),
             reveals: std::cell::RefCell::default(),
+            reveal_replies: std::cell::RefCell::default(),
             reveal_clock: std::cell::Cell::new(None),
             reveal_on: std::env::var_os("MOE_STREAM_REVEAL").is_none_or(|v| v != "0"),
             reveal_pending: std::cell::Cell::new(false),

@@ -1134,3 +1134,10 @@ group-tools = { $n ->
 group-typing-one = { $name } is typing…
 group-typing-two = { $a } and { $b } are typing…
 group-typing-many = Several are typing…
+
+# What the chat says when a participant cannot answer (card #647)
+bot-still-answering = @{ $name } is still answering the last request.
+bot-failed = @{ $name }: { $why }
+bot-no-answer = no answer
+bot-hops-stopped = They stopped after { $n } hand-overs; write again to go on.
+bot-same-again = @{ $from } asked @{ $to } the same thing again; stopped.

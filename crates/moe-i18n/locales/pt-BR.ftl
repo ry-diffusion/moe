@@ -1134,3 +1134,10 @@ group-tools = { $n ->
 group-typing-one = { $name } está digitando…
 group-typing-two = { $a } e { $b } estão digitando…
 group-typing-many = Vários estão digitando…
+
+# O que o chat diz quando um participante não consegue responder (card #647)
+bot-still-answering = @{ $name } ainda está respondendo ao último pedido.
+bot-failed = @{ $name }: { $why }
+bot-no-answer = sem resposta
+bot-hops-stopped = Pararam depois de { $n } repasses; escreva de novo para continuar.
+bot-same-again = @{ $from } pediu a @{ $to } a mesma coisa de novo; parei.

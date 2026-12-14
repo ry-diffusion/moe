@@ -155,7 +155,9 @@ impl Moe {
             h_flex().gap(z(8.)).items_baseline().debug_selector(move || format!("gm-head-{idx}")).child(div().text_size(z(14.5)).font_weight(gpui::FontWeight::BOLD).text_color(color).child(who.name.clone())).child(div().text_size(z(11.)).text_color(p.subtle).child(hour.clone()))
         });
         let quote_line = quote.as_ref().map(|q| self.quote_line(sid, q, &p, cx));
-        let body = div().text_size(z(15.)).line_height(z(22.)).child(self.md_view(eid("gmd", k), &text, cx));
+        // A reply that just arrived appears word by word, as an answer does (card #621); the rest is drawn whole.
+        let shown = if matches!(it, Item::BotReply { .. }) { &text[..self.revealed_len(sid, idx, &text)] } else { text.as_str() };
+        let body = div().text_size(z(15.)).line_height(z(22.)).child(self.md_view(eid("gmd", k), shown, cx).stream_fade(self.reveal_on));
         let tools_line = (tools > 0).then(|| {
             let open = matches!(who.kind, Kind::Project(_));
             let label = self.i18n.ta("group-tools", &[("n", u64::from(tools).into())]);
