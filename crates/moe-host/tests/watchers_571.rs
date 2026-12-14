@@ -1,5 +1,7 @@
 //! Card #571 (ADR 0070): watchers with a fake `gh` script, an injected clock and a temp database. Each trigger fires once, a closed PR ends
 //! the watcher, and the watcher survives a restart (the same file opened again). No sleeps: the clock is an argument, the Host a plain value.
+// The fake agent (or gh) is a /bin/sh script: unix only.
+#![cfg(unix)]
 
 use std::path::Path;
 

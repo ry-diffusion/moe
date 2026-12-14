@@ -807,6 +807,7 @@ fn the_client_takes_another_port_when_the_remote_number_is_taken_and_binds_127_0
 /// under a session's holder, which would claim everything) include the shell of an open terminal stream: a server its shell starts is offered, with no
 /// session, and the port of a process outside every tree is not.
 #[test]
+#[cfg(unix)] // the terminal runs sh
 fn the_port_of_a_child_of_a_terminals_shell_is_offered_and_one_from_outside_is_not() {
     let outside = Proc607::start();
     let dir = std::env::temp_dir().join(format!("moe-607-term-{}", std::process::id()));

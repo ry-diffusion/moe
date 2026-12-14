@@ -3,6 +3,8 @@
 //! The store is the in-memory one (`test_db.rs`). A test waits on the Host's own changes with a timeout, never with a sleep.
 //! What a fake agent cannot do is call a tool: where the card is made, the test calls `board_add` as the helper's session, through the same
 //! role guard and handler the real agent's MCP call takes (`mcp_prepare` then `serve_prepared`).
+// The fake agent (or gh) is a /bin/sh script: unix only.
+#![cfg(unix)]
 
 use futures::StreamExt as _;
 use moe_acp::AgentKind;

@@ -1,6 +1,8 @@
 //! Card #512 (ADR 0052, 0055): a message to an agent is delivered whole on the Host actor, with no shell: the prompt is built, handed to
 //! the agent and the end of the turn comes back by `Done`. The agent is a fake one (a shell script that speaks ACP over stdio), the store is
 //! the in-memory one (`test_db.rs`), the folders are temporary. A test waits with `barrier` or on `Change::Done`, never with a sleep.
+// The fake agent (or gh) is a /bin/sh script: unix only.
+#![cfg(unix)]
 
 use futures::StreamExt as _;
 use moe_acp::{AgentKind, Client};

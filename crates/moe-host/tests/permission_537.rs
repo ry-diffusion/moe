@@ -1,6 +1,8 @@
 //! Card #537 (ADR 0055): a permission answered on the Host reaches the agent, in the order it was posted, and a remembered answer persists its
 //! rule. The agent is a fake one (a shell script that speaks ACP over stdio and copies each line it receives to a FIFO the test reads), the
 //! store is the in-memory one (`test_db.rs`). The test waits on the FIFO and the mailbox (`barrier`), never with a sleep.
+// The fake agent (or gh) is a /bin/sh script: unix only.
+#![cfg(unix)]
 
 use std::io::BufRead as _;
 

@@ -5,6 +5,8 @@
 //! the fake agent and sees its answer, steers (on an idle session the daemon serves it as a send), sees a card change lane, survives a
 //! dropped link by resuming, and is refused for good on a bad token. The test re-runs itself as a child process with a disposable `HOME`
 //! (as `headless_564.rs` does) and never touches the user's `moe.db`; every wait has a ceiling.
+// The fake agent (or gh) is a /bin/sh script: unix only.
+#![cfg(unix)]
 
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};

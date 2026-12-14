@@ -1,6 +1,8 @@
 //! Card #557 (ADR 0066): a notice held for the orchestrator is never lost. It survives a restart (the digest is stored, restored once and
 //! delivered once), and a coordinator that is not ready yet (still reattaching to its held agent) keeps it queued until the link lands.
 //! Fake agent, in-memory store and temp folders (`test_db.rs`): never the user's Moe or moe.db. No sleeps, no retries.
+// The fake agent (or gh) is a /bin/sh script: unix only.
+#![cfg(unix)]
 
 use futures::StreamExt as _;
 use moe_acp::{AgentKind, Client};

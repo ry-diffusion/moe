@@ -4,6 +4,8 @@
 //! daemon's minute thread does, and compares what the agents received and what the database holds. The store is the in-memory one
 //! (`test_db.rs`). Time is injected (`now` is an argument), the network probe is answered by hand, and the actor is awaited with its mailbox
 //! or its `Change::Done`: no sleep, no real clock, no network. This binary owns the store: its tests run one at a time.
+// The fake agent (or gh) is a /bin/sh script: unix only.
+#![cfg(unix)]
 
 use std::sync::Mutex;
 use std::time::SystemTime;

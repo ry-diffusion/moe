@@ -2,6 +2,8 @@
 //! Host delivers it to a fake agent and the followers get `ItemAppended`; a command the daemon cannot serve yet answers `not_available`.
 //! The agent is a shell script that speaks ACP over stdio, the store is the in-memory one (`test_db.rs`), the folders are temporary. A test
 //! waits with `barrier` or on `Change::Sessions`, never with a sleep.
+// The fake agent (or gh) is a /bin/sh script: unix only.
+#![cfg(unix)]
 
 use futures::StreamExt as _;
 use moe_acp::{AgentKind, Client};

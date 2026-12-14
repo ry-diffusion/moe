@@ -2,6 +2,8 @@
 //! worker that has done a turn. The connect is the real one; only the agent is fake (`Host::agent_command`, behind `test-support`), a shell script
 //! that speaks ACP over stdio. The store is the in-memory one (`test_db.rs`); the repo, the worktree and the agent's files are temporary. A test
 //! waits on the actor (`barrier`, the Host's own changes) and on the agent's pipes, with a timeout, never with a sleep.
+// The fake agent (or gh) is a /bin/sh script: unix only.
+#![cfg(unix)]
 
 use futures::StreamExt as _;
 use moe_acp::AgentKind;

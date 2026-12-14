@@ -1,5 +1,7 @@
 //! Card #624 (ADR 0086): from one sentence to a Rojo project, its first cards and a worker that starts on the first one. The agent is
 //! fake (a shell script that speaks ACP); the repo and the folder are temporary.
+// The fake agent (or gh) is a /bin/sh script: unix only.
+#![cfg(unix)]
 
 use moe_host::actor::HostActor;
 use moe_host::host::{AgentCommand, Host};

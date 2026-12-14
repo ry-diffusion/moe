@@ -3,6 +3,8 @@
 //!
 //! The store is in memory, the shell is a plain `/bin/sh` with a disposable HOME and cwd (never the user's rc files), the port is asked of
 //! the OS as 0, and every wait has a ceiling: a socket read with a short timeout inside a loop that gives up after `WAIT`.
+// The shell under test is /bin/sh: unix only.
+#![cfg(unix)]
 
 use std::net::{IpAddr, Ipv4Addr, TcpStream};
 use std::sync::Arc;
