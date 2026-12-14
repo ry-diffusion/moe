@@ -170,6 +170,9 @@ impl Host {
         let (dir2, branch2) = (dir.clone(), branch.clone());
         // The consequences report's mitigations ride along with every brief (ADR 0030).
         let mitigations = super::shown_report(&card).map_or_default(|(_, r)| r.brief_block());
+        // The orchestrator's decisions on the card come after the brief, whoever wrote it (card #635).
+        let log = store::read("events", |db| db.events(id)).unwrap_or_default();
+        let brief = super::autopilot::brief_with_decisions(&brief, &log, super::autopilot::BRIEF_CAP);
         let (brief, persona) = (format!("{brief}{mitigations}"), super::personas::for_card(id));
         // FigCraft is read alongside the worktree setup, with its own timeout: it never delays or blocks the spawn.
         let frames = store::read("card frames", |db| db.card_frames(id)).unwrap_or_default();
