@@ -32,6 +32,7 @@ pub mod theme;
 pub mod tiles;
 pub mod toast;
 pub mod ui;
+pub mod welcome;
 
 pub use moe_core::{ansi, text};
 
