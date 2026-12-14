@@ -945,3 +945,116 @@ set-bot-delete = Apagar bot
 set-bot-add = Adicionar um bot
 set-bot-cap = { $n } de { $max } bots seus
 set-bot-error = Não deu para salvar os bots: { $why }
+
+# Começar de uma ideia (card #624)
+create-title = O que você quer criar?
+create-sub = Conte a sua ideia do seu jeito. O Moe prepara tudo e já começa a trabalhar; você não precisa saber programar.
+create-placeholder = Por exemplo: um jogo no Roblox onde você constrói uma IA
+create-examples = Ou comece de um exemplo:
+create-example-roblox = um jogo no Roblox sobre
+create-example-site = um site para
+create-example-app = um app para
+create-where = Vai ser guardado em
+create-change = Trocar a pasta
+create-see-plan = Ver o plano
+create-plan-title = Isto é o que o Moe vai fazer
+create-plan-sub = Nada é criado até você dizer que sim.
+create-go = Está bom, pode começar
+create-edit = Mudar a ideia
+create-exists = Já existe uma pasta chamada { $name } nesse lugar. O Moe nunca escreve por cima de uma pasta que existe: escolha outro lugar ou mude a ideia.
+create-failed = O Moe não conseguiu criar o projeto: { $reason }
+create-working = Preparando tudo…
+create-advanced = Avançado: usar uma pasta que você já tem
+create-menu = Começar de uma ideia
+create-hero = Começar de uma ideia
+create-needs-idea = Escreva a sua ideia primeiro.
+plan-folder = Criar a pasta { $folder } e guardar nela o histórico de cada mudança (um repositório git).
+plan-roblox-tools = Preparar as ferramentas de um jogo no Roblox: o Rojo, que leva o projeto para dentro do Roblox Studio, e o Luau, a linguagem que o Roblox usa.
+plan-roblox-code = Escrever os primeiros arquivos do jogo, prontos para abrir no Roblox Studio.
+plan-cards = Abrir as primeiras tarefas no quadro e começar pela primeira.
+plan-roblox-you = Pedir para você as poucas coisas que só você pode fazer: instalar o Roblox Studio e conectá-lo. O Moe mostra cada passo e confere sozinho quando dá.
+plan-generic-tools = Escrever um README curto com a sua ideia, para todo mundo saber o que é isto.
+plan-start = Começar a trabalhar na primeira tarefa.
+card-roblox-sync-title = Abrir o projeto no Roblox Studio
+card-roblox-sync-spec = Garantir que o projeto Rojo desta pasta abre no Roblox Studio e que os scripts de src/ sincronizam (rojo serve, depois Connect no plugin do Rojo). A ideia do jogo: { $idea }. Ainda não mudar o jogo.
+card-roblox-play-title = Primeira versão jogável
+card-roblox-play-spec = Fazer a menor versão da ideia que um jogador consiga testar no Studio. A ideia: { $idea }. Código do servidor em src/server, do cliente em src/client e o compartilhado em src/shared, tudo em Luau. Dizer em palavras simples como testar.
+card-roblox-polish-title = Deixar o jogo divertido
+card-roblox-polish-spec = Depois que a primeira versão jogável funcionar, melhorar o que o jogador vê e ouve e consertar o que estiver estranho. A ideia: { $idea }.
+card-generic-shape-title = Desenhar a forma da ideia
+card-generic-shape-spec = Transformar a ideia numa lista curta do que ela faz, em palavras simples, e perguntar ao usuário o que não ficou claro. A ideia: { $idea }.
+card-generic-first-title = Primeira versão
+card-generic-first-spec = Fazer a menor primeira versão da ideia e mostrar como testar. A ideia: { $idea }.
+readme-roblox = # { $name }
+
+    Um jogo no Roblox. A ideia: { $idea }
+
+    ## Como abrir no Roblox Studio
+
+    1. Instale o Roblox Studio (https://create.roblox.com/docs/studio/setup).
+    2. Instale o Rojo (https://rojo.space/docs/v7/getting-started/installation/). Este projeto fixa a versão dele no rokit.toml.
+    3. Instale o plugin do Rojo no Studio (https://create.roblox.com/marketplace/asset/13916111004/Rojo).
+    4. Nesta pasta, rode: rojo serve
+    5. Abra um lugar novo (Baseplate) no Roblox Studio, abra o plugin do Rojo e clique em Connect.
+
+    Os scripts da pasta src passam a aparecer dentro do jogo. Edite aqui e o Studio atualiza sozinho.
+
+    ## O que tem aqui
+
+    - default.project.json: diz ao Rojo onde cada pasta vai dentro do jogo.
+    - src/server: código que roda no servidor (um Script).
+    - src/client: código que roda no computador de cada jogador (um LocalScript).
+    - src/shared: código que os dois lados podem usar (um ModuleScript).
+
+    Para gerar um arquivo de lugar que você abre na mão: rojo build -o { $name }.rbxlx
+readme-generic = # { $name }
+
+    A ideia: { $idea }
+
+    Este projeto foi começado com o Moe.
+brief-roblox = Quero criar isto: { $idea }
+
+    O Moe já criou o projeto em { $folder }: um projeto Rojo para o Roblox Studio, com código Luau em src/ e um README que explica como abrir. É um repositório git na main com um commit, e estes primeiros cards já estão abertos no quadro:
+
+    { $cards }
+
+    Continue daqui: comece pelo primeiro card. O usuário não sabe programar, então fale em palavras simples e, quando algo depender dele fora do Moe (instalar o Roblox Studio, ligar o plugin do Rojo, testar no jogo), diga exatamente onde clicar.
+brief-generic = Quero criar isto: { $idea }
+
+    O Moe já criou o projeto em { $folder } como repositório git na main, e estes primeiros cards já estão abertos no quadro:
+
+    { $cards }
+
+    Continue daqui: comece pelo primeiro card. O usuário não sabe programar, então fale em palavras simples.
+setup-studio-title = Instalar o Roblox Studio
+setup-studio-body = O Roblox Studio é o programa onde você vê e joga o seu jogo. É grátis.
+setup-studio-button = Abrir a página de download
+setup-studio-done = O Roblox Studio está instalado
+setup-rojo-title = Instalar o Rojo
+setup-rojo-body = O Rojo leva este projeto para dentro do Roblox Studio. Siga a página e volte: o Moe confere sozinho.
+setup-rojo-button = Abrir a página de instalação
+setup-rojo-done = O Rojo está instalado
+setup-plugin-title = Ligar o plugin do Rojo no Studio
+setup-plugin-body = No Roblox Studio, instale o plugin do Rojo pela página abaixo e aperte Instalar. Quando terminar, avise o Moe.
+setup-plugin-button = Abrir a página do plugin
+setup-plugin-done = O plugin do Rojo está pronto
+setup-serve-title = Ligar a conexão
+setup-serve-body = Abra um terminal, cole o comando e aperte Enter. O Moe confere sozinho quando ele responder.
+setup-serve-button = Copiar o comando
+setup-serve-done = O projeto está sendo servido e responde
+setup-connect-title = Conectar no Roblox Studio
+setup-connect-body = Abra o Roblox Studio, abra o plugin do Rojo e clique em Connect. O Moe não consegue ver este passo: avise quando terminar.
+setup-connect-button = Abrir o guia do Rojo
+setup-connect-done = O Studio está conectado
+setup-title = O que só você pode fazer
+setup-i-did-it = Já fiz
+setup-copied = Copiado
+setup-waiting = O Moe está conferindo sozinho…
+setup-all-done = Tudo pronto: aperte Play no Studio e teste o jogo.
+plain-doing = Fazendo: { $what }
+plain-ready = Pronto para testar: { $what }
+plain-need-you = Preciso de você: { $what }
+plain-idle = Nada sendo feito agora.
+plain-done = { $n } prontos
+plain-details = Detalhes
+plain-hide-details = Esconder detalhes
