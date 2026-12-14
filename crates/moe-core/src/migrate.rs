@@ -66,8 +66,8 @@ pub fn select_batch(
                     && (matches!(s.role.as_str(), "worker" | "reviewer") || s.is_worker_child)
                     && (s.running || s.active_work)
             }
-            BatchScope::ProjectSessions { project } => s.project == *project && s.role != "side",
-            BatchScope::EngineSessions { from_agent } => s.agent == *from_agent && s.role != "side",
+            BatchScope::ProjectSessions { project } => s.project == *project && !crate::is_side(&s.role),
+            BatchScope::EngineSessions { from_agent } => s.agent == *from_agent && !crate::is_side(&s.role),
         })
         .map(|s| s.id)
         .collect()

@@ -194,7 +194,12 @@ mod tests {
         let mut by_folder = mk(5, "Nothing", "/tmp/oauth-folder");
         by_folder.branch_name = Some("feat/needle".into());
         by_folder.t.items.push(Item::Tool(moe_core::Tool { id: "t".into(), title: "Run".into(), kind: "execute".into(), status: moe_core::ToolStatus::Done, command: Some("grep NeEdLe".into()), output: "out".into(), diffs: vec![], images: vec![], server: None, name: None, input: None, activity: None, subagent_steps: vec![] }));
-        let sessions = vec![a, old, arch, side, by_folder];
+        // Bot helpers (roles `bot` and `bot-board`) stay out of the search like side chats (card #616).
+        let mut bot = mk(6, "oauth bot", "/tmp/bot");
+        bot.role = "bot".into();
+        let mut bot_board = mk(7, "needle bot-board", "/tmp/bot-board");
+        bot_board.role = "bot-board".into();
+        let sessions = vec![a, old, arch, side, by_folder, bot, bot_board];
         let sids = |q: &str, limit: usize, archived: bool| -> Vec<u64> {
             let got = moe_host::search::search_sessions(&sessions, q, limit, archived);
             got.hits.into_iter().map(|h| sessions.iter().find(|s| s.key == h.session_id).unwrap().id).collect()

@@ -126,6 +126,6 @@ pub trait SessionsRead {
 
     /// The sessions `id` started, side chats left out.
     fn children(&self, id: u64) -> Box<dyn Iterator<Item = &dyn SessionRead> + '_> {
-        Box::new(self.all().filter(move |c| c.parent() == Some(id) && c.role() != "side"))
+        Box::new(self.all().filter(move |c| c.parent() == Some(id) && !moe_core::is_side(c.role())))
     }
 }

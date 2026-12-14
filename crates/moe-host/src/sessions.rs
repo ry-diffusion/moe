@@ -34,11 +34,17 @@ pub fn transcript_context(s: &Session) -> String {
 
 /// User and agent messages as Markdown (tools summarized by title).
 pub fn transcript_markdown(s: &Session) -> String {
-    let mut out = format!("# {}\n\n", s.display_title());
-    for it in &s.t.items {
+    format!("# {}\n\n{}", s.display_title(), items_markdown(s.t.items.iter()))
+}
+
+/// The messages of `items` as Markdown: yours, the agent's, the bots' (named, card #616) and the tools by title.
+pub fn items_markdown<'a>(items: impl Iterator<Item = &'a Item>) -> String {
+    let mut out = String::new();
+    for it in items {
         match it {
             Item::User { text, .. } => out.push_str(&format!("**You:** {text}\n\n")),
             Item::Agent { text, .. } => out.push_str(&format!("{text}\n\n")),
+            Item::BotReply { name, text, .. } => out.push_str(&format!("**@{name}:** {text}\n\n")),
             Item::Tool(t) => out.push_str(&format!("- {}\n", t.title)),
             _ => {}
         }
@@ -247,6 +253,17 @@ pub fn fresh_session(id: u64, agent: AgentKind, cwd: PathBuf, parent: Option<u64
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Card #616: a bot's answer is part of the conversation a later bot (or a fork) is given, under its own name.
+    #[test]
+    fn a_bot_reply_is_in_the_markdown_under_its_name() {
+        let items = [
+            Item::User { text: "hi".into(), images: vec![], files: vec![], at: 0, system: None },
+            Item::BotReply { bot: "fujoshi".into(), name: "Fujoshi".into(), avatar: None, text: "oi!".into() },
+            Item::Agent { text: "ok".into(), images: vec![] },
+        ];
+        assert_eq!(items_markdown(items.iter()), "**You:** hi\n\n**@Fujoshi:** oi!\n\nok\n\n");
+    }
 
     /// Holds the store lock and, on drop, waits for the writes the test queued (so the quit tests never see them).
     struct Serial(#[allow(dead_code)] std::sync::MutexGuard<'static, ()>);

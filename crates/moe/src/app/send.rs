@@ -134,6 +134,19 @@ impl Moe {
             }
             None => {}
         }
+        // "@Bot text" (card #616, ADR 0083): the bot answers in this conversation; the conversation's own agent is not called. Attachments keep
+        // the message with the agent, so nothing the user attached is dropped.
+        if self.attachments.is_empty()
+            && self.files.is_empty()
+            && let Some(sid) = self.current_id()
+            && let Some((bot, ask)) = moe_host::bots::parse_mention(&text, self.door_bots())
+        {
+            let (bot, ask) = (bot.id.clone(), ask.to_string());
+            self.door_bot_ask(sid, bot, text, ask);
+            self.jump_to_latest(cx);
+            cx.notify();
+            return;
+        }
         // Moe's own commands above never reach the agent, even while a turn runs.
         // Busy: like Claude Desktop, the message joins the running turn (steer, ADR 0012); agy
         // can't steer, so it queues and goes out when the turn ends.
