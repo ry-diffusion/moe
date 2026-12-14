@@ -156,7 +156,9 @@ pub struct SeenSession {
     /// (followers get its pages by `GetTranscriptPage`, never a flood of `ItemAppended`).
     pub loaded: bool,
     pub items: usize,
-    pub last_item: Option<moe_proto::Item>,
+    /// The last few items as the followers saw them ([`crate::hub_serve::TAIL`]): a late chunk of an answer lands in the
+    /// item before the turn's end, not in the last one, and a change there must reach them too (card #645).
+    pub tail: Vec<moe_proto::Item>,
     /// Permission requests the followers saw and nobody answered yet (their transcript indices).
     pub open_permissions: Vec<usize>,
     /// What `info` was built from that is not in `info` itself or is cheaper to compare: the items' revision, the parent, the folder and

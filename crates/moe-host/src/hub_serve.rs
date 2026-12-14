@@ -147,6 +147,13 @@ fn status_of(code: &str) -> moe_proto::SessionStatus {
 /// a new or changed session is `SessionUpserted`, a new status `StatusChanged`, each new transcript item
 /// `ItemAppended`, a changed last item `ItemUpdated`. A session seen for the first time gets only its
 /// `SessionUpserted`: the transcript comes by `GetSession`/`GetTranscriptPage`.
+/// How many of the last items the followers' view is compared on (card #645).
+pub(crate) const TAIL: usize = 4;
+
+fn tail_of(items: &moe_core::Items) -> Vec<moe_proto::Item> {
+    items.iter().skip(items.len().saturating_sub(TAIL)).cloned().collect()
+}
+
 fn diff_sessions(host: &Host, seen: &mut std::collections::HashMap<String, SeenSession>) -> Vec<moe_proto::Event> {
     use moe_proto::Event;
     let mut out = Vec::new();
@@ -170,14 +177,14 @@ fn diff_sessions(host: &Host, seen: &mut std::collections::HashMap<String, SeenS
         let (items, key) = (&s.transcript().items, info.session_id.clone());
         let Some(old) = seen.get_mut(&key) else {
             out.push(Event::SessionUpserted { session: info.clone() });
-            seen.insert(key, SeenSession { info, loaded: s.transcript_loaded(), items: items.len(), last_item: items.last().cloned(), open_permissions: Vec::new(), quick });
+            seen.insert(key, SeenSession { info, loaded: s.transcript_loaded(), items: items.len(), tail: tail_of(items), open_permissions: Vec::new(), quick });
             continue;
         };
         // A transcript that just came in from the store is not an append: followers read it by page.
         if s.transcript_loaded() && !old.loaded {
             old.loaded = true;
             old.items = items.len();
-            old.last_item = items.last().cloned();
+            old.tail = tail_of(items);
             old.open_permissions.clear();
         }
         if old.info.status != info.status {
@@ -186,43 +193,39 @@ fn diff_sessions(host: &Host, seen: &mut std::collections::HashMap<String, SeenS
         if old.info != info {
             out.push(Event::SessionUpserted { session: info.clone() });
         }
-        // The item that was last when the followers were last told may have grown in this same step that appended more (the
-        // answer's last chunks and the turn's end land together): without this its text stays cut at what they saw (card #645).
-        let mut resent = None;
-        if items.len() > old.items {
-            if let (Some(i), Some(seen_last)) = (old.items.checked_sub(1), old.last_item.as_ref())
-                && let Some(now) = items.get(i)
-                && now != seen_last
+        // The items that were last when the followers were last told may have changed in place: the answer's last chunks land in
+        // the item before the turn's end, sometimes in the same step that appends more (card #645). Each changed one is sent again.
+        let mut resent = Vec::new();
+        let from = old.items - old.tail.len();
+        for (i, seen_item) in (from..).zip(&old.tail) {
+            if let Some(now) = items.get(i)
+                && now != seen_item
             {
                 out.push(Event::ItemUpdated { session_id: key.clone(), index: i, item: now.clone() });
-                resent = Some(i);
+                resent.push(i);
             }
-            for (index, item) in items.iter().enumerate().skip(old.items) {
-                out.push(Event::ItemAppended { session_id: key.clone(), index, item: item.clone() });
-                // A request still waiting for an answer (the auto-answer rules have already had their say).
-                if let moe_proto::Item::Permission(p) = item
-                    && p.answer.is_none()
-                {
-                    out.push(Event::PermissionRequested { session_id: key.clone(), index, permission: p.clone() });
-                    old.open_permissions.push(index);
-                }
+        }
+        for (index, item) in items.iter().enumerate().skip(old.items) {
+            out.push(Event::ItemAppended { session_id: key.clone(), index, item: item.clone() });
+            // A request still waiting for an answer (the auto-answer rules have already had their say).
+            if let moe_proto::Item::Permission(p) = item
+                && p.answer.is_none()
+            {
+                out.push(Event::PermissionRequested { session_id: key.clone(), index, permission: p.clone() });
+                old.open_permissions.push(index);
             }
-        } else if let (Some(last), true) = (items.last(), items.len() == old.items)
-            && old.last_item.as_ref() != Some(last)
-        {
-            out.push(Event::ItemUpdated { session_id: key.clone(), index: items.len() - 1, item: last.clone() });
         }
         // An answered request that is no longer the last item still changed: say so once.
         let last = items.len().wrapping_sub(1);
         let answered: Vec<usize> = old.open_permissions.iter().copied().filter(|i| !matches!(items.get(*i), Some(moe_proto::Item::Permission(p)) if p.answer.is_none())).collect();
         for index in answered {
             old.open_permissions.retain(|i| *i != index);
-            if index != last && resent != Some(index) && let Some(item) = items.get(index) {
+            if index != last && !resent.contains(&index) && let Some(item) = items.get(index) {
                 out.push(Event::ItemUpdated { session_id: key.clone(), index, item: item.clone() });
             }
         }
-        if items.len() != old.items || old.last_item.as_ref() != items.last() {
-            old.last_item = items.last().cloned();
+        if items.len() != old.items || !resent.is_empty() || old.tail.last() != items.last() {
+            old.tail = tail_of(items);
         }
         old.items = items.len();
         old.info = info;
@@ -305,6 +308,22 @@ mod cost_tests {
         fold(&mut view, diff_sessions(&h, &mut seen));
         assert_eq!(view, h.sessions[0].t.items.to_vec());
         assert!(matches!(&view[0], Item::Agent { text, .. } if text == "Coloquei o visual de chat no card."));
+    }
+
+    /// Card #645: the turn ended and the followers saw the end; the answer's last chunk arrives after it and goes into the answer, the
+    /// item before the turn's end. Nothing was appended and the last item did not change, so the followers never heard of it.
+    #[test]
+    fn a_chunk_after_the_turn_end_reaches_followers() {
+        let mut h = host_with(1);
+        let (mut seen, mut view) = (std::collections::HashMap::new(), Vec::new());
+        diff_sessions(&h, &mut seen);
+        chunk(&mut h, "I had already recorded my decision on #646 after its");
+        h.sessions[0].t.end_turn(&serde_json::json!({"stopReason": "end_turn"}), 1);
+        fold(&mut view, diff_sessions(&h, &mut seen));
+        chunk(&mut h, " last move.");
+        fold(&mut view, diff_sessions(&h, &mut seen));
+        assert_eq!(view, h.sessions[0].t.items.to_vec());
+        assert!(matches!(&view[0], Item::Agent { text, .. } if text.ends_with("after its last move.")));
     }
 
     /// The same after a reattach: a follower that already saw the cut answer keeps following the same session (the host side of a reattach is the same fold).
