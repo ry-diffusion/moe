@@ -240,6 +240,21 @@ impl Moe {
     pub(crate) fn door_agent_profiles(&self) -> Vec<moe_host::accounts::AgentProfile> {
         self.snap.agent_profiles.clone()
     }
+
+    /// Every bot, the built-in ones first (card #616): what the "@" popup lists and Settings shows.
+    pub(crate) fn door_bots(&self) -> &[moe_host::bots::Bot] {
+        &self.snap.bots
+    }
+
+    /// Posted (card #616, ADR 0083): the Host puts "@Bot text" in the conversation and asks the bot's helper; the answer comes back as an item.
+    pub(crate) fn door_bot_ask(&self, sid: u64, bot: String, shown: String, ask: String) {
+        self.hpost("door_bot_ask", move |host| host.bot_ask(sid, &bot, shown, ask));
+    }
+
+    /// Settings: the user's bots replaced by `list` (checked by the Host: unique names, the cap). The answer is the refusal, if any.
+    pub(crate) fn door_set_bots(&self, list: Vec<moe_host::bots::Bot>) -> impl std::future::Future<Output = Option<Result<(), String>>> + Send + 'static + use<> {
+        self.hcall_async("door_set_bots", move |host| host.set_bots(list).map_err(|e| e.to_string()))
+    }
 }
 
 impl Moe {

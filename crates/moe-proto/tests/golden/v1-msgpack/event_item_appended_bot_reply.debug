@@ -1,0 +1,19 @@
+Envelope {
+    v: ProtoVersion(
+        1,
+    ),
+    seq: 42,
+    ts: 1780000000000,
+    event: ItemAppended {
+        session_id: "a1b2c3",
+        index: 5,
+        item: BotReply {
+            bot: "fujoshi",
+            name: "Fujoshi",
+            avatar: Some(
+                "F",
+            ),
+            text: "Oi!",
+        },
+    },
+}

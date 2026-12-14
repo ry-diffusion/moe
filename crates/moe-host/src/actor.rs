@@ -126,6 +126,8 @@ pub struct Snapshot {
     pub projects: Vec<std::path::PathBuf>,
     pub perm_rules: Vec<moe_core::permrules::PermRule>,
     pub agent_profiles: Vec<crate::accounts::AgentProfile>,
+    /// Every bot the "@" popup and Settings list: the built-in ones first (card #616).
+    pub bots: Vec<crate::bots::Bot>,
     pub keep_awake_mode: crate::keep_awake::KeepAwakeMode,
     pub limit_mode: moe_core::sleep::LimitMode,
     /// The setting `auto_continue` (card #538): the settings window shows it.
@@ -170,6 +172,7 @@ impl Snapshot {
             projects: h.projects.clone(),
             perm_rules: h.perm_rules.clone(),
             agent_profiles: h.agent_profiles.clone(),
+            bots: h.all_bots(),
             keep_awake_mode: h.keep_awake_mode,
             limit_mode: h.limit_mode,
             auto_continue: h.auto_continue,

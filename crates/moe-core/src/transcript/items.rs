@@ -224,6 +224,16 @@ pub enum Item {
         system: Option<String>,
     },
     Agent { text: String, images: Vec<Img> },
+    /// A bot's answer to an "@Bot" message (card #616, ADR 0083): not the conversation's agent, but a helper with its own name and avatar.
+    BotReply {
+        /// The bot's id (its slug), stable if the user renames it.
+        bot: String,
+        /// The name and avatar as they were when it answered.
+        name: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        avatar: Option<String>,
+        text: String,
+    },
     Thought { text: String },
     Tool(Tool),
     Plan(Vec<Step>),

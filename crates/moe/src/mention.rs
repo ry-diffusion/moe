@@ -92,6 +92,15 @@ pub fn filter<'a>(paths: &'a [String], q: &str) -> Vec<&'a String> {
     hits.into_iter().map(|(_, p)| p).take(MAX).collect()
 }
 
+/// What the "@" popup lists for the typed prefix `q`: the bots whose name starts with it first (Moe, the default, leads), then the
+/// project's files (`filter`). `badge` is the bots' description column. No bot matches a file prefix, so then the list is the files' alone,
+/// exactly as before bots existed (card #616).
+pub fn items(bots: &[moe_host::bots::Bot], files: &[String], q: &str, badge: &str) -> Vec<moe_core::Cmd> {
+    let mut out: Vec<moe_core::Cmd> = moe_host::bots::matching(bots, q).into_iter().map(|b| moe_core::Cmd { name: b.name.clone(), description: badge.to_string(), hint: String::new() }).collect();
+    out.extend(filter(files, q).into_iter().map(|p| moe_core::Cmd { name: p.clone(), ..moe_core::Cmd::default() }));
+    out
+}
+
 impl Moe {
     /// The folder "@" lists: the current session's, else the app's.
     pub fn mention_dir(&self) -> std::path::PathBuf {
@@ -140,6 +149,41 @@ mod tests {
         assert_eq!(got, ["main.rs", "src/main.rs", "docs/domain/x.md", "src/m/a/i/n.rs"]);
         let got: Vec<&str> = filter(&p, "dom").into_iter().map(String::as_str).collect();
         assert_eq!(got, ["docs/domain/x.md"]);
+    }
+
+    fn bots() -> Vec<moe_host::bots::Bot> {
+        moe_host::bots::all(&[])
+    }
+
+    #[test]
+    fn the_popup_lists_bots_first_then_files() {
+        let files = s(&["src/main.rs", "foo.rs", "Fixme.md"]);
+        let names = |q: &str| items(&bots(), &files, q, "bot").into_iter().map(|c| (c.name, c.description)).collect::<Vec<_>>();
+        assert_eq!(names("")[..2], [("Moe".to_string(), "bot".to_string()), ("Fujoshi".to_string(), "bot".to_string())], "Moe is the default, first");
+        let f = names("f");
+        assert_eq!(f[0], ("Fujoshi".to_string(), "bot".to_string()), "the bot whose name starts with f leads the files");
+        assert!(f[1..].iter().all(|(_, d)| d.is_empty()) && f.len() > 1);
+    }
+
+    #[test]
+    fn a_bot_made_in_settings_shows_in_the_popup_after_the_built_in_ones() {
+        let mut mine = moe_host::bots::Bot { id: "zeca".into(), name: "Zeca".into(), avatar: String::new(), agent: None, profile_id: None, instructions: String::new(), tools: moe_host::bots::BotTools::None, builtin: false };
+        mine.id = moe_host::bots::slug(&mine.name);
+        let all = moe_host::bots::all(&[mine]);
+        let got: Vec<String> = items(&all, &s(&["zz.rs"]), "", "bot").into_iter().map(|c| c.name).collect();
+        assert_eq!(got, ["Moe", "Fujoshi", "Zeca", "zz.rs"]);
+        let got: Vec<String> = items(&all, &[], "ze", "bot").into_iter().map(|c| c.name).collect();
+        assert_eq!(got, ["Zeca"]);
+    }
+
+    #[test]
+    fn the_file_results_do_not_change_when_no_bot_matches() {
+        let files = s(&["src/main.rs", "src/lib.rs", "docs/a.md", "main.rs"]);
+        for q in ["src/ma", "main", "zzz", "docs/"] {
+            let with: Vec<String> = items(&bots(), &files, q, "bot").into_iter().map(|c| c.name).collect();
+            let only: Vec<String> = filter(&files, q).into_iter().cloned().collect();
+            assert_eq!(with, only, "q = {q:?}");
+        }
     }
 
     #[test]

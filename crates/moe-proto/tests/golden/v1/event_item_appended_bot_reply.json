@@ -1,0 +1,18 @@
+{
+  "data": {
+    "index": 5,
+    "item": {
+      "BotReply": {
+        "avatar": "F",
+        "bot": "fujoshi",
+        "name": "Fujoshi",
+        "text": "Oi!"
+      }
+    },
+    "session_id": "a1b2c3"
+  },
+  "seq": 42,
+  "ts": 1780000000000,
+  "type": "item_appended",
+  "v": 1
+}

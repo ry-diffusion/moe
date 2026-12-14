@@ -175,6 +175,23 @@ impl Moe {
                     .when(!images.is_empty(), |d| d.child(h_flex().gap(z(8.)).flex_wrap().children(images.iter().map(|im| self.thumb(im, 360., &p)))))
                     .into_any_element()
             }
+            Item::BotReply { name, avatar, text, .. } => {
+                // A bot's answer (card #616): its avatar and name above the text, the conversation's own agent is not the author.
+                let badge = avatar.clone().filter(|a| !a.trim().is_empty()).unwrap_or_else(|| name.chars().next().map_or_default(|c| c.to_uppercase().to_string()));
+                v_flex()
+                    .w_full()
+                    .min_w_0()
+                    .gap(z(6.))
+                    .child(
+                        h_flex()
+                            .gap(z(8.))
+                            .items_center()
+                            .child(div().size(z(22.)).rounded_full().bg(p.card).border_1().border_color(p.border).flex().items_center().justify_center().text_size(z(13.)).child(badge))
+                            .child(div().text_size(z(14.)).font_weight(gpui::FontWeight::SEMIBOLD).text_color(p.muted).child(format!("@{name}"))),
+                    )
+                    .child(div().text_size(z(15.)).line_height(z(22.)).child(self.md_view(eid("botmd", k), text, cx)))
+                    .into_any_element()
+            }
             Item::Thought { text } => self.thought(s, idx, text, &p, cx),
             Item::Tool(t) => self.tool(s, idx, t, &p, cx),
             Item::Plan(steps) => self.plan(k, steps, &p),
