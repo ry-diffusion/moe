@@ -11,7 +11,6 @@ use moe_ui::{shimmer, spinner, tiles};
 mod app;
 mod autopilot_dialog;
 mod assets;
-mod avatar_lab;
 mod design_ref;
 mod board_view;
 mod client;
@@ -373,7 +372,6 @@ fn main() -> Result<()> {
         });
 
         open_main_window(cx);
-        avatar_lab::open_if_flagged(cx); // card #626 debug spike: only with MOE_AVATAR_LAB set
         tray::install(cx);
         notify::install(cx);
     });

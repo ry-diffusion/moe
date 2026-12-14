@@ -101,6 +101,8 @@ pub struct Moe {
     pub files: Vec<moe_core::FileRef>,
     /// Design frames/layers dragged into the composer (`design_ref.rs`).
     pub design_refs: crate::design_ref::Refs,
+    /// The chibis (card #626): one live view per place, and what each session was doing last render.
+    pub(crate) avatars: crate::view::avatars::Avatars,
     pub agent: AgentKind,
     pub cwd: PathBuf,
     pub level: Level,
@@ -380,6 +382,7 @@ impl Moe {
             attachments: vec![],
             files: vec![],
             design_refs: crate::design_ref::Refs::default(),
+            avatars: crate::view::avatars::Avatars::default(),
             agent: s.agent.as_deref().and_then(AgentKind::from_code).unwrap_or(AgentKind::Claude),
             cwd,
             level: s.level.as_deref().and_then(|l| Level::ALL.into_iter().find(|x| x.code() == l)).unwrap_or_default(),

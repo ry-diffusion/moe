@@ -18,6 +18,7 @@ use crate::theme::{Pal, z};
 use moe_proto::SessionRead;
 
 mod artifacts;
+pub(crate) mod avatars;
 mod ask;
 mod bands;
 mod card_badge;
