@@ -147,8 +147,10 @@ impl Moe {
                 let copy_code = i.t("act-copy-content");
                 let streaming_last = s.running() && idx + 1 == self.items_of(s).len();
                 let segs = self.get_cached_segments(sid, idx).unwrap_or_else(|| Arc::new(moe_core::segments(text)));
-                v_flex()
-                    .w_full()
+                let live = self.voice_is_live(s, idx);
+                let face = self.voice_avatar(sid, live, moe_ui::avatar::Character::Moe, p.acc, 26., cx);
+                let body = v_flex()
+                    .flex_1()
                     .min_w_0()
                     .gap(z(8.))
                     .text_size(z(15.))
@@ -171,12 +173,18 @@ impl Moe {
                         Segment::Svg(svg) => svg_view(svg, 420.),
                         Segment::Mermaid(src) => mermaid_view(src, &p, cx.theme().mono_font_family.clone()),
                     }))
-                    .when(!images.is_empty(), |d| d.child(h_flex().gap(z(8.)).flex_wrap().children(images.iter().map(|im| self.thumb(im, 360., &p)))))
-                    .into_any_element()
+                    .when(!images.is_empty(), |d| d.child(h_flex().gap(z(8.)).flex_wrap().children(images.iter().map(|im| self.thumb(im, 360., &p)))));
+                // The chibi beside the answer (card #626): alive for the newest one, a still frame for the rest.
+                h_flex().w_full().min_w_0().items_start().gap(z(10.)).child(div().flex_none().pt(z(1.)).child(face)).child(body).into_any_element()
             }
             Item::BotReply { name, avatar, text, .. } => {
                 // A bot's answer (card #616): its avatar and name above the text, the conversation's own agent is not the author.
                 let badge = avatar.clone().filter(|a| !a.trim().is_empty()).unwrap_or_else(|| name.chars().next().map_or_default(|c| c.to_uppercase().to_string()));
+                // Moe and Fujoshi are drawn (card #626); other bots keep their letter or emoji.
+                let chibi = super::avatars::is_chibi(name).then(|| {
+                    let live = self.voice_is_live(s, idx);
+                    self.voice_avatar(sid, live, moe_ui::avatar::Character::of_bot(name), p.acc, 26., cx)
+                });
                 v_flex()
                     .w_full()
                     .min_w_0()
@@ -185,7 +193,10 @@ impl Moe {
                         h_flex()
                             .gap(z(8.))
                             .items_center()
-                            .child(div().size(z(22.)).rounded_full().bg(p.card).border_1().border_color(p.border).flex().items_center().justify_center().text_size(z(13.)).child(badge))
+                            .child(match chibi {
+                                Some(c) => c,
+                                None => div().size(z(22.)).rounded_full().bg(p.card).border_1().border_color(p.border).flex().items_center().justify_center().text_size(z(13.)).child(badge).into_any_element(),
+                            })
                             .child(div().text_size(z(14.)).font_weight(gpui::FontWeight::SEMIBOLD).text_color(p.muted).child(format!("@{name}"))),
                     )
                     .child(div().text_size(z(15.)).line_height(z(22.)).child(self.md_view(eid("botmd", k), text, cx)))

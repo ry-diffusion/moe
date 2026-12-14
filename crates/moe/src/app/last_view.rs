@@ -70,7 +70,7 @@ impl Moe {
                 self.restore_scroll = view.scroll.map(|m| (id, m));
             }
             Screen::Board(project) => self.show_board(project.clone(), cx),
-            Screen::NewChat => {}
+            Screen::NewChat | Screen::Create => {}
         }
     }
 
