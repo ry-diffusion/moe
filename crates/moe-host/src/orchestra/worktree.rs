@@ -261,6 +261,8 @@ pub struct WorktreeScripts {
     pub max_heal_attempts: Option<u32>,
     /// Free GB below which Autopilot starts no worker and integrates nothing (default: a cold worker build plus 2 GB; ADR 0036).
     pub min_free_gb: Option<u64>,
+    /// `false` keeps gates and workers off sccache; `true` forces it on. Beats the global cargo config (ADR 0089).
+    pub sccache: Option<bool>,
 }
 
 /// The scripts of the worktree `dir`; None when there is no file, or when it does not parse (logged).
