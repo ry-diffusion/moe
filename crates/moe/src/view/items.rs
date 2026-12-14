@@ -18,18 +18,6 @@ use crate::theme::{Pal, z};
 use crate::theme::{SP_1, SP_2, SP_3, SP_4, SP_5, RAD_SM, RAD_MD, RAD_LG, TXT_SM, TXT_MD, TXT_BASE, LEAD_MD, LEAD_BASE, GLYPH_LG};
 use super::*;
 
-/// Detects legacy saved duplicate error strings (`"{msg}\n\n**Error:** {msg}"` or `"**Error:** {msg}"`).
-pub(super) fn legacy_error_text(text: &str) -> Option<&str> {
-    let trimmed = text.trim();
-    if let Some(rest) = trimmed.strip_prefix("**Error:** ") {
-        let rest = rest.trim();
-        return (!rest.is_empty()).then_some(rest);
-    }
-    let (before, after) = trimmed.split_once("\n\n**Error:** ")?;
-    let (before, after) = (before.trim(), after.trim());
-    (before == after && !after.is_empty()).then_some(after)
-}
-
 impl Moe {
     pub(super) fn item(&self, s: &dyn SessionRead, idx: usize, it: &Item, p: &Pal, cx: &mut Context<Self>) -> AnyElement {
         let i = &self.i18n;

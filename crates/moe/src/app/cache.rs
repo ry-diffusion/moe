@@ -93,11 +93,6 @@ impl Moe {
         self.ui.get_cached_segments(sid, idx)
     }
 
-    /// Cached `moe_core::segments(text)` per `(session_id, item_idx)`, invalidated only when `text.len()` changes.
-    pub fn cached_segments(&mut self, sid: u64, idx: usize, text: &str) -> Arc<Vec<moe_core::Segment>> {
-        self.ui.cached_segments(sid, idx, text)
-    }
-
     /// Coalesces rapid streaming updates to at most one UI repaint per 16 ms frame (60 fps).
     pub fn schedule_notify(&mut self) {
         if self.notify_scheduled {
@@ -146,6 +141,7 @@ impl Moe {
         self.door_cards_sorted()
     }
 
+    #[cfg(test)]
     pub fn project_cards(&self, project: &std::path::Path) -> Vec<moe_db::Card> {
         self.door_project_cards(project)
     }
