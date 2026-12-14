@@ -1,4 +1,4 @@
-//! Card #621: a streamed answer is revealed at a smooth pace (behind `reveal_on`), asks for its own frames while there is
+//! Card #621: a streamed answer is revealed at a smooth pace (on by default; `MOE_STREAM_REVEAL=0` is `reveal_on` false), asks for its own frames while there is
 //! text to reveal and stops after, always ends as the whole text; Reduce motion and an old session draw it whole.
 
 use std::time::Duration;
@@ -147,4 +147,10 @@ fn with_the_setting_off_the_answer_is_drawn_whole(cx: &mut gpui::TestAppContext)
         let (shown, len) = drawn(&m, vcx, sid);
         assert_eq!(shown, len);
     }
+}
+
+#[gpui::test]
+fn the_reveal_is_on_by_default(cx: &mut gpui::TestAppContext) {
+    let (m, vcx) = moe(cx);
+    assert_eq!(m.update(vcx, |m, _| m.reveal_on), std::env::var_os("MOE_STREAM_REVEAL").is_none_or(|v| v != "0"));
 }

@@ -2,8 +2,7 @@
 //!
 //! Only the *view* is paced: the transcript always holds the whole text. A [`Reveal`] says how many bytes of an answer are
 //! drawn; [`next_shown`] moves it forward a frame at a time (a base reading speed that speeds up so the picture is never
-//! more than [`MAX_LAG`] behind, and drains the rest within [`FINISH`] once the turn is over). Behind `MOE_STREAM_REVEAL=1`
-//! (off by default), and off under Reduce motion. An answer seen for the first time (an old session) is drawn whole.
+//! more than [`MAX_LAG`] behind, and drains the rest within [`FINISH`] once the turn is over). On by default; `MOE_STREAM_REVEAL=0` turns it off, and it is off under Reduce motion. An answer seen for the first time (an old session) is drawn whole.
 
 use std::time::{Duration, Instant};
 

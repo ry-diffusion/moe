@@ -187,7 +187,7 @@ pub struct Moe {
     /// `ENTER_WINDOW` so the height can animate; one that is merely open (scrolled into view) is drawn plain.
     pub toggled: HashMap<(u64, usize), std::time::Instant>,
     pub fresh_rows: std::cell::RefCell<HashMap<(u64, usize), std::time::Instant>>,
-    /// Card #621: the answers being revealed at a smooth pace (`MOE_STREAM_REVEAL=1`; off by default), and whether another frame is wanted.
+    /// Card #621: the answers being revealed at a smooth pace (on by default; `MOE_STREAM_REVEAL=0` turns it off), and whether another frame is wanted.
     pub reveals: std::cell::RefCell<HashMap<(u64, usize), crate::view::reveal::Reveal>>,
     pub reveal_on: bool,
     /// Tests drive the reveal's clock by hand (real time is how long a debug render took).
@@ -455,7 +455,7 @@ impl Moe {
             fresh_rows: std::cell::RefCell::default(),
             reveals: std::cell::RefCell::default(),
             reveal_clock: std::cell::Cell::new(None),
-            reveal_on: std::env::var_os("MOE_STREAM_REVEAL").is_some_and(|v| v == "1"),
+            reveal_on: std::env::var_os("MOE_STREAM_REVEAL").is_none_or(|v| v != "0"),
             reveal_pending: std::cell::Cell::new(false),
             dequeued_rows: std::cell::RefCell::default(),
             queued_seen: std::cell::RefCell::default(),
