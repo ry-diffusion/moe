@@ -14,7 +14,8 @@ use moe_db::Card;
 
 use super::cards::{GateFailureAction, MovePlan, PersonaStep, card_dir, decide_gate_failure, gates_in_flight, head_of_guarded, result_is_current};
 use super::notices::Wake;
-use super::{GateVerdict, LEASE, base_branch, clean_target, extract_gate_failure, git, judge_gate_result, max_heal_attempts, run_gates, run_in_gate_slot_watched, setup_worktree, short, slot_watchdog, stuck_infra_notice, waiting_for_slot_note};
+use super::gate_disk::DiskCheck;
+use super::{GateVerdict, LEASE, base_branch, clean_target, extract_gate_failure, git, judge_gate_result, max_heal_attempts, run_gates, run_in_gate_slot_disk, setup_worktree, short, slot_watchdog, stuck_infra_notice, waiting_for_slot_note};
 use crate::host::Host;
 use crate::store;
 
@@ -24,6 +25,14 @@ impl Host {
         let id = card.id;
         let project = PathBuf::from(&card.project);
         self.run_persona_step(plan.persona, card, note);
+        // A card that leaves validating loses its gate: running ones are killed, queued ones never start (card #629).
+        if before.lane == "validating" && card.lane != "validating" {
+            if let Ok(mut s) = gates_in_flight().lock() {
+                s.remove(&id);
+            }
+            super::gate_guard::bump(id);
+            self.runtime.spawn(async move { smol::unblock(move || super::gate_guard::kill_card_gates(id)).await }).detach();
+        }
         if plan.run_gates {
             self.run_card_gates(card.clone());
         }
@@ -120,18 +129,39 @@ impl Host {
         }
         let dir_after = dir.clone();
         // The commit the gates test is read inside the gate thread, once the slot is won: git never runs on the actor.
-        let rx = run_in_gate_slot_watched(
+        // ADR 0088: with `gate_disk_queue` the gate waits for disk before it starts, and measures its cost when it ends.
+        let queued = super::gate_disk::queue_enabled(&root);
+        // The run belongs to this generation: a card that leaves validating bumps it (and kills the gate), so the result is dropped.
+        let generation = super::gate_guard::generation(id);
+        let disk = queued.then(|| {
+            let mut d = DiskCheck::real(&root, move |free, need| store::log_card("gate log", id, "gate", &super::gate_disk::waiting_for_disk_note(free, need)));
+            d.cancelled = Some(Box::new(move || !super::gate_guard::is_current(id, generation)));
+            d
+        });
+        let rx = run_in_gate_slot_disk(
             Some(slot_watchdog(&root, id)),
+            disk,
             move || store::log_card("gate log", id, "gate", &waiting_for_slot_note()),
             move || {
+                if !super::gate_guard::is_current(id, generation) {
+                    return (false, "gates cancelled: the card left validating".into(), None);
+                }
                 let head = head_of_guarded(&dir);
                 let (ok, out) = run_gates(&root, &dir);
+                if queued && !super::is_no_space(&out) {
+                    super::gate_disk::record_gate_cost(&root, super::gate_disk::measure_gate_cost(&root, &dir));
+                }
                 (ok, out, head)
             },
         );
         self.runtime
             .spawn(async move {
                 let (ok, out, head) = rx.await.unwrap_or_else(|_| (false, "gates thread died before finishing".into(), None));
+                // A cancelled run already left the in-flight set (a newer run may own the entry now) and its result counts for nothing.
+                if !super::gate_guard::is_current(id, generation) {
+                    store::log_card("gate log", id, "gate", "gate result dropped: the card left validating while it ran");
+                    return;
+                }
                 if let Ok(mut s) = gates_in_flight().lock() {
                     s.remove(&id);
                 }
@@ -162,6 +192,7 @@ impl Host {
         }
         match judge_gate_result(id, ok, out) {
             GateVerdict::Pass => {
+                super::gate_disk::forget_card(id);
                 // Gates pass: a reviewer with a clean context reads the diff before "ready".
                 store::send("heal reset", move |db| db.reset_heal_attempts(id));
                 // Written before the reviewer starts: a restart in between re-spawns the reviewer instead of re-running the gates.
@@ -172,6 +203,15 @@ impl Host {
                 self.spawn_reviewer(&card);
             }
             // A full disk is not the code's fault: no heal round, no attempt counted; a person frees space and re-moves it.
+            GateVerdict::NoSpace if super::gate_disk::no_space_route(super::gate_disk::queue_enabled(Path::new(&card.project))) == super::gate_disk::NoSpaceRoute::BackToQueue => {
+                // ADR 0088: back to the gate queue (it waits for disk there), still validating; the orchestrator hears of it once.
+                tracing::warn!(card = id, "gates stopped for a full disk; back to the gate queue: {out}");
+                store::log_card("gate log", id, "gate", "sem espaço em disco no meio da gate: de volta à fila de gates (espera disco), o código não foi julgado");
+                if super::gate_disk::first_enospc(id) {
+                    self.notify_coordinator(Path::new(&card.project), super::gate_disk::enospc_notice(id), false);
+                }
+                self.run_card_gates(card);
+            }
             GateVerdict::NoSpace => {
                 tracing::warn!(card = id, "gates stopped: {out}");
                 self.move_card_parked(id, "needs_you", Some(&format!("{out}. Free some disk and move the card back to validating; the code was not judged.")));
