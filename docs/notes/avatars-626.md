@@ -87,8 +87,8 @@ core. The same build with the chibi forced to never animate measures 3.2-3.45%, 
 
 ## Card #643: the blob mascot
 
-The humanoid chibis were dropped (too unsettling): the avatar is now the blob of `assets/moe-mark.png`, a dome with a
-flat base and two tall oval eyes. Moe takes the app's accent; Fujoshi is the same blob in pink-lilac with a round
+The humanoid chibis were dropped (too unsettling): the avatar is now the blob of `assets/moe-mark.png`, a ball (a
+hair flatter underneath) with two tall oval eyes a little above the middle. Moe is the fixed orange #d47554 of the logo, not the theme accent; Fujoshi is the same blob in pink-lilac with a round
 monocle over one eye. Mood: idle breathes (squash and stretch) and blinks in the #636 bursts; thinking looks up and to
 the side with a slow sway (and the bubble); speaking bounces once per syllable; happy has ^ ^ eyes and a hop; sad
 flattens, the eyes sink and a tear runs; sleeping has line eyes and z z z.

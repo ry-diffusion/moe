@@ -249,15 +249,14 @@ fn look(who: Character) -> Look {
     }
 }
 
-/// The blob: a dome with a flat base, as in the logo.
+/// The blob: a ball, a hair flatter underneath so it sits on the floor.
 fn blob() -> Vec<Seg> {
     vec![
-        Seg::M(P(15., 87.)),
-        Seg::C(P(15., 46.), P(29., 12.), P(50., 12.)),
-        Seg::C(P(71., 12.), P(85., 46.), P(85., 87.)),
-        Seg::C(P(85., 90.5), P(83., 92.), P(80., 92.)),
-        Seg::L(P(20., 92.)),
-        Seg::C(P(17., 92.), P(15., 90.5), P(15., 87.)),
+        Seg::M(P(12., 54.)),
+        Seg::C(P(12., 33.), P(29., 16.), P(50., 16.)),
+        Seg::C(P(71., 16.), P(88., 33.), P(88., 54.)),
+        Seg::C(P(88., 74.), P(74., 91.), P(50., 91.)),
+        Seg::C(P(26., 91.), P(12., 74.), P(12., 54.)),
         Seg::Z,
     ]
 }
@@ -280,8 +279,8 @@ pub fn shapes(who: Character, pose: &Pose, detail: Detail) -> Vec<Shape> {
     // Squash and stretch about the base; sadness flattens it.
     let tf = Tf {
         pivot: P(50., 92.),
-        sx: 1. + pose.squash * 0.8 + flat * 0.1,
-        sy: 1. - pose.squash - flat * 0.16,
+        sx: 1. + pose.squash * 0.8 + flat * 0.06,
+        sy: 1. - pose.squash - flat * 0.1,
         rot: pose.tilt,
         dx: 0.,
         dy: -hop,
@@ -292,8 +291,8 @@ pub fn shapes(who: Character, pose: &Pose, detail: Detail) -> Vec<Shape> {
         if !st.small {
             s.stroke(
                 vec![
-                    Seg::M(P(26., 56.)),
-                    Seg::C(P(27., 40.), P(33., 28.), P(42., 22.)),
+                    Seg::M(P(23., 50.)),
+                    Seg::C(P(24., 38.), P(30., 29.), P(40., 24.)),
                 ],
                 l.shine,
                 3.2,
@@ -316,8 +315,8 @@ pub fn shapes(who: Character, pose: &Pose, detail: Detail) -> Vec<Shape> {
 fn eyes(s: &mut Scene, l: &Look, st: &Style, pose: &Pose, who: Character) {
     let (rx, ry) = st.eye;
     // Sad eyes sink; thinking eyes slide up and to the side.
-    let y = 52. + pose.droop * 8.;
-    for x in [38., 62.] {
+    let y = 50. + pose.droop * 8.;
+    for x in [39., 61.] {
         if pose.eye_happy > 0.5 {
             // ^ ^
             s.stroke(
@@ -360,9 +359,9 @@ fn eyes(s: &mut Scene, l: &Look, st: &Style, pose: &Pose, who: Character) {
         // Her signature: one little round monocle over the right eye, with a chain-less glint.
         let frame = hsla(0.9, 0.5, 0.36, 1.);
         let r = if st.small { 11.5 } else { 11. };
-        s.fill(ellipse(62., y, r, r), hsla(0.55, 0.3, 0.98, 0.2));
+        s.fill(ellipse(61., y, r, r), hsla(0.55, 0.3, 0.98, 0.2));
         s.stroke(
-            ellipse(62., y, r, r),
+            ellipse(61., y, r, r),
             frame,
             if st.small { 3.6 } else { 2.2 },
         );
