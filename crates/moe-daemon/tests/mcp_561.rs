@@ -323,7 +323,8 @@ fn integrate_merges_runs_the_fake_gate_and_ends_the_same_in_the_app_and_the_daem
         card.lane = "ready".into();
         card.branch = Some("feat".into());
         let revision = moe_host::orchestra::consequences::DiffRevision::for_branches(&s.dir, "main", "feat").unwrap();
-        let (key, json) = (revision.key(), serde_json::to_string(&moe_core::consequences::Report::default()).unwrap());
+        // A common report (card #618): no mark means sensitive, and a held card would never integrate here.
+        let (key, json) = (revision.key(), serde_json::to_string(&moe_core::consequences::Report { sensitive: Some(false), ..Default::default() }).unwrap());
         moe_host::store::with("test: report", move |db| db.set_consequences(id, "diff", &key, &json)).unwrap();
         let ids = [id];
         said.push(s.norm(&format!("{:?}", s.boss("integrate", json!({}))), &ids));
