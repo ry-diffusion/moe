@@ -419,9 +419,11 @@ impl Moe {
         let preview = |t: &str, last: bool| {
             let mut parts = t.split('\n').map(str::trim).filter(|x| !x.is_empty());
             let x = if last { parts.next_back() } else { parts.next() };
-            x.map_or_else(|| i.t(if last { "thinking" } else { "thought" }), str::to_string)
+            x.map_or_else(|| i.t("thought"), str::to_string)
         };
-        let label: AnyElement = if streaming {
+        let label: AnyElement = if streaming && trimmed.is_empty() {
+            div().min_w_0().truncate().child(thinking_verb_label(eid("think-verbs", k), i.lang, self.thinking_seed(s), p.text)).into_any_element()
+        } else if streaming {
             div()
                 .min_w_0()
                 .truncate()

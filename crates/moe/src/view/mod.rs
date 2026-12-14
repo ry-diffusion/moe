@@ -218,9 +218,22 @@ pub(super) fn pulse_animation() -> Animation {
     Animation::new(Duration::from_millis(1100)).repeat().with_easing(gpui::pulsating_between(0.4, 1.)).with_steps(11)
 }
 
+/// Steps in one cycle of the rotating "thinking" verbs (~44 min before the sequence repeats).
+pub(super) const VERB_STEPS: usize = 1024;
+
+/// The live "thinking" word: a gerund from the whole list, a new one every 2.6 s, the same sequence for the same `seed` (a turn).
+pub(crate) fn thinking_verb_label(id: ElementId, lang: moe_i18n::Lang, seed: u64, highlight: Hsla) -> AnyElement {
+    div()
+        .with_animation(id, verbs_animation(VERB_STEPS), move |el, v| {
+            let n = ((v * VERB_STEPS as f32) as u64).min(VERB_STEPS as u64 - 1);
+            el.child(crate::shimmer::ShimmerText::new(format!("{}…", lang.thinking_verb(seed, n))).id("working").highlight_color(highlight).duration(Duration::from_millis(moe_i18n::THINKING_VERB_MS)))
+        })
+        .into_any_element()
+}
+
 /// The rotating "thinking" verbs: one step per verb of a 2600 ms-per-verb cycle (card #332).
 pub(super) fn verbs_animation(len: usize) -> Animation {
-    Animation::new(Duration::from_millis(2600 * len as u64)).repeat().with_steps(len)
+    Animation::new(Duration::from_millis(moe_i18n::THINKING_VERB_MS * len as u64)).repeat().with_steps(len)
 }
 
 const GLYPH_FRAMES: [&str; 10] = ["·", "✢", "✳", "✶", "✻", "✽", "✻", "✶", "✳", "✢"];
@@ -285,7 +298,7 @@ mod glyph_tests {
             div()
                 .child(div().size(z(5.)).with_animation("pulse", pulse_animation(), gpui::Styled::opacity))
                 .child(crate::spinner::ispinner("spin", 20., Hsla::default()))
-                .child(div().with_animation("verbs", verbs_animation(5), |el, _| el.child(crate::shimmer::ShimmerText::new("Pensando…").id("working").highlight_color(Hsla::white()).duration(Duration::from_millis(2600)))))
+                .child(thinking_verb_label(ElementId::Name("verbs".into()), moe_i18n::Lang::PtBr, 1, Hsla::white()))
                 // A running tool headline, a thinking preview and the connecting label.
                 .child(crate::shimmer::ShimmerText::new("cargo build").id("mc-sh").highlight_color(Hsla::white()).duration(Duration::from_millis(3000)))
                 .child(crate::shimmer::ShimmerText::new("compacting").id("compact-sh").duration(Duration::from_millis(3000)))
