@@ -10,6 +10,7 @@ pub mod mirror;
 pub mod avatar;
 pub mod chat;
 pub mod avatar_art;
+pub mod avatar_stage;
 pub mod last_view;
 pub mod markdown;
 pub mod mention;

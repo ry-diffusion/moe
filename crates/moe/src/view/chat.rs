@@ -123,7 +123,7 @@ impl Moe {
             .justify_center()
             .gap(z(SP_4))
             .px(z(GUTTER))
-            .child(enter(div().flex().justify_center().child(self.avatar_view(super::avatars::Slot::Hero, moe_ui::avatar::Character::Moe, f32::from(z(120.)), cx)), eid("hero-i", 0)))
+            .child(enter(div().flex().justify_center().child(self.ui.avatar_view(moe_ui::avatar_stage::Slot::Hero, moe_ui::avatar::Character::Moe, f32::from(z(120.)), cx)), eid("hero-i", 0)))
             .child(enter(div().text_center().text_size(z(TXT_HEAD)).font_weight(FontWeight::SEMIBOLD).child(i.t("hero-title")), eid("hero-t", 0)))
             .child(enter(div().text_center().text_color(p.muted).child(i.ta("hero-sub-in", &[("name", self.cwd.file_name().map_or_default(|n| n.to_string_lossy().into_owned()).into())])), eid("hero-s", 0)))
             .child(h_flex().gap(z(SP_2)).flex_wrap().justify_center().children(sugs.iter().enumerate().map(|(n, k)| {
@@ -167,7 +167,7 @@ impl Moe {
         if !s.transcript_loaded() {
             return v_flex().flex_1().items_center().justify_center().child(div().text_color(p.muted).child(self.i18n.t("loading-conversation"))).into_any_element();
         }
-        self.avatar_sync(s, cx);
+        self.ui.avatar_sync(self, s, cx);
         let win = self.items_of(s);
         let (n_items, skey) = (win.len(), s.key().to_string());
         if win.is_empty() && !s.connecting() {

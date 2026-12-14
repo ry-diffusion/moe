@@ -105,7 +105,7 @@ impl Moe {
         let round = |el: AnyElement| div().size(z(size)).flex_none().rounded_full().overflow_hidden().child(el).into_any_element();
         match &who.kind {
             Kind::You => round(still(Character::Moe, Mood::Idle, size).into_any_element()),
-            Kind::Fujoshi => self.voice_avatar(sid, live, Character::Fujoshi, size, cx),
+            Kind::Fujoshi => self.ui.voice_avatar(sid, live, Character::Fujoshi, size, cx),
             Kind::Project(path) => div().size(z(size)).flex_none().child(super::sidebar::project_icon_sized(path, self.project_icon_file(path).as_ref(), p, size)).into_any_element(),
             Kind::Other => div().size(z(size)).rounded_full().bg(p.card).border_1().border_color(p.border).flex().items_center().justify_center().text_size(z(size) * 0.4).child(who.name.chars().next().map_or_default(|c| c.to_uppercase().to_string())).into_any_element(),
         }
@@ -119,7 +119,7 @@ impl Moe {
         let win = self.items_of(s);
         let Some(it) = win.get(idx).cloned() else { return (div().into_any_element(), false) };
         let prev = idx.checked_sub(1).and_then(|i| win.get(i)).and_then(|i| self.who_of(i));
-        let live = self.voice_is_live(s, idx);
+        let live = self.ui.voice_is_live(self, s, idx);
         let k = key(sid, idx);
         // A failure of a participant (or an unknown name) is a quiet line, not a message.
         if let Item::Error { text } = &it {

@@ -138,8 +138,8 @@ impl Moe {
                 // Card #621: while the answer is being revealed only its first `shown` bytes are drawn (the whole text otherwise).
                 let text = &text[..self.revealed_len(sid, idx, text)];
                 let segs = self.get_cached_segments(sid, idx).filter(|_| self.has_cached_segments(sid, idx, text.len())).unwrap_or_else(|| Arc::new(moe_core::segments(text)));
-                let live = self.voice_is_live(s, idx);
-                let face = self.voice_avatar(sid, live, moe_ui::avatar::Character::Moe, 26., cx);
+                let live = self.ui.voice_is_live(self, s, idx);
+                let face = self.ui.voice_avatar(sid, live, moe_ui::avatar::Character::Moe, 26., cx);
                 let body = v_flex()
                     .flex_1()
                     .min_w_0()
@@ -174,9 +174,9 @@ impl Moe {
                 // A bot's answer (card #616): its avatar and name above the text, the conversation's own agent is not the author.
                 let badge = avatar.clone().filter(|a| !a.trim().is_empty()).unwrap_or_else(|| name.chars().next().map_or_default(|c| c.to_uppercase().to_string()));
                 // Moe and Fujoshi are drawn (card #626); other bots keep their letter or emoji.
-                let chibi = super::avatars::is_chibi(name).then(|| {
-                    let live = self.voice_is_live(s, idx);
-                    self.voice_avatar(sid, live, moe_ui::avatar::Character::of_bot(name), 26., cx)
+                let chibi = moe_ui::avatar_stage::is_chibi(name).then(|| {
+                    let live = self.ui.voice_is_live(self, s, idx);
+                    self.ui.voice_avatar(sid, live, moe_ui::avatar::Character::of_bot(name), 26., cx)
                 });
                 v_flex()
                     .w_full()
