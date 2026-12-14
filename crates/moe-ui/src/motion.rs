@@ -1,7 +1,7 @@
 //! Moe's motion, in one place (card #620). Every spring, duration and travel distance of the app is named here;
 //! a screen never writes its own curve. `scripts/check-motion.sh` greps the other files for inline curves.
 //!
-//! The springs follow SwiftUI: a `response` (the period, in seconds) and a damping ratio (1.0 = no bounce).
+//! The springs follow `SwiftUI`: a `response` (the period, in seconds) and a damping ratio (1.0 = no bounce).
 //! They run on gpui's `with_spring`, so they are interruptible (a retarget in mid-flight continues from the
 //! current position and velocity, with no jump) and they stop asking for frames the moment they settle: nothing
 //! animates, and nothing re-renders, once a transition is over.

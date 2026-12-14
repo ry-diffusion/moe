@@ -405,7 +405,7 @@ impl Moe {
             list_key: None,
             list_head: (false, 0),
             toggled: HashMap::new(),
-            fresh_rows: Default::default(),
+            fresh_rows: std::cell::RefCell::default(),
             follow: true,
             open: HashSet::new(),
             toasts: crate::toast::Toasts::new(s.progress_in_header.unwrap_or(true)),
