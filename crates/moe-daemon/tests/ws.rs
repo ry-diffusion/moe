@@ -406,7 +406,7 @@ fn a_read_device_cannot_send_control_commands_and_nobody_can_send_local_only_one
     let read = rig.pair(Scope::Read, "watcher");
     let mut c = rig.connect_as(&read);
     c.hello_welcome();
-    for (id, cmd) in [(1, send_cmd("run rm -rf")), (2, Command::TermOpen { cwd: None, title: None }), (3, Command::ForwardPort { port: 3000 }), (4, Command::Stop { session_id: "s".into(), end: None, reason: None })] {
+    for (id, cmd) in [(1, send_cmd("run rm -rf")), (2, Command::TermOpen { cwd: None, title: None }), (3, Command::ForwardPort { port: 3000 }), (4, Command::Stop { session_id: "s".into(), end: None, reason: None, lane: None })] {
         c.command(id, cmd);
         let e = the_error(&mut c);
         assert_eq!(e.code, ErrorCode::Forbidden, "{e}");

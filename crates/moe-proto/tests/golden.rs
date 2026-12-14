@@ -137,7 +137,7 @@ fn commands() -> Vec<Command> {
         Command::Steer { session_id: s("a1b2c3"), message: s("Use the other approach.") },
         Command::Cancel { session_id: s("a1b2c3") },
         Command::AnswerPermission { session_id: s("a1b2c3"), index: 12, option_id: Some(s("allow")), answers: None, remember: None },
-        Command::Stop { session_id: s("a1b2c3"), end: Some(true), reason: Some(s("No longer needed")) },
+        Command::Stop { session_id: s("a1b2c3"), end: Some(true), reason: Some(s("No longer needed")), lane: None },
         Command::Archive { session_id: s("a1b2c3"), session_ids: vec![] },
         Command::UploadBlob { mime: s("image/png"), data: s("iVBORw0KGgo=") },
         Command::MoveCard { card: 7, lane: Lane::Ready, note: Some(s("Verified.")), depends_on: Some(vec![3]), project: Some(s("/work/demo")) },

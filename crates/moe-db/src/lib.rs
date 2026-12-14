@@ -221,6 +221,17 @@ impl Card {
         Ok(c)
     }
 
+    /// The card as [`Db::stop_worker_card`] leaves it: in `lane`, no holder, no lease, the epoch moved so the ended worker is fenced.
+    pub fn stopped(&self, lane: &str, note: Option<&str>, at: i64) -> Result<Card> {
+        let mut c = self.moved(lane, note, at)?;
+        if !ends_lease_on_move(&self.lane, lane) {
+            c.lease_epoch += 1;
+        }
+        c.session_key = None;
+        c.lease_until = None;
+        Ok(c)
+    }
+
     /// Held by a worker (active lease) in `building` or `needs_you`: the WIP the limit and the
     /// board count. A worker blocked on the user keeps its session. `validating` and `ready`
     /// belong to Moe (gates, reviewer), so they free the slot while the lease row stays (fencing
@@ -1181,6 +1192,44 @@ impl Db {
         self.card(id)
     }
 
+    /// The orchestrator ended the card's worker (`stop_session` with end, card #615): in one transaction the lease drops and the card
+    /// moves to `lane`, so no reader sees it between the two, and the `stopped` event is recorded last. Autopilot starts no card whose
+    /// newest event of kind `move`, `lease` or `stopped` is `stopped` (see [`Db::stopped_cards`]): only a later move or lease clears it.
+    pub fn stop_worker_card(&self, id: i64, lane: &str, note: Option<&str>, reason: &str) -> Result<Card> {
+        check_lane(lane)?;
+        let tx = self.conn.unchecked_transaction()?;
+        let card = self.card(id)?;
+        self.conn.execute(
+            "UPDATE cards SET lane = ?2, note = COALESCE(?3, note), session_key = NULL, lease_until = NULL, lease_epoch = lease_epoch + 1, updated_at = ?4 WHERE id = ?1",
+            params![id, lane, note, now()],
+        )?;
+        self.log(id, "move", &match note {
+            Some(n) => format!("{} → {lane}: {n}", card.lane),
+            None => format!("{} → {lane}", card.lane),
+        })?;
+        self.log(id, "stopped", &format!("worker ended by the orchestrator: {reason}"))?;
+        tx.commit()?;
+        tracing::info!(id, from = %card.lane, to = lane, "card's worker stopped");
+        self.card(id)
+    }
+
+    /// Of `ids`, the cards whose newest `move`, `lease` or `stopped` event is `stopped`: their worker was ended by the orchestrator and
+    /// nothing new was done to them since (a later move or spawn writes a newer event). One query.
+    pub fn stopped_cards(&self, ids: &[i64]) -> Result<std::collections::HashSet<i64>> {
+        let mut out = std::collections::HashSet::new();
+        for chunk in ids.chunks(IN_CHUNK) {
+            let mut st = self.conn.prepare(&format!(
+                "SELECT e.card_id FROM card_events e WHERE e.card_id IN ({}) AND e.kind = 'stopped'
+                   AND e.id > COALESCE((SELECT MAX(m.id) FROM card_events m WHERE m.card_id = e.card_id AND m.kind IN ('move', 'lease')), 0)",
+                placeholders(chunk.len())
+            ))?;
+            for r in st.query_map(rusqlite::params_from_iter(chunk), |r| r.get(0))? {
+                out.insert(r?);
+            }
+        }
+        Ok(out)
+    }
+
     /// Gives the card to a worker session for `ttl`; bumps the epoch (fencing token).
     pub fn lease(&self, id: i64, session_key: &str, branch: Option<&str>, worktree: Option<&str>, ttl: Duration) -> Result<i64> {
         let t = now();
@@ -1635,6 +1684,40 @@ mod tests {
 
     fn card(db: &Db, title: &str, urgent: bool) -> i64 {
         db.add_card(&NewCard { project: "p".into(), title: title.into(), urgent, ..Default::default() }).unwrap()
+    }
+
+    /// Card #615: ending a worker drops the lease and moves the card in one step, and only a later move or lease clears the stopped mark.
+    #[test]
+    fn stopping_a_worker_drops_the_lease_and_moves_the_card_in_one_step() {
+        let db = Db::memory().unwrap();
+        let id = card(&db, "a", false);
+        db.lease(id, "w1", None, None, Duration::from_secs(60)).unwrap();
+        let before = db.card(id).unwrap();
+        let after = db.stop_worker_card(id, "needs_you", Some("parked"), "slot").unwrap();
+        assert_eq!((after.lane.as_str(), after.session_key.clone(), after.lease_until, after.lease_epoch), ("needs_you", None, None, before.lease_epoch + 1));
+        assert_eq!(after.note.as_deref(), Some("parked"));
+        assert_eq!(before.stopped("needs_you", Some("parked"), after.updated_at).unwrap().lease_epoch, after.lease_epoch, "the cache copy matches the database");
+        let kinds: Vec<String> = db.events(id).unwrap().into_iter().map(|e| e.kind).collect();
+        assert_eq!(kinds[kinds.len() - 2..], ["move", "stopped"]);
+        assert_eq!(db.stopped_cards(&[id]).unwrap(), [id].into());
+        // A later move clears it; so does a new lease.
+        db.move_card(id, "inbox", None, None).unwrap();
+        assert!(db.stopped_cards(&[id]).unwrap().is_empty());
+        db.stop_worker_card(id, "inbox", None, "again").unwrap();
+        assert_eq!(db.stopped_cards(&[id]).unwrap(), [id].into());
+        db.lease(id, "w2", None, None, Duration::from_secs(60)).unwrap();
+        assert!(db.stopped_cards(&[id]).unwrap().is_empty());
+    }
+
+    #[test]
+    fn stopping_a_worker_with_an_unknown_lane_changes_nothing() {
+        let db = Db::memory().unwrap();
+        let id = card(&db, "a", false);
+        db.lease(id, "w1", None, None, Duration::from_secs(60)).unwrap();
+        assert!(db.stop_worker_card(id, "nowhere", None, "x").is_err());
+        let c = db.card(id).unwrap();
+        assert_eq!((c.lane.as_str(), c.session_key.as_deref()), ("building", Some("w1")));
+        assert!(db.stopped_cards(&[id]).unwrap().is_empty());
     }
 
     #[test]

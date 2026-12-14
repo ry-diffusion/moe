@@ -111,7 +111,11 @@ pub async fn serve_prepared(h: HostHandle, tool: String, args: Value, prep: McpP
             };
             let end = args["end"].as_bool().unwrap_or(false);
             let reason = args["reason"].as_str().unwrap_or("stopped by its orchestrator").to_string();
-            match h.call_async("mcp_stop_session", move |host| host.stop_planned(id, &stop, end, &reason)).await {
+            let lane = match crate::write::stop_lane(args["lane"].as_str(), end) {
+                Ok(l) => l,
+                Err(e) => return Some(Served::text(Err(e.to_string()))),
+            };
+            match h.call_async("mcp_stop_session", move |host| host.stop_planned(id, &stop, end, &reason, lane)).await {
                 None => Served::text(Err(CLOSING.into())),
                 Some((text, moved)) => Served { text: Ok(text), effects: moved.map(UiEffect::Moved).into_iter().collect() },
             }
