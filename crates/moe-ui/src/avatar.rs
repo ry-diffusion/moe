@@ -2,11 +2,15 @@
 //!
 //! [`AvatarState`] is pure (no window, no clock): feed it events and `step(dt)`, read a [`Pose`]. Every expression
 //! channel is a [`SpringValue`] on [`SMOOTH`] or [`SNAPPY`] from `motion.rs`, so a change of mood in mid-flight
-//! continues from where the chibi is instead of jumping. [`AvatarView`] runs it: a timer only while something moves
-//! (30 fps while she acts, 15 idle, 10 asleep), none while the window is not visible, none under Reduce motion,
-//! where the expression changes and nothing else does. [`still`] draws one expression with no state at all, for the
+//! continues from where the chibi is instead of jumping. [`AvatarView`] runs it: frames only while something moves
+//! (30 fps while she acts, 15 and 10 during the short bursts of idle and sleep). Idle and asleep she *rests*: after
+//! [`REST_AFTER`] seconds without an event she holds one frame and the frame timer is off; a blink every 4-8 s, now and
+//! then a head tilt, and the "z z z" of sleep every ~3 s are bursts that wake it for a moment (card #636). No frames
+//! while the window is not visible, none under Reduce motion, where the expression changes and nothing else does. [`still`] draws one expression with no state at all, for the
 //! avatars of old messages.
 
+use std::cell::{Cell, RefCell};
+use std::rc::Rc;
 use std::time::Duration;
 
 use gpui::{Context, Hsla, IntoElement, Path, PathBuilder, Render, Styled as _, Window, canvas, div, point, px, prelude::*};
@@ -33,6 +37,11 @@ pub enum Mood {
 
 /// Seconds of idle before she dozes off.
 pub const SLEEP_AFTER: f32 = 90.;
+/// Idle without an event for this long: she stops breathing and holds the rest frame.
+pub const REST_AFTER: f32 = 5.;
+/// Sleeping: one burst of "z z z" lasts this long, then she rests for [`ZZZ_GAP`].
+const ZZZ_BURST: f32 = 1.8;
+const ZZZ_GAP: f32 = 3.0;
 /// How long Happy and Sad last before she settles back to idle.
 const HAPPY_FOR: f32 = 2.6;
 const SAD_FOR: f32 = 4.0;
@@ -93,6 +102,14 @@ pub struct AvatarState {
     tilt_to: f32,
     talk_until: f32,
     talk_beat: f32,
+    /// Sleeping: seconds until the next "z z z" burst, how much of the current one is left, and its own clock.
+    zzz_in: f32,
+    zzz_for: f32,
+    zzz_clock: f32,
+    /// Every channel sits on its target (set by `step`).
+    settled: bool,
+    /// Not the chibi that animates: idle and asleep she holds the rest frame, no blinks, no tilts, no z z z.
+    parked: bool,
 }
 
 impl AvatarState {
@@ -112,6 +129,11 @@ impl AvatarState {
             tilt_to: 0.,
             talk_until: -1.,
             talk_beat: 0.,
+            zzz_in: 0.4,
+            zzz_for: 0.,
+            zzz_clock: 0.,
+            settled: true,
+            parked: false,
         };
         s.snap();
         s
@@ -147,8 +169,13 @@ impl AvatarState {
         self.mood = mood;
         self.age = 0.;
         self.idle_for = 0.;
+        self.settled = false;
         if mood == Mood::Idle {
             self.blink_in = 1. + self.rand() * 2.;
+        }
+        if mood == Mood::Sleeping {
+            self.zzz_in = 0.4;
+            self.zzz_for = 0.;
         }
         if self.reduced {
             self.snap();
@@ -162,6 +189,7 @@ impl AvatarState {
         self.talk_until = self.clock + TALK_TAIL;
         // Every chunk is a syllable; longer chunks open wider.
         self.talk_beat = (chars as f32 / 24.).clamp(0.5, 1.);
+        self.settled = false;
         if self.reduced {
             self.snap();
         }
@@ -177,13 +205,59 @@ impl AvatarState {
         }
     }
 
-    /// True while a timer should keep calling [`step`](Self::step).
-    pub fn animating(&self) -> bool {
-        if self.reduced {
+    /// The chibi that does not animate (another one is the lead): idle and asleep it only holds the rest frame.
+    pub fn set_parked(&mut self, parked: bool) {
+        self.parked = parked;
+    }
+
+    pub fn is_parked(&self) -> bool {
+        self.parked
+    }
+
+    /// Holding the rest frame: idle or asleep, settled, no blink, tilt or "z z z" under way or due. Nothing needs a
+    /// frame until [`rest_wait`](Self::rest_wait) runs out (or an event comes). The active moods never rest.
+    pub fn at_rest(&self) -> bool {
+        if !self.settled || self.blink_for > 0. || self.tilt_for > 0. || self.zzz_for > 0. {
             return false;
         }
-        // Idle breathes forever, so it always animates (slowly); the rest settle only when the mood is over.
-        true
+        match self.mood {
+            Mood::Idle => self.parked || (self.idle_for >= REST_AFTER && self.blink_in > 0. && self.tilt_in > 0. && self.idle_for < SLEEP_AFTER),
+            Mood::Sleeping => self.parked || self.zzz_in > 0.,
+            _ => false,
+        }
+    }
+
+    /// True while a timer should keep calling [`step`](Self::step): not under Reduce motion, not at rest.
+    pub fn animating(&self) -> bool {
+        !self.reduced && !self.at_rest()
+    }
+
+    /// At rest: how long until the next burst. `None` when nothing is due (parked, or not at rest).
+    pub fn rest_wait(&self) -> Option<Duration> {
+        if !self.at_rest() || self.parked {
+            return None;
+        }
+        let s = match self.mood {
+            Mood::Idle => self.blink_in.min(self.tilt_in).min(SLEEP_AFTER - self.idle_for),
+            _ => self.zzz_in,
+        };
+        Some(Duration::from_secs_f32(s.max(0.01)))
+    }
+
+    /// Skips `dt` seconds of rest in one go: the timers run down and nothing else moves.
+    pub fn fast_forward(&mut self, dt: f32) {
+        if !self.at_rest() {
+            return;
+        }
+        self.clock += dt;
+        match self.mood {
+            Mood::Idle => {
+                self.idle_for += dt;
+                self.blink_in -= dt;
+                self.tilt_in -= dt;
+            }
+            _ => self.zzz_in -= dt,
+        }
     }
 
     /// Time between frames for the mood: 30 fps while she acts, 15 idle, 10 asleep.
@@ -208,20 +282,22 @@ impl AvatarState {
             Mood::Idle => {
                 // Blink at random intervals, tilt the head now and then.
                 if calm {
-                    self.blink_in -= dt;
-                    if self.blink_in <= 0. && self.blink_for <= 0. {
-                        self.blink_for = 0.14;
-                        self.blink_in = 2. + self.rand() * 4.5;
-                        // Sometimes a double blink.
-                        if self.rand() < 0.2 {
-                            self.blink_in = 0.35;
+                    if !self.parked {
+                        self.blink_in -= dt;
+                        if self.blink_in <= 0. && self.blink_for <= 0. {
+                            self.blink_for = 0.14;
+                            self.blink_in = 4. + self.rand() * 4.;
+                            // Sometimes a double blink.
+                            if self.rand() < 0.2 {
+                                self.blink_in = 0.35;
+                            }
                         }
-                    }
-                    self.tilt_in -= dt;
-                    if self.tilt_in <= 0. && self.tilt_for <= 0. {
-                        self.tilt_for = 1.3 + self.rand();
-                        self.tilt_to = if self.rand() < 0.5 { -0.13 } else { 0.13 };
-                        self.tilt_in = 5. + self.rand() * 6.;
+                        self.tilt_in -= dt;
+                        if self.tilt_in <= 0. && self.tilt_for <= 0. {
+                            self.tilt_for = 1.0 + self.rand() * 0.6;
+                            self.tilt_to = if self.rand() < 0.5 { -0.13 } else { 0.13 };
+                            self.tilt_in = 12. + self.rand() * 14.;
+                        }
                     }
                     if self.tilt_for > 0. {
                         self.tilt_for -= dt;
@@ -232,6 +308,8 @@ impl AvatarState {
                 if self.idle_for > SLEEP_AFTER {
                     self.mood = Mood::Sleeping;
                     self.age = 0.;
+                    self.zzz_in = 0.4;
+                    self.zzz_for = 0.;
                 }
             }
             Mood::Thinking => {
@@ -294,7 +372,23 @@ impl AvatarState {
                 set(&mut t, Ch::EyeOpen, 0.);
                 set(&mut t, Ch::Droop, 0.55);
                 set(&mut t, Ch::Tilt, 0.16);
-                set(&mut t, Ch::Zzz, 1.);
+                // The "z z z" is a burst now and then (a frozen sheet of them under Reduce motion).
+                if calm {
+                    if self.zzz_for > 0. {
+                        self.zzz_for -= dt;
+                        self.zzz_clock += dt;
+                        if self.zzz_for <= 0. {
+                            self.zzz_in = ZZZ_GAP;
+                        }
+                    } else if !self.parked {
+                        self.zzz_in -= dt;
+                        if self.zzz_in <= 0. {
+                            self.zzz_for = ZZZ_BURST;
+                            self.zzz_clock = 0.;
+                        }
+                    }
+                }
+                set(&mut t, Ch::Zzz, if !calm || self.zzz_for > 0. { 1. } else { 0. });
                 set(&mut t, Ch::Mouth, 0.);
                 set(&mut t, Ch::Smile, 0.1);
                 set(&mut t, Ch::Perk, 0.2);
@@ -322,12 +416,14 @@ impl AvatarState {
             for (c, v) in self.ch.iter_mut().zip(t) {
                 c.snap(v);
             }
+            self.settled = true;
             return;
         }
         let springs = [Ch::Tilt, Ch::Droop, Ch::Hop, Ch::EyeOpen, Ch::EyeHappy, Ch::LookX, Ch::LookY, Ch::Brow, Ch::Mouth, Ch::Smile, Ch::Blush, Ch::Arms, Ch::Perk, Ch::Dots, Ch::Sparkle, Ch::Tear, Ch::Zzz, Ch::Hearts];
         for c in springs {
             self.ch[c as usize].step(t[c as usize], c.spring(), dt);
         }
+        self.settled = self.ch.iter().zip(t).all(|(c, v)| c.settled(v));
     }
 
     /// Lands every channel on its target at once.
@@ -336,17 +432,26 @@ impl AvatarState {
         for (c, v) in self.ch.iter_mut().zip(t) {
             c.snap(v);
         }
+        self.settled = true;
     }
 
     pub fn pose(&self) -> Pose {
         let g = |c: Ch| self.ch[c as usize].pos;
         let still = self.reduced;
-        let breath = if still { 0. } else { (self.clock * if self.mood == Mood::Sleeping { 1.1 } else { 1.7 }).sin() };
+        // Breathing and the sway of the ahoge fade out as she settles into the rest frame (Idle) and are gone while she
+        // sleeps: the rest frame is one still picture, so the frame timer can be off.
+        let gain = match self.mood {
+            Mood::Idle if self.parked => 0.,
+            Mood::Idle => (REST_AFTER - self.idle_for).clamp(0., 1.),
+            Mood::Sleeping => 0.,
+            _ => 1.,
+        };
+        let breath = if still { 0. } else { (self.clock * 1.7).sin() * gain };
         Pose {
             tilt: g(Ch::Tilt),
             droop: g(Ch::Droop).clamp(0., 1.2),
             hop: g(Ch::Hop).max(0.),
-            squash: breath * if self.mood == Mood::Sleeping { 0.03 } else { 0.018 },
+            squash: breath * 0.018,
             eye_open: g(Ch::EyeOpen).clamp(0., 1.1),
             eye_happy: g(Ch::EyeHappy),
             look_x: g(Ch::LookX).clamp(-1., 1.),
@@ -356,14 +461,19 @@ impl AvatarState {
             smile: g(Ch::Smile).clamp(-1., 1.),
             blush: g(Ch::Blush).clamp(0., 1.),
             arms: g(Ch::Arms).clamp(0., 1.1),
-            ahoge_sway: if still { 0. } else { 0.1 * (self.clock * 2.1).sin() + 0.05 * (self.clock * 0.7).sin() },
+            ahoge_sway: if still { 0. } else { gain * (0.1 * (self.clock * 2.1).sin() + 0.05 * (self.clock * 0.7).sin()) },
             ahoge_perk: g(Ch::Perk).clamp(0., 1.),
             dots: g(Ch::Dots).clamp(0., 1.2),
             sparkle: g(Ch::Sparkle).clamp(0., 1.),
             tear: g(Ch::Tear).clamp(0., 1.),
             zzz: g(Ch::Zzz).clamp(0., 1.),
             hearts: g(Ch::Hearts).clamp(0., 1.),
-            phase: if still { STILL_PHASE } else { self.clock },
+            phase: match self.mood {
+                _ if still => STILL_PHASE,
+                Mood::Idle => STILL_PHASE,
+                Mood::Sleeping => self.zzz_clock,
+                _ => self.clock,
+            },
         }
     }
 }
@@ -394,10 +504,43 @@ fn build(shape: &Shape, origin: gpui::Point<gpui::Pixels>, k: f32) -> Option<Pat
     b.build().ok()
 }
 
-fn paint_scene(who: Character, pose: Pose, accent: Hsla, bounds: gpui::Bounds<gpui::Pixels>, window: &mut Window) {
+/// The built paths of one frame, in window coordinates, with what they were built from.
+#[derive(Default)]
+struct Built {
+    key: Option<(Character, Hsla, Pose, gpui::Point<gpui::Pixels>, f32)>,
+    paths: Vec<(Path, Hsla)>,
+}
+
+/// The tessellated paths of the rest frame (card #636), shared with the paint closure: while the pose, the character,
+/// the accent and the place on screen stay the same, a re-render paints these again instead of tessellating again.
+#[derive(Clone, Default)]
+pub struct RestPaths {
+    built: Rc<RefCell<Built>>,
+    builds: Rc<Cell<u64>>,
+}
+
+impl RestPaths {
+    /// How many times the frame was tessellated (the tests read it).
+    pub fn builds(&self) -> u64 {
+        self.builds.get()
+    }
+}
+
+fn paint_scene(who: Character, pose: Pose, accent: Hsla, bounds: gpui::Bounds<gpui::Pixels>, window: &mut Window, cache: Option<&RestPaths>) {
     let side = f32::from(bounds.size.width.min(bounds.size.height));
     let k = side / 100.;
     let origin = point(bounds.origin.x + (bounds.size.width - px(side)) * 0.5, bounds.origin.y + (bounds.size.height - px(side)) * 0.5);
+    let key = (who, accent, pose, origin, side);
+    if let Some(c) = cache {
+        let b = c.built.borrow();
+        if b.key.as_ref() == Some(&key) {
+            for (path, color) in &b.paths {
+                window.paint_path(path.clone(), *color);
+            }
+            return;
+        }
+    }
+    let mut built = Vec::new();
     for shape in shapes(who, &pose, accent) {
         let color = match shape.paint {
             Paint::Fill(c) | Paint::Stroke(c, _) => c,
@@ -406,14 +549,19 @@ fn paint_scene(who: Character, pose: Pose, accent: Hsla, bounds: gpui::Bounds<gp
             continue;
         }
         if let Some(path) = build(&shape, origin, k) {
-            window.paint_path(path, color);
+            window.paint_path(path.clone(), color);
+            built.push((path, color));
         }
+    }
+    if let Some(c) = cache {
+        c.builds.set(c.builds.get() + 1);
+        *c.built.borrow_mut() = Built { key: Some(key), paths: built };
     }
 }
 
 /// One frame of `pose`, `size` points square.
 pub fn pose_element(who: Character, pose: Pose, accent: Hsla, size: f32) -> impl IntoElement {
-    div().size(px(size)).flex_none().child(canvas(|_, _, _| (), move |bounds, (), window, _| paint_scene(who, pose, accent, bounds, window)).size_full())
+    div().size(px(size)).flex_none().child(canvas(|_, _, _| (), move |bounds, (), window, _| paint_scene(who, pose, accent, bounds, window, None)).size_full())
 }
 
 /// A fixed expression, no timers: for old messages.
@@ -427,17 +575,29 @@ pub struct AvatarView {
     accent: Hsla,
     size: f32,
     state: AvatarState,
+    /// A timer task is alive (it steps frames, or sleeps until the next burst).
     ticking: bool,
+    /// That task is in a rest sleep: an event must restart it, see [`wake`](Self::wake).
+    resting: bool,
+    /// Bumped by a wake; a task whose epoch is old ends without touching anything.
+    epoch: u64,
     frames: u64,
+    rest_paths: RestPaths,
     /// Wakes the timer when a hidden window shows again; subscribed on the first render (that is where the window is).
     visibility: Option<gpui::Subscription>,
+}
+
+enum Tick {
+    Frame(Duration),
+    Rest(Duration),
+    Stop,
 }
 
 impl AvatarView {
     pub fn new(who: Character, accent: Hsla, size: f32, cx: &mut Context<Self>) -> Self {
         let mut state = AvatarState::new(0x9E37_79B9 ^ ((who as u64 + 1) * 7919));
         state.set_reduced(Motion::reduce(cx));
-        Self { who, accent, size, state, ticking: false, frames: 0, visibility: None }
+        Self { who, accent, size, state, ticking: false, resting: false, epoch: 0, frames: 0, rest_paths: RestPaths::default(), visibility: None }
     }
 
     pub fn mood(&self) -> Mood {
@@ -448,8 +608,18 @@ impl AvatarView {
         self.who
     }
 
+    /// A timer task is alive: stepping frames, or asleep until the next burst.
     pub fn is_ticking(&self) -> bool {
         self.ticking
+    }
+
+    /// Holding the rest frame (no frames are stepped).
+    pub fn is_resting(&self) -> bool {
+        self.state.at_rest()
+    }
+
+    pub fn is_parked(&self) -> bool {
+        self.state.is_parked()
     }
 
     /// Animation frames stepped since creation (each one a redraw); the tests and the CPU probe read it.
@@ -457,16 +627,41 @@ impl AvatarView {
         self.frames
     }
 
+    /// How many times the rest frame was tessellated.
+    pub fn rest_builds(&self) -> u64 {
+        self.rest_paths.builds()
+    }
+
+    /// An event: a task asleep on a rest timer is replaced (the render that follows starts a fresh one).
+    fn wake(&mut self) {
+        if self.resting {
+            self.epoch += 1;
+            self.resting = false;
+            self.ticking = false;
+        }
+    }
+
     pub fn set_mood(&mut self, mood: Mood, cx: &mut Context<Self>) {
         if self.state.mood() != mood || matches!(mood, Mood::Happy | Mood::Sad) {
+            self.wake();
             self.state.set_mood(mood);
             cx.notify();
         }
     }
 
     pub fn speak(&mut self, chars: usize, cx: &mut Context<Self>) {
+        self.wake();
         self.state.speak(chars);
         cx.notify();
+    }
+
+    /// Only the lead chibi of the screen blinks, tilts and dreams; a parked one holds its rest frame.
+    pub fn set_parked(&mut self, parked: bool, cx: &mut Context<Self>) {
+        if self.state.is_parked() != parked {
+            self.wake();
+            self.state.set_parked(parked);
+            cx.notify();
+        }
     }
 
     pub fn set_character(&mut self, who: Character, accent: Hsla, cx: &mut Context<Self>) {
@@ -478,22 +673,57 @@ impl AvatarView {
     }
 
     fn wants_frames(&self, window: &Window) -> bool {
-        window.is_visible() && self.state.animating()
+        window.is_visible() && !self.state.is_reduced()
+    }
+
+    fn next_tick(&mut self, epoch: u64) -> Tick {
+        if self.epoch != epoch {
+            return Tick::Stop;
+        }
+        if self.state.at_rest() {
+            return match self.state.rest_wait() {
+                Some(wait) => {
+                    self.resting = true;
+                    Tick::Rest(wait)
+                }
+                None => {
+                    // Parked: nothing is due until an event (its render starts the timer again).
+                    self.resting = false;
+                    self.ticking = false;
+                    Tick::Stop
+                }
+            };
+        }
+        self.resting = false;
+        Tick::Frame(self.state.frame_interval())
     }
 
     fn ensure_ticking(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if self.ticking || !self.wants_frames(window) {
+        if self.ticking || !self.wants_frames(window) || (self.state.at_rest() && self.state.rest_wait().is_none()) {
             return;
         }
         self.ticking = true;
+        let epoch = self.epoch;
         cx.spawn_in(window, async move |this, cx| {
             loop {
-                let Ok(every) = this.update(cx, |v, _| v.state.frame_interval()) else { break };
+                let Ok(tick) = this.update(cx, |v, _| v.next_tick(epoch)) else { break };
+                let (every, rest) = match tick {
+                    Tick::Stop => break,
+                    Tick::Frame(d) => (d, false),
+                    Tick::Rest(d) => (d, true),
+                };
                 cx.background_executor().timer(every).await;
                 let go = this.update_in(cx, |v, window, cx| {
-                    v.state.step(every.as_secs_f32());
-                    v.frames += 1;
-                    cx.notify();
+                    if v.epoch != epoch {
+                        return false; // an event replaced this task
+                    }
+                    if rest {
+                        v.state.fast_forward(every.as_secs_f32());
+                    } else {
+                        v.state.step(every.as_secs_f32());
+                        v.frames += 1;
+                        cx.notify();
+                    }
                     let go = v.wants_frames(window);
                     v.ticking = go;
                     go
@@ -521,7 +751,10 @@ impl Render for AvatarView {
             }));
         }
         self.ensure_ticking(window, cx);
-        pose_element(self.who, self.state.pose(), self.accent, self.size)
+        let (who, accent, pose) = (self.who, self.accent, self.state.pose());
+        // At rest the same frame is painted again and again: keep its tessellation.
+        let cache = (self.state.at_rest() || self.state.is_reduced()).then(|| self.rest_paths.clone());
+        div().size(px(self.size)).flex_none().child(canvas(|_, _, _| (), move |bounds, (), window, _| paint_scene(who, pose, accent, bounds, window, cache.as_ref())).size_full())
     }
 }
 
@@ -655,7 +888,12 @@ mod tests {
         assert!((3..=15).contains(&blinks), "about one blink every few seconds, got {blinks} in 30 s");
         run(&mut s, SLEEP_AFTER);
         assert_eq!(s.mood(), Mood::Sleeping);
-        assert!(s.pose().zzz > 0.9 && s.pose().eye_open < 0.1);
+        let mut zzz = 0f32;
+        for _ in 0..(6 * 30) {
+            s.step(1. / 30.);
+            zzz = zzz.max(s.pose().zzz);
+        }
+        assert!(zzz > 0.9 && s.pose().eye_open < 0.1, "asleep: eyes shut, z z z in a burst ({zzz})");
         s.set_mood(Mood::Thinking);
         run(&mut s, 1.5);
         assert!(s.pose().zzz < 0.02 && s.pose().eye_open > 0.9, "woke up");
@@ -674,6 +912,168 @@ mod tests {
         assert!(a.eye_happy > 0.99 && a.sparkle > 0.99, "but the expression is the happy one");
         s.set_mood(Mood::Sad);
         assert!(s.pose().tear > 0.99 && s.pose().eye_happy < 0.01, "and it changes at once");
+    }
+
+    /// What the view's timer does, in virtual time: a frame when something moves, one jump when she rests.
+    /// Returns (seconds spent in frames, frames stepped).
+    fn drive(s: &mut AvatarState, secs: f32) -> (f32, u32) {
+        let (mut t, mut active, mut frames) = (0., 0., 0);
+        while t < secs {
+            if s.at_rest() {
+                match s.rest_wait() {
+                    Some(w) => {
+                        s.fast_forward(w.as_secs_f32());
+                        t += w.as_secs_f32();
+                    }
+                    None => return (active, frames),
+                }
+            } else {
+                let dt = s.frame_interval().as_secs_f32();
+                s.step(dt);
+                t += dt;
+                active += dt;
+                frames += 1;
+            }
+        }
+        (active, frames)
+    }
+
+    /// Steps frames until she rests (a burst in flight ends first).
+    fn settle(s: &mut AvatarState) {
+        for _ in 0..(20 * 30) {
+            if s.at_rest() {
+                return;
+            }
+            s.step(1. / 30.);
+        }
+    }
+
+    #[test]
+    fn idle_rests_after_five_seconds_and_wakes_in_short_bursts() {
+        let mut s = AvatarState::new(21);
+        assert!(s.animating(), "a new chibi breathes first");
+        let (_, _) = drive(&mut s, REST_AFTER + 1.);
+        let (active, frames) = drive(&mut s, 60.);
+        // Blinks (~0.5 s every 4-8 s) and now and then a tilt: far from the 100% of the old 15 fps loop.
+        assert!(active < 60. * 0.3, "bursts only, got {active} s of frames in 60 s ({frames} frames)");
+        assert!(frames > 5, "but she still blinks: {frames}");
+        // Between two bursts nothing moves: the rest frame is one picture.
+        let mut s = AvatarState::new(22);
+        drive(&mut s, 30.);
+        let mut rested = 0;
+        for _ in 0..40 {
+            settle(&mut s);
+            if s.at_rest() {
+                rested += 1;
+                let a = s.pose();
+                s.fast_forward(0.2);
+                assert_eq!(s.pose(), a, "the rest frame does not change");
+                let w = s.rest_wait().map_or(0.1, |w| w.as_secs_f32());
+                s.fast_forward(w);
+            }
+        }
+        assert!(rested >= 30, "she comes back to rest after every burst, {rested}/40");
+    }
+
+    #[test]
+    fn blinks_come_every_four_to_eight_seconds() {
+        let mut s = AvatarState::new(5);
+        s.set_mood(Mood::Idle);
+        let (mut t, mut last, mut gaps) = (0., None::<f32>, Vec::new());
+        let mut was_open = true;
+        while t < 100. {
+            let dt = if s.at_rest() { let w = s.rest_wait().unwrap().as_secs_f32(); s.fast_forward(w); w } else { s.step(1. / 30.); 1. / 30. };
+            t += dt;
+            let open = s.pose().eye_open > 0.3;
+            if was_open && !open {
+                if let Some(l) = last {
+                    gaps.push(t - l);
+                }
+                last = Some(t);
+            }
+            was_open = open;
+            if s.mood() == Mood::Sleeping {
+                break;
+            }
+        }
+        // (A double blink is 0.35 s after the first.)
+        let normal: Vec<_> = gaps.iter().filter(|g| **g > 1.).collect();
+        assert!(normal.len() >= 5 && normal.iter().all(|g| (3.5..=9.).contains(*g)), "gaps {gaps:?}");
+    }
+
+    #[test]
+    fn active_moods_never_rest_and_events_end_the_rest() {
+        let mut s = AvatarState::new(8);
+        for m in [Mood::Thinking, Mood::Speaking, Mood::Happy, Mood::Sad] {
+            s.set_mood(m);
+            for _ in 0..(2 * 30) {
+                s.step(1. / 30.);
+                assert!(s.animating() && !s.at_rest(), "{m:?} animates");
+            }
+        }
+        s.set_mood(Mood::Idle);
+        drive(&mut s, 12.);
+        settle(&mut s);
+        assert!(s.at_rest() && !s.animating());
+        s.set_mood(Mood::Thinking);
+        assert!(s.animating(), "a mood change ends the rest");
+        s.set_mood(Mood::Idle);
+        drive(&mut s, 12.);
+        settle(&mut s);
+        s.speak(10);
+        assert!(s.animating() && s.mood() == Mood::Speaking, "so does text arriving");
+        // Happy and Sad settle back to rest on their own.
+        s.set_mood(Mood::Happy);
+        drive(&mut s, HAPPY_FOR + REST_AFTER + 4.);
+        settle(&mut s);
+        assert!(s.at_rest() && s.mood() == Mood::Idle);
+    }
+
+    #[test]
+    fn a_parked_chibi_holds_still_and_a_lead_one_blinks() {
+        let mut s = AvatarState::new(4);
+        s.set_parked(true);
+        let (_, frames) = drive(&mut s, 60.);
+        assert!(s.at_rest() && s.rest_wait().is_none(), "no bursts due: the timer is off for good");
+        assert!(frames < 5 * 15 + 30, "only the settling second: {frames}");
+        let a = s.pose();
+        s.set_mood(Mood::Thinking);
+        assert!(s.animating(), "parked chibis still react");
+        s.set_mood(Mood::Idle);
+        s.set_parked(false);
+        drive(&mut s, 30.);
+        assert_ne!(s.pose(), a, "unparked she lives again (or at least blinked/tilted)");
+        let _ = a;
+    }
+
+    #[test]
+    fn asleep_she_dreams_in_bursts_about_every_three_seconds() {
+        let mut s = AvatarState::new(6);
+        s.set_mood(Mood::Sleeping);
+        drive(&mut s, 3.);
+        let (mut t, mut bursts, mut up) = (0., 0, false);
+        let mut rest_time = 0.;
+        while t < 60. {
+            let dt = if s.at_rest() {
+                let w = s.rest_wait().unwrap().as_secs_f32();
+                s.fast_forward(w);
+                rest_time += w;
+                w
+            } else {
+                s.step(0.1);
+                0.1
+            };
+            t += dt;
+            let z = s.pose().zzz > 0.5;
+            if z && !up {
+                bursts += 1;
+            }
+            up = z;
+        }
+        assert!((8..=16).contains(&bursts), "a burst every ~4-5 s here (1.8 s + 3 s rest), got {bursts} in 60 s");
+        assert!(rest_time > 60. * 0.4, "resting between: {rest_time}");
+        // A sleeper never wakes by herself.
+        assert_eq!(s.mood(), Mood::Sleeping);
     }
 
     #[test]
@@ -730,6 +1130,46 @@ mod tests {
     // --- with a window ---
 
     use gpui::TestAppContext;
+
+    #[gpui::test]
+    fn the_view_rests_between_bursts_and_keeps_its_tessellation(cx: &mut TestAppContext) {
+        let (view, vcx) = cx.add_window_view(|_, cx| AvatarView::new(Character::Moe, accent(), 48., cx));
+        let ents = view.clone();
+        let mut at_rest = 0;
+        let f0 = ents.read_with(vcx, |v, _| v.frames());
+        for _ in 0..(60 * 15) {
+            vcx.executor().advance_clock(Duration::from_millis(66));
+            vcx.run_until_parked();
+            if ents.read_with(vcx, |v, _| v.is_resting()) {
+                at_rest += 1;
+            }
+        }
+        let frames = ents.read_with(vcx, |v, _| v.frames()) - f0;
+        assert!(at_rest > 60 * 15 / 2, "at rest most of 60 s, {at_rest}/900 samples");
+        assert!(frames < 60 * 15 * 4 / 10, "bursts, not a loop: {frames} frames in 60 s (the loop was 900)");
+        // Wait for a rest, then re-render: the paths are not tessellated again.
+        while !ents.read_with(vcx, |v, _| v.is_resting()) {
+            vcx.executor().advance_clock(Duration::from_millis(66));
+            vcx.run_until_parked();
+        }
+        ents.update(vcx, |_, cx| cx.notify());
+        vcx.run_until_parked();
+        let b0 = ents.read_with(vcx, |v, _| v.rest_builds());
+        assert!(b0 >= 1);
+        for _ in 0..3 {
+            ents.update(vcx, |_, cx| cx.notify());
+            vcx.run_until_parked();
+        }
+        assert_eq!(ents.read_with(vcx, |v, _| v.rest_builds()), b0, "re-renders at rest reuse the paths");
+        // An event wakes it at once, not at the end of the rest timer.
+        let f1 = ents.read_with(vcx, |v, _| v.frames());
+        ents.update(vcx, |v, cx| v.set_mood(Mood::Thinking, cx));
+        for _ in 0..6 {
+            vcx.executor().advance_clock(Duration::from_millis(33));
+            vcx.run_until_parked();
+        }
+        assert!(ents.read_with(vcx, |v, _| v.frames()) - f1 >= 4, "thinking animates right away");
+    }
 
     #[gpui::test]
     fn the_view_ticks_while_visible_and_stops_when_reduced(cx: &mut TestAppContext) {
