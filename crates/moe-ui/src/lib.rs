@@ -37,6 +37,7 @@ pub mod tab;
 pub mod theme;
 pub mod tiles;
 pub mod toast;
+pub mod tools;
 pub mod ui;
 pub mod welcome;
 

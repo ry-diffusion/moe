@@ -62,7 +62,7 @@ impl Moe {
                     vec![]
                 };
                 if !mcards.is_empty() {
-                    let cards: Vec<AnyElement> = mcards.iter().enumerate().map(|(n, c)| self.moe_card_header(c, k.wrapping_add(n as u64 * 1_000_003), open, sid, idx, &p, cx)).collect();
+                    let cards: Vec<AnyElement> = mcards.iter().enumerate().map(|(n, c)| self.ui.moe_card_header(&self.i18n, c, k.wrapping_add(n as u64 * 1_000_003), open, sid, idx, &p, cx)).collect();
                     return v_flex().w_full().gap(z(SP_2)).children(cards).into_any_element();
                 }
                 v_flex()
@@ -196,7 +196,7 @@ impl Moe {
                     .into_any_element()
             }
             Item::Thought { text } => self.thought(s, idx, text, &p, cx),
-            Item::Tool(t) => self.tool(s, idx, t, &p, cx),
+            Item::Tool(t) => self.ui.tool(&self.i18n, self, s, idx, t, &p, cx),
             Item::Plan(steps) => self.plan(k, steps, &p),
             Item::Permission(perm) => self.permission(sid, idx, perm, &p, cx),
             Item::Orchestrator { decision: Decision::Done, .. } => div().into_any_element(),
@@ -520,7 +520,7 @@ impl Moe {
         if open {
             for (n, it) in win.range(from..to).enumerate() {
                 if let Item::Tool(t) = it {
-                    list = list.child(self.tool(s, from + n, t, &p, cx));
+                    list = list.child(self.ui.tool(&self.i18n, self, s, from + n, t, &p, cx));
                 }
             }
         }

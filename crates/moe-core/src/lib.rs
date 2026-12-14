@@ -10,6 +10,7 @@ pub mod council;
 pub mod icon;
 pub mod keep_awake;
 pub mod loopguard;
+pub mod moe_cards;
 pub mod migrate;
 pub mod notice;
 pub mod orchestrator;

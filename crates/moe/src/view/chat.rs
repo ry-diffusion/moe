@@ -170,7 +170,7 @@ impl Moe {
             row
         } else if matches!(it, Item::Tool(_)) {
             match it {
-                Item::Tool(tool) if end - start == 1 => self.tool(s, start, tool, p, cx),
+                Item::Tool(tool) if end - start == 1 => self.ui.tool(&self.i18n, self, s, start, tool, p, cx),
                 _ => self.steps(s, start, end, p, cx),
             }
         } else {

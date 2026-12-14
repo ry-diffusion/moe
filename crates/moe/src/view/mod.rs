@@ -50,7 +50,6 @@ mod sidebar_menus;
 mod sidebar_recent;
 mod sidebar_tabs;
 mod sidebar_top;
-mod tools;
 
 use popovers::ContextPopover;
 use popovers::LimitRow;
@@ -59,16 +58,15 @@ use chrome::cds_icon_btn;
 use moe_ui::artifacts::chart_view;
 use popovers::context_ring;
 use popovers::context_ring_img;
-use moe_ui::artifacts::diff_view;
 use markdown::leading_card_id;
 use moe_ui::chat::legacy_error_text;
 use moe_ui::artifacts::mermaid_view;
 use popovers::render_limit_rows;
 use popovers::session_context_usage;
-use tools::steps_summary;
+use moe_ui::tools::steps_summary;
 use moe_ui::artifacts::svg_for_theme;
 use moe_ui::artifacts::svg_view;
-use tools::tool_label;
+use moe_ui::tools::tool_label;
 
 // Workspace dimensions shared by the rail, toolbar, and transcript.
 const COLUMN: f32 = 744.;
@@ -489,21 +487,7 @@ mod busy_badge_tests {
     }
 }
 
-/// The shared status glyph (card #622): the spinner while running, otherwise the state's icon, all in the state's colour.
-pub(crate) fn status_icon(id: impl Into<ElementId>, size: f32, st: moe_ui::status::Status, p: &Pal) -> AnyElement {
-    let color = st.color(p);
-    match st.icon() {
-        // The spinner takes raw pixels, the icons are zoomed: scale it so a row does not shift when it finishes.
-        None => crate::spinner::ispinner(id, size * moe_ui::theme::ZOOM, color).into_any_element(),
-        Some(path) => icon(path, size, color).into_any_element(),
-    }
-}
-
-/// Status icon of a subagent step: spinner while running, failure or done icon after.
-pub(crate) fn step_status_icon(id: impl Into<ElementId>, size: f32, st: &moe_core::SubagentStep, p: &Pal) -> AnyElement {
-    use moe_ui::status::Status;
-    status_icon(id, size, if !st.done { Status::Running } else if st.failed { Status::Failed } else { Status::Ok }, p)
-}
+pub(crate) use moe_ui::status::{status_icon, step_status_icon};
 
 /// Card #460 (ADR 0055, follow-up 1): the views read sessions through `Moe::sessions()`, not `host.sessions`. This
 /// counts the reads that still go around that door and only lets the number go down; lower `BYPASS_READS` in the same
