@@ -273,3 +273,22 @@ pub fn which(bin: &str) -> Option<PathBuf> {
     }
     std::env::split_paths(&search_path()).find_map(|d| resolve_file_with_pathext(&d.join(bin)))
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// `hold` calls `cleanup` on every platform once the holder has exited; on Windows it must exist and
+    /// leave a finished child alone.
+    #[test]
+    fn cleanup_after_exit_is_a_noop() {
+        let mut cmd = Command::new("cmd");
+        cmd.args(["/C", "exit 0"]);
+        let log = std::env::temp_dir().join(format!("moe-cleanup-{}.log", std::process::id()));
+        let mut child = spawn_detached(cmd, &log).expect("spawn");
+        child.wait().expect("wait");
+        child.cleanup();
+        assert!(child.try_wait().expect("try_wait").is_some());
+        let _ = std::fs::remove_file(log);
+    }
+}
