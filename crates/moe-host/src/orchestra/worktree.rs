@@ -268,10 +268,29 @@ pub struct WorktreeScripts {
     pub sccache: Option<bool>,
 }
 
+/// Every key `WorktreeScripts` reads. Keep in step with the struct (a test checks it).
+const SCRIPT_KEYS: &[&str] = &[
+    "setup", "run", "archive", "gates", "timeout", "gates_timeout", "gate_slot_wait_factor", "max_heal_attempts", "min_free_gb", "gate_disk_queue", "sccache",
+];
+
+/// Parses a `.moe/worktree.toml`. A key this build does not know (a file written for a newer Moe) is dropped with a warning
+/// and the rest is kept; a wrong type or broken TOML is still an error.
+pub fn parse_worktree_scripts(text: &str) -> Result<WorktreeScripts, toml::de::Error> {
+    let mut table: toml::Table = toml::from_str(text)?;
+    table.retain(|k, _| {
+        let known = SCRIPT_KEYS.contains(&k);
+        if !known {
+            tracing::warn!(key = %k, ".moe/worktree.toml has an unknown key; ignoring it and keeping the rest");
+        }
+        known
+    });
+    table.try_into()
+}
+
 /// The scripts of the worktree `dir`; None when there is no file, or when it does not parse (logged).
 pub fn worktree_scripts(dir: &Path) -> Option<WorktreeScripts> {
     let text = std::fs::read_to_string(dir.join(".moe/worktree.toml")).ok()?;
-    match toml::from_str(&text) {
+    match parse_worktree_scripts(&text) {
         Ok(s) => Some(s),
         Err(e) => {
             tracing::warn!(dir = %dir.display(), error = %e, ".moe/worktree.toml is invalid; using the defaults");
@@ -459,6 +478,29 @@ mod tests {
         assert_eq!((s.setup.as_deref(), s.run, s.timeout, s.max_heal_attempts), (Some("cp -cRp \"$MOE_PROJECT/target\" ."), None, Some(5), Some(4)));
         assert_eq!(toml::from_str::<WorktreeScripts>("").unwrap(), WorktreeScripts::default());
         assert!(toml::from_str::<WorktreeScripts>("setpu = 'x'").is_err());
+    }
+
+    #[test]
+    fn an_unknown_key_is_ignored_and_the_rest_of_the_file_is_kept() {
+        let s = parse_worktree_scripts("gates = 'make'\nmin_free_gb = 6\nfuture_key = true\ngates_timeout = 2400").unwrap();
+        assert_eq!((s.gates.as_deref(), s.min_free_gb, s.gates_timeout), (Some("make"), Some(6), Some(2400)));
+        assert!(parse_worktree_scripts("timeout = 'soon'\nfuture_key = 1").is_err(), "a wrong type is still an error");
+        assert!(parse_worktree_scripts("gates = ").is_err(), "broken TOML is still an error");
+    }
+
+    #[test]
+    fn script_keys_match_the_struct() {
+        // deny_unknown_fields makes the strict parse reject any key the struct lacks, so every listed key must pass it.
+        for k in SCRIPT_KEYS {
+            let v = match *k {
+                "timeout" | "gates_timeout" | "max_heal_attempts" | "min_free_gb" => "1",
+                "gate_slot_wait_factor" => "1.5",
+                "gate_disk_queue" | "sccache" => "true",
+                _ => "'x'",
+            };
+            toml::from_str::<WorktreeScripts>(&format!("{k} = {v}")).unwrap_or_else(|e| panic!("{k}: {e}"));
+        }
+        assert_eq!(SCRIPT_KEYS.len(), 11, "a new field needs a SCRIPT_KEYS entry");
     }
 
     #[test]
