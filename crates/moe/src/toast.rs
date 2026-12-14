@@ -228,7 +228,7 @@ impl Moe {
                         .child(b.label.clone())
                 })));
             }
-            col = col.child(card);
+            col = col.child(moe_ui::motion::enter(card, SharedString::from(format!("{key}-in")), moe_ui::motion::Kind::Banner, cx));
         }
         if more > 0 {
             col = col.child(div().px(z(10.)).py(z(3.)).rounded_full().bg(p.card).text_size(z(11.)).text_color(p.subtle).child(i.ta("toast-more", &[("n", (more as i64).into())])));

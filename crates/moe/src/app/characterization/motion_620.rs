@@ -120,3 +120,23 @@ fn tool_card_height_animates_and_stops(cx: &mut gpui::TestAppContext) {
 fn tool_card_under_reduce_motion_fades_and_stops(cx: &mut gpui::TestAppContext) {
     tool_card(cx, true);
 }
+
+/// A toast drops in, ends at rest and stops asking for frames.
+#[gpui::test]
+fn toast_enters_and_stops(cx: &mut gpui::TestAppContext) {
+    use moe_plugins::wit_ui::{Color, Notification, Progress};
+    let (m, vcx, _) = setup(cx, false);
+    frames_until_still(vcx);
+    m.update(vcx, |m, cx| {
+        m.notify("t620", Notification { title: "hello".into(), body: None, color: Color::Accent, progress: Progress::None, sticky: true, buttons: vec![] });
+        cx.notify();
+    });
+    vcx.run_until_parked();
+    let n = frames_until_still(vcx);
+    assert!(n >= 3, "the toast animated over several frames, got {n}");
+    for _ in 0..20 {
+        vcx.executor().advance_clock(Duration::from_millis(100));
+        vcx.run_until_parked();
+        assert_eq!(vcx.update(gpui::Window::simulate_next_frame), 0, "no frame after it ended");
+    }
+}
