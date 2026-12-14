@@ -261,6 +261,9 @@ pub struct WorktreeScripts {
     pub max_heal_attempts: Option<u32>,
     /// Free GB below which Autopilot starts no worker and integrates nothing (default: a cold worker build plus 2 GB; ADR 0036).
     pub min_free_gb: Option<u64>,
+    /// Gates wait for disk (estimate + `min_free_gb`) instead of failing, run one at a time when it is tight, and go back to the
+    /// queue on ENOSPC (ADR 0088). Default false: the earlier behaviour.
+    pub gate_disk_queue: Option<bool>,
     /// `false` keeps gates and workers off sccache; `true` forces it on. Beats the global cargo config (ADR 0089).
     pub sccache: Option<bool>,
 }

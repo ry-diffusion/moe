@@ -882,6 +882,8 @@ impl Host {
             return;
         }
         super::tmp_sweep::sweep_if_due(self.integrating.is_some());
+        super::gate_guard::reap_orphan_gates_once();
+        super::gate_disk::sweep_for_waiting_gates(self.integrating.is_some());
         let Some(me) = self.mailbox.clone() else {
             self.autopilot.ticking = false;
             return;

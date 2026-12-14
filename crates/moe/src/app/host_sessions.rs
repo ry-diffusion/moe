@@ -217,6 +217,27 @@ fn a_streaming_agent_shows_the_same_through_the_mirror(cx: &mut TestAppContext) 
     assert!((0..12).all(|i| text.contains(&format!("word{i} "))), "{text}");
 }
 
+/// Card #645: chunks, a tool, a steer and more chunks land between two mirror pulls; the mirror ends with the host's items.
+#[gpui::test]
+fn chunks_a_tool_and_a_steer_between_two_pulls_reach_the_mirror_whole(cx: &mut TestAppContext) {
+    let (m, vcx) = moe(cx);
+    let id = add_session(&m, vcx, "h645", "chat", "/tmp/h645");
+    crate::app::characterization::sync_mirror(&m, vcx);
+    m.update(vcx, |m, _| m.session_mut(id).unwrap().t.push_user("go".into(), vec![]));
+    deliver(&m, vcx, id, vec![chunk("agent_message_chunk", "O mascote ")], 1);
+    crate::app::characterization::sync_mirror(&m, vcx);
+    deliver(&m, vcx, id, vec![chunk("agent_message_chunk", "ficou bom. "), chunk("agent_message_chunk", "Moe e Fujoshi ")], 2);
+    m.update(vcx, |m, _| m.session_mut(id).unwrap().t.push_user("steer".into(), vec![]));
+    deliver(&m, vcx, id, vec![chunk("agent_message_chunk", "agora são bolinhas.")], 4);
+    deliver(&m, vcx, id, vec![up(json!({"sessionUpdate": "tool_call", "toolCallId": "t1", "title": "x", "kind": "execute", "status": "completed"})), chunk("agent_message_chunk", "Aceitei "), chunk("agent_message_chunk", "as consequências.")], 5);
+    crate::app::characterization::sync_mirror(&m, vcx);
+    m.update(vcx, |m, _| {
+        let s = m.sessions().get(id).unwrap();
+        let win: Vec<Item> = m.items_of(s).iter().cloned().collect();
+        assert_eq!(win, s.transcript().items.to_vec());
+    });
+}
+
 /// An archived session's transcript is read from the store when a client asks for it, off the UI thread: the read
 /// waits for the load and then answers with pages, and the load is not a flood of `ItemAppended`.
 #[gpui::test]

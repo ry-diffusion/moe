@@ -290,7 +290,9 @@ impl Moe {
                     if matches!(self.items_of(s)[start], Item::User { system: None, .. }) && dequeued {
                         // It was a queued bubble a frame ago: it stays where it was and only loses the fade (card #648).
                         self.dequeued_rows.borrow_mut().insert((sid, start), now);
-                    } else if matches!(self.items_of(s)[start], Item::User { .. } | Item::Agent { .. }) {
+                    // Only your messages rise in: an answer arrives as its first chunk and grows, and a row wrapped in the rise kept
+                    // showing that first chunk (card #645).
+                    } else if matches!(self.items_of(s)[start], Item::User { .. }) {
                         self.fresh_rows.borrow_mut().insert((sid, start), now);
                     }
                 }
