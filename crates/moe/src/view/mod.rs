@@ -63,7 +63,7 @@ use popovers::context_ring;
 use popovers::context_ring_img;
 use artifacts::diff_view;
 use markdown::leading_card_id;
-use items::legacy_error_text;
+use moe_ui::chat::legacy_error_text;
 use artifacts::mermaid_view;
 use popovers::render_limit_rows;
 use popovers::session_context_usage;
@@ -351,7 +351,8 @@ impl Render for Moe {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         // Nothing a frame reads may wait for the Host's mailbox (card #502): the guard counts it if something does.
         let _no_waiting = moe_host::actor::render_scope();
-        self.avatar_frame();
+        self.ui.avatar_frame();
+        self.sync_card_titles();
         let p = Pal::of(cx);
         self.sync_exits(cx);
         self.sync_placeholder(window, cx);

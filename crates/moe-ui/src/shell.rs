@@ -1,7 +1,11 @@
 //! What a screen asks of the shell (card #656). The screens are `impl Ui`; they cannot call `Moe`, so the few things the chat does to the
 //! shell go through this trait, which `Moe` implements. Small on purpose: it grows with the screens that move, one action at a time.
 
-use gpui::{Context, Window};
+use std::path::Path;
+
+use gpui::{AnyView, App, Context, Window};
+use moe_proto::client::ItemWindow;
+use moe_proto::{SessionRead, SessionsRead};
 
 /// What the user does to a message waiting in the queue (the shell maps it to the Host's queue command).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -21,4 +25,20 @@ pub trait ShellActions: Sized + 'static {
     fn close_chat_find(&mut self, window: &mut Window, cx: &mut Context<Self>);
     /// The "latest" button: scroll to the tail and follow it.
     fn jump_to_latest(&mut self, cx: &mut Context<Self>);
+    /// A click on a `#123` link of a message: go to that card's session or board.
+    fn open_card_ref(&mut self, id: i64, cx: &mut Context<Self>);
+    /// The popover shown over a card link, built when asked (it needs the shell's data now, the app context to be made).
+    fn card_tooltip(&self, id: i64) -> Option<Box<dyn FnOnce(&mut App) -> AnyView>>;
+}
+
+/// What the screens read from the shell (card #657): the sessions, the items of one as a view reads them, and a project's board at a glance.
+/// Reads only, no `&mut`: a screen that is `impl Ui` takes `&impl ShellReads` next to its own `&Ui`, so a test can hand it a fake and the
+/// shell never has to be a `gpui` entity to be read. What a read needs to warm (textures, segments) lives in the `Ui` itself.
+pub trait ShellReads {
+    /// The sessions the screens read.
+    fn sessions(&self) -> &dyn SessionsRead;
+    /// The items of a session: the mirror's window when it holds the session, else the session's own transcript. Absolute indices.
+    fn items_of<'a>(&'a self, s: &'a dyn SessionRead) -> ItemWindow<'a>;
+    /// How many cards of `project` sit in `lane` (the orchestrator's welcome shows the board's counts).
+    fn lane_count(&self, project: &Path, lane: &str) -> usize;
 }

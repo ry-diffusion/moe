@@ -1,4 +1,4 @@
-use std::collections::{HashMap, HashSet};
+use std::collections::HashSet;
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -70,48 +70,37 @@ impl Moe {
     }
 
     pub fn texture_cached(&self, img: &Img) -> Option<Arc<gpui::Image>> {
-        self.textures.get(&(Arc::as_ptr(&img.bytes).cast::<u8>() as usize)).map(|(_, t)| t.clone())
+        self.ui.texture_cached(img)
     }
 
-    /// Cached GPU texture source for a chat image.
+    /// Cached GPU texture source for a chat image (the `Ui` keeps it, card #657).
     pub fn texture(&mut self, img: &Img) -> Arc<gpui::Image> {
-        let key = Arc::as_ptr(&img.bytes).cast::<u8>() as usize;
-        self.textures
-            .entry(key)
-            .or_insert_with(|| {
-                let fmt = gpui::ImageFormat::from_mime_type(&img.mime).unwrap_or(gpui::ImageFormat::Png);
-                (img.bytes.clone(), Arc::new(gpui::Image::from_bytes(fmt, img.bytes.to_vec())))
-            })
-            .1
-            .clone()
+        self.ui.texture(img)
     }
 
     /// Drops the caches of sessions that are gone or were cleared; textures keep only images some session still shows.
     pub fn forget_session_caches(&mut self, ids: &HashSet<u64>) {
-        self.segments_cache.retain(|(sid, _), _| !ids.contains(sid));
+        self.ui.forget_session_caches(ids);
         self.digest_cache.get_mut().retain(|sid, _| !ids.contains(sid));
         self.rows_cache.get_mut().retain(|sid, _| !ids.contains(sid));
-        evict_dead(&mut self.textures);
     }
 
     pub fn has_cached_segments(&self, sid: u64, idx: usize, len: usize) -> bool {
-        self.segments_cache.get(&(sid, idx)).is_some_and(|(l, _)| *l == len)
+        self.ui.has_cached_segments(sid, idx, len)
     }
 
     pub fn get_cached_segments(&self, sid: u64, idx: usize) -> Option<Arc<Vec<moe_core::Segment>>> {
-        self.segments_cache.get(&(sid, idx)).map(|(_, s)| s.clone())
+        self.ui.get_cached_segments(sid, idx)
     }
 
-    /// Cached `moe_core::segments(text)` per `(session_id, item_idx)`, invalidated only when `text.len()` changes.
-    pub fn cached_segments(&mut self, sid: u64, idx: usize, text: &str) -> Arc<Vec<moe_core::Segment>> {
-        if let Some((len, segs)) = self.segments_cache.get(&(sid, idx))
-            && *len == text.len()
-        {
-            return segs.clone();
+    /// Keeps the `Ui`'s card titles (what `#123` links against) in step with the board's cards, copying only when the cards changed.
+    pub fn sync_card_titles(&mut self) {
+        let cards = self.door_cards_by_id();
+        if self.card_titles_src.as_ref().is_some_and(|c| Arc::ptr_eq(c, &cards)) {
+            return;
         }
-        let segs = Arc::new(moe_core::segments(text));
-        self.segments_cache.insert((sid, idx), (text.len(), segs.clone()));
-        segs
+        self.ui.card_titles = cards.iter().map(|(id, c)| (*id, c.title.clone())).collect();
+        self.card_titles_src = Some(cards);
     }
 
     /// Coalesces rapid streaming updates to at most one UI repaint per 16 ms frame (60 fps).
@@ -162,6 +151,7 @@ impl Moe {
         self.door_cards_sorted()
     }
 
+    #[cfg(test)]
     pub fn project_cards(&self, project: &std::path::Path) -> Vec<moe_db::Card> {
         self.door_project_cards(project)
     }
@@ -249,28 +239,9 @@ impl Moe {
     }
 }
 
-/// Keeps only the entries whose image bytes something else still holds. Each entry keeps one
-/// `Arc` of its own, so a count of 1 means no transcript, queue or composer shows the image any
-/// more: no need to walk every item of every session.
-fn evict_dead<V>(m: &mut HashMap<usize, (Arc<[u8]>, V)>) {
-    m.retain(|_, (bytes, _)| Arc::strong_count(bytes) > 1);
-}
-
 #[cfg(test)]
 mod tests {
-    use super::*;
     use moe_host::search::review_files;
-
-    #[test]
-    fn eviction_keeps_only_live_images() {
-        let (a, b): (Arc<[u8]>, Arc<[u8]>) = (vec![1].into(), vec![2].into());
-        let (ka, kb) = (Arc::as_ptr(&a).cast::<u8>() as usize, Arc::as_ptr(&b).cast::<u8>() as usize);
-        let held_elsewhere = b.clone();
-        let mut m = HashMap::from([(ka, (a, ())), (kb, (b, ()))]);
-        evict_dead(&mut m);
-        drop(held_elsewhere);
-        assert_eq!(m.keys().copied().collect::<Vec<_>>(), vec![kb]);
-    }
 
     #[test]
     fn review_totals_follow_the_transcript() {

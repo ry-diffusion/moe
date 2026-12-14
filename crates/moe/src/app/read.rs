@@ -14,6 +14,21 @@ use moe_proto::{CardView, Command, ProtoError, Reply, RequestId};
 
 use super::*;
 use crate::client::{BoardMirror, Client, FIRST_PAGE, SessionMirror};
+/// The screens' reads of the shell (card #657): the same borrows the inherent methods hand out, through the trait the `Ui` screens take.
+impl moe_ui::shell::ShellReads for Moe {
+    fn sessions(&self) -> &dyn moe_proto::SessionsRead {
+        Moe::sessions(self)
+    }
+
+    fn items_of<'a>(&'a self, s: &'a dyn moe_proto::SessionRead) -> ItemWindow<'a> {
+        Moe::items_of(self, s)
+    }
+
+    fn lane_count(&self, project: &std::path::Path, lane: &str) -> usize {
+        self.door_lane_count(project, lane)
+    }
+}
+
 #[cfg(test)]
 use moe_host::orchestra::Shown;
 

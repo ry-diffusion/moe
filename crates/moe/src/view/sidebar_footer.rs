@@ -76,7 +76,7 @@ impl Moe {
     /// conversation is working and goes back to idle (and eventually to sleep) when none is.
     fn footer_avatar(&self, bot: &str, cx: &mut Context<Self>) -> AnyElement {
         let busy = self.sessions().all().any(moe_proto::SessionRead::working);
-        let v = self.avatar_view(super::avatars::Slot::Footer, moe_ui::avatar::Character::of_bot(bot), 26., cx);
+        let v = self.ui.avatar_view(moe_ui::avatar_stage::Slot::Footer, moe_ui::avatar::Character::of_bot(bot), 26., cx);
         v.update(cx, |v, cx| {
             use moe_ui::avatar::Mood;
             if busy {

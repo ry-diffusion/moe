@@ -588,9 +588,16 @@ impl Moe {
     // ---- autopilot (ADR 0052) ----
     /// The project's cards in the board's order, from the snapshot: for display only (card #535). A decision that needs the live board is
     /// a message to the Host (`Host::project_cards` on the actor).
+    #[cfg(test)]
     pub(crate) fn door_project_cards(&self, project: &std::path::Path) -> Vec<moe_db::Card> {
         let key = moe_host::orchestra::project_key(project);
         self.snap.cards_sorted.iter().filter(|c| c.project == key).cloned().collect()
+    }
+
+    /// How many cards of `project` are in `lane`, counted in the cache without copying a card.
+    pub(crate) fn door_lane_count(&self, project: &std::path::Path, lane: &str) -> usize {
+        let key = moe_host::orchestra::project_key(project);
+        self.snap.cards_sorted.iter().filter(|c| c.project == key && c.lane == lane).count()
     }
 
     /// What only the window knows about being quiet (card #533): posted when the composer or a popup changes, so the Host decides alone.

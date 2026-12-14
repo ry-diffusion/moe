@@ -10,13 +10,14 @@ use gpui::component::{h_flex, v_flex, Disableable as _, Sizable as _};
 use gpui::{
     div, prelude::*, AnyElement, Context, ElementId, Entity, FollowMode, ListState, Stateful, Div,
 };
-use moe_core::{Decision, Item};
+use moe_core::{Decision, Img, Item, ToolStatus};
 use moe_i18n::I18n;
 use moe_proto::client::ItemWindow;
+use moe_proto::SessionRead;
 
 use crate::motion;
 use crate::reveal::{next_shown, Reveal, FADE_TAIL, MIN_DT};
-use crate::shell::{QueueOp, ShellActions};
+use crate::shell::{QueueOp, ShellActions, ShellReads};
 use crate::theme::{z, Pal, RAD_MD, RAD_SM, ROW_LIST, SP_1, SP_2, SP_3, SP_4, SP_5, TXT_SM};
 use crate::ui::{TranscriptView, Ui};
 
@@ -383,5 +384,81 @@ impl Ui {
     /// The top row of a window that is not the whole transcript, with "older messages load as you scroll" over it.
     pub fn chat_older_header(&self, i: &I18n, row: AnyElement, p: &Pal) -> AnyElement {
         v_flex().w_full().child(div().h(z(SP_4)).flex().justify_center().text_size(z(TXT_SM)).text_color(p.subtle).child(i.t("chat-older"))).child(row).into_any_element()
+    }
+}
+
+/// Detects legacy saved duplicate error strings (`"{msg}\n\n**Error:** {msg}"` or `"**Error:** {msg}"`).
+pub fn legacy_error_text(text: &str) -> Option<&str> {
+    let trimmed = text.trim();
+    if let Some(rest) = trimmed.strip_prefix("**Error:** ") {
+        let rest = rest.trim();
+        return (!rest.is_empty()).then_some(rest);
+    }
+    let (before, after) = trimmed.split_once("\n\n**Error:** ")?;
+    let (before, after) = (before.trim(), after.trim());
+    (before == after && !after.is_empty()).then_some(after)
+}
+
+/// What a row of the transcript still has to warm before it draws: images without a texture, answers without cut markdown.
+#[derive(Default)]
+pub struct RowWarmth {
+    pub sid: u64,
+    pub imgs: Vec<Img>,
+    /// `(item index, text)` of the answers whose segments are not cached for this text.
+    pub segs: Vec<(usize, String)>,
+}
+
+impl Ui {
+    /// Reads what rows `start..end` of session `sid` need warmed (nothing is written: `warm_row` does that).
+    pub fn row_warmth(&self, reads: &impl ShellReads, sid: u64, start: usize, end: usize) -> RowWarmth {
+        let mut w = RowWarmth { sid, ..RowWarmth::default() };
+        let Some(s) = reads.sessions().get(sid) else { return w };
+        let win = reads.items_of(s);
+        let joined = (end - start > 1 && matches!(win[start], Item::Agent { .. })).then(|| joined_in(win, start, end));
+        for (idx, it) in (start..end).zip(win.range(start..end)) {
+            let it = if idx == start { joined.as_ref().unwrap_or(it) } else if joined.is_some() { continue } else { it };
+            match it {
+                Item::User { images, .. } => w.imgs.extend(images.iter().cloned()),
+                Item::Agent { text, images } => {
+                    w.imgs.extend(images.iter().cloned());
+                    if legacy_error_text(text).is_none() && !self.has_cached_segments(sid, idx, text.len()) {
+                        w.segs.push((idx, text.clone()));
+                    }
+                }
+                Item::Tool(t) => w.imgs.extend(t.images.iter().cloned()),
+                _ => {}
+            }
+        }
+        w.imgs.retain(|im| self.texture_cached(im).is_none());
+        w
+    }
+
+    /// Warms what [`Self::row_warmth`] read.
+    pub fn warm_row(&mut self, w: RowWarmth) {
+        for im in &w.imgs {
+            self.texture(im);
+        }
+        for (idx, text) in w.segs {
+            self.cached_segments(w.sid, idx, &text);
+        }
+    }
+}
+
+/// The seed of the thinking verbs: the session and its latest user message (by absolute index, so paging does not change it).
+pub fn thinking_seed(items: ItemWindow<'_>, sid: u64) -> u64 {
+    let turn = items.iter().enumerate().filter(|(_, it)| matches!(it, Item::User { .. })).map(|(n, _)| n + items.base()).last().unwrap_or(0);
+    (sid << 32) ^ turn as u64
+}
+
+/// Something else on screen is already moving, so the footer's own "thinking" indicator stays quiet: a tool runs, thinking streams or the
+/// answer is being written.
+pub fn busy_elsewhere(s: &dyn SessionRead, last: Option<&Item>) -> bool {
+    match last {
+        Some(Item::Tool(t)) => matches!(t.status, ToolStatus::Running | ToolStatus::Pending),
+        Some(Item::Thought { text }) => (s.running() || s.transcript().awake.is_some()) && !text.trim().is_empty(),
+        Some(Item::Agent { .. }) => s.running() || s.transcript().awake.is_some(),
+        Some(Item::Permission(p)) => p.answer.is_none(),
+        Some(Item::Compact { done, .. }) => !done,
+        _ => false,
     }
 }

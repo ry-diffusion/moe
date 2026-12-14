@@ -97,8 +97,6 @@ pub struct Moe {
     pub files: Vec<moe_core::FileRef>,
     /// Design frames/layers dragged into the composer (`design_ref.rs`).
     pub design_refs: crate::design_ref::Refs,
-    /// The chibis (card #626): one live view per place, and what each session was doing last render.
-    pub(crate) avatars: crate::view::avatars::Avatars,
     pub agent: AgentKind,
     pub cwd: PathBuf,
     pub level: Level,
@@ -199,8 +197,6 @@ pub struct Moe {
     pub(crate) exit_wake: exits::ExitWake,
     /// What leaves in the view: bands, the `/` list, popovers, the outgoing tab.
     pub(crate) exits: exits::ViewExits,
-    /// Texture per image address. The `Arc<[u8]>` is kept so the address can't be reused while cached.
-    textures: HashMap<usize, (Arc<[u8]>, Arc<gpui::Image>)>,
     /// Inspector "Review" totals per session, keyed by a cheap transcript fingerprint.
     /// Per session: the items revision and the positions of its subagent tool calls (the inspector's list).
     /// Per session: the items revision and the chat rows built from them.
@@ -211,7 +207,8 @@ pub struct Moe {
     /// the revision of a request in flight (the host path asks `GetSessionDigest` once per change, never per frame).
     digest_cache: std::cell::RefCell<HashMap<u64, cache::DigestEntry>>,
     digest_client: std::cell::RefCell<Option<crate::client::Transport>>,
-    segments_cache: HashMap<(u64, usize), (usize, Arc<Vec<moe_core::Segment>>)>,
+    /// The board's cards the `Ui`'s titles were last copied from (card #657).
+    card_titles_src: Option<Arc<HashMap<i64, moe_db::Card>>>,
     composer_empty: bool,
     notify_scheduled: bool,
     pub selected_sessions: HashSet<u64>,
@@ -387,7 +384,6 @@ impl Moe {
             attachments: vec![],
             files: vec![],
             design_refs: crate::design_ref::Refs::default(),
-            avatars: crate::view::avatars::Avatars::default(),
             agent: s.agent.as_deref().and_then(AgentKind::from_code).unwrap_or(AgentKind::Claude),
             cwd,
             level: s.level.as_deref().and_then(|l| Level::ALL.into_iter().find(|x| x.code() == l)).unwrap_or_default(),
@@ -438,12 +434,11 @@ impl Moe {
             exit_wake: exits::ExitWake::default(),
             exits: exits::ViewExits::default(),
             toasts: crate::toast::Toasts::new(s.progress_in_header.unwrap_or(true)),
-            textures: HashMap::new(),
                     digest_cache: std::cell::RefCell::default(),
             digest_client: std::cell::RefCell::new(None),
                     rows_cache: std::cell::RefCell::default(),
             band_cache: std::cell::RefCell::default(),
-            segments_cache: HashMap::new(),
+            card_titles_src: None,
             composer_empty: true,
             notify_scheduled: false,
             selected_sessions: HashSet::new(),

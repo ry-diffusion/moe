@@ -7,7 +7,7 @@ use gpui::{
     img, relative};
 use crate::shimmer::ShimmerText;
 use gpui::component::{h_flex, v_flex};
-use moe_core::{Img, Item, ToolStatus};
+use moe_core::{Img, Item};
 
 use crate::app::Moe;
 use crate::ph;
@@ -44,8 +44,7 @@ impl Moe {
     fn orchestrator_empty(&self, project: PathBuf, p: &Pal, cx: &mut Context<Self>) -> AnyElement {
         let i = &self.i18n;
         let p = *p;
-        let cards = self.project_cards(&project);
-        let count = |l: &str| cards.iter().filter(|c| c.lane == l).count();
+        let count = |l: &str| moe_ui::shell::ShellReads::lane_count(self, &project, l);
         let stat = |label: String, n: usize, color: Hsla| {
             v_flex()
                 .items_center()
@@ -124,7 +123,7 @@ impl Moe {
             .justify_center()
             .gap(z(SP_4))
             .px(z(GUTTER))
-            .child(enter(div().flex().justify_center().child(self.avatar_view(super::avatars::Slot::Hero, moe_ui::avatar::Character::Moe, f32::from(z(120.)), cx)), eid("hero-i", 0)))
+            .child(enter(div().flex().justify_center().child(self.ui.avatar_view(moe_ui::avatar_stage::Slot::Hero, moe_ui::avatar::Character::Moe, f32::from(z(120.)), cx)), eid("hero-i", 0)))
             .child(enter(div().text_center().text_size(z(TXT_HEAD)).font_weight(FontWeight::SEMIBOLD).child(i.t("hero-title")), eid("hero-t", 0)))
             .child(enter(div().text_center().text_color(p.muted).child(i.ta("hero-sub-in", &[("name", self.cwd.file_name().map_or_default(|n| n.to_string_lossy().into_owned()).into())])), eid("hero-s", 0)))
             .child(h_flex().gap(z(SP_2)).flex_wrap().justify_center().children(sugs.iter().enumerate().map(|(n, k)| {
@@ -168,7 +167,7 @@ impl Moe {
         if !s.transcript_loaded() {
             return v_flex().flex_1().items_center().justify_center().child(div().text_color(p.muted).child(self.i18n.t("loading-conversation"))).into_any_element();
         }
-        self.avatar_sync(s, cx);
+        self.ui.avatar_sync(self, s, cx);
         let win = self.items_of(s);
         let (n_items, skey) = (win.len(), s.key().to_string());
         if win.is_empty() && !s.connecting() {
@@ -266,35 +265,12 @@ impl Moe {
 
     /// Builds one transcript row (an item, or a run of tool calls) after warming its images and markdown.
     fn chat_row(&mut self, sid: u64, start: usize, end: usize, first: bool, p: &Pal, cx: &mut Context<Self>) -> AnyElement {
-        // Lazily warm only this row's uncached images and Agent markdown segments.
-        let mut imgs: Vec<Img> = vec![];
-        let mut segs: Vec<(usize, String)> = vec![];
-        let Some(s) = self.sessions().get(sid) else { return div().into_any_element() };
-        let win = self.items_of(s);
-        let joined = (end - start > 1 && matches!(win[start], Item::Agent { .. })).then(|| joined_in(win, start, end));
-        for (idx, it) in (start..end).zip(win.range(start..end)) {
-            let it = if idx == start { joined.as_ref().unwrap_or(it) } else if joined.is_some() { continue } else { it };
-            match it {
-                Item::User { images, .. } => imgs.extend(images.iter().cloned()),
-                Item::Agent { text, images } => {
-                    imgs.extend(images.iter().cloned());
-                    if legacy_error_text(text).is_none() && !self.has_cached_segments(sid, idx, text.len()) {
-                        segs.push((idx, text.clone()));
-                    }
-                }
-                Item::Tool(t) => imgs.extend(t.images.iter().cloned()),
-                _ => {}
-            }
-        }
-        imgs.retain(|im| self.texture_cached(im).is_none());
-        for im in &imgs {
-            self.texture(im);
-        }
-        for (idx, text) in segs {
-            self.cached_segments(sid, idx, &text);
-        }
+        // Lazily warm only this row's uncached images and Agent markdown segments (the `Ui` reads what is missing and keeps what it warms).
+        let warmth = self.ui.row_warmth(self, sid, start, end);
+        self.ui.warm_row(warmth);
         let Some(s) = self.sessions().get(sid) else { return div().into_any_element() };
         let items = self.items_of(s);
+        let joined = (end - start > 1 && matches!(items[start], Item::Agent { .. })).then(|| joined_in(items, start, end));
         let total = items.len();
         let animate_from = if s.running() { total.saturating_sub(2) } else { total };
         let it = &items[start];
@@ -319,9 +295,7 @@ impl Moe {
 
     /// The seed of the thinking verbs: the session and its latest user message (by absolute index, so paging does not change it).
     pub(crate) fn thinking_seed(&self, s: &dyn moe_proto::SessionRead) -> u64 {
-        let items = self.items_of(s);
-        let turn = items.iter().enumerate().filter(|(_, it)| matches!(it, Item::User { .. })).map(|(n, _)| n + items.base()).last().unwrap_or(0);
-        (s.id() << 32) ^ turn as u64
+        moe_ui::chat::thinking_seed(self.items_of(s), s.id())
     }
 
     /// Last list row: the "thinking" indicator and queued messages.
@@ -331,14 +305,7 @@ impl Moe {
 
         // Claude shows its own indicator only when nothing else on screen is moving:
         // not while a tool runs, thinking streams or the answer is being written.
-        let busy_elsewhere = match self.items_of(s).last() {
-            Some(Item::Tool(t)) => matches!(t.status, ToolStatus::Running | ToolStatus::Pending),
-            Some(Item::Thought { text }) => (s.running() || s.transcript().awake.is_some()) && !text.trim().is_empty(),
-            Some(Item::Agent { .. }) => s.running() || s.transcript().awake.is_some(),
-            Some(Item::Permission(p)) => p.answer.is_none(),
-            Some(Item::Compact { done, .. }) => !done,
-            _ => false,
-        };
+        let busy_elsewhere = moe_ui::chat::busy_elsewhere(s, self.items_of(s).last());
         // Also while a background task woke the agent after its turn (no prompt of Moe's).
         if s.working() && !busy_elsewhere {
             let label = if s.connecting() { self.i18n.ta("connecting", &[("name", s.agent_name().into())]) } else { String::new() };
@@ -459,7 +426,7 @@ impl Moe {
 #[cfg(test)]
 mod list_tests {
     use super::*;
-    use moe_core::Tool;
+    use moe_core::{Tool, ToolStatus};
 
     pub(super) fn tool() -> Item {
         Item::Tool(Tool { id: String::new(), title: String::new(), kind: String::new(), status: ToolStatus::Pending, command: None, output: String::new(), diffs: vec![], images: vec![], server: None, name: None, input: None, activity: None, subagent_steps: vec![] })

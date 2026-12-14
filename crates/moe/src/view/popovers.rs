@@ -439,6 +439,13 @@ pub(super) fn context_ring(pct: f32, p: &Pal) -> AnyElement {
 }
 
 impl Moe {
+    /// The popover of a card as the `Ui`'s markdown asks for it: built later, in the app context.
+    pub(crate) fn card_tooltip_for(&self, id: i64) -> Option<Box<dyn FnOnce(&mut gpui::App) -> gpui::AnyView>> {
+        use gpui::AppContext as _;
+        let pop = self.card_popover_for(id)?;
+        Some(Box::new(move |cx| cx.new(|_| pop).into()))
+    }
+
     pub(super) fn card_popover_for(&self, id: i64) -> Option<CardPopover> {
         let card = &self.door_card(id)?;
         let i = &self.i18n;

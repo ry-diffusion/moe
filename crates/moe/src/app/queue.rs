@@ -132,6 +132,14 @@ impl moe_ui::shell::ShellActions for Moe {
     fn jump_to_latest(&mut self, cx: &mut Context<Self>) {
         Moe::jump_to_latest(self, cx);
     }
+
+    fn open_card_ref(&mut self, id: i64, cx: &mut Context<Self>) {
+        Moe::open_card_ref(self, id, cx);
+    }
+
+    fn card_tooltip(&self, id: i64) -> Option<Box<dyn FnOnce(&mut gpui::App) -> gpui::AnyView>> {
+        self.card_tooltip_for(id)
+    }
 }
 
 #[cfg(test)]
