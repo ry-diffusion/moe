@@ -26,6 +26,8 @@ matar morrer assassinar estuprar violentar torturar esfaquear enforcar afogar su
 chacinar massacrar suicidar sequestrar espancar escravizar agredir abusar violar estrangular degolar fuzilar linchar exterminar
 falecer definhar
 """.split())
+# Words of hateful origin: out of every list, curated or generated (the gerunds are listed too, since the filter also runs on the output).
+HATE = {"judiar", "judiando", "denegrir", "denegrindo"}
 # Rude but funny: always in.
 FUNNY_EN = """Farting Burping Belching Swearing Cursing Grumbling Sulking Moping Whining Bickering Gossiping Procrastinating Loafing
 Slacking Dawdling Snoring Drooling Sneezing Scheming Plotting Conniving Meddling Pestering Nagging Heckling Mooching Freeloading
@@ -41,7 +43,7 @@ CURATED_PT = 'Pensando|Matutando|Cogitando|Ponderando|Contemplando|Refletindo|Co
 
 def bad(word: str, verbs: list[str]) -> bool:
     w = word.lower()
-    return w in LDNOOBW or any(v in LDNOOBW or v in SERIOUS for v in verbs)
+    return w in LDNOOBW or w in HATE or any(v in LDNOOBW or v in SERIOUS or v in HATE for v in verbs)
 
 
 def english() -> set[str]:
@@ -82,6 +84,9 @@ def portuguese() -> set[str]:
 
 en = english() | set(FUNNY_EN) | set(CURATED_EN.split("|"))
 pt = portuguese() | set(FUNNY_PT) | set(CURATED_PT.split("|"))
+
+en = {w for w in en if w.lower() not in HATE}
+pt = {w for w in pt if w.lower() not in HATE}
 
 for good in ["Thinking", "Pondering", "Brewing", "Running", "Lying", "Farting", "Razzmatazzing"]:
     assert good in en, good

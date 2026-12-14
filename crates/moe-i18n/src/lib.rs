@@ -214,7 +214,7 @@ mod tests {
         let banned = [
             "killing", "murdering", "dying", "raping", "slaughtering", "lynching", "torturing", "strangling", "suffocating", "molesting",
             "matando", "morrendo", "estuprando", "assassinando", "torturando", "enforcando", "afogando", "sufocando", "violentando", "linchando",
-            "niggling", "fagoting", "retarding", "unsexing", "aleijando", "prostituindo",
+            "niggling", "fagoting", "retarding", "unsexing", "aleijando", "prostituindo", "judiando", "denegrindo",
         ];
         for lang in [Lang::En, Lang::PtBr] {
             for w in lang.thinking_verbs() {
