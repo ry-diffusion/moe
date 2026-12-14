@@ -57,6 +57,7 @@ pub mod retry_host;
 pub mod send;
 pub mod session;
 pub mod sleep_host;
+pub mod starter;
 pub mod sessions;
 pub mod settings;
 pub mod store;

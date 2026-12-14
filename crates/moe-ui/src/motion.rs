@@ -121,6 +121,43 @@ pub fn frame(kind: Kind, phase: f32, reduce: bool) -> Frame {
     Frame { opacity, dy: kind.distance() * (1. - phase) }
 }
 
+/// A spring you step by hand, for animation that is not a one-shot element transition (the avatar's channels, card #626):
+/// the same [`Spring`] numbers as [`SMOOTH`]/[`SNAPPY`], integrated with fixed sub-steps so it is stable at any frame time.
+/// Retargeting mid-flight keeps position and velocity, so it is interruptible like the element springs.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct SpringValue {
+    pub pos: f32,
+    pub vel: f32,
+}
+
+impl SpringValue {
+    pub const fn at(pos: f32) -> Self {
+        Self { pos, vel: 0. }
+    }
+
+    /// Advances `dt` seconds toward `target` (semi-implicit Euler, at most 1/240 s a sub-step).
+    pub fn step(&mut self, target: f32, spring: Spring, dt: f32) {
+        let w = std::f32::consts::TAU / spring.response;
+        let (k, c) = (w * w, 2. * spring.damping * w);
+        let n = (dt * 240.).ceil().max(1.) as u32;
+        let h = dt / n as f32;
+        for _ in 0..n {
+            self.vel += (k * (target - self.pos) - c * self.vel) * h;
+            self.pos += self.vel * h;
+        }
+    }
+
+    /// Close enough to `target`, and slow enough, to stop asking for frames.
+    pub fn settled(&self, target: f32) -> bool {
+        (self.pos - target).abs() < 0.002 && self.vel.abs() < 0.01
+    }
+
+    /// Lands on `target` at once (Reduce motion: the expression changes, nothing moves).
+    pub fn snap(&mut self, target: f32) {
+        *self = Self::at(target);
+    }
+}
+
 /// The user's motion preference. A global so a surface reads it where it renders.
 #[derive(Clone, Copy, Debug, Default)]
 pub struct Motion {
@@ -265,6 +302,33 @@ pub fn reveal(body: AnyElement, id: impl Into<gpui::ElementId>, shown: bool, cx:
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn spring_value_settles_without_bounce_when_smooth_and_overshoots_when_snappy() {
+        let (mut a, mut b) = (SpringValue::at(0.), SpringValue::at(0.));
+        let (mut max_a, mut max_b) = (0f32, 0f32);
+        for _ in 0..90 {
+            a.step(1., SMOOTH, 1. / 30.);
+            b.step(1., SNAPPY, 1. / 30.);
+            max_a = max_a.max(a.pos);
+            max_b = max_b.max(b.pos);
+        }
+        assert!(max_a <= 1.001, "SMOOTH must not overshoot, got {max_a}");
+        assert!(max_b > 1.001, "SNAPPY bounces a little, got {max_b}");
+        assert!(a.settled(1.) && b.settled(1.));
+    }
+
+    #[test]
+    fn spring_value_retarget_keeps_velocity() {
+        let mut v = SpringValue::at(0.);
+        for _ in 0..4 {
+            v.step(1., SMOOTH, 1. / 30.);
+        }
+        let (p, vel) = (v.pos, v.vel);
+        assert!(vel > 0.);
+        v.step(0., SMOOTH, 1. / 240.);
+        assert!((v.pos - p).abs() < 0.05, "no jump on retarget");
+    }
     use gpui::{Context, Render, StatefulInteractiveElement as _, Window, div};
     use std::{cell::Cell, rc::Rc};
 

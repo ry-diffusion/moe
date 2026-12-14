@@ -15,6 +15,8 @@ use super::{IC_MD, icon};
 /// What the "+" menu starts. Each maps to the handler that already existed.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub(super) enum NewAction {
+    /// "What do you want to create?" (card #624).
+    Idea,
     /// `NewSession` (⌘N).
     Conversation,
     /// `NewProject` (⇧⌘N).
@@ -24,10 +26,11 @@ pub(super) enum NewAction {
 }
 
 impl NewAction {
-    pub(super) const ALL: [Self; 3] = [Self::Conversation, Self::Project, Self::ExistingFolder];
+    pub(super) const ALL: [Self; 4] = [Self::Idea, Self::Conversation, Self::Project, Self::ExistingFolder];
 
     fn label_key(self) -> &'static str {
         match self {
+            Self::Idea => "create-menu",
             Self::Conversation => "new-menu-chat",
             Self::Project => "new-project",
             Self::ExistingFolder => "new-menu-folder",
@@ -36,6 +39,7 @@ impl NewAction {
 
     fn hint(self) -> &'static str {
         match self {
+            Self::Idea => "",
             Self::Conversation => "⌘N",
             Self::Project => "⇧⌘N",
             Self::ExistingFolder => "⌘O",
@@ -46,6 +50,7 @@ impl NewAction {
     pub(super) fn run(self, m: &mut Moe, window: &mut Window, cx: &mut Context<Moe>) {
         tracing::debug!(action = ?self, "sidebar + menu");
         match self {
+            Self::Idea => m.open_create(cx),
             Self::Conversation => m.new_session(window, cx),
             Self::Project => m.new_project(cx),
             Self::ExistingFolder => m.pick_folder(cx),
@@ -57,7 +62,7 @@ impl NewAction {
 pub(super) fn new_menu(entity: Entity<Moe>) -> impl Fn(PopupMenu, &mut Window, &mut Context<PopupMenu>) -> PopupMenu + 'static {
     move |mut menu, _, cx| {
         for a in NewAction::ALL {
-            let label = format!("{}  {}", entity.read(cx).i18n.t(a.label_key()), a.hint());
+            let label = format!("{}  {}", entity.read(cx).i18n.t(a.label_key()), a.hint()).trim_end().to_string();
             let e = entity.clone();
             menu = menu.item(PopupMenuItem::new(label).on_click(move |_, window, cx| e.update(cx, |m, cx| a.run(m, window, cx))));
         }
@@ -71,7 +76,7 @@ pub(super) fn new_button(label: String, p: Pal, menu: impl Fn(PopupMenu, &mut Wi
 }
 
 /// The redesigned layout's menu button: the big "New chat" row below is the obvious start, so this one is the quiet
-/// "more ways to start" (project, folder) and does not repeat the plus.
+/// "more ways to start" (an idea, a project, a folder); "Start from an idea" (card #624) lives here, next to the "New chat" row.
 pub(super) fn more_button(label: String, p: Pal, menu: impl Fn(PopupMenu, &mut Window, &mut Context<PopupMenu>) -> PopupMenu + 'static) -> AnyElement {
     Button::new("sb-new").ghost().small().tooltip(label).child(icon(ph!("folder-plus"), IC_MD, p.muted)).dropdown_menu(menu).into_any_element()
 }
@@ -229,7 +234,7 @@ mod tests {
         assert!(vcx.debug_bounds("sb-search-wrap").is_some(), "search kept");
         for lang in [moe_i18n::Lang::En, moe_i18n::Lang::PtBr] {
             let i = moe_i18n::I18n::new(lang);
-            for k in ["new-menu", "new-menu-chat", "new-project", "new-menu-folder"] {
+            for k in ["new-menu", "create-menu", "new-menu-chat", "new-project", "new-menu-folder"] {
                 assert_ne!(i.t(k), k, "{} has {k}", lang.code());
             }
         }

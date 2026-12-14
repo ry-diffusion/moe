@@ -6,6 +6,8 @@
 
 pub mod exit;
 pub mod mirror;
+pub mod avatar;
+pub mod avatar_art;
 pub mod last_view;
 pub mod motion;
 pub mod nav;

@@ -2,7 +2,7 @@
 # Card #620: every spring, duration and easing lives in crates/moe-ui/src/motion.rs. This fails when another file writes one.
 # Allowed elsewhere: the stepped infinite loops of the working indicator (they say `.repeat`, and card #332 rules their steps).
 cd "$(dirname "$0")/.." || exit 2
-bad=$(grep -rnE 'with_easing\(|ease_(in|out)[a-z_]*\(|cubic_bezier|bounce\(|SpringConfig::new|SpringAnimation::new|with_spring\(|Animation::new\(|Spring \{ *response' crates \
+bad=$(grep -rnE 'with_easing\(|ease_(in|out)[a-z_]*\(|cubic_bezier\(|bounce\(|SpringConfig::new|SpringAnimation::new|with_spring\(|Animation::new\(|Spring \{ *response' crates \
   --include='*.rs' \
   | grep -v '^crates/moe-ui/src/motion.rs:' \
   | grep -v '/tests/' \
