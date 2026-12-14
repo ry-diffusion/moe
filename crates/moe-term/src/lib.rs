@@ -267,9 +267,10 @@ impl Drop for Term {
         #[cfg(unix)]
         if let Some(pid) = self.pid {
             let pid = pid as i32;
-            raw::kill_all(pid, -1);
+            raw::freeze(pid, -1);
             let tx = self.notifier.0.clone();
             let spawned = std::thread::Builder::new().name("moe-term-stop".into()).spawn(move || {
+                raw::kill_tree(pid);
                 let end = std::time::Instant::now() + std::time::Duration::from_secs(10);
                 while !raw::gone(pid) && std::time::Instant::now() < end {
                     std::thread::sleep(std::time::Duration::from_millis(5));

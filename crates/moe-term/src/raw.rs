@@ -145,12 +145,13 @@ mod imp {
             let pty = unsafe { ManuallyDrop::take(&mut self.pty) };
             // SAFETY: the fd is the PTY master `pty` owns.
             let fg = unsafe { libc::tcgetpgrp(pty.file().as_raw_fd()) };
-            kill_all(pid, fg);
+            freeze(pid, fg);
             let reaper = std::thread::Builder::new()
                 .name("moe-term-reaper".into())
                 .spawn(move || reap(pty, pid));
             if let Err(e) = reaper {
-                tracing::warn!(pid, error = %e, "no thread to reap the shell; the PTY layer will");
+                tracing::warn!(pid, error = %e, "no thread to reap the shell; killing it here");
+                kill_all(pid, -1);
             }
         }
     }
@@ -166,6 +167,53 @@ mod imp {
             libc::killpg(pid, libc::SIGKILL);
             libc::kill(pid, libc::SIGKILL);
         }
+    }
+
+    /// Stops the shell where it stands (it cannot start or hang up jobs now) and kills the foreground job's group: instant, no wait.
+    /// The reaper then finishes with [`kill_tree`]; nothing in between can run.
+    pub(crate) fn freeze(pid: i32, fg: i32) {
+        // SAFETY: plain signals to our own child and a group of its session.
+        unsafe {
+            if fg > 1 && fg != pid {
+                libc::killpg(fg, libc::SIGKILL);
+            }
+            libc::kill(pid, libc::SIGSTOP);
+        }
+    }
+
+    /// SIGKILL to every descendant of the (frozen) shell, then to its group and the shell itself. Jobs a job-controlling shell put in
+    /// groups of their own are in no group `kill_all` signals, and a killed shell cannot hang them up; they are found by parentage,
+    /// which only holds while the shell lives. Meant for a reaper thread: it runs `ps`.
+    pub(crate) fn kill_tree(pid: i32) {
+        let out = std::process::Command::new("ps")
+            .args(["-axo", "pid=,ppid="])
+            .stderr(std::process::Stdio::null())
+            .output();
+        match out {
+            Ok(o) => {
+                let text = String::from_utf8_lossy(&o.stdout);
+                let pairs: Vec<(i32, i32)> = text
+                    .lines()
+                    .filter_map(|l| {
+                        let mut it = l.split_whitespace();
+                        Some((it.next()?.parse().ok()?, it.next()?.parse().ok()?))
+                    })
+                    .collect();
+                let mut found = vec![pid];
+                let mut i = 0;
+                while i < found.len() {
+                    let parent = found[i];
+                    found.extend(pairs.iter().filter(|(_, pp)| *pp == parent).map(|(c, _)| *c));
+                    i += 1;
+                }
+                for p in found.into_iter().skip(1) {
+                    // SAFETY: SIGKILL to a descendant of our own child.
+                    unsafe { libc::kill(p, libc::SIGKILL) };
+                }
+            }
+            Err(e) => tracing::warn!(pid, error = %e, "ps failed; background jobs may outlive the terminal"),
+        }
+        kill_all(pid, -1);
     }
 
     /// True once the child is gone or a zombie, without reaping it (so the PTY layer's `wait` still owns the reaping).
@@ -187,6 +235,7 @@ mod imp {
     /// Reads the master dry until the shell is gone, then drops the PTY (its `wait` returns).
     fn reap(pty: tty::Pty, pid: i32) {
         let mut buf = [0u8; 16 * 1024];
+        kill_tree(pid);
         loop {
             if gone(pid) {
                 break;
@@ -205,7 +254,7 @@ mod imp {
 #[cfg(unix)]
 pub use imp::RawPty;
 #[cfg(unix)]
-pub(crate) use imp::{gone, kill_all};
+pub(crate) use imp::{freeze, gone, kill_tree};
 
 /// Not available off Unix.
 #[cfg(not(unix))]
