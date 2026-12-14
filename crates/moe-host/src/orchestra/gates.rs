@@ -867,6 +867,12 @@ mod tests {
         use std::sync::Arc;
         const GB: u64 = 1 << 30;
         let _q = queue_test_lock();
+        // A gate of another test in this binary (one that does not take the queue lock) can hold a slot; wait for an idle queue so both
+        // slots are ours (seen in an integrate gate run: peak 1).
+        let idle_by = std::time::Instant::now() + Duration::from_secs(30);
+        while (gates_running() > 0 || gate_queue().waiting() > 0) && std::time::Instant::now() < idle_by {
+            std::thread::sleep(Duration::from_millis(20));
+        }
         let free = Arc::new(AtomicU64::new(40 * GB));
         let (now, peak) = (Arc::new(AtomicUsize::new(0)), Arc::new(AtomicUsize::new(0)));
         let rxs: Vec<_> = (0..2)

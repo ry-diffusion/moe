@@ -38,13 +38,12 @@ fn main() {
             let pk = key.verifying_key().to_bytes();
             {
                 use std::io::Write as _;
-                use std::os::unix::fs::OpenOptionsExt as _;
-                let mut f = std::fs::OpenOptions::new()
-                    .write(true)
-                    .create_new(true)
-                    .mode(0o600)
-                    .open(out)
-                    .expect("create the key file (it must not exist)");
+                let mut opts = std::fs::OpenOptions::new();
+                opts.write(true).create_new(true);
+                // The private key is readable by its owner only; Windows has no mode, the profile's ACL applies.
+                #[cfg(unix)]
+                std::os::unix::fs::OpenOptionsExt::mode(&mut opts, 0o600);
+                let mut f = opts.open(out).expect("create the key file (it must not exist)");
                 writeln!(f, "{}", STANDARD.encode(seed)).expect("write the key");
             }
             println!(

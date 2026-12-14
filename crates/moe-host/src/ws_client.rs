@@ -370,7 +370,7 @@ impl Ctx {
                 }
                 Ok(Message::Text(_)) => return Ended::Lost("the host sent a text frame (every frame is binary)".into()),
                 Ok(_) => heard = Instant::now(),
-                Err(tungstenite::Error::Io(e)) if matches!(e.kind(), std::io::ErrorKind::WouldBlock | std::io::ErrorKind::TimedOut) => {
+                Err(tungstenite::Error::Io(e)) if matches!(e.kind(), std::io::ErrorKind::WouldBlock | std::io::ErrorKind::TimedOut | std::io::ErrorKind::Interrupted) => {
                     if heard.elapsed() > SILENCE {
                         return Ended::Lost("the host went silent".into());
                     }
@@ -428,7 +428,7 @@ impl Ctx {
                 }
                 Ok(Message::Close(f)) => return Err(Ended::Lost(f.map_or_else(|| "closed before the welcome".into(), |f| f.reason.to_string()))),
                 Ok(_) => {}
-                Err(tungstenite::Error::Io(e)) if matches!(e.kind(), std::io::ErrorKind::WouldBlock | std::io::ErrorKind::TimedOut) => {
+                Err(tungstenite::Error::Io(e)) if matches!(e.kind(), std::io::ErrorKind::WouldBlock | std::io::ErrorKind::TimedOut | std::io::ErrorKind::Interrupted) => {
                     if Instant::now() > deadline {
                         return Err(Ended::Lost("no welcome in time".into()));
                     }
