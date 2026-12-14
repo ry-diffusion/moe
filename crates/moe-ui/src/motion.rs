@@ -36,6 +36,10 @@ pub const SMOOTH: Spring = Spring { response: 0.35, damping: 1.0 };
 /// ~0.25 s with a slight bounce, only where the gesture asks for it (a tool card's height).
 pub const SNAPPY: Spring = Spring { response: 0.25, damping: 0.85 };
 
+/// How long a live arrival keeps its entry wrapper: past the slowest spring's settle, so nothing is cut short, and short
+/// enough that a row scrolled back into view much later does not play again.
+pub const ENTER_WINDOW: Duration = Duration::from_millis(1500);
+
 /// The only fade under reduce motion.
 pub const REDUCED_FADE: Duration = Duration::from_millis(150);
 

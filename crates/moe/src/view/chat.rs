@@ -103,6 +103,15 @@ pub(crate) fn list_splice(old: usize, new: usize) -> Option<(usize, usize, usize
     Some((keep, old, new - keep))
 }
 
+/// The most rows that arriving together still count as live messages (more is a catch-up: a refetch, a paste of history).
+const MAX_ARRIVALS: usize = 2;
+
+/// The row indices (footer excluded) that a list going from `old` to `new` rows (footer included) just gained at its tail, when that
+/// is a live arrival worth a rise; `None` for a reset, a shrink, no change or a catch-up of many rows.
+pub(crate) fn arrivals(old: usize, new: usize) -> Option<std::ops::Range<usize>> {
+    (old >= 1 && new > old && new - old <= MAX_ARRIVALS).then(|| old - 1..new - 1)
+}
+
 impl Moe {
     /// The orchestrator's welcome: what it does, the board at a glance, ways to start.
     fn orchestrator_empty(&self, project: PathBuf, p: &Pal, cx: &mut Context<Self>) -> AnyElement {
@@ -266,6 +275,16 @@ impl Moe {
             }
         } else if let Some((at, old, new)) = list_splice(self.list.item_count(), count) {
             let _g = crate::slow::guard("list_splice");
+            if let Some(gained) = arrivals(old, count) {
+                // A message of yours or the agent's that just landed rises in; tool rows and the rest appear as before.
+                let now = std::time::Instant::now();
+                self.fresh_rows.borrow_mut().retain(|_, t| now.duration_since(*t) < moe_ui::motion::ENTER_WINDOW);
+                for &(start, _) in gained.filter_map(|ix| rows.get(ix)) {
+                    if matches!(self.items_of(s)[start], Item::User { .. } | Item::Agent { .. }) {
+                        self.fresh_rows.borrow_mut().insert((sid, start), now);
+                    }
+                }
+            }
             self.list.splice(at..old, new);
         }
         self.list_head = head;
@@ -290,9 +309,11 @@ impl Moe {
                 tracing::trace!(row = ix, of = rows.len(), "transcript row built");
                 let is_match = this.chat_find_open && this.chat_find_matches.contains(&ix);
                 let is_active_match = this.chat_find_open && this.chat_find_matches.get(this.chat_find_idx) == Some(&ix);
+                let fresh = rows.get(ix).is_some_and(|&(start, _)| this.fresh_rows.borrow().get(&(sid, start)).is_some_and(|t| t.elapsed() < moe_ui::motion::ENTER_WINDOW));
                 let inner = match rows.get(ix) {
                     Some(&(start, end)) => {
                         let row = this.chat_row(sid, start, end, ix == 0, &p, cx);
+                        let row = if fresh { moe_ui::motion::enter(div().w_full().child(row), eid("row-in", sid << 32 | start as u64), moe_ui::motion::Kind::Rise, cx) } else { row };
                         // The top row of a window that is not the whole transcript: scrolling here asks for the page before it.
                         if ix == 0 && this.ask_older(sid) { this.chat_older_header(row, &p) } else { row }
                     }
@@ -667,5 +688,16 @@ mod list_tests {
         assert_eq!(list_splice(5, 7), Some((4, 5, 3)));
         assert_eq!(list_splice(5, 3), Some((2, 5, 1)));
         assert_eq!(list_splice(0, 1), Some((0, 0, 1)));
+    }
+
+    #[test]
+    fn only_a_live_arrival_at_the_tail_is_animated() {
+        // 5 → 6: the old footer slot (row 4) became a row.
+        assert_eq!(arrivals(5, 6), Some(4..5));
+        assert_eq!(arrivals(5, 7), Some(4..6), "a message and the answer together");
+        assert_eq!(arrivals(5, 5), None);
+        assert_eq!(arrivals(5, 3), None, "a shrink");
+        assert_eq!(arrivals(5, 30), None, "a catch-up is not a live message");
+        assert_eq!(arrivals(0, 3), None);
     }
 }

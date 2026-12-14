@@ -1,0 +1,79 @@
+//! Card #620: a live message (yours or the agent's) rises in over the smooth spring, ends at rest and stops asking for frames;
+//! history opened or scrolled into view does not animate; Reduce motion keeps only the fade.
+
+use std::time::Duration;
+
+use moe_acp::AgentKind;
+use moe_core::{Item, Level};
+use moe_host::session::Session;
+
+use super::moe;
+
+fn setup(cx: &mut gpui::TestAppContext, reduce: bool) -> (gpui::Entity<crate::app::Moe>, &mut gpui::VisualTestContext, u64) {
+    cx.update(|cx| moe_ui::motion::Motion::set_reduce(cx, reduce));
+    let (m, vcx) = moe(cx);
+    let sid = m.update(vcx, |m, _| {
+        let id = m.with_host(|h| h.next_id.fetch_add(1, std::sync::atomic::Ordering::Relaxed));
+        let mut s = Session::new(id, AgentKind::Claude, "/m620".into(), Level::default());
+        s.key = format!("m620-{id}");
+        s.transcript_loaded = true;
+        for i in 0..3 {
+            s.t.push_user(format!("old question {i}"), vec![]);
+            s.t.items.push(Item::Agent { text: format!("old answer {i}"), images: vec![] });
+        }
+        m.with_host(move |h| h.sessions.push(s));
+        m.with_host(move |h| h.current = Some(id));
+        id
+    });
+    vcx.run_until_parked();
+    (m, vcx, sid)
+}
+
+fn frames_until_still(vcx: &mut gpui::VisualTestContext) -> usize {
+    for n in 0..400 {
+        vcx.executor().advance_clock(Duration::from_millis(16));
+        vcx.run_until_parked();
+        if vcx.update(gpui::Window::simulate_next_frame) == 0 {
+            return n;
+        }
+    }
+    panic!("the entry never finished");
+}
+
+#[gpui::test]
+fn history_does_not_animate_a_live_message_does(cx: &mut gpui::TestAppContext) {
+    let (m, vcx, sid) = setup(cx, false);
+    assert!(m.update(vcx, |m, _| m.fresh_rows.borrow().is_empty()), "opened history is not an arrival");
+    frames_until_still(vcx);
+
+    m.update(vcx, |m, _| {
+        let mut s = m.session_mut(sid).unwrap();
+        s.t.push_user("a new question".into(), vec![]);
+    });
+    m.update(vcx, |_, cx| cx.notify());
+    vcx.run_until_parked();
+    assert_eq!(m.update(vcx, |m, _| m.fresh_rows.borrow().len()), 1, "the new message is a live arrival");
+    // It animates for a few frames, then nothing is requested any more.
+    let n = frames_until_still(vcx);
+    assert!(n >= 3, "it animated over several frames, got {n}");
+    for _ in 0..20 {
+        vcx.executor().advance_clock(Duration::from_millis(100));
+        vcx.run_until_parked();
+        assert_eq!(vcx.update(gpui::Window::simulate_next_frame), 0, "no frame after it ended");
+    }
+}
+
+#[gpui::test]
+fn reduce_motion_still_marks_the_arrival_but_only_fades(cx: &mut gpui::TestAppContext) {
+    let (m, vcx, sid) = setup(cx, true);
+    frames_until_still(vcx);
+    m.update(vcx, |m, _| {
+        let mut s = m.session_mut(sid).unwrap();
+        s.t.push_user("q".into(), vec![]);
+        s.t.items.push(Item::Agent { text: "a new answer".into(), images: vec![] });
+    });
+    m.update(vcx, |_, cx| cx.notify());
+    vcx.run_until_parked();
+    assert_eq!(m.update(vcx, |m, _| m.fresh_rows.borrow().len()), 2, "the question and the answer");
+    frames_until_still(vcx);
+}
