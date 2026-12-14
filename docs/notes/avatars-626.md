@@ -102,7 +102,18 @@ mascot hops once (320 ms) when the pointer enters it; nothing under Reduce motio
 Contact sheet, committed as `avatars-643-sheet.png` (6 moods x 2 characters x 24, 48, 128 px): `AVATAR_SVG=/path/sheet.svg cargo test -p moe-ui dump_sheet --
 --ignored`, then `rsvg-convert sheet.svg -o sheet.png`.
 
-Idle CPU, measured like #636 (debug build, sandbox HOME, empty screen, 60 s after 25 s): 2.48 s of CPU in 60 s, 4.1% of
-a core, but the machine was at load average 185 (the #636 figure, 3.4-3.75%, was taken at load ~4), so the two are not
-comparable. The wake-up schedule is unchanged from #636 (same bursts, same frame rates), and each frame now builds
-about 8-20 paths instead of about 60.
+Idle CPU, measured like #636 (debug build, sandbox HOME, empty screen, window visible, 60 s after 25 s), final blob,
+three alternating pairs in one session: the build as it is, and the same build with the mascot's frame timer forced off
+(it never animates). CPU over 60 s, in % of one core (machine load average at the start of each run in brackets):
+
+| run | animated | never animates |
+|---|---|---|
+| 1 | 1.18 (45) | 4.08 (39) |
+| 2 | 3.70 (58) | 3.20 (18) |
+| 3 | 3.97 (20) | 3.32 (47) |
+| mean | 2.95 | 3.53 |
+
+The machine never got calm (load 18-58, other builds running), so the absolute numbers are noisy: the spread between
+runs is larger than any difference between the two columns. What the table does show is that the animated mascot is
+not above the one that never animates, and both sit in the #636 range (3.4-3.75%, taken at load ~4). The wake-up
+schedule is the #636 one (same bursts, same frame rates) and a frame now builds 3 to about 10 paths instead of about 60.
