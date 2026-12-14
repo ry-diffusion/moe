@@ -225,17 +225,18 @@ struct Look {
     ink: Hsla,
 }
 
-/// Moe is the blob of the logo in the app's accent; Fujoshi is the same blob in pink-lilac.
-fn look(who: Character, accent: Hsla) -> Look {
+/// Moe is the blob of the logo, a fixed orange (#d47554, the body of `assets/moe-mark.png`, not the theme's accent);
+/// Fujoshi is the same blob in pink-lilac.
+fn look(who: Character) -> Look {
     let ink = hsla(0.65, 0.4, 0.14, 1.);
     let body = match who {
-        Character::Moe => accent,
+        Character::Moe => gpui::rgb(0xd47554).into(),
         Character::Fujoshi => hsla(0.83, 0.55, 0.72, 1.),
     };
     Look {
         body,
         rim: Hsla {
-            l: (body.l * 0.62).clamp(0.12, 0.5),
+            l: body.l * 0.74,
             s: body.s.min(0.75),
             ..body
         },
@@ -262,8 +263,8 @@ fn blob() -> Vec<Seg> {
 }
 
 /// Every shape of one frame, back to front, in box units.
-pub fn shapes(who: Character, pose: &Pose, accent: Hsla, detail: Detail) -> Vec<Shape> {
-    let l = look(who, accent);
+pub fn shapes(who: Character, pose: &Pose, detail: Detail) -> Vec<Shape> {
+    let l = look(who);
     let st = Style::of(detail);
     let mut s = Scene {
         out: Vec::with_capacity(24),

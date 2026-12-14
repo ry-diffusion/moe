@@ -5,7 +5,7 @@
 use std::cell::RefCell;
 use std::collections::HashMap;
 
-use gpui::{AnyElement, AppContext as _, Context, Entity, Hsla, IntoElement as _};
+use gpui::{AnyElement, AppContext as _, Context, Entity, IntoElement as _};
 use moe_core::Item;
 use moe_proto::SessionRead;
 use moe_ui::avatar::{AvatarView, Character, Mood, still};
@@ -108,8 +108,8 @@ pub(crate) fn lead(shown: &[(Slot, f32)]) -> Option<Slot> {
 }
 
 impl Moe {
-    /// The live view for `slot`, created on first use. `who` and `accent` follow the conversation.
-    pub(super) fn avatar_view(&self, slot: Slot, who: Character, accent: Hsla, size: f32, cx: &mut Context<Self>) -> Entity<AvatarView> {
+    /// The live view for `slot`, created on first use. `who` follows the conversation.
+    pub(super) fn avatar_view(&self, slot: Slot, who: Character, size: f32, cx: &mut Context<Self>) -> Entity<AvatarView> {
         {
             let mut shown = self.avatars.shown.borrow_mut();
             if shown.is_empty() {
@@ -124,10 +124,10 @@ impl Moe {
         }
         let existing = self.avatars.views.borrow().get(&slot).cloned();
         if let Some(v) = existing {
-            v.update(cx, |v, cx| v.set_character(who, accent, cx));
+            v.update(cx, |v, cx| v.set_character(who, cx));
             return v;
         }
-        let v = cx.new(|cx| AvatarView::new(who, accent, size, cx));
+        let v = cx.new(|cx| AvatarView::new(who, size, cx));
         // A view born mid-turn starts where the turn is; the empty screen greets you.
         let start = match slot {
             Slot::Hero => Some(Mood::Happy),
@@ -192,12 +192,12 @@ impl Moe {
     }
 
     /// The avatar beside an answer: live (animating) for the newest answer of a session, a still frame for the rest.
-    pub(super) fn voice_avatar(&self, sid: u64, live: bool, who: Character, accent: Hsla, size: f32, cx: &mut Context<Self>) -> AnyElement {
+    pub(super) fn voice_avatar(&self, sid: u64, live: bool, who: Character, size: f32, cx: &mut Context<Self>) -> AnyElement {
         if live {
-            let v = self.avatar_view(Slot::Voice(sid), who, accent, size, cx);
+            let v = self.avatar_view(Slot::Voice(sid), who, size, cx);
             return v.into_any_element();
         }
-        still(who, Mood::Idle, accent, size).into_any_element()
+        still(who, Mood::Idle, size).into_any_element()
     }
 }
 

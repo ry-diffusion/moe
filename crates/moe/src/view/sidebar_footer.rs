@@ -67,9 +67,9 @@ impl FooterAction {
 impl Moe {
     /// The footer's avatar (cards #626 and #643): the mascot of the first bot, in place of the letter. It thinks while any
     /// conversation is working and goes back to idle (and eventually to sleep) when none is.
-    fn footer_avatar(&self, bot: &str, p: Pal, cx: &mut Context<Self>) -> AnyElement {
+    fn footer_avatar(&self, bot: &str, cx: &mut Context<Self>) -> AnyElement {
         let busy = self.sessions().all().any(moe_proto::SessionRead::working);
-        let v = self.avatar_view(super::avatars::Slot::Footer, moe_ui::avatar::Character::of_bot(bot), p.acc, 26., cx);
+        let v = self.avatar_view(super::avatars::Slot::Footer, moe_ui::avatar::Character::of_bot(bot), 26., cx);
         v.update(cx, |v, cx| {
             use moe_ui::avatar::Mood;
             if busy {
@@ -150,7 +150,7 @@ impl Moe {
                     .w_full()
                     .gap(z(8.))
                     .items_center()
-                    .child(self.footer_avatar(&bot, p, cx))
+                    .child(self.footer_avatar(&bot, cx))
                     .child(div().flex_1().min_w_0().truncate().text_size(z(13.5)).text_color(p.text).child(format!("{name} · {bot}")))
                     .child(icon(ph!("caret-down"), 11., p.muted)),
             )

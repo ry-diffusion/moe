@@ -1,5 +1,5 @@
 //! The bot avatar (card #626): a mascot drawn in code with a state machine behind it. Since card #643 it is the blob of
-//! the Moe logo (Moe in the accent, Fujoshi in pink-lilac with a monocle); the mood lives in the squash, the eyes and a bounce.
+//! the Moe logo (Moe in the logo's orange, Fujoshi in pink-lilac with a monocle); the mood lives in the squash, the eyes and a bounce.
 //!
 //! [`AvatarState`] is pure (no window, no clock): feed it events and `step(dt)`, read a [`Pose`]. Every expression
 //! channel is a [`SpringValue`] on [`SMOOTH`] or [`SNAPPY`] from `motion.rs`, so a change of mood in mid-flight
@@ -521,12 +521,12 @@ fn build(shape: &Shape, origin: gpui::Point<gpui::Pixels>, k: f32) -> Option<Pat
 /// The built paths of one frame, in window coordinates, with what they were built from.
 #[derive(Default)]
 struct Built {
-    key: Option<(Character, Hsla, Pose, gpui::Point<gpui::Pixels>, f32)>,
+    key: Option<(Character, Pose, gpui::Point<gpui::Pixels>, f32)>,
     paths: Vec<(Path, Hsla)>,
 }
 
 /// The tessellated paths of the rest frame (card #636), shared with the paint closure: while the pose, the character,
-/// the accent and the place on screen stay the same, a re-render paints these again instead of tessellating again.
+/// the place on screen stay the same, a re-render paints these again instead of tessellating again.
 #[derive(Clone, Default)]
 pub struct RestPaths {
     built: Rc<RefCell<Built>>,
@@ -540,11 +540,11 @@ impl RestPaths {
     }
 }
 
-fn paint_scene(who: Character, pose: Pose, accent: Hsla, bounds: gpui::Bounds<gpui::Pixels>, window: &mut Window, cache: Option<&RestPaths>) {
+fn paint_scene(who: Character, pose: Pose, bounds: gpui::Bounds<gpui::Pixels>, window: &mut Window, cache: Option<&RestPaths>) {
     let side = f32::from(bounds.size.width.min(bounds.size.height));
     let k = side / 100.;
     let origin = point(bounds.origin.x + (bounds.size.width - px(side)) * 0.5, bounds.origin.y + (bounds.size.height - px(side)) * 0.5);
-    let key = (who, accent, pose, origin, side);
+    let key = (who, pose, origin, side);
     if let Some(c) = cache {
         let b = c.built.borrow();
         if b.key.as_ref() == Some(&key) {
@@ -555,7 +555,7 @@ fn paint_scene(who: Character, pose: Pose, accent: Hsla, bounds: gpui::Bounds<gp
         }
     }
     let mut built = Vec::new();
-    for shape in shapes(who, &pose, accent, Detail::for_size(side)) {
+    for shape in shapes(who, &pose, Detail::for_size(side)) {
         let color = match shape.paint {
             Paint::Fill(c) | Paint::Stroke(c, _) => c,
         };
@@ -574,19 +574,18 @@ fn paint_scene(who: Character, pose: Pose, accent: Hsla, bounds: gpui::Bounds<gp
 }
 
 /// One frame of `pose`, `size` points square.
-pub fn pose_element(who: Character, pose: Pose, accent: Hsla, size: f32) -> impl IntoElement {
-    div().size(px(size)).flex_none().child(canvas(|_, _, _| (), move |bounds, (), window, _| paint_scene(who, pose, accent, bounds, window, None)).size_full())
+pub fn pose_element(who: Character, pose: Pose, size: f32) -> impl IntoElement {
+    div().size(px(size)).flex_none().child(canvas(|_, _, _| (), move |bounds, (), window, _| paint_scene(who, pose, bounds, window, None)).size_full())
 }
 
 /// A fixed expression, no timers: for old messages.
-pub fn still(who: Character, mood: Mood, accent: Hsla, size: f32) -> impl IntoElement {
-    pose_element(who, still_pose(mood), accent, size)
+pub fn still(who: Character, mood: Mood, size: f32) -> impl IntoElement {
+    pose_element(who, still_pose(mood), size)
 }
 
 /// The live avatar: owns the state machine and its timer.
 pub struct AvatarView {
     who: Character,
-    accent: Hsla,
     size: f32,
     state: AvatarState,
     /// A timer task is alive (it steps frames, or sleeps until the next burst).
@@ -608,10 +607,10 @@ enum Tick {
 }
 
 impl AvatarView {
-    pub fn new(who: Character, accent: Hsla, size: f32, cx: &mut Context<Self>) -> Self {
+    pub fn new(who: Character, size: f32, cx: &mut Context<Self>) -> Self {
         let mut state = AvatarState::new(0x9E37_79B9 ^ ((who as u64 + 1) * 7919));
         state.set_reduced(Motion::reduce(cx));
-        Self { who, accent, size, state, ticking: false, resting: false, epoch: 0, frames: 0, rest_paths: RestPaths::default(), visibility: None }
+        Self { who, size, state, ticking: false, resting: false, epoch: 0, frames: 0, rest_paths: RestPaths::default(), visibility: None }
     }
 
     pub fn mood(&self) -> Mood {
@@ -688,10 +687,9 @@ impl AvatarView {
         }
     }
 
-    pub fn set_character(&mut self, who: Character, accent: Hsla, cx: &mut Context<Self>) {
-        if self.who != who || self.accent != accent {
+    pub fn set_character(&mut self, who: Character, cx: &mut Context<Self>) {
+        if self.who != who {
             self.who = who;
-            self.accent = accent;
             cx.notify();
         }
     }
@@ -771,21 +769,16 @@ impl Render for AvatarView {
             }));
         }
         self.ensure_ticking(window, cx);
-        let (who, accent, pose) = (self.who, self.accent, self.state.pose());
+        let (who, pose) = (self.who, self.state.pose());
         // At rest the same frame is painted again and again: keep its tessellation.
         let cache = (self.state.at_rest() || self.state.is_reduced()).then(|| self.rest_paths.clone());
-        div().size(px(self.size)).flex_none().child(canvas(|_, _, _| (), move |bounds, (), window, _| paint_scene(who, pose, accent, bounds, window, cache.as_ref())).size_full())
+        div().size(px(self.size)).flex_none().child(canvas(|_, _, _| (), move |bounds, (), window, _| paint_scene(who, pose, bounds, window, cache.as_ref())).size_full())
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use gpui::hsla;
-
-    fn accent() -> Hsla {
-        hsla(0.6, 0.8, 0.55, 1.)
-    }
 
     fn run(s: &mut AvatarState, secs: f32) {
         for _ in 0..(secs * 30.) as usize {
@@ -799,7 +792,7 @@ mod tests {
     fn every_mood_draws_something_for_both_characters() {
         for who in [Character::Moe, Character::Fujoshi] {
             for m in MOODS {
-                let sh = shapes(who, &still_pose(m), accent(), Detail::Full);
+                let sh = shapes(who, &still_pose(m), Detail::Full);
                 assert!(sh.len() >= 6, "{who:?} {m:?} drew {} shapes", sh.len());
                 for shape in &sh {
                     for seg in &shape.segs {
@@ -819,12 +812,12 @@ mod tests {
     fn moods_look_different_and_characters_too() {
         let mut seen = Vec::new();
         for m in MOODS {
-            let sh = shapes(Character::Moe, &still_pose(m), accent(), Detail::Full);
+            let sh = shapes(Character::Moe, &still_pose(m), Detail::Full);
             assert!(!seen.contains(&sh), "{m:?} looks like another mood");
             seen.push(sh);
         }
         for m in MOODS {
-            assert_ne!(shapes(Character::Moe, &still_pose(m), accent(), Detail::Full), shapes(Character::Fujoshi, &still_pose(m), accent(), Detail::Full), "{m:?}");
+            assert_ne!(shapes(Character::Moe, &still_pose(m), Detail::Full), shapes(Character::Fujoshi, &still_pose(m), Detail::Full), "{m:?}");
         }
     }
 
@@ -832,7 +825,7 @@ mod tests {
     fn only_fujoshi_gets_hearts_and_a_monocle() {
         let happy = Pose { hearts: 1., ..still_pose(Mood::Happy) };
         let none = Pose { hearts: 0., ..happy };
-        let n = |who, p: &Pose| shapes(who, p, accent(), Detail::Full).len();
+        let n = |who, p: &Pose| shapes(who, p, Detail::Full).len();
         assert_eq!(n(Character::Moe, &happy), n(Character::Moe, &none), "Moe has no hearts");
         assert!(n(Character::Fujoshi, &happy) >= n(Character::Fujoshi, &none) + 3, "Fujoshi floats three hearts");
         assert!(n(Character::Fujoshi, &none) > n(Character::Moe, &none), "the monocle is hers");
@@ -841,7 +834,7 @@ mod tests {
     #[test]
     fn the_small_drawing_is_its_own_with_a_thicker_outline() {
         let width = |d| {
-            shapes(Character::Moe, &still_pose(Mood::Idle), accent(), d)
+            shapes(Character::Moe, &still_pose(Mood::Idle), d)
                 .iter()
                 .find_map(|s| match s.paint {
                     Paint::Stroke(_, w) => Some(w),
@@ -860,8 +853,8 @@ mod tests {
         for who in [Character::Moe, Character::Fujoshi] {
             for m in MOODS {
                 assert_ne!(
-                    shapes(who, &still_pose(m), accent(), Detail::Small),
-                    shapes(who, &still_pose(m), accent(), Detail::Full),
+                    shapes(who, &still_pose(m), Detail::Small),
+                    shapes(who, &still_pose(m), Detail::Full),
                     "{who:?} {m:?}"
                 );
             }
@@ -1184,7 +1177,7 @@ mod tests {
                 let mut y = row as f32 * block + 6.;
                 for size in [128., 48., 24.] {
                     out += &format!("<g transform='translate({},{y}) scale({})'>", col as f32 * cw + 10., size / 100.);
-                    for sh in shapes(who, &st.pose(), accent(), Detail::for_size(size)) {
+                    for sh in shapes(who, &st.pose(), Detail::for_size(size)) {
                         let d: String = sh
                             .segs
                             .iter()
@@ -1215,7 +1208,7 @@ mod tests {
 
     #[gpui::test]
     fn the_view_rests_between_bursts_and_keeps_its_tessellation(cx: &mut TestAppContext) {
-        let (view, vcx) = cx.add_window_view(|_, cx| AvatarView::new(Character::Moe, accent(), 48., cx));
+        let (view, vcx) = cx.add_window_view(|_, cx| AvatarView::new(Character::Moe, 48., cx));
         let ents = view.clone();
         let mut at_rest = 0;
         let f0 = ents.read_with(vcx, |v, _| v.frames());
@@ -1255,7 +1248,7 @@ mod tests {
 
     #[gpui::test]
     fn the_view_ticks_while_visible_and_stops_when_reduced(cx: &mut TestAppContext) {
-        let (view, vcx) = cx.add_window_view(|_, cx| AvatarView::new(Character::Moe, accent(), 48., cx));
+        let (view, vcx) = cx.add_window_view(|_, cx| AvatarView::new(Character::Moe, 48., cx));
         let ents = view.clone();
         ents.update(vcx, |v, cx| v.set_mood(Mood::Thinking, cx));
         let f0 = ents.read_with(vcx, |v, _| v.frames());
