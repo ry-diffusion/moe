@@ -842,7 +842,7 @@ mod tests {
                 Seg::C(a, b, c) => vec![a.1, b.1, c.1],
                 Seg::Z => vec![],
             }).collect();
-            (sh.len(), ys.iter().cloned().fold(f32::MIN, f32::max) - ys.iter().cloned().fold(f32::MAX, f32::min))
+            (sh.len(), ys.iter().copied().fold(f32::MIN, f32::max) - ys.iter().copied().fold(f32::MAX, f32::min))
         };
         assert_eq!(tall(Detail::Small).0, 3, "blob + two pills");
         assert!(tall(Detail::Small).1 > tall(Detail::Full).1, "bigger pills when small");
