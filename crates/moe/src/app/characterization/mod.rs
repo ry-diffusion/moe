@@ -17,6 +17,7 @@ mod mirror;
 mod mirror_612;
 mod frame_cost;
 mod wrap_592;
+mod last_view_625;
 mod nav;
 mod render_waits;
 mod open_long;
@@ -185,19 +186,37 @@ pub(crate) fn moe(cx: &mut TestAppContext) -> (Entity<Moe>, &mut VisualTestConte
     cx.update(gpui::component::init);
     // `save_pending` backs the database up into the data dir the first time; mark it done so a test never writes there.
     moe_host::store::with("test: no pending backup", |db| db.set_setting("pending_backup", "test"));
+    // The screen another test left (card #625) is not where this one starts: a launch would open it.
+    moe_host::store::set_setting("test: no last view", "last_view", "");
+    moe_host::store::flush();
+    let (view, vcx) = launch(cx);
+    // Sessions other tests saved into the shared database are not this test's.
+    view.update(vcx, |m, _| {
+        m.with_host(move |h| h.sessions.clear());
+        m.with_host(move |h| h.current = None);
+        m.nav = moe_ui::nav::Nav::default();
+        m.restore_scroll = None;
+    });
+    vcx.run_until_parked();
+    (view, vcx)
+}
+
+/// Another run of Moe on the same database (card #625): what the first run saved is what this one starts from. The previous window must
+/// not be used afterwards; nothing is cleared, so the launch restores what the last run left.
+pub(crate) fn restart(cx: &mut TestAppContext) -> (Entity<Moe>, &mut VisualTestContext) {
+    moe_host::store::flush();
+    let (view, vcx) = launch(cx);
+    vcx.run_until_parked();
+    (view, vcx)
+}
+
+fn launch(cx: &mut TestAppContext) -> (Entity<Moe>, &mut VisualTestContext) {
     let (view, vcx) = cx.add_window_view(Moe::new);
     // The launch load of this `Moe` (sessions, pending queues, transcripts) lands on its own, from a background read: when it does,
     // `finish_launch` delivers and saves the queues of what it restored. Left to land mid-test, it saves another test's leftovers over
     // this one's queue (card #549). Wait for it here, on a channel the shell's own notify answers (no sleep): from here on the entity is
     // quiet until the test moves it.
     wait_for_launch(&view, vcx);
-    // Sessions other tests saved into the shared database are not this test's.
-    view.update(vcx, |m, _| {
-        m.with_host(move |h| h.sessions.clear());
-        m.with_host(move |h| h.current = None);
-        m.nav = moe_ui::nav::Nav::default();
-    });
-    vcx.run_until_parked();
     (view, vcx)
 }
 

@@ -232,6 +232,7 @@ impl Moe {
             return v_flex().flex_1().items_center().justify_center().child(div().text_color(p.muted).child(self.i18n.t("loading-conversation"))).into_any_element();
         }
         let win = self.items_of(s);
+        let (n_items, skey) = (win.len(), s.key().to_string());
         if win.is_empty() && !s.connecting() {
             return self.hero(p, cx);
         }
@@ -269,6 +270,7 @@ impl Moe {
             self.list.splice(at..old, new);
         }
         self.list_head = head;
+        self.apply_restore_scroll(sid, &rows, n_items);
         if self.chat_find_open && self.chat_find_wait {
             // ⌘F looks through the whole transcript: fetch the older pages (one at a time) and search again when they are all here.
             if !self.ask_older(sid) {
@@ -278,6 +280,9 @@ impl Moe {
         }
         // Scrolling up drops the tail-follow (list does it); reaching the bottom again brings it back.
         self.follow = self.list.is_following_tail();
+        if let Some(mark) = self.scroll_mark_of(&rows, n_items) {
+            self.note_scroll(&skey, mark, cx);
+        }
         let p_copy = p;
         let tip_latest = self.i18n.t("chat-latest");
         // Only the rows in (or near) the viewport are built, so a long transcript costs what's visible.

@@ -25,6 +25,7 @@ pub(crate) mod watchers;
 mod connect;
 mod host_changes;
 mod host_door;
+mod last_view;
 mod load;
 mod optimistic;
 pub mod mirror;
@@ -43,6 +44,8 @@ mod settings_write;
 mod sleep;
 /// The setting that holds the back/forward history across restarts.
 const NAV_KEY: &str = "nav_history";
+/// The setting that holds the screen and scroll position to come back to at launch (card #625).
+const LAST_VIEW_KEY: &str = "last_view";
 
 mod board_write;
 mod write;
@@ -132,6 +135,13 @@ pub struct Moe {
     pub boot_started: Instant,
     /// Back/forward through the screens visited: sessions, boards and the new chat (card #450).
     pub(crate) nav: moe_ui::nav::Nav,
+    /// The screen and scroll of the last run, waiting for the launch load to finish before it is shown (card #625).
+    pub(crate) restore_view: Option<moe_ui::last_view::LastView>,
+    /// Scroll to apply once the restored session's rows are built (the key it belongs to, and the mark).
+    pub(crate) restore_scroll: Option<(u64, moe_ui::last_view::ScrollMark)>,
+    /// Where the chat on screen is scrolled now, and whether a debounced write of it is already scheduled.
+    pub(crate) scroll_mark: Option<(String, moe_ui::last_view::ScrollMark)>,
+    pub(crate) scroll_save_pending: bool,
     pub view_mode: TranscriptView,
     /// Session whose title is being edited, and its input.
     pub renaming: Option<u64>,
@@ -385,6 +395,10 @@ impl Moe {
             booting: true,
             boot_started: Instant::now(),
             nav: moe_ui::nav::Nav::decode(&moe_host::store::setting(NAV_KEY).unwrap_or_default()),
+            restore_view: moe_host::store::setting(LAST_VIEW_KEY).and_then(|t| moe_ui::last_view::LastView::decode(&t)),
+            restore_scroll: None,
+            scroll_mark: None,
+            scroll_save_pending: false,
             view_mode: TranscriptView::Normal,
             renaming: None,
             rename_input: cx.new(|cx| gpui::component::input::InputState::new(window, cx)),
