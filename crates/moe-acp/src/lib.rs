@@ -142,6 +142,9 @@ pub struct Client {
     sock: Option<UnixStream>,
     next: AtomicU64,
     seq: AtomicU64,
+    /// Events this client put on its channel (card #650): the Host compares it with the events it took, so a turn's end waits for
+    /// the last chunks the reader dispatched before the reply.
+    emitted: AtomicU64,
     pending: Pending,
     /// Set once the agent is gone: later requests fail at once instead of waiting for a reply that cannot come.
     closed: AtomicBool,
@@ -217,7 +220,7 @@ impl Client {
 
     fn new(writer: Box<dyn Write + Send>, child: Option<Child>, sock: Option<UnixStream>, first_id: u64, seq: u64) -> Arc<Self> {
         let (outbox, queue) = std::sync::mpsc::channel();
-        let client = Arc::new(Client { outbox, broken: std::sync::atomic::AtomicBool::new(false), child: Mutex::new(child), sock, next: AtomicU64::new(first_id), seq: AtomicU64::new(seq), pending: Mutex::new(HashMap::new()), closed: AtomicBool::new(false) });
+        let client = Arc::new(Client { outbox, broken: std::sync::atomic::AtomicBool::new(false), child: Mutex::new(child), sock, next: AtomicU64::new(first_id), seq: AtomicU64::new(seq), emitted: AtomicU64::new(0), pending: Mutex::new(HashMap::new()), closed: AtomicBool::new(false) });
         let weak = Arc::downgrade(&client);
         let sock = client.sock.as_ref().and_then(|s| s.try_clone().ok());
         std::thread::Builder::new().name("moe-acp-write".into()).spawn(move || {
@@ -410,6 +413,11 @@ impl Client {
         self.request("_moe/change_steer", json!({"sessionId": session_id, "messageId": message, "now": now}))
     }
 
+    /// How many events this client has put on its channel so far.
+    pub fn events_emitted(&self) -> u64 {
+        self.emitted.load(Ordering::SeqCst)
+    }
+
     pub fn cancel(&self, session_id: &str) {
         self.notify("session/cancel", json!({"sessionId": session_id}));
     }
@@ -467,7 +475,7 @@ fn pump(weak: &Weak<Client>, events: &mpsc::UnboundedSender<Event>, reader: impl
         match seq {
             Some(s) => {
                 client.seq.store(s, Ordering::Relaxed);
-                let _ = events.unbounded_send(Event::Seq(s));
+                emit(&client, events, Event::Seq(s));
             }
             None => {
                 client.seq.fetch_add(1, Ordering::Relaxed);
@@ -489,7 +497,23 @@ fn finish(weak: &Weak<Client>, events: &mpsc::UnboundedSender<Event>, tail: Stri
         }
     }
     tracing::info!(stderr_tail = %tail.lines().last().unwrap_or_default(), "agent exited");
-    let _ = events.unbounded_send(Event::Exited(tail));
+    match weak.upgrade() {
+        Some(c) => {
+            emit(&c, events, Event::Exited(tail));
+        }
+        None => {
+            let _ = events.unbounded_send(Event::Exited(tail));
+        }
+    }
+}
+
+/// Puts `ev` on the channel and counts it (card #650). False when nobody listens anymore.
+fn emit(client: &Client, events: &mpsc::UnboundedSender<Event>, ev: Event) -> bool {
+    let sent = events.unbounded_send(ev).is_ok();
+    if sent {
+        client.emitted.fetch_add(1, Ordering::SeqCst);
+    }
+    sent
 }
 
 /// Routes one message from the agent. Returns false when nobody listens anymore.
@@ -497,8 +521,8 @@ fn dispatch(weak: &Weak<Client>, events: &mpsc::UnboundedSender<Event>, msg: Val
     let Some(client) = weak.upgrade() else { return false };
     let method = msg.get("method").and_then(Value::as_str);
     match (method, msg.get("id")) {
-        (Some("session/update"), None) => events.unbounded_send(Event::Update(msg["params"].clone())).is_ok(),
-        (Some("session/request_permission"), Some(id)) => events.unbounded_send(Event::Permission { id: id.clone(), params: msg["params"].clone() }).is_ok(),
+        (Some("session/update"), None) => emit(&client, events, Event::Update(msg["params"].clone())),
+        (Some("session/request_permission"), Some(id)) => emit(&client, events, Event::Permission { id: id.clone(), params: msg["params"].clone() }),
         // We advertise no fs/terminal capabilities, so anything else is unexpected.
         (Some(m), Some(id)) => {
             tracing::warn!(method = m, "agent made a request moe does not handle");
@@ -508,7 +532,7 @@ fn dispatch(weak: &Weak<Client>, events: &mpsc::UnboundedSender<Event>, msg: Val
         (Some(_), None) => true,
         (None, Some(id)) => {
             let Some(tx) = id.as_u64().and_then(|id| client.pending.lock().unwrap().remove(&id)) else {
-                return events.unbounded_send(Event::Orphan(msg)).is_ok();
+                return emit(&client, events, Event::Orphan(msg));
             };
             let r = match msg.get("error") {
                 Some(e) => Err(AcpError::Rpc { code: e["code"].as_i64().unwrap_or(0), message: error_text(e) }),

@@ -149,9 +149,11 @@ impl Host {
                 }
                 tracing::info!(sid, "prompt sent");
                 let r = moe_acp::flat(client.prompt(&acp, blocks, meta).await);
+                // Every event the reader put on the channel before the reply (card #650): the end of the turn waits for them to be taken.
+                let emitted = client.events_emitted();
                 me.post_named("turn_result", move |h| {
                     if is_current_connection(&h.sessions, sid, generation) {
-                        h.turn_ended(sid, r);
+                        h.turn_result(sid, generation, emitted, r);
                     }
                 });
             })
@@ -161,6 +163,7 @@ impl Host {
 
     /// A turn ended (the agent answered, failed, or was closed locally): everything that follows it runs here, on the actor (card #534).
     pub fn turn_ended(&mut self, sid: u64, result: Result<Value, AcpError>) {
+        self.turn_wait.drop_held(sid);
         self.turn_done(sid, result);
         self.bot_turn_done(sid);
         self.changes.notify(Change::Sessions);

@@ -12,7 +12,7 @@ use futures::channel::oneshot;
 use moe_host::actor::HostHandle;
 
 use crate::ask::Ask as _;
-use moe_host::connect::{Applied, is_current_connection};
+use moe_host::connect::Applied;
 use moe_host::host::{Change, Host};
 use moe_host::work::Done;
 use moe_proto::SessionRead as _;
@@ -186,11 +186,8 @@ fn listen(h: &HostHandle, sid: u64, generation: u64, mut events: futures::channe
                 // Awaited, not `Ask::call`: this is already inside `block_on`, and a nested one panics (card #604: every agent event of a daemon
                 // session took this path, so the listener died on the first one and the session ended with "agent exited").
                 let step = h.call_async("agent_event", move |host| {
-                    if !is_current_connection(&host.sessions, sid, generation) {
-                        return None;
-                    }
-                    let effects = host.observe_agent_event(sid, &ev);
-                    let applied = host.take_agent_event_ending_turns(sid, ev, host.i18n.lang);
+                    // `take_event` also counts the event, so a turn's end waits for the chunks the reader sent before it (card #650).
+                    let (effects, applied) = host.take_event(sid, generation, ev, host.i18n.lang)?;
                     if matches!(applied, Applied::Taken { retry_connect: true }) {
                         host.send_queued(sid);
                     }
@@ -214,6 +211,34 @@ fn listen(h: &HostHandle, sid: u64, generation: u64, mut events: futures::channe
 mod tests {
     use super::*;
     use moe_host::actor::HostActor;
+
+    /// Card #650: the listener counts the events it folds, so a turn whose reply carries the Client's count closes as soon as the chunks
+    /// are taken, not at the 2 s safety limit.
+    #[test]
+    fn a_daemon_turn_with_chunks_does_not_wait_for_the_safety_limit() {
+        let mut host = Host::new();
+        let mut s = moe_host::session::Session::new(1, moe_acp::AgentKind::Claude, std::env::temp_dir(), moe_core::Level::Off);
+        s.running = true;
+        s.turn_started = Some(std::time::Instant::now());
+        s.t.push_user("oi".into(), vec![]);
+        let generation = s.connection.generation();
+        host.sessions.push(s);
+        let actor = HostActor::start(host);
+        let h = actor.handle();
+        let (tx, rx) = futures::channel::mpsc::unbounded();
+        listen(&h, 1, generation, rx);
+        let chunk = |t: &str| moe_acp::Event::Update(serde_json::json!({"update": {"sessionUpdate": "agent_message_chunk", "content": {"type": "text", "text": t}}}));
+        tx.unbounded_send(chunk("uma ")).unwrap();
+        tx.unbounded_send(chunk("resposta")).unwrap();
+        let start = std::time::Instant::now();
+        h.post(move |host| host.turn_result(1, generation, 2, Ok(serde_json::json!({"stopReason": "end_turn"}))));
+        while h.test_read("running", |host| host.sessions[0].running).unwrap() {
+            assert!(start.elapsed() < std::time::Duration::from_millis(1500), "the turn waited for the safety limit");
+            std::thread::sleep(std::time::Duration::from_millis(10));
+        }
+        let texts = h.test_read("texts", |host| host.sessions[0].t.items.iter().filter(|i| matches!(i, moe_core::Item::Agent { .. })).count()).unwrap();
+        assert_eq!(texts, 1);
+    }
 
     /// Card #602: a move applied on the Host (the database changes, `board_dirty` is parked) shows in the daemon's board cache, the lanes a
     /// `board_list` and the hub answer from, without anything else reloading it. The in-memory store; no moe.db is touched.
