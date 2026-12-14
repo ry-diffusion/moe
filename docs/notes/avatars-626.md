@@ -84,3 +84,23 @@ position, so a re-render at rest paints the same paths instead of tessellating a
 Measured (debug build, sandbox HOME, empty screen, window visible, machine under load ~4): 60 s average 3.4-3.75% of a
 core. The same build with the chibi forced to never animate measures 3.2-3.45%, so the chibi now costs about 0.3 points
 (it was 5+); the rest is the app's other redraws (the composer's caret blink, a full-window draw each time).
+
+## Card #643: the blob mascot
+
+The humanoid chibis were dropped (too unsettling): the avatar is now the blob of `assets/moe-mark.png`, a dome with a
+flat base and two tall oval eyes. Moe takes the app's accent; Fujoshi is the same blob in pink-lilac with a round
+monocle over one eye. Mood: idle breathes (squash and stretch) and blinks in the #636 bursts; thinking looks up and to
+the side with a slow sway (and the bubble); speaking bounces once per syllable; happy has ^ ^ eyes and a hop; sad
+flattens, the eyes sink and a tear runs; sleeping has line eyes and z z z.
+
+Two drawings, picked by size (`Detail::for_size`): `Small` (32 px and under: footer, sidebar items, working line) has
+a thicker outline, bigger eyes, no shine and bolder decorations; `Full` is for the empty screen and bigger. The footer
+mascot hops once (320 ms) when the pointer enters it; nothing under Reduce motion.
+
+Contact sheet, committed as `avatars-643-sheet.png` (6 moods x 2 characters x 24, 48, 128 px): `AVATAR_SVG=/path/sheet.svg cargo test -p moe-ui dump_sheet --
+--ignored`, then `rsvg-convert sheet.svg -o sheet.png`.
+
+Idle CPU, measured like #636 (debug build, sandbox HOME, empty screen, 60 s after 25 s): 2.48 s of CPU in 60 s, 4.1% of
+a core, but the machine was at load average 185 (the #636 figure, 3.4-3.75%, was taken at load ~4), so the two are not
+comparable. The wake-up schedule is unchanged from #636 (same bursts, same frame rates), and each frame now builds
+about 8-20 paths instead of about 60.

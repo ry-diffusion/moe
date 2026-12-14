@@ -306,4 +306,54 @@ mod tests {
         }
         assert!(footer.read_with(vcx, |v, _| v.frames()) - f2 <= 1, "Reduce motion: no timer, no redraw");
     }
+
+    /// A pointer over the footer mascot makes it hop once, even while it is parked; under Reduce motion nothing moves.
+    #[gpui::test]
+    fn hovering_the_footer_mascot_hops_it_once(cx: &mut gpui::TestAppContext) {
+        use std::time::Duration;
+        let (m, vcx) = crate::app::characterization::moe(cx);
+        m.update(vcx, |m, cx| {
+            m.sidebar_open = true;
+            cx.notify();
+        });
+        vcx.run_until_parked();
+        let footer = m
+            .read_with(vcx, |m, _| {
+                m.avatars.views.borrow().get(&Slot::Footer).cloned()
+            })
+            .expect("footer mascot");
+        assert!(
+            footer.read_with(vcx, |v, _| v.is_parked()),
+            "the hero leads, the footer is parked"
+        );
+        let f0 = footer.read_with(vcx, |v, _| v.frames());
+        footer.update(vcx, moe_ui::avatar::AvatarView::poke);
+        for _ in 0..40 {
+            vcx.executor().advance_clock(Duration::from_millis(33));
+            vcx.run_until_parked();
+        }
+        let hopped = footer.read_with(vcx, |v, _| v.frames()) - f0;
+        assert!(
+            (5..=14).contains(&hopped),
+            "about 10 frames of 33 ms, got {hopped}"
+        );
+        assert!(
+            footer.read_with(vcx, |v, _| v.is_resting()),
+            "and back to the rest frame"
+        );
+        vcx.update(|_, cx| moe_ui::motion::Motion::set_reduce(cx, true));
+        footer.update(vcx, |_, cx| cx.notify());
+        vcx.run_until_parked();
+        let f1 = footer.read_with(vcx, |v, _| v.frames());
+        footer.update(vcx, moe_ui::avatar::AvatarView::poke);
+        for _ in 0..20 {
+            vcx.executor().advance_clock(Duration::from_millis(33));
+            vcx.run_until_parked();
+        }
+        assert_eq!(
+            footer.read_with(vcx, |v, _| v.frames()),
+            f1,
+            "Reduce motion: no hop"
+        );
+    }
 }

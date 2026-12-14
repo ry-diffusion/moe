@@ -65,7 +65,7 @@ impl FooterAction {
 }
 
 impl Moe {
-    /// The footer's avatar (card #626): the chibi of the first bot, in place of the letter. It thinks while any
+    /// The footer's avatar (cards #626 and #643): the mascot of the first bot, in place of the letter. It thinks while any
     /// conversation is working and goes back to idle (and eventually to sleep) when none is.
     fn footer_avatar(&self, bot: &str, p: Pal, cx: &mut Context<Self>) -> AnyElement {
         let busy = self.sessions().all().any(moe_proto::SessionRead::working);
@@ -78,7 +78,18 @@ impl Moe {
                 v.set_mood(Mood::Idle, cx);
             }
         });
-        v.into_any_element()
+        // A pointer over it makes it hop once (nothing under Reduce motion, which the view checks itself).
+        let hopper = v.clone();
+        div()
+            .id("footer-avatar")
+            .flex_none()
+            .on_hover(move |over, _, cx| {
+                if *over {
+                    hopper.update(cx, moe_ui::avatar::AvatarView::poke);
+                }
+            })
+            .child(v)
+            .into_any_element()
     }
 
     /// A new chat whose composer starts with "@bot ".
