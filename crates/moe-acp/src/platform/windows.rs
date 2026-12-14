@@ -47,6 +47,10 @@ impl DetachedChild {
     pub fn wait(&mut self) -> std::io::Result<std::process::ExitStatus> {
         self.0.wait()
     }
+
+    /// Releases what the OS keeps for a finished holder. A plain child keeps nothing, so this is a
+    /// no-op; it exists so the callers in `hold` are the same on every platform.
+    pub fn cleanup(&self) {}
 }
 
 /// Starts `cmd` detached from Moe (own process group, no window) with stdout and stderr on `log`.
@@ -268,4 +272,23 @@ pub fn which(bin: &str) -> Option<PathBuf> {
         return resolve_file_with_pathext(Path::new(bin));
     }
     std::env::split_paths(&search_path()).find_map(|d| resolve_file_with_pathext(&d.join(bin)))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// `hold` calls `cleanup` on every platform once the holder has exited; on Windows it must exist and
+    /// leave a finished child alone.
+    #[test]
+    fn cleanup_after_exit_is_a_noop() {
+        let mut cmd = Command::new("cmd");
+        cmd.args(["/C", "exit 0"]);
+        let log = std::env::temp_dir().join(format!("moe-cleanup-{}.log", std::process::id()));
+        let mut child = spawn_detached(cmd, &log).expect("spawn");
+        child.wait().expect("wait");
+        child.cleanup();
+        assert!(child.try_wait().expect("try_wait").is_some());
+        let _ = std::fs::remove_file(log);
+    }
 }
