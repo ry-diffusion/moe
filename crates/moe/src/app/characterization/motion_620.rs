@@ -124,7 +124,7 @@ fn tool_card_under_reduce_motion_fades_and_stops(cx: &mut gpui::TestAppContext) 
 /// A toast drops in, ends at rest and stops asking for frames.
 #[gpui::test]
 fn toast_enters_and_stops(cx: &mut gpui::TestAppContext) {
-    use moe_plugins::wit_ui::{Color, Notification, Progress};
+    use moe_core::notice::{Color, Notification, Progress};
     let (m, vcx, _) = setup(cx, false);
     frames_until_still(vcx);
     m.update(vcx, |m, cx| {

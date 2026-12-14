@@ -24,6 +24,7 @@ mod platform;
 mod panels;
 mod push;
 mod toast;
+mod toast_wit;
 mod tray;
 mod search;
 mod slow;

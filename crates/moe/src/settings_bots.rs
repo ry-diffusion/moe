@@ -31,7 +31,7 @@ impl Moe {
             if let Some(Err(why)) = reply.await {
                 this.update(cx, |this, cx| {
                     let text = this.i18n.ta("set-bot-error", &[("why", why.into())]);
-                    this.notify_simple("bots", text, None, moe_plugins::wit_ui::Color::Red, cx);
+                    this.notify_simple("bots", text, None, moe_core::notice::Color::Red, cx);
                 })
                 .ok();
             }

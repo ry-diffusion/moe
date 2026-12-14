@@ -159,7 +159,7 @@ impl Moe {
             }
             UiEffect::NeedsYou { text } => {
                 let title = self.i18n.t("needs-you-toast");
-                self.notify_simple("needs-you", title, Some(text), moe_plugins::wit_ui::Color::Amber, cx);
+                self.notify_simple("needs-you", title, Some(text), moe_core::notice::Color::Amber, cx);
             }
             UiEffect::QuotaHit { agent, profile } => self.quota_hit(agent, profile.as_deref(), cx),
             effect @ UiEffect::Integrated { .. } => self.integrate_toast(effect, cx),

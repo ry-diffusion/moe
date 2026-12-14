@@ -3,7 +3,7 @@
 
 use std::time::Duration;
 
-use moe_plugins::wit_ui::{Color, Notification, Progress};
+use moe_core::notice::{Color, Notification, Progress};
 use moe_ui::motion::{EXIT_DURATION, REDUCED_FADE};
 
 use super::moe;

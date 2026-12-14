@@ -11,6 +11,7 @@ pub mod icon;
 pub mod keep_awake;
 pub mod loopguard;
 pub mod migrate;
+pub mod notice;
 pub mod orchestrator;
 pub mod permrules;
 pub mod persona;

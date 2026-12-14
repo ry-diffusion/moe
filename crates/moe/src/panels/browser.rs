@@ -186,11 +186,11 @@ impl Moe {
                     });
                     this.notify(
                         "web-picked",
-                        moe_plugins::wit_ui::Notification {
+                        moe_core::notice::Notification {
                             title: picked_title.clone(),
                             body: preview,
-                            color: moe_plugins::wit_ui::Color::Green,
-                            progress: moe_plugins::wit_ui::Progress::None,
+                            color: moe_core::notice::Color::Green,
+                            progress: moe_core::notice::Progress::None,
                             sticky: false,
                             buttons: vec![],
                         },
