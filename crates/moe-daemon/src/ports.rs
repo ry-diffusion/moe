@@ -1,7 +1,7 @@
 //! Port forwarding, the daemon's half (ADR 0049 section 6, ADR 0078, card #607).
 //!
 //! * **Detection.** [`Ports::refresh`] looks at the listening TCP sockets of the processes in the tree of a root Moe started (a session's
-//!   holder, later a terminal): [`Roots`] names the roots, [`crate::platform::listeners`] answers for the tree's pids and nobody else's.
+//!   holder or a terminal's shell): [`Roots`] names the roots, [`crate::platform::listeners`] answers for the tree's pids and nobody else's.
 //!   A port owned by a process outside those trees is never seen, so it is never offered.
 //! * **Allow.** [`Ports::allow`] is the explicit, per-device, per-port permission (the `ForwardPort` command, scope control, audited by
 //!   the connection). It lasts until the process that owns the port goes ([`Dropped`] says so), the device is revoked or downgraded
@@ -49,19 +49,20 @@ pub struct Root {
 /// Which processes of the table are roots.
 pub type Roots = Arc<dyn Fn(&[Proc]) -> Vec<Root> + Send + Sync>;
 
-/// The roots of a real daemon: the holder of each session (`moe hold --key K`; the agent and everything it runs are below it).
+/// The holder of each session (`moe hold --key K`; the agent and everything it runs are below it).
 pub fn holders() -> Roots {
-    Arc::new(|table| {
-        table
-            .iter()
-            .filter_map(|p| {
-                Some(Root {
-                    pid: p.pid,
-                    session: Some(moe_host::resources::holder_key(&p.argv)?.to_string()),
-                })
-            })
-            .collect()
-    })
+    Arc::new(|table| table.iter().filter_map(|p| Some(Root { pid: p.pid, session: Some(moe_host::resources::holder_key(&p.argv)?.to_string()) })).collect())
+}
+
+/// The shell of each terminal stream open now ([`crate::term_stream::shell_pids`]); a terminal's ports have no session.
+pub fn shells() -> Roots {
+    Arc::new(|_| crate::term_stream::shell_pids().into_iter().map(|pid| Root { pid, session: None }).collect())
+}
+
+/// The roots of a real daemon: [`holders`] and [`shells`] (a process under a holder belongs to its session, listed first).
+pub fn moe_started() -> Roots {
+    let (h, s) = (holders(), shells());
+    Arc::new(move |table| h(table).into_iter().chain(s(table)).collect())
 }
 
 /// A listening port of a process in a root's tree.

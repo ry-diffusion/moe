@@ -22,6 +22,7 @@ pub mod remote;
 pub mod secret;
 pub mod service;
 pub mod streams;
+pub mod term_stream;
 
 use std::path::PathBuf;
 
@@ -179,7 +180,7 @@ fn start_server(hub: &moe_host::hub::Hub, handle: &moe_host::actor::HostHandle, 
     let mut streams = streams::StreamsConfig::default();
     if forward_ports {
         tracing::warn!("--forward-ports: ports of the processes Moe started can be forwarded to a device that was allowed them (debug build, security review pending)");
-        streams.ports = ports::Ports::new(ports::holders(), ports::DEFAULT_INTERVAL);
+        streams.ports = ports::Ports::new(ports::moe_started(), ports::DEFAULT_INTERVAL);
     }
     match remote::open_listener_with(hub, remote::roots_of(handle), port, &auth, streams) {
         Ok(s) => (Some(s), None),

@@ -5611,6 +5611,7 @@ dependencies = [
  "moe-mcp",
  "moe-plugins",
  "moe-proto",
+ "moe-term",
  "moe-tmp",
  "qrcode",
  "rmp-serde",
@@ -5741,6 +5742,7 @@ name = "moe-term"
 version = "2026.11.1"
 dependencies = [
  "alacritty_terminal",
+ "libc",
  "thiserror 2.0.21",
  "tracing",
 ]

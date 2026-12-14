@@ -136,7 +136,7 @@ mod server {
     use crate::auth::{AdminError, Auth, AuthError, PairError, Session};
     use crate::policy::{self, Scope};
     use crate::secret::sha256_hex;
-    use crate::streams::{Fault, MAX_STRAY_FRAMES, Mux, Registry};
+    use crate::streams::{Fault, MAX_STRAY_FRAMES, Mux, Registry, ResizeError};
 
     /// How long a connection waits for a frame before it looks at its outbox again. The hub has no per-client wake-up; the server polls.
     const POLL: Duration = Duration::from_millis(20);
@@ -471,7 +471,7 @@ mod server {
         // Hub ids are the hub's; the client's are its own, put back in the answer.
         let mut asked: HashMap<RequestId, Pending> = HashMap::new();
         let mut looked = Instant::now();
-        let mut mux = Mux::new(&session.device_id, cfg.streams.clone(), registry.clone());
+        let mut mux = Mux::new(&session.device_id, cfg.streams.clone(), registry.clone()).with_roots(cfg.project_roots.clone());
         // Forwarded ports (card #607): what this connection has told its client is listening, and whether the device may forward at all.
         let ports = cfg.streams.ports.clone();
         let mut told: HashSet<(u16, u32)> = HashSet::new();
@@ -505,6 +505,8 @@ mod server {
                 audit_dropped(&auth, ports.drop_device(&session.device_id, "revoked"));
                 if !mux.is_empty() {
                     auth.audit_for(&session, "stream_close", AuditResult::Denied, Some(format!("streams:{}", mux.len())), Some("revoked".into()));
+                    // Their backends (a terminal's shell) die now, before the socket closes.
+                    mux.close_all();
                 }
                 close(&mut ws, CloseCode::Policy, "revoked");
                 break;
@@ -529,6 +531,9 @@ mod server {
             }
             if pumped.frames.into_iter().any(|f| send_bytes(&mut ws, f.encode()).is_err()) {
                 break;
+            }
+            for kind in pumped.ended {
+                auth.audit_for(&session, "stream_close", AuditResult::Ok, Some(format!("stream:{kind}")), Some("ended".into()));
             }
             for event in pumped.events {
                 hub.tell(client.client_id(), event, now_ms());
@@ -671,6 +676,12 @@ mod server {
                 }
             }
         }
+        // The connection ended (the client went, the socket broke, the daemon stopped): its streams end with it, and a terminal's shell is
+        // killed as `mux` drops. A revoke already logged and emptied them.
+        if !mux.is_empty() {
+            auth.audit_for(&session, "stream_close", AuditResult::Ok, Some(format!("streams:{}", mux.len())), Some("disconnected".into()));
+        }
+        drop(mux);
         // What the Host did not answer before this connection ended is in the log as such.
         for (_, p) in asked {
             auth.audit_for(&session, p.kind, AuditResult::Unanswered, p.target, Some(p.digest));
@@ -721,6 +732,14 @@ mod server {
                 }
             }
             Command::StreamCredit { stream, bytes } => mux.credit(scope, *stream, *bytes).map(|()| None).map_err(Answer::Fault),
+            // A terminal stream's resize (its tab is `stream:<id>`); the Host's own tabs go on to the Host.
+            Command::TermResize { tab, cols, rows } => {
+                let stream = moe_proto::mux::term_stream_of(tab)?;
+                mux.resize(scope, stream, *cols, *rows).map(|()| Some(Reply::Ack)).map_err(|e| match e {
+                    ResizeError::Fault(f) => Answer::Fault(f),
+                    ResizeError::Refused(e) => Answer::Refused(e),
+                })
+            }
             _ => return None,
         })
     }

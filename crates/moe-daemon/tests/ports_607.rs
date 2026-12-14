@@ -802,3 +802,40 @@ fn the_client_takes_another_port_when_the_remote_number_is_taken_and_binds_127_0
         SocketAddr::from((Ipv4Addr::LOCALHOST, f.local_port()))
     );
 }
+
+/// The terminal roots (`ports::shells`, half of the production `moe_started`; the holders are left out because this test itself may run
+/// under a session's holder, which would claim everything) include the shell of an open terminal stream: a server its shell starts is offered, with no
+/// session, and the port of a process outside every tree is not.
+#[test]
+fn the_port_of_a_child_of_a_terminals_shell_is_offered_and_one_from_outside_is_not() {
+    let outside = Proc607::start();
+    let dir = std::env::temp_dir().join(format!("moe-607-term-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let exe = std::env::current_exe().unwrap().to_string_lossy().into_owned();
+    // The shell starts the fake server in the background, so the listener is a child of the shell, not the shell itself
+    // (`<&0` keeps the terminal as its stdin: a background job otherwise reads /dev/null, and the child stops at that end of input).
+    let script = r#""$EXE" child_listener --exact --nocapture --test-threads=1 >/dev/null <&0 & wait"#.to_string();
+    let env = [("EXE".to_string(), exe), ("MOE_607_CHILD".to_string(), "1".to_string()), ("HOME".to_string(), dir.to_string_lossy().into_owned())];
+    let term = moe_daemon::term_stream::open_with(std::slice::from_ref(&dir), "sh", &["-c".to_string(), script], &env).expect("a terminal opens");
+    let ports = Ports::new(moe_daemon::ports::shells(), Duration::from_millis(50));
+    let end = Instant::now() + WAIT;
+    let offer = loop {
+        let (offers, _) = ports.refresh(true);
+        if let Some(o) = offers.into_iter().find(|o| o.process.starts_with("ports_607")) {
+            break o;
+        }
+        assert!(Instant::now() < end, "the terminal's child was never offered");
+        std::thread::sleep(TICK);
+    };
+    assert_eq!(offer.session, None, "a terminal's port has no session: {offer:?}");
+    assert_ne!(offer.port, outside.port);
+    assert!(ports.refresh(true).0.iter().all(|o| o.port != outside.port), "the outside process was offered");
+    // Closing the terminal kills its tree: the shell is no longer a root and the offer goes.
+    drop(term);
+    let end = Instant::now() + WAIT;
+    while ports.refresh(true).0.iter().any(|o| o.port == offer.port) {
+        assert!(Instant::now() < end, "the offer outlived the terminal");
+        std::thread::sleep(TICK);
+    }
+    let _ = std::fs::remove_dir_all(&dir);
+}
