@@ -38,6 +38,7 @@ pub(crate) use iobox::{dialog_body, open_dialog, open_dialog_with};
 pub(crate) use iobox::open_preview_dialog;
 mod items;
 mod markdown;
+pub(crate) mod reveal;
 pub(crate) mod morph;
 mod popovers;
 mod progress_chip;
@@ -373,6 +374,10 @@ impl Render for Moe {
             Some(project) => self.board_view(project, &p, cx),
             None => self.chat(&p, gutter, cx),
         };
+        // Card #621: an answer being revealed asks for its own frames, and stops asking when it is all drawn.
+        if self.reveal_pending.get() {
+            window.request_animation_frame();
+        }
         // The chat column is the session's main tile; panes open beside it (crate::tiles).
         let acc = p.acc;
         // A design element dragged from the Design tab lands in the composer wherever it is dropped on the chat.

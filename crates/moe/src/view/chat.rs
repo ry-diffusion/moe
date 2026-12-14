@@ -264,6 +264,7 @@ impl Moe {
         let count = rows.len() + 1; // + the footer (working indicator, queued messages)
         let key = (sid, self.thinking_expanded, self.view_mode);
         let (from_mirror, rev) = self.items_rev(s);
+        let revealed = self.tick_reveals(s, moe_ui::motion::Motion::reduce(cx), self.reveal_clock.get().unwrap_or_else(std::time::Instant::now));
         let queued_now = s.queued().filter(|m| m.system.is_none()).count();
         let dequeued = self.queued_seen.borrow_mut().insert(sid, queued_now).is_some_and(|was| was > queued_now);
         let head = (from_mirror, rows.first().map_or_else(|| self.items_of(s).len(), |r| r.0));
@@ -302,6 +303,12 @@ impl Moe {
             // Same rows, new text: the list keeps a row's element until it is spliced, so an answer that grew in place stayed drawn at
             // its first chunk (card #645). Redraw the last row and the footer.
             self.list.splice(count - 2..count, 2);
+        }
+        // Card #621: a frame of every answer being revealed; the row of one whose drawn text moved is redrawn (the list keeps a row's element).
+        for idx in revealed {
+            if let Some(ix) = rows.iter().position(|&(start, end)| start <= idx && idx < end).filter(|&ix| ix < self.list.item_count()) {
+                self.list.splice(ix..ix + 1, 1);
+            }
         }
         self.list_rev = rev;
         self.list_head = head;
