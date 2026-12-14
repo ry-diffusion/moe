@@ -417,12 +417,12 @@ impl Moe {
                 .child(ShimmerText::new(preview(trimmed, true)).id(eid("think-sh", k)).highlight_color(p.text).duration(Duration::from_millis(3000)))
                 .into_any_element()
         } else if open {
-            div().min_w_0().truncate().font_weight(FontWeight::MEDIUM).child(i.t("thought")).into_any_element()
+            div().min_w_0().truncate().child(i.t("thought")).into_any_element()
         } else {
             h_flex()
                 .min_w_0()
                 .gap(z(8.))
-                .child(div().flex_none().font_weight(FontWeight::MEDIUM).text_color(p.muted).child(i.t("thought")))
+                .child(div().flex_none().text_color(p.muted).child(i.t("thought")))
                 .child(div().min_w_0().truncate().text_color(p.subtle).child(preview(trimmed, false)))
                 .into_any_element()
         };

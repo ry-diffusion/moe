@@ -134,7 +134,7 @@ impl Moe {
             .gap(z(8.))
             .when(target.is_some(), gpui::Styled::cursor_pointer)
             .child(icon(glyph, 16., tint))
-            .child(div().flex_none().font_weight(FontWeight::MEDIUM).text_color(if c.failed { p.red } else { p.text }).child(headline_el))
+            .child(div().flex_none().text_color(if c.failed { p.red } else { p.text }).child(headline_el))
             .when_some(c.title.clone(), |d, t| d.child(div().min_w_0().truncate().text_color(p.muted).child(t)))
             .when_some(c.lane.clone(), |d, (from, to)| {
                 d.when(!from.is_empty(), |d| d.child(chip(&from)).child(icon(ph!("caret-right"), 12., p.subtle))).child(chip(&to))
@@ -228,7 +228,7 @@ impl Moe {
             let from = lines.len().saturating_sub(400);
             lines[from..].join("\n")
         };
-        let heading = |key: &str| div().text_size(z(14.)).font_weight(FontWeight::MEDIUM).text_color(p.text).child(i.t(key));
+        let heading = |key: &str| div().text_size(z(14.)).font_weight(FontWeight::SEMIBOLD).text_color(p.text).child(i.t(key));
         let card = || v_flex().w_full().min_w_0().rounded(z(8.)).border_1().border_color(p.border).overflow_hidden().font_family(mono.clone()).text_size(z(13.)).line_height(z(19.));
         let has_output = !out_tail.is_empty() || !t.diffs.is_empty() || !t.images.is_empty();
         let input = iobox::input_text(t);
@@ -255,7 +255,7 @@ impl Moe {
             .when(!t.subagent_steps.is_empty(), |d| {
                 let steps_title = i.ta("subagent-steps", &[("n", (t.subagent_steps.len() as i64).into())]);
                 let mono_s = mono.clone();
-                d.child(div().text_size(z(14.)).font_weight(FontWeight::MEDIUM).text_color(p.text).child(steps_title))
+                d.child(div().text_size(z(14.)).font_weight(FontWeight::SEMIBOLD).text_color(p.text).child(steps_title))
                     .child(
                         v_flex()
                             .id(eid("substeps", k))
@@ -278,7 +278,7 @@ impl Moe {
                                     .items_center()
                                     .text_size(z(12.))
                                     .child(status_ic)
-                                    .child(div().flex_none().font_weight(FontWeight::MEDIUM).text_color(if st.failed { p.red } else { p.text }).child(st.name.clone()))
+                                    .child(div().flex_none().text_color(if st.failed { p.red } else { p.text }).child(st.name.clone()))
                                     .when_some(st.detail.as_ref(), |row, det| {
                                         row.child(div().flex_1().min_w_0().truncate().font_family(mono_s.clone()).text_size(z(11.5)).text_color(p.subtle).child(rel(det)))
                                     })
