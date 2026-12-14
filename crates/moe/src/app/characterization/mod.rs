@@ -17,6 +17,7 @@ mod mirror;
 mod mirror_612;
 mod frame_cost;
 mod motion_620;
+mod motion_621;
 mod motion_633;
 mod wrap_592;
 mod last_view_625;

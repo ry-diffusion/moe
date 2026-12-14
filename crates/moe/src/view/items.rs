@@ -146,6 +146,8 @@ impl Moe {
                 }
                 let copy_code = i.t("act-copy-content");
                 // Only a cache entry for this exact text: one warmed at an earlier chunk would draw the answer cut (card #645).
+                // Card #621: while the answer is being revealed only its first `shown` bytes are drawn (the whole text otherwise).
+                let text = &text[..self.revealed_len(sid, idx, text)];
                 let segs = self.get_cached_segments(sid, idx).filter(|_| self.has_cached_segments(sid, idx, text.len())).unwrap_or_else(|| Arc::new(moe_core::segments(text)));
                 let live = self.voice_is_live(s, idx);
                 let face = self.voice_avatar(sid, live, moe_ui::avatar::Character::Moe, 26., cx);
@@ -157,13 +159,10 @@ impl Moe {
                     .line_height(z(22.))
                     // Keep rich items in the transcript while Markdown arrives in engine chunks.
                     .children(segs.iter().enumerate().map(|(n, seg)| match seg {
-                        // The text's length is in the id: a view whose text grew in place kept the space of the new text but painted only the first
-                        // chunk, so a streamed answer looked cut until a reload (card #645). shortcut: one parse per chunk; key on k alone again once
-                        // gpui-base repaints a TextView whose source grew.
-                        Segment::Text(t) => self.md_view(gpui::ElementId::Name(format!("md-{}-{}", k * 64 + n as u64, t.len()).into()), t, cx)
-                            // No streamed fade-in: its frames only come when something else repaints the window, so with nothing animating the
-                            // rest of an answer stayed transparent (card #645). shortcut: back when the fade drives its own frames in this list.
-                            .stream_fade(false)
+                        // The id is stable: the row is redrawn (list splice) when the text grows, so the view keeps its state and the tip's fade plays.
+                        Segment::Text(t) => self.md_view(gpui::ElementId::Name(format!("md-{}", k * 64 + n as u64).into()), t, cx)
+                            // The tip's fade: only with the reveal on, which keeps asking for frames until it has played out (card #621).
+                            .stream_fade(self.reveal_on)
                             .code_block_actions({
                                 let copy_code = copy_code.clone();
                                 move |block, _, _| {
