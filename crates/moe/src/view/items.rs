@@ -408,7 +408,7 @@ impl Moe {
         let preview = |t: &str, last: bool| {
             let mut parts = t.split('\n').map(str::trim).filter(|x| !x.is_empty());
             let x = if last { parts.next_back() } else { parts.next() };
-            x.map_or_else(|| i.t(if last { "thinking" } else { "thought" }), str::to_string)
+            x.map_or_else(|| if last { format!("{}…", i.lang.thinking_verb(self.thinking_seed(s), 0)) } else { i.t("thought") }, str::to_string)
         };
         let label: AnyElement = if streaming {
             div()

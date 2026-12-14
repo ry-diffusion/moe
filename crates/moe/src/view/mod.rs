@@ -217,9 +217,12 @@ pub(super) fn pulse_animation() -> Animation {
     Animation::new(Duration::from_millis(1100)).repeat().with_easing(gpui::pulsating_between(0.4, 1.)).with_steps(11)
 }
 
+/// Steps in one cycle of the rotating "thinking" verbs (~44 min before the sequence repeats).
+pub(super) const VERB_STEPS: usize = 1024;
+
 /// The rotating "thinking" verbs: one step per verb of a 2600 ms-per-verb cycle (card #332).
 pub(super) fn verbs_animation(len: usize) -> Animation {
-    Animation::new(Duration::from_millis(2600 * len as u64)).repeat().with_steps(len)
+    Animation::new(Duration::from_millis(moe_i18n::THINKING_VERB_MS * len as u64)).repeat().with_steps(len)
 }
 
 const GLYPH_FRAMES: [&str; 10] = ["·", "✢", "✳", "✶", "✻", "✽", "✻", "✶", "✳", "✢"];

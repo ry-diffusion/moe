@@ -12,6 +12,16 @@ pub use fluent_bundle::FluentValue as Value;
 
 const EN: &str = include_str!("../locales/en.ftl");
 const PT_BR: &str = include_str!("../locales/pt-BR.ftl");
+const VERBS_EN: &str = include_str!("../locales/thinking-verbs/en.txt");
+const VERBS_PT_BR: &str = include_str!("../locales/thinking-verbs/pt-BR.txt");
+
+/// How long one thinking verb stays on screen.
+pub const THINKING_VERB_MS: u64 = 2600;
+
+/// The words of a verb list: every line that is not blank or a `#` header line.
+fn verb_list(src: &'static str) -> Vec<&'static str> {
+    src.lines().map(str::trim).filter(|l| !l.is_empty() && !l.starts_with('#')).collect()
+}
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Lang {
@@ -48,6 +58,27 @@ impl Lang {
         let lang = if tag.to_lowercase().starts_with("pt") { Lang::PtBr } else { Lang::En };
         tracing::debug!(%tag, ?lang, "language detected");
         lang
+    }
+
+    /// The gerunds the "thinking" indicator rotates through (never empty).
+    pub fn thinking_verbs(self) -> &'static [&'static str] {
+        static EN_LIST: std::sync::OnceLock<Vec<&'static str>> = std::sync::OnceLock::new();
+        static PT_LIST: std::sync::OnceLock<Vec<&'static str>> = std::sync::OnceLock::new();
+        match self {
+            Lang::En => EN_LIST.get_or_init(|| verb_list(VERBS_EN)),
+            Lang::PtBr => PT_LIST.get_or_init(|| verb_list(VERBS_PT_BR)),
+        }
+    }
+
+    /// The verb for step `step` (one per [`THINKING_VERB_MS`]) of the turn identified by `seed`: pseudo-random over the whole list,
+    /// and the same for the same `(seed, step)` on every render.
+    pub fn thinking_verb(self, seed: u64, step: u64) -> &'static str {
+        let list = self.thinking_verbs();
+        let mut z = seed.wrapping_add(step.wrapping_add(1).wrapping_mul(0x9E37_79B9_7F4A_7C15));
+        z = (z ^ (z >> 30)).wrapping_mul(0xBF58_476D_1CE4_E5B9);
+        z = (z ^ (z >> 27)).wrapping_mul(0x94D0_49BB_1331_11EB);
+        z ^= z >> 31;
+        list.get((z % list.len().max(1) as u64) as usize).copied().unwrap_or("Thinking")
     }
 
     fn source(self) -> (&'static str, LanguageIdentifier) {
@@ -132,6 +163,46 @@ mod tests {
         for lang in [Lang::En, Lang::PtBr] {
             if let Err((_, errs)) = FluentResource::try_new(lang.source().0.to_string()) {
                 panic!("{lang:?}: {errs:?}");
+            }
+        }
+    }
+
+    #[test]
+    fn thinking_verbs_are_loaded_from_the_lists() {
+        for lang in [Lang::En, Lang::PtBr] {
+            let v = lang.thinking_verbs();
+            assert!(v.len() > 1000, "{lang:?}: {}", v.len());
+            assert!(v.iter().all(|w| !w.starts_with('#') && w.trim() == *w));
+        }
+        assert!(Lang::En.thinking_verbs().contains(&"Thinking") && Lang::PtBr.thinking_verbs().contains(&"Pensando"));
+        // The old fixed key is gone: the list is the only source.
+        assert!(!ids(EN).contains(&"thinking-verbs".to_string()) && !ids(PT_BR).contains(&"thinking-verbs".to_string()));
+    }
+
+    #[test]
+    fn thinking_verb_is_deterministic_and_varies() {
+        for lang in [Lang::En, Lang::PtBr] {
+            assert_eq!(lang.thinking_verb(7, 3), lang.thinking_verb(7, 3));
+            let words: std::collections::HashSet<_> = (0..50).map(|n| lang.thinking_verb(7, n)).collect();
+            assert!(words.len() > 40, "{lang:?}: {} distinct of 50", words.len());
+            let other: Vec<_> = (0..10).map(|n| lang.thinking_verb(8, n)).collect();
+            assert_ne!(other, (0..10).map(|n| lang.thinking_verb(7, n)).collect::<Vec<_>>());
+        }
+    }
+
+    #[test]
+    fn thinking_lists_have_a_license_header_and_no_forbidden_words() {
+        assert!(VERBS_EN.starts_with("# ") && VERBS_EN.contains("/usr/share/dict/words"));
+        assert!(VERBS_PT_BR.starts_with("# ") && VERBS_PT_BR.contains("MIT") && VERBS_PT_BR.contains("Copyright"));
+        // A short list of words that must never be shown (the filter's full list is not in the repo).
+        let banned = [
+            "killing", "murdering", "dying", "raping", "slaughtering", "lynching", "torturing", "strangling", "suffocating", "molesting",
+            "matando", "morrendo", "estuprando", "assassinando", "torturando", "enforcando", "afogando", "sufocando", "violentando", "linchando",
+            "niggling", "fagoting", "retarding", "unsexing", "aleijando", "prostituindo",
+        ];
+        for lang in [Lang::En, Lang::PtBr] {
+            for w in lang.thinking_verbs() {
+                assert!(!banned.contains(&w.to_lowercase().as_str()), "{lang:?}: {w}");
             }
         }
     }

@@ -39,7 +39,7 @@ impl Moe {
                     }
                 }
                 if s.turn_active() {
-                    col = col.child(h_flex().gap(z(8.)).text_size(z(13.)).text_color(p.subtle).child(crate::view::glyph("side-glyph", p.acc)).child(i.t("thinking")));
+                    col = col.child(h_flex().gap(z(8.)).text_size(z(13.)).text_color(p.subtle).child(crate::view::glyph("side-glyph", p.acc)).child(format!("{}…", i.lang.thinking_verb(self.thinking_seed(s), 0))));
                 }
             }
         }

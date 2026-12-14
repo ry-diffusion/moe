@@ -3,7 +3,7 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use gpui::{
-    AnyElement, Context, ElementId, FontWeight, Hsla, IntoElement, ObjectFit, SharedString, div,
+    AnyElement, Context, ElementId, FontWeight, Hsla, IntoElement, ObjectFit, div,
     img, relative};
 use crate::shimmer::ShimmerText;
 use gpui::component::{h_flex, v_flex};
@@ -490,6 +490,13 @@ impl Moe {
         v_flex().w_full().child(div().h(z(16.)).flex().justify_center().text_size(z(11.)).text_color(p.subtle).child(self.i18n.t("chat-older"))).child(row).into_any_element()
     }
 
+    /// The seed of the thinking verbs: the session and its latest user message (by absolute index, so paging does not change it).
+    pub(crate) fn thinking_seed(&self, s: &dyn moe_proto::SessionRead) -> u64 {
+        let items = self.items_of(s);
+        let turn = items.iter().enumerate().filter(|(_, it)| matches!(it, Item::User { .. })).map(|(n, _)| n + items.base()).last().unwrap_or(0);
+        (s.id() << 32) ^ turn as u64
+    }
+
     /// Last list row: the "thinking" indicator and queued messages.
     fn chat_footer(&self, sid: u64, p: &Pal, cx: &mut Context<Self>) -> AnyElement {
         let Some(s) = self.sessions().get(sid) else { return div().into_any_element() };
@@ -518,14 +525,13 @@ impl Moe {
                     .child(if s.connecting() {
                         ShimmerText::new(label).id("working").highlight_color(p.text).duration(Duration::from_millis(3000)).into_any_element()
                     } else {
-                        // Claude Code's rotating verbs instead of one fixed "Thinking…".
-                        let verbs: Vec<SharedString> = self.i18n.t("thinking-verbs").split('|').map(|v| SharedString::from(format!("{}…", v.trim()))).collect();
+                        // A random gerund from the whole dictionary every 2.6 s; the same turn always gets the same sequence.
+                        let (lang, seed) = (self.i18n.lang, self.thinking_seed(s));
                         let hl = p.text;
-                        let len = verbs.len().max(1);
                         div()
-                            .with_animation(eid("verbs", sid), verbs_animation(len), move |el, v| {
-                                let i = ((v * len as f32) as usize).min(len - 1);
-                                el.child(ShimmerText::new(verbs.get(i).cloned().unwrap_or_default()).id("working").highlight_color(hl).duration(Duration::from_millis(2600)))
+                            .with_animation(eid("verbs", sid), verbs_animation(VERB_STEPS), move |el, v| {
+                                let n = ((v * VERB_STEPS as f32) as u64).min(VERB_STEPS as u64 - 1);
+                                el.child(ShimmerText::new(format!("{}…", lang.thinking_verb(seed, n))).id("working").highlight_color(hl).duration(Duration::from_millis(moe_i18n::THINKING_VERB_MS)))
                             })
                             .into_any_element()
                     })
