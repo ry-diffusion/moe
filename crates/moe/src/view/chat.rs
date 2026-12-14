@@ -578,12 +578,13 @@ impl Moe {
                 .on_click(cx.listener(move |this, _, window, cx| this.queue_action(sid, mid, action, window, cx))))
         };
         v_flex().id(eid("pending-bubble", mid)).group(group.clone()).w_full().items_end().gap(z(3.))
-            .child(div().opacity(0.60).child(self.user_bubble(eid("pending-text", mid), message.text, message.images, message.files, p, cx)))
-            .child(div().text_size(z(12.)).text_color(p.muted).child(i.t("queue-label")))
-            .child(h_flex().gap(z(2.))
+            // A full-width row like a sent message's, so the bubble keeps its 85 % width and the label sits under it, not beside it.
+            .child(h_flex().w_full().justify_end().opacity(0.60).child(self.user_bubble(eid("pending-text", mid), message.text, message.images, message.files, p, cx)))
+            .child(h_flex().gap(z(2.)).items_center()
                 .child(act("queue-now", &i.t("queue-now"), &i.t("queue-now-tip"), QueueAction::SendNow, cx))
                 .child(act("queue-edit", &i.t("queue-edit"), &i.t("queue-edit-tip"), QueueAction::Edit, cx))
-                .child(act("queue-remove", &i.t("queue-remove"), &i.t("queue-remove-tip"), QueueAction::Remove, cx)))
+                .child(act("queue-remove", &i.t("queue-remove"), &i.t("queue-remove-tip"), QueueAction::Remove, cx))
+                .child(div().pl(z(4.)).text_size(z(12.)).text_color(p.muted).child(i.t("queue-label"))))
             .into_any_element()
     }
 
